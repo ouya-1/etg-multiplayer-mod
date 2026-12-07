@@ -275,7 +275,8 @@ namespace EtgMultiplayer
                 context.LocalCameraHeld = false;
                 if (camera != null) camera.SetManualControl(false, false);
             }
-            if (value.Operation == DrillRoomOperation.ParticipantFade)
+            if (value.Operation == DrillRoomOperation.ParticipantFade
+                && Pixelator.HasInstance && Pixelator.Instance != null)
                 Pixelator.Instance.FadeToColor(0.25f, Color.white, true, 0.125f);
         }
 

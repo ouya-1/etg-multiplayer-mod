@@ -185,10 +185,10 @@ namespace EtgMultiplayer
             HarmonyMethod buffForget = new HarmonyMethod(typeof(DelayedCombatOwnerPatch), "ForgetBuffOwnerPostfix");
             harmony.Patch(AccessTools.Method(typeof(StrafeBleedBuff), "Initialize"), postfix: buffRecord);
             harmony.Patch(AccessTools.Method(typeof(StrafeBleedBuff), "DoEffect"), prefix: buffEnter, finalizer: delayedFinalizer);
-            harmony.Patch(AccessTools.Method(typeof(StrafeBleedBuff), "OnDestroy"), postfix: buffForget);
+            harmony.Patch(AccessTools.Method(typeof(StrafeBleedBuff), "OnDestroy"), finalizer: buffForget);
             harmony.Patch(AccessTools.Method(typeof(StickyGrenadeBuff), "Initialize"), postfix: buffRecord);
             harmony.Patch(AccessTools.Method(typeof(StickyGrenadeBuff), "DoEffect"), prefix: buffEnter, finalizer: delayedFinalizer);
-            harmony.Patch(AccessTools.Method(typeof(StickyGrenadeBuff), "OnDestroy"), postfix: buffForget);
+            harmony.Patch(AccessTools.Method(typeof(StickyGrenadeBuff), "OnDestroy"), finalizer: buffForget);
             harmony.Patch(AccessTools.Method(typeof(Exploder), "HandleExplosion"), postfix: wrap);
         }
 
@@ -263,6 +263,11 @@ namespace EtgMultiplayer
                 nativeCombatOwner = plugin.CaptureNativeCombatOwner(slot, true);
             }
 
+            internal static void ClearRecordedBuffOwners()
+            {
+                recordedBuffOwners.Clear();
+            }
+
             private static void RecordBuffOwnerPostfix(AppliedEffectBase __instance, AppliedEffectBase __0)
             {
                 EtgMultiplayerPlugin plugin = Instance;
@@ -270,7 +275,8 @@ namespace EtgMultiplayer
                 Projectile source = __0 != null ? __0.GetComponent<Projectile>() : null;
                 GameActor owner = source != null ? source.Owner : null;
                 int slot = owner != null ? plugin.LocalCombatOwnerSlot(owner)
-                    : plugin.NativeCombatOwnerSlot() ?? -1;
+                    : plugin.NativeCombatOwnerSlot() ?? (plugin.applyingHitSlot >= 0 ? plugin.applyingHitSlot
+                        : plugin.applyingEffectAttributionSlot >= 0 ? plugin.applyingEffectAttributionSlot : plugin.applyingEffectSlot);
                 if (slot >= 0) recordedBuffOwners[__instance] = slot;
             }
 
@@ -2030,6 +2036,7 @@ namespace EtgMultiplayer
 
         private void ResetCombatSession()
         {
+            DelayedCombatOwnerPatch.ClearRecordedBuffOwners();
             ResetCoopSession();
             ResetPickupSession();
             ResetVitalsSession();
