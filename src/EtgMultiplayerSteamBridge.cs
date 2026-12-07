@@ -1068,6 +1068,11 @@ namespace EtgMultiplayer
             catch (Exception error) { steamError = error.Message; }
             if (steamTransport != null)
             {
+                if (ReferenceEquals(activeTransport, steamTransport))
+                {
+                    activeTransport = null;
+                    activeTransportKind = TransportKind.None;
+                }
                 try { steamTransport.Dispose(); }
                 catch (Exception error) { steamError = error.Message; }
                 steamTransport = null;

@@ -1535,7 +1535,7 @@ namespace EtgMultiplayer
         {
             try
             {
-                GameObject zoneObject = SpawnManager.SpawnVFX(shot.trailZonePrefab, position, Quaternion.identity);
+                GameObject zoneObject = SpawnManager.SpawnVFX(shot.trailZonePrefab, position, Quaternion.identity, true);
                 if (zoneObject == null)
                 {
                     teammateTrailZonesFailed++;
@@ -1766,17 +1766,25 @@ namespace EtgMultiplayer
             return field != null && field.GetValue(prefab) != null;
         }
 
+        private static readonly List<Component> scratchPlayerShotComponents = new List<Component>(16);
+
         private static bool PlayerShotHasForbiddenComponent(Projectile prefab)
         {
-            Component[] components = prefab.GetComponents<Component>();
-            for (int i = 0; i < components.Length; i++)
+            scratchPlayerShotComponents.Clear();
+            prefab.GetComponents<Component>(scratchPlayerShotComponents);
+            for (int i = 0; i < scratchPlayerShotComponents.Count; i++)
             {
-                Component component = components[i];
+                Component component = scratchPlayerShotComponents[i];
                 if (component == null) continue;
                 string name = component.GetType().Name;
                 if (name == "BulletScriptBehavior" || name == "HomingModifier"
-                    || name == "LockOnHomingModifier") return true;
+                    || name == "LockOnHomingModifier")
+                {
+                    scratchPlayerShotComponents.Clear();
+                    return true;
+                }
             }
+            scratchPlayerShotComponents.Clear();
             return false;
         }
 
@@ -1785,18 +1793,23 @@ namespace EtgMultiplayer
         private static bool PlayerShotHasBounceModifier(Projectile projectile)
         {
             if (projectile == null) return false;
-            Component[] components = projectile.GetComponents<Component>();
-            for (int i = 0; i < components.Length; i++)
+            scratchPlayerShotComponents.Clear();
+            projectile.GetComponents<Component>(scratchPlayerShotComponents);
+            for (int i = 0; i < scratchPlayerShotComponents.Count; i++)
             {
-                Component component = components[i];
+                Component component = scratchPlayerShotComponents[i];
                 if (component == null) continue;
                 string name = component.GetType().Name;
                 if (name == "BounceProjModifier"
                     || name == "TeleportProjModifier"
                     || name == "PierceProjModifier"
                     || name == "HungryProjectileModifier")
+                {
+                    scratchPlayerShotComponents.Clear();
                     return true;
+                }
             }
+            scratchPlayerShotComponents.Clear();
             return false;
         }
 

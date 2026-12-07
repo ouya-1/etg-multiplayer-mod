@@ -168,11 +168,27 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(OrbitalCombatOwnerPatch), "Prefix"), finalizer: orbitalFinalizer);
             harmony.Patch(AccessTools.Method(typeof(PlayerOrbital), "HandleTriggerCollisionExplosion"),
                 prefix: new HarmonyMethod(typeof(OrbitalCombatOwnerPatch), "Prefix"), finalizer: orbitalFinalizer);
-            harmony.Patch(AccessTools.Method(typeof(DelayedExplosiveBuff), "Initialize"),
-                prefix: new HarmonyMethod(typeof(DelayedCombatOwnerPatch), "Prefix"),
-                finalizer: new HarmonyMethod(typeof(DelayedCombatOwnerPatch), "Finalizer"));
+            HarmonyMethod delayedPrefix = new HarmonyMethod(typeof(DelayedCombatOwnerPatch), "Prefix");
+            HarmonyMethod delayedFinalizer = new HarmonyMethod(typeof(DelayedCombatOwnerPatch), "Finalizer");
             HarmonyMethod wrap = new HarmonyMethod(typeof(DelayedCombatOwnerPatch), "Wrap");
+            harmony.Patch(AccessTools.Method(typeof(DelayedExplosiveBuff), "Initialize"),
+                prefix: delayedPrefix, finalizer: delayedFinalizer);
             harmony.Patch(AccessTools.Method(typeof(DelayedExplosiveBuff), "ApplyModification"), postfix: wrap);
+            harmony.Patch(AccessTools.Method(typeof(TetrisBuff), "Initialize"),
+                prefix: delayedPrefix, finalizer: delayedFinalizer);
+            harmony.Patch(AccessTools.Method(typeof(TetrisBuff), "ApplyModification"), postfix: wrap);
+            harmony.Patch(AccessTools.Method(typeof(ThreeWishesBuff), "AddSelfToTarget"),
+                prefix: new HarmonyMethod(typeof(DelayedCombatOwnerPatch), "SelfPrefix"), finalizer: delayedFinalizer);
+            harmony.Patch(AccessTools.Method(typeof(ThreeWishesBuff), "DelayedDamage"), postfix: wrap);
+            HarmonyMethod buffRecord = new HarmonyMethod(typeof(DelayedCombatOwnerPatch), "RecordBuffOwnerPostfix");
+            HarmonyMethod buffEnter = new HarmonyMethod(typeof(DelayedCombatOwnerPatch), "EnterBuffOwnerPrefix");
+            HarmonyMethod buffForget = new HarmonyMethod(typeof(DelayedCombatOwnerPatch), "ForgetBuffOwnerPostfix");
+            harmony.Patch(AccessTools.Method(typeof(StrafeBleedBuff), "Initialize"), postfix: buffRecord);
+            harmony.Patch(AccessTools.Method(typeof(StrafeBleedBuff), "DoEffect"), prefix: buffEnter, finalizer: delayedFinalizer);
+            harmony.Patch(AccessTools.Method(typeof(StrafeBleedBuff), "OnDestroy"), finalizer: buffForget);
+            harmony.Patch(AccessTools.Method(typeof(StickyGrenadeBuff), "Initialize"), postfix: buffRecord);
+            harmony.Patch(AccessTools.Method(typeof(StickyGrenadeBuff), "DoEffect"), prefix: buffEnter, finalizer: delayedFinalizer);
+            harmony.Patch(AccessTools.Method(typeof(StickyGrenadeBuff), "OnDestroy"), finalizer: buffForget);
             harmony.Patch(AccessTools.Method(typeof(Exploder), "HandleExplosion"), postfix: wrap);
         }
 
@@ -229,6 +245,54 @@ namespace EtgMultiplayer
                     : plugin.NativeCombatOwnerSlot() ?? (plugin.applyingHitSlot >= 0 ? plugin.applyingHitSlot
                         : plugin.applyingEffectAttributionSlot >= 0 ? plugin.applyingEffectAttributionSlot : plugin.applyingEffectSlot);
                 nativeCombatOwner = plugin.CaptureNativeCombatOwner(slot, true);
+            }
+
+            private static readonly Dictionary<AppliedEffectBase, int> recordedBuffOwners =
+                new Dictionary<AppliedEffectBase, int>();
+
+            private static void SelfPrefix(AppliedEffectBase __instance, out NativeCombatOwner __state)
+            {
+                __state = nativeCombatOwner;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || !plugin.sessionStarted) return;
+                Projectile source = __instance != null ? __instance.GetComponent<Projectile>() : null;
+                GameActor owner = source != null ? source.Owner : null;
+                int slot = owner != null ? plugin.LocalCombatOwnerSlot(owner)
+                    : plugin.NativeCombatOwnerSlot() ?? (plugin.applyingHitSlot >= 0 ? plugin.applyingHitSlot
+                        : plugin.applyingEffectAttributionSlot >= 0 ? plugin.applyingEffectAttributionSlot : plugin.applyingEffectSlot);
+                nativeCombatOwner = plugin.CaptureNativeCombatOwner(slot, true);
+            }
+
+            internal static void ClearRecordedBuffOwners()
+            {
+                recordedBuffOwners.Clear();
+            }
+
+            private static void RecordBuffOwnerPostfix(AppliedEffectBase __instance, AppliedEffectBase __0)
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || !plugin.sessionStarted || __instance == null) return;
+                Projectile source = __0 != null ? __0.GetComponent<Projectile>() : null;
+                GameActor owner = source != null ? source.Owner : null;
+                int slot = owner != null ? plugin.LocalCombatOwnerSlot(owner)
+                    : plugin.NativeCombatOwnerSlot() ?? (plugin.applyingHitSlot >= 0 ? plugin.applyingHitSlot
+                        : plugin.applyingEffectAttributionSlot >= 0 ? plugin.applyingEffectAttributionSlot : plugin.applyingEffectSlot);
+                if (slot >= 0) recordedBuffOwners[__instance] = slot;
+            }
+
+            private static void EnterBuffOwnerPrefix(AppliedEffectBase __instance, out NativeCombatOwner __state)
+            {
+                __state = nativeCombatOwner;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || !plugin.sessionStarted || __instance == null) return;
+                int slot;
+                if (recordedBuffOwners.TryGetValue(__instance, out slot))
+                    nativeCombatOwner = plugin.CaptureNativeCombatOwner(slot, true);
+            }
+
+            private static void ForgetBuffOwnerPostfix(AppliedEffectBase __instance)
+            {
+                if (__instance != null) recordedBuffOwners.Remove(__instance);
             }
 
             private static void Finalizer(NativeCombatOwner __state) { nativeCombatOwner = __state; }
@@ -1972,6 +2036,7 @@ namespace EtgMultiplayer
 
         private void ResetCombatSession()
         {
+            DelayedCombatOwnerPatch.ClearRecordedBuffOwners();
             ResetCoopSession();
             ResetPickupSession();
             ResetVitalsSession();

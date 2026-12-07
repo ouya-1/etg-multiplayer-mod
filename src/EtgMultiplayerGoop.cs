@@ -843,6 +843,12 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(igniteCell, postfix: new HarmonyMethod(GetType().GetMethod("GoopIgniteCellPostfix")));
             }
+            MethodInfo recursiveElectrify = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "HandleRecursiveElectrification",
+                new Type[] { typeof(IntVector2) });
+            if (recursiveElectrify != null)
+            {
+                harmony.Patch(recursiveElectrify, postfix: new HarmonyMethod(GetType().GetMethod("GoopRecursiveElectrifyPostfix")));
+            }
             // #254: the four per-cell native entries and the nesting depths that keep them from being
             // stamped twice.  Installed as prefix/postfix pairs; a missing target is counted
             // (`:cellHooks`) and reported as UNCOVERED by the run table instead of half-installed.
@@ -924,7 +930,8 @@ namespace EtgMultiplayer
             foreach (string name in new string[] { "AddGoopCircle", "AddGoopRing", "AddGoopLine",
                 "AddGoopRect", "RemoveGoopCircle", "IgniteGoopCircle", "FreezeGoopCircle",
                 "ElectrifyGoopCircle", "IgniteGoopLine", "FreezeGoopLine", "ElectrifyGoopLine",
-                "AddGoopPoints", "DelayedClearGoopsInRadius", "ForceClearGoopsInCell", "IgniteCell" })
+                "AddGoopPoints", "DelayedClearGoopsInRadius", "ForceClearGoopsInCell", "IgniteCell",
+                "ProcessProjectile" })
                 PatchGoopCellHook(harmony, AccessTools.Method(manager, name), "GoopClientWritePrefix", null);
             PatchGoopCellHook(harmony, AccessTools.Method(manager, "AddGoopedPosition",
                 new Type[] { typeof(IntVector2), typeof(float), typeof(bool), typeof(int), typeof(int) }),
@@ -1068,6 +1075,17 @@ namespace EtgMultiplayer
             if (!plugin.goopIgniteCellPublishable) return;
             plugin.goopIgniteCellPublishable = false;
             GoopRecordCell(plugin, __instance, GoopWire.OpIgniteCell, __0.x, __0.y, 0f);
+        }
+
+        public static void GoopRecursiveElectrifyPostfix(DeadlyDeadlyGoopManager __instance, IntVector2 __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!GoopPublishAllowed(plugin, __instance)) return;
+            if (plugin.goopPrimitiveDepth > 0 || plugin.goopTransformDepth > 0) return;
+            if (__instance.goopDefinition == null || !__instance.goopDefinition.CanBeElectrified) return;
+            float cx = (__0.x + 0.5f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
+            float cy = (__0.y + 0.5f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
+            GoopRecord(plugin, __instance, GoopWire.OpElectrifyCircle, cx, cy, 0.5f, 0f, 0f, -1, false);
         }
 
         public static void GoopEffectPostfix()

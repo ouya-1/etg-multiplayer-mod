@@ -208,36 +208,41 @@ namespace EtgMultiplayer
         private void ApplyDrillParticipant(DrillRoomEvent value, DrillTransitionContext context)
         {
             if (value.Slot != (IsClient ? mySlot : 0) || value.Participant != participantId) return;
-            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController player = gm != null ? gm.PrimaryPlayer : null;
+            CameraController camera = gm != null ? gm.MainCameraController : null;
             bool restoring = value.Operation == DrillRoomOperation.ParticipantRestore;
             if (restoring)
             {
                 bool participating = (value.ParticipantState & DrillParticipantState.InTarget) != 0;
                 bool drilling = participating && (value.ChestFlags & DrillChestFlags.Locked) != 0;
-                if (!context.LocalParticipating && drilling)
-                    AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_loop_01", GameManager.Instance.gameObject);
-                player.WarpToPoint(new Vector2(value.PlayerX, value.PlayerY));
-                player.WarpFollowersToPlayer();
-                player.WarpCompanionsToPlayer();
+                if (!context.LocalParticipating && drilling && gm != null)
+                    AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_loop_01", gm.gameObject);
+                if (player != null)
+                {
+                    player.WarpToPoint(new Vector2(value.PlayerX, value.PlayerY));
+                    player.WarpFollowersToPlayer();
+                    player.WarpCompanionsToPlayer();
+                }
                 context.LocalParticipating = participating;
                 context.LocalEntered = true;
             }
             if (value.Operation == DrillRoomOperation.ParticipantEnter || value.Operation == DrillRoomOperation.ParticipantReturn)
             {
                 if (value.Operation == DrillRoomOperation.ParticipantEnter && localDowned) return;
-                if (value.Operation == DrillRoomOperation.ParticipantEnter && (IsClient || context.RemoteRequested))
+                if (value.Operation == DrillRoomOperation.ParticipantEnter && (IsClient || context.RemoteRequested) && gm != null)
                 {
-                    AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_start_01", GameManager.Instance.gameObject);
-                    AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_loop_01", GameManager.Instance.gameObject);
+                    AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_start_01", gm.gameObject);
+                    AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_loop_01", gm.gameObject);
                 }
                 if (value.Operation == DrillRoomOperation.ParticipantReturn && IsClient
-                    && context.Operation == DrillRoomOperation.Duplicate)
-                    AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_end_01", GameManager.Instance.gameObject);
-                player.WarpToPoint(new Vector2(value.PlayerX, value.PlayerY));
+                    && context.Operation == DrillRoomOperation.Duplicate && gm != null)
+                    AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_end_01", gm.gameObject);
+                if (player != null) player.WarpToPoint(new Vector2(value.PlayerX, value.PlayerY));
                 context.LocalParticipating = value.Operation == DrillRoomOperation.ParticipantEnter;
                 if (context.LocalParticipating) context.LocalEntered = true;
             }
-            if (value.Operation == DrillRoomOperation.ParticipantFollowers)
+            if (value.Operation == DrillRoomOperation.ParticipantFollowers && player != null)
             {
                 player.WarpFollowersToPlayer();
                 player.WarpCompanionsToPlayer();
@@ -246,28 +251,32 @@ namespace EtgMultiplayer
                 || restoring && (value.ParticipantState & DrillParticipantState.Shrink) != 0)
             {
                 context.LocalShrink = true;
-                player.SetInputOverride("shrinkage");
+                if (player != null) player.SetInputOverride("shrinkage");
             }
             if (value.Operation == DrillRoomOperation.ParticipantRelease
                 || restoring && (value.ParticipantState & DrillParticipantState.Shrink) == 0 && context.LocalShrink)
             {
                 context.LocalShrink = false;
-                player.ClearInputOverride("shrinkage");
+                if (player != null) player.ClearInputOverride("shrinkage");
             }
             if (value.Operation == DrillRoomOperation.ParticipantCameraHold
                 || restoring && (value.ParticipantState & DrillParticipantState.CameraHeld) != 0)
             {
                 context.LocalCameraHeld = true;
-                GameManager.Instance.MainCameraController.SetManualControl(true);
-                GameManager.Instance.MainCameraController.OverridePosition = player.CenterPosition;
+                if (camera != null)
+                {
+                    camera.SetManualControl(true);
+                    if (player != null) camera.OverridePosition = player.CenterPosition;
+                }
             }
             if (value.Operation == DrillRoomOperation.ParticipantCameraRelease
                 || restoring && (value.ParticipantState & DrillParticipantState.CameraHeld) == 0 && context.LocalCameraHeld)
             {
                 context.LocalCameraHeld = false;
-                GameManager.Instance.MainCameraController.SetManualControl(false, false);
+                if (camera != null) camera.SetManualControl(false, false);
             }
-            if (value.Operation == DrillRoomOperation.ParticipantFade)
+            if (value.Operation == DrillRoomOperation.ParticipantFade
+                && Pixelator.HasInstance && Pixelator.Instance != null)
                 Pixelator.Instance.FadeToColor(0.25f, Color.white, true, 0.125f);
         }
 

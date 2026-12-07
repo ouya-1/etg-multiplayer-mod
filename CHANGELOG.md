@@ -1,5 +1,18 @@
 # Changelog
 
+## [v0.392.3](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.392.3) (2026-12-07)
+
+- **修复 15 项三轮对抗审计实锤的 P0/P1 联机核心缺陷（#2194 / PR #2195）**：
+  - **四类持续伤害 Buff 归属与清理补齐（粘弹 / 流血 / 三愿 / 俄罗斯方块）**：补齐 10 处 Buff 生命周期归属追踪与切层/重连清理，避免客机重复触发或遗留悬空 Buff。
+  - **地面积液（Goop）客机写保护与导电递归守卫**：拦截客机弹丸误写本地液池并加固导电液递归边界。
+  - **无伤大师弹按玩家独立判定**：避免单个队友受伤错误影响全队无伤奖励。
+  - **宝箱状态重放防重入、电钻参与者过渡期空值防护及 Steam 网络桥卸载清理**：修复多项高危空引用、状态覆盖与后端切换残留问题。
+- **合入后三轮对抗复审 4 项回归收尾（#2194 / PR #2196）**：
+  - `GoopRecursiveElectrifyPostfix` 补齐 `goopTransformDepth` 深度守卫；
+  - `UninstallSteamBridge` 卸载时显式复位 `TransportKind.None`；
+  - `recordedBuffOwners` 补齐三级回退、`finalizer` 与 `ResetCombatSession` 清理；
+  - `ApplyDrillParticipant` 增加 `Pixelator.HasInstance && Pixelator.Instance != null` 防护。
+- **兼容性与验证**：协议兼容代保持 **`392`**（`wire=255`，原生网络桥 ABI 5 / `buildId=2026120301`，**与 `v0.392.0` / `v0.392.1` / `v0.392.2` 完全兼容互通**，不兼容 `v0.391.x`）。全量编译 0 错误，12 套核心离线回归与三包校验全部通过，并已完成隔离无头双端第一层同房实机战斗回归（16/16 Hook 挂载、4,202 帧稳态压测、双端 `CASTLEGEON` 同房真实开火 32 发、双端 0 条 Mod 异常）。
 ## [v0.392.2](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.392.2) (2026-12-07)
 
 - **一口气修复 7 项经过三轮对抗审查实锤的联机核心缺陷（#2191 / PR #2192）**：

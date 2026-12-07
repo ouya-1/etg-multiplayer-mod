@@ -1424,6 +1424,57 @@ namespace EtgMultiplayer
             BroadcastProjectilePacket(packet);
         }
 
+        private readonly List<uint> scratchPlainRemoveIds = new List<uint>(64);
+
+        private void RemoveHostProjectilesBatched(List<uint> ids)
+        {
+            if (ids == null || ids.Count == 0) return;
+            if (ids.Count == 1)
+            {
+                RemoveHostProjectile(ids[0]);
+                return;
+            }
+            scratchPlainRemoveIds.Clear();
+            for (int i = 0; i < ids.Count; i++)
+            {
+                uint id = ids[i];
+                NetworkProjectile state;
+                if (!hostProjectiles.TryGetValue(id, out state)) continue;
+                bool hasSpecial = state.terminalEffects != 0 || state.terminalCollision != null || state.terminalExplosion != null;
+                if (hasSpecial)
+                {
+                    RemoveHostProjectile(id);
+                    continue;
+                }
+                RetireHostProjectileReflection(state.projectile);
+                RemoveMineFlayerTrailCapture(id);
+                if (!ReferenceEquals(state.projectile, null)) hostProjectileIds.Remove(state.projectile);
+                hostProjectiles.Remove(id);
+                ForgetMeduziProjectileVisual(id);
+                ReturnHostNetworkProjectile(state);
+                scratchPlainRemoveIds.Add(id);
+                if (scratchPlainRemoveIds.Count == 64) FlushPlainProjectileRemoves();
+            }
+            if (scratchPlainRemoveIds.Count > 0) FlushPlainProjectileRemoves();
+        }
+
+        private void FlushPlainProjectileRemoves()
+        {
+            int count = scratchPlainRemoveIds.Count;
+            if (count <= 0) return;
+            int length = 8 + count * 4;
+            byte[] packet = count == 1 ? projectileRemovePacket : new byte[length];
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
+            packet[4] = MsgProjectileRemove;
+            packet[5] = 0;
+            packet[6] = (byte)count;
+            packet[7] = 0;
+            for (int i = 0; i < count; i++)
+                ProjectileWire.WriteUInt32(packet, 8 + i * 4, scratchPlainRemoveIds[i]);
+            scratchPlainRemoveIds.Clear();
+            BroadcastProjectilePacket(packet);
+        }
+
         internal const int HostProjectileDensityMidThreshold = 60;
         internal const int HostProjectileDensityHighThreshold = 140;
         internal const float HostProjectileBaseMinInterval = 0.0329f;
@@ -1696,7 +1747,7 @@ namespace EtgMultiplayer
                         live.Add(entry.Value);
                     }
                 }
-                foreach (uint id in removed) RemoveHostProjectile(id);
+                RemoveHostProjectilesBatched(removed);
                 // #246：本采样 tick 只取一次源时刻，该 tick 的所有分包共用（plan B.3）。
                 if (live.Count > 0)
                 {
@@ -2633,11 +2684,14 @@ namespace EtgMultiplayer
                     ApplyPreparedHide(state, projectile, go);
                     return true;
                 }
+                int replicaIgnoreMask = CollisionMask.LayerToMask(
+                    CollisionLayer.HighObstacle, CollisionLayer.LowObstacle, CollisionLayer.EnemyCollider, CollisionLayer.EnemyHitBox);
+                if (!projectile.collidesWithPlayer)
+                    replicaIgnoreMask |= CollisionMask.LayerToMask(CollisionLayer.PlayerHitBox);
+                AddTrackedCollisionLayerIgnoreOverride(projectile, replicaIgnoreMask);
                 projectile.UpdateCollisionMask();
                 projectile.specRigidbody.enabled = true;
                 projectile.specRigidbody.CollideWithTileMap = false;
-                AddTrackedCollisionLayerIgnoreOverride(projectile, CollisionMask.LayerToMask(
-                    CollisionLayer.HighObstacle, CollisionLayer.LowObstacle, CollisionLayer.EnemyCollider, CollisionLayer.EnemyHitBox));
                 projectile.specRigidbody.Reinitialize();
                 ApplyProjectileVisual(state);
                 if (auditNoReplicaRigidbody)
@@ -3571,11 +3625,14 @@ namespace EtgMultiplayer
             // F4 恢复顺序（P2 pin）：collider/rb -> 掩码/Reinitialize -> renderer -> projectile.enabled 最后。
             RestorePreparedHideColliders(hide);
             projectile.collidesWithPlayer = (state.flags & 2) != 0;
+            int commitIgnoreMask = CollisionMask.LayerToMask(
+                CollisionLayer.HighObstacle, CollisionLayer.LowObstacle, CollisionLayer.EnemyCollider,
+                CollisionLayer.EnemyHitBox);
+            if (!projectile.collidesWithPlayer)
+                commitIgnoreMask |= CollisionMask.LayerToMask(CollisionLayer.PlayerHitBox);
+            AddTrackedCollisionLayerIgnoreOverride(projectile, commitIgnoreMask);
             projectile.UpdateCollisionMask();
             projectile.specRigidbody.CollideWithTileMap = false;
-            AddTrackedCollisionLayerIgnoreOverride(projectile, CollisionMask.LayerToMask(
-                CollisionLayer.HighObstacle, CollisionLayer.LowObstacle, CollisionLayer.EnemyCollider,
-                CollisionLayer.EnemyHitBox));
             projectile.specRigidbody.Velocity = initialVelocity;
             projectile.specRigidbody.Reinitialize();
             RestorePreparedHideRenderers(hide);
@@ -3644,7 +3701,6 @@ namespace EtgMultiplayer
                 projectile.specRigidbody.Velocity = Vector2.zero;
             }
             projectile.collidesWithPlayer = false;
-            projectile.UpdateCollisionMask();
             projectile.enabled = false;
         }
 
