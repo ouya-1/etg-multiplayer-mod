@@ -3130,7 +3130,6 @@ namespace EtgMultiplayer
             remoteProjectiles.Clear();
             remoteProjectileIds.Clear();
             ClearMeduziProjectileVisuals();
-            ClearPooledProjectileState();
             hostProjectiles.Clear();
             hostProjectileIds.Clear();
             retiredHostProjectileStates.Clear();
@@ -3147,6 +3146,7 @@ namespace EtgMultiplayer
             if (removedProjectileIds.Count > 1024) removedProjectileIds = new HashSet<uint>();
             else removedProjectileIds.Clear();
             ClearBirthGroupState();
+            ClearPooledProjectileState();
             lateCreateProjectileIds.Clear();
             lateCreateProjectileOrder.Clear();
             projectileTombstoneSkips = 0;
