@@ -364,11 +364,30 @@ namespace EtgMultiplayer
         {
             GameStatsManager manager = GameStatsManager.HasInstance ? GameStatsManager.Instance : null;
             if (manager == null) return false;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            bool altCostume = grantAltCostume
+                || (primary != null && primary.characterIdentity == PlayableCharacters.CoopCultist && primary.IsUsingAlternateCostume);
             manager.SetFlag(GungeonFlags.COOP_PAST_REACHED, true);
             manager.SetFlag(GungeonFlags.ITEMSPECIFIC_SUNLIGHT_SPEAR_UNLOCK, true);
             manager.SetCharacterSpecificFlag(PlayableCharacters.CoopCultist, CharacterSpecificGungeonFlags.KILLED_PAST, true);
-            if (grantAltCostume)
+            if (altCostume)
+            {
                 manager.SetCharacterSpecificFlag(PlayableCharacters.CoopCultist, CharacterSpecificGungeonFlags.KILLED_PAST_ALTERNATE_COSTUME, true);
+                if (primary != null && primary.characterIdentity == PlayableCharacters.CoopCultist && primary.IsUsingAlternateCostume)
+                    manager.SetFlag(GungeonFlags.ITEMSPECIFIC_ALTERNATE_GUNS_UNLOCKED, true);
+            }
+            if (manager.m_characterStats != null)
+            {
+                GameStats cultistStats;
+                if (!manager.m_characterStats.TryGetValue(PlayableCharacters.CoopCultist, out cultistStats) || cultistStats == null)
+                {
+                    cultistStats = new GameStats();
+                    manager.m_characterStats[PlayableCharacters.CoopCultist] = cultistStats;
+                }
+                cultistStats.SetFlag(CharacterSpecificGungeonFlags.KILLED_PAST, true);
+                if (altCostume)
+                    cultistStats.SetFlag(CharacterSpecificGungeonFlags.KILLED_PAST_ALTERNATE_COSTUME, true);
+            }
             return GameStatsManager.Save();
         }
 

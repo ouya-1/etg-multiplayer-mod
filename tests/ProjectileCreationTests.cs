@@ -139,7 +139,7 @@ public static class BraveTime { public static float DeltaTime = 1f / 60; }
 public enum CoreDamageTypes { None, Poison }
 public static class CollisionLayer
 {
-    public const int HighObstacle = 1, LowObstacle = 2, EnemyCollider = 3, EnemyHitBox = 4;
+    public const int HighObstacle = 1, LowObstacle = 2, EnemyCollider = 3, EnemyHitBox = 4, PlayerHitBox = 5;
 }
 public static class CollisionMask
 {

@@ -88,6 +88,7 @@ public class DeadlyDeadlyGoopManager
     [MethodImpl(MethodImplOptions.NoInlining)] public static void DelayedClearGoopsInRadius() { writes++; }
     [MethodImpl(MethodImplOptions.NoInlining)] public static void ForceClearGoopsInCell() { writes++; }
     [MethodImpl(MethodImplOptions.NoInlining)] public void IgniteCell() { writes++; }
+    [MethodImpl(MethodImplOptions.NoInlining)] public void ProcessProjectile() { writes++; }
     [MethodImpl(MethodImplOptions.NoInlining)]
     public void AddGoopedPosition(IntVector2 point, float duration, bool splash, int source, int frame) { writes++; }
     [MethodImpl(MethodImplOptions.NoInlining)] public void RemoveGoopedPosition(IntVector2 point) { writes++; }
@@ -163,7 +164,7 @@ namespace EtgMultiplayer
             plugin.InstallGoopAuthorityHooks(harmony);
             DeadlyDeadlyGoopManager manager = new DeadlyDeadlyGoopManager();
             MethodInfo[] methods = typeof(DeadlyDeadlyGoopManager).GetMethods(BindingFlags.DeclaredOnly | BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public);
-            Check(methods.Length == 17 && plugin.goopCellHookFailures == 0, "BUG04 all seventeen write hooks installed");
+            Check(methods.Length == 18 && plugin.goopCellHookFailures == 0, "BUG04 all eighteen write hooks installed");
             for (int mode = 0; mode < 5; mode++)
             {
                 plugin.IsClient = mode != 3;
@@ -178,7 +179,7 @@ namespace EtgMultiplayer
                     for (int index = 0; index < parameters.Length; index++) arguments[index] = Activator.CreateInstance(parameters[index].ParameterType);
                     method.Invoke(manager, arguments);
                 }
-                Check(DeadlyDeadlyGoopManager.writes == (mode == 0 ? 0 : 17), "BUG04 writes mode " + mode);
+                Check(DeadlyDeadlyGoopManager.writes == (mode == 0 ? 0 : 18), "BUG04 writes mode " + mode);
             }
             Instance = null;
             Check(GoopClientWritePrefix(), "BUG04 offline no plugin allowed");
