@@ -2920,7 +2920,7 @@ namespace EtgMultiplayer
             float deadline = Time.unscaledTime + 6f;
             bool arrived = false;
             bool completed = false;
-            while ((arrived || Time.unscaledTime < deadline) && generation == activeItemAnswerGeneration
+            while (Time.unscaledTime < deadline && generation == activeItemAnswerGeneration
                 && TryPeerBySlot(slot, out owner) && owner.incarnationId == incarnation)
             {
                 Dictionary<uint, ActiveItemAnswer> answers;
@@ -2929,7 +2929,12 @@ namespace EtgMultiplayer
                 if (!arrived && TryCoopPosition(slot, out at) && at != Vector2.zero)
                 {
                     RoomHandler now = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(at.ToIntVector2());
-                    if (now == to) arrived = true;
+                    if (now == to)
+                    {
+                        arrived = true;
+                        float ackDeadline = Time.unscaledTime + 3f;
+                        if (ackDeadline > deadline) deadline = ackDeadline;
+                    }
                 }
                 if (arrived && activeItemAnswers.TryGetValue(incarnation, out answers)
                     && answers.TryGetValue(ordinal, out answer) && answer.ownerAcked)

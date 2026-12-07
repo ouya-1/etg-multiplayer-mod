@@ -399,6 +399,8 @@ namespace EtgMultiplayer
         private const byte MonsterBallReleaseTrapAction = 0xBC;
         private const byte SupplyDropTrapAction = 0xBB;
         private const byte MirrorInteractTrapAction = 0xBA;
+        private const byte ClientBleedStatusTrapAction = 0xB9;
+        private const byte ClientCheeseStatusTrapAction = 0xB8;
         private int remoteMimicPassiveTrackedFloor = int.MinValue;
         private bool remoteMimicRingHeldOnFloor;
         private bool remoteMimicToothHeldOnFloor;
@@ -452,6 +454,9 @@ namespace EtgMultiplayer
         private int clientStatusEffectFloor = int.MinValue;
         private readonly Dictionary<int, float> clientCharmStatusLastSentAt = new Dictionary<int, float>();
         private readonly Dictionary<int, float> clientSpeedStatusLastSentAt = new Dictionary<int, float>();
+        private readonly Dictionary<int, float> clientBleedStatusLastSentAt = new Dictionary<int, float>();
+        private readonly Dictionary<int, float> clientCheeseStatusLastSentAt = new Dictionary<int, float>();
+        private float clientEmergencyCrateNextSentAt;
         private int clientBeamTransmogFloor = int.MinValue;
         private readonly HashSet<int> clientBeamTransmogSentEnemies = new HashSet<int>();
         private int clientOnKillSynergyFloor = int.MinValue;
@@ -945,6 +950,7 @@ namespace EtgMultiplayer
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyBlackRevolverRedirectTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyClientCharmStatusTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyClientSpeedStatusTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyClientBleedCheeseStatusTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyClientBeamTransmogTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyDejamEnemyTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyKatanaChainExplosionTrapPrefix"));
@@ -1552,6 +1558,15 @@ namespace EtgMultiplayer
                 harmony.Patch(instantAllMove,
                     prefix: new HarmonyMethod(hooks, "ClientInstantAllBulletClearPrefix"),
                     finalizer: new HarmonyMethod(hooks, "ClientBulletClearScopeFinalizer"));
+            }
+            MethodInfo activeShieldPrevent = AccessTools.Method(
+                typeof(ActiveShieldItem),
+                "PreventBulletCollisions");
+            if (activeShieldPrevent != null)
+            {
+                harmony.Patch(activeShieldPrevent,
+                    prefix: new HarmonyMethod(hooks, "ClientActiveShieldBulletClearPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientActiveShieldBulletClearFinalizer"));
             }
             MethodInfo createRemoteProjCore = AccessTools.Method(
                 hooks,
@@ -3156,6 +3171,9 @@ namespace EtgMultiplayer
             clientStatusEffectFloor = int.MinValue;
             clientCharmStatusLastSentAt.Clear();
             clientSpeedStatusLastSentAt.Clear();
+            clientBleedStatusLastSentAt.Clear();
+            clientCheeseStatusLastSentAt.Clear();
+            clientEmergencyCrateNextSentAt = 0f;
             clientBeamTransmogFloor = int.MinValue;
             clientBeamTransmogSentEnemies.Clear();
             clientOnKillSynergyFloor = int.MinValue;
@@ -3773,6 +3791,7 @@ namespace EtgMultiplayer
             Vector2 pos = __instance.transform.position;
             if (IsFinite(pos.x) && IsFinite(pos.y))
             {
+                plugin.localClientMirrorCursePending.Add(__instance);
                 int id = EnvironmentId(EnvironmentChest, __instance.ChestSprite != null ? (Component)__instance.ChestSprite : (Component)__instance);
                 plugin.SendCustomEnvironmentTrapRequest(id, pos, MirrorInteractTrapAction);
             }
@@ -3813,7 +3832,13 @@ namespace EtgMultiplayer
             {
                 if (gm.Dungeon != null && gm.Dungeon.data != null)
                     __instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(best, gm.Dungeon), best.transform);
-                try { best.Interact(opener); } catch (Exception e) { __instance.LogBoth("Mirror interact apply failed: " + e.Message); }
+                __instance.remoteClientMirrorShatters.Add(best);
+                try { best.Interact(opener); }
+                catch (Exception e)
+                {
+                    __instance.remoteClientMirrorShatters.Remove(best);
+                    __instance.LogBoth("Mirror interact apply failed: " + e.Message);
+                }
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;
@@ -3838,6 +3863,8 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private const int EmergencyCrateTrapSentinelId = 0x20000;
+
         private static bool ClientSpawnEmergencyCratePrefix(PlayerController __instance, GenericLootTable overrideTable, ref IntVector2 __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -3846,9 +3873,11 @@ namespace EtgMultiplayer
                 return true;
             }
             Vector2 pos = __instance.CenterPosition;
-            if (IsFinite(pos.x) && IsFinite(pos.y))
+            float now = Time.unscaledTime;
+            if (IsFinite(pos.x) && IsFinite(pos.y) && now >= plugin.clientEmergencyCrateNextSentAt)
             {
-                plugin.SendCustomEnvironmentTrapRequest(0, pos, SupplyDropTrapAction);
+                plugin.clientEmergencyCrateNextSentAt = now + 3f;
+                plugin.SendCustomEnvironmentTrapRequest(EmergencyCrateTrapSentinelId, pos, SupplyDropTrapAction);
             }
             __result = __instance.CenterPosition.ToIntVector2(VectorConversions.Floor);
             return false;
@@ -4807,9 +4836,10 @@ namespace EtgMultiplayer
             __instance.replayingTrap = true;
             try
             {
-                if (action == 1 && (chest.IsLocked || chest.IsLockBroken))
+                if (action == 1 && (chest.IsLocked || chest.IsLockBroken || chest.IsSealed))
                 {
                     if (chest.IsLockBroken) chest.IsLockBroken = false;
+                    if (chest.IsSealed) chest.IsSealed = false;
                     chest.ForceUnlock();
                 }
                 else if (action == 2 && !chest.IsLockBroken)
@@ -11248,6 +11278,8 @@ namespace EtgMultiplayer
                 plugin.clientStatusEffectFloor = plugin.myFloor;
                 plugin.clientCharmStatusLastSentAt.Clear();
                 plugin.clientSpeedStatusLastSentAt.Clear();
+                plugin.clientBleedStatusLastSentAt.Clear();
+                plugin.clientCheeseStatusLastSentAt.Clear();
             }
             int enemyId = 0;
             EnemyState enemy;
@@ -11296,7 +11328,106 @@ namespace EtgMultiplayer
                         plugin.SendCustomEnvironmentTrapRequest(packed, actor.CenterPosition, ClientSpeedStatusTrapAction);
                     }
                 }
+                return;
             }
+            GameActorBleedEffect bleed = __0 as GameActorBleedEffect;
+            if (bleed != null)
+            {
+                if (cachedStandardBleedEffect == null) cachedStandardBleedEffect = bleed;
+                float lastBleedAt;
+                if (!plugin.clientBleedStatusLastSentAt.TryGetValue(enemyId, out lastBleedAt)) lastBleedAt = -999f;
+                if (now - lastBleedAt >= 0.25f)
+                {
+                    plugin.clientBleedStatusLastSentAt[enemyId] = now;
+                    plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, ClientBleedStatusTrapAction);
+                }
+                return;
+            }
+            GameActorCheeseEffect cheese = __0 as GameActorCheeseEffect;
+            if (cheese != null)
+            {
+                if (cachedStandardCheeseEffect == null) cachedStandardCheeseEffect = cheese;
+                float lastCheeseAt;
+                if (!plugin.clientCheeseStatusLastSentAt.TryGetValue(enemyId, out lastCheeseAt)) lastCheeseAt = -999f;
+                if (now - lastCheeseAt >= 0.25f)
+                {
+                    plugin.clientCheeseStatusLastSentAt[enemyId] = now;
+                    plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, ClientCheeseStatusTrapAction);
+                }
+            }
+        }
+
+        private static GameActorBleedEffect cachedStandardBleedEffect;
+        private static GameActorCheeseEffect cachedStandardCheeseEffect;
+
+        private static GameActorBleedEffect ResolveStandardBleedEffect()
+        {
+            if (cachedStandardBleedEffect != null) return cachedStandardBleedEffect;
+            PickupObjectDatabase db = PickupObjectDatabase.Instance;
+            if (db != null)
+            {
+                for (int i = 0; i < db.Objects.Count; i++)
+                {
+                    Gun gun = db.Objects[i] as Gun;
+                    if (gun != null && gun.DefaultModule != null && gun.DefaultModule.projectiles != null)
+                    {
+                        for (int p = 0; p < gun.DefaultModule.projectiles.Count; p++)
+                        {
+                            Projectile proj = gun.DefaultModule.projectiles[p];
+                            if (proj != null && proj.AppliesBleed && proj.bleedEffect != null)
+                            {
+                                cachedStandardBleedEffect = proj.bleedEffect;
+                                return cachedStandardBleedEffect;
+                            }
+                        }
+                    }
+                }
+            }
+            return null;
+        }
+
+        private static GameActorCheeseEffect ResolveStandardCheeseEffect()
+        {
+            if (cachedStandardCheeseEffect != null) return cachedStandardCheeseEffect;
+            Gun elimentaler = PickupObjectDatabase.GetById(626) as Gun;
+            if (elimentaler != null && elimentaler.DefaultModule != null
+                && elimentaler.DefaultModule.projectiles != null
+                && elimentaler.DefaultModule.projectiles.Count > 0
+                && elimentaler.DefaultModule.projectiles[0] != null)
+            {
+                cachedStandardCheeseEffect = elimentaler.DefaultModule.projectiles[0].cheeseEffect;
+            }
+            return cachedStandardCheeseEffect;
+        }
+
+        private static bool ApplyClientBleedCheeseStatusTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || __instance.IsClient || !__instance.hosting || !__instance.sessionStarted
+                || (direction != ClientBleedStatusTrapAction && direction != ClientCheeseStatusTrapAction)
+                || id <= 0)
+            {
+                return true;
+            }
+            Peer remote;
+            EnemyState state;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || !__instance.enemyStates.TryGetValue(id, out state) || state == null
+                || state.floor != __instance.hostFloorCounter || state.actor == null
+                || !state.actor.IsNormalEnemy || state.actor.IsHarmlessEnemy
+                || state.actor.healthHaver == null || state.actor.healthHaver.IsDead
+                || ((Vector2)remote.netPos - (Vector2)state.actor.CenterPosition).sqrMagnitude > 4096f)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            GameActorEffect effect = direction == ClientBleedStatusTrapAction
+                ? (GameActorEffect)ResolveStandardBleedEffect()
+                : (GameActorEffect)ResolveStandardCheeseEffect();
+            if (effect != null) state.actor.ApplyEffect(effect);
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
         }
 
         private static bool ApplyClientCharmStatusTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
@@ -11936,6 +12067,30 @@ namespace EtgMultiplayer
             {
                 clientAuthoritativeBulletClearDepth++;
                 __state = true;
+            }
+        }
+
+        private static int clientActiveShieldClearDepth;
+
+        private static void ClientActiveShieldBulletClearPrefix(ActiveShieldItem __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (primary != null && __instance.LastOwner == primary
+                && !primary.HasActiveBonusSynergy(CustomSynergyType.MIRROR_SHIELD))
+            {
+                clientAuthoritativeBulletClearDepth++;
+                clientActiveShieldClearDepth++;
+            }
+        }
+
+        private static void ClientActiveShieldBulletClearFinalizer()
+        {
+            if (clientActiveShieldClearDepth > 0)
+            {
+                clientActiveShieldClearDepth--;
+                if (clientAuthoritativeBulletClearDepth > 0) clientAuthoritativeBulletClearDepth--;
             }
         }
 

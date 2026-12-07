@@ -853,7 +853,16 @@ namespace EtgMultiplayer
                 new Type[] { typeof(IntVector2) });
             if (freezeCell != null)
             {
-                harmony.Patch(freezeCell, postfix: new HarmonyMethod(GetType().GetMethod("GoopFreezeCellPostfix")));
+                harmony.Patch(freezeCell,
+                    prefix: new HarmonyMethod(GetType().GetMethod("GoopFreezeCellPrefix")),
+                    postfix: new HarmonyMethod(GetType().GetMethod("GoopFreezeCellPostfix")));
+            }
+            MethodInfo goopLateUpdate = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "LateUpdate",
+                Type.EmptyTypes);
+            if (goopLateUpdate != null)
+            {
+                harmony.Patch(goopLateUpdate,
+                    prefix: new HarmonyMethod(GetType().GetMethod("GoopClientLateUpdatePrefix")));
             }
             // #254: the four per-cell native entries and the nesting depths that keep them from being
             // stamped twice.  Installed as prefix/postfix pairs; a missing target is counted
@@ -1089,20 +1098,64 @@ namespace EtgMultiplayer
             if (!GoopPublishAllowed(plugin, __instance)) return;
             if (plugin.goopPrimitiveDepth > 0 || plugin.goopTransformDepth > 0) return;
             if (__instance.goopDefinition == null || !__instance.goopDefinition.CanBeElectrified) return;
+            DeadlyDeadlyGoopManager.GoopPositionData data;
+            if (__instance.m_goopedCells == null || !__instance.m_goopedCells.TryGetValue(__0, out data)
+                || data == null || data.IsFrozen || data.remainingLifespan < __instance.goopDefinition.fadePeriod)
+            {
+                return;
+            }
             float cx = (__0.x + 0.5f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
             float cy = (__0.y + 0.5f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
             GoopRecord(plugin, __instance, GoopWire.OpElectrifyCircle, cx, cy, 0.5f, 0f, 0f, -1, false);
         }
 
-        public static void GoopFreezeCellPostfix(DeadlyDeadlyGoopManager __instance, IntVector2 __0)
+        public static void GoopClientLateUpdatePrefix(DeadlyDeadlyGoopManager __instance)
         {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted
+                || plugin.applyingNetworkGoop || plugin.goopNativeInstalling
+                || __instance == null || __instance.goopDefinition == null
+                || __instance.m_goopedCells == null || __instance.m_goopedCells.Count == 0)
+            {
+                return;
+            }
+            float floor = __instance.goopDefinition.fadePeriod + BraveTime.DeltaTime + 0.05f;
+            foreach (DeadlyDeadlyGoopManager.GoopPositionData data in __instance.m_goopedCells.Values)
+            {
+                if (data != null && data.remainingLifespan > 0f && data.remainingLifespan < floor)
+                {
+                    data.remainingLifespan = floor;
+                }
+            }
+        }
+
+        public static void GoopFreezeCellPrefix(DeadlyDeadlyGoopManager __instance, IntVector2 __0, out bool __state)
+        {
+            __state = false;
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
             if (plugin.goopPrimitiveDepth > 0 || plugin.goopTransformDepth > 0) return;
             if (__instance.goopDefinition == null || !__instance.goopDefinition.CanBeFrozen) return;
-            float cx = (__0.x + 0.5f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
-            float cy = (__0.y + 0.5f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
-            GoopRecord(plugin, __instance, GoopWire.OpFreezeCircle, cx, cy, 0.5f, 0f, 0f, -1, false);
+            DeadlyDeadlyGoopManager.GoopPositionData data;
+            if (__instance.m_goopedCells != null
+                && __instance.m_goopedCells.TryGetValue(__0, out data)
+                && data != null && !data.IsFrozen)
+            {
+                __state = true;
+            }
+        }
+
+        public static void GoopFreezeCellPostfix(DeadlyDeadlyGoopManager __instance, IntVector2 __0, bool __state)
+        {
+            if (!__state) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!GoopPublishAllowed(plugin, __instance)) return;
+            if (plugin.goopPrimitiveDepth > 0 || plugin.goopTransformDepth > 0) return;
+            if (__instance.goopDefinition == null || !__instance.goopDefinition.CanBeFrozen) return;
+            float cx = (__0.x + 0.125f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
+            float cy = (__0.y + 0.125f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
+            GoopRecord(plugin, __instance, GoopWire.OpFreezeCircle, cx, cy,
+                DeadlyDeadlyGoopManager.GOOP_GRID_SIZE * 0.9f, 0f, 0f, -1, false);
         }
 
         public static void GoopEffectPostfix()

@@ -873,6 +873,8 @@ namespace EtgMultiplayer
                     }
                 }
             }
+            actor.CanTargetPlayers = (flags & StatusCharmBit) == 0;
+            if ((flags & EnemyDeathProfiles.StatusFrozen) == 0 && actor.IsFrozen) actor.IsFrozen = false;
             SyncMirrorOverrideMaterial(actor);
             BossChildren children;
             if (!actor.OverrideColorOverridden && bossChildren.TryGetValue(id, out children))

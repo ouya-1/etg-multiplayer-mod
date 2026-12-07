@@ -382,11 +382,19 @@ namespace EtgMultiplayer
 
         private void ClearChestRevival()
         {
-            if (chestRevival != null)
+            IEnumerator routine = chestRevival;
+            if (routine == null) return;
+            try
             {
-                IEnumerator routine = chestRevival;
                 StopCoroutine(routine);
-                ((IDisposable)routine).Dispose();
+                IDisposable disposable = routine as IDisposable;
+                if (disposable != null) disposable.Dispose();
+            }
+            finally
+            {
+                chestRevival = null;
+                chestNativeRevival = null;
+                chestRevivingPlayer = null;
             }
         }
     }

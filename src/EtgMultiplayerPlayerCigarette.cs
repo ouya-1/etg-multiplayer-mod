@@ -16,7 +16,7 @@ namespace EtgMultiplayer
             internal GameObject Root;
             internal ParticleSystem Smoke;
             internal ushort Previous;
-            internal bool Sent;
+            internal bool Sent, HadParticles;
         }
 
         private sealed class CigaretteView
@@ -80,22 +80,26 @@ namespace EtgMultiplayer
                 frame.Color = sprite.color; frame.Height = sprite.HeightOffGround;
                 frame.Clip = clip == null ? ushort.MaxValue : (ushort)animator.GetClipIdByName(clip.name);
                 frame.AnimationFrame = clip == null ? (ushort)0 : (ushort)animator.CurrentFrame;
-                Material material = sprite.renderer.sharedMaterial;
-                Material[] materials = sprite.Collection.inst.materialInsts;
-                int materialIndex = Array.IndexOf(materials, material);
+                Material material = sprite.renderer != null ? sprite.renderer.sharedMaterial : null;
+                Material[] materials = sprite.Collection != null && sprite.Collection.inst != null
+                    ? sprite.Collection.inst.materialInsts : null;
+                int materialIndex = materials != null && material != null ? Array.IndexOf(materials, material) : -1;
                 if (materialIndex < 0 && materials != null && material != null)
                 {
                     Texture targetTex = material.mainTexture;
                     for (int m = 0; m < materials.Length; m++)
                         if (materials[m] != null && materials[m].mainTexture == targetTex) { materialIndex = m; break; }
                 }
-                frame.Material = (ushort)materialIndex;
-                frame.RenderQueue = material.renderQueue;
-                frame.TextureScale = material.mainTextureScale; frame.TextureOffset = material.mainTextureOffset;
-                if (material.shader.name == PlayerCigaretteWire.PitfallShader)
+                frame.Material = materialIndex < 0 ? (ushort)0 : (ushort)materialIndex;
+                if (material != null)
                 {
-                    frame.Flags |= PlayerCigaretteWire.Pitfall;
-                    frame.OverrideColor = material.GetColor("_OverrideColor");
+                    frame.RenderQueue = material.renderQueue;
+                    frame.TextureScale = material.mainTextureScale; frame.TextureOffset = material.mainTextureOffset;
+                    if (material.shader != null && material.shader.name == PlayerCigaretteWire.PitfallShader)
+                    {
+                        frame.Flags |= PlayerCigaretteWire.Pitfall;
+                        frame.OverrideColor = material.GetColor("_OverrideColor");
+                    }
                 }
             }
             ParticleSystem smoke = source.Smoke;
@@ -142,13 +146,14 @@ namespace EtgMultiplayer
                 ushort lifecycle = (ushort)(frame.Flags & PlayerCigaretteWire.Lifecycle);
                 bool changed = !source.Sent || source.Previous != lifecycle;
                 bool hasParticles = frame.Particles != null && frame.Particles.Length > 0;
+                bool clearedParticles = source.HadParticles && !hasParticles;
                 bool rootActive = (lifecycle & PlayerCigaretteWire.RootVisible) != 0;
-                if (changed || hasParticles || rootActive)
+                if (changed || hasParticles || clearedParticles || rootActive)
                 {
                     foreach (byte[] packet in PlayerCigaretteWire.Encode(frame, ProtocolRevision, changed))
                         if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
                 }
-                source.Previous = lifecycle; source.Sent = true;
+                source.Previous = lifecycle; source.Sent = true; source.HadParticles = hasParticles;
                 if ((lifecycle & (PlayerCigaretteWire.RootAlive | PlayerCigaretteWire.SmokeAlive)) == 0) cigaretteSources.RemoveAt(index);
             }
         }

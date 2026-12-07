@@ -136,7 +136,8 @@ namespace EtgMultiplayer
         // 0.392.1 = 修复自绘全队战绩结算面板期间系统鼠标指针被原版 GameCursorController 每帧隐藏导致看不到鼠标的问题（compat 392 / wire 255 不变）。
         // 0.392.2 = #2191 修复三轮对抗审查实锤的 7 项池化/协议/复活/同步缺陷及 2 项弹丸池清理收尾微修（compat 392 / wire 255 不变）。
         // 0.392.4 = #2197（12 项 P1）+#2200（11 项 P2）共 23 项联机稳定性/视觉同步/HUD 与收尾顺序修复，并通过隔离无头双端第一层实机战斗全验（compat 392 / wire 255 不变）。
-        public const string PluginVersion = "0.392.4";
+        // 0.392.5 = #2202（2 项 P0 + 19 项 P1 + 复审与实机热修）+#2205（16 项 P2）共 37 项联机漏洞与体验修复，并通过隔离无头双端第一层实机战斗全验（compat 392 / wire 255 不变）。
+        public const string PluginVersion = "0.392.5";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -9717,6 +9718,7 @@ namespace EtgMultiplayer
         private void ResetLocalSessionState()
         {
             stateCoalescer.Clear();
+            personalGunSelectSources.Clear();
             RetireSessionRecovery();
             ClearHostChestCarries();
             CloseCrestConversation(crestConversation);

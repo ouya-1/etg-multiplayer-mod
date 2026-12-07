@@ -66,6 +66,11 @@ namespace EtgMultiplayer
             __state = null;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return true;
+            if (plugin.sessionStarted && __0 != null)
+            {
+                PlayerController toucher = __0.GetComponent<PlayerController>();
+                if (toucher != null && toucher.IsGhost) return false;
+            }
             if (plugin.IsClient && plugin.sessionStarted)
                 for (int index = 0; index < plugin.pressureDoorTerminals.Count; index++)
                     if (plugin.pressureDoorTerminals[index].applied

@@ -683,8 +683,9 @@ namespace EtgMultiplayer
                 if (sessionStarted && mySlot > 0 && enemy.floor == myFloor && localPlayerDamage
                     && IsFinite(damage) && (damage > 0f || (damage == 0f && nativePlayerDamageFlags == 0x3C)))
                 {
-                    if ((nativePlayerDamageFlags == 0 || ((nativePlayerDamageFlags == EnemyHitNativePlayerSword
-                            || nativePlayerDamageFlags == EnemyHitInstantSingle) && source == "primaryplayer"))
+                    if ((nativePlayerDamageFlags == 0 || nativePlayerDamageFlags == EnemyHitNativePlayerSword
+                            || nativePlayerDamageFlags == EnemyHitInstantSingle)
+                        && (source == "primaryplayer" || source == "secondaryplayer")
                         && health.IsBoss && GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null)
                         damage *= GameManager.Instance.PrimaryPlayer.stats.GetStatValue(PlayerStats.StatType.DamageToBosses);
                     QueueEnemyHit(id, enemy, damage, direction, damageTypes, category, ignoreFrames, collider, ignoreCaps,

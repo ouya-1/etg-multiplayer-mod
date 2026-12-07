@@ -469,16 +469,19 @@ namespace EtgMultiplayer
                 if (ending && entry.ended) continue;
                 if (ending)
                 {
-                    entry.endHeader = new byte[PlayerShotHeaderSize];
+                    if (entry.endHeader == null || entry.endHeader.Length != PlayerShotHeaderSize)
+                        entry.endHeader = new byte[PlayerShotHeaderSize];
                     Array.Copy(packet, 0, entry.endHeader, 0, PlayerShotHeaderSize);
                     entry.ended = true;
                     entry.replayUntil = Time.unscaledTime;
                 }
                 else
                 {
-                    entry.header = new byte[PlayerShotHeaderSize];
+                    if (entry.header == null || entry.header.Length != PlayerShotHeaderSize)
+                        entry.header = new byte[PlayerShotHeaderSize];
                     Array.Copy(packet, 0, entry.header, 0, PlayerShotHeaderSize);
-                    entry.record = new byte[PlayerShotRecordSize];
+                    if (entry.record == null || entry.record.Length != PlayerShotRecordSize)
+                        entry.record = new byte[PlayerShotRecordSize];
                     Array.Copy(packet, offset, entry.record, 0, PlayerShotRecordSize);
                     entry.observedAt = observedAt;
                     entry.version++;

@@ -697,12 +697,12 @@ namespace EtgMultiplayer
                         handle.Material.SetFloat("_EmissivePower", frame.Header.Emission);
                     Color32 tint = new Color32(frame.Header.TintR, frame.Header.TintG,
                         frame.Header.TintB, frame.Header.TintA);
-                    if ((frame.Header.Flags & CompatBeamMeshWire.FlagOverrideColor) != 0
-                        && handle.Material.HasProperty("_OverrideColor"))
-                        handle.Material.SetColor("_OverrideColor", tint);
-                    if ((frame.Header.Flags & CompatBeamMeshWire.FlagTintColor) != 0
-                        && handle.Material.HasProperty("_TintColor"))
-                        handle.Material.SetColor("_TintColor", tint);
+                    if (handle.Material.HasProperty("_OverrideColor"))
+                        handle.Material.SetColor("_OverrideColor",
+                            (frame.Header.Flags & CompatBeamMeshWire.FlagOverrideColor) != 0 ? tint : new Color32(0, 0, 0, 0));
+                    if (handle.Material.HasProperty("_TintColor"))
+                        handle.Material.SetColor("_TintColor",
+                            (frame.Header.Flags & CompatBeamMeshWire.FlagTintColor) != 0 ? tint : new Color32(255, 255, 255, 255));
                 }
 
                 int count = frame.VertexCount;
@@ -737,8 +737,8 @@ namespace EtgMultiplayer
                 handle.Renderer.transform.position = new Vector3(
                     frame.Header.PosX, frame.Header.PosY, frame.Header.PosZ);
                 handle.Renderer.gameObject.layer = frame.Header.Layer;
-                if ((frame.Header.Flags & CompatBeamMeshWire.FlagPlayerSortingLayer) != 0)
-                    handle.Renderer.sortingLayerName = "Player";
+                handle.Renderer.sortingLayerName =
+                    (frame.Header.Flags & CompatBeamMeshWire.FlagPlayerSortingLayer) != 0 ? "Player" : "Default";
                 handle.Renderer.sortingOrder = frame.Header.SortingOrder;
                 handle.Renderer.enabled = (frame.Header.Flags & CompatBeamMeshWire.FlagVisible) != 0;
                 return handle;
@@ -987,13 +987,14 @@ namespace EtgMultiplayer
             remote.material.shader = frame.shader == 1 ? ShaderCache.Acquire("tk2d/CutoutVertexColorTintableTilted")
                 : frame.shader == 2 ? ShaderCache.Acquire("Brave/LitTk2dCustomFalloffTintableTiltedCutoutEmissive") : sourceMaterial.shader;
             if (remote.material.HasProperty("_EmissivePower")) remote.material.SetFloat("_EmissivePower", frame.emission);
-            if (frame.part == 33)
-            {
-                if (remote.material.HasProperty("_BlackBullet")) remote.material.SetFloat("_BlackBullet", frame.blackBullet);
-                if (remote.material.HasProperty("_EmissiveColorPower")) remote.material.SetFloat("_EmissiveColorPower", frame.emissiveColorPower);
-            }
-            if ((frame.flags & 4) != 0 && remote.material.HasProperty("_OverrideColor")) remote.material.SetColor("_OverrideColor", frame.tint);
-            if ((frame.flags & 8) != 0 && remote.material.HasProperty("_TintColor")) remote.material.SetColor("_TintColor", frame.tint);
+            if (remote.material.HasProperty("_BlackBullet"))
+                remote.material.SetFloat("_BlackBullet", frame.part == 33 ? frame.blackBullet : 0f);
+            if (remote.material.HasProperty("_EmissiveColorPower"))
+                remote.material.SetFloat("_EmissiveColorPower", frame.part == 33 ? frame.emissiveColorPower : 0f);
+            if (remote.material.HasProperty("_OverrideColor"))
+                remote.material.SetColor("_OverrideColor", (frame.flags & 4) != 0 ? frame.tint : new Color32(0, 0, 0, 0));
+            if (remote.material.HasProperty("_TintColor"))
+                remote.material.SetColor("_TintColor", (frame.flags & 8) != 0 ? frame.tint : new Color32(255, 255, 255, 255));
             int vertexCount = frame.vertices.Length;
             int indexCount = vertexCount / 4 * 6;
             if (remote.indices == null || remote.indices.Length != indexCount || remote.cachedPattern != frame.pattern)

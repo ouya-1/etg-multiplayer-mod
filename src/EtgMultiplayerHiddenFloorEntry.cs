@@ -24,12 +24,24 @@ namespace EtgMultiplayer
         {
             harmony.Patch(AccessTools.Method(typeof(HellDragZoneController), "ProcessTriggerEntered"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ClientHellEntryPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(HellDragZoneController), "ProcessTriggerEntered"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostHiddenFloorEntryPrefix"));
             harmony.Patch(AccessTools.Method(typeof(HellDragZoneController), "ProcessTriggerFrame"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ClientHellEntryPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(HellDragZoneController), "ProcessTriggerFrame"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostHiddenFloorEntryPrefix"));
             harmony.Patch(AccessTools.Method(typeof(SecretFloorInteractableController), "HandleFlightCollider"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ClientSecretFloorEntryPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(SecretFloorInteractableController), "HandleFlightCollider"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostHiddenFloorEntryPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(SecretFloorInteractableController), "HandleTriggerRemain"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ClientSecretFloorEntryPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(SecretFloorInteractableController), "HandleTriggerRemain"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostHiddenFloorEntryPrefix"));
             harmony.Patch(AccessTools.Method(typeof(SecretFloorInteractableController), "Interact"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ClientSecretFloorEntryPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(SecretFloorInteractableController), "Interact"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostHiddenFloorInteractPrefix"));
             harmony.Patch(AccessTools.Method(typeof(PlayerController), "Fall"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ClientPitfallRouteTranspiler"));
             MethodInfo respawn = AccessTools.Method(typeof(PlayerController), "PitRespawn");
@@ -51,6 +63,21 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             return plugin == null || !plugin.sessionStarted || !plugin.IsClient;
+        }
+
+        public static bool GhostHiddenFloorEntryPrefix(SpeculativeRigidbody __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __0 == null) return true;
+            PlayerController player = __0.GetComponent<PlayerController>();
+            return player == null || !player.IsGhost;
+        }
+
+        public static bool GhostHiddenFloorInteractPrefix(PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __0 == null) return true;
+            return !__0.IsGhost;
         }
 
         public static IEnumerable<CodeInstruction> ClientPitfallRouteTranspiler(IEnumerable<CodeInstruction> instructions,

@@ -34,7 +34,7 @@ namespace EtgMultiplayer
                 Vector2 position;
                 if (slot == initiator || !IsCoopDown(slot) || !TryCoopPosition(slot, out position)) continue;
                 CoopLife life = GetCoopLife(slot);
-                if (life.reason == LifeReasonMidRunWait || life.deaths <= 0) continue;
+                if (life.reason == LifeReasonMidRunWait || life.deaths <= 0 || life.revivedDeaths >= life.deaths) continue;
                 float distance = (position - origin).sqrMagnitude;
                 if (distance >= nearest) continue;
                 nearest = distance;

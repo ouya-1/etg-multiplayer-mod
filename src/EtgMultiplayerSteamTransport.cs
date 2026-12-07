@@ -468,7 +468,7 @@ namespace EtgMultiplayer
                     return SendResult.InvalidPacket;
                 }
                 byte[] payload;
-                if (offset == 0 && count == buffer.Length) payload = buffer;
+                if (offset == 0 && count <= buffer.Length) payload = buffer;
                 else
                 {
                     payload = new byte[count];

@@ -18,6 +18,8 @@ public class HealthHaver { public bool IsDead; }
 public class GameActorEffect { public float duration = 5f; }
 public class GameActorCharmEffect : GameActorEffect { }
 public class GameActorSpeedEffect : GameActorEffect { public float SpeedMultiplier = 0.5f; }
+public class GameActorBleedEffect : GameActorEffect { }
+public class GameActorCheeseEffect : GameActorEffect { }
 public class GameActor
 {
     public HealthHaver healthHaver = new HealthHaver();
@@ -88,6 +90,7 @@ public class DeadlyDeadlyGoopManager
     [MethodImpl(MethodImplOptions.NoInlining)] public static void DelayedClearGoopsInRadius() { writes++; }
     [MethodImpl(MethodImplOptions.NoInlining)] public static void ForceClearGoopsInCell() { writes++; }
     [MethodImpl(MethodImplOptions.NoInlining)] public void IgniteCell() { writes++; }
+    [MethodImpl(MethodImplOptions.NoInlining)] public void FreezeCell() { writes++; }
     [MethodImpl(MethodImplOptions.NoInlining)] public void ProcessProjectile() { writes++; }
     [MethodImpl(MethodImplOptions.NoInlining)]
     public void AddGoopedPosition(IntVector2 point, float duration, bool splash, int source, int frame) { writes++; }
@@ -109,9 +112,12 @@ namespace EtgMultiplayer
         private bool IsClient, sessionStarted, applyingNetworkGoop, goopNativeInstalling;
         private int myFloor = 1, goopCellHookFailures, sent, earlyCaptured, reloadCaptured;
         private byte lastAction;
-        private const byte ClientCharmStatusTrapAction = 0xC3, ClientSpeedStatusTrapAction = 0xC2, EnemyHitWolf = 0x30;
+        private const byte ClientCharmStatusTrapAction = 0xC3, ClientSpeedStatusTrapAction = 0xC2,
+            ClientBleedStatusTrapAction = 0xB9, ClientCheeseStatusTrapAction = 0xB8, EnemyHitWolf = 0x30;
         private static GameActorCharmEffect cachedStandardCharmEffect;
         private static GameActorSpeedEffect cachedStandardSlowEffect;
+        private static GameActorBleedEffect cachedStandardBleedEffect;
+        private static GameActorCheeseEffect cachedStandardCheeseEffect;
         private readonly Dictionary<HealthHaver, EnemyState> enemies = new Dictionary<HealthHaver, EnemyState>();
         private sealed class EnemyState { public int floor = 1, id; }
         private sealed class DevolverHit { public int id; public List<FreezeHitAction> effects; }
@@ -164,7 +170,7 @@ namespace EtgMultiplayer
             plugin.InstallGoopAuthorityHooks(harmony);
             DeadlyDeadlyGoopManager manager = new DeadlyDeadlyGoopManager();
             MethodInfo[] methods = typeof(DeadlyDeadlyGoopManager).GetMethods(BindingFlags.DeclaredOnly | BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public);
-            Check(methods.Length == 18 && plugin.goopCellHookFailures == 0, "BUG04 all eighteen write hooks installed");
+            Check(methods.Length == 19 && plugin.goopCellHookFailures == 0, "BUG04 all nineteen write hooks installed");
             for (int mode = 0; mode < 5; mode++)
             {
                 plugin.IsClient = mode != 3;
@@ -179,7 +185,7 @@ namespace EtgMultiplayer
                     for (int index = 0; index < parameters.Length; index++) arguments[index] = Activator.CreateInstance(parameters[index].ParameterType);
                     method.Invoke(manager, arguments);
                 }
-                Check(DeadlyDeadlyGoopManager.writes == (mode == 0 ? 0 : 18), "BUG04 writes mode " + mode);
+                Check(DeadlyDeadlyGoopManager.writes == (mode == 0 ? 0 : 19), "BUG04 writes mode " + mode);
             }
             Instance = null;
             Check(GoopClientWritePrefix(), "BUG04 offline no plugin allowed");
@@ -342,8 +348,14 @@ namespace EtgMultiplayer
             enemy.ApplyEffect(new GameActorSpeedEffect(), 1f, null);
             Check(plugin.sent == 2 && plugin.lastAction == ClientSpeedStatusTrapAction && enemy.applied == 0,
                 "BUG07 speed forwarded before native suppression");
+            enemy.ApplyEffect(new GameActorBleedEffect(), 1f, null);
+            Check(plugin.sent == 3 && plugin.lastAction == ClientBleedStatusTrapAction && enemy.applied == 0,
+                "BUG07 bleed forwarded before native suppression");
+            enemy.ApplyEffect(new GameActorCheeseEffect(), 1f, null);
+            Check(plugin.sent == 4 && plugin.lastAction == ClientCheeseStatusTrapAction && enemy.applied == 0,
+                "BUG07 cheese forwarded before native suppression");
             enemy.ApplyEffect(new CapturedEffect(), 1f, null);
-            Check(plugin.earlyCaptured == 1 && plugin.sent == 2 && enemy.applied == 0,
+            Check(plugin.earlyCaptured == 1 && plugin.sent == 4 && enemy.applied == 0,
                 "BUG07 earlier capture prevents duplicate Last priority forwarding");
             plugin.IsClient = false;
             enemy.ApplyEffect(new GameActorEffect(), 1f, null);

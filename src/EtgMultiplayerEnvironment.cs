@@ -4083,13 +4083,52 @@ namespace EtgMultiplayer
             if (opener == null) return EnvironmentAckUnknown;
             try
             {
-                if (chest.IsLocked) chest.Unlock();
+                bool wasLocked = chest.IsLocked;
+                if (wasLocked) chest.Unlock();
+                PrepareRatChestBeforeClientOpen(chest);
                 chest.Open(opener);
-                if (!chest.pickedUp && !chest.IsGlitched) return EnvironmentAckTerminal;
+                if (!chest.pickedUp && !chest.IsGlitched && !(wasLocked && ChestBecameMimic(chest)))
+                    return EnvironmentAckTerminal;
                 LogBoth("Chest opened for remote participant id=" + id);
                 return EnvironmentAckApplied;
             }
             catch (Exception e) { LogBoth("Chest request failed: " + e.Message); return EnvironmentAckUnknown; }
+        }
+
+        private static void PrepareRatChestBeforeClientOpen(Chest chest)
+        {
+            if (chest == null || chest.ChestIdentifier != Chest.SpecialChestIdentifier.RAT
+                || chest.forceContentIds == null || chest.forceContentIds.Count != 1
+                || !GameManager.HasInstance || GameManager.Instance == null
+                || GameManager.Instance.AllPlayers == null || GameManager.Instance.RewardManager == null)
+            {
+                return;
+            }
+            PlayerController[] players = GameManager.Instance.AllPlayers;
+            for (int i = 0; i < players.Length; i++)
+            {
+                PlayerController p = players[i];
+                if (p != null && p.HasPickupID(chest.forceContentIds[0]))
+                {
+                    chest.forceContentIds.Clear();
+                    if (UnityEngine.Random.value < 0.5f)
+                    {
+                        chest.ChestType = Chest.GeneralChestType.WEAPON;
+                        chest.lootTable.lootTable = GameManager.Instance.RewardManager.GunsLootTable;
+                    }
+                    else
+                    {
+                        chest.ChestType = Chest.GeneralChestType.ITEM;
+                        chest.lootTable.lootTable = GameManager.Instance.RewardManager.ItemsLootTable;
+                    }
+                    break;
+                }
+            }
+        }
+
+        private static bool ChestBecameMimic(Chest chest)
+        {
+            return chest == null || chest.IsMimic;
         }
 
         public static bool ChestKeyInteractPrefix(Chest __instance, PlayerController __0)
@@ -6573,6 +6612,8 @@ namespace EtgMultiplayer
             ClearNpcTutorial();
             ClearSellPresentation();
             mirrorShatters.Clear();
+            remoteClientMirrorShatters.Clear();
+            localClientMirrorCursePending.Clear();
             cursePotStates.Clear();
             cursePotReportLedgers.Clear();
             torchStates.Clear();

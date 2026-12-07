@@ -778,7 +778,7 @@ namespace EtgMultiplayer
             if (__instance.IsMetaCurrency) return true;
             if (plugin.rejectedCoinObjects.Contains(__instance.GetInstanceID())) return false;
             GameManager gm = GameManager.Instance;
-            if (player == null || gm == null || gm.IsFoyer || gm.IsLoadingLevel
+            if (player == null || player.IsGhost || gm == null || gm.IsFoyer || gm.IsLoadingLevel
                 || (plugin.IsClient && (plugin.pendingStartSeen || plugin.followLoadTimer >= 0f
                     || plugin.clientLoadingFloor != null)))
             {
