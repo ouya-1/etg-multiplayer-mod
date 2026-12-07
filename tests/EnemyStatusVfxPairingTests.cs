@@ -232,6 +232,7 @@ public class GameActor : UnityEngine.Object
     public Color CurrentOverrideColor = new Color(1, 1, 1, 0);
     public bool IsGone;
     public bool OverrideColorOverridden;
+    public bool CanTargetPlayers, IsFrozen;
     public GameObject gameObject;
     public GameActorEffect GetEffect(string identifier) { return null; }
     public bool HasSourcedOverrideColor(string identifier) { return colors.ContainsKey(identifier); }

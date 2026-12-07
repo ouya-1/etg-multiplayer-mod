@@ -247,7 +247,7 @@ public class GameActor : Component
 public sealed class AIActor : GameActor
 {
     public string EnemyGuid;
-    public bool IsMimicEnemy;
+    public bool IsMimicEnemy, CanTargetPlayers, IsFrozen;
     public AIActor() { behaviorSpeculator = new BehaviorSpeculator(this); }
     public float BaseLevelHealthModifier { get { return 1; } }
 }
@@ -342,7 +342,7 @@ public static class GlobalSparksDoer
     public static void DoRandomParticleBurst(int count, Vector2 bottom, Vector2 top, Vector3 velocity, float angle, float speed, object first, object second, object third, SparksType type) { }
 }
 public static class ResourceCache { public static object Acquire(string resource) { return new GameObject(resource == "Global VFX/VFX_Stun" ? "VFX_Stun" : resource); } }
-public static class SpawnManager { public static bool Despawn(GameObject effect) { effect.activeSelf = false; UnityEngine.Object.Destroy(effect); return true; } }
+public static class SpawnManager { public static Transform lastDespawnedParent; public static bool Despawn(GameObject effect) { lastDespawnedParent = effect.transform.parent; effect.activeSelf = false; UnityEngine.Object.Destroy(effect); return true; } }
 
 namespace EtgMultiplayer
 {
@@ -398,6 +398,7 @@ namespace EtgMultiplayer
         private void DropTreadnaughtPresentation(int id) { }
         private void DropBeholsterCharge(int id) { }
         private void DropBossChildren(int id, bool includeRoot) { }
+        private void ScheduleReplicaDiscard(EnemyState state) { }
         private void RemoveSpectreView(int id) { }
         private bool TryRetainDemonWallDeath(int id, EnemyState state) { return false; }
         private bool TryBeginBashelliskDeathView(int id, AIActor actor) { return modeledStreamedDeath; }
@@ -517,7 +518,7 @@ namespace EtgMultiplayer
             Check(host.sent.Count == sentBefore + 1 && (host.sent[host.sent.Count - 1][10] & 0x20) == 0,
                 "destroyed Unity object sends a terminal ring clear despite retained managed reference");
             Deliver(client, host.sent[host.sent.Count - 1]);
-            Check(Rings(replica).Count == 0 && displayed == null, "cleared ring bit actually despawns the existing object");
+            Check(Rings(replica).Count == 0 && displayed == null && SpawnManager.lastDespawnedParent == null, "cleared ring bit actually despawns the existing object");
             Check(replica.HasSourcedOverrideColor("etgm-other-tint"), "ring retirement does not remove separate tint");
             HarmonyLib.Harmony hooks = new HarmonyLib.Harmony(); client.InstallEnemyStatusHooks(hooks); Instance = client;
             InvokeModeledStun(hooks, replica.behaviorSpeculator, true);
@@ -541,7 +542,8 @@ namespace EtgMultiplayer
             InvokeModeledStun(hooks, replica.behaviorSpeculator, false);
             Check(replica.behaviorSpeculator.nativeStunCalls == nativeCalls + 1, "without plugin original native call remains");
             client.sessionStarted = true; client.DropEnemyStatusVfx(0);
-            Check(Rings(replica).Count == 0 && displayed == null && !client.enemyStatusVfxByEntity.ContainsKey(0), "entity retirement drops actual ring and registration");
+            Check(Rings(replica).Count == 0 && displayed == null && !client.enemyStatusVfxByEntity.ContainsKey(0)
+                && SpawnManager.lastDespawnedParent == null, "entity retirement drops actual ring and registration");
             client.DropEnemyStatusVfx(0);
             Check(Rings(replica).Count == 0, "repeated entity retirement is harmless");
             AIActor graceActor = new AIActor(); EtgMultiplayerPlugin grace = Client(20, graceActor);
@@ -598,7 +600,8 @@ namespace EtgMultiplayer
             Check(Rings(poison).Count == 0 && Effects(poison).FindAll(effect => effect.name == "VFX_Poison_Status").Count == 1,
                 "ring clear leaves existing overhead VFX alive");
             deferred.ResetEnemyStatusState();
-            Check(Rings(late).Count == 0 && deferred.enemyStatusVfxByEntity.Count == 0 && deferred.enemyStatusPending.Count == 0,
+            Check(Rings(late).Count == 0 && deferred.enemyStatusVfxByEntity.Count == 0 && deferred.enemyStatusPending.Count == 0
+                && SpawnManager.lastDespawnedParent == null,
                 "actual session reset despawns rings and clears owned state");
             coexist.ResetEnemyStatusState();
             Check(Effects(poison).Count == 0, "existing overhead also retires through reset");

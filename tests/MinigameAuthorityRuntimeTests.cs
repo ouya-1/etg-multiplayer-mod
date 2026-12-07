@@ -1709,6 +1709,36 @@ public static class MinigameAuthorityRuntimeTests
             "legacy client receives local reward identities without spawning them");
     }
 
+    private static void ParallelDisconnectClearTearsDownLocalPunchout()
+    {
+        EtgMultiplayerPlugin host = Plugin();
+        MetalGearRatRoomController room = new MetalGearRatRoomController();
+        MetalGearRatRoomController.ActiveRoom = room;
+        PunchoutController fight = Punchout(0, Collection("clear-p", 1), Collection("clear-r", 1));
+        EtgMultiplayerPlugin.MinigamePunchoutInitPostfix(fight);
+        fight.Opponent.NumKeysDropped = 2;
+        fight.Opponent.DroppedRewardIds.Add(42);
+        Check(!room.pitfallsEnabled && object.ReferenceEquals(Field<PunchoutController>(host, "parallelPunchoutLocal"), fight),
+            "parallel fight starts with pitfalls held and local punchout active");
+        host.ClearMinigameAuthority(true);
+        Check(fight.teardownCalls == 1 && fight.Opponent.NumKeysDropped == 0
+            && fight.Opponent.DroppedRewardIds.Count == 0
+            && room.pitfallsEnabled && Field<PunchoutController>(host, "parallelPunchoutLocal") == null
+            && !host.IsParallelPunchoutActive(),
+            "clear minigame authority tears down active parallel punchout and releases pitfalls");
+
+        EtgMultiplayerPlugin quitting = Plugin();
+        MetalGearRatRoomController quittingRoom = new MetalGearRatRoomController();
+        MetalGearRatRoomController.ActiveRoom = quittingRoom;
+        PunchoutController quittingFight = Punchout(0, Collection("quit-p", 1), Collection("quit-r", 1));
+        EtgMultiplayerPlugin.MinigamePunchoutInitPostfix(quittingFight);
+        SetField(quitting, "applicationQuitting", true);
+        quitting.ClearMinigameAuthority(true);
+        Check(quittingFight.teardownCalls == 0 && Field<PunchoutController>(quitting, "parallelPunchoutLocal") == null
+            && !quitting.IsParallelPunchoutActive(),
+            "clear minigame authority skips native teardown while application is quitting");
+    }
+
     public static int Main()
     {
         try
@@ -1732,6 +1762,7 @@ public static class MinigameAuthorityRuntimeTests
             Console.WriteLine("MINIGAME_AUTHORITY_ESTABLISHED PASS checks=" + checks);
             ParallelNamedRewardRoundTrip();
             LegacyNamedTerminal();
+            ParallelDisconnectClearTearsDownLocalPunchout();
             Console.WriteLine("MINIGAME_AUTHORITY_RUNTIME PASS checks=" + checks);
             return 0;
         }

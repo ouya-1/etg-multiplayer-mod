@@ -97,6 +97,8 @@ namespace EtgMultiplayer
                         teamCloneSlot = localCloneSlot = 0;
                         preparedCloneFloor = -1;
                         if (GameUIRoot.Instance != null) GameUIRoot.Instance.ToggleUICamera(true);
+                        if (Pixelator.HasInstance && Pixelator.Instance != null)
+                            Pixelator.Instance.FadeToBlack(0.25f, true);
                     }
                 }
             }

@@ -1125,6 +1125,9 @@ namespace EtgMultiplayer
             if (native)
             {
                 ClearMinigameResult();
+                if (!applicationQuitting && GameManager.HasInstance)
+                    ClearParallelPunchoutLocalInstance();
+                SetParallelPunchoutPitfallHeld(false);
                 ClearParallelPunchoutRuntime(true);
             }
             ClearMinigamePressed();

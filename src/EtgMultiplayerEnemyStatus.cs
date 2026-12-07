@@ -997,6 +997,7 @@ namespace EtgMultiplayer
             }
             else if ((flags & StatusStunVfxBit) == 0 && entry.stunVfx != null)
             {
+                entry.stunVfx.transform.parent = null;
                 SpawnManager.Despawn(entry.stunVfx);
                 entry.stunVfx = null;
                 enemyStatusVfxRemoved++;
@@ -1240,6 +1241,7 @@ namespace EtgMultiplayer
             }
             if (entry.stunVfx != null)
             {
+                entry.stunVfx.transform.parent = null;
                 SpawnManager.Despawn(entry.stunVfx);
                 enemyStatusVfxRemoved++;
             }
