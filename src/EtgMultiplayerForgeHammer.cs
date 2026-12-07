@@ -106,6 +106,9 @@ namespace EtgMultiplayer
                 forgeHammerTargets.Add(mySlot);
             foreach (KeyValuePair<int, Peer> pair in remotePlayers)
             {
+                if (pair.Value == null || IsCoopDown(pair.Key)) continue;
+                PlayerVitals vitals;
+                if (!playerVitals.TryGetValue(pair.Key, out vitals) || vitals == null) continue;
                 if (ResolveRemoteRoom(pair.Value) != room) continue;
                 Vector2 pos;
                 if (TryCoopPosition(pair.Key, out pos) && IsPointNearDownedTeammate(pos)) continue;
@@ -122,6 +125,7 @@ namespace EtgMultiplayer
                 return true;
             foreach (KeyValuePair<int, Peer> pair in remotePlayers)
             {
+                if (pair.Value == null || IsCoopDown(pair.Key)) continue;
                 if (ResolveRemoteRoom(pair.Value) == room) return true;
             }
             return false;
@@ -180,8 +184,19 @@ namespace EtgMultiplayer
             if (binding.TargetSlot == plugin.mySlot)
                 binding.TargetPosition = GameManager.Instance.PrimaryPlayer.CenterPosition;
             else
-                binding.TargetPosition = (Vector2)plugin.remotePlayers[binding.TargetSlot].netPos
-                    + plugin.playerVitals[binding.TargetSlot].hitboxOffset;
+            {
+                Peer targetPeer;
+                PlayerVitals targetVitals;
+                if (!plugin.remotePlayers.TryGetValue(binding.TargetSlot, out targetPeer) || targetPeer == null
+                    || !plugin.playerVitals.TryGetValue(binding.TargetSlot, out targetVitals) || targetVitals == null)
+                {
+                    __instance.Deactivate();
+                    __instance.m_state = ForgeHammerController.HammerState.Gone;
+                    binding.TargetSlot = byte.MaxValue;
+                    return false;
+                }
+                binding.TargetPosition = (Vector2)targetPeer.netPos + targetVitals.hitboxOffset;
+            }
             IntVector2 cell = binding.TargetPosition.ToIntVector2(VectorConversions.Floor);
             bool left = __instance.ForceLeft;
             if (!__instance.ForceLeft && !__instance.ForceRight)
@@ -219,8 +234,10 @@ namespace EtgMultiplayer
             else
             {
                 Peer peer;
-                if (remotePlayers.TryGetValue(binding.TargetSlot, out peer))
-                    binding.TargetPosition = (Vector2)peer.netPos + playerVitals[binding.TargetSlot].hitboxOffset;
+                PlayerVitals vitals;
+                if (remotePlayers.TryGetValue(binding.TargetSlot, out peer) && peer != null
+                    && playerVitals.TryGetValue(binding.TargetSlot, out vitals) && vitals != null)
+                    binding.TargetPosition = (Vector2)peer.netPos + vitals.hitboxOffset;
             }
             binding.TargetPosition = BraveMathCollege.ClampToBounds(binding.TargetPosition,
                 binding.Room.area.UnitBottomLeft + Vector2.one, binding.Room.area.UnitTopRight - Vector2.one);

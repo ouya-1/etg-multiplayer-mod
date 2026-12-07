@@ -1032,9 +1032,11 @@ namespace EtgMultiplayer
             int quality = record.quality;
             bool toBoss = ChestCarryWire.TargetsBossFoyer(doubleTeleporters, UnityEngine.Random.value);
             toBossFoyer = toBoss;
+            RoomHandler foyer = null;
             if (toBoss)
             {
-                RoomHandler foyer = ChestTeleporterItem.FindBossFoyer();
+                try { foyer = ChestTeleporterItem.FindBossFoyer(); }
+                catch (NullReferenceException) { foyer = null; }
                 if (foyer != null) room = foyer;
                 quality = ChestCarryWire.UpgradeCode(quality);
             }
@@ -1042,8 +1044,13 @@ namespace EtgMultiplayer
             IntVector2? found = ChestCarryFindCell(room);
             if (!found.HasValue)
             {
+                if (!toBoss)
+                {
+                    try { foyer = ChestTeleporterItem.FindBossFoyer(); }
+                    catch (NullReferenceException) { foyer = null; }
+                }
                 RoomHandler other = room == entrance
-                    ? (ChestTeleporterItem.FindBossFoyer() ?? entrance)
+                    ? (foyer ?? entrance)
                     : entrance;
                 if (other != room) found = ChestCarryFindCell(other);
             }

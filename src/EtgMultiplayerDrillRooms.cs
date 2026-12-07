@@ -89,7 +89,8 @@ namespace EtgMultiplayer
                 if (disposable != null) disposable.Dispose();
                 if (root) plugin.drillTransitions.Remove(this);
                 if (root && context.Target != null) plugin.drillHostRooms.Remove(context.Target);
-                if (OwnsItem) UnityEngine.Object.Destroy(context.Item.gameObject);
+                if (OwnsItem && context.Item != null && context.Item.gameObject != null)
+                    UnityEngine.Object.Destroy(context.Item.gameObject);
             }
         }
 
@@ -564,10 +565,9 @@ namespace EtgMultiplayer
             foreach (DrillTransitionIterator transition in new List<DrillTransitionIterator>(drillTransitions))
             {
                 transition.context.Detached = true;
-                if (!transition.OwnsItem) continue;
                 foreach (KeyValuePair<MonoBehaviour, Coroutine> child in transition.context.ChildCoroutines)
-                    child.Key.StopCoroutine(child.Value);
-                transition.context.Dungeon.StopCoroutine(transition);
+                    if (child.Key != null && child.Value != null) child.Key.StopCoroutine(child.Value);
+                if (transition.context.Dungeon != null) transition.context.Dungeon.StopCoroutine(transition);
                 transition.Dispose();
             }
             drillTransitions.Clear();
