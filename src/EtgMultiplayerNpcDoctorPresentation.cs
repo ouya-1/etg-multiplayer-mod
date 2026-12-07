@@ -184,13 +184,17 @@ namespace EtgMultiplayer
         public static void NpcDoctorOutlinesPostfix(TalkDoerLite __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null) return;
+            if (plugin == null || __instance == null || __instance.sprite == null) return;
             foreach (DoctorTent tent in plugin.doctorTents)
             {
                 if (!tent.Masked || tent.Source == null
                     || (tent.Source.DrGreet != __instance && tent.Source.DrSmash != __instance)) continue;
-                foreach (tk2dSprite outline in SpriteOutlineManager.GetOutlineSprites(__instance.sprite))
+                tk2dSprite[] outlines = SpriteOutlineManager.GetOutlineSprites(__instance.sprite);
+                if (outlines == null) continue;
+                for (int i = 0; i < outlines.Length; i++)
                 {
+                    tk2dSprite outline = outlines[i];
+                    if (outline == null || outline.renderer == null) continue;
                     Renderer renderer = outline.renderer;
                     if (!tent.Renderers.Contains(renderer))
                     { tent.Renderers.Add(renderer); tent.Enabled.Add(renderer.enabled); }
