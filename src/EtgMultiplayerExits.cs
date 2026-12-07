@@ -56,6 +56,11 @@ namespace EtgMultiplayer
             if (configured != null)
                 harmony.Patch(configured, postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin)
                     .GetMethod("ElevatorConfiguredPostfix", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)));
+            MethodInfo exitCollision = typeof(ExitController).GetMethod("OnRigidbodyCollision",
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            if (exitCollision != null)
+                harmony.Patch(exitCollision, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin)
+                    .GetMethod("ExitControllerCollisionPrefix", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)));
             LogBoth("Exit gate hooks applied (elevator departs only when every player is on the platform).");
         }
 
@@ -82,6 +87,12 @@ namespace EtgMultiplayer
             bool allowed = plugin.EvaluateExitGate(__instance);
             plugin.LogExitGateDecision(__instance, allowed, "prefix");
             return allowed;
+        }
+
+        public static bool ExitControllerCollisionPrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin == null || !plugin.sessionStarted || !plugin.IsClient;
         }
 
         // Pure decision core: every blocking slot must stand within the radius.

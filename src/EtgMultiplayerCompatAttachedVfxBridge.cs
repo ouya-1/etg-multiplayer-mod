@@ -120,6 +120,11 @@ namespace EtgMultiplayer
             compatAttachedVfxRelay.ResetSession();
         }
 
+        private void ClearCompatAttachedVfxSlot(int slot)
+        {
+            compatAttachedVfxRelay.ResetSlot(slot);
+        }
+
         public static void CompatAttachedVfxPostfix(GameActor __instance, GameObject effect, Vector3 offset,
             bool attached, bool alreadyMiddleCenter, bool useHitbox, GameObject __result)
         {

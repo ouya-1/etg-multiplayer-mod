@@ -60,7 +60,7 @@ function Get-Members([string]$file, [string[]]$names, [string]$parent = 'EtgMult
 }
 
 $members = Get-Members 'EtgMultiplayerShadowPlayer.cs' @(
-    'shadowProjectiles','shadowBeams','shadowProjectilesCreated','shadowBeamsCreated',
+    'shadowProjectiles','shadowBeams','shadowEntityTransforms','shadowProjectilesCreated','shadowBeamsCreated',
     'shadowEffectFrames','shadowEffectDepth','shadowPeers','ShadowPeerRig',
     'ShadowProjOnDestructionField','shadowSilentNoOpExplosion','shadowDiscardTrailsScratch',
     'shadowDiscardRenderersScratch','shadowDiscardActiveShot','DynamicRelayLatchSeconds',

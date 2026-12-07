@@ -328,6 +328,7 @@ namespace EtgMultiplayer
             TestReplayDepthPreventsSecondaryForwardingAndRecoversOnThrow();
             TestHostUplinkAuthAndSingleRelay();
             TestMalformedAndBoundaryPacketsRejected();
+            TestPerSlotResetIsolated();
 
             Console.WriteLine("SUMMARY passed=" + passed + " failed=" + failed);
             return failed == 0 ? 0 : 1;
@@ -745,6 +746,42 @@ namespace EtgMultiplayer
             Check("reject-key-typename", !CompatWorldPointVfxWire.IsValidStableKey("mod:System.Object, mscorlib"), "");
             Check("reject-key-no-colon", !CompatWorldPointVfxWire.IsValidStableKey("Global VFX/VFX_Item_Pickup"), "");
             Check("reject-key-too-long", !CompatWorldPointVfxWire.IsValidStableKey("m:" + new string('a', 127)), "");
+        }
+
+        private static void TestPerSlotResetIsolated()
+        {
+            ResetGlobals();
+            UnityEngine.GameObject poofPrefab = new UnityEngine.GameObject("VFX_Item_Pickup");
+            ResourceCache.Resources[CompatWorldPointVfxWire.DefaultItemPoofResourcePath] = poofPrefab;
+            EtgMultiplayerPlugin client = NewClientPlugin(3);
+
+            CompatWorldPointVfxWire.Record r200 = new CompatWorldPointVfxWire.Record
+            {
+                eventSeq = 200, x = 1f, y = 2f, z = 2f, rotZ = 0f,
+                stableKey = CompatWorldPointVfxWire.DefaultItemPoofKey
+            };
+            CompatWorldPointVfxWire.Record r1 = new CompatWorldPointVfxWire.Record
+            {
+                eventSeq = 1, x = 1f, y = 2f, z = 2f, rotZ = 0f,
+                stableKey = CompatWorldPointVfxWire.DefaultItemPoofKey
+            };
+
+            byte[] s1_200 = CompatWorldPointVfxWire.Build(1, new CompatWorldPointVfxWire.Record[] { r200 }, 0, 1, 255);
+            byte[] s2_200 = CompatWorldPointVfxWire.Build(2, new CompatWorldPointVfxWire.Record[] { r200 }, 0, 1, 255);
+            byte[] s1_1 = CompatWorldPointVfxWire.Build(1, new CompatWorldPointVfxWire.Record[] { r1 }, 0, 1, 255);
+            byte[] s2_1 = CompatWorldPointVfxWire.Build(2, new CompatWorldPointVfxWire.Record[] { r1 }, 0, 1, 255);
+
+            client.TestHandleClient(s1_200);
+            client.TestHandleClient(s2_200);
+            client.TestHandleClient(s1_1);
+            Check("slot1-seq1-dropped-before-slot-reset", client.TestReplayed == 2,
+                "replayed=" + client.TestReplayed);
+
+            client.ClearCompatWorldPointVfxSlot(1);
+            client.TestHandleClient(s1_1);
+            client.TestHandleClient(s2_1);
+            Check("slot1-reset-replays-without-resetting-slot2", client.TestReplayed == 3,
+                "replayed=" + client.TestReplayed);
         }
     }
 }

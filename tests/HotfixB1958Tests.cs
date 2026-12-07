@@ -44,6 +44,7 @@ namespace UnityEngine
     public class GameObject : Object
     {
         public string name = "go";
+        public Transform transform = new Transform();
     }
     public class Component : Object
     {

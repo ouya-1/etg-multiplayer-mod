@@ -47,6 +47,8 @@ namespace EtgMultiplayer
         private readonly Dictionary<Projectile, uint> preparedProjectileIds = new Dictionary<Projectile, uint>();
         private readonly HashSet<uint> removedProjectileIds = new HashSet<uint>();
         private readonly Dictionary<uint, PreparedHideState> preparedHideStates = new Dictionary<uint, PreparedHideState>();
+        private readonly HashSet<Projectile> watchedProjectiles = new HashSet<Projectile>();
+        private void OnNetworkProjectileDestroyed(Projectile projectile) { }
         private static readonly Dictionary<Type, bool> customStartTypes = new Dictionary<Type, bool>();
         internal static long customStartTypeReflections;
         private readonly LedgerBoundary birthGroupLedger = new LedgerBoundary();
