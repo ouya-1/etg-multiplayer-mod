@@ -1494,6 +1494,7 @@ namespace EtgMultiplayer
             if (metaCoin != null && metaCoin.IsMetaCurrency)
             {
                 PlayerController toucher = __0 != null ? __0.GetComponent<PlayerController>() : null;
+                if (toucher != null && toucher.IsGhost) return false;
                 GameManager gm = GameManager.Instance;
                 if (MetaCoinRules.ShouldBlockMetaCollision(
                     toucher != null,

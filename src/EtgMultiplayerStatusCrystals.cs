@@ -254,21 +254,45 @@ namespace EtgMultiplayer
             }
         }
 
+        private void SyncReplicaFrozenFlag(int enemyId, AIActor actor)
+        {
+            if (actor == null) return;
+            bool frozen = false;
+            foreach (StatusCrystalClient item in statusCrystalClient.Values)
+            {
+                if (item.record.enemyId == enemyId
+                    && item.record.kind == StatusCrystalKind.Freeze
+                    && item.record.phase == StatusCrystalPhase.Attached)
+                {
+                    frozen = true;
+                    break;
+                }
+            }
+            actor.IsFrozen = frozen;
+        }
+
         private void ApplyStatusCrystal(StatusCrystalClient crystal)
         {
             StatusCrystalsWire.Record record = crystal.record;
+            EnemyState state;
+            AIActor actor = enemyStates.TryGetValue(record.enemyId, out state) ? state.actor : null;
             if (record.phase == StatusCrystalPhase.Gone)
             {
                 if (crystal.sprite != null && crystal.sprite.attachParent != null)
                     crystal.sprite.attachParent.DetachRenderer(crystal.sprite);
                 UnityEngine.Object.Destroy(crystal.instance);
                 crystal.instance = null;
+                if (record.kind == StatusCrystalKind.Freeze && actor != null)
+                    SyncReplicaFrozenFlag(record.enemyId, actor);
                 return;
             }
-            EnemyState state;
-            AIActor actor = enemyStates.TryGetValue(record.enemyId, out state) ? state.actor : null;
             if (record.phase == StatusCrystalPhase.Attached
                 && (actor == null || IsEnemyTombstoned(record.enemyId))) return;
+            if (record.kind == StatusCrystalKind.Freeze && actor != null)
+            {
+                if (record.phase == StatusCrystalPhase.Attached) actor.IsFrozen = true;
+                else SyncReplicaFrozenFlag(record.enemyId, actor);
+            }
             if (crystal.instance == null)
             {
                 crystal.instance = UnityEngine.Object.Instantiate(

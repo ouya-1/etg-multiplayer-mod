@@ -43,21 +43,26 @@ namespace EtgMultiplayer
             if (left != null && left.pageType == AmmonomiconPageRenderer.PageType.DEATH_LEFT) return;
             if (book.IsOpen || book.IsOpening || book.IsClosing)
             {
-                book.StopAllCoroutines();
-                book.Ammonomicon.StopAllCoroutines();
-                PersonalBookOpening.SetValue(book, false);
-                book.HandlingQueuedUnlocks = false;
-                PersonalBookQueued.SetValue(book, false);
-                PersonalBookStopClosing.Invoke(book, null);
-                foreach (AmmonomiconPageRenderer page in new[] { left, book.CurrentRightPageRenderer,
-                    book.ImpendingLeftPageRenderer, book.ImpendingRightPageRenderer })
-                    if (page != null)
-                        page.targetRenderer.sharedMaterial.shader = ShaderCache.Acquire("Custom/AmmonomiconPageShader");
-                IEnumerator closing = (IEnumerator)PersonalBookClose.Invoke(book, new object[] { false });
-                closing.MoveNext();
-                PersonalBookLeft.SetValue(book, null);
-                PersonalBookRight.SetValue(book, null);
-                AkSoundEngine.PostEvent("Stop_UI_ammonomicon_open_01", book.gameObject);
+                try
+                {
+                    book.StopAllCoroutines();
+                    if (book.Ammonomicon != null) book.Ammonomicon.StopAllCoroutines();
+                    if (PersonalBookOpening != null) PersonalBookOpening.SetValue(book, false);
+                    book.HandlingQueuedUnlocks = false;
+                    if (PersonalBookQueued != null) PersonalBookQueued.SetValue(book, false);
+                    if (PersonalBookStopClosing != null) PersonalBookStopClosing.Invoke(book, null);
+                    foreach (AmmonomiconPageRenderer page in new[] { left, book.CurrentRightPageRenderer,
+                        book.ImpendingLeftPageRenderer, book.ImpendingRightPageRenderer })
+                        if (page != null && page.targetRenderer != null && page.targetRenderer.sharedMaterial != null)
+                            page.targetRenderer.sharedMaterial.shader = ShaderCache.Acquire("Custom/AmmonomiconPageShader");
+                    IEnumerator closing = PersonalBookClose != null
+                        ? (IEnumerator)PersonalBookClose.Invoke(book, new object[] { false }) : null;
+                    if (closing != null) closing.MoveNext();
+                    if (PersonalBookLeft != null) PersonalBookLeft.SetValue(book, null);
+                    if (PersonalBookRight != null) PersonalBookRight.SetValue(book, null);
+                    if (book.gameObject != null) AkSoundEngine.PostEvent("Stop_UI_ammonomicon_open_01", book.gameObject);
+                }
+                catch (System.Exception e) { LogBoth("EndPersonalBook failed: " + e.Message); }
             }
             for (int index = personalBookCards.Count - 1; index >= 0; index--)
             {

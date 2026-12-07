@@ -46,7 +46,9 @@ public static class BraveTime
 public partial class EtgMultiplayerPlugin
 {
     private readonly object gameObject = new object();
-    private bool clientBossIntro, bossSavedPreventPausing, bossSavedPreventMinimap;
+    private bool clientBossIntro, bossSavedPreventPausing, bossSavedPreventMinimap, personalPauseActive;
+    private void EndPersonalBook() { }
+    private void HandoffPersonalPause() { personalPauseActive = false; }
     private float bossSavedZoomTarget, bossSavedZoomCurrent;
     private Minimap bossIntroMinimap;
     private static int checks;

@@ -1898,6 +1898,11 @@ namespace EtgMultiplayer
             // #317：每次入场重新允许「每 id 1 条」的 no-material 记录（同一入场内仍由集合去重，不刷屏）。
             bossIntroNoMaterialLogged.Clear();
             GameManager gm = GameManager.Instance;
+            if (personalPauseActive)
+            {
+                EndPersonalBook();
+                HandoffPersonalPause();
+            }
             clientBossIntro = true;
             // 入场起点的唯一权威记录：客机这次 Begin 是主机 flags bit0 驱动的，时间要与主机
             // BOSS-HOST-ROOM flags=9 的首次出现对齐（容差=一个 10Hz 广播周期）。
