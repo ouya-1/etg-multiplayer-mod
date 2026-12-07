@@ -107,19 +107,7 @@ namespace EtgMultiplayer
             try
             {
                 if (player.inventory != null)
-                {
                     player.inventory.DestroyAllGuns();
-                    for (int i = 0; i < snap.guns.Count; i++)
-                    {
-                        SavedGunEntry entry = snap.guns[i];
-                        PickupObject prefab = PickupObjectDatabase.GetById(entry.pickupId);
-                        Gun gunPrefab = prefab as Gun;
-                        if (gunPrefab == null) continue;
-                        Gun added = player.inventory.AddGunToInventory(gunPrefab, makeActive: entry.pickupId == snap.currentGunPickupId);
-                        if (added != null && !added.InfiniteAmmo && entry.ammo >= 0)
-                            added.ammo = Mathf.Min(entry.ammo, added.AdjustedMaxAmmo);
-                    }
-                }
                 for (int i = 0; i < snap.passiveIds.Count; i++)
                 {
                     int id = snap.passiveIds[i];
@@ -133,6 +121,21 @@ namespace EtgMultiplayer
                     if (player.HasPickupID(id)) continue;
                     PickupObject prefab = PickupObjectDatabase.GetById(id);
                     if (prefab != null) LootEngine.GivePrefabToPlayer(prefab.gameObject, player);
+                }
+                if (player.stats != null)
+                    player.stats.RecalculateStats(player, true, false);
+                if (player.inventory != null)
+                {
+                    for (int i = 0; i < snap.guns.Count; i++)
+                    {
+                        SavedGunEntry entry = snap.guns[i];
+                        PickupObject prefab = PickupObjectDatabase.GetById(entry.pickupId);
+                        Gun gunPrefab = prefab as Gun;
+                        if (gunPrefab == null) continue;
+                        Gun added = player.inventory.AddGunToInventory(gunPrefab, makeActive: entry.pickupId == snap.currentGunPickupId);
+                        if (added != null && !added.InfiniteAmmo && entry.ammo >= 0)
+                            added.ammo = Mathf.Min(entry.ammo, added.AdjustedMaxAmmo);
+                    }
                 }
                 if (player.carriedConsumables != null)
                 {

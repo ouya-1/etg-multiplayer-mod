@@ -32,7 +32,7 @@ namespace UnityEngine
 }
 
 public class PlayerController { }
-public class SpeculativeRigidbody { public object gameActor; }
+public class SpeculativeRigidbody { public object gameActor; public Vector2 UnitBottomLeft, UnitDimensions; }
 public class MinorBreakable : Component { public bool IsBroken; }
 public class MajorBreakable : Component { public bool IsDestroyed; }
 public class Chest : Component { }
@@ -47,6 +47,7 @@ public class GameManager
 }
 public class FlippableCover : Component
 {
+    public SpeculativeRigidbody specRigidbody;
     public int id, blanks, flips, setFlippers;
     public bool IsFlipped;
     public float radius;

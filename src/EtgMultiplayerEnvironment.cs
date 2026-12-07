@@ -2815,8 +2815,25 @@ namespace EtgMultiplayer
                 return ReplyEnvironmentTerminalState(id, txn, source);
             }
             Peer remote;
-            if (!remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos
-                || ((Vector2)remote.netPos - (Vector2)table.transform.position).sqrMagnitude > 16f)
+            bool flipInReach = false;
+            if (remotePlayers.TryGetValue(slot, out remote) && remote.hasPos)
+            {
+                Vector2 playerPos = remote.netPos;
+                if (table.specRigidbody != null)
+                {
+                    Vector2 minimum = table.specRigidbody.UnitBottomLeft;
+                    float maxX = minimum.x + table.specRigidbody.UnitDimensions.x;
+                    float maxY = minimum.y + table.specRigidbody.UnitDimensions.y;
+                    float dx = Math.Max(minimum.x - playerPos.x, Math.Max(0f, playerPos.x - maxX));
+                    float dy = Math.Max(minimum.y - playerPos.y, Math.Max(0f, playerPos.y - maxY));
+                    flipInReach = dx * dx + dy * dy <= 16f;
+                }
+                else
+                {
+                    flipInReach = (playerPos - (Vector2)table.transform.position).sqrMagnitude <= 16f;
+                }
+            }
+            if (!flipInReach)
             {
                 environmentFlipRejects++;
                 SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
@@ -2924,7 +2941,7 @@ namespace EtgMultiplayer
                 return;
             }
             Peer remote;
-            float maxDistSq = (mineSwitch != null || flamePipe != null || bridge != null) ? 1600f : 64f;
+            float maxDistSq = (mineSwitch != null || flamePipe != null || bridge != null || secretSwitch != null) ? 1600f : 64f;
             if (!remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos
                 || ((Vector2)remote.netPos - (Vector2)target.transform.position).sqrMagnitude > maxDistSq)
             {

@@ -150,11 +150,34 @@ namespace EtgMultiplayer
             result.keys = player.carriedConsumables.KeyBullets;
             result.currency = player.carriedConsumables.Currency;
             result.blanks = player.Blanks;
-            result.selectedGun = player.inventory.AllGuns.IndexOf(player.CurrentGun);
-            result.selectedItem = player.activeItems.IndexOf(player.CurrentItem);
-            foreach (Gun gun in player.inventory.AllGuns) result.guns.Add(CaptureRecoveryEquipment(gun));
-            foreach (PassiveItem item in player.passiveItems) result.passives.Add(CaptureRecoveryEquipment(item));
-            foreach (PlayerItem item in player.activeItems) result.actives.Add(CaptureRecoveryEquipment(item));
+            result.selectedGun = -1;
+            if (player.inventory.AllGuns != null)
+            {
+                foreach (Gun gun in player.inventory.AllGuns)
+                {
+                    if (gun == null || gun.PreventSaveSerialization) continue;
+                    if (ReferenceEquals(gun, player.CurrentGun)) result.selectedGun = result.guns.Count;
+                    result.guns.Add(CaptureRecoveryEquipment(gun));
+                }
+            }
+            if (player.passiveItems != null)
+            {
+                foreach (PassiveItem item in player.passiveItems)
+                {
+                    if (item == null || item.PreventSaveSerialization) continue;
+                    result.passives.Add(CaptureRecoveryEquipment(item));
+                }
+            }
+            result.selectedItem = -1;
+            if (player.activeItems != null)
+            {
+                foreach (PlayerItem item in player.activeItems)
+                {
+                    if (item == null || item.PreventSaveSerialization) continue;
+                    if (ReferenceEquals(item, player.CurrentItem)) result.selectedItem = result.actives.Count;
+                    result.actives.Add(CaptureRecoveryEquipment(item));
+                }
+            }
             if (player.ownerlessStatModifiers != null)
                 foreach (StatModifier modifier in player.ownerlessStatModifiers)
                     if (!modifier.ignoredForSaveData)
@@ -173,7 +196,9 @@ namespace EtgMultiplayer
         private static void ValidateRecoveryInventory(RecoveryInventory inventory)
         {
             RequireRecovery(inventory != null, "Missing recovery inventory.");
-            RequireRecovery(Enum.IsDefined(typeof(PlayableCharacters), (int)inventory.character)
+            bool validCharacter = Enum.IsDefined(typeof(PlayableCharacters), (int)inventory.character)
+                || (inventory.character > 10 && inventory.character < byte.MaxValue);
+            RequireRecovery(validCharacter
                 && Enum.IsDefined(typeof(ChallengeModeType), inventory.challenge),
                 "Invalid recovery character.");
             RequireRecovery(IsFinite(inventory.health) && inventory.health >= 0f && inventory.health <= 1000f
