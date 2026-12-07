@@ -209,7 +209,7 @@ namespace EtgMultiplayer
                 if (heroSacrificePitRoutine != null)
                 {
                     IEnumerator pit = heroSacrificePitRoutine;
-                    player.StopCoroutine(pit);
+                    if (player != null) player.StopCoroutine(pit);
                     ((IDisposable)pit).Dispose();
                 }
                 heroSacrificePlayer = null;
@@ -218,39 +218,56 @@ namespace EtgMultiplayer
                 if (disposable != null) disposable.Dispose();
                 if (!completed)
                 {
-                    foreach (FieldInfo field in native.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
-                        if (field.Name.IndexOf("spotlightSprite", StringComparison.Ordinal) >= 0
-                            || field.Name.IndexOf("pigVFX", StringComparison.Ordinal) >= 0
-                            || field.Name.IndexOf("clockhairTransform", StringComparison.Ordinal) >= 0)
-                        {
-                            Component component = field.GetValue(native) as Component;
-                            if (component != null) UnityEngine.Object.Destroy(component.gameObject);
-                        }
-                    Pixelator.Instance.DoFinalNonFadedLayer = false;
-                    Pixelator.Instance.FadeToColor(0.25f, Pixelator.Instance.FadeColor, reverse: true);
-                    Pixelator.Instance.LerpToLetterbox(1f, 0.25f);
+                    if (native != null)
+                    {
+                        foreach (FieldInfo field in native.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                            if (field.Name.IndexOf("spotlightSprite", StringComparison.Ordinal) >= 0
+                                || field.Name.IndexOf("pigVFX", StringComparison.Ordinal) >= 0
+                                || field.Name.IndexOf("clockhairTransform", StringComparison.Ordinal) >= 0)
+                            {
+                                Component component = field.GetValue(native) as Component;
+                                if (component != null) UnityEngine.Object.Destroy(component.gameObject);
+                            }
+                    }
+                    if (Pixelator.HasInstance && Pixelator.Instance != null)
+                    {
+                        Pixelator.Instance.DoFinalNonFadedLayer = false;
+                        Pixelator.Instance.FadeToColor(0.25f, Pixelator.Instance.FadeColor, reverse: true);
+                        Pixelator.Instance.LerpToLetterbox(1f, 0.25f);
+                    }
                     BraveInput.AllowPausedRumble = false;
-                    player.ToggleGunRenderers(true, "death");
-                    player.ToggleHandRenderers(true, "death");
-                    AccessTools.Method(typeof(PlayerController), "ToggleAttachedRenderers").Invoke(player, new object[] { true });
-                    player.gameObject.SetLayerRecursively(LayerMask.NameToLayer("FG_Reflection"));
+                    if (player != null)
+                    {
+                        player.ToggleGunRenderers(true, "death");
+                        player.ToggleHandRenderers(true, "death");
+                        AccessTools.Method(typeof(PlayerController), "ToggleAttachedRenderers").Invoke(player, new object[] { true });
+                        player.gameObject.SetLayerRecursively(LayerMask.NameToLayer("FG_Reflection"));
+                    }
                 }
             }
         }
 
         private void ClearHeroSacrifice()
         {
-            if (heroSacrificeRoutine != null)
+            try
             {
-                IEnumerator routine = heroSacrificeRoutine;
-                StopCoroutine(routine);
-                ((IDisposable)routine).Dispose();
+                if (heroSacrificeRoutine != null)
+                {
+                    IEnumerator routine = heroSacrificeRoutine;
+                    StopCoroutine(routine);
+                    ((IDisposable)routine).Dispose();
+                }
             }
-            foreach (CoopLife life in coopLives.Values)
-                if (life.revival == CoopRevivalKind.HeroSacrifice) life.revival = CoopRevivalKind.Ordinary;
-            ApplyHeroSacrificePause();
-            localHeroEligible = localHeroFinished = false;
-            lastDownSlot = -1;
+            finally
+            {
+                heroSacrificePlayer = null;
+                heroSacrificeRoutine = null;
+                foreach (CoopLife life in coopLives.Values)
+                    if (life.revival == CoopRevivalKind.HeroSacrifice) life.revival = CoopRevivalKind.Ordinary;
+                ApplyHeroSacrificePause();
+                localHeroEligible = localHeroFinished = false;
+                lastDownSlot = -1;
+            }
         }
 
         static partial void OnHeroSacrificePlayerRestored(object playerBody);

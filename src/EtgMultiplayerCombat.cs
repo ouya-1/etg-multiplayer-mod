@@ -177,6 +177,9 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(TetrisBuff), "Initialize"),
                 prefix: delayedPrefix, finalizer: delayedFinalizer);
             harmony.Patch(AccessTools.Method(typeof(TetrisBuff), "ApplyModification"), postfix: wrap);
+            harmony.Patch(AccessTools.Method(typeof(HealthModificationBuff), "Initialize"),
+                prefix: delayedPrefix, finalizer: delayedFinalizer);
+            harmony.Patch(AccessTools.Method(typeof(HealthModificationBuff), "ApplyModification"), postfix: wrap);
             harmony.Patch(AccessTools.Method(typeof(ThreeWishesBuff), "AddSelfToTarget"),
                 prefix: new HarmonyMethod(typeof(DelayedCombatOwnerPatch), "SelfPrefix"), finalizer: delayedFinalizer);
             harmony.Patch(AccessTools.Method(typeof(ThreeWishesBuff), "DelayedDamage"), postfix: wrap);
@@ -461,8 +464,37 @@ namespace EtgMultiplayer
             public uint epoch;
             public int floor;
             public float nextSend;
+            public float retryInterval;
             public float expires;
             public PunchoutGunController punchoutController;
+        }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct CombatFloatBits
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public float Value;
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint Bits;
+        }
+
+        private static void WriteCombatUInt16(byte[] dst, int offset, ushort value)
+        {
+            dst[offset] = (byte)value;
+            dst[offset + 1] = (byte)(value >> 8);
+        }
+
+        private static void WriteCombatUInt32(byte[] dst, int offset, uint value)
+        {
+            dst[offset] = (byte)value;
+            dst[offset + 1] = (byte)(value >> 8);
+            dst[offset + 2] = (byte)(value >> 16);
+            dst[offset + 3] = (byte)(value >> 24);
+        }
+
+        private static void WriteCombatSingle(byte[] dst, int offset, float value)
+        {
+            CombatFloatBits fb = default(CombatFloatBits);
+            fb.Value = value;
+            WriteCombatUInt32(dst, offset, fb.Bits);
         }
 
         // Allowance for this frame's inline hit applications; refilled each frame.
@@ -755,28 +787,29 @@ namespace EtgMultiplayer
             bool nativePlayerSword = (nativePlayerDamageFlags & EnemyHitNativePlayerSword) != 0;
             bool carriesForce = nativePlayerSword || nativePlayerDamageFlags == 0x3C;
             byte[] packet = new byte[carriesForce ? 36 : 32];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            WriteCombatUInt32(packet, 0, Magic);
             packet[4] = MsgEnemyHit;
             packet[5] = mySlot;
             packet[6] = (byte)((ignoreFrames ? 1 : 0) | (ignoreCaps ? 2 : 0)
                 | nativePlayerDamageFlags);
             packet[7] = (byte)category;
-            Array.Copy(BitConverter.GetBytes((ushort)id), 0, packet, 8, 2);
+            WriteCombatUInt16(packet, 8, (ushort)id);
             int colliderIndex = collider != null && enemy.actor.specRigidbody != null
                 ? enemy.actor.specRigidbody.PixelColliders.IndexOf(collider) : -1;
-            Array.Copy(BitConverter.GetBytes(colliderIndex < 0 ? ushort.MaxValue : (ushort)colliderIndex), 0, packet, 10, 2);
-            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(damage), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(direction.x), 0, packet, 20, 4);
-            Array.Copy(BitConverter.GetBytes(direction.y), 0, packet, 24, 4);
-            Array.Copy(BitConverter.GetBytes((int)damageTypes), 0, packet, 28, 4);
-            if (carriesForce) Array.Copy(BitConverter.GetBytes(swordForce), 0, packet, 32, 4);
+            WriteCombatUInt16(packet, 10, colliderIndex < 0 ? ushort.MaxValue : (ushort)colliderIndex);
+            WriteCombatUInt32(packet, 12, sequence);
+            WriteCombatSingle(packet, 16, damage);
+            WriteCombatSingle(packet, 20, direction.x);
+            WriteCombatSingle(packet, 24, direction.y);
+            WriteCombatUInt32(packet, 28, (uint)(int)damageTypes);
+            if (carriesForce) WriteCombatSingle(packet, 32, swordForce);
             PendingEnemyHit pending = new PendingEnemyHit();
             // 会话没开就不排队：裸包对端不认，排了也只是每 0.15 秒发一次注定被丢的包。
             pending.packet = WrapWorldPacket(packet);
             if (pending.packet == null) { pendingEnemyHitsDroppedNoSession++; return; }
             pending.epoch = sessionEpoch;
             pending.floor = myFloor;
+            pending.retryInterval = 0.15f;
             pending.nextSend = Time.unscaledTime + 0.15f;
             pending.expires = Time.unscaledTime + 4f;
             pending.punchoutController = nativePlayerDamageFlags == 0 ? punchoutDamageController : null;
@@ -1141,6 +1174,8 @@ namespace EtgMultiplayer
             {
                 if (pendingEnemyHits.Count > 0)
                 {
+                    const int MaxEnemyHitResendsPerFrame = 32;
+                    int sentThisFrame = 0;
                     List<uint> discard = null;
                     foreach (KeyValuePair<uint, PendingEnemyHit> entry in pendingEnemyHits)
                     {
@@ -1152,10 +1187,14 @@ namespace EtgMultiplayer
                             discard.Add(entry.Key);
                             continue;
                         }
-                        if (Time.unscaledTime >= pending.nextSend)
+                        if (sentThisFrame < MaxEnemyHitResendsPerFrame && Time.unscaledTime >= pending.nextSend)
                         {
                             SendTo(pending.packet, manualPeer);
-                            pending.nextSend = Time.unscaledTime + 0.15f;
+                            sentThisFrame++;
+                            float nextInterval = pending.retryInterval > 0f ? pending.retryInterval * 2f : 0.30f;
+                            if (nextInterval > 1.0f) nextInterval = 1.0f;
+                            pending.retryInterval = nextInterval;
+                            pending.nextSend = Time.unscaledTime + nextInterval;
                         }
                     }
                     if (discard != null)

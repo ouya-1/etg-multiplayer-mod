@@ -6846,12 +6846,15 @@ namespace EtgMultiplayer
                 ghosts.Remove(dead[i]);
                 ghostIdentity.Remove(dead[i]);
                 // The outline and the material this mod created for that body go with it.
-                ReleasePresentation(PeerSlotForKey(dead[i]));
-                DestroyShadowPeer(PeerSlotForKey(dead[i]));
-                RetirePlayerCheeseGhost(PeerSlotForKey(dead[i]));
-                RetirePlayerCardboardGhost(PeerSlotForKey(dead[i]));
+                int orphanSlot = PeerSlotForKey(dead[i]);
+                if (orphanSlot < 0) orphanSlot = dead[i];
+                ReleasePresentation(orphanSlot);
+                DestroyShadowPeer(orphanSlot);
+                RetirePlayerCheeseGhost(orphanSlot);
+                RetirePlayerCardboardGhost(orphanSlot);
                 ghostBodies.Remove(dead[i]);
                 ghostCostumes.Remove(dead[i]);
+                ghostShips.Remove(dead[i]);
                 LogBoth("Ghost removed for " + dead[i]);
             }
             PruneRemoteGunVisuals();

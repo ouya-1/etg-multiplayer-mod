@@ -372,8 +372,11 @@ namespace EtgMultiplayer
                 chestNativeRevival = null;
                 chestRevivingPlayer = null;
                 chestRevival = null;
-                player.ClearDeadFlags();
-                player.healthHaver.IsVulnerable = true;
+                if (player != null)
+                {
+                    player.ClearDeadFlags();
+                    if (player.healthHaver != null) player.healthHaver.IsVulnerable = true;
+                }
             }
         }
 
