@@ -4,13 +4,14 @@
 
 ## 最新下载
 
-[v0.392.1 正式发布 · 2026-12-06](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.392.1)。兼容代保持 **`392`**（**与 `v0.392.0` 完全兼容互通，与 `v0.391.x` 及更早版本不再互通**；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.392.0` 相同）。
+[v0.392.2 正式发布 · 2026-12-07](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.392.2)。兼容代保持 **`392`**（**与 `v0.392.0` / `v0.392.1` 完全兼容互通，与 `v0.391.x` 及更早版本不再互通**；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.392.1` 相同）。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.1/EtG-Multiplayer-v0.392.1-full-20261206.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.1/EtG-Multiplayer-v0.392.1.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
-- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.1/ouya_1-EtgMultiplayerMod-0.392.1.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，支持插件子目录自动加载 Steam 原生桥接，可直接上传 Thunderstore 或在 r2modman 中本地导入）。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.2/EtG-Multiplayer-v0.392.2-full-20261207.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.2/EtG-Multiplayer-v0.392.2.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
+- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.2/ouya_1-EtgMultiplayerMod-0.392.2.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，支持插件子目录自动加载 Steam 原生桥接，可直接上传 Thunderstore 或在 r2modman 中本地导入）。
 
-[本版大白话说明](docs/current/RELEASE-v0.392.1.md)（[上一版 v0.392.0 说明](docs/current/RELEASE-v0.392.0.md)）介绍了 **`v0.392.1`** 修复的自绘“全队战绩结算面板”期间看不到鼠标指针的问题（接管 `GameCursorController.DrawCursor` 每帧保持系统鼠标可见并解锁窗口限制，退回大厅后自动恢复；#2190，编译与离线校验通过，**本补丁实机待复测**），累计内容延续 `v0.392.0` / `v0.391.x` / `v0.390.x`：
+[本版大白话说明](docs/current/RELEASE-v0.392.2.md)（[上一版 v0.392.1 说明](docs/current/RELEASE-v0.392.1.md)）介绍了 **`v0.392.2`** 修复的三轮对抗审查实锤 7 项池化/协议/复活/同步缺陷（PR #2192）与 2 项弹丸池清理收尾微修（PR #2193）：客机复用池化子弹差量还原穿墙位、预备弹提前回池恢复可见/碰撞、大厅捷径与 Boss Rush 电梯 `0xC5` 同步包放行、中途加入等待态不再把普通箱变吞钥匙复活箱、教徒过去决斗远端空响弹归属识别、剑反/反弹改作用域计数不误拒复用弹丸、以及硬拒绝停重连与连接态收紧（#2191，编译与离线回归校验通过，**本版本实机待复测**），累计内容延续 `v0.392.1` / `v0.392.0` / `v0.391.x` / `v0.390.x`：
+- **自绘全队结算面板鼠标可见修复（v0.392.1，实机待复测）**：接管 `GameCursorController.DrawCursor` 每帧保持系统鼠标可见并解锁窗口限制，退回大厅自动恢复（#2190）。
 - **中途加入/异教徒过去/过去短过场与自绘结算（v0.392.0，实机待复测）**：修复重连身份误退役（冷却液灭火/丢弃）、Boss 战中途幽灵位置与移速、中途奖励单人直发、异教徒过去空手公平开局与剑弧受击闪白音效、~2 秒过去队列短过场与带装备图标全结局自绘结算（#2189）。
 - **隐藏房残影/方向键宝箱/电钻卡房修复（v0.391.2，实机待复测）**：隐藏房客机拾取不再留假影子、客机方向键武器掉箱物品不再消失、清房宝箱电钻打完可正常离房（#2188）。
 - **中途加入武器缺失与切枪卡死修复（v0.391.1，实机待复测）**：修复中途加入离厅/切层瞬间手上没枪且捡起地面武器也无法切换卡死，并将追赶补偿武器直接发放到加入玩家背包（#2187）。
