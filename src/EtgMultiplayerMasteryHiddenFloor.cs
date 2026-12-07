@@ -3808,7 +3808,8 @@ namespace EtgMultiplayer
             }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController opener = gm != null ? gm.PrimaryPlayer : null;
-            if (opener != null)
+            RoomHandler mirrorRoom = best.GetAbsoluteParentRoom();
+            if (opener != null && best.ChestSprite != null && (mirrorRoom == null || mirrorRoom.IsRegistered(best)))
             {
                 if (gm.Dungeon != null && gm.Dungeon.data != null)
                     __instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(best, gm.Dungeon), best.transform);

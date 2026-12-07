@@ -663,6 +663,9 @@ namespace EtgMultiplayer
                 if (!locked && !busted)
                 {
                     doorLockRejects++;
+                    byte knownUnlocked;
+                    if (!doorStateById.TryGetValue(pending.id, out knownUnlocked) || knownUnlocked == DoorLockWire.StateLocked)
+                        doorStateById[pending.id] = DoorLockWire.StateUnlocked;
                     SendDoorStateTo(pending.source, pending.doorClass, pending.lockMode, pending.id, centre, pending.txn, 0);
                     return;
                 }
@@ -682,8 +685,15 @@ namespace EtgMultiplayer
             // 鼠锁由客机先走原生扣费再上行 WantUnlocked，若门已开或已撬坏则单播带 StateFlagRefund 通知其退款。
             if (!locked || busted)
             {
-                if (busted) doorLockRejects++;
-                else doorLockStateDuplicates++;
+                if (busted)
+                {
+                    doorLockRejects++;
+                    doorStateById[pending.id] = DoorLockWire.StateBusted;
+                }
+                else
+                {
+                    doorLockStateDuplicates++;
+                }
                 byte flags = pending.want == DoorLockWire.WantUnlocked
                     && pending.slot != 0
                     && pending.doorClass == DoorLockWire.ClassInteractableLock
