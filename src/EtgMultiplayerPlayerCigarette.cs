@@ -17,6 +17,7 @@ namespace EtgMultiplayer
             internal ParticleSystem Smoke;
             internal ushort Previous;
             internal bool Sent, HadParticles;
+            internal PlayerCigaretteWire.Frame LastSent;
         }
 
         private sealed class CigaretteView
@@ -134,6 +135,51 @@ namespace EtgMultiplayer
         private static PlayerCigaretteWire.Pose CaptureCigarettePose(Transform transform)
         { return new PlayerCigaretteWire.Pose { Position = transform.position, Euler = transform.eulerAngles, Scale = transform.lossyScale }; }
 
+        private static bool SameCigaretteVector3(Vector3 a, Vector3 b)
+        { return a.x == b.x && a.y == b.y && a.z == b.z; }
+
+        private static bool SameCigaretteVector2(Vector2 a, Vector2 b)
+        { return a.x == b.x && a.y == b.y; }
+
+        private static bool SameCigarettePose(PlayerCigaretteWire.Pose a, PlayerCigaretteWire.Pose b)
+        {
+            return SameCigaretteVector3(a.Position, b.Position)
+                && SameCigaretteVector3(a.Euler, b.Euler)
+                && SameCigaretteVector3(a.Scale, b.Scale);
+        }
+
+        private static bool SameCigaretteColor32(Color32 a, Color32 b)
+        { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; }
+
+        private static bool SameCigaretteColor(Color a, Color b)
+        { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; }
+
+        private static bool CigaretteVisualChanged(PlayerCigaretteWire.Frame previous, PlayerCigaretteWire.Frame current)
+        {
+            if (previous == null) return true;
+            return previous.Flags != current.Flags
+                || previous.RootLayer != current.RootLayer
+                || previous.SmokeLayer != current.SmokeLayer
+                || previous.SimulationSpace != current.SimulationSpace
+                || previous.Sprite != current.Sprite
+                || previous.Clip != current.Clip
+                || previous.AnimationFrame != current.AnimationFrame
+                || previous.Material != current.Material
+                || previous.RootSortingLayer != current.RootSortingLayer
+                || previous.RootSortingOrder != current.RootSortingOrder
+                || previous.SmokeSortingLayer != current.SmokeSortingLayer
+                || previous.SmokeSortingOrder != current.SmokeSortingOrder
+                || previous.RenderQueue != current.RenderQueue
+                || previous.Height != current.Height
+                || !SameCigarettePose(previous.Root, current.Root)
+                || !SameCigarettePose(previous.Smoke, current.Smoke)
+                || !SameCigaretteVector3(previous.SpriteScale, current.SpriteScale)
+                || !SameCigaretteVector2(previous.TextureScale, current.TextureScale)
+                || !SameCigaretteVector2(previous.TextureOffset, current.TextureOffset)
+                || !SameCigaretteColor32(previous.Color, current.Color)
+                || !SameCigaretteColor(previous.OverrideColor, current.OverrideColor);
+        }
+
         private void TickPlayerCigarette()
         {
             if (!sessionStarted || GameManager.Instance.IsLoadingLevel) { ClearPlayerCigarette(); return; }
@@ -147,11 +193,13 @@ namespace EtgMultiplayer
                 bool changed = !source.Sent || source.Previous != lifecycle;
                 bool hasParticles = frame.Particles != null && frame.Particles.Length > 0;
                 bool clearedParticles = source.HadParticles && !hasParticles;
-                bool rootActive = (lifecycle & PlayerCigaretteWire.RootVisible) != 0;
-                if (changed || hasParticles || clearedParticles || rootActive)
+                bool visualChanged = CigaretteVisualChanged(source.LastSent, frame);
+                if (changed || hasParticles || clearedParticles || visualChanged)
                 {
                     foreach (byte[] packet in PlayerCigaretteWire.Encode(frame, ProtocolRevision, changed))
                         if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
+                    frame.Particles = EmptyCigaretteParticles;
+                    source.LastSent = frame;
                 }
                 source.Previous = lifecycle; source.Sent = true; source.HadParticles = hasParticles;
                 if ((lifecycle & (PlayerCigaretteWire.RootAlive | PlayerCigaretteWire.SmokeAlive)) == 0) cigaretteSources.RemoveAt(index);

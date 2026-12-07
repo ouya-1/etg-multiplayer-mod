@@ -36,6 +36,9 @@ namespace EtgMultiplayer
         private Transform deathSummaryRightHost;
         private dfPanel deathSummaryRightPanel;
         private readonly List<tk2dBaseSprite> deathSummaryRightSprites = new List<tk2dBaseSprite>();
+        private int deathSummaryArrangedSlot = -1;
+        private int deathSummaryArrangedCount = -1;
+        private AmmonomiconPageRenderer deathSummaryArrangedRenderer;
 
         // 本页最近一次真正写进去的读数。夹具与诊断都读它——"页面上显示了什么"和
         // "我们以为写了什么"必须是同一份事实，不能各记各的。
@@ -230,15 +233,33 @@ namespace EtgMultiplayer
         {
             RefreshMissingTeammateEquipment(page);
             int shown = 0, total = 0;
+            List<tk2dBaseSprite> visibleSprites = new List<tk2dBaseSprite>();
             for (int i = 0; i < deathSummaryEquipment.Count; i++)
             {
                 DeathSummaryCell cell = deathSummaryEquipment[i];
                 if (cell == null || cell.sprite == null) continue;
                 total++;
                 bool visible = cell.slot == deathSummarySlot;
-                if (visible) shown++;
+                if (visible)
+                {
+                    shown++;
+                    visibleSprites.Add(cell.sprite);
+                }
                 if (cell.sprite.gameObject.activeSelf != visible)
                     cell.sprite.gameObject.SetActive(visible);
+            }
+            if (deathSummaryRightRenderer != null && deathSummaryRightPanel != null
+                && ReferenceEquals(deathSummaryRightPageOwner, page)
+                && (deathSummaryArrangedSlot != deathSummarySlot
+                    || deathSummaryArrangedCount != shown
+                    || !ReferenceEquals(deathSummaryArrangedRenderer, deathSummaryRightRenderer)))
+            {
+                List<tk2dBaseSprite> previousLine = new List<tk2dBaseSprite>();
+                deathSummaryRightRenderer.BoxArrangeItems(deathSummaryRightPanel, visibleSprites,
+                    new Vector2(0f, 6f), new Vector2(6f, 3f), ref previousLine);
+                deathSummaryArrangedSlot = deathSummarySlot;
+                deathSummaryArrangedCount = shown;
+                deathSummaryArrangedRenderer = deathSummaryRightRenderer;
             }
             deathSummaryShownCells = shown;
             CountDeathSummaryWrite();
@@ -584,6 +605,9 @@ namespace EtgMultiplayer
             deathSummaryRightHost = null;
             deathSummaryRightPanel = null;
             deathSummaryRightSprites.Clear();
+            deathSummaryArrangedSlot = -1;
+            deathSummaryArrangedCount = -1;
+            deathSummaryArrangedRenderer = null;
             deathSummaryCaptureSkip = "none";
             try
             {
@@ -736,6 +760,7 @@ namespace EtgMultiplayer
                 renderer.BoxArrangeItems(panel, all, new Vector2(0f, 6f), new Vector2(6f, 3f),
                     ref previousLine);
                 StartDeathItemsClipping(renderer, panel, all);
+                deathSummaryArrangedSlot = -1;
                 deathSummaryTeammateCells += added;
             }
             catch (Exception e)
@@ -971,6 +996,9 @@ namespace EtgMultiplayer
             deathSummaryPage = null;
             deathSummaryLeftPage = null;
             deathSummaryRightPage = null;
+            deathSummaryArrangedSlot = -1;
+            deathSummaryArrangedCount = -1;
+            deathSummaryArrangedRenderer = null;
             deathSummaryBound = false;
             deathSummaryBoundPage = "";
             deathSummaryReport = "unbound(" + reason + ")";

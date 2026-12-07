@@ -1763,8 +1763,29 @@ namespace EtgMultiplayer
                 return;
             }
             if (!IsCoopPastScene()) return;
-            if (pkt.Sequence <= coopPastDuelSequence && pkt.Kind != CoopPastDuelWire.KindHit) return;
-            if (pkt.Sequence > coopPastDuelSequence) coopPastDuelSequence = pkt.Sequence;
+            if (pkt.Kind == CoopPastDuelWire.KindHit)
+            {
+                if (!coopPastDuelActive || pkt.Round != coopPastDuelRound
+                    || coopPastDuelPhase != CoopPastDuelWire.PhaseFight)
+                    return;
+                ulong hitKey = DuelHitDedupeKey(pkt.Attacker, pkt.Target, pkt.ShotId, pkt.HitStep);
+                if (!duelConsumedHits.Add(hitKey)) return;
+                if (pkt.Sequence > coopPastDuelSequence)
+                {
+                    coopPastDuelSequence = pkt.Sequence;
+                    coopPastDuelAliveMask = pkt.AliveMask;
+                    coopPastDuelParticipantMask = pkt.ParticipantMask;
+                    coopPastDuelConnectedMask = pkt.ConnectedMask;
+                    coopPastDuelSpectatorMask = pkt.SpectatorMask;
+                }
+                if (pkt.Target == mySlot)
+                    ApplyLocalDuelDamage(pkt.Damage, new Vector2(pkt.DirectionX, pkt.DirectionY), (CoreDamageTypes)pkt.DamageTypes);
+                else
+                    TriggerRemoteHurtPresentation(pkt.Target);
+                return;
+            }
+            if (pkt.Sequence <= coopPastDuelSequence) return;
+            coopPastDuelSequence = pkt.Sequence;
 
             if (!coopPastDuelActive)
                 BeginCoopPastDuel(UnityEngine.Object.FindObjectOfType<CoopPastController>());
@@ -1783,15 +1804,6 @@ namespace EtgMultiplayer
             if (pkt.Winner != CoopPastDuelWire.NoSlot) coopPastDuelWinner = pkt.Winner;
             coopPastDuelDialogueStep = pkt.DialogueStep;
             coopPastDuelDialogueSpeaker = pkt.DialogueSpeaker;
-
-            if (pkt.Kind == CoopPastDuelWire.KindHit)
-            {
-                if (pkt.Target == mySlot)
-                    ApplyLocalDuelDamage(pkt.Damage, new Vector2(pkt.DirectionX, pkt.DirectionY), (CoreDamageTypes)pkt.DamageTypes);
-                else
-                    TriggerRemoteHurtPresentation(pkt.Target);
-                return;
-            }
 
             if (roundChanged && pkt.Round == 1)
                 PlaceLocalPlayerAtSafeDuelSpawn(pkt.ParticipantMask);

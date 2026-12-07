@@ -1204,6 +1204,14 @@ namespace EtgMultiplayer
             ClearPlayerShotState();
             ClearCoopPastDuel();
             ClearSuperhotClock();
+            ClearNetworkChallengeRooms();
+            ClearRoomChallengePlaceables();
+            ClearGhostCorpses();
+            if (personalPauseActive)
+            {
+                EndPersonalBook();
+                HandoffPersonalPause();
+            }
             clientRecoveryHandshake = null;
             peers.Clear();
             foreach (int slot in new System.Collections.Generic.List<int>(remotePlayers.Keys)) RemoveRemotePlayer(slot);

@@ -183,7 +183,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
-        private bool hosting = true, IsClient, sessionStarted;
+        private bool hosting = true, IsClient, sessionStarted, personalPauseActive;
         private byte mySlot, lobbyMembers, lobbyFoyerMask, lobbyHoldMask, lobbyStage, lobbyLoadMembers;
         private byte lobbyReady, lobbyAcks;
         private uint lobbyRevision, lobbyStartId, lobbyEpoch = 1, lobbyRetiredEpoch;

@@ -60,6 +60,7 @@ namespace UnityEngine
         public Transform transform;
         public int layer;
         public List<EtgMultiplayer.ExplosionDebrisLauncher> launchers = new List<EtgMultiplayer.ExplosionDebrisLauncher>();
+        public List<Component> components = new List<Component>();
         public bool unsafePrefab;
         public GameObject(string n)
         {
@@ -69,9 +70,19 @@ namespace UnityEngine
         public GameObject() : this("go") { }
         public T[] GetComponentsInChildren<T>() where T : class
         {
+            return GetComponentsInChildren<T>(false);
+        }
+        public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class
+        {
             if (typeof(T) == typeof(EtgMultiplayer.ExplosionDebrisLauncher))
                 return (T[])(object)launchers.ToArray();
-            return new T[0];
+            List<T> found = new List<T>();
+            for (int i = 0; i < components.Count; i++)
+            {
+                T match = components[i] as T;
+                if (match != null) found.Add(match);
+            }
+            return found.ToArray();
         }
         public void SetLayerRecursively(int l) { layer = l; }
     }
@@ -118,6 +129,11 @@ namespace EtgMultiplayer
         public Vector2 LastNormal;
         public void Launch() { LaunchCount++; LastNormal = Vector2.zero; }
         public void Launch(Vector2 normal) { LaunchCount++; LastNormal = normal; }
+    }
+
+    public sealed class ExplosionModifierStub : Component
+    {
+        public ExplosionData explosion;
     }
 
     public static class Exploder
@@ -194,6 +210,18 @@ namespace EtgMultiplayer
     public sealed class SharedSettingsPrefab
     {
         public ExplosionData DefaultExplosionData;
+        public ExplosionData DefaultSmallExplosionData;
+    }
+
+    public class PickupObject : MonoBehaviour
+    {
+    }
+
+    public sealed class PickupObjectDatabase
+    {
+        public static bool HasInstance = true;
+        public static PickupObjectDatabase Instance = new PickupObjectDatabase();
+        public List<PickupObject> Objects = new List<PickupObject>();
     }
 
     public sealed class DungeonStub
@@ -286,6 +314,10 @@ namespace EtgMultiplayer
             UnityEngine.Object.DestroyCount = 0;
             plugin.BroadcastedPackets.Clear();
             plugin.UplinkPackets.Clear();
+            plugin.compatExploderEffectPrefabs.Clear();
+            plugin.compatExploderPrefabsIndexed = false;
+            PickupObjectDatabase.Instance.Objects.Clear();
+            GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultSmallExplosionData = null;
             plugin.ClearCompatExploderVfx();
         }
 
@@ -676,6 +708,49 @@ namespace EtgMultiplayer
                 };
                 client.HandleCompatExploderVfx(CompatExploderVfxWire.Encode(f, 255));
                 Assert(SpawnManager.SpawnVfxCount == 0 && Exploder.ExplodeCalls == 0, "unsafe prefab refused");
+            });
+
+            run("Receiver_ColdCache_LazyIndexesDatabaseAndSharedPrefabs", delegate
+            {
+                EtgMultiplayerPlugin client = new EtgMultiplayerPlugin { hosting = false, IsClient = true, mySlot = 1 };
+                ResetTestState(client);
+                GameObject fallbackVfx = new GameObject("DefaultBlast");
+                GameObject smallVfx = new GameObject("SmallSharedBlast");
+                GameObject freezeVfx = new GameObject("ModFreezeBlast");
+                GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultExplosionData = new ExplosionData { effect = fallbackVfx };
+                GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultSmallExplosionData = new ExplosionData { effect = smallVfx };
+                PickupObject item = new PickupObject();
+                GameObject itemGo = new GameObject("CustomBombItem");
+                item.gameObject = itemGo;
+                item.transform = itemGo.transform;
+                itemGo.components.Add(item);
+                ExplosionModifierStub holder = new ExplosionModifierStub { explosion = new ExplosionData { effect = freezeVfx } };
+                holder.gameObject = itemGo;
+                itemGo.components.Add(holder);
+                PickupObjectDatabase.Instance.Objects.Add(item);
+
+                uint freezeHash = CompatExploderVfxWire.HashEffectName("ModFreezeBlast");
+                CompatExploderVfxWire.Frame fFreeze = new CompatExploderVfxWire.Frame
+                {
+                    OwnerSlot = 0, Flags = CompatExploderVfxWire.FlagIsFreeze, Sequence = 100u, Radius = 2f, EffectHash = freezeHash
+                };
+                client.HandleCompatExploderVfx(CompatExploderVfxWire.Encode(fFreeze, 255));
+                Assert(SpawnManager.SpawnVfxCount == 1 && ReferenceEquals(SpawnManager.LastPrefab, freezeVfx), "cold cache resolved custom item explosion");
+
+                uint smallHash = CompatExploderVfxWire.HashEffectName("SmallSharedBlast");
+                CompatExploderVfxWire.Frame fSmall = new CompatExploderVfxWire.Frame
+                {
+                    OwnerSlot = 0, Flags = 0, Sequence = 101u, Radius = 1.5f, EffectHash = smallHash
+                };
+                client.HandleCompatExploderVfx(CompatExploderVfxWire.Encode(fSmall, 255));
+                Assert(SpawnManager.SpawnVfxCount == 2 && ReferenceEquals(SpawnManager.LastPrefab, smallVfx), "resolved sharedSettings small explosion");
+
+                CompatExploderVfxWire.Frame fUnknown = new CompatExploderVfxWire.Frame
+                {
+                    OwnerSlot = 0, Flags = 0, Sequence = 102u, Radius = 2f, EffectHash = 0x12345678u
+                };
+                client.HandleCompatExploderVfx(CompatExploderVfxWire.Encode(fUnknown, 255));
+                Assert(SpawnManager.SpawnVfxCount == 3 && ReferenceEquals(SpawnManager.LastPrefab, fallbackVfx), "unknown hash falls back cleanly");
             });
 
             Console.WriteLine("CLR_SUMMARY passed=" + passed + " failed=" + failed + " total=" + (passed + failed));
