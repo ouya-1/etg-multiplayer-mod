@@ -60,7 +60,10 @@ try{
         $body.Replace('EnemyDatabase.Instance','this.enemyDb').Replace('PickupObjectDatabase.Instance','this.pickupDb').Replace('CompatApi.Pickups','registrations').Replace('CompatApi.ShadowSafeGunIds','shadowDeclarations').Replace('CompatApi.InstalledPickups','installedPickups')
     }
     function AssignmentReader([string]$source,[string]$name,[string]$wire){
-        $client=(Member $source 'MethodDeclarationSyntax' 'HandlePacket').Body.Statements | Where-Object { $_.Condition -and $_.Condition.ToString() -ceq 'IsClient' }
+        $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source)
+        $hp=@($tree.GetRoot().DescendantNodes()|Where-Object{$_.GetType().Name -ceq 'MethodDeclarationSyntax' -and $_.Identifier.ValueText -cin @('HandlePacket','HandlePacketRange') -and $_.Body -and @($_.Body.Statements | Where-Object { $_.Condition -and $_.Condition.ToString() -ceq 'IsClient' }).Count -eq 1})
+        if($hp.Count -ne 1){throw 'MEMBER_NOT_UNIQUE_HandlePacket'}
+        $client=$hp[0].Body.Statements | Where-Object { $_.Condition -and $_.Condition.ToString() -ceq 'IsClient' }
         $wireGate = @($client.Statement.Statements | Where-Object { $_.Condition -and $_.Condition.ToString().StartsWith('type == MsgSlotAssign && (LocalContentFingerprint()') })
         if ($name -ceq 'ReceiveAssignment' -and $wireGate.Count -ne 1) {throw 'MISSING_CATALOG_RECEIPT_GATE'}
         $steps=@($client.Statement.Statements | Where-Object {

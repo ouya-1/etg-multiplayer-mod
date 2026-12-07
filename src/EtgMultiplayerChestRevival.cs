@@ -36,11 +36,13 @@ namespace EtgMultiplayer
                 if (!CoopSlotConnected(slot)) continue;
                 Peer remote;
                 if (slot != 0 && (!remotePlayers.TryGetValue(slot, out remote) || remote.floor != hostFloorCounter)) continue;
-                if (!GetCoopLife(slot).downed)
+                CoopLife life = GetCoopLife(slot);
+                if (!life.downed)
                 {
                     living++;
                     continue;
                 }
+                if (life.reason == LifeReasonMidRunWait || life.deaths <= 0 || life.revivedDeaths >= life.deaths) continue;
                 Vector2 position;
                 if (!TryCoopPosition(slot, out position)) continue;
                 float distance = (position - origin).sqrMagnitude;

@@ -382,6 +382,9 @@ namespace EtgMultiplayer
 
         private readonly List<BlankRelay> blankRelays = new List<BlankRelay>();
         private static readonly HashSet<Projectile> remoteBlankReflections = new HashSet<Projectile>();
+        [ThreadStatic]
+        private static SilencerInstance activeHandleSilenceInstance;
+        private static FieldInfo handleSilenceThisField;
 
         private void InstallBlankHooks(Harmony harmony)
         {
@@ -392,6 +395,18 @@ namespace EtgMultiplayer
                 typeof(Action<SilencerInstance, BlankModificationItem, Vector2, PlayerController>), additional);
             harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "HandleSilence"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankReflectionPrefix"));
+            Type handleSilenceIter = AccessTools.Inner(typeof(SilencerInstance), "<HandleSilence>c__Iterator0");
+            if (handleSilenceIter != null)
+            {
+                handleSilenceThisField = AccessTools.Field(handleSilenceIter, "$this");
+                MethodInfo handleSilenceMoveNext = AccessTools.Method(handleSilenceIter, "MoveNext");
+                if (handleSilenceMoveNext != null)
+                {
+                    harmony.Patch(handleSilenceMoveNext,
+                        prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HandleSilenceMoveNextPrefix"),
+                        finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HandleSilenceMoveNextFinalizer"));
+                }
+            }
             harmony.Patch(AccessTools.Method(typeof(PassiveReflectItem), "ReflectBullet"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankReflectionOwnerTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "DestroyBulletsInRange"),
@@ -469,6 +484,26 @@ namespace EtgMultiplayer
         {
             if (ReferenceEquals(__instance, blankDamageSilencer) && blankDamageCapability != null)
                 shouldReflectInstead = blankDamageCapability.reflectsEnemyBullets;
+        }
+
+        public static void HandleSilenceMoveNextPrefix(object __instance, out SilencerInstance __state)
+        {
+            __state = activeHandleSilenceInstance;
+            activeHandleSilenceInstance = (__instance != null && handleSilenceThisField != null)
+                ? handleSilenceThisField.GetValue(__instance) as SilencerInstance
+                : null;
+        }
+
+        public static Exception HandleSilenceMoveNextFinalizer(bool __result, SilencerInstance __state, Exception __exception)
+        {
+            SilencerInstance finished = activeHandleSilenceInstance;
+            activeHandleSilenceInstance = __state;
+            if ((!__result || __exception != null) && finished != null)
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin != null) plugin.duelBlankerSlots.Remove(finished);
+            }
+            return __exception;
         }
 
         public static IEnumerable<CodeInstruction> BlankReflectionOwnerTranspiler(IEnumerable<CodeInstruction> instructions)

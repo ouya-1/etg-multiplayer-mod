@@ -9313,6 +9313,8 @@ namespace EtgMultiplayer
                         && (data[6] == 1 || data[6] == 2);
                 case MsgCheckpoint:
                     return IsCompleteCheckpointPacket(data);
+                case MsgFoyerShortcutSync:
+                    return IsCompleteFoyerShortcutPacket(data, 0, data.Length);
                 default:
                     return false;
             }

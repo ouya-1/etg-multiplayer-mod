@@ -92,8 +92,9 @@ try {
     # Pulled from src/EtgMultiplayerProjectilePooling.cs: the borrow, the retired-identity
     # cleanup, the disabled-component tracking/restore and the pool return, compiled
     # unchanged beside the main members.
-    $poolNames = @('pooledDisabledComponents', 'BeginDisabledComponentTracking',
-        'ForgetReusedProjectileIdentity', 'RestoreReusedComponentState',
+    $poolNames = @('pooledDisabledComponents', 'PooledCollisionIgnoreEntry', 'pooledCollisionIgnoreDeltas',
+        'AddTrackedCollisionLayerIgnoreOverride', 'RestorePooledCollisionIgnoreDeltas',
+        'BeginDisabledComponentTracking', 'ForgetReusedProjectileIdentity', 'RestoreReusedComponentState',
         'TryReturnProjectileToPool', 'ForgetPooledProjectileState', 'ClearPooledProjectileState')
     $spans = [Collections.Generic.List[object]]::new()
     $generated = [Text.StringBuilder]::new("using System;`nusing System.Collections.Generic;`nusing System.Reflection;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")

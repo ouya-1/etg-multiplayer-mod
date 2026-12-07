@@ -1468,13 +1468,14 @@ namespace EtgMultiplayer
             duelBlankerSlots[silencer] = blankerSlot;
         }
 
-        public static void CoopPastDuelBlankRangePostfix(SilencerInstance __instance, Vector2 centerPoint,
+        public static void CoopPastDuelBlankRangePostfix(Vector2 centerPoint,
             float radius, PlayerController user)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.CoopPastDuelFighting()) return;
+            SilencerInstance active = activeHandleSilenceInstance;
             int blankerSlot = -1;
-            if (__instance != null && plugin.duelBlankerSlots.TryGetValue(__instance, out blankerSlot))
+            if (active != null && plugin.duelBlankerSlots.TryGetValue(active, out blankerSlot))
             {
                 // Registered from remote replay ExecuteBlankEffect(user=null) or local blank.
             }
@@ -1482,7 +1483,7 @@ namespace EtgMultiplayer
                 && user == GameManager.Instance.PrimaryPlayer)
             {
                 blankerSlot = plugin.CoopPastLocalSlot();
-                if (__instance != null) plugin.duelBlankerSlots[__instance] = blankerSlot;
+                if (active != null) plugin.duelBlankerSlots[active] = blankerSlot;
             }
             if (blankerSlot < 0) return;
             plugin.ClearCoopPastDuelProjectilesInBlank(blankerSlot, centerPoint, radius);

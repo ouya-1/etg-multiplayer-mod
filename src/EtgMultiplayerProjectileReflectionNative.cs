@@ -156,6 +156,7 @@ namespace EtgMultiplayer
         // object cannot come back as an apparently fresh local projectile.
         private readonly Dictionary<Projectile, uint> clientReflectionSeenProjects =
             new Dictionary<Projectile, uint>();
+        private int spawningRemoteProjectileReplica;
         // The precise replay token: the entry currently being replayed is the
         // only caller a grant may authorize. It is set for exactly the duration
         // of the replay, so the same Harmony prefix that stopped the entry the
@@ -889,16 +890,16 @@ namespace EtgMultiplayer
         {
             uint id;
             if (p == null || !IsClient || !clientReflectionSeenProjects.TryGetValue(p, out id)) return;
-            // A completed OnSpawned is a real new lifecycle, but it is not by
-            // itself proof that the object is local: the world layer may be about
-            // to bind it again as a host projection, and a removal record still
-            // claims the id. Only forget when no world binding and no removal
-            // record remain. Merely dropping the world tables is never enough.
+            // A completed OnSpawned is a real new lifecycle, but while a client
+            // replica is being spawned or parked in preparedProjectileIds the
+            // pooled object is being re-issued as a host projection, not a local
+            // shot. Only forget once outside replica spawn and no live or prepared
+            // world binding remains.
             NetworkProjectile state;
+            if (spawningRemoteProjectileReplica > 0 || preparedProjectileIds.ContainsKey(p)) return;
             if (remoteProjectileIds.ContainsKey(p)) return;
             if (remoteProjectiles.TryGetValue(id, out state) && state != null
                 && ReferenceEquals(state.projectile, p)) return;
-            if (removedProjectileIds.Contains(id)) return;
             clientReflectionSeenProjects.Remove(p);
         }
 

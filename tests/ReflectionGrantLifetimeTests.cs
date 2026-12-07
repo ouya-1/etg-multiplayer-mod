@@ -32,18 +32,32 @@ namespace EtgMultiplayer
             public bool ready = true;
             public ProjectileReflectionMessageDelivery delivery;
         }
+        private sealed class ShadowPeerRig { public PlayerController pc; }
+        private sealed class Peer { public Guid incarnationId; public uint originBinding; public int loadedFloor; public bool hasPos; public Vector2 netPos; }
+        private readonly Dictionary<int, ShadowPeerRig> shadowPeers = new Dictionary<int, ShadowPeerRig>();
+        private Peer FindPeerBySlot(int slot) { return null; }
+        private static void SyncShadowBodyPosition(PlayerController pc, Vector3 pos) { }
+        internal static void ShadowProjectileOwnerSet(Projectile projectile, GameActor owner) { }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly Dictionary<uint, NetworkProjectile> hostProjectiles = new Dictionary<uint, NetworkProjectile>();
         private readonly Dictionary<Projectile, uint> hostProjectileIds = new Dictionary<Projectile, uint>();
         private readonly Dictionary<uint, NetworkProjectile> remoteProjectiles = new Dictionary<uint, NetworkProjectile>();
         private readonly Dictionary<uint, NetworkProjectile> pendingProjectiles = new Dictionary<uint, NetworkProjectile>();
         private readonly Dictionary<uint, NetworkProjectile> preparedProjectiles = new Dictionary<uint, NetworkProjectile>();
+        private readonly Dictionary<Projectile, uint> preparedProjectileIds = new Dictionary<Projectile, uint>();
         private readonly Dictionary<Projectile, uint> remoteProjectileIds = new Dictionary<Projectile, uint>();
         private readonly HashSet<uint> removedProjectileIds = new HashSet<uint>();
         private readonly Dictionary<PeerHandle, ReflectionTransportPeer> reflectionTransportPeers = new Dictionary<PeerHandle, ReflectionTransportPeer>();
         private readonly Dictionary<uint, ProjectileReflectionHandoff> authorities = new Dictionary<uint, ProjectileReflectionHandoff>();
         private readonly List<string> messages = new List<string>();
+        private struct PooledCollisionIgnoreEntry
+        {
+            public PixelCollider singleCollider;
+            public int singleDelta;
+            public List<KeyValuePair<PixelCollider, int>> extraDeltas;
+        }
         private readonly Dictionary<Projectile, List<MonoBehaviour>> pooledDisabledComponents = new Dictionary<Projectile, List<MonoBehaviour>>();
+        private readonly Dictionary<Projectile, PooledCollisionIgnoreEntry> pooledCollisionIgnoreDeltas = new Dictionary<Projectile, PooledCollisionIgnoreEntry>();
         private readonly List<Rigidbody2D> scratchProjectileRigidbodies = new List<Rigidbody2D>();
         private ReflectionTransportPeer peer;
         private int projectileUnknownRemovals;

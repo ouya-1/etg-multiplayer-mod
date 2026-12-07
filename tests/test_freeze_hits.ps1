@@ -806,7 +806,8 @@ if (decision.State == TxnState.Executed)
         $equipmentPage = Members (Product 'EtgMultiplayerVitalsEquipmentWire.cs') 'VitalsEquipmentWire' @('Page')
         $sources += Generated 'BlankVitalsEquipmentPage.cs' ('namespace EtgMultiplayer { internal static class VitalsEquipmentWire {' + $equipmentPage + '}}')
         $blankPieces += Members $mod 'EtgMultiplayerPlugin' @('EnemyIdForActor')
-        $sources += Generated 'BlankProduct.cs' ('using System; using System.Collections.Generic; using System.Net; using System.Reflection; using System.Reflection.Emit; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($blankPieces -join "`n") + '}}')
+        $blankCompatStubs = "`nprivate readonly Dictionary<SilencerInstance, int> duelBlankerSlots = new Dictionary<SilencerInstance, int>();`nprivate readonly Dictionary<Projectile, int> remoteProjectileIds = new Dictionary<Projectile, int>();`nprivate void RegisterCoopPastDuelBlanker(SilencerInstance silencer, int blankerSlot) { if (silencer != null) duelBlankerSlots[silencer] = blankerSlot; }`npublic static void CoopPastDuelBlankRangePostfix(Vector2 centerPoint, float radius, PlayerController user) { }`n"
+        $sources += Generated 'BlankProduct.cs' ('using System; using System.Collections.Generic; using System.Net; using System.Reflection; using System.Reflection.Emit; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($blankPieces -join "`n") + $blankCompatStubs + '}}')
         foreach ($file in @('EtgMultiplayerEffectProfiles.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs')) { $sources += Join-Path $sourceRoot $file }
         $sources += Join-Path $nativeRoot 'CoreDamageTypes.cs'
         $sources += Join-Path $nativeRoot 'VectorConversions.cs'

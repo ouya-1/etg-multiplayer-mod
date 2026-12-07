@@ -73,6 +73,7 @@ try {
     }
     foreach ($selection in @(@('src/EtgMultiplayerProjectileReflectionTransport.cs','QueueProjectileReflectionMessage'),
         @('src/EtgMultiplayerProjectilePooling.cs','RestoreReusedComponentState'),
+        @('src/EtgMultiplayerProjectilePooling.cs','RestorePooledCollisionIgnoreDeltas'),
         @('src/EtgMultiplayerProjectilePooling.cs','ForgetReusedProjectileIdentity'),
         @('src/EtgMultiplayerProjectilePooling.cs','ClearPooledProjectileState'),
         @('src/EtgMultiplayerProjectilePooling.cs','ForgetPooledProjectileState'),
@@ -97,6 +98,12 @@ try {
             if ($name -eq 'ProjectileReflectionLifetimeTests.cs' -and $node.Identifier.ValueText -ceq 'SpawnManager') {
                 $scalar = $scalar.Replace('private static readonly LifetimePool pool',
                     'public static bool Despawn(GameObject gameObject) { return ReflectionGrantPoolBoundary.Returned(gameObject); } private static readonly LifetimePool pool')
+            }
+            if ($name -eq 'ProjectileReflectionLifetimeTests.cs' -and $node.Identifier.ValueText -ceq 'PixelCollider') {
+                $scalar = 'public sealed partial class PixelCollider { public int CollisionLayerIgnoreOverride; }'
+            }
+            if ($name -eq 'ProjectileReflectionLifetimeTests.cs' -and $node.Identifier.ValueText -ceq 'Gun') {
+                $scalar = $scalar.Replace('public sealed class Gun', 'public sealed partial class Gun')
             }
             $scalars.Add($scalar)
         }
