@@ -3172,6 +3172,7 @@ namespace EtgMultiplayer
             clientSpeedStatusLastSentAt.Clear();
             clientBleedStatusLastSentAt.Clear();
             clientCheeseStatusLastSentAt.Clear();
+            clientEmergencyCrateNextSentAt = 0f;
             clientBeamTransmogFloor = int.MinValue;
             clientBeamTransmogSentEnemies.Clear();
             clientOnKillSynergyFloor = int.MinValue;
