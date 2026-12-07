@@ -215,6 +215,7 @@ namespace EtgMultiplayer
             if (plugin.personalPauseActive || plugin.sessionStarted || plugin.hosting || plugin.HasManualPeer)
                 plugin.EndPersonalBook();
             plugin.HandoffPersonalPause();
+            plugin.ResetMapTeleportPending();
             plugin.personalPauseNotice = null;
         }
 

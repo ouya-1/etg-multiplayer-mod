@@ -1325,7 +1325,7 @@ namespace EtgMultiplayer
                     }
                     shot.neutralVisual = true;
                 }
-                string name = "EtgmTeammateShot_" + shot.frame.owner + "_" + shot.frame.id;
+                string name = verboseLogs ? string.Concat("EtgmTeammateShot_", shot.frame.owner.ToString(), "_", shot.frame.id.ToString()) : "EtgmTeammateShot";
                 tk2dSprite created = shot.neutralVisual ? CompatShotShell.CreateNeutral(name) : AcquireTeammateShotVisual(sourceSprite, name);
                 if (!PlayerShotRenderCurrent(key, shot))
                 {

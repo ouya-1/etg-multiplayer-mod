@@ -9824,8 +9824,8 @@ namespace EtgMultiplayer
             LogBoth("Native save-and-exit: releasing multiplayer session state.");
             DumpFrameSeries();
             ReleaseRecoveryProtection();
-            SteamSessionTeardown("native-save-exit");
             ResetLocalSessionState();
+            SteamSessionTeardown("native-save-exit");
             linkError = "";
         }
 

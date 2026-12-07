@@ -24,6 +24,8 @@ namespace EtgMultiplayer
         //   * 只动硬币标签与它的图标；键/特殊钥匙/Blank 面板一概不碰（那是原生布局，我们要的是
         //     "被藏起来的东西重新看得见"，不是重排 HUD）。
         private bool consumablesHudCached;
+        private dfLabel consumablesHudCachedLabel;
+        private dfSprite consumablesHudCachedSprite;
         private bool consumablesHudCoinLabelVisible = true;
         private bool consumablesHudCoinSpriteVisible = true;
         private long consumablesHudWrites;
@@ -90,12 +92,18 @@ namespace EtgMultiplayer
             if (ui == null) return;
             dfLabel label = ui.p_playerCoinLabel;
             if (label == null) return;
-            dfSprite sprite = null;
-            try
+            dfSprite sprite = consumablesHudCachedSprite;
+            if (consumablesHudCachedLabel != label || sprite == null)
             {
-                if (label.Parent != null) sprite = label.Parent.GetComponentInChildren<dfSprite>();
+                sprite = null;
+                try
+                {
+                    if (label.Parent != null) sprite = label.Parent.GetComponentInChildren<dfSprite>();
+                }
+                catch (Exception) { }
+                consumablesHudCachedLabel = label;
+                consumablesHudCachedSprite = sprite;
             }
-            catch (Exception) { }
             // 进会话之前先记住原生当时的样子（一次就够，之后每帧都用它做还原基准）。
             if (!consumablesHudCached)
             {
@@ -146,6 +154,8 @@ namespace EtgMultiplayer
         private void ResetConsumablesHudSession()
         {
             consumablesHudCached = false;
+            consumablesHudCachedLabel = null;
+            consumablesHudCachedSprite = null;
             consumablesHudActedFrames = 0;
             consumablesHudIdleFrames = 0;
         }

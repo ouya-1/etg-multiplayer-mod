@@ -1988,9 +1988,12 @@ namespace EtgMultiplayer
             }
         }
 
+        private readonly List<GoopOpWire> goopOpWireScratch = new List<GoopOpWire>(64);
+
         private byte[] BuildGoopOps(List<GoopOp> ops, int start, int count, uint sequence, bool replay)
         {
-            List<GoopOpWire> wire = new List<GoopOpWire>(count);
+            List<GoopOpWire> wire = goopOpWireScratch;
+            wire.Clear();
             for (int i = start; i < start + count; i++)
             {
                 GoopOp op = ops[i];

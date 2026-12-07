@@ -53,8 +53,8 @@ namespace EtgMultiplayer
             // V-1 遗留①：会话离开时把本进程的全帧序列落盘（开关关闭时是空操作）。
             DumpFrameSeries();
             ReleaseRecoveryProtection();
-            SteamSessionTeardown("host-left");
             ResetLocalSessionState();
+            SteamSessionTeardown("host-left");
             linkError = "Host left the multiplayer session.";
             if (GameManager.HasInstance && GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
             // Land on the multiplayer choose view like a self-initiated leave.

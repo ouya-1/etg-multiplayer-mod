@@ -46,7 +46,7 @@ $meshMembers = @(
     'scratchTeammateMeshSnapshot','meshQueuedSendBytes','meshServiceCursor','nextPlayerMeshId','playerMeshSequence',
     'playerMeshTimer','playerMeshFramesReceived','playerMeshBytesSent',
     'PlayerMeshFrame','LocalPlayerMesh','RemotePlayerMesh','PlayerTrailSource',
-    'WriteMeshShort','IsCompletePlayerMesh','ResolvePlayerMeshSprite','ValidQuadPattern','ReadQuadPattern',
+    'MeshFloatBits','WriteMeshShort','WriteMeshUInt32','WriteMeshSingle','IsCompletePlayerMesh','ResolvePlayerMeshSprite','ValidQuadPattern','ReadQuadPattern',
     'DiscoverLocalPlayerMeshes','CaptureLocalPlayerMesh',
     'BuildPlayerMeshPacket','SamePlayerMeshAsset','SameMeshPayload','SameMeshFragment',
     'ReleaseMeshSlot','HandlePlayerMesh','ApplyPlayerMeshVisual','ForgetLocalPlayerMesh',
