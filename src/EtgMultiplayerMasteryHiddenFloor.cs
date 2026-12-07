@@ -1566,7 +1566,7 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(activeShieldPrevent,
                     prefix: new HarmonyMethod(hooks, "ClientActiveShieldBulletClearPrefix"),
-                    finalizer: new HarmonyMethod(hooks, "ClientBulletClearScopeFinalizer"));
+                    finalizer: new HarmonyMethod(hooks, "ClientActiveShieldBulletClearFinalizer"));
             }
             MethodInfo createRemoteProjCore = AccessTools.Method(
                 hooks,
@@ -12070,9 +12070,10 @@ namespace EtgMultiplayer
             }
         }
 
-        private static void ClientActiveShieldBulletClearPrefix(ActiveShieldItem __instance, ref bool __state)
+        private static int clientActiveShieldClearDepth;
+
+        private static void ClientActiveShieldBulletClearPrefix(ActiveShieldItem __instance)
         {
-            __state = false;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
@@ -12080,7 +12081,16 @@ namespace EtgMultiplayer
                 && !primary.HasActiveBonusSynergy(CustomSynergyType.MIRROR_SHIELD))
             {
                 clientAuthoritativeBulletClearDepth++;
-                __state = true;
+                clientActiveShieldClearDepth++;
+            }
+        }
+
+        private static void ClientActiveShieldBulletClearFinalizer()
+        {
+            if (clientActiveShieldClearDepth > 0)
+            {
+                clientActiveShieldClearDepth--;
+                if (clientAuthoritativeBulletClearDepth > 0) clientAuthoritativeBulletClearDepth--;
             }
         }
 
