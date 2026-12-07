@@ -86,6 +86,7 @@ namespace EtgMultiplayer
         internal bool MidRunJoinAllowedInCurrentScene()
         {
             if (!allowMidRunJoin || !sessionStarted) return false;
+            if (hostCheckpointBarrier != null || hostContinuationPending) return false;
             string scene = currentFloorDescriptor != null ? currentFloorDescriptor.scene : "";
             bool isPast = !string.IsNullOrEmpty(scene) && IsPastScene(scene);
             bool inArk = pastSceneArk != null;

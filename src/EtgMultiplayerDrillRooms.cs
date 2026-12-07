@@ -558,7 +558,7 @@ namespace EtgMultiplayer
                     Participant = participantId
                 }, context);
                 if (context.DrillVfx != null) UnityEngine.Object.Destroy(context.DrillVfx);
-                if (context.LocalParticipating)
+                if (context.LocalParticipating && GameManager.HasInstance && GameManager.Instance != null)
                     AkSoundEngine.PostEvent("Stop_OBJ_paydaydrill_loop_01", GameManager.Instance.gameObject);
             }
             foreach (DrillTransitionIterator transition in new List<DrillTransitionIterator>(drillTransitions))

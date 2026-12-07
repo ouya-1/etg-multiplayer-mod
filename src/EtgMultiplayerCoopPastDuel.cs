@@ -137,6 +137,7 @@ namespace EtgMultiplayer
         private bool coopPastDuelTerminalCandidateActive;
         private float coopPastDuelTerminalDeadline = -1f;
         private byte coopPastDuelTerminalBatchStartAliveMask;
+        private float coopPastDuelOvertimeGraceUntil = -1f;
 
         private readonly Dictionary<Projectile, DuelTrackedProjectile> duelLocalProjectiles =
             new Dictionary<Projectile, DuelTrackedProjectile>();
@@ -323,6 +324,8 @@ namespace EtgMultiplayer
             coopPastController = null;
             coopPastDuelActive = false;
             coopPastDuelPhase = CoopPastDuelWire.PhaseWaiting;
+            coopPastDuelSequence = 0u;
+            coopPastDuelOvertimeGraceUntil = -1f;
             coopPastDuelRound = 0;
             coopPastDuelAliveMask = 0;
             coopPastDuelParticipantMask = 0;
@@ -1026,6 +1029,9 @@ namespace EtgMultiplayer
                     coopPastDuelAliveMask = CoopPastDuelRules.RemoveSlot(coopPastDuelAliveMask, slot);
                     continue;
                 }
+                if (coopPastDuelOvertimeGraceUntil > 0f && Time.realtimeSinceStartup < coopPastDuelOvertimeGraceUntil
+                    && CoopPastDuelRules.IsSlotInMask(coopPastDuelOvertimeMask, slot))
+                    continue;
                 PlayerVitals v;
                 if (playerVitals.TryGetValue(slot, out v) && v != null)
                 {
@@ -1080,6 +1086,17 @@ namespace EtgMultiplayer
             coopPastDuelRound++;
             coopPastDuelAliveMask = resetMask;
             coopPastDuelSpectatorMask = CoopPastDuelWire.ComputeSpectatorMask(coopPastDuelAliveMask, coopPastDuelConnectedMask);
+            coopPastDuelOvertimeGraceUntil = Time.realtimeSinceStartup + 1.0f;
+            for (int slot = 1; slot <= MaxPeers; slot++)
+            {
+                if (!CoopPastDuelRules.IsSlotInMask(resetMask, slot)) continue;
+                PlayerVitals staleVitals;
+                if (playerVitals.TryGetValue(slot, out staleVitals) && staleVitals != null)
+                {
+                    staleVitals.flags = (byte)(staleVitals.flags & ~1);
+                    if (staleVitals.health <= 0f && staleVitals.armor <= 0f) staleVitals.health = 1f;
+                }
+            }
             LogBoth("COOP-PAST-FFA: all-dead tie -> overtime round " + coopPastDuelRound + " resetMask=0x" + resetMask.ToString("X"));
             EnterDuelPhaseFight(true, resetMask);
         }
@@ -1745,10 +1762,11 @@ namespace EtgMultiplayer
                 ClearCoopPastDuel();
                 return;
             }
+            if (!IsCoopPastScene()) return;
             if (pkt.Sequence <= coopPastDuelSequence && pkt.Kind != CoopPastDuelWire.KindHit) return;
             if (pkt.Sequence > coopPastDuelSequence) coopPastDuelSequence = pkt.Sequence;
 
-            if (!coopPastDuelActive && IsCoopPastScene())
+            if (!coopPastDuelActive)
                 BeginCoopPastDuel(UnityEngine.Object.FindObjectOfType<CoopPastController>());
 
             bool phaseChanged = pkt.Phase != coopPastDuelPhase;

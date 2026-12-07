@@ -157,6 +157,12 @@ public class Projectile : Component
     public Component[] fixtureComponents = new Component[0];
     public override T[] GetComponents<T>()
     { return typeof(T) == typeof(Component) ? (T[])(object)fixtureComponents : new T[0]; }
+    public void GetComponents<T>(List<T> output) where T : class
+    {
+        output.Clear();
+        T[] items = GetComponents<T>();
+        for (int i = 0; i < items.Length; i++) output.Add(items[i]);
+    }
     [MethodImpl(MethodImplOptions.NoInlining)]
     public void SetOwnerSafe(GameActor value, string ownerName) { owner = value; }
     public void SetOwnerWithoutNotification(GameActor value) { owner = value; }
@@ -234,7 +240,7 @@ public class GameManager
     public bool IsLoadingLevel;
 }
 public static class StaticReferenceManager { public static readonly List<Projectile> AllProjectiles = new List<Projectile>(); }
-public static class SpawnManager { public static GameObject SpawnDebris(GameObject prefab, Vector3 p, Quaternion r) { return null; } public static GameObject SpawnVFX(GameObject prefab, Vector3 p, Quaternion r) { return null; } public static bool Despawn(GameObject o) { return false; } }
+public static class SpawnManager { public static GameObject SpawnDebris(GameObject prefab, Vector3 p, Quaternion r) { return null; } public static GameObject SpawnVFX(GameObject prefab, Vector3 p, Quaternion r) { return null; } public static GameObject SpawnVFX(GameObject prefab, Vector3 p, Quaternion r, bool ignoresPools) { return null; } public static bool Despawn(GameObject o) { return false; } }
 public class ShellCasing { public bool usesCustomTargetHeight; public float customTargetHeight; public void Trigger() { } }
 public class DebrisObject : Component { public void Trigger(Vector3 v, float height) { } }
 // #218：远程抛壳协程/枪口动画与本地 hit-stop 钟的最小边界声明。

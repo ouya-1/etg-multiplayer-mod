@@ -300,6 +300,8 @@ namespace EtgMultiplayer
             new List<CallResult<LobbyEnter_t>>();
 #endif
         private IDisposable steamTransport;
+        private object activeTransport;
+        private TransportKind activeTransportKind;
         private bool panelOpen;
         private enum NetworkMenuView { Closed, Choose, Steam, SteamBrowser, Join, Connecting }
         private NetworkMenuView networkMenuView;

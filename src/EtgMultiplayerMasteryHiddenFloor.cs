@@ -462,7 +462,9 @@ namespace EtgMultiplayer
             MethodInfo bossClear = AccessTools.Method(typeof(RoomHandler), "HandleBossClearReward");
             if (bossClear != null)
             {
-                harmony.Patch(bossClear, postfix: new HarmonyMethod(hooks, "BossMasteryPerPlayerPostfix"));
+                harmony.Patch(bossClear,
+                    prefix: new HarmonyMethod(hooks, "BossMasteryPerPlayerPrefix"),
+                    postfix: new HarmonyMethod(hooks, "BossMasteryPerPlayerPostfix"));
             }
             MethodInfo statRecorded = AccessTools.Method(hooks, "EnemyKillStatRecorded", new Type[] { typeof(TrackedStats) });
             if (statRecorded != null)
@@ -778,7 +780,7 @@ namespace EtgMultiplayer
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyChestStateTrapPrefix"));
             }
             MethodInfo tryReplayEnv = AccessTools.Method(hooks, "TryReplayEnvironmentState",
-                new Type[] { typeof(byte[]) });
+                new Type[] { typeof(byte[]), typeof(Component), typeof(bool) });
             if (tryReplayEnv != null)
             {
                 harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, "TryReplayChestStateTrapPrefix"));
@@ -2099,6 +2101,49 @@ namespace EtgMultiplayer
                 abbeyRemoteDwell[i] = 0f;
                 secretStairsRemoteDwell[i] = 0f;
             }
+        }
+
+        public static void BossMasteryPerPlayerPrefix(RoomHandler __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.hosting || !plugin.sessionStarted || plugin.IsClient || __instance == null) return;
+            if (__instance.PlayerHasTakenDamageInThisRoom) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            Dungeon dungeon = gm != null ? gm.Dungeon : null;
+            if (gm == null || dungeon == null || dungeon.data == null || dungeon.BossMasteryTokenItemId < 0) return;
+
+            BossFlawlessRoomState state;
+            plugin.bossFlawlessRooms.TryGetValue(__instance, out state);
+            double dmg, armor;
+            int deaths;
+            bool hasVitals = plugin.TryReadSlotCumulativeVitals(0, out dmg, out armor, out deaths);
+            bool down = plugin.IsSlotDownOrDeadForMastery(0);
+            bool participated;
+            bool damaged;
+            if (state != null && state.baselineRecorded[0])
+            {
+                participated = state.participated[0];
+                damaged = state.damaged[0];
+                if (participated && !damaged && hasVitals
+                    && MasteryHiddenFloorRules.HasSlotTakenBossDamage(
+                        dmg, state.baseDamage[0],
+                        armor, state.baseArmor[0],
+                        deaths, state.baseDeaths[0],
+                        down, true, __instance.PlayerHasTakenDamageInThisRoom))
+                {
+                    damaged = true;
+                    state.damaged[0] = true;
+                }
+            }
+            else
+            {
+                participated = plugin.IsSlotConnectedInRoom(0, __instance, dungeon) && !down;
+                damaged = false;
+            }
+            bool hostFlawless = MasteryHiddenFloorRules.IsSlotFlawlessForMastery(
+                participated, damaged, false, 0, down, __instance.PlayerHasTakenDamageInThisRoom, true);
+            if (!hostFlawless)
+                __instance.PlayerHasTakenDamageInThisRoom = true;
         }
 
         public static void BossMasteryPerPlayerPostfix(RoomHandler __instance)

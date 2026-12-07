@@ -769,7 +769,9 @@ namespace EtgMultiplayer
             ShrineUseRequest request = MakeShrineReservation(shrine, shrineKind, fields.shrineId, fields.txn,
                 pending.slot, fields.requesterBinding, hostRoll, ShrineRules.DonationSlotOf(fields.flags));
             request.kind = kind;
-            request.inRange = shrine != null && ShrineRequesterInRange(pending.slot, shrine.transform.position);
+            bool inBlankRoom = hostRoll && shrine != null
+                && ShrineRequesterInSameRoom(pending.slot, shrine.transform.position);
+            request.inRange = shrine != null && (inBlankRoom || ShrineRequesterInRange(pending.slot, shrine.transform.position));
             AdvancedShrineController advanced = shrine as AdvancedShrineController;
             request.gateFailed = (fields.flags & ShrineRules.UseFlagGateFailed) != 0
                 || (hostRoll != (advanced != null && advanced.IsBlankShrine))
@@ -830,6 +832,17 @@ namespace EtgMultiplayer
             float age = Time.unscaledTime - remote.poseUpdatedAt;
             if (float.IsNaN(age) || float.IsInfinity(age) || age < 0 || age > ShrinePoseMaxAge) return false;
             return ((Vector2)remote.netPos - position).sqrMagnitude <= ShrineInteractRangeSq;
+        }
+
+        private bool ShrineRequesterInSameRoom(int slot, Vector2 position)
+        {
+            Peer remote;
+            if (!remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos) return false;
+            float age = Time.unscaledTime - remote.poseUpdatedAt;
+            if (float.IsNaN(age) || float.IsInfinity(age) || age < 0 || age > ShrinePoseMaxAge) return false;
+            if (((Vector2)remote.netPos - position).sqrMagnitude > 45f * 45f) return false;
+            RoomHandler shrineRoom = position.GetAbsoluteRoom();
+            return shrineRoom != null && ReferenceEquals(shrineRoom, ((Vector2)remote.netPos).GetAbsoluteRoom());
         }
 
         // ------------------------------------------------------------------ 客户端：下行
