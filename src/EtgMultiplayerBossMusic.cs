@@ -397,6 +397,8 @@ namespace EtgMultiplayer
 
         private void ClearBossMusicState()
         {
+            if (clientBossMusicAppliedEmitter != null)
+                StopBossMusicEmitter(clientBossMusicAppliedEmitter);
             bossMusicTrack = "";
             bossMusicPlaying = false;
             bossMusicOwnerId = 0;

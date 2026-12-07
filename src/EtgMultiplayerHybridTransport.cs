@@ -203,6 +203,8 @@ namespace EtgMultiplayer
         private ReceiveResult Receive(out ReceivedPacket packet, ref bool lanDrained)
         {
             packet = null;
+            if (!IsBackendAlive(udpBackend) && !IsBackendAlive(steamBackend))
+                return ReceiveResult.Fatal;
             bool steamFirst = preferSteamNext;
             preferSteamNext = !preferSteamNext;
 

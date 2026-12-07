@@ -190,7 +190,11 @@ namespace EtgMultiplayer
                     ReceivesRefusedClosed++;
                     return ReceiveResult.Fatal;
                 }
-                if (client.Available <= 0) return ReceiveResult.Empty;
+                int available;
+                try { available = client.Available; }
+                catch (SocketException) { ReceivesRefusedClosed++; return ReceiveResult.Fatal; }
+                catch (ObjectDisposedException) { ReceivesRefusedClosed++; return ReceiveResult.Fatal; }
+                if (available <= 0) return ReceiveResult.Empty;
                 EndPoint from = new IPEndPoint(IPAddress.Any, 0);
                 int count;
                 // Game Mono's UdpClient.Receive allocates 64 KiB before copying each datagram.

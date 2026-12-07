@@ -309,7 +309,11 @@ namespace EtgMultiplayer
             float dockTopY = DockTopScreenY(__instance);
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             PlayerController owner = minimapDockDraggedItem.Owner ?? player;
-            bool canDrop = player != null && player.passiveItems != null
+            EtgMultiplayerPlugin dockPlugin = Instance;
+            bool blockedByState = GameManager.Instance.IsPaused
+                || (dockPlugin != null && (dockPlugin.localDowned || dockPlugin.personalPauseActive))
+                || (player != null && (player.IsGhost || player.IsInputOverridden));
+            bool canDrop = !blockedByState && player != null && player.passiveItems != null
                 && player.passiveItems.Contains(minimapDockDraggedItem)
                 && minimapDockDraggedItem.CanActuallyBeDropped(owner);
 

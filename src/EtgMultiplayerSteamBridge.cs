@@ -1935,12 +1935,14 @@ namespace EtgMultiplayer
             // 会话仍在进行时**不换**：一局固定一种 transport（计划 16.3 第 1 条）。
             if (hosting && activeTransportKind == TransportKind.Hybrid && udpTransport != null)
             {
+                stateCoalescer.Clear();
                 activeTransport = udpTransport;
                 activeTransportKind = TransportKind.Udp;
                 hybridHostTransport = null;
             }
             if (!sessionStarted && !hosting && !HasManualPeer && udpTransport != null)
             {
+                stateCoalescer.Clear();
                 activeTransport = udpTransport;
                 activeTransportKind = TransportKind.Udp;
                 hybridHostTransport = null;
