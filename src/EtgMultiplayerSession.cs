@@ -189,8 +189,8 @@ namespace EtgMultiplayer
                         {
                             rejectError = "Host protocol version differs; update every end.";
                         }
-                        SteamSessionTeardown("rejected");
                         ResetLocalSessionState();
+                        SteamSessionTeardown("rejected");
                         linkError = rejectError;
                         return;
                     }
@@ -398,17 +398,18 @@ namespace EtgMultiplayer
             bool created = false;
             if (!peers.TryGetValue(from, out peer))
             {
-                if (sessionStarted) return;
+                if (!hosting || sessionStarted) return;
                 if (peers.Count >= MaxPeers)
                 {
-                    if (hosting) { sessionFullRejections++; SendTo(BuildPacket(MsgReject, 0, Vector3.zero, 1), from); }
+                    sessionFullRejections++;
+                    SendTo(BuildPacket(MsgReject, 0, Vector3.zero, 1), from);
                     return;
                 }
                 peer = new Peer();
                 peer.handle = from;
                 peers[from] = peer;
                 created = true;
-                LogBoth("Player pinged us: " + from + (hosting ? " (session OPEN)" : " (session NOT open)"));
+                LogBoth("Player pinged us: " + from + " (session OPEN)");
             }
             peer.lastRx = 0f;
             sinceLastRx = 0f;
@@ -1117,6 +1118,7 @@ namespace EtgMultiplayer
             ResetFoyerRestartSession();
             ResetFoyerLobby();
             ResetMidRunJoinState();
+            ResetMapTeleportPending();
             lobbyRemovedIdentities.Clear();
             lobbyRemovedSteamIds.Clear();
             ClearRemoteTargets();

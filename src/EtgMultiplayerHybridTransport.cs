@@ -216,8 +216,8 @@ namespace EtgMultiplayer
                 : TryReceiveFrom(steamBackend, PeerTransportOrigin.Steam, out packet);
             if (second == ReceiveResult.Packet) return ReceiveResult.Packet;
 
-            if (first == ReceiveResult.Empty || second == ReceiveResult.Empty) return ReceiveResult.Empty;
             if (first == ReceiveResult.Rejected || second == ReceiveResult.Rejected) return ReceiveResult.Rejected;
+            if (first == ReceiveResult.Empty || second == ReceiveResult.Empty) return ReceiveResult.Empty;
             return ReceiveResult.Fatal;
         }
 

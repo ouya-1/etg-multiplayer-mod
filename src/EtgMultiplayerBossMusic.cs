@@ -369,7 +369,14 @@ namespace EtgMultiplayer
             if (emitter == null) return;
             try
             {
-                if (AkSoundEngine.IsInitialized()) AkSoundEngine.StopAll(emitter);
+                if (!AkSoundEngine.IsInitialized()) return;
+                if (GameManager.HasInstance && GameManager.Instance != null
+                    && emitter == GameManager.Instance.gameObject)
+                {
+                    AkSoundEngine.PostEvent("Stop_MUS_All", emitter);
+                    return;
+                }
+                AkSoundEngine.StopAll(emitter);
             }
             catch { }
         }

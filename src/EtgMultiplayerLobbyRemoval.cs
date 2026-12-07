@@ -150,8 +150,8 @@ namespace EtgMultiplayer
             ack[6] = 1;
             for (int i = 0; i < 3; i++) SendTo(ack, manualPeer);
             ReleaseRecoveryProtection();
-            SteamSessionTeardown("removed-from-lobby");
             ResetLocalSessionState();
+            SteamSessionTeardown("removed-from-lobby");
             linkError = MenuText("Removed by room host.", "已被房主移出房间。");
             LogBoth("LOBBY_REMOVED terminal; automatic retries stopped.");
             if (GameManager.HasInstance)

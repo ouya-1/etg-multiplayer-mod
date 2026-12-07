@@ -2003,7 +2003,6 @@ namespace EtgMultiplayer
             Pixelator pixelator = Pixelator.Instance;
             if (!pastSceneViewAcquired)
             {
-                pastSceneViewAcquired = true;
                 pastScenePlayer = player; pastSceneCamera = camera;
                 pastSceneSavedManual = camera.ManualControl; pastSceneSavedPosition = camera.OverridePosition;
                 pastSceneSavedZoom = camera.OverrideZoomScale; pastSceneSavedCurrentZoom = camera.CurrentZoomScale;
@@ -2020,9 +2019,19 @@ namespace EtgMultiplayer
                 if (pastSceneBloom != null) pastSceneSavedBloom = pastSceneBloom.bloomIntensity;
                 pastSceneSavedSaturation = pixelator.saturation;
                 pastSceneSavedGamma = pixelator.m_gammaAdjustment;
-                pastSceneSavedUICamera = GameUIRoot.Instance.gunNameLabels[0].GetManager().RenderCamera.enabled;
+                pastSceneSavedUICamera = true;
+                if (GameUIRoot.HasInstance && GameUIRoot.Instance != null
+                    && GameUIRoot.Instance.gunNameLabels != null
+                    && GameUIRoot.Instance.gunNameLabels.Count > 0
+                    && GameUIRoot.Instance.gunNameLabels[0] != null)
+                {
+                    dfGUIManager uiMgr = GameUIRoot.Instance.gunNameLabels[0].GetManager();
+                    if (uiMgr != null && uiMgr.RenderCamera != null)
+                        pastSceneSavedUICamera = uiMgr.RenderCamera.enabled;
+                }
                 pastSceneSavedLockToRoom = camera.LockToRoom;
-                pastSceneSavedTransitioning = camera.controllerCamera.isTransitioning;
+                pastSceneSavedTransitioning = camera.controllerCamera != null && camera.controllerCamera.isTransitioning;
+                pastSceneViewAcquired = true;
             }
             bool manual = frame.Values[10] != 0f;
             camera.SetManualControl(manual, false);
