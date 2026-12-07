@@ -31,6 +31,8 @@ namespace EtgMultiplayer
         private readonly Dictionary<ulong, CigaretteView> cigaretteViews = new Dictionary<ulong, CigaretteView>();
         private uint cigaretteInstance, cigaretteSequence;
         private float cigaretteNextSample;
+        private ParticleSystem.Particle[] cigaretteParticleScratch;
+        private static readonly PlayerCigaretteWire.Particle[] EmptyCigaretteParticles = new PlayerCigaretteWire.Particle[0];
 
         private void InstallPlayerCigaretteHooks(Harmony harmony)
         {
@@ -81,7 +83,12 @@ namespace EtgMultiplayer
                 Material material = sprite.renderer.sharedMaterial;
                 Material[] materials = sprite.Collection.inst.materialInsts;
                 int materialIndex = Array.IndexOf(materials, material);
-                if (materialIndex < 0) materialIndex = Array.FindIndex(materials, candidate => candidate.mainTexture == material.mainTexture);
+                if (materialIndex < 0 && materials != null && material != null)
+                {
+                    Texture targetTex = material.mainTexture;
+                    for (int m = 0; m < materials.Length; m++)
+                        if (materials[m] != null && materials[m].mainTexture == targetTex) { materialIndex = m; break; }
+                }
                 frame.Material = (ushort)materialIndex;
                 frame.RenderQueue = material.renderQueue;
                 frame.TextureScale = material.mainTextureScale; frame.TextureOffset = material.mainTextureOffset;
@@ -102,9 +109,12 @@ namespace EtgMultiplayer
                 frame.SmokeLayer = (byte)smoke.gameObject.layer;
                 frame.SmokeSortingLayer = renderer.sortingLayerID; frame.SmokeSortingOrder = renderer.sortingOrder;
                 frame.SimulationSpace = (byte)smoke.main.simulationSpace;
-                ParticleSystem.Particle[] particles = new ParticleSystem.Particle[smoke.main.maxParticles];
+                int maxParticles = Math.Max(1, smoke.main.maxParticles);
+                if (cigaretteParticleScratch == null || cigaretteParticleScratch.Length < maxParticles)
+                    cigaretteParticleScratch = new ParticleSystem.Particle[maxParticles];
+                ParticleSystem.Particle[] particles = cigaretteParticleScratch;
                 int count = smoke.GetParticles(particles);
-                frame.Particles = new PlayerCigaretteWire.Particle[count];
+                frame.Particles = count == 0 ? EmptyCigaretteParticles : new PlayerCigaretteWire.Particle[count];
                 for (int index = 0; index < count; index++)
                 {
                     ParticleSystem.Particle particle = particles[index];
@@ -131,8 +141,13 @@ namespace EtgMultiplayer
                 PlayerCigaretteWire.Frame frame = CapturePlayerCigarette(source);
                 ushort lifecycle = (ushort)(frame.Flags & PlayerCigaretteWire.Lifecycle);
                 bool changed = !source.Sent || source.Previous != lifecycle;
-                foreach (byte[] packet in PlayerCigaretteWire.Encode(frame, ProtocolRevision, changed))
-                    if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
+                bool hasParticles = frame.Particles != null && frame.Particles.Length > 0;
+                bool rootActive = (lifecycle & PlayerCigaretteWire.RootVisible) != 0;
+                if (changed || hasParticles || rootActive)
+                {
+                    foreach (byte[] packet in PlayerCigaretteWire.Encode(frame, ProtocolRevision, changed))
+                        if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
+                }
                 source.Previous = lifecycle; source.Sent = true;
                 if ((lifecycle & (PlayerCigaretteWire.RootAlive | PlayerCigaretteWire.SmokeAlive)) == 0) cigaretteSources.RemoveAt(index);
             }

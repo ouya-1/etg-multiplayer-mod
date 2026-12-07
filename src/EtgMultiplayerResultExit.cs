@@ -32,7 +32,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return true;
-            if (plugin.IsCustomTeamSettlementCursorActive())
+            if (plugin.IsCustomTeamSettlementCursorActive() || plugin.panelOpen)
             {
                 if (!plugin.settlementCursorClipReleased)
                 {
@@ -52,6 +52,7 @@ namespace EtgMultiplayer
                 if (__instance != null
                     && GameManager.HasInstance && GameManager.Instance != null
                     && !GameManager.Instance.IsPaused && !plugin.personalPauseActive
+                    && GameManager.Options != null
                     && GameManager.Options.CurrentFullscreenStyle == GameOptions.FullscreenStyle.BORDERLESS)
                 {
                     try { __instance.ToggleClip(true); } catch (Exception) { }

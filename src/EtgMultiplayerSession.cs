@@ -1100,6 +1100,10 @@ namespace EtgMultiplayer
             RemoveRemoteTarget(slot);
             RetirePlayerShotPeer(removed);
             ReleasePresentation(slot);
+            DestroyShadowPeer(slot);
+            ghostBodies.Remove(slot);
+            ghostCostumes.Remove(slot);
+            ghostShips.Remove(slot);
             if (ghost != null) UnityEngine.Object.Destroy(ghost);
         }
 
