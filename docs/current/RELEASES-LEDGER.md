@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-07 v0.392.5 正式发行
+
+- 覆盖自 `v0.392.4` 起合入的 **#2202**（PR #2203 修复三轮对抗审查确认的 2 项 P0 + 19 项 P1 缺陷 + PR #2204 合入后三轮复审加固单格 Goop 结冰几何与空投冷却重置 + PR #2207 实机热修 `ActiveShieldItem.PreventBulletCollisions` 双 `__state` Finalizer Harmony IL 冲突）与 **#2205**（PR #2206 修复 16 项 P2 缺陷）。产品 `0.392.5` / `compat=392` / `wire=255`（**与 `v0.392.0`～`v0.392.4` 兼容互通**）；tag `v0.392.5` 固定 `f9ee33076a688774a35b95da4915fc1151ee7fe5`，[大白话发布说明](RELEASE-v0.392.5.md)。
+- 依据 `build/release-v0.392.4/EtG-Multiplayer-v0.392.4-full-20261207.zip` 并沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；全量编译 0 错（`BUILD-OK NOT-DEPLOYED`，主 DLL `7,150,080` B，SHA256 `BDEE74D367E8CF14C8F078A961F2A8EC662AF61933E65CB4F3F5F4AF570BC879`）、`test_version_badge`（42/0）与 11 套核心离线回归通过，已完成隔离无头双端全流程实机战斗验证（大厅选角组队、入口门开局、第一层同步、远端复制体生成、P0-1 客机弹尽应急空投发送与防刷屏节流、P1-14 个人图鉴安全关闭、同房真实开火 33–34 发，双端 `LogOutput.log` 0 条 Mod 异常，战斗窗口稳定 `60.4 FPS` 且 `gc=0`），`tools/release_packages.ps1` `Build` 468 项、本地 `Verify` 460 项与下载回读 `Verify` 460 项均通过；未永久部署。
+- Release `id=51`（`draft=false, prerelease=false`）：[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.5/EtG-Multiplayer-v0.392.5.zip)（asset 125，`3,092,962` B，SHA256 `8A5BAA4A78D36299BC2310E4897F40FE00347A8160D843BD70F0F277A210E399`）、[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.5/EtG-Multiplayer-v0.392.5-full-20261207.zip)（asset 126，`3,688,736` B，SHA256 `3821A2215EECED9D25B6D2E2E2A2AD466B4DFF41FADD5962DA4BD8053EAEF8CB`）与[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.5/ouya_1-EtgMultiplayerMod-0.392.5.zip)（asset 127，`3,226,095` B，SHA256 `6ADC1029985B934A8946D3DC6BAFEAEEEDCF0E9A25F371DC1C1FA2A9269DD119`）。
+
 ## 2026-12-07 v0.392.4 正式发行
 
 - 覆盖自 `v0.392.3` 起合入的 **#2197**（PR #2198 修复 12 项 P1 联机缺陷 + PR #2199 合入后 1 项回归修复）与 **#2200**（PR #2201 修复 11 项 P2 稳定性与零分配性能隐患）。产品 `0.392.4` / `compat=392` / `wire=255`（**与 `v0.392.0` / `v0.392.1` / `v0.392.2` / `v0.392.3` 兼容互通**）；tag `v0.392.4` 固定 `6080cb992c2f2747e97c95701e702bac90f9b5e5`，[大白话发布说明](RELEASE-v0.392.4.md)。

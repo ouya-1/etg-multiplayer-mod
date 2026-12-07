@@ -34,6 +34,12 @@
 ### 3. 同步上传 Thunderstore（Enter the Gungeon）
 - 将本次打出的 `ouya_1-EtgMultiplayerMod-<Version>.zip` 上传至 `https://thunderstore.io/c/enter-the-gungeon/`（Team：`ouya_1`；上传前确认版本号递增、压缩包根目录结构正确且 `manifest.json` 合法）。
 
+## 2026-12-07 v0.392.5正式发行
+
+- 覆盖自 `v0.392.4` 起合入的 **#2202**（PR #2203 修复 2 项 P0 + 19 项 P1 联机缺陷 + PR #2204 合入后复审加固单格 Goop 结冰与空投冷却重置 + PR #2207 实机热修 `ActiveShieldItem.PreventBulletCollisions` 双 `__state` Finalizer Harmony IL 冲突）与 **#2205**（PR #2206 修复 16 项 P2 缺陷）。兼容代保持 **392 / wire255**（与 `v0.392.0`～`v0.392.4` 互通），tag `v0.392.5` 固定 `f9ee33076a688774a35b95da4915fc1151ee7fe5`。[发布说明（大白话版）](RELEASE-v0.392.5.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`，`PreviousFullZip` 传 `build/release-v0.392.4/EtG-Multiplayer-v0.392.4-full-20261207.zip`。全量编译 `.\build_and_run.ps1 -BuildOnly -NoDeploy` 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,150,080` B，SHA256 `BDEE74D367E8CF14C8F078A961F2A8EC662AF61933E65CB4F3F5F4AF570BC879`）；`test_version_badge`（42/0）及 11 套核心离线回归通过；已完成隔离无头双端全流程实机战斗验证（双端 0 条 Mod 异常，战斗窗口 `60.4 FPS`、`gc=0`），未部署至本地插件目录；`Build` 468 项、本地 `Verify` 460 项、上传回读下载 `Verify` 460 项均通过。
+- Release `id=51` 上传 asset 125（`EtG-Multiplayer-v0.392.5.zip`，`3,092,962` B，SHA256 `8A5BAA4A78D36299BC2310E4897F40FE00347A8160D843BD70F0F277A210E399`）、asset 126（`EtG-Multiplayer-v0.392.5-full-20261207.zip`，`3,688,736` B，SHA256 `3821A2215EECED9D25B6D2E2E2A2AD466B4DFF41FADD5962DA4BD8053EAEF8CB`）与 asset 127（`ouya_1-EtgMultiplayerMod-0.392.5.zip`，`3,226,095` B，SHA256 `6ADC1029985B934A8946D3DC6BAFEAEEEDCF0E9A25F371DC1C1FA2A9269DD119`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 460/460 通过，`draft=false`、`prerelease=false`。
+
 ## 2026-12-07 v0.392.4正式发行
 
 - 覆盖自 `v0.392.3` 起合入的 **#2197**（PR #2198 修复 12 项 P1 联机隐患 + PR #2199 合入后 1 项回归修复）与 **#2200**（PR #2201 修复 11 项 P2 稳定性与零分配性能隐患）。兼容代保持 **392 / wire255**（与 `v0.392.0`～`v0.392.3` 互通），tag `v0.392.4` 固定 `6080cb992c2f2747e97c95701e702bac90f9b5e5`。[发布说明（大白话版）](RELEASE-v0.392.4.md)。
