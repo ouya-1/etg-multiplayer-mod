@@ -53,15 +53,7 @@ namespace EtgMultiplayer
 
         public static bool RollDamageCollisionPrefix(PlayerController __instance, SpeculativeRigidbody __2)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.LocalRollDamageActive(__instance)
-                || __instance != GameManager.Instance.PrimaryPlayer || __2 == null || __2.aiActor == null) return true;
-            int id;
-            EnemyState enemy;
-            if (!__2.aiActor.HasSourcedOverrideColor("freeze")
-                || !plugin.TryFindEnemy(__2.aiActor.healthHaver, out id, out enemy)) return true;
-            PhysicsEngine.SkipCollision = true;
-            return false;
+            return true;
         }
 
         public static void RollDamageCollisionPostfix(PlayerController __instance,
@@ -74,7 +66,7 @@ namespace EtgMultiplayer
             int id;
             EnemyState enemy;
             if (actor == null || actor.healthHaver == null || actor.healthHaver.IsDead
-                || actor.IsFrozen || actor.HasSourcedOverrideColor("freeze")
+                || actor.IsFrozen
                 || actor.ManualKnockbackHandling || !actor.CanTargetPlayers
                 || !plugin.TryFindEnemy(actor.healthHaver, out id, out enemy)) return;
             FreezeOnDeath frozenDeath = actor.GetComponent<FreezeOnDeath>();

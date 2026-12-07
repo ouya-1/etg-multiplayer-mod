@@ -9717,6 +9717,7 @@ namespace EtgMultiplayer
         private void ResetLocalSessionState()
         {
             stateCoalescer.Clear();
+            personalGunSelectSources.Clear();
             RetireSessionRecovery();
             ClearHostChestCarries();
             CloseCrestConversation(crestConversation);

@@ -546,6 +546,7 @@ namespace EtgMultiplayer
         private void BeginSettlement(byte reason)
         {
             if (IsClient || settlementPending || settlementFinalized) return;
+            if (personalPauseActive) { EndPersonalBook(); HandoffPersonalPause(); }
             settlementPending = true;
             // BeginSettlement is also reached from the host-only fallback when
             // the native result book already owns the screen.  Preserve that
@@ -863,6 +864,7 @@ namespace EtgMultiplayer
             settlementFinalized = true;
             if (settlementReason == 1) RequestCoopGameOver();
             else if (settlementReason == 3) ApplyClientCoopPastDuelSettlement();
+            if (personalPauseActive) { EndPersonalBook(); HandoffPersonalPause(); }
             settlementVisible = !nativeDeathPageOwnsSettlement;
             panelOpen = false;
             RecordLocalSettlementDeath();

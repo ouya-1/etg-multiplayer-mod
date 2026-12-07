@@ -702,7 +702,7 @@ namespace EtgMultiplayer
                 if (flags != 0 && pending.ledger != null)
                     pending.ledger.Update(pending.txn, DoorLockLedgerRefund);
                 byte knownState;
-                if (!busted && flags != 0 && (!doorStateById.TryGetValue(pending.id, out knownState)
+                if (!busted && (!doorStateById.TryGetValue(pending.id, out knownState)
                     || knownState == DoorLockWire.StateLocked))
                 {
                     doorStateById[pending.id] = DoorLockWire.StateUnlocked;
@@ -934,11 +934,16 @@ namespace EtgMultiplayer
             {
                 if (state == DoorLockWire.StateUnlocked)
                 {
+                    if (DoorIsBusted(target)) RelockDoor(target);
                     if (DoorIsLocked(target)) UnlockDoor(target);
                 }
                 else if (state == DoorLockWire.StateBusted)
                 {
-                    if (!DoorIsBusted(target)) BreakDoorLock(target);
+                    if (!DoorIsBusted(target))
+                    {
+                        if (!DoorIsLocked(target)) RelockDoor(target);
+                        BreakDoorLock(target);
+                    }
                 }
                 else
                 {

@@ -34,7 +34,7 @@ namespace EtgMultiplayer
             internal bool CameraManual, Started, Finished;
             internal Vector3 CameraPosition;
             internal IEnumerator Routine;
-            internal float SentAt;
+            internal float CapturedAt, SentAt;
         }
 
         private static readonly FieldInfo GripMasterState = AccessTools.Field(typeof(GripMasterBehavior), "m_state");
@@ -178,9 +178,10 @@ namespace EtgMultiplayer
                         ? GripMasterBanishKind.Accepted : GripMasterBanishKind.Rejected);
                     if (owned == null || owned.Finished)
                     {
+                        float now = Time.unscaledTime;
                         ownedGripMasterBanish = new OwnedGripMasterBanish { Message = message,
                             Reply = reply, Player = player, Origin = origin, Input = player.CurrentInputState,
-                            Finished = !accepted, SentAt = Time.unscaledTime };
+                            Finished = !accepted, CapturedAt = now, SentAt = now };
                         if (accepted) player.CurrentInputState = PlayerInputState.NoInput;
                     }
                     SendWorldPacket(GripMasterBanishWire.Build(ProtocolRevision, reply), manualPeer);
@@ -198,7 +199,12 @@ namespace EtgMultiplayer
                     }
                     RoomHandler destination = GameManager.Instance.Dungeon.data.rooms.Find(
                         room => NetworkRoomKey(room.area.basePosition) == message.Destination);
-                    if (destination == null) return;
+                    if (destination == null)
+                    {
+                        ReleaseOwnedGripMasterBanish(owned);
+                        ownedGripMasterBanish = null;
+                        return;
+                    }
                     owned.Message = message;
                     owned.Destination = destination;
                     owned.Started = true;
@@ -284,10 +290,23 @@ namespace EtgMultiplayer
             if (IsClient)
             {
                 OwnedGripMasterBanish owned = ownedGripMasterBanish;
-                if (owned != null && owned.Reply != null && Time.unscaledTime - owned.SentAt >= 0.25f)
+                if (owned != null)
                 {
-                    SendWorldPacket(GripMasterBanishWire.Build(ProtocolRevision, owned.Reply), manualPeer);
-                    owned.SentAt = Time.unscaledTime;
+                    if (!owned.Started && !owned.Finished)
+                    {
+                        float offerTimeout = PeerTimeout > 6f ? PeerTimeout : 6f;
+                        if (Time.unscaledTime - owned.CapturedAt >= offerTimeout)
+                        {
+                            ReleaseOwnedGripMasterBanish(owned);
+                            ownedGripMasterBanish = null;
+                            return;
+                        }
+                    }
+                    if (owned.Reply != null && Time.unscaledTime - owned.SentAt >= 0.25f)
+                    {
+                        SendWorldPacket(GripMasterBanishWire.Build(ProtocolRevision, owned.Reply), manualPeer);
+                        owned.SentAt = Time.unscaledTime;
+                    }
                 }
                 return;
             }
@@ -353,19 +372,32 @@ namespace EtgMultiplayer
 
         private void ReleaseOwnedGripMasterBanish(OwnedGripMasterBanish owned)
         {
-            owned.Player.CurrentInputState = owned.Input;
+            if (owned == null) return;
+            if (owned.Player != null) owned.Player.CurrentInputState = owned.Input;
             if (owned.Started && !owned.Finished)
             {
-                owned.Player.StopCoroutine(owned.Routine);
-                owned.Player.ToggleGunRenderers(true, "death");
-                owned.Player.ToggleHandRenderers(true, "death");
-                owned.Player.ToggleRenderer(true, "gripmaster");
-                owned.Camera.SetManualControl(owned.CameraManual, false);
-                if (owned.CameraManual) owned.Camera.OverridePosition = owned.CameraPosition;
-                GameManager.Instance.ForceUnpause();
-                GameManager.Instance.PreventPausing = false;
-                Pixelator.Instance.LerpToLetterbox(0.5f, 0f);
-                Pixelator.Instance.FadeToBlack(1f, true);
+                if (owned.Player != null)
+                {
+                    if (owned.Routine != null) owned.Player.StopCoroutine(owned.Routine);
+                    owned.Player.ToggleGunRenderers(true, "death");
+                    owned.Player.ToggleHandRenderers(true, "death");
+                    owned.Player.ToggleRenderer(true, "gripmaster");
+                }
+                if (owned.Camera != null)
+                {
+                    owned.Camera.SetManualControl(owned.CameraManual, false);
+                    if (owned.CameraManual) owned.Camera.OverridePosition = owned.CameraPosition;
+                }
+                if (GameManager.HasInstance && GameManager.Instance != null)
+                {
+                    GameManager.Instance.ForceUnpause();
+                    GameManager.Instance.PreventPausing = false;
+                }
+                if (Pixelator.HasInstance && Pixelator.Instance != null)
+                {
+                    Pixelator.Instance.LerpToLetterbox(0.5f, 0f);
+                    Pixelator.Instance.FadeToBlack(1f, true);
+                }
             }
         }
 
@@ -503,8 +535,12 @@ namespace EtgMultiplayer
             closedGripMasterBanishes.Clear();
             gripMasterRoomResets.Clear();
             OwnedGripMasterBanish owned = ownedGripMasterBanish;
-            if (owned != null) ReleaseOwnedGripMasterBanish(owned);
             ownedGripMasterBanish = null;
+            if (owned != null)
+            {
+                try { ReleaseOwnedGripMasterBanish(owned); }
+                catch (Exception e) { LogBoth("GripMaster clear failed: " + e.Message); }
+            }
             nextGripMasterBanish = 0;
         }
     }

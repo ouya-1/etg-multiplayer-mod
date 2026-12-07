@@ -1645,6 +1645,7 @@ namespace EtgMultiplayer
                 && finalSettlementPacket == null
                 && (!ClientEndingReplayRequired || victorySettlementRequested || RosterAllDead()))
             {
+                if (personalPauseActive) { EndPersonalBook(); HandoffPersonalPause(); }
                 settlementPending = true;
                 settlementVisible = !nativeDeathPageOwnsSettlement;
                 panelOpen = false;
