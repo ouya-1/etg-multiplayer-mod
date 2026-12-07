@@ -98,7 +98,7 @@ foreach ($name in @('InstallProjectileHooks', 'NetworkProjectileUpdate', 'Networ
     'TickRemoteProjectiles', 'WriteProjectileRecord')) { & $appendMember $name 'method' }
 . (Join-Path $PSScriptRoot 'ReflectionWorldMembers.ps1')
 $null = $generated.Append((Get-ReflectionWorldMembers $Source) -join "`n")
-$null = $generated.Append("} }`n")
+$null = $generated.Append("private void RestorePreparedDestroyedState(uint preparedId, Projectile projectile) { preparedHideStates.Remove(preparedId); }`n} }`n")
 $generatedText = $generated.ToString()
 
 $parseOptions = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::new(

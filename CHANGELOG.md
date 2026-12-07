@@ -1,5 +1,20 @@
 # Changelog
 
+## [v0.392.2](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.392.2) (2026-12-07)
+
+- **一口气修复 7 项经过三轮对抗审查实锤的联机核心缺陷（#2191 / PR #2192）**：
+  - **客机复用子弹池不再莫名穿墙穿怪**：还回对象池时精准只擦除 Mod 临时叠加的碰撞忽略层位，不再污染后续本地子弹，也不误伤原版穿墙弹。
+  - **预备弹被空响弹或清房提前清掉后不再变成“隐形哑弹”**：`BirthGroup` 预备子弹提前销毁回池时自动恢复贴图、碰撞体及被临时禁用的组件状态。
+  - **大厅捷径 / Boss Rush 电梯同步包不再被收包闸门静默拦截**：将 `MsgFoyerShortcutSync`（`0xC5`）补齐接入 `IsCompletePacket` 与高位世界包白名单 `TryValidateHighWorldRange`。
+  - **中途加入等待下一层的队友不再把整层普通宝箱变成“白吞钥匙的复活箱”**：宝箱复活目标查找明确排除 `LifeReasonMidRunWait` 以及 `deaths <= 0` 或 `revivedDeaths >= deaths` 的玩家。
+  - **教徒过去决斗中的远端空响弹现在能正确识别归属**：移除静态方法上的非法 `__instance` 参数，改为在 `HandleSilence` 协程执行期间传递当前实例。
+  - **同层复用池化子弹时，剑反 / 反弹不再误判成旧房主子弹拒之门外**：改用 `spawningRemoteProjectileReplica` 作用域计数精确区分房主子弹副本与本地借用子弹。
+  - **被房主硬拒绝（版本/内容不匹配）后不再死循环重连，也不会短暂假显示“已连接”**：硬拒绝时立即清理 `manualPeer` 停止重连并保留错误提示，同时收紧 `LinkState.Connected` 的切换门槛。
+- **2 项弹丸池清理收尾微修（#2191 / PR #2193）**：
+  - 同场景重置时将 `ClearPooledProjectileState()` 调整到 `ClearBirthGroupState()` 之后，确保释放预备弹时恢复记录表尚未被提前清空。
+  - 当 `colliders == null || colliders.Count == 0` 时直接返回，移除可能触发空引用异常的无效兜底分支。
+- **兼容性与验证**：协议兼容代保持 **`392`**（`wire=255`，原生网络桥 ABI 5 / `buildId=2026120301`，**与 `v0.392.0` / `v0.392.1` 完全兼容互通**，不兼容 `v0.391.x`）。全量编译 0 错误，离线回归与三包校验通过；**本版本实机联机效果待复测**。
+
 ## [v0.392.1](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.392.1) (2026-12-06)
 
 - **自绘“全队战绩结算面板”上现在能稳稳看到系统鼠标了（#2190）**：

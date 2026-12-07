@@ -116,7 +116,7 @@ try {
             'LifePhaseReviveCommitted', 'LifePhaseRecovering',
             'LifeReasonNone', 'LifeReasonLethal', 'LifeReasonProgress', 'LifeReasonRescuerMoved',
             'LifeReasonRescuerDamaged', 'LifeReasonRescuerLost', 'LifeReasonCommitted',
-            'LifeReasonRecovered', 'LifeReasonFloorLoad',
+            'LifeReasonRecovered', 'LifeReasonFloorLoad', 'LifeReasonMidRunWait',
             'LifeProfileNone', 'LifeProfileDowned', 'LifeProfileReviving', 'LifeProfileRecovering',
             'CoopLife', 'coopLives', 'coopLifeRevision', 'receivedCoopLifeRevision', 'hasCoopLifeRevision',
             'coopLifeSendTimer', 'localDowned', 'localLifePhase', 'localRecoveryStart',
@@ -202,11 +202,77 @@ try {
     [void]$product.AppendLine('using Dungeonator;')
     [void]$product.AppendLine('using HarmonyLib;')
     [void]$product.AppendLine('using UnityEngine;')
+    [void]$product.AppendLine('public class DraGunRoomPlaceable : UnityEngine.Component { }')
     [void]$product.AppendLine('namespace EtgMultiplayer {')
+    [void]$product.AppendLine('internal static class VitalsEquipmentWire { internal sealed class Page { public byte revision; public ushort length; public int index; public string text; public int width; } }')
     [void]$product.AppendLine($kind[0].ToFullString())
     [void]$product.AppendLine($birthResult[0].ToFullString())
     [void]$product.AppendLine('public partial class EtgMultiplayerPlugin {')
     foreach ($member in $members) { [void]$product.AppendLine($member) }
+    [void]$product.AppendLine(@'
+        private bool verboseLogs;
+        private bool TryReplayGungeonEggHatch(int id, Vector2 position) { return false; }
+        private Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte source, bool strict)
+        {
+            return FindEnvironmentObject(id, kind, position, source);
+        }
+
+        internal static int RunMidRunWaitRegression()
+        {
+            int fails = 0;
+            FxResetWorld();
+            EtgMultiplayerPlugin host = FxEndpoint(false, 0, false);
+            host.FxDisconnectPeer(2);
+            host.FxDisconnectPeer(3);
+            CoopLife waitLife = host.GetCoopLife(1);
+            waitLife.downed = true;
+            waitLife.deaths = 0;
+            waitLife.revivedDeaths = 0;
+            SetLifePhase(waitLife, LifePhaseDowned, LifeReasonMidRunWait);
+            host.FxSetPeerPosition(1, new Vector2(1f, 0f));
+            if (host.FindChestRevivalTarget(Vector2.zero) != -1) { Console.WriteLine("FAIL midrun-wait-not-chest-target"); fails++; }
+            else { Console.WriteLine("PASS midrun-wait-not-chest-target"); }
+
+            FxResetWorld();
+            host = FxEndpoint(false, 0, false);
+            host.FxDisconnectPeer(3);
+            waitLife = host.GetCoopLife(1);
+            waitLife.downed = true;
+            waitLife.deaths = 0;
+            waitLife.revivedDeaths = 0;
+            SetLifePhase(waitLife, LifePhaseDowned, LifeReasonMidRunWait);
+            host.FxSetPeerPosition(1, new Vector2(1f, 0f));
+            host.FxDown(2, 1);
+            host.FxSetPeerPosition(2, new Vector2(10f, 0f));
+            if (host.FindChestRevivalTarget(Vector2.zero) != 2) { Console.WriteLine("FAIL midrun-wait-does-not-count-living"); fails++; }
+            else { Console.WriteLine("PASS midrun-wait-does-not-count-living"); }
+
+            FxResetWorld();
+            host = FxEndpoint(false, 0, false);
+            host.FxDisconnectPeer(2);
+            host.FxDisconnectPeer(3);
+            CoopLife zeroDeath = host.GetCoopLife(1);
+            zeroDeath.downed = true;
+            zeroDeath.deaths = 0;
+            zeroDeath.revivedDeaths = 0;
+            SetLifePhase(zeroDeath, LifePhaseDowned, LifeReasonLethal);
+            host.FxSetPeerPosition(1, new Vector2(1f, 0f));
+            if (host.FindChestRevivalTarget(Vector2.zero) != -1) { Console.WriteLine("FAIL zero-deaths-not-chest-target"); fails++; }
+            else { Console.WriteLine("PASS zero-deaths-not-chest-target"); }
+
+            FxResetWorld();
+            host = FxEndpoint(false, 0, false);
+            host.FxDisconnectPeer(2);
+            host.FxDisconnectPeer(3);
+            host.FxDown(1, 1);
+            host.GetCoopLife(1).revivedDeaths = 1;
+            host.FxSetPeerPosition(1, new Vector2(1f, 0f));
+            if (host.FindChestRevivalTarget(Vector2.zero) != -1) { Console.WriteLine("FAIL already-revived-deaths-not-chest-target"); fails++; }
+            else { Console.WriteLine("PASS already-revived-deaths-not-chest-target"); }
+
+            return fails;
+        }
+'@)
     [void]$product.AppendLine('} }')
     [IO.File]::WriteAllText($membersPath, $product.ToString(), [Text.UTF8Encoding]::new($false))
     foreach ($name in $dependencies) {
@@ -261,6 +327,16 @@ try {
             $result.failures = [int]$summary.Groups[2].Value
             if ($NegativeControl -eq 'none') {
                 if ($child.ExitCode -ne 0 -or $result.failures -ne 0) { throw 'CLR_BEHAVIOR_FAILED' }
+                $midRunCheckCs = Join-Path $output 'MidRunWaitRegression.cs'
+                $midRunCheckExe = Join-Path $output 'MidRunWaitRegression.exe'
+                [IO.File]::WriteAllText($midRunCheckCs, 'public static class MidRunWaitDriver { public static int Main() { return EtgMultiplayer.EtgMultiplayerPlugin.RunMidRunWaitRegression(); } }', [Text.UTF8Encoding]::new($false))
+                $mrOut = & $compiler -nologo -noconfig -utf8output -codepage:65001 -langversion:5 `
+                    ('-r:' + (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\System.dll')) `
+                    "-r:$executable" "-out:$midRunCheckExe" $midRunCheckCs 2>&1
+                if ($LASTEXITCODE -ne 0) { throw ('MIDRUN_REGRESSION_COMPILE_FAILED: ' + ($mrOut -join "`n")) }
+                $mrRun = & $midRunCheckExe 2>&1
+                if ($mrRun) { Write-Output ($mrRun -join "`n") }
+                if ($LASTEXITCODE -ne 0) { throw 'MIDRUN_REGRESSION_FAILED' }
             } else {
                 $expected = switch ($NegativeControl) {
                     'target-tie' { 'FAIL actual equidistant down target prefers lower slot' }
@@ -296,7 +372,7 @@ try {
              ($_.CommandLine -and $_.CommandLine.IndexOf($output, [StringComparison]::OrdinalIgnoreCase) -ge 0))
         })
         if ($consumers.Count) { throw 'OUTPUT_HAS_LIVE_CONSUMER' }
-        $scratch = @($membersPath, $mutationPath, $executable) +
+        $scratch = @($membersPath, $mutationPath, $executable, (Join-Path $output 'MidRunWaitRegression.cs'), (Join-Path $output 'MidRunWaitRegression.exe')) +
             @($dependencies | ForEach-Object { Join-Path $output $_ })
         foreach ($path in $scratch) {
             if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($path)) -ne $output) {

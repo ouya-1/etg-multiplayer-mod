@@ -47,7 +47,7 @@ $labels = @('MsgPlayerState') + @([regex]::Matches($world.Substring($start, $end
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
 $labels += @('MsgHeartbeat','MsgHello','MsgFloorDescriptor','MsgFloorReady','MsgRecoveryHandshake','MsgCheckpoint','MsgWorldEnvelope',
     'MsgSlotAssign','MsgIdentity','MsgRoster','MsgReject','MsgLeaveSession','MsgRestartFoyer','MsgLobbyReady','MsgLobbyState',
-    'MsgLobbyAck','MsgLobbyName','MsgLobbyFoyerReady','MsgLobbyGameplayBegin','MsgLobbyKick')
+    'MsgLobbyAck','MsgLobbyName','MsgLobbyFoyerReady','MsgLobbyGameplayBegin','MsgLobbyKick','MsgFoyerShortcutSync')
 $mod = [IO.File]::ReadAllText((Join-Path $SourceRoot 'src/EtgMultiplayerMod.cs'))
 $legacyMethod = [regex]::Match($mod, '(?ms)^ {8}private static bool IsCompletePacket\(byte\[\] data\).*?^ {8}\}\r?$')
 $legacyLabels = @([regex]::Matches($legacyMethod.Value, '(?m)^ {16}case\s+([\w.]+)\s*:') |

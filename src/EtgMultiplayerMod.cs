@@ -134,7 +134,8 @@ namespace EtgMultiplayer
         // 0.391.2 = 修复隐藏房客机拾取残留、客机方向键宝箱掉落物消失与清房宝箱电钻卡房（compat 391 / wire 255 不变）。
         // 0.392.0 = 修复中途加入重连身份锁死、Boss战幽灵位置/移动/尸体避让奖励、全补偿直发、异教徒过去空手开局与近战弧/受击动画、过去间自定义短过场与全结局自绘结算（compat 392 / wire 255 不变）。
         // 0.392.1 = 修复自绘全队战绩结算面板期间系统鼠标指针被原版 GameCursorController 每帧隐藏导致看不到鼠标的问题（compat 392 / wire 255 不变）。
-        public const string PluginVersion = "0.392.1";
+        // 0.392.2 = #2191 修复三轮对抗审查实锤的 7 项池化/协议/复活/同步缺陷及 2 项弹丸池清理收尾微修（compat 392 / wire 255 不变）。
+        public const string PluginVersion = "0.392.2";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -9313,6 +9314,8 @@ namespace EtgMultiplayer
                         && (data[6] == 1 || data[6] == 2);
                 case MsgCheckpoint:
                     return IsCompleteCheckpointPacket(data);
+                case MsgFoyerShortcutSync:
+                    return IsCompleteFoyerShortcutPacket(data, 0, data.Length);
                 default:
                     return false;
             }

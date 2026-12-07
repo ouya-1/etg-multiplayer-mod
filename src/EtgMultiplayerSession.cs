@@ -176,20 +176,34 @@ namespace EtgMultiplayer
                 {
                     byte reason = data[6];
                     if (reason == RejectReasonRemoved) { AcceptLobbyRemoval(data); return; }
+                    if (reason == RejectReasonProtocol || reason == RejectReasonContentManifest)
+                    {
+                        string rejectError;
+                        if (reason == RejectReasonContentManifest)
+                        {
+                            contentManifestRejectsReceived++;
+                            rejectError = "Content manifest mismatch (0x"
+                                + LocalContentFingerprint().ToString("X8") + ").";
+                        }
+                        else
+                        {
+                            rejectError = "Host protocol version differs; update every end.";
+                        }
+                        SteamSessionTeardown("rejected");
+                        ResetLocalSessionState();
+                        linkError = rejectError;
+                        return;
+                    }
                     mySlot = 0;
                     link = LinkState.Connecting;
-                    if (reason == RejectReasonContentManifest)
-                    {
-                        contentManifestRejectsReceived++;
-                        linkError = "Content manifest mismatch (0x"
-                            + LocalContentFingerprint().ToString("X8") + ").";
-                    }
-                    else if (reason == RejectReasonProtocol) linkError = "Host protocol version differs; update every end.";
-                    else linkError = reason == 3 ? "The party is busy; try again after the return." : "Session full (4/4).";
+                    linkError = reason == 3 ? "The party is busy; try again after the return." : "Session full (4/4).";
                     return;
                 }
-                link = LinkState.Connected;
-                linkError = "";
+                if (mySlot != 0)
+                {
+                    link = LinkState.Connected;
+                    linkError = "";
+                }
                 if (type == MsgCheckpoint)
                 {
                     HandleCheckpointPacket(data, from);
@@ -257,6 +271,8 @@ namespace EtgMultiplayer
                         RemoveRemotePlayer(mySlot);
                         LogBoth("Host assigned us slot " + mySlot);
                     }
+                    link = LinkState.Connected;
+                    linkError = "";
                     if (clientRecoveryRequired) TryMatchCrossTransportClientJournal();
                     if (lobbyLoadMembers != 0 && !lobbyGameplayBegun
                         && mySlot > 0 && (lobbyLoadMembers & (1 << mySlot)) == 0)
