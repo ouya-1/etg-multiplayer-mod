@@ -4,6 +4,12 @@
 
 公开测试版后，从 Gitea 回读该次非草稿 Release。逐一对照仓库首页「最新下载」的发行页、首次安装整包、插件升级包和 Thunderstore 标准包：链接应分别等于本次 `html_url` 和相应用途附件的 `browser_download_url`。同时更新安装说明、兼容代、桥是否要一起更换、恢复格式和累计说明链接。ZIP 验证不检查首页；入口全部一致才算下载导航更新完成。
 
+## 发布说明写作规范（大白话 / ELI5，强制）
+
+每次发版面向玩家的说明——包括 `docs/current/RELEASE-v<Version>.md`、Gitea Release 正文、GitHub Release 正文、仓库首页 `README.md` 本版摘要、以及 GitHub `CHANGELOG.md`——**必须全部使用简体中文大白话（ELI5）写法**：
+- **讲清玩家体感**：每条修复直接说明“以前玩的时候会踩什么坑 → 现在修好后是什么表现”，按玩家容易理解的主题分组（如战斗与武器手感、角色过去、神龛/宝箱/房间交互、热加入与网络稳定）。
+- **严禁堆砌内部代码符号**：不要在玩家向发布说明里堆砌内部类名、方法名或字段名（如 `GoopRecursiveElectrifyPostfix`、`goopTransformDepth`、`recordedBuffOwners`、`Pixelator.HasInstance` 等）；内部技术细节只留在 PR 描述、Commit 信息或内部台账（`RELEASING.md` / `RELEASES-LEDGER.md`）中。
+
 ## 每次 Gitea 发版后的固定同步清单（三包发布 + GitHub + Thunderstore）
 
 每次在本地 Gitea 发布新版本，**必须**同步完成以下三件事（`v0.390.1` 起固定执行）：
