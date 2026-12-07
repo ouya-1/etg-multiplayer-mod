@@ -25,16 +25,23 @@ namespace EtgMultiplayer
             new HashSet<Projectile>();
         private static readonly HashSet<BeamController> shadowBeams =
             new HashSet<BeamController>();
+        private static readonly HashSet<Transform> shadowRootTransforms =
+            new HashSet<Transform>();
+        private static readonly HashSet<Transform> shadowEntityTransforms =
+            new HashSet<Transform>();
         private static int shadowProjectilesCreated;
         private static int shadowBeamsCreated;
 
         private static bool IsDeadShadowProjectile(Projectile p) { return p == null; }
         private static bool IsDeadShadowBeam(BeamController b) { return b == null; }
+        private static bool IsDeadShadowTransform(Transform t) { return t == null; }
 
         private static void PruneDeadShadowObjects()
         {
             if (shadowProjectiles.Count > 0) shadowProjectiles.RemoveWhere(IsDeadShadowProjectile);
             if (shadowBeams.Count > 0) shadowBeams.RemoveWhere(IsDeadShadowBeam);
+            if (shadowRootTransforms.Count > 0) shadowRootTransforms.RemoveWhere(IsDeadShadowTransform);
+            if (shadowEntityTransforms.Count > 0) shadowEntityTransforms.RemoveWhere(IsDeadShadowTransform);
         }
 
         private static readonly List<UnityEngine.Object> shadowEffectFrames =
@@ -107,10 +114,38 @@ namespace EtgMultiplayer
             return health != null && IsShadowPlayer(health.gameActor);
         }
 
+        private static bool IsShadowAudioEmitter(GameObject emitter)
+        {
+            if (emitter == null) return false;
+            if (shadowRootTransforms.Count == 0 && shadowEntityTransforms.Count == 0) return false;
+            Transform t = emitter.transform;
+            if (t == null) return false;
+            if (shadowEntityTransforms.Count > 0 && shadowEntityTransforms.Contains(t)) return true;
+            if (shadowRootTransforms.Count > 0)
+            {
+                Transform root = t.root;
+                if (root != null && shadowRootTransforms.Contains(root)) return true;
+            }
+            return false;
+        }
+
+        [HarmonyPriority(Priority.First)]
+        public static bool ShadowAudioSuppressPrefix(GameObject __1, ref uint __result)
+        {
+            if (shadowActionDepth > 0 || shadowEffectDepth > 0 || IsShadowAudioEmitter(__1))
+            {
+                __result = 0u;
+                return false;
+            }
+            return true;
+        }
+
         internal static void ForgetShadowProjectile(Projectile p)
         {
             if (p == null) return;
             shadowProjectiles.Remove(p);
+            if (p.gameObject != null && p.gameObject.transform != null)
+                shadowEntityTransforms.Remove(p.gameObject.transform);
             BeamController beam = p.GetComponent<BeamController>();
             if (beam != null) shadowBeams.Remove(beam);
         }
@@ -404,6 +439,17 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(explosiveExplode, prefix: new HarmonyMethod(
                     typeof(EtgMultiplayerPlugin).GetMethod("ShadowExplosiveModifierExplodePrefix")));
+                count++;
+            }
+
+            MethodInfo postEvent = AccessTools.Method(typeof(AkSoundEngine), "PostEvent",
+                new Type[] { typeof(string), typeof(GameObject) });
+            if (postEvent != null)
+            {
+                HarmonyMethod audioSuppress = new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("ShadowAudioSuppressPrefix"));
+                audioSuppress.priority = Priority.First;
+                harmony.Patch(postEvent, prefix: audioSuppress);
                 count++;
             }
 
@@ -747,6 +793,8 @@ namespace EtgMultiplayer
             if (IsShadowPlayer(__instance))
             {
                 shadowPlayerSet.Remove(__instance);
+                if (__instance.gameObject != null && __instance.gameObject.transform != null)
+                    shadowRootTransforms.Remove(__instance.gameObject.transform);
                 return false;
             }
             return true;
@@ -888,6 +936,8 @@ namespace EtgMultiplayer
         private static void NeutralizeShadowProjectile(Projectile p)
         {
             if (shadowProjectiles.Add(p)) shadowProjectilesCreated++;
+            if (p.gameObject != null && p.gameObject.transform != null)
+                shadowEntityTransforms.Add(p.gameObject.transform);
             BeamController beam = p.GetComponent<BeamController>();
             bool discard = beam == null && ShouldDiscardShadowProjectile(
                 ShadowShotRequiresAuthoritativeRelay(p), shadowDiscardActiveShot);
@@ -1108,6 +1158,7 @@ namespace EtgMultiplayer
                     return null;
                 }
                 shadowPlayerSet.Add(pc);
+                if (go.transform != null) shadowRootTransforms.Add(go.transform);
                 pc.enabled = false;
                 pc.PlayerIDX = -1; // Never satisfy GameManager.PrimaryPlayer's separate scene lookup.
                 go.name = "EtgmShadowPlayer_slot" + p.assignedSlot;
@@ -1165,7 +1216,11 @@ namespace EtgMultiplayer
                     if (PassiveItem.ActiveFlagItems != null)
                         PassiveItem.ActiveFlagItems.Remove(pc);
                 }
-                if (go != null) UnityEngine.Object.Destroy(go);
+                if (go != null)
+                {
+                    if (go.transform != null) shadowRootTransforms.Remove(go.transform);
+                    UnityEngine.Object.Destroy(go);
+                }
                 throw;
             }
             finally
@@ -1278,6 +1333,7 @@ namespace EtgMultiplayer
                 gun.LocalInfiniteAmmo = true;
                 gun.blankDuringReload = false;
                 gun.reflectDuringReload = false;
+                gun.lowersAudioWhileFiring = false;
 
                 if (rig.pc.inventory != null)
                 {
@@ -1575,7 +1631,10 @@ namespace EtgMultiplayer
                         PassiveItem.ActiveFlagItems.Remove(rig.pc);
                 }
                 if (rig.root != null)
+                {
+                    if (rig.root.transform != null) shadowRootTransforms.Remove(rig.root.transform);
                     UnityEngine.Object.Destroy(rig.root);
+                }
             }
             finally { shadowActionDepth--; }
         }
@@ -1591,6 +1650,7 @@ namespace EtgMultiplayer
             }
             if (shadowPeers.Count == 0 && shadowPlayerSet.Count == 0
                 && shadowProjectiles.Count == 0 && shadowBeams.Count == 0
+                && shadowRootTransforms.Count == 0 && shadowEntityTransforms.Count == 0
                 && shadowEffectFrames.Count == 0 && shadowEffectDepth == 0)
                 return;
             List<int> slots = new List<int>(shadowPeers.Keys);
@@ -1598,6 +1658,8 @@ namespace EtgMultiplayer
             shadowPlayerSet.Clear();
             shadowProjectiles.Clear();
             shadowBeams.Clear();
+            shadowRootTransforms.Clear();
+            shadowEntityTransforms.Clear();
             shadowEffectFrames.Clear();
             shadowEffectDepth = 0;
         }

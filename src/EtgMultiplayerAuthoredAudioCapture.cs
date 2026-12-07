@@ -280,9 +280,9 @@ namespace EtgMultiplayer
         }
 
         // --- native observation prefixes -------------------------------------------------------
-        private static void AuthoredAudioGunPostPrefix(string __0, GameObject __1)
+        private static void AuthoredAudioGunPostPrefix(string __0, GameObject __1, bool __runOriginal)
         {
-            if (authoredAudioNativePlaybackDepth != 0) return;
+            if (!__runOriginal || authoredAudioNativePlaybackDepth != 0) return;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !authoredAudioGunHooksReady || plugin.authoredAudioPostsInFlight != 0) return;
             string eventName = __0;

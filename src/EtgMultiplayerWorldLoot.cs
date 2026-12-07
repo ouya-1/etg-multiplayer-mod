@@ -397,6 +397,10 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(hooks, "WorldRewardPassiveTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(RoomHandler), "HandleRoomClearReward"),
                 transpiler: new HarmonyMethod(hooks, "RoomClearRewardChestTranspiler"));
+            MethodInfo challengeFinalCleared = AccessTools.Method(typeof(ChallengeShrineController), "HandleFinalEnemiesCleared");
+            if (challengeFinalCleared != null)
+                harmony.Patch(challengeFinalCleared,
+                    transpiler: new HarmonyMethod(hooks, "ChallengeShrineRewardChestTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(RewardPedestal), "DetermineContents"),
                 postfix: new HarmonyMethod(hooks.GetMethod("BossPedestalContentsPostfix")));
             InstallPedestalHooks(harmony);
@@ -534,6 +538,54 @@ namespace EtgMultiplayer
             }
             if (chest != null && kind >= 1 && kind <= 7 && GameManager.HasInstance && GameManager.Instance.RewardManager != null)
                 plugin.RecordBossRewardChest(ShrineChestPrefab(GameManager.Instance.RewardManager, kind), chest, chest.transform.position);
+            return chest;
+        }
+
+        public static IEnumerable<CodeInstruction> ChallengeShrineRewardChestTranspiler(
+            IEnumerable<CodeInstruction> original)
+        {
+            MethodInfo spawn = AccessTools.Method(typeof(RewardManager), "SpawnRewardChestAt",
+                new Type[] { typeof(IntVector2), typeof(float), typeof(PickupObject.ItemQuality) });
+            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ChallengeShrineRewardChestSpawn");
+            foreach (CodeInstruction instruction in original)
+            {
+                CodeInstruction copy = new CodeInstruction(instruction);
+                if (copy.Calls(spawn))
+                {
+                    copy.opcode = OpCodes.Call;
+                    copy.operand = replacement;
+                }
+                yield return copy;
+            }
+        }
+
+        public static Chest ChallengeShrineRewardChestSpawn(RewardManager rewards, IntVector2 position,
+            float overrideGunVsItemChance, PickupObject.ItemQuality excludedQuality)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient || rewards == null)
+                return rewards == null ? null : rewards.SpawnRewardChestAt(position, overrideGunVsItemChance, excludedQuality);
+            bool previousAuthoring = plugin.authoringShrineChest;
+            byte previousPrefab = plugin.authoredShrineChestPrefab;
+            plugin.authoringShrineChest = true;
+            plugin.authoredShrineChestPrefab = 0;
+            Chest chest;
+            byte kind;
+            try
+            {
+                chest = rewards.SpawnRewardChestAt(position, overrideGunVsItemChance, excludedQuality);
+                kind = plugin.authoredShrineChestPrefab;
+            }
+            finally
+            {
+                plugin.authoringShrineChest = previousAuthoring;
+                plugin.authoredShrineChestPrefab = previousPrefab;
+            }
+            if (chest != null && kind >= 1 && kind <= 7)
+            {
+                chest.ForceUnlock();
+                plugin.RecordBossRewardChest(ShrineChestPrefab(rewards, kind), chest, chest.transform.position);
+            }
             return chest;
         }
 

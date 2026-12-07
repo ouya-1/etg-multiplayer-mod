@@ -1104,6 +1104,11 @@ namespace EtgMultiplayer
         {
             ForgetShadowProjectile(__instance);
             if (Instance == null) return;
+            if (__instance != null)
+            {
+                __instance.OnDestruction -= Instance.OnNetworkProjectileDestroyed;
+                Instance.watchedProjectiles.Remove(__instance);
+            }
             Instance.firedShotSources.Remove(__instance);
             Instance.RetireProjectileReflectionLease(__instance);
             Instance.RetireHostProjectileReflection(__instance, false);
@@ -2978,6 +2983,11 @@ namespace EtgMultiplayer
             // is parked, so the pool only ever holds a clean object and the next borrow
             // starts from the prefab's own state rather than the previous shot's.
             Projectile retired = state.projectile;
+            if (retired != null)
+            {
+                retired.OnDestruction -= OnNetworkProjectileDestroyed;
+                watchedProjectiles.Remove(retired);
+            }
             DrawSmoothing.Clear(retired);
             StopRemoteProjectilePresentation(retired, tombstone, terminalEffects);
             RestoreReusedComponentState(retired);
@@ -3762,6 +3772,8 @@ namespace EtgMultiplayer
             Projectile projectile = state.projectile;
             if (projectile != null)
             {
+                projectile.OnDestruction -= OnNetworkProjectileDestroyed;
+                watchedProjectiles.Remove(projectile);
                 AbandonPreparedHideState(state.id, projectile);
                 RetireMeduziArc(state.id, projectile);
                 StopRemoteProjectilePresentation(projectile, false, 0);

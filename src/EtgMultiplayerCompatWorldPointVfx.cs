@@ -920,5 +920,10 @@ namespace EtgMultiplayer
             compatWorldPointVfxQueueHead = 0;
             compatWorldPointVfxQueueCount = 0;
         }
+
+        internal void ClearCompatWorldPointVfxSlot(int slot)
+        {
+            compatWorldPointVfxDedup.ResetSlot(slot);
+        }
     }
 }

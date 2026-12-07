@@ -1193,7 +1193,6 @@ namespace EtgMultiplayer
             ResetTerminalCoordination();
             ClearSettlementIconCache();
             settlementPending = settlementFinalized = settlementVisible = false;
-            settlementCursorClipReleased = false;
             settlementDeathRecorded = false;
             // 新一局重新允许显示（这一局是否交棒给原生页由全灭那一刻决定）。
             nativeDeathPageOwnsSettlement = false;

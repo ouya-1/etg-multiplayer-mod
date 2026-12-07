@@ -27,6 +27,7 @@ $members = @(
         'ShadowPlayerGunsEnabled',
         'ShadowPlayerActorName',
         'shadowPlayerSet',
+        'shadowRootTransforms',
         'shadowProjectiles',
         'shadowBeams',
         'shadowEffectFrames',

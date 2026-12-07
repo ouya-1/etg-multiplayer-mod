@@ -118,6 +118,7 @@ public class Projectile : MonoBehaviour
     public tk2dBaseSprite sprite = new tk2dBaseSprite();
     public object ParticleTrail;
     public Trail TrailRenderer, CustomTrailRenderer;
+    public Action<Projectile> OnDestruction;
     public T GetComponent<T>() where T : class { return explosive as T; }
     public void OnDespawned() { }
 }
@@ -198,6 +199,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<Projectile, uint> remoteProjectileIds = new Dictionary<Projectile, uint>();
         private readonly Dictionary<uint, NetworkProjectile> pendingProjectiles = new Dictionary<uint, NetworkProjectile>();
         private readonly Dictionary<uint, NetworkProjectile> preparedProjectiles = new Dictionary<uint, NetworkProjectile>();
+        private readonly HashSet<Projectile> watchedProjectiles = new HashSet<Projectile>();
         private readonly HashSet<uint> removedProjectileIds = new HashSet<uint>();
         private readonly List<byte[]> sent = new List<byte[]>();
         private readonly byte[] perfArmsProjectileRemove = new byte[12];
@@ -222,6 +224,7 @@ namespace EtgMultiplayer
         private void RemoveMineFlayerTrailCapture(uint id) { }
         private void ForgetMeduziProjectileVisual(uint id) { }
         private void RetireMineFlayerTrail(uint id) { }
+        private void OnNetworkProjectileDestroyed(Projectile projectile) { }
         private void PerfDangerTerminal(double time) { }
         private void RememberClientReflectionProjection(Projectile projectile, uint id) { }
         private void RestoreReusedComponentState(Projectile projectile) { restores++; }

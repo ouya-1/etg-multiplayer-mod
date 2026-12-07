@@ -32,6 +32,7 @@ namespace EtgMultiplayer
         private uint mapTeleportTxnCounter;
         private uint mapTeleportPendingTxn;
         private RoomHandler mapTeleportPendingRoom;
+        private int mapTeleportPendingFloor;
         private float mapTeleportPendingNextAt;
         private int mapTeleportPendingAttempts;
 
@@ -123,6 +124,7 @@ namespace EtgMultiplayer
             if (txn == 0u) txn = ++mapTeleportTxnCounter;   // 0 保留不用
             mapTeleportPendingTxn = txn;
             mapTeleportPendingRoom = target;
+            mapTeleportPendingFloor = myFloor;
             mapTeleportPendingAttempts = 0;
             mapTeleportPendingNextAt = 0f;
             SendMapTeleportRequest();
@@ -151,6 +153,11 @@ namespace EtgMultiplayer
         private void TickMapTeleport(float dt)
         {
             if (!IsClient || mapTeleportPendingTxn == 0u || mapTeleportPendingRoom == null) return;
+            if (mapTeleportPendingFloor != myFloor)
+            {
+                ResetMapTeleportPending();
+                return;
+            }
             if (mapTeleportPendingAttempts >= MapTeleportMaxAttempts)
             {
                 // 没等到 verdict：不传送（授权是 fail closed 的；诊断可见，不留悬空 pending）。
@@ -165,6 +172,7 @@ namespace EtgMultiplayer
         {
             mapTeleportPendingTxn = 0u;
             mapTeleportPendingRoom = null;
+            mapTeleportPendingFloor = 0;
             mapTeleportPendingAttempts = 0;
             mapTeleportPendingNextAt = 0f;
         }
@@ -181,9 +189,11 @@ namespace EtgMultiplayer
                 mapTeleportRejected++;   // 形状坏包与正常拒绝共用计数出口（都有界）
                 return;
             }
-            if (txn != mapTeleportPendingTxn || mapTeleportPendingRoom == null)
+            if (txn != mapTeleportPendingTxn || mapTeleportPendingRoom == null || mapTeleportPendingFloor != myFloor)
             {
-                // 迟到/错位的 verdict（pending 已超时放弃或被新请求顶掉）：不执行任何动作。
+                if (mapTeleportPendingRoom != null && mapTeleportPendingFloor != myFloor)
+                    ResetMapTeleportPending();
+                // 迟到/错位的 verdict（pending 已超时放弃、切层失效或被新请求顶掉）：不执行任何动作。
                 mapTeleportStaleVerdicts++;
                 return;
             }
