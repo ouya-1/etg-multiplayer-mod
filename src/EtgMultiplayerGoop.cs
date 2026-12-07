@@ -849,6 +849,12 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(recursiveElectrify, postfix: new HarmonyMethod(GetType().GetMethod("GoopRecursiveElectrifyPostfix")));
             }
+            MethodInfo freezeCell = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "FreezeCell",
+                new Type[] { typeof(IntVector2) });
+            if (freezeCell != null)
+            {
+                harmony.Patch(freezeCell, postfix: new HarmonyMethod(GetType().GetMethod("GoopFreezeCellPostfix")));
+            }
             // #254: the four per-cell native entries and the nesting depths that keep them from being
             // stamped twice.  Installed as prefix/postfix pairs; a missing target is counted
             // (`:cellHooks`) and reported as UNCOVERED by the run table instead of half-installed.
@@ -931,7 +937,7 @@ namespace EtgMultiplayer
                 "AddGoopRect", "RemoveGoopCircle", "IgniteGoopCircle", "FreezeGoopCircle",
                 "ElectrifyGoopCircle", "IgniteGoopLine", "FreezeGoopLine", "ElectrifyGoopLine",
                 "AddGoopPoints", "DelayedClearGoopsInRadius", "ForceClearGoopsInCell", "IgniteCell",
-                "ProcessProjectile" })
+                "FreezeCell", "ProcessProjectile" })
                 PatchGoopCellHook(harmony, AccessTools.Method(manager, name), "GoopClientWritePrefix", null);
             PatchGoopCellHook(harmony, AccessTools.Method(manager, "AddGoopedPosition",
                 new Type[] { typeof(IntVector2), typeof(float), typeof(bool), typeof(int), typeof(int) }),
@@ -1086,6 +1092,17 @@ namespace EtgMultiplayer
             float cx = (__0.x + 0.5f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
             float cy = (__0.y + 0.5f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
             GoopRecord(plugin, __instance, GoopWire.OpElectrifyCircle, cx, cy, 0.5f, 0f, 0f, -1, false);
+        }
+
+        public static void GoopFreezeCellPostfix(DeadlyDeadlyGoopManager __instance, IntVector2 __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!GoopPublishAllowed(plugin, __instance)) return;
+            if (plugin.goopPrimitiveDepth > 0 || plugin.goopTransformDepth > 0) return;
+            if (__instance.goopDefinition == null || !__instance.goopDefinition.CanBeFrozen) return;
+            float cx = (__0.x + 0.5f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
+            float cy = (__0.y + 0.5f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
+            GoopRecord(plugin, __instance, GoopWire.OpFreezeCircle, cx, cy, 0.5f, 0f, 0f, -1, false);
         }
 
         public static void GoopEffectPostfix()
@@ -1971,9 +1988,12 @@ namespace EtgMultiplayer
             }
         }
 
+        private readonly List<GoopOpWire> goopOpWireScratch = new List<GoopOpWire>(64);
+
         private byte[] BuildGoopOps(List<GoopOp> ops, int start, int count, uint sequence, bool replay)
         {
-            List<GoopOpWire> wire = new List<GoopOpWire>(count);
+            List<GoopOpWire> wire = goopOpWireScratch;
+            wire.Clear();
             for (int i = start; i < start + count; i++)
             {
                 GoopOp op = ops[i];

@@ -230,10 +230,32 @@ namespace EtgMultiplayer
             if (filter != null) mod.ForgetLocalPlayerMesh(filter);
         }
 
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct MeshFloatBits
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public float Value;
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint Bits;
+        }
+
         private static void WriteMeshShort(byte[] packet, int offset, int value)
         {
             packet[offset] = (byte)value;
             packet[offset + 1] = (byte)(value >> 8);
+        }
+
+        private static void WriteMeshUInt32(byte[] packet, int offset, uint value)
+        {
+            packet[offset] = (byte)value;
+            packet[offset + 1] = (byte)(value >> 8);
+            packet[offset + 2] = (byte)(value >> 16);
+            packet[offset + 3] = (byte)(value >> 24);
+        }
+
+        private static void WriteMeshSingle(byte[] packet, int offset, float value)
+        {
+            MeshFloatBits fb = default(MeshFloatBits);
+            fb.Value = value;
+            WriteMeshUInt32(packet, offset, fb.Bits);
         }
 
         private static bool IsCompletePlayerMesh(byte[] packet)
@@ -532,25 +554,25 @@ namespace EtgMultiplayer
                     MaxPeers, genericPacket, out written) ? genericPacket : null;
             }
             byte[] packet = new byte[PlayerMeshHeaderSize + count * PlayerMeshVertexSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            WriteMeshUInt32(packet, 0, Magic);
             packet[4] = MsgPlayerMesh; packet[5] = IsClient ? mySlot : (byte)0;
             packet[6] = (byte)count; packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(frame.shot.id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(frame.shot.sequence), 0, packet, 12, 4);
+            WriteMeshUInt32(packet, 8, frame.shot.id);
+            WriteMeshUInt32(packet, 12, frame.shot.sequence);
             WriteMeshShort(packet, 16, frame.shot.template);
             packet[18] = frame.shot.module; packet[19] = frame.shot.variant;
             packet[20] = frame.shot.kind; packet[21] = frame.part; packet[22] = frame.flags; packet[23] = frame.shader;
             WriteMeshShort(packet, 24, frame.shot.spriteId); WriteMeshShort(packet, 26, frame.vertices.Length);
             WriteMeshShort(packet, 28, start); WriteMeshShort(packet, 30, frame.pattern);
-            Array.Copy(BitConverter.GetBytes(frame.shot.position.x), 0, packet, 32, 4);
-            Array.Copy(BitConverter.GetBytes(frame.shot.position.y), 0, packet, 36, 4);
-            Array.Copy(BitConverter.GetBytes(frame.shot.position.z), 0, packet, 40, 4);
-            Array.Copy(BitConverter.GetBytes(frame.emission), 0, packet, 44, 4);
+            WriteMeshSingle(packet, 32, frame.shot.position.x);
+            WriteMeshSingle(packet, 36, frame.shot.position.y);
+            WriteMeshSingle(packet, 40, frame.shot.position.z);
+            WriteMeshSingle(packet, 44, frame.emission);
             packet[48] = frame.tint.r; packet[49] = frame.tint.g; packet[50] = frame.tint.b; packet[51] = frame.tint.a;
             WriteMeshShort(packet, 52, frame.order);
             packet[54] = frame.layer;
-            Array.Copy(BitConverter.GetBytes(frame.blackBullet), 0, packet, 56, 4);
-            Array.Copy(BitConverter.GetBytes(frame.emissiveColorPower), 0, packet, 60, 4);
+            WriteMeshSingle(packet, 56, frame.blackBullet);
+            WriteMeshSingle(packet, 60, frame.emissiveColorPower);
             for (int i = 0; i < count; i++)
             {
                 int offset = PlayerMeshHeaderSize + i * PlayerMeshVertexSize, index = start + i;
@@ -1342,10 +1364,10 @@ namespace EtgMultiplayer
                 if (ends.Count > 0)
                 {
                     byte[] packet = new byte[8 + ends.Count * 4];
-                    Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+                    WriteMeshUInt32(packet, 0, Magic);
                     packet[4] = MsgPlayerMeshEnds; packet[5] = IsClient ? mySlot : (byte)0;
                     packet[6] = (byte)ends.Count; packet[7] = ProtocolRevision;
-                    for (int i = 0; i < ends.Count; i++) Array.Copy(BitConverter.GetBytes(ends[i]), 0, packet, 8 + i * 4, 4);
+                    for (int i = 0; i < ends.Count; i++) WriteMeshUInt32(packet, 8 + i * 4, ends[i]);
                     if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
                 }
             }

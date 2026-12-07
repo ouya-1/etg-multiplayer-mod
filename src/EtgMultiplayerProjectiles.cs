@@ -2835,6 +2835,9 @@ namespace EtgMultiplayer
             if (projectile.collidesWithPlayer != collidesWithPlayer)
             {
                 projectile.collidesWithPlayer = collidesWithPlayer;
+                if (!collidesWithPlayer)
+                    AddTrackedCollisionLayerIgnoreOverride(projectile,
+                        CollisionMask.LayerToMask(CollisionLayer.PlayerHitBox));
                 projectile.UpdateCollisionMask();
             }
             if (state.reflection != null) ApplyProjectileReflectionComponents(state);

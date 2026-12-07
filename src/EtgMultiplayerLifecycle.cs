@@ -591,6 +591,7 @@ namespace EtgMultiplayer
             nativeDeathPageOwnsSettlement = false;
             settlementVisible = true;
             panelOpen = false;
+            if (personalPauseActive) HandoffPersonalPause();
             deathSummaryOpenReport = "custom-game-over";
             if (!IsClient) BeginSettlement(1);
             try

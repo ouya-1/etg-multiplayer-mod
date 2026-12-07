@@ -657,9 +657,19 @@ namespace EtgMultiplayer
                 return;
             }
             bool locked = DoorIsLocked(target);
+            bool busted = DoorIsBusted(target);
             if (pending.want == DoorLockWire.WantBusted)
             {
-                if (!DoorIsBusted(target))
+                if (!locked && !busted)
+                {
+                    doorLockRejects++;
+                    byte knownUnlocked;
+                    if (!doorStateById.TryGetValue(pending.id, out knownUnlocked) || knownUnlocked == DoorLockWire.StateLocked)
+                        doorStateById[pending.id] = DoorLockWire.StateUnlocked;
+                    SendDoorStateTo(pending.source, pending.doorClass, pending.lockMode, pending.id, centre, pending.txn, 0);
+                    return;
+                }
+                if (!busted)
                 {
                     applyingDoorState = true;
                     try { BreakDoorLock(target); }
@@ -671,12 +681,19 @@ namespace EtgMultiplayer
                     DoorLockWire.NoUnlocker, pending.txn, pending.slot);
                 return;
             }
-            // WantKey / WantUnlocked：都要把门打开。已经开着时只回状态（**不扣任何人的钥匙** ——
-            // "其余端只开不扣"同样适用于"请求者来晚了"这一种：门已经被别人开了）。
-            // 鼠锁由客机先走原生扣费再上行 WantUnlocked，若门已开则单播带 StateFlagRefund 通知其退款。
-            if (!locked && !DoorIsBusted(target))
+            // WantKey / WantUnlocked：都要把门打开。已经开着或锁已撬坏时不再执行 UnlockDoor，只回当前状态。
+            // 鼠锁由客机先走原生扣费再上行 WantUnlocked，若门已开或已撬坏则单播带 StateFlagRefund 通知其退款。
+            if (!locked || busted)
             {
-                doorLockStateDuplicates++;
+                if (busted)
+                {
+                    doorLockRejects++;
+                    doorStateById[pending.id] = DoorLockWire.StateBusted;
+                }
+                else
+                {
+                    doorLockStateDuplicates++;
+                }
                 byte flags = pending.want == DoorLockWire.WantUnlocked
                     && pending.slot != 0
                     && pending.doorClass == DoorLockWire.ClassInteractableLock
@@ -685,7 +702,7 @@ namespace EtgMultiplayer
                 if (flags != 0 && pending.ledger != null)
                     pending.ledger.Update(pending.txn, DoorLockLedgerRefund);
                 byte knownState;
-                if (flags != 0 && (!doorStateById.TryGetValue(pending.id, out knownState)
+                if (!busted && flags != 0 && (!doorStateById.TryGetValue(pending.id, out knownState)
                     || knownState == DoorLockWire.StateLocked))
                 {
                     doorStateById[pending.id] = DoorLockWire.StateUnlocked;

@@ -203,6 +203,9 @@ namespace EtgMultiplayer
         {
             GameManager manager = GameManager.Instance;
             if (target == null || manager == null) return;
+            if (manager.IsLoadingLevel || clientBossIntro || localDowned) return;
+            if (Minimap.Instance != null && Minimap.Instance.PreventAllTeleports) return;
+            if (GameUIRoot.Instance != null && GameUIRoot.Instance.DisplayingConversationBar) return;
             if (!target.TeleportersActive && !manager.InTutorial)
             {
                 LogBoth("Map teleport cancelled: target teleporter no longer active: " + target.GetRoomName());
@@ -210,6 +213,12 @@ namespace EtgMultiplayer
             }
             PlayerController[] players = manager.AllPlayers;
             if (players == null) return;
+            for (int i = 0; i < players.Length; i++)
+            {
+                PlayerController player = players[i];
+                if (player != null && player.CurrentRoom != null && player.CurrentRoom.CompletelyPreventLeaving)
+                    return;
+            }
             for (int i = 0; i < players.Length; i++)
             {
                 PlayerController player = players[i];

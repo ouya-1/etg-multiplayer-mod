@@ -397,6 +397,8 @@ namespace EtgMultiplayer
         private const byte ClientShootableProjectileHitTrapAction = 0xBE;
         private const byte MonsterBallCaptureTrapAction = 0xBD;
         private const byte MonsterBallReleaseTrapAction = 0xBC;
+        private const byte SupplyDropTrapAction = 0xBB;
+        private const byte MirrorInteractTrapAction = 0xBA;
         private int remoteMimicPassiveTrackedFloor = int.MinValue;
         private bool remoteMimicRingHeldOnFloor;
         private bool remoteMimicToothHeldOnFloor;
@@ -618,6 +620,24 @@ namespace EtgMultiplayer
             if (mirrorCollision != null)
             {
                 harmony.Patch(mirrorCollision, prefix: new HarmonyMethod(hooks, "MirrorProjectileCollisionPrefix"));
+            }
+            MethodInfo mirrorInteract = AccessTools.Method(typeof(MirrorController), "Interact",
+                new Type[] { typeof(PlayerController) });
+            if (mirrorInteract != null)
+            {
+                harmony.Patch(mirrorInteract, prefix: new HarmonyMethod(hooks, "ClientMirrorInteractPrefix"));
+            }
+            MethodInfo supplyDropDoEffect = AccessTools.Method(typeof(SupplyDropItem), "DoEffect",
+                new Type[] { typeof(PlayerController) });
+            if (supplyDropDoEffect != null)
+            {
+                harmony.Patch(supplyDropDoEffect, prefix: new HarmonyMethod(hooks, "ClientSupplyDropDoEffectPrefix"));
+            }
+            MethodInfo spawnEmergencyCrate = AccessTools.Method(typeof(PlayerController), "SpawnEmergencyCrate",
+                new Type[] { typeof(GenericLootTable) });
+            if (spawnEmergencyCrate != null)
+            {
+                harmony.Patch(spawnEmergencyCrate, prefix: new HarmonyMethod(hooks, "ClientSpawnEmergencyCratePrefix"));
             }
             MethodInfo mirrorShatterBreak = AccessTools.Method(hooks, "MirrorShatterBreakPostfix");
             if (mirrorShatterBreak != null)
@@ -928,6 +948,8 @@ namespace EtgMultiplayer
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyClientBeamTransmogTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyDejamEnemyTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyKatanaChainExplosionTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplySupplyDropTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyMirrorInteractTrapPrefix"));
             }
             if (tryReplayEnv != null)
             {
@@ -3726,6 +3748,10 @@ namespace EtgMultiplayer
         private static bool MirrorProjectileCollisionPrefix(CollisionData __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted && plugin.IsClient)
+            {
+                return false;
+            }
             Projectile proj = (__0 != null && __0.OtherRigidbody != null) ? __0.OtherRigidbody.projectile : null;
             bool isRemote = plugin != null && proj != null && plugin.remoteProjectileIds.ContainsKey(proj);
             if (MasteryHiddenFloorRules.ShouldSuppressRemoteMirrorCollision(
@@ -3734,6 +3760,159 @@ namespace EtgMultiplayer
                 return false;
             }
             return true;
+        }
+
+        private static bool ClientMirrorInteractPrefix(MirrorController __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || plugin.replayingEnvironment
+                || __instance == null)
+            {
+                return true;
+            }
+            Vector2 pos = __instance.transform.position;
+            if (IsFinite(pos.x) && IsFinite(pos.y))
+            {
+                int id = EnvironmentId(EnvironmentChest, __instance.ChestSprite != null ? (Component)__instance.ChestSprite : (Component)__instance);
+                plugin.SendCustomEnvironmentTrapRequest(id, pos, MirrorInteractTrapAction);
+            }
+            return false;
+        }
+
+        private static bool ApplyMirrorInteractTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            byte direction, Vector2 position, uint txn, PeerHandle source)
+        {
+            if (__instance == null || __instance.IsClient || !__instance.hosting || !__instance.sessionStarted
+                || direction != MirrorInteractTrapAction)
+            {
+                return true;
+            }
+            MirrorController best = null;
+            float bestDistSq = 16f;
+            MirrorController[] mirrors = HiddenFloorCandidates<MirrorController>();
+            for (int i = 0; i < mirrors.Length; i++)
+            {
+                MirrorController candidate = mirrors[i];
+                if (candidate == null) continue;
+                float distSq = ((Vector2)candidate.transform.position - position).sqrMagnitude;
+                if (distSq < bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    best = candidate;
+                }
+            }
+            if (best == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController opener = gm != null ? gm.PrimaryPlayer : null;
+            RoomHandler mirrorRoom = best.GetAbsoluteParentRoom();
+            if (opener != null && best.ChestSprite != null && (mirrorRoom == null || mirrorRoom.IsRegistered(best)))
+            {
+                if (gm.Dungeon != null && gm.Dungeon.data != null)
+                    __instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(best, gm.Dungeon), best.transform);
+                try { best.Interact(opener); } catch (Exception e) { __instance.LogBoth("Mirror interact apply failed: " + e.Message); }
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static bool ClientSupplyDropDoEffectPrefix(SupplyDropItem __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null || __0 == null)
+            {
+                return true;
+            }
+            Vector2 pos = __0.CenterPosition;
+            if (IsFinite(pos.x) && IsFinite(pos.y))
+            {
+                int itemId = __instance.PickupObjectId;
+                bool hasSynergy = __0.HasActiveBonusSynergy(__instance.improvementSynergy);
+                int packed = (itemId & 0xFFFF) | (hasSynergy ? 0x10000 : 0);
+                plugin.SendCustomEnvironmentTrapRequest(packed, pos, SupplyDropTrapAction);
+            }
+            AkSoundEngine.PostEvent("Play_OBJ_supplydrop_activate_01", __instance.gameObject);
+            return false;
+        }
+
+        private static bool ClientSpawnEmergencyCratePrefix(PlayerController __instance, GenericLootTable overrideTable, ref IntVector2 __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null)
+            {
+                return true;
+            }
+            Vector2 pos = __instance.CenterPosition;
+            if (IsFinite(pos.x) && IsFinite(pos.y))
+            {
+                plugin.SendCustomEnvironmentTrapRequest(0, pos, SupplyDropTrapAction);
+            }
+            __result = __instance.CenterPosition.ToIntVector2(VectorConversions.Floor);
+            return false;
+        }
+
+        private static bool ApplySupplyDropTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            byte direction, Vector2 position, uint txn, PeerHandle source)
+        {
+            if (__instance == null || __instance.IsClient || !__instance.hosting || !__instance.sessionStarted
+                || direction != SupplyDropTrapAction)
+            {
+                return true;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            Dungeon dungeon = gm != null ? gm.Dungeon : null;
+            if (dungeon == null || dungeon.data == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            RoomHandler room = dungeon.data.GetAbsoluteRoomFromPosition(position.ToIntVector2(VectorConversions.Floor));
+            if (room == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            int itemId = id & 0xFFFF;
+            bool hasSynergy = (id & 0x10000) != 0;
+            SupplyDropItem supplyItem = itemId > 0 ? PickupObjectDatabase.GetById(itemId) as SupplyDropItem : null;
+            if (supplyItem != null)
+            {
+                IntVector2 key = SpawnHostEmergencyCrateInRoom(room, supplyItem.itemTableToUse);
+                if (hasSynergy)
+                {
+                    if (dungeon.data.CheckInBoundsAndValid(key)) dungeon.data[key].PreventRewardSpawn = true;
+                    IntVector2 key2 = SpawnHostEmergencyCrateInRoom(room, supplyItem.synergyItemTableToUse01);
+                    if (dungeon.data.CheckInBoundsAndValid(key2)) dungeon.data[key2].PreventRewardSpawn = true;
+                    SpawnHostEmergencyCrateInRoom(room, supplyItem.synergyItemTableToUse02);
+                    if (dungeon.data.CheckInBoundsAndValid(key)) dungeon.data[key].PreventRewardSpawn = false;
+                    if (dungeon.data.CheckInBoundsAndValid(key2)) dungeon.data[key2].PreventRewardSpawn = false;
+                }
+            }
+            else if (room.ExtantEmergencyCrate == null && !dungeon.SuppressEmergencyCrates)
+            {
+                SpawnHostEmergencyCrateInRoom(room, null);
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static IntVector2 SpawnHostEmergencyCrateInRoom(RoomHandler room, GenericLootTable overrideTable)
+        {
+            IntVector2 best = room.GetBestRewardLocation(new IntVector2(1, 1));
+            GameObject original = (GameObject)BraveResources.Load("EmergencyCrate");
+            if (original == null) return best;
+            GameObject go = UnityEngine.Object.Instantiate(original);
+            EmergencyCrateController crate = go != null ? go.GetComponent<EmergencyCrateController>() : null;
+            if (crate != null)
+            {
+                if (overrideTable != null) crate.gunTable = overrideTable;
+                crate.Trigger(new Vector3(-5f, -5f, -5f), best.ToVector3() + new Vector3(15f, 15f, 15f), room, overrideTable == null);
+                room.ExtantEmergencyCrate = go;
+            }
+            return best;
         }
 
         private static void WakeMirrorBeforeShatterReplayPrefix(MinorBreakable __0)
@@ -4573,7 +4752,7 @@ namespace EtgMultiplayer
                 return false;
             }
             Peer remote;
-            float maxDistSq = action == 3 ? 1600f : 64f;
+            float maxDistSq = (action == 1 || action == 3) ? 1600f : 64f;
             if (__instance.IsCoopDown(slot)
                 || !__instance.remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos
                 || ((Vector2)remote.netPos - (Vector2)chest.transform.position).sqrMagnitude > maxDistSq)
@@ -4628,8 +4807,9 @@ namespace EtgMultiplayer
             __instance.replayingTrap = true;
             try
             {
-                if (action == 1 && chest.IsLocked && !chest.IsLockBroken)
+                if (action == 1 && (chest.IsLocked || chest.IsLockBroken))
                 {
+                    if (chest.IsLockBroken) chest.IsLockBroken = false;
                     chest.ForceUnlock();
                 }
                 else if (action == 2 && !chest.IsLockBroken)
