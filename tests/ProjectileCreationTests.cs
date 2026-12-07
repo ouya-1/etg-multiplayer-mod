@@ -141,15 +141,33 @@ public static class CollisionLayer
 {
     public const int HighObstacle = 1, LowObstacle = 2, EnemyCollider = 3, EnemyHitBox = 4;
 }
-public static class CollisionMask { public static int LayerToMask(params int[] values) { return 123; } }
+public static class CollisionMask
+{
+    public static int LayerToMask(params int[] values)
+    {
+        int mask = 0;
+        for (int i = 0; i < values.Length; i++) mask |= 1 << values[i];
+        return mask;
+    }
+}
+public sealed class PixelCollider
+{
+    public int CollisionLayerIgnoreOverride;
+}
 public sealed class SpeculativeRigidbody : MonoBehaviour
 {
     public Vector2 Velocity;
     public Vector2 UnitCenter { get { return Velocity; } }
     public bool CollideWithTileMap = true;
     public int reinitializations, ignoredLayers;
+    public List<PixelCollider> PixelColliders = new List<PixelCollider> { new PixelCollider() };
     public void Reinitialize() { reinitializations++; }
-    public void AddCollisionLayerIgnoreOverride(int layers) { ignoredLayers = layers; }
+    public void AddCollisionLayerIgnoreOverride(int layers)
+    {
+        ignoredLayers |= layers;
+        for (int i = 0; i < PixelColliders.Count; i++)
+            if (PixelColliders[i] != null) PixelColliders[i].CollisionLayerIgnoreOverride |= layers;
+    }
 }
 public sealed class SpriteCollection { public int[] spriteDefinitions = new int[8]; }
 // #248 F13 (a2)：抽取的 CreateRemoteProjectileCore / RestoreReusedComponentState 引用的组件类型。
@@ -504,6 +522,10 @@ public static class SpawnManager
 }
 namespace EtgMultiplayer
 {
+    internal static class ProjectileReflectionAgunimNative
+    {
+        public static bool IsReflectable(Projectile projectile) { return false; }
+    }
     public sealed class ProjectileReflectionReplicaState { }
     public sealed class ProjectileReflectionLeaseLookup { }
     public sealed class ProjectileReflectionMessageDelivery { }
@@ -522,6 +544,7 @@ namespace EtgMultiplayer
         private bool robotechTemplate;
         private bool IsClient = true, sessionStarted = true;
         private bool worldReady = true;
+        private int spawningRemoteProjectileReplica;
         private long pendingProjectileTemplateDrops, pendingProjectileOverflowDrops, pendingProjectileTemplateRetries;
         private long trapBulletIndexMisses, deadOwnerBulletSpawns, clientTrapReplicas, projectileCreationFailures;
         private float trapAuthoritySeenAt;

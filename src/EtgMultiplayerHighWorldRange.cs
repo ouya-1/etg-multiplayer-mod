@@ -104,6 +104,9 @@ namespace EtgMultiplayer
                 case BelloReactionWire.Message:
                     valid = length >= BelloReactionWire.FiringSize && length <= BelloReactionWire.MaxPacketSize;
                     return true;
+                case MsgFoyerShortcutSync:
+                    valid = IsCompleteFoyerShortcutPacket(data, offset, length);
+                    return true;
                 default:
                     valid = false;
                     return false;

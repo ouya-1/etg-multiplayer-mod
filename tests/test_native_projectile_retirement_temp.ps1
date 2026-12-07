@@ -142,6 +142,9 @@ try {
         $names += 'ReturnPreparedHideState', 'preparedHidePool', 'scratchProjectileBehaviours',
             'scratchProjectileRenderers', 'scratchProjectileColliders', 'scratchProjectileRigidbodies'
     }
+    if ($product.Contains('private void RestorePreparedDestroyedState(')) {
+        $names += 'RestorePreparedDestroyedState'
+    }
     if ($product.Contains('FieldInfo projectileTrailStoppingField')) { $names += 'projectileTrailStoppingField' }
     if ($product.Contains('private sealed class RemoteProjectileExplosion')) {
         $names += 'RemoteProjectileExplosion'
@@ -167,8 +170,11 @@ try {
     $boundary = $boundary.Replace('public static float unscaledTime;', 'public static float unscaledTime; public static float timeScale = 1f, unscaledDeltaTime = 1f / 60f; public static int frameCount;')
     $boundary = $boundary.Replace('public GameObject overrideMidairDeathVFX;', 'public GameObject overrideMidairDeathVFX, overrideEarlyDeathVfx;')
     $boundary = $boundary.Replace('private bool isStopping;', 'internal bool isStopping;')
+    $boundary = $boundary.Replace('public sealed class SpeculativeRigidbody : MonoBehaviour', 'public sealed class PixelCollider { public int CollisionLayerIgnoreOverride; } public sealed class SpeculativeRigidbody : MonoBehaviour')
+    $boundary = $boundary.Replace('public int reinitializations, ignoredLayers;', 'public int reinitializations, ignoredLayers; public List<PixelCollider> PixelColliders = new List<PixelCollider> { new PixelCollider() };')
+    $boundary = $boundary.Replace('private void RetireHostProjectileReflection(Projectile projectile) { }', 'private void RetireHostProjectileReflection(Projectile projectile, bool releaseLease = true) { }')
     $boundary = $boundary.Replace('public T GetComponent<T>() where T : class { return explosive as T; }', 'public bool IsReflectedBySword; public void GetComponentsInChildren<T>(bool inactive, List<T> result) where T : class { gameObject.GetComponentsInChildren<T>(inactive, result); } public T GetComponent<T>() where T : class { return explosive as T; }')
-    $boundary += ' namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private readonly HashSet<Projectile> firedShotSources = new HashSet<Projectile>(); private static void ForgetShadowProjectile(Projectile projectile) {} private bool BroadcastProjectilePacket(byte[] packet) { return BroadcastWorldPacket(packet); } } }'
+    $boundary += ' namespace EtgMultiplayer { internal static class ProjectileReflectionAgunimNative { public static bool IsReflectable(Projectile projectile) { return false; } } public partial class EtgMultiplayerPlugin { private int spawningRemoteProjectileReplica; private readonly HashSet<Projectile> firedShotSources = new HashSet<Projectile>(); private static void ForgetShadowProjectile(Projectile projectile) {} private bool BroadcastProjectilePacket(byte[] packet) { return BroadcastWorldPacket(packet); } } }'
     foreach ($name in @('Main', 'Receive', 'WatchProjectile', 'FixtureNativeDeath', 'LogBoth', 'Check', 'Require')) {
         $boundary = Replace-Member $boundary 'EtgMultiplayerPlugin' $name ''
     }

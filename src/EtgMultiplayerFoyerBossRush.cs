@@ -315,6 +315,23 @@ namespace EtgMultiplayer
             return true;
         }
 
+        internal static bool IsCompleteFoyerShortcutPacket(byte[] data, int offset, int length)
+        {
+            if (data == null || offset < 0 || length < 8 || offset + length > data.Length) return false;
+            byte kind = data[offset + 6];
+            if (kind == FoyerShortcutKindRequest)
+                return length == PacketSize && (data[offset + 7] == 1 || data[offset + 7] == 2);
+            if (kind == FoyerShortcutKindState)
+            {
+                if (length < 12) return false;
+                int targetLen = data[offset + 11];
+                if (targetLen > FoyerShortcutMaxTargetBytes) return false;
+                int expectedLen = 12 + targetLen < PacketSize ? PacketSize : 12 + targetLen;
+                return length == expectedLen;
+            }
+            return false;
+        }
+
         private ShortcutElevatorController ResolveFoyerShortcutController()
         {
             if (foyerShortcutController != null) return foyerShortcutController;

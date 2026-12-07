@@ -161,7 +161,7 @@ try {
     . (Join-Path $PSScriptRoot 'ReflectionWorldMembers.ps1')
     $null = $generated.Append((Get-ReflectionWorldMembers $Source) -join "`n")
     Append-Member 'WriteProjectileRecord' 'method'
-    $null = $generated.Append("} }`n")
+    $null = $generated.Append("private void RestorePreparedDestroyedState(uint preparedId, Projectile projectile) { preparedHideStates.Remove(preparedId); }`n} }`n")
     $generatedPath = Join-Path $Out 'ReflectionNativeProductMembers.cs'
     [IO.File]::WriteAllText($generatedPath, $generated.ToString(), [Text.UTF8Encoding]::new($false))
     $spans | ConvertTo-Json -Depth 5 |

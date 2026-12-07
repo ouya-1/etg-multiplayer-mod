@@ -1259,7 +1259,8 @@ namespace EtgMultiplayer
             uint preparedId;
             if (preparedProjectileIds.TryGetValue(projectile, out preparedId))
             {
-                // §19.3-F4：准备期被原生销毁 ⇒ 只清 prepared 表并计数，不写墓碑/不 QueueContact/不登记租约。
+                // §19.3-F4：准备期被原生销毁 ⇒ 只清 prepared 表并计数，不写墓碑/不 QueueContact/不登记租约；
+                // 对象仍可能回池复用，需恢复 F4 隐藏项（不强开刚体）与组件/忽略位状态。
                 preparedProjectileIds.Remove(projectile);
                 NetworkProjectile prepared;
                 if (preparedProjectiles.TryGetValue(preparedId, out prepared))
@@ -1269,7 +1270,7 @@ namespace EtgMultiplayer
                     // #266 F2b：prepared 被原生提前销毁也让账本结案（prepared-only Failed，不扣 held）。
                     birthGroupLedger.NotePrepareFailed(prepared.birthGroupKey, preparedId, Time.unscaledTime);
                 }
-                preparedHideStates.Remove(preparedId);
+                RestorePreparedDestroyedState(preparedId, projectile);
                 birthGroupPrepareFailures++;
                 return;
             }
@@ -2469,8 +2470,16 @@ namespace EtgMultiplayer
                 // set (decompiled/AIBulletBank.cs:327-333,341-352).  Replicas follow the
                 // same contract; plain Projectile keeps the #25 pool borrow unchanged.
                 bool deferredReplicaInit = PrefabNeedsDeferredReplicaInit(prefab);
-                go = SpawnManager.SpawnProjectile(prefab.gameObject, spawnPosition,
-                    Quaternion.Euler(0f, 0f, state.angle), deferredReplicaInit);
+                spawningRemoteProjectileReplica++;
+                try
+                {
+                    go = SpawnManager.SpawnProjectile(prefab.gameObject, spawnPosition,
+                        Quaternion.Euler(0f, 0f, state.angle), deferredReplicaInit);
+                }
+                finally
+                {
+                    spawningRemoteProjectileReplica--;
+                }
                 Projectile projectile = go != null ? go.GetComponent<Projectile>() : null;
                 if (projectile == null)
                 {
@@ -2561,7 +2570,15 @@ namespace EtgMultiplayer
                     // (decompiled/AIBulletBank.cs:349-352).  Owner/Shooter/damage/collision
                     // were written above, so this is the first and only Start.
                     SeedReplicaSubclassState(state, projectile, spawnPosition, liveOwner);
-                    projectile.OnSpawned();
+                    spawningRemoteProjectileReplica++;
+                    try
+                    {
+                        projectile.OnSpawned();
+                    }
+                    finally
+                    {
+                        spawningRemoteProjectileReplica--;
+                    }
                     // `Projectile.OnSpawned` only calls Start while `enabled` is true
                     // (decompiled/Projectile.cs:2869).  The pre-#323 path always started a
                     // replica explicitly, so keep that fallback for a prefab shipped disabled
@@ -2619,7 +2636,7 @@ namespace EtgMultiplayer
                 projectile.UpdateCollisionMask();
                 projectile.specRigidbody.enabled = true;
                 projectile.specRigidbody.CollideWithTileMap = false;
-                projectile.specRigidbody.AddCollisionLayerIgnoreOverride(CollisionMask.LayerToMask(
+                AddTrackedCollisionLayerIgnoreOverride(projectile, CollisionMask.LayerToMask(
                     CollisionLayer.HighObstacle, CollisionLayer.LowObstacle, CollisionLayer.EnemyCollider, CollisionLayer.EnemyHitBox));
                 projectile.specRigidbody.Reinitialize();
                 ApplyProjectileVisual(state);
@@ -3556,7 +3573,7 @@ namespace EtgMultiplayer
             projectile.collidesWithPlayer = (state.flags & 2) != 0;
             projectile.UpdateCollisionMask();
             projectile.specRigidbody.CollideWithTileMap = false;
-            projectile.specRigidbody.AddCollisionLayerIgnoreOverride(CollisionMask.LayerToMask(
+            AddTrackedCollisionLayerIgnoreOverride(projectile, CollisionMask.LayerToMask(
                 CollisionLayer.HighObstacle, CollisionLayer.LowObstacle, CollisionLayer.EnemyCollider,
                 CollisionLayer.EnemyHitBox));
             projectile.specRigidbody.Velocity = initialVelocity;
@@ -3631,14 +3648,14 @@ namespace EtgMultiplayer
             projectile.enabled = false;
         }
 
-        private void RestorePreparedHideColliders(PreparedHideState hide)
+        private void RestorePreparedHideColliders(PreparedHideState hide, bool restoreRigidbodyEnabled = true)
         {
             if (hide == null) return;
             for (int i = 0; i < hide.colliders.Count; i++)
                 if (hide.colliders[i] != null) hide.colliders[i].enabled = true;
             for (int i = 0; i < hide.bodies.Count; i++)
                 if (hide.bodies[i] != null) hide.bodies[i].simulated = true;
-            if (hide.projectile != null && hide.projectile.specRigidbody != null)
+            if (restoreRigidbodyEnabled && hide.projectile != null && hide.projectile.specRigidbody != null)
                 hide.projectile.specRigidbody.enabled = hide.rigidbodyEnabled;
         }
 
@@ -3660,16 +3677,24 @@ namespace EtgMultiplayer
         }
 
         // abort/abandon：先恢复 F4 隐藏项，再 RestoreReusedComponentState（tracked 列表），最后归还池/销毁。
-        private void AbandonPreparedHideState(uint id, Projectile projectile)
+        private void AbandonPreparedHideState(uint id, Projectile projectile, bool restoreRigidbodyEnabled = true)
         {
             PreparedHideState hide;
             if (!preparedHideStates.TryGetValue(id, out hide)) return;
             preparedHideStates.Remove(id);
             if (hide == null || !ReferenceEquals(hide.projectile, projectile)) return;
-            RestorePreparedHideColliders(hide);
+            RestorePreparedHideColliders(hide, restoreRigidbodyEnabled);
             RestorePreparedHideRenderers(hide);
             hide.projectile.enabled = hide.projectileEnabled;
             ReturnPreparedHideState(hide);
+        }
+
+        private void RestorePreparedDestroyedState(uint preparedId, Projectile projectile)
+        {
+            AbandonPreparedHideState(preparedId, projectile, false);
+            RetireMeduziArc(preparedId, projectile);
+            StopRemoteProjectilePresentation(projectile, false, 0, true);
+            RestoreReusedComponentState(projectile);
         }
 
         private void AbandonPreparedProjectile(NetworkProjectile state, bool destroy)

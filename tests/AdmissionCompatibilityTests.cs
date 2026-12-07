@@ -54,8 +54,9 @@ namespace EtgMultiplayer
         private long contentManifestHeldBack;
         private float sinceLastRx, connectionRetryTimer, helloTimer;
         private int connectionRetryCount;
-        private enum LinkState { Connecting }
+        private enum LinkState { Connecting, Connected }
         private LinkState link;
+        private string linkError = "";
         private bool TransportReady = true;
         private bool PeerSendable(PeerHandle peer) { return peer.IsValid; }
         // Each instance owns its native database boundary and registrations, like a separate install.

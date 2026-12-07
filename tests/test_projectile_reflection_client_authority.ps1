@@ -410,7 +410,7 @@ try {
         'TickRemoteProjectiles', 'WriteProjectileRecord')) { Append-Member $name 'method' }
     . (Join-Path $PSScriptRoot 'ReflectionWorldMembers.ps1')
     $null = $generated.Append((Get-ReflectionWorldMembers $Source) -join "`n")
-    $null = $generated.Append("} }`n")
+    $null = $generated.Append("private void RestorePreparedDestroyedState(uint preparedId, Projectile projectile) { preparedHideStates.Remove(preparedId); }`n} }`n")
     $generatedPath = Join-Path $work 'ReflectionNativeProductMembers.cs'
     [IO.File]::WriteAllText($generatedPath, $generated.ToString(), [Text.UTF8Encoding]::new($false))
     $result.generatedSha256 = (Get-FileHash -LiteralPath $generatedPath).Hash

@@ -42,6 +42,89 @@ namespace EtgMultiplayer
         private readonly Dictionary<Projectile, List<MonoBehaviour>> pooledDisabledComponents =
             new Dictionary<Projectile, List<MonoBehaviour>>();
 
+        private struct PooledCollisionIgnoreEntry
+        {
+            public PixelCollider singleCollider;
+            public int singleDelta;
+            public List<KeyValuePair<PixelCollider, int>> extraDeltas;
+        }
+
+        private readonly Dictionary<Projectile, PooledCollisionIgnoreEntry> pooledCollisionIgnoreDeltas =
+            new Dictionary<Projectile, PooledCollisionIgnoreEntry>();
+
+        // Record only the ignore bits this replica actually adds on each PixelCollider so
+        // pool return can clear our delta without wiping bits the prefab shipped with.
+        internal void AddTrackedCollisionLayerIgnoreOverride(Projectile projectile, int mask)
+        {
+            if (projectile == null || mask == 0) return;
+            SpeculativeRigidbody body = projectile.specRigidbody;
+            if (body == null) return;
+            List<PixelCollider> colliders = body.PixelColliders;
+            if (colliders == null || colliders.Count == 0)
+            {
+                body.AddCollisionLayerIgnoreOverride(mask);
+                return;
+            }
+            PooledCollisionIgnoreEntry entry;
+            pooledCollisionIgnoreDeltas.TryGetValue(projectile, out entry);
+            bool modified = false;
+            for (int i = 0; i < colliders.Count; i++)
+            {
+                PixelCollider collider = colliders[i];
+                if (collider == null) continue;
+                int before = collider.CollisionLayerIgnoreOverride;
+                int added = mask & ~before;
+                if (added == 0) continue;
+                collider.CollisionLayerIgnoreOverride = before | added;
+                modified = true;
+                if (entry.singleCollider == null || ReferenceEquals(entry.singleCollider, collider))
+                {
+                    entry.singleCollider = collider;
+                    entry.singleDelta |= added;
+                }
+                else
+                {
+                    if (entry.extraDeltas == null)
+                        entry.extraDeltas = new List<KeyValuePair<PixelCollider, int>>();
+                    bool found = false;
+                    for (int j = 0; j < entry.extraDeltas.Count; j++)
+                    {
+                        if (ReferenceEquals(entry.extraDeltas[j].Key, collider))
+                        {
+                            entry.extraDeltas[j] = new KeyValuePair<PixelCollider, int>(
+                                collider, entry.extraDeltas[j].Value | added);
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found)
+                        entry.extraDeltas.Add(new KeyValuePair<PixelCollider, int>(collider, added));
+                }
+            }
+            if (modified) pooledCollisionIgnoreDeltas[projectile] = entry;
+        }
+
+        internal void RestorePooledCollisionIgnoreDeltas(Projectile projectile)
+        {
+            if (projectile == null) return;
+            PooledCollisionIgnoreEntry entry;
+            if (!pooledCollisionIgnoreDeltas.TryGetValue(projectile, out entry)) return;
+            if (entry.singleCollider != null && entry.singleDelta != 0)
+                entry.singleCollider.CollisionLayerIgnoreOverride &= ~entry.singleDelta;
+            if (entry.extraDeltas != null)
+            {
+                for (int i = 0; i < entry.extraDeltas.Count; i++)
+                {
+                    PixelCollider collider = entry.extraDeltas[i].Key;
+                    int delta = entry.extraDeltas[i].Value;
+                    if (collider != null && delta != 0)
+                        collider.CollisionLayerIgnoreOverride &= ~delta;
+                }
+                entry.extraDeltas.Clear();
+            }
+            pooledCollisionIgnoreDeltas.Remove(projectile);
+        }
+
         // Collect the components this replica disables.  The caller fills the returned list
         // while switching components off, so the restore side can put back exactly those
         // and leave a component the prefab ships disabled alone.
@@ -116,6 +199,7 @@ namespace EtgMultiplayer
                 disabled.Clear();
                 pooledDisabledComponents.Remove(projectile);
             }
+            RestorePooledCollisionIgnoreDeltas(projectile);
         }
 
         // Hand the retired object back to the engine pool instead of destroying it.
@@ -140,6 +224,7 @@ namespace EtgMultiplayer
             RetireClientReflectionExecution(projectile);
             if (projectile == null) return;
             pooledDisabledComponents.Remove(projectile);
+            pooledCollisionIgnoreDeltas.Remove(projectile);
         }
 
         internal void ClearPooledProjectileState()
@@ -148,6 +233,7 @@ namespace EtgMultiplayer
                 if (pending.endpoint != null) pending.endpoint.Close();
             clientReflectionPending.Clear();
             pooledDisabledComponents.Clear();
+            pooledCollisionIgnoreDeltas.Clear();
         }
     }
 }
