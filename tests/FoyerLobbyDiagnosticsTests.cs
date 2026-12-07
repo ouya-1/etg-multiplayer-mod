@@ -78,7 +78,7 @@ namespace EtgMultiplayer
         private const byte ProtocolRevision = 1, MsgLobbyAck = 0xA7;
         private FoyerGungeonDoor foyerPartyDoor;
         private float foyerGateScanTimer;
-        private bool hosting = true, IsClient, sessionStarted;
+        private bool hosting = true, IsClient, sessionStarted, personalPauseActive;
         private int mySlot;
         private uint lobbyEpoch = 77, lobbyRevision = 5, lobbyStartId = 10,
             lobbySeenRevision = 5, lobbyRequestId = 9, lobbyRetiredEpoch = 66;

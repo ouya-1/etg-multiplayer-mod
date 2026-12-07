@@ -2042,6 +2042,18 @@ namespace EtgMultiplayer
             pixelator.FadeColor = new Color(frame.Values[6], frame.Values[7], frame.Values[8], frame.Values[9]);
             bool locked = frame.Values[11] != 0f;
             bool arkScene = (pastSceneViewFlags & PastSceneWire.ViewFlags.Ark) != 0;
+            if (pastScenePlayer != player)
+            {
+                if (pastScenePlayer != null)
+                {
+                    pastScenePlayer.ClearInputOverride(PastSceneInput);
+                    pastScenePlayer.IsVisible = pastSceneSavedVisible;
+                }
+                pastScenePlayer = player;
+                pastSceneSavedVisible = player.IsVisible;
+                if (pastSceneLocked && !arkScene)
+                    player.SetInputOverride(PastSceneInput);
+            }
             if (pastSceneLocked != locked)
             {
                 pastSceneLocked = locked;
@@ -2386,6 +2398,12 @@ namespace EtgMultiplayer
                 {
                     pastScenePlayer.ClearInputOverride(PastSceneInput);
                     pastScenePlayer.IsVisible = pastSceneSavedVisible;
+                }
+                if (GameManager.HasInstance && GameManager.Instance != null
+                    && GameManager.Instance.PrimaryPlayer != null
+                    && GameManager.Instance.PrimaryPlayer != pastScenePlayer)
+                {
+                    GameManager.Instance.PrimaryPlayer.ClearInputOverride(PastSceneInput);
                 }
                 if (GameManager.HasInstance) GameManager.Instance.PreventPausing = pastSceneSavedPause;
                 if (pastSceneCamera != null)

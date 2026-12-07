@@ -321,11 +321,15 @@ namespace EtgMultiplayer
         private void CaptureSettlementPortraits() { }
         private void CaptureRuntimeWeaponIcons() { }
         private void ClearGhostShots(int slot = -1) { }
+        private void ClearNetworkChallengeRooms() { }
+        private void ClearRoomChallengePlaceables() { }
         private void ClearGhostCorpses() { }
         private void ReleaseGhostCorpse(int slot) { }
         private void ReleaseMinimapMarkers() { }
         private void ClearGhostExploration() { }
         private void ClearGhosts() { }
+        private void ResetMapTeleportPending() { }
+        private void EndPersonalBook() { }
         private void FreezeLocalRunControls() { }
         private void BeginSettlement(byte reason) { settlementPending = true; }
         private const string ResourcefulRatScene = "ss_resourcefulrat";

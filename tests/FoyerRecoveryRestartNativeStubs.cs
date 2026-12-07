@@ -138,7 +138,7 @@ namespace EtgMultiplayer
         private const float PeerTimeout = 8f, ExitGateRadius = 3f, LobbyReconnectHoldSeconds = 30f;
         private const byte MsgLeaveSession = 9, LifePhaseAlive = 0;
         private const string RecoveryInput = "etgm-reconnect";
-        private bool IsClient, hosting, sessionStarted, gunslingerRelayPending;
+        private bool IsClient, hosting, sessionStarted, gunslingerRelayPending, personalPauseActive;
         private byte mySlot;
         private uint sessionEpoch;
         private Guid participantId, wireSessionId, runId;

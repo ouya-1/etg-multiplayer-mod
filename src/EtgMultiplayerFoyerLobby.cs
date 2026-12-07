@@ -729,7 +729,7 @@ namespace EtgMultiplayer
             TickCultistFoyerOnlineState();
             TickTeamRoom();
             if (hosting && !IsClient && lobbyStage != 0
-                && GameManager.Instance != null && GameManager.Instance.IsPaused)
+                && GameManager.Instance != null && (GameManager.Instance.IsPaused || personalPauseActive))
                 CancelLobbyStart();
             bool active = (hosting || IsClient) && !sessionStarted && !Foyer.DoMainMenu && LocalFoyerReady();
             if (!active) { HideFoyerLobby(); return; }

@@ -323,6 +323,12 @@ namespace EtgMultiplayer
         private void ClearPlayerShotState() { }
         private void ClearCoopPastDuel() { }
         private void ClearSuperhotClock() { }
+        private void ClearNetworkChallengeRooms() { }
+        private void ClearRoomChallengePlaceables() { }
+        private void ClearGhostCorpses() { }
+        private bool personalPauseActive;
+        private void EndPersonalBook() { }
+        private void HandoffPersonalPause() { }
         private void RemoveDoctorParticipant(int slot) { }
         private void RemoveRemotePlayer(int slot) { remotePlayers.Remove(slot); }
         private void ClearGhosts() { }
