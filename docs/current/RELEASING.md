@@ -34,6 +34,12 @@
 ### 3. 同步上传 Thunderstore（Enter the Gungeon）
 - 将本次打出的 `ouya_1-EtgMultiplayerMod-<Version>.zip` 上传至 `https://thunderstore.io/c/enter-the-gungeon/`（Team：`ouya_1`；上传前确认版本号递增、压缩包根目录结构正确且 `manifest.json` 合法）。
 
+## 2026-12-07 v0.392.4正式发行
+
+- 覆盖自 `v0.392.3` 起合入的 **#2197**（PR #2198 修复 12 项 P1 联机隐患 + PR #2199 合入后 1 项回归修复）与 **#2200**（PR #2201 修复 11 项 P2 稳定性与零分配性能隐患）。兼容代保持 **392 / wire255**（与 `v0.392.0`～`v0.392.3` 互通），tag `v0.392.4` 固定 `6080cb992c2f2747e97c95701e702bac90f9b5e5`。[发布说明（大白话版）](RELEASE-v0.392.4.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`，`PreviousFullZip` 传 `build/release-v0.392.3/EtG-Multiplayer-v0.392.3-full-20261207.zip`。全量编译 `.\build_and_run.ps1 -BuildOnly -NoDeploy` 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,142,400` B，SHA256 `0A5DC75BD158CE937196A3BA54764BB5C15419FA12F655A5B643D26B1B1F8962`）；`test_version_badge`（42/0）及核心离线回归通过；已完成隔离无头双端全流程实机战斗验证（双端 0 条 Mod 异常，战斗窗口 `gc=0`），未部署至本地插件目录；`Build` 468 项、本地 `Verify` 460 项、上传回读下载 `Verify` 460 项均通过。
+- Release `id=50` 上传 asset 122（`EtG-Multiplayer-v0.392.4.zip`，`3,088,844` B，SHA256 `CCA70D128260D48FDF0BFD32CDFB39312508E66B70C64998387C8154153EDAB`）、asset 123（`EtG-Multiplayer-v0.392.4-full-20261207.zip`，`3,684,618` B，SHA256 `42AAF3591210508A8561006EBAB66A3302B0F0BEC5D54F27DA0D7CFA0C947882`）与 asset 124（`ouya_1-EtgMultiplayerMod-0.392.4.zip`，`3,222,012` B，SHA256 `58A6BD5B72C67DCBBC313FBD9FA90B8A7103C4CFCA07E73D2D9338425C043A52`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 460/460 通过，`draft=false`、`prerelease=false`。
+
 ## 2026-12-07 v0.392.3正式发行
 
 - 覆盖自 `v0.392.2` 起合入的 **#2194**（PR #2195 修复三轮对抗审计确认的 15 项 P0/P1 联机缺陷 + PR #2196 修复合入后三轮对抗复审 4 项回归：`GoopRecursiveElectrifyPostfix` `goopTransformDepth` 守卫、`UninstallSteamBridge` `TransportKind.None` 复位、`recordedBuffOwners` 三级回退/`finalizer`/`ResetCombatSession` 清理、`ApplyDrillParticipant` `Pixelator` 判空），并在 `docs/current/ISOLATED_LIVE_TESTING_GUIDE.md` 新增场景 C 无头双端实机战斗指南。兼容代保持 **392 / wire255**（与 `v0.392.0`～`v0.392.2` 互通），tag `v0.392.3` 固定 `edbbecb7428fec731af2a6312ad3d6fe58009dcf`。[发布说明（大白话版）](RELEASE-v0.392.3.md)。

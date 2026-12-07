@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-07 v0.392.4 正式发行
+
+- 覆盖自 `v0.392.3` 起合入的 **#2197**（PR #2198 修复 12 项 P1 联机缺陷 + PR #2199 合入后 1 项回归修复）与 **#2200**（PR #2201 修复 11 项 P2 稳定性与零分配性能隐患）。产品 `0.392.4` / `compat=392` / `wire=255`（**与 `v0.392.0` / `v0.392.1` / `v0.392.2` / `v0.392.3` 兼容互通**）；tag `v0.392.4` 固定 `6080cb992c2f2747e97c95701e702bac90f9b5e5`，[大白话发布说明](RELEASE-v0.392.4.md)。
+- 依据 `build/release-v0.392.3/EtG-Multiplayer-v0.392.3-full-20261207.zip` 并沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；全量编译 0 错（`BUILD-OK NOT-DEPLOYED`，主 DLL `7,142,400` B，SHA256 `0A5DC75BD158CE937196A3BA54764BB5C15419FA12F655A5B643D26B1B1F8962`）、`test_version_badge`（42/0）与核心离线回归通过，已完成隔离无头双端全流程实机战斗验证（大厅选角组队、入口门开局、第一层同步、远端复制体生成、同房真实开火 33 发、地图传送二次护栏、消耗品 HUD 缓存与退房清理顺序校验，双端 `LogOutput.log` 0 条 Mod 异常，战斗窗口 `gc=0`），`tools/release_packages.ps1` `Build` 468 项、本地 `Verify` 460 项与下载回读 `Verify` 460 项均通过；未永久部署。
+- Release `id=50`（`draft=false, prerelease=false`）：[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.4/EtG-Multiplayer-v0.392.4.zip)（asset 122，`3,088,844` B，SHA256 `CCA70D128260D48FDF0BFD32CDFB39312508E66B70C64998387C8154153EDAB`）、[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.4/EtG-Multiplayer-v0.392.4-full-20261207.zip)（asset 123，`3,684,618` B，SHA256 `42AAF3591210508A8561006EBAB66A3302B0F0BEC5D54F27DA0D7CFA0C947882`）与[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.4/ouya_1-EtgMultiplayerMod-0.392.4.zip)（asset 124，`3,222,012` B，SHA256 `58A6BD5B72C67DCBBC313FBD9FA90B8A7103C4CFCA07E73D2D9338425C043A52`）。
+
 ## 2026-12-07 v0.392.3 正式发行
 
 - 覆盖自 `v0.392.2` 起合入的 **#2194**（PR #2195 修复三轮对抗审计实锤 15 项 P0/P1 联机缺陷 + PR #2196 合入后三轮复审 4 项回归修复，并补充 `docs/current/ISOLATED_LIVE_TESTING_GUIDE.md` 场景 C 无头双端第一层实机战斗指南）。产品 `0.392.3` / `compat=392` / `wire=255`（**与 `v0.392.0` / `v0.392.1` / `v0.392.2` 兼容互通**）；tag `v0.392.3` 固定 `edbbecb7428fec731af2a6312ad3d6fe58009dcf`，[大白话发布说明](RELEASE-v0.392.3.md)。
