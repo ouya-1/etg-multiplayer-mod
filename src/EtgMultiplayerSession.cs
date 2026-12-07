@@ -1099,9 +1099,12 @@ namespace EtgMultiplayer
             ghosts.Remove(slot);
             ghostIdentity.Remove(slot);
             RemoveRemoteTarget(slot);
+            if (removed != null && removed.handle.IsValid) stateCoalescer.RemovePeer(removed.handle);
             RetirePlayerShotPeer(removed);
             ReleasePresentation(slot);
             DestroyShadowPeer(slot);
+            RetirePlayerCheeseGhost(slot);
+            RetirePlayerCardboardGhost(slot);
             ghostBodies.Remove(slot);
             ghostCostumes.Remove(slot);
             ghostShips.Remove(slot);

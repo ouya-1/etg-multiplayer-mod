@@ -456,6 +456,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, float> clientSpeedStatusLastSentAt = new Dictionary<int, float>();
         private readonly Dictionary<int, float> clientBleedStatusLastSentAt = new Dictionary<int, float>();
         private readonly Dictionary<int, float> clientCheeseStatusLastSentAt = new Dictionary<int, float>();
+        private float clientEmergencyCrateNextSentAt;
         private int clientBeamTransmogFloor = int.MinValue;
         private readonly HashSet<int> clientBeamTransmogSentEnemies = new HashSet<int>();
         private int clientOnKillSynergyFloor = int.MinValue;
@@ -3863,7 +3864,6 @@ namespace EtgMultiplayer
         }
 
         private const int EmergencyCrateTrapSentinelId = 0x20000;
-        private float clientEmergencyCrateNextSentAt;
 
         private static bool ClientSpawnEmergencyCratePrefix(PlayerController __instance, GenericLootTable overrideTable, ref IntVector2 __result)
         {

@@ -180,27 +180,7 @@ namespace EtgMultiplayer
                         allocRecSwProjReady = true;
                         allocRecStopwatchInstalled++;
                     }
-                    System.Reflection.MethodInfo sprite = HarmonyLib.AccessTools.Method(typeof(tk2dSprite), "LateUpdate", Type.EmptyTypes);
-                    if (sprite != null)
-                    {
-                        harmony.Patch(sprite,
-                            prefix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("SpriteTimerPrefix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)),
-                            postfix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("SpriteTimerPostfix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)));
-                        allocRecSwSpriteReady = true;
-                        allocRecStopwatchInstalled++;
-                    }
-                    System.Reflection.MethodInfo baseSprite = HarmonyLib.AccessTools.Method(typeof(tk2dBaseSprite), "LateUpdate", Type.EmptyTypes);
-                    if (baseSprite != null)
-                    {
-                        harmony.Patch(baseSprite,
-                            prefix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("BaseSpriteTimerPrefix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)),
-                            postfix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("BaseSpriteTimerPostfix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)));
-                        allocRecSwBaseSpriteReady = true;
-                        allocRecStopwatchInstalled++;
-                    }
-                    LogBoth("ALLOC-RECORDER stopwatches installed anim=" + (anim != null ? 1 : 0) + " projectile=" + (proj != null ? 1 : 0)
-                        + " tk2dSprite.LateUpdate=" + (sprite != null ? "ok" : "skipped")
-                        + " tk2dBaseSprite.LateUpdate=" + (baseSprite != null ? "ok" : "skipped"));
+                    LogBoth("ALLOC-RECORDER stopwatches installed anim=" + (anim != null ? 1 : 0) + " projectile=" + (proj != null ? 1 : 0));
                 }
                 catch (Exception e) { LogBoth("alloc recorder stopwatch install failed: " + e.Message); }
                 counts.Stopwatches = allocRecStopwatchInstalled;

@@ -1453,8 +1453,9 @@ namespace EtgMultiplayer
                     Shader.GetGlobalFloat("_Tubiness"), pixelator.DoMinimap ? 1f : 0f,
                     bloom != null ? bloom.bloomIntensity : 0f, pixelator.saturation,
                     pixelator.m_gammaAdjustment,
-                    GameUIRoot.Instance.Manager.RenderCamera.enabled ? 1f : 0f, camera.LockToRoom ? 1f : 0f,
-                    camera.controllerCamera.isTransitioning ? 1f : 0f, (float)pastSceneViewFlags }, Materials = passes.ToArray() }, false);
+                    (GameUIRoot.HasInstance && GameUIRoot.Instance != null && GameUIRoot.Instance.Manager != null && GameUIRoot.Instance.Manager.RenderCamera != null && GameUIRoot.Instance.Manager.RenderCamera.enabled) ? 1f : 0f,
+                    camera.LockToRoom ? 1f : 0f,
+                    (camera.controllerCamera != null && camera.controllerCamera.isTransitioning) ? 1f : 0f, (float)pastSceneViewFlags }, Materials = passes.ToArray() }, false);
         }
 
         private void PublishPastClockhair()
@@ -2053,8 +2054,11 @@ namespace EtgMultiplayer
                         if (player.healthHaver == null || player.healthHaver.IsAlive) player.IsVisible = true;
                     }
                 }
-                GameUIRoot.Instance.ToggleLowerPanels(!locked, false, PastSceneInput);
-                if (locked) GameUIRoot.Instance.HideCoreUI(PastSceneInput); else GameUIRoot.Instance.ShowCoreUI(PastSceneInput);
+                if (GameUIRoot.HasInstance && GameUIRoot.Instance != null)
+                {
+                    GameUIRoot.Instance.ToggleLowerPanels(!locked, false, PastSceneInput);
+                    if (locked) GameUIRoot.Instance.HideCoreUI(PastSceneInput); else GameUIRoot.Instance.ShowCoreUI(PastSceneInput);
+                }
             }
             if (arkScene)
             {
@@ -2099,9 +2103,11 @@ namespace EtgMultiplayer
             if (bloom != null) bloom.bloomIntensity = frame.Values[19];
             pixelator.saturation = frame.Values[20];
             pixelator.m_gammaAdjustment = frame.Values[21];
-            GameUIRoot.Instance.ToggleUICamera(frame.Values[22] != 0f);
+            if (GameUIRoot.HasInstance && GameUIRoot.Instance != null)
+                GameUIRoot.Instance.ToggleUICamera(frame.Values[22] != 0f);
             camera.LockToRoom = frame.Values[23] != 0f;
-            camera.controllerCamera.isTransitioning = frame.Values[24] != 0f;
+            if (camera.controllerCamera != null)
+                camera.controllerCamera.isTransitioning = frame.Values[24] != 0f;
             if (frame.Materials.Length > 0) PastSceneCapture.ApplyMaterial(pixelator.FadeMaterial, frame.Materials[0], ResolvePastSceneTexture);
             if (frame.Materials.Length > 1)
             {
@@ -2389,7 +2395,8 @@ namespace EtgMultiplayer
                     pastSceneCamera.OverrideZoomScale = pastSceneSavedZoom;
                     pastSceneCamera.CurrentZoomScale = pastSceneSavedCurrentZoom;
                     pastSceneCamera.LockToRoom = pastSceneSavedLockToRoom;
-                    pastSceneCamera.controllerCamera.isTransitioning = pastSceneSavedTransitioning;
+                    if (pastSceneCamera.controllerCamera != null)
+                        pastSceneCamera.controllerCamera.isTransitioning = pastSceneSavedTransitioning;
                 }
                 Shader.SetGlobalFloat("_Tubiness", pastSceneSavedTubiness);
                 if (pastSceneBloom != null) pastSceneBloom.bloomIntensity = pastSceneSavedBloom;

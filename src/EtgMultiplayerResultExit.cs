@@ -49,6 +49,8 @@ namespace EtgMultiplayer
             if (plugin.settlementCursorClipReleased)
             {
                 plugin.settlementCursorClipReleased = false;
+                if (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.Dungeon == null)
+                    UnityEngine.Cursor.visible = false;
                 if (__instance != null
                     && GameManager.HasInstance && GameManager.Instance != null
                     && !GameManager.Instance.IsPaused && !plugin.personalPauseActive

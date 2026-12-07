@@ -1098,6 +1098,12 @@ namespace EtgMultiplayer
             if (!GoopPublishAllowed(plugin, __instance)) return;
             if (plugin.goopPrimitiveDepth > 0 || plugin.goopTransformDepth > 0) return;
             if (__instance.goopDefinition == null || !__instance.goopDefinition.CanBeElectrified) return;
+            DeadlyDeadlyGoopManager.GoopPositionData data;
+            if (__instance.m_goopedCells == null || !__instance.m_goopedCells.TryGetValue(__0, out data)
+                || data == null || data.IsFrozen || data.remainingLifespan < __instance.goopDefinition.fadePeriod)
+            {
+                return;
+            }
             float cx = (__0.x + 0.5f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
             float cy = (__0.y + 0.5f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
             GoopRecord(plugin, __instance, GoopWire.OpElectrifyCircle, cx, cy, 0.5f, 0f, 0f, -1, false);

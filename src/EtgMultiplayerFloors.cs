@@ -618,24 +618,30 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null) plugin.CaptureParadoxInfiniteStarterGun(player);
             ArkController.IsResettingPlayers = true;
-            if (reset == 1)
+            try
             {
-                player.ResetToFactorySettings(true, true);
-                player.CharacterUsesRandomGuns = false;
-                if (plugin != null)
+                if (reset == 1)
                 {
-                    plugin.preArkLoadoutClearedByPriorPast = true;
-                    plugin.ApplyCoopPastLoadoutAndCleanup(player);
+                    player.ResetToFactorySettings(true, true);
+                    player.CharacterUsesRandomGuns = false;
+                    if (plugin != null)
+                    {
+                        plugin.preArkLoadoutClearedByPriorPast = true;
+                        plugin.ApplyCoopPastLoadoutAndCleanup(player);
+                    }
                 }
+                else if (reset == 2 && plugin != null)
+                {
+                    plugin.RestorePreArkLoadoutSnapshot(player);
+                }
+                player.IsVisible = true;
+                player.ClearInputOverride("ark");
+                player.ClearAllInputOverrides();
             }
-            else if (reset == 2 && plugin != null)
+            finally
             {
-                plugin.RestorePreArkLoadoutSnapshot(player);
+                ArkController.IsResettingPlayers = false;
             }
-            player.IsVisible = true;
-            player.ClearInputOverride("ark");
-            player.ClearAllInputOverrides();
-            ArkController.IsResettingPlayers = false;
         }
 
         // 无参数判据（boss-rush 的 `DelayedLoadBossrushFloor` 挂载与离线夹具都按这个名字调用）。

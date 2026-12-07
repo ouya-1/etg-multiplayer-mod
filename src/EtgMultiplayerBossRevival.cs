@@ -23,7 +23,7 @@ namespace EtgMultiplayer
             {
                 if (!CoopSlotConnected(slot)) continue;
                 CoopLife life = GetCoopLife(slot);
-                if (!life.downed || life.deaths <= 0 || life.reason == LifeReasonMidRunWait) continue;
+                if (!life.downed || life.deaths <= 0 || life.revivedDeaths >= life.deaths || life.reason == LifeReasonMidRunWait) continue;
                 Peer remote;
                 if (slot != 0 && (!remotePlayers.TryGetValue(slot, out remote) || remote.floor != hostFloorCounter)) continue;
                 found = true;
@@ -173,11 +173,19 @@ namespace EtgMultiplayer
 
         private void ClearBossRevival()
         {
-            if (bossRevival != null)
+            IEnumerator routine = bossRevival;
+            if (routine == null) return;
+            try
             {
-                IEnumerator routine = bossRevival;
                 StopCoroutine(routine);
-                ((IDisposable)routine).Dispose();
+                IDisposable disposable = routine as IDisposable;
+                if (disposable != null) disposable.Dispose();
+            }
+            finally
+            {
+                bossRevival = null;
+                bossNativeRevival = null;
+                bossRevivingPlayer = null;
             }
         }
     }

@@ -61,7 +61,7 @@ namespace EtgMultiplayer
         {
             if (module != null && module.chargeProjectiles != null)
                 foreach (ProjectileModule.ChargeProjectile charge in module.chargeProjectiles)
-                    if (charge != null && charge.ReflectsIncomingBullets && charge.MegaReflection) return true;
+                    if (charge != null && charge.ReflectsIncomingBullets) return true;
             return false;
         }
     }
