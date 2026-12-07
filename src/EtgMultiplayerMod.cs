@@ -135,8 +135,8 @@ namespace EtgMultiplayer
         // 0.392.0 = 修复中途加入重连身份锁死、Boss战幽灵位置/移动/尸体避让奖励、全补偿直发、异教徒过去空手开局与近战弧/受击动画、过去间自定义短过场与全结局自绘结算（compat 392 / wire 255 不变）。
         // 0.392.1 = 修复自绘全队战绩结算面板期间系统鼠标指针被原版 GameCursorController 每帧隐藏导致看不到鼠标的问题（compat 392 / wire 255 不变）。
         // 0.392.2 = #2191 修复三轮对抗审查实锤的 7 项池化/协议/复活/同步缺陷及 2 项弹丸池清理收尾微修（compat 392 / wire 255 不变）。
-        // 0.392.3 = #2194 修复三轮对抗审计实锤的 15 项 P0/P1 联机缺陷及合入后三轮对抗复审 4 项回归，并通过隔离无头双端第一层实机战斗回归（compat 392 / wire 255 不变）。
-        public const string PluginVersion = "0.392.3";
+        // 0.392.4 = #2197（12 项 P1）+#2200（11 项 P2）共 23 项联机稳定性/视觉同步/HUD 与收尾顺序修复，并通过隔离无头双端第一层实机战斗全验（compat 392 / wire 255 不变）。
+        public const string PluginVersion = "0.392.4";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
