@@ -11476,14 +11476,17 @@ namespace EtgMultiplayer
             return false;
         }
 
-        public static bool TableRocketPrefix(TableFlipItem __instance, FlippableCover obj)
+        public static bool TableRocketPrefix(TableFlipItem __instance, FlippableCover table)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !plugin.IsClient) return true;
-            if (__instance == null || !__instance.TableBecomesProjectile || obj == null) return false;
-            int tableId = TableId(obj);
+            if (__instance == null || !__instance.TableBecomesProjectile || table == null) return false;
+            int tableId = TableId(table);
             if (tableId > 0)
-                plugin.SendCustomEnvironmentTrapRequest(tableId, obj.transform.position, ClientTableRocketTrapAction);
+            {
+                Vector2 pos = table.transform != null ? (Vector2)table.transform.position : Vector2.zero;
+                plugin.SendCustomEnvironmentTrapRequest(tableId, pos, ClientTableRocketTrapAction);
+            }
             return false;
         }
 
