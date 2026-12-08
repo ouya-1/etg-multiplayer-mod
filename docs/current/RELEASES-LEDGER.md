@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-08 v0.392.6 正式发行
+
+- 覆盖自 `v0.392.5` 起合入的 **#2208–#2220**（7 批次 PR #2209–#2221 修复多轮对抗审计确认的 53 项高纯度联机缺陷：5 P0 + 28 P1 + 20 P2）与 **#2222 / #2224**（PR #2223 + #2225 合入后两轮独立对抗复审热修与加固：Punchout 兜底全项还原与独立异常保护、Jammed 双重复位与角色切换清零及有符号回绕 epoch 判据、CompatExploderVfx 引用比较器与逐项隔离、SequentialPasts 预检有效枪与全枪加完重算协同后再回填弹药、MapTeleport 在线 Gun Soul 与重连门禁、TableRage 结构体作用域标记、ShadowAudio 公共容器父链回溯与本地武器 VFX 队列含换弹标记清理）。产品 `0.392.6` / `compat=392` / `wire=255`（**与 `v0.392.0`～`v0.392.5` 兼容互通**）；tag `v0.392.6` 固定 `5deb8ccfb8de172b02fa0d8d637ca121be7d3ca8`，[大白话发布说明](RELEASE-v0.392.6.md)。
+- 依据 `build/release-v0.392.5/EtG-Multiplayer-v0.392.5-full-20261207.zip` 并沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；全量编译 0 错（`BUILD-OK NOT-DEPLOYED`，主 DLL `7,169,024` B，SHA256 `A873E429615864D51267701E169E7D0747C3CAE60C9F0C43A92604385FCAAD31`）、`test_version_badge`（42/0）与全套离线回归通过；已完成隔离双进程真实 `EtG.exe` 引擎内 9/9 专项验证（双端 UDP 握手、824 物品库索引缓存、Punchout/TableRage/ShadowAudio/GunVfx/Jammed/MapTeleport/SequentialPasts，双端 0 条 Mod 异常）及有窗口双开实机进图联机（`rtt=19ms`，0 异常）；`tools/release_packages.ps1` `Build` 468 项、本地 `Verify` 460 项与下载回读 `Verify` 460 项均通过；未永久部署。
+- Release `id=52`（`draft=false, prerelease=false`）：[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.6/EtG-Multiplayer-v0.392.6.zip)（asset 128，`3,097,526` B，SHA256 `A3F0A058E63DEB8C70131785575893DB938498A9A4F843EA5EBCD0A34570B216`）、[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.6/EtG-Multiplayer-v0.392.6-full-20261208.zip)（asset 129，`3,693,300` B，SHA256 `E8160F6457D5DB1653F190AC1537752D949506C9250F0A44121A2056ECE62534`）与[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.6/ouya_1-EtgMultiplayerMod-0.392.6.zip)（asset 130，`3,232,103` B，SHA256 `7292B5CF0963B17DCF0910F19ACA1474B8D877E3D94DE9C9246AE9B204C6581F`）。
+
 ## 2026-12-07 v0.392.5 正式发行
 
 - 覆盖自 `v0.392.4` 起合入的 **#2202**（PR #2203 修复三轮对抗审查确认的 2 项 P0 + 19 项 P1 缺陷 + PR #2204 合入后三轮复审加固单格 Goop 结冰几何与空投冷却重置 + PR #2207 实机热修 `ActiveShieldItem.PreventBulletCollisions` 双 `__state` Finalizer Harmony IL 冲突）与 **#2205**（PR #2206 修复 16 项 P2 缺陷）。产品 `0.392.5` / `compat=392` / `wire=255`（**与 `v0.392.0`～`v0.392.4` 兼容互通**）；tag `v0.392.5` 固定 `f9ee33076a688774a35b95da4915fc1151ee7fe5`，[大白话发布说明](RELEASE-v0.392.5.md)。
