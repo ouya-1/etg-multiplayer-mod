@@ -139,7 +139,8 @@ namespace EtgMultiplayer
         // 0.392.5 = #2202（2 项 P0 + 19 项 P1 + 复审与实机热修）+#2205（16 项 P2）共 37 项联机漏洞与体验修复，并通过隔离无头双端第一层实机战斗全验（compat 392 / wire 255 不变）。
         // 0.392.6 = #2208–#2220（7 批次修复 53 项高纯度联机缺陷）+#2222/#2224（合入后两轮对抗复审热修与加固），兼容代 392 / wire 255 不变，已完成双进程真实 EtG.exe 引擎内 9/9 专项与有窗口联机验证。
         // 0.392.7 = #2226（PR #2227）5 项通用第三方 QoL Mod 兼容原语（个人暂停对称、镜头缩放租约与基线、队友栏停靠与视口坐标、消耗品拾取零 Transpiler、复活/切层 HUD 兜底），兼容代 392 / wire 255 不变，已完成 13 轮隔离双端实机与 4 轮多子 Agent 对抗审查。
-        public const string PluginVersion = "0.392.7";
+        // 0.392.8 = #2228（PR #2229）Tab 全屏地图底部道具栏鼠标悬浮效果卡（非交互 Repaint 渲染，零干扰点选/按钮丢弃/G 键丢弃/向上拖出丢弃/地图平移/传送/缩放），兼容代 392 / wire 255 不变，已完成离线单测、红/蓝队对抗审查与真实 EtG.exe 隔离实机及 1280x720 DX11 截图验证。
+        public const string PluginVersion = "0.392.8";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
