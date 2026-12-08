@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-08 v0.392.9 正式发行
+
+- 覆盖自 `v0.392.8` 起合入的 **#2230**（PR #2231 修复 3 轮对抗审查实锤的 10 项 P1 + 17 项 P2、PR #2232 修复后 3 轮对抗复查 3 项热修、PR #2233 无头双端隔离实机捕获的 `TableRocketPrefix` 形参名 `obj -> table` 热修）。产品 `0.392.9` / `compat=392` / `wire=255`（**与 `v0.392.0`～`v0.392.8` 兼容互通**）；tag `v0.392.9` 固定 `e21ff3f0225cee383c576a95e0ff15ee36ed4061`，[大白话发布说明](RELEASE-v0.392.9.md)。
+- 依据 `build/release-v0.392.6/EtG-Multiplayer-v0.392.6-full-20261208.zip` 并沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；全量编译 0 错（`BUILD-OK NOT-DEPLOYED`，主 DLL `7,190,528` B，SHA256 `F416B34150321E395EE2B6BDB731DDE9AE4B9140CD7B0B94E17B2B923D24ED9F`）、`test_version_badge`（42/0）与 10 套受影响离线回归脚本全部通过；已完成修复后 3 轮对抗复查与 `SessionId=0` 无头双端隔离实机验证（双端 `LogOutput.log` 0 异常、`RESIDUAL_ETG=0`）；`tools/release_packages.ps1` `Build` 468 项、本地 `Verify` 460 项与下载回读 `Verify` 460 项均通过；未永久部署。
+- Release `id=55`（`draft=false, prerelease=false`）：[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.9/EtG-Multiplayer-v0.392.9.zip)（asset 137，`3,104,729` B，SHA256 `9BDA0D32DDC4CA73CFB00337D5E8AB46D6ADDDE667C9CF24A4E98F1F90FE35CE`）、[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.9/EtG-Multiplayer-v0.392.9-full-20261208.zip)（asset 138，`3,700,503` B，SHA256 `A09EE7DBBE70C47A621E3B8D5C0CD743FDAD70B15317E4E689782FE93560481C`）与[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.9/ouya_1-EtgMultiplayerMod-0.392.9.zip)（asset 139，`3,210,817` B，SHA256 `1E1041461D1FA7E43F47354944F9457080A014609BA64808FB0527F4559F0A7F`）。
+
 ## 2026-12-08 v0.392.8 正式发行
 
 - 覆盖自 `v0.392.7` 起合入的 **#2228**（PR #2229，Tab 全屏地图底部道具栏鼠标悬浮效果卡：新增 `EtgMultiplayerMinimapDockHoverRules.cs` 纯逻辑门控/最近项命中/布局与防溢出规则、`EtgMultiplayerMinimapDockTooltip.cs` 非交互 `EventType.Repaint` 详情卡与独立缓存、接入 `EtgMultiplayerMinimapDockDrop.cs` `Update` Postfix 与拖拽松手/丢弃/关图清理及 `EtgMultiplayerMod.cs` `OnGUI`/`OnDestroy`，并附离线单测 `tests/test_minimap_dock_hover.ps1`）。产品 `0.392.8` / `compat=392` / `wire=255`（**与 `v0.392.0`～`v0.392.7` 兼容互通**）；tag `v0.392.8` 固定 `9d9e0e22ef355ba3a2d69d25efd44b2c98592d71`，[大白话发布说明](RELEASE-v0.392.8.md)。

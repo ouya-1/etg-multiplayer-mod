@@ -34,6 +34,12 @@
 ### 3. 同步上传 Thunderstore（Enter the Gungeon）
 - 将本次打出的 `ouya_1-EtgMultiplayerMod-<Version>.zip` 上传至 `https://thunderstore.io/c/enter-the-gungeon/`（Team：`ouya_1`；上传前确认版本号递增、压缩包根目录结构正确且 `manifest.json` 合法）。
 
+## 2026-12-08 v0.392.9正式发行
+
+- 覆盖自 `v0.392.8` 起合入的 **#2230**（PR #2231 修复 3 轮对抗审查实锤 10 项 P1 + 17 项 P2、PR #2232 修复后 3 轮对抗复查 3 项热修、PR #2233 隔离实机 `TableRocketPrefix` 形参名修正）。兼容代保持 **392 / wire255**（与 `v0.392.0`～`v0.392.8` 互通），tag `v0.392.9` 固定 `e21ff3f0225cee383c576a95e0ff15ee36ed4061`。[发布说明（大白话版）](RELEASE-v0.392.9.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`，`PreviousFullZip` 传 `build/release-v0.392.6/EtG-Multiplayer-v0.392.6-full-20261208.zip`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,190,528` B，SHA256 `F416B34150321E395EE2B6BDB731DDE9AE4B9140CD7B0B94E17B2B923D24ED9F`）；`test_version_badge`（42/0）与 10 套受影响离线回归通过；已完成修复后 3 轮对抗复查与无头双端隔离实机验证（双端 0 异常、`RESIDUAL_ETG=0`），未部署至本地插件目录；`Build` 468 项、本地 `Verify` 460 项、上传回读下载 `Verify` 460 项均通过。
+- Release `id=55` 上传 asset 137（`EtG-Multiplayer-v0.392.9.zip`，`3,104,729` B，SHA256 `9BDA0D32DDC4CA73CFB00337D5E8AB46D6ADDDE667C9CF24A4E98F1F90FE35CE`）、asset 138（`EtG-Multiplayer-v0.392.9-full-20261208.zip`，`3,700,503` B，SHA256 `A09EE7DBBE70C47A621E3B8D5C0CD743FDAD70B15317E4E689782FE93560481C`）与 asset 139（`ouya_1-EtgMultiplayerMod-0.392.9.zip`，`3,210,817` B，SHA256 `1E1041461D1FA7E43F47354944F9457080A014609BA64808FB0527F4559F0A7F`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 460/460 通过，`draft=false`、`prerelease=false`。
+
 ## 2026-12-08 v0.392.8正式发行
 
 - 覆盖自 `v0.392.7` 起合入的 **#2228**（PR #2229，Tab 全屏地图底部道具栏鼠标悬浮效果卡）。兼容代保持 **392 / wire255**（与 `v0.392.0`～`v0.392.7` 互通），tag `v0.392.8` 固定 `9d9e0e22ef355ba3a2d69d25efd44b2c98592d71`。[发布说明（大白话版）](RELEASE-v0.392.8.md)。
