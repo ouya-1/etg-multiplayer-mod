@@ -49,11 +49,14 @@ namespace EtgMultiplayer
             if (plugin.settlementCursorClipReleased)
             {
                 plugin.settlementCursorClipReleased = false;
-                if (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.Dungeon == null)
+                if (GameManager.HasInstance && GameManager.Instance != null
+                    && (GameManager.Instance.Dungeon == null || BraveUtility.isLoadingLevel))
                     UnityEngine.Cursor.visible = false;
+                bool ammonomiconOpen = AmmonomiconController.HasInstance && AmmonomiconController.Instance != null
+                    && (AmmonomiconController.Instance.IsOpen || AmmonomiconController.Instance.IsOpening);
                 if (__instance != null
                     && GameManager.HasInstance && GameManager.Instance != null
-                    && !GameManager.Instance.IsPaused && !plugin.personalPauseActive
+                    && !GameManager.Instance.IsPaused && !plugin.personalPauseActive && !ammonomiconOpen
                     && GameManager.Options != null
                     && GameManager.Options.CurrentFullscreenStyle == GameOptions.FullscreenStyle.BORDERLESS)
                 {

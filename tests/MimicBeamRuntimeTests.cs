@@ -116,6 +116,11 @@ namespace UnityEngine
         public Vector2[] uv { get { GeometryReads++; return uvData; } set { uvData = value; } }
         public Color32[] colors32 { get { GeometryReads++; return colorData; } set { colorData = value; } }
         public int[] triangles { get { GeometryReads++; return indexData; } set { indexData = value; } }
+        public void GetVertices(List<Vector3> target) { GeometryReads++; target.Clear(); if (vertexData != null) target.AddRange(vertexData); }
+        public void GetNormals(List<Vector3> target) { GeometryReads++; target.Clear(); if (normalData != null) target.AddRange(normalData); }
+        public void GetUVs(int channel, List<Vector2> target) { GeometryReads++; target.Clear(); if (channel == 0 && uvData != null) target.AddRange(uvData); }
+        public void GetColors(List<Color32> target) { GeometryReads++; target.Clear(); if (colorData != null) target.AddRange(colorData); }
+        public void GetTriangles(List<int> target, int submesh) { GeometryReads++; target.Clear(); if (submesh == 0 && indexData != null) target.AddRange(indexData); }
         public int vertexCount { get { return vertexData.Length; } }
         public void MarkDynamic() { }
         public void Clear() { vertices = new Vector3[0]; uv = new Vector2[0]; colors32 = new Color32[0]; triangles = new int[0]; }

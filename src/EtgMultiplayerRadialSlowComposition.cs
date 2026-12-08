@@ -14,17 +14,30 @@ namespace EtgMultiplayer
         private IEnumerator ComposeRadialSlow(AIActor target, IEnumerator routine)
         {
             EtgmRadialSlowSources state = target.gameObject.GetOrAddComponent<EtgmRadialSlowSources>();
-            while (target != null)
+            try
             {
-                bool running = routine.MoveNext();
-                if (running) state.sources[routine] = target.LocalTimeScale;
-                else state.sources.Remove(routine);
-                float multiplier = state.sources.Count == 0 ? 1f : float.MaxValue;
-                foreach (float contribution in state.sources.Values)
-                    multiplier = Mathf.Min(multiplier, contribution);
-                target.LocalTimeScale = multiplier;
-                if (!running) yield break;
-                yield return routine.Current;
+                while (target != null)
+                {
+                    bool running = routine.MoveNext();
+                    if (running) state.sources[routine] = target.LocalTimeScale;
+                    else state.sources.Remove(routine);
+                    float multiplier = state.sources.Count == 0 ? 1f : float.MaxValue;
+                    foreach (float contribution in state.sources.Values)
+                        multiplier = Mathf.Min(multiplier, contribution);
+                    target.LocalTimeScale = multiplier;
+                    if (!running) yield break;
+                    yield return routine.Current;
+                }
+            }
+            finally
+            {
+                if (state != null && state.sources.Remove(routine) && target != null)
+                {
+                    float multiplier = state.sources.Count == 0 ? 1f : float.MaxValue;
+                    foreach (float contribution in state.sources.Values)
+                        multiplier = Mathf.Min(multiplier, contribution);
+                    target.LocalTimeScale = multiplier;
+                }
             }
         }
 

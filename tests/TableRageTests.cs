@@ -362,6 +362,8 @@ namespace EtgMultiplayer
         private long environmentFlipRejects, environmentFlipsApplied, tablePushReports;
         private int environmentFlipRequests;
         private readonly Dictionary<int, int> environmentTableIdByInstance = new Dictionary<int, int>();
+        private const byte ClientTableFlockingTrapAction = 0xB7;
+        private void SendCustomEnvironmentTrapRequest(int id, UnityEngine.Vector2 position, byte direction) { }
         private readonly Dictionary<int, FlippableCover> tables = new Dictionary<int, FlippableCover>();
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly Dictionary<int, uint> tableRevisions = new Dictionary<int, uint>();

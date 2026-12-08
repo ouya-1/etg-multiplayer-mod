@@ -159,7 +159,7 @@ namespace EtgMultiplayer
                 dfLabel notice = source.Parent.AddControl<dfLabel>();
                 notice.transform.localScale = source.transform.localScale;
                 notice.name = "EtgmPersonalPauseNotice";
-                LabelFont.Apply(notice, font.Font);
+                if (font != null && font.Font != null) LabelFont.Apply(notice, font.Font);
                 notice.TextScale = ApplyNetworkMenuTextScale(source.TextScale * 0.65f);
                 notice.AutoSize = false;
                 notice.WordWrap = true;
@@ -260,7 +260,8 @@ namespace EtgMultiplayer
             if (Time.frameCount <= plugin.personalPauseClosedFrame) return false;
             if (plugin.personalPausePlayer != null)
             {
-                BraveInput.GetInstanceForPlayer(plugin.personalPausePlayer.PlayerIDX).Flush();
+                BraveInput input = BraveInput.GetInstanceForPlayer(plugin.personalPausePlayer.PlayerIDX);
+                if (input != null) input.Flush();
                 plugin.personalPausePlayer.ClearInputOverride(PersonalPauseSource);
             }
             plugin.personalPausePlayer = null;

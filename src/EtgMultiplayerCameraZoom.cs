@@ -180,12 +180,20 @@ namespace EtgMultiplayer
                 && GameManager.Instance.MainCameraController != null)
             {
                 CameraController cam = GameManager.Instance.MainCameraController;
+                float restoreTarget = LocalZoomBaselineTarget();
                 if (Mathf.Abs(cam.OverrideZoomScale - lastAppliedZoomTarget) <= 0.001f)
-                    cam.OverrideZoomScale = LocalZoomBaselineTarget();
+                    cam.OverrideZoomScale = restoreTarget;
+                if (hasAppliedCurrentZoomLease && Mathf.Abs(cam.CurrentZoomScale - lastAppliedZoomCurrent) <= 0.001f)
+                {
+                    float restoreCurrent = (localZoomBaselineCurrent >= 0.1f && localZoomBaselineCurrent <= 10f)
+                        ? localZoomBaselineCurrent : restoreTarget;
+                    cam.CurrentZoomScale = restoreCurrent;
+                }
             }
             activeZoomLeases = 0;
             hasAppliedZoomLease = false;
             hasAppliedCurrentZoomLease = false;
+            lastBaselineCamera = null;
             hostExternalZoomCooldownUntil = Time.unscaledTime + 0.6f;
         }
     }

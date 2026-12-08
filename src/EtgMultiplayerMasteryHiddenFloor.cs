@@ -401,6 +401,10 @@ namespace EtgMultiplayer
         private const byte MirrorInteractTrapAction = 0xBA;
         private const byte ClientBleedStatusTrapAction = 0xB9;
         private const byte ClientCheeseStatusTrapAction = 0xB8;
+        private const byte ClientTableFlockingTrapAction = 0xB7;
+        private const byte ClientTableRocketTrapAction = 0xB6;
+        private readonly Dictionary<int, float> clientCheesePartialAccum = new Dictionary<int, float>();
+        private static TableFlipItem cachedTableRocketItem;
         private int remoteMimicPassiveTrackedFloor = int.MinValue;
         private bool remoteMimicRingHeldOnFloor;
         private bool remoteMimicToothHeldOnFloor;
@@ -951,6 +955,7 @@ namespace EtgMultiplayer
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyClientCharmStatusTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyClientSpeedStatusTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyClientBleedCheeseStatusTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyClientTableTechTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyClientBeamTransmogTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyDejamEnemyTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyKatanaChainExplosionTrapPrefix"));
@@ -1109,7 +1114,9 @@ namespace EtgMultiplayer
             MethodInfo passiveGoop = AccessTools.Method(typeof(PassiveGooperItem), "DoGoop", Type.EmptyTypes);
             if (passiveGoop != null)
             {
-                harmony.Patch(passiveGoop, postfix: new HarmonyMethod(hooks, "ClientPassiveGooperDoGoopPostfix"));
+                harmony.Patch(passiveGoop,
+                    prefix: new HarmonyMethod(hooks, "ClientPassiveGooperDoGoopPrefix"),
+                    postfix: new HarmonyMethod(hooks, "ClientPassiveGooperDoGoopPostfix"));
             }
             MethodInfo wingsGoop = AccessTools.Method(typeof(WingsItem), "DoGoop", Type.EmptyTypes);
             if (wingsGoop != null)
@@ -7706,6 +7713,16 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private static bool ClientPassiveGooperDoGoopPrefix(PassiveGooperItem __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__instance == null || plugin == null || !plugin.IsClient || !plugin.sessionStarted) return true;
+            if (!__instance.IsDegooperator) return true;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (__instance.Owner == null || __instance.Owner != primary) return true;
+            return Time.unscaledTime - plugin.clientPassiveGooperLastSentAt >= 0.15f;
+        }
+
         private static void ClientPassiveGooperDoGoopPostfix(PassiveGooperItem __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -10573,17 +10590,15 @@ namespace EtgMultiplayer
             {
                 return;
             }
-            if (BasicBeamBonesField == null || BasicBeamGetBonePosMethod == null) return;
-            System.Collections.IEnumerable rawBones =
-                BasicBeamBonesField.GetValue(__instance) as System.Collections.IEnumerable;
-            if (rawBones == null) return;
+            LinkedList<BasicBeamController.BeamBone> rawBones = __instance.m_bones;
+            if (rawBones == null || rawBones.Count == 0) return;
             List<Vector2> pts = plugin.clientBeamGoopScratchBones;
             pts.Clear();
-            foreach (object bone in rawBones)
+            for (LinkedListNode<BasicBeamController.BeamBone> node = rawBones.First; node != null; node = node.Next)
             {
+                BasicBeamController.BeamBone bone = node.Value;
                 if (bone == null) continue;
-                object posObj = BasicBeamGetBonePosMethod.Invoke(__instance, new object[] { bone });
-                if (posObj is Vector2) pts.Add((Vector2)posObj);
+                pts.Add(__instance.GetBonePosition(bone));
             }
             if (pts.Count == 0) return;
             plugin.clientBeamGoopLastSentAt[beamKey] = now;
@@ -10591,7 +10606,7 @@ namespace EtgMultiplayer
             {
                 if (isIce && __instance.boneType == BasicBeamController.BeamBoneType.Straight)
                 {
-                    float dist = BasicBeamDistanceField != null ? (float)BasicBeamDistanceField.GetValue(__instance) : 0f;
+                    float dist = __instance.ApproximateDistance;
                     if (dist > 0.05f)
                     {
                         Vector2 p2 = pts[0] + BraveMathCollege.DegreesToVector(__instance.transform.eulerAngles.z).normalized * dist;
@@ -11246,7 +11261,7 @@ namespace EtgMultiplayer
         }
 
         [HarmonyPriority(Priority.Last)]
-        private static bool ClientEnemyStatusEffectPrefix(GameActor __instance, GameActorEffect __0, Projectile __2)
+        private static bool ClientEnemyStatusEffectPrefix(GameActor __instance, GameActorEffect __0, float __1, Projectile __2)
         {
             EtgMultiplayerPlugin plugin = Instance;
             AIActor actor = __instance as AIActor;
@@ -11256,13 +11271,14 @@ namespace EtgMultiplayer
             EnemyState enemy;
             if (!plugin.TryFindEnemy(actor.healthHaver, out enemyId, out enemy) || enemy.floor != plugin.myFloor)
                 return true;
-            ClientEnemyStatusEffectPostfix(__instance, __0, __2);
+            ClientEnemyStatusEffectPostfix(__instance, __0, __1, __2);
             return false;
         }
 
         private static void ClientEnemyStatusEffectPostfix(
             GameActor __instance,
             GameActorEffect __0,
+            float __1,
             Projectile __2)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -11280,6 +11296,7 @@ namespace EtgMultiplayer
                 plugin.clientSpeedStatusLastSentAt.Clear();
                 plugin.clientBleedStatusLastSentAt.Clear();
                 plugin.clientCheeseStatusLastSentAt.Clear();
+                plugin.clientCheesePartialAccum.Clear();
             }
             int enemyId = 0;
             EnemyState enemy;
@@ -11347,6 +11364,18 @@ namespace EtgMultiplayer
             if (cheese != null)
             {
                 if (cachedStandardCheeseEffect == null) cachedStandardCheeseEffect = cheese;
+                if (__1 > 0f && __1 < 1f)
+                {
+                    float accum;
+                    plugin.clientCheesePartialAccum.TryGetValue(enemyId, out accum);
+                    accum += __1;
+                    if (accum < 1f)
+                    {
+                        plugin.clientCheesePartialAccum[enemyId] = accum;
+                        return;
+                    }
+                    plugin.clientCheesePartialAccum[enemyId] = accum - 1f;
+                }
                 float lastCheeseAt;
                 if (!plugin.clientCheeseStatusLastSentAt.TryGetValue(enemyId, out lastCheeseAt)) lastCheeseAt = -999f;
                 if (now - lastCheeseAt >= 0.25f)
@@ -11425,7 +11454,116 @@ namespace EtgMultiplayer
             GameActorEffect effect = direction == ClientBleedStatusTrapAction
                 ? (GameActorEffect)ResolveStandardBleedEffect()
                 : (GameActorEffect)ResolveStandardCheeseEffect();
-            if (effect != null) state.actor.ApplyEffect(effect);
+            if (effect != null)
+            {
+                Projectile sourceProj = null;
+                if (direction == ClientBleedStatusTrapAction)
+                {
+                    PlayerController primary = GameManager.HasInstance && GameManager.Instance != null
+                        ? GameManager.Instance.PrimaryPlayer : null;
+                    if (primary != null && primary.CurrentGun != null
+                        && primary.CurrentGun.DefaultModule != null
+                        && primary.CurrentGun.DefaultModule.projectiles != null
+                        && primary.CurrentGun.DefaultModule.projectiles.Count > 0)
+                    {
+                        sourceProj = primary.CurrentGun.DefaultModule.projectiles[0];
+                    }
+                }
+                state.actor.ApplyEffect(effect, 1f, sourceProj);
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        public static bool TableRocketPrefix(TableFlipItem __instance, FlippableCover obj)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient) return true;
+            if (__instance == null || !__instance.TableBecomesProjectile || obj == null) return false;
+            int tableId = TableId(obj);
+            if (tableId > 0)
+                plugin.SendCustomEnvironmentTrapRequest(tableId, obj.transform.position, ClientTableRocketTrapAction);
+            return false;
+        }
+
+        private static TableFlipItem ResolveTableRocketItem()
+        {
+            if (cachedTableRocketItem != null) return cachedTableRocketItem;
+            PickupObjectDatabase db = PickupObjectDatabase.Instance;
+            if (db != null)
+            {
+                for (int i = 0; i < db.Objects.Count; i++)
+                {
+                    TableFlipItem item = db.Objects[i] as TableFlipItem;
+                    if (item != null && item.TableBecomesProjectile)
+                    {
+                        cachedTableRocketItem = item;
+                        return cachedTableRocketItem;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private static bool ApplyClientTableTechTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || __instance.IsClient || !__instance.hosting || !__instance.sessionStarted
+                || (direction != ClientTableFlockingTrapAction && direction != ClientTableRocketTrapAction)
+                || id <= 0)
+            {
+                return true;
+            }
+            Peer remote;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || remote.floor != __instance.hostFloorCounter)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            FlippableCover cover = __instance.FindEnvironmentObject(id, EnvironmentTableSpawn, position, EnvironmentSourceHostRequest) as FlippableCover;
+            TableFlipOrigin origin;
+            if (cover == null || !__instance.tableFlipOrigins.TryGetValue(id, out origin) || origin.slot != slot)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            if (direction == ClientTableFlockingTrapAction)
+            {
+                RoomHandler room = cover.transform.position.GetAbsoluteRoom();
+                if (room != null)
+                {
+                    TableFlipOrigin? prevChain = __instance.tableChainOrigin;
+                    __instance.tableChainOrigin = origin;
+                    try
+                    {
+                        System.Collections.ObjectModel.ReadOnlyCollection<IPlayerInteractable> interactables = room.GetRoomInteractables();
+                        if (interactables != null)
+                        {
+                            for (int i = 0; i < interactables.Count; i++)
+                            {
+                                FlippableCover other = interactables[i] as FlippableCover;
+                                if (other != null && other != cover && !other.IsFlipped && !other.IsBroken)
+                                    other.Flip(cover.DirectionFlipped);
+                            }
+                        }
+                    }
+                    finally { __instance.tableChainOrigin = prevChain; }
+                }
+                __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+                return false;
+            }
+            TableFlipItem rocket = ResolveTableRocketItem();
+            PlayerController hostPlayer = GameManager.HasInstance && GameManager.Instance != null
+                ? GameManager.Instance.PrimaryPlayer : null;
+            if (rocket != null && hostPlayer != null && cover.specRigidbody != null
+                && cover.specRigidbody.GetComponent<Projectile>() == null)
+            {
+                PlayerController prevOwner = rocket.m_owner;
+                rocket.m_owner = hostPlayer;
+                try { rocket.HandleProjectileEffect(cover); }
+                finally { rocket.m_owner = prevOwner; }
+            }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;
         }

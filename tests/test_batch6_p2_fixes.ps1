@@ -100,6 +100,7 @@ public class Projectile : UnityEngine.MonoBehaviour
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public tk2dBaseSprite sprite = new tk2dBaseSprite();
     public CoreDamageTypes damageTypes = CoreDamageTypes.Fire;
+    public float AdditionalScaleMultiplier = 1f;
     public bool IsReflectedBySword;
     public void GetComponentsInChildren<T>(bool inactive, List<T> list) where T : class { list.Clear(); }
 }

@@ -55,6 +55,7 @@ namespace EtgMultiplayer
         private struct PooledVisualBaseline
         {
             public CoreDamageTypes damageTypes;
+            public float additionalScaleMultiplier;
             public bool hasSprite;
             public Vector3 spriteScale;
             public bool flipX;
@@ -69,6 +70,7 @@ namespace EtgMultiplayer
             if (projectile == null || pooledVisualBaselines.ContainsKey(projectile)) return;
             PooledVisualBaseline baseline = new PooledVisualBaseline();
             baseline.damageTypes = projectile.damageTypes;
+            baseline.additionalScaleMultiplier = projectile.AdditionalScaleMultiplier;
             if (projectile.sprite != null)
             {
                 baseline.hasSprite = true;
@@ -86,6 +88,7 @@ namespace EtgMultiplayer
             PooledVisualBaseline baseline;
             if (!pooledVisualBaselines.TryGetValue(projectile, out baseline)) return;
             projectile.damageTypes = baseline.damageTypes;
+            projectile.AdditionalScaleMultiplier = baseline.additionalScaleMultiplier;
             if (baseline.hasSprite && projectile.sprite != null)
             {
                 projectile.sprite.scale = baseline.spriteScale;

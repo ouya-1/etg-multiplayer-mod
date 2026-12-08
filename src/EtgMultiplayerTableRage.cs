@@ -66,7 +66,19 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             __state = plugin != null ? plugin.tableChainOrigin : null;
             if (plugin == null || !plugin.sessionStarted) return true;
-            if (plugin.IsClient) return false;
+            if (plugin.IsClient)
+            {
+                if (table != null)
+                {
+                    int tableId = TableId(table);
+                    if (tableId > 0)
+                    {
+                        UnityEngine.Vector2 pos = table.transform != null ? (UnityEngine.Vector2)table.transform.position : UnityEngine.Vector2.zero;
+                        plugin.SendCustomEnvironmentTrapRequest(tableId, pos, ClientTableFlockingTrapAction);
+                    }
+                }
+                return false;
+            }
             TableFlipOrigin origin;
             if (!plugin.tableFlipOrigins.TryGetValue(TableId(table), out origin)) origin.slot = 255;
             plugin.tableChainOrigin = origin;

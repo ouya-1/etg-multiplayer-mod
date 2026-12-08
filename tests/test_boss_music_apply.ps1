@@ -41,6 +41,7 @@ class Program {
     void LogBoth(string text) { lastLog=text; }
     void StopBossMusicEmitter(GameObject emitter) { if (emitter != null) emitterStopCalls++; }
     bool IsBossMusicEmitterSilent(GameObject emitter) { return simulateSilentEmitter; }
+    GameObject EnsureBossMusicFallbackEmitter() { return gameObject; }
     __METHOD__
     static int Main() {
         int checkedCases=0;
