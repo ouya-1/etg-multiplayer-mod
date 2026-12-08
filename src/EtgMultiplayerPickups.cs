@@ -823,7 +823,7 @@ namespace EtgMultiplayer
             pickupOutcomes[entry.netId] = outcome;
             pickupOutcomeCapacityBlocked = false;
             if (slot == 0) pickupAcquisitions.Remove(entry.state);
-            if (slot != 0 && entry.state.pickupId == 600) ApplySpreadAmmoTeammateShare();
+            if (slot != 0 && slot <= MaxPeers && entry.state.pickupId == 600) ApplySpreadAmmoTeammateShare();
             CommitNpcRewardPickup(entry.pickup);
             UnregisterPickup(entry, slot == 0);
             foreach (Peer peer in peers.Values)
@@ -1398,7 +1398,7 @@ namespace EtgMultiplayer
             }
             else
             {
-                if (outcome.state.pickupId == 600) ApplySpreadAmmoTeammateShare();
+                if (outcome.slot <= MaxPeers && outcome.state.pickupId == 600) ApplySpreadAmmoTeammateShare();
                 DestroyGroundPickup(outcome.localPickup, "claim-lost");
             }
             PickupOutcome current;
