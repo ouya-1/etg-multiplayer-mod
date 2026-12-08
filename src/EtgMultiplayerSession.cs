@@ -273,6 +273,12 @@ namespace EtgMultiplayer
                     }
                     link = LinkState.Connected;
                     linkError = "";
+                    if (steamLobby != null)
+                    {
+                        steamLobby.NoteSessionEstablished();
+                        if (!clientRecoveryRequired && !clientHostResumeRequired)
+                            steamLobby.NoteBaselineInstalled();
+                    }
                     if (clientRecoveryRequired) TryMatchCrossTransportClientJournal();
                     if (lobbyLoadMembers != 0 && !lobbyGameplayBegun
                         && mySlot > 0 && (lobbyLoadMembers & (1 << mySlot)) == 0)
@@ -987,6 +993,7 @@ namespace EtgMultiplayer
         private void DiscardConnectionWork(Peer connection)
         {
             if (connection == null) return;
+            if (connection.handle.IsValid) stateCoalescer.RemovePeer(connection.handle);
             DropDeferredPacketsFrom(connection.handle);
             if (IsClient) coopSignals.Clear(); // Losing the host route also retires signals relayed from other seats.
             connection.lastSentStamp = 0u;
@@ -1117,6 +1124,7 @@ namespace EtgMultiplayer
 
         private void ClearPeerState()
         {
+            stateCoalescer.Clear();
             ClearDeferredDatagrams();
             ClearSuperhotClock();
             ClearGoopBaselineSender();
@@ -1145,6 +1153,7 @@ namespace EtgMultiplayer
 
         private void ClearRemotePlayers()
         {
+            stateCoalescer.Clear();
             coopSignals.Clear();
             foreach (int slot in remotePlayers.Keys) ClearPlayerCigaretteSlot(slot);
             foreach (int slot in remotePlayers.Keys) ClearPlayerDownwellAfterImageSlot(slot);

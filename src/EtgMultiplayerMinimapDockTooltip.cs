@@ -309,6 +309,9 @@ namespace EtgMultiplayer
             minimapDockHoveredAnchorScreenX = anchorScreen.x;
             minimapDockHoveredItemTopScreenY = Mathf.Max(anchorScreen.y, topScreen.y);
             minimapDockHoveredDockTopScreenY = DockPanelTopScreenY(__instance, bestSecondary, bestDockCount);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null)
+                plugin.PrewarmMinimapDockTooltipIcon(bestSprite.Collection, bestSprite.spriteId);
         }
 
         private bool IsHoveredDockItemStillPresent()
@@ -333,7 +336,8 @@ namespace EtgMultiplayer
                 || !IsHoveredDockItemStillPresent())
             {
                 ClearMinimapDockHoverState();
-                if (minimapDockTooltipItem != null || minimapDockTooltipIcon != null)
+                if (minimapDockTooltipItem != null || minimapDockTooltipIcon != null
+                    || minimapDockTooltipIconResolved || minimapDockTooltipIconCollection != null)
                     ClearMinimapDockTooltipCache();
                 return;
             }
@@ -675,20 +679,35 @@ namespace EtgMultiplayer
             }
         }
 
-        private SettlementIcon MinimapDockTooltipIcon(DropInfoRow row)
+        private void PrewarmMinimapDockTooltipIcon(tk2dSpriteCollectionData collection, int spriteId)
         {
-            if (minimapDockTooltipIconCollection != row.collection
-                || minimapDockTooltipIconSpriteId != row.spriteId)
+            if (minimapDockTooltipIconCollection != collection
+                || minimapDockTooltipIconSpriteId != spriteId)
             {
                 ClearMinimapDockTooltipIcon();
-                minimapDockTooltipIconCollection = row.collection;
-                minimapDockTooltipIconSpriteId = row.spriteId;
+                minimapDockTooltipIconCollection = collection;
+                minimapDockTooltipIconSpriteId = spriteId;
             }
-            if (minimapDockTooltipIconResolved) return minimapDockTooltipIcon;
-            minimapDockTooltipIcon = row.collection != null && row.spriteId >= 0
-                ? ResolveCollectionIcon(row.collection, row.spriteId) : null;
+            if (minimapDockTooltipIconResolved) return;
+            try
+            {
+                minimapDockTooltipIcon = collection != null && spriteId >= 0
+                    ? ResolveCollectionIcon(collection, spriteId) : null;
+            }
+            catch (Exception)
+            {
+                minimapDockTooltipIcon = null;
+            }
             minimapDockTooltipIconResolved = true;
-            return minimapDockTooltipIcon;
+        }
+
+        private SettlementIcon MinimapDockTooltipIcon(DropInfoRow row)
+        {
+            if (minimapDockTooltipIconResolved
+                && minimapDockTooltipIconCollection == row.collection
+                && minimapDockTooltipIconSpriteId == row.spriteId)
+                return minimapDockTooltipIcon;
+            return null;
         }
     }
 }

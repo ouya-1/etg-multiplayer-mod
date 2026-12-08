@@ -88,7 +88,7 @@ namespace EtgMultiplayer
             CameraController controller = GameManager.Instance.MainCameraController;
             Camera camera = controller != null ? controller.Camera : null;
             if (!WorldToHud(camera, world, out hud)
-                || !camera.pixelRect.Contains(new Vector2(hud.x, Screen.height - hud.y))) return;
+                || !CameraHudRect(camera).Contains(hud)) return;
             float unit = Mathf.Round(HudScale());
             UiTheme.Frame(new Rect(Mathf.Round(hud.x) - 4f * unit, Mathf.Round(hud.y) - 4f * unit,
                 8f * unit, 8f * unit), UiTheme.BrassBright, unit);

@@ -1106,7 +1106,8 @@ namespace EtgMultiplayer
             if (Instance == null) return;
             if (__instance != null)
             {
-                __instance.OnDestruction -= Instance.OnNetworkProjectileDestroyed;
+                if (Instance.cachedOnNetworkProjectileDestroyed != null)
+                    __instance.OnDestruction -= Instance.cachedOnNetworkProjectileDestroyed;
                 Instance.watchedProjectiles.Remove(__instance);
             }
             Instance.firedShotSources.Remove(__instance);
@@ -1242,9 +1243,18 @@ namespace EtgMultiplayer
             MarkHostProjectileSent(state, Time.unscaledTime);
         }
 
+        private Action<Projectile> cachedOnNetworkProjectileDestroyed;
+
+        private Action<Projectile> NetworkProjectileDestroyedHandler()
+        {
+            if (cachedOnNetworkProjectileDestroyed == null)
+                cachedOnNetworkProjectileDestroyed = OnNetworkProjectileDestroyed;
+            return cachedOnNetworkProjectileDestroyed;
+        }
+
         private void WatchProjectile(Projectile projectile)
         {
-            if (watchedProjectiles.Add(projectile)) projectile.OnDestruction += OnNetworkProjectileDestroyed;
+            if (watchedProjectiles.Add(projectile)) projectile.OnDestruction += NetworkProjectileDestroyedHandler();
         }
 
         private static void OnWatchedProjectileDestroying(Projectile __instance)
@@ -1257,7 +1267,8 @@ namespace EtgMultiplayer
         private void OnNetworkProjectileDestroyed(Projectile projectile)
         {
             if (!watchedProjectiles.Remove(projectile)) return;
-            projectile.OnDestruction -= OnNetworkProjectileDestroyed;
+            if (cachedOnNetworkProjectileDestroyed != null)
+                projectile.OnDestruction -= cachedOnNetworkProjectileDestroyed;
             ForgetShadowProjectile(projectile);
             RetireHostProjectileReflection(projectile, false);
             ForgetLocalPlayerShot(projectile);
@@ -1286,6 +1297,8 @@ namespace EtgMultiplayer
                     QueueProjectileContact(id, (remoteProjectiles[id].terminalEffects & 128) != 0);
                 removedProjectileIds.Add(id);
                 RetireMineFlayerTrail(id);
+                ForgetMeduziProjectileVisual(id);
+                DrawSmoothing.Clear(projectile);
                 // Same boundary from the object's own destruction path: the
                 // reflection identity is retired while `projectile` and `id` are
                 // still paired, so a bare teardown can never re-localise it.
@@ -2990,7 +3003,8 @@ namespace EtgMultiplayer
             Projectile retired = state.projectile;
             if (retired != null)
             {
-                retired.OnDestruction -= OnNetworkProjectileDestroyed;
+                if (cachedOnNetworkProjectileDestroyed != null)
+                    retired.OnDestruction -= cachedOnNetworkProjectileDestroyed;
                 watchedProjectiles.Remove(retired);
             }
             DrawSmoothing.Clear(retired);
@@ -3187,8 +3201,9 @@ namespace EtgMultiplayer
             ClearPlayerShotState();
             pendingProjectileContacts.Clear();
             localProjectileContacts.Clear();
-            foreach (Projectile projectile in watchedProjectiles)
-                if (projectile != null) projectile.OnDestruction -= OnNetworkProjectileDestroyed;
+            if (cachedOnNetworkProjectileDestroyed != null)
+                foreach (Projectile projectile in watchedProjectiles)
+                    if (projectile != null) projectile.OnDestruction -= cachedOnNetworkProjectileDestroyed;
             watchedProjectiles.Clear();
             foreach (KeyValuePair<AIShooter, Action<Projectile>> entry in projectileShooterHooks)
                 if (entry.Key != null) entry.Key.PostProcessProjectile -= entry.Value;
@@ -3777,7 +3792,8 @@ namespace EtgMultiplayer
             Projectile projectile = state.projectile;
             if (projectile != null)
             {
-                projectile.OnDestruction -= OnNetworkProjectileDestroyed;
+                if (cachedOnNetworkProjectileDestroyed != null)
+                    projectile.OnDestruction -= cachedOnNetworkProjectileDestroyed;
                 watchedProjectiles.Remove(projectile);
                 AbandonPreparedHideState(state.id, projectile);
                 RetireMeduziArc(state.id, projectile);
