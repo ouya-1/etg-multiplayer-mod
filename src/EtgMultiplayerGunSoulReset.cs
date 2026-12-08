@@ -99,6 +99,7 @@ namespace EtgMultiplayer
 
         private void PrepareGunSoulPlayer()
         {
+            ResetMapTeleportPending();
             GunSoulResetPlan plan = gunSoulReset;
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             if (plan.frame.selected == (IsClient ? mySlot : 0))

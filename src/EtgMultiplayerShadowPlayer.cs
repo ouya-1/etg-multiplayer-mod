@@ -118,11 +118,18 @@ namespace EtgMultiplayer
         {
             if (emitter == null) return false;
             if (shadowRootTransforms.Count == 0 && shadowEntityTransforms.Count == 0) return false;
-            Transform t = emitter.transform;
-            if (t == null) return false;
-            if (shadowEntityTransforms.Contains(t) || shadowRootTransforms.Contains(t)) return true;
-            Transform root = t.root;
-            if (root != null && (shadowRootTransforms.Contains(root) || shadowEntityTransforms.Contains(root))) return true;
+            Transform cursor = emitter.transform;
+            if (cursor == null) return false;
+            for (int step = 0; step < 8 && cursor != null; step++)
+            {
+                if (shadowEntityTransforms.Contains(cursor) || shadowRootTransforms.Contains(cursor)) return true;
+                cursor = cursor.parent;
+            }
+            if (cursor != null)
+            {
+                Transform root = cursor.root;
+                if (root != null && (shadowRootTransforms.Contains(root) || shadowEntityTransforms.Contains(root))) return true;
+            }
             return false;
         }
 

@@ -46,10 +46,14 @@ class GameUIRoot { public static GameUIRoot Instance; public bool DisplayingConv
 class Minimap { public static Minimap Instance; public bool PreventAllTeleports; }
 class MinimapUIController { public RoomHandler target; }
 class PlayerController { public RoomHandler CurrentRoom; public int calls; public void AttemptTeleportToRoom(RoomHandler target) {calls++;} }
-class GameManager { public static GameManager Instance = new GameManager(); public bool InTutorial; public PlayerController[] AllPlayers; }
+class GameManager { public static GameManager Instance = new GameManager(); public bool InTutorial, IsLoadingLevel; public PlayerController[] AllPlayers; }
 public class TeleportReplayTestBase { protected static void Check(bool ok, string name) { if (!ok) throw new Exception(name); } }
 public class EtgMultiplayerPlugin : TeleportReplayTestBase {
+    enum LinkState { Idle, Listening, Connecting, Connected }
     static EtgMultiplayerPlugin Instance; bool sessionStarted, IsClient;
+    LinkState link = LinkState.Connected; byte mySlot = 1;
+    bool ClientRecoveryBlocked, clientBossIntro, localDowned, gunSoulWorldRecovering;
+    object gunSoulReset;
     int mapTeleportVisitedRefused, mapTeleportExecuted, requests;
     List<string> messages = new List<string>(); Dictionary<int,BossAssembly> bossAssemblies = new Dictionary<int,BossAssembly>();
     void LogBoth(string text) { messages.Add(text); } void RequestMapTeleport(RoomHandler room) {requests++;}

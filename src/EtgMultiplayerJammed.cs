@@ -314,6 +314,9 @@ namespace EtgMultiplayer
         private bool jammedRulesApplied;
         private bool jammedRunActive;
         private uint jammedSeenSessionEpoch;     // 上一次看到的 `sessionEpoch`（换会话 = 换局）
+        private bool jammedLastRoleValid;
+        private bool jammedLastRoleClient;
+        private Guid jammedSeenWireSessionId;
         private int jammedMirrorFloor = int.MinValue;   // 客户端：当前镜像表属于哪一层
         private float jammedBroadcastTimer;
         private string jammedResetReason = "";
@@ -754,8 +757,12 @@ namespace EtgMultiplayer
             if (data == null || data.Length != JammedAssignSize || data[7] != ProtocolRevision) return;
             byte epoch = data[5];
             if (epoch == 0) return;
-            // 本端刚复位（换层/重开）时，复位前那一份 epoch 的包一律丢弃：id 空间已经重开。
-            if (jammedStaleEpochValid && epoch == jammedStaleEpoch) return;
+            // 本端刚复位（换层/重开）时，复位前及更早的 epoch 一律丢弃：id 空间已经重开。
+            if (jammedStaleEpochValid && unchecked((sbyte)(epoch - jammedStaleEpoch)) <= 0)
+            {
+                jammedEpochDrops++;
+                return;
+            }
             // 迟到的上一层/上一局包：换层只可能让 epoch 前进（`NextJammedRunId` 的 255→1 回绕
             // 也成立——`(sbyte)(1 - 255)` 是 +2，仍是"更新"），所以"落后于已采纳 epoch"的包一律
             // 丢弃、镜像表原样不动。判据与 P5-5 LotJ 的 `AcceptLordOfTheJammedState` 同口径。
@@ -801,7 +808,11 @@ namespace EtgMultiplayer
             if (data == null || data.Length < JammedStateHeader || data[7] != ProtocolRevision) return;
             byte epoch = data[5];
             if (epoch == 0) return;
-            if (jammedStaleEpochValid && epoch == jammedStaleEpoch) return;
+            if (jammedStaleEpochValid && unchecked((sbyte)(epoch - jammedStaleEpoch)) <= 0)
+            {
+                jammedEpochDrops++;
+                return;
+            }
             int count = data[6];
             int chunk = data[12];
             int chunkCount = data[13];
@@ -1112,13 +1123,29 @@ namespace EtgMultiplayer
         {
             if (!sessionStarted)
             {
-                if (jammedRunActive) ResetJammedState("session ended");
+                if (jammedRunActive || jammedAdoptedEpoch != 0 || jammedStaleEpochValid || jammedMirrors.Count > 0)
+                    ClearJammedSessionEpochs("session ended");
+                jammedLastRoleValid = false;
+                jammedSeenWireSessionId = Guid.Empty;
+                jammedSeenSessionEpoch = 0;
                 return;
             }
-            if (sessionEpoch != jammedSeenSessionEpoch)
+            bool roleChanged = jammedLastRoleValid && jammedLastRoleClient != IsClient;
+            bool wireChanged = jammedSeenWireSessionId != Guid.Empty
+                && wireSessionId != Guid.Empty && jammedSeenWireSessionId != wireSessionId;
+            jammedLastRoleValid = true;
+            jammedLastRoleClient = IsClient;
+            if (wireSessionId != Guid.Empty) jammedSeenWireSessionId = wireSessionId;
+            if (roleChanged || wireChanged)
             {
                 jammedSeenSessionEpoch = sessionEpoch;
-                ResetJammedState("session epoch changed");
+                ClearJammedSessionEpochs(roleChanged ? "role changed" : "wire session changed");
+            }
+            else if (sessionEpoch != jammedSeenSessionEpoch)
+            {
+                uint prevSeen = jammedSeenSessionEpoch;
+                jammedSeenSessionEpoch = sessionEpoch;
+                if (prevSeen != 0) ResetJammedState("session epoch changed");
             }
             if (!jammedRulesApplied) ApplyJammedGlobalRules();
             jammedRunActive = true;
@@ -1144,6 +1171,12 @@ namespace EtgMultiplayer
             {
                 jammedMirrorFloor = myFloor;
                 ClearJammedMirrors("floor change");
+                if (jammedAdoptedEpoch != 0)
+                {
+                    jammedStaleEpoch = jammedAdoptedEpoch;
+                    jammedStaleEpochValid = true;
+                    jammedAdoptedEpoch = 0;
+                }
             }
             float now = Time.unscaledTime;
             // Check already-applied visuals too: animation or replica replacement can invalidate them.
@@ -1173,9 +1206,31 @@ namespace EtgMultiplayer
                 jammedDecisions.Remove(jammedHostScratchIds[i]);
         }
 
+        private void ClearJammedSessionEpochs(string reason)
+        {
+            jammedResetReason = reason;
+            ClearJammedMirrors(reason);
+            jammedDecisions.Clear();
+            jammedResends.Clear();
+            jammedSnapshotRevision = 0;
+            jammedBossRollsByRoom.Clear();
+            jammedRunActive = false;
+            jammedAdoptedEpoch = 0;
+            jammedStaleEpoch = 0;
+            jammedStaleEpochValid = false;
+            jammedMirrorFloor = myFloor;
+            jammedRunEpoch = NextJammedRunId(jammedRunEpoch);
+            jammedRunsReset++;
+        }
+
         // 楼层/会话复位（由 `ClearEnemies` 调用）：镜像表、判定上下文与重发环一起作废。
         private void ResetJammedState(string reason)
         {
+            if (!sessionStarted)
+            {
+                ClearJammedSessionEpochs(reason);
+                return;
+            }
             jammedResetReason = reason;
             ClearJammedMirrors(reason);
             jammedDecisions.Clear();
@@ -1186,9 +1241,13 @@ namespace EtgMultiplayer
             if (IsClient)
             {
                 // 复位前那一份 epoch 立刻作废：它之后到达的包属于已经重开的 id 空间。
-                jammedStaleEpoch = jammedAdoptedEpoch;
-                jammedStaleEpochValid = jammedAdoptedEpoch != 0;
-                jammedAdoptedEpoch = 0;
+                // 注意仅在已采纳有效 epoch 时更新 stale 标记，避免同帧二次重入清空已有 stale。
+                if (jammedAdoptedEpoch != 0)
+                {
+                    jammedStaleEpoch = jammedAdoptedEpoch;
+                    jammedStaleEpochValid = true;
+                    jammedAdoptedEpoch = 0;
+                }
                 jammedMirrorFloor = myFloor;
             }
             else

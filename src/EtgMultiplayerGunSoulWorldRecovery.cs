@@ -99,6 +99,7 @@ namespace EtgMultiplayer
             gunSoulWorldRequestAt = 0f;
             gunSoulWorldOnlineStartSequence = gunSoulCompletedSequence;
             gunSoulOnlineRevival = null;
+            ResetMapTeleportPending();
             ProtectForRecovery();
             if (gunSoulRoutine != null)
             {

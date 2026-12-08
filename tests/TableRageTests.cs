@@ -314,9 +314,9 @@ public partial class TableFlipItem : PassiveItem
     { yield return new WaitForSeconds(delay); effect(table); }
     private void DoEffect(FlippableCover obj)
     {
-        FlippableCover previous;
-        EtgMultiplayerPlugin.TableRageSourcePrefix(obj, out previous);
-        try { NativeDoEffect(obj); }
+        EtgMultiplayerPlugin.TableRageScopeState previous;
+        bool allowed = EtgMultiplayerPlugin.TableDoEffectPrefix(this, obj, out previous);
+        try { if (allowed) NativeDoEffect(obj); }
         finally { EtgMultiplayerPlugin.TableRageSourceFinalizer(previous); }
     }
     private void HandleRageEffect()
@@ -516,8 +516,8 @@ namespace EtgMultiplayer
             World other = New(true, 1, 101);
             other.Add(10);
             Replay(other, state);
-            Check(other.item.RageElapsed == 0 && other.owner.stats.Damage == 1 && other.item.blank == 1
-                && other.item.stun == 1 && other.item.volley == 1 && other.item.temporal == 1 && other.item.heat == 1,
+            Check(other.item.RageElapsed == 0 && other.owner.stats.Damage == 1 && other.item.blank == 0
+                && other.item.stun == 0 && other.item.volley == 0 && other.item.temporal == 0 && other.item.heat == 0,
                 "other-client399-no-buff-other-doeffect-calls-preserved");
             World client = New(true, 1, 101);
             FlippableCover local = client.Add(11);
@@ -528,7 +528,7 @@ namespace EtgMultiplayer
             host = New(false, 0, 51);
             host.Add(11);
             Admit(host, request, 1, 101);
-            Check(host.item.RageElapsed == 0 && host.owner.stats.Damage == 1 && host.item.blank == 1,
+            Check(host.item.RageElapsed == 0 && host.owner.stats.Damage == 1 && host.item.blank == 0,
                 "nonflipping-host399-not-buffed-by-client-request");
             bool originInCallback = false;
             client.owner.OnTableFlipped += delegate(FlippableCover flipped) {
@@ -636,7 +636,7 @@ namespace EtgMultiplayer
                 "native-nested-doeffect-restores-outer-rage-source");
             host.item.duringBlank = delegate(FlippableCover table) { throw new InvalidOperationException("fixture boundary exception"); };
             bool caught = false;
-            try { host.item.EffectForNestedScope(inner); }
+            try { host.item.EffectForNestedScope(outer); }
             catch (InvalidOperationException) { caught = true; }
             Check(caught && host.plugin.tableRageSource == null, "exception-finalizer-restores-rage-source");
             World synchronous = New(false, 0, 51);

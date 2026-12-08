@@ -273,6 +273,7 @@ namespace EtgMultiplayer
         private void CancelLocalClone() { clonesCancelled++; }
         private void RemoveRemotePlayer(int slot) { remotePlayers.Remove(slot); removedSlots.Add(slot); }
         private void ClearGhosts() { ghostsCleared++; }
+        private void ResetMapTeleportPending() { }
 
 $case07Bridge
 $case07Reconnect

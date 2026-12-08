@@ -60,12 +60,12 @@ try {
     # ------------------------------------------------------------------
     $case38Product = @(
         (Read-Member 'EtgMultiplayerTableRage.cs' 'TableFlipOrigin'),
+        (Read-Member 'EtgMultiplayerTableRage.cs' 'TableRageScopeState'),
         (Read-Member 'EtgMultiplayerTableRage.cs' 'tableFlipOrigins'),
         (Read-Member 'EtgMultiplayerTableRage.cs' 'tableChainOrigin'),
         (Read-Member 'EtgMultiplayerTableRage.cs' 'tableRageSource'),
         (Read-Member 'EtgMultiplayerTableRage.cs' 'InstallTableRageHooks'),
         (Read-Member 'EtgMultiplayerTableRage.cs' 'TableDoEffectPrefix'),
-        (Read-Member 'EtgMultiplayerTableRage.cs' 'TableRageSourcePrefix'),
         (Read-Member 'EtgMultiplayerTableRage.cs' 'TableRageSourceFinalizer'),
         (Read-Member 'EtgMultiplayerTableRage.cs' 'TableFlipOwnerPrefix'),
         (Read-Member 'EtgMultiplayerTableRage.cs' 'TableRageEffectPrefix')
@@ -168,10 +168,12 @@ $case38Product
             chk(!TableFlipOwnerPrefix(item, clientTable), "mismatched origin binding is rejected");
 
             plugin.tableRageSource = hostTable;
-            FlippableCover nestedPrev;
+            TableRageScopeState nestedPrev;
             chk(!TableDoEffectPrefix(item, clientTable, out nestedPrev), "nested non-owner DoEffect rejected");
             TableRageSourceFinalizer(nestedPrev);
             chk(ReferenceEquals(plugin.tableRageSource, hostTable), "rejected nested DoEffect preserves outer tableRageSource");
+            TableRageSourceFinalizer(default(TableRageScopeState));
+            chk(ReferenceEquals(plugin.tableRageSource, hostTable), "inactive scope state preserves outer tableRageSource");
             plugin.tableRageSource = null;
 
             plugin.sessionStarted = false;
@@ -459,12 +461,23 @@ public class PlayerStats
 public class Inventory
 {
     public readonly List<Gun> AllGuns = new List<Gun>();
-    public void DestroyAllGuns() { AllGuns.Clear(); }
+    public Gun CurrentGun;
+    public void DestroyAllGuns() { AllGuns.Clear(); CurrentGun = null; }
     public Gun AddGunToInventory(Gun prefab, bool makeActive = false)
     {
         Gun g = new Gun { PickupObjectId = prefab.PickupObjectId, BaseMaxAmmo = prefab.BaseMaxAmmo, AmmoMultiplier = OwnerStats.AmmoCapacityMultiplier };
         AllGuns.Add(g);
+        if (AllGuns.Count == 1 || makeActive) CurrentGun = g;
         return g;
+    }
+    public void ChangeGun(int amt, bool newGun = false, bool overrideGunLock = false)
+    {
+        if (AllGuns.Count == 0) return;
+        int cur = AllGuns.IndexOf(CurrentGun);
+        if (cur < 0) cur = 0;
+        int next = (cur + amt) % AllGuns.Count;
+        if (next < 0) next += AllGuns.Count;
+        CurrentGun = AllGuns[next];
     }
     public PlayerStats OwnerStats;
 }

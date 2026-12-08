@@ -75,6 +75,7 @@ $cigMembers = @(
 ) -join "`n"
 
 $exploderMembers = @(
+    (Read-Member 'EtgMultiplayerCompatExploderVfx.cs' 'CompatExploderReferenceComparer'),
     (Read-Member 'EtgMultiplayerCompatExploderVfx.cs' 'compatExploderEffectPrefabs'),
     (Read-Member 'EtgMultiplayerCompatExploderVfx.cs' 'compatExploderPrefabsIndexed'),
     (Read-Member 'EtgMultiplayerCompatExploderVfx.cs' 'compatExploderIndexedSharedSettings'),
