@@ -2791,6 +2791,7 @@ namespace EtgMultiplayer
 
             if (dungeon.tileIndices != null && dungeon.tileIndices.tilesetId == GlobalDungeonData.ValidTilesets.CATACOMBGEON)
             {
+                uint sellPitSeenMask = 0u;
                 for (int i = 0; i < hiddenFloorCache.SellCells.Length; i++)
                 {
                     SellCellController sell = hiddenFloorCache.SellCells[i];
@@ -2814,17 +2815,14 @@ namespace EtgMultiplayer
                     for (int slot = 1; slot <= MaxPeers; slot++)
                     {
                         Peer remote;
-                        if (!TryLivingRemotePos(slot, out remote))
-                        {
-                            sellPitRemoteDwell[slot] = 0f;
-                            continue;
-                        }
+                        if (!TryLivingRemotePos(slot, out remote)) continue;
                         PlayerVitals vitals;
                         bool falling = playerVitals.TryGetValue(slot, out vitals) && vitals != null && (vitals.flags & 2) != 0;
                         if (MasteryHiddenFloorRules.ShouldTriggerRemotePitEntry(
                             canTrigger, exploded && grateBroken, true, true, false,
                             remote.netPos.x, remote.netPos.y, minX, maxX, minY, maxY))
                         {
+                            sellPitSeenMask |= (1u << slot);
                             if (!falling)
                             {
                                 sellPitRemoteDwell[slot] += Time.unscaledDeltaTime;
@@ -2837,8 +2835,11 @@ namespace EtgMultiplayer
                             LogBoth("REMOTE-HIDDEN-ENTRY RnGDept triggered by slot=" + slot + " falling=" + falling);
                             return;
                         }
-                        sellPitRemoteDwell[slot] = 0f;
                     }
+                }
+                for (int slot = 1; slot <= MaxPeers; slot++)
+                {
+                    if ((sellPitSeenMask & (1u << slot)) == 0u) sellPitRemoteDwell[slot] = 0f;
                 }
             }
 

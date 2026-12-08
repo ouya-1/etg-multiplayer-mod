@@ -1582,14 +1582,14 @@ namespace EtgMultiplayer
                     LogBoth("Steam lobby removed us (" + changed + "); leaving without auto-rejoin.");
                     SetSteamNotice(MenuText("You were removed from the Steam room.",
                         "你已被移出 Steam 房间。"), 8f);
-                    steamError = MenuText("Removed from the Steam room.", "已被移出 Steam 房间。");
                     bool wasInRun = sessionStarted;
                     ReleaseRecoveryProtection();
                     ResetLocalSessionState();
                     LeaveSteamLobby("removed-from-lobby");
+                    steamError = MenuText("Removed from the Steam room.", "已被移出 Steam 房间。");
                     linkError = MenuText("Removed from the Steam room.", "已被移出 Steam 房间。");
                     if (wasInRun && GameManager.HasInstance && GameManager.Instance != null
-                        && !GameManager.Instance.IsFoyer)
+                        && !GameManager.Instance.IsFoyer && !GameManager.Instance.IsLoadingLevel)
                     {
                         if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
                         GameManager.Instance.LoadMainMenu();

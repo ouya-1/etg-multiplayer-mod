@@ -831,7 +831,8 @@ namespace EtgMultiplayer
             }
             byte known;
             bool seen = doorRevisionById.TryGetValue(id, out known);
-            if (!matchedRefused && seen && !DoorLockWire.IsNewerRevision(revision, known)
+            if (seen && DoorLockWire.IsNewerRevision(known, revision)) return;
+            if (!(matchedRefused && (!seen || revision == known)) && seen && !DoorLockWire.IsNewerRevision(revision, known)
                 && (revision != known || !expiredDoorStates.Contains(id)
                     || doorStateById[id] != state || doorUnlockerById[id] != unlockedBy)) return;
             if (lockMode == DoorLockWire.LockModeNormal && state != DoorLockWire.StateLocked)

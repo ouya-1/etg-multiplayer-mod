@@ -303,7 +303,17 @@ namespace EtgMultiplayer
             {
                 CrestDoorBinding binding = crestDoorBindings[i];
                 if (binding.door == null || binding.dungeon != currentDungeon)
+                {
                     crestDoorBindings.RemoveAt(i);
+                    continue;
+                }
+                if (!binding.completed)
+                {
+                    binding.requestPending = false;
+                    binding.requestOperation = Guid.Empty;
+                    binding.queued = false;
+                    binding.failed = false;
+                }
             }
             crestDoorResetSerial++;
             crestDoorTerminals.Clear();
