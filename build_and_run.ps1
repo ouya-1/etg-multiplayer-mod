@@ -99,6 +99,8 @@ $references = @(
     "$managed\System.Core.dll",
     "$root\BepInEx\core\BepInEx.dll",
     "$root\BepInEx\core\0Harmony.dll",
+    "$root\BepInEx\core\Mono.Cecil.dll",
+    "$root\BepInEx\core\MonoMod.Utils.dll",
     $assemblyCSharpRef,
     "$managed\Assembly-CSharp-firstpass.dll",
     "$managed\PlayMaker.dll",
