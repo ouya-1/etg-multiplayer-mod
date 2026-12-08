@@ -196,6 +196,13 @@ public class Gun : PickupObject {
     public IntVector2 carryPixelOffset;
     public Gun Original; public Projectile LastProjectile { get; set; } public GameActor CurrentOwner;
     public readonly GameObject gameObject = new GameObject(); public tk2dBaseSprite sprite = new tk2dBaseSprite();
+    public bool SuppressLaserSight;
+    public tk2dBaseSprite LaserSight;
+    public void ToggleRenderers(bool value)
+    {
+        if (sprite != null && sprite.renderer != null) sprite.renderer.enabled = value;
+        if (LaserSight != null && LaserSight.renderer != null) LaserSight.renderer.enabled = value;
+    }
     public bool HasBeenPickedUp, LocalInfiniteAmmo, blankDuringReload, reflectDuringReload, lowersAudioWhileFiring, ceased;
     public ProjectileVolleyData rawVolley, modifiedVolley, alternateVolley;
     public ProjectileVolleyData RawSourceVolley { get { return rawVolley; } set { rawVolley = value; } }

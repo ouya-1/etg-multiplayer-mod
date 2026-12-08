@@ -1334,6 +1334,7 @@ namespace EtgMultiplayer
                 gun.blankDuringReload = false;
                 gun.reflectDuringReload = false;
                 gun.lowersAudioWhileFiring = false;
+                gun.SuppressLaserSight = true;
 
                 if (rig.pc.inventory != null)
                 {
@@ -1395,7 +1396,9 @@ namespace EtgMultiplayer
                 if (rig != null && rig.pc != null) rig.pc.unadjustedAimPoint = aimPoint;
                 gun.HandleAimRotation(aimPoint, false, 1f);
                 if (gun.sprite != null && gun.sprite.renderer != null && gun.sprite.renderer.enabled)
-                    gun.sprite.renderer.enabled = false;
+                    gun.ToggleRenderers(false);
+                if (gun.LaserSight != null && gun.LaserSight.renderer != null && gun.LaserSight.renderer.enabled)
+                    gun.LaserSight.renderer.enabled = false;
 
                 bool held = phase != PhaseReload && ((state & 1) != 0 || phase == PhaseFire || phase == PhaseCharge || phase == PhaseSlash);
                 bool shot = (state & ShadowShotBit) != 0 && operationId != 0 && operationId != lastShot;

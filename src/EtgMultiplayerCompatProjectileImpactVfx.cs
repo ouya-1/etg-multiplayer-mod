@@ -519,6 +519,28 @@ namespace EtgMultiplayer
                     postfix: new HarmonyMethod(hooks, "CompatProjectileImpactEnemyPostfix"));
             }
 
+            Type sharkType = typeof(Projectile).Assembly.GetType("SharkProjectile");
+            if (sharkType != null)
+            {
+                MethodInfo sharkImpact = AccessTools.Method(sharkType, "HandleHitEffectsEnemy");
+                if (sharkImpact != null && sharkImpact.DeclaringType == sharkType)
+                {
+                    harmony.Patch(sharkImpact,
+                        postfix: new HarmonyMethod(hooks, "CompatProjectileImpactEnemyPostfix"));
+                }
+            }
+
+            Type tigerType = typeof(Projectile).Assembly.GetType("TigerProjectile");
+            if (tigerType != null)
+            {
+                MethodInfo tigerImpact = AccessTools.Method(tigerType, "HandleHitEffectsEnemy");
+                if (tigerImpact != null && tigerImpact.DeclaringType == tigerType)
+                {
+                    harmony.Patch(tigerImpact,
+                        postfix: new HarmonyMethod(hooks, "CompatProjectileImpactEnemyPostfix"));
+                }
+            }
+
             MethodInfo objectImpact = AccessTools.Method(typeof(Projectile), "HandleHitEffectsObject");
             if (objectImpact != null)
             {

@@ -96,8 +96,8 @@ public static class PickupObjectDatabase
     public static readonly Dictionary<int, Gun> Guns = new Dictionary<int, Gun>();
     public static object GetById(int id) { Gun gun; return Guns.TryGetValue(id, out gun) ? gun : null; }
 }
-public partial class PlayerController { public Gun CurrentGun; }
-public partial class GameManager { public static GameManager Instance; public PlayerController PrimaryPlayer; }
+public partial class PlayerController { public Gun CurrentGun, CurrentSecondaryGun; }
+public partial class GameManager { public static GameManager Instance; public static bool HasInstance { get { return Instance != null; } } public PlayerController PrimaryPlayer; }
 public class Projectile { }
 public class SpawnObjectOnReloadPressed
 {

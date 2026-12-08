@@ -88,18 +88,19 @@ namespace EtgMultiplayer
                 MethodInfo sourcesPrefix = AccessTools.Method(type, "BeholsterChildSourcesPrefix");
                 MethodInfo pathPrefix = AccessTools.Method(type, "BeholsterChildSourcePathPrefix");
                 MethodInfo getPrefix = AccessTools.Method(type, "BeholsterChildGetBossChildrenPrefix");
+                MethodInfo getFinalizer = AccessTools.Method(type, "BeholsterChildGetBossChildrenFinalizer");
                 MethodInfo dropPostfix = AccessTools.Method(type, "BeholsterChildDropPostfix");
                 MethodInfo clearPostfix = AccessTools.Method(type, "BeholsterChildClearPostfix");
                 if (mirrored == null || sources == null || path == null || get == null || drop == null || clear == null
                     || mirroredPrefix == null || sourcesPrefix == null || pathPrefix == null
-                    || getPrefix == null || dropPostfix == null || clearPostfix == null)
+                    || getPrefix == null || getFinalizer == null || dropPostfix == null || clearPostfix == null)
                     throw new MissingMethodException("beholster children hook target missing");
 
                 Harmony harmony = new Harmony(BeholsterChildHarmonyId);
                 harmony.Patch(mirrored, prefix: new HarmonyMethod(mirroredPrefix));
                 harmony.Patch(sources, prefix: new HarmonyMethod(sourcesPrefix));
                 harmony.Patch(path, prefix: new HarmonyMethod(pathPrefix));
-                harmony.Patch(get, prefix: new HarmonyMethod(getPrefix));
+                harmony.Patch(get, prefix: new HarmonyMethod(getPrefix), finalizer: new HarmonyMethod(getFinalizer));
                 harmony.Patch(drop, postfix: new HarmonyMethod(dropPostfix));
                 harmony.Patch(clear, postfix: new HarmonyMethod(clearPostfix));
                 beholsterChildHarmony = harmony;
@@ -158,11 +159,10 @@ namespace EtgMultiplayer
         private static bool BeholsterChildGetBossChildrenPrefix(int id, AIActor actor, ref BossChildren __result)
         {
             if (!IsBeholsterChildActor(actor)) return true;
+            beholsterChildCurrentId = id;
             if (BeholsterChildReady(actor))
-            {
-                beholsterChildCurrentId = id;
                 return true;
-            }
+            beholsterChildCurrentId = -1;
             // Not ready: return a non-cached invalid map. The caller skips this frame and the
             // next call retries, so an empty or partial map is never cached.
             BossChildren pending = new BossChildren();
@@ -170,6 +170,11 @@ namespace EtgMultiplayer
             pending.valid = false;
             __result = pending;
             return false;
+        }
+
+        private static void BeholsterChildGetBossChildrenFinalizer()
+        {
+            beholsterChildCurrentId = -1;
         }
 
         private static void BeholsterChildDropPostfix(int id)

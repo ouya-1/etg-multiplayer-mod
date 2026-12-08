@@ -1,4 +1,4 @@
-param([string]$SourceDirectory = '', [string]$Label = 'candidate')
+﻿param([string]$SourceDirectory = '', [string]$Label = 'candidate')
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -52,7 +52,7 @@ $members = @{
         'FlagFireCaptured','FlagFinalPool','FlagCriticalPool','FlagEmptyReload','FlagShotCountMask',
         'GunVfxFireNormal','GunVfxFireFinal','GunVfxFireCritical','GunVfxReloadNormal','GunVfxReloadEmpty',
         '?GunVfxLifeOrbRelease','?FlagLifeOrbRelease','?GunVfxFireOverride','?gunVfxOverrideAddress',
-        'GunVfxEventsPerSample','GunVfxEvent','gunVfxEvents','DrainGunVfxEvents',
+        'GunVfxEventsPerSample','GunVfxEvent','gunVfxEvents','?secondaryGunVfxEvents','DrainGunVfxEvents','?DrainSecondaryGunVfxEvents',
         'reloadScenePendingGun','reloadScenePendingBits','reloadSceneDeferred',
         'remoteGunVfxReplay','remoteGunVfxRetire',
         'gunVfxCaptured','gunVfxSpawned','gunVfxFinalSpawned','gunVfxCriticalSpawned',

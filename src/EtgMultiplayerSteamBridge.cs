@@ -907,7 +907,7 @@ namespace EtgMultiplayer
         {
             if (steamLobby != null) steamLobby.NoteSessionFailure("sockets-bound-peer-closed");
             steamSocketsBoundPeer = default(PeerHandle);
-            if (IsClient && sessionStarted)
+            if (IsClient)
             {
                 sinceLastRx = PeerTimeout;
                 link = LinkState.Connecting;

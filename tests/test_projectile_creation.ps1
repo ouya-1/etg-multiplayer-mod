@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Out, [string]$Case = 'all', [switch]$ExpectFailure,
     [ValidateSet('None', 'NoDefer', 'NoSeed', 'NoGate')][string]$Mutation = 'None',
@@ -94,6 +94,7 @@ try {
     # unchanged beside the main members.
     $poolNames = @('pooledDisabledComponents', 'PooledCollisionIgnoreEntry', 'pooledCollisionIgnoreDeltas',
         'AddTrackedCollisionLayerIgnoreOverride', 'RestorePooledCollisionIgnoreDeltas',
+        'PooledVisualBaseline', 'pooledVisualBaselines', 'CapturePooledVisualBaseline', 'RestorePooledVisualBaseline',
         'BeginDisabledComponentTracking', 'ForgetReusedProjectileIdentity', 'RestoreReusedComponentState',
         'TryReturnProjectileToPool', 'ForgetPooledProjectileState', 'ClearPooledProjectileState')
     $spans = [Collections.Generic.List[object]]::new()

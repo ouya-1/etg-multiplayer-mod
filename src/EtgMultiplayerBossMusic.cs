@@ -271,9 +271,12 @@ namespace EtgMultiplayer
             // state change (or boss emitter replacement/destruction such as Advanced Dragun ConvertToGold
             // replacing old DraGun with a new replica carrying the same track name) may call into the
             // native controller.
-            bool ownerChanged = clientBossMusicPlaying && !clientBossMusicDragunTwo
+            bool isEndTimes = clientBossMusicPlaying && !clientBossMusicDragunTwo
+                && string.Equals(clientBossMusicTrack, EndTimesTrack, StringComparison.Ordinal);
+            bool directSwitch = clientBossMusicDragunTwo || isEndTimes;
+            bool ownerChanged = clientBossMusicPlaying && !directSwitch
                 && clientBossMusicOwnerId != clientBossMusicAppliedOwnerId;
-            bool emitterDead = clientBossMusicPlaying && !clientBossMusicDragunTwo
+            bool emitterDead = clientBossMusicPlaying && !directSwitch
                 && clientBossMusicAppliedEmitter == null;
             bool stateChanged = clientBossMusicPlaying != clientBossMusicAppliedPlaying
                 || !string.Equals(clientBossMusicTrack, clientBossMusicAppliedTrack, StringComparison.Ordinal)
@@ -285,7 +288,7 @@ namespace EtgMultiplayer
             // Wwise Stop_MUS_All fades out Dragun_01 over ~1.0s while Limit-Instances=1 discards
             // overlapping same-track starts; allow up to 6 heartbeat retries (~3.0s) so playback
             // recovers as soon as the fade-out completes. Also covers DragunTwo on GameManager.
-            GameObject silentCheckTarget = clientBossMusicDragunTwo
+            GameObject silentCheckTarget = directSwitch
                 ? gm.gameObject
                 : clientBossMusicAppliedEmitter;
             bool emitterSilent = !stateChanged && clientBossMusicPlaying
@@ -306,6 +309,12 @@ namespace EtgMultiplayer
                         // The native direct switch posts both events on GameManager, not the owner replica.
                         if (previousEmitter != null) StopBossMusicEmitter(previousEmitter);
                         gm.DungeonMusicController.SwitchToDragunTwo();
+                        emitterName = "GameManager";
+                    }
+                    else if (isEndTimes)
+                    {
+                        if (previousEmitter != null) StopBossMusicEmitter(previousEmitter);
+                        gm.DungeonMusicController.SwitchToEndTimesMusic();
                         emitterName = "GameManager";
                     }
                     else

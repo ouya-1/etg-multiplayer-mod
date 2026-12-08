@@ -11,6 +11,7 @@ namespace EtgMultiplayer
     {
         private const byte MsgPlayerDownwellAfterImageState = PlayerDownwellAfterImageWire.StateMessage;
         private const byte MsgPlayerDownwellAfterImageEvent = PlayerDownwellAfterImageWire.EventMessage;
+        private const float DownwellStateSendInterval = 0.05f;
         private static readonly FieldInfo downwellControllerField = AccessTools.Field(typeof(DownwellBootsItem), "downwellAfterimage");
         private static readonly FieldInfo downwellActiveField = AccessTools.Field(typeof(AfterImageTrailController), "m_activeShadows");
         private static readonly FieldInfo downwellInactiveField = AccessTools.Field(typeof(AfterImageTrailController), "m_inactiveShadows");
@@ -37,7 +38,7 @@ namespace EtgMultiplayer
             internal object Native;
             internal tk2dSprite Sprite;
             internal PlayerDownwellAfterImageWire.Frame Last;
-            internal float NextRestatement;
+            internal float NextRestatement, NextStateSendAt;
         }
 
         private sealed class DownwellView
@@ -171,7 +172,9 @@ namespace EtgMultiplayer
                 }
                 ushort flags = CurrentDownwellFlags(source, shadow);
                 bool lifecycle = !shadow.Sent || shadow.SentGeneration != shadow.Generation || shadow.SentFlags != flags;
-                if (lifecycle || (nativeFrame && controllerAlive && shadow.Active) || Time.unscaledTime >= shadow.NextRestatement)
+                float now = Time.unscaledTime;
+                bool activeDue = nativeFrame && controllerAlive && shadow.Active && now >= shadow.NextStateSendAt;
+                if (lifecycle || activeDue || now >= shadow.NextRestatement)
                     SendPlayerDownwellAfterImage(source, shadow, flags, lifecycle);
             }
             if (destroyed != null) foreach (object native in destroyed) source.Shadows.Remove(native);
@@ -202,23 +205,50 @@ namespace EtgMultiplayer
                 tk2dSpriteCollectionData collection = sprite.Collection.inst;
                 int materialIndex = collection.spriteDefinitions[sprite.spriteId].materialId;
                 if (collection.materialInsts[materialIndex].mainTexture != material.mainTexture)
-                    materialIndex = Array.FindIndex(collection.materialInsts,
-                        candidate => candidate != null && candidate.mainTexture == material.mainTexture);
+                {
+                    materialIndex = -1;
+                    Texture targetTexture = material.mainTexture;
+                    for (int i = 0; i < collection.materialInsts.Length; i++)
+                    {
+                        if (collection.materialInsts[i] != null && collection.materialInsts[i].mainTexture == targetTexture)
+                        {
+                            materialIndex = i;
+                            break;
+                        }
+                    }
+                }
                 if (materialIndex < 0) return;
-                frame = new PlayerDownwellAfterImageWire.Frame { Source = source.Instance, Instance = shadow.Instance,
-                    Generation = shadow.Generation, Character = shadow.Character, Ship = shadow.Ship,
-                    CollectionGuid = collection.spriteCollectionGUID, Shader = material.shader.name,
-                    Sprite = (ushort)sprite.spriteId, Material = (ushort)materialIndex,
-                    Flags = flags, Position = sprite.transform.position,
-                    Euler = sprite.transform.eulerAngles, TransformScale = sprite.transform.lossyScale,
-                    SpriteScale = sprite.scale, Height = sprite.HeightOffGround, Color = sprite.color,
-                    DashColor = material.GetColor("_DashColor"), OverrideColor = material.GetColor("_OverrideColor"),
-                    Opacity = material.GetFloat("_Opacity"), Emission = material.GetFloat("_EmissivePower"),
-                    EmissiveColorPower = material.GetFloat("_EmissiveColorPower"), PerpendicularValue = material.GetFloat("_Perpendicular"),
-                    TextureScale = material.mainTextureScale, TextureOffset = material.mainTextureOffset,
-                    RenderQueue = material.renderQueue, Layer = (byte)sprite.gameObject.layer,
-                    SortingLayer = sprite.renderer.sortingLayerID, SortingOrder = sprite.renderer.sortingOrder,
-                    Remaining = (float)downwellTimerField.GetValue(shadow.Native), Lifetime = source.Lifetime };
+                frame = shadow.Last ?? new PlayerDownwellAfterImageWire.Frame();
+                frame.Source = source.Instance;
+                frame.Instance = shadow.Instance;
+                frame.Generation = shadow.Generation;
+                frame.Character = shadow.Character;
+                frame.Ship = shadow.Ship;
+                frame.CollectionGuid = collection.spriteCollectionGUID;
+                frame.Shader = material.shader.name;
+                frame.Sprite = (ushort)sprite.spriteId;
+                frame.Material = (ushort)materialIndex;
+                frame.Flags = flags;
+                frame.Position = sprite.transform.position;
+                frame.Euler = sprite.transform.eulerAngles;
+                frame.TransformScale = sprite.transform.lossyScale;
+                frame.SpriteScale = sprite.scale;
+                frame.Height = sprite.HeightOffGround;
+                frame.Color = sprite.color;
+                frame.DashColor = material.GetColor("_DashColor");
+                frame.OverrideColor = material.GetColor("_OverrideColor");
+                frame.Opacity = material.GetFloat("_Opacity");
+                frame.Emission = material.GetFloat("_EmissivePower");
+                frame.EmissiveColorPower = material.GetFloat("_EmissiveColorPower");
+                frame.PerpendicularValue = material.GetFloat("_Perpendicular");
+                frame.TextureScale = material.mainTextureScale;
+                frame.TextureOffset = material.mainTextureOffset;
+                frame.RenderQueue = material.renderQueue;
+                frame.Layer = (byte)sprite.gameObject.layer;
+                frame.SortingLayer = sprite.renderer.sortingLayerID;
+                frame.SortingOrder = sprite.renderer.sortingOrder;
+                frame.Remaining = (float)downwellTimerField.GetValue(shadow.Native);
+                frame.Lifetime = source.Lifetime;
             }
             frame.Slot = IsClient ? mySlot : (byte)0;
             frame.Sequence = ++downwellSequence;
@@ -230,7 +260,9 @@ namespace EtgMultiplayer
             shadow.Sent = true;
             shadow.SentFlags = frame.Flags;
             shadow.SentGeneration = frame.Generation;
-            shadow.NextRestatement = Time.unscaledTime + GameplayHeartbeatInterval;
+            float sentAt = Time.unscaledTime;
+            shadow.NextRestatement = sentAt + GameplayHeartbeatInterval;
+            shadow.NextStateSendAt = lifecycle ? 0f : (sentAt + DownwellStateSendInterval);
         }
 
         private void TickPlayerDownwellAfterImage()

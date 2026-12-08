@@ -10,14 +10,16 @@ using System.Collections.Generic;
 class GameObject { public string name = "fixture"; }
 class AIActor { public GameObject gameObject = new GameObject(); }
 class Music {
-    public int calls, direct, normal, victory, calm; public bool fail;
+    public int calls, direct, endTimes, normal, victory, calm; public bool fail;
     public GameObject lastEmitter;
     void Apply() { calls++; if(fail){ fail=false; throw new Exception("native fixture failure"); } }
     public void SwitchToDragunTwo() { Apply(); direct++; lastEmitter=GameManager.Instance.gameObject; }
+    public void SwitchToEndTimesMusic() { Apply(); endTimes++; lastEmitter=GameManager.Instance.gameObject; }
     public void SwitchToBossMusic(string track, GameObject emitter) { Apply(); normal++; lastEmitter=emitter; }
     public void EndBossMusic() { Apply(); victory++; }
     public void EndBossMusicNoVictory() { Apply(); calm++; }
 }
+class TimeTubeCreditsController { public static bool IsTimeTubing; }
 class GameManager {
     public static GameManager Instance; public Music DungeonMusicController = new Music(); public bool IsLoadingLevel;
     public GameObject gameObject = new GameObject { name="ManagerFixture" };
@@ -27,8 +29,9 @@ class Program {
     Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
     bool bossMusicClientPending=true, sessionStarted=true, clientBossMusicPlaying=true;
     bool clientBossMusicAppliedPlaying, clientBossMusicHasApplied, clientBossMusicDragunTwo, bossMusicAppliedDragunTwo;
-    bool clientBossMusicVictoryEnding, clientBossMusicAppliedVictoryEnding, bossMusicApplying;
+    bool clientBossMusicVictoryEnding, clientBossMusicAppliedVictoryEnding, bossMusicApplying, clientEndingAnthemPlayed;
     string clientBossMusicTrack="dragun", clientBossMusicAppliedTrack="";
+    const string EndTimesTrack = "Play_MUS_Space_Intro_01";
     int clientBossMusicOwnerId, clientBossMusicAppliedOwnerId, clientBossMusicSilentRetries, bossMusicClientApplies;
     GameObject clientBossMusicAppliedEmitter;
     GameObject gameObject = new GameObject();
@@ -118,6 +121,21 @@ class Program {
             p.simulateSilentEmitter=true;
             p.bossMusicClientPending=true; p.TickClientBossMusic();
             if(gm.DungeonMusicController.direct!=2) throw new Exception("dragunTwo silent retry did not fire");
+            checkedCases++;
+        }
+        // EndTimesTrack routes to SwitchToEndTimesMusic and stays idempotent across heartbeats
+        {
+            var p=new Program { clientBossMusicDragunTwo=false, clientBossMusicOwnerId=77, clientBossMusicTrack=EndTimesTrack };
+            var gm=new GameManager(); GameManager.Instance=gm;
+            p.clientBossMusicAppliedEmitter=new GameObject { name="OldBossEmitter" };
+            p.TickClientBossMusic();
+            if(gm.DungeonMusicController.endTimes!=1 || gm.DungeonMusicController.normal!=0
+                || gm.DungeonMusicController.lastEmitter!=gm.gameObject || p.emitterStopCalls!=1)
+                throw new Exception("EndTimesTrack did not route through SwitchToEndTimesMusic");
+            p.bossMusicClientPending=true;
+            p.TickClientBossMusic();
+            if(gm.DungeonMusicController.endTimes!=1 || gm.DungeonMusicController.normal!=0)
+                throw new Exception("EndTimesTrack heartbeat was not idempotent");
             checkedCases++;
         }
         Console.WriteLine("BOSS_MUSIC_APPLY checks="+checkedCases+" failures="+emitterFailures+" nativeExecuted=false");

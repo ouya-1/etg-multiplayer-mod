@@ -243,6 +243,7 @@ namespace EtgMultiplayer
             return gunResources.TryGetValue(gunId, out res) ? res : null;
         }
         private GunVisualResource ResolveGunVisualByHash(ushort hash, ushort baseSprite) { return null; }
+        private GunVisualResource ResolveProvenFormGunVisual(ushort gunId, ushort hash, ushort baseSprite) { return null; }
         private static bool GunSpriteDrawable(GunVisualResource r, ushort spriteId) { return r != null && r.collection != null; }
         private static ushort CollectionHash(tk2dSpriteCollectionData c) { return 1234; }
         private static bool TryGunShotModule(Gun source, byte index, out ProjectileModule module) { module = null; return false; }
