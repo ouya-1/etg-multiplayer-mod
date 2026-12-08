@@ -611,6 +611,7 @@ namespace EtgMultiplayer
             // no longer in hand are dropped here, so an old gun's muzzle flash can never be drawn
             // on the new one; one sample takes at most GunVfxEventsPerSample and the rest wait.
             phaseFlags |= DrainGunVfxEvents(gunInHand, phase);
+            secondaryPhaseFlags |= DrainSecondaryGunVfxEvents(secondaryInHand, secondaryPhase);
             state |= primaryShot.Sample(gunInHand, phase, ref localOperationId, primaryBefore);
             secondaryState |= secondaryShot.Sample(secondaryInHand, secondaryPhase, ref localSecondaryOperationId, secondaryBefore);
             ProjectileWire.WriteUInt32(pkt, WeaponMuzzleOverrideOffset, gunVfxOverrideAddress);
@@ -2164,12 +2165,18 @@ namespace EtgMultiplayer
             }
             if (descriptor.secondaryCollectionHash != CollectionHash(resource.collection))
             {
-                remoteSecondaryCollectionMismatches++;
-                descriptorLastRefusal = "secondary gun" + descriptor.secondaryGunId + " remote"
-                    + descriptor.secondaryCollectionHash + " local" + CollectionHash(resource.collection)
-                    + " sprite" + descriptor.secondaryBaseSpriteId;
-                if (exists) DisposeRemoteSecondaryGunVisual(slot, "collection-mismatch");
-                return;
+                GunVisualResource form = ResolveProvenFormGunVisual(descriptor.secondaryGunId,
+                    descriptor.secondaryCollectionHash, descriptor.secondaryBaseSpriteId);
+                if (form == null)
+                {
+                    remoteSecondaryCollectionMismatches++;
+                    descriptorLastRefusal = "secondary gun" + descriptor.secondaryGunId + " remote"
+                        + descriptor.secondaryCollectionHash + " local" + CollectionHash(resource.collection)
+                        + " sprite" + descriptor.secondaryBaseSpriteId;
+                    if (exists) DisposeRemoteSecondaryGunVisual(slot, "collection-mismatch");
+                    return;
+                }
+                resource = form;
             }
             if (!GunSpriteDrawable(resource, sample.spriteId))
             {
@@ -3278,6 +3285,7 @@ namespace EtgMultiplayer
         }
 
         private readonly Queue<GunVfxEvent> gunVfxEvents = new Queue<GunVfxEvent>();
+        private readonly Queue<GunVfxEvent> secondaryGunVfxEvents = new Queue<GunVfxEvent>();
         private uint gunVfxOverrideAddress;
         // Bounded diagnostics: every count is written here and printed by DescribeRemoteGuns.
         private long gunVfxCaptured;
@@ -3466,6 +3474,70 @@ namespace EtgMultiplayer
             return flags;
         }
 
+        private byte DrainSecondaryGunVfxEvents(Gun secondaryInHand, byte phase)
+        {
+            byte flags = 0;
+            if (secondaryInHand == null)
+            {
+                if (secondaryGunVfxEvents.Count > 0)
+                {
+                    gunVfxDropped += secondaryGunVfxEvents.Count;
+                    secondaryGunVfxEvents.Clear();
+                }
+                return 0;
+            }
+            int fireCount = 0, reloadCount = 0, emptyReloadCount = 0;
+            bool final = false, critical = false;
+            byte fireKind = 0;
+            bool deferFire = false;
+            int drained = 0;
+            int pending = secondaryGunVfxEvents.Count;
+            while (pending-- > 0)
+            {
+                GunVfxEvent captured = secondaryGunVfxEvents.Dequeue();
+                if (!object.ReferenceEquals(captured.gun, secondaryInHand))
+                {
+                    gunVfxDropped++;
+                    continue;
+                }
+                bool isFire = captured.kind == GunVfxFireNormal || captured.kind == GunVfxFireFinal
+                    || captured.kind == GunVfxFireCritical || captured.kind == GunVfxFireOverride;
+                if (drained >= GunVfxEventsPerSample
+                    || (isFire && (deferFire || (fireCount > 0 && captured.kind != fireKind))))
+                {
+                    if (isFire) deferFire = true;
+                    secondaryGunVfxEvents.Enqueue(captured);
+                    continue;
+                }
+                drained++;
+                if (isFire) fireKind = captured.kind;
+                switch (captured.kind)
+                {
+                    case GunVfxFireNormal: fireCount++; break;
+                    case GunVfxFireFinal: fireCount++; final = true; break;
+                    case GunVfxFireCritical: fireCount++; critical = true; break;
+                    case GunVfxFireOverride: fireCount++; final = true; critical = true; break;
+                    case GunVfxReloadNormal: reloadCount++; break;
+                    case GunVfxReloadEmpty: reloadCount++; emptyReloadCount++; break;
+                }
+            }
+            if (fireCount > 0)
+            {
+                flags |= FlagFireCaptured;
+                if (final) flags |= FlagFinalPool;
+                if (critical) flags |= FlagCriticalPool;
+                int count = fireCount > GunVfxEventsPerSample ? GunVfxEventsPerSample : fireCount;
+                flags |= (byte)(((count - 1) & 3) << 6);
+                if (phase != PhaseReload)
+                {
+                    localSecondaryOperationId++;
+                    if (localSecondaryOperationId == 0) localSecondaryOperationId = 1;
+                }
+            }
+            if (reloadCount > 0 && emptyReloadCount == reloadCount) flags |= FlagEmptyReload;
+            return flags;
+        }
+
         // ---- capture side ----------------------------------------------------------------
 
         private void InstallGunPresentationHooks(Harmony harmony)
@@ -3569,19 +3641,34 @@ namespace EtgMultiplayer
             {
                 EtgMultiplayerPlugin plugin = Instance;
                 if (plugin == null || !plugin.sessionStarted || __instance == null || gunVfxSpawnScope != null) return;
+                if (!GameManager.HasInstance) return;
                 GameManager gm = GameManager.Instance;
                 PlayerController player = gm != null ? gm.PrimaryPlayer : null;
-                Gun gun = player != null ? player.CurrentGun : null;
-                if (gun == null) return;
-                byte kind = ClassifyGunVfxPool(gun, __instance);
-                if (kind == 0) return;
-                uint address = 0u;
-                if (kind == GunVfxFireOverride && !plugin.TryGunVfxOverrideAddress(gun, __instance, out address))
+                if (player == null) return;
+                Gun gun = player.CurrentGun;
+                if (gun != null)
                 {
-                    plugin.gunVfxDropped++;
-                    return;
+                    byte kind = ClassifyGunVfxPool(gun, __instance);
+                    if (kind != 0)
+                    {
+                        uint address = 0u;
+                        if (kind == GunVfxFireOverride && !plugin.TryGunVfxOverrideAddress(gun, __instance, out address))
+                        {
+                            plugin.gunVfxDropped++;
+                            return;
+                        }
+                        plugin.QueueGunVfxEvent(gun, kind, address);
+                        return;
+                    }
                 }
-                plugin.QueueGunVfxEvent(gun, kind, address);
+                Gun secondary = player.CurrentSecondaryGun;
+                if (secondary != null && !object.ReferenceEquals(secondary, gun))
+                {
+                    byte secondaryKind = ClassifyGunVfxPool(secondary, __instance);
+                    if (secondaryKind == 0) return;
+                    if (secondaryKind == GunVfxFireOverride) secondaryKind = GunVfxFireNormal;
+                    plugin.QueueSecondaryGunVfxEvent(secondary, secondaryKind);
+                }
             }
             catch (Exception) { }
         }
@@ -3714,6 +3801,19 @@ namespace EtgMultiplayer
                 gunVfxOverCap++;
             }
             gunVfxEvents.Enqueue(new GunVfxEvent { gun = gun, kind = kind, overrideAddress = overrideAddress });
+            gunVfxCaptured++;
+        }
+
+        private void QueueSecondaryGunVfxEvent(Gun gun, byte kind)
+        {
+            if (gun == null || kind == 0) return;
+            while (secondaryGunVfxEvents.Count >= GunVfxEventQueueCapacity)
+            {
+                secondaryGunVfxEvents.Dequeue();
+                gunVfxDropped++;
+                gunVfxOverCap++;
+            }
+            secondaryGunVfxEvents.Enqueue(new GunVfxEvent { gun = gun, kind = kind, overrideAddress = 0u });
             gunVfxCaptured++;
         }
 

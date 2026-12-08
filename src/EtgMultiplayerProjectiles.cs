@@ -2546,6 +2546,7 @@ namespace EtgMultiplayer
                 // (mapping and reflection projection), so retire that before native
                 // consumers see it and the new shot keeps its own initialization contract.
                 ForgetReusedProjectileIdentity(projectile, state.id);
+                CapturePooledVisualBaseline(projectile);
                 RememberBulletTemplate(state, prefab);
                 // Register before native initialization, so failure can retire the
                 // exact projection rather than leave an untracked dangerous object.
@@ -2730,7 +2731,11 @@ namespace EtgMultiplayer
                     // prepare 失败：不写永久墓碑/不 QueueContact/不登记租约（§19.3-F4/F3）；
                     // F4 隐藏项先恢复，半初始化对象按既有"原生状态未知"口径销毁、不归还池。
                     preparedProjectiles.Remove(state.id);
-                    preparedProjectileIds.Remove(state.projectile);
+                    if (!ReferenceEquals(state.projectile, null))
+                    {
+                        preparedProjectileIds.Remove(state.projectile);
+                        ForgetPooledProjectileState(state.projectile);
+                    }
                     AbandonPreparedHideState(state.id, state.projectile);
                     if (go != null) UnityEngine.Object.Destroy(go);
                     state.projectile = null;

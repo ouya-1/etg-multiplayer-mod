@@ -51,6 +51,7 @@ $projMembers = Extract-Members $projPath @(
 $poolMembers = Extract-Members $poolPath @(
     'pooledDisabledComponents', 'PooledCollisionIgnoreEntry', 'pooledCollisionIgnoreDeltas',
     'AddTrackedCollisionLayerIgnoreOverride', 'RestorePooledCollisionIgnoreDeltas',
+    'PooledVisualBaseline', 'pooledVisualBaselines', 'CapturePooledVisualBaseline', 'RestorePooledVisualBaseline',
     'BeginDisabledComponentTracking', 'RestoreReusedComponentState',
     'ForgetPooledProjectileState', 'ClearPooledProjectileState'
 )
@@ -141,10 +142,20 @@ public sealed class SpeculativeRigidbody : UnityEngine.MonoBehaviour
     }
 }
 
+public enum CoreDamageTypes { None = 0 }
+public sealed class tk2dBaseSprite
+{
+    public UnityEngine.Vector3 scale = new UnityEngine.Vector3(1f, 1f, 1f);
+    public bool FlipX;
+    public bool FlipY;
+}
 public sealed class Projectile : UnityEngine.MonoBehaviour
 {
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public bool collidesWithPlayer = true;
+    public bool IsReflectedBySword;
+    public CoreDamageTypes damageTypes;
+    public tk2dBaseSprite sprite = new tk2dBaseSprite();
     public event Action<Projectile> OnDestruction;
     public void UpdateCollisionMask() { }
     public void TriggerNativeDestruction()

@@ -1261,6 +1261,8 @@ namespace EtgMultiplayer
             {
                 CancelLocalClone();
                 peers.Clear();
+                foreach (int slot in new System.Collections.Generic.List<int>(remotePlayers.Keys)) RemoveRemotePlayer(slot);
+                ClearGhosts();
                 mySlot = 0;
                 hasRosterRevision = false;
                 sinceLastRx = PeerTimeout;

@@ -114,7 +114,8 @@ try {
         if (-not $NativeSourceDirectory) { throw 'ChargeMuzzle requires the external decompiled source directory.' }
         $names += @('WeaponFooterSize','WeaponFooterOffset','WeaponSecondaryBlockSize','WeaponSecondaryOffset',
             'WeaponMuzzleOverrideOffset','WeaponPhaseOffset','CaptureGunPoolCall','ClassifyGunVfxPool',
-            'GunVfxChargeMuzzlePool','GunVfxChargeModulePool','TryGunVfxOverrideAddress','GunVfxPoolConfigurationEqual')
+            'GunVfxChargeMuzzlePool','GunVfxChargeModulePool','TryGunVfxOverrideAddress','GunVfxPoolConfigurationEqual',
+            'secondaryGunVfxEvents','QueueSecondaryGunVfxEvent')
         $nativePieces = [Collections.Generic.List[string]]::new()
         foreach ($entry in @(@('Gun','HandleShootEffects'), @('Gun','HandleSpecificEndGunShoot'), @('ProjectileModule','GetChargeProjectile'))) {
             $nativePath = Join-Path $NativeSourceDirectory ($entry[0] + '.cs')
