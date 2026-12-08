@@ -11457,16 +11457,17 @@ namespace EtgMultiplayer
             if (effect != null)
             {
                 Projectile sourceProj = null;
-                if (direction == ClientBleedStatusTrapAction)
+                if (direction == ClientBleedStatusTrapAction && StaticReferenceManager.AllProjectiles != null)
                 {
-                    PlayerController primary = GameManager.HasInstance && GameManager.Instance != null
-                        ? GameManager.Instance.PrimaryPlayer : null;
-                    if (primary != null && primary.CurrentGun != null
-                        && primary.CurrentGun.DefaultModule != null
-                        && primary.CurrentGun.DefaultModule.projectiles != null
-                        && primary.CurrentGun.DefaultModule.projectiles.Count > 0)
+                    System.Collections.ObjectModel.ReadOnlyCollection<Projectile> allProj = StaticReferenceManager.AllProjectiles;
+                    for (int i = allProj.Count - 1; i >= 0; i--)
                     {
-                        sourceProj = primary.CurrentGun.DefaultModule.projectiles[0];
+                        Projectile candidate = allProj[i];
+                        if (candidate != null && candidate.Owner is PlayerController)
+                        {
+                            sourceProj = candidate;
+                            break;
+                        }
                     }
                 }
                 state.actor.ApplyEffect(effect, 1f, sourceProj);

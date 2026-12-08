@@ -126,9 +126,27 @@ namespace EtgMultiplayer
                         if (dropped != null) UnityEngine.Object.Destroy(dropped.gameObject);
                     }
                 }
+                Dictionary<int, int> preservedPassives = new Dictionary<int, int>();
+                if (player.passiveItems != null)
+                {
+                    for (int i = 0; i < player.passiveItems.Count; i++)
+                    {
+                        PassiveItem kept = player.passiveItems[i];
+                        if (kept == null) continue;
+                        int count;
+                        preservedPassives.TryGetValue(kept.PickupObjectId, out count);
+                        preservedPassives[kept.PickupObjectId] = count + 1;
+                    }
+                }
                 for (int i = 0; i < snap.passiveIds.Count; i++)
                 {
                     int id = snap.passiveIds[i];
+                    int skipCount;
+                    if (preservedPassives.TryGetValue(id, out skipCount) && skipCount > 0)
+                    {
+                        preservedPassives[id] = skipCount - 1;
+                        continue;
+                    }
                     PickupObject prefab = PickupObjectDatabase.GetById(id);
                     if (prefab != null) LootEngine.GivePrefabToPlayer(prefab.gameObject, player);
                 }
