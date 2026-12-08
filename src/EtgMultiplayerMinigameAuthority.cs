@@ -1342,7 +1342,22 @@ namespace EtgMultiplayer
                 if (active.Opponent.DroppedRewardIds != null)
                     active.Opponent.DroppedRewardIds.Clear();
             }
-            if (PunchoutTeardownMethod != null) PunchoutTeardownMethod.Invoke(active, null);
+            if (PunchoutTeardownMethod != null)
+            {
+                try
+                {
+                    PunchoutTeardownMethod.Invoke(active, null);
+                    return;
+                }
+                catch (Exception) { }
+            }
+            if (GameManager.HasInstance && GameManager.Instance != null)
+            {
+                PlayerController primary = GameManager.Instance.PrimaryPlayer;
+                if (primary != null) primary.ClearInputOverride("punchout");
+            }
+            if (active != null && active.gameObject != null)
+                UnityEngine.Object.Destroy(active.gameObject);
         }
 
         private void CaptureParallelLocalTeardown(PunchoutController instance)

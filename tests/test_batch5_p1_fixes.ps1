@@ -64,6 +64,7 @@ try {
         (Read-Member 'EtgMultiplayerTableRage.cs' 'tableChainOrigin'),
         (Read-Member 'EtgMultiplayerTableRage.cs' 'tableRageSource'),
         (Read-Member 'EtgMultiplayerTableRage.cs' 'InstallTableRageHooks'),
+        (Read-Member 'EtgMultiplayerTableRage.cs' 'TableDoEffectPrefix'),
         (Read-Member 'EtgMultiplayerTableRage.cs' 'TableRageSourcePrefix'),
         (Read-Member 'EtgMultiplayerTableRage.cs' 'TableRageSourceFinalizer'),
         (Read-Member 'EtgMultiplayerTableRage.cs' 'TableFlipOwnerPrefix'),
@@ -135,10 +136,8 @@ $case38Product
             EtgMultiplayerPlugin plugin = Instance = new EtgMultiplayerPlugin();
             Harmony harmony = new Harmony();
             plugin.InstallTableRageHooks(harmony);
-            chk(harmony.PatchLog.Contains("DoEffect:pre=TableFlipOwnerPrefix:fin=none"),
-                "DoEffect patched with stateless TableFlipOwnerPrefix (no dual-__state Finalizer conflict)");
-            chk(harmony.PatchLog.Contains("DoEffect:pre=TableRageSourcePrefix:fin=TableRageSourceFinalizer"),
-                "DoEffect retains TableRageSourcePrefix + TableRageSourceFinalizer");
+            chk(harmony.PatchLog.Contains("DoEffect:pre=TableDoEffectPrefix:fin=TableRageSourceFinalizer"),
+                "DoEffect patched with combined TableDoEffectPrefix + TableRageSourceFinalizer (single patch, preserves outer tableRageSource)");
             chk(harmony.PatchLog.Contains("DoEffectCompleted:pre=TableFlipOwnerPrefix:fin=none"),
                 "DoEffectCompleted patched with TableFlipOwnerPrefix (blocks money/rocket/flocking)");
             chk(harmony.PatchLog.Contains("HandleRageEffect:pre=TableRageEffectPrefix:fin=none"),
@@ -167,6 +166,13 @@ $case38Product
 
             plugin.localBinding = 999; // slot reused with new binding
             chk(!TableFlipOwnerPrefix(item, clientTable), "mismatched origin binding is rejected");
+
+            plugin.tableRageSource = hostTable;
+            FlippableCover nestedPrev;
+            chk(!TableDoEffectPrefix(item, clientTable, out nestedPrev), "nested non-owner DoEffect rejected");
+            TableRageSourceFinalizer(nestedPrev);
+            chk(ReferenceEquals(plugin.tableRageSource, hostTable), "rejected nested DoEffect preserves outer tableRageSource");
+            plugin.tableRageSource = null;
 
             plugin.sessionStarted = false;
             chk(TableFlipOwnerPrefix(item, unattributedTable), "offline mode passes through");

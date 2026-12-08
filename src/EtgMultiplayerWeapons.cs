@@ -2707,6 +2707,14 @@ namespace EtgMultiplayer
             remoteGunDescriptors.Clear();
             remoteWeaponDescriptorHeads.Clear();
             remoteGunOperations.Clear();
+            ClearLocalGunVfxQueues();
+        }
+
+        private void ClearLocalGunVfxQueues()
+        {
+            gunVfxEvents.Clear();
+            secondaryGunVfxEvents.Clear();
+            gunVfxOverrideAddress = 0u;
         }
 
         private void InvalidateGunVisualResources()

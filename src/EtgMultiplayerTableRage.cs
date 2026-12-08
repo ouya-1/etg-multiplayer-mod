@@ -23,9 +23,7 @@ namespace EtgMultiplayer
             if (doEffect != null)
             {
                 harmony.Patch(doEffect,
-                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TableFlipOwnerPrefix"));
-                harmony.Patch(doEffect,
-                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TableRageSourcePrefix"),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TableDoEffectPrefix"),
                     finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TableRageSourceFinalizer"));
             }
             MethodInfo doEffectCompleted = AccessTools.Method(typeof(TableFlipItem), "DoEffectCompleted");
@@ -73,6 +71,15 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null) plugin.tableChainOrigin = __state;
+        }
+
+        public static bool TableDoEffectPrefix(TableFlipItem __instance, FlippableCover obj, out FlippableCover __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            __state = plugin != null ? plugin.tableRageSource : null;
+            if (!TableFlipOwnerPrefix(__instance, obj)) return false;
+            if (plugin != null) plugin.tableRageSource = obj;
+            return true;
         }
 
         public static void TableRageSourcePrefix(FlippableCover obj, out FlippableCover __state)

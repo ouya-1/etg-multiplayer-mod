@@ -82,6 +82,7 @@ namespace EtgMultiplayer
         private void HandoffPersonalPause() { }
         private void ClearGhosts() { }
         private void ResetMidRunJoinState() { }
+        private void ResetMapTeleportPending() { }
         private readonly List<byte[]> sent = new List<byte[]>();
         private Guid wireSessionId, participantId, admissionAttemptId;
         private uint localOriginBinding;

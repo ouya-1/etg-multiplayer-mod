@@ -164,8 +164,9 @@ namespace EtgMultiplayer
         }
 
         // 在原生 PostEvent 之前跑。只接受宿主解析到"已联网敌人"的调用，其余原样放行。
-        public static void EnemyScriptAudioPrefix(object[] __args)
+        public static void EnemyScriptAudioPrefix(object[] __args, bool __runOriginal = true)
         {
+            if (!__runOriginal) return;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.enemyScriptAudioHookInstalled) return;
             if (authoredAudioNativePlaybackDepth != 0) return;

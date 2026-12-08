@@ -1217,6 +1217,7 @@ namespace EtgMultiplayer
             foreach (int slot in new System.Collections.Generic.List<int>(remotePlayers.Keys)) RemoveRemotePlayer(slot);
             ClearGhosts();
             ResetMidRunJoinState();
+            ResetMapTeleportPending();
             mySlot = 0;
             pendingEnemyHits.Clear();
             hasRosterRevision = false;
