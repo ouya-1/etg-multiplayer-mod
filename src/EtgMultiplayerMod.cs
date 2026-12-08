@@ -138,7 +138,8 @@ namespace EtgMultiplayer
         // 0.392.4 = #2197（12 项 P1）+#2200（11 项 P2）共 23 项联机稳定性/视觉同步/HUD 与收尾顺序修复，并通过隔离无头双端第一层实机战斗全验（compat 392 / wire 255 不变）。
         // 0.392.5 = #2202（2 项 P0 + 19 项 P1 + 复审与实机热修）+#2205（16 项 P2）共 37 项联机漏洞与体验修复，并通过隔离无头双端第一层实机战斗全验（compat 392 / wire 255 不变）。
         // 0.392.6 = #2208–#2220（7 批次修复 53 项高纯度联机缺陷）+#2222/#2224（合入后两轮对抗复审热修与加固），兼容代 392 / wire 255 不变，已完成双进程真实 EtG.exe 引擎内 9/9 专项与有窗口联机验证。
-        public const string PluginVersion = "0.392.6";
+        // 0.392.7 = #2226（PR #2227）5 项通用第三方 QoL Mod 兼容原语（个人暂停对称、镜头缩放租约与基线、队友栏停靠与视口坐标、消耗品拾取零 Transpiler、复活/切层 HUD 兜底），兼容代 392 / wire 255 不变，已完成 13 轮隔离双端实机与 4 轮多子 Agent 对抗审查。
+        public const string PluginVersion = "0.392.7";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -620,6 +621,9 @@ namespace EtgMultiplayer
         private ConfigEntry<KeyCode> cfgInviteKey;
         private ConfigEntry<bool> cfgDropInfoEnabled;
         private ConfigEntry<KeyCode> cfgDropInfoToggleKey;
+        private ConfigEntry<string> cfgTeamHudDock;
+        private ConfigEntry<float> cfgTeamHudOffsetX;
+        private ConfigEntry<float> cfgTeamHudOffsetY;
         private ConfigEntry<bool> cfgDebugMode;
         // V-1 遗留①：全帧序列采样开关（默认关）。见 `EtgMultiplayerProfiler` 的同名字段注释。
         private ConfigEntry<bool> cfgProfileFrameSeries;
@@ -1491,6 +1495,15 @@ namespace EtgMultiplayer
                 "Whether the left-side drop & NPC info panel is visible.");
             cfgDropInfoToggleKey = Config.Bind("UI", "DropInfoToggleKey", KeyCode.F8,
                 "Key to toggle the left-side drop & NPC info panel.");
+            cfgTeamHudDock = Config.Bind("UI", "TeamHudDock", "TopLeft",
+                new ConfigDescription("Corner where the co-op team status HUD docks (TopLeft, TopRight, BottomLeft, BottomRight).",
+                    new AcceptableValueList<string>("TopLeft", "TopRight", "BottomLeft", "BottomRight")));
+            cfgTeamHudOffsetX = Config.Bind("UI", "TeamHudOffsetX", 0f,
+                new ConfigDescription("Horizontal offset in 1080p reference pixels for the co-op team status HUD.",
+                    new AcceptableValueRange<float>(-1000f, 1000f)));
+            cfgTeamHudOffsetY = Config.Bind("UI", "TeamHudOffsetY", 0f,
+                new ConfigDescription("Vertical offset in 1080p reference pixels for the co-op team status HUD.",
+                    new AcceptableValueRange<float>(-1000f, 1000f)));
             cfgDebugFakeJoin = Config.Bind("Debug", "SteamBoardFakeJoin", false,
                 "单设备调试：主菜单 Steam 房间页用 F7/F8 增减假人格子，预览四格大厅填充效果（只改显示，不影响真实联机）。");
             cfgDebugForceTurbo = Config.Bind("Debug", "ForceTurbo", false,
@@ -2434,6 +2447,9 @@ namespace EtgMultiplayer
             workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             TickRocketSync(dt);
             ProfileCombatMark(CombatProfilePart.Rockets);
+            TickCameraZoomBaseline();
+            TickPersonalPauseCompat();
+            TickCoopUiRestore();
             TickBossSync(dt);
             TickBossDialogue();
             TickBossMusic();

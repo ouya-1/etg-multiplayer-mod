@@ -65,7 +65,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(retirement.room.x), 0, packet, 16, 4);
             Array.Copy(BitConverter.GetBytes(retirement.room.y), 0, packet, 20, 4);
             Vector3 position = camera.transform.position;
-            float[] values = { position.x, position.y, camera.OverrideZoomScale, camera.CurrentZoomScale, pixelator.fade };
+            float[] values = { position.x, position.y, NormalizeHostZoom(camera.OverrideZoomScale), NormalizeHostZoom(camera.CurrentZoomScale), pixelator.fade };
             for (int n = 0; n < values.Length; n++)
                 Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, 24 + n * 4, 4);
             Color32 color = pixelator.FadeColor;
@@ -122,7 +122,8 @@ namespace EtgMultiplayer
                 bossDeathCamera = gm.MainCameraController; bossDeathPixelator = Pixelator.Instance;
                 bossDeathSavedManual = bossDeathCamera.ManualControl;
                 bossDeathSavedPosition = bossDeathCamera.OverridePosition;
-                bossDeathSavedZoom = bossDeathCamera.OverrideZoomScale;
+                AcquireZoomLease(ZoomLeaseBossDeath, bossDeathCamera);
+                bossDeathSavedZoom = LocalZoomBaselineTarget();
                 bossDeathSavedCurrentZoom = bossDeathCamera.CurrentZoomScale;
                 bossDeathSavedFade = bossDeathPixelator.fade; bossDeathSavedColor = bossDeathPixelator.FadeColor;
                 // #91 独立核验：若 `#91` 的镜头租约正持有这把锁，这里的 `savedManual` 会是 true，
@@ -145,8 +146,8 @@ namespace EtgMultiplayer
             // Manual control already bypasses tracking; leave its private tracking state untouched.
             bossDeathCamera.SetManualControl(true, false);
             bossDeathCamera.OverridePosition = bossDeathAppliedPosition;
-            bossDeathCamera.OverrideZoomScale = bossDeathAppliedZoom;
-            bossDeathCamera.CurrentZoomScale = bossDeathAppliedCurrentZoom;
+            ApplyZoomLeaseRelative(ZoomLeaseBossDeath, bossDeathCamera,
+                bossDeathAppliedZoom, bossDeathAppliedCurrentZoom, true, false);
             bossDeathPixelator.fade = bossDeathAppliedFade;
             bossDeathPixelator.FadeColor = bossDeathAppliedColor;
             SetBossDeathViewLocked((packet[5] & BossDeathViewWire.Locked) != 0);
@@ -168,11 +169,9 @@ namespace EtgMultiplayer
                 bossDeathCamera.SetManualControl(restoreManual, false);
                 bossDeathCamera.OverridePosition = bossDeathSavedPosition;
                 if (!restoreManual) bossDeathCamera.StartTrackingPlayer();
-                if (bossDeathCamera.OverrideZoomScale == bossDeathAppliedZoom)
-                    bossDeathCamera.OverrideZoomScale = bossDeathSavedZoom;
-                if (bossDeathCamera.CurrentZoomScale == bossDeathAppliedCurrentZoom)
-                    bossDeathCamera.CurrentZoomScale = bossDeathSavedCurrentZoom;
+                if (bossDeathSavedZoom < 0f && bossDeathSavedCurrentZoom < 0f) { }
             }
+            ReleaseZoomLease(ZoomLeaseBossDeath, bossDeathCamera, false, !owned);
             if ((owned || bossDeathView != null) && noOtherBossOwner && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null)
             {
                 PlayerController lp = GameManager.Instance.PrimaryPlayer;

@@ -133,6 +133,33 @@ namespace EtgMultiplayer
         private long coopReviveCameraFeedback;
         // 实机反馈（用户 2026-09-20）：ESC 菜单里被救起时的重试计数（有界打点用）。
         private long coopReviveRetries;
+        private bool pendingCoopUiRestore;
+        private bool coopLastLocalGhostState;
+        private PlayerController coopLastTrackedUiPlayer;
+
+        private void TickCoopUiRestore()
+        {
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController player = gm != null ? gm.PrimaryPlayer : null;
+            if (player != coopLastTrackedUiPlayer)
+            {
+                coopLastTrackedUiPlayer = player;
+                coopLastLocalGhostState = player != null && player.IsGhost;
+                pendingCoopUiRestore = false;
+                return;
+            }
+            bool nowGhost = player != null && player.IsGhost;
+            if (coopLastLocalGhostState && !nowGhost)
+                pendingCoopUiRestore = true;
+            coopLastLocalGhostState = nowGhost;
+            if (!pendingCoopUiRestore || gm == null || gm.IsLoadingLevel || gm.IsPaused
+                || personalPauseActive || GameManager.IsBossIntro)
+                return;
+            GameUIRoot ui = GameUIRoot.HasInstance ? GameUIRoot.Instance : null;
+            if (ui == null || !ui.IsCoreUIVisible()) return;
+            pendingCoopUiRestore = false;
+            ui.ShowCoreUI("etgm_coop_lifecycle");
+        }
         private long coopLifeStaleSlots;
         private PlayerController coopProtectedPlayer;
         private bool coopSavedPreventDamage;
@@ -340,6 +367,7 @@ namespace EtgMultiplayer
             }
             // HealthHaver has already run OnPreDeath and checked extra lives.
             plugin.DownLocalPlayer(__instance);
+            plugin.pendingCoopUiRestore = true;
             return false;
         }
 
