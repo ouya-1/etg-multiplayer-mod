@@ -364,9 +364,9 @@ namespace EtgMultiplayer
             new ShrineRule(ShrineKind.Ammo, "Ammo", (int)ShrineCostKind.Money, AmmoBenefits,
                 false, true, false, false, false, true,
                 "清单 :714（全武器补弹 +3.5 curse）；ShrineBenefit.cs:73-108 AMMO_PERCENTAGE（appliesToAllGuns 分支）"),
-            new ShrineRule(ShrineKind.Blood, "Blood", (int)ShrineCostKind.Health, BloodBenefits,
-                true, true, false, false, true, false,
-                "清单 :716（−1 心、吸取回血、机器人付 2 护甲、两次解锁 Life Orb）；AdvancedShrineController.cs:196-206（TIMES_BLOOD_SHRINED + ITEMSPECIFIC_LIFE_ORB）"),
+            new ShrineRule(ShrineKind.Blood, "Blood", (int)ShrineCostKind.Stats, BloodBenefits,
+                false, true, false, false, true, false,
+                "清单 :716（−1 心容器、吸取回血、机器人付 2 护甲、两次解锁 Life Orb）；AdvancedShrineController.cs:196-206（TIMES_BLOOD_SHRINED + ITEMSPECIFIC_LIFE_ORB）"),
             new ShrineRule(ShrineKind.Cleanse, "Cleanse", (int)ShrineCostKind.MoneyPerCurse, CleanseBenefits,
                 true, true, false, false, false, false,
                 "清单 :718（每点 curse 收 5 shells、负 curse 反向付钱）；AdvancedShrineController.cs:432-438 显示、:475-478 门禁、:494-500 报价；ShrineCost.cs:80-81/140-142"),
@@ -382,9 +382,9 @@ namespace EtgMultiplayer
             new ShrineRule(ShrineKind.Junk, "Junk", (int)ShrineCostKind.SpecificItem, JunkBenefits,
                 true, true, false, false, false, false,
                 "清单 :726（Junk → 护甲；不收 Lies / Gold Junk / Ser Junkan）；AdvancedShrineController.cs:193-196（IsJunkShrine → ITEMSPECIFIC_SER_JUNKAN_UNLOCKED）"),
-            new ShrineRule(ShrineKind.Companion, "Companion", (int)ShrineCostKind.Health, CompanionBenefits,
-                true, true, false, false, true, true,
-                "清单 :720（−1 心或 2 护甲 → 随机随从、可多次、两次解锁 Turkey、Rainbow 给空）；ShrineBenefit.cs:159-180"),
+            new ShrineRule(ShrineKind.Companion, "Companion", (int)ShrineCostKind.Stats, CompanionBenefits,
+                false, true, false, false, true, true,
+                "清单 :720（−1 心容器或 2 护甲 → 随机随从、一次性、两次解锁 Turkey、Rainbow 给空）；ShrineBenefit.cs:159-180"),
             new ShrineRule(ShrineKind.Glass, "Glass", (int)ShrineCostKind.SpecificItem, ChestBenefits,
                 false, true, false, false, false, false,
                 "清单 :724（给 3 个玻璃 Guon、首次使用解锁）；AdvancedShrineController.cs:197-202（IsGlassShrine → ITEMSPECIFIC_GLASS_SHRINE + 碎裂音效）"),
@@ -436,6 +436,9 @@ namespace EtgMultiplayer
             if (m.rng) return ShrineKind.Dice;
             if (m.blood) return ShrineKind.Blood;
             if (m.cleanse) return ShrineKind.Cleanse;
+            // 原版 Shrine_Companion 预制体自带 IsJunkShrine=true（用于解锁 Ser Junkan），
+            // 必须先按 COMPANION 收益识别，避免误判为垃圾祭坛（#2236）。
+            if (m.hasCompanionBenefit) return ShrineKind.Companion;
             if (m.junk) return ShrineKind.Junk;
             if (m.glass) return ShrineKind.Glass;
             if (m.hero) return ShrineKind.Hero;
@@ -444,7 +447,6 @@ namespace EtgMultiplayer
             {
                 // 无门禁位的 AdvancedShrineController：靠 cost/benefit 组合区分
                 // （清单 :714/:728/:730/:714 各自的"用什么换什么"）。
-                if (m.hasCompanionBenefit) return ShrineKind.Companion;
                 if (m.costIsCurrentGun && m.benefitIsHealth) return ShrineKind.Peace;
                 if (m.incrementMoneyCost && m.benefitIsStats) return ShrineKind.YV;
                 if (m.costIsHealthStat && m.benefitIsStats && m.benefitIsCurse) return ShrineKind.FallenAngel;
