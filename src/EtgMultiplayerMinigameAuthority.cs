@@ -757,9 +757,11 @@ namespace EtgMultiplayer
             minigameView.cameraOwned = false;
             CameraController camera = GameManager.HasInstance && GameManager.Instance != null
                 ? GameManager.Instance.MainCameraController : null;
-            if (camera == null) return;
-            camera.SetManualControl(false, false);
-            camera.LockToRoom = false;
+            if (camera != null)
+            {
+                camera.SetManualControl(false, false);
+                camera.LockToRoom = false;
+            }
             ReleaseZoomLease(ZoomLeaseMinigame, camera, true, false);
         }
 

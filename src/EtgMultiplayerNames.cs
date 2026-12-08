@@ -323,10 +323,10 @@ namespace EtgMultiplayer
                 Camera camera = gm.MainCameraController != null ? gm.MainCameraController.Camera : null;
                 Vector2 screen;
                 if (!WorldToHud(camera, there, out screen)) continue;
-                Rect pixels = camera.pixelRect;
+                Rect hudRect = CameraHudRect(camera);
                 float tipScale = HudScale();
                 Rect label, progress, hint;
-                CoopHudRects(screen, pixels, tipScale, out label, out progress, out hint);
+                CoopHudRects(screen, hudRect, tipScale, out label, out progress, out hint);
                 UiSkin.DrawTip(hint, MenuText("Hold interact to revive", "长按交互键救援"),
                     Mathf.Max(12, Mathf.RoundToInt(12f * tipScale)));
             }

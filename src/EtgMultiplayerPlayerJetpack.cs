@@ -13,6 +13,7 @@ namespace EtgMultiplayer
         private uint jetpackSequence, jetpackLastInstance;
         private float jetpackNextSample;
         private bool jetpackSent;
+        private int jetpackAbsentRepeats;
         private GameObject jetpackSourceRoot, jetpackTemplate;
         private tk2dSprite[] jetpackSourceSprites;
         private tk2dSpriteAnimator[] jetpackSourceAnimators;
@@ -53,12 +54,30 @@ namespace EtgMultiplayer
         private void SamplePlayerJetpack(PlayerController owner)
         {
             if (owner == null) return;
-            PlayerJetpackWire.Frame frame = CapturePlayerJetpack(owner);
+            JetpackItem activeJetpack = FindActiveJetpack(owner);
+            if (activeJetpack == null && !jetpackSent) return;
+            float now = Time.unscaledTime;
+            if ((activeJetpack != null) == (jetpackLastInstance != 0) && now < jetpackNextSample) return;
+            PlayerJetpackWire.Frame frame = activeJetpack != null
+                ? CapturePlayerJetpack(owner, activeJetpack) : new PlayerJetpackWire.Frame();
             if (frame.Instance == 0 && !jetpackSent) return;
-            if (frame.Instance == jetpackLastInstance && Time.unscaledTime < jetpackNextSample) return;
+            if (frame.Instance == jetpackLastInstance && now < jetpackNextSample) return;
+            bool wasPresent = jetpackLastInstance != 0;
             jetpackLastInstance = frame.Instance;
-            jetpackSent = true;
-            jetpackNextSample = Time.unscaledTime + (frame.Instance != 0 ? ProjectileSnapshotInterval : GameplayHeartbeatInterval);
+            if (frame.Instance != 0)
+            {
+                jetpackSent = true;
+                jetpackAbsentRepeats = 0;
+                jetpackNextSample = now + ProjectileSnapshotInterval;
+            }
+            else
+            {
+                if (wasPresent || jetpackAbsentRepeats <= 0)
+                    jetpackAbsentRepeats = 3;
+                jetpackAbsentRepeats--;
+                jetpackSent = jetpackAbsentRepeats > 0;
+                jetpackNextSample = now + GameplayHeartbeatInterval;
+            }
             frame.Slot = IsClient ? mySlot : (byte)0;
             frame.Sequence = ++jetpackSequence;
             frame.SourceTick = unchecked((uint)Environment.TickCount);
@@ -66,16 +85,21 @@ namespace EtgMultiplayer
             if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
         }
 
-        private PlayerJetpackWire.Frame CapturePlayerJetpack(PlayerController owner)
+        private static JetpackItem FindActiveJetpack(PlayerController owner)
         {
-            GameObject root = null;
-            foreach (PlayerItem active in owner.activeItems)
+            if (owner == null || owner.activeItems == null) return null;
+            for (int i = 0; i < owner.activeItems.Count; i++)
             {
-                JetpackItem item = active as JetpackItem;
-                if (item == null || item.PickupObjectId != PlayerJetpackWire.ItemId || !item.IsCurrentlyActive) continue;
-                root = (GameObject)jetpackInstanceField.GetValue(item);
-                if (root != null) break;
+                JetpackItem item = owner.activeItems[i] as JetpackItem;
+                if (item != null && item.PickupObjectId == PlayerJetpackWire.ItemId && item.IsCurrentlyActive)
+                    return item;
             }
+            return null;
+        }
+
+        private PlayerJetpackWire.Frame CapturePlayerJetpack(PlayerController owner, JetpackItem item)
+        {
+            GameObject root = item != null ? (GameObject)jetpackInstanceField.GetValue(item) : null;
             if (root == null)
             {
                 jetpackSourceRoot = null;
@@ -191,6 +215,7 @@ namespace EtgMultiplayer
             for (int slot = 0; slot < jetpackViews.Length; slot++) ClearPlayerJetpackSlot(slot);
             jetpackSourceRoot = null; jetpackSourceSprites = null; jetpackSourceAnimators = null;
             jetpackNextSample = 0f; jetpackLastInstance = 0; jetpackSent = false;
+            jetpackAbsentRepeats = 0;
         }
     }
 }

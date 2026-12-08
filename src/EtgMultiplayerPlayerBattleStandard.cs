@@ -13,6 +13,7 @@ namespace EtgMultiplayer
         private uint battleStandardSequence;
         private float battleStandardNextSample;
         private bool battleStandardWasPresent, battleStandardSent;
+        private int battleStandardAbsentRepeats;
         private tk2dSprite battleStandardTemplate;
 
         private sealed class BattleStandardView
@@ -35,13 +36,31 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance != GameManager.Instance.PrimaryPlayer
                 || !plugin.LocalVitalsReady()) return;
-            PlayerBattleStandardWire.Frame frame = CapturePlayerBattleStandard(__instance);
+            BattleStandardItem held = FindHeldBattleStandard(__instance);
+            if (held == null && !plugin.battleStandardSent) return;
+            float now = Time.unscaledTime;
+            if ((held != null) == plugin.battleStandardWasPresent && now < plugin.battleStandardNextSample) return;
+            PlayerBattleStandardWire.Frame frame = held != null
+                ? CapturePlayerBattleStandard(__instance, held) : new PlayerBattleStandardWire.Frame();
             bool present = (frame.Flags & PlayerBattleStandardWire.Present) != 0;
             if (!present && !plugin.battleStandardSent) return;
-            if (present == plugin.battleStandardWasPresent && Time.unscaledTime < plugin.battleStandardNextSample) return;
+            if (present == plugin.battleStandardWasPresent && now < plugin.battleStandardNextSample) return;
+            bool wasPresent = plugin.battleStandardWasPresent;
             plugin.battleStandardWasPresent = present;
-            plugin.battleStandardSent = true;
-            plugin.battleStandardNextSample = Time.unscaledTime + (present ? ProjectileSnapshotInterval : GameplayHeartbeatInterval);
+            if (present)
+            {
+                plugin.battleStandardSent = true;
+                plugin.battleStandardAbsentRepeats = 0;
+                plugin.battleStandardNextSample = now + ProjectileSnapshotInterval;
+            }
+            else
+            {
+                if (wasPresent || plugin.battleStandardAbsentRepeats <= 0)
+                    plugin.battleStandardAbsentRepeats = 3;
+                plugin.battleStandardAbsentRepeats--;
+                plugin.battleStandardSent = plugin.battleStandardAbsentRepeats > 0;
+                plugin.battleStandardNextSample = now + GameplayHeartbeatInterval;
+            }
             frame.Slot = plugin.IsClient ? plugin.mySlot : (byte)0;
             frame.Sequence = ++plugin.battleStandardSequence;
             frame.SourceTick = unchecked((uint)Environment.TickCount);
@@ -49,15 +68,24 @@ namespace EtgMultiplayer
             if (plugin.IsClient) plugin.SendWorldPacket(packet, plugin.manualPeer); else plugin.BroadcastWorldPacket(packet);
         }
 
-        private static PlayerBattleStandardWire.Frame CapturePlayerBattleStandard(PlayerController owner)
+        private static BattleStandardItem FindHeldBattleStandard(PlayerController owner)
         {
-            foreach (PassiveItem passive in owner.passiveItems)
+            if (owner == null || owner.passiveItems == null) return null;
+            for (int i = 0; i < owner.passiveItems.Count; i++)
             {
-                BattleStandardItem item = passive as BattleStandardItem;
-                if (item == null || item.PickupObjectId != PlayerBattleStandardWire.ItemId) continue;
+                BattleStandardItem item = owner.passiveItems[i] as BattleStandardItem;
+                if (item != null && item.PickupObjectId == PlayerBattleStandardWire.ItemId) return item;
+            }
+            return null;
+        }
+
+        private static PlayerBattleStandardWire.Frame CapturePlayerBattleStandard(PlayerController owner, BattleStandardItem item)
+        {
+            if (item != null)
+            {
                 GameObject root = (GameObject)battleStandardRootField.GetValue(item);
                 tk2dSprite sprite = (tk2dSprite)battleStandardSpriteField.GetValue(item);
-                if (root == null || sprite == null) continue;
+                if (root == null || sprite == null) return new PlayerBattleStandardWire.Frame();
                 Transform parent = root.transform.parent;
                 Vector3 scale = sprite.transform.lossyScale, parentScale = parent == null ? Vector3.one : parent.lossyScale;
                 Vector3 bodyDelta = sprite.transform.position - owner.sprite.transform.position;
@@ -149,6 +177,7 @@ namespace EtgMultiplayer
             for (int slot = 0; slot < battleStandardViews.Length; slot++) ClearPlayerBattleStandardSlot(slot);
             battleStandardNextSample = 0f;
             battleStandardWasPresent = false; battleStandardSent = false;
+            battleStandardAbsentRepeats = 0;
         }
     }
 }

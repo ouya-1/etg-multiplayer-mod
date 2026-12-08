@@ -15,6 +15,7 @@ namespace EtgMultiplayer
             internal Light Light;
             internal GunLightWire.Frame Frame;
             internal float NextSample;
+            internal int AbsentRepeatsRemaining;
         }
 
         private sealed class GunLightView
@@ -46,24 +47,44 @@ namespace EtgMultiplayer
 
         private void SampleGunLight(PlayerController owner)
         {
+            float now = Time.unscaledTime;
             for (int hand = 0; hand < 2; hand++)
             {
-                Gun gun = owner == null ? null : hand == 0 ? owner.CurrentGun : owner.CurrentSecondaryGun;
-                GunLightWire.Frame frame = CaptureGunLight(owner, gun, hand != 0);
                 GunLightSource source = gunLightSources[hand];
+                Gun gun = owner == null ? null : hand == 0 ? owner.CurrentGun : owner.CurrentSecondaryGun;
+                Light light = gun != null ? gun.light : null;
+                bool hasLight = light != null && gun.transform.IsChildOf(owner.transform);
+                if (!hasLight && !source.Sent) continue;
+                if (source.Sent && source.Light == light && source.Frame.EquipmentRevision == localEquipmentRevision
+                    && now < source.NextSample) continue;
+                GunLightWire.Frame frame = CaptureGunLight(owner, gun, hand != 0);
                 bool present = (frame.Flags & GunLightWire.Present) != 0;
                 if (!present && !source.Sent) continue;
-                Light light = present ? gun.light : null;
-                bool changed = !source.Sent || source.Light != light || source.Frame.Flags != frame.Flags
+                bool wasPresent = (source.Frame.Flags & GunLightWire.Present) != 0;
+                Light resolvedLight = present ? light : null;
+                bool changed = !source.Sent || source.Light != resolvedLight || source.Frame.Flags != frame.Flags
                     || source.Frame.GunId != frame.GunId || source.Frame.EquipmentRevision != frame.EquipmentRevision;
-                if (!changed && Time.unscaledTime < source.NextSample) continue;
+                if (!changed && now < source.NextSample) continue;
                 frame.Slot = IsClient ? mySlot : (byte)0;
                 frame.Sequence = ++gunLightSequence;
                 frame.SourceTick = unchecked((uint)Environment.TickCount);
                 byte[] packet = GunLightWire.Encode(frame, ProtocolRevision);
                 if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
-                source.Sent = true; source.Light = light; source.Frame = frame;
-                source.NextSample = Time.unscaledTime + (present ? ProjectileSnapshotInterval : GameplayHeartbeatInterval);
+                source.Light = resolvedLight; source.Frame = frame;
+                if (present)
+                {
+                    source.Sent = true;
+                    source.AbsentRepeatsRemaining = 0;
+                    source.NextSample = now + ProjectileSnapshotInterval;
+                }
+                else
+                {
+                    if (wasPresent || source.AbsentRepeatsRemaining <= 0)
+                        source.AbsentRepeatsRemaining = 3;
+                    source.AbsentRepeatsRemaining--;
+                    source.Sent = source.AbsentRepeatsRemaining > 0;
+                    source.NextSample = now + GameplayHeartbeatInterval;
+                }
             }
         }
 
@@ -170,7 +191,8 @@ namespace EtgMultiplayer
             for (int slot = 0; slot <= MaxPeers; slot++) ClearGunLightSlot(slot);
             foreach (GunLightSource source in gunLightSources)
             {
-                source.Sent = false; source.Light = null; source.Frame = new GunLightWire.Frame(); source.NextSample = 0f;
+                source.Sent = false; source.Light = null; source.Frame = new GunLightWire.Frame();
+                source.NextSample = 0f; source.AbsentRepeatsRemaining = 0;
             }
         }
     }

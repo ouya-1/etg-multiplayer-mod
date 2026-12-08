@@ -6616,6 +6616,7 @@ namespace EtgMultiplayer
             // scoped the same way.
             evictedEnemyTombstoneCount = 0;
             exactDeadEnemyIds.Clear();
+            deadEnemyGuids.Clear();
             silentRetiredEnemyIds.Clear();
             companionAdmissionGeneration++;
             ClearDeathFx();

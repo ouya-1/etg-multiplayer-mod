@@ -327,6 +327,7 @@ namespace EtgMultiplayer
         private bool masteryHiddenFloorTransitionTriggered;
         private readonly float[] abbeyRemoteDwell = new float[MaxPeers + 1];
         private readonly float[] secretStairsRemoteDwell = new float[MaxPeers + 1];
+        private readonly float[] sellPitRemoteDwell = new float[MaxPeers + 1];
         private const byte FireplaceExtinguishTrapAction = 0xFE;
         private readonly Dictionary<int, float> fireplaceExtinguishRequestAt = new Dictionary<int, float>();
         private const byte ChestFuseExtinguishTrapAction = 0xFD;
@@ -2144,6 +2145,7 @@ namespace EtgMultiplayer
             {
                 abbeyRemoteDwell[i] = 0f;
                 secretStairsRemoteDwell[i] = 0f;
+                sellPitRemoteDwell[i] = 0f;
             }
         }
 
@@ -2557,6 +2559,7 @@ namespace EtgMultiplayer
                 hiddenFloorHadLivingRemote = false;
                 Array.Clear(abbeyRemoteDwell, 0, abbeyRemoteDwell.Length);
                 Array.Clear(secretStairsRemoteDwell, 0, secretStairsRemoteDwell.Length);
+                Array.Clear(sellPitRemoteDwell, 0, sellPitRemoteDwell.Length);
             }
         }
 
@@ -2811,19 +2814,30 @@ namespace EtgMultiplayer
                     for (int slot = 1; slot <= MaxPeers; slot++)
                     {
                         Peer remote;
-                        if (!TryLivingRemotePos(slot, out remote)) continue;
+                        if (!TryLivingRemotePos(slot, out remote))
+                        {
+                            sellPitRemoteDwell[slot] = 0f;
+                            continue;
+                        }
                         PlayerVitals vitals;
                         bool falling = playerVitals.TryGetValue(slot, out vitals) && vitals != null && (vitals.flags & 2) != 0;
                         if (MasteryHiddenFloorRules.ShouldTriggerRemotePitEntry(
                             canTrigger, exploded && grateBroken, true, true, false,
                             remote.netPos.x, remote.netPos.y, minX, maxX, minY, maxY))
                         {
+                            if (!falling)
+                            {
+                                sellPitRemoteDwell[slot] += Time.unscaledDeltaTime;
+                                if (sellPitRemoteDwell[slot] < 2.0f) continue;
+                            }
+                            sellPitRemoteDwell[slot] = 0f;
                             masteryHiddenFloorTransitionTriggered = true;
                             Pixelator.Instance.FadeToBlack(0.5f, false, 0.5f);
                             gm.DelayedLoadCustomLevel(0.5f, "tt_nakatomi");
                             LogBoth("REMOTE-HIDDEN-ENTRY RnGDept triggered by slot=" + slot + " falling=" + falling);
                             return;
                         }
+                        sellPitRemoteDwell[slot] = 0f;
                     }
                 }
             }
@@ -2867,7 +2881,9 @@ namespace EtgMultiplayer
 
         private bool TryLivingRemotePos(int slot, out Peer remote)
         {
-            if (!remotePlayers.TryGetValue(slot, out remote) || remote == null || !remote.hasPos || remote.floor != hostFloorCounter)
+            if (!remotePlayers.TryGetValue(slot, out remote) || remote == null || !remote.hasPos
+                || remote.floor != hostFloorCounter || remote.lastRx >= PeerTimeout
+                || Time.unscaledTime - remote.lastPacketTime > 1.5f)
             {
                 remote = null;
                 return false;
@@ -3834,11 +3850,16 @@ namespace EtgMultiplayer
             }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController opener = gm != null ? gm.PrimaryPlayer : null;
+            if (gm != null && gm.Dungeon != null && gm.Dungeon.data != null)
+                __instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(best, gm.Dungeon), best.transform);
+            if (best.ChestSprite == null && MasteryMirrorStartMethod != null)
+            {
+                try { MasteryMirrorStartMethod.Invoke(best, null); }
+                catch (Exception e) { __instance.LogBoth("Mirror start wake failed: " + e.Message); }
+            }
             RoomHandler mirrorRoom = best.GetAbsoluteParentRoom();
             if (opener != null && best.ChestSprite != null && (mirrorRoom == null || mirrorRoom.IsRegistered(best)))
             {
-                if (gm.Dungeon != null && gm.Dungeon.data != null)
-                    __instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(best, gm.Dungeon), best.transform);
                 __instance.remoteClientMirrorShatters.Add(best);
                 try { best.Interact(opener); }
                 catch (Exception e)

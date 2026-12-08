@@ -402,6 +402,7 @@ namespace EtgMultiplayer
             finally { clientRecoveryCompletionActive = false; }
             if (completion != null && completion.completed)
             {
+                if (steamLobby != null) steamLobby.NoteBaselineInstalled();
                 PersistClientRecovery();
                 LogBoth("Client recovery acknowledged; original slot " + mySlot + " is playable.");
             }

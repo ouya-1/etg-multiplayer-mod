@@ -2417,7 +2417,8 @@ namespace EtgMultiplayer
 
         private void DestroyUnsettledHostReflection(Projectile projectile)
         {
-            projectile.OnDestruction -= OnNetworkProjectileDestroyed;
+            if (cachedOnNetworkProjectileDestroyed != null)
+                projectile.OnDestruction -= cachedOnNetworkProjectileDestroyed;
             watchedProjectiles.Remove(projectile);
             hostProjectileIds.Remove(projectile);
             projectile.DieInAir(false, false, false, true);

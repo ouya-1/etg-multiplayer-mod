@@ -40,7 +40,8 @@ namespace EtgMultiplayer
             new InteractableInfoEntry { key = "shrine_blank", title = "空响弹祭坛", titleEn = "Blank Shrine", category = "祭坛", categoryEn = "Shrine", summary = "在祭坛附近使用空响弹，有概率直接召唤一个奖励宝箱。", summaryEn = "Trigger a Blank nearby for a chance to spawn a bonus chest." },
             new InteractableInfoEntry { key = "shrine_challenge", title = "战斗祭坛（挑战神龛）", titleEn = "Challenge Shrine", category = "祭坛", categoryEn = "Shrine", summary = "祈祷后会封锁房间并刷新 3 波敌人，全部击败后奖励 1 个宝箱。", summaryEn = "Locks the room for 3 enemy waves; clearing them spawns a reward chest." },
             new InteractableInfoEntry { key = "shrine_beholster", title = "眼魔祭坛（Beholster）", titleEn = "Beholster Shrine", category = "祭坛", categoryEn = "Shrine", summary = "跨局依次上交 6 把特定眼魔枪械，集齐后可一次免费领取全部 6 把并触发强力协同。", summaryEn = "Feed all 6 Beholster guns across runs to summon them all at once with their synergy." },
-            new InteractableInfoEntry { key = "shrine_altgun", title = "武器外观祭坛", titleEn = "Alternate Gun Shrine", category = "祭坛", categoryEn = "Shrine", summary = "在裂隙切换当前角色初始武器的特殊外观皮肤。", summaryEn = "Switches your character's starter gun alternate skin in the Breach." }
+            new InteractableInfoEntry { key = "shrine_altgun", title = "武器外观祭坛", titleEn = "Alternate Gun Shrine", category = "祭坛", categoryEn = "Shrine", summary = "在裂隙切换当前角色初始武器的特殊外观皮肤。", summaryEn = "Switches your character's starter gun alternate skin in the Breach." },
+            new InteractableInfoEntry { key = "shrine_simple", title = "通用祭坛", titleEn = "Shrine", category = "祭坛", categoryEn = "Shrine", summary = "祈祷可触发该祭坛的一次性效果（如回复、属性加成或净化等）。", summaryEn = "Praying triggers this shrine's one-time effect (such as healing, stat bonuses, or cleansing)." }
         };
 
         private int interactableInfoLastId;
@@ -220,6 +221,7 @@ namespace EtgMultiplayer
                 case ShrineKind.FallenAngel: return "shrine_angel";
                 case ShrineKind.AlternateGun: return "shrine_altgun";
                 case ShrineKind.Beholster: return "shrine_beholster";
+                case ShrineKind.Simple: return "shrine_simple";
                 default: return null;
             }
         }
@@ -340,7 +342,9 @@ namespace EtgMultiplayer
             }
             for (int i = 0; i < KnownInteractableInfos.Length; i++)
             {
-                if (normalized.Contains(KnownInteractableInfos[i].key))
+                string key = KnownInteractableInfos[i].key;
+                if (key == "shrine_simple") continue;
+                if (normalized.Contains(key.Replace("_", "")))
                 {
                     FillKnownInteractableEntry(KnownInteractableInfos[i], out title, out category, out summary);
                     return;

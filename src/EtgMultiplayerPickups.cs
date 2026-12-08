@@ -667,6 +667,8 @@ namespace EtgMultiplayer
                 // Native coin collisions latch before Pickup; this prefix can skip the coin prefix.
                 CurrencyPickup coin = pickup as CurrencyPickup;
                 if (coin != null) ResetCoinPickupLatch(coin);
+                KeyBulletPickup key = pickup as KeyBulletPickup;
+                if (key != null && key.IsRatKey && KeyPickedUpField != null) KeyPickedUpField.SetValue(key, false);
                 return false;
             }
             NpcPersonalRewardSource personalSource = NpcPersonalSource(pickup);

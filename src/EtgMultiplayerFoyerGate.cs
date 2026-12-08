@@ -37,7 +37,9 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             GameManager gm = GameManager.Instance;
             if (plugin == null || gm == null || (!plugin.hosting && !plugin.IsClient)
-                || (!gm.IsFoyer && !gm.IsLoadingLevel) || !IsMainFoyerDoor(__instance)) return true;
+                || (!gm.IsFoyer && !gm.IsLoadingLevel) || __instance == null) return true;
+            if (__instance.LoadsCustomLevel) return false;
+            if (!IsMainFoyerDoor(__instance)) return true;
             plugin.foyerPartyDoor = __instance;
             // Native OnTriggered sets NoInput and schedules a local-only load.
             // The roster gate owns this transition on both host and clients.
