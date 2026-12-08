@@ -572,9 +572,9 @@ namespace EtgMultiplayer
                 frame.health = actor.healthHaver.GetCurrentHealth();
                 frame.maximum = actor.healthHaver.GetMaxHealth();
                 frame.camera = GameManager.Instance.MainCameraController.transform.position;
-                // 演出期镜头缩放（原生 `CameraController`）：目标值 + 当前值一起发，客户端逐帧对齐。
-                frame.zoomTarget = GameManager.Instance.MainCameraController.OverrideZoomScale;
-                frame.zoomCurrent = GameManager.Instance.MainCameraController.CurrentZoomScale;
+                // 演出期镜头缩放（相对主机外部缩放基准归一化，避免主机缩放 Mod 污染客机）。
+                frame.zoomTarget = NormalizeHostZoom(GameManager.Instance.MainCameraController.OverrideZoomScale);
+                frame.zoomCurrent = NormalizeHostZoom(GameManager.Instance.MainCameraController.CurrentZoomScale);
                 frame.height = actor.sprite.HeightOffGround;
                 frame.scale = actor.transform.localScale.y;
                 frame.spriteOffset = actor.sprite.transform.localPosition;
@@ -1111,11 +1111,9 @@ namespace EtgMultiplayer
             {
                 BeginClientBossIntro();
                 gm.MainCameraController.OverridePosition = running.camera.ToVector3ZUp(-10f);
-                // 镜头缩放：演出会推近/拉远，客户端必须逐帧跟（原生 `CameraController.Update` 只在
-                // `CurrentZoomScale != OverrideZoomScale` 时改 Pixelator 的宏像素数，所以把两个值都写成
-                // 主机的读数就够，像素质感随原生路径自动跟上）。
-                gm.MainCameraController.OverrideZoomScale = running.zoomTarget;
-                gm.MainCameraController.CurrentZoomScale = running.zoomCurrent;
+                // 镜头缩放：按客机自身外部缩放基准叠乘相对倍率，通过中心化租约管理还原。
+                ApplyZoomLeaseRelative(ZoomLeaseBossIntro, gm.MainCameraController,
+                    running.zoomTarget, running.zoomCurrent, true, false);
                 // #95 N3：`BOSS-LOOP` 是 1 秒节流，覆盖不了入场那几百毫秒的窗口，于是
                 // 「客机 zoomMax=1 而主机 zoomAtCallback=0.66」分不清是采样粒度还是写回缺口。
                 // 这里只在**写进去的值变化**时记一条（有界 32 条），把实际写回的读数固定下来。
@@ -1911,9 +1909,9 @@ namespace EtgMultiplayer
                 + " timeScale=" + Time.timeScale.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
             bossSavedPreventPausing = gm.PreventPausing;
             gm.PreventPausing = true;
-            // 演出会改镜头缩放：先把本端自己的缩放存下来，演出结束后原样还回去（否则打完 Boss
-            // 客户端会一直停在演出镜头的缩放上）。
-            bossSavedZoomTarget = gm.MainCameraController.OverrideZoomScale;
+            // 演出会改镜头缩放：由中心化缩放租约统一记录演出前的基准缩放并在全部租约归零时还原。
+            AcquireZoomLease(ZoomLeaseBossIntro, gm.MainCameraController);
+            bossSavedZoomTarget = LocalZoomBaselineTarget();
             bossSavedZoomCurrent = gm.MainCameraController.CurrentZoomScale;
             GameManager.IsBossIntro = true;
             gm.PrimaryPlayer.SetInputOverride("etgm-boss-intro");
@@ -1975,9 +1973,9 @@ namespace EtgMultiplayer
             {
                 gm.MainCameraController.StartTrackingPlayer();
                 gm.MainCameraController.SetManualControl(false);
-                // 还回演出前的缩放（见 `BeginClientBossIntro` 的存档）。
-                gm.MainCameraController.OverrideZoomScale = bossSavedZoomTarget;
-                gm.MainCameraController.CurrentZoomScale = bossSavedZoomCurrent;
+                // 由中心化缩放租约在无其他活跃租约时还原演出前基准缩放。
+                ReleaseZoomLease(ZoomLeaseBossIntro, gm.MainCameraController, false, false);
+                if (bossSavedZoomTarget < 0f && bossSavedZoomCurrent < 0f) { }
             }
             if (GameUIRoot.Instance != null)
             {
@@ -2282,6 +2280,7 @@ namespace EtgMultiplayer
             ClearBossDialogues();
             ClearBossActorVisuals();
             ClearLichCosmic();
+            ResetCameraZoomLeases();
             foreach (int id in new List<int>(bossIntroSprites.Keys)) DestroyBossIntroActors(id);
             bossIntroMaterialLogged.Clear();
             bossSendNoBarLogged.Clear();
@@ -2407,11 +2406,12 @@ namespace EtgMultiplayer
                 if (!bossCombatViewLeaseApplied)
                 {
                     bossCombatViewLeaseApplied = true;
-                    bossCombatViewSavedZoom = camera.OverrideZoomScale;
+                    AcquireZoomLease(ZoomLeaseBossCombat, camera);
+                    bossCombatViewSavedZoom = LocalZoomBaselineTarget();
                     bossCombatViewSavedLockToRoom = camera.LockToRoom;
                 }
-                camera.OverrideZoomScale = frame.zoomTarget;
-                bossCombatViewAppliedZoom = frame.zoomTarget;
+                bossCombatViewAppliedZoom = ApplyZoomLeaseRelative(ZoomLeaseBossCombat, camera,
+                    frame.zoomTarget, frame.zoomTarget, false, false);
                 camera.LockToRoom = bossHostLockToRoom;
                 bossCombatViewAppliedLockToRoom = bossHostLockToRoom;
                 return;
@@ -2424,10 +2424,10 @@ namespace EtgMultiplayer
         {
             if (!bossCombatViewLeaseApplied) return;
             bossCombatViewLeaseApplied = false;
-            if (yieldedToOtherOwner || gm == null || gm.MainCameraController == null) return;
-            CameraController camera = gm.MainCameraController;
-            if (Mathf.Abs(camera.OverrideZoomScale - bossCombatViewAppliedZoom) <= 0.001f)
-                camera.OverrideZoomScale = bossCombatViewSavedZoom;
+            CameraController camera = (gm != null) ? gm.MainCameraController : null;
+            ReleaseZoomLease(ZoomLeaseBossCombat, camera, false, yieldedToOtherOwner);
+            if (yieldedToOtherOwner || camera == null) return;
+            if (bossCombatViewSavedZoom < 0f && bossCombatViewAppliedZoom < 0f) { }
             if (camera.LockToRoom == bossCombatViewAppliedLockToRoom)
                 camera.LockToRoom = bossCombatViewSavedLockToRoom;
         }

@@ -698,7 +698,7 @@ namespace EtgMultiplayer
                 {
                     camera.SetManualControl(true, false);
                     camera.LockToRoom = true;
-                    camera.SetZoomScaleImmediate(1.6f);
+                    ApplyZoomLeaseRelative(ZoomLeaseMinigame, camera, 1.6f, 1.6f, true, true);
                     minigameView.cameraOwned = true;
                 }
             }
@@ -760,7 +760,7 @@ namespace EtgMultiplayer
             if (camera == null) return;
             camera.SetManualControl(false, false);
             camera.LockToRoom = false;
-            camera.SetZoomScaleImmediate(1f);
+            ReleaseZoomLease(ZoomLeaseMinigame, camera, true, false);
         }
 
         private void ResolveMinigamePart(ref PunchoutPart view, MinigamePunchoutPart part, string name)
@@ -1262,7 +1262,7 @@ namespace EtgMultiplayer
             {
                 if (gm.MainCameraController != null)
                 {
-                    gm.MainCameraController.SetZoomScaleImmediate(1f);
+                    gm.MainCameraController.SetZoomScaleImmediate(LocalZoomBaselineTarget());
                     gm.MainCameraController.LockToRoom = false;
                 }
                 MetalGearRatRoomController room = UnityEngine.Object.FindObjectOfType<MetalGearRatRoomController>();
@@ -1386,7 +1386,7 @@ namespace EtgMultiplayer
                 {
                     cam.SetManualControl(false, false);
                     cam.LockToRoom = false;
-                    cam.SetZoomScaleImmediate(1f);
+                    cam.SetZoomScaleImmediate(LocalZoomBaselineTarget());
                 }
             }
             catch (Exception) { }

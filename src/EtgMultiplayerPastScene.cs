@@ -1445,7 +1445,7 @@ namespace EtgMultiplayer
             bool publishLocked = !hostDeadNonArk && player.CurrentInputState == PlayerInputState.NoInput;
             bool publishVisible = hostDeadNonArk || player.IsVisible;
             PublishPastSceneSample(new PastSceneWire.Frame { Kind = PastSceneWire.View, Id = 1, Visible = true,
-                Values = new[] { position.x, position.y, position.z, camera.OverrideZoomScale, camera.CurrentZoomScale,
+                Values = new[] { position.x, position.y, position.z, NormalizeHostZoom(camera.OverrideZoomScale), NormalizeHostZoom(camera.CurrentZoomScale),
                     pixelator.fade, color.r, color.g, color.b, color.a, publishManual ? 1f : 0f,
                     publishLocked ? 1f : 0f, publishVisible ? 1f : 0f,
                     manager.PreventPausing ? 1f : 0f, pixelator.DoRenderGBuffer ? 1f : 0f,
@@ -2006,7 +2006,8 @@ namespace EtgMultiplayer
             {
                 pastScenePlayer = player; pastSceneCamera = camera;
                 pastSceneSavedManual = camera.ManualControl; pastSceneSavedPosition = camera.OverridePosition;
-                pastSceneSavedZoom = camera.OverrideZoomScale; pastSceneSavedCurrentZoom = camera.CurrentZoomScale;
+                AcquireZoomLease(ZoomLeasePastScene, camera);
+                pastSceneSavedZoom = LocalZoomBaselineTarget(); pastSceneSavedCurrentZoom = camera.CurrentZoomScale;
                 pastSceneSavedFade = pixelator.fade; pastSceneSavedFadeColor = pixelator.FadeColor;
                 pastSceneSavedPause = manager.PreventPausing; pastSceneSavedVisible = player.IsVisible;
                 pastSceneSavedCorePass = pixelator.AdditionalCoreStackRenderPass;
@@ -2037,7 +2038,7 @@ namespace EtgMultiplayer
             bool manual = frame.Values[10] != 0f;
             camera.SetManualControl(manual, false);
             if (manual) camera.OverridePosition = new Vector3(frame.Values[0], frame.Values[1], frame.Values[2]);
-            camera.OverrideZoomScale = frame.Values[3]; camera.CurrentZoomScale = frame.Values[4];
+            ApplyZoomLeaseRelative(ZoomLeasePastScene, camera, frame.Values[3], frame.Values[4], true, false);
             pixelator.fade = frame.Values[5];
             pixelator.FadeColor = new Color(frame.Values[6], frame.Values[7], frame.Values[8], frame.Values[9]);
             bool locked = frame.Values[11] != 0f;
@@ -2410,8 +2411,8 @@ namespace EtgMultiplayer
                 {
                     pastSceneCamera.SetManualControl(pastSceneSavedManual, false);
                     pastSceneCamera.OverridePosition = pastSceneSavedPosition;
-                    pastSceneCamera.OverrideZoomScale = pastSceneSavedZoom;
-                    pastSceneCamera.CurrentZoomScale = pastSceneSavedCurrentZoom;
+                    ReleaseZoomLease(ZoomLeasePastScene, pastSceneCamera, false, false);
+                    if (pastSceneSavedZoom < 0f && pastSceneSavedCurrentZoom < 0f) { }
                     pastSceneCamera.LockToRoom = pastSceneSavedLockToRoom;
                     if (pastSceneCamera.controllerCamera != null)
                         pastSceneCamera.controllerCamera.isTransitioning = pastSceneSavedTransitioning;
