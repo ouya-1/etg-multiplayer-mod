@@ -1,9 +1,0 @@
-# #370 native roster, one entry: #157 WallMimic, revealed through its own native awakening path.
-# Why: the root tk2dSpriteAnimator is switched off while the body is still a "wall" (DoIntro ->
-# ToggleRenderers(false)), and the frame only advances inside LateUpdate -> UpdateAnimation. A stopped
-# animator never leaves frame 0, so DeathAnimTrigger (deathType=2, triggerName="shards") can never fire:
-# native-370h showed OnPreDeath exactly on the kill frame, the clip switching to die_south, frame stuck at
-# 0 and zero shards. reveal=1 walks the host player into the rectangle WallMimicController.Update itself
-# computes, so the native BecomeMimic() turns it into the body that can actually play its death clip.
-# The fixture never calls the controller's private methods and never touches product state.
-479556d05c7c44f3b6abb3b2067fc778	157:WallMimic			wall;dwell=30;steps=1;death=shards;reveal

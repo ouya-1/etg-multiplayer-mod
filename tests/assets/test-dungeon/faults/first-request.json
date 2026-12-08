@@ -1,1 +1,0 @@
-{"schemaVersion":1,"protocol":17,"id":"coin-first-request","rules":[{"message":65,"direction":"c2h","role":"B","action":"drop","limit":1}]}

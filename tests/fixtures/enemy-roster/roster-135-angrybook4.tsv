@@ -1,7 +1,0 @@
-# #135 怒书四色：只跑这四具，让窗口能干净收尾（370trace 的 21 具 x dwell=30 在 300 s 内跑不完，
-# 结果 result.json 是 FAIL(TIMEOUT)）。判据与 370-root 完全一致（death=shards;root），
-# 只是把名单缩到本票的四具，不新增任何选项、不改阈值。
-c0ff3744760c4a2eb0bb52ac162056e6	135:AngryBook			death=shards;root
-6f22935656c54ccfb89fca30ad663a64	135:AngryBook_Blue			death=shards;root
-a400523e535f41ac80a43ff6b06dc0bf	135:AngryBook_Green			death=shards;root
-216fd3dfb9da439d9bd7ba53e1c76462	135:AngryBook_Necronomicon			death=shards;root

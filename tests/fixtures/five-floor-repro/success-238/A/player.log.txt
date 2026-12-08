@@ -1,2 +1,0 @@
-[Info   :EtG Multiplayer] DUNGEON-LAYOUT CAPTURE floor=4 seed=892780657 rooms=25 bytes=23754 sha=EDA614B84D8ADA9CBDC470D12470C7F08003967A04BF9939915DD1D179A99B0D
-[Info   :EtG Multiplayer] FLOOR-FINGERPRINT end=host floor=4 scene=tt_catacombs seed=892780657 index=5 foyer=0 loading=1 rooms=25 layout=95FF9A49

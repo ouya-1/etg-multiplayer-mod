@@ -1,9 +1,0 @@
-# 鼠戒替换个人奖励来源
-
-2026-11-16，起点d2aa9e4a，refs #1128 / #10。ThievingRatGrabby.HandleGrabby对鼠戒有效目标按同类同品质生成新物，原调用不传NpcPersonalRewardSource。主机把替换物登记为共有世界奖励；客机未领替换枪经DropGun→ObserveLocalDrop后在GroundedLocalDrop销毁。非枪没有同一即时DropGun链，不称所有替换物必然上行分享。
-
-实际资产：brave_resources_001的RingOfResourcefulRatItem为ID463、B品质；戒指自己的IgnoredByRat=true不保护其他掉落。普通枪14/47的IgnoredByRat=false、HasBeenPickedUp=false。NPC个人奖励因来源被sweep跳过，没有TrackPickup防鼠，故原生离房/距离资格可达。PickupObject.ShouldBeTakenByRat保原游戏模式/玩家生死/房间/距离判据。
-
-产品只对实际HandleGrabby iterator中的七参数LootEngine.SpawnItem调用加TargetObject来源作用域，已有SpawnInternal在DropGun之前给实际克隆标记。原程序集iterator有唯一ThievingRatGrabby `$this`字段，独立IL核对参数与字段成立。NpcPersonalSource排除已领目标，普通source为空时保持未标记；同步Spawn后finally恢复原player/owner。不改变随机、戒指flag消耗、偷取统计、原物销毁、领取后Drop分享或共有物防鼠，无新协议、账本或防护层。
-
-Erdos对单文件23行候选的产品/资产/IL限定静核接受。产品f628fbd3已独立完整编译：508源、18引用、63PNG，0错误103警告，compiler/runner/实际outer均0；结果位于`%TEMP%/etgm-npc-rat-candidate-20261116-7d17536f7a40405290fb6deacda377b2/result.json`。执行者未编辑产品或测试，主代理已只读核对sourceHead、结果及清理DELETED/无残留；候选DLL和最小结果保留。尚无行为/实机结果，独立fixture正在沿实际NPC奖励、原生偷取协程、鼠戒替换及扫描/领取/Drop入口编写，旧477/106组未重跑。未用WINDOW、不部署发行。

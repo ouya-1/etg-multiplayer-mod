@@ -1,4 +1,0 @@
-# #194 Dynamite 族：两具皮肤共用同一套 vfx/spark 子物体。
-# 只放这两条，客机侧 ENEMY-CHILD-POSE 的任何增量都只能来自它们。
-c0260c286c8d4538a697c5bf24976ccf	194:DynamiteGuy
-5f15093e6f684f4fb09d3e7e697216b4	194:DynaM80_Guy

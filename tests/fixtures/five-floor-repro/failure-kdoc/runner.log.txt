@@ -1,3 +1,0 @@
-REJECTED PROBE_FAILED A: FAIL System.TimeoutException: Combat native room walk Connector_SpookyCatacomb_002
-  at RealPlayProbe+<WalkCombatRoom>d__86.MoveNext () [0x00000] in <filename unknown>:0 
-  at RealPlayProbe+<WalkCombatRoute>d__94.MoveNext () [0x00000] in <filename unknown>:0 

@@ -1,6 +1,0 @@
-# #456 眩晕星环：主机施加原生 Stun，两端读 m_extantStunVFX
-# 列序：guid <TAB> 标签 <TAB> 陪练 <TAB> 方位 <TAB> 选项
-# `stun=6` 在驻留 1/4 处调 BehaviorSpeculator.Stun(6, true)（原生自己 PlayEffectOnActor 造环），
-# 之后每帧读主机自身与产品副本表里每一具的 m_extantStunVFX，直到它被原生 UpdateStunVFX 退休。
-# GunNut 是 #456 正文点名的合法存活目标（maximumHealth=100、bossHealthBar=0、ImmuneToAllEffects=0）。
-ec8ea75b557d4e7b8ceeaacdf6f8238c	gun-nut-stun			stungun=539;dwell=14

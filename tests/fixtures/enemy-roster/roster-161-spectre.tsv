@@ -1,7 +1,0 @@
-# #161 Spectre 单具取证：票面判据 2 点名 `Spectre/Spectre Copy` 上的独立子动画
-# （两份同名子对象各带 tk2dSpriteAnimator + AIAnimator，产品侧通用子动画器通道
-# 按 `name[ordinal]` 路径段区分同名兄弟，`table guid=56f5a0f2 slots=2
-# paths=Spectre Copy#0|Spectre Copy#1`）。本名单只放这一具，让窗口能干净收尾。
-# 判据一个字都不改（clip 一致、延迟 ≤30 帧或 500 ms、帧差 ≤2），只是缩短名单。
-# 观测需要 ETGM_ENEMY_CHILD_TRACE=1（默认关闭的只读 `[enemy-child]` 逐条日志）。
-56f5a0f2c1fc4bc78875aea617ee31ac	161:Spectre		child=1;dwell=40;attach

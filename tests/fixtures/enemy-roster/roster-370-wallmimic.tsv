@@ -1,7 +1,0 @@
-# #370 native roster, one entry: #157 WallMimic, the only row whose resource card [6,8] and whose
-# SpawnShardsOnDeath uses DeathAnimTrigger (deathType=2, triggerName="shards").
-# wall -> two floor cells below a north wall (ConfigureOnPlacement's own alignment);
-# dwell=30;steps=1 -> one non-lethal 40% hit, the shape the #369 run already used on it;
-# death=shards -> the fixture's read-only death observer samples this body's health, root clip/frame
-# and its OnDeathBehavior trigger configuration once per changed frame (see RealPlayEnemyRoster.cs).
-479556d05c7c44f3b6abb3b2067fc778	157:WallMimic			wall;dwell=30;steps=1;death=shards

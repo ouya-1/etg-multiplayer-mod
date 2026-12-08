@@ -1,5 +1,0 @@
-# #182 PowderSkull 族：vfx_particles 上只有 PowderSkullParticleController（LateUpdate 把这一帧
-# 的位移 × VelocityFraction 加到已有粒子上）。复制体的 MonoBehaviour 禁用循环此前把它关掉，
-# 于是客机粒子照旧自模拟、却不再跟身体走。`rootpose` 打开粒子-身体相对位移量具。
-# 列序：guid <TAB> 标签 <TAB> 陪练 <TAB> 方位 <TAB> 选项
-af84951206324e349e1f13f9b7b60c1a	182:PowderSkull		S	dwell=20;rootpose

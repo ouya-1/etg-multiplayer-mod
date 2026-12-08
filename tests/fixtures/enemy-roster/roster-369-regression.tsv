@@ -1,8 +1,0 @@
-# #369 native regression: same-Once replay, transient clips, animated shadows, native grab, wall placement
-ac9d345575444c9a8d11b799e8719be0	150:Mimic_Rat
-72d2f44431da43b8a3bae7d8a114a46d	188:BulletShark
-b70cbd875fea498aa7fd14b970248920	188:BulletSharkBig
-2b6854c0849b4b8fb98eb15519d7db1c	133:Bulletman_Mech			replay=attack_vfx;dwell=14
-22fc2c2c45fb47cf9fb5f7b043a70122	164:GripMaster	01972dee89fc4404a5c408d50007dad5		dwell=25
-45192ff6d6cb43ed8f1a874ab6bef316	167:DisplacerBeast
-479556d05c7c44f3b6abb3b2067fc778	156:WallMimic			wall;dwell=30;steps=1
