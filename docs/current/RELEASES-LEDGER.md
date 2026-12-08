@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-09 v0.392.11 正式发行
+
+- 覆盖自 `v0.392.10` 起合入的 **#2238**（PR #2239 静态+实机对抗审查 9 项 P1 + 13 项 P2 实锤修复、PR #2240 修复后对抗复查 7 项热修加固：AKey-47 远距门锁回锁与版本单调性、大厅禁入知识大厅教程门、休眠镜子房唤醒初始化、像素缩放/宽屏 HUD 坐标统一、换层清杀敌历史与美杜莎弹幕清理、Steam 重连基线上报与被踢完整退局、同帧换句柄关闭顺序、合批队列清理、Tab 悬浮图标预热与移出清理、拳击战退出缩放租约释放、壁炉/盾徽门跨层裁剪与复位、未捕获水晶清理、鼠王钥匙跨房拦截复位、隐藏层位置新鲜度与研发部售卖坑 2s 飞行宽限掩码、祭坛回退下划线与通用祭坛图鉴，以及弹幕销毁委托/伤害类别范围判断/血红围巾缓冲/枪灯战旗喷气背包退场停发/光束中继早退池化）。产品 `0.392.11` / `compat=392` / `wire=255`（**与 `v0.392.0`～`v0.392.10` 兼容互通**）；tag `v0.392.11` 固定 `dc6b99a921f2d8ffeab16d4f1bbdf8a48f2e4401`，[大白话发布说明](RELEASE-v0.392.11.md)。
+- 依据 `v0.392.10` 整包并沿用 ABI 5 / `buildId=2026120301`；全量编译 0 错（`BUILD-OK NOT-DEPLOYED`，主 DLL `7,195,136` B，SHA256 `C66295CF4E5CF129433F834D98AA14D55EE7433053B1A872BC928F71E31CC4BC`）、`check_harmony_contracts`（376 组补丁 0 错 0 警告）、16 项核心离线套件（16/16）与 `test_version_badge`（42/0）通过，并完成两阶段隔离实机 16/16 PASS 回归验证；`tools/release_packages.ps1` `Build` 470 项、本地 `Verify` 462 项与下载回读 `Verify` 462 项均通过；未永久部署。
+- Release `id=57`（`draft=false, prerelease=false`）：[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.11/EtG-Multiplayer-v0.392.11.zip)（asset 143，`3,127,864` B，SHA256 `843B2CCB24B427543CD5EBB74DF852E9C85CAE7E558B61B83BEE9F15CE20780A`）、[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.11/EtG-Multiplayer-v0.392.11-full-20261209.zip)（asset 144，`3,723,638` B，SHA256 `AE2BE70D381DD4167ABE1392A92FE17B212F8884F70509DE8F81AD34EC4CD98E`）与[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.11/ouya_1-EtgMultiplayerMod-0.392.11.zip)（asset 145，`3,203,386` B，SHA256 `4A6457A95CE1EE9B9E720BF7428891124A3C5034BFFE532B6B938220A3BD6899`）。
+
 ## 2026-12-08 v0.392.10 正式发行
 
 - 覆盖自 `v0.392.9` 起合入的 **#2234**（PR #2235，`ArkController.HandleClockhair` 改用 HarmonyX `ILManipulator` 消除与 `Alexandria` 同开启动 CMD 红字报错）、**#2236**（PR #2237，修复伙伴祭坛因原版 `IsJunkShrine=true` 误判为垃圾祭坛、修正伙伴/鲜血祭坛心之容器代价文案与规则表、补齐队友端祈祷音效/VFX，并修复裂隙枪手/元商店老板娘/邪恶吞枪怪及 8 类原版与囚禁态 NPC 图鉴别名），以及 `84b71e62`（新增 `Mono.Cecil` Harmony 静态契约检查器）。产品 `0.392.10` / `compat=392` / `wire=255`（**与 `v0.392.0`～`v0.392.9` 兼容互通**）；tag `v0.392.10` 固定 `063c2383e83d001d5d4ea272387d70990fa5b621`，[大白话发布说明](RELEASE-v0.392.10.md)。

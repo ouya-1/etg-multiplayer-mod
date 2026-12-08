@@ -34,6 +34,12 @@
 ### 3. 同步上传 Thunderstore（Enter the Gungeon）
 - 将本次打出的 `ouya_1-EtgMultiplayerMod-<Version>.zip` 上传至 `https://thunderstore.io/c/enter-the-gungeon/`（Team：`ouya_1`；上传前确认版本号递增、压缩包根目录结构正确且 `manifest.json` 合法）。
 
+## 2026-12-09 v0.392.11正式发行
+
+- 覆盖自 `v0.392.10` 起合入的 **#2238**（PR #2239 静态+实机对抗审查 9 项 P1 + 13 项 P2 实锤修复、PR #2240 修复后对抗复查 7 项热修加固）。兼容代保持 **392 / wire255**（与 `v0.392.0`～`v0.392.10` 互通），tag `v0.392.11` 固定 `dc6b99a921f2d8ffeab16d4f1bbdf8a48f2e4401`。[发布说明（大白话版）](RELEASE-v0.392.11.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,195,136` B，SHA256 `C66295CF4E5CF129433F834D98AA14D55EE7433053B1A872BC928F71E31CC4BC`）；`check_harmony_contracts`（376 组补丁 0 错 0 警告）、16 项核心离线套件（16/16）与 `test_version_badge`（42/0）通过，并完成两阶段隔离实机 16/16 PASS 回归验证，未部署至本地插件目录；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=57` 上传 asset 143（`EtG-Multiplayer-v0.392.11.zip`，`3,127,864` B，SHA256 `843B2CCB24B427543CD5EBB74DF852E9C85CAE7E558B61B83BEE9F15CE20780A`）、asset 144（`EtG-Multiplayer-v0.392.11-full-20261209.zip`，`3,723,638` B，SHA256 `AE2BE70D381DD4167ABE1392A92FE17B212F8884F70509DE8F81AD34EC4CD98E`）与 asset 145（`ouya_1-EtgMultiplayerMod-0.392.11.zip`，`3,203,386` B，SHA256 `4A6457A95CE1EE9B9E720BF7428891124A3C5034BFFE532B6B938220A3BD6899`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`。
+
 ## 2026-12-08 v0.392.10正式发行
 
 - 覆盖自 `v0.392.9` 起合入的 **#2234**（PR #2235，`ArkController.HandleClockhair` 改用 HarmonyX `ILManipulator` 消除 `Alexandria` 启动红字报错）、**#2236**（PR #2237，伙伴祭坛误判为垃圾祭坛修复、伙伴/鲜血祭坛心容器代价文案修正及 11 处 NPC 图鉴别名修复）与 `84b71e62`（`Mono.Cecil` Harmony 静态契约检查器）。兼容代保持 **392 / wire255**（与 `v0.392.0`～`v0.392.9` 互通），tag `v0.392.10` 固定 `063c2383e83d001d5d4ea272387d70990fa5b621`。[发布说明（大白话版）](RELEASE-v0.392.10.md)。
