@@ -1227,6 +1227,7 @@ namespace EtgMultiplayer
             ClearBelloReactions();
             ClearDoctorPresentation();
             ClearGhostExploration();
+            ResetNpcWinchesterGames();
             ghostExploredRooms.Clear();
             ClearDrillRooms();
             ClearRoomLightingObservation();

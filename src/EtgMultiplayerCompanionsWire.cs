@@ -147,7 +147,7 @@ namespace EtgMultiplayer
                 // clip/frame/angle 是 kind=1..3 的动画/相位语义，悬浮枪不借这几个字段表达 aim。
                 if (clip != 0 || frame != 0 || angle != 0) return false;
                 int hoverDefOffset = at + RecordHeaderSize;
-                if (data.ReadUInt16(hoverDefOffset + HoverGunIdOffset) == 0) return false;
+                if (data.ReadUInt16(hoverDefOffset + HoverGunIdOffset) == ushort.MaxValue) return false;
                 byte hoverCreatorKind = data[hoverDefOffset + HoverCreatorKindOffset];
                 if (hoverCreatorKind != HoverCreatorKindWeapon && hoverCreatorKind != HoverCreatorKindItem)
                     return false;
@@ -231,7 +231,7 @@ namespace EtgMultiplayer
             float relX, float relY, byte creatorIndex, byte creatorKind)
         {
             if (definition == null || definition.Length < HoverPoseLength) return;
-            int gun = gunId < 0 ? 0 : (gunId > 65535 ? 65535 : gunId);
+            int gun = (gunId < 0 || gunId >= ushort.MaxValue) ? ushort.MaxValue : gunId;
             int sprite = spriteId < 0 ? 0 : (spriteId > 65535 ? 65535 : spriteId);
             definition[HoverGunIdOffset] = (byte)(gun & 0xFF);
             definition[HoverGunIdOffset + 1] = (byte)(gun >> 8);
@@ -277,7 +277,7 @@ namespace EtgMultiplayer
             relY = BitConverter.ToInt16(data, defOffset + HoverRelYOffset) / HoverRelScale;
             creatorIndex = data[defOffset + HoverCreatorIndexOffset];
             creatorKind = data[defOffset + HoverCreatorKindOffset];
-            if (gunId == 0) return false;
+            if (gunId == ushort.MaxValue) return false;
             return creatorKind == HoverCreatorKindWeapon || creatorKind == HoverCreatorKindItem;
         }
 

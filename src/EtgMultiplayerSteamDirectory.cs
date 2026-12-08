@@ -366,14 +366,18 @@ namespace EtgMultiplayer
             // 3/4 mid-run room is evaluated against pre-join occupancy (3 < 4).
             int preJoinCount = IsActualSteamMember(lobby, OwnSteamId()) && memberCount > 0
                 ? memberCount - 1 : memberCount;
+            int advertisedMembers;
+            int effectiveCount = int.TryParse(SteamMatchmaking.GetLobbyData(lobby, "etgm_members"), NumberStyles.None,
+                CultureInfo.InvariantCulture, out advertisedMembers) && advertisedMembers > preJoinCount
+                ? advertisedMembers : preJoinCount;
             if (owner != meta.HostSteamId || owner == OwnSteamId() || !IsActualSteamMember(lobby, owner)
                 || SteamMatchmaking.GetLobbyData(lobby, "etgm_mod") != DiscoveryMod
                 || SteamMatchmaking.GetLobbyData(lobby, "etgm_discovery") != "1"
                 || !SteamRejoinRules.CanJoin(meta.Joinable, phase, members, OwnSteamId(),
-                    midRunAllowed, preJoinCount, memberCap)) return false;
+                    midRunAllowed, effectiveCount, memberCap)) return false;
             recovering = SteamRejoinRules.IsRecoveryPhase(phase)
                 && SteamRejoinRules.Contains(members, OwnSteamId());
-            if (!recovering && phase == "in_run" && midRunAllowed && memberCap > 0 && preJoinCount < memberCap)
+            if (!recovering && phase == "in_run" && midRunAllowed && memberCap > 0 && effectiveCount < memberCap)
                 steamLastEnterDetail += " midrun=1";
             ulong host;
             return SteamTransportCapabilities.SupportsVisibility(meta.TransportCapability, visibility)

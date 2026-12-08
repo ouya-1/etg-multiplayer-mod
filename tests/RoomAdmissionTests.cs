@@ -235,6 +235,7 @@ namespace EtgMultiplayer
         private void ClearBelloReactions() { }
         private void ClearNpcOxSources() { }
         private void ClearDoctorPresentation() { }
+        private void ResetNpcWinchesterGames() { }
         private object localNpcGunslingTarget;
         private uint challengeSnapshotSequence, receivedChallengeSnapshot;
         private void ClearNetworkChallengeRooms() { }
