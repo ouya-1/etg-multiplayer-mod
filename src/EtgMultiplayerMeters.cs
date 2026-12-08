@@ -169,7 +169,7 @@ namespace EtgMultiplayer
                     meterSparks[slot] = state;
                 }
                 meterPresentSlots++;
-                if ((bits & MeterWire.Fire) != 0)
+                if ((bits & MeterWire.Fire) != 0 && PresentationFor(slot).visible)
                     EmitBurningSparks(state, ghost.transform.position, vitals, dt, shaderHigh);
                 if ((bits & MeterWire.Rage) != 0)
                 {

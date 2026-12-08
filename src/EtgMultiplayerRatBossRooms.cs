@@ -45,6 +45,7 @@ namespace EtgMultiplayer
         private ResourcefulRatController clientRatControllerCache;
         private float clientRatControllerLookupAt, clientMouseTrapRetryAt;
         private readonly HashSet<uint> clientRatMouseTrapSequences = new HashSet<uint>();
+        private readonly Queue<uint> clientRatMouseTrapOrder = new Queue<uint>();
         private struct PendingRatMouseTrap
         {
             public RatBossRoomFrame Frame;
@@ -338,6 +339,17 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || plugin.IsClient || !plugin.hosting
                 || plugin.applicationQuitting || Dungeon.IsGenerating || __instance == null || __instance.gameObject == null) return;
             if (plugin.currentFloorDescriptor == null || plugin.currentFloorDescriptor.scene != ResourcefulRatScene) return;
+            for (int i = plugin.hostRatMouseTraps.Count - 1; i >= 0; i--)
+            {
+                BasicTrapController trapObj = i < plugin.hostRatMouseTrapInstances.Count
+                    ? plugin.hostRatMouseTrapInstances[i] : null;
+                if (trapObj == null || trapObj.gameObject == null || !trapObj.gameObject.activeInHierarchy
+                    || trapObj.m_state != BasicTrapController.State.Ready)
+                {
+                    plugin.hostRatMouseTraps.RemoveAt(i);
+                    if (i < plugin.hostRatMouseTrapInstances.Count) plugin.hostRatMouseTrapInstances.RemoveAt(i);
+                }
+            }
             if (plugin.hostRatMouseTraps.Count >= MaxSyncedMouseTraps) return;
             ResourcefulRatController ratCtrl = FindRatSceneController(ref plugin.hostRatControllerCache,
                 ref plugin.hostRatControllerLookupAt);
@@ -417,8 +429,10 @@ namespace EtgMultiplayer
             }
             else if (frame.Operation == RatBossRoomWire.OperationMouseTrap)
             {
-                if (clientRatMouseTrapSequences.Count >= MaxSyncedMouseTraps
-                    || !clientRatMouseTrapSequences.Add(frame.Sequence)) return;
+                if (!clientRatMouseTrapSequences.Add(frame.Sequence)) return;
+                clientRatMouseTrapOrder.Enqueue(frame.Sequence);
+                while (clientRatMouseTrapSequences.Count > MaxSyncedMouseTraps && clientRatMouseTrapOrder.Count > 0)
+                    clientRatMouseTrapSequences.Remove(clientRatMouseTrapOrder.Dequeue());
                 if (!EnvironmentSceneReady() || !TrySpawnClientRatMouseTrap(frame))
                     clientPendingRatMouseTraps.Add(new PendingRatMouseTrap { Frame = frame });
             }
@@ -739,6 +753,7 @@ namespace EtgMultiplayer
             hostRatMouseTrapInstances.Clear();
             clientRatControllerCache = null;
             clientRatMouseTrapSequences.Clear();
+            clientRatMouseTrapOrder.Clear();
             clientPendingRatMouseTraps.Clear();
             for (int i = 0; i < clientRatMouseTraps.Count; i++)
                 if (clientRatMouseTraps[i] != null) UnityEngine.Object.Destroy(clientRatMouseTraps[i]);

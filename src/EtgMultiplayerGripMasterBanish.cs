@@ -168,9 +168,10 @@ namespace EtgMultiplayer
                             SendWorldPacket(GripMasterBanishWire.Build(ProtocolRevision, owned.Reply), manualPeer);
                         return;
                     }
-                    PlayerController player = GameManager.Instance.PrimaryPlayer;
-                    RoomHandler origin = player.CurrentRoom;
+                    PlayerController player = GameManager.Instance != null ? GameManager.Instance.PrimaryPlayer : null;
+                    RoomHandler origin = player != null ? player.CurrentRoom : null;
                     bool accepted = (owned == null || owned.Finished)
+                        && player != null && origin != null && player.specRigidbody != null
                         && NetworkRoomKey(origin.area.basePosition) == message.Origin
                         && player.CanBeGrabbed && Vector2.Distance(player.specRigidbody.GetUnitCenter(ColliderType.Ground),
                             new Vector2(message.HitX, message.HitY)) < 1f;
@@ -180,7 +181,8 @@ namespace EtgMultiplayer
                     {
                         float now = Time.unscaledTime;
                         ownedGripMasterBanish = new OwnedGripMasterBanish { Message = message,
-                            Reply = reply, Player = player, Origin = origin, Input = player.CurrentInputState,
+                            Reply = reply, Player = player, Origin = origin,
+                            Input = player != null ? player.CurrentInputState : PlayerInputState.AllInput,
                             Finished = !accepted, CapturedAt = now, SentAt = now };
                         if (accepted) player.CurrentInputState = PlayerInputState.NoInput;
                     }
@@ -221,7 +223,7 @@ namespace EtgMultiplayer
                 else if (message.Kind == GripMasterBanishKind.Closed || message.Kind == GripMasterBanishKind.Cancel)
                 {
                     if (message.Kind == GripMasterBanishKind.Cancel) ReleaseOwnedGripMasterBanish(owned);
-                    else if (!owned.Started) owned.Player.CurrentInputState = owned.Input;
+                    else if (!owned.Started && owned.Player != null) owned.Player.CurrentInputState = owned.Input;
                     owned.Reply = null;
                     owned.Finished = true;
                 }
@@ -267,6 +269,15 @@ namespace EtgMultiplayer
                 RoomHandler destination = route.Count > 1 ? route[route.Count - 1]
                     : (RoomHandler)GripMasterPreviousRoom.Invoke(GameManager.Instance.PrimaryPlayer,
                         new object[] { pending.Origin });
+                if (destination == null)
+                {
+                    ReleaseGripMasterBanish(pending);
+                    remoteGripMasterBanishes.Remove(message.Attempt);
+                    GripMasterBanishEvent cancel = pending.Message.WithKind(GripMasterBanishKind.Cancel);
+                    closedGripMasterBanishes[cancel.Slot] = cancel;
+                    SendWorldPacket(GripMasterBanishWire.Build(ProtocolRevision, cancel), pending.Peer);
+                    return;
+                }
                 if (pending.Origin != GameManager.Instance.Dungeon.data.Entrance)
                     gripMasterRoomResets[pending.Origin] = false;
                 for (int index = 1; index < route.Count - 1; index++) gripMasterRoomResets[route[index]] = true;

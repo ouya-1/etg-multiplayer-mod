@@ -826,6 +826,7 @@ namespace EtgMultiplayer
             jammedAdoptedEpoch = epoch;
             jammedStateReceived++;
             uint revision = BitConverter.ToUInt32(data, 8);
+            if (jammedSnapshotRevision != 0 && unchecked((int)(revision - jammedSnapshotRevision)) < 0) return;
             if (revision != jammedSnapshotRevision)
             {
                 jammedSnapshotRevision = revision;

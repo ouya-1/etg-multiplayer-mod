@@ -39,7 +39,11 @@ internal static class CompanionHoverPoseWireTests
         byte readIndex, readKind;
         bool accepted = CompanionsWire.HoverPose(data, 0, 12, out readGun, out readSprite,
             out readAim, out readX, out readY, out readIndex, out readKind);
+#if LEGACY_ZERO_HOVER_SENTINEL
         Check(accepted == (expectedGun != 0 && creatorKind <= 1), name + "-decode-validity");
+#else
+        Check(accepted == (expectedGun != ushort.MaxValue && creatorKind <= 1), name + "-decode-validity");
+#endif
         Check(readGun == expectedGun && readSprite == expectedSprite
             && readAim == expectedAim / CompanionsWire.HoverAimScale
             && readX == expectedX / CompanionsWire.HoverRelScale
@@ -66,6 +70,7 @@ internal static class CompanionHoverPoseWireTests
             "pose-layout");
         Pose("mixed-bytes", 0x1234, 0xABCD, 90f, -2.25f, 1.5f, 255, 1,
             0x1234, 0xABCD, 16384, -576, 384);
+#if LEGACY_ZERO_HOVER_SENTINEL
         Pose("zero", 1, 0, 0f, 0f, 0f, 0, 0, 1, 0, 0, 0, 0);
         Pose("max-ids", 65535, 65535, 180f, 127.99609375f, -128f, 254, 0,
             65535, 65535, 32768, 32767, -32768);
@@ -74,6 +79,16 @@ internal static class CompanionHoverPoseWireTests
         Pose("clamp-high-low", int.MaxValue, int.MinValue, 45f, 128f, -128.00390625f, 2, 0,
             65535, 0, 8192, 32767, -32768);
         Pose("outside-ids", -1, 65536, 360f, 0f, 0f, 3, 0, 0, 65535, 0, 0, 0);
+#else
+        Pose("zero", 0, 0, 0f, 0f, 0f, 0, 0, 0, 0, 0, 0, 0);
+        Pose("max-ids", 65535, 65535, 180f, 127.99609375f, -128f, 254, 0,
+            65535, 65535, 32768, 32767, -32768);
+        Pose("clamp-low-high", int.MinValue, int.MaxValue, 270f, float.MaxValue, float.MinValue, 1, 1,
+            65535, 65535, 49152, 32767, -32768);
+        Pose("clamp-high-low", int.MaxValue, int.MinValue, 45f, 128f, -128.00390625f, 2, 0,
+            65535, 0, 8192, 32767, -32768);
+        Pose("outside-ids", -1, 65536, 360f, 0f, 0f, 3, 0, 65535, 65535, 0, 0, 0);
+#endif
         Pose("other-outside-ids", 65536, -1, 720f, 0f, 0f, 4, 1, 65535, 0, 0, 0, 0);
         Pose("negative-angle", 16, 3, -90f, 1f, -1f, 5, 0, 16, 3, 49152, 256, -256);
         Pose("negative-multi-wrap", 16, 3, -450f, 0f, 0f, 6, 1, 16, 3, 49152, 0, 0);

@@ -108,6 +108,9 @@ try {
             $fixturePath = if ($fixture -ceq 'pose') { $testPath } else { $legacyPath }
             $compileArguments = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5',
                 "-out:$exe", "-r:$framework\System.dll", "-r:$framework\System.Core.dll", $fixturePath) + $sourcePaths
+            if ($side -ceq 'baseline') {
+                $compileArguments = @('-define:LEGACY_ZERO_HOVER_SENTINEL') + $compileArguments
+            }
             $compile = Invoke-Child "$side-$fixture-compile" $compiler $compileArguments
             if ($compile.exitCode -ne 0) { throw "$side $fixture compilation failed; see raw logs." }
             $run = Invoke-Child "$side-$fixture-run" $exe @()

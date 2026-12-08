@@ -718,7 +718,7 @@ namespace EtgMultiplayer
                 if (!game.recovered || game.controller == null) continue;
                 if (game.phase == NpcWinchesterPhase.Playing && !game.controller.Completed
                     && NpcWinchesterTargetMask(NpcWinchesterTargets(game.controller)) == 15)
-                    StartCoroutine(game.controller.HandleReward());
+                    game.controller.StartCoroutine(game.controller.HandleReward());
             }
         }
 

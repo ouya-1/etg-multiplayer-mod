@@ -811,6 +811,7 @@ namespace EtgMultiplayer
         private void ClearBelloReactions() { }
         private void ClearDoctorPresentation() { }
         private void ClearGhostExploration() { }
+        private void ResetNpcWinchesterGames() { }
         private void ClearDrillRooms() { }
         private void ClearRoomLightingObservation() { }
         private void ClearBossWalls() { }
