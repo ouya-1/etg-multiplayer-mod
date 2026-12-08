@@ -124,16 +124,52 @@ namespace EtgMultiplayer
                     player.stats.RecalculateStats(player, true, false);
                 if (player.inventory != null)
                 {
-                    player.inventory.DestroyAllGuns();
+                    List<Gun> validPrefabs = new List<Gun>();
+                    List<SavedGunEntry> validEntries = new List<SavedGunEntry>();
                     for (int i = 0; i < snap.guns.Count; i++)
                     {
                         SavedGunEntry entry = snap.guns[i];
                         PickupObject prefab = PickupObjectDatabase.GetById(entry.pickupId);
                         Gun gunPrefab = prefab as Gun;
                         if (gunPrefab == null) continue;
-                        Gun added = player.inventory.AddGunToInventory(gunPrefab, makeActive: entry.pickupId == snap.currentGunPickupId);
-                        if (added != null && !added.InfiniteAmmo && entry.ammo >= 0)
-                            added.ammo = Mathf.Min(entry.ammo, added.AdjustedMaxAmmo);
+                        validPrefabs.Add(gunPrefab);
+                        validEntries.Add(entry);
+                    }
+                    if (validPrefabs.Count > 0)
+                    {
+                        player.inventory.DestroyAllGuns();
+                        List<Gun> addedGuns = new List<Gun>();
+                        List<SavedGunEntry> addedEntries = new List<SavedGunEntry>();
+                        int activeIndex = -1;
+                        for (int i = 0; i < validPrefabs.Count; i++)
+                        {
+                            SavedGunEntry entry = validEntries[i];
+                            bool isCurrent = entry.pickupId == snap.currentGunPickupId;
+                            Gun added = player.inventory.AddGunToInventory(validPrefabs[i], makeActive: isCurrent);
+                            if (added != null)
+                            {
+                                if (isCurrent && activeIndex < 0) activeIndex = addedGuns.Count;
+                                addedGuns.Add(added);
+                                addedEntries.Add(entry);
+                            }
+                        }
+                        if (player.stats != null)
+                            player.stats.RecalculateStats(player, true, false);
+                        for (int i = 0; i < addedGuns.Count; i++)
+                        {
+                            Gun added = addedGuns[i];
+                            SavedGunEntry entry = addedEntries[i];
+                            if (!added.InfiniteAmmo && entry.ammo >= 0)
+                                added.ammo = Mathf.Min(entry.ammo, added.AdjustedMaxAmmo);
+                        }
+                        if (activeIndex >= 0 && player.inventory.AllGuns != null)
+                        {
+                            int targetIdx = player.inventory.AllGuns.IndexOf(addedGuns[activeIndex]);
+                            int curIdx = player.inventory.CurrentGun != null
+                                ? player.inventory.AllGuns.IndexOf(player.inventory.CurrentGun) : -1;
+                            if (targetIdx >= 0 && curIdx >= 0 && targetIdx != curIdx)
+                                player.inventory.ChangeGun(targetIdx - curIdx, false, true);
+                        }
                     }
                 }
                 if (player.carriedConsumables != null)

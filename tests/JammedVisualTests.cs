@@ -61,6 +61,9 @@ public sealed class Tests
     private readonly HashSet<int> jammedSnapshotSet = new HashSet<int>();
     private const float JammedMirrorTtl = 10f;
     private int jammedMirrorFloor = 1, myFloor = 1, jammedSnapshotSeen, jammedSnapshotChunks;
+    private uint jammedSnapshotRevision;
+    private byte jammedAdoptedEpoch, jammedStaleEpoch;
+    private bool jammedStaleEpochValid;
     private int jammedReplayFailures, jammedLogged, jammedReplays, mySlot = 1;
     private readonly List<string> logs = new List<string>();
     private void LogBoth(string text) { logs.Add(text); }

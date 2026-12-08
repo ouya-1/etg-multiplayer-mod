@@ -2715,6 +2715,8 @@ namespace EtgMultiplayer
             gunVfxEvents.Clear();
             secondaryGunVfxEvents.Clear();
             gunVfxOverrideAddress = 0u;
+            reloadScenePendingGun = null;
+            reloadScenePendingBits = 0;
         }
 
         private void InvalidateGunVisualResources()

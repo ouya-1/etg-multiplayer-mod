@@ -1336,12 +1336,16 @@ namespace EtgMultiplayer
             if (parallelPunchoutLocal == null) return;
             PunchoutController active = parallelPunchoutLocal;
             parallelPunchoutLocal = null;
-            if (active.Opponent != null)
+            try
             {
-                active.Opponent.NumKeysDropped = 0;
-                if (active.Opponent.DroppedRewardIds != null)
-                    active.Opponent.DroppedRewardIds.Clear();
+                if (active.Opponent != null)
+                {
+                    active.Opponent.NumKeysDropped = 0;
+                    if (active.Opponent.DroppedRewardIds != null)
+                        active.Opponent.DroppedRewardIds.Clear();
+                }
             }
+            catch (Exception) { }
             if (PunchoutTeardownMethod != null)
             {
                 try
@@ -1349,15 +1353,98 @@ namespace EtgMultiplayer
                     PunchoutTeardownMethod.Invoke(active, null);
                     return;
                 }
-                catch (Exception) { }
+                catch (Exception ex)
+                {
+                    Exception root = ex.InnerException != null ? ex.InnerException : ex;
+                    LogBoth("MINIGAME: parallel punchout teardown fallback: "
+                        + root.GetType().Name + ": " + root.Message);
+                }
             }
-            if (GameManager.HasInstance && GameManager.Instance != null)
+            try { SetPunchoutClientUiHidden(false); } catch (Exception) { }
+            try
             {
-                PlayerController primary = GameManager.Instance.PrimaryPlayer;
-                if (primary != null) primary.ClearInputOverride("punchout");
+                if (Minimap.HasInstance && Minimap.Instance != null)
+                    Minimap.Instance.TemporarilyPreventMinimap = false;
             }
-            if (active != null && active.gameObject != null)
-                UnityEngine.Object.Destroy(active.gameObject);
+            catch (Exception) { }
+            try
+            {
+                if (GameUIRoot.HasInstance && GameUIRoot.Instance != null)
+                {
+                    GameUIRoot.Instance.ShowCoreUI("punchout");
+                    GameUIRoot.Instance.ShowCoreUI(string.Empty);
+                    GameUIRoot.Instance.ToggleLowerPanels(true, false, string.Empty);
+                }
+            }
+            catch (Exception) { }
+            try { ReleasePunchoutCamera(); } catch (Exception) { }
+            try
+            {
+                CameraController cam = GameManager.HasInstance && GameManager.Instance != null
+                    ? GameManager.Instance.MainCameraController : null;
+                if (cam != null)
+                {
+                    cam.SetManualControl(false, false);
+                    cam.LockToRoom = false;
+                    cam.SetZoomScaleImmediate(1f);
+                }
+            }
+            catch (Exception) { }
+            try
+            {
+                if (GameManager.HasInstance && GameManager.Instance != null)
+                {
+                    PlayerController[] players = GameManager.Instance.AllPlayers;
+                    if (players != null && players.Length > 0)
+                    {
+                        for (int i = 0; i < players.Length; i++)
+                        {
+                            PlayerController player = players[i];
+                            if (player == null) continue;
+                            try
+                            {
+                                player.ClearInputOverride("punchout");
+                                if (player.healthHaver != null) player.healthHaver.IsVulnerable = true;
+                                player.SuppressEffectUpdates = false;
+                                player.IsOnFire = false;
+                                player.CurrentFireMeterValue = 0f;
+                                player.CurrentPoisonMeterValue = 0f;
+                            }
+                            catch (Exception) { }
+                        }
+                    }
+                    else if (GameManager.Instance.PrimaryPlayer != null)
+                    {
+                        PlayerController primary = GameManager.Instance.PrimaryPlayer;
+                        primary.ClearInputOverride("punchout");
+                        if (primary.healthHaver != null) primary.healthHaver.IsVulnerable = true;
+                        primary.SuppressEffectUpdates = false;
+                        primary.IsOnFire = false;
+                        primary.CurrentFireMeterValue = 0f;
+                        primary.CurrentPoisonMeterValue = 0f;
+                    }
+                }
+            }
+            catch (Exception) { }
+            try
+            {
+                if (GameManager.HasInstance && GameManager.Instance != null
+                    && GameManager.Instance.DungeonMusicController != null)
+                    GameManager.Instance.DungeonMusicController.EndBossMusic();
+            }
+            catch (Exception) { }
+            try
+            {
+                if (active != null && active.Player != null && active.Player.gameObject != null)
+                    BraveTime.ClearMultiplier(active.Player.gameObject);
+            }
+            catch (Exception) { }
+            try
+            {
+                if (active != null && active.gameObject != null)
+                    UnityEngine.Object.Destroy(active.gameObject);
+            }
+            catch (Exception) { }
         }
 
         private void CaptureParallelLocalTeardown(PunchoutController instance)

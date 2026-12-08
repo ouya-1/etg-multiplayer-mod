@@ -90,6 +90,9 @@ namespace EtgMultiplayer
             // 无会话 / 主机：本地语义与原生一致（主机是权威，自己传自己；单机零变化）。
             if (plugin == null || !plugin.sessionStarted) return true;
             if (!plugin.IsClient) return true;
+            if (plugin.link != LinkState.Connected || plugin.mySlot == 0
+                || plugin.ClientRecoveryBlocked || plugin.gunSoulReset != null || plugin.gunSoulWorldRecovering)
+                return false;
 
             // 授权语义（裁定原文"只允许跳到已访问房间"）：本端迷雾状态只有本端知道，
             // `RevealedOnMap` 是原生"已在地图上揭示"标志（`Minimap.RevealMinimapRoomInternal` 写入）。
@@ -214,6 +217,9 @@ namespace EtgMultiplayer
             GameManager manager = GameManager.Instance;
             if (target == null || manager == null) return;
             if (manager.IsLoadingLevel || clientBossIntro || localDowned) return;
+            if (sessionStarted && IsClient && (link != LinkState.Connected || mySlot == 0
+                || ClientRecoveryBlocked || gunSoulReset != null || gunSoulWorldRecovering))
+                return;
             if (Minimap.Instance != null && Minimap.Instance.PreventAllTeleports) return;
             if (GameUIRoot.Instance != null && GameUIRoot.Instance.DisplayingConversationBar) return;
             if (!target.TeleportersActive && !manager.InTutorial)

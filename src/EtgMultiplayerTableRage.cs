@@ -12,6 +12,12 @@ namespace EtgMultiplayer
             public uint binding;
         }
 
+        public struct TableRageScopeState
+        {
+            public bool active;
+            public FlippableCover previous;
+        }
+
         private readonly Dictionary<int, TableFlipOrigin> tableFlipOrigins = new Dictionary<int, TableFlipOrigin>();
         private static readonly FieldInfo TableNativeFlipper = AccessTools.Field(typeof(FlippableCover), "m_flipperPlayer");
         private TableFlipOrigin? tableChainOrigin;
@@ -73,26 +79,25 @@ namespace EtgMultiplayer
             if (plugin != null) plugin.tableChainOrigin = __state;
         }
 
-        public static bool TableDoEffectPrefix(TableFlipItem __instance, FlippableCover obj, out FlippableCover __state)
+        public static bool TableDoEffectPrefix(TableFlipItem __instance, FlippableCover obj, out TableRageScopeState __state)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            __state = plugin != null ? plugin.tableRageSource : null;
+            __state = default(TableRageScopeState);
             if (!TableFlipOwnerPrefix(__instance, obj)) return false;
-            if (plugin != null) plugin.tableRageSource = obj;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null)
+            {
+                __state.previous = plugin.tableRageSource;
+                __state.active = true;
+                plugin.tableRageSource = obj;
+            }
             return true;
         }
 
-        public static void TableRageSourcePrefix(FlippableCover obj, out FlippableCover __state)
+        public static void TableRageSourceFinalizer(TableRageScopeState __state)
         {
+            if (!__state.active) return;
             EtgMultiplayerPlugin plugin = Instance;
-            __state = plugin != null ? plugin.tableRageSource : null;
-            if (plugin != null) plugin.tableRageSource = obj;
-        }
-
-        public static void TableRageSourceFinalizer(FlippableCover __state)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null) plugin.tableRageSource = __state;
+            if (plugin != null) plugin.tableRageSource = __state.previous;
         }
 
         public static bool TableFlipOwnerPrefix(TableFlipItem __instance, FlippableCover obj)
