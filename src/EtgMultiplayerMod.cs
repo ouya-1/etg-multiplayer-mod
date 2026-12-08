@@ -6520,6 +6520,7 @@ namespace EtgMultiplayer
             hasPlayerDustSeen = false;
             hasConsumablePickupVfxSeen = false;
             ClearCompatAttachedVfx();
+            ResetCompatWorldPointVfxState(false);
             ClearSuperhotClock();
             ClearAuthoredAudioCapture();
             ClearAuthoredAudioTransport();

@@ -127,10 +127,12 @@ namespace EtgMultiplayer
             public int id;
             public PlayerConsumables payer;
             public bool ratKey;
+            public bool infiniteKey;
             public float queuedAt;
 
             public void Refund()
             {
+                if (infiniteKey) return;
                 if (ratKey) payer.ResourcefulRatKeys++;
                 else payer.KeyBullets++;
             }
@@ -1148,6 +1150,9 @@ namespace EtgMultiplayer
             if (tableFlocking != null)
                 harmony.Patch(tableFlocking, prefix: new HarmonyMethod(hooks.GetMethod("TableFlockingPrefix")),
                     finalizer: new HarmonyMethod(hooks.GetMethod("TableFlockingFinalizer")));
+            MethodInfo tableRocket = AccessTools.Method(typeof(TableFlipItem), "HandleProjectileEffect");
+            if (tableRocket != null)
+                harmony.Patch(tableRocket, prefix: new HarmonyMethod(hooks.GetMethod("TableRocketPrefix")));
             InstallTableRageHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(Chest), "Interact", new Type[] { typeof(PlayerController) }),
                 prefix: new HarmonyMethod(hooks, "ChestKeyInteractPrefix"));
@@ -4167,8 +4172,8 @@ namespace EtgMultiplayer
             {
                 if (payer.ResourcefulRatKeys <= 0) return true;
             }
-            else if (payer.InfiniteKeys || __instance.LockAnimator == null || !__instance.LockAnimator.renderer.enabled
-                || payer.KeyBullets <= 0) return true;
+            else if (__instance.LockAnimator == null || !__instance.LockAnimator.renderer.enabled
+                || (!payer.InfiniteKeys && payer.KeyBullets <= 0)) return true;
 
             if (id <= 0 || !plugin.ChestRequestConnectionReady
                 || plugin.pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity) return false;
@@ -4178,10 +4183,11 @@ namespace EtgMultiplayer
             if (txn == 0) txn = ++plugin.environmentRequestCounter;
             plugin.pendingEnvironmentSends.Add(plugin.BuildEnvironmentRequestPacket(id, EnvironmentChest, 1f, position, txn));
             plugin.environmentSendsPaced++;
+            bool infiniteKey = !ratKey && payer.InfiniteKeys;
             plugin.chestKeyEscrows.Add(txn, new ChestKeyEscrow { id = id, payer = payer, ratKey = ratKey,
-                queuedAt = Time.unscaledTime });
+                infiniteKey = infiniteKey, queuedAt = Time.unscaledTime });
             if (ratKey) payer.ResourcefulRatKeys--;
-            else payer.KeyBullets--;
+            else if (!infiniteKey) payer.KeyBullets--;
             return false;
         }
 

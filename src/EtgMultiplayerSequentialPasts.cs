@@ -106,10 +106,29 @@ namespace EtgMultiplayer
             ArkController.IsResettingPlayers = true;
             try
             {
+                if (player.passiveItems != null)
+                {
+                    for (int i = player.passiveItems.Count - 1; i >= 0; i--)
+                    {
+                        PassiveItem existing = player.passiveItems[i];
+                        if (existing == null || existing.PersistsOnDeath) continue;
+                        DebrisObject dropped = player.DropPassiveItem(existing);
+                        if (dropped != null) UnityEngine.Object.Destroy(dropped.gameObject);
+                    }
+                }
+                if (player.activeItems != null)
+                {
+                    for (int i = player.activeItems.Count - 1; i >= 0; i--)
+                    {
+                        PlayerItem existing = player.activeItems[i];
+                        if (existing == null || existing.PersistsOnDeath) continue;
+                        DebrisObject dropped = player.DropActiveItem(existing, 4f, true);
+                        if (dropped != null) UnityEngine.Object.Destroy(dropped.gameObject);
+                    }
+                }
                 for (int i = 0; i < snap.passiveIds.Count; i++)
                 {
                     int id = snap.passiveIds[i];
-                    if (player.HasPickupID(id)) continue;
                     PickupObject prefab = PickupObjectDatabase.GetById(id);
                     if (prefab != null) LootEngine.GivePrefabToPlayer(prefab.gameObject, player);
                 }

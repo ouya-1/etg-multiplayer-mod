@@ -310,6 +310,11 @@ namespace EtgMultiplayer
 
         private void ClearCoopPastDuel()
         {
+            if (coopPastExitWaitRoutine != null)
+            {
+                StopCoroutine(coopPastExitWaitRoutine);
+                coopPastExitWaitRoutine = null;
+            }
             if (coopPastDuelActive || coopPastDuelInputLocked || coopPastDuelCameraManual)
             {
                 GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
@@ -1133,6 +1138,10 @@ namespace EtgMultiplayer
                 DeadlyDeadlyGoopManager.ClearPerLevelData();
             ClearAllDuelProjectilesLocally();
 
+            // Revive player if downed/ghost before restoring overtime HP.
+            if (localDowned) RestoreCoopPlayer(true);
+            else if (player.IsGhost) RestoreCoopPlayerNative(player, true, false, false, false, Color.white, null);
+
             // Restore standard HP / Robot 6 armor, ammo, blanks.
             if (player.healthHaver != null)
             {
@@ -1686,13 +1695,20 @@ namespace EtgMultiplayer
 
         private IEnumerator WaitCoopPastRewardsThenExitCR(bool toFoyer)
         {
+            uint startEpoch = sessionEpoch;
             float deadline = Time.unscaledTime + CoopPastDuelExitAckBudgetSeconds;
             int unconfirmed = 0;
             while (HasPendingCoopPastRewardAcks(out unconfirmed) && Time.unscaledTime < deadline)
             {
+                if (!sessionStarted || sessionEpoch != startEpoch)
+                {
+                    coopPastExitWaitRoutine = null;
+                    yield break;
+                }
                 yield return null;
             }
             coopPastExitWaitRoutine = null;
+            if (!sessionStarted || sessionEpoch != startEpoch) yield break;
             if (unconfirmed > 0 && GameUIRoot.HasInstance && GameUIRoot.Instance != null
                 && GameUIRoot.Instance.notificationController != null)
             {

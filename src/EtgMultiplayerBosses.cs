@@ -28,6 +28,8 @@ namespace EtgMultiplayer
         private const byte BossIntroFlagDummySource = 128;
         private static readonly FieldInfo BossIntroRunning = AccessTools.Field(typeof(GenericIntroDoer), "m_isRunning");
         private static readonly FieldInfo BossIntroPhase = AccessTools.Field(typeof(GenericIntroDoer), "m_currentPhase");
+        private static readonly float[] bossStateFloatScratch = new float[8];
+        private static readonly int[] bossStateFiniteOffsets = new int[] { 44, 48, 52, 60, 64, 68, 76, 80, 84, 88, 92, 96, 100 };
         private static readonly FieldInfo GullIntroRunning = AccessTools.Field(typeof(GatlingGullIntroDoer), "m_isRunning");
         private static readonly FieldInfo GullIntroPhase = AccessTools.Field(typeof(GatlingGullIntroDoer), "m_currentPhase");
         private static readonly FieldInfo GullIntroGun = AccessTools.Field(typeof(GatlingGullIntroDoer), "gunObject");
@@ -801,18 +803,17 @@ namespace EtgMultiplayer
                 }
                 frame.hostManualCamera = hostManualCamera;
                 frame.room = new IntVector2(BitConverter.ToInt16(packet, offset + 4), BitConverter.ToInt16(packet, offset + 6));
-                float[] values = new float[8];
-                for (int n = 0; n < values.Length; n++)
+                for (int n = 0; n < bossStateFloatScratch.Length; n++)
                 {
-                    values[n] = BitConverter.ToSingle(packet, offset + 8 + n * 4);
-                    if (!IsFinite(values[n])) return;
+                    bossStateFloatScratch[n] = BitConverter.ToSingle(packet, offset + 8 + n * 4);
+                    if (!IsFinite(bossStateFloatScratch[n])) return;
                 }
-                frame.health = values[0]; frame.maximum = values[1];
-                frame.camera = new Vector2(values[2], values[3]);
-                frame.height = values[4]; frame.scale = values[5];
-                frame.spriteOffset = new Vector2(values[6], values[7]);
-                foreach (int n in new int[] { 44, 48, 52, 60, 64, 68, 76, 80, 84, 88, 92, 96, 100 })
-                    if (!IsFinite(BitConverter.ToSingle(packet, offset + n))) return;
+                frame.health = bossStateFloatScratch[0]; frame.maximum = bossStateFloatScratch[1];
+                frame.camera = new Vector2(bossStateFloatScratch[2], bossStateFloatScratch[3]);
+                frame.height = bossStateFloatScratch[4]; frame.scale = bossStateFloatScratch[5];
+                frame.spriteOffset = new Vector2(bossStateFloatScratch[6], bossStateFloatScratch[7]);
+                for (int k = 0; k < bossStateFiniteOffsets.Length; k++)
+                    if (!IsFinite(BitConverter.ToSingle(packet, offset + bossStateFiniteOffsets[k]))) return;
                 frame.introSprite = BitConverter.ToInt32(packet, offset + 40);
                 frame.introPosition = new Vector3(BitConverter.ToSingle(packet, offset + 44),
                     BitConverter.ToSingle(packet, offset + 48), BitConverter.ToSingle(packet, offset + 52));

@@ -51,7 +51,7 @@ namespace EtgMultiplayer
         public static void ConsumablePickupVfxPlayEffectPostfix(GameActor __instance, GameObject effect)
         {
             PickupObject pickup = activeConsumablePickupVfx;
-            if (pickup == null || __instance != activeConsumablePickupPlayer) return;
+            if (pickup == null || effect == null || __instance != activeConsumablePickupPlayer) return;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.LocalVitalsReady() || __instance != GameManager.Instance.PrimaryPlayer)
                 return;
@@ -115,12 +115,24 @@ namespace EtgMultiplayer
             tk2dBaseSprite body = BodySpriteFor(key, ghost);
             if (body == null) return;
             PickupObject pickup = PickupObjectDatabase.GetById(value.PickupId);
-            GameObject prefab = value.Kind == ConsumablePickupVfxKind.Ammo
-                ? ((AmmoPickup)pickup).pickupVFX : value.Kind == ConsumablePickupVfxKind.Healing
-                    ? ((HealthPickup)pickup).healVFX : ((HealthPickup)pickup).armorVFX;
+            if (pickup == null) return;
+            GameObject prefab = null;
+            if (value.Kind == ConsumablePickupVfxKind.Ammo)
+            {
+                AmmoPickup ammo = pickup as AmmoPickup;
+                if (ammo != null) prefab = ammo.pickupVFX;
+            }
+            else
+            {
+                HealthPickup health = pickup as HealthPickup;
+                if (health != null)
+                    prefab = value.Kind == ConsumablePickupVfxKind.Healing ? health.healVFX : health.armorVFX;
+            }
             if (prefab == null) return;
             GameObject spawned = SpawnManager.SpawnVFX(prefab, ignoresPools: true);
+            if (spawned == null) return;
             tk2dBaseSprite sprite = spawned.GetComponent<tk2dBaseSprite>();
+            if (sprite == null) return;
             sprite.PlaceAtPositionByAnchor(body.WorldCenter.ToVector3ZUp(), tk2dBaseSprite.Anchor.MiddleCenter);
             spawned.transform.parent = ghost.transform;
             sprite.HeightOffGround = 0.2f;

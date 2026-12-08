@@ -823,6 +823,7 @@ namespace EtgMultiplayer
             pickupOutcomes[entry.netId] = outcome;
             pickupOutcomeCapacityBlocked = false;
             if (slot == 0) pickupAcquisitions.Remove(entry.state);
+            if (slot != 0 && entry.state.pickupId == 600) ApplySpreadAmmoTeammateShare();
             CommitNpcRewardPickup(entry.pickup);
             UnregisterPickup(entry, slot == 0);
             foreach (Peer peer in peers.Values)
@@ -1397,6 +1398,7 @@ namespace EtgMultiplayer
             }
             else
             {
+                if (outcome.state.pickupId == 600) ApplySpreadAmmoTeammateShare();
                 DestroyGroundPickup(outcome.localPickup, "claim-lost");
             }
             PickupOutcome current;
@@ -1407,6 +1409,21 @@ namespace EtgMultiplayer
             LogBoth("PICKUP-FINISH net=" + id + " item=" + outcome.state.pickupId + " granted=" + granted + " floor=" + myFloor);
             pendingRecoveryPickupAcks.Add(id);
             MarkClientRecoveryDirty();
+        }
+
+        private void ApplySpreadAmmoTeammateShare()
+        {
+            if (!LocalVitalsReady() || localDowned || settlementPending || settlementFinalized) return;
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            if (player == null || player.IsGhost || player.inventory == null || player.inventory.AllGuns == null) return;
+            const float sharePercent = 0.2f;
+            for (int i = 0; i < player.inventory.AllGuns.Count; i++)
+            {
+                Gun gun = player.inventory.AllGuns[i];
+                if (gun != null && !gun.InfiniteAmmo)
+                    gun.GainAmmo(Mathf.FloorToInt(gun.AdjustedMaxAmmo * sharePercent));
+            }
+            if (player.CurrentGun != null) player.CurrentGun.ForceImmediateReload();
         }
 
         private readonly HashSet<int> pendingRecoveryPickupAcks = new HashSet<int>();

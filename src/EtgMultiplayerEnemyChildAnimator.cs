@@ -22,6 +22,8 @@ namespace EtgMultiplayer
     {
         private const int EnemyChildHeartbeatFrames = 15;
         private const int EnemyChildTransformFrames = 2;
+        private const float EnemyChildTransformSeconds = 0.033f;
+        private const float EnemyChildHeartbeatSeconds = 0.25f;
         private const float EnemyChildPendingSeconds = 1.5f;
         private const int EnemyChildPendingMax = 256;
         private const float EnemyChildSummarySeconds = 10f;
@@ -59,6 +61,7 @@ namespace EtgMultiplayer
             public bool primed;
             public uint seq;
             public int sentFrame;
+            public float sentAt;
             public uint clipHash;
             public ushort clipIndex;
             public tk2dSpriteAnimationClip lastClip;
@@ -443,13 +446,20 @@ namespace EtgMultiplayer
                 // 不引入任何新的节流放宽或额外的包（其余判据逐字不变）。
                 bool rewound = slot.primed && record.clipHash == slot.clipHash
                     && record.clipIndex == slot.clipIndex && record.frame < slot.sentFrameIndex;
+                int since = frame - slot.sentFrame;
+                float elapsed = Time.unscaledTime - slot.sentAt;
+                bool emissiveChanged = record.emissivePower != slot.emissivePower;
+                bool emissiveReady = emissiveChanged && (elapsed <= 0f || elapsed >= EnemyChildTransformSeconds);
                 bool key = !slot.primed || record.clipHash != slot.clipHash || record.clipIndex != slot.clipIndex
                     || record.flags != slot.flags || record.generation != slot.generation || record.clipFps != slot.clipFps
-                    || record.height != slot.height || record.emissivePower != slot.emissivePower || rewound;
+                    || record.height != slot.height || emissiveReady || rewound;
                 bool moved = record.x != slot.x || record.y != slot.y || record.z != slot.z
                     || record.rotation != slot.rotation || record.scaleX != slot.scaleX || record.scaleY != slot.scaleY;
-                int since = frame - slot.sentFrame;
-                if (!key && !(moved && since >= EnemyChildTransformFrames) && since < EnemyChildHeartbeatFrames)
+                bool transformReady = moved && since >= EnemyChildTransformFrames
+                    && (elapsed <= 0f || elapsed >= EnemyChildTransformSeconds);
+                bool heartbeatReady = since >= EnemyChildHeartbeatFrames
+                    && (elapsed <= 0f || elapsed >= EnemyChildHeartbeatSeconds);
+                if (!key && !transformReady && !heartbeatReady)
                     continue;
                 if (enemyChildQueued >= EnemyChildAnimatorWire.MaxRecords) FlushEnemyChildAnimator(frame);
                 if (enemyChildQueued >= EnemyChildAnimatorWire.MaxRecords) return true;
@@ -551,6 +561,7 @@ namespace EtgMultiplayer
                 slot.primed = true;
                 slot.seq = record.seq;
                 slot.sentFrame = frame;
+                slot.sentAt = Time.unscaledTime;
                 slot.clipFps = record.clipFps;
                 slot.height = record.height;
                 slot.emissivePower = record.emissivePower;

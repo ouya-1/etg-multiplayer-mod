@@ -257,7 +257,12 @@ namespace Dungeonator
         public List<AIActor> GetActiveEnemies(ActiveEnemyType kind) { return enemies; }
     }
     public class CellArea { public IntVector2 basePosition; public IntVector2 dimensions; }
-    public class Dungeon { public DungeonData data; }
+    public static class GlobalDungeonData
+    {
+        public enum ValidTilesets { CASTLEGEON, FORGEGEON }
+    }
+    public class TileIndices { public GlobalDungeonData.ValidTilesets tilesetId = GlobalDungeonData.ValidTilesets.FORGEGEON; }
+    public class Dungeon { public DungeonData data; public TileIndices tileIndices = new TileIndices(); }
     public class DungeonData
     {
         public List<RoomHandler> rooms = new List<RoomHandler>();

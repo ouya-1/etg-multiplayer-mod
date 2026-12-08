@@ -999,8 +999,10 @@ namespace EtgMultiplayer
             }
             else if (remote.renderer.sharedMaterial != remote.material)
                 remote.renderer.sharedMaterial = remote.material;
-            remote.material.shader = frame.shader == 1 ? ShaderCache.Acquire("tk2d/CutoutVertexColorTintableTilted")
+            Shader desiredShader = frame.shader == 1 ? ShaderCache.Acquire("tk2d/CutoutVertexColorTintableTilted")
                 : frame.shader == 2 ? ShaderCache.Acquire("Brave/LitTk2dCustomFalloffTintableTiltedCutoutEmissive") : sourceMaterial.shader;
+            if (desiredShader != null && remote.material.shader != desiredShader)
+                remote.material.shader = desiredShader;
             if (remote.material.HasProperty("_EmissivePower")) remote.material.SetFloat("_EmissivePower", frame.emission);
             if (remote.material.HasProperty("_BlackBullet"))
                 remote.material.SetFloat("_BlackBullet", frame.part == 33 ? frame.blackBullet : 0f);

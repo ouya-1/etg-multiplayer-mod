@@ -326,7 +326,7 @@ namespace EtgMultiplayer
                             emitter = state != null ? state.actor : null;
                         GameObject target = emitterSilent
                             ? gm.gameObject
-                            : (emitter != null ? emitter.gameObject : gameObject);
+                            : (emitter != null ? emitter.gameObject : EnsureBossMusicFallbackEmitter());
                         // When a multi-phase boss replaces its body in the same frame (e.g. Advanced Dragun
                         // ConvertToGold), stop the previous emitter immediately so Wwise does not discard
                         // the new same-track instance while the old emitter is still fading out / awaiting Destroy.
@@ -351,6 +351,7 @@ namespace EtgMultiplayer
                 }
                 else if (!clientBossMusicPlaying)
                 {
+                    if (previousEmitter != null) StopBossMusicEmitter(previousEmitter);
                     if (clientBossMusicVictoryEnding && !clientEndingAnthemPlayed && !TimeTubeCreditsController.IsTimeTubing)
                         gm.DungeonMusicController.EndBossMusic();
                     else
@@ -390,15 +391,27 @@ namespace EtgMultiplayer
             catch { }
         }
 
+        private GameObject bossMusicFallbackEmitter;
+        private static readonly uint[] bossMusicPlayingIdScratch = new uint[8];
+
+        private GameObject EnsureBossMusicFallbackEmitter()
+        {
+            if (bossMusicFallbackEmitter == null)
+            {
+                bossMusicFallbackEmitter = new GameObject("EtgmBossMusicEmitter");
+                bossMusicFallbackEmitter.transform.SetParent(transform, false);
+            }
+            return bossMusicFallbackEmitter;
+        }
+
         private static bool IsBossMusicEmitterSilent(GameObject emitter)
         {
             if (emitter == null) return true;
             try
             {
                 if (!AkSoundEngine.IsInitialized()) return false;
-                uint count = 8;
-                uint[] ids = new uint[8];
-                AKRESULT res = AkSoundEngine.GetPlayingIDsFromGameObject(emitter, ref count, ids);
+                uint count = (uint)bossMusicPlayingIdScratch.Length;
+                AKRESULT res = AkSoundEngine.GetPlayingIDsFromGameObject(emitter, ref count, bossMusicPlayingIdScratch);
                 return res == AKRESULT.AK_Success && count == 0;
             }
             catch { return false; }

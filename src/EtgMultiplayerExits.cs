@@ -89,10 +89,24 @@ namespace EtgMultiplayer
             return allowed;
         }
 
-        public static bool ExitControllerCollisionPrefix()
+        public static bool ExitControllerCollisionPrefix(ExitController __instance, CollisionData rigidbodyCollision)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            return plugin == null || !plugin.sessionStarted || !plugin.IsClient;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            if (plugin.IsClient) return false;
+            PlayerController colliderPlayer = rigidbodyCollision != null && rigidbodyCollision.OtherRigidbody != null
+                ? rigidbodyCollision.OtherRigidbody.GetComponent<PlayerController>() : null;
+            if (colliderPlayer == null || colliderPlayer.IsGhost) return false;
+            if (__instance == null) return false;
+            Vector2[] observed = plugin.exitObservedScratch;
+            bool[] blocking = plugin.exitBlockingScratch;
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                bool connected;
+                plugin.ExitObserveSlot(slot, out observed[slot], out blocking[slot], out connected);
+                if (!connected) blocking[slot] = false;
+            }
+            return ExitGateSatisfied(__instance.transform.position, observed, blocking, ExitGateRadius);
         }
 
         // Pure decision core: every blocking slot must stand within the radius.
