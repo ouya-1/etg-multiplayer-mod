@@ -199,12 +199,17 @@ namespace EtgMultiplayer
         {
             if (IsClient || !hosting || !sessionStarted || babyDragunHost != null) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null
+                || gm.Dungeon.tileIndices == null
+                || gm.Dungeon.tileIndices.tilesetId != GlobalDungeonData.ValidTilesets.FORGEGEON) return;
             foreach (Dictionary<uint, CompanionProxy> map in companionProxies.Values)
                 foreach (CompanionProxy proxy in map.Values)
                 {
                     if (!proxy.sineMotion || proxy.go == null) continue;
                     if (proxy.babyAnimations != null) return;
+                    GameObject prefab;
+                    if (!TryResolveCompanionPrefab(proxy.kind, proxy.guid, proxy.itemId, proxy.variant, out prefab)
+                        || !IsBabyDragunPrefab(prefab)) continue;
                     Vector2 anchor;
                     if (!TryCompanionAnchor(proxy.slot, out anchor)) continue;
                     RoomHandler room = gm.Dungeon.data.GetAbsoluteRoomFromPosition(((Vector3)anchor).IntXY(VectorConversions.Floor));
@@ -220,9 +225,6 @@ namespace EtgMultiplayer
                         { needsBaby = true; break; }
                     }
                     if (!needsBaby) continue;
-                    GameObject prefab;
-                    if (!TryResolveCompanionPrefab(proxy.kind, proxy.guid, proxy.itemId, proxy.variant, out prefab)
-                        || !IsBabyDragunPrefab(prefab)) continue;
                     if (existingNativeBabyDragun == null || !existingNativeBabyDragun.gameObject.activeInHierarchy)
                         existingNativeBabyDragun = UnityEngine.Object.FindObjectOfType<BabyDragunController>();
                     if (existingNativeBabyDragun != null) return;

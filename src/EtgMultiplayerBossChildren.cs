@@ -90,6 +90,20 @@ namespace EtgMultiplayer
             new Dictionary<int, BossChildrenRetirement>();
         private readonly List<int> bossChildrenExpired = new List<int>();
         private BossChildSample[] bossChildrenSampleScratch;
+        private readonly Dictionary<tk2dSpriteCollectionData, uint> bossChildCollectionKeys =
+            new Dictionary<tk2dSpriteCollectionData, uint>();
+
+        private uint BossChildCollectionKey(tk2dSpriteCollectionData collection)
+        {
+            if (collection == null) return 0u;
+            uint key;
+            if (!bossChildCollectionKeys.TryGetValue(collection, out key))
+            {
+                key = BossChildrenWire.Key(collection.name);
+                bossChildCollectionKeys[collection] = key;
+            }
+            return key;
+        }
         private byte[] bossChildrenEncodeScratch;
         private uint bossChildrenSequence;
         private int bossChildrenRejectedLogs;
@@ -670,7 +684,7 @@ namespace EtgMultiplayer
                 tk2dBaseSprite sprite = part.source;
                 if (sprite != null && sprite.Collection != null && sprite.renderer != null)
                 {
-                    sample.collection = BossChildrenWire.Key(sprite.Collection.name);
+                    sample.collection = BossChildCollectionKey(sprite.Collection);
                     sample.sprite = (ushort)sprite.spriteId;
                     sample.flags = (byte)((sprite.renderer.enabled && sprite.gameObject.activeInHierarchy ? 1 : 0)
                         | (sprite.FlipX ? 2 : 0) | (sprite.FlipY ? 4 : 0) | (sprite.IsPerpendicular ? 8 : 0));

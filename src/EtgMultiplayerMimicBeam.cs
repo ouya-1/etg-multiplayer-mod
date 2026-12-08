@@ -309,20 +309,30 @@ namespace EtgMultiplayer
             SendMimicBeamFrame(frame);
         }
 
+        private readonly List<Vector3> mimicBeamVertexScratch = new List<Vector3>(64);
+        private readonly List<Vector3> mimicBeamNormalScratch = new List<Vector3>(64);
+        private readonly List<Vector2> mimicBeamUvScratch = new List<Vector2>(64);
+        private readonly List<Color32> mimicBeamColorScratch = new List<Color32>(64);
+        private readonly List<int> mimicBeamTriangleScratch = new List<int>(96);
+
         private MimicBeamWire.Frame BuildFrame(int id, Component beam, MeshFilter filter,
             MeshRenderer renderer, Mesh mesh)
         {
             Transform pivot = filter != null ? filter.transform : beam.transform;
             Vector3 origin = pivot.position;
-            Vector3[] vertices = mesh.vertices;
-            Vector2[] uv = mesh.uv;
-            Color32[] colors = mesh.colors32;
-            int[] triangles = mesh.triangles;
-            if (vertices == null || triangles == null) return null;
-            int count = vertices.Length;
+            mimicBeamVertexScratch.Clear();
+            mimicBeamUvScratch.Clear();
+            mimicBeamColorScratch.Clear();
+            mimicBeamTriangleScratch.Clear();
+            mesh.GetVertices(mimicBeamVertexScratch);
+            mesh.GetUVs(0, mimicBeamUvScratch);
+            mesh.GetColors(mimicBeamColorScratch);
+            mesh.GetTriangles(mimicBeamTriangleScratch, 0);
+            int count = mimicBeamVertexScratch.Count;
+            int triangleCount = mimicBeamTriangleScratch.Count;
             if (count < 4 || count > MimicBeamWire.MaxVertices || count % 4 != 0) return null;
-            if (triangles.Length < 6 || triangles.Length > MimicBeamWire.MaxIndices
-                || triangles.Length % 3 != 0) return null;
+            if (triangleCount < 6 || triangleCount > MimicBeamWire.MaxIndices
+                || triangleCount % 3 != 0) return null;
 
             MimicBeamWire.Frame frame = new MimicBeamWire.Frame();
             frame.EnemyId = (ushort)id;
@@ -348,23 +358,28 @@ namespace EtgMultiplayer
             frame.ColorR = 255; frame.ColorG = 255; frame.ColorB = 255; frame.ColorA = 255;
 
             float radius = 0f;
-            Vector3[] normals = mesh.normals;
+            mimicBeamNormalScratch.Clear();
+            mesh.GetNormals(mimicBeamNormalScratch);
             Matrix4x4 normalMatrix = pivot.localToWorldMatrix.inverse.transpose;
             MimicBeamVertex[] outVertices = new MimicBeamVertex[count];
+            bool hasNormals = mimicBeamNormalScratch.Count == count;
+            bool hasUv = mimicBeamUvScratch.Count == count;
+            bool hasColors = mimicBeamColorScratch.Count == count;
             for (int i = 0; i < count; i++)
             {
-                Vector3 p = pivot.TransformPoint(vertices[i]) - origin;
+                Vector3 p = pivot.TransformPoint(mimicBeamVertexScratch[i]) - origin;
                 MimicBeamVertex v = new MimicBeamVertex();
                 v.X = p.x; v.Y = p.y; v.Z = p.z;
-                if (normals != null && normals.Length == count)
+                if (hasNormals)
                 {
-                    Vector3 normal = normalMatrix.MultiplyVector(normals[i]).normalized;
+                    Vector3 normal = normalMatrix.MultiplyVector(mimicBeamNormalScratch[i]).normalized;
                     v.NX = normal.x; v.NY = normal.y; v.NZ = normal.z;
                 }
-                if (uv != null && uv.Length == count) { v.U = uv[i].x; v.V = uv[i].y; }
-                if (colors != null && colors.Length == count)
+                if (hasUv) { v.U = mimicBeamUvScratch[i].x; v.V = mimicBeamUvScratch[i].y; }
+                if (hasColors)
                 {
-                    v.R = colors[i].r; v.G = colors[i].g; v.B = colors[i].b; v.A = colors[i].a;
+                    Color32 c = mimicBeamColorScratch[i];
+                    v.R = c.r; v.G = c.g; v.B = c.b; v.A = c.a;
                 }
                 else { v.R = 255; v.G = 255; v.B = 255; v.A = 255; }
                 float ax = Math.Abs(v.X), ay = Math.Abs(v.Y), az = Math.Abs(v.Z);
@@ -374,10 +389,10 @@ namespace EtgMultiplayer
                 outVertices[i] = v;
             }
             frame.Radius = radius;
-            ushort[] outIndices = new ushort[triangles.Length];
-            for (int i = 0; i < triangles.Length; i++)
+            ushort[] outIndices = new ushort[triangleCount];
+            for (int i = 0; i < triangleCount; i++)
             {
-                int index = triangles[i];
+                int index = mimicBeamTriangleScratch[i];
                 if (index < 0 || index >= count) return null;
                 outIndices[i] = (ushort)index;
             }

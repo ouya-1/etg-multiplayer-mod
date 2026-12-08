@@ -1066,7 +1066,7 @@ namespace EtgMultiplayer
         {
             int count = pickupHighlightCandidates.Count;
             int selected = pickupHighlightSelection >= 0 ? pickupHighlightSelection + 1 : 0;
-            return selected + "/" + count;
+            return selected.ToString() + "/" + count.ToString();
         }
 
         // 卡的内容 = "描边选中那一件"的信息；选中/内容/缩放档变了才重建（不每帧建字符串、不每帧建对象）。
@@ -1262,10 +1262,12 @@ namespace EtgMultiplayer
             return row;
         }
 
+        private static readonly GUIContent dropInfoMeasureContent = new GUIContent();
+
         private static float MeasureDropInfoWidth(GUIStyle style, string text)
         {
             if (style == null || string.IsNullOrEmpty(text)) return 0f;
-            try { return style.CalcSize(new GUIContent(text)).x; }
+            try { dropInfoMeasureContent.text = text; return style.CalcSize(dropInfoMeasureContent).x; }
             catch (Exception) { return text.Length * (style.fontSize * 0.62f); }
         }
 
@@ -1426,7 +1428,8 @@ namespace EtgMultiplayer
         private static float DropInfoTextHeight(GUIStyle style, string text, float width)
         {
             if (string.IsNullOrEmpty(text)) return 0f;
-            return Mathf.Ceil(Mathf.Max(DropInfoLineHeight(style), style.CalcHeight(new GUIContent(text), width))) + 1f;
+            dropInfoMeasureContent.text = text;
+            return Mathf.Ceil(Mathf.Max(DropInfoLineHeight(style), style.CalcHeight(dropInfoMeasureContent, width))) + 1f;
         }
 
         // 归属/共享（次要行，可选）：只查 mod 自己的本地反查表（`netPickupsByObject`，键 = 物件 InstanceID）

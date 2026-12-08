@@ -140,7 +140,8 @@ namespace EtgMultiplayer
         // 0.392.6 = #2208–#2220（7 批次修复 53 项高纯度联机缺陷）+#2222/#2224（合入后两轮对抗复审热修与加固），兼容代 392 / wire 255 不变，已完成双进程真实 EtG.exe 引擎内 9/9 专项与有窗口联机验证。
         // 0.392.7 = #2226（PR #2227）5 项通用第三方 QoL Mod 兼容原语（个人暂停对称、镜头缩放租约与基线、队友栏停靠与视口坐标、消耗品拾取零 Transpiler、复活/切层 HUD 兜底），兼容代 392 / wire 255 不变，已完成 13 轮隔离双端实机与 4 轮多子 Agent 对抗审查。
         // 0.392.8 = #2228（PR #2229）Tab 全屏地图底部道具栏鼠标悬浮效果卡（非交互 Repaint 渲染，零干扰点选/按钮丢弃/G 键丢弃/向上拖出丢弃/地图平移/传送/缩放），兼容代 392 / wire 255 不变，已完成离线单测、红/蓝队对抗审查与真实 EtG.exe 隔离实机及 1280x720 DX11 截图验证。
-        public const string PluginVersion = "0.392.8";
+        // 0.392.9 = #2230（PR #2231 + #2232 + #2233）三轮多子代理对抗审查实锤修复（10 项 P1 + 17 项 P2：客机金钱/火箭桌技同步、消耗品特效/个人暂停/Tab 地图悬浮与拖拽遮挡加固、元素射线/激光网格/子动画高刷/小金龙扫描性能优化、散装弹药共享与连续过去/音效/热路径加固），兼容代 392 / wire 255 不变，已完成离线回归与无头双端隔离实机 0 异常验证。
+        public const string PluginVersion = "0.392.9";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -6520,6 +6521,7 @@ namespace EtgMultiplayer
             hasPlayerDustSeen = false;
             hasConsumablePickupVfxSeen = false;
             ClearCompatAttachedVfx();
+            ResetCompatWorldPointVfxState(false);
             ClearSuperhotClock();
             ClearAuthoredAudioCapture();
             ClearAuthoredAudioTransport();

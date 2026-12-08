@@ -536,7 +536,8 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    float wantZoom = Mathf.Clamp(LocalZoomBaselineTarget() * 0.66f, 0.2f, 4f);
+                    float baseTarget = LocalZoomBaselineTarget();
+                    float wantZoom = Mathf.Clamp(baseTarget * 0.66f, Mathf.Min(0.2f, baseTarget), Mathf.Max(4f, baseTarget));
                     if (Mathf.Abs(camera.OverrideZoomScale - wantZoom) > 0.001f)
                         ApplyZoomLeaseRelative(ZoomLeaseRatMech, camera, 0.66f, 0.66f, true, true);
                     if (!camera.LockToRoom) camera.LockToRoom = true;

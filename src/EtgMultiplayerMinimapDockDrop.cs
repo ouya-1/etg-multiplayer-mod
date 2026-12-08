@@ -236,7 +236,7 @@ namespace EtgMultiplayer
                 return;
             }
 
-            if (!(bool)minimapUiActiveField.GetValue(__instance))
+            if (!__instance.m_active || IsMinimapDockTooltipBlocked())
             {
                 ClearMinimapDockDragState(true);
                 return;
@@ -251,8 +251,7 @@ namespace EtgMultiplayer
                 return;
             }
 
-            List<Tuple<tk2dSprite, PassiveItem>> items = minimapUiDockItemsField.GetValue(__instance)
-                as List<Tuple<tk2dSprite, PassiveItem>>;
+            List<Tuple<tk2dSprite, PassiveItem>> items = __instance.dockItems;
             if (items == null || items.Count == 0)
             {
                 ClearMinimapDockDragState(false);
@@ -316,6 +315,7 @@ namespace EtgMultiplayer
             PlayerController owner = minimapDockDraggedItem.Owner ?? player;
             EtgMultiplayerPlugin dockPlugin = Instance;
             bool blockedByState = GameManager.Instance.IsPaused
+                || IsMinimapDockTooltipBlocked()
                 || (dockPlugin != null && (dockPlugin.localDowned || dockPlugin.personalPauseActive))
                 || (player != null && (player.IsGhost || player.IsInputOverridden));
             bool canDrop = !blockedByState && player != null && player.passiveItems != null

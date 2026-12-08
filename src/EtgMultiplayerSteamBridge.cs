@@ -1947,6 +1947,8 @@ namespace EtgMultiplayer
                 activeTransportKind = TransportKind.Udp;
                 hybridHostTransport = null;
             }
+            if (reason == "reconnect-exhausted")
+                SetSteamNotice("Steam reconnect failed. Use Pause Menu -> Leave Multiplayer to exit.", 8f);
             SetSteamEvent("leave:" + reason);
             LogBoth("Steam lobby left (" + reason + "); IP entries and the game's Steam runtime are untouched. "
                 + SteamDiagnosticsLine());

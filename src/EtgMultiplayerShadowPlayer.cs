@@ -1621,12 +1621,12 @@ namespace EtgMultiplayer
             {
                 if (rig.activeGun != null)
                 {
-                    rig.activeGun.CeaseAttack(false, null);
+                    try { rig.activeGun.CeaseAttack(false, null); } catch (Exception) { }
                     UnityEngine.Object.Destroy(rig.activeGun.gameObject);
                 }
                 if (rig.secondaryGun != null)
                 {
-                    rig.secondaryGun.CeaseAttack(false, null);
+                    try { rig.secondaryGun.CeaseAttack(false, null); } catch (Exception) { }
                     UnityEngine.Object.Destroy(rig.secondaryGun.gameObject);
                 }
                 if (rig.pc != null)

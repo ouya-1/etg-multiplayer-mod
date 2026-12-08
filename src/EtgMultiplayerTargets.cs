@@ -42,7 +42,10 @@ namespace EtgMultiplayer
         public static IEnumerable<CodeInstruction> RemoteCubeChargeTranspiler(IEnumerable<CodeInstruction> original)
         {
             List<CodeInstruction> instructions = new List<CodeInstruction>(original);
+            if (instructions.Count < 2 || instructions[instructions.Count - 2].opcode != OpCodes.Ldc_I4_0)
+                return instructions;
             instructions[instructions.Count - 2].opcode = OpCodes.Ldarg_0;
+            instructions[instructions.Count - 2].operand = null;
             instructions.Insert(instructions.Count - 1, new CodeInstruction(OpCodes.Call,
                 typeof(EtgMultiplayerPlugin).GetMethod("TryRemoteCubeCharge")));
             return instructions;

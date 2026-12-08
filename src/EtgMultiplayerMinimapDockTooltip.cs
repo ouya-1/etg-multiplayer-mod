@@ -29,6 +29,8 @@ namespace EtgMultiplayer
         private static int minimapDockTopCacheScreenW = -1;
         private static int minimapDockTopCacheScreenH = -1;
         private static int minimapDockTopCacheCount = -1;
+        private static Vector3 minimapDockTopCacheRelPos;
+        private static float minimapDockTopCacheTileScale = -1f;
         private static float minimapDockTopCacheY;
 
         private static float[] minimapDockHoverScratchX = new float[32];
@@ -69,6 +71,7 @@ namespace EtgMultiplayer
             minimapDockHoveredDockTopScreenY = 0f;
             minimapDockTopCacheController = null;
             minimapDockTopCacheCount = -1;
+            minimapDockTopCacheTileScale = -1f;
         }
 
         private void ClearMinimapDockTooltipCache()
@@ -105,7 +108,7 @@ namespace EtgMultiplayer
                 return true;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && (plugin.personalPauseActive || plugin.panelOpen
-                || plugin.settlementPending || plugin.settlementFinalized))
+                || plugin.settlementPending || plugin.settlementFinalized || plugin.settlementVisible))
                 return true;
             return false;
         }
@@ -118,14 +121,14 @@ namespace EtgMultiplayer
                 || GameManager.Instance.PrimaryPlayer == null)
                 return false;
 
-            bool minimapActive = (bool)minimapUiActiveField.GetValue(controller);
+            bool minimapActive = controller.m_active;
             bool isFullscreen = Minimap.Instance.IsFullscreen;
             BraveInput input = BraveInput.PrimaryPlayerInstance;
             bool mapPressed = input != null && input.ActiveActions != null && input.ActiveActions.MapAction.IsPressed;
             bool kbm = input != null && input.IsKeyboardAndMouse();
             bool showPcPanels = MinimapDockDragRules.ShouldShowPcMinimapPanels(mapPressed, Minimap.Instance.HeldOpen, kbm);
             bool isDraggingDock = minimapDockDragging && minimapDockDragMoved;
-            bool isPanning = minimapUiIsPanningField != null && (bool)minimapUiIsPanningField.GetValue(controller);
+            bool isPanning = controller.m_isPanning;
             bool blocked = IsMinimapDockTooltipBlocked();
 
             return MinimapDockHoverRules.ShouldTrackDockHover(
@@ -135,45 +138,47 @@ namespace EtgMultiplayer
         private static float DockPanelTopScreenY(MinimapUIController controller, bool secondary, int itemCount)
         {
             if (controller == null || controller.minimapCamera == null) return 0f;
+            bool isCoop = GameManager.HasInstance && GameManager.Instance != null
+                && GameManager.Instance.CurrentGameType == GameManager.GameType.COOP_2_PLAYER;
+            dfControl activePanel = isCoop
+                ? (secondary ? (dfControl)controller.CoopDockPanelRight : (dfControl)controller.CoopDockPanelLeft)
+                : (dfControl)controller.DockPanel;
+            Vector3 relPos = activePanel != null ? activePanel.RelativePosition : Vector3.zero;
+            float tileScale = Pixelator.HasInstance && Pixelator.Instance != null
+                ? Pixelator.Instance.CurrentTileScale : 0f;
             if (minimapDockTopCacheController == controller
                 && minimapDockTopCacheSecondary == secondary
                 && minimapDockTopCacheScreenW == Screen.width
                 && minimapDockTopCacheScreenH == Screen.height
-                && minimapDockTopCacheCount == itemCount)
+                && minimapDockTopCacheCount == itemCount
+                && minimapDockTopCacheRelPos == relPos
+                && Mathf.Approximately(minimapDockTopCacheTileScale, tileScale))
             {
                 return minimapDockTopCacheY;
             }
 
             float computed = 0f;
-            bool isCoop = GameManager.HasInstance && GameManager.Instance != null
-                && GameManager.Instance.CurrentGameType == GameManager.GameType.COOP_2_PLAYER;
             if (!isCoop)
             {
                 computed = DockTopScreenY(controller);
             }
-            else
+            else if (activePanel != null)
             {
-                dfControl panel = secondary
-                    ? (dfControl)controller.CoopDockPanelRight
-                    : (dfControl)controller.CoopDockPanelLeft;
-                if (panel != null)
+                try
                 {
-                    try
+                    Vector3[] corners = activePanel.GetCorners();
+                    if (corners != null)
                     {
-                        Vector3[] corners = panel.GetCorners();
-                        if (corners != null)
+                        for (int i = 0; i < corners.Length; i++)
                         {
-                            for (int i = 0; i < corners.Length; i++)
-                            {
-                                Vector3 screenPoint = controller.minimapCamera.WorldToScreenPoint(corners[i]);
-                                if (screenPoint.y > computed) computed = screenPoint.y;
-                            }
+                            Vector3 screenPoint = controller.minimapCamera.WorldToScreenPoint(corners[i]);
+                            if (screenPoint.y > computed) computed = screenPoint.y;
                         }
                     }
-                    catch (Exception)
-                    {
-                        computed = 0f;
-                    }
+                }
+                catch (Exception)
+                {
+                    computed = 0f;
                 }
             }
 
@@ -182,6 +187,8 @@ namespace EtgMultiplayer
             minimapDockTopCacheScreenW = Screen.width;
             minimapDockTopCacheScreenH = Screen.height;
             minimapDockTopCacheCount = itemCount;
+            minimapDockTopCacheRelPos = relPos;
+            minimapDockTopCacheTileScale = tileScale;
             minimapDockTopCacheY = computed;
             return computed;
         }
@@ -259,8 +266,7 @@ namespace EtgMultiplayer
                 : __instance.DockPanel.IsVisible;
             if (primaryDockVisible)
             {
-                List<Tuple<tk2dSprite, PassiveItem>> primaryItems = minimapUiDockItemsField.GetValue(__instance)
-                    as List<Tuple<tk2dSprite, PassiveItem>>;
+                List<Tuple<tk2dSprite, PassiveItem>> primaryItems = __instance.dockItems;
                 float distSq;
                 int idx = FindClosestDockItemIndex(primaryItems, cursorWorld, hitRadius, out distSq);
                 if (idx >= 0)
@@ -273,11 +279,9 @@ namespace EtgMultiplayer
                 }
             }
 
-            if (isCoop && minimapUiSecondaryDockItemsField != null
-                && __instance.CoopDockPanelRight != null && __instance.CoopDockPanelRight.IsVisible)
+            if (isCoop && __instance.CoopDockPanelRight != null && __instance.CoopDockPanelRight.IsVisible)
             {
-                List<Tuple<tk2dSprite, PassiveItem>> secondaryItems = minimapUiSecondaryDockItemsField.GetValue(__instance)
-                    as List<Tuple<tk2dSprite, PassiveItem>>;
+                List<Tuple<tk2dSprite, PassiveItem>> secondaryItems = __instance.secondaryDockItems;
                 float distSq;
                 int idx = FindClosestDockItemIndex(secondaryItems, cursorWorld, hitRadius, out distSq);
                 if (idx >= 0 && distSq < bestDistSq)
@@ -311,10 +315,9 @@ namespace EtgMultiplayer
         {
             if (minimapDockHoveredItem == null || minimapDockHoveredSprite == null
                 || minimapDockHoveredController == null) return false;
-            FieldInfo field = minimapDockHoveredIsSecondary ? minimapUiSecondaryDockItemsField : minimapUiDockItemsField;
-            if (field == null) return false;
-            List<Tuple<tk2dSprite, PassiveItem>> items = field.GetValue(minimapDockHoveredController)
-                as List<Tuple<tk2dSprite, PassiveItem>>;
+            List<Tuple<tk2dSprite, PassiveItem>> items = minimapDockHoveredIsSecondary
+                ? minimapDockHoveredController.secondaryDockItems
+                : minimapDockHoveredController.dockItems;
             return ContainDockItem(items, minimapDockHoveredItem);
         }
 
@@ -344,7 +347,12 @@ namespace EtgMultiplayer
                 ? GameManager.Instance.SecondaryPlayer
                 : GameManager.Instance.PrimaryPlayer;
             PlayerController owner = item.Owner != null ? item.Owner : fallbackOwner;
-            bool canDrop = owner != null && item.CanActuallyBeDropped(owner);
+            bool canDrop = false;
+            if (owner != null)
+            {
+                try { canDrop = item.CanActuallyBeDropped(owner); }
+                catch (Exception) { canDrop = false; }
+            }
 
             float pad = DropInfoPanelPad * scale;
             float margin = pad;

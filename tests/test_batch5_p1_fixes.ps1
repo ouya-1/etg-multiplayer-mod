@@ -418,7 +418,8 @@ using UnityEngine;
 
 namespace UnityEngine
 {
-    public class GameObject { public PickupObject Owner; }
+    public class Object { public static void Destroy(object o) { } }
+    public class GameObject : Object { public PickupObject Owner; }
     public static class Mathf
     {
         public static int Min(int a, int b) { return Math.Min(a, b); }
@@ -436,7 +437,7 @@ public class Gun : PickupObject
     public float AmmoMultiplier = 1f;
     public int AdjustedMaxAmmo { get { return (int)(BaseMaxAmmo * AmmoMultiplier); } }
 }
-public class PassiveItem : PickupObject { }
+public class PassiveItem : PickupObject { public bool PersistsOnDeath; }
 public class Consumables { public int KeyBullets, Currency; }
 public class HealthHaver
 {
@@ -481,17 +482,23 @@ public class Inventory
     }
     public PlayerStats OwnerStats;
 }
+public class PlayerItem : PickupObject { public bool PersistsOnDeath; }
+public class DebrisObject { public UnityEngine.GameObject gameObject; }
 public class PlayerController
 {
     public readonly Inventory inventory = new Inventory();
     public readonly Consumables carriedConsumables = new Consumables();
     public readonly HealthHaver healthHaver = new HealthHaver();
     public readonly PlayerStats stats = new PlayerStats();
+    public readonly List<PassiveItem> passiveItems = new List<PassiveItem>();
+    public readonly List<PlayerItem> activeItems = new List<PlayerItem>();
     public bool HasAmmoBelt;
     public bool ForceZeroHealthState;
     public int Blanks;
     public PlayerController() { inventory.OwnerStats = stats; }
     public bool HasPickupID(int id) { return id == 134 && HasAmmoBelt; }
+    public DebrisObject DropPassiveItem(PassiveItem item) { passiveItems.Remove(item); return null; }
+    public DebrisObject DropActiveItem(PlayerItem item, float force, bool isDeathDrop) { activeItems.Remove(item); return null; }
 }
 public static class LootEngine
 {
