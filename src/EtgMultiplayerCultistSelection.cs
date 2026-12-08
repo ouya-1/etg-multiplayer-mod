@@ -488,8 +488,10 @@ namespace EtgMultiplayer
             MethodInfo arkClockhairMoveNext = FindArkHandleClockhairMoveNext();
             if (arkClockhairMoveNext != null)
             {
+                // Use ILManipulator instead of Harmony Transpiler so HarmonyX keeps ILLabel operands
+                // intact for third-party ILManipulators on the same iterator (e.g. Alexandria).
                 harmony.Patch(arkClockhairMoveNext,
-                    transpiler: new HarmonyMethod(hooks, "CultistArkHandleClockhairTranspiler"));
+                    ilmanipulator: new HarmonyMethod(hooks, "CultistArkHandleClockhairILManipulator"));
             }
             else
             {
@@ -864,47 +866,65 @@ namespace EtgMultiplayer
             }
         }
 
-        public static IEnumerable<CodeInstruction> CultistArkHandleClockhairTranspiler(
-            IEnumerable<CodeInstruction> instructions)
+        public static void CultistArkHandleClockhairILManipulator(MonoMod.Cil.ILContext il)
         {
-            FieldInfo charIdField = AccessTools.Field(typeof(PlayerController), "characterIdentity");
+            if (il == null || il.Instrs == null) return;
             MethodInfo tunnelCheck = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ArkShouldTreatAsCoopPastForTunnel");
             MethodInfo branchCheck = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ArkShouldEnterCoopPastBranch");
-            List<CodeInstruction> list = new List<CodeInstruction>(instructions);
-            if (charIdField == null || tunnelCheck == null || branchCheck == null) return list;
+            if (tunnelCheck == null || branchCheck == null) return;
 
-            for (int i = 0; i + 2 < list.Count; i++)
+            Mono.Cecil.MethodReference tunnelRef = il.Import(tunnelCheck);
+            Mono.Cecil.MethodReference branchRef = il.Import(branchCheck);
+            Mono.Collections.Generic.Collection<Mono.Cecil.Cil.Instruction> instrs = il.Instrs;
+
+            for (int i = 0; i + 2 < instrs.Count; i++)
             {
-                if (list[i].opcode == OpCodes.Ldfld && ReferenceEquals(list[i].operand, charIdField)
-                    && IsLdcI4Value(list[i + 1], (int)PlayableCharacters.CoopCultist))
+                Mono.Cecil.Cil.Instruction ins0 = instrs[i];
+                Mono.Cecil.Cil.Instruction ins1 = instrs[i + 1];
+                Mono.Cecil.Cil.Instruction ins2 = instrs[i + 2];
+
+                if (ins0.OpCode == Mono.Cecil.Cil.OpCodes.Ldfld
+                    && IsPlayerCharacterIdentityField(ins0.Operand as Mono.Cecil.FieldReference)
+                    && IsCecilLdcI4Value(ins1, (int)PlayableCharacters.CoopCultist))
                 {
-                    if (list[i + 2].opcode == OpCodes.Beq || list[i + 2].opcode == OpCodes.Beq_S)
+                    if (ins2.OpCode == Mono.Cecil.Cil.OpCodes.Beq || ins2.OpCode == Mono.Cecil.Cil.OpCodes.Beq_S)
                     {
-                        list[i].opcode = OpCodes.Call;
-                        list[i].operand = tunnelCheck;
-                        list[i + 1].opcode = OpCodes.Nop;
-                        list[i + 1].operand = null;
-                        list[i + 2].opcode = list[i + 2].opcode == OpCodes.Beq_S ? OpCodes.Brtrue_S : OpCodes.Brtrue;
+                        ins0.OpCode = Mono.Cecil.Cil.OpCodes.Call;
+                        ins0.Operand = tunnelRef;
+                        ins1.OpCode = Mono.Cecil.Cil.OpCodes.Nop;
+                        ins1.Operand = null;
+                        ins2.OpCode = ins2.OpCode == Mono.Cecil.Cil.OpCodes.Beq_S
+                            ? Mono.Cecil.Cil.OpCodes.Brtrue_S
+                            : Mono.Cecil.Cil.OpCodes.Brtrue;
                     }
-                    else if (list[i + 2].opcode == OpCodes.Bne_Un || list[i + 2].opcode == OpCodes.Bne_Un_S)
+                    else if (ins2.OpCode == Mono.Cecil.Cil.OpCodes.Bne_Un || ins2.OpCode == Mono.Cecil.Cil.OpCodes.Bne_Un_S)
                     {
-                        list[i].opcode = OpCodes.Call;
-                        list[i].operand = branchCheck;
-                        list[i + 1].opcode = OpCodes.Nop;
-                        list[i + 1].operand = null;
-                        list[i + 2].opcode = list[i + 2].opcode == OpCodes.Bne_Un_S ? OpCodes.Brfalse_S : OpCodes.Brfalse;
+                        ins0.OpCode = Mono.Cecil.Cil.OpCodes.Call;
+                        ins0.Operand = branchRef;
+                        ins1.OpCode = Mono.Cecil.Cil.OpCodes.Nop;
+                        ins1.Operand = null;
+                        ins2.OpCode = ins2.OpCode == Mono.Cecil.Cil.OpCodes.Bne_Un_S
+                            ? Mono.Cecil.Cil.OpCodes.Brfalse_S
+                            : Mono.Cecil.Cil.OpCodes.Brfalse;
                     }
                 }
             }
-            return list;
         }
 
-        private static bool IsLdcI4Value(CodeInstruction ins, int value)
+        private static bool IsPlayerCharacterIdentityField(Mono.Cecil.FieldReference field)
+        {
+            return field != null
+                && field.Name == "characterIdentity"
+                && field.DeclaringType != null
+                && field.DeclaringType.FullName == typeof(PlayerController).FullName;
+        }
+
+        private static bool IsCecilLdcI4Value(Mono.Cecil.Cil.Instruction ins, int value)
         {
             if (ins == null) return false;
-            if (value == 7 && ins.opcode == OpCodes.Ldc_I4_7) return true;
-            if (ins.opcode == OpCodes.Ldc_I4_S && ins.operand is sbyte && (sbyte)ins.operand == value) return true;
-            if (ins.opcode == OpCodes.Ldc_I4 && ins.operand is int && (int)ins.operand == value) return true;
+            if (value == 7 && ins.OpCode == Mono.Cecil.Cil.OpCodes.Ldc_I4_7) return true;
+            if (ins.OpCode == Mono.Cecil.Cil.OpCodes.Ldc_I4_S && ins.Operand is sbyte && (sbyte)ins.Operand == value) return true;
+            if (ins.OpCode == Mono.Cecil.Cil.OpCodes.Ldc_I4 && ins.Operand is int && (int)ins.Operand == value) return true;
             return false;
         }
 

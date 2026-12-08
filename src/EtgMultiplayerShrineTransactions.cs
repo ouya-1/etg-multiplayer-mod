@@ -992,7 +992,7 @@ namespace EtgMultiplayer
                 }
             }
             bool remoteGrantedStandardPrayer = advanced != null && (kind == ShrineKind.Blood || kind == ShrineKind.Cleanse
-                || kind == ShrineKind.Junk || kind == ShrineKind.FallenAngel)
+                || kind == ShrineKind.Junk || kind == ShrineKind.Companion || kind == ShrineKind.FallenAngel)
                 && accepted.verdict == ShrineVerdict.Granted && entry.key.slot != entry.lease.localSlot;
             if (remoteGrantedStandardPrayer && !accepted.standardShrineAcceptAttempted)
             {

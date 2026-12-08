@@ -29,7 +29,7 @@ namespace EtgMultiplayer
                 categoryEn = "Special NPC",
                 summary = "• 喂食多把枪械吐出高品质新枪，首次解锁需累计喂满 10 把。\n• 联机模式下每位玩家独立计数，不会互相抢占进度。\n• 尽量切到淘汰枪或空弹枪再投喂，避免误吞主力武器。",
                 summaryEn = "• Feed multiple guns for a high-tier gun (10 total first unlocks reward).\n• Progress is tracked per player independently in co-op.\n• Switch to a spare or empty gun first so you do not lose your main weapon.",
-                aliases = new string[] { "evilmuncher", "evilgunmuncher" }
+                aliases = new string[] { "evilmuncher", "evilgunmuncher", "gunbermuncherevil" }
             },
             new NpcWikiEntry
             {
@@ -106,7 +106,7 @@ namespace EtgMultiplayer
                 categoryEn = "Curse Shop",
                 summary = "• 低价售卖魔法、魅惑、生命容器等强力装备（存档曾获诅咒后才出现牢房）。\n• 每次正常购买都会额外 +2.5 诅咒，独立于装备自带诅咒，两者会叠加。\n• 买前注意当前总诅咒值，避免意外召出亡枪族长；偷窃同样有后果。",
                 summaryEn = "• Sells magic, charm, and heart items at steep discounts.\n• Every purchase adds +2.5 Curse on top of any curse the item itself carries.\n• Watch your total Curse to avoid summoning the Lord of the Jammed.",
-                aliases = new string[] { "cursula", "cursemarket", "curceshop", "cursedshop" }
+                aliases = new string[] { "cursula", "cursemarket", "curceshop", "cursedshop", "npccurse" }
             },
             new NpcWikiEntry
             {
@@ -172,7 +172,7 @@ namespace EtgMultiplayer
                 categoryEn = "Key Shop",
                 summary = "• 地牢随机商店，只收钥匙不收弹壳，售卖宝箱、开锁与钥匙主题装备。\n• 选购前先权衡本层未开宝箱与隐藏层钥匙需求，不必见店必买。\n• 看清道具说明，区分「直接开锁」与「改变宝箱规则（如拟身怪项链）」。",
                 summaryEn = "• Trades exclusively in Keys (not Shells) for chest and lock-themed gear.\n• Weigh his stock against unopened chests and secret-floor key needs first.\n• Read item effects carefully before spending scarce keys.",
-                aliases = new string[] { "flynt", "keymerchant", "keyshop" }
+                aliases = new string[] { "flynt", "keymerchant", "keyshop", "npckey" }
             },
             new NpcWikiEntry
             {
@@ -194,7 +194,7 @@ namespace EtgMultiplayer
                 categoryEn = "Breach NPC",
                 summary = "• 站在裂隙地牢入口旁提醒新手先去知识大厅完成基础教学。\n• 挡路仅是提示，仍可直接绕过进入地牢；不提供商店或随从服务。",
                 summaryEn = "• Guards at the Breach entrance reminding new players to visit the Halls of Knowledge.\n• Advisory only—you can still enter the Gungeon directly; no shop or companion service.",
-                aliases = new string[] { "gunknight", "foyerguard", "tutorialguard", "entranceguard" }
+                aliases = new string[] { "gunknight", "foyerguard", "tutorialguard", "entranceguard", "npcguardian" }
             },
             new NpcWikiEntry
             {
@@ -205,7 +205,7 @@ namespace EtgMultiplayer
                 categoryEn = "Wager NPC",
                 summary = "• 付押金接受邻房挑战（无伤、不翻滚、指定枪械等），成功退押金并奖装备。\n• 失败没收押金且无奖励；禁翻滚不锁按键，联机时队友乱换枪也会导致失败。\n• 完成足够次数赌约后，回裂隙找枪王对话可解锁随从「猫头鹰」。",
                 summaryEn = "• Pay a wager to clear the next combat room under a constraint for a gear reward.\n• Failing forfeits the deposit; in co-op, teammates breaking the gun rule also fails it.\n• Complete enough wagers and talk in the Breach to unlock the Owl.",
-                aliases = new string[] { "gunslingking", "manservantes", "gunsling" }
+                aliases = new string[] { "gunslingking", "manservantes" }
             },
             new NpcWikiEntry
             {
@@ -227,7 +227,7 @@ namespace EtgMultiplayer
                 categoryEn = "Blank Shop",
                 summary = "• 地牢随机商人，用弹壳出售空响弹、护甲及空响弹护符/强化类装备。\n• 存档曾攒够空响弹后才出现牢房；不会在裂隙常驻开店。\n• 购买时注意区分一次性消耗品与强化空响弹效果的被动装备。",
                 summaryEn = "• Dungeon merchant selling Blanks, Armor, Ammolets, and Blank-synergy items for Shells.\n• Does not stay in the Breach; check whether stock is consumable or passive.",
-                aliases = new string[] { "oldred", "blankshop", "blankmerchant" }
+                aliases = new string[] { "oldred", "blankshop", "blankmerchant", "npcblank" }
             },
             new NpcWikiEntry
             {
@@ -238,7 +238,7 @@ namespace EtgMultiplayer
                 categoryEn = "Breach Shop",
                 summary = "• 裂隙采购部：找奥克斯花霸权信用点购买永久装备解锁（买空同排重载营地换新货）。\n• 替换手臂任务：击败枪龙后在女铁匠旁拿更换臂，刷本层敌人掉红气球逐层送回营地。\n• 运送途中慎用击退，拿气球/手臂的敌人掉坑会导致本层交付丢失；完成后解锁克隆人。",
                 summaryEn = "• Spend Hegemony Credits with Ox to permanently unlock gear into the drop pool.\n• Buy out a shelf and reload the Breach to restock new items.\n• Replacement Arm quest: send the arm up floor by floor via red balloons to unlock Clone.",
-                aliases = new string[] { "cadence", "npcox", "oxandcadence", "metashop", "acquisition" }
+                aliases = new string[] { "cadence", "npcox", "oxandcadence", "metashop", "metashopkeeper", "acquisition" }
             },
             new NpcWikiEntry
             {
@@ -260,7 +260,7 @@ namespace EtgMultiplayer
                 categoryEn = "Goop Shop",
                 summary = "• 专卖毒液、火焰、冰冻、黏液与生物主题装备，地牢标价通常比普通商店优惠。\n• 地牢里用弹壳买本轮现货；消费后还会进驻裂隙右上，改用霸权币卖永久解锁。\n• 外星文字不影响正常交易（持有海绵可看懂）；买前留意油/毒/水地形风险。",
                 summaryEn = "• Sells liquid, goop, poison, fire, and status-themed gear at discounted Shell prices.\n• After buying in the Gungeon, he also opens a Breach shop for Hegemony unlocks.\n• Alien font does not block shopping (Sponge translates his dialogue).",
-                aliases = new string[] { "goopton", "professorgoopton", "goopshop", "goopmerchant" }
+                aliases = new string[] { "goopton", "professorgoopton", "goopshop", "goopmerchant", "jellyfish" }
             },
             new NpcWikiEntry
             {
@@ -271,7 +271,7 @@ namespace EtgMultiplayer
                 categoryEn = "Special NPC",
                 summary = "• 离开房间后会偷走地面留下的枪械、道具、护甲与战后弹药（血/钥匙/空响弹/精通弹不偷）。\n• 千万别把「抹杀过去的子弹」丢在地上；离房后立刻折返可吓退老鼠。\n• 走捷径开局时他会免费提供起始枪械，切勿对其偷窃否则加诅咒并终止领取。",
                 summaryEn = "• Steals unattended guns, items, armor, and dropped ammo when you leave a room.\n• Never steals hearts, keys, blanks, or Master Rounds—but WILL steal the Past Bullet.\n• Offers free starter guns on Shortcut runs; do not steal from him.",
-                aliases = new string[] { "resourcefulrat", "resrat", "ratmerchant", "ratshop" }
+                aliases = new string[] { "resourcefulrat", "resrat", "ratmerchant", "ratshop", "npcrat" }
             },
             new NpcWikiEntry
             {
@@ -293,7 +293,7 @@ namespace EtgMultiplayer
                 categoryEn = "Sell / Secret",
                 summary = "• 把不需要的枪或道具扔到格栅上换取弹壳（被动可在地图界面丢弃；部分任务物不可卖）。\n• 第 4 层（空心层）专属房内，献售 1 个胜者之弹 + 2 件枪/道具可打开研发部入口。\n• 入口打开后收购点即关闭，建议先卖完多余装备再交胜者之弹。",
                 summaryEn = "• Drop unwanted guns or items onto the grate for Shells (drop passives via map).\n• In Hollow's special room, sell 1 Master Round + 2 pickups to open R&G Dept.\n• Sell spare gear first—opening the grate closes the Sell Creep for that floor.",
-                aliases = new string[] { "sellcreep", "sellcell" }
+                aliases = new string[] { "sellcreep", "sellcell", "pitdweller" }
             },
             new NpcWikiEntry
             {
@@ -304,7 +304,7 @@ namespace EtgMultiplayer
                 categoryEn = "Tutorial / Quest",
                 summary = "• 知识大厅幽灵导师，完成基础教学并击败他可解锁「射豆枪」。\n• 用空响弹炸开教程裂墙找到老骑士头盔与盾，战后继续对话可开启布洛克纳复仇任务。\n• 击败布洛克纳后务必回来汇报解锁警徽与背弃者护罩；之后可能伪装成猫头鹰怪现身隐藏房。",
                 summaryEn = "• Tutorial mentor in the Halls of Knowledge; finishing training unlocks the Pea Shooter.\n• Blank the secret tutorial wall for Old Knight gear, then talk after his duel to start Blockner's quest.\n• Return after defeating Blockner to claim your unlocks.",
-                aliases = new string[] { "sermanuel", "monstermanuel", "manuel" }
+                aliases = new string[] { "sermanuel", "monstermanuel", "manuel", "tutorialknight" }
             },
             new NpcWikiEntry
             {
