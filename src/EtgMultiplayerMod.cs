@@ -142,7 +142,8 @@ namespace EtgMultiplayer
         // 0.392.8 = #2228（PR #2229）Tab 全屏地图底部道具栏鼠标悬浮效果卡（非交互 Repaint 渲染，零干扰点选/按钮丢弃/G 键丢弃/向上拖出丢弃/地图平移/传送/缩放），兼容代 392 / wire 255 不变，已完成离线单测、红/蓝队对抗审查与真实 EtG.exe 隔离实机及 1280x720 DX11 截图验证。
         // 0.392.9 = #2230（PR #2231 + #2232 + #2233）三轮多子代理对抗审查实锤修复（10 项 P1 + 17 项 P2：客机金钱/火箭桌技同步、消耗品特效/个人暂停/Tab 地图悬浮与拖拽遮挡加固、元素射线/激光网格/子动画高刷/小金龙扫描性能优化、散装弹药共享与连续过去/音效/热路径加固），兼容代 392 / wire 255 不变，已完成离线回归与无头双端隔离实机 0 异常验证。
         // 0.392.10 = #2234（PR #2235，ArkController.HandleClockhair 改用 HarmonyX ILManipulator 消除与 Alexandria 同开启动红字报错）+#2236（PR #2237，修复伙伴祭坛误判为垃圾祭坛、伙伴/鲜血祭坛心容器代价描述及 11 处 NPC 图鉴别名误匹配与漏匹配），兼容代 392 / wire 255 不变，已完成编译、Harmony 静态契约 0 错、版本徽章与无感隔离实机全量预制体验证。
-        public const string PluginVersion = "0.392.10";
+        // 0.392.11 = #2238（PR #2239 静态+实机对抗审查 9 项 P1 + 13 项 P2 实锤修复 + PR #2240 修复后对抗复查 7 项热修加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、16 项离线套件与两阶段隔离实机 16/16 PASS 验证。
+        public const string PluginVersion = "0.392.11";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
