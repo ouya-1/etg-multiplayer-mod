@@ -558,11 +558,11 @@ namespace EtgMultiplayer
             if (returning != null && returning.handle.IsValid && !returning.handle.Equals(endpoint))
             {
                 PeerHandle oldHandle = returning.handle;
+                CloseHostPeer(oldHandle, "replaced");
                 if (hybridHostTransport != null && activeTransport == hybridHostTransport)
                     hybridHostTransport.ForgetPeer(oldHandle);
                 RemovePeerAndRetire(oldHandle);
                 DiscardConnectionWork(returning);
-                CloseHostPeer(oldHandle, "replaced");
             }
             if (peer.admissionAttempt != attempt)
             {

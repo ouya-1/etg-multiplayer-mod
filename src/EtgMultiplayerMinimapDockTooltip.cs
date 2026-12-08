@@ -336,7 +336,8 @@ namespace EtgMultiplayer
                 || !IsHoveredDockItemStillPresent())
             {
                 ClearMinimapDockHoverState();
-                if (minimapDockTooltipItem != null || minimapDockTooltipIcon != null)
+                if (minimapDockTooltipItem != null || minimapDockTooltipIcon != null
+                    || minimapDockTooltipIconResolved || minimapDockTooltipIconCollection != null)
                     ClearMinimapDockTooltipCache();
                 return;
             }

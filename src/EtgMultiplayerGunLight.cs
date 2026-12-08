@@ -55,8 +55,6 @@ namespace EtgMultiplayer
                 Light light = gun != null ? gun.light : null;
                 bool hasLight = light != null && gun.transform.IsChildOf(owner.transform);
                 if (!hasLight && !source.Sent) continue;
-                if (source.Sent && source.Light == light && source.Frame.EquipmentRevision == localEquipmentRevision
-                    && now < source.NextSample) continue;
                 GunLightWire.Frame frame = CaptureGunLight(owner, gun, hand != 0);
                 bool present = (frame.Flags & GunLightWire.Present) != 0;
                 if (!present && !source.Sent) continue;
