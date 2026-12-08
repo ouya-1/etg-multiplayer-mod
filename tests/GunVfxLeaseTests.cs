@@ -221,6 +221,7 @@ namespace EtgMultiplayer
         private void RetireAllRemoteGunPresentations(string reason) { }
         private void RetireAllRemoteCharges(string reason) { }
         private void InvalidateGunVisualResources() { }
+        private void ClearLocalGunVfxQueues() { }
         private void DisposeRemoteSecondaryGunVisual(int slot, string reason) { remoteSecondaryGunVisuals.Remove(slot); }
         private void RetireRemoteGunChildPresentation(int slot) { }
         private void RetireRemoteReloadSceneTransient(int slot) { }

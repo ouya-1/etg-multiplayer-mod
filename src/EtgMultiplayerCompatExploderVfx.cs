@@ -419,6 +419,7 @@ namespace EtgMultiplayer
         private readonly CompatExploderVfxGate compatExploderVfxGate = new CompatExploderVfxGate();
         private readonly Dictionary<uint, GameObject> compatExploderEffectPrefabs = new Dictionary<uint, GameObject>();
         private bool compatExploderPrefabsIndexed;
+        private object compatExploderIndexedSharedSettings;
         private static readonly Dictionary<Type, System.Reflection.FieldInfo[]> compatExploderScanFields =
             new Dictionary<Type, System.Reflection.FieldInfo[]>();
         private uint compatExploderVfxSequence;
@@ -499,7 +500,9 @@ namespace EtgMultiplayer
             GameObject go = root as GameObject;
             if (go != null)
             {
-                Component[] components = go.GetComponentsInChildren<Component>(true);
+                Component[] components = null;
+                try { components = go.GetComponentsInChildren<Component>(true); }
+                catch (Exception) { return; }
                 if (components != null)
                 {
                     for (int i = 0; i < components.Length; i++)
@@ -507,10 +510,14 @@ namespace EtgMultiplayer
                 }
                 return;
             }
-            System.Reflection.FieldInfo[] fields = GetCompatExploderScanFields(root.GetType());
+            System.Reflection.FieldInfo[] fields;
+            try { fields = GetCompatExploderScanFields(root.GetType()); }
+            catch (Exception) { return; }
             for (int i = 0; i < fields.Length; i++)
             {
-                object val = fields[i].GetValue(root);
+                object val;
+                try { val = fields[i].GetValue(root); }
+                catch (Exception) { continue; }
                 if (val == null) continue;
                 ExplosionData fieldExp = val as ExplosionData;
                 if (fieldExp != null)
@@ -521,16 +528,26 @@ namespace EtgMultiplayer
                 System.Collections.IList list = val as System.Collections.IList;
                 if (list != null)
                 {
-                    for (int j = 0; j < list.Count; j++)
+                    try
                     {
-                        object item = list[j];
-                        if (item != null) IndexCompatExploderFromObject(item, visited, depth + 1);
+                        int count = list.Count;
+                        for (int j = 0; j < count; j++)
+                        {
+                            object item = list[j];
+                            if (item != null) IndexCompatExploderFromObject(item, visited, depth + 1);
+                        }
                     }
+                    catch (Exception) { }
                     continue;
                 }
                 Component comp = val as Component;
                 if (comp != null)
-                    IndexCompatExploderFromObject(comp.gameObject != null ? (object)comp.gameObject : (object)comp, visited, depth + 1);
+                {
+                    GameObject cgo = null;
+                    try { cgo = comp.gameObject; }
+                    catch (Exception) { }
+                    IndexCompatExploderFromObject(cgo != null ? (object)cgo : (object)comp, visited, depth + 1);
+                }
                 else
                     IndexCompatExploderFromObject(val, visited, depth + 1);
             }
@@ -538,27 +555,40 @@ namespace EtgMultiplayer
 
         private void EnsureCompatExploderPrefabsIndexed()
         {
-            HashSet<object> visited = new HashSet<object>();
-            if (GameManager.HasInstance && GameManager.Instance != null
-                && GameManager.Instance.Dungeon != null
-                && GameManager.Instance.Dungeon.sharedSettingsPrefab != null)
+            try
             {
-                IndexCompatExploderFromObject(GameManager.Instance.Dungeon.sharedSettingsPrefab, visited, 0);
-            }
-            if (!compatExploderPrefabsIndexed
-                && PickupObjectDatabase.HasInstance && PickupObjectDatabase.Instance != null
-                && PickupObjectDatabase.Instance.Objects != null
-                && PickupObjectDatabase.Instance.Objects.Count > 0)
-            {
-                List<PickupObject> objects = PickupObjectDatabase.Instance.Objects;
-                for (int i = 0; i < objects.Count; i++)
+                object shared = GameManager.HasInstance && GameManager.Instance != null
+                    && GameManager.Instance.Dungeon != null
+                    ? (object)GameManager.Instance.Dungeon.sharedSettingsPrefab : null;
+                bool needShared = shared != null
+                    && !object.ReferenceEquals(shared, compatExploderIndexedSharedSettings);
+                bool needDatabase = !compatExploderPrefabsIndexed
+                    && PickupObjectDatabase.HasInstance && PickupObjectDatabase.Instance != null
+                    && PickupObjectDatabase.Instance.Objects != null
+                    && PickupObjectDatabase.Instance.Objects.Count > 0;
+                if (!needShared && !needDatabase) return;
+                HashSet<object> visited = new HashSet<object>();
+                if (needShared)
                 {
-                    PickupObject pickup = objects[i];
-                    if (pickup == null) continue;
-                    IndexCompatExploderFromObject(pickup.gameObject != null ? (object)pickup.gameObject : (object)pickup, visited, 0);
+                    compatExploderIndexedSharedSettings = shared;
+                    IndexCompatExploderFromObject(shared, visited, 0);
                 }
-                compatExploderPrefabsIndexed = true;
+                if (needDatabase)
+                {
+                    compatExploderPrefabsIndexed = true;
+                    List<PickupObject> objects = PickupObjectDatabase.Instance.Objects;
+                    for (int i = 0; i < objects.Count; i++)
+                    {
+                        PickupObject pickup = objects[i];
+                        if (pickup == null) continue;
+                        GameObject pgo = null;
+                        try { pgo = pickup.gameObject; }
+                        catch (Exception) { }
+                        IndexCompatExploderFromObject(pgo != null ? (object)pgo : (object)pickup, visited, 0);
+                    }
+                }
             }
+            catch (Exception) { }
         }
 
         private void InstallCompatExploderVfxHooks(Harmony harmony)
@@ -786,6 +816,7 @@ namespace EtgMultiplayer
         private void ClearCompatExploderVfx()
         {
             compatExploderVfxGate.Clear();
+            compatExploderIndexedSharedSettings = null;
             for (int i = 0; i < CompatExplosionSoundPoolSize; i++)
             {
                 if (compatExplosionSoundPool[i] != null)

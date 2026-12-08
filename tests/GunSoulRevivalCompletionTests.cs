@@ -304,6 +304,7 @@ namespace EtgMultiplayer
         private void ClearPastScene() { }
         private void CancelLocalClone() { }
         private void ResetMidRunJoinState() { }
+        private void ResetMapTeleportPending() { }
         private void ClearRemotePlayers() { remotePlayers.Clear(); }
         private sealed class FixtureHybridTransport
         {

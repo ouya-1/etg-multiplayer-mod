@@ -77,6 +77,7 @@ $cigMembers = @(
 $exploderMembers = @(
     (Read-Member 'EtgMultiplayerCompatExploderVfx.cs' 'compatExploderEffectPrefabs'),
     (Read-Member 'EtgMultiplayerCompatExploderVfx.cs' 'compatExploderPrefabsIndexed'),
+    (Read-Member 'EtgMultiplayerCompatExploderVfx.cs' 'compatExploderIndexedSharedSettings'),
     (Read-Member 'EtgMultiplayerCompatExploderVfx.cs' 'compatExploderScanFields'),
     (Read-Member 'EtgMultiplayerCompatExploderVfx.cs' 'compatExploderReplayDepth'),
     (Read-Member 'EtgMultiplayerCompatExploderVfx.cs' 'RegisterCompatExploderEffect'),
@@ -737,6 +738,7 @@ namespace EtgMultiplayer
         private void RemoveRemotePlayer(int slot) { }
         private void ClearGhosts() { }
         private void ResetMidRunJoinState() { }
+        private void ResetMapTeleportPending() { Calls.Add("ResetMapTeleportPending"); }
         private void ProtectForRecovery() { }
 
         __DEATH_MEMBERS__
@@ -972,6 +974,7 @@ namespace EtgMultiplayer
             Assert(p.Calls.Contains("ClearNetworkChallengeRooms"), "reconnect clears network challenge rooms");
             Assert(p.Calls.Contains("ClearRoomChallengePlaceables"), "reconnect clears challenge placeables");
             Assert(p.Calls.Contains("ClearGhostCorpses"), "reconnect clears local ghost corpse");
+            Assert(p.Calls.Contains("ResetMapTeleportPending"), "reconnect clears pending map teleport");
             Assert(p.Calls.Contains("EndPersonalBook") && p.Calls.Contains("HandoffPersonalPause") && !p.personalPauseActive,
                 "reconnect closes personal book and hands off personal pause when active");
 

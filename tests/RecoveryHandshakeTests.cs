@@ -90,6 +90,7 @@ namespace EtgMultiplayer
         private void HandoffPersonalPause() { }
         private void ClearGhosts() { }
         private void ResetMidRunJoinState() { }
+        private void ResetMapTeleportPending() { }
         private void ResetRatMazeRecoveryBaseline() { }
         private bool ApplyRatMazeBaseline() { return true; }
         private void SendHeartStorageFull() { }

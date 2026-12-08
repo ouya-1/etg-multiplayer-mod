@@ -1029,6 +1029,7 @@ namespace EtgMultiplayer
             jammedSnapshotSet.Clear();
             jammedSnapshotSeen = 0;
             jammedSnapshotChunks = 0;
+            jammedSnapshotRevision = 0;
             if (jammedLogged < 40)
             {
                 jammedLogged++;

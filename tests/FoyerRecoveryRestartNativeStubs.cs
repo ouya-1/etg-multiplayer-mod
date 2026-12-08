@@ -325,6 +325,7 @@ namespace EtgMultiplayer
         private void ClearGunSoulReset() { }
         private void ClearGhostShots() { }
         private void ClearGhostCorpses() { }
+        private void ResetMapTeleportPending() { }
         private void ReleaseMinimapMarkers() { }
         private void ClearGhostExploration() { }
         private void ClearRevivalTraversalTrace() { }

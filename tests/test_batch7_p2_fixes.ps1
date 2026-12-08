@@ -551,6 +551,7 @@ $case39Handle
     # CASE 3: BUG-041 (EtgMultiplayerJammed.cs)
     # ------------------------------------------------------------------
     $case41Method = Read-Member 'EtgMultiplayerJammed.cs' 'HandleJammedState'
+    $case41Clear = Read-Member 'EtgMultiplayerJammed.cs' 'ClearJammedMirrors'
     $case41Code = @"
 using System;
 using System.Collections.Generic;
@@ -563,19 +564,21 @@ namespace EtgMultiplayer
         private const byte ProtocolRevision = 255;
         private bool IsClient = true, sessionStarted = true, jammedStaleEpochValid;
         private byte jammedAdoptedEpoch = 1, jammedStaleEpoch;
-        private int jammedEpochDrops, jammedStateReceived, jammedSnapshotChunks, jammedSnapshotSeen;
+        private int jammedEpochDrops, jammedStateReceived, jammedSnapshotChunks, jammedSnapshotSeen, jammedLogged;
         private uint jammedSnapshotRevision = 100;
+        private readonly Dictionary<int, object> jammedMirrors = new Dictionary<int, object>();
         private readonly List<int> jammedSnapshotIds = new List<int>();
         private readonly HashSet<int> jammedSnapshotSet = new HashSet<int>();
-        private void ClearJammedMirrors(string r) { }
+        private void LogBoth(string m) { }
         public int appliedCount;
         private void ApplyJammedSnapshotSet() { appliedCount++; }
+$case41Clear
 $case41Method
 
-        private static byte[] MakePacket(uint revision, int id)
+        private static byte[] MakePacket(uint revision, int id, byte epoch)
         {
             byte[] p = new byte[JammedStateHeader + JammedStateRecordSize];
-            p[4] = 0x55; p[5] = 1; p[6] = 1; p[7] = ProtocolRevision;
+            p[4] = 0x55; p[5] = epoch; p[6] = 1; p[7] = ProtocolRevision;
             Buffer.BlockCopy(BitConverter.GetBytes(revision), 0, p, 8, 4);
             p[12] = 0; p[13] = 1;
             Buffer.BlockCopy(BitConverter.GetBytes((ushort)id), 0, p, JammedStateHeader, 2);
@@ -589,17 +592,22 @@ $case41Method
             p.jammedSnapshotSet.Add(99);
             p.jammedSnapshotChunks = 2;
             p.jammedSnapshotSeen = 1;
-            // Old out-of-order revision 99 must be ignored without clearing in-progress chunk assembly
-            p.HandleJammedState(MakePacket(99, 5));
+            // Old out-of-order revision 99 on same epoch 1 must be ignored without clearing in-progress chunk assembly
+            p.HandleJammedState(MakePacket(99, 5, 1));
             if (p.jammedSnapshotRevision != 100 || !p.jammedSnapshotSet.Contains(99) || p.appliedCount != 0)
                 throw new Exception("older revision cleared in-progress snapshot assembly");
 
-            // Newer revision 101 must replace and apply
-            p.HandleJammedState(MakePacket(101, 7));
+            // Newer revision 101 on epoch 1 must replace and apply
+            p.HandleJammedState(MakePacket(101, 7, 1));
             if (p.jammedSnapshotRevision != 101 || p.appliedCount != 1)
                 throw new Exception("newer revision was not accepted");
 
-            Console.WriteLine("BUG-041 PASS checks=2");
+            // Cross-epoch (epoch=2, rev=1) clears mirrors + jammedSnapshotRevision=0 so rev=1 is accepted & applied
+            p.HandleJammedState(MakePacket(1, 8, 2));
+            if (p.jammedSnapshotRevision != 1 || p.appliedCount != 2)
+                throw new Exception("cross-epoch rev=1 was dropped due to stale jammedSnapshotRevision");
+
+            Console.WriteLine("BUG-041 PASS checks=3");
             return 0;
         }
     }

@@ -135,6 +135,7 @@ namespace EtgMultiplayer
             GunSoulResetPlan plan = gunSoulReset;
             plan.worldStarted = true;
             plan.running = true;
+            ResetMapTeleportPending();
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             bool selected = plan.frame.selected == (IsClient ? mySlot : 0);
             IEnumerator native = (IEnumerator)AccessTools.Method(typeof(Dungeon), "HandleDarkSoulsReset_CR")

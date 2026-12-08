@@ -227,6 +227,7 @@ namespace EtgMultiplayer
         private void EndPersonalBook() { }
         private void HandoffPersonalPause() { }
         private void ClearGhosts() { }
+        private void ResetMapTeleportPending() { }
         private void EnsureWireSession() { }
         private uint BindPeerOrigin(Peer peer) { return peer.binding; }
         private static Guid ReadParticipantId(byte[] packet, int offset)

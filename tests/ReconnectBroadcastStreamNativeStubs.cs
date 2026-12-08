@@ -96,6 +96,7 @@ namespace EtgMultiplayer
         private void HandoffPersonalPause() { }
         private void ClearGhosts() { }
         private void ResetMidRunJoinState() { }
+        private void ResetMapTeleportPending() { }
         private PeerHandle manualPeer = new PeerHandle(1), steamSocketsBoundPeer;
         private ulong steamSocketsBoundHost = 9001;
         private TransportKind activeTransportKind = TransportKind.Udp;

@@ -106,8 +106,6 @@ namespace EtgMultiplayer
             ArkController.IsResettingPlayers = true;
             try
             {
-                if (player.inventory != null)
-                    player.inventory.DestroyAllGuns();
                 for (int i = 0; i < snap.passiveIds.Count; i++)
                 {
                     int id = snap.passiveIds[i];
@@ -126,6 +124,7 @@ namespace EtgMultiplayer
                     player.stats.RecalculateStats(player, true, false);
                 if (player.inventory != null)
                 {
+                    player.inventory.DestroyAllGuns();
                     for (int i = 0; i < snap.guns.Count; i++)
                     {
                         SavedGunEntry entry = snap.guns[i];

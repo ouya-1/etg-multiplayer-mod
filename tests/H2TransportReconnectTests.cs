@@ -103,6 +103,7 @@ namespace EtgMultiplayer
         private void HandoffPersonalPause() { }
         private void ClearGhosts() { worldState &= ~64; }
         private void ResetMidRunJoinState() { worldState &= ~128; }
+        private void ResetMapTeleportPending() { }
         private void RemoveDoctorParticipant(int slot) { }
         private void RemoveRemotePlayer(int slot) { remotePlayers.Remove(slot); }
         private void ClearRemotePlayers() { remotePlayers.Clear(); }

@@ -384,6 +384,7 @@ namespace EtgMultiplayer
         private void HandoffPersonalPause() { }
         private void ClearGhosts() { }
         private void ResetMidRunJoinState() { }
+        private void ResetMapTeleportPending() { }
         private void BeginDrillRoomReplay(Peer peer) { }
         private void SetCoopChestMode(bool value) { }
         private void ClearGhostShots(int slot)

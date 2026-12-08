@@ -41,6 +41,7 @@ namespace EtgMultiplayer
         private void HandoffPersonalPause() { }
         private void ClearGhosts() { }
         private void ResetMidRunJoinState() { }
+        private void ResetMapTeleportPending() { }
         private readonly List<int> originBindings = new List<int>();
 
         private static Guid ReadParticipantId(byte[] packet, int offset)
