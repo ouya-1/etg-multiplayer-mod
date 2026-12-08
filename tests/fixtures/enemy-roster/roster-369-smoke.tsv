@@ -1,7 +1,0 @@
-# #369 smoke: five child-animator shapes (chain child, grandchild, duplicate names, shadow chain child, plain tk2d child)
-# guid, label, buddy, side, options (dwell=, ghost, steps=, nounseal, lane)
-844657ad68894a4facb1b8e1aef1abf9	176:Cultist_Kaliber
-463d16121f884984abe759de38418e48	159:GunNut_Chain
-56f5a0f2c1fc4bc78875aea617ee31ac	161:Spectre
-72d2f44431da43b8a3bae7d8a114a46d	188:BulletShark
-566ecca5f3b04945ac6ce1f26dedbf4f	211:MineFlayer_Claymore

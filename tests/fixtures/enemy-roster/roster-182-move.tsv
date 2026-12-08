@@ -1,6 +1,0 @@
-# #182 PowderSkull 粒子跟随：静止 vs 位移
-# 列序：guid <TAB> 标签 <TAB> 陪练 <TAB> 方位 <TAB> 选项
-# `steps=3` 施加三次 40% 最大血量的原生伤害，PowderSkull 带 KnockbackDoer + SeekTargetBehavior，
-# 受伤后行为树会真的移动身体 —— 这正是 PowderSkullParticleController.LateUpdate 唯一会生效的场景。
-# `rootpose` 打开粒子-身体相对位移量具与 xyz 读数。
-af84951206324e349e1f13f9b7b60c1a	182:PowderSkull		S	steps=3;dwell=40;rootpose

@@ -1,7 +1,0 @@
-{
-  "verdict": "FAIL",
-  "failing": [
-    "intro.bodyDummyAndWeapons.authority",
-    "intro.bodyDummyAndWeapons.client"
-  ]
-}

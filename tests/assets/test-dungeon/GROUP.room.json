@@ -1,7 +1,0 @@
-{
-  "schemaVersion": 1, "id": "GROUP", "width": 56, "height": 48, "category": "CONNECTOR", "combat": false,
-  "camera": [1, 1, 55, 47], "walls": [],
-  "exits": [{"direction":"NORTH","x":27,"y":48},{"direction":"SOUTH","x":27,"y":0},{"direction":"WEST","x":0,"y":23},{"direction":"EAST","x":56,"y":23}],
-  "anchors": [{"name":"center","x":27,"y":23}],
-  "enemies": [], "placeables": [], "reinforcements": []
-}

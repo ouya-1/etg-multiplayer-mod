@@ -1,7 +1,0 @@
-{
-  "status": "PASS",
-  "note": "analyzer self-test control #93 pass (synthetic input; the real positive control needs a compliant native receipt)",
-  "synthetic": true,
-  "not_a_run": "人工合成样本，非实机读数；仅用于分析器结构自检，不构成正控通过",
-  "positive_control": "UNCOVERED(positive-control:pending-real-run)"
-}

@@ -1,9 +1,0 @@
-# #370 native roster, one entry: #157 WallMimic through a second **native** lethal path.
-# Why a second run: SpawnShardsOnDeath here is DeathAnimTrigger (deathType=2, triggerName="shards"), so
-# the shards only appear if the death clip really plays past its "shards" frame. The plain
-# HealthHaver.ApplyDamage kill (roster-370-wallmimic.tsv, native-370h) left the body at its idle clip
-# forever, so the trigger was never reachable there; this run uses AIActor.EraseFromExistence, which
-# runs the same native Die/OnPreDeath chain and then destroys the object without the body lingering.
-# wall/dwell=30/steps=1 are identical to the other run so the only difference is the lethal path;
-# death=shards turns on the read-only per-frame death observer.
-479556d05c7c44f3b6abb3b2067fc778	157:WallMimic			wall;dwell=30;steps=1;death=shards;destroy=erase

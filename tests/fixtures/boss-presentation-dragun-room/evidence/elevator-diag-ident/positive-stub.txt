@@ -1,9 +1,0 @@
-# sanitized transcript (token lines only) of tests/test_boss_fixture_elevator_diagnostics.ps1
-# control: positive control: stub with all 4 reflected native names
-# provenance: the stub source was created for this run and deleted afterwards; reproduce by rebuilding
-# the stub, not by byte-comparing this file with a stub. Absolute paths are replaced with <abs-path>.
-
-ELEVATOR-DIAG finished checks=13 failures=0 failed=[]
-ELEVATOR-DIAG-CHECKS checked=13 failed=[] nativeUnityExecution=False
-ELEVATOR-DIAG-IDENT-PRODUCT names=2 expected=2 failed=[]
-ELEVATOR-DIAG-IDENT-NATIVE names=4 expected=4 failed=[]

@@ -1,7 +1,0 @@
-# #148/#149 三具宝箱拟态，三条判据一次跑齐：
-#   root  → 客机副本根动画器（判据第 1 条：死亡 clip 与帧差）
-#   attach→ 两端只读挂点清点（判据第 2 条：GunHandController 枪/手 + shadow）
-#   death → 主机这一具自己的 OnPreDeath 时标与逐变化采样（判据第 1/3 条的主机相位）
-abfb454340294a0992f4173d6e5898a8	148:Mimic_Green			dwell=25;root;attach;death
-d8d651e3484f471ba8a2daa4bf535ce6	148:Mimic_Silver			dwell=25;root;attach;death
-2ebf8ef6728648089babb507dec4edb7	148:Mimic_Wood			dwell=25;root;attach;death

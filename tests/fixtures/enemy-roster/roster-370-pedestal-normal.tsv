@@ -1,6 +1,0 @@
-# #370/#154 基座拟态（PedestalMimic）普通枪击终局：不再用 1000000 点 Unstoppable 强杀。
-# shoot：驻留后最多 30 s 用调用方（floor-progression）早已装备的原生 Mask_Gun 338 走路/瞄准/扣原生扳机，
-# 逐帧采样这一具自己的 death/attach；只有它自己的 IsDead/OnPreDeath 真的发生才算通过，否则明确 FAIL 并停止。
-# HP100 是夹具诊断上限（RequestFixtureHealth 只抬最大血量，不改伤害/碰撞），不代正常难度或四人验收。
-# 所有旧 FAIL 判据不变；death=debris 只读观察该具自己的死亡链。
-796a7ed4ad804984859088fc91672c7f	154:PedestalMimic			dwell=6;shoot;death=debris;root;attach

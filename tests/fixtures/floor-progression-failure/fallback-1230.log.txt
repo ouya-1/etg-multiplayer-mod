@@ -1,6 +1,0 @@
-REJECTED PROBE_FAILED A: FAIL System.TimeoutException: Combat walk fallback exhausted room=Gungeon_Joe_Trap_004 target=Gungeon_Brent_Hub_02 goal=(84.5, 174.5) nearest=(59.5, 184.5) next=Gungeon_Brent_Hub_02 adjacency=2:Gungeon_Brent_Hub_02,Gungeon_SDU_Joe_020 level=3 retries=0 queries=42 emptyQueries=0 emptyFor=2.1 path=1/3 stalls=5 stallHeld=True stallReason=oscillation stallLogs=5 stallOmitted=0 stallRecoveries=1 stallRecoverOmitted=0 door=IronWoodDoor_Horizontal_Gungeon(Clone)@(62.0, 185.0, 185.0) mode=COMPLEX sealed=False locked=False sealed=False data=ok
-  at RealPlayProbe.CombatWalkFallbackStep (Vector2 here, Vector2 goal, System.String reason) [0x00000] in <filename unknown>:0 
-  at RealPlayProbe.CombatMoveTo (Vector2 goal, Single finalTolerance) [0x00000] in <filename unknown>:0 
-  at RealPlayProbe.CombatTick (System.String phase, Vector2 goal) [0x00000] in <filename unknown>:0 
-  at RealPlayProbe+<WalkCombatRoom>d__86.MoveNext () [0x00000] in <filename unknown>:0 
-  at RealPlayProbe+<WalkCombatRoute>d__94.MoveNext () [0x00000] in <filename unknown>:0 

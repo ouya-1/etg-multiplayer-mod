@@ -1,2 +1,0 @@
-# #495 R2：Rage 生效后开原生隐身（SetIsStealthed），验 stealth-only 仍按 40/s 发黑烟、产品 visible 仍为 1
-ec8ea75b557d4e7b8ceeaacdf6f8238c	gun-nut-rage-stealth			rage;ragestealth;dwell=30

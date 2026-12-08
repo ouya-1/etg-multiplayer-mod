@@ -1,9 +1,0 @@
-# #369/#370 hand-attachment check: enemies whose gun/hand come from `GunHandController`
-# (`GunHandController.Start` creates the Gun from `GunId` and a `PlayerHandController`), not from
-# `AIShooter.Initialize` (which runs in Awake and therefore survives the replica freeze loop).
-# One run tells us whether the client replica has the same `left hand`/`right hand`/gun nodes as the host:
-# the probe's enemy-visuals capture lists every tk2dBaseSprite under each actor in the player's room.
-# `root` also turns on the client root-animator sampler (harmless here).
-8bb5578fba374e8aae8e10b754e61d62	125:BulletCardinal			dwell=20;root
-abfb454340294a0992f4173d6e5898a8	149:Mimic_Green			dwell=20;root
-479556d05c7c44f3b6abb3b2067fc778	157:WallMimic			wall;dwell=20;steps=1;root

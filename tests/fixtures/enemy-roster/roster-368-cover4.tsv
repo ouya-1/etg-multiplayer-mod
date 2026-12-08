@@ -1,9 +1,0 @@
-# #368 coverage pass 4 on the same DLL: vertical cube wall impacts. Passes 2 and 3 stopped every vertical charge through the entrance
-# start point on something other than a wall (dog ghosted too in pass 3); lane moves the host to a column whose rays reach the tilemap
-# guid, label, buddy, side, options (dwell=, ghost, steps=, nounseal, lane)
-3f2026dc3712490289c4658a2ba4a24b	198:FleshCubeGuy		N	ghost;lane;dwell=14
-f155fd2759764f4a9217db29dd21b7eb	198:IceCubeGuy		N	ghost;lane;dwell=14
-33b212b856b74ff09252bf4f2e8b8c57	198:MetalCubeGuy		N	ghost;lane;dwell=14
-3f2026dc3712490289c4658a2ba4a24b	198:FleshCubeGuy		S	ghost;lane;dwell=14
-f155fd2759764f4a9217db29dd21b7eb	198:IceCubeGuy		S	ghost;lane;dwell=14
-33b212b856b74ff09252bf4f2e8b8c57	198:MetalCubeGuy		S	ghost;lane;dwell=14

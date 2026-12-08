@@ -1,7 +1,0 @@
-# #369/#370 attachment probe: the three families whose tickets name `GunHandController` /
-# `ExplosionDebrisLauncher` children by path (#149 Mimic_Green, #157 WallMimic, #154 PedestalMimic).
-# `root` turns on the client-side read-only attachment census (ROSTER-ATTACH) plus the root sampler.
-abfb454340294a0992f4173d6e5898a8	149:Mimic_Green			dwell=25;root;attach
-8bb5578fba374e8aae8e10b754e61d62	125:BulletCardinal			dwell=15;root;attach
-796a7ed4ad804984859088fc91672c7f	154:PedestalMimic			dwell=25;root;attach
-479556d05c7c44f3b6abb3b2067fc778	157:WallMimic			wall;dwell=25;steps=1;root;attach

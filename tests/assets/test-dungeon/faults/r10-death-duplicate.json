@@ -1,1 +1,0 @@
-{"schemaVersion": 1, "protocol": 42, "id": "r10-death-duplicate", "latencyMs": 0, "jitterMs": 0, "lossPercent": 0, "duplicatePercent": 0, "outageMs": 0, "outageRole": "B", "includeControlInOutage": true, "rules": [{"message": 26, "direction": "h2c", "role": "*", "action": "duplicate", "limit": 1000}]}

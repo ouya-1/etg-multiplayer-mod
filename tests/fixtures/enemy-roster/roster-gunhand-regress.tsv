@@ -1,7 +1,0 @@
-# #148/#149 改动的回归对照：权威端武器两位（bit3/bit4）的采样新增了 `GunHandController` 通路，
-# 必须证明对**没有**这个组件的普通带枪小怪仍与改动前同口径（缺省一律「在画」/按 `AIShooter` 采样）。
-# 这四具都没有 `GunHandController`；`attach` 在两端各写一份只读清点，`root` 采客机根动画器。
-8bb5578fba374e8aae8e10b754e61d62	regress:BulletCardinal			dwell=12;root;attach
-5861e5a077244905a8c25c2b7b4d6ebb	regress:BulletManWest			dwell=12;root;attach
-ed37fa13e0fa4fcf8239643957c51293	regress:Bird			dwell=12;root;attach
-c0ff3744760c4a2eb0bb52ac162056e6	regress:AngryBook			dwell=12;root;attach

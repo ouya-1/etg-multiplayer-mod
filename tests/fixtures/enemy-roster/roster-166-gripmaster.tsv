@@ -1,3 +1,0 @@
-# #166 GripMaster：补上原生「掷中之后」那一步再调 End()，验证能否真的变成敌人。
-# prefab 是 Grip_StartAsEnemy=0 / BecomeEnemyChance=0.2；直接 End() 走自杀支。
-22fc2c2c45fb47cf9fb5f7b043a70122	166:GripMaster			endform;dwell=30;attach;form

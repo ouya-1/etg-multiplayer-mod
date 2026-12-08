@@ -1,6 +1,0 @@
-{
-  "expected_exit": 2,
-  "must_contain": [
-    "harness"
-  ]
-}
