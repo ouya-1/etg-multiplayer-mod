@@ -1867,15 +1867,15 @@ namespace EtgMultiplayer
             ResetSettlement();
         }
 
-        private static void CoopHudRects(Vector2 screen, Rect pixels, float scale,
+        private static void CoopHudRects(Vector2 screen, Rect hudRect, float scale,
             out Rect label, out Rect progress, out Rect hint)
         {
             // Clamp the whole stack once so edge clamping cannot collapse separate rows.
-            float width = Mathf.Min(220f * scale, pixels.width);
-            float top = Screen.height - pixels.yMax;
-            float x = Mathf.Clamp(screen.x - width * .5f, pixels.x, pixels.xMax - width);
+            float width = Mathf.Min(220f * scale, hudRect.width);
+            float top = hudRect.y;
+            float x = Mathf.Clamp(screen.x - width * .5f, hudRect.x, hudRect.xMax - width);
             float y = Mathf.Clamp(screen.y - 78f * scale, top,
-                Mathf.Max(top, Screen.height - pixels.yMin - 58f * scale));
+                Mathf.Max(top, hudRect.yMax - 58f * scale));
             label = new Rect(x, y, width, 22f * scale);
             progress = new Rect(x, y + 24f * scale, width, 4f * scale);
             hint = new Rect(x, y + 32f * scale, width, 26f * scale);
@@ -1899,12 +1899,12 @@ namespace EtgMultiplayer
                 Camera camera = gm.MainCameraController.Camera;
                 Vector2 screen;
                 if (!WorldToHud(camera, position, out screen)) continue;
-                Rect pixels = camera.pixelRect;
-                if (screen.x < pixels.x || screen.x > pixels.xMax
-                    || screen.y < Screen.height - pixels.yMax || screen.y > Screen.height - pixels.yMin)
+                Rect hudRect = CameraHudRect(camera);
+                if (screen.x < hudRect.x || screen.x > hudRect.xMax
+                    || screen.y < hudRect.y || screen.y > hudRect.yMax)
                     continue;
                 Rect label, progress, hint;
-                CoopHudRects(screen, pixels, scale, out label, out progress, out hint);
+                CoopHudRects(screen, hudRect, scale, out label, out progress, out hint);
                 UiSkin.DrawTip(label, FitHudLabel(DisplayName(pair.Key)) + MenuText(" DOWN", " 倒地"),
                     Mathf.Max(12, Mathf.RoundToInt(12f * scale)));
                 Color before = GUI.color;

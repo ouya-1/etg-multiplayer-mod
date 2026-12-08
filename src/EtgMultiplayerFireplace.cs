@@ -352,6 +352,14 @@ namespace EtgMultiplayer
 
         private void ClearFireplaces()
         {
+            Dungeon currentDungeon = GameManager.HasInstance && GameManager.Instance != null
+                ? GameManager.Instance.Dungeon : null;
+            for (int i = fireplaceBindings.Count - 1; i >= 0; i--)
+            {
+                FireplaceBinding binding = fireplaceBindings[i];
+                if (binding.fireplace == null || binding.dungeon != currentDungeon)
+                    fireplaceBindings.RemoveAt(i);
+            }
             fireplaceTerminals.Clear();
             fireplaceClock = fireplacePublishAt = 0f;
             fireplaceCursor = 0;

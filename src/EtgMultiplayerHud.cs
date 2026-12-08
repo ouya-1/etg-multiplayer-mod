@@ -22,9 +22,8 @@ namespace EtgMultiplayer
         // Gameplay viewport in IMGUI coordinates (top-left origin, Y downward).
         // Camera.pixelRect is bottom-up, hence the explicit Y flip; when Pixelator
         // attaches a low-res RenderTexture, map normalized camera.rect into Screen space.
-        private Rect HudViewportRect()
+        private static Rect CameraHudRect(Camera camera)
         {
-            Camera camera = GameplayCamera();
             if (camera != null)
             {
                 if (camera.targetTexture != null)
@@ -50,6 +49,11 @@ namespace EtgMultiplayer
             return new Rect(0f, 0f, Screen.width, Screen.height);
         }
 
+        private Rect HudViewportRect()
+        {
+            return CameraHudRect(GameplayCamera());
+        }
+
         // Screen-space top-left of the game's rendered area.  GUI coordinates
         // grow downward while Camera.pixelRect is bottom-up, hence the flip.
         private Vector2 HudOrigin()
@@ -60,7 +64,7 @@ namespace EtgMultiplayer
 
         // World point -> GUI point for the gameplay viewport.  A window whose
         // aspect does not match the render resolution is letterboxed, so the
-        // camera's own viewport mapping and pixel rect are both needed; raw
+        // camera's own viewport mapping and IMGUI rect are both needed; raw
         // Screen coordinates put overlays inside the black bars.
         private static bool WorldToHud(Camera camera, Vector3 world, out Vector2 hud)
         {
@@ -68,10 +72,10 @@ namespace EtgMultiplayer
             if (camera == null) return false;
             Vector3 viewport = camera.WorldToViewportPoint(world);
             if (viewport.z < 0f) return false;
-            Rect pixels = camera.pixelRect;
-            if (pixels.width <= 0f || pixels.height <= 0f) return false;
-            hud = new Vector2(pixels.x + viewport.x * pixels.width,
-                Screen.height - pixels.yMax + (1f - viewport.y) * pixels.height);
+            Rect rect = CameraHudRect(camera);
+            if (rect.width <= 0f || rect.height <= 0f) return false;
+            hud = new Vector2(rect.x + viewport.x * rect.width,
+                rect.y + (1f - viewport.y) * rect.height);
             return true;
         }
 

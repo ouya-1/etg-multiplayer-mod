@@ -814,6 +814,7 @@ namespace EtgMultiplayer
             {
                 TryRefundRatKey(id, txn, lockMode);
             }
+            bool matchedRefused = false;
             if (state == DoorLockWire.StateLocked && lockMode == DoorLockWire.LockModeNormal && txn != 0u)
             {
                 PendingDoorLockRequest refusedRequest;
@@ -822,12 +823,15 @@ namespace EtgMultiplayer
                 {
                     pendingDoorRequests.Remove(refusedRequest);
                     pendingDoorRequestsByTxn.Remove(txn);
-                    SettleDoorKey(refusedRequest, false);
+                    if (refusedRequest.want == DoorLockWire.WantKey)
+                        SettleDoorKey(refusedRequest, false);
+                    else
+                        matchedRefused = true;
                 }
             }
             byte known;
             bool seen = doorRevisionById.TryGetValue(id, out known);
-            if (seen && !DoorLockWire.IsNewerRevision(revision, known)
+            if (!matchedRefused && seen && !DoorLockWire.IsNewerRevision(revision, known)
                 && (revision != known || !expiredDoorStates.Contains(id)
                     || doorStateById[id] != state || doorUnlockerById[id] != unlockedBy)) return;
             if (lockMode == DoorLockWire.LockModeNormal && state != DoorLockWire.StateLocked)

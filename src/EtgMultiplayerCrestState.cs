@@ -297,6 +297,14 @@ namespace EtgMultiplayer
 
         private void ClearCrestDoorStates()
         {
+            Dungeon currentDungeon = GameManager.HasInstance && GameManager.Instance != null
+                ? GameManager.Instance.Dungeon : null;
+            for (int i = crestDoorBindings.Count - 1; i >= 0; i--)
+            {
+                CrestDoorBinding binding = crestDoorBindings[i];
+                if (binding.door == null || binding.dungeon != currentDungeon)
+                    crestDoorBindings.RemoveAt(i);
+            }
             crestDoorResetSerial++;
             crestDoorTerminals.Clear();
             crestDoorClock = crestDoorPublishAt = 0f;

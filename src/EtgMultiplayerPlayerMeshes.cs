@@ -1054,10 +1054,20 @@ namespace EtgMultiplayer
                 for (int i = 0; i < canonical[6]; i++)
                     peer.highestPlayerMeshId = Math.Max(peer.highestPlayerMeshId, BitConverter.ToUInt32(canonical, 8 + i * 4));
             else peer.highestPlayerMeshId = Math.Max(peer.highestPlayerMeshId, BitConverter.ToUInt32(canonical, 8));
-            byte[] wrapped = EnvelopeCodec.Write(canonical, WireProtocol.ScopeFloor, (ushort)lease.floor,
-                lease.epoch, lease.session, lease.binding);
+            bool hasOtherRecipient = false;
             foreach (Peer recipient in peers.Values)
-                if (recipient != peer && recipient.assignedSlot > 0) SendTo(wrapped, recipient.handle);
+            {
+                if (recipient != peer && recipient.assignedSlot > 0) { hasOtherRecipient = true; break; }
+            }
+            if (!hasOtherRecipient) return;
+            byte[] wrapped = EnvelopeCodec.RentForSend(canonical, canonical.Length, WireProtocol.ScopeFloor,
+                (ushort)lease.floor, lease.epoch, lease.session, lease.binding);
+            try
+            {
+                foreach (Peer recipient in peers.Values)
+                    if (recipient != peer && recipient.assignedSlot > 0) SendTo(wrapped, recipient.handle);
+            }
+            finally { EnvelopeCodec.ReturnAfterSend(wrapped); }
         }
 
         private void ForgetLocalPlayerMesh(MeshFilter filter)

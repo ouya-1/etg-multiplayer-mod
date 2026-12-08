@@ -203,12 +203,18 @@ namespace EtgMultiplayer
                 if (statusCrystalSampleTimer <= 0f)
                 {
                     statusCrystalSampleTimer = 0.05f;
-                    foreach (StatusCrystalHost crystal in statusCrystalHost.Values)
+                    foreach (KeyValuePair<GameObject, StatusCrystalHost> kv in statusCrystalHost)
                     {
-                        if (!crystal.captured) continue;
+                        StatusCrystalHost crystal = kv.Value;
+                        if (!crystal.captured)
+                        {
+                            if (kv.Key == null || !enemyStates.ContainsKey(crystal.record.enemyId))
+                                statusCrystalGone.Add(kv.Key);
+                            continue;
+                        }
                         CaptureStatusCrystal(crystal);
                         if (crystal.record.phase == StatusCrystalPhase.Gone)
-                            statusCrystalGone.Add(crystal.instance);
+                            statusCrystalGone.Add(kv.Key);
                     }
                     foreach (GameObject instance in statusCrystalGone) statusCrystalHost.Remove(instance);
                     statusCrystalGone.Clear();

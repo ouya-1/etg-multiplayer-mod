@@ -618,6 +618,7 @@ namespace EtgMultiplayer
         private void ApplyBelloProjectileOwner(NetworkProjectile state) { }
         private void RetireMineFlayerTrail(uint id) { }
         private readonly HashSet<Projectile> watchedProjectiles = new HashSet<Projectile>();
+        private Action<Projectile> cachedOnNetworkProjectileDestroyed;
         private void WatchProjectile(Projectile projectile) { }
         private void OnNetworkProjectileDestroyed(Projectile projectile) { }
         private void PerfDangerSpawn(double ms) { }

@@ -427,8 +427,19 @@ namespace EtgMultiplayer
             foreach (Type type in new Type[] { typeof(KeyBulletPickup), typeof(CurrencyPickup) })
                 harmony.Patch(AccessTools.Method(type, "OnPreCollision"),
                     prefix: new HarmonyMethod(hooks.GetMethod("WorldConsumableCollisionPrefix")));
+            MethodInfo keyBulletUpdate = AccessTools.Method(typeof(KeyBulletPickup), "Update", Type.EmptyTypes);
+            if (keyBulletUpdate != null)
+                harmony.Patch(keyBulletUpdate, prefix: new HarmonyMethod(hooks.GetMethod("KeyBulletUpdatePrefix")));
             harmony.Patch(typeof(HealthPickup).GetMethod("Interact"),
                 prefix: new HarmonyMethod(hooks.GetMethod("WorldHeartStoragePrefix")));
+        }
+
+        public static bool KeyBulletUpdatePrefix(KeyBulletPickup __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null || !__instance.IsRatKey) return true;
+            if (plugin.ClientRecoveryBlocked || plugin.CheckpointLocalBlocked) return false;
+            return true;
         }
 
         public static bool ClientWorldRewardGuard()

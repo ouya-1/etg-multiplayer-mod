@@ -35,6 +35,7 @@ namespace EtgMultiplayer
             public MeshRenderer renderer;
             public Mesh mesh;
             public bool sourceVisible;
+            public Vector3[] pointScratch;
         }
 
         private readonly Dictionary<int, ScarfMeshView> scarfMeshViews = new Dictionary<int, ScarfMeshView>();
@@ -213,16 +214,20 @@ namespace EtgMultiplayer
             view.sourceVisible = (flags & ScarfMeshWire.FlagVisible) != 0;
             ApplyScarfVisibility(ownerSlot, ghostVisible);
             if (view.root.layer != layer) view.root.layer = layer;
-            Vector3[] points = new Vector3[vertices.Length / 3];
-            for (int i = 0; i < points.Length; i++)
+            int pointCount = vertices.Length / 3;
+            if (view.pointScratch == null || view.pointScratch.Length != pointCount)
+                view.pointScratch = new Vector3[pointCount];
+            Vector3[] points = view.pointScratch;
+            for (int i = 0; i < pointCount; i++)
                 points[i] = new Vector3(vertices[i * 3], vertices[i * 3 + 1], vertices[i * 3 + 2]);
             view.mesh.vertices = points;
             // 原生每帧这两句（`ScarfAttachmentDoer.cs:162-163`）：光照与剔除都用它们。
             view.mesh.RecalculateBounds();
             view.mesh.RecalculateNormals();
             scarfMeshApplied++;
-            ScarfMeshLog("apply slot=" + ownerSlot + " visible=" + view.renderer.enabled + " layer=" + layer
-                + " seq=" + seq);
+            if (scarfMeshLogLines < ScarfMeshLogLimit)
+                ScarfMeshLog("apply slot=" + ownerSlot + " visible=" + view.renderer.enabled + " layer=" + layer
+                    + " seq=" + seq);
         }
 
         // 收包与逐帧身体呈现共用；身体隐藏不必等下一份网格包。
