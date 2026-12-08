@@ -99,6 +99,7 @@ namespace EtgMultiplayer
 
         private void PrepareGunSoulPlayer()
         {
+            ResetMapTeleportPending();
             GunSoulResetPlan plan = gunSoulReset;
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             if (plan.frame.selected == (IsClient ? mySlot : 0))
@@ -135,6 +136,7 @@ namespace EtgMultiplayer
             GunSoulResetPlan plan = gunSoulReset;
             plan.worldStarted = true;
             plan.running = true;
+            ResetMapTeleportPending();
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             bool selected = plan.frame.selected == (IsClient ? mySlot : 0);
             IEnumerator native = (IEnumerator)AccessTools.Method(typeof(Dungeon), "HandleDarkSoulsReset_CR")
@@ -435,6 +437,8 @@ namespace EtgMultiplayer
             }
             if (gunSoulReset != null && GameManager.HasInstance)
             {
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                if (player != null) player.CurrentInputState = PlayerInputState.AllInput;
                 GameManager.Instance.ForceUnpause();
                 GameManager.Instance.PreventPausing = false;
                 Pixelator.Instance.FadeToBlack(0.5f, true);

@@ -1,4 +1,4 @@
-param([string]$SourceDirectory = '', [string]$Label = 'candidate')
+﻿param([string]$SourceDirectory = '', [string]$Label = 'candidate')
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -45,14 +45,14 @@ $members = @{
         '?ShadowShotBit','?ShadowShotPulse','?primaryShot','gunSwitchedThisSample','localPhaseStartedAt','?lastBuiltWeaponDescriptor',
         'ResolveGunVisual','ResolveGunVisualByHash','MirrorGun','BrakeAngle180',
         'UpdateRemoteGunVisual','ApplyRemoteGunSprite','CreateRemoteGunVisual',
-        'DisposeRemoteGunVisual','DisposeAllRemoteGunVisuals','PruneRemoteGunVisuals',
+        'DisposeRemoteGunVisual','DisposeAllRemoteGunVisuals','?ClearLocalGunVfxQueues','PruneRemoteGunVisuals',
         '?GunSpriteDrawable','?GunVisualCacheCapacity','?GunAtlasRetrySeconds','?gunAtlasRetryAt','?InvalidateGunVisualResources',
         # 2026-10-27（长局卡顿）：ResolveGunVisualByHash 正向命中不再每秒全量重扫，新增复核节拍常量与有效性判定。
         '?GunAtlasPositiveRecheckSeconds','?GunHashResourceUsable',
         'FlagFireCaptured','FlagFinalPool','FlagCriticalPool','FlagEmptyReload','FlagShotCountMask',
         'GunVfxFireNormal','GunVfxFireFinal','GunVfxFireCritical','GunVfxReloadNormal','GunVfxReloadEmpty',
         '?GunVfxLifeOrbRelease','?FlagLifeOrbRelease','?GunVfxFireOverride','?gunVfxOverrideAddress',
-        'GunVfxEventsPerSample','GunVfxEvent','gunVfxEvents','DrainGunVfxEvents',
+        'GunVfxEventsPerSample','GunVfxEvent','gunVfxEvents','?secondaryGunVfxEvents','DrainGunVfxEvents','?DrainSecondaryGunVfxEvents',
         'reloadScenePendingGun','reloadScenePendingBits','reloadSceneDeferred',
         'remoteGunVfxReplay','remoteGunVfxRetire',
         'gunVfxCaptured','gunVfxSpawned','gunVfxFinalSpawned','gunVfxCriticalSpawned',

@@ -138,7 +138,7 @@ namespace EtgMultiplayer
         private const float PeerTimeout = 8f, ExitGateRadius = 3f, LobbyReconnectHoldSeconds = 30f;
         private const byte MsgLeaveSession = 9, LifePhaseAlive = 0;
         private const string RecoveryInput = "etgm-reconnect";
-        private bool IsClient, hosting, sessionStarted, gunslingerRelayPending;
+        private bool IsClient, hosting, sessionStarted, gunslingerRelayPending, personalPauseActive;
         private byte mySlot;
         private uint sessionEpoch;
         private Guid participantId, wireSessionId, runId;
@@ -325,6 +325,7 @@ namespace EtgMultiplayer
         private void ClearGunSoulReset() { }
         private void ClearGhostShots() { }
         private void ClearGhostCorpses() { }
+        private void ResetMapTeleportPending() { }
         private void ReleaseMinimapMarkers() { }
         private void ClearGhostExploration() { }
         private void ClearRevivalTraversalTrace() { }

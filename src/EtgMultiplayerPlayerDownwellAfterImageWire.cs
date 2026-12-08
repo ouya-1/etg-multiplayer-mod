@@ -26,18 +26,20 @@ namespace EtgMultiplayer
 
         internal static byte[] Encode(Frame frame, byte revision, bool lifecycle)
         {
-            byte[] guid = Encoding.UTF8.GetBytes(frame.CollectionGuid), shader = Encoding.UTF8.GetBytes(frame.Shader);
-            if (guid.Length == 0 || guid.Length > byte.MaxValue || shader.Length == 0 || shader.Length > byte.MaxValue
-                || HeaderSize + guid.Length + shader.Length > WireProtocol.MaxInnerPayload) return null;
-            byte[] packet = new byte[HeaderSize + guid.Length + shader.Length];
+            if (string.IsNullOrEmpty(frame.CollectionGuid) || string.IsNullOrEmpty(frame.Shader)) return null;
+            int guidLength = Encoding.UTF8.GetByteCount(frame.CollectionGuid);
+            int shaderLength = Encoding.UTF8.GetByteCount(frame.Shader);
+            if (guidLength == 0 || guidLength > byte.MaxValue || shaderLength == 0 || shaderLength > byte.MaxValue
+                || HeaderSize + guidLength + shaderLength > WireProtocol.MaxInnerPayload) return null;
+            byte[] packet = new byte[HeaderSize + guidLength + shaderLength];
             ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
             packet[4] = lifecycle ? EventMessage : StateMessage;
-            packet[5] = frame.Slot; packet[6] = revision; packet[7] = (byte)guid.Length;
+            packet[5] = frame.Slot; packet[6] = revision; packet[7] = (byte)guidLength;
             ProjectileWire.WriteUInt32(packet, 8, frame.Instance); ProjectileWire.WriteUInt32(packet, 12, frame.Sequence);
             ProjectileWire.WriteUInt32(packet, 16, frame.SourceTick); ProjectileWire.WriteUInt16(packet, 20, frame.Flags);
             ProjectileWire.WriteUInt16(packet, 22, frame.Sprite); ProjectileWire.WriteUInt32(packet, 24, frame.Source);
             ProjectileWire.WriteUInt32(packet, 28, frame.Generation);
-            packet[32] = frame.Character; packet[33] = (byte)shader.Length; packet[34] = frame.Layer; packet[35] = frame.Ship;
+            packet[32] = frame.Character; packet[33] = (byte)shaderLength; packet[34] = frame.Layer; packet[35] = frame.Ship;
             ProjectileWire.WriteUInt16(packet, 36, frame.Material);
             ProjectileWire.WriteUInt32(packet, 40, unchecked((uint)frame.RenderQueue));
             ProjectileWire.WriteUInt32(packet, 44, unchecked((uint)frame.SortingLayer));
@@ -51,8 +53,8 @@ namespace EtgMultiplayer
             PutColor(packet, 128, frame.Color); PutColor(packet, 144, frame.DashColor); PutColor(packet, 160, frame.OverrideColor);
             ProjectileWire.WriteSingle(packet, 176, frame.TextureScale.x); ProjectileWire.WriteSingle(packet, 180, frame.TextureScale.y);
             ProjectileWire.WriteSingle(packet, 184, frame.TextureOffset.x); ProjectileWire.WriteSingle(packet, 188, frame.TextureOffset.y);
-            Buffer.BlockCopy(guid, 0, packet, HeaderSize, guid.Length);
-            Buffer.BlockCopy(shader, 0, packet, HeaderSize + guid.Length, shader.Length);
+            Encoding.UTF8.GetBytes(frame.CollectionGuid, 0, frame.CollectionGuid.Length, packet, HeaderSize);
+            Encoding.UTF8.GetBytes(frame.Shader, 0, frame.Shader.Length, packet, HeaderSize + guidLength);
             return packet;
         }
 

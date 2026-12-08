@@ -1104,6 +1104,11 @@ namespace EtgMultiplayer
         {
             ForgetShadowProjectile(__instance);
             if (Instance == null) return;
+            if (__instance != null)
+            {
+                __instance.OnDestruction -= Instance.OnNetworkProjectileDestroyed;
+                Instance.watchedProjectiles.Remove(__instance);
+            }
             Instance.firedShotSources.Remove(__instance);
             Instance.RetireProjectileReflectionLease(__instance);
             Instance.RetireHostProjectileReflection(__instance, false);
@@ -2541,6 +2546,7 @@ namespace EtgMultiplayer
                 // (mapping and reflection projection), so retire that before native
                 // consumers see it and the new shot keeps its own initialization contract.
                 ForgetReusedProjectileIdentity(projectile, state.id);
+                CapturePooledVisualBaseline(projectile);
                 RememberBulletTemplate(state, prefab);
                 // Register before native initialization, so failure can retire the
                 // exact projection rather than leave an untracked dangerous object.
@@ -2725,7 +2731,11 @@ namespace EtgMultiplayer
                     // prepare 失败：不写永久墓碑/不 QueueContact/不登记租约（§19.3-F4/F3）；
                     // F4 隐藏项先恢复，半初始化对象按既有"原生状态未知"口径销毁、不归还池。
                     preparedProjectiles.Remove(state.id);
-                    preparedProjectileIds.Remove(state.projectile);
+                    if (!ReferenceEquals(state.projectile, null))
+                    {
+                        preparedProjectileIds.Remove(state.projectile);
+                        ForgetPooledProjectileState(state.projectile);
+                    }
                     AbandonPreparedHideState(state.id, state.projectile);
                     if (go != null) UnityEngine.Object.Destroy(go);
                     state.projectile = null;
@@ -2978,6 +2988,11 @@ namespace EtgMultiplayer
             // is parked, so the pool only ever holds a clean object and the next borrow
             // starts from the prefab's own state rather than the previous shot's.
             Projectile retired = state.projectile;
+            if (retired != null)
+            {
+                retired.OnDestruction -= OnNetworkProjectileDestroyed;
+                watchedProjectiles.Remove(retired);
+            }
             DrawSmoothing.Clear(retired);
             StopRemoteProjectilePresentation(retired, tombstone, terminalEffects);
             RestoreReusedComponentState(retired);
@@ -3762,6 +3777,8 @@ namespace EtgMultiplayer
             Projectile projectile = state.projectile;
             if (projectile != null)
             {
+                projectile.OnDestruction -= OnNetworkProjectileDestroyed;
+                watchedProjectiles.Remove(projectile);
                 AbandonPreparedHideState(state.id, projectile);
                 RetireMeduziArc(state.id, projectile);
                 StopRemoteProjectilePresentation(projectile, false, 0);

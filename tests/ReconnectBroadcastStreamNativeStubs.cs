@@ -88,8 +88,15 @@ namespace EtgMultiplayer
         private void ClearPlayerShotState() { }
         private void ClearCoopPastDuel() { }
         private void ClearSuperhotClock() { }
+        private void ClearNetworkChallengeRooms() { }
+        private void ClearRoomChallengePlaceables() { }
+        private void ClearGhostCorpses() { }
+        private bool personalPauseActive;
+        private void EndPersonalBook() { }
+        private void HandoffPersonalPause() { }
         private void ClearGhosts() { }
         private void ResetMidRunJoinState() { }
+        private void ResetMapTeleportPending() { }
         private PeerHandle manualPeer = new PeerHandle(1), steamSocketsBoundPeer;
         private ulong steamSocketsBoundHost = 9001;
         private TransportKind activeTransportKind = TransportKind.Udp;

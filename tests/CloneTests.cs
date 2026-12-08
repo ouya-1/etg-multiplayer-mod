@@ -26,6 +26,19 @@ namespace UnityEngine
 public enum PlayerInputState { AllInput, NoInput }
 public enum PlayableCharacters { Pilot, Robot }
 
+public sealed class Pixelator
+{
+    public static Pixelator Instance = new Pixelator();
+    public static bool HasInstance { get { return Instance != null; } }
+    public bool fadedToBlack;
+    public int fadeOutCalls, fadeInCalls;
+    public void FadeToBlack(float duration, bool reverse = false, float holdTime = 0f)
+    {
+        if (reverse) { fadedToBlack = false; fadeInCalls++; }
+        else { fadedToBlack = true; fadeOutCalls++; }
+    }
+}
+
 public sealed class GameUIRoot
 {
     public static GameUIRoot Instance = new GameUIRoot();
@@ -61,6 +74,7 @@ public sealed class PlayerController
         try
         {
         effects++;
+        Pixelator.Instance.FadeToBlack(0.5f);
         GameUIRoot.Instance.ToggleUICamera(false);
         healthHaver.FullHeal();
         if (characterIdentity == PlayableCharacters.Robot) healthHaver.armor = 6f;
@@ -307,11 +321,15 @@ namespace EtgMultiplayer
         private void CaptureSettlementPortraits() { }
         private void CaptureRuntimeWeaponIcons() { }
         private void ClearGhostShots(int slot = -1) { }
+        private void ClearNetworkChallengeRooms() { }
+        private void ClearRoomChallengePlaceables() { }
         private void ClearGhostCorpses() { }
         private void ReleaseGhostCorpse(int slot) { }
         private void ReleaseMinimapMarkers() { }
         private void ClearGhostExploration() { }
         private void ClearGhosts() { }
+        private void ResetMapTeleportPending() { }
+        private void EndPersonalBook() { }
         private void FreezeLocalRunControls() { }
         private void BeginSettlement(byte reason) { settlementPending = true; }
         private const string ResourcefulRatScene = "ss_resourcefulrat";
@@ -324,11 +342,14 @@ namespace EtgMultiplayer
                 throw new NotSupportedException("Rat maze is outside the Clone fixture.");
         }
         private void LogBoth(string message) { }
+        private bool personalPauseActive;
+        private void HandoffPersonalPause() { personalPauseActive = false; }
 
         private static EtgMultiplayerPlugin Setup(int slot, byte waitingMask)
         {
             GameManager.Instance = new GameManager();
             GameUIRoot.Instance = new GameUIRoot();
+            Pixelator.Instance = new Pixelator();
             string[] scenes = { "Foyer", "tt_castle", "tt5", "tt_mines", "tt_catacombs", "tt_forge" };
             foreach (string scene in scenes)
                 GameManager.Instance.dungeonFloors.Add(new GameLevelDefinition { dungeonSceneName = scene, dungeonPrefabPath = "Base" });
@@ -390,7 +411,8 @@ namespace EtgMultiplayer
             Check(GameManager.Instance.PrimaryPlayer.removals == 0, "nonselected host keeps both local Clones");
             plugin.Advance();
             Check(!plugin.clonePreparationPending, "complete native tail releases capture wait");
-            Check(!GameUIRoot.Instance.cameraEnabled && plugin.preparedCloneFloor == 4
+            Check(!GameUIRoot.Instance.cameraEnabled && Pixelator.Instance.fadedToBlack
+                && Pixelator.Instance.fadeInCalls == 0 && plugin.preparedCloneFloor == 4
                 && plugin.teamCloneSlot == 2 && plugin.clonePreparationRoutine == null,
                 "normal Clone transition retains hidden UI and prepared floor");
 
@@ -528,6 +550,8 @@ namespace EtgMultiplayer
                     && manager.PrimaryPlayer.removals == 0 && manager.PrimaryPlayer.disposedEffects == 1
                     && !plugin.clonePreparationPending && GameUIRoot.Instance.cameraEnabled,
                     "disconnected Clone never resumes nested bossrush route " + mode);
+                Check(!Pixelator.Instance.fadedToBlack && Pixelator.Instance.fadeInCalls >= 1,
+                    "disconnected Clone reveals faded screen " + mode);
             }
             foreach (string cause in new[] { "disconnect", "epoch", "link", "cancel", "exception", "dispose" })
             {
@@ -555,6 +579,8 @@ namespace EtgMultiplayer
                     "Clone abort releases ownership and retry floor " + cause);
                 Check(GameUIRoot.Instance.cameraEnabled && player.disposedEffects == 1,
                     "Clone abort restores UI and disposes native effect " + cause);
+                Check(!Pixelator.Instance.fadedToBlack && Pixelator.Instance.fadeInCalls >= 1,
+                    "Clone abort reveals faded screen " + cause);
                 Check(player.removals == 0 && GameManager.Instance.nextCalls == 0 && GameManager.Instance.rushCalls == 0,
                     "Clone abort does not consume or load " + cause);
                 if (cause == "cancel") Check(plugin.routines.Count == 0, "Clone reset stops scheduled routine");
@@ -590,6 +616,8 @@ namespace EtgMultiplayer
                     "Clone canceled immediately on " + path);
                 Check(GameUIRoot.Instance.cameraEnabled && player.disposedEffects == 1 && plugin.routines.Count == 0,
                     "Clone UI and native effect disposed on " + path);
+                Check(!Pixelator.Instance.fadedToBlack && Pixelator.Instance.fadeInCalls >= 1,
+                    "Clone abort reveals faded screen on " + path);
                 // Simulate fast same-epoch reconnect before next coroutine MoveNext.
                 plugin.link = LinkState.Connected;
                 plugin.Advance();

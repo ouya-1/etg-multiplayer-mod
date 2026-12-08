@@ -611,6 +611,7 @@ namespace EtgMultiplayer
             // no longer in hand are dropped here, so an old gun's muzzle flash can never be drawn
             // on the new one; one sample takes at most GunVfxEventsPerSample and the rest wait.
             phaseFlags |= DrainGunVfxEvents(gunInHand, phase);
+            secondaryPhaseFlags |= DrainSecondaryGunVfxEvents(secondaryInHand, secondaryPhase);
             state |= primaryShot.Sample(gunInHand, phase, ref localOperationId, primaryBefore);
             secondaryState |= secondaryShot.Sample(secondaryInHand, secondaryPhase, ref localSecondaryOperationId, secondaryBefore);
             ProjectileWire.WriteUInt32(pkt, WeaponMuzzleOverrideOffset, gunVfxOverrideAddress);
@@ -2164,12 +2165,18 @@ namespace EtgMultiplayer
             }
             if (descriptor.secondaryCollectionHash != CollectionHash(resource.collection))
             {
-                remoteSecondaryCollectionMismatches++;
-                descriptorLastRefusal = "secondary gun" + descriptor.secondaryGunId + " remote"
-                    + descriptor.secondaryCollectionHash + " local" + CollectionHash(resource.collection)
-                    + " sprite" + descriptor.secondaryBaseSpriteId;
-                if (exists) DisposeRemoteSecondaryGunVisual(slot, "collection-mismatch");
-                return;
+                GunVisualResource form = ResolveProvenFormGunVisual(descriptor.secondaryGunId,
+                    descriptor.secondaryCollectionHash, descriptor.secondaryBaseSpriteId);
+                if (form == null)
+                {
+                    remoteSecondaryCollectionMismatches++;
+                    descriptorLastRefusal = "secondary gun" + descriptor.secondaryGunId + " remote"
+                        + descriptor.secondaryCollectionHash + " local" + CollectionHash(resource.collection)
+                        + " sprite" + descriptor.secondaryBaseSpriteId;
+                    if (exists) DisposeRemoteSecondaryGunVisual(slot, "collection-mismatch");
+                    return;
+                }
+                resource = form;
             }
             if (!GunSpriteDrawable(resource, sample.spriteId))
             {
@@ -2700,6 +2707,16 @@ namespace EtgMultiplayer
             remoteGunDescriptors.Clear();
             remoteWeaponDescriptorHeads.Clear();
             remoteGunOperations.Clear();
+            ClearLocalGunVfxQueues();
+        }
+
+        private void ClearLocalGunVfxQueues()
+        {
+            gunVfxEvents.Clear();
+            secondaryGunVfxEvents.Clear();
+            gunVfxOverrideAddress = 0u;
+            reloadScenePendingGun = null;
+            reloadScenePendingBits = 0;
         }
 
         private void InvalidateGunVisualResources()
@@ -2882,44 +2899,118 @@ namespace EtgMultiplayer
                 object templateObject = template;
                 UnityEngine.Component templateComponent = templateObject as UnityEngine.Component;
                 if (templateComponent == null) return null;
-                System.Type processorType = System.Type.GetType(
-                    "TransformGunSynergyProcessor, Assembly-CSharp", false);
-                if (processorType == null)
-                {
-                    System.Reflection.Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
-                    for (int i = 0; i < assemblies.Length; i++)
-                    {
-                        if (assemblies[i] == null) continue;
-                        processorType = assemblies[i].GetType("TransformGunSynergyProcessor", false);
-                        if (processorType != null) break;
-                    }
-                }
-                if (processorType == null) return null;
                 System.Reflection.MethodInfo getComponents = typeof(UnityEngine.Component).GetMethod(
                     "GetComponents", new System.Type[] { typeof(System.Type) });
                 if (getComponents == null) return null;
-                UnityEngine.Component[] processors =
-                    getComponents.Invoke(templateComponent, new object[] { processorType })
+                UnityEngine.Component[] components =
+                    getComponents.Invoke(templateComponent, new object[] { typeof(UnityEngine.Component) })
                         as UnityEngine.Component[];
-                if (processors == null) return null;
-                // Every processor is visited (gun 340 carries two; its second one is the 340->649
-                // edge), and only an edge that starts at this very gun id may name the form.
-                System.Reflection.FieldInfo nonSynergyField = processorType.GetField("NonSynergyGunId");
-                System.Reflection.FieldInfo synergyField = processorType.GetField("SynergyGunId");
-                if (nonSynergyField == null || synergyField == null) return null;
+                if (components == null) return null;
+                // Visit every transform-capable component attached to the template gun:
+                // TransformGunSynergyProcessor (only edges starting at gunId), EvolverGunController,
+                // GunderfuryController, ChamberGunProcessor, GunFormeSynergyProcessor,
+                // ArmoredGunModifier (may hold -1 pre-Awake on one side) and TransformingGunModifier.
+                List<int> candidateIds = new List<int>();
+                string[] directIntFields = null;
+                string listFieldName = null;
+                string itemIntFieldName = null;
+                for (int i = 0; i < components.Length; i++)
+                {
+                    object component = components[i];
+                    if (component == null) continue;
+                    System.Type compType = component.GetType();
+                    string typeName = compType.Name;
+                    if (typeName == "TransformGunSynergyProcessor")
+                    {
+                        System.Reflection.FieldInfo nonSynergyField = compType.GetField("NonSynergyGunId");
+                        System.Reflection.FieldInfo synergyField = compType.GetField("SynergyGunId");
+                        if (nonSynergyField == null || synergyField == null) continue;
+                        object nonSynergyValue = nonSynergyField.GetValue(component);
+                        object synergyValue = synergyField.GetValue(component);
+                        if (!(nonSynergyValue is int) || !(synergyValue is int)) continue;
+                        int nonSynergyId = (int)nonSynergyValue;
+                        int synergyId = (int)synergyValue;
+                        if (nonSynergyId == gunId && synergyId > 0 && synergyId != gunId
+                            && !candidateIds.Contains(synergyId))
+                            candidateIds.Add(synergyId);
+                        continue;
+                    }
+                    directIntFields = null;
+                    listFieldName = null;
+                    itemIntFieldName = null;
+                    if (typeName == "EvolverGunController")
+                        directIntFields = new string[] { "Form01ID", "Form02ID", "Form03ID", "Form04ID", "Form05ID", "Form06ID" };
+                    else if (typeName == "ChamberGunProcessor")
+                        directIntFields = new string[] {
+                            "CastleGunID", "GungeonGunID", "MinesGunID", "HollowGunID", "ForgeGunID",
+                            "HellGunID", "OublietteGunID", "AbbeyGunID", "RatgeonGunID", "OfficeGunID"
+                        };
+                    else if (typeName == "ArmoredGunModifier")
+                        directIntFields = new string[] { "ArmoredId", "UnarmoredId" };
+                    else if (typeName == "GunderfuryController")
+                    {
+                        listFieldName = "tiers";
+                        itemIntFieldName = "GunID";
+                    }
+                    else if (typeName == "GunFormeSynergyProcessor")
+                    {
+                        listFieldName = "Formes";
+                        itemIntFieldName = "FormeID";
+                    }
+                    else if (typeName == "TransformingGunModifier")
+                    {
+                        directIntFields = new string[] { "BaseGunID" };
+                        listFieldName = "AmmoThresholdTransformations";
+                        itemIntFieldName = "TargetGunID";
+                    }
+                    else
+                    {
+                        continue;
+                    }
+                    if (directIntFields != null)
+                    {
+                        for (int f = 0; f < directIntFields.Length; f++)
+                        {
+                            System.Reflection.FieldInfo idField = compType.GetField(directIntFields[f]);
+                            if (idField == null) continue;
+                            object val = idField.GetValue(component);
+                            if (!(val is int)) continue;
+                            int targetId = (int)val;
+                            if (targetId >= 0 && targetId != gunId && !candidateIds.Contains(targetId))
+                                candidateIds.Add(targetId);
+                        }
+                    }
+                    if (listFieldName != null && itemIntFieldName != null)
+                    {
+                        System.Reflection.FieldInfo listField = compType.GetField(listFieldName);
+                        if (listField == null) continue;
+                        System.Collections.IEnumerable entries = listField.GetValue(component) as System.Collections.IEnumerable;
+                        if (entries == null) continue;
+                        System.Reflection.FieldInfo itemField = null;
+                        System.Type lastItemType = null;
+                        foreach (object entry in entries)
+                        {
+                            if (entry == null) continue;
+                            System.Type entryType = entry.GetType();
+                            if (entryType != lastItemType)
+                            {
+                                lastItemType = entryType;
+                                itemField = entryType.GetField(itemIntFieldName);
+                            }
+                            if (itemField == null) continue;
+                            object val = itemField.GetValue(entry);
+                            if (!(val is int)) continue;
+                            int targetId = (int)val;
+                            if (targetId >= 0 && targetId != gunId && !candidateIds.Contains(targetId))
+                                candidateIds.Add(targetId);
+                        }
+                    }
+                }
                 tk2dSpriteCollectionData formCollection = null;
                 Gun formGun = null;
-                for (int i = 0; i < processors.Length; i++)
+                for (int i = 0; i < candidateIds.Count; i++)
                 {
-                    object processor = processors[i];
-                    if (processor == null) continue;
-                    object nonSynergyValue = nonSynergyField.GetValue(processor);
-                    object synergyValue = synergyField.GetValue(processor);
-                    if (!(nonSynergyValue is int) || !(synergyValue is int)) continue;
-                    int nonSynergyId = (int)nonSynergyValue;
-                    int synergyId = (int)synergyValue;
-                    if (nonSynergyId != gunId || synergyId <= 0 || synergyId == gunId) continue;
-                    Gun candidate = PickupObjectDatabase.GetById(synergyId) as Gun;
+                    Gun candidate = PickupObjectDatabase.GetById(candidateIds[i]) as Gun;
                     tk2dBaseSprite candidateSprite = candidate != null ? candidate.GetSprite() : null;
                     tk2dSpriteCollectionData collection = candidateSprite != null ? candidateSprite.Collection : null;
                     if (collection == null || CollectionHash(collection) != atlasHash
@@ -2929,7 +3020,8 @@ namespace EtgMultiplayer
                     if (formCollection != null && !object.ReferenceEquals(formCollection, collection))
                         return null;
                     formCollection = collection;
-                    formGun = candidate;
+                    if (formGun == null || candidate.DefaultSpriteID == baseSprite)
+                        formGun = candidate;
                 }
                 if (formCollection == null) return null;
                 GunVisualResource resource = new GunVisualResource {
@@ -3203,6 +3295,7 @@ namespace EtgMultiplayer
         }
 
         private readonly Queue<GunVfxEvent> gunVfxEvents = new Queue<GunVfxEvent>();
+        private readonly Queue<GunVfxEvent> secondaryGunVfxEvents = new Queue<GunVfxEvent>();
         private uint gunVfxOverrideAddress;
         // Bounded diagnostics: every count is written here and printed by DescribeRemoteGuns.
         private long gunVfxCaptured;
@@ -3391,6 +3484,70 @@ namespace EtgMultiplayer
             return flags;
         }
 
+        private byte DrainSecondaryGunVfxEvents(Gun secondaryInHand, byte phase)
+        {
+            byte flags = 0;
+            if (secondaryInHand == null)
+            {
+                if (secondaryGunVfxEvents.Count > 0)
+                {
+                    gunVfxDropped += secondaryGunVfxEvents.Count;
+                    secondaryGunVfxEvents.Clear();
+                }
+                return 0;
+            }
+            int fireCount = 0, reloadCount = 0, emptyReloadCount = 0;
+            bool final = false, critical = false;
+            byte fireKind = 0;
+            bool deferFire = false;
+            int drained = 0;
+            int pending = secondaryGunVfxEvents.Count;
+            while (pending-- > 0)
+            {
+                GunVfxEvent captured = secondaryGunVfxEvents.Dequeue();
+                if (!object.ReferenceEquals(captured.gun, secondaryInHand))
+                {
+                    gunVfxDropped++;
+                    continue;
+                }
+                bool isFire = captured.kind == GunVfxFireNormal || captured.kind == GunVfxFireFinal
+                    || captured.kind == GunVfxFireCritical || captured.kind == GunVfxFireOverride;
+                if (drained >= GunVfxEventsPerSample
+                    || (isFire && (deferFire || (fireCount > 0 && captured.kind != fireKind))))
+                {
+                    if (isFire) deferFire = true;
+                    secondaryGunVfxEvents.Enqueue(captured);
+                    continue;
+                }
+                drained++;
+                if (isFire) fireKind = captured.kind;
+                switch (captured.kind)
+                {
+                    case GunVfxFireNormal: fireCount++; break;
+                    case GunVfxFireFinal: fireCount++; final = true; break;
+                    case GunVfxFireCritical: fireCount++; critical = true; break;
+                    case GunVfxFireOverride: fireCount++; final = true; critical = true; break;
+                    case GunVfxReloadNormal: reloadCount++; break;
+                    case GunVfxReloadEmpty: reloadCount++; emptyReloadCount++; break;
+                }
+            }
+            if (fireCount > 0)
+            {
+                flags |= FlagFireCaptured;
+                if (final) flags |= FlagFinalPool;
+                if (critical) flags |= FlagCriticalPool;
+                int count = fireCount > GunVfxEventsPerSample ? GunVfxEventsPerSample : fireCount;
+                flags |= (byte)(((count - 1) & 3) << 6);
+                if (phase != PhaseReload)
+                {
+                    localSecondaryOperationId++;
+                    if (localSecondaryOperationId == 0) localSecondaryOperationId = 1;
+                }
+            }
+            if (reloadCount > 0 && emptyReloadCount == reloadCount) flags |= FlagEmptyReload;
+            return flags;
+        }
+
         // ---- capture side ----------------------------------------------------------------
 
         private void InstallGunPresentationHooks(Harmony harmony)
@@ -3494,19 +3651,34 @@ namespace EtgMultiplayer
             {
                 EtgMultiplayerPlugin plugin = Instance;
                 if (plugin == null || !plugin.sessionStarted || __instance == null || gunVfxSpawnScope != null) return;
+                if (!GameManager.HasInstance) return;
                 GameManager gm = GameManager.Instance;
                 PlayerController player = gm != null ? gm.PrimaryPlayer : null;
-                Gun gun = player != null ? player.CurrentGun : null;
-                if (gun == null) return;
-                byte kind = ClassifyGunVfxPool(gun, __instance);
-                if (kind == 0) return;
-                uint address = 0u;
-                if (kind == GunVfxFireOverride && !plugin.TryGunVfxOverrideAddress(gun, __instance, out address))
+                if (player == null) return;
+                Gun gun = player.CurrentGun;
+                if (gun != null)
                 {
-                    plugin.gunVfxDropped++;
-                    return;
+                    byte kind = ClassifyGunVfxPool(gun, __instance);
+                    if (kind != 0)
+                    {
+                        uint address = 0u;
+                        if (kind == GunVfxFireOverride && !plugin.TryGunVfxOverrideAddress(gun, __instance, out address))
+                        {
+                            plugin.gunVfxDropped++;
+                            return;
+                        }
+                        plugin.QueueGunVfxEvent(gun, kind, address);
+                        return;
+                    }
                 }
-                plugin.QueueGunVfxEvent(gun, kind, address);
+                Gun secondary = player.CurrentSecondaryGun;
+                if (secondary != null && !object.ReferenceEquals(secondary, gun))
+                {
+                    byte secondaryKind = ClassifyGunVfxPool(secondary, __instance);
+                    if (secondaryKind == 0) return;
+                    if (secondaryKind == GunVfxFireOverride) secondaryKind = GunVfxFireNormal;
+                    plugin.QueueSecondaryGunVfxEvent(secondary, secondaryKind);
+                }
             }
             catch (Exception) { }
         }
@@ -3639,6 +3811,19 @@ namespace EtgMultiplayer
                 gunVfxOverCap++;
             }
             gunVfxEvents.Enqueue(new GunVfxEvent { gun = gun, kind = kind, overrideAddress = overrideAddress });
+            gunVfxCaptured++;
+        }
+
+        private void QueueSecondaryGunVfxEvent(Gun gun, byte kind)
+        {
+            if (gun == null || kind == 0) return;
+            while (secondaryGunVfxEvents.Count >= GunVfxEventQueueCapacity)
+            {
+                secondaryGunVfxEvents.Dequeue();
+                gunVfxDropped++;
+                gunVfxOverCap++;
+            }
+            secondaryGunVfxEvents.Enqueue(new GunVfxEvent { gun = gun, kind = kind, overrideAddress = 0u });
             gunVfxCaptured++;
         }
 

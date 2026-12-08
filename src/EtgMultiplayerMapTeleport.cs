@@ -32,6 +32,7 @@ namespace EtgMultiplayer
         private uint mapTeleportTxnCounter;
         private uint mapTeleportPendingTxn;
         private RoomHandler mapTeleportPendingRoom;
+        private int mapTeleportPendingFloor;
         private float mapTeleportPendingNextAt;
         private int mapTeleportPendingAttempts;
 
@@ -89,6 +90,9 @@ namespace EtgMultiplayer
             // 无会话 / 主机：本地语义与原生一致（主机是权威，自己传自己；单机零变化）。
             if (plugin == null || !plugin.sessionStarted) return true;
             if (!plugin.IsClient) return true;
+            if (plugin.link != LinkState.Connected || plugin.mySlot == 0
+                || plugin.ClientRecoveryBlocked || plugin.gunSoulReset != null || plugin.gunSoulWorldRecovering)
+                return false;
 
             // 授权语义（裁定原文"只允许跳到已访问房间"）：本端迷雾状态只有本端知道，
             // `RevealedOnMap` 是原生"已在地图上揭示"标志（`Minimap.RevealMinimapRoomInternal` 写入）。
@@ -123,6 +127,7 @@ namespace EtgMultiplayer
             if (txn == 0u) txn = ++mapTeleportTxnCounter;   // 0 保留不用
             mapTeleportPendingTxn = txn;
             mapTeleportPendingRoom = target;
+            mapTeleportPendingFloor = myFloor;
             mapTeleportPendingAttempts = 0;
             mapTeleportPendingNextAt = 0f;
             SendMapTeleportRequest();
@@ -151,6 +156,11 @@ namespace EtgMultiplayer
         private void TickMapTeleport(float dt)
         {
             if (!IsClient || mapTeleportPendingTxn == 0u || mapTeleportPendingRoom == null) return;
+            if (mapTeleportPendingFloor != myFloor)
+            {
+                ResetMapTeleportPending();
+                return;
+            }
             if (mapTeleportPendingAttempts >= MapTeleportMaxAttempts)
             {
                 // 没等到 verdict：不传送（授权是 fail closed 的；诊断可见，不留悬空 pending）。
@@ -165,6 +175,7 @@ namespace EtgMultiplayer
         {
             mapTeleportPendingTxn = 0u;
             mapTeleportPendingRoom = null;
+            mapTeleportPendingFloor = 0;
             mapTeleportPendingAttempts = 0;
             mapTeleportPendingNextAt = 0f;
         }
@@ -181,9 +192,11 @@ namespace EtgMultiplayer
                 mapTeleportRejected++;   // 形状坏包与正常拒绝共用计数出口（都有界）
                 return;
             }
-            if (txn != mapTeleportPendingTxn || mapTeleportPendingRoom == null)
+            if (txn != mapTeleportPendingTxn || mapTeleportPendingRoom == null || mapTeleportPendingFloor != myFloor)
             {
-                // 迟到/错位的 verdict（pending 已超时放弃或被新请求顶掉）：不执行任何动作。
+                if (mapTeleportPendingRoom != null && mapTeleportPendingFloor != myFloor)
+                    ResetMapTeleportPending();
+                // 迟到/错位的 verdict（pending 已超时放弃、切层失效或被新请求顶掉）：不执行任何动作。
                 mapTeleportStaleVerdicts++;
                 return;
             }
@@ -204,6 +217,9 @@ namespace EtgMultiplayer
             GameManager manager = GameManager.Instance;
             if (target == null || manager == null) return;
             if (manager.IsLoadingLevel || clientBossIntro || localDowned) return;
+            if (sessionStarted && IsClient && (link != LinkState.Connected || mySlot == 0
+                || ClientRecoveryBlocked || gunSoulReset != null || gunSoulWorldRecovering))
+                return;
             if (Minimap.Instance != null && Minimap.Instance.PreventAllTeleports) return;
             if (GameUIRoot.Instance != null && GameUIRoot.Instance.DisplayingConversationBar) return;
             if (!target.TeleportersActive && !manager.InTutorial)

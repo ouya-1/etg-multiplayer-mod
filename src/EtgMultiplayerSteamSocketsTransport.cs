@@ -999,7 +999,7 @@ namespace EtgMultiplayer
             if (native != (int)EgmNetResult.EGMT_OK)
             {
                 BridgeErrors++;
-                lastError = Describe("ReceiveMessages", native, result.detail);
+                SetTransportFatal(Describe("ReceiveMessages", native, result.detail));
                 return ReceiveResult.Fatal;
             }
 

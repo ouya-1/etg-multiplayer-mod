@@ -480,7 +480,7 @@ namespace EtgMultiplayer
             public bool sineMotion;
             // kind=4（悬浮召唤枪）：目标枪资源 + 每拍姿态。接收端**直接覆盖**这些值，不本地推演轨道；
             // 重建条件只看身份切片（gunId/spriteId/creatorIndex/creatorKind），姿态变化不重建。
-            public int hoverGunId;
+            public int hoverGunId = -1;
             public int hoverSpriteId;
             public float hoverAim;
             public float hoverRelX;
@@ -725,7 +725,7 @@ namespace EtgMultiplayer
             entry.guid = guid != null ? guid : "";
             entry.itemId = itemId;
             // kind=4：itemId 就是目标枪 id；创建点由登记表给，PrepareCompanionDefinition 依赖它。
-            entry.hoverTargetGunId = kind == CompanionKindHover ? itemId : 0;
+            entry.hoverTargetGunId = kind == CompanionKindHover ? itemId : -1;
             entry.hoverCreatorKind = hoverCreatorKind;
             entry.hoverCreatorIndex = hoverCreatorIndex;
             entry.stamp = stamp;
@@ -1064,7 +1064,7 @@ namespace EtgMultiplayer
             byte creatorIndex)
         {
             if (controller == null) return;
-            int targetGunId = 0;
+            int targetGunId = -1;
             try
             {
                 Gun target = companionHoverTargetGunField != null
@@ -1072,7 +1072,7 @@ namespace EtgMultiplayer
                 if (target != null) targetGunId = target.PickupObjectId;
             }
             catch (Exception) { }
-            if (targetGunId <= 0) return;   // 目标枪资源定不出来就不上线，不猜一个 id
+            if (targetGunId < 0) return;   // 目标枪资源定不出来就不上线，不猜一个 id
             OwnedHover owned;
             if (companionHovers.TryGetValue(controller, out owned) && owned != null)
             {
@@ -1247,7 +1247,7 @@ namespace EtgMultiplayer
                 // kind=4 的 definition 是**每拍姿态载荷**（12B），不是一次性身份：逐拍重写。
                 // 目标枪未知（登记时没读出资源）就不上线 —— 与"不认识创建点就不猜"同一判据。
                 int wireGun = pickupWireMap != null ? pickupWireMap.ToWirePickupId(entry.hoverTargetGunId, true) : -1;
-                entry.definitionUnresolved = wireGun <= 0;
+                entry.definitionUnresolved = wireGun < 0 || wireGun >= ushort.MaxValue;
                 if (entry.definitionUnresolved)
                 {
                     entry.definition = null;
@@ -1539,7 +1539,7 @@ namespace EtgMultiplayer
             else if (IsCompanionOrbital(kind) && (flags & CompanionsWire.FlagDefinition) != 0
                 && !CompanionsWire.OrbitalDefinition(data, defOffset, defLength, out itemId, out variant))
             { companionStateRejected++; return; }
-            if (itemId != 0)
+            if (kind == CompanionKindHover || itemId != 0)
             {
                 itemId = pickupWireMap != null ? pickupWireMap.FromWirePickupId(itemId, kind == CompanionKindHover) : -1;
                 if (itemId < 0) { companionStateRejected++; return; }
@@ -1577,6 +1577,7 @@ namespace EtgMultiplayer
                 proxy.guid = "";
                 proxy.itemId = 0;
                 proxy.variant = "";
+                proxy.hoverGunId = -1;
                 proxy.nextBuildAt = 0f;
                 proxy.positionClock.Reset();
                 proxy.positionHistory.Clear();

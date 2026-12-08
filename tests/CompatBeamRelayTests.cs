@@ -358,7 +358,8 @@ public class Gun : PickupObject
     public GameActor CurrentOwner;
     public readonly GameObject gameObject = new GameObject();
     public tk2dBaseSprite sprite = new tk2dBaseSprite();
-    public bool HasBeenPickedUp, LocalInfiniteAmmo, blankDuringReload, reflectDuringReload, ceased;
+    public bool SuppressLaserSight;
+    public bool HasBeenPickedUp, LocalInfiniteAmmo, blankDuringReload, reflectDuringReload, lowersAudioWhileFiring, ceased;
     public ProjectileVolleyData RawSourceVolley, alternateVolley;
     public ProjectileModule singleModule = new ProjectileModule();
     public Gun(int id)

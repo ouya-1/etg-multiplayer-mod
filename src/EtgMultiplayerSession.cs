@@ -1039,6 +1039,8 @@ namespace EtgMultiplayer
             ClearBlackHolePresentationSlot(connection.assignedSlot);
             ClearInstantSingleVisualSlot(connection.assignedSlot);
             ClearCompatProjectileImpactVfxSlot(connection.assignedSlot);
+            ClearCompatAttachedVfxSlot(connection.assignedSlot);
+            ClearCompatWorldPointVfxSlot(connection.assignedSlot);
             ReleasePeerOrigin(connection);
             ReleasePeerPoseNamespace(connection);
         }
@@ -1069,6 +1071,8 @@ namespace EtgMultiplayer
             ClearBlackHolePresentationSlot(slot);
             ClearInstantSingleVisualSlot(slot);
             ClearCompatProjectileImpactVfxSlot(slot);
+            ClearCompatAttachedVfxSlot(slot);
+            ClearCompatWorldPointVfxSlot(slot);
             ClearCompanionPetSlot(slot);
             if (IsClient)
             {
@@ -1156,6 +1160,7 @@ namespace EtgMultiplayer
             ClearBlackHolePresentation();
             ClearInstantSingleVisual();
             ClearCompatProjectileImpactVfx();
+            ClearCompatAttachedVfx();
             remotePlayers.Clear();
             playerItemPoofSeen.Clear();
             kickableKickAudioSeen.Clear();
@@ -1193,6 +1198,7 @@ namespace EtgMultiplayer
                 ClearRemotePlayers();
                 ClearGhosts();
                 ResetMidRunJoinState();
+                ResetMapTeleportPending();
                 mySlot = 0;
                 pendingEnemyHits.Clear();
                 hasRosterRevision = false;

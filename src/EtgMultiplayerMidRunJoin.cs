@@ -486,6 +486,8 @@ namespace EtgMultiplayer
                 return;
             Vector2 targetPos = SafeHotJoinWarpPosition(hostRemote.netPos);
             player.WarpToPoint(targetPos, false, true);
+            if (player.CurrentRoom != hostRoom) player.ForceChangeRoom(hostRoom);
+            if (gm.MainCameraController != null) gm.MainCameraController.ForceToPlayerPosition(player);
             clientHotJoinWarpPending = false;
             LogBoth("MIDRUN-CLIENT-WARP: slot=" + mySlot + " floor=" + myFloor + " to=" + targetPos);
         }

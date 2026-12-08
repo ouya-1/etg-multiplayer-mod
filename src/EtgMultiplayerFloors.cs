@@ -990,6 +990,7 @@ namespace EtgMultiplayer
             ResetLayoutForHostFloor();
             nextFloorRestartsRun = false;
             ClearEnemies();
+            ResetMapTeleportPending();
             currentFloorDescriptor = floor;
             teamCloneSlot = 0;
             if (floor.generation == 1) floor.lobbyMembers = lobbyLoadMembers;
@@ -1214,6 +1215,7 @@ namespace EtgMultiplayer
                 networkRestartInputHeld = true;
             }
             ClearEnemies();
+            ResetMapTeleportPending();
             currentFloorDescriptor = floor;
             clientArkReset = arkReset;
             // FLOOR-TIMING：客机收到描述符的时刻（全部既有判据都已经过了才会走到这里）。

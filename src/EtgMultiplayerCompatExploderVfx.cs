@@ -416,10 +416,209 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const byte MsgCompatExploderVfx = CompatExploderVfxWire.Message;
+        private sealed class CompatExploderReferenceComparer : IEqualityComparer<object>
+        {
+            public static readonly CompatExploderReferenceComparer Instance = new CompatExploderReferenceComparer();
+            public new bool Equals(object x, object y) { return object.ReferenceEquals(x, y); }
+            public int GetHashCode(object obj) { return obj == null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj); }
+        }
+
         private readonly CompatExploderVfxGate compatExploderVfxGate = new CompatExploderVfxGate();
         private readonly Dictionary<uint, GameObject> compatExploderEffectPrefabs = new Dictionary<uint, GameObject>();
+        private bool compatExploderPrefabsIndexed;
+        private object compatExploderIndexedSharedSettings;
+        private static readonly Dictionary<Type, System.Reflection.FieldInfo[]> compatExploderScanFields =
+            new Dictionary<Type, System.Reflection.FieldInfo[]>();
         private uint compatExploderVfxSequence;
         private static int compatExploderReplayDepth;
+
+        private void RegisterCompatExploderEffect(ExplosionData data)
+        {
+            if (data == null || data.effect == null) return;
+            uint hash = CompatExploderVfxWire.HashEffectName(data.effect.name);
+            if (hash != 0u && !compatExploderEffectPrefabs.ContainsKey(hash))
+                compatExploderEffectPrefabs[hash] = data.effect;
+        }
+
+        private static bool IsCompatExploderScanType(Type t)
+        {
+            if (t == null || t.IsPrimitive || t.IsEnum || t == typeof(string) || t.IsPointer) return false;
+            if (t == typeof(ExplosionData) || t == typeof(GameObject)) return true;
+            if (typeof(System.Collections.IList).IsAssignableFrom(t))
+            {
+                Type elem = t.IsArray ? t.GetElementType()
+                    : (t.IsGenericType ? t.GetGenericArguments()[0] : null);
+                return elem != null && IsCompatExploderScanType(elem);
+            }
+            string ns = t.Namespace;
+            if (ns != null && (ns.StartsWith("System", StringComparison.Ordinal)
+                || ns.StartsWith("UnityEngine", StringComparison.Ordinal)))
+                return false;
+            string name = t.Name;
+            if (name == "Transform" || name == "VFXPool" || name == "VFXComplex" || name == "VFXObject"
+                || name == "SpeculativeRigidbody" || name == "PlayerController" || name == "AIActor"
+                || name == "HealthHaver" || name == "RoomHandler" || name == "Dungeon"
+                || name == "tk2dSprite" || name == "tk2dBaseSprite" || name == "tk2dSpriteAnimator"
+                || name == "tk2dSpriteCollectionData" || name == "tk2dSpriteAnimation"
+                || name == "Material" || name == "Shader" || name == "Texture"
+                || name == "AudioClip" || name == "ScreenShakeSettings")
+                return false;
+            return !t.IsValueType || name == "ChargeProjectile";
+        }
+
+        private static System.Reflection.FieldInfo[] GetCompatExploderScanFields(Type type)
+        {
+            System.Reflection.FieldInfo[] cached;
+            if (compatExploderScanFields.TryGetValue(type, out cached)) return cached;
+            List<System.Reflection.FieldInfo> list = new List<System.Reflection.FieldInfo>();
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.Public
+                | System.Reflection.BindingFlags.NonPublic
+                | System.Reflection.BindingFlags.DeclaredOnly;
+            for (Type t = type;
+                t != null && t != typeof(object) && t != typeof(MonoBehaviour)
+                && t != typeof(Component) && t != typeof(UnityEngine.Object);
+                t = t.BaseType)
+            {
+                System.Reflection.FieldInfo[] declared = t.GetFields(flags);
+                for (int i = 0; i < declared.Length; i++)
+                {
+                    if (IsCompatExploderScanType(declared[i].FieldType))
+                        list.Add(declared[i]);
+                }
+            }
+            cached = list.ToArray();
+            compatExploderScanFields[type] = cached;
+            return cached;
+        }
+
+        private void IndexCompatExploderFromObject(object root, HashSet<object> visited, int depth)
+        {
+            if (root == null || depth > 6) return;
+            UnityEngine.Object uobj = root as UnityEngine.Object;
+            if (!object.ReferenceEquals(uobj, null) && uobj == null) return;
+            ExplosionData exp = root as ExplosionData;
+            if (exp != null)
+            {
+                RegisterCompatExploderEffect(exp);
+                return;
+            }
+            if (!visited.Add(root)) return;
+            GameObject go = root as GameObject;
+            if (go != null)
+            {
+                Component[] components = null;
+                try { components = go.GetComponentsInChildren<Component>(true); }
+                catch (Exception) { return; }
+                if (components != null)
+                {
+                    for (int i = 0; i < components.Length; i++)
+                    {
+                        try
+                        {
+                            if (components[i] != null) IndexCompatExploderFromObject(components[i], visited, depth + 1);
+                        }
+                        catch (Exception) { }
+                    }
+                }
+                return;
+            }
+            System.Reflection.FieldInfo[] fields;
+            try { fields = GetCompatExploderScanFields(root.GetType()); }
+            catch (Exception) { return; }
+            for (int i = 0; i < fields.Length; i++)
+            {
+                object val;
+                try { val = fields[i].GetValue(root); }
+                catch (Exception) { continue; }
+                if (val == null) continue;
+                ExplosionData fieldExp = val as ExplosionData;
+                if (fieldExp != null)
+                {
+                    try { RegisterCompatExploderEffect(fieldExp); }
+                    catch (Exception) { }
+                    continue;
+                }
+                System.Collections.IList list = val as System.Collections.IList;
+                if (list != null)
+                {
+                    int count;
+                    try { count = list.Count; }
+                    catch (Exception) { continue; }
+                    for (int j = 0; j < count; j++)
+                    {
+                        try
+                        {
+                            object item = list[j];
+                            if (item != null) IndexCompatExploderFromObject(item, visited, depth + 1);
+                        }
+                        catch (Exception) { }
+                    }
+                    continue;
+                }
+                try
+                {
+                    Component comp = val as Component;
+                    if (comp != null)
+                    {
+                        GameObject cgo = null;
+                        try { cgo = comp.gameObject; }
+                        catch (Exception) { }
+                        IndexCompatExploderFromObject(cgo != null ? (object)cgo : (object)comp, visited, depth + 1);
+                    }
+                    else
+                    {
+                        IndexCompatExploderFromObject(val, visited, depth + 1);
+                    }
+                }
+                catch (Exception) { }
+            }
+        }
+
+        private void EnsureCompatExploderPrefabsIndexed()
+        {
+            try
+            {
+                object shared = GameManager.HasInstance && GameManager.Instance != null
+                    && GameManager.Instance.Dungeon != null
+                    ? (object)GameManager.Instance.Dungeon.sharedSettingsPrefab : null;
+                UnityEngine.Object sharedUnity = shared as UnityEngine.Object;
+                if (!object.ReferenceEquals(sharedUnity, null) && sharedUnity == null)
+                    shared = null;
+                bool needShared = shared != null
+                    && !object.ReferenceEquals(shared, compatExploderIndexedSharedSettings);
+                bool needDatabase = !compatExploderPrefabsIndexed
+                    && PickupObjectDatabase.HasInstance && PickupObjectDatabase.Instance != null
+                    && PickupObjectDatabase.Instance.Objects != null
+                    && PickupObjectDatabase.Instance.Objects.Count > 0;
+                if (!needShared && !needDatabase) return;
+                HashSet<object> visited = new HashSet<object>(CompatExploderReferenceComparer.Instance);
+                if (needShared)
+                {
+                    compatExploderIndexedSharedSettings = shared;
+                    IndexCompatExploderFromObject(shared, visited, 0);
+                }
+                if (needDatabase)
+                {
+                    List<PickupObject> objects = PickupObjectDatabase.Instance.Objects;
+                    for (int i = 0; i < objects.Count; i++)
+                    {
+                        try
+                        {
+                            PickupObject pickup = objects[i];
+                            if (pickup == null) continue;
+                            GameObject pgo = null;
+                            try { pgo = pickup.gameObject; }
+                            catch (Exception) { }
+                            IndexCompatExploderFromObject(pgo != null ? (object)pgo : (object)pickup, visited, 0);
+                        }
+                        catch (Exception) { }
+                    }
+                    compatExploderPrefabsIndexed = true;
+                }
+            }
+            catch (Exception) { }
+        }
 
         private void InstallCompatExploderVfxHooks(Harmony harmony)
         {
@@ -575,7 +774,13 @@ namespace EtgMultiplayer
             {
                 GameObject prefab = null;
                 if (frame.EffectHash != 0u)
-                    compatExploderEffectPrefabs.TryGetValue(frame.EffectHash, out prefab);
+                {
+                    if (!compatExploderEffectPrefabs.TryGetValue(frame.EffectHash, out prefab))
+                    {
+                        EnsureCompatExploderPrefabsIndexed();
+                        compatExploderEffectPrefabs.TryGetValue(frame.EffectHash, out prefab);
+                    }
+                }
                 if (prefab == null && GameManager.HasInstance && GameManager.Instance.Dungeon != null
                     && GameManager.Instance.Dungeon.sharedSettingsPrefab != null
                     && GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultExplosionData != null)
@@ -640,6 +845,7 @@ namespace EtgMultiplayer
         private void ClearCompatExploderVfx()
         {
             compatExploderVfxGate.Clear();
+            compatExploderIndexedSharedSettings = null;
             for (int i = 0; i < CompatExplosionSoundPoolSize; i++)
             {
                 if (compatExplosionSoundPool[i] != null)

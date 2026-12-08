@@ -52,6 +52,49 @@ namespace EtgMultiplayer
         private readonly Dictionary<Projectile, PooledCollisionIgnoreEntry> pooledCollisionIgnoreDeltas =
             new Dictionary<Projectile, PooledCollisionIgnoreEntry>();
 
+        private struct PooledVisualBaseline
+        {
+            public CoreDamageTypes damageTypes;
+            public bool hasSprite;
+            public Vector3 spriteScale;
+            public bool flipX;
+            public bool flipY;
+        }
+
+        private readonly Dictionary<Projectile, PooledVisualBaseline> pooledVisualBaselines =
+            new Dictionary<Projectile, PooledVisualBaseline>();
+
+        internal void CapturePooledVisualBaseline(Projectile projectile)
+        {
+            if (projectile == null || pooledVisualBaselines.ContainsKey(projectile)) return;
+            PooledVisualBaseline baseline = new PooledVisualBaseline();
+            baseline.damageTypes = projectile.damageTypes;
+            if (projectile.sprite != null)
+            {
+                baseline.hasSprite = true;
+                baseline.spriteScale = projectile.sprite.scale;
+                baseline.flipX = projectile.sprite.FlipX;
+                baseline.flipY = projectile.sprite.FlipY;
+            }
+            pooledVisualBaselines[projectile] = baseline;
+        }
+
+        internal void RestorePooledVisualBaseline(Projectile projectile)
+        {
+            if (projectile == null) return;
+            projectile.IsReflectedBySword = false;
+            PooledVisualBaseline baseline;
+            if (!pooledVisualBaselines.TryGetValue(projectile, out baseline)) return;
+            projectile.damageTypes = baseline.damageTypes;
+            if (baseline.hasSprite && projectile.sprite != null)
+            {
+                projectile.sprite.scale = baseline.spriteScale;
+                projectile.sprite.FlipX = baseline.flipX;
+                projectile.sprite.FlipY = baseline.flipY;
+            }
+            pooledVisualBaselines.Remove(projectile);
+        }
+
         // Record only the ignore bits this replica actually adds on each PixelCollider so
         // pool return can clear our delta without wiping bits the prefab shipped with.
         internal void AddTrackedCollisionLayerIgnoreOverride(Projectile projectile, int mask)
@@ -196,6 +239,7 @@ namespace EtgMultiplayer
                 pooledDisabledComponents.Remove(projectile);
             }
             RestorePooledCollisionIgnoreDeltas(projectile);
+            RestorePooledVisualBaseline(projectile);
         }
 
         // Hand the retired object back to the engine pool instead of destroying it.
@@ -221,6 +265,7 @@ namespace EtgMultiplayer
             if (projectile == null) return;
             pooledDisabledComponents.Remove(projectile);
             pooledCollisionIgnoreDeltas.Remove(projectile);
+            pooledVisualBaselines.Remove(projectile);
         }
 
         internal void ClearPooledProjectileState()
@@ -230,6 +275,7 @@ namespace EtgMultiplayer
             clientReflectionPending.Clear();
             pooledDisabledComponents.Clear();
             pooledCollisionIgnoreDeltas.Clear();
+            pooledVisualBaselines.Clear();
         }
     }
 }

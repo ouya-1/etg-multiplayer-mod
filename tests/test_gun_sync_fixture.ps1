@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 [CmdletBinding()]
 param([switch]$SkipCompile)
 $ErrorActionPreference = 'Stop'
@@ -115,8 +115,15 @@ internal static class HoverWireShapeProbe
             null, new int[] { 1 }, null), 136), "reject-frame");
         Reject(CompanionsWire.IsStateShape(Hover(null, null, null, null, null,
             null, null, new int[] { 1 }), 136), "reject-angle");
+#if LEGACY_ZERO_HOVER_SENTINEL
         Reject(CompanionsWire.IsStateShape(Hover(null, null, null, new int[] { 0 }), 136),
             "reject-gun-zero");
+#else
+        Check(CompanionsWire.IsStateShape(Hover(null, null, null, new int[] { 0 }), 136),
+            "accept-gun-zero");
+        Reject(CompanionsWire.IsStateShape(Hover(null, null, null, new int[] { ushort.MaxValue }), 136),
+            "reject-gun-invalid-sentinel");
+#endif
         Reject(CompanionsWire.IsStateShape(Hover(null, null, null, null,
             new byte[] { 2 }), 136), "reject-creator-kind");
         Reject(CompanionsWire.IsStateShape(Hover(new byte[] { 2 }, null, null, null, null,

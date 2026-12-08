@@ -12,6 +12,12 @@ namespace EtgMultiplayer
             public uint binding;
         }
 
+        public struct TableRageScopeState
+        {
+            public bool active;
+            public FlippableCover previous;
+        }
+
         private readonly Dictionary<int, TableFlipOrigin> tableFlipOrigins = new Dictionary<int, TableFlipOrigin>();
         private static readonly FieldInfo TableNativeFlipper = AccessTools.Field(typeof(FlippableCover), "m_flipperPlayer");
         private TableFlipOrigin? tableChainOrigin;
@@ -19,11 +25,21 @@ namespace EtgMultiplayer
 
         private void InstallTableRageHooks(Harmony harmony)
         {
-            harmony.Patch(AccessTools.Method(typeof(TableFlipItem), "DoEffect"),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TableRageSourcePrefix"),
-                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TableRageSourceFinalizer"));
-            harmony.Patch(AccessTools.Method(typeof(TableFlipItem), "HandleRageEffect"),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TableRageEffectPrefix"));
+            MethodInfo doEffect = AccessTools.Method(typeof(TableFlipItem), "DoEffect");
+            if (doEffect != null)
+            {
+                harmony.Patch(doEffect,
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TableDoEffectPrefix"),
+                    finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TableRageSourceFinalizer"));
+            }
+            MethodInfo doEffectCompleted = AccessTools.Method(typeof(TableFlipItem), "DoEffectCompleted");
+            if (doEffectCompleted != null)
+                harmony.Patch(doEffectCompleted,
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TableFlipOwnerPrefix"));
+            MethodInfo handleRage = AccessTools.Method(typeof(TableFlipItem), "HandleRageEffect");
+            if (handleRage != null)
+                harmony.Patch(handleRage,
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TableRageEffectPrefix"));
         }
 
         private void CaptureTableFlipOrigin(FlippableCover cover)
@@ -63,17 +79,38 @@ namespace EtgMultiplayer
             if (plugin != null) plugin.tableChainOrigin = __state;
         }
 
-        public static void TableRageSourcePrefix(FlippableCover obj, out FlippableCover __state)
+        public static bool TableDoEffectPrefix(TableFlipItem __instance, FlippableCover obj, out TableRageScopeState __state)
         {
+            __state = default(TableRageScopeState);
+            if (!TableFlipOwnerPrefix(__instance, obj)) return false;
             EtgMultiplayerPlugin plugin = Instance;
-            __state = plugin != null ? plugin.tableRageSource : null;
-            if (plugin != null) plugin.tableRageSource = obj;
+            if (plugin != null)
+            {
+                __state.previous = plugin.tableRageSource;
+                __state.active = true;
+                plugin.tableRageSource = obj;
+            }
+            return true;
         }
 
-        public static void TableRageSourceFinalizer(FlippableCover __state)
+        public static void TableRageSourceFinalizer(TableRageScopeState __state)
+        {
+            if (!__state.active) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null) plugin.tableRageSource = __state.previous;
+        }
+
+        public static bool TableFlipOwnerPrefix(TableFlipItem __instance, FlippableCover obj)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null) plugin.tableRageSource = __state;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            if (__instance == null || obj == null) return false;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || __instance.Owner != gm.PrimaryPlayer) return false;
+            TableFlipOrigin origin;
+            return plugin.tableFlipOrigins.TryGetValue(TableId(obj), out origin)
+                && origin.slot == (plugin.IsClient ? plugin.mySlot : 0)
+                && origin.binding == plugin.LocalOriginBinding();
         }
 
         public static bool TableRageEffectPrefix(TableFlipItem __instance)

@@ -587,13 +587,17 @@ namespace EtgMultiplayer
                 if (runtime.pending != null)
                 {
                     saved.shops.Add(runtime.pending);
-                    saved.initial.Add(npcShopRestored.initial.Find(value => value.kind == runtime.pending.kind
-                        && value.position == runtime.pending.position));
+                    NpcShopState init = npcShopRestored != null && npcShopRestored.initial != null
+                        ? npcShopRestored.initial.Find(value => value != null
+                            && value.kind == runtime.pending.kind && value.position == runtime.pending.position)
+                        : null;
+                    if (init == null) init = runtime.initial;
+                    if (init != null) saved.initial.Add(init);
                 }
                 else if (runtime.started)
                 {
                     saved.shops.Add(CaptureNpcShopState(runtime));
-                    saved.initial.Add(runtime.initial);
+                    if (runtime.initial != null) saved.initial.Add(runtime.initial);
                 }
             }
             return saved;
@@ -624,7 +628,9 @@ namespace EtgMultiplayer
                 NpcShopState state = saved.shops.Find(value => value.kind == (byte)shop.baseShopType
                     && (value.position - (Vector2)shop.transform.position).sqrMagnitude < 0.01f);
                 if (state == null) continue;
-                runtime.initial = saved.initial.Find(value => value.kind == state.kind && value.position == state.position);
+                runtime.initial = saved.initial != null
+                    ? saved.initial.Find(value => value != null && value.kind == state.kind && value.position == state.position)
+                    : null;
                 RestoreNpcShopState(runtime, state, restore.created);
                 runtime.pending = null;
             }

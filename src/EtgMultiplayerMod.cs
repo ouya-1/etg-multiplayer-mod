@@ -137,7 +137,8 @@ namespace EtgMultiplayer
         // 0.392.2 = #2191 修复三轮对抗审查实锤的 7 项池化/协议/复活/同步缺陷及 2 项弹丸池清理收尾微修（compat 392 / wire 255 不变）。
         // 0.392.4 = #2197（12 项 P1）+#2200（11 项 P2）共 23 项联机稳定性/视觉同步/HUD 与收尾顺序修复，并通过隔离无头双端第一层实机战斗全验（compat 392 / wire 255 不变）。
         // 0.392.5 = #2202（2 项 P0 + 19 项 P1 + 复审与实机热修）+#2205（16 项 P2）共 37 项联机漏洞与体验修复，并通过隔离无头双端第一层实机战斗全验（compat 392 / wire 255 不变）。
-        public const string PluginVersion = "0.392.5";
+        // 0.392.6 = #2208–#2220（7 批次修复 53 项高纯度联机缺陷）+#2222/#2224（合入后两轮对抗复审热修与加固），兼容代 392 / wire 255 不变，已完成双进程真实 EtG.exe 引擎内 9/9 专项与有窗口联机验证。
+        public const string PluginVersion = "0.392.6";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -6557,6 +6558,9 @@ namespace EtgMultiplayer
             ClearBigShotgunPresentation();
             ClearInstantSlow();
             HideSettlement();
+            // 敌人状态（待定记录 + 上次发过的样本 + 挂在敌人身上的状态 VFX）同样是楼层级，
+            // 必须在客户端销毁 enemyStates 里的 AIActor 之前回收，避免池化 stunVfx 随父对象销毁。
+            ResetEnemyStatusState();
             if (IsClient)
             {
                 foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
@@ -6610,8 +6614,6 @@ namespace EtgMultiplayer
             ClearCompatProjectileImpactVfx();
             // 尸体同步状态（认领/绑定/跟随者/移除墓碑）也是楼层级：换层或重开之后不许跟着进新楼层。
             ResetCorpseState("floor or session reset");
-            // 敌人状态（待定记录 + 上次发过的样本）同样是楼层级。
-            ResetEnemyStatusState();
             // #240：血量镜像的逐实体表（上次发过的值/已见的序号/待定读数/日志节流）同样是楼层级。
             ResetEnemyHealthState();
             // #207：子相位通道的待定记录/日志节流也是楼层级（逐实体字段随 EnemyState 一起清）。

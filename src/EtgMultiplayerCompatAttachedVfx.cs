@@ -686,6 +686,13 @@ namespace EtgMultiplayer
             for (int i = 0; i < readPrefabScratch.Length; i++) readPrefabScratch[i] = null;
         }
 
+        public void ResetSlot(int slot)
+        {
+            if (slot < 0 || slot >= hasSeenSeq.Length) return;
+            hasSeenSeq[slot] = false;
+            highestSeenSeq[slot] = 0;
+        }
+
         public bool TryCapture(byte ownerSlot, int sourceWireItemId, object effectPrefab,
             float offsetX, float offsetY, float offsetZ, float rotationZ, byte flags, bool attached)
         {

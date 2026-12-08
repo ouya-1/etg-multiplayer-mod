@@ -1204,11 +1204,20 @@ namespace EtgMultiplayer
             ClearPlayerShotState();
             ClearCoopPastDuel();
             ClearSuperhotClock();
+            ClearNetworkChallengeRooms();
+            ClearRoomChallengePlaceables();
+            ClearGhostCorpses();
+            if (personalPauseActive)
+            {
+                EndPersonalBook();
+                HandoffPersonalPause();
+            }
             clientRecoveryHandshake = null;
             peers.Clear();
             foreach (int slot in new System.Collections.Generic.List<int>(remotePlayers.Keys)) RemoveRemotePlayer(slot);
             ClearGhosts();
             ResetMidRunJoinState();
+            ResetMapTeleportPending();
             mySlot = 0;
             pendingEnemyHits.Clear();
             hasRosterRevision = false;
@@ -1253,6 +1262,9 @@ namespace EtgMultiplayer
             {
                 CancelLocalClone();
                 peers.Clear();
+                foreach (int slot in new System.Collections.Generic.List<int>(remotePlayers.Keys)) RemoveRemotePlayer(slot);
+                ClearGhosts();
+                ResetMapTeleportPending();
                 mySlot = 0;
                 hasRosterRevision = false;
                 sinceLastRx = PeerTimeout;

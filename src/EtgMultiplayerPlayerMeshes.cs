@@ -669,6 +669,11 @@ namespace EtgMultiplayer
                 GenericBeamVisualHandle handle = existingHandle as GenericBeamVisualHandle;
                 if (handle == null || handle.Renderer == null)
                 {
+                    if (handle != null)
+                    {
+                        if (handle.Mesh != null) UnityEngine.Object.Destroy(handle.Mesh);
+                        if (handle.Material != null) UnityEngine.Object.Destroy(handle.Material);
+                    }
                     GameObject visual = new GameObject("EtgmGenericBeamMesh_"
                         + frame.Header.Slot + "_" + frame.Header.Id);
                     handle = new GenericBeamVisualHandle();
@@ -684,6 +689,9 @@ namespace EtgMultiplayer
                         handle.Renderer.sharedMaterial = handle.Material;
                     }
                 }
+                if (handle.Material != null && handle.Renderer != null
+                    && handle.Renderer.sharedMaterial != handle.Material)
+                    handle.Renderer.sharedMaterial = handle.Material;
                 if (handle.Material != null)
                 {
                     Shader desired = frame.Header.Shader == 1
@@ -969,6 +977,11 @@ namespace EtgMultiplayer
             if (sourceMaterial == null) return;
             if (remote.renderer == null)
             {
+                if (remote.mesh != null)
+                {
+                    UnityEngine.Object.Destroy(remote.mesh);
+                    remote.mesh = null;
+                }
                 GameObject visual = new GameObject("EtgmTeammateMesh_" + frame.shot.owner + "_" + frame.shot.id);
                 visual.layer = source.gameObject.layer;
                 remote.mesh = new Mesh();
@@ -984,6 +997,8 @@ namespace EtgMultiplayer
                 remote.sourceMaterial = sourceMaterial;
                 remote.renderer.sharedMaterial = remote.material;
             }
+            else if (remote.renderer.sharedMaterial != remote.material)
+                remote.renderer.sharedMaterial = remote.material;
             remote.material.shader = frame.shader == 1 ? ShaderCache.Acquire("tk2d/CutoutVertexColorTintableTilted")
                 : frame.shader == 2 ? ShaderCache.Acquire("Brave/LitTk2dCustomFalloffTintableTiltedCutoutEmissive") : sourceMaterial.shader;
             if (remote.material.HasProperty("_EmissivePower")) remote.material.SetFloat("_EmissivePower", frame.emission);

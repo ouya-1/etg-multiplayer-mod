@@ -102,7 +102,7 @@ namespace EtgMultiplayer
                 foreach (FoyerGungeonDoor door in UnityEngine.Object.FindObjectsOfType<FoyerGungeonDoor>())
                     if (IsMainFoyerDoor(door)) { foyerPartyDoor = door; break; }
             }
-            if (!hosting || IsClient || sessionStarted || lobbyStage != 0 || gm.IsPaused) return;
+            if (!hosting || IsClient || sessionStarted || lobbyStage != 0 || gm.IsPaused || personalPauseActive) return;
             if (UseFoyerRushAssembly())
             {
                 if (CountLobbyMembers(lobbyMembers) >= 2 && FoyerRushAssemblyMask() == lobbyMembers)
@@ -161,7 +161,7 @@ namespace EtgMultiplayer
         private void DrawFoyerGateHint()
         {
             GameManager gm = GameManager.Instance;
-            if (gm == null || !gm.IsFoyer || gm.IsPaused || sessionStarted
+            if (gm == null || !gm.IsFoyer || gm.IsPaused || personalPauseActive || sessionStarted
                 || (!hosting && !IsClient)) return;
             bool rush = UseFoyerRushAssembly() && foyerRushFloor != null;
             if (!rush && foyerPartyDoor == null) return;

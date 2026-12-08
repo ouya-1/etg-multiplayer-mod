@@ -14,8 +14,12 @@ namespace HarmonyLib {
         public CodeInstruction(OpCode op, object arg = null) { opcode = op; operand = arg; }
     }
     public class HarmonyMethod {
+        public int priority;
         public MethodInfo method; public HarmonyMethod(MethodInfo m){method=m;} public HarmonyMethod(Type t,string name){method=t.GetMethod(name);}
     }
+    public static class Priority { public const int First = 800; }
+    [AttributeUsage(AttributeTargets.Method | AttributeTargets.Class)]
+    public sealed class HarmonyPriorityAttribute : Attribute { public HarmonyPriorityAttribute(int priority) { } }
     public class Harmony {
         static readonly Dictionary<MethodInfo,MethodInfo> before=new Dictionary<MethodInfo,MethodInfo>(),after=new Dictionary<MethodInfo,MethodInfo>();
         public Harmony(){before.Clear();after.Clear();}
@@ -51,7 +55,8 @@ namespace UnityEngine {
     public struct Quaternion { public static Quaternion identity; }
     public struct Color32 { public byte r,g,b,a; }
     public struct Vector2 { public float x,y; public static Vector2 zero; public Vector2(float x,float y){this.x=x;this.y=y;} public float sqrMagnitude {get{return x*x+y*y;}} public static implicit operator Vector2(Vector3 v){return new Vector2(v.x,v.y);} }
-    public class Transform { public GameObject gameObject; public Transform parent; public Quaternion localRotation; public Vector3 localPosition,position; }
+    public class Transform { public GameObject gameObject; public Transform parent; public Quaternion localRotation; public Vector3 localPosition,position;
+        public Transform root { get { Transform r = this; while (r.parent != null) r = r.parent; return r; } } }
     public class GameObject {
         public Gun gun; public bool activeSelf=true; public bool activeInHierarchy = true; public readonly Transform transform = new Transform();
         public GameObject(string name="") { transform.gameObject = this; } public void SetActive(bool active){activeSelf=active;}
@@ -102,6 +107,7 @@ public class ExplosionData {
     public float damage, damageToPlayer; public object effect;
     public void CopyFrom(ExplosionData source) {}
 }
+public static class AkSoundEngine { public static uint PostEvent(string name, GameObject target) { return 1u; } }
 public enum CoreDamageTypes {} public enum TrackedStats {} public class GameStatsManager {} public class Component {}
 public class Renderer { public bool enabled = true; }
 public class tk2dSpriteCollectionData { public string name = "fixture-collection"; }
@@ -190,7 +196,14 @@ public class Gun : PickupObject {
     public IntVector2 carryPixelOffset;
     public Gun Original; public Projectile LastProjectile { get; set; } public GameActor CurrentOwner;
     public readonly GameObject gameObject = new GameObject(); public tk2dBaseSprite sprite = new tk2dBaseSprite();
-    public bool HasBeenPickedUp, LocalInfiniteAmmo, blankDuringReload, reflectDuringReload, ceased;
+    public bool SuppressLaserSight;
+    public tk2dBaseSprite LaserSight;
+    public void ToggleRenderers(bool value)
+    {
+        if (sprite != null && sprite.renderer != null) sprite.renderer.enabled = value;
+        if (LaserSight != null && LaserSight.renderer != null) LaserSight.renderer.enabled = value;
+    }
+    public bool HasBeenPickedUp, LocalInfiniteAmmo, blankDuringReload, reflectDuringReload, lowersAudioWhileFiring, ceased;
     public ProjectileVolleyData rawVolley, modifiedVolley, alternateVolley;
     public ProjectileVolleyData RawSourceVolley { get { return rawVolley; } set { rawVolley = value; } }
     public ProjectileVolleyData Volley { get { return modifiedVolley ?? rawVolley; } }
@@ -328,6 +341,8 @@ namespace EtgMultiplayer {
         static bool ShadowShotRequiresAuthoritativeRelay(Projectile p) { return p != null && p.beam == null && p.requiresAuthoritativeRelay; }
         static void ForgetShadowProjectile(Projectile p) {} void RetireProjectileReflectionLease(Projectile p) {} void RetireHostProjectileReflection(Projectile p, bool destroyUnsettled = true) {}
         readonly Dictionary<Projectile,uint> hostProjectileIds = new Dictionary<Projectile,uint>(); void RemoveHostProjectile(uint id) {}
+        readonly HashSet<Projectile> watchedProjectiles = new HashSet<Projectile>();
+        void OnNetworkProjectileDestroyed(Projectile p) {}
         void ForgetLocalPlayerShot(Projectile p,bool end) { localPlayerShots.Remove(p); } void ForgetReusedPlayerMeshes(Projectile p) {}
 
         sealed class NetworkProjectile { public uint id,sequence; public ushort template,spriteId; public Vector3 position; public byte kind,module,variant; public Projectile projectile; }

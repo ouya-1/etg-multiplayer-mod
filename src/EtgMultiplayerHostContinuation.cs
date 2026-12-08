@@ -312,7 +312,8 @@ namespace EtgMultiplayer
 
         private bool BeginHostContinuation()
         {
-            if (!recoveryRuntimeEnabled || availableHostCheckpoint == null || listenFailed) return false;
+            bool steamHost = SteamHasLobby && SteamIsHostSide();
+            if (!recoveryRuntimeEnabled || availableHostCheckpoint == null || (listenFailed && !steamHost)) return false;
             try
             {
                 HostCheckpoint checkpoint = DecodeHostCheckpoint(ReadRecoveryFile(hostCheckpointPath, 1));
@@ -336,11 +337,19 @@ namespace EtgMultiplayer
                 ReleaseClientCheckpoint();
                 ResetClientHostContinuation();
                 ClearManualPeer();
+                if (steamHost)
+                {
+                    RequireRecovery(UseHybridHostTransport(), "Steam host transport is unavailable.");
+                    string listenError = "";
+                    RequireRecovery(BeginSteamHostListener(out listenError),
+                        "Steam host listener failed: " + listenError);
+                    if (SelectedSteamBackendKind() != SteamBackendKind.Sockets && steamTransport != null)
+                        steamTransport.Authorize = IsSteamControlPeer;
+                }
                 sessionEpoch = epoch; hostSeed = checkpoint.hostSeed;
                 EnsureHostDeathHooks();
                 hosting = sessionStarted = true;
                 OnCultistSessionJoinedInFoyer();
-                if (SteamHasLobby && SteamIsHostSide()) UseHybridHostTransport();
                 hostFloorCounter = checkpoint.floor.generation - 1;
                 myFloor = 0; startLoadTimer = followLoadTimer = -1f; pendingStartSeen = false;
                 ResetHeartStorageSession();

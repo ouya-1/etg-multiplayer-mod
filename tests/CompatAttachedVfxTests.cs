@@ -67,6 +67,7 @@ public static class CompatAttachedVfxTests
         TestReplayReentrancyNoReforward();
         TestNegativeCaptureAndSpoofedSlot();
         TestQueueOverflowAndReset();
+        TestSlotReset();
 
         Console.WriteLine("SUMMARY: passed=" + passed + " failed=" + failed);
         return failed == 0 ? 0 : 1;
@@ -482,5 +483,35 @@ public static class CompatAttachedVfxTests
         relay.ResetSession();
         Check(relay.QueuedCount == 0 && !relay.IsReplaying && !relay.IsExistingChannelSuppressed,
             "ResetSession clears queue and state");
+    }
+
+    private static void TestSlotReset()
+    {
+        CompatAttachedVfxLocalResolver resolver = new CompatAttachedVfxLocalResolver();
+        FakePrefab prefab = new FakePrefab("reset-slot");
+        resolver.Register("ext_mod:reset_slot", prefab);
+        CompatAttachedVfxRelay relay = new CompatAttachedVfxRelay(resolver);
+
+        byte[] p1Seq50 = CompatAttachedVfxWire.Build(1,
+            new[] { MakeRecord(824, 50, "ext_mod:reset_slot", 0, 0, 0, 0, 0) }, 0, 1, Revision);
+        byte[] p2Seq50 = CompatAttachedVfxWire.Build(2,
+            new[] { MakeRecord(824, 50, "ext_mod:reset_slot", 0, 0, 0, 0, 0) }, 0, 1, Revision);
+        byte[] p1Seq1 = CompatAttachedVfxWire.Build(1,
+            new[] { MakeRecord(824, 1, "ext_mod:reset_slot", 0, 0, 0, 0, 0) }, 0, 1, Revision);
+        byte[] p2Seq1 = CompatAttachedVfxWire.Build(2,
+            new[] { MakeRecord(824, 1, "ext_mod:reset_slot", 0, 0, 0, 0, 0) }, 0, 1, Revision);
+
+        int played = 0;
+        relay.HandleDownlink(p1Seq50, Revision, 0, delegate(CompatAttachedVfxPlaybackRequest req) { played++; });
+        relay.HandleDownlink(p2Seq50, Revision, 0, delegate(CompatAttachedVfxPlaybackRequest req) { played++; });
+        Check(played == 2, "initial slot 1 and slot 2 seq 50 replay");
+
+        relay.HandleDownlink(p1Seq1, Revision, 0, delegate(CompatAttachedVfxPlaybackRequest req) { played++; });
+        Check(played == 2, "stale seq 1 on slot 1 dropped before ResetSlot");
+
+        relay.ResetSlot(1);
+        relay.HandleDownlink(p1Seq1, Revision, 0, delegate(CompatAttachedVfxPlaybackRequest req) { played++; });
+        relay.HandleDownlink(p2Seq1, Revision, 0, delegate(CompatAttachedVfxPlaybackRequest req) { played++; });
+        Check(played == 3, "ResetSlot(1) resets slot 1 dedup while keeping slot 2 dedup intact");
     }
 }

@@ -95,8 +95,15 @@ namespace EtgMultiplayer
         private void ClearPlayerShotState() { worldState &= ~8; }
         private void ClearCoopPastDuel() { worldState &= ~16; }
         private void ClearSuperhotClock() { worldState &= ~32; }
+        private void ClearNetworkChallengeRooms() { }
+        private void ClearRoomChallengePlaceables() { }
+        private void ClearGhostCorpses() { }
+        private bool personalPauseActive;
+        private void EndPersonalBook() { }
+        private void HandoffPersonalPause() { }
         private void ClearGhosts() { worldState &= ~64; }
         private void ResetMidRunJoinState() { worldState &= ~128; }
+        private void ResetMapTeleportPending() { }
         private void RemoveDoctorParticipant(int slot) { }
         private void RemoveRemotePlayer(int slot) { remotePlayers.Remove(slot); }
         private void ClearRemotePlayers() { remotePlayers.Clear(); }

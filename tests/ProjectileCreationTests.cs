@@ -303,6 +303,7 @@ public class Projectile : MonoBehaviour
     public object Owner, Shooter;
     public CoreDamageTypes damageTypes;
     public bool IsBlackBullet, collidesWithPlayer, collidesWithEnemies = true, collidesWithProjectiles = true;
+    public Action<Projectile> OnDestruction;
     public int collisionMaskUpdates, starts, despawns;
     // #323：原生 Start 的幂等门（decompiled/Projectile.cs:698-704）。池广播里那次 Start 之后
     // 再显式调用不会二次初始化——这正是真实窗口「日志 11 条 NRE、弹丸仍能用」的原因。
@@ -616,7 +617,9 @@ namespace EtgMultiplayer
         private void ApplyProjectileReflectionComponents(NetworkProjectile state) { }
         private void ApplyBelloProjectileOwner(NetworkProjectile state) { }
         private void RetireMineFlayerTrail(uint id) { }
+        private readonly HashSet<Projectile> watchedProjectiles = new HashSet<Projectile>();
         private void WatchProjectile(Projectile projectile) { }
+        private void OnNetworkProjectileDestroyed(Projectile projectile) { }
         private void PerfDangerSpawn(double ms) { }
         private void PerfRemoteProjectileSpawn() { }
         private void PerfDangerTerminal(double ms) { }

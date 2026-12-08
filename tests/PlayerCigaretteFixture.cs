@@ -325,6 +325,10 @@ namespace EtgMultiplayer
         private void ClearTalkingGun() { }
         private void ClearBlackHolePresentation() { }
         private void ClearInstantSingleVisual() { }
+        private void ClearCompatPersistentVisuals() { }
+        private void ClearCompatProjectileImpactVfx() { }
+        private void ClearCompatAttachedVfx() { }
+        private void ResetCompatWorldPointVfxState(bool clearCache) { }
         private bool LocalVitalsReady() { return sessionStarted; }
         private Peer PlayerShotPeer(int slot) { Peer owner; return remotePlayers.TryGetValue(slot, out owner) ? owner : null; }
         private void SendWorldPacket(byte[] packet, PeerHandle target)
