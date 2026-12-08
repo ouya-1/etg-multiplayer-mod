@@ -529,14 +529,16 @@ namespace EtgMultiplayer
                 if (!clientMechCameraApplied)
                 {
                     clientMechCameraApplied = true;
-                    camera.SetZoomScaleImmediate(0.66f);
+                    ApplyZoomLeaseRelative(ZoomLeaseRatMech, camera, 0.66f, 0.66f, true, true);
                     camera.LockToRoom = true;
                     Projectile.SetGlobalProjectileDepth(4f);
                     BasicBeamController.SetGlobalBeamHeight(4f);
                 }
                 else
                 {
-                    if (camera.OverrideZoomScale != 0.66f) camera.SetZoomScaleImmediate(0.66f);
+                    float wantZoom = Mathf.Clamp(LocalZoomBaselineTarget() * 0.66f, 0.2f, 4f);
+                    if (Mathf.Abs(camera.OverrideZoomScale - wantZoom) > 0.001f)
+                        ApplyZoomLeaseRelative(ZoomLeaseRatMech, camera, 0.66f, 0.66f, true, true);
                     if (!camera.LockToRoom) camera.LockToRoom = true;
                 }
                 return;
@@ -550,12 +552,11 @@ namespace EtgMultiplayer
             clientMechCameraApplied = false;
             if (applicationQuitting) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            if (gm != null && !gm.IsLoadingLevel && gm.MainCameraController != null && !clientBossIntro
-                && !minigameAuthority.IsActive && !IsParallelPunchoutActive())
-            {
-                gm.MainCameraController.SetZoomScaleImmediate(1f);
+            bool canRestore = gm != null && !gm.IsLoadingLevel && gm.MainCameraController != null && !clientBossIntro
+                && !minigameAuthority.IsActive && !IsParallelPunchoutActive();
+            ReleaseZoomLease(ZoomLeaseRatMech, gm != null ? gm.MainCameraController : null, true, !canRestore);
+            if (canRestore)
                 gm.MainCameraController.LockToRoom = false;
-            }
             Projectile.ResetGlobalProjectileDepth();
             BasicBeamController.ResetGlobalBeamHeight();
         }

@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
-using System.Reflection.Emit;
 using HarmonyLib;
 using UnityEngine;
 
@@ -9,46 +7,54 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        public struct ConsumablePickupVfxScope
+        {
+            public bool entered;
+            public PickupObject previousPickup;
+            public PlayerController previousPlayer;
+        }
+
+        private static PickupObject activeConsumablePickupVfx;
+        private static PlayerController activeConsumablePickupPlayer;
         private uint consumablePickupVfxSequence, consumablePickupVfxSeen;
         private bool hasConsumablePickupVfxSeen;
 
         private void InstallConsumablePickupVfxHooks(Harmony harmony)
         {
-            HarmonyMethod transpiler = new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ConsumablePickupVfxTranspiler");
+            HarmonyMethod prefix = new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ConsumablePickupVfxPrefix");
+            HarmonyMethod finalizer = new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ConsumablePickupVfxFinalizer");
             harmony.Patch(AccessTools.Method(typeof(HealthPickup), "Pickup", new[] { typeof(PlayerController) }),
-                transpiler: transpiler);
+                prefix: prefix, finalizer: finalizer);
             harmony.Patch(AccessTools.Method(typeof(AmmoPickup), "Pickup", new[] { typeof(PlayerController) }),
-                transpiler: transpiler);
+                prefix: prefix, finalizer: finalizer);
+            harmony.Patch(AccessTools.Method(typeof(GameActor), "PlayEffectOnActor",
+                new[] { typeof(GameObject), typeof(Vector3), typeof(bool), typeof(bool), typeof(bool) }),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ConsumablePickupVfxPlayEffectPostfix"));
         }
 
-        public static IEnumerable<CodeInstruction> ConsumablePickupVfxTranspiler(IEnumerable<CodeInstruction> instructions)
+        public static void ConsumablePickupVfxPrefix(PickupObject __instance, PlayerController player, out ConsumablePickupVfxScope __state)
         {
-            MethodInfo original = AccessTools.Method(typeof(GameActor), "PlayEffectOnActor",
-                new[] { typeof(GameObject), typeof(Vector3), typeof(bool), typeof(bool), typeof(bool) });
-            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "PlayConsumablePickupVfx");
-            foreach (CodeInstruction instruction in instructions)
-            {
-                if ((instruction.opcode == OpCodes.Call || instruction.opcode == OpCodes.Callvirt)
-                    && Equals(instruction.operand, original))
-                {
-                    CodeInstruction loadPickup = new CodeInstruction(OpCodes.Ldarg_0);
-                    loadPickup.labels.AddRange(instruction.labels);
-                    instruction.labels.Clear();
-                    yield return loadPickup;
-                    instruction.opcode = OpCodes.Call;
-                    instruction.operand = replacement;
-                }
-                yield return instruction;
-            }
+            __state.entered = true;
+            __state.previousPickup = activeConsumablePickupVfx;
+            __state.previousPlayer = activeConsumablePickupPlayer;
+            activeConsumablePickupVfx = __instance;
+            activeConsumablePickupPlayer = player;
         }
 
-        public static GameObject PlayConsumablePickupVfx(GameActor actor, GameObject effect, Vector3 offset,
-            bool attached, bool alreadyMiddleCenter, bool useHitbox, PickupObject pickup)
+        public static void ConsumablePickupVfxFinalizer(ConsumablePickupVfxScope __state)
         {
-            GameObject spawned = actor.PlayEffectOnActor(effect, offset, attached, alreadyMiddleCenter, useHitbox);
+            if (!__state.entered) return;
+            activeConsumablePickupVfx = __state.previousPickup;
+            activeConsumablePickupPlayer = __state.previousPlayer;
+        }
+
+        public static void ConsumablePickupVfxPlayEffectPostfix(GameActor __instance, GameObject effect)
+        {
+            PickupObject pickup = activeConsumablePickupVfx;
+            if (pickup == null || __instance != activeConsumablePickupPlayer) return;
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.LocalVitalsReady() || actor != GameManager.Instance.PrimaryPlayer)
-                return spawned;
+            if (plugin == null || !plugin.LocalVitalsReady() || __instance != GameManager.Instance.PrimaryPlayer)
+                return;
             ConsumablePickupVfxKind kind;
             HealthPickup health = pickup as HealthPickup;
             AmmoPickup ammo = pickup as AmmoPickup;
@@ -57,11 +63,11 @@ namespace EtgMultiplayer
             {
                 if (effect == health.healVFX) kind = ConsumablePickupVfxKind.Healing;
                 else if (effect == health.armorVFX) kind = ConsumablePickupVfxKind.Armor;
-                else return spawned;
+                else return;
             }
             else if (ammo != null && (pickup.PickupObjectId == 78 || pickup.PickupObjectId == 600)
                 && effect == ammo.pickupVFX) kind = ConsumablePickupVfxKind.Ammo;
-            else return spawned;
+            else return;
             if (++plugin.consumablePickupVfxSequence == 0) ++plugin.consumablePickupVfxSequence;
             ConsumablePickupVfxEvent value = new ConsumablePickupVfxEvent {
                 Slot = plugin.IsClient ? plugin.mySlot : (byte)0, Kind = kind,
@@ -70,7 +76,6 @@ namespace EtgMultiplayer
             byte[] packet = ConsumablePickupVfxWire.Build(value, ProtocolRevision);
             if (plugin.IsClient) plugin.SendWorldPacket(packet, plugin.manualPeer);
             else plugin.BroadcastWorldPacket(packet);
-            return spawned;
         }
 
         private void HandleConsumablePickupVfxUplink(byte[] packet, Peer connection)

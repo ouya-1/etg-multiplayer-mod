@@ -10,15 +10,52 @@ namespace EtgMultiplayer
         // 用户需求（2026-09-21）：队伍列表里"名字后面"那一列的延迟样式（同字号，左对齐）。
         private GUIStyle teamLatencyStyle;
 
+        private static Camera GameplayCamera()
+        {
+            if (GameManager.HasInstance && GameManager.Instance != null
+                && GameManager.Instance.MainCameraController != null
+                && GameManager.Instance.MainCameraController.Camera != null)
+                return GameManager.Instance.MainCameraController.Camera;
+            return null;
+        }
+
+        // Gameplay viewport in IMGUI coordinates (top-left origin, Y downward).
+        // Camera.pixelRect is bottom-up, hence the explicit Y flip; when Pixelator
+        // attaches a low-res RenderTexture, map normalized camera.rect into Screen space.
+        private Rect HudViewportRect()
+        {
+            Camera camera = GameplayCamera();
+            if (camera != null)
+            {
+                if (camera.targetTexture != null)
+                {
+                    Rect norm = camera.rect;
+                    float xMin = Mathf.Clamp01(norm.xMin);
+                    float yMin = Mathf.Clamp01(norm.yMin);
+                    float xMax = Mathf.Clamp01(norm.xMax);
+                    float yMax = Mathf.Clamp01(norm.yMax);
+                    if (xMax > xMin && yMax > yMin)
+                        return new Rect(xMin * Screen.width,
+                            (1f - yMax) * Screen.height,
+                            (xMax - xMin) * Screen.width,
+                            (yMax - yMin) * Screen.height);
+                }
+                else
+                {
+                    Rect pixels = camera.pixelRect;
+                    if (pixels.width > 0f && pixels.height > 0f)
+                        return new Rect(pixels.x, Screen.height - pixels.yMax, pixels.width, pixels.height);
+                }
+            }
+            return new Rect(0f, 0f, Screen.width, Screen.height);
+        }
+
         // Screen-space top-left of the game's rendered area.  GUI coordinates
         // grow downward while Camera.pixelRect is bottom-up, hence the flip.
         private Vector2 HudOrigin()
         {
-            Camera camera = Camera.main;
-            if (camera == null) return Vector2.zero;
-            Rect pixels = camera.pixelRect;
-            if (pixels.width <= 0f || pixels.height <= 0f) return Vector2.zero;
-            return new Vector2(pixels.x, Screen.height - pixels.yMax);
+            Rect viewport = HudViewportRect();
+            return new Vector2(viewport.x, viewport.y);
         }
 
         // World point -> GUI point for the gameplay viewport.  A window whose
@@ -203,12 +240,52 @@ namespace EtgMultiplayer
             // window whose aspect does not match the render resolution is
             // letterboxed, and absolute coordinates would draw the team HUD
             // inside the black bars instead of over the game.
-            Vector2 origin = HudOrigin();
-            float y = origin.y + 108f * scale;
-            // 分辨率自适应（用户 2026-09-21）：能量到原生血条就锚在它下面，量不到才用写死的 108。
-            float nativeBottom;
-            if (NativeHealthBottom(out nativeBottom))
-                y = nativeBottom + 6f * scale;
+            Rect viewport = HudViewportRect();
+            int visibleRows = 0;
+            for (int slot = 0; slot <= MaxPeers; slot++)
+                if (playerVitals.ContainsKey(slot)) visibleRows++;
+            if (visibleRows == 0) return;
+
+            float margin = 12f * scale;
+            float panelWidth = 160f * scale;
+            float totalHeight = visibleRows * 42f * scale;
+            string dock = cfgTeamHudDock != null ? cfgTeamHudDock.Value : "TopLeft";
+            float offsetX = (cfgTeamHudOffsetX != null ? cfgTeamHudOffsetX.Value : 0f) * scale;
+            float offsetY = (cfgTeamHudOffsetY != null ? cfgTeamHudOffsetY.Value : 0f) * scale;
+
+            float baseX;
+            float baseY;
+            if (string.Equals(dock, "TopRight", System.StringComparison.OrdinalIgnoreCase))
+            {
+                baseX = viewport.xMax - margin - panelWidth;
+                baseY = viewport.y + margin;
+            }
+            else if (string.Equals(dock, "BottomLeft", System.StringComparison.OrdinalIgnoreCase))
+            {
+                baseX = viewport.x + margin;
+                baseY = viewport.yMax - margin - totalHeight;
+            }
+            else if (string.Equals(dock, "BottomRight", System.StringComparison.OrdinalIgnoreCase))
+            {
+                baseX = viewport.xMax - margin - panelWidth;
+                baseY = viewport.yMax - margin - totalHeight;
+            }
+            else
+            {
+                baseX = viewport.x + margin;
+                baseY = viewport.y + 108f * scale;
+                // 分辨率自适应（用户 2026-09-21）：能量到原生血条就锚在它下面，量不到才用写死的 108。
+                float nativeBottom;
+                if (NativeHealthBottom(out nativeBottom))
+                    baseY = nativeBottom + 6f * scale;
+            }
+
+            float maxStartX = Mathf.Max(viewport.x, viewport.xMax - panelWidth);
+            float maxStartY = Mathf.Max(viewport.y, viewport.yMax - totalHeight);
+            float startX = Mathf.Clamp(baseX + offsetX, viewport.x, maxStartX);
+            float y = Mathf.Clamp(baseY + offsetY, viewport.y, maxStartY);
+            float startY = y;
+
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 PlayerVitals vitals;
@@ -219,7 +296,7 @@ namespace EtgMultiplayer
                 string label = teamRowText[slot].Label(slotLabels[slot], DisplayName(slot));
                 Color beforeRow = GUI.color;
                 GUI.color = SlotColor(slot);
-                GUI.Label(new Rect(origin.x + 12f * scale, y, 100f * scale, 19f * scale), label, teamNameStyle);
+                GUI.Label(new Rect(startX, y, 100f * scale, 19f * scale), label, teamNameStyle);
                 GUI.color = beforeRow;
                 // 用户需求（2026-09-22，Host 权威）：B/C/D 只测"自己 ↔ 主机"的 RTT，主机把四端数值
                 // **每 5s 广播一次**；四端一律显示主机广播的那份 ⇒ 数值来源一致。
@@ -239,27 +316,30 @@ namespace EtgMultiplayer
                     : latencyMs > 300f ? new Color(1f, 0.45f, 0.4f)
                     : latencyMs > 150f ? new Color(1f, 0.85f, 0.35f)
                     : new Color(0.85f, 1f, 0.85f);
-                GUI.Label(new Rect(origin.x + 112f * scale, y, 56f * scale, 19f * scale), pingRowText[slot], teamLatencyStyle);
+                GUI.Label(new Rect(startX + 100f * scale, y, 56f * scale, 19f * scale), pingRowText[slot], teamLatencyStyle);
                 GUI.color = beforeLatency;
                 y += 19f * scale;
                 Color before = GUI.color;
                 GUI.color = new Color(0.12f, 0.12f, 0.12f, 0.8f);
-                GUI.DrawTexture(new Rect(origin.x + 12f * scale, y, 76f * scale, 6f * scale), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(startX, y, 76f * scale, 6f * scale), Texture2D.whiteTexture);
                 GUI.color = connected ? new Color(0.9f, 0.2f, 0.24f) : Color.gray;
-                GUI.DrawTexture(new Rect(origin.x + 12f * scale, y,
+                GUI.DrawTexture(new Rect(startX, y,
                     76f * Mathf.Clamp01(vitals.health / Mathf.Max(0.5f, vitals.maximum)) * scale, 6f * scale),
                     Texture2D.whiteTexture);
                 GUI.color = before;
                 string value = teamRowText[slot].Value(vitals.health, vitals.maximum, connected, IsCoopDown(slot));
-                GUI.Label(new Rect(origin.x + 112f * scale, y - 6f * scale, 60f * scale, 18f * scale), value, teamValueStyle);
+                GUI.Label(new Rect(startX + 100f * scale, y - 6f * scale, 60f * scale, 18f * scale), value, teamValueStyle);
                 GUI.color = new Color(0.28f, 0.78f, 0.96f);
                 for (int shield = 0; shield < Mathf.Min(12, Mathf.CeilToInt(vitals.armor)); shield++)
-                    GUI.DrawTexture(new Rect(origin.x + (12f + shield * 6f) * scale, y + 9f * scale, 4f * scale, 4f * scale), Texture2D.whiteTexture);
+                    GUI.DrawTexture(new Rect(startX + shield * 6f * scale, y + 9f * scale, 4f * scale, 4f * scale), Texture2D.whiteTexture);
                 GUI.color = before;
                 y += 23f * scale;
             }
-            // 记下这一帧真的画到哪儿：掉落物信息卡按它往下排（`TeamVitalsBottom()`）。
-            teamVitalsBottom = y - origin.y;
+            // 仅当队友栏实际绘制区域落入左侧掉落物信息卡所在列（且不在左下停靠、位于视口上半区）时，才让掉落物卡下移避让。
+            bool occupiesLeftTopColumn = !string.Equals(dock, "BottomLeft", System.StringComparison.OrdinalIgnoreCase)
+                && startX < viewport.x + 260f * scale
+                && startY < viewport.y + viewport.height * 0.55f;
+            teamVitalsBottom = occupiesLeftTopColumn ? Mathf.Max(0f, y - viewport.y) : 0f;
             // #362：全部可见行取值之后再记一行，避免第一行触发限速日志时后几行还是上一帧的值。
             LogPingRows();
         }

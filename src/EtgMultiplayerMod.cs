@@ -620,6 +620,9 @@ namespace EtgMultiplayer
         private ConfigEntry<KeyCode> cfgInviteKey;
         private ConfigEntry<bool> cfgDropInfoEnabled;
         private ConfigEntry<KeyCode> cfgDropInfoToggleKey;
+        private ConfigEntry<string> cfgTeamHudDock;
+        private ConfigEntry<float> cfgTeamHudOffsetX;
+        private ConfigEntry<float> cfgTeamHudOffsetY;
         private ConfigEntry<bool> cfgDebugMode;
         // V-1 遗留①：全帧序列采样开关（默认关）。见 `EtgMultiplayerProfiler` 的同名字段注释。
         private ConfigEntry<bool> cfgProfileFrameSeries;
@@ -1491,6 +1494,15 @@ namespace EtgMultiplayer
                 "Whether the left-side drop & NPC info panel is visible.");
             cfgDropInfoToggleKey = Config.Bind("UI", "DropInfoToggleKey", KeyCode.F8,
                 "Key to toggle the left-side drop & NPC info panel.");
+            cfgTeamHudDock = Config.Bind("UI", "TeamHudDock", "TopLeft",
+                new ConfigDescription("Corner where the co-op team status HUD docks (TopLeft, TopRight, BottomLeft, BottomRight).",
+                    new AcceptableValueList<string>("TopLeft", "TopRight", "BottomLeft", "BottomRight")));
+            cfgTeamHudOffsetX = Config.Bind("UI", "TeamHudOffsetX", 0f,
+                new ConfigDescription("Horizontal offset in 1080p reference pixels for the co-op team status HUD.",
+                    new AcceptableValueRange<float>(-1000f, 1000f)));
+            cfgTeamHudOffsetY = Config.Bind("UI", "TeamHudOffsetY", 0f,
+                new ConfigDescription("Vertical offset in 1080p reference pixels for the co-op team status HUD.",
+                    new AcceptableValueRange<float>(-1000f, 1000f)));
             cfgDebugFakeJoin = Config.Bind("Debug", "SteamBoardFakeJoin", false,
                 "单设备调试：主菜单 Steam 房间页用 F7/F8 增减假人格子，预览四格大厅填充效果（只改显示，不影响真实联机）。");
             cfgDebugForceTurbo = Config.Bind("Debug", "ForceTurbo", false,
@@ -2434,6 +2446,9 @@ namespace EtgMultiplayer
             workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             TickRocketSync(dt);
             ProfileCombatMark(CombatProfilePart.Rockets);
+            TickCameraZoomBaseline();
+            TickPersonalPauseCompat();
+            TickCoopUiRestore();
             TickBossSync(dt);
             TickBossDialogue();
             TickBossMusic();

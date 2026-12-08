@@ -294,7 +294,7 @@ namespace EtgMultiplayer
                 CameraController camera = GameManager.Instance.MainCameraController;
                 camera.SetManualControl(false);
                 if (Mathf.Abs(camera.OverrideZoomScale - __instance.OverrideZoomScale) < 0.001f)
-                    camera.OverrideZoomScale = 1f;
+                    camera.OverrideZoomScale = plugin.LocalZoomBaselineTarget();
             }
         }
 
