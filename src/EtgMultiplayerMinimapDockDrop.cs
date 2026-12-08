@@ -14,6 +14,7 @@ namespace EtgMultiplayer
         private static FieldInfo minimapUiIsPanningField;
         private static FieldInfo minimapUiSelectedIndexField;
         private static FieldInfo minimapUiDockItemsField;
+        private static FieldInfo minimapUiSecondaryDockItemsField;
         private static MethodInfo minimapUiDeselectMethod;
         private static MethodInfo minimapUiArrangeMethod;
 
@@ -40,6 +41,7 @@ namespace EtgMultiplayer
                 minimapUiIsPanningField = AccessTools.Field(controller, "m_isPanning");
                 minimapUiSelectedIndexField = AccessTools.Field(controller, "m_selectedDockItemIndex");
                 minimapUiDockItemsField = AccessTools.Field(controller, "dockItems");
+                minimapUiSecondaryDockItemsField = AccessTools.Field(controller, "secondaryDockItems");
                 minimapUiDeselectMethod = AccessTools.Method(controller, "DeselectDockItem");
                 minimapUiArrangeMethod = controller.GetMethod("ArrangeDockItems", instanceFlags, null,
                     new Type[] { typeof(List<Tuple<tk2dSprite, PassiveItem>>), typeof(dfSprite), typeof(int) }, null);
@@ -62,8 +64,11 @@ namespace EtgMultiplayer
                 MethodInfo updateMethod = controller.GetMethod("Update", instanceFlags);
                 if (updateMethod != null)
                 {
-                    harmony.Patch(updateMethod, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod(
-                        "MinimapUpdateDockDragPrefix", hookFlags)));
+                    harmony.Patch(updateMethod,
+                        prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod(
+                            "MinimapUpdateDockDragPrefix", hookFlags)),
+                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod(
+                            "MinimapUpdateDockHoverPostfix", hookFlags)));
                     patched++;
                 }
                 MethodInfo deactivateMethod = controller.GetMethod("Deactivate", instanceFlags);
@@ -324,10 +329,14 @@ namespace EtgMultiplayer
             PassiveItem itemToDrop = minimapDockDraggedItem;
             ClearMinimapDockDragState(true);
             if (action != MinimapDockDragRules.DragReleaseAction.None)
+            {
                 minimapDockSuppressTeleport = true;
+                SuppressMinimapDockHoverThisFrame();
+            }
 
             if (action == MinimapDockDragRules.DragReleaseAction.Drop)
             {
+                ClearMinimapDockHoverState();
                 player.DropPassiveItem(itemToDrop);
                 if (!player.passiveItems.Contains(itemToDrop))
                 {
@@ -340,11 +349,13 @@ namespace EtgMultiplayer
         private static void MinimapDeactivateDockDragPostfix(MinimapUIController __instance)
         {
             ClearMinimapDockDragState(true);
+            ClearMinimapDockHoverState();
             minimapDockSuppressTeleport = false;
         }
 
         private static void MinimapDropSelectedItemPostfix(MinimapUIController __instance)
         {
+            ClearMinimapDockHoverState();
             if (__instance == null || minimapUiActiveField == null) return;
             if (!(bool)minimapUiActiveField.GetValue(__instance)) return;
             ArrangeDockItemsAfterDrop(__instance);
