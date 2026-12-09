@@ -101,6 +101,7 @@ namespace EtgMultiplayer
             public uint sourceCauseId;
             // The host's own `suppressSplashes` argument for this op (only Circle/Ring take one).
             public bool suppressSplashes;
+            public bool friendlySource;
             public float ax, ay, bx, by, cx;
             public float recordedAt;
             public float lifespanSeconds;
@@ -868,6 +869,7 @@ namespace EtgMultiplayer
             // stamped twice.  Installed as prefix/postfix pairs; a missing target is counted
             // (`:cellHooks`) and reported as UNCOVERED by the run table instead of half-installed.
             InstallGoopCellHooks(harmony, igniteCell);
+            InstallGoopFriendlyAuthorHooks(harmony);
         }
 
         private void InstallGoopCellHooks(Harmony harmony, MethodInfo igniteCell)
@@ -1009,14 +1011,20 @@ namespace EtgMultiplayer
                 && gm != null && !gm.IsFoyer && !gm.IsLoadingLevel && gm.PrimaryPlayer == actor;
         }
 
-        public static bool GoopEffectPrefix(GameActor actor)
+        public static bool GoopEffectPrefix(DeadlyDeadlyGoopManager __instance, GameActor actor)
         {
-            return GoopEffectAllowed(Instance, actor);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!GoopEffectAllowed(plugin, actor)) return false;
+            if (plugin != null && plugin.ShouldSuppressFriendlyGoopDamage(__instance, actor)) return false;
+            return true;
         }
 
-        public static bool GoopProcessActorPrefix(GameActor actor, ref bool __result)
+        public static bool GoopProcessActorPrefix(DeadlyDeadlyGoopManager __instance, GameActor actor, ref bool __result)
         {
-            if (GoopEffectAllowed(Instance, actor)) return true;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (GoopEffectAllowed(plugin, actor)
+                && (plugin == null || !plugin.ShouldSuppressFriendlyGoopDamage(__instance, actor)))
+                return true;
             __result = false;
             return false;
         }
@@ -1217,6 +1225,7 @@ namespace EtgMultiplayer
             record.sourceCauseId = GoopWire.EncodeSourceCause(sourceCause);
             // Preserve the host's native suppressSplashes argument for area replay.
             record.suppressSplashes = suppressSplashes;
+            record.friendlySource = plugin.goopFriendlyAuthorDepth > 0;
             record.ax = ax; record.ay = ay; record.bx = bx; record.by = by; record.cx = cx;
             GoopAppend(plugin, manager, record);
         }
@@ -1272,6 +1281,7 @@ namespace EtgMultiplayer
             record.lifespanSeconds = float.MaxValue;
             record.sourceCauseId = GoopWire.EncodeSourceCause(GoopWire.SourceCauseNone);
             record.suppressSplashes = false;
+            record.friendlySource = plugin.goopFriendlyAuthorDepth > 0;
             record.ax = x; record.ay = y; record.bx = fraction; record.by = 0f; record.cx = 0f;
             GoopAppend(plugin, manager, record);
             if (op == GoopWire.OpAddCell) plugin.goopCellPublishedAdd++;
@@ -1688,7 +1698,9 @@ namespace EtgMultiplayer
             IntVector2 __0, float __1, bool __2, int __3, int __4, GoopAddObservation __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !__state.entered) return;
+            if (plugin == null) return;
+            plugin.TrackFriendlyGoopCellAdd(__instance, __0);
+            if (!__state.entered) return;
             if (!plugin.hosting)
             {
                 if (plugin.goopAddPositionDepth > 0) plugin.goopAddPositionDepth--;
@@ -1826,7 +1838,9 @@ namespace EtgMultiplayer
         public static void GoopRemovePositionPostfix(DeadlyDeadlyGoopManager __instance, IntVector2 __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.goopRemoveCellPublishable) return;
+            if (plugin == null) return;
+            plugin.TrackFriendlyGoopCellRemove(__instance, __0);
+            if (!plugin.goopRemoveCellPublishable) return;
             plugin.goopRemoveCellPublishable = false;
             // A removal burst the journal cannot carry is the case the proactive snapshot offer exists
             // for (TickGoop); counted here so the run table can name the exclusion instead of it
@@ -1991,6 +2005,7 @@ namespace EtgMultiplayer
             MaybeRunGoopCellCaptureSelfTest();
             TickGoopDefinitions();
             if (pendingGoopOps.Count != 0) DrainReceivedGoopOps();
+            TickGoopPostBurstConvergence();
             bool flushDue = goopFlushAt >= 0f && Time.unscaledTime >= goopFlushAt;
             // A paced flush continues on the frames after it started: the batch's ids are already in
             // the journal (GoopRecord), so the rest of the burst is replayable while it is still going
@@ -2066,6 +2081,7 @@ namespace EtgMultiplayer
                 entry.definitionIndex = op.definitionIndex;
                 entry.sourceCauseId = op.sourceCauseId;
                 entry.suppressSplashes = op.suppressSplashes;
+                entry.friendlySource = op.friendlySource;
                 entry.kind = op.op;
                 entry.ax = op.ax; entry.ay = op.ay; entry.bx = op.bx; entry.by = op.by; entry.cx = op.cx;
                 uint remaining = RemainingTicks(op.recordedAt, op.lifespanSeconds);
@@ -2385,9 +2401,11 @@ namespace EtgMultiplayer
             bool previous = applyingNetworkGoop;
             ulong previousOp = goopApplyingOpId;
             bool previousCreation = goopApplyingCreation;
+            bool previousFriendly = goopApplyingFriendly;
             applyingNetworkGoop = true;
             goopApplyingOpId = op.opId;
             goopApplyingCreation = op.kind <= GoopWire.OpRect || op.kind == GoopWire.OpAddCell;
+            goopApplyingFriendly = op.friendlySource;
             try
             {
                 // Replay the host's own cause token and its own `suppressSplashes`, signed and
@@ -2445,6 +2463,7 @@ namespace EtgMultiplayer
                 applyingNetworkGoop = previous;
                 goopApplyingOpId = previousOp;
                 goopApplyingCreation = previousCreation;
+                goopApplyingFriendly = previousFriendly;
             }
             MarkGoopOpApplied(op.opId);
             // #254: per-kind receive accounting, and the client-side effect check the run table uses
@@ -2901,6 +2920,7 @@ namespace EtgMultiplayer
             goopSettleJobPeer = null;
             goopSettleJobIncarnation = Guid.Empty;
             goopSettleMarkersSent += count;
+            if (count > 0) goopPostSettleBaselineNeeded = true;
             LogBoth("Goop settle band sent: ids " + first + ".."
                 + (first + (ulong)count - 1UL) + " ("
                 + count + " of " + span + ") for slot " + slot
@@ -3146,6 +3166,7 @@ namespace EtgMultiplayer
             goopRequestedFloor = -1;
             // P2-3 (M11): the baseline assembly/install queue is floor state too.
             ClearGoopBaselineFloorState();
+            ClearFriendlyGoopFloorState();
         }
 
         // E6 判别诊断（只读，2026-09-19）：基线"分片到了却没装"的两种候选——

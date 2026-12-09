@@ -317,6 +317,20 @@ namespace EtgMultiplayer
 
         // 设计 §5.2/§5.3：只有房主、且只在 LobbyOpen（未倒计时、未在返回、未开局）能改规则；
         // 改完清空所有人的准备并说明原因。准备掩码是房主权威的，所以客户端下一份快照就会看到清空。
+        private void ToggleFriendlyGoopDamageRule()
+        {
+            if (IsClient || (!hosting && !SteamIsHostSide()) || sessionStarted || teamEntryCommitted) return;
+            lobbyRules = FoyerLobbyRules.ToggleFriendlyGoopDamage(lobbyRules);
+            bool enabled = FoyerLobbyRules.FriendlyGoopDamageAllowed(lobbyRules);
+            LogBoth("LOBBY-RULE: friendlyGoopDamage=" + (enabled ? "1" : "0"));
+            if (hosting && lobbyEpoch != 0)
+            {
+                lobbyRevision++;
+                lobbyBroadcastAt = 0f;
+                SendLobbyState();
+            }
+        }
+
         private void ToggleLobbyRules()
         {
             if (!hosting || IsClient || sessionStarted || lobbyEpoch == 0
@@ -784,7 +798,7 @@ namespace EtgMultiplayer
                 }
                 else lobbyConflictMask = 0;
                 // Readiness is physical presence at the entrance, not a UI toggle.
-                lobbyRules = FoyerLobbyRules.DefaultRules;
+                lobbyRules |= FoyerLobbyRules.RuleSameCharacter;
                 byte assembled = FoyerAssemblyMask();
                 if (lobbyReady != assembled)
                 {

@@ -415,11 +415,25 @@ namespace EtgMultiplayer
                     LogBoth("Pause-menu save-and-exit: MsgLeaveSession to host x"
                         + NativeLeaveSendCount + " (client leave path).");
                 }
+                bool clearRunMidGameSave = sessionStarted || settlementPending || settlementFinalized
+                    || myFloor > 0 || hostFloorCounter > 0;
                 ReleaseRecoveryProtection();
                 // R13（计划 16.3）：退出联机时把 Steam lobby 与 P2P 一起放掉（幂等），
                 // 但**不**碰游戏自己的 Steam runtime。
                 ResetSequentialPastQueue();
                 ResetLocalSessionState();
+                if (clearRunMidGameSave)
+                {
+                    try
+                    {
+                        SaveManager.DeleteCurrentSlotMidGameSave();
+                        LogBoth("Deleted multiplayer mid-game save on session exit.");
+                    }
+                    catch (Exception saveError)
+                    {
+                        LogBoth("Failed to delete multiplayer mid-game save: " + saveError.Message);
+                    }
+                }
                 SteamSessionTeardown("leave-multiplayer");
                 linkError = "";
                 if (GameManager.HasInstance)
@@ -1093,6 +1107,12 @@ namespace EtgMultiplayer
             {
                 if (networkMidRunJoinButton != null && networkMidRunJoinButton.IsVisible)
                     controls.Insert(2, networkMidRunJoinButton);
+                if (networkFriendlyGoopButton != null && networkFriendlyGoopButton.IsVisible)
+                {
+                    int startIndex = controls.IndexOf(networkSteamStartButton);
+                    if (startIndex >= 0) controls.Insert(startIndex, networkFriendlyGoopButton);
+                    else controls.Add(networkFriendlyGoopButton);
+                }
                 if (networkLanCopyButton != null && networkLanCopyButton.IsVisible)
                     controls.Insert(controls.IndexOf(networkSteamCopyButton) + 1, networkLanCopyButton);
                 if (networkLanSwitchButton != null && networkLanSwitchButton.IsVisible)

@@ -65,6 +65,7 @@ namespace EtgMultiplayer
         public const byte CauseFormLegacy = 0;
         public const byte CauseFormExact = 0xA5;
         public const byte CauseFormSplashBit = 0x40;
+        public const byte CauseFormFriendlyBit = 0x10;
         public const int OpCauseFormOffset = 43;
         // Native sentinel for `sourceFrameCount`: frames are process-local, so a replay must let
         // the receiver stamp its own Time.frameCount instead of moving the host's number.
@@ -76,10 +77,10 @@ namespace EtgMultiplayer
             return unchecked((uint)sourceCause);
         }
 
-        // The form byte and the two facts it carries, resolved once at decode.
+        // The form byte and the facts it carries, resolved once at decode.
         public static bool CauseFormIsExact(byte form)
         {
-            return (form & ~CauseFormSplashBit) == CauseFormExact;
+            return (form & ~(CauseFormSplashBit | CauseFormFriendlyBit)) == CauseFormExact;
         }
 
         public static uint DecodeSourceCauseWord(byte[] data, int at)
@@ -93,6 +94,12 @@ namespace EtgMultiplayer
         {
             byte form = data[at + OpCauseFormOffset];
             return CauseFormIsExact(form) && (form & CauseFormSplashBit) != 0;
+        }
+
+        public static bool DecodeFriendlySource(byte[] data, int at)
+        {
+            byte form = data[at + OpCauseFormOffset];
+            return CauseFormIsExact(form) && (form & CauseFormFriendlyBit) != 0;
         }
 
         // Ops header: magic(4) type(1) revision(1) sequence(4) count(1) flags(1)
@@ -439,8 +446,10 @@ namespace EtgMultiplayer
                 WriteUInt32(packet, at + 12, op.remainingTicks);
                 WriteUInt16(packet, at + 16, op.definitionIndex);
                 WriteUInt32(packet, at + 18, op.sourceCauseId);
-                packet[at + OpCauseFormOffset] = op.suppressSplashes
-                    ? (byte)(CauseFormExact | CauseFormSplashBit) : CauseFormExact;
+                byte causeForm = CauseFormExact;
+                if (op.suppressSplashes) causeForm |= CauseFormSplashBit;
+                if (op.friendlySource) causeForm |= CauseFormFriendlyBit;
+                packet[at + OpCauseFormOffset] = causeForm;
                 packet[at + 22] = op.kind;
                 WriteSingle(packet, at + 23, op.ax);
                 WriteSingle(packet, at + 27, op.ay);
@@ -628,6 +637,7 @@ namespace EtgMultiplayer
                 op.definitionIndex = ReadUInt16(data, at + 16);
                 op.sourceCauseId = DecodeSourceCauseWord(data, at);
                 op.suppressSplashes = DecodeSuppressSplashes(data, at);
+                op.friendlySource = DecodeFriendlySource(data, at);
                 op.causeFormUnknown = data[at + OpCauseFormOffset] != CauseFormLegacy
                     && !CauseFormIsExact(data[at + OpCauseFormOffset]);
                 op.kind = data[at + 22];
@@ -1146,6 +1156,7 @@ namespace EtgMultiplayer
         public uint sourceCauseId;
         // Both decoded from the record's form byte; neither is a separate wire field.
         public bool suppressSplashes;
+        public bool friendlySource;
         public bool causeFormUnknown;
         public byte kind;
         public float ax, ay, bx, by, cx;
