@@ -545,6 +545,8 @@ namespace EtgMultiplayer
                 }
                 if (clientCompletedRatNotes.Add(frame.NetId))
                 {
+                    if (GameStatsManager.HasInstance && GameStatsManager.Instance != null)
+                        GameStatsManager.Instance.RegisterStatChange(TrackedStats.ITEMS_TAKEN_BY_RAT, 1f);
                     SpawnClientRatTauntNote(new Vector2(frame.X, frame.Y), frame.TargetItemName);
                 }
             }
