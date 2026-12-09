@@ -797,6 +797,8 @@ namespace EtgMultiplayer
             if (IsShadowPlayer(__instance))
             {
                 shadowPlayerSet.Remove(__instance);
+                if (PassiveItem.ActiveFlagItems != null)
+                    PassiveItem.ActiveFlagItems.Remove(__instance);
                 if (__instance.gameObject != null && __instance.gameObject.transform != null)
                     shadowRootTransforms.Remove(__instance.gameObject.transform);
                 return false;
@@ -1663,6 +1665,11 @@ namespace EtgMultiplayer
             List<int> slots = new List<int>(shadowPeers.Keys);
             for (int i = 0; i < slots.Count; i++) DestroyShadowPeer(slots[i]);
             shadowPlayerSet.Clear();
+            foreach (Projectile proj in shadowProjectiles)
+            {
+                if (proj != null && proj.gameObject != null)
+                    UnityEngine.Object.Destroy(proj.gameObject);
+            }
             shadowProjectiles.Clear();
             shadowBeams.Clear();
             shadowRootTransforms.Clear();

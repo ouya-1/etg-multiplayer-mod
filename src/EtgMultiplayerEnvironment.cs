@@ -893,7 +893,9 @@ namespace EtgMultiplayer
             // 两条都只管"主机登记 + 发布"，客户端由 `HandleEnvironmentState` 重放（CallFallInteracted）。
             MethodInfo hangingTrigger = AccessTools.Method(typeof(HangingObjectController), "Trigger", new Type[] { typeof(int) });
             if (hangingTrigger != null)
-                harmony.Patch(hangingTrigger, postfix: new HarmonyMethod(hooks.GetMethod("HangingObjectTriggerPostfix")));
+                harmony.Patch(hangingTrigger,
+                    prefix: new HarmonyMethod(hooks.GetMethod("HangingObjectTriggerPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("HangingObjectTriggerPostfix")));
             MethodInfo hangingInteract = AccessTools.Method(typeof(HangingObjectController), "Interact", new Type[] { typeof(PlayerController) });
             if (hangingInteract != null)
                 harmony.Patch(hangingInteract,
@@ -3120,6 +3122,13 @@ namespace EtgMultiplayer
         // :1999 本来就会在 `direction != 0` 时写它）=> **零升版、不动字节布局**。
         // 说明（如实记）：原生 `Trigger(int index)` 自己**并不使用** index（`decompiled/HangingObjectController.cs:118-124`
         // 只判断 `triggerObjectPrefab`），所以这个字节在这里是"照接口带上、重放端不依赖它"。
+        public static bool HangingObjectTriggerPrefix(HangingObjectController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.replayingTrap) return true;
+            return !plugin.IsClient;
+        }
+
         public static void HangingObjectTriggerPostfix(HangingObjectController __instance, int __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -5623,11 +5632,19 @@ namespace EtgMultiplayer
                     finally { replayingTrap = false; }
                 }
                 HangingObjectController hanging = FindHanging(id, position);
-                if (CallHangingFall(hanging))
+                if (hanging != null)
                 {
-                    EnvironmentLogThrottled("hanging-replay", "Environment replay id=" + id
-                        + " hanging fall index=" + packet[EnvironmentFlipDirectionOffset]);
-                    return true;
+                    try
+                    {
+                        replayingTrap = true;
+                        if (CallHangingFall(hanging))
+                        {
+                            EnvironmentLogThrottled("hanging-replay", "Environment replay id=" + id
+                                + " hanging fall index=" + packet[EnvironmentFlipDirectionOffset]);
+                            return true;
+                        }
+                    }
+                    finally { replayingTrap = false; }
                 }
                 ForgeCrushDoorController crushDoor = FindCrushDoor(id, position, lookupRefreshAt);
                 if (crushDoor != null)

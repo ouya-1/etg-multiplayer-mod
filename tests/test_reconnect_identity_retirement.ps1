@@ -47,7 +47,7 @@ try {
     $specifications = [ordered]@{
         'EtgMultiplayerMod.cs' = @('Magic', 'MaxPeers', 'MsgIdentity', 'PacketSize', 'manualPeer', 'HasManualPeer',
             'IsClient', 'SetManualPeer', 'ClearManualPeer', 'BuildPacket', 'WritePacketHeader', 'TransportKind')
-        'EtgMultiplayerSession.cs' = @('MsgRoster', 'PeerTimeout', 'MaxLobbyCharacterIdentity', 'remotePlayers',
+        'EtgMultiplayerSession.cs' = @('MsgRoster', 'PeerTimeout', 'MaxLobbyCharacterIdentity', 'remotePlayers', 'ReleaseDrillRoomsOnDisconnect',
             'sessionEpoch', 'rosterRevision', 'lastRosterRevision', 'lastRosterEpoch', 'hasRosterRevision',
             'RemoveRemotePlayer', 'ApplyRoster', 'BroadcastRoster')
         'EtgMultiplayerIdentity.cs' = @('ProtocolRevision', 'ReadParticipantId', 'BuildIdentityPacket', 'ParticipantForSlot')

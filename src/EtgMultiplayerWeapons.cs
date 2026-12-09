@@ -308,6 +308,7 @@ namespace EtgMultiplayer
         // key=((ulong)gunId<<16)|atlasHash，与 gunVisualResourcesByHash 一样有界、命中时复验。
         private readonly Dictionary<ulong, GunVisualResource> provenFormGunVisuals =
             new Dictionary<ulong, GunVisualResource>();
+        private readonly HashSet<ulong> provenFormGunVisualMisses = new HashSet<ulong>();
         private bool collectionIndexReady;
         private const int GunVisualCacheCapacity = 128;
         private const float GunAtlasRetrySeconds = 1f;
@@ -2732,6 +2733,7 @@ namespace EtgMultiplayer
             gunVisualResources.Clear();
             gunVisualResourcesByHash.Clear();
             provenFormGunVisuals.Clear();
+            provenFormGunVisualMisses.Clear();
             collectionIndex.Clear();
             collectionIndexReady = false;
             gunAtlasRetryAt = 0f;
@@ -2876,6 +2878,7 @@ namespace EtgMultiplayer
         {
             if (gunId == NoRemoteGun || atlasHash == 0) return null;
             ulong key = ((ulong)gunId << 16) | atlasHash;
+            if (provenFormGunVisualMisses.Contains(key)) return null;
             try
             {
                 GunVisualResource cached;
@@ -3023,7 +3026,13 @@ namespace EtgMultiplayer
                     if (formGun == null || candidate.DefaultSpriteID == baseSprite)
                         formGun = candidate;
                 }
-                if (formCollection == null) return null;
+                if (formCollection == null)
+                {
+                    if (provenFormGunVisualMisses.Count >= GunVisualCacheCapacity)
+                        provenFormGunVisualMisses.Clear();
+                    provenFormGunVisualMisses.Add(key);
+                    return null;
+                }
                 GunVisualResource resource = new GunVisualResource {
                     spriteSource = formGun,
                     nativeGun = pickupWireMap != null && pickupWireMap.ShadowGun(gunId) == template

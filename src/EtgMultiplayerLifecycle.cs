@@ -1005,6 +1005,7 @@ namespace EtgMultiplayer
         private void RestoreCoopPlayerNative(PlayerController player, bool heal, bool ownsSnapshot,
             bool savedPreventDamage, bool savedCollisions, Color savedColor, Action validate)
         {
+            bool wasRevivingOrGhost = player.IsGhost || player.IsCurrentlyCoopReviving || heal;
             ClearGhostShots(IsClient ? mySlot : 0);
             ClearGhostExploration(player);
             if (player.IsGhost)
@@ -1028,6 +1029,16 @@ namespace EtgMultiplayer
                 player.ToggleShadowVisiblity(true);
                 player.CurrentInputState = PlayerInputState.AllInput;
                 ValidateCoopNative(validate);
+            }
+            if (wasRevivingOrGhost)
+            {
+                player.ClearInputOverride("revivepause");
+                player.IsCurrentlyCoopReviving = false;
+                player.CurrentInputState = PlayerInputState.AllInput;
+                FieldInfo queuedAnim = AccessTools.Field(typeof(PlayerController), "m_handlingQueuedAnimation");
+                if (queuedAnim != null) queuedAnim.SetValue(player, false);
+                player.ClearDeadFlags();
+                if (player.healthHaver != null) player.healthHaver.IsVulnerable = true;
             }
             ghostFormPlayer = null;
             localDownAnchor = Vector2.zero;

@@ -50,7 +50,7 @@ $members = @(Members $boss @('MsgBossState','BossRecordSize','BossPacketFlagHost
 $members += Members $visual @('BroEnrageActiveField','BroOverheadInstanceField','BroOverheadTimerField',
     'BossActorVisualState','bossActorVisuals','bossActorVisualSent','bossActorVisualDropped','TickBossActorVisuals',
     'DropBossActorVisual','DropBossActorVisualObjects','ClearBossActorVisuals')
-$members += Members $parts @('bossPartsSendTimer','bossPartsSequence','BroadcastBossParts','BodyPrefabIndex')
+$members += Members $parts @('FloatBytesUnion','scratchBossParts','WriteSingleLittleEndian','bossPartsSendTimer','bossPartsSequence','BroadcastBossParts','BodyPrefabIndex')
 $members += Members $children @('BossChildrenRetirement','bossChildrenRetirements','HasMirroredBossChildren')
 $members += $childrenPublisher
 $symbols = @('/optimize+','/nowarn:0649,0414,0169')

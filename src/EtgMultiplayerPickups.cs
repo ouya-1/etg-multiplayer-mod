@@ -1394,12 +1394,29 @@ namespace EtgMultiplayer
                 if (!granted)
                 {
                     PickupAcquisition attempt;
-                    if (!pickupAcquisitions.TryGetValue(outcome.state, out attempt) || !attempt.rejected)
+                    if (outcome.state.kind == 4)
+                    {
+                        PickupObject probe = outcome.localPickup != null
+                            ? outcome.localPickup : PickupObjectDatabase.GetById(outcome.state.pickupId);
+                        if (probe == null || !CanCollectWorldConsumable(probe, GameManager.Instance.PrimaryPlayer))
+                        {
+                            DestroyGroundPickup(outcome.localPickup, "outcome-uncollectible");
+                        }
+                        else
+                        {
+                            pickupOutcomeWaits++;
+                            return;
+                        }
+                    }
+                    else if (!pickupAcquisitions.TryGetValue(outcome.state, out attempt) || !attempt.rejected)
                     {
                         pickupOutcomeWaits++;
                         return;
                     }
-                    if (attempt.attempted) DestroyGroundPickup(outcome.localPickup, "outcome-teardown");
+                    else if (attempt.attempted)
+                    {
+                        DestroyGroundPickup(outcome.localPickup, "outcome-teardown");
+                    }
                 }
             }
             else

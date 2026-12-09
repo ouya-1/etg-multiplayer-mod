@@ -21,6 +21,38 @@ namespace EtgMultiplayer
             public Vector2 bodyPosition;
         }
 
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct FloatBytesUnion
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public float value;
+            [System.Runtime.InteropServices.FieldOffset(0)] public byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] public byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] public byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] public byte b3;
+        }
+
+        private readonly List<BashelliskSegment> scratchBossParts = new List<BashelliskSegment>();
+
+        private static void WriteSingleLittleEndian(byte[] buffer, int offset, float value)
+        {
+            FloatBytesUnion u = default(FloatBytesUnion);
+            u.value = value;
+            if (BitConverter.IsLittleEndian)
+            {
+                buffer[offset] = u.b0;
+                buffer[offset + 1] = u.b1;
+                buffer[offset + 2] = u.b2;
+                buffer[offset + 3] = u.b3;
+            }
+            else
+            {
+                buffer[offset] = u.b3;
+                buffer[offset + 1] = u.b2;
+                buffer[offset + 2] = u.b1;
+                buffer[offset + 3] = u.b0;
+            }
+        }
+
         private sealed class ReplicaBodyFrame
         {
             public byte[] packet;
@@ -107,7 +139,8 @@ namespace EtgMultiplayer
                 if (actor == null) continue;
                 BashelliskHeadController head = actor.GetComponent<BashelliskHeadController>();
                 if (head == null) continue;
-                List<BashelliskSegment> parts = new List<BashelliskSegment>();
+                List<BashelliskSegment> parts = scratchBossParts;
+                parts.Clear();
                 foreach (BashelliskSegment segment in head.Body)
                     if (segment != null && segment != head && segment.sprite != null) parts.Add(segment);
                 if (parts.Count > BossPartsWire.MaxParts) continue;
@@ -117,8 +150,13 @@ namespace EtgMultiplayer
                 packet[6] = (byte)parts.Count;
                 packet[7] = ProtocolRevision;
                 if (++bossPartsSequence == 0) bossPartsSequence++;
-                Array.Copy(BitConverter.GetBytes(bossPartsSequence), 0, packet, 8, 4);
-                Array.Copy(BitConverter.GetBytes((ushort)pair.Key), 0, packet, 12, 2);
+                packet[8] = (byte)(bossPartsSequence & 0xff);
+                packet[9] = (byte)((bossPartsSequence >> 8) & 0xff);
+                packet[10] = (byte)((bossPartsSequence >> 16) & 0xff);
+                packet[11] = (byte)((bossPartsSequence >> 24) & 0xff);
+                ushort enemyId = (ushort)pair.Key;
+                packet[12] = (byte)(enemyId & 0xff);
+                packet[13] = (byte)((enemyId >> 8) & 0xff);
                 bool valid = true;
                 for (int i = 0; i < parts.Count; i++)
                 {
@@ -130,13 +168,17 @@ namespace EtgMultiplayer
                     packet[at] = (byte)prefab;
                     packet[at + 1] = (byte)((sprite.renderer.enabled && sprite.gameObject.activeInHierarchy ? 1 : 0)
                         | (sprite.FlipX ? 2 : 0) | (sprite.FlipY ? 4 : 0) | (sprite.IsPerpendicular ? 8 : 0));
-                    Array.Copy(BitConverter.GetBytes((ushort)sprite.spriteId), 0, packet, at + 2, 2);
+                    ushort sid = (ushort)sprite.spriteId;
+                    packet[at + 2] = (byte)(sid & 0xff);
+                    packet[at + 3] = (byte)((sid >> 8) & 0xff);
                     Vector2 offset = sprite.transform.position - actor.transform.position;
                     Vector3 scale = sprite.transform.lossyScale;
-                    float[] values = { offset.x, offset.y, sprite.transform.eulerAngles.z,
-                        scale.x, scale.y, sprite.HeightOffGround };
-                    for (int n = 0; n < values.Length; n++)
-                        Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, at + 4 + n * 4, 4);
+                    WriteSingleLittleEndian(packet, at + 4, offset.x);
+                    WriteSingleLittleEndian(packet, at + 8, offset.y);
+                    WriteSingleLittleEndian(packet, at + 12, sprite.transform.eulerAngles.z);
+                    WriteSingleLittleEndian(packet, at + 16, scale.x);
+                    WriteSingleLittleEndian(packet, at + 20, scale.y);
+                    WriteSingleLittleEndian(packet, at + 24, sprite.HeightOffGround);
                     Color32 color = sprite.color;
                     packet[at + 28] = color.r; packet[at + 29] = color.g;
                     packet[at + 30] = color.b; packet[at + 31] = color.a;

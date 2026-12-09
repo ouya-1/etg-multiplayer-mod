@@ -54,6 +54,8 @@ namespace EtgMultiplayer
             public SkyRocket template;
             public tk2dSprite body;
             public tk2dSprite marker;
+            public Vector3 markerLocalOffset;
+            public bool markerOffsetCached;
             public float receivedAt;
         }
 
@@ -519,15 +521,22 @@ namespace EtgMultiplayer
                 visual.body.UpdateZDepth();
             }
             if ((frame.flags & 1) != 0 && visual.marker == null && visual.template.LandingTargetSprite != null)
-                visual.marker = CreateRocketSprite(visual.template.LandingTargetSprite.GetComponentInChildren<tk2dSprite>(),
-                    "EtgmRocketTarget_" + frame.id);
+            {
+                tk2dSprite source = visual.template.LandingTargetSprite.GetComponentInChildren<tk2dSprite>();
+                visual.marker = CreateRocketSprite(source, "EtgmRocketTarget_" + frame.id);
+                if (source != null)
+                {
+                    visual.markerLocalOffset = source.transform.position
+                        - visual.template.LandingTargetSprite.transform.position;
+                    visual.markerOffsetCached = true;
+                }
+            }
             if (visual.marker != null)
             {
                 visual.marker.gameObject.SetActive((frame.flags & 1) != 0);
                 if (frame.markerSprite < visual.marker.Collection.spriteDefinitions.Length) visual.marker.SetSprite(frame.markerSprite);
-                tk2dSprite source = visual.template.LandingTargetSprite.GetComponentInChildren<tk2dSprite>();
                 visual.marker.transform.position = (Vector3)frame.target
-                    + source.transform.position - visual.template.LandingTargetSprite.transform.position;
+                    + (visual.markerOffsetCached ? visual.markerLocalOffset : Vector3.zero);
                 visual.marker.HeightOffGround = frame.markerHeight;
                 visual.marker.UpdateZDepth();
             }

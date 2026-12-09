@@ -352,6 +352,11 @@ namespace EtgMultiplayer
                 chestRevival = null;
                 if (player != null)
                 {
+                    player.ClearInputOverride("revivepause");
+                    player.IsCurrentlyCoopReviving = false;
+                    player.CurrentInputState = PlayerInputState.AllInput;
+                    FieldInfo queuedAnim = AccessTools.Field(typeof(PlayerController), "m_handlingQueuedAnimation");
+                    if (queuedAnim != null) queuedAnim.SetValue(player, false);
                     player.ClearDeadFlags();
                     if (player.healthHaver != null) player.healthHaver.IsVulnerable = true;
                 }

@@ -218,8 +218,17 @@ namespace EtgMultiplayer
         private static readonly FieldInfo BreakableShieldOwnerField =
             AccessTools.Field(typeof(BreakableShieldController), "ownerPlayer");
         [ThreadStatic] private static int clientAuthoritativeBulletClearDepth;
-        private static FieldInfo blinkBulletClearOwnerField;
-        private static bool blinkBulletClearOwnerFieldSearched;
+        private const int OwnedClientBlinkIteratorCapacity = 64;
+        private static readonly HashSet<object> ownedClientBlinkIterators = new HashSet<object>();
+
+        private sealed class BleedCarrierEntry
+        {
+            public Projectile projectile;
+            public float expiresAt;
+        }
+        private readonly Dictionary<int, BleedCarrierEntry> clientBleedCarriers =
+            new Dictionary<int, BleedCarrierEntry>();
+        private readonly List<int> clientBleedCarrierExpiredScratch = new List<int>();
 
         private sealed class ClientBulletContactState
         {
@@ -1525,11 +1534,14 @@ namespace EtgMultiplayer
                 new Type[] { typeof(Vector2), typeof(float), typeof(float) });
             if (blinkBulletClear != null)
             {
+                harmony.Patch(blinkBulletClear,
+                    postfix: new HarmonyMethod(hooks, "ClientBlinkBulletClearStartPostfix"));
                 MethodInfo blinkMoveNext = AccessTools.EnumeratorMoveNext(blinkBulletClear);
                 if (blinkMoveNext != null)
                 {
                     harmony.Patch(blinkMoveNext,
                         prefix: new HarmonyMethod(hooks, "ClientBlinkBulletClearPrefix"),
+                        postfix: new HarmonyMethod(hooks, "ClientBlinkBulletClearPostfix"),
                         finalizer: new HarmonyMethod(hooks, "ClientBulletClearScopeFinalizer"));
                 }
             }
@@ -2467,6 +2479,27 @@ namespace EtgMultiplayer
 
         private void TickMasteryAndHiddenFloor()
         {
+            if (clientBleedCarriers.Count > 0)
+            {
+                float now = Time.unscaledTime;
+                clientBleedCarrierExpiredScratch.Clear();
+                foreach (KeyValuePair<int, BleedCarrierEntry> pair in clientBleedCarriers)
+                {
+                    if (pair.Value == null || pair.Value.projectile == null || now >= pair.Value.expiresAt)
+                        clientBleedCarrierExpiredScratch.Add(pair.Key);
+                }
+                for (int i = 0; i < clientBleedCarrierExpiredScratch.Count; i++)
+                {
+                    int expiredSlot = clientBleedCarrierExpiredScratch[i];
+                    BleedCarrierEntry entry;
+                    if (clientBleedCarriers.TryGetValue(expiredSlot, out entry))
+                    {
+                        if (entry != null && entry.projectile != null && entry.projectile.gameObject != null)
+                            UnityEngine.Object.Destroy(entry.projectile.gameObject);
+                        clientBleedCarriers.Remove(expiredSlot);
+                    }
+                }
+            }
             if (!hosting || !sessionStarted || IsClient) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.IsFoyer || gm.IsLoadingLevel || gm.Dungeon == null || gm.Dungeon.data == null) return;
@@ -3157,6 +3190,11 @@ namespace EtgMultiplayer
 
         private void ClearMasteryAndHiddenFloorState()
         {
+            ownedClientBlinkIterators.Clear();
+            foreach (BleedCarrierEntry entry in clientBleedCarriers.Values)
+                if (entry != null && entry.projectile != null && entry.projectile.gameObject != null)
+                    UnityEngine.Object.Destroy(entry.projectile.gameObject);
+            clientBleedCarriers.Clear();
             ClearMasteryTemplates();
             localMasteryCreditedFloors.Clear();
             localForgeClearCreditedFloors.Clear();
@@ -11531,12 +11569,19 @@ namespace EtgMultiplayer
                     if (sourceProj == null && GameManager.HasInstance && GameManager.Instance != null
                         && GameManager.Instance.PrimaryPlayer != null)
                     {
-                        GameObject carrierGo = new GameObject("EtgMpClientBleedCarrier");
-                        carrierGo.SetActive(false);
-                        Projectile carrier = carrierGo.AddComponent<Projectile>();
-                        carrier.Owner = GameManager.Instance.PrimaryPlayer;
-                        UnityEngine.Object.Destroy(carrierGo, 8f);
-                        sourceProj = carrier;
+                        BleedCarrierEntry entry;
+                        if (!__instance.clientBleedCarriers.TryGetValue(slot, out entry)
+                            || entry == null || entry.projectile == null)
+                        {
+                            GameObject carrierGo = new GameObject("EtgMpClientBleedCarrier_" + slot);
+                            carrierGo.SetActive(false);
+                            Projectile carrier = carrierGo.AddComponent<Projectile>();
+                            entry = new BleedCarrierEntry { projectile = carrier };
+                            __instance.clientBleedCarriers[slot] = entry;
+                        }
+                        entry.projectile.Owner = GameManager.Instance.PrimaryPlayer;
+                        entry.expiresAt = Time.unscaledTime + 1.5f;
+                        sourceProj = entry.projectile;
                     }
                 }
                 state.actor.ApplyEffect(effect, 1f, sourceProj);
@@ -12221,34 +12266,35 @@ namespace EtgMultiplayer
             }
         }
 
+        private static void ClientBlinkBulletClearStartPostfix(PlayerController __instance, System.Collections.IEnumerator __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __result == null) return;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (primary == null || __instance != primary) return;
+            if (ownedClientBlinkIterators.Count >= OwnedClientBlinkIteratorCapacity)
+                ownedClientBlinkIterators.Clear();
+            ownedClientBlinkIterators.Add(__result);
+        }
+
         private static void ClientBlinkBulletClearPrefix(object __instance, ref bool __state)
         {
             __state = false;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
-            if (!blinkBulletClearOwnerFieldSearched)
-            {
-                blinkBulletClearOwnerFieldSearched = true;
-                FieldInfo[] fields = __instance.GetType().GetFields(
-                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                for (int i = 0; i < fields.Length; i++)
-                {
-                    if (fields[i].FieldType == typeof(PlayerController))
-                    {
-                        blinkBulletClearOwnerField = fields[i];
-                        break;
-                    }
-                }
-            }
-            PlayerController owner = blinkBulletClearOwnerField != null
-                ? blinkBulletClearOwnerField.GetValue(__instance) as PlayerController : null;
-            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            bool owned = ownedClientBlinkIterators.Contains(__instance);
             if (MasteryHiddenFloorRules.ShouldScopeClientBlinkBulletClear(
-                plugin.IsClient, plugin.sessionStarted, primary != null && owner == primary))
+                plugin.IsClient, plugin.sessionStarted, owned))
             {
                 clientAuthoritativeBulletClearDepth++;
                 __state = true;
             }
+        }
+
+        private static void ClientBlinkBulletClearPostfix(object __instance, bool __result)
+        {
+            if (!__result && __instance != null)
+                ownedClientBlinkIterators.Remove(__instance);
         }
 
         private static void ClientExplosionBulletDeletionPrefix(ref bool __state)

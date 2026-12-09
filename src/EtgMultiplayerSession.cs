@@ -404,17 +404,10 @@ namespace EtgMultiplayer
             if (!peers.TryGetValue(from, out peer))
             {
                 if (!hosting || sessionStarted) return;
-                if (peers.Count >= MaxPeers)
-                {
-                    sessionFullRejections++;
-                    SendTo(BuildPacket(MsgReject, 0, Vector3.zero, 1), from);
-                    return;
-                }
-                peer = new Peer();
-                peer.handle = from;
-                peers[from] = peer;
-                created = true;
-                LogBoth("Player pinged us: " + from + " (session OPEN)");
+                // Unhandshaked player packets arriving before MsgHello (or out-of-order UDP)
+                // must be dropped silently instead of creating unverified peers or sending
+                // fatal MsgReject(RejectReasonContentManifest) packets.
+                return;
             }
             peer.lastRx = 0f;
             sinceLastRx = 0f;
@@ -1140,8 +1133,8 @@ namespace EtgMultiplayer
             participants.Clear();
             pendingEnemyHits.Clear();
             hitHistories.Clear();
-            ClearRemotePlayers();
             ClearGhosts();
+            ClearRemotePlayers();
             mySlot = 0;
             lastSentIdentity = 255;
             hasRosterRevision = false;
@@ -1149,6 +1142,8 @@ namespace EtgMultiplayer
             ClearPingSnapshot();
             peerAnnounceTimer = 0f;
         }
+
+        partial void ReleaseDrillRoomsOnDisconnect();
 
         private void ClearRemotePlayers()
         {
@@ -1195,6 +1190,7 @@ namespace EtgMultiplayer
             {
                 if (gunSoulReset != null) BeginGunSoulWorldRecovery();
                 pendingDrillRoomEvents.Clear();
+                ReleaseDrillRoomsOnDisconnect();
                 ClearBossAssemblies();
                 ClearPastScene();
                 CancelLocalClone();
@@ -1203,8 +1199,8 @@ namespace EtgMultiplayer
                 ClearCoopPastDuel();
                 ClearSuperhotClock();
                 foreach (int slot in new List<int>(remotePlayers.Keys)) RemoveDoctorParticipant(slot);
-                ClearRemotePlayers();
                 ClearGhosts();
+                ClearRemotePlayers();
                 ResetMidRunJoinState();
                 ResetMapTeleportPending();
                 mySlot = 0;
