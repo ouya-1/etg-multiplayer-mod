@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-09 v0.394.0 正式发行
+
+- 覆盖自 `v0.393.0` 起合入的 **PR #2253**（针对玩家实机联机反馈的 6 项问题修复：Bug #1A 客机地面火毒归零收敛不再永远不消、Bug #1B 联机大厅「开始游戏」上方新增房主可控开关 `[√] 友方火毒伤害`（默认开启，关闭后队友火毒不再误伤自己人）、Bug #2 1.5 层壁炉开关在客机未进壁炉房时同步唤醒并打开隐藏入口、Bugs #3 & #4 原版 `OverrideAnimationLibrary` 三类变身（老鼠套/鸬鹚套/收获日面具）双向完整同步、Bug #5 枪龙头骨客机重放禁重复掉落只掉 1 个黑曜石子弹壳、Bug #6 正常通关解散房间/退回主菜单自动清理残留联机中途存档）。产品 `0.394.0` / `compat=394` / `wire=255`（**协议升级不再与 `v0.393.x` 及更早版本互通**）；tag `v0.394.0` 固定 `e79a4a056e70053784e1ac7810395cb9168cee35`，[大白话发布说明](RELEASE-v0.394.0.md)。
+- 依据 `v0.393.0` 整包并沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,244,288` B，SHA256 `873E47BE532705A6C0C7145E77714E943DC3111391E46DB87021B46C866A459D`）；`check_harmony_contracts`（379 组补丁 0 错 0 警告）、11 组离线回归单测与隔离双端无头 `EtG.exe` 实机联机验证 12/12 项（双端日志 0 报错、`RESIDUAL_ETG=0`）全部通过，未部署至本地插件目录；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=63` 上传 asset 161（`EtG-Multiplayer-v0.394.0.zip`，`3,159,794` B，SHA256 `9AD9B53AB1D4EB21B1AC23575BA52044020A9E7EE92A73408DA682718F2F04B9`）、asset 162（`EtG-Multiplayer-v0.394.0-full-20261209.zip`，`3,755,568` B，SHA256 `26D8DEB2DFE22B9469B2CF5CF26FEB8B2DB06D76FAA57F101526A5988809B568`）与 asset 163（`ouya_1-EtgMultiplayerMod-0.394.0.zip`，`3,288,383` B，SHA256 `534F44421EAD42CFA7BCA7871F0331EA64CA85AB66D7D3BD0C9EE60786741DB7`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=475418426`，脱敏提交 `ea49c77a`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.394.0`（`is_active=true`）。
+
 ## 2026-12-09 v0.393.0 正式发行
 
 - 覆盖自 `v0.392.15` 起合入的 **PR #2252**（全仓深度审计确认的 28 项 P0–P3 联机缺陷修复 + 4 项落地后对抗 Diff 审查收口：断线重连保留资源鼠钥匙与香料层数、切层/生成超时放宽至 30 秒、重连/切层状态补发与 Steam 跨游戏房间过滤、中途加入幽灵复活与 Boss 复活中断修复、幽灵小地图/镜头/音乐清理、神龛预约退还/香料单调递增/电梯日志限流，以及第三方 Mod 自定义楼层保护与冷加载抢占检测）。产品 `0.393.0` / `compat=393` / `wire=255`（**协议升级不再与 `v0.392.x` 及更早版本互通**）；tag `v0.393.0` 固定 `ea1e4f92e9b99e768bc574b74560e55556db2931`，[大白话发布说明](RELEASE-v0.393.0.md)。
