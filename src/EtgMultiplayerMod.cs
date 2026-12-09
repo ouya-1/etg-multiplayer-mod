@@ -147,7 +147,7 @@ namespace EtgMultiplayer
         // 0.392.13 = #2244（PR #2245 彻底关闭联机复活宝箱，队友倒地后统一由长按救援、击杀 Boss 复活与切层复活承担，不再把普通宝箱变成复活宝箱），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件与 test_version_badge 验证。
         // 0.392.14 = 三轮静态+实机对抗审查确认的 25 项深层缺陷修复（11 项 P1 + 14 项 P2：闪烁消弹/吊灯机关/主机幽灵态切层门控/未握手包静默丢弃/Steam 主机离房与重连守卫/拾取回退清理/复活协程恢复/钻头房断连释放/诅咒版本单调递增/英雄献祭暂停守卫/迷你锁与原版锁同步/老鼠光束多目标与怪物穿墙视线/盾徽传送幽灵拦截/影分身与幽灵清理/高频热路径零分配与缓存加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线套件与隔离实机 EtG.exe 12/12 PASS 验证。
         // 0.392.15 = #2246（PR #2247 恢复房主权威资源鼠偷取、资源鼠戒指团队每层 1 次换货与客机动画/纸条同步）+ #2248（PR #2249 客机同步累加被老鼠偷取次数以支持前 5 张老鼠纸条解锁）+ #2250（PR #2251 修复客机嘲讽纸条预制体提取导致纸条不落地），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线线协议与版本徽章单测、以及双端隔离实机验证（S1+S2+S3 100% PASS）。
-        public const string PluginVersion = "0.393.0";
+        public const string PluginVersion = "0.394.0";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -600,6 +600,7 @@ namespace EtgMultiplayer
             public bool remoteMetalSkin;
             public bool remotePetting;
             public bool remoteHollow;
+            public byte remoteOverrideAnimKind;
             public byte remoteCorpseFlags;
             public int remoteCorpseDeaths = -1;
             public int remoteCorpseFloor = -1;
@@ -6907,6 +6908,7 @@ namespace EtgMultiplayer
             public tk2dSpriteAnimation altLibrary;
             public tk2dSpriteAnimation shipCorpseLibrary;
             public bool altApplied;
+            public byte overrideApplied;
             public byte character;
         }
 
@@ -7483,7 +7485,8 @@ namespace EtgMultiplayer
                     poseClip = named != null && common != anim.Library ? anim.GetClipByName(named.name) : named;
                     localFallback = poseClip == null;
                 }
-                else if (CompatShadowCharacter.IsCustomIdentity(p.charIdentity))
+                else if (CompatShadowCharacter.IsCustomIdentity(p.charIdentity)
+                    && p.remoteOverrideAnimKind == OverrideAnimNone)
                 {
                     // An older native pose can outlive its announced body in the playout history.
                     // Its private library index says nothing about the new custom body's action.
@@ -7653,19 +7656,37 @@ namespace EtgMultiplayer
             if (!ghostCostumes.TryGetValue(p.assignedSlot, out costume)) return;
             bool alternate = (p.presClipFlags & FlagPilotPose) != 0
                 ? (p.presClipFlags & FlagAltCostume) != 0 : p.remoteAltCostume;
-            if (costume.altApplied == alternate) return;
-            tk2dSpriteAnimation target = alternate ? costume.altLibrary : costume.baseLibrary;
-            if (alternate && costume.altLibrary == null)
+            byte overrideKind = p.remoteOverrideAnimKind;
+            tk2dSpriteAnimation overrideLib = ResolveOverrideAnimationLibrary(overrideKind);
+            if (overrideKind != OverrideAnimNone && overrideLib == null)
             {
                 costumeMissing++;
                 return;
             }
-            if (target == null || anim.Library == target) return;
+            tk2dSpriteAnimation target = overrideLib != null
+                ? overrideLib
+                : (alternate ? costume.altLibrary : costume.baseLibrary);
+            if (overrideLib == null && alternate && costume.altLibrary == null)
+            {
+                costumeMissing++;
+                return;
+            }
+            if (costume.overrideApplied == overrideKind
+                && (overrideLib != null || costume.altApplied == alternate)
+                && anim.Library == target)
+                return;
+            if (target == null || anim.Library == target)
+            {
+                costume.overrideApplied = overrideKind;
+                costume.altApplied = alternate;
+                return;
+            }
             try
             {
                 anim.Library = target;
                 anim.StopAndResetFrame();
                 if (anim.CurrentClip != null) anim.Play(anim.CurrentClip.name);
+                costume.overrideApplied = overrideKind;
                 costume.altApplied = alternate;
                 costumeSwaps++;
                 // The clip index in the pose belongs to the shooter's current library, so the clip
@@ -9458,7 +9479,8 @@ namespace EtgMultiplayer
                         PlayerController pc = GameManager.Instance.PrimaryPlayer;
                         int character = (int)pc.characterIdentity;
                         if ((uint)character <= MaxLobbyCharacterIdentity) ident = (byte)character;
-                        bool pilotPose = CompatShadowCharacter.IsCustomIdentity(character) && !GhostWantsShip();
+                        bool pilotPose = CompatShadowCharacter.IsCustomIdentity(character) && !GhostWantsShip()
+                            && pc.OverrideAnimationLibrary == null;
                         if (pilotPose)
                         {
                             flags |= FlagPilotPose;

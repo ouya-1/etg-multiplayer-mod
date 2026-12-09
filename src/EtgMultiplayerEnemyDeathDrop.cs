@@ -725,6 +725,19 @@ namespace EtgMultiplayer
                     return false;
                 }
                 spawned = SpawnManager.SpawnDebris(bone, position, Quaternion.identity);
+                if (spawned != null)
+                {
+                    MajorBreakable[] breakables = spawned.GetComponentsInChildren<MajorBreakable>(true);
+                    if (breakables != null)
+                    {
+                        for (int b = 0; b < breakables.Length; b++)
+                        {
+                            if (breakables[b] == null) continue;
+                            breakables[b].SpawnItemOnBreak = false;
+                            breakables[b].ItemIdToSpawnOnBreak = -1;
+                        }
+                    }
+                }
             }
             else
             {

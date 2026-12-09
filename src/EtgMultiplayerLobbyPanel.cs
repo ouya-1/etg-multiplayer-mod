@@ -45,6 +45,7 @@ namespace EtgMultiplayer
         private dfLabel[] steamBoardChipText;
         private dfLabel teamRoomNotice;
         private dfButton networkMidRunJoinButton;
+        private dfButton networkFriendlyGoopButton;
         private dfButton networkLanCopyButton;
         private dfButton networkLanSwitchButton;
         private float lanCopyFeedbackUntil;
@@ -153,6 +154,16 @@ namespace EtgMultiplayer
             });
             networkMidRunJoinButton.Text = MenuText("MID-RUN JOIN", "允许中途加入");
             networkMidRunJoinButton.IsVisible = false;
+            if (networkFriendlyGoopButton == null)
+            {
+                networkFriendlyGoopButton = CreateNetworkMenuButton("EtgmFriendlyGoop", 112f, delegate
+                {
+                    if (networkMenuView != NetworkMenuView.Steam || !TeamRoomOpen()) return;
+                    ToggleFriendlyGoopDamageRule();
+                });
+                networkFriendlyGoopButton.Text = MenuText("FRIENDLY GOOP DMG", "友方火毒伤害");
+                networkFriendlyGoopButton.IsVisible = false;
+            }
         }
 
         private void HideSteamBoardControls()
@@ -161,6 +172,7 @@ namespace EtgMultiplayer
             if (networkMidRunJoinButton != null && networkMenuView != NetworkMenuView.SteamCreate
                 && networkMenuView != NetworkMenuView.Choose)
                 networkMidRunJoinButton.IsVisible = false;
+            if (networkFriendlyGoopButton != null) networkFriendlyGoopButton.IsVisible = false;
             if (networkLanCopyButton != null) networkLanCopyButton.IsVisible = false;
             if (networkLanSwitchButton != null) networkLanSwitchButton.IsVisible = false;
             steamBoardUsingFallback = false;
@@ -223,6 +235,16 @@ namespace EtgMultiplayer
                 networkMidRunJoinButton.IsVisible = showMidRun;
                 networkMidRunJoinButton.IsEnabled = showMidRun && !teamEntryCommitted;
                 networkMidRunJoinButton.Text = MenuText("MID-RUN JOIN", "允许中途加入");
+            }
+            if (networkFriendlyGoopButton != null)
+            {
+                bool canEditGoop = !IsClient && (hosting || SteamIsHostSide()) && !teamEntryCommitted;
+                bool friendlyGoopOn = FoyerLobbyRules.FriendlyGoopDamageAllowed(lobbyRules);
+                networkFriendlyGoopButton.IsVisible = true;
+                networkFriendlyGoopButton.IsEnabled = canEditGoop;
+                networkFriendlyGoopButton.Text = friendlyGoopOn
+                    ? MenuText("[x] FRIENDLY GOOP DMG", "[√] 友方火毒伤害")
+                    : MenuText("[ ] FRIENDLY GOOP DMG", "[ ] 友方火毒伤害");
             }
             // 状态行每帧跟着名单走（成员进出/假人开关都会改变人数，切页时只刷一次不够）。
             if (networkSteamStatus != null) networkSteamStatus.Text = BoardSubtitle();
@@ -310,6 +332,14 @@ namespace EtgMultiplayer
             {
                 LobbyPlace(networkSteamCopyButton, 36, h - 66, 190, 48, s);
                 LobbyPlace(networkSteamHostButton, 244, h - 66, 250, 48, s);
+            }
+            if (networkFriendlyGoopButton != null && networkFriendlyGoopButton.IsVisible)
+            {
+                LobbyPlace(networkFriendlyGoopButton, w - 324, h - 122, 288, 44, s);
+                networkFriendlyGoopButton.Text = MenuText("FRIENDLY GOOP DMG", "友方火毒伤害");
+                LobbyButtonIcon(networkFriendlyGoopButton,
+                    FoyerLobbyRules.FriendlyGoopDamageAllowed(lobbyRules) ? "browser_check_on" : "browser_check_off",
+                    true, false);
             }
             LobbyPlace(networkSteamStartButton, w - 324, h - 66, 288, 48, s);
             LobbyPlace(networkSteamJoinButton, w - 366, LobbyTopActionY(LobbyScreenScale(s, screen.y, Screen.height)),

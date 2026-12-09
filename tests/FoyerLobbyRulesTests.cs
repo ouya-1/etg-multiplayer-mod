@@ -99,7 +99,14 @@ internal static class FoyerLobbyRulesTests
         Check(!FoyerLobbyRules.SameCharacterAllowed(snapshot[144]), "toggle forbids duplicates");
         Check(FoyerLobbyRules.SameCharacterAllowed(
             FoyerLobbyRules.ToggleSameCharacter(snapshot[144])), "toggle is an involution");
-        snapshot[144] = 0x02;
+        Check(FoyerLobbyRules.FriendlyGoopDamageAllowed(FoyerLobbyRules.DefaultRules),
+            "friendly goop damage enabled by default");
+        snapshot[144] = FoyerLobbyRules.ToggleFriendlyGoopDamage(FoyerLobbyRules.DefaultRules);
+        Check(FoyerLobbyRules.ValidateShape(snapshot, Revision), "friendly goop damage off accepted");
+        Check(!FoyerLobbyRules.FriendlyGoopDamageAllowed(snapshot[144]), "toggle disables friendly goop damage");
+        Check(FoyerLobbyRules.FriendlyGoopDamageAllowed(
+            FoyerLobbyRules.ToggleFriendlyGoopDamage(snapshot[144])), "friendly goop toggle is an involution");
+        snapshot[144] = 0x04;
         Check(!FoyerLobbyRules.ValidateShape(snapshot, Revision), "unknown rule bit refused");
         snapshot[144] = FoyerLobbyRules.ToggleSameCharacter(FoyerLobbyRules.DefaultRules);
         // Hybrid v0.388.1: [145] 为 Steam 起源掩码（须为成员掩码 data[6] 的 4-bit 子集），[146..147] 保留为 0。

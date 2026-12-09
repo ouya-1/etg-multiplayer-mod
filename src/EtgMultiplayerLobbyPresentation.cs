@@ -394,6 +394,9 @@ namespace EtgMultiplayer
             if (button == networkSteamBrowseButton) return browser ? LobbyButtonKind.Quiet : LobbyButtonKind.Primary;
             if (button == networkMidRunJoinButton)
                 return allowMidRunJoin ? LobbyButtonKind.Selected : LobbyButtonKind.Secondary;
+            if (button == networkFriendlyGoopButton)
+                return FoyerLobbyRules.FriendlyGoopDamageAllowed(lobbyRules)
+                    ? LobbyButtonKind.Selected : LobbyButtonKind.Secondary;
             if (button == browserPrevious || button == browserNext || button == networkSteamCopyButton
                 || button == networkLanCopyButton
                 || button == networkLanSwitchButton

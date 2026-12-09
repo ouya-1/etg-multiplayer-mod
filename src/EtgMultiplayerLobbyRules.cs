@@ -16,7 +16,9 @@ namespace EtgMultiplayer
         // 设计 §5.1/§5.2：房间规则由房主编辑、作为权威共享状态随快照下发。
         // 首版只有一条可编辑规则：同角色策略（默认允许，与首版原有行为一致）。
         public const byte RuleSameCharacter = 0x01;
-        public const byte DefaultRules = RuleSameCharacter;
+        public const byte RuleFriendlyGoopDamage = 0x02;
+        public const byte KnownRulesMask = RuleSameCharacter | RuleFriendlyGoopDamage;
+        public const byte DefaultRules = RuleSameCharacter | RuleFriendlyGoopDamage;
 
         public static bool SameCharacterAllowed(byte rules)
         {
@@ -28,9 +30,19 @@ namespace EtgMultiplayer
             return (byte)(rules ^ RuleSameCharacter);
         }
 
+        public static bool FriendlyGoopDamageAllowed(byte rules)
+        {
+            return (rules & RuleFriendlyGoopDamage) != 0;
+        }
+
+        public static byte ToggleFriendlyGoopDamage(byte rules)
+        {
+            return (byte)(rules ^ RuleFriendlyGoopDamage);
+        }
+
         public static bool RulesValid(byte rules)
         {
-            return (rules & ~RuleSameCharacter) == 0;
+            return (rules & ~KnownRulesMask) == 0;
         }
 
         // 同角色策略的权威判据：`characterOfSlot[slot]` 是"角色 ID + 1"（0 = 未知/空位）。
