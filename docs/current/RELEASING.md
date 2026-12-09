@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-09 v0.393.0正式发行
+
+- 覆盖自 `v0.392.15` 起合入的 **PR #2252**（全仓深度审计 28 项 P0–P3 缺陷修复 + 4 项对抗审查收口，断线重连保留资源鼠钥匙与香料层数、切层加载超时放宽至 30 秒等）。兼容代升级至 **393 / wire255**（不再与 `v0.392.x` 互通），tag `v0.393.0` 固定 `ea1e4f92e9b99e768bc574b74560e55556db2931`。[发布说明（大白话版）](RELEASE-v0.393.0.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,234,560` B，SHA256 `A044AEA98B839B613FDCCA0E703E197168FC30B4988FB928AD7F9FE7FDF01AED`）；`check_harmony_contracts`（379 组补丁 0 错 0 警告）、8 组核心离线回归套件与隔离双端无头 `EtG.exe` 第一层实机战斗回归 PASS，未部署至本地插件目录；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=62` 上传 asset 158（`EtG-Multiplayer-v0.393.0.zip`，`3,156,054` B，SHA256 `C2BF140E1EA61E5DED66738A5DE6258904F5BB840B2E996DC48D697839DC32C7`）、asset 159（`EtG-Multiplayer-v0.393.0-full-20261209.zip`，`3,751,828` B，SHA256 `4E8ECB5AF434928BEF5480922A5E3D6EDDBE8F006E810E6612FE2BFBCA7C4087`）与 asset 160（`ouya_1-EtgMultiplayerMod-0.393.0.zip`，`3,284,606` B，SHA256 `198113B8E145632172774066E66C1C15FC4494BF9F92D5E9CF91853A16FA2493`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=475216970`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.393.0`（`is_active=true`）。
+
 ## 2026-12-09 v0.392.15正式发行
 
 - 覆盖自 `v0.392.14` 起合入的 **#2246**（PR #2247 恢复联机资源鼠偷取与资源鼠戒指团队换货）、**#2248**（PR #2249 客机累加 `ITEMS_TAKEN_BY_RAT` 统计）与 **#2250**（PR #2251 修复客机嘲讽 `NoteDoer` 预制体提取）。兼容代保持 **392 / wire255**（与 `v0.392.0`～`v0.392.14` 互通），tag `v0.392.15` 固定 `80b3013ee9c77df86c1ee24c9bcd58060a1ea704`。[发布说明（大白话版）](RELEASE-v0.392.15.md)。
