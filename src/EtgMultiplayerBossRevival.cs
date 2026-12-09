@@ -14,6 +14,7 @@ namespace EtgMultiplayer
         private PlayerController bossRevivingPlayer;
         private IEnumerator bossRevival;
         private IEnumerator bossNativeRevival;
+        private bool bossRevivalAborted;
 
         private bool ProcessBossRoomRevival(RoomHandler room, bool commit)
         {
@@ -246,6 +247,7 @@ namespace EtgMultiplayer
 
         private IEnumerator RunBossRevival(PlayerController player)
         {
+            bossRevivalAborted = false;
             try
             {
                 RecoverCoopPitFall(player);
@@ -280,7 +282,7 @@ namespace EtgMultiplayer
                     player.ClearDeadFlags();
                     if (player.healthHaver != null) player.healthHaver.IsVulnerable = true;
                 }
-                if (localDowned || (player != null && player.IsGhost))
+                if (!bossRevivalAborted && (localDowned || (player != null && player.IsGhost)))
                 {
                     RestoreCoopPlayer(false);
                 }
@@ -291,6 +293,7 @@ namespace EtgMultiplayer
         {
             IEnumerator routine = bossRevival;
             if (routine == null) return;
+            bossRevivalAborted = true;
             try
             {
                 StopCoroutine(routine);
@@ -299,6 +302,7 @@ namespace EtgMultiplayer
             }
             finally
             {
+                bossRevivalAborted = false;
                 bossRevival = null;
                 bossNativeRevival = null;
                 bossRevivingPlayer = null;

@@ -600,6 +600,8 @@ namespace EtgMultiplayer
                     LogBoth("SEQUENTIAL-PAST: queued past s" + next.slot + " (" + next.scene
                         + ") became ineligible during transition; advancing or falling back to victory.");
                     ClearSequentialPastTransitionOverlay();
+                    if (sessionStarted && !IsClient && hosting)
+                        PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.SequentialTransition, Id = 20, Visible = false }, true);
                     retryNextOrSettle = true;
                     yield break;
                 }
@@ -622,7 +624,10 @@ namespace EtgMultiplayer
                 if (retryNextOrSettle && sessionStarted && !IsClient && hosting)
                 {
                     if (!TryAdvanceToNextQueuedPast())
+                    {
+                        PublishHostVictoryOutcome();
                         RequestVictorySettlement(2, false);
+                    }
                 }
             }
         }
