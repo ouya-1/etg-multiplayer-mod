@@ -162,7 +162,7 @@ namespace EtgMultiplayer
                     projectile.collidesWithPlayer = observation.PlayerCollision;
                     projectile.collidesWithEnemies = observation.EnemyCollision;
                     projectile.collidesWithProjectiles = observation.ProjectileCollision;
-                    projectile.IsBlackBullet = observation.Black;
+                    SetProjectileBlackBullet(projectile, observation.Black);
                     reflectionReplicaAuthorityReasserted++;
                 }
                 return;
@@ -186,7 +186,7 @@ namespace EtgMultiplayer
                     projectile.collidesWithPlayer = observation.PlayerCollision;
                     projectile.collidesWithEnemies = observation.EnemyCollision;
                     projectile.collidesWithProjectiles = observation.ProjectileCollision;
-                    projectile.IsBlackBullet = observation.Black;
+                    SetProjectileBlackBullet(projectile, observation.Black);
                     state.reflectionMotionRestored = true;
                     reflectionReplicaMotionRestored++;
                 }

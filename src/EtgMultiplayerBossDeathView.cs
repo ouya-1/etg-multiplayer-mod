@@ -157,8 +157,7 @@ namespace EtgMultiplayer
         {
             SetBossDeathViewLocked(false);
             // A loading fade or a newer local camera owner must not be overwritten on cleanup.
-            bool noOtherBossOwner = !clientBossIntro && !bossCameraLeaseApplied && !bossHostManualCamera
-                && (!GameManager.HasInstance || !GameManager.Instance.IsPaused);
+            bool noOtherBossOwner = !clientBossIntro && !bossCameraLeaseApplied && !bossHostManualCamera;
             bool owned = bossDeathCamera != null && bossDeathCamera.ManualControl
                 && (bossDeathCamera.OverridePosition == bossDeathAppliedPosition || noOtherBossOwner);
             if (owned)

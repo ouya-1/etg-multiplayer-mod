@@ -47,6 +47,12 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, TreadnaughtOwner> treadnaughtOwners = new Dictionary<int, TreadnaughtOwner>();
         private readonly Dictionary<int, TreadnaughtView> treadnaughtViews = new Dictionary<int, TreadnaughtView>();
         private readonly List<int> treadnaughtIds = new List<int>();
+        private readonly Dictionary<ulong, TreadnaughtParticle> treadnaughtLocalParticles = new Dictionary<ulong, TreadnaughtParticle>();
+        private readonly List<TreadnaughtPresentationWire.Particle> treadnaughtLocalParts = new List<TreadnaughtPresentationWire.Particle>();
+        private readonly Dictionary<uint, tk2dSprite> treadnaughtSpriteSources = new Dictionary<uint, tk2dSprite>();
+        private readonly Dictionary<uint, tk2dSpriteCollectionData> treadnaughtSpriteCollections = new Dictionary<uint, tk2dSpriteCollectionData>();
+        private readonly Dictionary<uint, Material> treadnaughtSpriteMaterials = new Dictionary<uint, Material>();
+        private readonly List<uint> treadnaughtStaleSpriteKeys = new List<uint>();
         private readonly TreadnaughtPresentationWire.Replay treadnaughtReplay = new TreadnaughtPresentationWire.Replay();
         private static readonly FieldInfo TreadnaughtExhaust = AccessTools.Field(typeof(TankTreaderController), "m_exhaustParticleSystems");
         private object treadnaughtGeneration = new object();
@@ -419,6 +425,14 @@ namespace EtgMultiplayer
                 treadnaughtViews[frame.Enemy] = new TreadnaughtView { actor = state.actor, floor = state.floor, generation = treadnaughtGeneration };
             }
         }
+        private static bool TreadnaughtMapContains(List<TreadnaughtParticle> map, ParticleSystem system)
+        {
+            for (int i = 0; i < map.Count; i++)
+            {
+                if (map[i].system == system) return true;
+            }
+            return false;
+        }
         private bool DrawTreadnaught(int id, TreadnaughtView view, TreadnaughtPresentationWire.Frame frame)
         {
             TankTreaderController controller = view.actor.GetComponent<TankTreaderController>();
@@ -430,7 +444,7 @@ namespace EtgMultiplayer
             for (int i = view.particles.Count - 1; i >= 0; i--)
             {
                 ParticleSystem previous = view.particles[i];
-                if (previous != null && map.Exists(delegate(TreadnaughtParticle item) { return item.system == previous; })) continue;
+                if (previous != null && TreadnaughtMapContains(map, previous)) continue;
                 if (previous != null)
                 {
                     ParticleSystem.EmissionModule emission = previous.emission; emission.enabled = false;
@@ -444,38 +458,38 @@ namespace EtgMultiplayer
                 if (!view.particles.Contains(item.system)) view.particles.Add(item.system);
             if (map.Count != frame.PathCount)
             { HideTreadnaught(view); TreadnaughtRejected("client-particle-count"); return false; }
-            var local = new Dictionary<ulong, TreadnaughtParticle>();
-            var localParts = new List<TreadnaughtPresentationWire.Particle>();
+            treadnaughtLocalParticles.Clear();
+            treadnaughtLocalParts.Clear();
             foreach (TreadnaughtParticle item in map)
-            { local[((ulong)item.part.Path << 16) | item.part.Component] = item; localParts.Add(item.part); }
-            if (TreadnaughtPresentationWire.PathsHash(localParts.ToArray()) != frame.PathHash)
+            { treadnaughtLocalParticles[((ulong)item.part.Path << 16) | item.part.Component] = item; treadnaughtLocalParts.Add(item.part); }
+            if (TreadnaughtPresentationWire.PathsHash(treadnaughtLocalParts.ToArray()) != frame.PathHash)
             { HideTreadnaught(view); TreadnaughtRejected("client-path-hash"); return false; }
             foreach (TreadnaughtPresentationWire.Particle part in frame.Particles)
             {
                 TreadnaughtParticle item;
-                if (!local.TryGetValue(((ulong)part.Path << 16) | part.Component, out item) || item.part.Resource != part.Resource
+                if (!treadnaughtLocalParticles.TryGetValue(((ulong)part.Path << 16) | part.Component, out item) || item.part.Resource != part.Resource
                     || ((part.Flags & TreadnaughtPresentationWire.Active) != 0 && !item.system.gameObject.activeInHierarchy))
                 { HideTreadnaught(view); TreadnaughtRejected("client-particle-resource"); return false; }
             }
-            var sources = new Dictionary<uint, tk2dSprite>();
-            var collections = new Dictionary<uint, tk2dSpriteCollectionData>();
-            var materials = new Dictionary<uint, Material>();
+            treadnaughtSpriteSources.Clear();
+            treadnaughtSpriteCollections.Clear();
+            treadnaughtSpriteMaterials.Clear();
             foreach (TreadnaughtPresentationWire.Sprite part in frame.Sprites)
             {
                 tk2dSprite source; tk2dSpriteCollectionData collection; Material material;
                 if (!TreadnaughtResolveSprite(controller, part, out source, out collection, out material))
                 { HideTreadnaught(view); TreadnaughtRejected("client-sprite-resource"); return false; }
-                sources[part.Id] = source; collections[part.Id] = collection; materials[part.Id] = material;
+                treadnaughtSpriteSources[part.Id] = source; treadnaughtSpriteCollections[part.Id] = collection; treadnaughtSpriteMaterials[part.Id] = material;
             }
             // Validate the entire snapshot before touching any view. On a rejected
             // resource, stop even previously managed emitters, never partially draw.
             foreach (ParticleSystem previous in view.particles)
-                if (previous != null && !map.Exists(delegate(TreadnaughtParticle item) { return item.system == previous; }))
+                if (previous != null && !TreadnaughtMapContains(map, previous))
                 { ParticleSystem.EmissionModule emission = previous.emission; emission.enabled = false; previous.GetComponent<Renderer>().enabled = false; }
             view.particles.Clear();
             foreach (TreadnaughtPresentationWire.Particle part in frame.Particles)
             {
-                ParticleSystem system = local[((ulong)part.Path << 16) | part.Component].system;
+                ParticleSystem system = treadnaughtLocalParticles[((ulong)part.Path << 16) | part.Component].system;
                 bool active = (part.Flags & TreadnaughtPresentationWire.Active) != 0;
                 ParticleSystem.EmissionModule emission = system.emission;
                 emission.enabled = active && (part.Flags & TreadnaughtPresentationWire.Emission) != 0;
@@ -493,11 +507,11 @@ namespace EtgMultiplayer
                     sprite = go.AddComponent<tk2dSprite>();
                     sprite.renderer.enabled = false; view.sprites[part.Id] = sprite;
                 }
-                sprite.SetSprite(collections[part.Id], part.Frame);
+                sprite.SetSprite(treadnaughtSpriteCollections[part.Id], part.Frame);
                 sprite.usesOverrideMaterial = (part.Flags & 8) != 0;
-                sprite.renderer.sharedMaterial = sprite.usesOverrideMaterial ? materials[part.Id] : sprite.CurrentSprite.materialInst;
+                sprite.renderer.sharedMaterial = sprite.usesOverrideMaterial ? treadnaughtSpriteMaterials[part.Id] : sprite.CurrentSprite.materialInst;
                 sprite.gameObject.layer = part.Layer;
-                sprite.ignoresTiltworldDepth = sources[part.Id].ignoresTiltworldDepth;
+                sprite.ignoresTiltworldDepth = treadnaughtSpriteSources[part.Id].ignoresTiltworldDepth;
                 sprite.transform.position = new Vector3(part.X, part.Y, part.Z);
                 sprite.transform.rotation = Quaternion.Euler(0, 0, part.Angle);
                 // PopHatchCR scales the detached flying hatch uniformly, not the pooled pop VFX.
@@ -510,8 +524,16 @@ namespace EtgMultiplayer
                 sprite.UpdateZDepthAttached(part.Z + part.Height, part.Y, sprite.IsPerpendicular);
                 sprite.renderer.enabled = true;
             }
-            foreach (uint key in new List<uint>(view.sprites.Keys))
-                if (!sources.ContainsKey(key)) { DestroyTreadnaughtSprite(view.sprites[key]); view.sprites.Remove(key); view.meshes.Remove(key); }
+            treadnaughtStaleSpriteKeys.Clear();
+            foreach (uint key in view.sprites.Keys)
+                if (!treadnaughtSpriteSources.ContainsKey(key)) treadnaughtStaleSpriteKeys.Add(key);
+            for (int i = 0; i < treadnaughtStaleSpriteKeys.Count; i++)
+            {
+                uint key = treadnaughtStaleSpriteKeys[i];
+                DestroyTreadnaughtSprite(view.sprites[key]);
+                view.sprites.Remove(key);
+                view.meshes.Remove(key);
+            }
             if (view.sequence != frame.Sequence)
             {
                 treadnaughtApply++; treadnaughtParticles += frame.Particles.Length;
@@ -609,6 +631,12 @@ namespace EtgMultiplayer
             foreach (int id in treadnaughtIds) DestroyTreadnaughtView(id);
             foreach (TreadnaughtOwner owner in treadnaughtOwners.Values) owner.sources.Clear();
             treadnaughtOwners.Clear(); treadnaughtReplay.Clear(); treadnaughtGeneration = new object();
+            treadnaughtLocalParticles.Clear();
+            treadnaughtLocalParts.Clear();
+            treadnaughtSpriteSources.Clear();
+            treadnaughtSpriteCollections.Clear();
+            treadnaughtSpriteMaterials.Clear();
+            treadnaughtStaleSpriteKeys.Clear();
             // Keep the monotonic watermark across a transient dummy/session gate.
             // The world envelope already separates worlds; a local Clear must not
             // make same-world peers reject every subsequent low sequence.

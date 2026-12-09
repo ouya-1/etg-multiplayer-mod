@@ -1019,6 +1019,7 @@ namespace EtgMultiplayer
             foreach (int id in new List<int>(bossChildren.Keys)) DropBossChildren(id, true);
             foreach (int id in new List<int>(bossChildrenRetirements.Keys)) DropBossChildren(id, true);
             bossChildrenFrames.Clear();
+            bossChildCollectionKeys.Clear();
             bossChildrenSequence = 0;
         }
     }

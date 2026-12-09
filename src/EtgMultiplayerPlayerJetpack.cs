@@ -40,7 +40,9 @@ namespace EtgMultiplayer
             while (true)
             {
                 yield return endOfFrame;
-                if (sessionStarted && LocalVitalsReady()) SamplePlayerJetpack(GameManager.Instance.PrimaryPlayer);
+                if (sessionStarted && !ClientRecoveryBlocked && GameManager.HasInstance && GameManager.Instance != null
+                    && !GameManager.Instance.IsLoadingLevel)
+                    SamplePlayerJetpack(LocalVitalsReady() ? GameManager.Instance.PrimaryPlayer : null);
             }
         }
 
@@ -48,13 +50,13 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && plugin.sessionStarted && __instance.PickupObjectId == PlayerJetpackWire.ItemId
+                && GameManager.HasInstance && GameManager.Instance != null
                 && user == GameManager.Instance.PrimaryPlayer && plugin.LocalVitalsReady()) plugin.SamplePlayerJetpack(user);
         }
 
         private void SamplePlayerJetpack(PlayerController owner)
         {
-            if (owner == null) return;
-            JetpackItem activeJetpack = FindActiveJetpack(owner);
+            JetpackItem activeJetpack = owner != null ? FindActiveJetpack(owner) : null;
             if (activeJetpack == null && !jetpackSent) return;
             float now = Time.unscaledTime;
             if ((activeJetpack != null) == (jetpackLastInstance != 0) && now < jetpackNextSample) return;

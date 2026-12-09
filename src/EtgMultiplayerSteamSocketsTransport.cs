@@ -1880,10 +1880,16 @@ namespace EtgMultiplayer
             if (record == null || record.Released) return;
             if (!record.CloseIssued)
             {
+                if (reason == DisconnectReason.LocalClose && exports.EgmNet_FlushMessagesOnConnection != null)
+                {
+                    int flushSdk = 0;
+                    exports.EgmNet_FlushMessagesOnConnection(contextToken, record.Native, record.Token, ref flushSdk);
+                }
+                int enableLinger = reason == DisconnectReason.LocalClose ? 1 : 0;
                 // R04（细则 §5.1）：关闭必须走 checked 版本 —— native 先用 token 核对归属，只关**确实是
                 // 我们那条**连接。句柄被 SDK 复用之后，未检查的关闭会误杀别人的连接。
                 int native = exports.EgmNet_CloseConnectionChecked(contextToken, record.Native, record.Token,
-                    EndReasonFor(reason), 0);
+                    EndReasonFor(reason), enableLinger);
                 if (native == (int)EgmNetResult.EGMT_ERR_CONNECTION_MISMATCH)
                 {
                     // native 说这条 token 对不上：记录对应的对象早已不是它，摘掉即可（不是我们的了）。

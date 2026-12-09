@@ -1119,12 +1119,22 @@ namespace EtgMultiplayer
             {
                 return;
             }
-            float floor = __instance.goopDefinition.fadePeriod + BraveTime.DeltaTime + 0.05f;
+            float stepFloor = Mathf.Max(0.25f, BraveTime.DeltaTime * 5f);
+            float floor = __instance.goopDefinition.fadePeriod + stepFloor;
             foreach (DeadlyDeadlyGoopManager.GoopPositionData data in __instance.m_goopedCells.Values)
             {
-                if (data != null && data.remainingLifespan > 0f && data.remainingLifespan < floor)
+                if (data == null) continue;
+                if (data.remainingLifespan > 0f && data.remainingLifespan < floor)
                 {
                     data.remainingLifespan = floor;
+                }
+                if (data.remainingFreezeTimer > 0f && data.remainingFreezeTimer < stepFloor)
+                {
+                    data.remainingFreezeTimer = stepFloor;
+                }
+                if (data.remainingElectrifiedTime > 0f && data.remainingElectrifiedTime < stepFloor)
+                {
+                    data.remainingElectrifiedTime = stepFloor;
                 }
             }
         }

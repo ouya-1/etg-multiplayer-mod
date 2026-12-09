@@ -877,6 +877,8 @@ namespace EtgMultiplayer
             Mono.Cecil.MethodReference branchRef = il.Import(branchCheck);
             Mono.Collections.Generic.Collection<Mono.Cecil.Cil.Instruction> instrs = il.Instrs;
 
+            bool patchedTunnel = false;
+            bool patchedBranch = false;
             for (int i = 0; i + 2 < instrs.Count; i++)
             {
                 Mono.Cecil.Cil.Instruction ins0 = instrs[i];
@@ -896,6 +898,7 @@ namespace EtgMultiplayer
                         ins2.OpCode = ins2.OpCode == Mono.Cecil.Cil.OpCodes.Beq_S
                             ? Mono.Cecil.Cil.OpCodes.Brtrue_S
                             : Mono.Cecil.Cil.OpCodes.Brtrue;
+                        patchedTunnel = true;
                     }
                     else if (ins2.OpCode == Mono.Cecil.Cil.OpCodes.Bne_Un || ins2.OpCode == Mono.Cecil.Cil.OpCodes.Bne_Un_S)
                     {
@@ -906,8 +909,16 @@ namespace EtgMultiplayer
                         ins2.OpCode = ins2.OpCode == Mono.Cecil.Cil.OpCodes.Bne_Un_S
                             ? Mono.Cecil.Cil.OpCodes.Brfalse_S
                             : Mono.Cecil.Cil.OpCodes.Brfalse;
+                        patchedBranch = true;
                     }
                 }
+            }
+            if (!patchedTunnel || !patchedBranch)
+            {
+                string msg = "CULTIST: CultistArkHandleClockhairILManipulator anchor mismatch: tunnel="
+                    + patchedTunnel + " branch=" + patchedBranch;
+                if (Instance != null) Instance.LogBoth(msg);
+                else UnityEngine.Debug.LogWarning(msg);
             }
         }
 

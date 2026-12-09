@@ -35,9 +35,11 @@ namespace EtgMultiplayer
             List<CodeInstruction> result = new List<CodeInstruction>(original);
             int getter = result.FindIndex(instruction => instruction.Calls(
                 AccessTools.PropertyGetter(typeof(GameManager), "CurrentGameType")));
+            if (getter < 1) throw new MissingMemberException("GameManager.CurrentGameType");
             int synergy = result.FindIndex(getter, instruction => instruction.Calls(
                 AccessTools.Method(typeof(PlayerController), "HasActiveBonusSynergy",
                     new Type[] { typeof(CustomSynergyType), typeof(bool) })));
+            if (synergy < getter) throw new MissingMemberException("PlayerController.HasActiveBonusSynergy");
             int start = getter - 1;
             CodeInstruction owner = new CodeInstruction(result[start]) { opcode = OpCodes.Ldarg_1, operand = null };
             result.RemoveRange(start, synergy - start + 1);

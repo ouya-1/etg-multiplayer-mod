@@ -48,6 +48,7 @@ namespace EtgMultiplayer
             foreach (CodeInstruction instruction in instructions) body.Add(new CodeInstruction(instruction));
             FieldInfo dependencies = AccessTools.Field(typeof(RoomHandler), "DarkSoulsRoomResetDependencies");
             int skip = body.FindIndex(instruction => instruction.LoadsField(dependencies)) - 1;
+            if (skip < 1) throw new MissingMemberException("RoomHandler.DarkSoulsRoomResetDependencies");
             object normal = body[skip - 1].operand;
             CodeInstruction player = new CodeInstruction(OpCodes.Ldarg_0);
             player.labels.AddRange(body[0].labels);
@@ -56,12 +57,18 @@ namespace EtgMultiplayer
             yield return new CodeInstruction(OpCodes.Brtrue, normal);
             int placement = body.FindIndex(instruction => instruction.operand is FieldInfo
                 && ((FieldInfo)instruction.operand).Name == "IsProceduralRoom") - 2;
+            if (placement < 0) throw new MissingMemberException("RoomHandler.IsProceduralRoom");
             int occlusion = body.FindIndex(instruction => instruction.operand is MethodInfo
                 && ((MethodInfo)instruction.operand).Name == "ProcessOcclusionChange") - 5;
+            if (occlusion < 0) throw new MissingMemberException("RoomHandler.ProcessOcclusionChange");
             MethodInfo pixels = AccessTools.PropertyGetter(typeof(Pixelator), "Instance");
-            while (!body[occlusion].Calls(pixels)) occlusion--;
-            int placementJump = body.FindIndex(placement, instruction => instruction.opcode == OpCodes.Br
+            while (occlusion >= 0 && !body[occlusion].Calls(pixels)) occlusion--;
+            if (occlusion < 0) throw new MissingMemberException("Pixelator.Instance");
+            int placementJump = body.FindIndex(placement, instruction =>
+                (instruction.opcode == OpCodes.Br || instruction.opcode == OpCodes.Br_S)
+                && instruction.operand is Label
                 && body[occlusion].labels.Contains((Label)instruction.operand));
+            if (placementJump < 0) throw new MissingMemberException("RoomHandler GunSoul placement branch");
             object placementEnd = body[placementJump].operand;
             MethodInfo placeable = AccessTools.Method(typeof(DungeonPlaceable), "InstantiateObject",
                 new Type[] { typeof(RoomHandler), typeof(IntVector2), typeof(bool), typeof(bool) });

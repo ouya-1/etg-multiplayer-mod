@@ -35,8 +35,8 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance != GameManager.Instance.PrimaryPlayer
-                || !plugin.LocalVitalsReady()) return;
-            BattleStandardItem held = FindHeldBattleStandard(__instance);
+                || plugin.ClientRecoveryBlocked || GameManager.Instance.IsLoadingLevel) return;
+            BattleStandardItem held = plugin.LocalVitalsReady() ? FindHeldBattleStandard(__instance) : null;
             if (held == null && !plugin.battleStandardSent) return;
             float now = Time.unscaledTime;
             if ((held != null) == plugin.battleStandardWasPresent && now < plugin.battleStandardNextSample) return;

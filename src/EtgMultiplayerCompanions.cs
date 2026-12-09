@@ -2341,6 +2341,10 @@ namespace EtgMultiplayer
                 }
                 else if (!proxy.luteBuff && proxy.luteVfx != null)
                 {
+                    if (SpawnManager.HasInstance && SpawnManager.Instance != null && SpawnManager.PoolManager != null)
+                    {
+                        SpawnManager.PoolManager.Remove(proxy.luteVfx.transform);
+                    }
                     UnityEngine.Object.Destroy(proxy.luteVfx);
                     proxy.luteVfx = null;
                     proxy.luteRenderers = null;

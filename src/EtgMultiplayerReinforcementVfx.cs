@@ -71,13 +71,18 @@ namespace EtgMultiplayer
                 if (component != null && component.Name == "GetComponent" && component.IsGenericMethod
                     && component.GetGenericArguments()[0] == typeof(tk2dBaseSprite))
                 {
+                    if (index + 1 >= body.Count) throw new MissingMemberException("AIActor reinforcement sprite local");
                     CodeInstruction store = body[index + 1];
-                    if (store.opcode == OpCodes.Stloc_1) spriteLoad = new CodeInstruction(OpCodes.Ldloc_1);
+                    if (store.opcode == OpCodes.Stloc_0) spriteLoad = new CodeInstruction(OpCodes.Ldloc_0);
+                    else if (store.opcode == OpCodes.Stloc_1) spriteLoad = new CodeInstruction(OpCodes.Ldloc_1);
+                    else if (store.opcode == OpCodes.Stloc_2) spriteLoad = new CodeInstruction(OpCodes.Ldloc_2);
+                    else if (store.opcode == OpCodes.Stloc_3) spriteLoad = new CodeInstruction(OpCodes.Ldloc_3);
                     else if (store.opcode == OpCodes.Stloc_S) spriteLoad = new CodeInstruction(OpCodes.Ldloc_S, store.operand);
                     else if (store.opcode == OpCodes.Stloc) spriteLoad = new CodeInstruction(OpCodes.Ldloc, store.operand);
                     else throw new MissingMemberException("AIActor reinforcement sprite local");
                 }
                 if (!instruction.Calls(depth)) continue;
+                if (spriteLoad == null) throw new MissingMemberException("AIActor reinforcement sprite local before UpdateZDepth");
                 yield return new CodeInstruction(OpCodes.Ldarg_0);
                 yield return new CodeInstruction(OpCodes.Ldfld, owner);
                 yield return new CodeInstruction(spriteLoad.opcode, spriteLoad.operand);

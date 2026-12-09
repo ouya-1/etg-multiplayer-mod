@@ -171,13 +171,17 @@ namespace EtgMultiplayer
             MethodInfo doorUnlock = AccessTools.Method(typeof(DungeonDoorController), "Unlock", Type.EmptyTypes);
             if (doorUnlock != null)
             {
-                harmony.Patch(doorUnlock, postfix: new HarmonyMethod(hooks.GetMethod("DoorLockUnlockedPostfix")));
+                harmony.Patch(doorUnlock,
+                    prefix: new HarmonyMethod(hooks.GetMethod("DoorControllerUnlockPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("DoorLockUnlockedPostfix")));
                 applied++;
             }
             MethodInfo doorBreak = AccessTools.Method(typeof(DungeonDoorController), "BreakLock", Type.EmptyTypes);
             if (doorBreak != null)
             {
-                harmony.Patch(doorBreak, postfix: new HarmonyMethod(hooks.GetMethod("DoorLockBustedPostfix")));
+                harmony.Patch(doorBreak,
+                    prefix: new HarmonyMethod(hooks.GetMethod("DoorControllerBreakLockPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("DoorLockBustedPostfix")));
                 applied++;
             }
             MethodInfo lockInteract = AccessTools.Method(typeof(InteractableLock), "Interact",
@@ -347,6 +351,26 @@ namespace EtgMultiplayer
             return false;
         }
 
+        public static bool DoorControllerUnlockPrefix(DungeonDoorController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.applyingDoorState) return true;
+            if (!doorLockSyncEnabled || __instance == null || !__instance.isLocked) return true;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.IsLoadingLevel || Dungeon.IsGenerating) return true;
+            return !plugin.PublishLocalDoorChange(__instance, DoorLockWire.StateUnlocked);
+        }
+
+        public static bool DoorControllerBreakLockPrefix(DungeonDoorController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.applyingDoorState) return true;
+            if (!doorLockSyncEnabled || __instance == null || !__instance.isLocked) return true;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.IsLoadingLevel || Dungeon.IsGenerating) return true;
+            return !plugin.PublishLocalDoorChange(__instance, DoorLockWire.StateBusted);
+        }
+
         public static void DoorLockUnlockedPostfix(BraveBehaviour __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -365,25 +389,25 @@ namespace EtgMultiplayer
 
         // 本端刚解锁/撬坏一扇门（主机自己开的，或客户端用撬锁工具开的）。
         // 主机：直接广播权威状态；客户端：上行一条"我这边已经是这个状态"的请求。
-        private void PublishLocalDoorChange(object target, byte state)
+        private bool PublishLocalDoorChange(object target, byte state)
         {
             byte doorClass;
             byte lockMode;
             Vector2 position;
-            if (!DescribeDoor(target, out doorClass, out lockMode, out position)) return;
+            if (!DescribeDoor(target, out doorClass, out lockMode, out position)) return false;
             int id = DoorIdFor(doorClass, lockMode, position);
-            if (id <= 0) return;
-            if (state == DoorLockWire.StateBusted) doorLockBustedApplied++;
-            else doorLockUnlocksApplied++;
+            if (id <= 0) return false;
             if (IsClient)
             {
-                // 本端已经落地了这次变化（原生刚跑完），所以只请求同步；`unlockedBy` 由主机定。
                 SendDoorLockRequest(doorClass, lockMode,
                     state == DoorLockWire.StateBusted ? DoorLockWire.WantBusted : DoorLockWire.WantUnlocked, id, position);
-                return;
+                return true;
             }
+            if (state == DoorLockWire.StateBusted) doorLockBustedApplied++;
+            else doorLockUnlocksApplied++;
             byte unlockedBy = state == DoorLockWire.StateUnlocked ? (byte)LocalDoorSlot : DoorLockWire.NoUnlocker;
             PublishDoorState(doorClass, lockMode, state, id, position, unlockedBy, 0u, 0);
+            return true;
         }
 
         private bool DescribeDoor(object target, out byte doorClass, out byte lockMode, out Vector2 position)

@@ -61,10 +61,11 @@ namespace EtgMultiplayer
             System.BitConverter.GetBytes(origin.binding).CopyTo(packet, 28);
         }
 
-        public static bool TableFlockingPrefix(FlippableCover table, out TableFlipOrigin? __state)
+        public static bool TableFlockingPrefix(TableFlipItem __instance, FlippableCover table, out TableFlipOrigin? __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
             __state = plugin != null ? plugin.tableChainOrigin : null;
+            if (__instance == null || !__instance.TableFlocking) return true;
             if (plugin == null || !plugin.sessionStarted) return true;
             if (plugin.IsClient)
             {

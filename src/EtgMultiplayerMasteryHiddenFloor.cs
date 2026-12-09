@@ -1713,6 +1713,15 @@ namespace EtgMultiplayer
                     prefix: new HarmonyMethod(hooks, "ClientSharkExplosiveCapturePrefix"),
                     finalizer: new HarmonyMethod(hooks, "ClientSharkExplosiveCaptureFinalizer"));
             }
+            MethodInfo tigerMaybeEat = AccessTools.Method(
+                typeof(TigerProjectile),
+                "MaybeEatEnemy",
+                new Type[] { typeof(Projectile), typeof(SpeculativeRigidbody) });
+            if (tigerMaybeEat != null)
+            {
+                harmony.Patch(tigerMaybeEat,
+                    prefix: new HarmonyMethod(hooks, "ClientTigerMaybeEatPrefix"));
+            }
             MethodInfo angryBulletsHit = AccessTools.Method(
                 typeof(ModifyProjectileOnEnemyImpact),
                 "HandleProjectileHitEnemy",
@@ -2700,6 +2709,7 @@ namespace EtgMultiplayer
         {
             if (hostFloorLoading || masteryHiddenFloorTransitionTriggered) return;
 
+            uint abbeySeenMask = 0u;
             for (int i = 0; i < hiddenFloorCache.CrestDoors.Length; i++)
             {
                 CrestDoorController door = hiddenFloorCache.CrestDoors[i];
@@ -2715,14 +2725,11 @@ namespace EtgMultiplayer
                 for (int slot = 1; slot <= MaxPeers; slot++)
                 {
                     Peer remote;
-                    if (!TryLivingRemotePos(slot, out remote))
-                    {
-                        abbeyRemoteDwell[slot] = 0f;
-                        continue;
-                    }
+                    if (!TryLivingRemotePos(slot, out remote)) continue;
                     float sqrDist = ((Vector2)remote.netPos - stairsPos).sqrMagnitude;
                     if (MasteryHiddenFloorRules.ShouldTriggerRemoteStairsEntry(canTrigger, isOpen, isOpen, false, sqrDist, 2.56f))
                     {
+                        abbeySeenMask |= (1u << slot);
                         abbeyRemoteDwell[slot] += Time.unscaledDeltaTime;
                         if (abbeyRemoteDwell[slot] >= 0.45f)
                         {
@@ -2734,13 +2741,14 @@ namespace EtgMultiplayer
                             return;
                         }
                     }
-                    else
-                    {
-                        abbeyRemoteDwell[slot] = 0f;
-                    }
                 }
             }
+            for (int slot = 1; slot <= MaxPeers; slot++)
+            {
+                if ((abbeySeenMask & (1u << slot)) == 0u) abbeyRemoteDwell[slot] = 0f;
+            }
 
+            uint secretStairsSeenMask = 0u;
             for (int i = 0; i < hiddenFloorCache.SecretInteractables.Length; i++)
             {
                 SecretFloorInteractableController secret = hiddenFloorCache.SecretInteractables[i];
@@ -2760,14 +2768,11 @@ namespace EtgMultiplayer
                 for (int slot = 1; slot <= MaxPeers; slot++)
                 {
                     Peer remote;
-                    if (!TryLivingRemotePos(slot, out remote))
-                    {
-                        secretStairsRemoteDwell[slot] = 0f;
-                        continue;
-                    }
+                    if (!TryLivingRemotePos(slot, out remote)) continue;
                     float sqrDist = ((Vector2)remote.netPos - entryPos).sqrMagnitude;
                     if (MasteryHiddenFloorRules.ShouldTriggerRemoteStairsEntry(canTrigger, validForUse, hasOpened, isLoading, sqrDist, maxSqrDist))
                     {
+                        secretStairsSeenMask |= (1u << slot);
                         secretStairsRemoteDwell[slot] += Time.unscaledDeltaTime;
                         PlayerVitals vitals;
                         bool falling = playerVitals.TryGetValue(slot, out vitals) && vitals != null && (vitals.flags & 2) != 0;
@@ -2782,11 +2787,11 @@ namespace EtgMultiplayer
                             return;
                         }
                     }
-                    else
-                    {
-                        secretStairsRemoteDwell[slot] = 0f;
-                    }
                 }
+            }
+            for (int slot = 1; slot <= MaxPeers; slot++)
+            {
+                if ((secretStairsSeenMask & (1u << slot)) == 0u) secretStairsRemoteDwell[slot] = 0f;
             }
 
             if (dungeon.tileIndices != null && dungeon.tileIndices.tilesetId == GlobalDungeonData.ValidTilesets.CATACOMBGEON)
@@ -2850,7 +2855,13 @@ namespace EtgMultiplayer
                 bool holeActive = MasteryHellHoleActiveField != null && (bool)MasteryHellHoleActiveField.GetValue(hell);
                 bool hasVisited = GameStatsManager.HasInstance
                     && GameStatsManager.Instance.GetPlayerStatValue(TrackedStats.TIMES_REACHED_BULLET_HELL) >= 1f;
-                bool firstTimeEligible = !hasVisited && hell.specRigidbody != null && hell.specRigidbody.OnEnterTrigger != null;
+                bool paradoxUnlockDrag = gm.PrimaryPlayer != null
+                    && gm.PrimaryPlayer.characterIdentity == PlayableCharacters.Eevee
+                    && GameStatsManager.HasInstance
+                    && GameStatsManager.Instance.AllCorePastsBeaten()
+                    && !GameStatsManager.Instance.GetFlag(GungeonFlags.GUNSLINGER_UNLOCKED);
+                bool firstTimeEligible = (!hasVisited || paradoxUnlockDrag)
+                    && hell.specRigidbody != null && hell.specRigidbody.OnEnterTrigger != null;
                 FsmBool cryo = MasteryHellCryoField != null ? MasteryHellCryoField.GetValue(hell) as FsmBool : null;
                 bool cryoLocked = cryo != null && cryo.Value;
                 bool canTrigger = MasteryHiddenFloorRules.CanHostTriggerHiddenFloorTransition(
@@ -3197,6 +3208,7 @@ namespace EtgMultiplayer
             clientSpeedStatusLastSentAt.Clear();
             clientBleedStatusLastSentAt.Clear();
             clientCheeseStatusLastSentAt.Clear();
+            clientCheesePartialAccum.Clear();
             clientEmergencyCrateNextSentAt = 0f;
             clientBeamTransmogFloor = int.MinValue;
             clientBeamTransmogSentEnemies.Clear();
@@ -4735,39 +4747,57 @@ namespace EtgMultiplayer
             PublishEnvironmentState(state, EnvironmentTriggered, action);
         }
 
-        private static void ChestForceUnlockSyncPrefix(Chest __instance, out bool __state)
+        private static bool ChestForceUnlockSyncPrefix(Chest __instance, out bool __state)
         {
             __state = __instance != null && __instance.IsLocked && !__instance.IsLockBroken
                 && !__instance.pickedUp && !IsNpcPersonalReward(__instance);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__state && plugin != null && plugin.IsClient && plugin.sessionStarted
+                && !plugin.replayingTrap && !plugin.replayingEnvironment
+                && GameManager.HasInstance && GameManager.Instance != null
+                && !GameManager.Instance.IsLoadingLevel && !Dungeon.IsGenerating)
+            {
+                plugin.SendEnvironmentTrapRequest(__instance, ChestLockUnlockTrapAction);
+                return false;
+            }
+            return true;
         }
 
         private static void ChestForceUnlockSyncPostfix(Chest __instance, bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && MasteryHiddenFloorRules.ShouldSyncChestStateTrap(
+            if (plugin != null && !plugin.IsClient && MasteryHiddenFloorRules.ShouldSyncChestStateTrap(
                 plugin.sessionStarted, plugin.replayingTrap, plugin.replayingEnvironment,
                 __state, __instance != null && !__instance.IsLocked && !__instance.IsLockBroken))
             {
-                if (plugin.IsClient) plugin.SendEnvironmentTrapRequest(__instance, ChestLockUnlockTrapAction);
-                else plugin.PublishChestStateTrap(__instance, ChestLockUnlockTrapAction);
+                plugin.PublishChestStateTrap(__instance, ChestLockUnlockTrapAction);
             }
         }
 
-        private static void ChestBreakLockSyncPrefix(Chest __instance, out bool __state)
+        private static bool ChestBreakLockSyncPrefix(Chest __instance, out bool __state)
         {
             __state = __instance != null && __instance.IsLocked && !__instance.IsLockBroken
                 && !__instance.pickedUp && !IsNpcPersonalReward(__instance);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__state && plugin != null && plugin.IsClient && plugin.sessionStarted
+                && !plugin.replayingTrap && !plugin.replayingEnvironment
+                && GameManager.HasInstance && GameManager.Instance != null
+                && !GameManager.Instance.IsLoadingLevel && !Dungeon.IsGenerating)
+            {
+                plugin.SendEnvironmentTrapRequest(__instance, ChestLockBreakTrapAction);
+                return false;
+            }
+            return true;
         }
 
         private static void ChestBreakLockSyncPostfix(Chest __instance, bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && MasteryHiddenFloorRules.ShouldSyncChestStateTrap(
+            if (plugin != null && !plugin.IsClient && MasteryHiddenFloorRules.ShouldSyncChestStateTrap(
                 plugin.sessionStarted, plugin.replayingTrap, plugin.replayingEnvironment,
                 __state, __instance != null && __instance.IsLockBroken))
             {
-                if (plugin.IsClient) plugin.SendEnvironmentTrapRequest(__instance, ChestLockBreakTrapAction);
-                else plugin.PublishChestStateTrap(__instance, ChestLockBreakTrapAction);
+                plugin.PublishChestStateTrap(__instance, ChestLockBreakTrapAction);
             }
         }
 
@@ -5454,25 +5484,28 @@ namespace EtgMultiplayer
             }
             catch (Exception) { }
 
-            int kills = PlayerEnemiesKilledField != null ? (int)PlayerEnemiesKilledField.GetValue(local) : 0;
+            int kills = local.KillsThisRun;
             if (fatal)
             {
                 kills++;
                 if (PlayerEnemiesKilledField != null) PlayerEnemiesKilledField.SetValue(local, kills);
             }
-            float thresholdBefore = PlayerGunGameThresholdField != null
-                ? (float)PlayerGunGameThresholdField.GetValue(local) : 200f;
-            float thresholdAfter;
-            int swaps = MasteryHiddenFloorRules.CountClientBlessedRunGunSwaps(
-                local.CharacterUsesRandomGuns, fatal, kills, thresholdBefore, applied, out thresholdAfter);
-            for (int i = 0; i < swaps; i++)
+            if (local.CharacterUsesRandomGuns)
             {
-                try { local.ChangeToRandomGun(); }
-                catch (Exception) { }
-            }
-            if (PlayerGunGameThresholdField != null)
-            {
-                PlayerGunGameThresholdField.SetValue(local, thresholdAfter);
+                float thresholdBefore = PlayerGunGameThresholdField != null
+                    ? (float)PlayerGunGameThresholdField.GetValue(local) : 200f;
+                float thresholdAfter;
+                int swaps = MasteryHiddenFloorRules.CountClientBlessedRunGunSwaps(
+                    true, fatal, kills, thresholdBefore, applied, out thresholdAfter);
+                for (int i = 0; i < swaps; i++)
+                {
+                    try { local.ChangeToRandomGun(); }
+                    catch (Exception) { }
+                }
+                if (PlayerGunGameThresholdField != null)
+                {
+                    PlayerGunGameThresholdField.SetValue(local, thresholdAfter);
+                }
             }
 
             if (fatal)
@@ -8469,7 +8502,7 @@ namespace EtgMultiplayer
                 float remIn = Mathf.Max(0f, inTime - elapsed);
                 float remHold = elapsed < inTime ? holdTime : Mathf.Max(0f, holdTime - (elapsed - inTime));
                 float remOut = elapsed < inTime + holdTime ? outTime : Mathf.Max(0f, totalDuration - elapsed);
-                actor.StartCoroutine(ComposeRadialSlow(actor, RadialSlowProgram(
+                StartCoroutine(ComposeRadialSlow(actor, RadialSlowProgram(
                     actor, remIn, remHold, remOut, timeModifier)));
             };
             targetRoom.OnEnemyRegistered = (Action<AIActor>)Delegate.Combine(targetRoom.OnEnemyRegistered, enemyAdded);
@@ -8536,7 +8569,7 @@ namespace EtgMultiplayer
                             continue;
                         }
                         if ((actor.CenterPosition - position).sqrMagnitude > sqrRadius) continue;
-                        actor.StartCoroutine(__instance.ComposeRadialSlow(actor,
+                        __instance.StartCoroutine(__instance.ComposeRadialSlow(actor,
                             __instance.RadialSlowProgram(actor, inTime, holdTime, outTime, timeModifier)));
                     }
                 }
@@ -11479,17 +11512,31 @@ namespace EtgMultiplayer
             if (effect != null)
             {
                 Projectile sourceProj = null;
-                if (direction == ClientBleedStatusTrapAction && StaticReferenceManager.AllProjectiles != null)
+                if (direction == ClientBleedStatusTrapAction)
                 {
-                    System.Collections.ObjectModel.ReadOnlyCollection<Projectile> allProj = StaticReferenceManager.AllProjectiles;
-                    for (int i = allProj.Count - 1; i >= 0; i--)
+                    if (StaticReferenceManager.AllProjectiles != null)
                     {
-                        Projectile candidate = allProj[i];
-                        if (candidate != null && candidate.Owner is PlayerController)
+                        System.Collections.ObjectModel.ReadOnlyCollection<Projectile> allProj = StaticReferenceManager.AllProjectiles;
+                        for (int i = allProj.Count - 1; i >= 0; i--)
                         {
-                            sourceProj = candidate;
-                            break;
+                            Projectile candidate = allProj[i];
+                            if (candidate != null && candidate.AppliesBleed && candidate.bleedEffect != null
+                                && candidate.Owner is PlayerController)
+                            {
+                                sourceProj = candidate;
+                                break;
+                            }
                         }
+                    }
+                    if (sourceProj == null && GameManager.HasInstance && GameManager.Instance != null
+                        && GameManager.Instance.PrimaryPlayer != null)
+                    {
+                        GameObject carrierGo = new GameObject("EtgMpClientBleedCarrier");
+                        carrierGo.SetActive(false);
+                        Projectile carrier = carrierGo.AddComponent<Projectile>();
+                        carrier.Owner = GameManager.Instance.PrimaryPlayer;
+                        UnityEngine.Object.Destroy(carrierGo, 8f);
+                        sourceProj = carrier;
                     }
                 }
                 state.actor.ApplyEffect(effect, 1f, sourceProj);
@@ -11568,9 +11615,23 @@ namespace EtgMultiplayer
                         {
                             for (int i = 0; i < interactables.Count; i++)
                             {
+                                if (!room.IsRegistered(interactables[i])) continue;
                                 FlippableCover other = interactables[i] as FlippableCover;
-                                if (other != null && other != cover && !other.IsFlipped && !other.IsBroken)
-                                    other.Flip(cover.DirectionFlipped);
+                                if (other == null || other == cover || other.IsFlipped || other.IsBroken
+                                    || other.IsGilded || other.flipStyle == FlippableCover.FlipStyle.NO_FLIPS)
+                                    continue;
+                                DungeonData.Direction flipDir = cover.DirectionFlipped;
+                                if (other.flipStyle == FlippableCover.FlipStyle.ONLY_FLIPS_LEFT_RIGHT)
+                                {
+                                    if (flipDir == DungeonData.Direction.NORTH || flipDir == DungeonData.Direction.SOUTH)
+                                        flipDir = UnityEngine.Random.value > 0.5f ? DungeonData.Direction.EAST : DungeonData.Direction.WEST;
+                                }
+                                else if (other.flipStyle == FlippableCover.FlipStyle.ONLY_FLIPS_UP_DOWN)
+                                {
+                                    if (flipDir == DungeonData.Direction.EAST || flipDir == DungeonData.Direction.WEST)
+                                        flipDir = UnityEngine.Random.value > 0.5f ? DungeonData.Direction.NORTH : DungeonData.Direction.SOUTH;
+                                }
+                                other.Flip(flipDir);
                             }
                         }
                     }
@@ -12585,6 +12646,16 @@ namespace EtgMultiplayer
             {
                 pendingPlayerExplosionSource = __state.previous;
             }
+        }
+
+        private static bool ClientTigerMaybeEatPrefix(TigerProjectile __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.IsClient && plugin.sessionStarted)
+            {
+                return false;
+            }
+            return true;
         }
 
         private static bool ClientAngryBulletsImpactPrefix(

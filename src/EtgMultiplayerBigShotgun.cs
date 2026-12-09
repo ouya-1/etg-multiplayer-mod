@@ -182,7 +182,7 @@ namespace EtgMultiplayer
             IEnumerator scoped = new ScopedNativeIterator<Transform>(native, pending.Copy,
                 delegate { return bigShotgunConfirmedCopy; },
                 delegate(Transform value) { bigShotgunConfirmedCopy = value; }, null);
-            GameManager.Instance.Dungeon.StartCoroutine(ReleaseBigShotgunMaterial(scoped, pending.Copy));
+            StartCoroutine(ReleaseBigShotgunMaterial(scoped, pending.Copy));
         }
 
         private static IEnumerator ReleaseBigShotgunMaterial(IEnumerator native, Transform copy)

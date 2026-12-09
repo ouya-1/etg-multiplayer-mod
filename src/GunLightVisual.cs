@@ -8,7 +8,7 @@ namespace EtgMultiplayer
         private Transform anchor;
         private ushort gunId, equipmentRevision;
 
-        internal void Apply(GunLightWire.Frame frame, Transform finalAnchor)
+        internal void Apply(GunLightWire.Frame frame, Transform finalAnchor, bool anchorVisible = true)
         {
             if (anchor != finalAnchor || gunId != frame.GunId || equipmentRevision != frame.EquipmentRevision) Clear();
             if (Light == null)
@@ -38,7 +38,7 @@ namespace EtgMultiplayer
             Vector3 position = transform.position;
             position.z = position.y + frame.Depth;
             transform.position = position;
-            Light.enabled = (frame.Flags & GunLightWire.Visible) != 0;
+            Light.enabled = anchorVisible && (frame.Flags & GunLightWire.Visible) != 0;
         }
 
         internal void Clear()

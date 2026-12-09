@@ -143,7 +143,8 @@ namespace EtgMultiplayer
         // 0.392.9 = #2230（PR #2231 + #2232 + #2233）三轮多子代理对抗审查实锤修复（10 项 P1 + 17 项 P2：客机金钱/火箭桌技同步、消耗品特效/个人暂停/Tab 地图悬浮与拖拽遮挡加固、元素射线/激光网格/子动画高刷/小金龙扫描性能优化、散装弹药共享与连续过去/音效/热路径加固），兼容代 392 / wire 255 不变，已完成离线回归与无头双端隔离实机 0 异常验证。
         // 0.392.10 = #2234（PR #2235，ArkController.HandleClockhair 改用 HarmonyX ILManipulator 消除与 Alexandria 同开启动红字报错）+#2236（PR #2237，修复伙伴祭坛误判为垃圾祭坛、伙伴/鲜血祭坛心容器代价描述及 11 处 NPC 图鉴别名误匹配与漏匹配），兼容代 392 / wire 255 不变，已完成编译、Harmony 静态契约 0 错、版本徽章与无感隔离实机全量预制体验证。
         // 0.392.11 = #2238（PR #2239 静态+实机对抗审查 9 项 P1 + 13 项 P2 实锤修复 + PR #2240 修复后对抗复查 7 项热修加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、16 项离线套件与两阶段隔离实机 16/16 PASS 验证。
-        public const string PluginVersion = "0.392.11";
+        // 0.392.12 = #2241（PR #2242 静态+实机对抗审查 3 项 P0 + 16 项 P1 + 25 项 P2 共 44 项实锤修复 + PR #2243 合入后 3 轮对抗复查 9 项回归热修），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件、test_version_badge 与双端 Scene C 隔离实机 19/19 PASS 验证。
+        public const string PluginVersion = "0.392.12";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -7688,6 +7689,7 @@ namespace EtgMultiplayer
             ClearGhostCorpses();
             remotePresentations.Clear();
             lastFlashDamage.Clear();
+            peerFloorMismatchSince.Clear();
             metalSkinOriginalShader.Clear();
             metalSkinLast.Clear();
             // #643：围巾的表现副本与逐槽位 seq 记忆随身体一起退役。
@@ -9387,6 +9389,7 @@ namespace EtgMultiplayer
             if (!TransportReady) return;
 
             AdvanceDownlinkSilence(dt);
+            if (IsClient && mySlot == 0) return;
             if (ClientUplinkMuted) return;
             sendAccumulator += dt;
             identityAnnounceTimer += dt;
@@ -9505,7 +9508,10 @@ namespace EtgMultiplayer
                     // is never reset by a floor change so an in-flight packet
                     // from the previous floor cannot outrank the current one.
                     playerStateSendSeq++;
-                    playerStateSourceTick = (uint)(Time.unscaledTime * 1000f);
+                    uint nextTick = (uint)(Time.unscaledTime * 1000f);
+                    if (playerStateSourceTick != 0u && unchecked((int)(nextTick - playerStateSourceTick)) <= 0)
+                        nextTick = unchecked(playerStateSourceTick + 1u);
+                    playerStateSourceTick = nextTick;
                     ushort poseFloor = (ushort)(IsClient ? myFloor : hostFloorCounter);
                     poseTx++;
                     byte[] inner = BuildPlayerStatePacket(mySlot, pos, flags, clipIdx, frameIdx, sprX,
@@ -9743,6 +9749,7 @@ namespace EtgMultiplayer
         {
             stateCoalescer.Clear();
             personalGunSelectSources.Clear();
+            peerFloorMismatchSince.Clear();
             RetireSessionRecovery();
             ClearHostChestCarries();
             CloseCrestConversation(crestConversation);

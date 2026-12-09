@@ -38,6 +38,7 @@ namespace EtgMultiplayer
         }
 
         private static readonly FieldInfo GripMasterState = AccessTools.Field(typeof(GripMasterBehavior), "m_state");
+        private static readonly FieldInfo PlayerRawInputState = AccessTools.Field(typeof(PlayerController), "m_inputState");
         private static readonly FieldInfo GripMasterSentBack = AccessTools.Field(typeof(GripMasterBehavior), "m_sentPlayerBack");
         private static readonly MethodInfo GripMasterForceAnimation = AccessTools.Method(typeof(GripMasterBehavior), "ForceAnimateCR");
         private static readonly MethodInfo GripMasterPreviousRoom = AccessTools.Method(typeof(PlayerController), "GetPreviousRoom");
@@ -180,9 +181,16 @@ namespace EtgMultiplayer
                     if (owned == null || owned.Finished)
                     {
                         float now = Time.unscaledTime;
+                        PlayerInputState savedInput = PlayerInputState.AllInput;
+                        if (player != null)
+                        {
+                            savedInput = PlayerRawInputState != null
+                                ? (PlayerInputState)PlayerRawInputState.GetValue(player)
+                                : player.CurrentInputState;
+                        }
                         ownedGripMasterBanish = new OwnedGripMasterBanish { Message = message,
                             Reply = reply, Player = player, Origin = origin,
-                            Input = player != null ? player.CurrentInputState : PlayerInputState.AllInput,
+                            Input = savedInput,
                             Finished = !accepted, CapturedAt = now, SentAt = now };
                         if (accepted) player.CurrentInputState = PlayerInputState.NoInput;
                     }
