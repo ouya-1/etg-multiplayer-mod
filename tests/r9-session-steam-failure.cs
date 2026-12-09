@@ -1,3 +1,15 @@
+public sealed class GameManager
+{
+    public static bool HasInstance { get { return false; } }
+    public static GameManager Instance { get { return null; } }
+    public bool IsLoadingLevel { get { return false; } }
+    public bool IsFoyer { get { return false; } }
+    public bool InMainMenu { get { return false; } }
+    public bool IsPaused { get { return false; } }
+    public void ForceUnpause() { }
+    public void LoadMainMenu() { }
+}
+
 namespace UnityEngine
 {
     public static class Time { public static float realtimeSinceStartup, unscaledTime; }
@@ -63,6 +75,7 @@ namespace Steamworks
         public static int GetNumLobbyMembers(CSteamID lobby) { return 2; }
         public static int GetLobbyMemberLimit(CSteamID lobby) { return 4; }
         public static bool DeleteLobbyData(CSteamID lobby, string key) { return false; }
+        public static bool RequestLobbyData(CSteamID lobby) { return true; }
         public static bool SetLobbyJoinable(CSteamID lobby, bool joinable) { return true; }
         public static void LeaveLobby(CSteamID lobby) { Left.Add(lobby.m_SteamID); Memberships.Remove(lobby.m_SteamID); }
     }
@@ -162,6 +175,14 @@ namespace EtgMultiplayer
         private bool ValidateSteamRoomAuthority(CSteamID lobby, string text, out bool recovering) { recovering = false; return true; }
         private void NoteSteamCallback(string name, bool stale) { }
         private void ReleaseStaleSteamLobby(ulong lobby) { }
+        private sealed class StateCoalescerStub { public void Clear() { } }
+        private readonly StateCoalescerStub stateCoalescer = new StateCoalescerStub();
+        private float steamMembershipRefreshAt;
+        private bool pendingSteamRemovedReturnToMenu;
+        private bool reopenNetworkMenuAfterLeave;
+        private void RefreshSteamMembership() { }
+        private void ReleaseRecoveryProtection() { }
+        private void ResetLocalSessionState() { sessionStarted = false; HasManualPeer = false; hosting = false; }
         private void RefreshSteamRoster() { }
         private void SetSteamEvent(string text) { steamLastEvent = text; }
         private void LogBoth(string text) { }

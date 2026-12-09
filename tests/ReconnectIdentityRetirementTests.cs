@@ -63,7 +63,12 @@ namespace EtgMultiplayer
         private readonly HashSet<int> challengeOwnerProfiles = new HashSet<int>();
         private readonly Dictionary<int, ChallengeRoomGroup> challengeRoomGroups = new Dictionary<int, ChallengeRoomGroup>();
         private readonly Dictionary<int, RescueChannel> rescueChannels = new Dictionary<int, RescueChannel>();
+        private sealed class StateCoalescerStub { public void RemovePeer(PeerHandle peer) { } public void Clear() { } }
+        private readonly StateCoalescerStub stateCoalescer = new StateCoalescerStub();
         private readonly Dictionary<int, GameObject> ghosts = new Dictionary<int, GameObject>();
+        private readonly Dictionary<int, object> ghostBodies = new Dictionary<int, object>();
+        private readonly Dictionary<int, object> ghostCostumes = new Dictionary<int, object>();
+        private readonly Dictionary<int, object> ghostShips = new Dictionary<int, object>();
         private readonly HashSet<int> ghostIdentity = new HashSet<int>();
         private readonly HashSet<int> coopSignals = new HashSet<int>(); // No HUD signals in this fixture.
         private readonly List<int> pendingDrillRoomEvents = new List<int>();
@@ -80,8 +85,15 @@ namespace EtgMultiplayer
         private bool personalPauseActive;
         private void EndPersonalBook() { }
         private void HandoffPersonalPause() { }
+        private bool localDowned;
+        private bool localMidRunGhostWaiting;
         private void ClearGhosts() { }
-        private void ResetMidRunJoinState() { }
+        private void ResetMidRunJoinState(bool preserveLocalGhostWait = false) { }
+        private void EndClientBossIntro() { }
+        private void ClearBossDeathView() { }
+        private void ResetCameraZoomLeases() { }
+        private void ClearBossMusicState() { }
+        private void ClearTreadnaughtPresentation() { }
         private void ResetMapTeleportPending() { }
         private readonly List<byte[]> sent = new List<byte[]>();
         private Guid wireSessionId, participantId, admissionAttemptId;
@@ -115,6 +127,11 @@ namespace EtgMultiplayer
         private void RetireActiveItemAnswersForRebind(int slot, Guid incarnation) { }
         private void ClearCompatPersistentVisualSlot(int slot) { }
         private void ClearCompatProjectileImpactVfxSlot(int slot) { }
+        private void ClearCompatAttachedVfxSlot(int slot) { }
+        private void ClearCompatWorldPointVfxSlot(int slot) { }
+        private void DestroyShadowPeer(int slot) { }
+        private void RetirePlayerCheeseGhost(int slot) { }
+        private void RetirePlayerCardboardGhost(int slot) { }
         private void ProtectForRecovery() { protectedCount++; }
         private void DropDeferredPacketsFrom(PeerHandle peer) { droppedDeferred++; }
         private void ResetRatMazeRecoveryBaseline() { }

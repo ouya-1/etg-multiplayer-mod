@@ -1247,7 +1247,24 @@ namespace EtgMultiplayer
             string target = networkAddressInput.Text == null ? "" : networkAddressInput.Text.Trim();
             // R13（计划 16.2 第 1 条）：同一个地址框既收主机地址，也收 Steam 房间号。
             // 判据是纯函数 `SteamJoinTargets.Classify`（离线合同套件里逐条测过）。
-            if (SteamJoinTargets.Classify(target) == SteamJoinTarget.SteamLobbyId)
+            SteamJoinTarget targetKind = SteamJoinTargets.Classify(target);
+            if (targetKind == SteamJoinTarget.SteamPeerAddress)
+            {
+                string resolvedLobby = null;
+                ulong hostSteamId;
+                if (SteamJoinTargets.TryExtractSteamPeerId(target, out hostSteamId))
+                    TryResolveSteamPeerLobbyId(hostSteamId, out resolvedLobby);
+                if (string.IsNullOrEmpty(resolvedLobby))
+                {
+                    networkMenuStatus.Text = MenuText(
+                        "Saved run was hosted on Steam. Join via Steam invite, Friends list, or paste the Steam Lobby ID.",
+                        "该恢复存档来自 Steam 房间，请通过 Steam 邀请、好友列表或粘贴 Steam 房间号重连。");
+                    return;
+                }
+                target = resolvedLobby;
+                targetKind = SteamJoinTarget.SteamLobbyId;
+            }
+            if (targetKind == SteamJoinTarget.SteamLobbyId)
             {
                 if (!BeginSteamJoinLobby(target))
                 {

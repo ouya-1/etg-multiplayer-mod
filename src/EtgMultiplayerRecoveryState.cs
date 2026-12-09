@@ -111,7 +111,7 @@ namespace EtgMultiplayer
         private sealed class RecoveryInventory
         {
             public byte character, flags;
-            public int mastery, challenge, keys, currency, blanks, selectedGun = -1, selectedItem = -1;
+            public int mastery, challenge, keys, currency, blanks, ratKeys, spiceCount, selectedGun = -1, selectedItem = -1;
             public float health, armor;
             public readonly List<RecoveryEquipment> guns = new List<RecoveryEquipment>();
             public readonly List<RecoveryEquipment> passives = new List<RecoveryEquipment>();
@@ -150,6 +150,8 @@ namespace EtgMultiplayer
             result.keys = player.carriedConsumables.KeyBullets;
             result.currency = player.carriedConsumables.Currency;
             result.blanks = player.Blanks;
+            result.ratKeys = player.carriedConsumables.ResourcefulRatKeys;
+            result.spiceCount = player.spiceCount;
             result.selectedGun = -1;
             if (player.inventory.AllGuns != null)
             {
@@ -207,7 +209,9 @@ namespace EtgMultiplayer
             RequireRecovery(inventory.mastery >= 0 && inventory.mastery <= 1000
                 && inventory.keys >= 0 && inventory.keys <= 1000000
                 && inventory.currency >= 0 && inventory.currency <= 1000000
-                && inventory.blanks >= 0 && inventory.blanks <= 1000000,
+                && inventory.blanks >= 0 && inventory.blanks <= 1000000
+                && inventory.ratKeys >= 0 && inventory.ratKeys <= 1000
+                && inventory.spiceCount >= 0 && inventory.spiceCount <= 1000,
                 "Invalid recovery resources.");
             RequireRecovery(inventory.guns.Count <= 128 && inventory.passives.Count <= 256
                 && inventory.actives.Count <= 32 && inventory.modifiers.Count <= 256,
@@ -293,6 +297,12 @@ namespace EtgMultiplayer
                     writer.Write(0x3146424Du);
                     foreach (StatModifier modifier in inventory.modifiers) writer.Write(modifier.isMeatBunBuff);
                 }
+                if (inventory.ratKeys > 0 || inventory.spiceCount > 0)
+                {
+                    writer.Write(0x31535243u); // "CRS1"
+                    writer.Write(inventory.ratKeys);
+                    writer.Write(inventory.spiceCount);
+                }
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Recovery inventory is too large.");
                 return stream.ToArray();
             }
@@ -321,10 +331,26 @@ namespace EtgMultiplayer
                         result.modifiers.Add(new StatModifier {
                             statToBoost = (PlayerStats.StatType)reader.ReadInt32(),
                             modifyType = (StatModifier.ModifyMethod)reader.ReadByte(), amount = reader.ReadSingle() });
-                    if (stream.Position < stream.Length)
+                    bool sawMeatBun = false;
+                    bool sawConsumables = false;
+                    while (stream.Position < stream.Length)
                     {
-                        RequireRecovery(reader.ReadUInt32() == 0x3146424Du, "Invalid recovery modifier flags.");
-                        foreach (StatModifier modifier in result.modifiers) modifier.isMeatBunBuff = reader.ReadBoolean();
+                        uint tag = reader.ReadUInt32();
+                        if (tag == 0x3146424Du && !sawMeatBun)
+                        {
+                            sawMeatBun = true;
+                            foreach (StatModifier modifier in result.modifiers) modifier.isMeatBunBuff = reader.ReadBoolean();
+                        }
+                        else if (tag == 0x31535243u && !sawConsumables)
+                        {
+                            sawConsumables = true;
+                            result.ratKeys = reader.ReadInt32();
+                            result.spiceCount = reader.ReadInt32();
+                        }
+                        else
+                        {
+                            RequireRecovery(false, "Invalid recovery inventory tail tag.");
+                        }
                     }
                     RequireRecovery(stream.Position == stream.Length, "Unexpected recovery inventory suffix.");
                     ValidateRecoveryInventory(result);
@@ -527,6 +553,8 @@ namespace EtgMultiplayer
                 player.carriedConsumables.KeyBullets = inventory.keys;
                 player.carriedConsumables.Currency = inventory.currency;
                 player.Blanks = inventory.blanks;
+                player.carriedConsumables.ResourcefulRatKeys = inventory.ratKeys;
+                player.spiceCount = inventory.spiceCount;
                 player.MasteryTokensCollectedThisRun = inventory.mastery;
                 player.HasTakenDamageThisRun = (inventory.flags & 4) != 0;
                 player.HasFiredNonStartingGun = (inventory.flags & 8) != 0;

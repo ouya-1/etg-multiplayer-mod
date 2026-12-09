@@ -279,7 +279,16 @@ namespace EtgMultiplayer
                 int target = -1;
                 for (int i = 0; i < gm.dungeonFloors.Count; i++)
                     if (gm.dungeonFloors[i].dungeonSceneName == destination.scene) { target = i; break; }
-                if (target < 0) throw new InvalidOperationException("Restart destination is not a native floor.");
+                if (target < 0)
+                {
+                    if (!string.IsNullOrEmpty(destination.customFloorKey))
+                    {
+                        LogBoth("RESTART-SKIP custom floor is not a native quick-restart target: scene="
+                            + (destination.scene ?? "") + " customKey=" + destination.customFloorKey);
+                        return;
+                    }
+                    throw new InvalidOperationException("Restart destination is not a native floor.");
+                }
                 gm.TargetQuickRestartLevel = target;
                 gm.CurrentGameMode = destination.shortcutFloor == 0 ? GameManager.GameMode.NORMAL : GameManager.GameMode.SHORTCUT;
                 gm.LastShortcutFloorLoaded = destination.shortcutFloor;

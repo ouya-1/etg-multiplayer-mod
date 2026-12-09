@@ -306,6 +306,7 @@ namespace EtgMultiplayer
         Invalid = 0,
         IpAddress = 1,
         SteamLobbyId = 2,
+        SteamPeerAddress = 3,
     }
 
     public static class SteamJoinTargets
@@ -316,11 +317,40 @@ namespace EtgMultiplayer
         // 两者都是 SteamID64 的十进制写法，所以复用同一条形状判据，不另造一套。
         public const string PeerPrefix = "steam:";
 
+        private static bool IsDecimalSteamId(string value)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length < MinLobbyDigits || value.Length > MaxLobbyDigits)
+                return false;
+            for (int i = 0; i < value.Length; i++)
+                if (value[i] < '0' || value[i] > '9') return false;
+            return true;
+        }
+
         public static bool IsSteamPeerAddress(string text)
         {
-            if (string.IsNullOrEmpty(text) || text.Length <= PeerPrefix.Length) return false;
-            if (!text.StartsWith(PeerPrefix, StringComparison.Ordinal)) return false;
-            return Classify(text.Substring(PeerPrefix.Length)) == SteamJoinTarget.SteamLobbyId;
+            if (string.IsNullOrEmpty(text)) return false;
+            string value = text.Trim();
+            if (value.Length <= PeerPrefix.Length || !value.StartsWith(PeerPrefix, StringComparison.Ordinal))
+                return false;
+            return IsDecimalSteamId(value.Substring(PeerPrefix.Length));
+        }
+
+        public static bool TryExtractSteamPeerId(string text, out ulong steamId)
+        {
+            steamId = 0UL;
+            if (!IsSteamPeerAddress(text)) return false;
+            string digits = text.Trim().Substring(PeerPrefix.Length);
+            return ulong.TryParse(digits, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out steamId) && steamId != 0UL;
+        }
+
+        // SteamID64 bit layout: accountType = bits[52..55] == 8 (k_EAccountTypeChat),
+        // instance = bits[32..51] contains k_EChatInstanceFlagLobby (0x40000).
+        public static bool IsLobbySteamId(ulong id)
+        {
+            uint accountType = (uint)((id >> 52) & 0xFu);
+            uint instance = (uint)((id >> 32) & 0xFFFFFu);
+            return id != 0UL && accountType == 8u && (instance & 0x40000u) != 0u;
         }
 
         public static SteamJoinTarget Classify(string text)
@@ -328,13 +358,8 @@ namespace EtgMultiplayer
             if (string.IsNullOrEmpty(text)) return SteamJoinTarget.Invalid;
             string value = text.Trim();
             if (value.Length == 0) return SteamJoinTarget.Invalid;
-            if (value.Length >= MinLobbyDigits && value.Length <= MaxLobbyDigits)
-            {
-                bool digits = true;
-                for (int i = 0; i < value.Length; i++)
-                    if (value[i] < '0' || value[i] > '9') { digits = false; break; }
-                if (digits) return SteamJoinTarget.SteamLobbyId;
-            }
+            if (IsSteamPeerAddress(value)) return SteamJoinTarget.SteamPeerAddress;
+            if (IsDecimalSteamId(value)) return SteamJoinTarget.SteamLobbyId;
             return SteamJoinTarget.IpAddress;   // 其余的仍交给既有 IP/主机名解析（不在这里判死）
         }
     }

@@ -919,6 +919,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<ShrineTransactionKey, Transaction> verdicts =
             new Dictionary<ShrineTransactionKey, Transaction>();
         private readonly Dictionary<int, ShrineTransactionKey> reservations = new Dictionary<int, ShrineTransactionKey>();
+        private readonly Dictionary<int, float> reservationIssuedAt = new Dictionary<int, float>();
         private readonly Dictionary<int, ShrineTransactionKey> spentTransactions = new Dictionary<int, ShrineTransactionKey>();
         private readonly Dictionary<int, byte> spentFlags = new Dictionary<int, byte>();
         private readonly Dictionary<int, int> uses = new Dictionary<int, int>();
@@ -983,6 +984,7 @@ namespace EtgMultiplayer
             spentOwner.Clear();
             verdicts.Clear();
             reservations.Clear();
+            reservationIssuedAt.Clear();
             spentTransactions.Clear();
             spentFlags.Clear();
             FloorResets++;
@@ -997,8 +999,95 @@ namespace EtgMultiplayer
             beholsterCompletedRevision = 0;
         }
 
+        private void RemoveReservationIfOwned(int shrineId, ShrineTransactionKey key)
+        {
+            ShrineTransactionKey current;
+            if (reservations.TryGetValue(shrineId, out current) && current.Equals(key))
+            {
+                reservations.Remove(shrineId);
+                reservationIssuedAt.Remove(shrineId);
+            }
+        }
+
+        public int ReleaseReservationsForSlot(int slot, uint requesterBinding)
+        {
+            if (reservations.Count == 0) return 0;
+            List<int> releaseIds = null;
+            foreach (KeyValuePair<int, ShrineTransactionKey> entry in reservations)
+            {
+                ShrineTransactionKey key = entry.Value;
+                if (key.slot == slot && (requesterBinding == 0u || key.binding == requesterBinding))
+                {
+                    if (releaseIds == null) releaseIds = new List<int>();
+                    releaseIds.Add(entry.Key);
+                }
+            }
+            if (releaseIds == null) return 0;
+            for (int i = 0; i < releaseIds.Count; i++)
+            {
+                int shrineId = releaseIds[i];
+                ShrineTransactionKey key = reservations[shrineId];
+                reservations.Remove(shrineId);
+                reservationIssuedAt.Remove(shrineId);
+                Transaction tx;
+                if (verdicts.TryGetValue(key, out tx) && tx.decision.verdict == ShrineVerdict.Reserved)
+                {
+                    tx.decision = new ShrineDecision
+                    {
+                        verdict = ShrineVerdict.Rejected,
+                        donationMask = beholsterDonationMask,
+                        donationRevision = beholsterDonationRevision,
+                        donationCompletedRevision = beholsterCompletedRevision
+                    };
+                }
+            }
+            return releaseIds.Count;
+        }
+
+        public int ReleaseExpiredReservations(float nowSeconds, float maxAgeSeconds, bool skipHostSlot)
+        {
+            if (maxAgeSeconds <= 0f || reservations.Count == 0) return 0;
+            List<int> expiredIds = null;
+            foreach (KeyValuePair<int, ShrineTransactionKey> entry in reservations)
+            {
+                if (skipHostSlot && entry.Value.slot == 0) continue;
+                float issuedAt;
+                if (reservationIssuedAt.TryGetValue(entry.Key, out issuedAt)
+                    && (nowSeconds < issuedAt || nowSeconds - issuedAt >= maxAgeSeconds))
+                {
+                    if (expiredIds == null) expiredIds = new List<int>();
+                    expiredIds.Add(entry.Key);
+                }
+            }
+            if (expiredIds == null) return 0;
+            for (int i = 0; i < expiredIds.Count; i++)
+            {
+                int shrineId = expiredIds[i];
+                ShrineTransactionKey key = reservations[shrineId];
+                reservations.Remove(shrineId);
+                reservationIssuedAt.Remove(shrineId);
+                Transaction tx;
+                if (verdicts.TryGetValue(key, out tx) && tx.decision.verdict == ShrineVerdict.Reserved)
+                {
+                    tx.decision = new ShrineDecision
+                    {
+                        verdict = ShrineVerdict.Rejected,
+                        donationMask = beholsterDonationMask,
+                        donationRevision = beholsterDonationRevision,
+                        donationCompletedRevision = beholsterCompletedRevision
+                    };
+                }
+            }
+            return expiredIds.Count;
+        }
+
         // Reserve before native work, then commit only the same owner's immutable completion.
         public ShrineDecision Decide(ShrineUseRequest request)
+        {
+            return Decide(request, 0f);
+        }
+
+        public ShrineDecision Decide(ShrineUseRequest request, float nowSeconds)
         {
             ShrineDecision rejected = new ShrineDecision { verdict = ShrineVerdict.Rejected,
                 donationMask = beholsterDonationMask, donationRevision = beholsterDonationRevision,
@@ -1020,7 +1109,7 @@ namespace EtgMultiplayer
                 {
                     if (prior.decision.verdict == ShrineVerdict.Reserved)
                     {
-                        reservations.Remove(request.shrineId);
+                        RemoveReservationIfOwned(request.shrineId, key);
                         prior.decision = rejected;
                         return rejected;
                     }
@@ -1029,8 +1118,16 @@ namespace EtgMultiplayer
                 if (request.kind == ShrineUseKind.Failure)
                 {
                     if (prior.decision.verdict == ShrineVerdict.Reserved)
-                        prior.decision = new ShrineDecision { verdict = ShrineVerdict.Failed,
-                            donationMask = beholsterDonationMask };
+                    {
+                        RemoveReservationIfOwned(request.shrineId, key);
+                        prior.decision = new ShrineDecision
+                        {
+                            verdict = ShrineVerdict.Failed,
+                            donationMask = beholsterDonationMask,
+                            donationRevision = beholsterDonationRevision,
+                            donationCompletedRevision = beholsterCompletedRevision
+                        };
+                    }
                     return Duplicate(prior.decision);
                 }
                 if (request.kind != ShrineUseKind.OutcomeRequest) return rejected;
@@ -1068,7 +1165,7 @@ namespace EtgMultiplayer
                         committed.donationCompletedRevision = beholsterCompletedRevision = beholsterDonationRevision;
                     }
                 }
-                reservations.Remove(request.shrineId);
+                RemoveReservationIfOwned(request.shrineId, key);
                 NoteUse(request.shrineId);
                 prior.outcome = request.outcome; prior.cellX = request.cellX; prior.cellY = request.cellY;
                 prior.decision = committed;
@@ -1094,6 +1191,7 @@ namespace EtgMultiplayer
                 {
                     decision.verdict = ShrineVerdict.Reserved;
                     reservations[request.shrineId] = key;
+                    reservationIssuedAt[request.shrineId] = nowSeconds;
                 }
             }
             if (decision.verdict == ShrineVerdict.Rejected) Rejects++;

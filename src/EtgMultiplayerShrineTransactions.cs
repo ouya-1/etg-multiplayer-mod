@@ -490,7 +490,7 @@ namespace EtgMultiplayer
                 kind == ShrineKind.Beholster ? BeholsterDonationSlot(shrine, player) : 0);
             request.gateFailed = kind == ShrineKind.Beholster && request.donationSlot == 0;
             request.inRange = true;
-            ShrineDecision decision = shrineLedger.Decide(request);
+            ShrineDecision decision = shrineLedger.Decide(request, Time.unscaledTime);
             if (decision.verdict != ShrineVerdict.Reserved || decision.duplicate)
             {
                 HoldShrineConversation(shrine, null);

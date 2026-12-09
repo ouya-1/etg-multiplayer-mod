@@ -273,7 +273,7 @@ namespace EtgMultiplayer
             {
                 Peer live;
                 if (peer.participantId == Guid.Empty || peer.processIdentity == Guid.Empty || peer.handle.IsValid == false
-                    || !peers.TryGetValue(peer.handle, out live) || live != peer || peer.lastRx >= PeerTimeout
+                    || !peers.TryGetValue(peer.handle, out live) || live != peer || peer.lastRx >= EffectivePeerTimeout(peer)
                     || peer.recoveryRequired || peer.hostResumeRequired)
                 {
                     SetHostCheckpointError("Checkpoint skipped: a previous participant is offline or recovering.");
@@ -419,7 +419,7 @@ namespace EtgMultiplayer
             {
                 Peer live;
                 connected &= peer.handle.IsValid && peers.TryGetValue(peer.handle, out live) && live == peer
-                    && peer.lastRx < PeerTimeout && !peer.recoveryRequired;
+                    && peer.lastRx < EffectivePeerTimeout(peer) && !peer.recoveryRequired;
             }
             if (!connected || Time.unscaledTime - host.started > 20f)
             {

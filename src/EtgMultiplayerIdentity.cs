@@ -580,6 +580,7 @@ namespace EtgMultiplayer
                 peer.drillRoomReplayCut = 0;
                 peer.drillRoomReplayStarted = false;
                 peer.loadedFloor = 0;
+                peer.floorReplayedFloor = 0;
             }
             peer.assignedSlot = assignedSlot;
             peer.contentVerified = true;
@@ -610,6 +611,7 @@ namespace EtgMultiplayer
             if (attached)
             {
                 peer.loadedFloor = 0;
+                peer.floorReplayedFloor = 0;
                 RemoveRemotePlayer(peer.assignedSlot);
                 rosterRevision++;
                 LogBoth("Participant attached: " + identity.ToString("N") + " slot="
@@ -702,6 +704,7 @@ namespace EtgMultiplayer
             foreach (Peer peer in peers.Values)
             {
                 peer.loadedFloor = 0;
+                peer.floorReplayedFloor = 0;
                 peer.recoveryRequired = false;
                 peer.hostResumeRequired = false;
                 peer.hostResumeSender = null;

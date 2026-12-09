@@ -68,7 +68,7 @@ namespace EtgMultiplayer
 
         private void PublishSpiceState()
         {
-            if (!LocalVitalsReady()) return;
+            if (!LocalVitalsReady() || applyingRecovery || clientInventoryPreparation != null || ClientRecoveryBlocked) return;
             byte stage = (byte)(IsClient ? Math.Min(4, GameManager.Instance.PrimaryPlayer.spiceCount)
                 : SpiceLootCount(GameManager.Instance.PrimaryPlayer, false));
             uint sequence = IsClient ? ++spiceReportSequence : ++spiceStateSequence;
@@ -96,7 +96,8 @@ namespace EtgMultiplayer
             {
                 if (unchecked((int)(sequence - sender.spiceSequence)) <= 0) return;
                 sender.spiceSequence = sequence;
-                sender.spiceStage = packet[6];
+                byte reported = Math.Min((byte)4, packet[6]);
+                if (reported > sender.spiceStage) sender.spiceStage = reported;
                 PublishSpiceState();
             }
         }

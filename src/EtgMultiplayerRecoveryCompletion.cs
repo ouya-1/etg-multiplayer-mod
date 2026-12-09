@@ -223,7 +223,9 @@ namespace EtgMultiplayer
                 SetClientRecoveryArmor(completion, authoritative.armor);
             }
             CoopLife life = completion.lifeBefore;
-            bool hostDown = life.downed && life.deaths > life.revivedDeaths;
+            bool hostMidRunGhostWait = life.downed && life.reason == LifeReasonMidRunWait
+                && life.anchorFloor == completion.handshake.floor;
+            bool hostDown = (life.downed && life.deaths > life.revivedDeaths) || hostMidRunGhostWait;
             if (hostDown)
             {
                 SetClientRecoveryHealth(completion, 0f);
@@ -238,7 +240,7 @@ namespace EtgMultiplayer
                 && (life.revival == CoopRevivalKind.Chest || life.revival == CoopRevivalKind.ChestImmediate
                     || life.revival == CoopRevivalKind.Boss || life.revival == CoopRevivalKind.FriendshipCookie);
             heal = heal && !pendingRevival;
-            completion.nextDowned = completion.health.IsDead && !heal;
+            completion.nextDowned = (completion.health.IsDead && !heal) || hostMidRunGhostWait;
             completion.nextCoopDamage = ownsSnapshot ? completion.coopDamage : completion.recoveryDamage;
             completion.nextCoopCollisions = ownsSnapshot ? completion.coopCollisions : player.specRigidbody.CollideWithOthers;
             completion.nextCoopColor = ownsSnapshot ? completion.coopColor
@@ -246,7 +248,7 @@ namespace EtgMultiplayer
             if (completion.nextDowned)
             {
                 localDownAnchor = life.anchor;
-                localGhostSpeed = life.ghostSpeed;
+                localGhostSpeed = ResolveValidGhostSpeed(life.ghostSpeed, player);
                 RecoverCoopPitFall(player);
                 if (!completion.downed || !ownsSnapshot || !player.IsGhost) ApplyCoopDowningNative(player, validate);
             }
@@ -321,7 +323,10 @@ namespace EtgMultiplayer
             if (completion.nextDowned)
             {
                 localDownAnchor = completion.lifeBefore.anchor;
-                localGhostSpeed = completion.lifeBefore.ghostSpeed;
+                localGhostSpeed = ResolveValidGhostSpeed(completion.lifeBefore.ghostSpeed, completion.player);
+                localMidRunGhostWaiting = completion.lifeBefore.downed
+                    && completion.lifeBefore.reason == LifeReasonMidRunWait
+                    && completion.lifeBefore.anchorFloor == completion.handshake.floor;
                 coopProtectedPlayer = completion.player; coopProtectedPlayerId = completion.playerId;
                 coopSavedPreventDamage = completion.nextCoopDamage;
                 coopSavedCollisions = completion.nextCoopCollisions; coopSavedColor = completion.nextCoopColor;
@@ -329,6 +334,7 @@ namespace EtgMultiplayer
             }
             else
             {
+                localMidRunGhostWaiting = false;
                 coopProtectedPlayer = null; coopProtectedPlayerId = 0;
                 if (completion.restoredAlive || completion.lifeBefore.reason == LifeReasonFloorLoad)
                 {

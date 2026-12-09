@@ -32,9 +32,13 @@ namespace EtgMultiplayer
         private bool exitControllerTriggered;
         private Dungeon exitScanDungeon;
         private float exitScanTimer;
-        // #324: a veto that persists across 2s scans is logged once (verdict change only), while
-        // every real DoDeparture attempt (prefix) is logged every time; see LogExitGateDecision.
+        // #324: a veto that persists across 2s scans is logged once (verdict change only);
+        // real DoDeparture attempts (prefix) always log on first attempt and verdict changes,
+        // while throttling identical repeated physics-frame collisions within 1.5s.
+        private const float ExitGatePrefixThrottleSeconds = 1.5f;
         private readonly Dictionary<int, string> exitGateLastVerdict = new Dictionary<int, string>();
+        private readonly Dictionary<int, string> exitGateLastPrefixVerdict = new Dictionary<int, string>();
+        private readonly Dictionary<int, float> exitGateLastPrefixAt = new Dictionary<int, float>();
         private readonly Dictionary<int, int> exitGateLastTickSig = new Dictionary<int, int>();
         private readonly Dictionary<int, bool> exitGateClientSkipLogged = new Dictionary<int, bool>();
         private readonly Vector2[] exitObservedScratch = new Vector2[MaxPeers + 1];
@@ -190,9 +194,23 @@ namespace EtgMultiplayer
                 ExitGateReceipt.Verdict verdict = ExitGateReceipt.Classify(input,
                     gateOpen ? ExitGateReceipt.GateAllow : ExitGateReceipt.GateVeto, source);
                 string last;
-                if (source == "tick" && exitGateLastVerdict.TryGetValue(id, out last)
-                    && string.Equals(last, verdict.VerdictToken, StringComparison.Ordinal)) return;
-                exitGateLastVerdict[id] = verdict.VerdictToken;
+                if (source == "tick")
+                {
+                    if (exitGateLastVerdict.TryGetValue(id, out last)
+                        && string.Equals(last, verdict.VerdictToken, StringComparison.Ordinal)) return;
+                    exitGateLastVerdict[id] = verdict.VerdictToken;
+                }
+                else if (source == "prefix")
+                {
+                    float now = Time.unscaledTime;
+                    float lastAt;
+                    if (exitGateLastPrefixVerdict.TryGetValue(id, out last)
+                        && string.Equals(last, verdict.VerdictToken, StringComparison.Ordinal)
+                        && exitGateLastPrefixAt.TryGetValue(id, out lastAt)
+                        && now < lastAt + ExitGatePrefixThrottleSeconds) return;
+                    exitGateLastPrefixVerdict[id] = verdict.VerdictToken;
+                    exitGateLastPrefixAt[id] = now;
+                }
                 LogBoth(verdict.EvalLine);
                 if (verdict.BlockedLine != null) LogBoth(verdict.BlockedLine);
             }
@@ -652,12 +670,15 @@ namespace EtgMultiplayer
         private void ClearExitState()
         {
             exitControllers.Clear();
+            cachedExitControllers.Clear();
             armedExitController = null;
             exitControllerTriggered = false;
             exitScanDungeon = null;
             exitScanTimer = 0f;
             exitScanDiagnosed = false;
             exitGateLastVerdict.Clear();
+            exitGateLastPrefixVerdict.Clear();
+            exitGateLastPrefixAt.Clear();
             exitGateLastTickSig.Clear();
             exitGateClientSkipLogged.Clear();
         }

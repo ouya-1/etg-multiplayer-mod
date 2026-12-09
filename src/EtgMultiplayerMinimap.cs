@@ -474,6 +474,17 @@ namespace EtgMultiplayer
 
         private readonly List<int> scratchMinimapStale = new List<int>();
 
+        private void ClearGhostMinimapIcons()
+        {
+            ghostMinimapIcons.Clear();
+        }
+
+        private void ReleaseGhostMinimapForSlot(int slot)
+        {
+            ghostMinimapIcons.Remove(slot);
+            ReleaseMinimapMarker(slot);
+        }
+
         private void ReleaseMinimapMarkers()
         {
             pendingPartyExploredMinimapRooms.Clear();
