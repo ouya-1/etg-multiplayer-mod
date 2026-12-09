@@ -150,6 +150,40 @@ namespace EtgMultiplayer
                 }
                 if (type == MsgRoster && BitConverter.ToUInt32(data, 12) != (sessionStarted ? sessionEpoch : 0u))
                     return;
+                if (type == MsgReject)
+                {
+                    byte reason = data[6];
+                    if (reason == RejectReasonRemoved) { AcceptLobbyRemoval(data); return; }
+                    if (mySlot != 0)
+                    {
+                        if (verboseLogs)
+                            LogBoth("Ignoring stale MsgReject reason=" + reason + " while admitted (slot=" + mySlot + ")");
+                        return;
+                    }
+                    string rejectError;
+                    if (reason == RejectReasonContentManifest)
+                    {
+                        contentManifestRejectsReceived++;
+                        rejectError = "Content manifest mismatch (0x"
+                            + LocalContentFingerprint().ToString("X8") + ").";
+                    }
+                    else if (reason == RejectReasonProtocol)
+                    {
+                        rejectError = "Host protocol version differs; update every end.";
+                    }
+                    else if (reason == 3)
+                    {
+                        rejectError = "The party is busy; try again after the return.";
+                    }
+                    else
+                    {
+                        rejectError = "Session full (4/4).";
+                    }
+                    ResetLocalSessionState();
+                    SteamSessionTeardown("rejected");
+                    linkError = rejectError;
+                    return;
+                }
                 Peer connection;
                 if (!peers.TryGetValue(from, out connection))
                 {
@@ -186,39 +220,6 @@ namespace EtgMultiplayer
                     if (type == MsgGoopChunk) unwrappedGoopChunkDrops++;
                     else if (type == MsgGoopBaselineBegin) unwrappedGoopBeginDrops++;
                     else if (type == MsgGoopBaselineEnd) unwrappedGoopEndDrops++;
-                    return;
-                }
-                if (type == MsgReject)
-                {
-                    byte reason = data[6];
-                    if (reason == RejectReasonRemoved) { AcceptLobbyRemoval(data); return; }
-                    if (mySlot != 0)
-                    {
-                        if (verboseLogs)
-                            LogBoth("Ignoring stale MsgReject reason=" + reason + " while admitted (slot=" + mySlot + ")");
-                        return;
-                    }
-                    if (reason == RejectReasonProtocol || reason == RejectReasonContentManifest)
-                    {
-                        string rejectError;
-                        if (reason == RejectReasonContentManifest)
-                        {
-                            contentManifestRejectsReceived++;
-                            rejectError = "Content manifest mismatch (0x"
-                                + LocalContentFingerprint().ToString("X8") + ").";
-                        }
-                        else
-                        {
-                            rejectError = "Host protocol version differs; update every end.";
-                        }
-                        ResetLocalSessionState();
-                        SteamSessionTeardown("rejected");
-                        linkError = rejectError;
-                        return;
-                    }
-                    mySlot = 0;
-                    link = LinkState.Connecting;
-                    linkError = reason == 3 ? "The party is busy; try again after the return." : "Session full (4/4).";
                     return;
                 }
                 if (mySlot != 0)
@@ -324,10 +325,12 @@ namespace EtgMultiplayer
                         clientReadyAdvertisedEpoch = 0u;
                         clientReadyAdvertisedFloor = -1;
                     }
-                    // UDP can deliver the first descriptor before our seat. Continue its
-                    // waiter without restarting its deadline or native loading phase.
-                    if (firstSlotAssignment && clientFloorWait != null)
+                    // UDP can deliver the first descriptor before our seat, and reconnect can
+                    // rebind manualPeer while clientFloorWait is active. Keep waiter host/wire/slot aligned.
+                    if (clientFloorWait != null && clientFloorWait.epoch == sessionEpoch
+                        && clientFloorWait.generation == myFloor)
                     {
+                        clientFloorWaitHost = manualPeer;
                         clientFloorWaitWire = wireSessionId;
                         clientFloorWaitSlot = mySlot;
                     }
@@ -1215,6 +1218,7 @@ namespace EtgMultiplayer
                 pendingDrillRoomEvents.Clear();
                 ReleaseDrillRoomsOnDisconnect();
                 ClearBossAssemblies();
+                ClearHeroSacrifice();
                 ClearPastScene();
                 CancelLocalClone();
                 ClearPingSnapshot();
@@ -1224,7 +1228,7 @@ namespace EtgMultiplayer
                 foreach (int slot in new List<int>(remotePlayers.Keys)) RemoveDoctorParticipant(slot);
                 ClearGhosts();
                 ClearRemotePlayers();
-                ResetMidRunJoinState();
+                ResetMidRunJoinState(preserveLocalGhostWait: true);
                 ResetMapTeleportPending();
                 mySlot = 0;
                 pendingEnemyHits.Clear();
@@ -1240,6 +1244,7 @@ namespace EtgMultiplayer
                 {
                     if (old.assignedSlot > 0)
                     {
+                        if (old.assignedSlot == heroSacrificeSlot) ClearHeroSacrifice();
                         shrineLedger.ReleaseReservationsForSlot(old.assignedSlot, old.originBinding);
                         RemoveRemotePlayer(old.assignedSlot);
                     }

@@ -71,9 +71,10 @@ namespace EtgMultiplayer
             bool paused = heroSacrificeSlot >= 0;
             if (paused == heroSacrificePaused) return;
             heroSacrificePaused = paused;
-            GameManager game = GameManager.Instance;
+            GameManager game = GameManager.HasInstance ? GameManager.Instance : null;
+            if (game == null) return;
             if (paused) game.PauseRaw(true);
-            else
+            else if (gunSoulReset == null && !settlementVisible && !settlementPending)
             {
                 game.ForceUnpause();
                 game.PreventPausing = false;

@@ -126,6 +126,11 @@ namespace EtgMultiplayer
             CoinBaselineWire.Result result = coinBaselineReceiver.Accept(packet, wireSessionId, sessionEpoch,
                 myFloor, out payload);
             if (result == CoinBaselineWire.Result.Ignored) return;
+            if (result == CoinBaselineWire.Result.Pending)
+            {
+                coinBaselineRequestAt = UnityEngine.Time.unscaledTime + CoinBaselineRequestSeconds;
+                return;
+            }
             incomeBaselineInstalled = false;
             liveCoinsInstalled = false;
             if (recoveryReadiness.GameplayAllowed) recoveryReadiness.CancelInstall("coin-snapshot-pending");
