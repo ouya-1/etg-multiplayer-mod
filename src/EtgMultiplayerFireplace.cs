@@ -294,6 +294,7 @@ namespace EtgMultiplayer
             if (matched != null && EnvironmentSceneReady())
             {
                 FireplaceBinding binding = FindFireplaceBinding(matched.value);
+                if (binding == null) binding = TryBindClientFireplace(matched.value);
                 if (binding != null)
                 {
                     try { ReplayFireplace(matched, binding); }
@@ -303,6 +304,31 @@ namespace EtgMultiplayer
                     }
                 }
             }
+        }
+
+        private FireplaceBinding TryBindClientFireplace(FireplaceEvent value)
+        {
+            GameManager gm = GameManager.Instance;
+            Dungeon dungeon = gm == null ? null : gm.Dungeon;
+            if (dungeon == null || dungeon.data == null) return null;
+            FireplaceController[] candidates = HiddenFloorCandidates<FireplaceController>();
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                FireplaceController candidate = candidates[i];
+                if (candidate == null || candidate.transform == null) continue;
+                if (EnvironmentId(FireplaceWire.EnvironmentKind, candidate) != value.Id) continue;
+                Vector3 position = candidate.transform.position;
+                if (Math.Abs(position.x - value.X) > 1f / 16f || Math.Abs(position.y - value.Y) > 1f / 16f)
+                    continue;
+                RoomHandler room = position.GetAbsoluteRoom();
+                if (room != null && dungeon.data.rooms.Contains(room))
+                {
+                    WakeHiddenFloorRoom(room, candidate.transform);
+                    RegisterFireplaceBinding(candidate, dungeon);
+                }
+                return FindFireplaceBinding(value);
+            }
+            return null;
         }
 
         private void ReplayFireplace(FireplaceTerminal terminal, FireplaceBinding binding)
@@ -341,6 +367,7 @@ namespace EtgMultiplayer
                 budget--;
                 terminal.retryAt = fireplaceClock + 0.75f;
                 FireplaceBinding binding = FindFireplaceBinding(terminal.value);
+                if (binding == null) binding = TryBindClientFireplace(terminal.value);
                 if (binding == null) continue;
                 try { ReplayFireplace(terminal, binding); }
                 catch (Exception e)

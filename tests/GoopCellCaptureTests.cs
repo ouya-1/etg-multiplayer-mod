@@ -345,6 +345,7 @@ public struct GoopOp
     public float lifespanSeconds;
     public uint sourceCauseId;
     public bool suppressSplashes;
+    public bool friendlySource;
     public float ax, ay, bx, by, cx;
 }
 
@@ -354,6 +355,10 @@ namespace EtgMultiplayer
     // change are stand-ins; the capture members and ApplyGoopOp are the product's own code.
     partial class EtgMultiplayerPlugin
     {
+        private int goopFriendlyAuthorDepth;
+        private bool goopApplyingFriendly;
+        private void TrackFriendlyGoopCellAdd(DeadlyDeadlyGoopManager manager, IntVector2 cell) { }
+        private void TrackFriendlyGoopCellRemove(DeadlyDeadlyGoopManager manager, IntVector2 cell) { }
         public static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true;
         private bool hosting = true;

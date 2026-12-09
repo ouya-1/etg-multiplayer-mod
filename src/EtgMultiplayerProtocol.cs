@@ -717,7 +717,7 @@ namespace EtgMultiplayer
         // Cultist Past FFA: compatibility 391 upgrades CoopPastDuelWire (0xFB) to 2-4 player FFA aliveMask + dialogue/attack uplinks and adds MsgBossFlagProgress (0xE9) kind 12 directed Cultist past reward + Save ACK; wire byte 255 unchanged.
         // Inter-Past transition & custom victory settlement: compatibility 392 adds PastSceneWire.SequentialTransition (20) synchronized custom transition between queued Pasts; wire byte 255 unchanged.
         // RecoveryInventory CRS1 tail: compatibility 393 appends optional ratKeys & spiceCount tail (0x31535243) to RecoveryInventory for full reconnect/continuation parity; wire byte 255 unchanged.
-        public const int CompatibilityRevision = 393; // Hybrid LAN+Steam transport, unified lobby roster, cross-transport recovery, safe mid-run hot-join, foyer shortcut sync, 2-4P Cultist Past FFA, custom inter-Past transition, and RecoveryInventory CRS1 tail; wire byte 255 unchanged.
+        public const int CompatibilityRevision = 394; // v0.394.0: goop decay convergence + friendly goop damage lobby rule, client fireplace room wake, OverrideAnimationLibrary transformation sync (Rat/Cormorant/PaydayMask), Dragun skull break-drop dedupe, and multiplayer exit mid-game save cleanup; wire byte 255 unchanged.
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

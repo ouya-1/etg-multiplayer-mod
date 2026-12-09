@@ -50,10 +50,24 @@ namespace EtgMultiplayer
                 CloseTeamRoom(MenuText("The host disbanded the team.", "房主已解散队伍。"), false);
                 return true;
             }
+            bool clearRunMidGameSave = sessionStarted || settlementPending || settlementFinalized
+                || myFloor > 0 || hostFloorCounter > 0;
             // V-1 遗留①：会话离开时把本进程的全帧序列落盘（开关关闭时是空操作）。
             DumpFrameSeries();
             ReleaseRecoveryProtection();
             ResetLocalSessionState();
+            if (clearRunMidGameSave)
+            {
+                try
+                {
+                    SaveManager.DeleteCurrentSlotMidGameSave();
+                    LogBoth("Deleted multiplayer mid-game save on host-initiated exit.");
+                }
+                catch (Exception saveError)
+                {
+                    LogBoth("Failed to delete multiplayer mid-game save: " + saveError.Message);
+                }
+            }
             SteamSessionTeardown("host-left");
             linkError = "Host left the multiplayer session.";
             if (GameManager.HasInstance && GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
