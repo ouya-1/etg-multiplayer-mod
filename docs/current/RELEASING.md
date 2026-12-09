@@ -34,6 +34,12 @@
 ### 3. 同步上传 Thunderstore（Enter the Gungeon）
 - 将本次打出的 `ouya_1-EtgMultiplayerMod-<Version>.zip` 上传至 `https://thunderstore.io/c/enter-the-gungeon/`（Team：`ouya_1`；上传前确认版本号递增、压缩包根目录结构正确且 `manifest.json` 合法）。
 
+## 2026-12-09 v0.392.12正式发行
+
+- 覆盖自 `v0.392.11` 起合入的 **#2241**（PR #2242 三轮静态+实机对抗审查 3 项 P0 + 16 项 P1 + 25 项 P2 共 44 项实锤修复、PR #2243 合入后三轮对抗复查 9 项回归热修）。兼容代保持 **392 / wire255**（与 `v0.392.0`～`v0.392.11` 互通），tag `v0.392.12` 固定 `b2cae58a81a78d2ed7d5bea5594d922fdce6067c`。[发布说明（大白话版）](RELEASE-v0.392.12.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,204,352` B，SHA256 `39A6E243749705DA5D34EB99B90EC261CE3CD86A40F622966A3FD35D9D1D406C`）；`check_harmony_contracts`（376 组补丁 0 错 0 警告）、核心离线套件与 `test_version_badge`（42/0）通过，并完成双端真实 UDP 隔离实机 19/19 PASS 回归验证，未部署至本地插件目录；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=58` 上传 asset 146（`EtG-Multiplayer-v0.392.12.zip`，`3,136,064` B，SHA256 `A58E50DA88375C2C86508F2E14FA0136D8BC540261A264B0A1EAD16CA898BBE7`）、asset 147（`EtG-Multiplayer-v0.392.12-full-20261209.zip`，`3,731,838` B，SHA256 `A530FCAF6C25748C4B8E4484749A344F0A53087924F4A2BF31E8588410E91E55`）与 asset 148（`ouya_1-EtgMultiplayerMod-0.392.12.zip`，`3,210,527` B，SHA256 `20C5BCD3A36DA18F61C2EAF150FB3014F668BEDC21840C45C29BBC473D52A309`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`。
+
 ## 2026-12-09 v0.392.11正式发行
 
 - 覆盖自 `v0.392.10` 起合入的 **#2238**（PR #2239 静态+实机对抗审查 9 项 P1 + 13 项 P2 实锤修复、PR #2240 修复后对抗复查 7 项热修加固）。兼容代保持 **392 / wire255**（与 `v0.392.0`～`v0.392.10` 互通），tag `v0.392.11` 固定 `dc6b99a921f2d8ffeab16d4f1bbdf8a48f2e4401`。[发布说明（大白话版）](RELEASE-v0.392.11.md)。
