@@ -631,6 +631,12 @@ namespace EtgMultiplayer
             foreach (int id in treadnaughtIds) DestroyTreadnaughtView(id);
             foreach (TreadnaughtOwner owner in treadnaughtOwners.Values) owner.sources.Clear();
             treadnaughtOwners.Clear(); treadnaughtReplay.Clear(); treadnaughtGeneration = new object();
+            treadnaughtLocalParticles.Clear();
+            treadnaughtLocalParts.Clear();
+            treadnaughtSpriteSources.Clear();
+            treadnaughtSpriteCollections.Clear();
+            treadnaughtSpriteMaterials.Clear();
+            treadnaughtStaleSpriteKeys.Clear();
             // Keep the monotonic watermark across a transient dummy/session gate.
             // The world envelope already separates worlds; a local Clear must not
             // make same-world peers reject every subsequent low sequence.

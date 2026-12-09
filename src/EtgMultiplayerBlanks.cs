@@ -382,8 +382,6 @@ namespace EtgMultiplayer
 
         private readonly List<BlankRelay> blankRelays = new List<BlankRelay>();
         private static readonly HashSet<Projectile> remoteBlankReflections = new HashSet<Projectile>();
-        private static readonly Dictionary<Projectile, int> remoteBlankReflectionSlots = new Dictionary<Projectile, int>();
-        private readonly Dictionary<SilencerInstance, int> blankSilencerSlots = new Dictionary<SilencerInstance, int>();
         [ThreadStatic]
         private static SilencerInstance activeHandleSilenceInstance;
         private static FieldInfo handleSilenceThisField;
@@ -512,7 +510,6 @@ namespace EtgMultiplayer
                 if (plugin != null)
                 {
                     plugin.duelBlankerSlots.Remove(finished);
-                    plugin.blankSilencerSlots.Remove(finished);
                 }
             }
             return __exception;
@@ -560,12 +557,6 @@ namespace EtgMultiplayer
                 && projectile.Owner == null && !projectile.collidesWithPlayer && projectile.collidesWithEnemies)
             {
                 remoteBlankReflections.Add(projectile);
-                SilencerInstance active = activeHandleSilenceInstance;
-                int blankerSlot;
-                if (active != null && plugin.blankSilencerSlots.TryGetValue(active, out blankerSlot) && blankerSlot >= 0)
-                {
-                    remoteBlankReflectionSlots[projectile] = blankerSlot;
-                }
             }
         }
 
@@ -586,13 +577,11 @@ namespace EtgMultiplayer
         private static void ForgetBlankReflection(Projectile __0)
         {
             if (remoteBlankReflections.Count != 0) remoteBlankReflections.Remove(__0);
-            if (remoteBlankReflectionSlots.Count != 0) remoteBlankReflectionSlots.Remove(__0);
         }
 
         private static void ClearBlankReflections()
         {
             remoteBlankReflections.Clear();
-            remoteBlankReflectionSlots.Clear();
         }
 
         private static SpeculativeRigidbody BlankReflectionShooter(BraveBehaviour newOwner)
@@ -1400,7 +1389,6 @@ namespace EtgMultiplayer
                 if (duelPlugin != null && blankerSlot >= 0)
                 {
                     duelPlugin.RegisterCoopPastDuelBlanker(silencer, blankerSlot);
-                    duelPlugin.blankSilencerSlots[silencer] = blankerSlot;
                 }
                 GameObject vfx = null;
                 if (!silent)

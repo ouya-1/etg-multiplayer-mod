@@ -2025,7 +2025,9 @@ namespace EtgMultiplayer
 
         private void TickSteamBridge(float dt)
         {
-            if (pendingSteamRemovedReturnToMenu && GameManager.HasInstance && GameManager.Instance != null
+            if (pendingSteamRemovedReturnToMenu && sessionStarted)
+                pendingSteamRemovedReturnToMenu = false;
+            if (pendingSteamRemovedReturnToMenu && !sessionStarted && GameManager.HasInstance && GameManager.Instance != null
                 && !GameManager.Instance.IsLoadingLevel)
             {
                 pendingSteamRemovedReturnToMenu = false;

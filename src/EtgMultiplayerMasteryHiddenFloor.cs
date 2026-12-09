@@ -405,7 +405,6 @@ namespace EtgMultiplayer
         private const byte ClientTableFlockingTrapAction = 0xB7;
         private const byte ClientTableRocketTrapAction = 0xB6;
         private readonly Dictionary<int, float> clientCheesePartialAccum = new Dictionary<int, float>();
-        private Projectile hostClientBleedCarrier;
         private static TableFlipItem cachedTableRocketItem;
         private int remoteMimicPassiveTrackedFloor = int.MinValue;
         private bool remoteMimicRingHeldOnFloor;
@@ -11532,21 +11531,12 @@ namespace EtgMultiplayer
                     if (sourceProj == null && GameManager.HasInstance && GameManager.Instance != null
                         && GameManager.Instance.PrimaryPlayer != null)
                     {
-                        if (__instance.hostClientBleedCarrier == null)
-                        {
-                            GameObject carrierGo = new GameObject("EtgMpClientBleedCarrier");
-                            carrierGo.hideFlags = HideFlags.HideAndDontSave;
-                            carrierGo.SetActive(false);
-                            Projectile carrier = carrierGo.AddComponent<Projectile>();
-                            carrier.Owner = GameManager.Instance.PrimaryPlayer;
-                            UnityEngine.Object.Destroy(carrierGo, 6f);
-                            __instance.hostClientBleedCarrier = carrier;
-                        }
-                        else
-                        {
-                            __instance.hostClientBleedCarrier.Owner = GameManager.Instance.PrimaryPlayer;
-                        }
-                        sourceProj = __instance.hostClientBleedCarrier;
+                        GameObject carrierGo = new GameObject("EtgMpClientBleedCarrier");
+                        carrierGo.SetActive(false);
+                        Projectile carrier = carrierGo.AddComponent<Projectile>();
+                        carrier.Owner = GameManager.Instance.PrimaryPlayer;
+                        UnityEngine.Object.Destroy(carrierGo, 8f);
+                        sourceProj = carrier;
                     }
                 }
                 state.actor.ApplyEffect(effect, 1f, sourceProj);
