@@ -919,7 +919,7 @@ namespace EtgMultiplayer
             // P5-6 / P5-25②：换层/新会话把属性镜像与 meter 表一起清掉（权威表在前一层的东西
             // 不该被当成这一层的状态）。
             curseBySlot.Clear();
-            curseRevision = 0;
+            curseRevision++;
             ResetPlayerStatsSession();
             ResetMeterSession();
         }

@@ -1613,6 +1613,14 @@ namespace EtgMultiplayer
                 if (left && steamLobby != null && steamLobby.HostSteamId.Length > 0
                     && changed == steamLobby.HostSteamId)
                 {
+                    if (SteamIsHostSide())
+                    {
+                        LeaveSteamLobby("host-left-lobby");
+                        SetSteamNotice(MenuText("You left the Steam room.",
+                            "你已离开 Steam 房间。"), 8f);
+                        LogBoth("Steam host " + changed + " left the lobby; host Steam session closed.");
+                        return;
+                    }
                     steamLobby.NoteSessionFailure("host-left-lobby");
                     SetSteamNotice(MenuText("The host left the Steam room.",
                         "房主已离开 Steam 房间。"), 8f);
@@ -2169,6 +2177,11 @@ namespace EtgMultiplayer
         private void TickSteamReconnect(float dt)
         {
             if (steamLobby.Phase != SteamLobbyPhase.Suspended && steamLobby.Phase != SteamLobbyPhase.Reconnecting) return;
+            if (SteamIsHostSide())
+            {
+                LeaveSteamLobby("host-session-lost");
+                return;
+            }
             double now = Time.realtimeSinceStartup;
             if (steamLobby.Phase == SteamLobbyPhase.Suspended)
             {

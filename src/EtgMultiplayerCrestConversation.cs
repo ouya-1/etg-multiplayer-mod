@@ -85,7 +85,24 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted) return true;
             // Reject client floor selection before native fade/input/save side effects.
             // Cryo is save-and-exit, not floor selection; it retains native session-leave semantics.
-            if (!plugin.IsClient) return true;
+            if (!plugin.IsClient)
+            {
+                PlayerController hostPlayer = __0 != null ? __0.GetComponent<PlayerController>() : null;
+                if (hostPlayer != null && hostPlayer.IsGhost)
+                {
+                    try
+                    {
+                        if (__instance != null)
+                        {
+                            CrestTransitionTime.SetValue(__instance, 0f);
+                            CrestPreviousTransitionTime.SetValue(__instance, 0f);
+                        }
+                    }
+                    catch (Exception e) { plugin.ReportNpcInteractionError(e); }
+                    return false;
+                }
+                return true;
+            }
             try
             {
                 object cryo = __instance != null ? CrestCryo.GetValue(__instance) : null;

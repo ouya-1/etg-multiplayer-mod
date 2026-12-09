@@ -24,6 +24,11 @@ namespace EtgMultiplayer
         private static readonly FieldInfo CubeChargeDirection = AccessTools.Field(typeof(ZeldaChargeBehavior), "m_chargeDir");
         private static readonly FieldInfo CubeChargeEveryFrame = AccessTools.Field(typeof(BehaviorBase), "m_updateEveryFrame");
         private static readonly MethodInfo CubeChargeState = AccessTools.PropertySetter(typeof(ZeldaChargeBehavior), "State");
+        private static readonly FieldInfo RatBeamsTargetDataField = AccessTools.Field(typeof(MetalGearRatBeamsBehavior), "m_targetData");
+        private static readonly Type RatBeamTargetDataType = typeof(MetalGearRatBeamsBehavior).GetNestedType("TargetData", BindingFlags.NonPublic);
+        private static readonly FieldInfo RatBeamHasFixedTargetField = RatBeamTargetDataType != null ? RatBeamTargetDataType.GetField("hasFixedTarget") : null;
+        private static readonly FieldInfo RatBeamTargetRigidbodyField = RatBeamTargetDataType != null ? RatBeamTargetDataType.GetField("targetRigidbody") : null;
+        private readonly List<SpeculativeRigidbody> ratBeamCandidateScratch = new List<SpeculativeRigidbody>();
 
         private void InstallTargetHooks(Harmony harmony)
         {
@@ -33,10 +38,51 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("RemoteTargetSightPostfix")));
             harmony.Patch(AccessTools.Method(typeof(ZeldaChargeBehavior), "Update"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RemoteCubeChargeTranspiler"));
+            MethodInfo ratBeamsFire = AccessTools.Method(typeof(MetalGearRatBeamsBehavior), "Fire");
+            if (ratBeamsFire != null)
+                harmony.Patch(ratBeamsFire,
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MetalGearRatBeamsFirePostfix"));
             InstallEnemyViewportHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(RemoteShootBehavior), "ChooseSpawnLocation"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyViewportPrefix")),
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyViewportFinalizer")));
+        }
+
+        public static void MetalGearRatBeamsFirePostfix(MetalGearRatBeamsBehavior __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
+            if (RatBeamsTargetDataField == null || RatBeamHasFixedTargetField == null || RatBeamTargetRigidbodyField == null) return;
+            AIActor actor = NativeBehaviorActor.GetValue(__instance) as AIActor;
+            RoomHandler room = actor != null ? actor.GetAbsoluteParentRoom() : null;
+            if (room == null) return;
+            List<SpeculativeRigidbody> candidates = plugin.ratBeamCandidateScratch;
+            candidates.Clear();
+            PlayerController local = GameManager.HasInstance && GameManager.Instance != null ? GameManager.Instance.PrimaryPlayer : null;
+            if (plugin.IsLivingLocalRoomOccupant(local) && local.CurrentRoom == room && !local.IsStealthed && local.specRigidbody != null)
+                candidates.Add(local.specRigidbody);
+            foreach (KeyValuePair<int, SpeculativeRigidbody> pair in plugin.remoteTargetBodies)
+            {
+                Peer peer;
+                if (pair.Value == null || !pair.Value.enabled || !pair.Value.gameObject.activeInHierarchy
+                    || !pair.Value.m_initialized || !plugin.remotePlayers.TryGetValue(pair.Key, out peer)
+                    || peer.remoteStealthed || !plugin.IsRemoteTargetEligible(pair.Key, peer)
+                    || plugin.ResolveRemoteRoom(peer) != room) continue;
+                candidates.Add(pair.Value);
+            }
+            if (candidates.Count <= 1) return;
+            Array targetData = RatBeamsTargetDataField.GetValue(__instance) as Array;
+            if (targetData == null) return;
+            for (int i = 0; i < targetData.Length; i++)
+            {
+                object entry = targetData.GetValue(i);
+                if (entry == null) continue;
+                if ((bool)RatBeamHasFixedTargetField.GetValue(entry)) continue;
+                if (RatBeamTargetRigidbodyField.GetValue(entry) == null) continue;
+                SpeculativeRigidbody chosen = candidates[UnityEngine.Random.Range(0, candidates.Count)];
+                RatBeamTargetRigidbodyField.SetValue(entry, chosen);
+                targetData.SetValue(entry, i);
+            }
         }
 
         public static IEnumerable<CodeInstruction> RemoteCubeChargeTranspiler(IEnumerable<CodeInstruction> original)
@@ -333,7 +379,9 @@ namespace EtgMultiplayer
             Vector2 origin = actor.specRigidbody.GetUnitCenter(ColliderType.HitBox);
             PlayerController local = GameManager.Instance.PrimaryPlayer;
             float distance = float.MaxValue;
-            if (IsLivingLocalRoomOccupant(local) && local.CurrentRoom == room && !local.IsStealthed)
+            if (IsLivingLocalRoomOccupant(local) && local.CurrentRoom == room && !local.IsStealthed
+                && ((NativeTargetHasObjectPermanence(actor) && actor.TargetRigidbody == local.specRigidbody)
+                    || actor.HasLineOfSightToRigidbody(local.specRigidbody)))
                 distance = (local.specRigidbody.GetUnitCenter(ColliderType.HitBox) - origin).sqrMagnitude;
             SpeculativeRigidbody selected = null;
             // Native TargetPlayerBehavior keeps an acquired target without rechecking sight.

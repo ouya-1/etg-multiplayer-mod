@@ -218,6 +218,9 @@ namespace EtgMultiplayer
                 if (disposable != null) disposable.Dispose();
                 if (!completed)
                 {
+                    if (GameManager.HasInstance && GameManager.Instance != null
+                        && !GameManager.Instance.IsPaused && !GameManager.Instance.IsLoadingLevel)
+                        BraveTime.ClearMultiplier(GameManager.Instance.gameObject);
                     if (native != null)
                     {
                         foreach (FieldInfo field in native.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))

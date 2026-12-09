@@ -145,7 +145,8 @@ namespace EtgMultiplayer
         // 0.392.11 = #2238（PR #2239 静态+实机对抗审查 9 项 P1 + 13 项 P2 实锤修复 + PR #2240 修复后对抗复查 7 项热修加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、16 项离线套件与两阶段隔离实机 16/16 PASS 验证。
         // 0.392.12 = #2241（PR #2242 静态+实机对抗审查 3 项 P0 + 16 项 P1 + 25 项 P2 共 44 项实锤修复 + PR #2243 合入后 3 轮对抗复查 9 项回归热修），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件、test_version_badge 与双端 Scene C 隔离实机 19/19 PASS 验证。
         // 0.392.13 = #2244（PR #2245 彻底关闭联机复活宝箱，队友倒地后统一由长按救援、击杀 Boss 复活与切层复活承担，不再把普通宝箱变成复活宝箱），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件与 test_version_badge 验证。
-        public const string PluginVersion = "0.392.13";
+        // 0.392.14 = 三轮静态+实机对抗审查确认的 25 项深层缺陷修复（11 项 P1 + 14 项 P2：闪烁消弹/吊灯机关/主机幽灵态切层门控/未握手包静默丢弃/Steam 主机离房与重连守卫/拾取回退清理/复活协程恢复/钻头房断连释放/诅咒版本单调递增/英雄献祭暂停守卫/迷你锁与原版锁同步/老鼠光束多目标与怪物穿墙视线/盾徽传送幽灵拦截/影分身与幽灵清理/高频热路径零分配与缓存加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线套件与隔离实机 EtG.exe 12/12 PASS 验证。
+        public const string PluginVersion = "0.392.14";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -7688,6 +7689,11 @@ namespace EtgMultiplayer
             DisposeAllRemoteGunVisuals("ghosts cleared");
             ReleaseMinimapMarkers();
             ClearGhostCorpses();
+            if (remotePresentations.Count > 0)
+            {
+                foreach (int slot in new List<int>(remotePresentations.Keys))
+                    ReleasePresentation(slot);
+            }
             remotePresentations.Clear();
             lastFlashDamage.Clear();
             peerFloorMismatchSince.Clear();

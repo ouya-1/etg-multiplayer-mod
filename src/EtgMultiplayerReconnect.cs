@@ -1198,6 +1198,7 @@ namespace EtgMultiplayer
             CancelLocalClone();
             admissionAttemptId = Guid.NewGuid();
             pendingDrillRoomEvents.Clear();
+            ReleaseDrillRoomsOnDisconnect();
             ClearBossAssemblies();
             ClearPastScene();
             ClearPingSnapshot();

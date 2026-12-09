@@ -621,6 +621,8 @@ namespace EtgMultiplayer
             else if (string.Equals(frame.Name, AuthoredAudioPlaybackStop, StringComparison.OrdinalIgnoreCase)) emitter.duckLowered = false;
             AuthoredAudioPlaybackPostEvent(frame.Name,
                 frame.Site == 3 && frame.Name == "Play_OBJ_crystal_shatter_01"
+                    && GameManager.HasInstance && GameManager.Instance != null
+                    && GameManager.Instance.PrimaryPlayer != null
                     ? GameManager.Instance.PrimaryPlayer.gameObject : emitter.gameObject);
             return AuthoredAudioPlaybackCurrent(lease, stream);
         }

@@ -233,6 +233,11 @@ namespace EtgMultiplayer
             Vector2 displacement = safePos - currentCenter;
             player.transform.position += (Vector3)displacement;
             if (player.specRigidbody != null) player.specRigidbody.Reinitialize();
+            if (!IsBossRevivalSafeCell(data, player.transform.position.IntXY(VectorConversions.Floor)))
+            {
+                player.transform.position = (Vector3)safePos.ToIntVector2(VectorConversions.Floor).ToCenterVector2();
+                if (player.specRigidbody != null) player.specRigidbody.Reinitialize();
+            }
             RoomHandler targetRoom = safePos.GetAbsoluteRoom();
             if (targetRoom != null)
             {
@@ -279,6 +284,9 @@ namespace EtgMultiplayer
                 {
                     player.ClearInputOverride("revivepause");
                     player.IsCurrentlyCoopReviving = false;
+                    player.CurrentInputState = PlayerInputState.AllInput;
+                    FieldInfo queuedAnim = AccessTools.Field(typeof(PlayerController), "m_handlingQueuedAnimation");
+                    if (queuedAnim != null) queuedAnim.SetValue(player, false);
                     player.ClearDeadFlags();
                     if (player.healthHaver != null) player.healthHaver.IsVulnerable = true;
                 }

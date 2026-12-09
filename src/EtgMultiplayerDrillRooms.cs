@@ -540,6 +540,11 @@ namespace EtgMultiplayer
             SendWorldPacket(DrillRoomWire.BuildAcknowledgement(drillRoomAppliedSequence, ProtocolRevision), manualPeer);
         }
 
+        partial void ReleaseDrillRoomsOnDisconnect()
+        {
+            ClearDrillRooms();
+        }
+
         private void ClearDrillRooms()
         {
             pendingTeleporterJournalPosition = null;

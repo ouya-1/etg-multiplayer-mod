@@ -27,7 +27,7 @@ An open-source (MIT) BepInEx multiplayer mod for *Enter the Gungeon* supporting 
 
 ## Current Status & Known Limitations
 
-Latest version: **`v0.392.13`** (`compat=392` / `wire=255` / native bridge `ABI 5`, `buildId=2026120301`; **fully compatible with `v0.392.0`–`v0.392.12`**, not compatible with `v0.391.x` or earlier).
+Latest version: **`v0.392.14`** (`compat=392` / `wire=255` / native bridge `ABI 5`, `buildId=2026120301`; **fully compatible with `v0.392.0`–`v0.392.12`**, not compatible with `v0.391.x` or earlier).
 
 | Feature | Status | Notes |
 | :--- | :---: | :--- |
@@ -44,17 +44,17 @@ Latest version: **`v0.392.13`** (`compat=392` / `wire=255` / native bridge `ABI 
 
 ## Quick Installation
 
-> **Important**: Host and all clients must run the **same compatibility version** (latest: **`v0.392.13`**, `compat=392`, compatible with `v0.392.0`–`v0.392.12`; **incompatible with `v0.391.x` and earlier**, please update all players together).
+> **Important**: Host and all clients must run the **same compatibility version** (latest: **`v0.392.14`**, `compat=392`, compatible with `v0.392.0`–`v0.392.12`; **incompatible with `v0.391.x` and earlier**, please update all players together).
 
 ### First-Time Install (Full Package — Recommended)
 1. Close *Enter the Gungeon* completely.
-2. Download the latest **Full Package** (`EtG-Multiplayer-v0.392.13-full-20261209.zip`) from [GitHub Releases](https://github.com/ouya-1/etg-multiplayer-mod/releases/latest).
+2. Download the latest **Full Package** (`EtG-Multiplayer-v0.392.14-full-20261209.zip`) from [GitHub Releases](https://github.com/ouya-1/etg-multiplayer-mod/releases/latest).
 3. Extract it directly into your game root directory (where `EtG.exe` is located).
    - *Note*: Includes BepInEx and overwrites `doorstop_config.ini`. Back up your existing file if customized.
 
 ### Updating an Existing BepInEx Install (Plugin Package)
 1. Close the game completely.
-2. Download the latest **Plugin Package** (`EtG-Multiplayer-v0.392.13.zip`, or the Thunderstore package `ouya_1-EtgMultiplayerMod-0.392.13.zip`) from [GitHub Releases](https://github.com/ouya-1/etg-multiplayer-mod/releases/latest).
+2. Download the latest **Plugin Package** (`EtG-Multiplayer-v0.392.14.zip`, or the Thunderstore package `ouya_1-EtgMultiplayerMod-0.392.14.zip`) from [GitHub Releases](https://github.com/ouya-1/etg-multiplayer-mod/releases/latest).
 3. Copy **both** `EtgMultiplayerMod.dll` and the entire `etgm_native/` folder into `BepInEx/plugins/`.
    - *Do not replace only the DLL*—`etgm_steamnet_bridge.dll` and `etgm_steamnet_bridge.dll.build.txt` must match the plugin version.
 

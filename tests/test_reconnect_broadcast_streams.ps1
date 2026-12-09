@@ -53,7 +53,7 @@ $specifications = [ordered]@{
     'EtgMultiplayerMenu.cs' = @('BeginClientConnection')
     'EtgMultiplayerMod.cs' = @('IsClient', 'ParseConnectTarget', 'SetManualPeer', 'ClearManualPeer', 'DropDeferredPacketsFrom', 'DeferredDatagram',
         'ClearDeathDescriptorResends', 'MsgLeaveSession', 'NativeLeaveSendCount', 'PacketSize', 'BuildPacket', 'WritePacketHeader')
-    'EtgMultiplayerSession.cs' = @('DiscardConnectionWork')
+    'EtgMultiplayerSession.cs' = @('DiscardConnectionWork', 'ReleaseDrillRoomsOnDisconnect')
     'EtgMultiplayerBlanks.cs' = @('MsgBlankUsed', 'BlankDatagramSize', 'BlankCapabilityRevisionOffset',
         'BlankCapabilityCountOffset', 'BlankCapabilityIdsOffset', 'BlankFlagSilent', 'BlankFlagBreaksWalls',
         'BlankFlagBreaksObjects', 'BlankFlagRelay', 'BlankFlagReflectsBullets', 'BlankAckRejected', 'BlankAckAccepted', 'BlankAckExecuted', 'BlankReasonNone',

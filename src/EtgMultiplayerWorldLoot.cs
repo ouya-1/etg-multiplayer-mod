@@ -422,8 +422,12 @@ namespace EtgMultiplayer
                     prefix: new HarmonyMethod(hooks.GetMethod("PedestalMimicChanceAverageCursePrefix")));
             // These native callers set consumed flags or Destroy after Pickup.
             // Arbitration must therefore happen before entering the caller.
-            harmony.Patch(AccessTools.Method(typeof(HealthPickup), "PrePickupLogic"),
-                prefix: new HarmonyMethod(hooks.GetMethod("WorldConsumableCollisionPrefix")));
+            foreach (Type type in new Type[] { typeof(HealthPickup), typeof(FragileGunItemPiece) })
+            {
+                MethodInfo prePickup = AccessTools.Method(type, "PrePickupLogic");
+                if (prePickup != null)
+                    harmony.Patch(prePickup, prefix: new HarmonyMethod(hooks.GetMethod("WorldConsumableCollisionPrefix")));
+            }
             foreach (Type type in new Type[] { typeof(KeyBulletPickup), typeof(CurrencyPickup) })
                 harmony.Patch(AccessTools.Method(type, "OnPreCollision"),
                     prefix: new HarmonyMethod(hooks.GetMethod("WorldConsumableCollisionPrefix")));
@@ -1575,6 +1579,8 @@ namespace EtgMultiplayer
             if (metaCoin != null) return true;
             if (!plugin.IsNetworkGroundPickup(__instance))
             {
+                if (__instance is FragileGunItemPiece && (plugin.ClientRecoveryBlocked || plugin.CheckpointLocalBlocked))
+                    return false;
                 if (plugin.IsClient && !__instance.IsBeingSold && __instance.transform != null
                     && IsOpenedSecretRoom(__instance.transform.position.GetAbsoluteRoom()))
                     return false;

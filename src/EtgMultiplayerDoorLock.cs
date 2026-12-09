@@ -173,7 +173,7 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(doorUnlock,
                     prefix: new HarmonyMethod(hooks.GetMethod("DoorControllerUnlockPrefix")),
-                    postfix: new HarmonyMethod(hooks.GetMethod("DoorLockUnlockedPostfix")));
+                    postfix: new HarmonyMethod(hooks.GetMethod("DoorLockUnlockedHookPostfix")));
                 applied++;
             }
             MethodInfo doorBreak = AccessTools.Method(typeof(DungeonDoorController), "BreakLock", Type.EmptyTypes);
@@ -181,7 +181,7 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(doorBreak,
                     prefix: new HarmonyMethod(hooks.GetMethod("DoorControllerBreakLockPrefix")),
-                    postfix: new HarmonyMethod(hooks.GetMethod("DoorLockBustedPostfix")));
+                    postfix: new HarmonyMethod(hooks.GetMethod("DoorLockBustedHookPostfix")));
                 applied++;
             }
             MethodInfo lockInteract = AccessTools.Method(typeof(InteractableLock), "Interact",
@@ -196,13 +196,17 @@ namespace EtgMultiplayer
             MethodInfo lockForce = AccessTools.Method(typeof(InteractableLock), "ForceUnlock", Type.EmptyTypes);
             if (lockForce != null)
             {
-                harmony.Patch(lockForce, postfix: new HarmonyMethod(hooks.GetMethod("DoorLockUnlockedPostfix")));
+                harmony.Patch(lockForce,
+                    prefix: new HarmonyMethod(hooks.GetMethod("InteractableLockForceUnlockPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("DoorLockUnlockedHookPostfix")));
                 applied++;
             }
             MethodInfo lockBreak = AccessTools.Method(typeof(InteractableLock), "BreakLock", Type.EmptyTypes);
             if (lockBreak != null)
             {
-                harmony.Patch(lockBreak, postfix: new HarmonyMethod(hooks.GetMethod("DoorLockBustedPostfix")));
+                harmony.Patch(lockBreak,
+                    prefix: new HarmonyMethod(hooks.GetMethod("InteractableLockBreakLockPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("DoorLockBustedHookPostfix")));
                 applied++;
             }
             LogBoth("Door lock hooks applied (" + applied + "/6): one key opens the door for the whole party,"
@@ -369,6 +373,44 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.IsLoadingLevel || Dungeon.IsGenerating) return true;
             return !plugin.PublishLocalDoorChange(__instance, DoorLockWire.StateBusted);
+        }
+
+        public static bool InteractableLockForceUnlockPrefix(InteractableLock __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.applyingDoorState) return true;
+            if (!doorLockSyncEnabled || __instance == null || !__instance.IsLocked || __instance.IsBusted) return true;
+            if (!DoorLockWire.IsSyncedLockMode((byte)__instance.lockMode)) return true;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.IsLoadingLevel || Dungeon.IsGenerating) return true;
+            return !plugin.PublishLocalDoorChange(__instance, DoorLockWire.StateUnlocked);
+        }
+
+        public static bool InteractableLockBreakLockPrefix(InteractableLock __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.applyingDoorState) return true;
+            if (!doorLockSyncEnabled || __instance == null || !__instance.IsLocked || __instance.IsBusted) return true;
+            if (__instance.lockMode != InteractableLock.InteractableLockMode.NORMAL) return true;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.IsLoadingLevel || Dungeon.IsGenerating) return true;
+            return !plugin.PublishLocalDoorChange(__instance, DoorLockWire.StateBusted);
+        }
+
+        public static void DoorLockUnlockedHookPostfix(BraveBehaviour __instance, bool __runOriginal)
+        {
+            if (!__runOriginal) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.IsClient) return;
+            DoorLockUnlockedPostfix(__instance);
+        }
+
+        public static void DoorLockBustedHookPostfix(BraveBehaviour __instance, bool __runOriginal)
+        {
+            if (!__runOriginal) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.IsClient) return;
+            DoorLockBustedPostfix(__instance);
         }
 
         public static void DoorLockUnlockedPostfix(BraveBehaviour __instance)

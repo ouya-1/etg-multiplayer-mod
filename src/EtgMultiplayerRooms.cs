@@ -644,8 +644,6 @@ namespace EtgMultiplayer
 
         private void TickRemoteRoomEvents(int slot, RoomHandler room)
         {
-            PlayerController local = GameManager.Instance.PrimaryPlayer;
-            if (room == local.CurrentRoom && IsLivingLocalRoomOccupant(local)) return;
             SpeculativeRigidbody body;
             List<RoomEventTriggerArea> areas = (List<RoomEventTriggerArea>)NativeRoomTriggerAreas.GetValue(room);
             if (remoteTargetBodies.TryGetValue(slot, out body) && body != null && areas != null)
@@ -657,6 +655,8 @@ namespace EtgMultiplayer
                             if (!(areas[i].events[eventIndex] is ArtfulDodgerCameraManipulator))
                                 areas[i].events[eventIndex].Trigger(i);
             }
+            PlayerController local = GameManager.Instance.PrimaryPlayer;
+            if (room == local.CurrentRoom && IsLivingLocalRoomOccupant(local)) return;
             List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
             if (enemies != null)
                 for (int i = enemies.Count - 1; i >= 0; i--)

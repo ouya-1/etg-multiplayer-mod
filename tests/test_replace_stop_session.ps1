@@ -64,7 +64,7 @@ $specifications = [ordered]@{
     EtgMultiplayerReconnect = @('PrepareClientRecovery', 'ClearClientInventoryPreparation', 'ReleaseRecoveryProtection',
         'ResetCurrentClientForReconnect', 'ReconnectCurrentClient')
     EtgMultiplayerIdentity = @('BuildSlotAssignment', 'ProtocolRevision')
-    EtgMultiplayerSession = @('HandlePeerLeaveRequest', 'DropConnection', 'ReleaseDepartedSeat')
+    EtgMultiplayerSession = @('HandlePeerLeaveRequest', 'DropConnection', 'ReleaseDepartedSeat', 'ReleaseDrillRoomsOnDisconnect')
     EtgMultiplayerSessionLeave = @('HandleRemoteLeave')
     EtgMultiplayerSteamBridge = @('SteamSessionTeardown')
     EtgMultiplayerTeamEntry = @('TeamRoomOpen', 'LeaveNetworkSession', 'CloseTeamRoom')
