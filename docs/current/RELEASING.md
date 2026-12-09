@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-10 v0.394.1正式发行
+
+- 覆盖自 `v0.394.0` 起合入的 **PR #2255**（closes #2254，断线重连与局中热加入深度审计 15 项缺陷修复）。兼容代保持 **394 / wire255**（零协议破坏，与 `v0.394.0` 互通），tag `v0.394.1` 固定 `90cca3e75009d590cffc08191c0705cef02e70dc`。[发布说明（大白话版）](RELEASE-v0.394.1.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,246,848` B，SHA256 `915E3C4E23578F05142394113828235DA1397CF17618A18E55D493AFBA53E0C7`）；`check_harmony_contracts`（379 组补丁 0 错 0 警告）、9 组离线回归单测 + `test_version_badge`（42/42）与隔离三端无头 `EtG.exe` 实机联机验证全通，未部署至本地插件目录；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=64` 上传 asset 164（`EtG-Multiplayer-v0.394.1.zip`，`3,161,266` B，SHA256 `4C21BB61B61F39D7F817A591052DF81A2F229562A3D8103580F07AF3DDE88A77`）、asset 165（`EtG-Multiplayer-v0.394.1-full-20261210.zip`，`3,757,040` B，SHA256 `67448C71980451B08858D2D416D20154798A5F9C935FB3BFD8A6B5AE11446727`）与 asset 166（`ouya_1-EtgMultiplayerMod-0.394.1.zip`，`3,233,209` B，SHA256 `8BBB1FE7250F235F2F76BFB43C23D8CDAE10DBDD27EA048CBA10FD3547FEA598`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=475625232`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.394.1`（`is_active=true`）。
+
 ## 2026-12-09 v0.394.0正式发行
 
 - 覆盖自 `v0.393.0` 起合入的 **PR #2253**（玩家实机联机反馈 6 项问题修复：客机地面火毒归零收敛、大厅「友方火毒伤害」默认开启开关、1.5 层壁炉客机未进房同步开入口、老鼠套/鸬鹚套/收获日面具变身双向同步、枪龙头骨客机禁重复掉落、通关解散清残留「继续」存档）。兼容代升级至 **394 / wire255**（不再与 `v0.393.x` 互通），tag `v0.394.0` 固定 `e79a4a056e70053784e1ac7810395cb9168cee35`。[发布说明（大白话版）](RELEASE-v0.394.0.md)。
