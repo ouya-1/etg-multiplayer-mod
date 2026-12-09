@@ -2740,7 +2740,15 @@ namespace EtgMultiplayer
 
         private void TickRemoteHiddenFloorEntries(GameManager gm, Dungeon dungeon)
         {
-            if (hostFloorLoading || masteryHiddenFloorTransitionTriggered) return;
+            if (hostFloorLoading || masteryHiddenFloorTransitionTriggered
+                || settlementPending || settlementFinalized
+                || HostResumeRosterPending || hostCheckpointBarrier != null || hostContinuationPending)
+            {
+                Array.Clear(abbeyRemoteDwell, 0, abbeyRemoteDwell.Length);
+                Array.Clear(secretStairsRemoteDwell, 0, secretStairsRemoteDwell.Length);
+                Array.Clear(sellPitRemoteDwell, 0, sellPitRemoteDwell.Length);
+                return;
+            }
 
             uint abbeySeenMask = 0u;
             for (int i = 0; i < hiddenFloorCache.CrestDoors.Length; i++)

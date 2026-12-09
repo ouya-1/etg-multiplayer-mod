@@ -226,7 +226,17 @@ namespace EtgMultiplayer
         private bool personalPauseActive;
         private void EndPersonalBook() { }
         private void HandoffPersonalPause() { }
+        private bool localDowned;
+        private bool localMidRunGhostWaiting;
         private void ClearGhosts() { }
+        private void ResetMidRunJoinState(bool preserveLocalGhostWait = false) { }
+        private void EndClientBossIntro() { }
+        private void ClearBossDeathView() { }
+        private void ResetCameraZoomLeases() { }
+        private void ClearBossMusicState() { }
+        private void ClearTreadnaughtPresentation() { }
+        private void RotateConnectionProcessId(string reason) { }
+        private void ReleaseGhostMinimapForSlot(int slot) { }
         private void ResetMapTeleportPending() { }
         private void EnsureWireSession() { }
         private uint BindPeerOrigin(Peer peer) { return peer.binding; }

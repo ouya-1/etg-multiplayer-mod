@@ -438,8 +438,19 @@ namespace EtgMultiplayer
                 writer.Write(checkpoint.floor.shortcutFloor);
                 writer.Write(checkpoint.floor.firstShortcutFloor);
                 RequireRecovery(checkpoint.floor.scene.Length > 0, "Missing checkpoint destination.");
-                foreach (char c in checkpoint.floor.scene)
-                    RequireRecovery(char.IsLetterOrDigit(c) || c == '_', "Invalid checkpoint destination.");
+                if (!string.IsNullOrEmpty(checkpoint.floor.customFloorKey))
+                {
+                    RequireRecovery(CompatCustomFloorCatalog.IsValidKey(checkpoint.floor.customFloorKey)
+                        && CompatCustomFloorCatalog.IsValidLocalScene(checkpoint.floor.scene)
+                        && checkpoint.floor.bossRushMode == 0 && checkpoint.floor.pastMode == 0
+                        && checkpoint.floor.arkReset == 0 && checkpoint.floor.shortcutFloor == 0,
+                        "Invalid custom floor checkpoint destination.");
+                }
+                else
+                {
+                    foreach (char c in checkpoint.floor.scene)
+                        RequireRecovery(char.IsLetterOrDigit(c) || c == '_', "Invalid checkpoint destination.");
+                }
                 RequireRecovery(checkpoint.floor.scene != ResourcefulRatScene
                     || ValidRatSolution(checkpoint.floor.ratSolution), "Missing resourceful rat solution.");
                 if (checkpoint.floor.scene == ResourcefulRatScene)
@@ -484,6 +495,11 @@ namespace EtgMultiplayer
                 {
                     writer.Write((byte)entry.Key);
                     writer.Write(cardText == null ? entry.Value.cardItemsText ?? "" : cardText[entry.Key]);
+                }
+                if (!string.IsNullOrEmpty(checkpoint.floor.customFloorKey))
+                {
+                    writer.Write(0x314B4643u); // "CFK1"
+                    WriteCheckpointString(writer, checkpoint.floor.customFloorKey, CompatCustomFloorCatalog.MaxKeyBytes);
                 }
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Host checkpoint is too large.");
                 return stream.ToArray();
@@ -558,6 +574,13 @@ namespace EtgMultiplayer
                     else
                         foreach (var entry in checkpoint.stats)
                             ApplyCardItemsText(entry.Value, checkpoint.players[entry.Key].vitals.equipText);
+                    if (stream.Position < stream.Length)
+                    {
+                        RequireRecovery(reader.ReadUInt32() == 0x314B4643u, "Invalid host checkpoint custom floor tail.");
+                        checkpoint.floor.customFloorKey = ReadCheckpointString(reader, CompatCustomFloorCatalog.MaxKeyBytes);
+                        RequireRecovery(CompatCustomFloorCatalog.IsValidKey(checkpoint.floor.customFloorKey),
+                            "Invalid host checkpoint custom floor key.");
+                    }
                     RequireRecovery(stream.Position == stream.Length, "Unexpected host checkpoint suffix.");
                     EncodeHostCheckpoint(checkpoint, refs);
                     return checkpoint;

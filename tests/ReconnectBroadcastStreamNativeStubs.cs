@@ -39,7 +39,7 @@ namespace EtgMultiplayer
         private sealed class Peer
         {
             public PeerHandle handle;
-            public int assignedSlot, loadedFloor, drillRoomReplayCursor, drillRoomAcknowledgedCursor;
+            public int assignedSlot, loadedFloor, floorReplayedFloor, drillRoomReplayCursor, drillRoomAcknowledgedCursor;
             public int drillRoomReplayCut, layoutFloor, layoutJudgedFloor, environmentInFlight, rttEchoMisses;
             public uint originBinding, connectionGeneration, lastSentStamp, lastPeerStamp, layoutHash;
             public float lastRx, rttMs, lastRttSampleAt, nextPingAt, drillRoomRetryAt;
@@ -94,8 +94,15 @@ namespace EtgMultiplayer
         private bool personalPauseActive;
         private void EndPersonalBook() { }
         private void HandoffPersonalPause() { }
+        private bool localDowned;
+        private bool localMidRunGhostWaiting;
         private void ClearGhosts() { }
-        private void ResetMidRunJoinState() { }
+        private void ResetMidRunJoinState(bool preserveLocalGhostWait = false) { }
+        private void EndClientBossIntro() { }
+        private void ClearBossDeathView() { }
+        private void ResetCameraZoomLeases() { }
+        private void ClearBossMusicState() { }
+        private void ClearTreadnaughtPresentation() { }
         private void ResetMapTeleportPending() { }
         private PeerHandle manualPeer = new PeerHandle(1), steamSocketsBoundPeer;
         private ulong steamSocketsBoundHost = 9001;
@@ -159,11 +166,18 @@ namespace EtgMultiplayer
         private void SendBlankAck(byte slot, uint transaction, byte state, byte reason, PeerHandle target)
         { requestAcks.Add(new BlankAckObservation { transaction = transaction, state = state }); }
         private void ExecuteHostBlank(PendingBlankReplay pending) { hostExecutions++; }
+        private sealed class StateCoalescerStub { public void RemovePeer(PeerHandle peer) { } public void Clear() { } }
+        private readonly StateCoalescerStub stateCoalescer = new StateCoalescerStub();
         private static void ExecuteBlankEffect(Vector2 center, float radius, float duration, bool silent,
             bool walls, bool objects, bool authoritative)
         {
             if (authoritative || !activeFixture.replayingBlank) throw new InvalidOperationException("Invalid replay endpoint mode.");
             activeFixture.effectCalls++;
+        }
+        private static void ExecuteBlankEffect(Vector2 center, float radius, float duration, bool silent,
+            bool walls, bool objects, bool authoritative, object unused1, object unused2)
+        {
+            ExecuteBlankEffect(center, radius, duration, silent, walls, objects, authoritative);
         }
         private void ParseDeathRecords(byte[] packet) { deathsApplied.Add(DeathStreamWire.ReadStreamSeq(packet)); }
         private void SendWorldPacket(byte[] packet, PeerHandle target)
@@ -176,6 +190,8 @@ namespace EtgMultiplayer
         private void ClearPlayerBurnBurstSlot(int slot) { }
         private void ClearPlayerCosmicSlot(int slot) { }
         private void ClearCompatPersistentVisualSlot(int slot) { }
+        private void ClearCompatAttachedVfxSlot(int slot) { }
+        private void ClearCompatWorldPointVfxSlot(int slot) { }
         private void ClearPlayerBattleStandardSlot(int slot) { }
         private void ClearPlayerRageFaceSlot(int slot) { }
         private void ClearPlayerJetpackSlot(int slot) { }

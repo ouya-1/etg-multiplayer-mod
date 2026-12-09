@@ -1586,6 +1586,13 @@ namespace EtgMultiplayer
             int removed = UnregisterReplicaBros();
             if (removed > 0) replicaBrosUnregistered += removed;
         }
+
+        private void ClearReplicaStackViews()
+        {
+            replicaStackViews.Clear();
+            scratchReplicaStackIds.Clear();
+            replicaStackPruneTimer = 0f;
+        }
         // 客户端 `StaticReferenceManager.AllBros` 里只该留下"真正在场上的一对兄弟"——而客户端本来就没有
         // 真正的兄弟：活体一律是插件自己冻结出来的复制体（主机 SPAWN 建的镜像，或本地生成被流放的那具）。
         // 判定用"`AIActor` 组件被禁用"这一条：插件两种复制体都禁用了原生组件，而真正的 Boss（只可能出现在

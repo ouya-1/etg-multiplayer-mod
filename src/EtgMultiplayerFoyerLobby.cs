@@ -369,7 +369,7 @@ namespace EtgMultiplayer
 
         private void SendLobbyStateTo(PeerHandle target)
         {
-            if (!hosting || IsClient || lobbyEpoch == 0) return;
+            if (!hosting || IsClient || sessionStarted || lobbyEpoch == 0) return;
             byte[] state = new byte[148];
             WritePacketHeader(state, MsgLobbyState, 0, Vector3.zero, 0, 0, 0);
             state[6] = lobbyMembers;
@@ -836,7 +836,7 @@ namespace EtgMultiplayer
                     }
                     else CancelLobbyStart();
                 }
-                if (Time.unscaledTime >= lobbyBroadcastAt) SendLobbyState();
+                if (!sessionStarted && Time.unscaledTime >= lobbyBroadcastAt) SendLobbyState();
             }
             else if (lobbyReadyPending && Time.unscaledTime >= lobbyRequestAt)
                 SendLobbyReadyRequest();

@@ -1243,6 +1243,7 @@ namespace EtgMultiplayer
 
         private void HandleParallelPunchoutStart(byte[] data)
         {
+            if (ClientRecoveryBlocked) return;
             byte sessionId, participantsMask, flags;
             MinigameAuthorityWire.ReadParallelStart(data, out sessionId, out participantsMask, out flags);
             if (sessionId == 0 || sessionId == parallelPunchoutActiveSessionId

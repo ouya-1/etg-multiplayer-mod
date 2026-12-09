@@ -583,6 +583,14 @@ namespace EtgMultiplayer
             if (recovering)
             {
                 steamError = message;
+                // D1-P0-3: invalidate cached lobby membership and request fresh lobby data so asymmetric
+                // host-side member-left is detected on the next reconnect tick instead of looping socket-only.
+                steamMembershipRefreshAt = -1f;
+                if (steamLobbyId.m_SteamID != 0UL)
+                {
+                    try { SteamMatchmaking.RequestLobbyData(steamLobbyId); }
+                    catch (Exception) { }
+                }
                 double delay;
                 if (!steamLobby.BeginReconnect(Time.realtimeSinceStartup, out delay))
                 {
@@ -1294,6 +1302,25 @@ namespace EtgMultiplayer
 
         // ---- 加入侧：进 lobby → 校验 metadata → 开 P2P（计划 16.2 第 5 条）----
 
+        private bool TryResolveSteamPeerLobbyId(ulong hostSteamId, out string lobbyId)
+        {
+            lobbyId = null;
+            if (hostSteamId == 0UL || !SteamRuntimeReady()) return false;
+            try
+            {
+                FriendGameInfo_t friendGame;
+                if (SteamFriends.GetFriendGamePlayed(new CSteamID(hostSteamId), out friendGame)
+                    && friendGame.m_gameID.AppID() == SteamUtils.GetAppID()
+                    && friendGame.m_steamIDLobby.IsLobby())
+                {
+                    lobbyId = friendGame.m_steamIDLobby.m_SteamID.ToString(CultureInfo.InvariantCulture);
+                    return true;
+                }
+            }
+            catch (Exception) { }
+            return false;
+        }
+
         public bool BeginSteamJoinLobby(string lobbyId)
         {
             steamError = ""; // 重试先清掉上一次的失败提示
@@ -1308,8 +1335,13 @@ namespace EtgMultiplayer
                 || steamPendingJoins.Count >= 4) return false;
             string value = (lobbyId ?? "").Trim();
             ulong parsed;
-            if (!ulong.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))
+            CSteamID targetLobby;
+            if (!ulong.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out parsed)
+                || !SteamJoinTargets.IsLobbySteamId(parsed)
+                || !(targetLobby = new CSteamID(parsed)).IsLobby())
             {
+                steamError = MenuText("Invalid Steam room ID. Paste a Steam lobby ID (not a user SteamID).",
+                    "无效的 Steam 房间号，请粘贴 Steam 房间 ID（而非个人 SteamID）。");
                 SetSteamEvent("bad-lobby-id");
                 return false;
             }
@@ -1326,7 +1358,7 @@ namespace EtgMultiplayer
                 {
                     HandleSteamLobbyEnter(generation, expected, entered, io);
                 });
-                SteamAPICall_t call = SteamMatchmaking.JoinLobby(new CSteamID(parsed));
+                SteamAPICall_t call = SteamMatchmaking.JoinLobby(targetLobby);
                 result.Set(call);
                 steamOperationDeadline = Time.unscaledTime + 20f;
             }
@@ -1959,6 +1991,17 @@ namespace EtgMultiplayer
             steamOperation = -1;
             steamOperationDeadline = 0f;
             steamLobby.Leave(reason);
+            bool exhausted = !hosting
+                && (reason == "reconnect-exhausted" || reason == "membership-recovery-exhausted")
+                && (IsClient || sessionStarted);
+            bool wasInRun = sessionStarted;
+            if (exhausted)
+            {
+                ReleaseRecoveryProtection();
+                ResetLocalSessionState();
+                linkError = MenuText("Steam reconnect failed; returned to main menu.",
+                    "Steam 重连失败，已返回主菜单。");
+            }
             // 一局结束（或从未开局）时把通道选择还给默认的 UDP：否则下一次 IP 联机会
             // 仍然指着已经关闭的 Steam 通道，表现为"端口明明在却连不上"。
             // 会话仍在进行时**不换**：一局固定一种 transport（计划 16.3 第 1 条）。
@@ -1976,8 +2019,28 @@ namespace EtgMultiplayer
                 activeTransportKind = TransportKind.Udp;
                 hybridHostTransport = null;
             }
-            if (reason == "reconnect-exhausted")
+            if (exhausted)
+            {
+                SetSteamNotice(linkError, 8f);
+                if (wasInRun && GameManager.HasInstance && GameManager.Instance != null
+                    && !GameManager.Instance.IsFoyer)
+                {
+                    if (GameManager.Instance.IsLoadingLevel)
+                    {
+                        pendingSteamRemovedReturnToMenu = true;
+                    }
+                    else
+                    {
+                        if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
+                        GameManager.Instance.LoadMainMenu();
+                        reopenNetworkMenuAfterLeave = true;
+                    }
+                }
+            }
+            else if (reason == "reconnect-exhausted")
+            {
                 SetSteamNotice("Steam reconnect failed. Use Pause Menu -> Leave Multiplayer to exit.", 8f);
+            }
             SetSteamEvent("leave:" + reason);
             LogBoth("Steam lobby left (" + reason + "); IP entries and the game's Steam runtime are untouched. "
                 + SteamDiagnosticsLine());
@@ -2205,6 +2268,7 @@ namespace EtgMultiplayer
                 if (!steamLobby.BeginReconnect(now, out next)) LeaveSteamLobby("reconnect-exhausted");
                 return;
             }
+            RefreshSteamMembership();
             if (!IsActualSteamMember(OwnSteamId()))
             {
                 BeginSteamMembershipRecovery();
@@ -2536,7 +2600,7 @@ namespace EtgMultiplayer
                 LeaveSteamLobby("probe-host-done");
                 // 失败路径也要有读数：对一个格式合法但不存在的房间号 JoinLobby。
                 steamProbeStep = steamEnterResults;
-                BeginSteamJoinLobby("76561198000000000");
+                BeginSteamJoinLobby("109775241000000001");
                 steamProbeStage = "join-missing-wait";
                 steamProbeTimer = 20f;
                 return;

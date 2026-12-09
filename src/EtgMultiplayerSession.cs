@@ -24,6 +24,22 @@ namespace EtgMultiplayer
         // 这条计数就是这个答案的可读证据。
         private long sessionFullRejections;
         private const float PeerTimeout = 8f;
+        private const float FloorLoadPeerTimeout = 30f;
+
+        private float EffectivePeerTimeout(Peer peer)
+        {
+            if (!sessionStarted) return PeerTimeout;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            bool localLoading = (gm != null && gm.IsLoadingLevel)
+                || Dungeonator.Dungeon.IsGenerating
+                || (IsClient
+                    ? (clientLoadingFloor != null || pendingStartSeen || followLoadTimer >= 0f)
+                    : hostFloorLoading);
+            if (localLoading) return FloorLoadPeerTimeout;
+            if (!IsClient && hosting && peer != null && peer.loadedFloor != hostFloorCounter)
+                return FloorLoadPeerTimeout;
+            return PeerTimeout;
+        }
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private int requestedListenPort;
         private float peerAnnounceTimer;
@@ -176,6 +192,12 @@ namespace EtgMultiplayer
                 {
                     byte reason = data[6];
                     if (reason == RejectReasonRemoved) { AcceptLobbyRemoval(data); return; }
+                    if (mySlot != 0)
+                    {
+                        if (verboseLogs)
+                            LogBoth("Ignoring stale MsgReject reason=" + reason + " while admitted (slot=" + mySlot + ")");
+                        return;
+                    }
                     if (reason == RejectReasonProtocol || reason == RejectReasonContentManifest)
                     {
                         string rejectError;
@@ -996,6 +1018,7 @@ namespace EtgMultiplayer
             connection.rttEchoMisses = 0;
             // A retained participant is not a receipt from its next connection.
             connection.loadedFloor = 0;
+            connection.floorReplayedFloor = 0;
             connection.drillRoomReplayCursor = 0;
             connection.drillRoomAcknowledgedCursor = 0;
             connection.drillRoomRetryAt = 0f;
@@ -1215,10 +1238,17 @@ namespace EtgMultiplayer
                 if (reason != "removed") CloseHostPeer(handle, reason);
                 if (hosting)
                 {
-                    if (old.assignedSlot > 0) RemoveRemotePlayer(old.assignedSlot);
+                    if (old.assignedSlot > 0)
+                    {
+                        shrineLedger.ReleaseReservationsForSlot(old.assignedSlot, old.originBinding);
+                        RemoveRemotePlayer(old.assignedSlot);
+                    }
                     lobbyNames.Remove(old.assignedSlot);
-                    if (!sessionStarted && old.participantId != Guid.Empty) participants.Remove(old.participantId);
-                    ReleaseSteamParticipant(old.participantId);
+                    if (!sessionStarted && old.participantId != Guid.Empty)
+                    {
+                        participants.Remove(old.participantId);
+                        ReleaseSteamParticipant(old.participantId);
+                    }
                     rosterRevision++;
                 }
             }
@@ -1269,7 +1299,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<PeerHandle, Peer> connection in peers)
             {
                 connection.Value.lastRx += dt;
-                if (connection.Value.lastRx >= PeerTimeout)
+                if (connection.Value.lastRx >= EffectivePeerTimeout(connection.Value))
                 {
                     if (expired == null) expired = new List<PeerHandle>();
                     expired.Add(connection.Key);
@@ -1307,10 +1337,13 @@ namespace EtgMultiplayer
             if (!hosting || IsClient || !sessionStarted || sessionEpoch == 0) return;
             FloorDescriptor floor = currentFloorDescriptor;
             if (floor == null) return;
+            byte[] template;
+            if (!TryBuildFloorDescriptor(floor, "BroadcastSessionState", out template)) return;
             foreach (Peer peer in peers.Values)
             {
-                if (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout) continue;
-                byte[] packet = BuildFloorDescriptor(floor);
+                if (peer.assignedSlot <= 0 || peer.lastRx >= EffectivePeerTimeout(peer)) continue;
+                byte[] packet = new byte[template.Length];
+                Array.Copy(template, packet, template.Length);
                 packet[25] = peer.hostResumeRequired ? (byte)1 : (byte)0;
                 SendTo(packet, peer.handle);
             }
@@ -1332,6 +1365,11 @@ namespace EtgMultiplayer
                 ResetCombatSession();
                 sessionEpoch = epoch;
                 sessionStarted = true;
+                lobbyStage = 0;
+                lobbyAcks = 0;
+                lobbyReady = 0;
+                lobbySeconds = 0;
+                lobbyReadyPending = false;
                 myFloor = 0;
                 ResetHeartStorageSession();
                 lastFollowedFloor = 0;
@@ -1412,6 +1450,7 @@ namespace EtgMultiplayer
             if (identity != Guid.Empty) participants.Remove(identity);
             if (slot > 0)
             {
+                ReleaseGhostMinimapForSlot(slot);
                 RetireActiveItemAnswersForRebind(slot, Guid.Empty);
                 ResetHeartStorageSlot((byte)slot);
                 InvalidatePingSlot(slot);
