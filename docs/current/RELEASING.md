@@ -31,14 +31,21 @@
 4. **增量同步 Issues / PRs（如有新增）**：检查 Gitea 上晚于 GitHub 已迁移最新编号的已关闭 Issue 与已合并 PR，脱敏后按原有 `gitea-migrated` / `pr-archive` / `pr-merged` 标签及折叠评论格式增量补传到 GitHub。
 5. **完成后汇报**：列出推送后的提交哈希、GitHub Release 链接、已上传附件清单以及新增同步的 Issue/PR 数量。
 
-### 3. 同步上传 Thunderstore（Enter the Gungeon）
-- 将本次打出的 `ouya_1-EtgMultiplayerMod-<Version>.zip` 上传至 `https://thunderstore.io/c/enter-the-gungeon/`（Team：`ouya_1`；上传前确认版本号递增、压缩包根目录结构正确且 `manifest.json` 合法）。
+### 3. 同步上传 Thunderstore（Enter the Gungeon，自动 API 上传）
+- **凭据位置（严禁入库、严禁打印）**：本机服务账号 Token 存于仓库外纯文本文件 `C:\Users\admin\.thunderstore-token`（仅当前用户可读写的 ACL 权限，格式为纯 Token 文本，不带引号与 `Bearer ` 前缀；如需轮换，在 Thunderstore 团队 `ouya_1` → **Service Accounts** 重新生成覆盖即可）。
+- **上传前检查**：确认 `ouya_1-EtgMultiplayerMod-<Version>.zip` 版本号严格高于线上最新版、压缩包根目录直接含 `manifest.json`/`icon.png`/`README.md`/`CHANGELOG.md`/`plugins/` 且路径为正斜杠。
+- **Python 4 步自动上传（无需 `tcli` / `.NET SDK`，`Authorization: Bearer <token>`）**：
+  1. `POST https://thunderstore.io/api/experimental/usermedia/initiate-upload/`：提交 `{"filename": "ouya_1-EtgMultiplayerMod-<Version>.zip", "file_size_bytes": <字节数>}`，取回 `user_media.uuid` 与 `upload_urls[]`。
+  2. 对 `upload_urls[]` 每片按 `offset` / `length` 执行 `PUT <url>`，从响应头收集 `ETag`（注意 `finish-upload` 字段必须用大驼峰 `{"PartNumber": <part_number>, "ETag": <etag>}`）。
+  3. `POST https://thunderstore.io/api/experimental/usermedia/<uuid>/finish-upload/`：提交 `{"parts": [...]}`，确认返回 `status == "upload_complete"`。
+  4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
+- **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
 ## 2026-12-09 v0.392.13正式发行
 
 - 覆盖自 `v0.392.12` 起合入的 **#2244**（PR #2245，彻底关闭联机复活宝箱，统一由长按救援、击杀 Boss 复活与切层复活承担）。兼容代保持 **392 / wire255**（与 `v0.392.0`～`v0.392.12` 互通），tag `v0.392.13` 固定 `ece2cc997e5f8066d8945e74bbba8f4081374048`。[发布说明（大白话版）](RELEASE-v0.392.13.md)。
 - 原生桥沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,203,840` B，SHA256 `C19F60C54FB700527B62016B303090ECE7C93DA7F04A44AD8B4CFC9067439A85`）；`check_harmony_contracts`（376 组补丁 0 错 0 警告）、核心离线套件与 `test_version_badge`（42/0）通过，未部署至本地插件目录；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
-- Release `id=59` 上传 asset 149（`EtG-Multiplayer-v0.392.13.zip`，`3,143,464` B，SHA256 `D341664FFDD6BA7F2495C47D96F7AA43C6FD70BA01CD353D7F0024AAB78D6863`）、asset 150（`EtG-Multiplayer-v0.392.13-full-20261209.zip`，`3,739,238` B，SHA256 `84860456F2D82E2D8A9FF5764DEAFE16F3EF5F74E4102AF7F93A3012A8C5DE02`）与 asset 151（`ouya_1-EtgMultiplayerMod-0.392.13.zip`，`3,276,399` B，SHA256 `6B6DE672498A18DC5417162635F8C8610424E151BEAB46D6FCDC31EE504FED62`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`。
+- Release `id=59` 上传 asset 149（`EtG-Multiplayer-v0.392.13.zip`，`3,143,464` B，SHA256 `D341664FFDD6BA7F2495C47D96F7AA43C6FD70BA01CD353D7F0024AAB78D6863`）、asset 150（`EtG-Multiplayer-v0.392.13-full-20261209.zip`，`3,739,238` B，SHA256 `84860456F2D82E2D8A9FF5764DEAFE16F3EF5F74E4102AF7F93A3012A8C5DE02`）与 asset 151（`ouya_1-EtgMultiplayerMod-0.392.13.zip`，`3,276,399` B，SHA256 `6B6DE672498A18DC5417162635F8C8610424E151BEAB46D6FCDC31EE504FED62`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=474735471`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.392.13`（`is_active=true`）。
 
 ## 2026-12-09 v0.392.12正式发行
 
