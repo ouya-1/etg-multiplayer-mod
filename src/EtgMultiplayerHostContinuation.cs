@@ -444,15 +444,7 @@ namespace EtgMultiplayer
             PrepareCultistFoyerFlagForRecovery(character);
             FoyerCharacterSelectFlag[] flags = UnityEngine.Object.FindObjectsOfType<FoyerCharacterSelectFlag>();
             if (flags.Length == 0) return false;
-            string path = CharacterSelectController.GetCharacterPathFromIdentity((PlayableCharacters)character);
-            FoyerCharacterSelectFlag saved = null;
-            foreach (FoyerCharacterSelectFlag flag in flags)
-                if (flag.CharacterPrefabPath == path && !flag.IsAlternateCostume
-                    && flag.PrerequisitesFulfilled())
-                {
-                    saved = flag;
-                    break;
-                }
+            FoyerCharacterSelectFlag saved = ResolveFoyerCharacterFlag(flags, character);
             if (saved == null)
             {
                 if (character != (byte)PlayableCharacters.Gunslinger || IsClient || !hostContinuationPending
@@ -461,7 +453,7 @@ namespace EtgMultiplayer
                 GameObject selection = new GameObject("CheckpointGunslingerSelection");
                 selection.SetActive(false);
                 saved = selection.AddComponent<FoyerCharacterSelectFlag>();
-                saved.CharacterPrefabPath = path;
+                saved.CharacterPrefabPath = CharacterSelectController.GetCharacterPathFromIdentity((PlayableCharacters)character);
                 selection.transform.position = flags[0].transform.position;
                 StartRecoveryCharacterSelection(saved);
                 UnityEngine.Object.Destroy(selection);

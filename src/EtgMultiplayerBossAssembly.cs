@@ -26,6 +26,38 @@ namespace EtgMultiplayer
         private int localBossBoardingKey;
         private long bossBoardingsApplied;
         private long bossAssemblyIntrosStarted;
+        private static readonly System.Reflection.FieldInfo FinalBossDoorOpenedField =
+            AccessTools.Field(typeof(DungeonDoorController), "m_finalBossDoorHasOpened");
+
+        private static bool IsFinalBossDoorAlreadyOpened(DungeonDoorController door)
+        {
+            return door != null
+                && door.Mode == DungeonDoorController.DungeonDoorMode.FINAL_BOSS_DOOR
+                && FinalBossDoorOpenedField != null
+                && (bool)FinalBossDoorOpenedField.GetValue(door);
+        }
+
+        private static void UnsealFinalBossDoorColliders(DungeonDoorController door, RoomHandler room)
+        {
+            if (door == null || door.Mode != DungeonDoorController.DungeonDoorMode.FINAL_BOSS_DOOR) return;
+            if (door.IsSealed) door.DoUnseal(room);
+            if (door.sealAnimators != null)
+            {
+                for (int i = 0; i < door.sealAnimators.Length; i++)
+                {
+                    tk2dSpriteAnimator anim = door.sealAnimators[i];
+                    if (anim == null) continue;
+                    SpeculativeRigidbody rb = anim.specRigidbody ?? anim.GetComponent<SpeculativeRigidbody>();
+                    if (rb != null)
+                    {
+                        if (rb.PrimaryPixelCollider != null) rb.PrimaryPixelCollider.Enabled = false;
+                        rb.enabled = false;
+                    }
+                }
+            }
+            if (door.subsidiaryDoor != null && door.subsidiaryDoor.IsSealed) door.subsidiaryDoor.DoUnseal(room);
+            if (door.subsidiaryBlocker != null && door.subsidiaryBlocker.isSealed) door.subsidiaryBlocker.Unseal();
+        }
 
         private sealed class BossAssembly
         {
@@ -672,6 +704,8 @@ namespace EtgMultiplayer
 
         private void ReleaseBossBoarding(BossAssembly gate)
         {
+            if (gate != null && gate.phase == 2 && gate.door != null && gate.room != null)
+                UnsealFinalBossDoorColliders(gate.door, gate.room);
             if (localBossBoardingKey == gate.key)
             {
                 localBossBoardingKey = 0;
@@ -858,6 +892,7 @@ namespace EtgMultiplayer
             foreach (BossAssembly gate in scratchBossAssemblySnapshot)
             {
                 if (gate.room == null || !gate.bound) continue;
+                if (gate.phase < 2 && IsFinalBossDoorAlreadyOpened(gate.door)) gate.phase = 2;
                 if (gate.phase < 2 && gate.door != null && gate.door.gameObject.activeInHierarchy
                     && !BossGateDoorSealed(gate.door)) gate.door.DoSeal(gate.room);
                 if (gate.phase == 0)

@@ -247,7 +247,12 @@ namespace EtgMultiplayer
             Rect viewport = HudViewportRect();
             int visibleRows = 0;
             for (int slot = 0; slot <= MaxPeers; slot++)
-                if (playerVitals.ContainsKey(slot)) visibleRows++;
+            {
+                bool rowLive = IsClient
+                    ? (mySlot > 0 && (slot == mySlot || remotePlayers.ContainsKey(slot)))
+                    : (slot == 0 || remotePlayers.ContainsKey(slot));
+                if (rowLive && playerVitals.ContainsKey(slot)) visibleRows++;
+            }
             if (visibleRows == 0) return;
 
             float margin = 12f * scale;
@@ -292,6 +297,10 @@ namespace EtgMultiplayer
 
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
+                bool rowLive = IsClient
+                    ? (mySlot > 0 && (slot == mySlot || remotePlayers.ContainsKey(slot)))
+                    : (slot == 0 || remotePlayers.ContainsKey(slot));
+                if (!rowLive) continue;
                 PlayerVitals vitals;
                 if (!playerVitals.TryGetValue(slot, out vitals)) continue;
                 bool local = slot == mySlot;

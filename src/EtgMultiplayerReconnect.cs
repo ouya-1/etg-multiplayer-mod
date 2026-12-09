@@ -512,6 +512,9 @@ namespace EtgMultiplayer
             bool coopPastDuelLock = Instance != null && Instance.coopPastDuelInputLocked
                 && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer == player;
             if (coopPastDuelLock) player.ClearInputOverride("coop_past_duel");
+            bool seqPastLock = Instance != null && Instance.seqPastInputLocked
+                && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer == player;
+            if (seqPastLock) player.ClearInputOverride("seq_past_transition");
             try
             {
                 PlayerInputState input = player.CurrentInputState;
@@ -539,6 +542,7 @@ namespace EtgMultiplayer
             }
             finally
             {
+                if (seqPastLock) player.SetInputOverride("seq_past_transition");
                 if (coopPastDuelLock) player.SetInputOverride("coop_past_duel");
                 if (waiting) player.SetInputOverride(ReconnectWait.InputKey);
                 if (pauseLock) player.SetInputOverride(PersonalPauseSource);
@@ -767,14 +771,32 @@ namespace EtgMultiplayer
         // F.115/P5-29 (B) "该选哪个角色"的判定单独抽出来：存档角色 ⇒ 大厅里那面可选的旗标。
         // ——`Foyer.SetUpCharacterCallbacks()` 会**销毁**本机没解锁的旗标，
         // 不补这一条就会在"旗标还没被清掉"的更早一帧把没解锁的角色当成可用。
+        private static FoyerCharacterSelectFlag ResolveFoyerCharacterFlag(
+            IList<FoyerCharacterSelectFlag> flags, byte character)
+        {
+            if (!CompatShadowCharacter.IsCustomIdentity(character))
+            {
+                string path = CharacterSelectController.GetCharacterPathFromIdentity((PlayableCharacters)character);
+                foreach (FoyerCharacterSelectFlag flag in flags)
+                    if (flag != null && flag.CharacterPrefabPath == path && !flag.IsAlternateCostume
+                        && flag.PrerequisitesFulfilled()) return flag;
+                return null;
+            }
+            foreach (FoyerCharacterSelectFlag flag in flags)
+            {
+                if (flag == null || flag.IsAlternateCostume || !flag.PrerequisitesFulfilled()
+                    || string.IsNullOrEmpty(flag.CharacterPrefabPath)) continue;
+                GameObject prefab = BraveResources.Load(flag.CharacterPrefabPath) as GameObject;
+                PlayerController pc = prefab != null ? prefab.GetComponent<PlayerController>() : null;
+                if (pc != null && (byte)pc.characterIdentity == character) return flag;
+            }
+            return null;
+        }
+
         private static FoyerCharacterSelectFlag RecoveredCharacterFlag(
             IList<FoyerCharacterSelectFlag> flags, RecoveryInventory inventory)
         {
-            string path = CharacterSelectController.GetCharacterPathFromIdentity((PlayableCharacters)inventory.character);
-            foreach (FoyerCharacterSelectFlag flag in flags)
-                if (flag.CharacterPrefabPath == path && !flag.IsAlternateCostume
-                    && flag.PrerequisitesFulfilled()) return flag;
-            return null;
+            return ResolveFoyerCharacterFlag(flags, inventory.character);
         }
 
         private void SelectRecoveredCharacter()
