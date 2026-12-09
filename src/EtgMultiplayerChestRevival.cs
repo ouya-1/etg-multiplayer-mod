@@ -28,38 +28,16 @@ namespace EtgMultiplayer
 
         private int FindChestRevivalTarget(Vector2 origin)
         {
-            int living = 0;
-            int selected = -1;
-            float nearest = float.MaxValue;
-            for (int slot = 0; slot <= MaxPeers; slot++)
-            {
-                if (!CoopSlotConnected(slot)) continue;
-                Peer remote;
-                if (slot != 0 && (!remotePlayers.TryGetValue(slot, out remote) || remote.floor != hostFloorCounter)) continue;
-                CoopLife life = GetCoopLife(slot);
-                if (!life.downed)
-                {
-                    living++;
-                    continue;
-                }
-                if (life.reason == LifeReasonMidRunWait || life.deaths <= 0 || life.revivedDeaths >= life.deaths) continue;
-                Vector2 position;
-                if (!TryCoopPosition(slot, out position)) continue;
-                float distance = (position - origin).sqrMagnitude;
-                if (distance >= nearest) continue;
-                nearest = distance;
-                selected = slot;
-            }
-            return living >= 1 ? selected : -1;
+            // Revival chests are disabled: teammates revive via hold-to-revive, boss kills, or floor transitions,
+            // so normal chests always drop guns/items instead of being converted into pink co-op revival chests.
+            return -1;
         }
 
         private void UpdateCoopChestMode()
         {
             if (IsClient) return;
-            bool enabled = LocalVitalsReady() && !settlementPending && !settlementFinalized
-                && FindChestRevivalTarget(Vector2.zero) >= 0;
-            if (enabled == coopChestMode) return;
-            SetCoopChestMode(enabled);
+            if (!coopChestMode) return;
+            SetCoopChestMode(false);
             coopLifeSendTimer = 0f;
         }
 
