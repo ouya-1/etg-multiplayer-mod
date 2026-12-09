@@ -870,6 +870,7 @@ namespace EtgMultiplayer
             InstallTorchHooks(harmony);
             InstallDemonFaceWaterHooks(harmony);
             InstallSellPresentationHooks(harmony);
+            InstallRatTheftHooks(harmony);
             Type hooks = typeof(EtgMultiplayerPlugin);
             harmony.Patch(AccessTools.Method(typeof(CursePotController), "Update"),
                 prefix: new HarmonyMethod(hooks.GetMethod("CursePotUpdatePrefix")),
@@ -6485,6 +6486,7 @@ namespace EtgMultiplayer
             TickRatBossRooms(dt);
             TickRatTrapdoors(dt);
             TickSellPresentation();
+            TickRatTheft();
             TickCursePotStates();
             TickPressureDoorTerminals(dt);
             TickFireplaces(dt);
@@ -6651,6 +6653,7 @@ namespace EtgMultiplayer
             ClearNpcBlockner();
             ClearNpcTutorial();
             ClearSellPresentation();
+            ClearRatTheftState();
             mirrorShatters.Clear();
             remoteClientMirrorShatters.Clear();
             localClientMirrorCursePending.Clear();

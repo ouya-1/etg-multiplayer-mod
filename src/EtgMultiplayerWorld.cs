@@ -365,7 +365,7 @@ namespace EtgMultiplayer
                 || type == MsgSpiceState
                 || type == MsgCloverReport
                 || type == MsgPickupDrop || type == MsgPickupSpawn
-                || type == MsgSellPickup || type == MsgSellControl
+                || type == MsgSellPickup || type == MsgSellControl || type == RatTheftVisualWire.Message
                 || type == MsgPickupClaim || type == MsgPickupRemove || type == MsgSettlement
                 || type == MsgPickupAck || type == MsgPickupDropAck || type == MsgPickupReject
                 || type == MsgNpcTradeRequest || type == MsgNpcTradeReply

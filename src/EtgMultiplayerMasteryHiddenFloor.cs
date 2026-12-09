@@ -5142,6 +5142,8 @@ namespace EtgMultiplayer
             bool isGenerating = Dungeon.IsGenerating || (!plugin.IsClient && plugin.generationAssemblyOpen);
             if (isGenerating) return;
             bool anyRemoteHolds = plugin.RemoteTeamHoldsSharedPassiveType(__0);
+            if (__0 == typeof(RingOfResourcefulRatItem) && !plugin.HasUnusedRatRingChargeOnFloor())
+                return;
             if (MasteryHiddenFloorRules.ShouldOverrideTeamPassiveFlag(
                 plugin.sessionStarted, isGenerating, __result, true, anyRemoteHolds))
             {
