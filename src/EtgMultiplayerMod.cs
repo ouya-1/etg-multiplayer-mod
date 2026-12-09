@@ -144,7 +144,8 @@ namespace EtgMultiplayer
         // 0.392.10 = #2234（PR #2235，ArkController.HandleClockhair 改用 HarmonyX ILManipulator 消除与 Alexandria 同开启动红字报错）+#2236（PR #2237，修复伙伴祭坛误判为垃圾祭坛、伙伴/鲜血祭坛心容器代价描述及 11 处 NPC 图鉴别名误匹配与漏匹配），兼容代 392 / wire 255 不变，已完成编译、Harmony 静态契约 0 错、版本徽章与无感隔离实机全量预制体验证。
         // 0.392.11 = #2238（PR #2239 静态+实机对抗审查 9 项 P1 + 13 项 P2 实锤修复 + PR #2240 修复后对抗复查 7 项热修加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、16 项离线套件与两阶段隔离实机 16/16 PASS 验证。
         // 0.392.12 = #2241（PR #2242 静态+实机对抗审查 3 项 P0 + 16 项 P1 + 25 项 P2 共 44 项实锤修复 + PR #2243 合入后 3 轮对抗复查 9 项回归热修），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件、test_version_badge 与双端 Scene C 隔离实机 19/19 PASS 验证。
-        public const string PluginVersion = "0.392.12";
+        // 0.392.13 = #2244（PR #2245 彻底关闭联机复活宝箱，队友倒地后统一由长按救援、击杀 Boss 复活与切层复活承担，不再把普通宝箱变成复活宝箱），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件与 test_version_badge 验证。
+        public const string PluginVersion = "0.392.13";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
