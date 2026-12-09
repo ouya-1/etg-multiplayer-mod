@@ -33,7 +33,7 @@
 
 ### 3. 同步上传 Thunderstore（Enter the Gungeon，自动 API 上传）
 - **凭据位置（严禁入库、严禁打印）**：本机服务账号 Token 存于仓库外纯文本文件 `C:\Users\admin\.thunderstore-token`（仅当前用户可读写的 ACL 权限，格式为纯 Token 文本，不带引号与 `Bearer ` 前缀；如需轮换，在 Thunderstore 团队 `ouya_1` → **Service Accounts** 重新生成覆盖即可）。
-- **上传前检查**：确认 `ouya_1-EtgMultiplayerMod-<Version>.zip` 版本号严格高于线上最新版、压缩包根目录直接含 `manifest.json`/`icon.png`/`README.md`/`CHANGELOG.md`/`plugins/` 且路径为正斜杠。
+- **上传前检查**：确认 `ouya_1-EtgMultiplayerMod-<Version>.zip` 版本号严格高于线上最新版、压缩包根目录直接含 `manifest.json`/`icon.png`/`README.md`/`CHANGELOG.md`/`plugins/` 且路径为正斜杠；**严禁把内部 Gitea 中文 `README.md`（或任何含 `192.168.5.4` 局域网链接的内容）覆盖进 `thunderstore\stage\README.md`**，`stage\README.md` 必须保持公开英文版（使用 `https://github.com/ouya-1/etg-multiplayer-mod/...` 绝对链接），仅更新版本号与兼容区间。
 - **Python 4 步自动上传（无需 `tcli` / `.NET SDK`，`Authorization: Bearer <token>`）**：
   1. `POST https://thunderstore.io/api/experimental/usermedia/initiate-upload/`：提交 `{"filename": "ouya_1-EtgMultiplayerMod-<Version>.zip", "file_size_bytes": <字节数>}`，取回 `user_media.uuid` 与 `upload_urls[]`。
   2. 对 `upload_urls[]` 每片按 `offset` / `length` 执行 `PUT <url>`，从响应头收集 `ETag`（注意 `finish-upload` 字段必须用大驼峰 `{"PartNumber": <part_number>, "ETag": <etag>}`）。
