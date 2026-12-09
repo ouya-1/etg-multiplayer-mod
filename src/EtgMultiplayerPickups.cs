@@ -566,8 +566,11 @@ namespace EtgMultiplayer
             entry.groundObjectId = entry.pickup.GetInstanceID();
             netPickupsByObject[entry.groundObjectId] = entry;
             retiredPickupObjects.Remove(entry.groundObjectId);
-            entry.pickup.IgnoredByRat = true;
-            entry.pickup.ClearIgnoredByRatFlagOnPickup = true;
+            if (!ShouldAllowHostRatTheft(entry))
+            {
+                entry.pickup.IgnoredByRat = true;
+                entry.pickup.ClearIgnoredByRatFlagOnPickup = true;
+            }
             if (entry.owner != Guid.Empty && entry.owner != participantId)
             {
                 AlignSharedPickup(entry);
@@ -819,6 +822,7 @@ namespace EtgMultiplayer
                 entry.position, outcome.winner, slot);
             if (outcome.packet == null) return;
             entry.claimed = true;
+            NotifyHostPickupClaimedForRatTheft(entry, slot);
             if (participantId != Guid.Empty) outcome.beneficiaries.Add(participantId);
             foreach (Peer participant in participants.Values)
                 if (participant.assignedSlot > 0 && participant.participantId != Guid.Empty)
