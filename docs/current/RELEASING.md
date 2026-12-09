@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-09 v0.392.14正式发行
+
+- 覆盖自 `v0.392.13` 起合入的三轮静态+实机对抗审查确认的 **25 项深层缺陷修复**（11 项 P1 + 14 项 P2）。兼容代保持 **392 / wire255**（与 `v0.392.0`～`v0.392.13` 互通），tag `v0.392.14` 固定 `e80399c7e0ab407f1ecdfee5acdffaf12389895c`。[发布说明（大白话版）](RELEASE-v0.392.14.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,210,496` B，SHA256 `5D45BCD1B476674615BBDF3C0BCF2C8C6D9C08A3FA83C6B59276A5C03CBB2877`）；`check_harmony_contracts`（377 组补丁 0 错 0 警告）、`test_heart_coin_conversion`（14/14）、`test_version_badge`（42/0）与隔离实机 `EtG.exe`（12/12 PASS）通过，未部署至本地插件目录；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=60` 上传 asset 152（`EtG-Multiplayer-v0.392.14.zip`，`3,147,235` B，SHA256 `E61A20D429B3E9911786C1A9A340D9DFB2530C5B2735750D1624F4EB77D15AAE`）、asset 153（`EtG-Multiplayer-v0.392.14-full-20261209.zip`，`3,743,009` B，SHA256 `1E6D08EBD22495BCD3BAE9A4CF819E7EF9D26EDDA9564149DD338B53B5D7B2F5`）与 asset 154（`ouya_1-EtgMultiplayerMod-0.392.14.zip`，`3,233,725` B，SHA256 `33130005957172F48CA4D13B2A7ACD6461BFA1BD9E6F7548A86E2C3F920ABFF4`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`。
+
 ## 2026-12-09 v0.392.13正式发行
 
 - 覆盖自 `v0.392.12` 起合入的 **#2244**（PR #2245，彻底关闭联机复活宝箱，统一由长按救援、击杀 Boss 复活与切层复活承担）。兼容代保持 **392 / wire255**（与 `v0.392.0`～`v0.392.12` 互通），tag `v0.392.13` 固定 `ece2cc997e5f8066d8945e74bbba8f4081374048`。[发布说明（大白话版）](RELEASE-v0.392.13.md)。
