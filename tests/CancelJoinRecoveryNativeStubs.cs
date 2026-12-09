@@ -203,6 +203,7 @@ namespace EtgMultiplayer
         private void ClearChestRevival() { }
         private void ClearCookieRevival() { }
         private void SetCoopChestMode(bool value) { }
+        private int heroSacrificeSlot = -1;
         private void ClearHeroSacrifice() { }
         private void ProtectForRecovery() { protections++; }
         private void EndClientRecovery() { endWrites++; if (availableClientJournal != null) availableClientJournal.ended = true; }

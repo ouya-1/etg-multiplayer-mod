@@ -360,19 +360,38 @@ namespace EtgMultiplayer
             if (!sameAssociation) return;
             if (aliveNpc)
             {
+                NpcConversationCleanup(delegate {
+                    if (lease.player != null) TextBoxManager.ClearTextBox(lease.player.transform);
+                });
                 NpcConversationCleanup(delegate { lease.npc.HasPlayerLocked = false; });
                 NpcConversationCleanup(delegate { lease.npc.IsTalking = false; });
                 NpcConversationCleanup(delegate {
                     if (ReferenceEquals(lease.npc.TalkingPlayer, lease.player)) lease.npc.TalkingPlayer = null;
                 });
+                NpcConversationCleanup(delegate { lease.npc.CloseTextBox(true); });
+                NpcConversationCleanup(delegate {
+                    if (lease.fsm != null && lease.fsm.Active
+                        && !string.IsNullOrEmpty(lease.fsm.StartState))
+                        lease.fsm.SetState(lease.fsm.StartState);
+                });
             }
             else if (lease.player != null && object.ReferenceEquals(lease.player.TalkPartner, lease.npc))
             {
                 NpcConversationCleanup(delegate {
+                    TextBoxManager.ClearTextBox(lease.player.transform);
                     lease.player.TalkPartner = null;
                     lease.player.IsTalking = false;
                 });
             }
+            NpcConversationCleanup(delegate {
+                if (GameManager.HasInstance
+                    && GameManager.Instance.CurrentLevelOverrideState == GameManager.LevelOverrideState.FOYER
+                    && GameUIRoot.HasInstance && GameUIRoot.Instance.PauseMenuPanel != null)
+                {
+                    PauseMenuController pmc = GameUIRoot.Instance.PauseMenuPanel.GetComponent<PauseMenuController>();
+                    if (pmc != null) pmc.ForceRevealMetaCurrencyPanel();
+                }
+            });
             NpcConversationCleanup(delegate {
                 if (Minimap.Instance != null) Minimap.Instance.TemporarilyPreventMinimap = false;
             });
@@ -384,7 +403,8 @@ namespace EtgMultiplayer
                 }
             });
             NpcConversationCleanup(delegate {
-                if (GameManager.HasInstance && GameManager.Instance.MainCameraController != null)
+                if (GameManager.HasInstance && !GameManager.Instance.IsPaused
+                    && GameManager.Instance.MainCameraController != null)
                     GameManager.Instance.MainCameraController.SetManualControl(false);
             });
         }
@@ -395,13 +415,14 @@ namespace EtgMultiplayer
             tickingNpcConversationLocks = true;
             try
             {
-                TickNpcCoopInteractionLeases(reset);
+                bool forceRelease = reset || (IsClient && ClientRecoveryBlocked);
+                TickNpcCoopInteractionLeases(forceRelease);
                 npcConversationLockSnapshot.Clear();
                 npcConversationLockSnapshot.AddRange(npcConversationLocks.Values);
                 foreach (NpcConversationLock lease in npcConversationLockSnapshot)
                 {
-                    bool irreversible = NpcConversationLockIrreversiblyEnded(lease, reset);
-                    if (reset || !NpcConversationLockCurrent(lease)) CloseNpcConversationLock(lease);
+                    bool irreversible = NpcConversationLockIrreversiblyEnded(lease, forceRelease);
+                    if (forceRelease || !NpcConversationLockCurrent(lease)) CloseNpcConversationLock(lease);
                     if (irreversible) ReleaseIrreversibleNpcConversationLock(lease);
                     if (irreversible && !object.ReferenceEquals(lease.npc, null)) npcConversationLocks.Remove(lease.npc);
                 }

@@ -129,6 +129,7 @@ namespace EtgMultiplayer
         private void ClearCookieRevival() { }
         private void CancelLocalClone() { }
         private void SetCoopChestMode(bool enabled) { }
+        private int heroSacrificeSlot = -1;
         private void ClearHeroSacrifice() { }
         private void ProtectForRecovery() { protectedForRecovery = true; }
         private PeerHandle rejectedHelloPeer, removalHelloPeer;

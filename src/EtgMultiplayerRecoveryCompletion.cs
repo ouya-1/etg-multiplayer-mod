@@ -225,7 +225,7 @@ namespace EtgMultiplayer
             CoopLife life = completion.lifeBefore;
             bool hostMidRunGhostWait = life.downed && life.reason == LifeReasonMidRunWait
                 && life.anchorFloor == completion.handshake.floor;
-            bool hostDown = (life.downed && life.deaths > life.revivedDeaths) || hostMidRunGhostWait;
+            bool hostDown = life.downed && life.deaths > life.revivedDeaths;
             if (hostDown)
             {
                 SetClientRecoveryHealth(completion, 0f);

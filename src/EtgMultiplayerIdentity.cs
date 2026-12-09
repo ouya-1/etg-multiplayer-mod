@@ -514,10 +514,15 @@ namespace EtgMultiplayer
                 }
             }
             bool restarted = returning != null && returning.processIdentity != Guid.Empty && returning.processIdentity != process;
-            if (restarted && returning.handle.IsValid && peers.ContainsKey(returning.handle) && returning.lastRx < PeerTimeout) return;
+            bool sameSteamReconnect = returning != null && returning.handle.IsValid && !returning.handle.Equals(endpoint)
+                && (attempt != returning.admissionAttempt || restarted)
+                && IsSteamPeerHandle(endpoint) && IsSteamPeerHandle(returning.handle)
+                && !string.IsNullOrEmpty(SteamIdOfPeer(endpoint))
+                && SteamIdOfPeer(endpoint) == SteamIdOfPeer(returning.handle);
+            if (restarted && !sameSteamReconnect && returning.handle.IsValid && peers.ContainsKey(returning.handle) && returning.lastRx < PeerTimeout) return;
             if (connected != null && connected.participantId != Guid.Empty
                 && connected.participantId != identity) return;
-            if (returning != null && returning.handle.IsValid && !returning.handle.Equals(endpoint))
+            if (returning != null && !sameSteamReconnect && returning.handle.IsValid && !returning.handle.Equals(endpoint))
             {
                 Peer live;
                 if (peers.TryGetValue(returning.handle, out live) && live.lastRx < PeerTimeout) return;

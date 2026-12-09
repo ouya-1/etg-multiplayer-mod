@@ -776,10 +776,11 @@ namespace EtgMultiplayer
             PeerHandle existing;
             // 审查 R02：必须把**当前这条**入站记录排除掉，否则第一个入站请求（自己也已经在
             // 记录表里、状态 Connecting）会被自己判成重复连接直接拒掉。
-            if (steamSocketsTransport.HasLivePeerForSteamId(ev.RemoteSteamId, peer, out existing))
+            // 若旧句柄已是业务 peer（例如切层 30s 超时窗口内客机断线重连），放行新入站进入待握手队列，
+            // 由业务层 HandleHello 校验通过后原子替换旧句柄，避免 30s > 23.5s 导致客机耗尽重连被踢回主菜单。
+            if (steamSocketsTransport.HasLivePeerForSteamId(ev.RemoteSteamId, peer, out existing)
+                && !peers.ContainsKey(existing))
             {
-                // 计划 6.3 第 5 条：同一 SteamID 的重复连接一律拒绝；"重连替换"必须由 recovery
-                // 流程显式做到，不能"最后一个请求获胜"。
                 RefuseSteamIncoming(peer, "duplicate-connection:" + id, DisconnectReason.LocalClose);
                 return;
             }

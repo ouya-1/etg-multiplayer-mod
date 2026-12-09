@@ -103,6 +103,7 @@ namespace EtgMultiplayer
             new Dictionary<RoomHandler, DrillTransitionContext>();
         private readonly Dictionary<int, DrillTransitionContext> drillClientRooms =
             new Dictionary<int, DrillTransitionContext>();
+        private readonly HashSet<int> skippedDrillRoomKeys = new HashSet<int>();
         private readonly SortedDictionary<uint, DrillRoomEvent> pendingDrillRoomEvents =
             new SortedDictionary<uint, DrillRoomEvent>();
         private readonly List<DrillRoomEvent> drillRoomHistory = new List<DrillRoomEvent>();
@@ -421,7 +422,14 @@ namespace EtgMultiplayer
                         chest = candidate;
                         break;
                     }
-                if (chest == null) return;
+                if (chest == null)
+                {
+                    skippedDrillRoomKeys.Add(key);
+                    pendingDrillRoomEvents.Remove(value.Sequence);
+                    drillRoomAppliedSequence = value.Sequence;
+                    SendWorldPacket(DrillRoomWire.BuildAcknowledgement(drillRoomAppliedSequence, ProtocolRevision), manualPeer);
+                    return;
+                }
                 drillReplayCreation = value;
                 try
                 {
@@ -448,7 +456,16 @@ namespace EtgMultiplayer
             }
             else
             {
-                if (!drillClientRooms.TryGetValue(key, out context)) return;
+                if (!drillClientRooms.TryGetValue(key, out context))
+                {
+                    if (skippedDrillRoomKeys.Contains(key))
+                    {
+                        pendingDrillRoomEvents.Remove(value.Sequence);
+                        drillRoomAppliedSequence = value.Sequence;
+                        SendWorldPacket(DrillRoomWire.BuildAcknowledgement(drillRoomAppliedSequence, ProtocolRevision), manualPeer);
+                    }
+                    return;
+                }
                 target = context.Target;
                 if (value.Operation == DrillRoomOperation.Expand || value.Operation == DrillRoomOperation.Shrink)
                     (value.Operation == DrillRoomOperation.Expand ? DrillExpandRoom : DrillShrinkRoom)
@@ -542,6 +559,14 @@ namespace EtgMultiplayer
 
         partial void ReleaseDrillRoomsOnDisconnect()
         {
+            if (IsClient && sessionStarted && myFloor > 0 && GameManager.HasInstance
+                && GameManager.Instance != null && !GameManager.Instance.IsFoyer)
+            {
+                pendingDrillRoomEvents.Clear();
+                activeDrillTransition = null;
+                drillReplayCreation = null;
+                return;
+            }
             ClearDrillRooms();
         }
 
@@ -592,6 +617,7 @@ namespace EtgMultiplayer
             pendingDrillRoomEvents.Clear();
             drillHostRooms.Clear();
             drillClientRooms.Clear();
+            skippedDrillRoomKeys.Clear();
             activeDrillTransition = null;
             drillReplayCreation = null;
             drillRoomSentSequence = drillRoomAppliedSequence = 0;

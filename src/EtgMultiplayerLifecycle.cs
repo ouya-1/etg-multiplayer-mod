@@ -1751,7 +1751,8 @@ namespace EtgMultiplayer
             {
                 if (life.phase == LifePhaseReviveCommitted && life.committedPublished)
                 {
-                    SetLifePhase(life, LifePhaseRecovering, LifeReasonCommitted);
+                    byte nextReason = life.reason == LifeReasonMidRunWait ? LifeReasonMidRunWait : LifeReasonCommitted;
+                    SetLifePhase(life, LifePhaseRecovering, nextReason);
                     coopLifeSendTimer = 0f;
                 }
                 else if (life.phase == LifePhaseRecovering

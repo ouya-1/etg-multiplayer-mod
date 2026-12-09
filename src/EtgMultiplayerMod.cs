@@ -6543,6 +6543,7 @@ namespace EtgMultiplayer
             ClearSuperhotClock();
             ClearAuthoredAudioCapture();
             ClearAuthoredAudioTransport();
+            enemyScriptAudioPerId.Clear();
             exiledActors.Clear();
             ClearExitState();
             ClearMasteryAndHiddenFloorState();

@@ -146,6 +146,8 @@ public static class Time { public static float unscaledTime; }
 
 public partial class EtgMultiplayerPlugin
 {
+    private static bool IsFinalBossDoorAlreadyOpened(DungeonDoorController door) { return false; }
+    private static void UnsealFinalBossDoorColliders(DungeonDoorController door, RoomHandler room) { }
     private bool IsClient, localDowned, applyingBossBoarding;
     private bool ClientRecoveryBlocked;
     private bool ready = true;

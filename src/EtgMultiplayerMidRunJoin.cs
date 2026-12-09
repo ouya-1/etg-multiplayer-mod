@@ -228,12 +228,6 @@ namespace EtgMultiplayer
                 List<int> readyToRevive = null;
                 foreach (int slot in midRunGhostWaitSlots)
                 {
-                    if (!CoopSlotConnected(slot))
-                    {
-                        if (readyToRevive == null) readyToRevive = new List<int>();
-                        readyToRevive.Add(slot);
-                        continue;
-                    }
                     CoopLife life = GetCoopLife(slot);
                     RoomHandler watchRoom = life.anchorFloor == hostFloorCounter
                         ? (life.anchor.GetAbsoluteRoom() ?? hostRoom) : hostRoom;
@@ -251,8 +245,8 @@ namespace EtgMultiplayer
                     {
                         int slot = readyToRevive[i];
                         midRunGhostWaitSlots.Remove(slot);
-                        if (!CoopSlotConnected(slot)) continue;
                         ReleaseMidRunGhostWait(slot, hostFloorCounter);
+                        if (!CoopSlotConnected(slot)) continue;
                         CoopLife life = GetCoopLife(slot);
                         RoomHandler dropRoom = life.anchorFloor == hostFloorCounter
                             ? (life.anchor.GetAbsoluteRoom() ?? hostRoom) : hostRoom;
@@ -453,7 +447,7 @@ namespace EtgMultiplayer
                 Vector2 targetPos = SafeHotJoinWarpPosition(life.anchor);
                 if (targetPos != Vector2.zero && (targetPos - player.CenterPosition).sqrMagnitude > 4f)
                     player.WarpToPoint(targetPos, false, true);
-                RestoreCoopPlayer(true);
+                RestoreCoopPlayer(false);
                 if (!localDowned)
                 {
                     localMidRunGhostWaiting = false;
