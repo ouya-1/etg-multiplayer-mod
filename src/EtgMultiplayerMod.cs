@@ -7688,6 +7688,7 @@ namespace EtgMultiplayer
             ClearGhostCorpses();
             remotePresentations.Clear();
             lastFlashDamage.Clear();
+            peerFloorMismatchSince.Clear();
             metalSkinOriginalShader.Clear();
             metalSkinLast.Clear();
             // #643：围巾的表现副本与逐槽位 seq 记忆随身体一起退役。
@@ -9387,6 +9388,7 @@ namespace EtgMultiplayer
             if (!TransportReady) return;
 
             AdvanceDownlinkSilence(dt);
+            if (IsClient && mySlot == 0) return;
             if (ClientUplinkMuted) return;
             sendAccumulator += dt;
             identityAnnounceTimer += dt;
@@ -9505,7 +9507,10 @@ namespace EtgMultiplayer
                     // is never reset by a floor change so an in-flight packet
                     // from the previous floor cannot outrank the current one.
                     playerStateSendSeq++;
-                    playerStateSourceTick = (uint)(Time.unscaledTime * 1000f);
+                    uint nextTick = (uint)(Time.unscaledTime * 1000f);
+                    if (playerStateSourceTick != 0u && unchecked((int)(nextTick - playerStateSourceTick)) <= 0)
+                        nextTick = unchecked(playerStateSourceTick + 1u);
+                    playerStateSourceTick = nextTick;
                     ushort poseFloor = (ushort)(IsClient ? myFloor : hostFloorCounter);
                     poseTx++;
                     byte[] inner = BuildPlayerStatePacket(mySlot, pos, flags, clipIdx, frameIdx, sprX,
@@ -9743,6 +9748,7 @@ namespace EtgMultiplayer
         {
             stateCoalescer.Clear();
             personalGunSelectSources.Clear();
+            peerFloorMismatchSince.Clear();
             RetireSessionRecovery();
             ClearHostChestCarries();
             CloseCrestConversation(crestConversation);

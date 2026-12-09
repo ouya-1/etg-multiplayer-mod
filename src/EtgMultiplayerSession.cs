@@ -78,7 +78,7 @@ namespace EtgMultiplayer
                 complete = TryPrepareWorldEnvelope(wireData, offset, count, coalescedUnpackScratch,
                     out envelope, out ownedInner, out batchCount);
             else if (type == StateFrameCoalesceWire.Message)
-                complete = StateFrameCoalesceWire.TryUnpackSlices(wireData, offset, count, coalescedUnpackScratch, out batchCount);
+                complete = false;
             else
             {
                 data = owned ? wireData : CopyPacket(wireData, offset, count);
@@ -341,8 +341,7 @@ namespace EtgMultiplayer
                     ApplyRemotePlayerPacket(data, data[5], from);
                     return;
                 }
-                if (type == StateFrameCoalesceWire.Message) DispatchStateCoalescedBatch(wireData, from, true, batchCount);
-                else HandleWorldPacket(data, from);
+                HandleWorldPacket(data, from);
                 return;
             }
 
@@ -1110,7 +1109,7 @@ namespace EtgMultiplayer
             ghosts.Remove(slot);
             ghostIdentity.Remove(slot);
             RemoveRemoteTarget(slot);
-            if (removed != null && removed.handle.IsValid) stateCoalescer.RemovePeer(removed.handle);
+            if (!IsClient && removed != null && removed.handle.IsValid) stateCoalescer.RemovePeer(removed.handle);
             RetirePlayerShotPeer(removed);
             ReleasePresentation(slot);
             DestroyShadowPeer(slot);
@@ -1223,6 +1222,7 @@ namespace EtgMultiplayer
                     if (old.assignedSlot > 0) RemoveRemotePlayer(old.assignedSlot);
                     lobbyNames.Remove(old.assignedSlot);
                     if (!sessionStarted && old.participantId != Guid.Empty) participants.Remove(old.participantId);
+                    ReleaseSteamParticipant(old.participantId);
                     rosterRevision++;
                 }
             }

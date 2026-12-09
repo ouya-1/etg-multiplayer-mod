@@ -39,8 +39,8 @@ namespace EtgMultiplayer
                 harmony.Patch(projectile,
                     prefix: new HarmonyMethod(
                         typeof(EtgMultiplayerPlugin).GetMethod("AllocHookProjectilePrefix")),
-                    postfix: new HarmonyMethod(
-                        typeof(EtgMultiplayerPlugin).GetMethod("AllocHookProjectilePostfix")));
+                    finalizer: new HarmonyMethod(
+                        typeof(EtgMultiplayerPlugin).GetMethod("AllocHookProjectileFinalizer")));
                 installed++;
             }
             MethodInfo animator = AccessTools.Method(typeof(tk2dSpriteAnimator), "LateUpdate", Type.EmptyTypes);
@@ -49,8 +49,8 @@ namespace EtgMultiplayer
                 harmony.Patch(animator,
                     prefix: new HarmonyMethod(
                         typeof(EtgMultiplayerPlugin).GetMethod("AllocHookAnimatorPrefix")),
-                    postfix: new HarmonyMethod(
-                        typeof(EtgMultiplayerPlugin).GetMethod("AllocHookAnimatorPostfix")));
+                    finalizer: new HarmonyMethod(
+                        typeof(EtgMultiplayerPlugin).GetMethod("AllocHookAnimatorFinalizer")));
                 installed++;
             }
             LogBoth("ALLOC-HOOK installed=" + installed + " projectileUpdate=" + (projectile != null)
@@ -58,9 +58,9 @@ namespace EtgMultiplayer
         }
 
         public static void AllocHookProjectilePrefix() { AllocHookEnter(AllocHookProjectile); }
-        public static void AllocHookProjectilePostfix() { AllocHookExit(AllocHookProjectile); }
+        public static Exception AllocHookProjectileFinalizer(Exception __exception) { AllocHookExit(AllocHookProjectile); return __exception; }
         public static void AllocHookAnimatorPrefix() { AllocHookEnter(AllocHookAnimator); }
-        public static void AllocHookAnimatorPostfix() { AllocHookExit(AllocHookAnimator); }
+        public static Exception AllocHookAnimatorFinalizer(Exception __exception) { AllocHookExit(AllocHookAnimator); return __exception; }
 
         private static void AllocHookEnter(int tag)
         {
@@ -75,7 +75,7 @@ namespace EtgMultiplayer
 
         private static void AllocHookExit(int tag)
         {
-            if (!allocHooksEnabled) return;
+            if (!allocHooksEnabled || allocHookDepth <= 0) return;
             allocHookDepth--;
             if (allocHookDepth != 0) return;
             long delta = GC.GetTotalMemory(false) - allocHookMark;

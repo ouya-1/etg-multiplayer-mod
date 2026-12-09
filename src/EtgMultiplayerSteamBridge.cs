@@ -158,6 +158,7 @@ namespace EtgMultiplayer
         private string steamSocketsFailure = "";
         private string steamSocketsDetail = "";
         private string steamSocketsProbeSummary = "";
+        private bool pendingSteamRemovedReturnToMenu;
         // 计划 6.2–6.6：Sockets 会话流程的记账。虚拟端口是**两端约定值**、不是 UDP 端口
         // （bridge 头文件写明它不参与 UDP 绑定），本端固定 17（计划 6.2 的建议值）。
         private const int SteamSocketsVirtualPort = 17;
@@ -447,7 +448,6 @@ namespace EtgMultiplayer
                     {
                         steamSocketsFaulted = true;
                         steamError = error.Message;
-                        return;
                     }
                     steamSocketsContextToken = 0UL;
                 }
@@ -1439,6 +1439,7 @@ namespace EtgMultiplayer
         // 清掉上一局状态，然后由既有的 Hello/握手链路接管（与 IP 路径同一套业务层）。
         private void BeginSteamClientSession(CSteamID host)
         {
+            pendingSteamRemovedReturnToMenu = false;
             if (!UseSteamTransport())
             {
                 steamError = "Steam transport unavailable.";
@@ -1476,6 +1477,7 @@ namespace EtgMultiplayer
         // 默认开启 Steam + 局域网双通道（Hybrid），若 UDP 不可用则自动退回纯 Steam。
         private bool BeginSteamHostSession()
         {
+            pendingSteamRemovedReturnToMenu = false;
             if (hosting && UsesSteamTransport) return true;
             if (!UseHybridHostTransport()) return false;
             string listenError = "";
@@ -1589,11 +1591,18 @@ namespace EtgMultiplayer
                     steamError = MenuText("Removed from the Steam room.", "已被移出 Steam 房间。");
                     linkError = MenuText("Removed from the Steam room.", "已被移出 Steam 房间。");
                     if (wasInRun && GameManager.HasInstance && GameManager.Instance != null
-                        && !GameManager.Instance.IsFoyer && !GameManager.Instance.IsLoadingLevel)
+                        && !GameManager.Instance.IsFoyer)
                     {
-                        if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
-                        GameManager.Instance.LoadMainMenu();
-                        reopenNetworkMenuAfterLeave = true;
+                        if (GameManager.Instance.IsLoadingLevel)
+                        {
+                            pendingSteamRemovedReturnToMenu = true;
+                        }
+                        else
+                        {
+                            if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
+                            GameManager.Instance.LoadMainMenu();
+                            reopenNetworkMenuAfterLeave = true;
+                        }
                     }
                     return;
                 }
@@ -2016,6 +2025,17 @@ namespace EtgMultiplayer
 
         private void TickSteamBridge(float dt)
         {
+            if (pendingSteamRemovedReturnToMenu && GameManager.HasInstance && GameManager.Instance != null
+                && !GameManager.Instance.IsLoadingLevel)
+            {
+                pendingSteamRemovedReturnToMenu = false;
+                if (!GameManager.Instance.IsFoyer)
+                {
+                    if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
+                    GameManager.Instance.LoadMainMenu();
+                    reopenNetworkMenuAfterLeave = true;
+                }
+            }
             if (!steamStartupChecked) { steamStartupChecked = true; ReadSteamCommandLine(); }
             if (!steamBridgeInstalled && Time.unscaledTime >= steamAvailabilityRetryAt)
             {

@@ -18,6 +18,7 @@ namespace EtgMultiplayer
         // choice is which elevator the party gathers on; room-to-room movement
         // stays free and there is no vote, timeout or tie-break (friends only).
         private const float ExitGateRadius = 2.5f;
+        private const float ExitControllerGateRadius = 3.5f;
         private const float ExitHintDistance = 12f;
         // #324: mirrors the freshness guard in TryCoopPosition (src/EtgMultiplayerLifecycle.cs:351).
         private const float ExitGatePositionFreshness = 1.5f;
@@ -25,6 +26,9 @@ namespace EtgMultiplayer
             .GetField("m_isArrived", BindingFlags.Instance | BindingFlags.NonPublic);
         private readonly List<ElevatorDepartureController> exitControllers =
             new List<ElevatorDepartureController>();
+        private readonly List<ExitController> sceneExitControllers =
+            new List<ExitController>();
+        private bool exitControllerTriggered;
         private Dungeon exitScanDungeon;
         private float exitScanTimer;
         // #324: a veto that persists across 2s scans is logged once (verdict change only), while
@@ -89,11 +93,28 @@ namespace EtgMultiplayer
             return allowed;
         }
 
+        private static Vector2 ExitControllerCenter(ExitController exit)
+        {
+            if (exit == null) return Vector2.zero;
+            SpeculativeRigidbody body = exit.GetComponentInChildren<SpeculativeRigidbody>();
+            if (body != null) return body.UnitCenter;
+            Vector3 pos = exit.transform.position;
+            return new Vector2(
+                pos.x + exit.wallClearanceXStart + exit.wallClearanceWidth * 0.5f,
+                pos.y + exit.wallClearanceYStart + exit.wallClearanceHeight * 0.5f);
+        }
+
         public static bool ExitControllerCollisionPrefix(ExitController __instance, CollisionData rigidbodyCollision)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return true;
             if (plugin.IsClient) return false;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.IsLoadingLevel || plugin.settlementPending || plugin.settlementFinalized
+                || plugin.HostResumeRosterPending || plugin.exitControllerTriggered)
+            {
+                return false;
+            }
             PlayerController colliderPlayer = rigidbodyCollision != null && rigidbodyCollision.OtherRigidbody != null
                 ? rigidbodyCollision.OtherRigidbody.GetComponent<PlayerController>() : null;
             if (colliderPlayer == null || colliderPlayer.IsGhost) return false;
@@ -106,7 +127,10 @@ namespace EtgMultiplayer
                 plugin.ExitObserveSlot(slot, out observed[slot], out blocking[slot], out connected);
                 if (!connected) blocking[slot] = false;
             }
-            return ExitGateSatisfied(__instance.transform.position, observed, blocking, ExitGateRadius);
+            if (!ExitGateSatisfied(ExitControllerCenter(__instance), observed, blocking, ExitControllerGateRadius))
+                return false;
+            plugin.exitControllerTriggered = true;
+            return true;
         }
 
         // Pure decision core: every blocking slot must stand within the radius.
@@ -381,12 +405,15 @@ namespace EtgMultiplayer
                     || gm.Dungeon.data == null)
                 {
                     exitControllers.Clear();
+                    sceneExitControllers.Clear();
+                    exitControllerTriggered = false;
                     exitScanDungeon = null;
                 }
                 else if (gm.Dungeon != exitScanDungeon || (exitControllers.Count == 0 && !exitScanDiagnosed))
                 {
                     // #2003: departure elevators are static floor placeables; scan once per floor
                     // instead of running Resources.FindObjectsOfTypeAll every 2s during combat.
+                    if (gm.Dungeon != exitScanDungeon) exitControllerTriggered = false;
                     exitControllers.Clear();
                     ElevatorDepartureController[] placed = Resources.FindObjectsOfTypeAll<ElevatorDepartureController>();
                     for (int i = 0; i < placed.Length; i++)
@@ -395,6 +422,14 @@ namespace EtgMultiplayer
                         if (controller != null && controller.gameObject.scene.IsValid()
                             && controller.spawnTransform != null)
                             exitControllers.Add(controller);
+                    }
+                    sceneExitControllers.Clear();
+                    ExitController[] placedExits = Resources.FindObjectsOfTypeAll<ExitController>();
+                    for (int i = 0; i < placedExits.Length; i++)
+                    {
+                        ExitController exitController = placedExits[i];
+                        if (exitController != null && exitController.gameObject.scene.IsValid())
+                            sceneExitControllers.Add(exitController);
                     }
                     exitScanDungeon = gm.Dungeon;
                     if (exitControllers.Count == 0 && !exitScanDiagnosed)
@@ -446,6 +481,35 @@ namespace EtgMultiplayer
                         + elevator.spawnTransform.position + "; departing.");
                     elevator.DoDeparture();
                     break;
+                }
+            }
+            if (!exitControllerTriggered && sceneExitControllers.Count > 0)
+            {
+                GameManager exitGm = GameManager.HasInstance ? GameManager.Instance : null;
+                if (exitGm != null && !exitGm.IsFoyer && !exitGm.IsLoadingLevel
+                    && !settlementPending && !settlementFinalized && !HostResumeRosterPending)
+                {
+                    Vector2[] observed = exitObservedScratch;
+                    bool[] blocking = exitBlockingScratch;
+                    for (int slot = 0; slot <= MaxPeers; slot++)
+                    {
+                        bool connected;
+                        ExitObserveSlot(slot, out observed[slot], out blocking[slot], out connected);
+                        if (!connected) blocking[slot] = false;
+                    }
+                    for (int i = 0; i < sceneExitControllers.Count; i++)
+                    {
+                        ExitController exit = sceneExitControllers[i];
+                        if (exit == null || !exit.gameObject.activeInHierarchy) continue;
+                        Vector2 center = ExitControllerCenter(exit);
+                        if (!ExitGateSatisfied(center, observed, blocking, ExitControllerGateRadius)) continue;
+                        exitControllerTriggered = true;
+                        LogBoth("ExitController gate open: every player gathered at " + center + "; loading next level.");
+                        if (Pixelator.HasInstance && Pixelator.Instance != null)
+                            Pixelator.Instance.FadeToBlack(0.5f);
+                        exitGm.DelayedLoadNextLevel(0.5f);
+                        break;
+                    }
                 }
             }
         }
@@ -531,6 +595,8 @@ namespace EtgMultiplayer
         private void ClearExitState()
         {
             exitControllers.Clear();
+            sceneExitControllers.Clear();
+            exitControllerTriggered = false;
             exitScanDungeon = null;
             exitScanTimer = 0f;
             exitScanDiagnosed = false;

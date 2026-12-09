@@ -309,12 +309,14 @@ namespace EtgMultiplayer
                         // The native direct switch posts both events on GameManager, not the owner replica.
                         if (previousEmitter != null) StopBossMusicEmitter(previousEmitter);
                         gm.DungeonMusicController.SwitchToDragunTwo();
+                        appliedEmitter = gm.gameObject;
                         emitterName = "GameManager";
                     }
                     else if (isEndTimes)
                     {
                         if (previousEmitter != null) StopBossMusicEmitter(previousEmitter);
                         gm.DungeonMusicController.SwitchToEndTimesMusic();
+                        appliedEmitter = gm.gameObject;
                         emitterName = "GameManager";
                     }
                     else

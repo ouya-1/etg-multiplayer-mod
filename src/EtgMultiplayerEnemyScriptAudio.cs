@@ -164,16 +164,15 @@ namespace EtgMultiplayer
         }
 
         // 在原生 PostEvent 之前跑。只接受宿主解析到"已联网敌人"的调用，其余原样放行。
-        public static void EnemyScriptAudioPrefix(object[] __args, bool __runOriginal = true)
+        public static void EnemyScriptAudioPrefix(string __0, GameObject __1, bool __runOriginal = true)
         {
             if (!__runOriginal) return;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.enemyScriptAudioHookInstalled) return;
             if (authoredAudioNativePlaybackDepth != 0) return;
             if (!plugin.hosting || plugin.IsClient) return;
-            if (__args == null || __args.Length < 2) return;
-            string eventName = __args[0] as string;
-            GameObject emitter = __args[1] as GameObject;
+            string eventName = __0;
+            GameObject emitter = __1;
             if (string.IsNullOrEmpty(eventName) || emitter == null
                 || eventName.Length > AuthoredAudioNameLimit) return;
             if ((eventName == "Play_BOSS_dragun_thunder_01" && emitter.GetComponent(typeof(DraGunDeathController)) != null)

@@ -79,8 +79,14 @@ namespace EtgMultiplayer
 
         public static byte[] WriteReaction(BelloReactionFrame frame, byte revision)
         {
-            byte[] clip = Encoding.UTF8.GetBytes(frame.Clip);
-            byte[] packet = new byte[ReactionHeader + clip.Length + frame.Prices.Length * PriceSize];
+            byte[] clip = Encoding.UTF8.GetBytes(frame.Clip ?? "");
+            int clipLength = clip.Length > MaxClipBytes ? MaxClipBytes : clip.Length;
+            if (clipLength < clip.Length)
+            {
+                while (clipLength > 0 && (clip[clipLength] & 0xC0) == 0x80) clipLength--;
+            }
+            int priceCount = frame.Prices == null ? 0 : (frame.Prices.Length > MaxPrices ? MaxPrices : frame.Prices.Length);
+            byte[] packet = new byte[ReactionHeader + clipLength + priceCount * PriceSize];
             Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
             packet[4] = Message;
             packet[6] = 1;
@@ -92,15 +98,15 @@ namespace EtgMultiplayer
             packet[18] = (byte)((frame.FsmEnabled ? 1 : 0) | (frame.Interactable ? 2 : 0)
                 | (frame.CatActive ? 4 : 0) | (frame.EmptyFutureShops ? 8 : 0)
                 | (frame.TeleportCompleted ? 16 : 0) | (frame.PreventTeleport ? 32 : 0));
-            packet[19] = (byte)clip.Length;
+            packet[19] = (byte)clipLength;
             Array.Copy(BitConverter.GetBytes(frame.AnimationFrame), 0, packet, 20, 2);
-            packet[22] = (byte)frame.Prices.Length;
+            packet[22] = (byte)priceCount;
             Array.Copy(BitConverter.GetBytes(frame.Facing), 0, packet, 24, 4);
-            Array.Copy(clip, 0, packet, ReactionHeader, clip.Length);
-            for (int index = 0; index < frame.Prices.Length; index++)
+            Array.Copy(clip, 0, packet, ReactionHeader, clipLength);
+            for (int index = 0; index < priceCount; index++)
             {
                 BelloPrice price = frame.Prices[index];
-                int offset = ReactionHeader + clip.Length + index * PriceSize;
+                int offset = ReactionHeader + clipLength + index * PriceSize;
                 packet[offset] = price.Index;
                 packet[offset + 1] = (byte)((price.Locked ? 1 : 0) | (price.Override.HasValue ? 2 : 0));
                 Array.Copy(BitConverter.GetBytes(price.Current), 0, packet, offset + 2, 4);

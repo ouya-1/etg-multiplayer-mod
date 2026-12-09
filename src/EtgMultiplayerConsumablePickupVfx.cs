@@ -132,7 +132,11 @@ namespace EtgMultiplayer
             GameObject spawned = SpawnManager.SpawnVFX(prefab, ignoresPools: true);
             if (spawned == null) return;
             tk2dBaseSprite sprite = spawned.GetComponent<tk2dBaseSprite>();
-            if (sprite == null) return;
+            if (sprite == null)
+            {
+                UnityEngine.Object.Destroy(spawned);
+                return;
+            }
             sprite.PlaceAtPositionByAnchor(body.WorldCenter.ToVector3ZUp(), tk2dBaseSprite.Anchor.MiddleCenter);
             spawned.transform.parent = ghost.transform;
             sprite.HeightOffGround = 0.2f;

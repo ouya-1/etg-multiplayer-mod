@@ -474,7 +474,12 @@ namespace EtgMultiplayer
                         RoomHandler other = allRooms[i];
                         if (other != null && other != __instance && other.IsSealed)
                         {
-                            try { other.UnsealRoom(); }
+                            try
+                            {
+                                if (other.npcSealState != RoomHandler.NPCSealState.SealNone)
+                                    other.npcSealState = RoomHandler.NPCSealState.SealNone;
+                                other.UnsealRoom();
+                            }
                             catch (Exception e) { plugin.LogBoth("Client vacated-room unseal on entry failed: " + e.Message); }
                         }
                     }
@@ -1153,7 +1158,12 @@ namespace EtgMultiplayer
                         // If the client was banished/teleported/escaped out of a sealed room
                         // (Gripmaster, Escape Rope, Teleporter Prototype, Portal Gun, etc.),
                         // unseal the vacated room locally so its doors never stay stuck shut.
-                        try { room.UnsealRoom(); }
+                        try
+                        {
+                            if (room.npcSealState != RoomHandler.NPCSealState.SealNone)
+                                room.npcSealState = RoomHandler.NPCSealState.SealNone;
+                            room.UnsealRoom();
+                        }
                         catch (Exception e) { LogBoth("Client vacated-room unseal failed: " + e.Message); }
                     }
                     if (room == gm.PrimaryPlayer.CurrentRoom)

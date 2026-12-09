@@ -50,7 +50,7 @@ namespace EtgMultiplayer
                 nearest = distance;
                 selected = slot;
             }
-            return living == 1 ? selected : -1;
+            return living >= 1 ? selected : -1;
         }
 
         private void UpdateCoopChestMode()

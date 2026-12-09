@@ -86,6 +86,7 @@ namespace EtgMultiplayer
         private readonly HashSet<Projectile> watchedProjectiles = new HashSet<Projectile>();
         private readonly Dictionary<AIShooter, Action<Projectile>> projectileShooterHooks = new Dictionary<AIShooter, Action<Projectile>>();
         private readonly HashSet<string> unknownProjectileTemplates = new HashSet<string>();
+        private readonly HashSet<Projectile> unresolvedEnemyProjectiles = new HashSet<Projectile>();
         // Reused by the per-tick sync pass instead of allocating every cycle.
         private readonly List<uint> scratchRemovedProjectiles = new List<uint>();
         private readonly List<NetworkProjectile> scratchLiveProjectiles = new List<NetworkProjectile>();
@@ -480,7 +481,8 @@ namespace EtgMultiplayer
             if (projectileTrapFire != null)
                 harmony.Patch(projectileTrapFire,
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileTrapFirePrefix")),
-                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileTrapFirePostfix")));
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileTrapFirePostfix")),
+                    finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileTrapFireFinalizer")));
             else
                 LogBoth("ProjectileTrapController.TriggerTrap missing: module-shot capture disabled.");
             MethodInfo spawnProjectile = AccessTools.Method(typeof(SpawnManager), "SpawnProjectile",
@@ -702,6 +704,22 @@ namespace EtgMultiplayer
             if (plugin == null) return;
             if (!__state) return;
             plugin.RegisterProjectileTrapModuleShots();
+        }
+
+        public static Exception ProjectileTrapFireFinalizer(bool __state, Exception __exception)
+        {
+            if (__state && __exception != null)
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin != null)
+                {
+                    plugin.trapModuleShotDepth = 0;
+                    plugin.trapModuleShotSpawns.Clear();
+                    plugin.trapModuleShotPrefabs.Clear();
+                    plugin.trapModuleShotHashes.Clear();
+                }
+            }
+            return __exception;
         }
 
         // 全游戏弹丸热路径：触发上下文为空时第一行返回（一次 null 判断 + 一次 int 判断）。
@@ -1116,6 +1134,7 @@ namespace EtgMultiplayer
             // The pool may already have moved this object to its next spawn.
             Instance.ForgetLocalPlayerShot(__instance, false);
             Instance.ForgetReusedPlayerMeshes(__instance);
+            if (Instance.unresolvedEnemyProjectiles.Count != 0) Instance.unresolvedEnemyProjectiles.Remove(__instance);
             uint id;
             if (Instance.hostProjectileIds.TryGetValue(__instance, out id)) Instance.RemoveHostProjectile(id);
         }
@@ -1146,11 +1165,12 @@ namespace EtgMultiplayer
             // 不得再认领。否则会铸出新的敌方网络 id、写进 `hostProjectileIds`，随后池复用时的
             // `ForgetLocalPlayerShot` 又丢掉玩家通道条目，对象被两条通道各复制一次且都不落定。
             if (localPlayerShots.ContainsKey(projectile)) return;
+            if (unresolvedEnemyProjectiles.Contains(projectile)) return;
             AIActor actor = projectile.Owner as AIActor;
             if (actor == null && projectile.Owner == null && projectile.Shooter != null)
                 actor = projectile.Shooter.aiActor;
             int owner;
-            if (actor == null || !TryFindEnemyActor(actor, out owner) || actor.CompanionOwner != null) return;
+            if (actor == null || actor.CompanionOwner != null || !TryFindEnemyActor(actor, out owner)) return;
             AIBulletBank bank = actor.bulletBank;
             if (bank != null)
             {
@@ -1174,6 +1194,7 @@ namespace EtgMultiplayer
                     return;
                 }
             }
+            if (unresolvedEnemyProjectiles.Count < 256) unresolvedEnemyProjectiles.Add(projectile);
             string key = actor.EnemyGuid + ":" + projectile.name;
             if (unknownProjectileTemplates.Count < 20 && unknownProjectileTemplates.Add(key))
                 LogBoth("Projectile template unresolved: " + key);
@@ -3212,10 +3233,13 @@ namespace EtgMultiplayer
                 if (state.projectile != null)
                 {
                     RetireMeduziArc(state.id, state.projectile);
+                    if (SpawnManager.HasInstance && SpawnManager.Instance != null && SpawnManager.PoolManager != null)
+                        SpawnManager.PoolManager.Remove(state.projectile.transform);
                     UnityEngine.Object.Destroy(state.projectile.gameObject);
                 }
             remoteProjectiles.Clear();
             remoteProjectileIds.Clear();
+            unresolvedEnemyProjectiles.Clear();
             ClearMeduziProjectileVisuals();
             hostProjectiles.Clear();
             hostProjectileIds.Clear();

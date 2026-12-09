@@ -136,6 +136,114 @@ namespace EtgMultiplayer
             return null;
         }
 
+        private static bool IsBossRevivalSafeCell(DungeonData data, IntVector2 key)
+        {
+            if (data == null || !data.CheckInBounds(key)) return false;
+            CellData cell = data[key];
+            return cell != null && cell.type == CellType.FLOOR && !cell.IsPlayerInaccessible;
+        }
+
+        private void EnsureBossRevivalSafePosition(PlayerController player)
+        {
+            if (player == null || !GameManager.HasInstance || GameManager.Instance == null) return;
+            Dungeon dungeon = GameManager.Instance.Dungeon;
+            DungeonData data = dungeon != null ? dungeon.data : null;
+            if (data == null) return;
+            IntVector2 currentKey = player.transform.position.IntXY(VectorConversions.Floor);
+            if (IsBossRevivalSafeCell(data, currentKey) && player.CurrentRoom != null) return;
+
+            bool found = false;
+            Vector2 safePos = Vector2.zero;
+
+            CoopLife life = GetCoopLife(mySlot);
+            if (life != null && IsFinite(life.anchor.x) && IsFinite(life.anchor.y) && life.anchor != Vector2.zero)
+            {
+                IntVector2 anchorKey = life.anchor.ToIntVector2(VectorConversions.Floor);
+                if (IsBossRevivalSafeCell(data, anchorKey))
+                {
+                    safePos = life.anchor;
+                    found = true;
+                }
+                else
+                {
+                    RoomHandler anchorRoom = life.anchor.GetAbsoluteRoom();
+                    if (anchorRoom != null)
+                    {
+                        IntVector2 rewardCell = anchorRoom.GetBestRewardLocation(IntVector2.One);
+                        if (IsBossRevivalSafeCell(data, rewardCell))
+                        {
+                            safePos = rewardCell.ToCenterVector2();
+                            found = true;
+                        }
+                    }
+                }
+            }
+
+            if (!found)
+            {
+                for (int slot = 0; slot <= MaxPeers; slot++)
+                {
+                    if (slot == mySlot || !CoopSlotConnected(slot)) continue;
+                    CoopLife peerLife = GetCoopLife(slot);
+                    if (peerLife != null && peerLife.downed) continue;
+                    Vector2 peerPos;
+                    if (!TryCoopPosition(slot, out peerPos)) continue;
+                    if (!IsFinite(peerPos.x) || !IsFinite(peerPos.y)) continue;
+                    IntVector2 peerKey = peerPos.ToIntVector2(VectorConversions.Floor);
+                    if (IsBossRevivalSafeCell(data, peerKey))
+                    {
+                        safePos = peerPos;
+                        found = true;
+                        break;
+                    }
+                    RoomHandler peerRoom = peerPos.GetAbsoluteRoom();
+                    if (peerRoom != null)
+                    {
+                        IntVector2 rewardCell = peerRoom.GetBestRewardLocation(IntVector2.One);
+                        if (IsBossRevivalSafeCell(data, rewardCell))
+                        {
+                            safePos = rewardCell.ToCenterVector2();
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (!found && data.Entrance != null)
+            {
+                IntVector2 entranceCell = data.Entrance.GetBestRewardLocation(IntVector2.One);
+                if (IsBossRevivalSafeCell(data, entranceCell))
+                {
+                    safePos = entranceCell.ToCenterVector2();
+                    found = true;
+                }
+                else
+                {
+                    safePos = data.Entrance.GetCenterCell().ToCenterVector2();
+                    found = true;
+                }
+            }
+
+            if (!found) return;
+            Vector2 currentCenter = player.specRigidbody != null
+                ? player.specRigidbody.GetUnitCenter(ColliderType.HitBox)
+                : (Vector2)player.transform.position;
+            Vector2 displacement = safePos - currentCenter;
+            player.transform.position += (Vector3)displacement;
+            if (player.specRigidbody != null) player.specRigidbody.Reinitialize();
+            RoomHandler targetRoom = safePos.GetAbsoluteRoom();
+            if (targetRoom != null)
+            {
+                AccessTools.Field(typeof(PlayerController), "m_currentRoom").SetValue(player, targetRoom);
+                AccessTools.Field(typeof(PlayerController), "m_roomBeforeExit").SetValue(player, targetRoom);
+                AccessTools.Field(typeof(PlayerController), "m_previousExitLinkedRoom").SetValue(player, null);
+                AccessTools.Field(typeof(PlayerController), "m_inExitLastFrame").SetValue(player, false);
+                player.InExitCell = false;
+                player.CurrentExitCell = null;
+            }
+        }
+
         private IEnumerator RunBossRevival(PlayerController player)
         {
             try
@@ -145,8 +253,12 @@ namespace EtgMultiplayer
                 player.specRigidbody.enabled = true;
                 player.gameObject.SetActive(true);
                 player.sprite.renderer.enabled = true;
+                EnsureBossRevivalSafePosition(player);
                 AccessTools.Method(typeof(PlayerController), "ResurrectFromBossKill").Invoke(player, null);
-                while (bossNativeRevival.MoveNext()) yield return bossNativeRevival.Current;
+                if (bossNativeRevival != null)
+                {
+                    while (bossNativeRevival.MoveNext()) yield return bossNativeRevival.Current;
+                }
                 bossRevival = null;
                 RestoreCoopPlayer(false);
                 localLifePhase = LifePhaseRecovering;
@@ -167,6 +279,10 @@ namespace EtgMultiplayer
                     player.IsCurrentlyCoopReviving = false;
                     player.ClearDeadFlags();
                     if (player.healthHaver != null) player.healthHaver.IsVulnerable = true;
+                }
+                if (localDowned || (player != null && player.IsGhost))
+                {
+                    RestoreCoopPlayer(false);
                 }
             }
         }

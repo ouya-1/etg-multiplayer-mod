@@ -355,13 +355,19 @@ namespace EtgMultiplayer
             }
             binding.Started = true;
             binding.InvokingLifecycle = true;
-            MethodInfo start = AccessTools.Method(binding.Modifier.GetType(), "Start");
-            if (start != null)
+            try
             {
-                IEnumerator routine = start.Invoke(binding.Modifier, null) as IEnumerator;
-                if (routine != null) binding.Modifier.StartCoroutine(routine);
+                MethodInfo start = AccessTools.Method(binding.Modifier.GetType(), "Start");
+                if (start != null)
+                {
+                    IEnumerator routine = start.Invoke(binding.Modifier, null) as IEnumerator;
+                    if (routine != null) binding.Modifier.StartCoroutine(routine);
+                }
             }
-            binding.InvokingLifecycle = false;
+            finally
+            {
+                binding.InvokingLifecycle = false;
+            }
             binding.Modifier.enabled = true;
             ObserveRoomChallengeBank(binding);
         }
@@ -372,17 +378,23 @@ namespace EtgMultiplayer
             binding.Modifier.StopAllCoroutines();
             if (!binding.Started) return;
             binding.InvokingLifecycle = true;
-            MethodInfo destroy = AccessTools.Method(binding.Modifier.GetType(), "OnDestroy");
-            if (destroy != null) destroy.Invoke(binding.Modifier, null);
-            binding.InvokingLifecycle = false;
-            binding.Started = false;
-            foreach (KeyValuePair<HealthHaver, bool> original in binding.DamageOverrides)
-                if (original.Key != null) original.Key.PreventAllDamage = original.Value;
-            binding.DamageOverrides.Clear();
-            if (binding.Bank != null && binding.BankObserver != null)
-                binding.Bank.OnProjectileCreated -= binding.BankObserver;
-            binding.BankObserver = null;
-            StopRoomChallengeBossEffects(binding);
+            try
+            {
+                MethodInfo destroy = AccessTools.Method(binding.Modifier.GetType(), "OnDestroy");
+                if (destroy != null) destroy.Invoke(binding.Modifier, null);
+            }
+            finally
+            {
+                binding.InvokingLifecycle = false;
+                binding.Started = false;
+                foreach (KeyValuePair<HealthHaver, bool> original in binding.DamageOverrides)
+                    if (original.Key != null) original.Key.PreventAllDamage = original.Value;
+                binding.DamageOverrides.Clear();
+                if (binding.Bank != null && binding.BankObserver != null)
+                    binding.Bank.OnProjectileCreated -= binding.BankObserver;
+                binding.BankObserver = null;
+                StopRoomChallengeBossEffects(binding);
+            }
         }
 
         private ChallengeRoomGroup CreateRoomChallengeGroup(RoomHandler room, ChallengeManager template, uint generation)

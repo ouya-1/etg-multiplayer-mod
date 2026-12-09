@@ -110,7 +110,7 @@ namespace EtgMultiplayer
                 harmony.Patch(method,
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("AllocMethodPrefix",
                         BindingFlags.Static | BindingFlags.NonPublic)),
-                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("AllocMethodPostfix",
+                    finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("AllocMethodFinalizer",
                         BindingFlags.Static | BindingFlags.NonPublic)));
                 allocTimedMethods.Add(method);
                 if (name == "Update") allocMethodsUpdate++; else allocMethodsLate++;
@@ -128,7 +128,7 @@ namespace EtgMultiplayer
                 harmony.Patch(method,
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("AllocMethodPrefix",
                         BindingFlags.Static | BindingFlags.NonPublic)),
-                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("AllocMethodPostfix",
+                    finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("AllocMethodFinalizer",
                         BindingFlags.Static | BindingFlags.NonPublic)));
                 allocTimedMethods.Add(method);
                 LogBoth("ALLOC-STOPWATCH " + label + "=ok");
@@ -149,16 +149,17 @@ namespace EtgMultiplayer
             allocMethodDepth = depth + 1;
         }
 
-        private static void AllocMethodPostfix()
+        private static Exception AllocMethodFinalizer(Exception __exception)
         {
             int depth = allocMethodDepth;
-            if (depth <= 0) return;
+            if (depth <= 0) return __exception;
             depth--;
             allocMethodDepth = depth;
             int index = allocMethodStackIdx[depth];
-            if (index <= 0 || index >= allocMethodTicks.Length) return;
+            if (index <= 0 || index >= allocMethodTicks.Length) return __exception;
             allocMethodTicks[index] += Stopwatch.GetTimestamp() - allocMethodStackTick[depth];
             allocMethodCalls[index]++;
+            return __exception;
         }
 
         internal void AllocCameraTripleHook()

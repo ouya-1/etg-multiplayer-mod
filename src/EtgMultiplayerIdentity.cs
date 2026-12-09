@@ -564,6 +564,13 @@ namespace EtgMultiplayer
                 RemovePeerAndRetire(oldHandle);
                 DiscardConnectionWork(returning);
             }
+            else if (returning != null && returning.handle.IsValid && returning.handle.Equals(endpoint)
+                && returning.lastRx >= PeerTimeout)
+            {
+                RemovePeerAndRetire(returning.handle);
+                DiscardConnectionWork(returning);
+                attached = true;
+            }
             if (peer.admissionAttempt != attempt)
             {
                 CaptureDrillParticipantPosition(peer);

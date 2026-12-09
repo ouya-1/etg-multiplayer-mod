@@ -171,13 +171,17 @@ namespace EtgMultiplayer
             MethodInfo doorUnlock = AccessTools.Method(typeof(DungeonDoorController), "Unlock", Type.EmptyTypes);
             if (doorUnlock != null)
             {
-                harmony.Patch(doorUnlock, postfix: new HarmonyMethod(hooks.GetMethod("DoorLockUnlockedPostfix")));
+                harmony.Patch(doorUnlock,
+                    prefix: new HarmonyMethod(hooks.GetMethod("DoorControllerUnlockPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("DoorLockUnlockedPostfix")));
                 applied++;
             }
             MethodInfo doorBreak = AccessTools.Method(typeof(DungeonDoorController), "BreakLock", Type.EmptyTypes);
             if (doorBreak != null)
             {
-                harmony.Patch(doorBreak, postfix: new HarmonyMethod(hooks.GetMethod("DoorLockBustedPostfix")));
+                harmony.Patch(doorBreak,
+                    prefix: new HarmonyMethod(hooks.GetMethod("DoorControllerBreakLockPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("DoorLockBustedPostfix")));
                 applied++;
             }
             MethodInfo lockInteract = AccessTools.Method(typeof(InteractableLock), "Interact",
@@ -344,6 +348,28 @@ namespace EtgMultiplayer
                 return false;
             }
             SendDoorLockRequest(doorClass, lockMode, DoorLockWire.WantKey, id, position, interactor.carriedConsumables);
+            return false;
+        }
+
+        public static bool DoorControllerUnlockPrefix(DungeonDoorController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.applyingDoorState) return true;
+            if (!doorLockSyncEnabled || __instance == null || !__instance.isLocked) return true;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.IsLoadingLevel || Dungeon.IsGenerating) return true;
+            plugin.PublishLocalDoorChange(__instance, DoorLockWire.StateUnlocked);
+            return false;
+        }
+
+        public static bool DoorControllerBreakLockPrefix(DungeonDoorController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.applyingDoorState) return true;
+            if (!doorLockSyncEnabled || __instance == null || !__instance.isLocked) return true;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.IsLoadingLevel || Dungeon.IsGenerating) return true;
+            plugin.PublishLocalDoorChange(__instance, DoorLockWire.StateBusted);
             return false;
         }
 

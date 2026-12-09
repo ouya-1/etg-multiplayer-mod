@@ -40,7 +40,8 @@ namespace EtgMultiplayer
             while (true)
             {
                 yield return endOfFrame;
-                if (sessionStarted && LocalVitalsReady()) SamplePlayerJetpack(GameManager.Instance.PrimaryPlayer);
+                if (sessionStarted && !ClientRecoveryBlocked && !GameManager.Instance.IsLoadingLevel)
+                    SamplePlayerJetpack(LocalVitalsReady() ? GameManager.Instance.PrimaryPlayer : null);
             }
         }
 
@@ -53,8 +54,7 @@ namespace EtgMultiplayer
 
         private void SamplePlayerJetpack(PlayerController owner)
         {
-            if (owner == null) return;
-            JetpackItem activeJetpack = FindActiveJetpack(owner);
+            JetpackItem activeJetpack = owner != null ? FindActiveJetpack(owner) : null;
             if (activeJetpack == null && !jetpackSent) return;
             float now = Time.unscaledTime;
             if ((activeJetpack != null) == (jetpackLastInstance != 0) && now < jetpackNextSample) return;

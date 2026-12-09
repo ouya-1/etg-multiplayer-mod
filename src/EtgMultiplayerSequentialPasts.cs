@@ -423,17 +423,43 @@ namespace EtgMultiplayer
             }
         }
 
+        private bool IsSequentialPastEntryEligible(SequentialPastEntry entry)
+        {
+            if (entry == null || !CoopSlotConnected(entry.slot)) return false;
+            if (entry.isCoopPast)
+            {
+                int connectedCount = 0;
+                for (int slot = 0; slot <= MaxPeers; slot++)
+                {
+                    if (CoopSlotConnected(slot)) connectedCount++;
+                }
+                if (connectedCount < 2) return false;
+            }
+            return true;
+        }
+
         private bool TryAdvanceToNextQueuedPast()
         {
             if (IsClient || !hosting || hostSequentialPastTransitioning || hostSequentialPastQueue.Count == 0)
                 return false;
-            SequentialPastEntry next = hostSequentialPastQueue[0];
-            hostSequentialPastQueue.RemoveAt(0);
-            hostSequentialPastTransitioning = true;
-            LogBoth("SEQUENTIAL-PAST: deferring final victory to run next holder s" + next.slot
-                + " (" + next.character + " -> " + next.scene + "), remaining=" + hostSequentialPastQueue.Count);
-            StartCoroutine(AdvanceToNextQueuedPastCR(next));
-            return true;
+            while (hostSequentialPastQueue.Count > 0)
+            {
+                SequentialPastEntry next = hostSequentialPastQueue[0];
+                hostSequentialPastQueue.RemoveAt(0);
+                if (!IsSequentialPastEntryEligible(next))
+                {
+                    LogBoth("SEQUENTIAL-PAST: skipping ineligible queued past s"
+                        + (next != null ? next.slot.ToString() : "?")
+                        + " (" + (next != null ? next.scene : "null") + "), remaining=" + hostSequentialPastQueue.Count);
+                    continue;
+                }
+                hostSequentialPastTransitioning = true;
+                LogBoth("SEQUENTIAL-PAST: deferring final victory to run next holder s" + next.slot
+                    + " (" + next.character + " -> " + next.scene + "), remaining=" + hostSequentialPastQueue.Count);
+                StartCoroutine(AdvanceToNextQueuedPastCR(next));
+                return true;
+            }
+            return false;
         }
 
         partial void OnSequentialPastCreditsIntercept(ref bool intercepted, ref IEnumerator waitRoutine)
@@ -539,6 +565,7 @@ namespace EtgMultiplayer
 
         private IEnumerator AdvanceToNextQueuedPastCR(SequentialPastEntry next)
         {
+            bool retryNextOrSettle = false;
             try
             {
                 TimeTubeCreditsController.IsTimeTubing = false;
@@ -568,6 +595,14 @@ namespace EtgMultiplayer
 
                 GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
                 if (gm == null || !sessionStarted || IsClient) yield break;
+                if (!IsSequentialPastEntryEligible(next))
+                {
+                    LogBoth("SEQUENTIAL-PAST: queued past s" + next.slot + " (" + next.scene
+                        + ") became ineligible during transition; advancing or falling back to victory.");
+                    ClearSequentialPastTransitionOverlay();
+                    retryNextOrSettle = true;
+                    yield break;
+                }
                 ClearPastScene();
                 ClearBossDeathView();
                 ClearCoopPastDuel();
@@ -584,6 +619,11 @@ namespace EtgMultiplayer
             finally
             {
                 hostSequentialPastTransitioning = false;
+                if (retryNextOrSettle && sessionStarted && !IsClient && hosting)
+                {
+                    if (!TryAdvanceToNextQueuedPast())
+                        RequestVictorySettlement(2, false);
+                }
             }
         }
 

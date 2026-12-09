@@ -169,7 +169,7 @@ namespace EtgMultiplayer
                         view.Visual.Clear();
                         continue;
                     }
-                    view.Visual.Apply(view.Frame, anchor);
+                    view.Visual.Apply(view.Frame, anchor, visible);
                 }
             }
         }
