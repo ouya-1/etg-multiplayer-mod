@@ -1038,8 +1038,8 @@ namespace EtgMultiplayer
                 FieldInfo queuedAnim = AccessTools.Field(typeof(PlayerController), "m_handlingQueuedAnimation");
                 if (queuedAnim != null) queuedAnim.SetValue(player, false);
                 player.ClearDeadFlags();
-                if (player.healthHaver != null) player.healthHaver.IsVulnerable = true;
             }
+            if (player.healthHaver != null) player.healthHaver.IsVulnerable = true;
             ghostFormPlayer = null;
             localDownAnchor = Vector2.zero;
             localGhostSpeed = 0f;
@@ -1845,6 +1845,7 @@ namespace EtgMultiplayer
             receivedGhostShotSequence = 0;
             ClearGhostCorpses();
             ReleaseMinimapMarkers();
+            ClearGhostMinimapIcons();
             ClearGhostExploration();
             ghostExploredRooms.Clear();
             ClearRevivalTraversalTrace();

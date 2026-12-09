@@ -23,6 +23,7 @@ namespace EtgMultiplayer
             public int assignedSlot;
             public Guid participantId;
             public PeerHandle handle;
+            public uint originBinding;
             public float lastRx;
         }
 
@@ -64,6 +65,7 @@ namespace EtgMultiplayer
         private readonly List<int> pendingDrillRoomEvents = new List<int>(), pendingEnemyHits = new List<int>();
         private readonly List<int> coopSignals = new List<int>();
         private readonly SteamLobbySession steamLobby = new SteamLobbySession(true);
+        private void ReleaseSteamParticipant(Guid id) { }
         private readonly Guid participantId = Guid.NewGuid();
         private readonly object journal = new object();
         private ITransport activeTransport;
@@ -101,9 +103,19 @@ namespace EtgMultiplayer
         private bool personalPauseActive;
         private void EndPersonalBook() { }
         private void HandoffPersonalPause() { }
+        private bool localDowned;
+        private bool localMidRunGhostWaiting;
+        private sealed class ShrineLedgerStub { public int ReleaseReservationsForSlot(int slot, uint binding) { return 0; } }
+        private readonly ShrineLedgerStub shrineLedger = new ShrineLedgerStub();
+        private void RemovePeerAndRetire(PeerHandle handle) { peers.Remove(handle); }
         private void ClearGhosts() { worldState &= ~64; }
-        private void ResetMidRunJoinState() { worldState &= ~128; }
+        private void ResetMidRunJoinState(bool preserveLocalGhostWait = false) { worldState &= ~128; }
         private void ResetMapTeleportPending() { }
+        private void EndClientBossIntro() { }
+        private void ClearBossDeathView() { }
+        private void ResetCameraZoomLeases() { }
+        private void ClearBossMusicState() { }
+        private void ClearTreadnaughtPresentation() { }
         private void RemoveDoctorParticipant(int slot) { }
         private void RemoveRemotePlayer(int slot) { remotePlayers.Remove(slot); }
         private void ClearRemotePlayers() { remotePlayers.Clear(); }

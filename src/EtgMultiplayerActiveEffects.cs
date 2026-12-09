@@ -351,6 +351,9 @@ namespace EtgMultiplayer
         private long activeItemDamageCreditReceived;
         private float activeItemDamageCreditAppliedAmount;
         private long activeItemDamageCreditIgnored;
+        private const float DamageCreditSkipLogIntervalSeconds = 10f;
+        private float damageCreditSkipLogAt;
+        private int damageCreditSkipLogSuppressed;
         // Receiver side: the ledger generation this process is applying and the total of it that it
         // has already applied.  The cumulative message is what makes duplicates harmless; the last
         // update sequence is kept as evidence, not as a dedupe key.
@@ -3394,8 +3397,19 @@ namespace EtgMultiplayer
                     damageCreditAppliedSequence = sequence;
                 }
                 activeItemDamageCreditIgnored++;
-                LogBoth("Active-item damage credit not applied: local=" + (local != null)
-                    + " ghost=" + (local != null && local.IsGhost));
+                float now = Time.unscaledTime;
+                if (verboseLogs || now >= damageCreditSkipLogAt)
+                {
+                    LogBoth("Active-item damage credit not applied: local=" + (local != null)
+                        + " ghost=" + (local != null && local.IsGhost)
+                        + (damageCreditSkipLogSuppressed > 0 ? " suppressed=" + damageCreditSkipLogSuppressed : ""));
+                    damageCreditSkipLogSuppressed = 0;
+                    damageCreditSkipLogAt = now + DamageCreditSkipLogIntervalSeconds;
+                }
+                else
+                {
+                    damageCreditSkipLogSuppressed++;
+                }
                 return;
             }
             // The native chain's own two halves, in the native order: every active item's `DidDamage`
@@ -3829,6 +3843,8 @@ namespace EtgMultiplayer
             damageCreditAppliedGeneration = 0;
             damageCreditAppliedTotal = 0f;
             damageCreditAppliedSequence = 0;
+            damageCreditSkipLogAt = 0f;
+            damageCreditSkipLogSuppressed = 0;
             // The entities themselves belong to the floor the reset is tearing down; the game destroys
             // them with it.  Only the bookkeeping is dropped, so a ledger entry can never outlive the
             // world it describes (nothing here re-creates an entity, which is also the late-join rule:

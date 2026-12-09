@@ -46,6 +46,13 @@ namespace EtgMultiplayer
             return magnitude * GhostMovementMultiplier;
         }
 
+        private static float ResolveValidGhostSpeed(float candidate, PlayerController player)
+        {
+            if (IsFinite(candidate) && candidate > 0.01f) return candidate;
+            float computed = ComputeLocalGhostSpeed(player);
+            return (IsFinite(computed) && computed > 0.01f) ? computed : (7f * GhostMovementMultiplier);
+        }
+
         public static void GhostDownSpeedPrefix(HealthHaver __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -59,7 +66,13 @@ namespace EtgMultiplayer
         {
             PlayerController player = __instance as PlayerController;
             if (player == null || !IsNetworkGhost(player)) return true;
-            __result = (Vector2)GhostCommandedDirectionField.GetValue(player) * Instance.localGhostSpeed;
+            float speed = Instance.localGhostSpeed;
+            if (!IsFinite(speed) || speed <= 0.01f)
+            {
+                speed = ResolveValidGhostSpeed(speed, player);
+                Instance.localGhostSpeed = speed;
+            }
+            __result = (Vector2)GhostCommandedDirectionField.GetValue(player) * speed;
             return false;
         }
 

@@ -70,6 +70,24 @@ namespace EtgMultiplayer
             }
         }
 
+        private static bool stockPickupPreemptedLogged;
+
+        private static void CheckStockPickupColdLoadPreemption()
+        {
+            if (stockShadowGuns != null || stockPickupPreemptedLogged) return;
+            try
+            {
+                FieldInfo instanceField = AccessTools.Field(typeof(PickupObjectDatabase), "m_instance");
+                if (instanceField != null && instanceField.GetValue(null) != null)
+                {
+                    stockPickupPreemptedLogged = true;
+                    if (Instance != null)
+                        Instance.LogBoth("COMPAT-SHADOW-PREEMPTED: PickupObjectDatabase.Instance was loaded by another plugin before EtgMultiplayerPlugin.Awake(); keeping stockShadowGuns fail-closed (null) to avoid unverified prefab guesses. LayoutStamp may differ if peer load order differs.");
+                }
+            }
+            catch (System.Exception) { }
+        }
+
         private static void RememberStockShadowGuns(PickupObjectDatabase db)
         {
             if (db == null || db.Objects == null) return;

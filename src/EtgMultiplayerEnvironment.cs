@@ -73,6 +73,7 @@ namespace EtgMultiplayer
             public float convergenceUntil;
             public uint convergenceRevision;
             public float replayOnSnapshotAt;
+            public int snapshotReplayCycles;
             public bool terminalTrigger;
             public DraGunRoomPlaceable waitingDragunBridge;
             public float dragunBridgeDiscoveryAt;
@@ -272,6 +273,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, float> pendingEnvironmentReplayFirstAt = new Dictionary<int, float>();
         private const int EnvironmentReplayMaxAttempts = 8;
         private const float EnvironmentTerminalReplayRetrySeconds = 5f;
+        private const float EnvironmentSnapshotReplayMaxBackoffSeconds = 30f;
         private const float EnvironmentReplayAttemptWindowSeconds = 2f;
         private long environmentReplaysGaveUp;
         private int environmentReplaysGiveUpLogged;
@@ -755,7 +757,14 @@ namespace EtgMultiplayer
                         EnvironmentReplayEpisodeClear(id);
                         EnvironmentState unresolved;
                         if (environmentStates.TryGetValue(id, out unresolved))
-                            unresolved.replayOnSnapshotAt = Time.unscaledTime + EnvironmentTerminalReplayRetrySeconds;
+                        {
+                            int shift = unresolved.snapshotReplayCycles < 4 ? unresolved.snapshotReplayCycles : 4;
+                            float backoff = EnvironmentTerminalReplayRetrySeconds * (1 << shift);
+                            if (backoff > EnvironmentSnapshotReplayMaxBackoffSeconds)
+                                backoff = EnvironmentSnapshotReplayMaxBackoffSeconds;
+                            unresolved.snapshotReplayCycles++;
+                            unresolved.replayOnSnapshotAt = Time.unscaledTime + backoff;
+                        }
                         environmentReplaysGaveUp++;
                         if (environmentReplaysGiveUpLogged < EnvironmentReplayGiveUpLogCap)
                         {
@@ -2567,7 +2576,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && plugin.sessionStarted && __instance != null && __instance.IsBroken)
                 plugin.DropCursePotState(__instance);
-            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null || !__instance.IsBroken) return;
             plugin.PublishBreakable(__instance, EnvironmentMinor, true, 0f);
             plugin.CaptureKickableBreak(__instance);
         }
@@ -5241,7 +5250,11 @@ namespace EtgMultiplayer
             int id = EnvironmentId(kind, component);
             if (id <= 0) return;
             EnvironmentState state;
-            if (!environmentStates.TryGetValue(id, out state))
+            if (environmentStates.TryGetValue(id, out state))
+            {
+                if (destroyed && state.destroyed && state.kind == kind) return;
+            }
+            else
             {
                 state = new EnvironmentState { id = id, kind = kind, position = component.transform.position };
                 environmentStates[id] = state;
@@ -5708,7 +5721,7 @@ namespace EtgMultiplayer
                 return ReplayColumnState(column, columnStatus);
             }
             if (target == null) target = FindEnvironmentObject(id, kind, position, EnvironmentSourceState, indexedOnly);
-            if (verboseLogs || target == null)
+            if (verboseLogs)
                 EnvironmentLogThrottled("env-target", "Environment target id=" + id + " kind=" + kind + " found=" + (target != null));
             if (target == null) return false;
             try

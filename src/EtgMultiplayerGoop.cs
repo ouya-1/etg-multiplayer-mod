@@ -3702,14 +3702,14 @@ namespace EtgMultiplayer
                     return;
                 }
                 goopRepairSnapshotWait++;
-                goopReplayRequests++;
-                byte wantBusy = (byte)(GoopWire.RequestWantBaseline | GoopDefinitionWant());
                 if (!GoopBaselineWantAllowed(now))
                 {
                     goopRepairWaits++;
                     goopRepairPending = true;
                     return;
                 }
+                goopReplayRequests++;
+                byte wantBusy = (byte)(GoopWire.RequestWantBaseline | GoopDefinitionWant());
                 SendWorldPacket(GoopWire.BuildRequest((ushort)myFloor, GoopCut(), wantBusy, ProtocolRevision), manualPeer);
                 goopRepairPending = goopSnapshotRequired;
                 return;
@@ -3771,9 +3771,9 @@ namespace EtgMultiplayer
                 }
                 goopRepairPending = true;
                 goopRepairNextAt = now;      // same tick: the baseline-only request goes out here
-                byte wantEscalated = (byte)(GoopWire.RequestWantBaseline | GoopDefinitionWant());
                 if (GoopBaselineWantAllowed(now))
                 {
+                    byte wantEscalated = (byte)(GoopWire.RequestWantBaseline | GoopDefinitionWant());
                     goopReplayRequests++;
                     SendWorldPacket(GoopWire.BuildRequest((ushort)myFloor, cut, wantEscalated, ProtocolRevision), manualPeer);
                     // C10: the escalation ask is the evidence a stall line is paired with; the normal
@@ -3824,6 +3824,11 @@ namespace EtgMultiplayer
                 GoopWire.BuildRequest((ushort)myFloor, GoopCut(), want, ProtocolRevision), manualPeer);
             // A baseline-tail request has no holes to wake it again after local backpressure.
             goopRepairPending = result != SendResult.Sent && result != SendResult.BufferConsumed;
+            if (goopRepairPending && (want & GoopWire.RequestWantDefinitions) != 0)
+            {
+                goopDefinitionTableNeed = true;
+                if (goopDefinitionAsks > 0) goopDefinitionAsks--;
+            }
             if (!goopRepairPending) goopBaselineTailPending = false;
             if (goopReplayRequests <= 3 || goopReplayRequests % 10 == 0)
                 LogBoth("Goop repair " + goopReplayRequests + " (" + goopRepairReason + "): cut=" + GoopCut()

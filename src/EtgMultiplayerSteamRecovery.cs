@@ -92,6 +92,7 @@ namespace EtgMultiplayer
                             "恢复房间成员关系被拒绝，正在重试。"));
                         return;
                     }
+                    steamMembershipRefreshAt = -1f;
                     RefreshSteamRoster();
                     steamError = "";
                     helloTimer = 0f;

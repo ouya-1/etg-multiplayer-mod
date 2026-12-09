@@ -788,7 +788,7 @@ namespace EtgMultiplayer
             }
             if (!exists && kind != ShrineUseKind.Consumption && kind != ShrineUseKind.Cancel) return;
             if (!exists && shrineTransactions.Count >= ShrineUseLedger.MaxVerdicts) return;
-            ShrineDecision decision = shrineLedger.Decide(request);
+            ShrineDecision decision = shrineLedger.Decide(request, Time.unscaledTime);
             if (!exists)
             {
                 transaction = new ShrineAuthorityTransaction { request = request, shrine = shrine,
@@ -1361,6 +1361,7 @@ namespace EtgMultiplayer
                 }
                 if (!IsClient && hosting)
                 {
+                    PruneStaleShrineReservations(now);
                     if (shrineLedger.beholsterDonationRevision != 0 && now >= beholsterRecipeSendAt)
                     {
                         beholsterRecipeSendAt = now + ShrineStateRepeatSeconds;
@@ -1502,6 +1503,19 @@ namespace EtgMultiplayer
 
         // 已消耗状态的兜底重播（丢包自愈）。txn 用 `ShrineRepeatTxn`：它不绑定任何客户端请求，
         // 接收端只把它当"这座神龛已被用掉"的登记。
+        private const float ShrineReservationTimeoutSeconds = 15f;
+
+        private void PruneStaleShrineReservations(float now)
+        {
+            shrineLedger.ReleaseExpiredReservations(now, ShrineReservationTimeoutSeconds, shrineNativeInvocation != null);
+            for (int slot = 1; slot <= MaxPeers; slot++)
+            {
+                Peer peer = FindPeerBySlot(slot);
+                if (peer == null || peer.lastRx >= EffectivePeerTimeout(peer) || peer.recoveryRequired)
+                    shrineLedger.ReleaseReservationsForSlot(slot, 0u);
+            }
+        }
+
         private void RepeatSpentShrineStates()
         {
             if (shrineLedger.SpentCount == 0) return;

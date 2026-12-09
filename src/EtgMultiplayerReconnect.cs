@@ -19,7 +19,20 @@ namespace EtgMultiplayer
         private const int RecoveryHandshakeNonceOffset = 108;
         private const int RecoveryHandshakeSize = RecoveryHandshakeNonceOffset + 16;
         private const string RecoveryInput = "etgm-reconnect";
-        private readonly Guid connectionProcessId = Guid.NewGuid();
+        private Guid connectionProcessId = Guid.NewGuid();
+
+        private void RotateConnectionProcessId(string reason)
+        {
+            connectionProcessId = Guid.NewGuid();
+            LogBoth("Rotated connectionProcessId (" + reason + "): " + connectionProcessId.ToString("N"));
+        }
+
+        public static void LoadMainMenuPostfix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && !plugin.hosting && !plugin.IsClient && !plugin.sessionStarted)
+                plugin.RotateConnectionProcessId("load-main-menu");
+        }
         private bool recoveryRuntimeEnabled = true;
         private string recoveryDirectory, clientRecoveryPath, recoveryError = "";
         private SaveManager.SaveSlot? recoverySaveSlot;
@@ -1148,13 +1161,12 @@ namespace EtgMultiplayer
             ReplayRecentDeathDescriptors();
             bool wasResuming = peer.hostResumeRequired;
             peer.loadedFloor = hostFloorCounter;
+            peer.floorReplayedFloor = 0;
             BeginDrillRoomReplay(peer);
-            ReplayDoctorPresentation(peer);
             peer.hostResumeRequired = false;
             peer.hostResumeSender = null;
             peer.lastRx = 0f;
             SendHeartStorageFull();
-            ReplayMeduziCorpseTerminals(peer.handle);
             byte[] ack = BuildRecoveryHandshake(2, (byte)peer.assignedSlot, sessionEpoch, hostFloorCounter, process);
             Array.Copy(packet, RecoveryHandshakeNonceOffset, ack, RecoveryHandshakeNonceOffset, 16);
             HitHistory history;
@@ -1170,6 +1182,7 @@ namespace EtgMultiplayer
             if (playerVitals.TryGetValue(peer.assignedSlot, out vitals))
                 WriteVitalsCoreRecord(ack, RecoveryHandshakeVitalsOffset, peer.assignedSlot, vitals);
             SendTo(ack, source);
+            ReplayFloorStateToPeer(peer);
             if (wasResuming)
                 LogBoth("Host acknowledged recovery handshake: slot=" + peer.assignedSlot
                     + " to=" + source + " vitals=" + (vitals != null) + " bytes=" + ack.Length);
@@ -1217,8 +1230,13 @@ namespace EtgMultiplayer
             peers.Clear();
             foreach (int slot in new System.Collections.Generic.List<int>(remotePlayers.Keys)) RemoveRemotePlayer(slot);
             ClearGhosts();
-            ResetMidRunJoinState();
+            ResetMidRunJoinState(localDowned && localMidRunGhostWaiting);
             ResetMapTeleportPending();
+            EndClientBossIntro();
+            ClearBossDeathView();
+            ResetCameraZoomLeases();
+            ClearBossMusicState();
+            ClearTreadnaughtPresentation();
             mySlot = 0;
             pendingEnemyHits.Clear();
             hasRosterRevision = false;

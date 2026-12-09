@@ -112,11 +112,11 @@ namespace EtgMultiplayer
             if (networkMenu != null && networkMenu.IsVisible) LayoutMenuPresentation();
         }
 
-        private void ResetMidRunJoinState()
+        private void ResetMidRunJoinState(bool preserveLocalGhostWait = false)
         {
             lastPublishedInRunPeerCount = -1;
             lastPublishedMidRunJoinAllowed = false;
-            localMidRunGhostWaiting = false;
+            if (!preserveLocalGhostWait) localMidRunGhostWaiting = false;
             clientHotJoinWarpPending = false;
             clientHotJoinWarpFloor = 0;
             midRunGhostWaitSlots.Clear();
@@ -373,6 +373,8 @@ namespace EtgMultiplayer
                 life.downed = true;
                 life.anchor = SelectMidRunGhostWaitAnchor(watchRoom, host);
                 life.anchorFloor = hostFloorCounter;
+                if (!IsFinite(life.ghostSpeed) || life.ghostSpeed <= 0.01f)
+                    life.ghostSpeed = 7f * GhostMovementMultiplier;
                 SetLifePhase(life, LifePhaseDowned, LifeReasonMidRunWait);
                 coopLifeSendTimer = 0f;
             }
@@ -445,7 +447,7 @@ namespace EtgMultiplayer
                 return;
             }
 
-            if (localDowned && localMidRunGhostWaiting && !life.downed && life.reviveFloor == myFloor
+            if (localDowned && (localMidRunGhostWaiting || life.reason == LifeReasonMidRunWait) && !life.downed && life.reviveFloor == myFloor
                 && (life.phase == LifePhaseReviveCommitted || life.phase == LifePhaseRecovering || life.phase == LifePhaseAlive))
             {
                 Vector2 targetPos = SafeHotJoinWarpPosition(life.anchor);
@@ -482,8 +484,16 @@ namespace EtgMultiplayer
                 || !hostRemote.hasPos || hostRemote.floor != myFloor) return;
             RoomHandler hostRoom = hostRemote.netPos.GetAbsoluteRoom();
             if (hostRoom == null) return;
-            if (hostRoom.IsSealed || hostRoom.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear))
+            if (networkRooms.Count == 0) return;
+            NetworkRoom netRoomState;
+            if (networkRooms.TryGetValue(NetworkRoomKey(hostRoom.area.basePosition), out netRoomState))
+            {
+                if ((netRoomState.flags & 1) != 0 || netRoomState.enemies > 0) return;
+            }
+            else if (hostRoom.IsSealed || hostRoom.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear))
+            {
                 return;
+            }
             Vector2 targetPos = SafeHotJoinWarpPosition(hostRemote.netPos);
             player.WarpToPoint(targetPos, false, true);
             if (player.CurrentRoom != hostRoom) player.ForceChangeRoom(hostRoom);
@@ -497,8 +507,9 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             Dungeon dungeon = gm != null ? gm.Dungeon : null;
             if (dungeon == null || dungeon.data == null) return desired;
+            RoomHandler desiredRoom = desired.GetAbsoluteRoom();
             IntVector2 baseCell = new IntVector2(Mathf.FloorToInt(desired.x), Mathf.FloorToInt(desired.y));
-            if (IsWalkableHotJoinCell(dungeon.data, baseCell)) return desired;
+            if (IsWalkableHotJoinCell(dungeon.data, baseCell, desiredRoom)) return desired;
             for (int radius = 1; radius <= 4; radius++)
             {
                 for (int dx = -radius; dx <= radius; dx++)
@@ -507,15 +518,14 @@ namespace EtgMultiplayer
                     {
                         if (Mathf.Abs(dx) != radius && Mathf.Abs(dy) != radius) continue;
                         IntVector2 probe = new IntVector2(baseCell.x + dx, baseCell.y + dy);
-                        if (IsWalkableHotJoinCell(dungeon.data, probe))
+                        if (IsWalkableHotJoinCell(dungeon.data, probe, desiredRoom))
                             return probe.ToCenterVector2();
                     }
                 }
             }
-            RoomHandler room = desired.GetAbsoluteRoom();
-            if (room != null)
+            if (desiredRoom != null)
             {
-                IntVector2? clearSpot = room.GetRandomVisibleClearSpot(1, 1);
+                IntVector2? clearSpot = desiredRoom.GetRandomVisibleClearSpot(1, 1);
                 if (clearSpot.HasValue) return clearSpot.Value.ToCenterVector2();
             }
             return desired;
@@ -523,9 +533,15 @@ namespace EtgMultiplayer
 
         private static bool IsWalkableHotJoinCell(DungeonData data, IntVector2 cell)
         {
+            return IsWalkableHotJoinCell(data, cell, null);
+        }
+
+        private static bool IsWalkableHotJoinCell(DungeonData data, IntVector2 cell, RoomHandler desiredRoom)
+        {
             if (data == null || !data.CheckInBoundsAndValid(cell)) return false;
             CellData cd = data[cell];
-            return cd != null && cd.type == CellType.FLOOR && !cd.isOccupied && !cd.containsTrap;
+            if (cd == null || cd.type != CellType.FLOOR || cd.isOccupied || cd.containsTrap) return false;
+            return desiredRoom == null || cell.ToCenterVector2().GetAbsoluteRoom() == desiredRoom;
         }
 
         private static PickupObject.ItemQuality QualityFromIndex(int index)

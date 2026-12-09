@@ -1980,7 +1980,8 @@ namespace EtgMultiplayer
             }
             if (GameUIRoot.Instance != null)
             {
-                GameUIRoot.Instance.bossController.EndBossPortraitEarly();
+                if (GameUIRoot.Instance.bossController != null)
+                    GameUIRoot.Instance.bossController.EndBossPortraitEarly();
                 GameUIRoot.Instance.ToggleLowerPanels(true, false, "etgm-boss-intro");
                 GameUIRoot.Instance.ShowCoreUI("etgm-boss-intro");
             }

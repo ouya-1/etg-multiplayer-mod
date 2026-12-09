@@ -288,11 +288,12 @@ namespace EtgMultiplayer
         private void TickCompatPersistentVisuals()
         {
             if (compatPersistentVisualController == null || compatPersistentVisualController.ActiveCount == 0) return;
-            if (!sessionStarted || ClientRecoveryBlocked || GameManager.Instance.IsLoadingLevel)
+            if (!sessionStarted || GameManager.Instance.IsLoadingLevel)
             {
                 ClearCompatPersistentVisuals();
                 return;
             }
+            if (ClientRecoveryBlocked) return;
             byte localSlot = IsClient ? mySlot : (byte)0;
             compatPersistentVisualController.CopyActiveRecords(compatPersistentVisualTickScratch);
             for (int i = 0; i < compatPersistentVisualTickScratch.Count; ++i)

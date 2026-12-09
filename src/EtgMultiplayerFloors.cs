@@ -870,10 +870,13 @@ namespace EtgMultiplayer
             int sent = 0;
             if (!hosting || IsClient || floor == null) return 0;
             floor.rainbow = GameStatsManager.Instance.rainbowRunToggled;
+            byte[] template;
+            if (!TryBuildFloorDescriptor(floor, "SendEarlyFloorDescriptor", out template)) return 0;
             foreach (Peer peer in peers.Values)
             {
-                if (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout) continue;
-                byte[] packet = BuildFloorDescriptor(floor);
+                if (peer.assignedSlot <= 0 || peer.lastRx >= EffectivePeerTimeout(peer)) continue;
+                byte[] packet = new byte[template.Length];
+                Array.Copy(template, packet, template.Length);
                 packet[25] = peer.hostResumeRequired ? (byte)1 : (byte)0;
                 SendTo(packet, peer.handle);
                 sent++;
@@ -1012,6 +1015,30 @@ namespace EtgMultiplayer
                 LogBoth("PAST-ENTER scene=" + floor.scene + " gen=" + floor.generation + " star=self char="
                     + (local == null ? "unknown" : local.characterIdentity.ToString())
                     + " participants=" + (CountAssigned() + 1) + " following=0 destinations=" + pastDestinations);
+            }
+        }
+
+        private float floorDescriptorInvalidLogAt;
+
+        private bool TryBuildFloorDescriptor(FloorDescriptor floor, string source, out byte[] packet)
+        {
+            packet = null;
+            if (floor == null) return false;
+            try
+            {
+                packet = BuildFloorDescriptor(floor);
+                return true;
+            }
+            catch (InvalidOperationException error)
+            {
+                float now = Time.unscaledTime;
+                if (now >= floorDescriptorInvalidLogAt)
+                {
+                    floorDescriptorInvalidLogAt = now + 5f;
+                    LogBoth("FLOOR-DESC-SKIP source=" + source + " scene=" + (floor.scene ?? "")
+                        + " customKey=" + (floor.customFloorKey ?? "") + " error=" + error.Message);
+                }
+                return false;
             }
         }
 
@@ -1493,7 +1520,7 @@ namespace EtgMultiplayer
                 byte loaded = 1;
                 foreach (Peer peer in peers.Values)
                     if (peer.assignedSlot > 0 && peer.loadedFloor == 1
-                        && peer.lastRx < PeerTimeout && !peer.recoveryRequired
+                        && peer.lastRx < EffectivePeerTimeout(peer) && !peer.recoveryRequired
                         && PeerLayoutAllowsBegin(peer)
                         && LobbySeatReadyBindingMatches(peer))
                         loaded |= (byte)(1 << peer.assignedSlot);
@@ -1617,7 +1644,6 @@ namespace EtgMultiplayer
             // 客机自己的原生装载期间由游戏自己的加载画面负责，不叠加提示。
             if (clientLoadingFloor != null) return false;
             if (lastFollowedFloor == floor.generation) return false;
-            if (ClientGenAuthorityReadyForFloor(floor.generation)) return false;
             generation = floor.generation;
             return true;
         }
@@ -1633,7 +1659,6 @@ namespace EtgMultiplayer
             if (!ClientFloorWaitAllowsReady()) return "wait-invalidated";
             if (clientLoadingFloor != null) return "native-start";
             if (lastFollowedFloor == floor.generation) return "followed";
-            if (ClientGenAuthorityReadyForFloor(floor.generation)) return "snapshot-ready";
             return "wait-cleared";
         }
 
@@ -2064,6 +2089,19 @@ namespace EtgMultiplayer
             }
         }
 
+        private void ReplayFloorStateToPeer(Peer peer)
+        {
+            if (peer == null) return;
+            ReplayMeduziCorpseTerminals(peer.handle);
+            ReplayDoctorPresentation(peer);
+            ReplayRatBossRoomStateTo(peer.handle);
+            ReplayDoorLockSnapshotsTo(peer.handle);
+            ReplayParallelPunchoutTo(peer.handle);
+            ReplayCompatPersistentVisualsTo(peer.handle);
+            ReplayCompatChestReconnectSnapshotsTo(peer.handle);
+            peer.floorReplayedFloor = hostFloorCounter;
+        }
+
         private void HandleFloorReady(byte[] packet, PeerHandle source)
         {
             Peer peer;
@@ -2080,22 +2118,17 @@ namespace EtgMultiplayer
             if (peer.layoutHash == 0u || !PeerLayoutAllowsBegin(peer))
             {
                 peer.loadedFloor = 0;
+                peer.floorReplayedFloor = 0;
                 return;
             }
             if (!NativeFloorReady(currentFloorDescriptor)) return;
-            bool firstReady = peer.loadedFloor != hostFloorCounter;
+            bool needReplay = peer.loadedFloor != hostFloorCounter || peer.floorReplayedFloor != hostFloorCounter;
             peer.loadedFloor = hostFloorCounter;
             SendHeartStorageFull();
             BeginDrillRoomReplay(peer);
-            if (firstReady)
+            if (needReplay)
             {
-                ReplayMeduziCorpseTerminals(peer.handle);
-                ReplayDoctorPresentation(peer);
-                ReplayRatBossRoomStateTo(peer.handle);
-                ReplayDoorLockSnapshotsTo(peer.handle);
-                ReplayParallelPunchoutTo(peer.handle);
-                ReplayCompatPersistentVisualsTo(peer.handle);
-                ReplayCompatChestReconnectSnapshotsTo(peer.handle);
+                ReplayFloorStateToPeer(peer);
             }
             // FLOOR-TIMING：主机侧观测到的客机 MsgFloorReady 时刻（每层只记第一条）。
             if (hostFloorCounter == floorTimingHostFloor) LogHostPeerFloorTiming(peer.assignedSlot, Time.unscaledTime);

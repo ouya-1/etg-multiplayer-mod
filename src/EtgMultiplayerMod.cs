@@ -147,7 +147,7 @@ namespace EtgMultiplayer
         // 0.392.13 = #2244（PR #2245 彻底关闭联机复活宝箱，队友倒地后统一由长按救援、击杀 Boss 复活与切层复活承担，不再把普通宝箱变成复活宝箱），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件与 test_version_badge 验证。
         // 0.392.14 = 三轮静态+实机对抗审查确认的 25 项深层缺陷修复（11 项 P1 + 14 项 P2：闪烁消弹/吊灯机关/主机幽灵态切层门控/未握手包静默丢弃/Steam 主机离房与重连守卫/拾取回退清理/复活协程恢复/钻头房断连释放/诅咒版本单调递增/英雄献祭暂停守卫/迷你锁与原版锁同步/老鼠光束多目标与怪物穿墙视线/盾徽传送幽灵拦截/影分身与幽灵清理/高频热路径零分配与缓存加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线套件与隔离实机 EtG.exe 12/12 PASS 验证。
         // 0.392.15 = #2246（PR #2247 恢复房主权威资源鼠偷取、资源鼠戒指团队每层 1 次换货与客机动画/纸条同步）+ #2248（PR #2249 客机同步累加被老鼠偷取次数以支持前 5 张老鼠纸条解锁）+ #2250（PR #2251 修复客机嘲讽纸条预制体提取导致纸条不落地），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线线协议与版本徽章单测、以及双端隔离实机验证（S1+S2+S3 100% PASS）。
-        public const string PluginVersion = "0.392.15";
+        public const string PluginVersion = "0.393.0";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -498,6 +498,7 @@ namespace EtgMultiplayer
             public float sprLocalX;      // remote sprite anchor-compensation offset
             public ushort floor;
             public int loadedFloor;
+            public int floorReplayedFloor;
             // 2026-09-26 布局屏障：该席位在 MsgFloorReady [16..19] 上报的布局指纹（0 = 未上报/旧端）。
             public int layoutFloor;
             public uint layoutHash;
@@ -1458,6 +1459,10 @@ namespace EtgMultiplayer
             TryInstallStartupHook("PickupObjectDatabase.Instance", () => new Harmony(PluginGuid).Patch(
                 AccessTools.PropertyGetter(typeof(PickupObjectDatabase), "Instance"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveStockPickupLoad")));
+            CheckStockPickupColdLoadPreemption();
+            TryInstallStartupHook("GameManager.LoadMainMenu", () => new Harmony(PluginGuid).Patch(
+                AccessTools.Method(typeof(GameManager), "LoadMainMenu"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "LoadMainMenuPostfix")));
             // #82: the native two-process run never emitted BeholsterChildBootstrap's log.
             // Install the additive boss-child hooks from the actual plugin lifecycle instead of
             // relying on that standalone Unity runtime attribute; both methods are idempotent.
@@ -2319,6 +2324,7 @@ namespace EtgMultiplayer
 
             coopCommsHud.Tick(this);
             tickMark = tickSectionAllocEnabled ? TickSectionBegin() : 0L; TickGodMode(dt); TickSectionEnd(TickAllocSlotGodMode, tickMark);
+            ProfileMark("input");
             // 计划 6.6：Steam 连接事件必须**先于**业务收包泵消费。`TransportReady` 不能当作
             // "要不要处理 Connected 回调"的前置条件——Sockets 后端正是靠这个事件才从
             // Connecting 走到 Connected，把它放在泵后面就会永远等不到。
@@ -4397,6 +4403,11 @@ namespace EtgMultiplayer
             hostFloorCounter = 0;
             EnsureHostDeathHooks();
             sessionStarted = true;
+            lobbyStage = 0;
+            lobbyAcks = 0;
+            lobbyReady = 0;
+            lobbySeconds = 0;
+            lobbyReadyPending = false;
             myFloor = 0;
             ResetHeartStorageSession();
             // R3: a new run starts a fresh income branch with all four wallets at
@@ -6597,6 +6608,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates) kv.Value.history.Clear();
             DropAllReplicaBodyParts();
             enemyStates.Clear();
+            ClearReplicaStackViews();
             erasedEntities.Clear();
             // #370：终局捕获候选是楼层/会话作用域的暂存，不是历史。它只在扫描取走之前替一条已经
             // 装配好的描述符占位（同层内没被取走的由 TTL 过期，见 `PruneFinalizedHostDeaths`）；
@@ -7689,6 +7701,7 @@ namespace EtgMultiplayer
             ghostCostumes.Clear();
             DisposeAllRemoteGunVisuals("ghosts cleared");
             ReleaseMinimapMarkers();
+            ClearGhostMinimapIcons();
             ClearGhostCorpses();
             if (remotePresentations.Count > 0)
             {
@@ -9790,10 +9803,13 @@ namespace EtgMultiplayer
             hostFloorCounter = myFloor = 0;
             pendingStartSeen = false;
             followLoadTimer = startLoadTimer = -1f;
+            mySlot = 0;
+            sinceLastRx = 999f;
             link = listenFailed ? LinkState.Idle : LinkState.Listening;
             // 规格 B：离开后本端不再属于任何会话 ⇒ 解除"原生保存退出"的停发表决（新会话可以正常收发）。
             localSessionLeftNatively = false;
             nativeSessionExitTeardownPending = false;
+            RotateConnectionProcessId("reset-local-session");
         }
 
         // 规格 B（用户裁定 2026-09-20）：联机中途"保存并退出"= 离开会话。

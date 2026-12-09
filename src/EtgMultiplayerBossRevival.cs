@@ -287,8 +287,15 @@ namespace EtgMultiplayer
                     player.CurrentInputState = PlayerInputState.AllInput;
                     FieldInfo queuedAnim = AccessTools.Field(typeof(PlayerController), "m_handlingQueuedAnimation");
                     if (queuedAnim != null) queuedAnim.SetValue(player, false);
-                    player.ClearDeadFlags();
-                    if (player.healthHaver != null) player.healthHaver.IsVulnerable = true;
+                    if (!bossRevivalAborted || (!localDowned && !player.IsGhost))
+                    {
+                        player.ClearDeadFlags();
+                        if (player.healthHaver != null) player.healthHaver.IsVulnerable = true;
+                    }
+                    else if (player.healthHaver != null && (player.IsGhost || player.healthHaver.IsDead))
+                    {
+                        player.healthHaver.IsVulnerable = false;
+                    }
                 }
                 if (!bossRevivalAborted && (localDowned || (player != null && player.IsGhost)))
                 {
