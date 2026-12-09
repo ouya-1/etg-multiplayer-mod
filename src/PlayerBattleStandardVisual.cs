@@ -64,7 +64,8 @@ namespace EtgMultiplayer
                 Sprite.transform.position = position;
             }
             Sprite.ForceRotationRebuild();
-            Sprite.renderer.enabled = (frame.Flags & PlayerBattleStandardWire.Visible) != 0 && finalBody.renderer.enabled;
+            Sprite.renderer.enabled = (frame.Flags & PlayerBattleStandardWire.Visible) != 0
+                && finalBody.renderer.enabled && finalBody.gameObject.activeInHierarchy;
         }
 
         internal void Clear()

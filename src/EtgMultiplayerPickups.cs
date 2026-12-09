@@ -281,7 +281,11 @@ namespace EtgMultiplayer
                     && !typeof(PlayerItem).IsAssignableFrom(type) && !typeof(HealthPickup).IsAssignableFrom(type)
                     && !typeof(AmmoPickup).IsAssignableFrom(type) && !typeof(KeyBulletPickup).IsAssignableFrom(type)
                     && !typeof(CurrencyPickup).IsAssignableFrom(type)
-                    && !typeof(NPCCellKeyItem).IsAssignableFrom(type)) continue;
+                    && !typeof(NPCCellKeyItem).IsAssignableFrom(type)
+                    && !typeof(RobotArmItem).IsAssignableFrom(type)
+                    && !typeof(RobotArmBalloonsItem).IsAssignableFrom(type)
+                    && !typeof(FragileGunItemPiece).IsAssignableFrom(type)
+                    && !typeof(SimplePuzzleItem).IsAssignableFrom(type)) continue;
                 MethodInfo pickup = type.GetMethod("Pickup", all | BindingFlags.DeclaredOnly,
                     null, new Type[] { typeof(PlayerController) }, null);
                 if (pickup == null || pickup.IsAbstract) continue;

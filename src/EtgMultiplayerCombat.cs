@@ -612,10 +612,13 @@ namespace EtgMultiplayer
             Instance.damagePostfixCalls++;
             if (observation == null) { Instance.damagePostfixNoState++; return; }
             float applied = Mathf.Max(0f, observation.healthBefore - __instance.GetCurrentHealth());
-            Instance.damagePostfixLastSeen = "slot=" + observation.slot + " before="
-                + observation.healthBefore.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)
-                + " now=" + __instance.GetCurrentHealth().ToString("0.##",
-                    System.Globalization.CultureInfo.InvariantCulture);
+            if (Instance.verboseLogs)
+            {
+                Instance.damagePostfixLastSeen = "slot=" + observation.slot + " before="
+                    + observation.healthBefore.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)
+                    + " now=" + __instance.GetCurrentHealth().ToString("0.##",
+                        System.Globalization.CultureInfo.InvariantCulture);
+            }
             if (applied <= 0f) { Instance.damagePostfixZeroApplied++; return; }
             Instance.NoteEnemyDeathCredit(__instance, observation);
             if (observation.devolverErasure) return;
@@ -636,9 +639,12 @@ namespace EtgMultiplayer
             // `hh` 全绿，`authoritative damage by B` 仍然四端同红）。
             Instance.hostAttributionSlot = observation.slot;
             Instance.hostAttributionTotal += applied;
-            Instance.hostAttributionLast = "slot=" + observation.slot + " applied="
-                + applied.ToString("0.##", CultureInfo.InvariantCulture)
-                + " explicit=" + (observation.explicitCause ? 1 : 0);
+            if (Instance.verboseLogs)
+            {
+                Instance.hostAttributionLast = "slot=" + observation.slot + " applied="
+                    + applied.ToString("0.##", CultureInfo.InvariantCulture)
+                    + " explicit=" + (observation.explicitCause ? 1 : 0);
+            }
             stats.damageDealt += applied;
             stats.revision++;
             if (observation.explicitCause)
@@ -1151,10 +1157,10 @@ namespace EtgMultiplayer
         private static byte[] BuildHitAck(uint sequence, int id, float applied, float remaining)
         {
             byte[] packet = BuildPacket(MsgEnemyHitAck, 0, Vector3.zero);
-            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(applied), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(remaining), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes((ushort)id), 0, packet, 20, 2);
+            WriteCombatUInt32(packet, 8, sequence);
+            WriteCombatSingle(packet, 12, applied);
+            WriteCombatSingle(packet, 16, remaining);
+            WriteCombatUInt16(packet, 20, (ushort)id);
             return packet;
         }
 

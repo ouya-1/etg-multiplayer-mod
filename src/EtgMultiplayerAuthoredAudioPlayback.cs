@@ -617,6 +617,8 @@ namespace EtgMultiplayer
             if (frame.Kind == AuthoredAudioDeliveryWire.Position) return true;
             if (enemySwitchEvent) emitter.playedEnemySwitchEvent = true;
             emitter.postAttempted = true;
+            if (string.Equals(frame.Name, AuthoredAudioPlaybackLower, StringComparison.OrdinalIgnoreCase)) emitter.duckLowered = true;
+            else if (string.Equals(frame.Name, AuthoredAudioPlaybackStop, StringComparison.OrdinalIgnoreCase)) emitter.duckLowered = false;
             AuthoredAudioPlaybackPostEvent(frame.Name,
                 frame.Site == 3 && frame.Name == "Play_OBJ_crystal_shatter_01"
                     ? GameManager.Instance.PrimaryPlayer.gameObject : emitter.gameObject);

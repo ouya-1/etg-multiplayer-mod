@@ -382,6 +382,8 @@ namespace EtgMultiplayer
 
         private readonly List<BlankRelay> blankRelays = new List<BlankRelay>();
         private static readonly HashSet<Projectile> remoteBlankReflections = new HashSet<Projectile>();
+        private static readonly Dictionary<Projectile, int> remoteBlankReflectionSlots = new Dictionary<Projectile, int>();
+        private readonly Dictionary<SilencerInstance, int> blankSilencerSlots = new Dictionary<SilencerInstance, int>();
         [ThreadStatic]
         private static SilencerInstance activeHandleSilenceInstance;
         private static FieldInfo handleSilenceThisField;
@@ -434,8 +436,14 @@ namespace EtgMultiplayer
             if (tableBlank != null)
                 harmony.Patch(tableBlank, postfix: new HarmonyMethod(
                     typeof(EtgMultiplayerPlugin).GetMethod("TableBlankPostfix")));
+            MethodInfo silencerItemEffect = AccessTools.Method(typeof(SilencerItem), "DoEffect",
+                new Type[] { typeof(PlayerController) });
+            if (silencerItemEffect != null)
+                harmony.Patch(silencerItemEffect, postfix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("SilencerItemBlankPostfix")));
             LogBoth("Blank synchronization hooks applied (ForceBlank"
-                + (tableBlank != null ? " + TableFlipItem.InternalForceBlank" : "") + ").");
+                + (tableBlank != null ? " + TableFlipItem.InternalForceBlank" : "")
+                + (silencerItemEffect != null ? " + SilencerItem.DoEffect" : "") + ").");
         }
 
         public static IEnumerable<CodeInstruction> BlankNativeDamageTranspiler(IEnumerable<CodeInstruction> instructions)
@@ -501,7 +509,11 @@ namespace EtgMultiplayer
             if ((!__result || __exception != null) && finished != null)
             {
                 EtgMultiplayerPlugin plugin = Instance;
-                if (plugin != null) plugin.duelBlankerSlots.Remove(finished);
+                if (plugin != null)
+                {
+                    plugin.duelBlankerSlots.Remove(finished);
+                    plugin.blankSilencerSlots.Remove(finished);
+                }
             }
             return __exception;
         }
@@ -543,9 +555,18 @@ namespace EtgMultiplayer
             float speed, float scale, float damage, float spread)
         {
             PassiveReflectItem.ReflectBullet(projectile, retarget, owner, speed, scale, damage, spread);
-            if (owner == null && Instance != null && Instance.hosting && Instance.sessionStarted
+            EtgMultiplayerPlugin plugin = Instance;
+            if (owner == null && plugin != null && plugin.hosting && plugin.sessionStarted
                 && projectile.Owner == null && !projectile.collidesWithPlayer && projectile.collidesWithEnemies)
+            {
                 remoteBlankReflections.Add(projectile);
+                SilencerInstance active = activeHandleSilenceInstance;
+                int blankerSlot;
+                if (active != null && plugin.blankSilencerSlots.TryGetValue(active, out blankerSlot) && blankerSlot >= 0)
+                {
+                    remoteBlankReflectionSlots[projectile] = blankerSlot;
+                }
+            }
         }
 
         private static bool BlankSkipsProjectile(Projectile projectile)
@@ -565,11 +586,13 @@ namespace EtgMultiplayer
         private static void ForgetBlankReflection(Projectile __0)
         {
             if (remoteBlankReflections.Count != 0) remoteBlankReflections.Remove(__0);
+            if (remoteBlankReflectionSlots.Count != 0) remoteBlankReflectionSlots.Remove(__0);
         }
 
         private static void ClearBlankReflections()
         {
             remoteBlankReflections.Clear();
+            remoteBlankReflectionSlots.Clear();
         }
 
         private static SpeculativeRigidbody BlankReflectionShooter(BraveBehaviour newOwner)
@@ -657,6 +680,20 @@ namespace EtgMultiplayer
             bool breaksObjects = ArgBool(__args, 5, true);
             plugin.EmitLocalBlank(center, radius, timeAtMaxRadius, silent,
                 breaksWalls, breaksObjects, "TableTech");
+        }
+
+        public static void SilencerItemBlankPostfix(SilencerItem __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null || __0 == null) return;
+            if (plugin.replayingBlank) return;
+            if (__0.IsGhost || plugin.localDowned
+                || (__0.healthHaver != null && __0.healthHaver.IsDead)
+                || IsShadowPlayer(__0)) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || __0 != gm.PrimaryPlayer) return;
+            plugin.EmitLocalBlank(__0.CenterPosition, __instance.silencerRadius,
+                __instance.additionalTimeAtMaxRadius, false, true, true, "SilencerItem");
         }
 
         private static float ArgFloat(object[] args, int index, float fallback)
@@ -1361,7 +1398,10 @@ namespace EtgMultiplayer
                 SilencerInstance silencer = silencerObject.AddComponent<SilencerInstance>();
                 EtgMultiplayerPlugin duelPlugin = Instance;
                 if (duelPlugin != null && blankerSlot >= 0)
+                {
                     duelPlugin.RegisterCoopPastDuelBlanker(silencer, blankerSlot);
+                    duelPlugin.blankSilencerSlots[silencer] = blankerSlot;
+                }
                 GameObject vfx = null;
                 if (!silent)
                 {

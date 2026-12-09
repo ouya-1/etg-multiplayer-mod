@@ -582,7 +582,22 @@ namespace EtgMultiplayer
             projectile.collidesWithPlayer = observation.PlayerCollision;
             projectile.collidesWithEnemies = observation.EnemyCollision;
             projectile.collidesWithProjectiles = observation.ProjectileCollision;
-            projectile.IsBlackBullet = observation.Black;
+            SetProjectileBlackBullet(projectile, observation.Black);
+        }
+
+        private static void SetProjectileBlackBullet(Projectile projectile, bool black)
+        {
+            if (projectile == null) return;
+            if (black)
+            {
+                projectile.BecomeBlackBullet();
+                return;
+            }
+            if (!projectile.IsBlackBullet) return;
+            if (projectile.sprite != null && projectile.sprite.renderer != null)
+                projectile.ReturnFromBlackBullet();
+            else
+                projectile.IsBlackBullet = false;
         }
 
         private NativeReflectionSnapshot CaptureNativeReflection(HostProjectileReflection entry)

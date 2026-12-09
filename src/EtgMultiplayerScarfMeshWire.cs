@@ -23,6 +23,7 @@
 //   count = 0 表示**这一槽位此刻没有围巾源**（没拿到物品 / m_scarf 已销毁 / 原生网格不是 20 顶点）：
 //   它是可重复的缺席状态，不是一次性的 end，丢了下一拍照样补上，不留残影。
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -44,6 +45,28 @@ namespace EtgMultiplayer
         public const byte KnownFlags = FlagVisible;
         public const int PacketSize = HeaderSize + VertexCount * VertexSize;
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct FloatBits
+        {
+            [FieldOffset(0)] public float Value;
+            [FieldOffset(0)] public uint Bits;
+        }
+
+        private static void WriteUInt32(byte[] dst, int offset, uint value)
+        {
+            dst[offset] = (byte)value;
+            dst[offset + 1] = (byte)(value >> 8);
+            dst[offset + 2] = (byte)(value >> 16);
+            dst[offset + 3] = (byte)(value >> 24);
+        }
+
+        private static void WriteSingle(byte[] dst, int offset, float value)
+        {
+            FloatBits fb = new FloatBits();
+            fb.Value = value;
+            WriteUInt32(dst, offset, fb.Bits);
+        }
+
         public static bool Finite(float value)
         {
             return !float.IsNaN(value) && !float.IsInfinity(value);
@@ -58,7 +81,7 @@ namespace EtgMultiplayer
             if (count != AbsentCount && count != VertexCount) return null;
             if (count == VertexCount && (vertices == null || vertices.Length < VertexCount * 3)) return null;
             byte[] data = new byte[HeaderSize + count * VertexSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, data, 0, 4);
+            WriteUInt32(data, 0, WireProtocol.Magic);
             data[4] = Message;
             data[5] = (byte)count;
             data[6] = ownerSlot;
@@ -67,16 +90,16 @@ namespace EtgMultiplayer
             data[9] = (byte)(itemId >> 8);
             data[10] = flags;
             data[11] = layer;
-            Array.Copy(BitConverter.GetBytes(seq), 0, data, 12, 4);
+            WriteUInt32(data, 12, seq);
             if (count == AbsentCount) return data;
             for (int i = 0; i < count; i++)
             {
                 float x = vertices[i * 3], y = vertices[i * 3 + 1], z = vertices[i * 3 + 2];
                 if (!Finite(x) || !Finite(y) || !Finite(z)) return null;
                 int at = HeaderSize + i * VertexSize;
-                Array.Copy(BitConverter.GetBytes(x), 0, data, at, 4);
-                Array.Copy(BitConverter.GetBytes(y), 0, data, at + 4, 4);
-                Array.Copy(BitConverter.GetBytes(z), 0, data, at + 8, 4);
+                WriteSingle(data, at, x);
+                WriteSingle(data, at + 4, y);
+                WriteSingle(data, at + 8, z);
             }
             return data;
         }

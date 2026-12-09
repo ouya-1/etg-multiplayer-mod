@@ -39,7 +39,7 @@ namespace EtgMultiplayer
         {
             harmony.Patch(AccessTools.Method(typeof(TalkingGunModifier), "DoAmbientTalk"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TalkingGunAmbientPrefix"),
-                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TalkingGunAmbientPostfix"));
+                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TalkingGunAmbientFinalizer"));
             harmony.Patch(AccessTools.Method(typeof(TextBoxManager), "ShowTextBox"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TalkingGunTextPostfix"));
             foreach (string method in new[] { "OnDisable", "HandleDropped", "OnDestroy" })
@@ -50,8 +50,11 @@ namespace EtgMultiplayer
         public static void TalkingGunAmbientPrefix(TalkingGunModifier __instance)
         { talkingGunSpeaker = __instance; }
 
-        public static void TalkingGunAmbientPostfix()
-        { talkingGunSpeaker = null; }
+        public static Exception TalkingGunAmbientFinalizer(Exception __exception)
+        {
+            talkingGunSpeaker = null;
+            return __exception;
+        }
 
         public static void TalkingGunTextPostfix(Vector3 worldPosition, Transform parent, string text)
         {

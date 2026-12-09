@@ -715,8 +715,7 @@ public static partial class AudioCaptureTests
                 // GameObject as the emitter, so the roster lookup really does resolve here.
                 actor.gameObject.FixtureAttach(actor);
                 Set(p, "enemyScriptAudioHookInstalled", true);
-                EtgMultiplayer.EtgMultiplayerPlugin.EnemyScriptAudioPrefix(
-                    new object[] { m, actor.gameObject });
+                EtgMultiplayer.EtgMultiplayerPlugin.EnemyScriptAudioPrefix(m, actor.gameObject);
                 Array bound = (Array)Invoke(p, "CopyAuthoredAudioEnemyObservations");
                 Require(bound.Length == 0);
             });
@@ -730,8 +729,7 @@ public static partial class AudioCaptureTests
                 var plugin = New(); var actor = new AIActor(); plugin.FixtureEnemy(17, actor, 2);
                 actor.gameObject.FixtureAttach(actor);
                 Set(plugin, "enemyScriptAudioHookInstalled", true);
-                EtgMultiplayer.EtgMultiplayerPlugin.EnemyScriptAudioPrefix(
-                    new object[] { eventName, actor.gameObject });
+                EtgMultiplayer.EtgMultiplayerPlugin.EnemyScriptAudioPrefix(eventName, actor.gameObject);
                 Array bound = (Array)Invoke(plugin, "CopyAuthoredAudioEnemyObservations");
                 Require(bound.Length == 0);
             });
@@ -742,8 +740,7 @@ public static partial class AudioCaptureTests
             var p = New(); var actor = new AIActor(); p.FixtureEnemy(17, actor, 2);
             actor.gameObject.FixtureAttach(actor);
             Set(p, "enemyScriptAudioHookInstalled", true);
-            EtgMultiplayer.EtgMultiplayerPlugin.EnemyScriptAudioPrefix(
-                new object[] { "Play_ENM_MUSICBOX_01", actor.gameObject });
+            EtgMultiplayer.EtgMultiplayerPlugin.EnemyScriptAudioPrefix("Play_ENM_MUSICBOX_01", actor.gameObject);
             Array bound = (Array)Invoke(p, "CopyAuthoredAudioEnemyObservations");
             Require(bound.Length == 1);
             Require((string)Value(bound, 0, "eventName") == "Play_ENM_MUSICBOX_01");
