@@ -250,6 +250,7 @@ namespace EtgMultiplayer
                 DebrisObject spawned = LootEngine.SpawnItem(item, position, direction, force,
                     invalidUntilGrounded, doDefaultItemPoof, disableHeightBoost);
                 if (Instance != null && Instance.sessionStarted)
+                {
                     foreach (NpcWinchesterGame game in Instance.npcWinchesterGames)
                     {
                         if (game.rewardChest == null) continue;
@@ -257,6 +258,8 @@ namespace EtgMultiplayer
                             if (tracked.pickup == action.TargetObject)
                                 tracked.pickup = spawned.GetComponentInChildren<PickupObject>();
                     }
+                    Instance.OnHostRatRingReplacementSpawned(action, spawned);
+                }
                 return spawned;
             }
             finally { npcPersonalSpawnPlayer = previousPlayer; npcPersonalSpawnOwner = previousOwner; }

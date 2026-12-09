@@ -282,6 +282,7 @@ namespace EtgMultiplayer
             Row(0x33, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgProjectileContactAck"),     // MsgProjectileContactAck
             Row(0x34, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgVitalsReport"),   // MsgVitalsReport
             Row(0x35, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgVitalsSnapshot"),   // MsgVitalsSnapshot
+            Row(0x38, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgRatTheftVisual"), // MsgRatTheftVisual (#2246)
             Row(0x40, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCoinSpawn"),     // MsgCoinSpawn
             Row(0x41, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCoinClaim"),     // MsgCoinClaim
             Row(0x42, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCoinGrant"),     // MsgCoinGrant
