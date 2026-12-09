@@ -520,7 +520,12 @@ namespace EtgMultiplayer
                     PrefabDatabase.Instance.ResourcefulRatThief, spawnPos, Quaternion.identity);
                 if (ratInstance == null) return;
                 PlayMakerFSM fsm = ratInstance.GetComponent<PlayMakerFSM>();
-                if (fsm != null) fsm.enabled = false;
+                if (fsm != null)
+                {
+                    if (cachedRatTauntNotePrefab == null)
+                        cachedRatTauntNotePrefab = ExtractRatTauntNotePrefab(fsm);
+                    fsm.enabled = false;
+                }
                 TalkDoerLite talkDoer = ratInstance.GetComponent<TalkDoerLite>();
                 if (talkDoer != null) talkDoer.enabled = false;
                 clientVisualRats[frame.NetId] = ratInstance;
@@ -603,21 +608,41 @@ namespace EtgMultiplayer
             if (ratInstance != null) UnityEngine.Object.Destroy(ratInstance);
         }
 
-        private static NoteDoer FindRatTauntNotePrefab()
+        private static NoteDoer cachedRatTauntNotePrefab;
+
+        private static NoteDoer ExtractRatTauntNotePrefab(PlayMakerFSM fsm)
         {
-            if (PrefabDatabase.Instance == null || PrefabDatabase.Instance.ResourcefulRatThief == null) return null;
-            PlayMakerFSM fsm = PrefabDatabase.Instance.ResourcefulRatThief.GetComponent<PlayMakerFSM>();
             if (fsm == null || fsm.FsmStates == null) return null;
             for (int i = 0; i < fsm.FsmStates.Length; i++)
             {
-                if (fsm.FsmStates[i].Actions == null) continue;
-                for (int j = 0; j < fsm.FsmStates[i].Actions.Length; j++)
+                HutongGames.PlayMaker.FsmState state = fsm.FsmStates[i];
+                if (state == null) continue;
+                if (!state.ActionsLoaded)
                 {
-                    ThievingRatGrabby grabby = fsm.FsmStates[i].Actions[j] as ThievingRatGrabby;
+                    try { state.LoadActions(); } catch (Exception) { }
+                }
+                if (state.Actions == null) continue;
+                for (int j = 0; j < state.Actions.Length; j++)
+                {
+                    ThievingRatGrabby grabby = state.Actions[j] as ThievingRatGrabby;
                     if (grabby != null && grabby.notePrefab != null) return grabby.notePrefab;
                 }
             }
             return null;
+        }
+
+        private static NoteDoer FindRatTauntNotePrefab()
+        {
+            if (cachedRatTauntNotePrefab != null) return cachedRatTauntNotePrefab;
+            if (PrefabDatabase.Instance == null || PrefabDatabase.Instance.ResourcefulRatThief == null) return null;
+            PlayMakerFSM fsm = PrefabDatabase.Instance.ResourcefulRatThief.GetComponent<PlayMakerFSM>();
+            if (fsm == null) return null;
+            if (fsm.Fsm != null && !fsm.Fsm.Initialized)
+            {
+                try { fsm.Fsm.InitData(); } catch (Exception) { }
+            }
+            cachedRatTauntNotePrefab = ExtractRatTauntNotePrefab(fsm);
+            return cachedRatTauntNotePrefab;
         }
 
         private void SpawnClientRatTauntNote(Vector2 pos, string targetItemName)
@@ -627,20 +652,37 @@ namespace EtgMultiplayer
                 GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
                 if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
                 NoteDoer notePrefab = FindRatTauntNotePrefab();
-                if (notePrefab == null) return;
+                if (notePrefab == null)
+                {
+                    LogBoth("RAT-THEFT client note spawn skipped: notePrefab null");
+                    return;
+                }
                 IntVector2 cell = new IntVector2(Mathf.FloorToInt(pos.x), Mathf.FloorToInt(pos.y));
-                if (!gm.Dungeon.data.CheckInBoundsAndValid(cell.x, cell.y)) return;
+                if (!gm.Dungeon.data.CheckInBoundsAndValid(cell.x, cell.y))
+                {
+                    LogBoth("RAT-THEFT client note spawn skipped: out of bounds " + cell);
+                    return;
+                }
                 RoomHandler room = gm.Dungeon.data.GetAbsoluteRoomFromPosition(cell);
-                if (room == null) return;
+                if (room == null)
+                {
+                    LogBoth("RAT-THEFT client note spawn skipped: room null at " + cell);
+                    return;
+                }
                 GameObject noteObj = notePrefab.InstantiateObject(room, cell - room.area.basePosition);
                 NoteDoer note = noteObj != null ? noteObj.GetComponent<NoteDoer>() : null;
-                if (note == null) return;
+                if (note == null)
+                {
+                    LogBoth("RAT-THEFT client note spawn skipped: instantiated note null");
+                    return;
+                }
                 string template = StringTableManager.GetLongString("#RESRAT_NOTE_ITEM");
                 note.stringKey = string.IsNullOrEmpty(template)
                     ? (targetItemName ?? string.Empty)
                     : template.Replace("%ITEM", targetItemName ?? string.Empty);
                 note.alreadyLocalized = true;
                 room.RegisterInteractable(note);
+                LogBoth("RAT-THEFT client note spawned at " + cell + " active=" + noteObj.activeInHierarchy + " item=" + (targetItemName ?? string.Empty));
             }
             catch (Exception ex)
             {
