@@ -267,20 +267,22 @@ namespace EtgMultiplayer
         public static bool PersonalPauseInputPrefix()
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && (plugin.TryConsumeNetworkPanelEscape() || plugin.panelOpen))
-                return false;
-            if (plugin == null || !plugin.personalPauseActive || plugin.personalPauseClosedFrame < 0)
-                return true;
-            if (Time.frameCount <= plugin.personalPauseClosedFrame) return false;
-            if (plugin.personalPausePlayer != null)
+            if (plugin == null) return true;
+            if (plugin.personalPauseActive && plugin.personalPauseClosedFrame >= 0)
             {
-                BraveInput input = BraveInput.GetInstanceForPlayer(plugin.personalPausePlayer.PlayerIDX);
-                if (input != null) input.Flush();
-                plugin.personalPausePlayer.ClearInputOverride(PersonalPauseSource);
+                if (Time.frameCount <= plugin.personalPauseClosedFrame) return false;
+                if (plugin.personalPausePlayer != null)
+                {
+                    BraveInput input = BraveInput.GetInstanceForPlayer(plugin.personalPausePlayer.PlayerIDX);
+                    if (input != null) input.Flush();
+                    plugin.personalPausePlayer.ClearInputOverride(PersonalPauseSource);
+                }
+                plugin.personalPausePlayer = null;
+                plugin.personalPauseActive = false;
+                plugin.personalPauseClosedFrame = -1;
             }
-            plugin.personalPausePlayer = null;
-            plugin.personalPauseActive = false;
-            plugin.personalPauseClosedFrame = -1;
+            if (plugin.TryConsumeNetworkPanelEscape() || plugin.panelOpen)
+                return false;
             return true;
         }
 
