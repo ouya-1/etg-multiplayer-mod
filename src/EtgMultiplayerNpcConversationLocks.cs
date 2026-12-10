@@ -164,6 +164,7 @@ namespace EtgMultiplayer
                 || !action.Active || action.Finished || !ReferenceEquals(action.Fsm.ActiveState, action.State))))
             {
                 plugin.CloseNpcConversationLock(lease);
+                plugin.ReleaseNpcConversationNativeLock(lease, false);
                 return RejectNpcConversationAction(action);
             }
             npcConversationCall = new NpcConversationCall { lease = lease, ending = true, endAction = action };
@@ -194,7 +195,7 @@ namespace EtgMultiplayer
                 lease.reassociated = true;
                 // The native flag setter refreshes outlines and can reenter; relinquish first.
                 if (lease.ownsNativeLock && ReferenceEquals(previous, lease.player))
-                    plugin.NpcConversationCleanup(delegate { __instance.HasPlayerLocked = false; });
+                    plugin.ReleaseNpcConversationNativeLock(lease, false);
                 plugin.CloseNpcConversationLock(lease);
                 return ReferenceEquals(__instance.TalkingPlayer, previous);
             }
@@ -349,7 +350,7 @@ namespace EtgMultiplayer
                 || lease.fsm == null || !lease.fsm.Active || lease.fsm.Finished;
         }
 
-        private void ReleaseIrreversibleNpcConversationLock(NpcConversationLock lease)
+        private void ReleaseNpcConversationNativeLock(NpcConversationLock lease, bool allowFsmReset)
         {
             if (!lease.ownsNativeLock) return;
             bool aliveNpc = lease.npc != null;
@@ -365,15 +366,21 @@ namespace EtgMultiplayer
                 });
                 NpcConversationCleanup(delegate { lease.npc.HasPlayerLocked = false; });
                 NpcConversationCleanup(delegate { lease.npc.IsTalking = false; });
-                NpcConversationCleanup(delegate {
-                    if (ReferenceEquals(lease.npc.TalkingPlayer, lease.player)) lease.npc.TalkingPlayer = null;
-                });
+                if (!lease.reassociated)
+                {
+                    NpcConversationCleanup(delegate {
+                        if (ReferenceEquals(lease.npc.TalkingPlayer, lease.player)) lease.npc.TalkingPlayer = null;
+                    });
+                }
                 NpcConversationCleanup(delegate { lease.npc.CloseTextBox(true); });
-                NpcConversationCleanup(delegate {
-                    if (lease.fsm != null && lease.fsm.Active
-                        && !string.IsNullOrEmpty(lease.fsm.StartState))
-                        lease.fsm.SetState(lease.fsm.StartState);
-                });
+                if (allowFsmReset)
+                {
+                    NpcConversationCleanup(delegate {
+                        if (lease.fsm != null && lease.fsm.Active
+                            && !string.IsNullOrEmpty(lease.fsm.StartState))
+                            lease.fsm.SetState(lease.fsm.StartState);
+                    });
+                }
             }
             else if (lease.player != null && object.ReferenceEquals(lease.player.TalkPartner, lease.npc))
             {
@@ -383,6 +390,21 @@ namespace EtgMultiplayer
                     lease.player.IsTalking = false;
                 });
             }
+            bool hasOtherOwnedLock = false;
+            foreach (NpcConversationLock other in npcConversationLocks.Values)
+            {
+                if (!ReferenceEquals(other, lease) && other.ownsNativeLock)
+                {
+                    hasOtherOwnedLock = true;
+                    break;
+                }
+            }
+            bool keepMinimap = hasOtherOwnedLock || clientBossIntro || pastSceneViewAcquired
+                || (minigameView != null && minigameView.uiHidden);
+            bool keepLetterbox = hasOtherOwnedLock || pastSceneViewAcquired || heroSacrificePlayer != null;
+            bool keepCamera = hasOtherOwnedLock || clientBossIntro || bossDeathCamera != null
+                || activeDrillTransition != null || pastSceneViewAcquired || coopPastDuelCameraManual
+                || (minigameView != null && minigameView.cameraOwned);
             NpcConversationCleanup(delegate {
                 if (GameManager.HasInstance
                     && GameManager.Instance.CurrentLevelOverrideState == GameManager.LevelOverrideState.FOYER
@@ -392,21 +414,30 @@ namespace EtgMultiplayer
                     if (pmc != null) pmc.ForceRevealMetaCurrencyPanel();
                 }
             });
-            NpcConversationCleanup(delegate {
-                if (Minimap.Instance != null) Minimap.Instance.TemporarilyPreventMinimap = false;
-            });
-            NpcConversationCleanup(delegate {
-                if (Pixelator.Instance != null)
-                {
-                    Pixelator.Instance.LerpToLetterbox(0.5f, 0.25f);
-                    Pixelator.Instance.DoFinalNonFadedLayer = false;
-                }
-            });
-            NpcConversationCleanup(delegate {
-                if (GameManager.HasInstance && !GameManager.Instance.IsPaused
-                    && GameManager.Instance.MainCameraController != null)
-                    GameManager.Instance.MainCameraController.SetManualControl(false);
-            });
+            if (!keepMinimap)
+            {
+                NpcConversationCleanup(delegate {
+                    if (Minimap.Instance != null) Minimap.Instance.TemporarilyPreventMinimap = false;
+                });
+            }
+            if (!keepLetterbox)
+            {
+                NpcConversationCleanup(delegate {
+                    if (Pixelator.Instance != null)
+                    {
+                        Pixelator.Instance.LerpToLetterbox(0.5f, 0.25f);
+                        Pixelator.Instance.DoFinalNonFadedLayer = false;
+                    }
+                });
+            }
+            if (!keepCamera)
+            {
+                NpcConversationCleanup(delegate {
+                    if (GameManager.HasInstance && !GameManager.Instance.IsPaused
+                        && GameManager.Instance.MainCameraController != null)
+                        GameManager.Instance.MainCameraController.SetManualControl(false);
+                });
+            }
         }
 
         private void TickNpcConversationLocks(bool reset)
@@ -422,9 +453,10 @@ namespace EtgMultiplayer
                 foreach (NpcConversationLock lease in npcConversationLockSnapshot)
                 {
                     bool irreversible = NpcConversationLockIrreversiblyEnded(lease, forceRelease);
-                    if (forceRelease || !NpcConversationLockCurrent(lease)) CloseNpcConversationLock(lease);
-                    if (irreversible) ReleaseIrreversibleNpcConversationLock(lease);
-                    if (irreversible && !object.ReferenceEquals(lease.npc, null)) npcConversationLocks.Remove(lease.npc);
+                    bool invalid = forceRelease || !NpcConversationLockCurrent(lease);
+                    if (invalid) CloseNpcConversationLock(lease);
+                    if (irreversible || invalid) ReleaseNpcConversationNativeLock(lease, true);
+                    if ((irreversible || invalid) && !object.ReferenceEquals(lease.npc, null)) npcConversationLocks.Remove(lease.npc);
                 }
             }
             finally { npcConversationLockSnapshot.Clear(); tickingNpcConversationLocks = false; }

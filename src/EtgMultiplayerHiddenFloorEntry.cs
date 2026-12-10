@@ -12,6 +12,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private static readonly FieldInfo HellEntryCryo = AccessTools.Field(typeof(HellDragZoneController), "m_cryoBool");
+        private static readonly FieldInfo SecretFloorCryo = AccessTools.Field(typeof(SecretFloorInteractableController), "m_cryoBool");
         [ThreadStatic] private static ClientSpecialPit clientSpecialPitScope;
 
         private sealed class ClientSpecialPit
@@ -35,7 +36,7 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(SecretFloorInteractableController), "HandleFlightCollider"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostHiddenFloorEntryPrefix"));
             harmony.Patch(AccessTools.Method(typeof(SecretFloorInteractableController), "HandleTriggerRemain"),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ClientSecretFloorEntryPrefix"));
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ClientSecretFloorTriggerRemainPrefix"));
             harmony.Patch(AccessTools.Method(typeof(SecretFloorInteractableController), "HandleTriggerRemain"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostHiddenFloorEntryPrefix"));
             harmony.Patch(AccessTools.Method(typeof(SecretFloorInteractableController), "Interact"),
@@ -63,6 +64,14 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             return plugin == null || !plugin.sessionStarted || !plugin.IsClient;
+        }
+
+        public static bool ClientSecretFloorTriggerRemainPrefix(SecretFloorInteractableController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient) return true;
+            FsmBool cryo = SecretFloorCryo != null && __instance != null ? (FsmBool)SecretFloorCryo.GetValue(__instance) : null;
+            return cryo != null && cryo.Value;
         }
 
         public static bool GhostHiddenFloorEntryPrefix(SpeculativeRigidbody __0)
