@@ -449,6 +449,7 @@ namespace EtgMultiplayer
                 foreach (int id in item.mergedGuns)
                     DuctTapeItem.DuctTapeGuns(PickupObjectDatabase.GetById(id) as Gun, gun);
                 ApplyPickupState(gun, item.state, true);
+                ApplyTransformGunSynergyAmmo(gun, item.state.ammo);
                 gun.MidGameDeserialize(new List<object>(item.state.extra));
                 return gun;
             }
@@ -459,6 +460,19 @@ namespace EtgMultiplayer
                     + (mounted ? " mounted only partially" : " skipped")
                     + " after a mounting failure: " + error.Message);
                 throw new InvalidDataException("A saved gun was not fully restored.", error);
+            }
+        }
+
+        private static void ApplyTransformGunSynergyAmmo(Gun gun, int ammo)
+        {
+            if (gun == null || gun.InfiniteAmmo || ammo < 0) return;
+            TransformGunSynergyProcessor[] processors = gun.GetComponentsInChildren<TransformGunSynergyProcessor>();
+            if (processors == null) return;
+            for (int i = 0; i < processors.Length; i++)
+            {
+                if (processors[i] == null) continue;
+                processors[i].ShouldResetAmmoAfterTransformation = true;
+                processors[i].ResetAmmoCount = ammo;
             }
         }
 
@@ -548,6 +562,7 @@ namespace EtgMultiplayer
                     RequireRecovery(gun != null && player.inventory.AllGuns.Contains(gun),
                         "A restored gun left the native inventory.");
                     ApplyPickupState(gun, inventory.guns[i].state, true);
+                    ApplyTransformGunSynergyAmmo(gun, inventory.guns[i].state.ammo);
                     gun.HasEverBeenAcquiredByPlayer = (inventory.guns[i].state.flags & 8) != 0;
                 }
                 player.carriedConsumables.KeyBullets = inventory.keys;

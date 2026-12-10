@@ -703,6 +703,14 @@ namespace EtgMultiplayer
                 SendChestCarryAck(connection.handle, token, ChestCarryWire.AckRejected, ChestCarryWire.ReasonStale);
                 return;
             }
+            HostChestCarry duplicateCarry = FindDuplicateUnresolvedChestCarry(slot, records);
+            if (duplicateCarry != null)
+            {
+                chestCarryDuplicates++;
+                SendChestCarryAck(connection.handle, token, ChestCarryWire.AckDuplicate, ChestCarryWire.ReasonNone,
+                    duplicateCarry.records);
+                return;
+            }
             if (hostChestCarries.Count >= ChestCarryRegistryLimit)
             {
                 chestCarryRejected++;
@@ -759,6 +767,31 @@ namespace EtgMultiplayer
                 + records.Count + " syn=" + (entry.doubleTeleporters ? 1 : 0) + " chests=["
                 + string.Join(", ", records.ConvertAll(delegate(ChestCarryWire.Record r)
                     { return ChestCarrryQualityName(r.quality) + "/" + r.flags; }).ToArray()) + "]");
+        }
+
+        private HostChestCarry FindDuplicateUnresolvedChestCarry(int slot, List<ChestCarryWire.Record> records)
+        {
+            if (records == null || records.Count == 0) return null;
+            foreach (HostChestCarry candidate in hostChestCarries.Values)
+            {
+                if (candidate == null || candidate.slot != slot || candidate.records.Count != records.Count)
+                    continue;
+                bool matched = true;
+                for (int i = 0; i < records.Count; i++)
+                {
+                    if (i >= candidate.resolved.Count || candidate.resolved[i]) { matched = false; break; }
+                    ChestCarryWire.Record a = candidate.records[i];
+                    ChestCarryWire.Record b = records[i];
+                    if (a.quality != b.quality || a.flags != b.flags) { matched = false; break; }
+                    if (b.sourceId != 0 && (a.sourceId != b.sourceId || a.sourceFloor != b.sourceFloor))
+                    {
+                        matched = false;
+                        break;
+                    }
+                }
+                if (matched) return candidate;
+            }
+            return null;
         }
 
         // 主机自己那件道具缓存下来的箱子：直接进登记表（不进线上，因为没有别的端需要"登记"这件事）。

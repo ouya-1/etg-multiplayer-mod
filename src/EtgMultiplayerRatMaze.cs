@@ -133,6 +133,9 @@ namespace EtgMultiplayer
             plugin.ratMazeFrame = frame;
             plugin.ratMazeTerminalRoom = !frame.Active && frame.Entered ? GameManager.Instance.PrimaryPlayer.CurrentRoom : null;
             plugin.PublishRatMazeState(true);
+            if (frame.Move && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null
+                && GameManager.Instance.PrimaryPlayer.specRigidbody != null)
+                plugin.RelocateDownedAnchorsTo(GameManager.Instance.PrimaryPlayer.specRigidbody.GetUnitCenter(ColliderType.HitBox));
             plugin.ratMazeDecision = null;
             if (!frame.Entered) plugin.ratMazeDriver = -1;
         }

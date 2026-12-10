@@ -423,6 +423,15 @@ namespace EtgMultiplayer
         {
             if (clientBossMusicAppliedEmitter != null)
                 StopBossMusicEmitter(clientBossMusicAppliedEmitter);
+            if ((clientBossMusicAppliedPlaying || bossMusicPlaying)
+                && GameManager.HasInstance && GameManager.Instance != null
+                && GameManager.Instance.DungeonMusicController != null)
+            {
+                bossMusicApplying = true;
+                try { GameManager.Instance.DungeonMusicController.EndBossMusicNoVictory(); }
+                catch { }
+                finally { bossMusicApplying = false; }
+            }
             bossMusicTrack = "";
             bossMusicPlaying = false;
             bossMusicOwnerId = 0;

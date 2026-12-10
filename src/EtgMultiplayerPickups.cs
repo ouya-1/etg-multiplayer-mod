@@ -210,6 +210,7 @@ namespace EtgMultiplayer
         private int nextDropId = 1;
         private bool spawningSharedPickup;
         private bool applyingPickupGrant;
+        private int directPrefabGrantDepth;
         private float pickupSnapshotTimer;
         // R6-P13: how the pickup object table and the room registries are reached.
         // `...Fallbacks` must stay 0 (it counts the legacy full scans); the `...Scanned`
@@ -294,6 +295,18 @@ namespace EtgMultiplayer
             }
             harmony.Patch(typeof(PassiveItem).GetMethod("MidGameDeserialize", all),
                 prefix: new HarmonyMethod(hooks.GetMethod("SharedPassiveDeserializePrefix")));
+            MethodInfo givePrefab = AccessTools.Method(typeof(LootEngine), "GivePrefabToPlayer",
+                new Type[] { typeof(GameObject), typeof(PlayerController) });
+            if (givePrefab != null)
+                harmony.Patch(givePrefab,
+                    prefix: new HarmonyMethod(hooks.GetMethod("DirectPrefabGrantPrefix")),
+                    finalizer: new HarmonyMethod(hooks.GetMethod("DirectPrefabGrantFinalizer")));
+            MethodInfo tryGivePrefab = AccessTools.Method(typeof(LootEngine), "TryGivePrefabToPlayer",
+                new Type[] { typeof(GameObject), typeof(PlayerController), typeof(bool) });
+            if (tryGivePrefab != null)
+                harmony.Patch(tryGivePrefab,
+                    prefix: new HarmonyMethod(hooks.GetMethod("DirectPrefabGrantPrefix")),
+                    finalizer: new HarmonyMethod(hooks.GetMethod("DirectPrefabGrantFinalizer")));
             InstallPickupAcquisitionHooks(harmony);
             InstallWorldLootHooks(harmony);
             // #239 plan v5 §4 A: one hook, owned by the coin attract file; no other pickup logic moves.
@@ -645,6 +658,21 @@ namespace EtgMultiplayer
             return packet;
         }
 
+        public static void DirectPrefabGrantPrefix(out bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            __state = plugin != null;
+            if (__state) plugin.directPrefabGrantDepth++;
+        }
+
+        public static Exception DirectPrefabGrantFinalizer(Exception __exception, bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__state && plugin != null && plugin.directPrefabGrantDepth > 0)
+                plugin.directPrefabGrantDepth--;
+            return __exception;
+        }
+
         public static bool EquipmentPickupPrefix(PickupObject __instance, PlayerController __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -698,6 +726,7 @@ namespace EtgMultiplayer
             if (!netPickupsByObject.TryGetValue(instanceId, out entry))
             {
                 if (!IsClient && IsPendingPersonalLoot(pickup)) return false;
+                if (directPrefabGrantDepth > 0 && !(pickup is NPCCellKeyItem)) return true;
                 RoomHandler pickupRoom = GameManager.HasInstance && GameManager.Instance.Dungeon != null
                     && GameManager.Instance.Dungeon.data != null
                     ? pickup.transform.position.GetAbsoluteRoom() : null;

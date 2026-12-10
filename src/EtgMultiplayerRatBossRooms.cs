@@ -66,7 +66,8 @@ namespace EtgMultiplayer
             harmony.Patch(RatBossRoomResetMethod,
                 postfix: new HarmonyMethod(hooks, "HostRatBossRoomResetPostfix"));
             harmony.Patch(RatBossRoomPitfallMethod,
-                prefix: new HarmonyMethod(hooks, "ClientRatBossRoomPitfallPrefix"));
+                prefix: new HarmonyMethod(hooks, "ClientRatBossRoomPitfallPrefix"),
+                postfix: new HarmonyMethod(hooks, "HostRatBossRoomPitfallPostfix"));
             harmony.Patch(AccessTools.Method(typeof(MetalGearRatRoomController), "EnablePitfalls"),
                 prefix: new HarmonyMethod(hooks, "ClientMechRoomEnablePitfallsPrefix"));
             harmony.Patch(AccessTools.Method(typeof(MetalGearRatRoomController), "TransformToDestroyedRoom"),
@@ -274,7 +275,15 @@ namespace EtgMultiplayer
         public static void HostRatBossRoomOpenGratePostfix(ResourcefulRatBossRoomController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null) plugin.SetHostRatBossRoomFlag(RatBossRoomWire.FlagGrateOpened, true, __instance);
+            if (plugin == null) return;
+            plugin.SetHostRatBossRoomFlag(RatBossRoomWire.FlagGrateOpened, true, __instance);
+            if (!plugin.IsClient && plugin.hosting && plugin.sessionStarted && __instance != null)
+            {
+                RoomHandler ratRoom = RatBossRoomField != null ? RatBossRoomField.GetValue(__instance) as RoomHandler : null;
+                if (ratRoom == null) ratRoom = __instance.transform.position.GetAbsoluteRoom();
+                if (ratRoom != null)
+                    plugin.RelocateDownedAnchorsTo(ratRoom.GetBestRewardLocation(IntVector2.One).ToCenterVector2());
+            }
         }
 
         public static void HostRatBossRoomEnablePitfallsPostfix(ResourcefulRatBossRoomController __instance, bool __0)
@@ -294,10 +303,31 @@ namespace EtgMultiplayer
             plugin.PublishRatBossRoomState();
         }
 
+        public static void HostRatBossRoomPitfallPostfix(ResourcefulRatBossRoomController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted || __instance == null) return;
+            RoomHandler ratRoom = RatBossRoomField != null ? RatBossRoomField.GetValue(__instance) as RoomHandler : null;
+            if (ratRoom == null) ratRoom = __instance.transform.position.GetAbsoluteRoom();
+            RoomHandler mechRoom = ratRoom != null ? ratRoom.TargetPitfallRoom : null;
+            if (mechRoom != null)
+            {
+                IntVector2 cell = mechRoom.GetBestRewardLocation(IntVector2.One);
+                plugin.RelocateDownedAnchorsTo(cell.ToCenterVector2());
+            }
+        }
+
         public static void HostMechRoomDestroyedPostfix(MetalGearRatRoomController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null) plugin.SetHostRatBossRoomFlag(RatBossRoomWire.FlagMechDestroyed, true, __instance);
+            if (plugin == null) return;
+            plugin.SetHostRatBossRoomFlag(RatBossRoomWire.FlagMechDestroyed, true, __instance);
+            if (!plugin.IsClient && plugin.hosting && plugin.sessionStarted && __instance != null)
+            {
+                Vector2 safeSpot = __instance.transform.position.XY() + new Vector2(17.25f, 14.5f);
+                plugin.RelocateDownedAnchorsTo(safeSpot);
+                plugin.ProcessBossRoomRevival(__instance.transform.position.GetAbsoluteRoom(), true);
+            }
         }
 
         public static void HostMechModifyCameraPostfix(MetalGearRatIntroDoer __instance, bool __0)

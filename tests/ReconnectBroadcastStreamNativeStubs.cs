@@ -99,6 +99,7 @@ namespace EtgMultiplayer
         private void ClearGhosts() { }
         private void ResetMidRunJoinState(bool preserveLocalGhostWait = false) { }
         private void EndClientBossIntro() { }
+        private void ClearClientDisconnectExtras() { }
         private void ClearBossDeathView() { }
         private void ResetCameraZoomLeases() { }
         private void ClearBossMusicState() { }

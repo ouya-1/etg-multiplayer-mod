@@ -843,6 +843,15 @@ namespace EtgMultiplayer
             saved.IsGunslinger = gunslinger;
         }
 
+        private void ClearClientDisconnectExtras()
+        {
+            ClearMinigameAuthority(true);
+            if (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null)
+                GameManager.Instance.PrimaryPlayer.ClearInputOverride("punchout");
+            clientRecoveryInventoryPrepared = false;
+            ClearBossCameraLeaseOnDisconnect();
+        }
+
         private void ClearClientInventoryPreparation()
         {
             recoveryFlagSearchFoyer = null;

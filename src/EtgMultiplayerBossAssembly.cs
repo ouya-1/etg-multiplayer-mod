@@ -654,6 +654,12 @@ namespace EtgMultiplayer
             if (gate.localToken != gate.token)
             {
                 if (gate.phase == 2 && localBossBoardingKey != 0) return;
+                if (gate.phase == 2 && !gate.introPending && !gate.room.IsSealed
+                    && !gate.room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear))
+                {
+                    gate.localToken = gate.token;
+                    return;
+                }
                 Vector2 landing = gate.landing[slot];
                 DungeonData data = GameManager.Instance.Dungeon.data;
                 IntVector2 cell = landing.ToIntVector2(VectorConversions.Floor);
@@ -704,7 +710,8 @@ namespace EtgMultiplayer
 
         private void ReleaseBossBoarding(BossAssembly gate)
         {
-            if (gate != null && gate.phase == 2 && gate.door != null && gate.room != null)
+            if (gate != null && gate.phase == 2 && gate.door != null && gate.room != null
+                && IsFinalBossDoorAlreadyOpened(gate.door))
                 UnsealFinalBossDoorColliders(gate.door, gate.room);
             if (localBossBoardingKey == gate.key)
             {

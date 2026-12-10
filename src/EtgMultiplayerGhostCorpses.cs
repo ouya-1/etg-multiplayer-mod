@@ -118,7 +118,8 @@ namespace EtgMultiplayer
                 ? clip.frames[clip.frames.Length - 1] : null;
             GhostCorpseView view;
             if (ghostCorpseViews.TryGetValue(slot, out view) && view.corpse != null
-                && view.identity == identity && view.deaths == deaths && view.floor == floor)
+                && view.identity == identity && view.deaths == deaths && view.floor == floor
+                && (view.anchor - anchor).sqrMagnitude <= 0.01f)
             {
                 if (!view.hasDeathFrame && frame != null && frame.spriteCollection != null)
                 {
