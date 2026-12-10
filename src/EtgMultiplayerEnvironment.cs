@@ -6505,6 +6505,7 @@ namespace EtgMultiplayer
             TickFireplaces(dt);
             TickKickables(dt);
             TickCrestDoorStates(dt);
+            TickCompatChestReconnect(dt);
             // Pushing a flipped table must feel continuous, so its report runs
             // on its own fast cadence instead of the 0.75s environment tick.
             if (IsClient) TickClientTablePush(dt);

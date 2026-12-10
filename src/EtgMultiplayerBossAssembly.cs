@@ -39,7 +39,7 @@ namespace EtgMultiplayer
 
         private static void UnsealFinalBossDoorColliders(DungeonDoorController door, RoomHandler room)
         {
-            if (door == null || door.Mode != DungeonDoorController.DungeonDoorMode.FINAL_BOSS_DOOR) return;
+            if (door == null) return;
             if (door.IsSealed) door.DoUnseal(room);
             if (door.sealAnimators != null)
             {
@@ -873,6 +873,7 @@ namespace EtgMultiplayer
         private void TickBossAssemblies(float dt)
         {
             if (!sessionStarted || settlementPending || settlementFinalized) return;
+            if (IsClient && mySlot <= 0) return;
             if (!CanCreateEnemyDummies())
             {
                 if (!IsClient)

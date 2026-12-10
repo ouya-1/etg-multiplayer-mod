@@ -202,6 +202,7 @@ namespace EtgMultiplayer
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
         private void ClearCookieRevival() { }
+        private void ClearAuthoredAudioPlayback() { }
         private void SetCoopChestMode(bool value) { }
         private int heroSacrificeSlot = -1;
         private void ClearHeroSacrifice() { }

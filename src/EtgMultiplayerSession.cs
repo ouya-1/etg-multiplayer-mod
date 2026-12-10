@@ -1214,7 +1214,13 @@ namespace EtgMultiplayer
             DiscardConnectionWork(old);
             if (IsClient)
             {
+                ResetRatMazeRecoveryBaseline();
                 if (gunSoulReset != null) BeginGunSoulWorldRecovery();
+                ClearBossRevival();
+                ClearChestRevival();
+                ClearCookieRevival();
+                SetCoopChestMode(false);
+                admissionAttemptId = Guid.NewGuid();
                 pendingDrillRoomEvents.Clear();
                 ReleaseDrillRoomsOnDisconnect();
                 ClearBossAssemblies();
@@ -1225,11 +1231,25 @@ namespace EtgMultiplayer
                 ClearPlayerShotState();
                 ClearCoopPastDuel();
                 ClearSuperhotClock();
+                ClearNetworkChallengeRooms();
+                ClearRoomChallengePlaceables();
+                ClearGhostCorpses();
+                ClearAuthoredAudioPlayback();
+                if (personalPauseActive)
+                {
+                    EndPersonalBook();
+                    HandoffPersonalPause();
+                }
                 foreach (int slot in new List<int>(remotePlayers.Keys)) RemoveDoctorParticipant(slot);
                 ClearGhosts();
                 ClearRemotePlayers();
                 ResetMidRunJoinState(preserveLocalGhostWait: true);
                 ResetMapTeleportPending();
+                EndClientBossIntro();
+                ClearBossDeathView();
+                ResetCameraZoomLeases();
+                ClearBossMusicState();
+                ClearTreadnaughtPresentation();
                 mySlot = 0;
                 pendingEnemyHits.Clear();
                 hasRosterRevision = false;

@@ -13,6 +13,7 @@ namespace EtgMultiplayer
         private const byte ActiveProfileRevive = 12;
         private PlayerController cookieRevivingPlayer;
         private IEnumerator cookieRevival;
+        private bool cookieRevivalAborted;
 
         public static bool FriendshipCookieCanBeUsed(HealPlayerItem __instance, PlayerController user,
             ref bool __result)
@@ -132,8 +133,15 @@ namespace EtgMultiplayer
                     player.CurrentInputState = PlayerInputState.AllInput;
                     FieldInfo queuedAnim = AccessTools.Field(typeof(PlayerController), "m_handlingQueuedAnimation");
                     if (queuedAnim != null) queuedAnim.SetValue(player, false);
-                    player.ClearDeadFlags();
-                    if (player.healthHaver != null) player.healthHaver.IsVulnerable = true;
+                    if (!cookieRevivalAborted || (!localDowned && !player.IsGhost))
+                    {
+                        player.ClearDeadFlags();
+                        if (player.healthHaver != null) player.healthHaver.IsVulnerable = true;
+                    }
+                    else if (player.healthHaver != null && (player.IsGhost || player.healthHaver.IsDead))
+                    {
+                        player.healthHaver.IsVulnerable = false;
+                    }
                 }
             }
         }
@@ -144,9 +152,17 @@ namespace EtgMultiplayer
             cookieRevival = null;
             cookieRevivingPlayer = null;
             if (revival == null) return;
-            StopCoroutine(revival);
-            IDisposable disposable = revival as IDisposable;
-            if (disposable != null) disposable.Dispose();
+            cookieRevivalAborted = true;
+            try
+            {
+                StopCoroutine(revival);
+                IDisposable disposable = revival as IDisposable;
+                if (disposable != null) disposable.Dispose();
+            }
+            finally
+            {
+                cookieRevivalAborted = false;
+            }
         }
     }
 }

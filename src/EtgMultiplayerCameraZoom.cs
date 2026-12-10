@@ -183,7 +183,8 @@ namespace EtgMultiplayer
                 float restoreTarget = LocalZoomBaselineTarget();
                 if (Mathf.Abs(cam.OverrideZoomScale - lastAppliedZoomTarget) <= 0.001f)
                     cam.OverrideZoomScale = restoreTarget;
-                if (hasAppliedCurrentZoomLease && Mathf.Abs(cam.CurrentZoomScale - lastAppliedZoomCurrent) <= 0.001f)
+                if ((hasAppliedCurrentZoomLease && Mathf.Abs(cam.CurrentZoomScale - lastAppliedZoomCurrent) <= 0.001f)
+                    || Mathf.Abs(cam.CurrentZoomScale - lastAppliedZoomTarget) <= 0.001f)
                 {
                     float restoreCurrent = (localZoomBaselineCurrent >= 0.1f && localZoomBaselineCurrent <= 10f)
                         ? localZoomBaselineCurrent : restoreTarget;
@@ -191,8 +192,11 @@ namespace EtgMultiplayer
                 }
             }
             activeZoomLeases = 0;
+            bossCombatViewLeaseApplied = false;
+            clientMechCameraApplied = false;
             hasAppliedZoomLease = false;
             hasAppliedCurrentZoomLease = false;
+            hasValidLocalZoomBaseline = false;
             lastBaselineCamera = null;
             hostExternalZoomCooldownUntil = Time.unscaledTime + 0.6f;
         }

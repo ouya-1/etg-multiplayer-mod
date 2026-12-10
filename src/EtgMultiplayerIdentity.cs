@@ -372,7 +372,6 @@ namespace EtgMultiplayer
                             contentFingerprintDetail = pickupWireMap == null ? "pickup table exceeds wire ID range"
                                 : pickupWireMap.HasWideLocalIds ? "local pickup ID exceeds the recovery range or collides with the empty-gun sentinel"
                                 : "external pickup has no unique stable key; register it before content discovery";
-                            contentFingerprintReady = true;
                             return 0u;
                         }
                     }
@@ -414,8 +413,8 @@ namespace EtgMultiplayer
         {
             // 缓存已就绪：预热的活已经干完，之后每帧只有这一次 bool 读。
             if (contentFingerprintReady) return;
-            // 原生入口可能每帧调到这里；GameManager 未就绪时连锁表入口都不碰。
-            if (!GameManager.HasInstance) return;
+            // 原生入口可能每帧调到这里；GameManager 未就绪或仍在初始加载时先等待，避免抢跑于第三方模组注册。
+            if (!GameManager.HasInstance || GameManager.Instance == null || GameManager.Instance.IsLoadingLevel) return;
             float now = Time.realtimeSinceStartup;
             if (contentPrewarmRan && now - contentPrewarmTimer < ContentPrewarmRetrySeconds) return;
             contentPrewarmRan = true;
@@ -570,7 +569,8 @@ namespace EtgMultiplayer
                 DiscardConnectionWork(returning);
             }
             else if (returning != null && returning.handle.IsValid && returning.handle.Equals(endpoint)
-                && returning.lastRx >= PeerTimeout)
+                && (returning.lastRx >= PeerTimeout
+                    || (returning.admissionAttempt != Guid.Empty && returning.admissionAttempt != attempt)))
             {
                 RemovePeerAndRetire(returning.handle);
                 DiscardConnectionWork(returning);
