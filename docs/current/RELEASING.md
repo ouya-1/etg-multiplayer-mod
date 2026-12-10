@@ -41,6 +41,11 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-10 v0.394.4正式发行
+
+- 覆盖 **PR #2261**（refs #2260，集中发布 12 项断线重连与中途热加入实机缺陷修复：5 P0 + 7 P1）。兼容代保持 **394 / wire255**（零协议破坏，与 `v0.394.0`～`v0.394.3` 互通），tag `v0.394.4` 固定 `dd5ae19a7d77775c0895d8cb0fc3ea1f61d922ef`。[发布说明（大白话版）](RELEASE-v0.394.4.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `7,254,016` B，SHA256 `53C10C6FBA643DB4CA8EC1507FE2F022BF36699E31CB821BFAC0A0A05ACBB716`）；`check_harmony_contracts`（379 组补丁 0 错 0 警告）、9 组专项离线回归、`test_version_badge`（42/42）与隔离双开真实 `EtG.exe` 实机冒烟验证通过（双端 0 报错、0 残留进程）；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=67` 上传 asset 173（`EtG-Multiplayer-v0.394.4.zip`，`3,166,096` B，SHA256 `AB06EDFC0A4C193A4A34CE4AB806949EABE673C1516AEF4EEDE05A0F68B22D34`）、asset 174（`EtG-Multiplayer-v0.394.4-full-20261210.zip`，`3,761,870` B，SHA256 `7B814B169413A197D78D53267949C1BFB0BF76E78C57DD7EA49B37A4953727ED`）与 asset 175（`ouya_1-EtgMultiplayerMod-0.394.4.zip`，`3,236,874` B，SHA256 `03F1D0F1C9182BE9A98479248562BCD28039CB1A51A0A3744F23612336209E45`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=476374562`，脱敏提交 `bd4f04d6`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.394.4`（`is_active=true`）。
 ## 2026-12-10 v0.394.3正式发行
 
 - 覆盖自 `v0.394.2` 起合入的 **PR #2259**（refs #2258，修复玩家反馈 3 项联机痛点：客机伙伴祭坛直接发奖不再因 `Vector3.zero` 映射隐藏房被误拦、客机箔条手雷/诱饵/爆炸诱饵/陈年铃铛商店偷窃与主机可偷状态同步、3.5 层老鼠层迷宫/栅栏/机甲房倒地尸体锚点跟随及击败机甲鼠 Boss 击杀复活）。兼容代保持 **394 / wire255**（零协议破坏，与 `v0.394.0`～`v0.394.2` 互通），tag `v0.394.3` 固定 `c6cbee639584c59a0f75d8719d35003f4783e78f`。[发布说明（大白话版）](RELEASE-v0.394.3.md)。
