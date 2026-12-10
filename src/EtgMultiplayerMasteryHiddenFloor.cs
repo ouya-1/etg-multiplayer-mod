@@ -413,6 +413,10 @@ namespace EtgMultiplayer
         private const byte ClientCheeseStatusTrapAction = 0xB8;
         private const byte ClientTableFlockingTrapAction = 0xB7;
         private const byte ClientTableRocketTrapAction = 0xB6;
+        private const byte ShopStealableOnTrapAction = 0xB5;
+        private const byte ShopStealableOffTrapAction = 0xB4;
+        private readonly Dictionary<int, bool> hostShopStealableState = new Dictionary<int, bool>();
+        private int hostShopStealableFloor = int.MinValue;
         private readonly Dictionary<int, float> clientCheesePartialAccum = new Dictionary<int, float>();
         private static TableFlipItem cachedTableRocketItem;
         private int remoteMimicPassiveTrackedFloor = int.MinValue;
@@ -823,6 +827,7 @@ namespace EtgMultiplayer
             if (tryReplayEnv != null)
             {
                 harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, "TryReplayChestStateTrapPrefix"));
+                harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, "TryReplayShopStealableTrapPrefix"));
             }
             MethodInfo openChestClient = AccessTools.Method(hooks, "OpenChestForClient",
                 new Type[] { typeof(int), typeof(Vector2) });
@@ -1009,9 +1014,16 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(chaffHit, postfix: new HarmonyMethod(hooks, "ClientChaffGrenadeHitGroundPostfix"));
             }
-            harmony.Patch(AccessTools.Method(typeof(BaseShopController), "SetCapableOfBeingStolenFrom",
-                new Type[] { typeof(bool), typeof(string), typeof(float?) }),
-                prefix: new HarmonyMethod(hooks, "ClientChaffShopStealingPrefix"));
+            MethodInfo shopStealableUpdate = AccessTools.Method(typeof(BaseShopController), "Update", Type.EmptyTypes);
+            if (shopStealableUpdate != null)
+            {
+                harmony.Patch(shopStealableUpdate, postfix: new HarmonyMethod(hooks, "HostShopStealableSyncPostfix"));
+            }
+            MethodInfo execActiveProfile = AccessTools.Method(hooks, "ExecuteAuthoritativeActiveProfile");
+            if (execActiveProfile != null)
+            {
+                harmony.Patch(execActiveProfile, postfix: new HarmonyMethod(hooks, "HostRadialSlowShopPostfix"));
+            }
             MethodInfo bottleCanBeUsed = AccessTools.Method(typeof(EmptyBottleItem), "CanBeUsed",
                 new Type[] { typeof(PlayerController) });
             if (bottleCanBeUsed != null)
@@ -6432,9 +6444,95 @@ namespace EtgMultiplayer
             return plugin == null || !plugin.IsClient || !plugin.sessionStarted;
         }
 
-        private static bool ClientChaffShopStealingPrefix(bool __0, string __1)
+        private static BaseShopController FindShopByTrapIdOrPosition(int id, Vector2 position)
         {
-            return !__0 || __1 != "StunEnemiesInRoomItem" || ClientItemAuthorityPrefix();
+            List<BaseShopController> shops = StaticReferenceManager.AllShops;
+            if (shops == null) return null;
+            BaseShopController nearest = null;
+            float best = 4f;
+            bool finitePos = IsFinite(position.x) && IsFinite(position.y);
+            for (int i = 0; i < shops.Count; i++)
+            {
+                BaseShopController candidate = shops[i];
+                if (candidate == null || !candidate.gameObject.scene.IsValid()) continue;
+                if (EnvironmentId(EnvironmentTrap, candidate) == id) return candidate;
+                if (finitePos)
+                {
+                    float sq = ((Vector2)candidate.transform.position - position).sqrMagnitude;
+                    if (sq <= best)
+                    {
+                        best = sq;
+                        nearest = candidate;
+                    }
+                }
+            }
+            return nearest;
+        }
+
+        private static void HostShopStealableSyncPostfix(BaseShopController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted || __instance == null) return;
+            if (plugin.hostShopStealableFloor != plugin.hostFloorCounter)
+            {
+                plugin.hostShopStealableFloor = plugin.hostFloorCounter;
+                plugin.hostShopStealableState.Clear();
+            }
+            int id = EnvironmentId(EnvironmentTrap, __instance);
+            if (id <= 0) return;
+            bool stealable = __instance.IsCapableOfBeingStolenFrom;
+            bool prev;
+            if (!plugin.hostShopStealableState.TryGetValue(id, out prev)) prev = false;
+            if (prev == stealable) return;
+            plugin.hostShopStealableState[id] = stealable;
+            byte action = stealable ? ShopStealableOnTrapAction : ShopStealableOffTrapAction;
+            EnvironmentState state;
+            if (!plugin.environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = __instance.transform.position };
+                plugin.environmentStates[id] = state;
+            }
+            state.kind = EnvironmentTrap;
+            state.position = __instance.transform.position;
+            state.switchDirection = action;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            plugin.PublishEnvironmentState(state, EnvironmentTriggered, action);
+        }
+
+        private static bool TryReplayShopStealableTrapPrefix(EtgMultiplayerPlugin __instance, byte[] packet, ref bool __result)
+        {
+            if (__instance == null || !__instance.IsClient || !__instance.sessionStarted
+                || packet == null || packet.Length < EnvironmentPacketSize || packet[25] != EnvironmentTrap)
+                return true;
+            byte action = packet[EnvironmentFlipDirectionOffset];
+            if (action != ShopStealableOnTrapAction && action != ShopStealableOffTrapAction) return true;
+            int id = BitConverter.ToInt32(packet, 8);
+            Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
+            BaseShopController shop = FindShopByTrapIdOrPosition(id, position);
+            if (shop == null)
+            {
+                __result = false;
+                return false;
+            }
+            shop.SetCapableOfBeingStolenFrom(action == ShopStealableOnTrapAction, "HostShopStealSync");
+            __result = true;
+            return false;
+        }
+
+        private static void HostRadialSlowShopPostfix(PlayerItem item, byte profile, Vector2 origin, bool applied)
+        {
+            if (!applied || profile != ActiveProfileRadialControl) return;
+            RadialSlowItem control = item as RadialSlowItem;
+            if (control == null || !control.AllowStealing || StaticReferenceManager.AllShops == null) return;
+            float radius = control.EffectRadius;
+            for (int i = 0; i < StaticReferenceManager.AllShops.Count; i++)
+            {
+                BaseShopController shop = StaticReferenceManager.AllShops[i];
+                if (shop == null) continue;
+                if (Vector2.Distance(origin, shop.CenterPosition) <= radius)
+                    control.AffectShop(shop);
+            }
         }
 
         private static void ClientChaffGrenadeHitGroundPostfix(StunEnemiesInRoomItem __instance)

@@ -151,12 +151,17 @@ namespace EtgMultiplayer
             DungeonData data = dungeon != null ? dungeon.data : null;
             if (data == null) return;
             IntVector2 currentKey = player.transform.position.IntXY(VectorConversions.Floor);
-            if (IsBossRevivalSafeCell(data, currentKey) && player.CurrentRoom != null) return;
+            CoopLife life = GetCoopLife(mySlot);
+            bool ratRoomMismatch = dungeon != null && dungeon.tileIndices != null
+                && dungeon.tileIndices.tilesetId == GlobalDungeonData.ValidTilesets.RATGEON
+                && life != null && life.anchor != Vector2.zero
+                && life.anchor.GetAbsoluteRoom() != null
+                && life.anchor.GetAbsoluteRoom() != player.CurrentRoom;
+            if (!ratRoomMismatch && IsBossRevivalSafeCell(data, currentKey) && player.CurrentRoom != null) return;
 
             bool found = false;
             Vector2 safePos = Vector2.zero;
 
-            CoopLife life = GetCoopLife(mySlot);
             if (life != null && IsFinite(life.anchor.x) && IsFinite(life.anchor.y) && life.anchor != Vector2.zero)
             {
                 IntVector2 anchorKey = life.anchor.ToIntVector2(VectorConversions.Floor);

@@ -966,6 +966,37 @@ namespace EtgMultiplayer
             // own clock - see TickCoopLifecycle.
         }
 
+        private void RelocateDownedAnchorsTo(Vector2 targetPos)
+        {
+            if (IsClient || !hosting || !sessionStarted || settlementFinalized) return;
+            if (!IsFinite(targetPos.x) || !IsFinite(targetPos.y) || targetPos == Vector2.zero) return;
+            bool changed = false;
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                CoopLife life;
+                if (!coopLives.TryGetValue(slot, out life) || !life.downed
+                    || life.deaths <= 0 || life.revivedDeaths >= life.deaths
+                    || life.reason == LifeReasonMidRunWait) continue;
+                if ((life.anchor - targetPos).sqrMagnitude <= 0.01f && life.anchorFloor == hostFloorCounter) continue;
+                life.anchor = targetPos;
+                life.anchorFloor = hostFloorCounter;
+                if (++life.lifeRevision == 0u) life.lifeRevision = 1u;
+                if (slot == 0) localDownAnchor = targetPos;
+                List<int> staleRescuers = null;
+                foreach (KeyValuePair<int, RescueChannel> kv in rescueChannels)
+                {
+                    if (kv.Value.target != slot) continue;
+                    if (staleRescuers == null) staleRescuers = new List<int>();
+                    staleRescuers.Add(kv.Key);
+                }
+                if (staleRescuers != null)
+                    for (int i = 0; i < staleRescuers.Count; i++)
+                        CancelRescueChannel(staleRescuers[i], LifeReasonRescuerLost);
+                changed = true;
+            }
+            if (changed) coopLifeSendTimer = 0f;
+        }
+
         private void RestoreCoopPlayer(bool heal)
         {
             ClearBossRevival();
@@ -1680,6 +1711,10 @@ namespace EtgMultiplayer
             receivedCoopLifeRevision = revision;
             hasCoopLifeRevision = true;
             foreach (KeyValuePair<int, CoopLife> pair in incoming) coopLives[pair.Key] = pair.Value;
+            CoopLife syncedLocal;
+            if (localDowned && coopLives.TryGetValue(mySlot, out syncedLocal) && syncedLocal.downed
+                && syncedLocal.anchor != Vector2.zero)
+                localDownAnchor = syncedLocal.anchor;
             SetCoopChestMode(packet[5] == 1 && chestFloor == myFloor);
             terminalSettlementPhase = packet[7];
             if (terminalSettlementPhase == 1 && !settlementFinalized && !settlementPending
