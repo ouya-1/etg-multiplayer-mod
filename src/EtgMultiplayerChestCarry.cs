@@ -103,6 +103,7 @@ namespace EtgMultiplayer
             public int slot;
             public bool doubleTeleporters;
             public int floorReceived;
+            public bool awaitingReconnectRebind;
             public ChestTeleporterItem localItem;
             public readonly List<ChestCarryWire.Record> records = new List<ChestCarryWire.Record>();
             public readonly List<CachedChestData> localData = new List<CachedChestData>();
@@ -252,9 +253,14 @@ namespace EtgMultiplayer
             bool doubleTeleporters = LocalHasDoubleTeleporters(item.LastOwner);
             if (IsClient)
             {
-                // 缓存的箱子本身没丢（`m_chestos` 还在），只是这次重放被掐掉了 —— 于是**重新宣告一次**，
-                // 让主机在下一层给落点。这就是设计包 §6.6 里"重连/续局漏了接管"那条的正面堵法。
-                AnnounceChestCarry(item, chestCarryScratch, doubleTeleporters);
+                // 缓存的箱子本身没丢（`m_chestos` 还在），逐箱单条宣告以保持与初始登记粒度一致。
+                List<CachedChestData> single = new List<CachedChestData>(1);
+                for (int i = 0; i < chestCarryScratch.Count; i++)
+                {
+                    single.Clear();
+                    single.Add(chestCarryScratch[i]);
+                    AnnounceChestCarry(item, single, doubleTeleporters);
+                }
                 chestCarryReannounceAt = Time.unscaledTime + ChestCarryReannounceDelay;
                 chestCarryReannouncePending = true;
             }
@@ -481,7 +487,14 @@ namespace EtgMultiplayer
                     chestCarryScratch.Add(chestos[k]);
                 }
                 if (chestCarryScratch.Count == 0) continue;
-                AnnounceChestCarry(items[i], chestCarryScratch, LocalHasDoubleTeleporters(player));
+                bool doubleTeleporters = LocalHasDoubleTeleporters(player);
+                List<CachedChestData> single = new List<CachedChestData>(1);
+                for (int k = 0; k < chestCarryScratch.Count; k++)
+                {
+                    single.Clear();
+                    single.Add(chestCarryScratch[k]);
+                    AnnounceChestCarry(items[i], single, doubleTeleporters);
+                }
             }
         }
 
@@ -706,6 +719,19 @@ namespace EtgMultiplayer
             HostChestCarry duplicateCarry = FindDuplicateUnresolvedChestCarry(slot, records);
             if (duplicateCarry != null)
             {
+                duplicateCarry.awaitingReconnectRebind = false;
+                if (duplicateCarry.token != token)
+                {
+                    long oldKey = duplicateCarry.key;
+                    long newKey = ChestCarryKey(slot, token);
+                    hostChestCarries.Remove(oldKey);
+                    duplicateCarry.token = token;
+                    duplicateCarry.key = newKey;
+                    hostChestCarries[newKey] = duplicateCarry;
+                    int orderIndex = hostChestCarryOrder.IndexOf(oldKey);
+                    if (orderIndex >= 0) hostChestCarryOrder[orderIndex] = newKey;
+                    else hostChestCarryOrder.Add(newKey);
+                }
                 chestCarryDuplicates++;
                 SendChestCarryAck(connection.handle, token, ChestCarryWire.AckDuplicate, ChestCarryWire.ReasonNone,
                     duplicateCarry.records);
@@ -769,6 +795,14 @@ namespace EtgMultiplayer
                     { return ChestCarrryQualityName(r.quality) + "/" + r.flags; }).ToArray()) + "]");
         }
 
+        private void MarkHostChestCarriesAwaitingRebind(int slot)
+        {
+            if (slot <= 0) return;
+            foreach (HostChestCarry carry in hostChestCarries.Values)
+                if (carry != null && carry.slot == slot)
+                    carry.awaitingReconnectRebind = true;
+        }
+
         private HostChestCarry FindDuplicateUnresolvedChestCarry(int slot, List<ChestCarryWire.Record> records)
         {
             if (records == null || records.Count == 0) return null;
@@ -783,7 +817,15 @@ namespace EtgMultiplayer
                     ChestCarryWire.Record a = candidate.records[i];
                     ChestCarryWire.Record b = records[i];
                     if (a.quality != b.quality || a.flags != b.flags) { matched = false; break; }
-                    if (b.sourceId != 0 && (a.sourceId != b.sourceId || a.sourceFloor != b.sourceFloor))
+                    if (b.sourceId != 0)
+                    {
+                        if (a.sourceId != b.sourceId || a.sourceFloor != b.sourceFloor)
+                        {
+                            matched = false;
+                            break;
+                        }
+                    }
+                    else if (!candidate.awaitingReconnectRebind)
                     {
                         matched = false;
                         break;

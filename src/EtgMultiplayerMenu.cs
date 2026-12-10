@@ -382,6 +382,7 @@ namespace EtgMultiplayer
             }
             if (leavingSession) return;
             leavingSession = true;
+            bool deferredTeardown = false;
             try
             {
                 if (!FlushRecoveryWrites(true, true))
@@ -397,18 +398,12 @@ namespace EtgMultiplayer
                 {
                     byte[] leave = BuildPacket(MsgLeaveSession, 0, Vector3.zero);
                     foreach (Peer peer in peers.Values)
-                        if (peer.assignedSlot > 0 && peer.handle.IsValid) SendTo(leave, peer.handle);
+                        if (peer.assignedSlot > 0 && peer.handle.IsValid)
+                            for (int attempt = 0; attempt < NativeLeaveSendCount; attempt++)
+                                SendTo(leave, peer.handle);
                 }
                 else if (IsClient && HasManualPeer)
                 {
-                    // §4.2 实跑缺口（2026-09-22 run=20260922-151843-947 定位）：客户端从暂停菜单
-                    // 保存退出时，下面的 `ResetLocalSessionState` 会在**同一次点击**里把会话态清掉，
-                    // `TickNativeSessionExit` 的 `IsReturningToBreach` 检测随即被守卫饿死 ⇒ 主机
-                    // 永远收不到 leave，只能走 8s `PeerTimeout` 的**断线保留**（P5-29：座位不释放、
-                    // 参与者留账）⇒ 其余三人被"全员在场"的出口闸门卡住，正是 M4/Q1 修过的软锁形状。
-                    // 修法与检测路径同一语义：复位**之前**三连发 leave（M4：抵单发丢包；丢全了
-                    // `PeerTimeout` 仍兜底）；此时 `localSessionLeftNatively` 尚未置位，`SendTo`
-                    // 这个唯一上行收口不会拦它。主机侧 `HandlePeerLeaveRequest` 对重发幂等。
                     byte[] clientLeave = BuildPacket(MsgLeaveSession, 0, Vector3.zero);
                     for (int attempt = 0; attempt < NativeLeaveSendCount; attempt++)
                         SendTo(clientLeave, manualPeer);
@@ -417,38 +412,74 @@ namespace EtgMultiplayer
                 }
                 bool clearRunMidGameSave = sessionStarted || settlementPending || settlementFinalized
                     || myFloor > 0 || hostFloorCounter > 0;
-                ReleaseRecoveryProtection();
-                // R13（计划 16.3）：退出联机时把 Steam lobby 与 P2P 一起放掉（幂等），
-                // 但**不**碰游戏自己的 Steam runtime。
-                ResetSequentialPastQueue();
-                ResetLocalSessionState();
-                if (clearRunMidGameSave)
+                bool useSteamFlushDelay = SteamHasLobby
+                    || activeTransportKind == TransportKind.Steam
+                    || activeTransportKind == TransportKind.Hybrid;
+                if (useSteamFlushDelay && isActiveAndEnabled)
                 {
-                    try
-                    {
-                        SaveManager.DeleteCurrentSlotMidGameSave();
-                        LogBoth("Deleted multiplayer mid-game save on session exit.");
-                    }
-                    catch (Exception saveError)
-                    {
-                        LogBoth("Failed to delete multiplayer mid-game save: " + saveError.Message);
-                    }
+                    localSessionLeftNatively = true;
+                    if (steamSocketsTransport != null)
+                        try { steamSocketsTransport.FlushFrame(); } catch { }
+                    deferredTeardown = true;
+                    StartCoroutine(FinishLeaveMultiplayerAfterFlushCR(clearRunMidGameSave));
+                    return;
                 }
-                SteamSessionTeardown("leave-multiplayer");
-                linkError = "";
-                if (GameManager.HasInstance)
-                {
-                    GameManager gm = GameManager.Instance;
-                    if (gm.IsPaused) gm.ForceUnpause();
-                    // LoadMainMenu lands on the native main menu (where the
-                    // multiplayer entry button lives) and sets
-                    // Foyer.DoMainMenu, so the reopen tick can show the
-                    // choose view right after.
-                    gm.LoadMainMenu();
-                }
+                FinishLeaveMultiplayerTeardown(clearRunMidGameSave);
             }
             catch (Exception e) { LogBoth("Leave multiplayer cleanup failed: " + e); }
-            finally { leavingSession = false; }
+            finally { if (!deferredTeardown) leavingSession = false; }
+        }
+
+        private System.Collections.IEnumerator FinishLeaveMultiplayerAfterFlushCR(bool clearRunMidGameSave)
+        {
+            try
+            {
+                float until = Time.realtimeSinceStartup + 0.15f;
+                while (Time.realtimeSinceStartup < until)
+                {
+                    if (steamSocketsTransport != null)
+                        try { steamSocketsTransport.FlushFrame(); } catch { }
+                    yield return null;
+                }
+                FinishLeaveMultiplayerTeardown(clearRunMidGameSave);
+            }
+            finally
+            {
+                leavingSession = false;
+            }
+        }
+
+        private void FinishLeaveMultiplayerTeardown(bool clearRunMidGameSave)
+        {
+            ReleaseRecoveryProtection();
+            // R13（计划 16.3）：退出联机时把 Steam lobby 与 P2P 一起放掉（幂等），
+            // 但**不**碰游戏自己的 Steam runtime。
+            ResetSequentialPastQueue();
+            ResetLocalSessionState();
+            if (clearRunMidGameSave)
+            {
+                try
+                {
+                    SaveManager.DeleteCurrentSlotMidGameSave();
+                    LogBoth("Deleted multiplayer mid-game save on session exit.");
+                }
+                catch (Exception saveError)
+                {
+                    LogBoth("Failed to delete multiplayer mid-game save: " + saveError.Message);
+                }
+            }
+            SteamSessionTeardown("leave-multiplayer");
+            linkError = "";
+            if (GameManager.HasInstance)
+            {
+                GameManager gm = GameManager.Instance;
+                if (gm.IsPaused) gm.ForceUnpause();
+                // LoadMainMenu lands on the native main menu (where the
+                // multiplayer entry button lives) and sets
+                // Foyer.DoMainMenu, so the reopen tick can show the
+                // choose view right after.
+                gm.LoadMainMenu();
+            }
         }
 
         public static void NetworkMenuLayoutPostfix(MainMenuFoyerController __instance)

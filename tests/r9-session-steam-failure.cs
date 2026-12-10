@@ -10,6 +10,11 @@ public sealed class GameManager
     public void LoadMainMenu() { }
 }
 
+public static class SaveManager
+{
+    public static void DeleteCurrentSlotMidGameSave() { }
+}
+
 namespace UnityEngine
 {
     public static class Time { public static float realtimeSinceStartup, unscaledTime; }

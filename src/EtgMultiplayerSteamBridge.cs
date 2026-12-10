@@ -642,7 +642,41 @@ namespace EtgMultiplayer
                 // 闩锁必须**先**置位：Leave/Uninstall 会让本帧后续的自动安装检查重新触发，
                 // 不先挡住就会立刻重装、重装后又泵出同一个故障，形成抖动循环。
                 steamSocketsFaulted = true;
+                bool hadLobby = steamLobby != null;
                 LeaveSteamLobby("sockets-pump-failed");
+                if (!hadLobby && (!hosting || activeTransportKind != TransportKind.Hybrid)
+                    && (IsClient || hosting || sessionStarted))
+                {
+                    bool wasInRunFallback = sessionStarted;
+                    ReleaseRecoveryProtection();
+                    ResetLocalSessionState();
+                    if (wasInRunFallback)
+                    {
+                        try { SaveManager.DeleteCurrentSlotMidGameSave(); }
+                        catch (Exception saveError) { LogBoth("Failed to delete multiplayer mid-game save: " + saveError.Message); }
+                    }
+                    if (udpTransport != null)
+                    {
+                        stateCoalescer.Clear();
+                        activeTransport = udpTransport;
+                        activeTransportKind = TransportKind.Udp;
+                        hybridHostTransport = null;
+                    }
+                    linkError = MenuText("Steam network connection failed; returned to main menu.",
+                        "Steam 网络连接失败，已返回主菜单。");
+                    if (wasInRunFallback && GameManager.HasInstance && GameManager.Instance != null
+                        && !GameManager.Instance.IsFoyer)
+                    {
+                        if (GameManager.Instance.IsLoadingLevel)
+                            pendingSteamRemovedReturnToMenu = true;
+                        else
+                        {
+                            if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
+                            GameManager.Instance.LoadMainMenu();
+                            reopenNetworkMenuAfterLeave = true;
+                        }
+                    }
+                }
                 UninstallSteamBridge();
                 steamError = error;
                 SetSteamEvent("sockets-pump-failed");
@@ -1980,12 +2014,13 @@ namespace EtgMultiplayer
                 catch (Exception) { } // Removing display data must never prevent LeaveLobby.
             }
             // 计划 7.4 第 7 步：清理逐步隔离——前一步抛异常不允许跳过后面的清理。
+            // 先关传输会话再退 Steam Lobby，减少对端先收到 LobbyChatUpdate_t 拒收尾包的竞态。
+            try { CloseSteamTransportSessions(); }
+            catch (Exception error) { steamError = error.Message; }
             try
             {
                 if (steamLobbyId.m_SteamID != 0UL) SteamMatchmaking.LeaveLobby(steamLobbyId);
             }
-            catch (Exception error) { steamError = error.Message; }
-            try { CloseSteamTransportSessions(); }
             catch (Exception error) { steamError = error.Message; }
             steamLeaves++;
             steamLobbyId = default(CSteamID);
@@ -1995,13 +2030,25 @@ namespace EtgMultiplayer
             bool exhausted = !hosting
                 && (reason == "reconnect-exhausted" || reason == "membership-recovery-exhausted")
                 && (IsClient || sessionStarted);
+            bool socketsFatal = reason == "sockets-pump-failed"
+                && (!hosting || activeTransportKind != TransportKind.Hybrid)
+                && (IsClient || hosting || sessionStarted);
+            bool fatalTerminate = exhausted || socketsFatal;
             bool wasInRun = sessionStarted;
-            if (exhausted)
+            if (fatalTerminate)
             {
                 ReleaseRecoveryProtection();
                 ResetLocalSessionState();
-                linkError = MenuText("Steam reconnect failed; returned to main menu.",
-                    "Steam 重连失败，已返回主菜单。");
+                if (wasInRun)
+                {
+                    try { SaveManager.DeleteCurrentSlotMidGameSave(); }
+                    catch (Exception saveError) { LogBoth("Failed to delete multiplayer mid-game save: " + saveError.Message); }
+                }
+                linkError = socketsFatal
+                    ? MenuText("Steam network connection failed; returned to main menu.",
+                        "Steam 网络连接失败，已返回主菜单。")
+                    : MenuText("Steam reconnect failed; returned to main menu.",
+                        "Steam 重连失败，已返回主菜单。");
             }
             // 一局结束（或从未开局）时把通道选择还给默认的 UDP：否则下一次 IP 联机会
             // 仍然指着已经关闭的 Steam 通道，表现为"端口明明在却连不上"。
@@ -2020,7 +2067,7 @@ namespace EtgMultiplayer
                 activeTransportKind = TransportKind.Udp;
                 hybridHostTransport = null;
             }
-            if (exhausted)
+            if (fatalTerminate)
             {
                 SetSteamNotice(linkError, 8f);
                 if (wasInRun && GameManager.HasInstance && GameManager.Instance != null

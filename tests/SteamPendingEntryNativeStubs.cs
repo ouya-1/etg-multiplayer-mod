@@ -18,6 +18,15 @@ namespace Steamworks
         { if (!joinable) closed++; return true; }
     }
     public enum EFriendRelationship { k_EFriendRelationshipFriend }
+}
+
+public static class SaveManager
+{
+    public static void DeleteCurrentSlotMidGameSave() { }
+}
+
+namespace Steamworks
+{
     public static class SteamFriends
     {
         public static EFriendRelationship GetFriendRelationship(CSteamID identity)

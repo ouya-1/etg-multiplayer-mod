@@ -586,6 +586,7 @@ namespace EtgMultiplayer
                 peer.drillRoomReplayStarted = false;
                 peer.loadedFloor = 0;
                 peer.floorReplayedFloor = 0;
+                if (assignedSlot > 0) MarkHostChestCarriesAwaitingRebind(assignedSlot);
             }
             peer.assignedSlot = assignedSlot;
             peer.contentVerified = true;
