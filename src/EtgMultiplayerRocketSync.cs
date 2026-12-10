@@ -453,24 +453,64 @@ namespace EtgMultiplayer
         private tk2dSprite AcquireTeammateShotVisual(tk2dBaseSprite source, string name)
         {
             if (source == null) return null;
+            UnityEngine.SceneManagement.Scene activeScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
             while (teammateShotVisualPool.Count > 0)
             {
                 tk2dSprite pooled = teammateShotVisualPool.Pop();
-                if (pooled == null || pooled.gameObject == null) continue;
+                if (pooled == null || pooled.gameObject == null || pooled.renderer == null
+                    || pooled.GetComponent<MeshFilter>() == null
+                    || pooled.gameObject.scene != activeScene)
+                {
+                    if (pooled != null && pooled.gameObject != null)
+                        EnqueueDeferredShotDestroy(pooled.gameObject);
+                    continue;
+                }
                 GameObject go = pooled.gameObject;
                 go.name = name;
                 go.layer = source.gameObject.layer;
+                bool hadOverride = pooled.usesOverrideMaterial;
                 pooled.usesOverrideMaterial = false;
                 pooled.FlipX = false;
                 pooled.FlipY = false;
                 pooled.scale = Vector3.one;
                 go.transform.localScale = Vector3.one;
                 pooled.SetSprite(source.Collection, source.spriteId);
+                if (hadOverride && !source.usesOverrideMaterial) pooled.ForceBuild();
                 ConfigureRocketSprite(pooled, source);
+                if (pooled.renderer != null) pooled.renderer.enabled = true;
                 go.SetActive(true);
                 return pooled;
             }
             return CreateRocketSprite(source, name);
+        }
+
+        private const int NeutralShotVisualPoolCapacity = 128;
+        private readonly Stack<tk2dSprite> neutralShotVisualPool = new Stack<tk2dSprite>();
+
+        private tk2dSprite AcquireNeutralTeammateShotVisual(string name)
+        {
+            UnityEngine.SceneManagement.Scene activeScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            while (neutralShotVisualPool.Count > 0)
+            {
+                tk2dSprite pooled = neutralShotVisualPool.Pop();
+                if (pooled == null || pooled.gameObject == null || pooled.renderer == null
+                    || pooled.GetComponent<MeshFilter>() == null
+                    || pooled.gameObject.scene != activeScene)
+                {
+                    if (pooled != null && pooled.gameObject != null)
+                        EnqueueDeferredShotDestroy(pooled.gameObject);
+                    continue;
+                }
+                GameObject go = pooled.gameObject;
+                go.name = name;
+                go.transform.position = Vector3.zero;
+                go.transform.rotation = Quaternion.identity;
+                go.transform.localScale = Vector3.one;
+                pooled.renderer.enabled = true;
+                go.SetActive(true);
+                return pooled;
+            }
+            return CompatShotShell.CreateNeutral(name);
         }
 
         private void ReleaseTeammateShotVisual(PlayerShot shot)
@@ -481,6 +521,18 @@ namespace EtgMultiplayer
             tk2dSprite visual = shot.visual;
             shot.visual = null;
             if (visual == null) return;
+            if (shot.neutralVisual)
+            {
+                if (visual.gameObject != null && neutralShotVisualPool.Count < NeutralShotVisualPoolCapacity)
+                {
+                    if (visual.renderer != null) visual.renderer.enabled = false;
+                    visual.gameObject.SetActive(false);
+                    neutralShotVisualPool.Push(visual);
+                    return;
+                }
+                if (visual.gameObject != null) EnqueueDeferredShotDestroy(visual.gameObject);
+                return;
+            }
             if (!shot.neutralVisual && visual.gameObject != null
                 && teammateShotVisualPool.Count < TeammateShotVisualPoolCapacity)
             {
@@ -489,7 +541,7 @@ namespace EtgMultiplayer
                 teammateShotVisualPool.Push(visual);
                 return;
             }
-            if (visual.gameObject != null) UnityEngine.Object.Destroy(visual.gameObject);
+            if (visual.gameObject != null) EnqueueDeferredShotDestroy(visual.gameObject);
         }
 
         private void ClearTeammateShotVisualPool()
@@ -497,6 +549,11 @@ namespace EtgMultiplayer
             while (teammateShotVisualPool.Count > 0)
             {
                 tk2dSprite visual = teammateShotVisualPool.Pop();
+                if (visual != null && visual.gameObject != null) UnityEngine.Object.Destroy(visual.gameObject);
+            }
+            while (neutralShotVisualPool.Count > 0)
+            {
+                tk2dSprite visual = neutralShotVisualPool.Pop();
                 if (visual != null && visual.gameObject != null) UnityEngine.Object.Destroy(visual.gameObject);
             }
         }

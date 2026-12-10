@@ -87,6 +87,7 @@ namespace UnityEngine
         public string name = "fixture";
         public int destroys;
         public Transform transform = new Transform();
+        public void SetActive(bool value) { activeInHierarchy = value; }
         public T GetComponent<T>() where T : class { return null; }
     }
     public class Component
@@ -758,7 +759,7 @@ namespace EtgMultiplayer
                 byte[] ending = Terminal(packet, 7);
                 EtgMultiplayerPlugin receiver = Client(2);
                 Require(ReceiveEnds(receiver, ending), "end rejected");
-                Require(receiver.endedTeammateShots.Contains(PlayerShotKey(1, id)), "end not latched");
+                Require(receiver.IsTeammateShotEnded(1, id), "end not latched");
                 Require(ReceiveShots(receiver, packet), "post-end frame rejected as a whole");
                 Require(receiver.teammateShots.Count == 0, "post-end frame recreated a latched shot");
                 Require(receiver.shotEndedLatchDrops > 0, "ended latch drop not counted");
@@ -772,7 +773,7 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin receiver = Client(2);
                 Require(ReceiveEnds(receiver, ending), "first end rejected");
                 Require(ReceiveEnds(receiver, ending), "duplicate end rejected");
-                Require(receiver.endedTeammateShots.Count == 1, "duplicate end grew the latch");
+                Require(receiver.endedTeammateShotsBySlot[1].ids.Count == 1, "duplicate end grew the latch");
                 Require(receiver.teammateShots.Count == 0, "duplicate end created a visual");
             });
             Case("C2-model-safety-gate-two-consistent-samples", delegate {

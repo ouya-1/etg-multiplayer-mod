@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$ExpectRed,
     [switch]$ExpectRetirementRed,
     [switch]$NoMutation,
@@ -713,7 +713,12 @@ try {
                 # The real execution entry point touches every profile's own bookkeeping, so the state it
                 # reads is extracted too (one name per declaration line again).
                 'ActiveProfileGoopCircle', 'ActiveProfileGoopLine', 'ActiveProfileRadialControl',
-                'ActiveProfileShield', 'ActiveProfileCorpseBlast',
+                'ActiveProfileShield', 'ActiveProfileCorpseBlast', 'ActiveProfileCheeseWheel',
+                'ActiveItemRequestFlagsCheeseEnded', 'CheeseWheelLeaseSlackSeconds',
+                'CheeseWheelLease', 'PendingCheeseEatRequest', 'cheeseWheelLeases', 'pendingCheeseEatsBySlot',
+                'HandleActiveItemCheeseEndRequest', 'HandleActiveItemCheeseEndResult', 'FlushPendingCheeseEatsForSlot',
+                'RetireCheeseWheelSlot',
+                'activeItemRateKeyScratch', 'ClearActiveItemNextAllowedForSlot',
                 'activeItemGoopCircleAccepted', 'activeItemRadialControlAccepted', 'activeItemShieldAccepted',
                 'activeItemCorpseBlastAccepted', 'activeItemShieldUntil',
                 'activeItemSummonGuid', 'activeItemSummonAt', 'activeItemSummonSlot',

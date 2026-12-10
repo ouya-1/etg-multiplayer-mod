@@ -241,6 +241,9 @@ namespace EtgMultiplayer
         private readonly Dictionary<uint, PastSceneVisual> pastSceneViews = new Dictionary<uint, PastSceneVisual>();
         private readonly Dictionary<string, uint> pastSceneIds = new Dictionary<string, uint>();
         private readonly Dictionary<uint, byte[][]> pastSceneControls = new Dictionary<uint, byte[][]>();
+        private byte[][] hostSeqTransitionPackets;
+        private float hostSeqTransitionResendAt;
+        private int hostSeqTransitionToken;
         private readonly Dictionary<uint, byte[][]> pastSceneLatestStates = new Dictionary<uint, byte[][]>();
         private readonly Dictionary<uint, PastSceneSend> pastSceneSends = new Dictionary<uint, PastSceneSend>();
         private readonly Dictionary<uint, PastSceneSource> pastSceneSampleStates = new Dictionary<uint, PastSceneSource>();
@@ -851,6 +854,7 @@ namespace EtgMultiplayer
 
         partial void OnSequentialPastCreditsIntercept(ref bool intercepted, ref IEnumerator waitRoutine);
         partial void OnClientSequentialPastTransitionFrame(PastSceneWire.Frame frame);
+        partial void OnClientSeqPastOverlayFilter(byte kind, ushort pktFloor, ref bool block);
 
         public static bool PastSceneCreditsPrefix(ref IEnumerator __result)
         {
@@ -898,7 +902,7 @@ namespace EtgMultiplayer
                 while (waitStart < 15f && !TimeTubeCreditsController.IsTimeTubing)
                 {
                     if (!sessionStarted || IsClient || hostFloorCounter != floorAtStart || sessionEpoch != epochAtStart
-                        || hostSequentialPastTransitioning || hostSequentialPastQueue.Count > 0)
+                        || IsSequentialPastTransitionLocked() || HasEligibleQueuedSequentialPast())
                         yield break;
                     waitStart += Time.unscaledDeltaTime;
                     yield return null;
@@ -906,7 +910,7 @@ namespace EtgMultiplayer
                 while (TimeTubeCreditsController.IsTimeTubing)
                 {
                     if (!sessionStarted || IsClient || hostFloorCounter != floorAtStart || sessionEpoch != epochAtStart
-                        || hostSequentialPastTransitioning || hostSequentialPastQueue.Count > 0)
+                        || IsSequentialPastTransitionLocked() || HasEligibleQueuedSequentialPast())
                         yield break;
                     yield return null;
                 }
@@ -918,14 +922,14 @@ namespace EtgMultiplayer
                 {
                     if (!sessionStarted || IsClient || hostFloorCounter != floorAtStart || sessionEpoch != epochAtStart
                         || settlementPending || settlementFinalized || victorySettlementRequested
-                        || hostSequentialPastTransitioning || hostSequentialPastQueue.Count > 0)
+                        || IsSequentialPastTransitionLocked() || HasEligibleQueuedSequentialPast())
                         yield break;
                     postWait += Time.unscaledDeltaTime;
                     yield return null;
                 }
                 if (sessionStarted && !IsClient && hostFloorCounter == floorAtStart && sessionEpoch == epochAtStart
                     && !settlementPending && !settlementFinalized && !victorySettlementRequested
-                    && !hostSequentialPastTransitioning && hostSequentialPastQueue.Count == 0)
+                    && !IsSequentialPastTransitionLocked() && !HasEligibleQueuedSequentialPast())
                 {
                     LogBoth("ENDING-WATCHDOG: forcing victory settlement after Lich/Past credits completed.");
                     PublishHostVictoryOutcome();
@@ -952,6 +956,11 @@ namespace EtgMultiplayer
 
         private void PublishPastSceneSample(PastSceneWire.Frame frame, bool control)
         {
+            if (frame == null) return;
+            if (!IsClient && IsSequentialPastTransitionLocked()
+                && frame.Kind != PastSceneWire.SequentialTransition
+                && frame.Kind != PastSceneWire.Outcome)
+                return;
             PastSceneSource source;
             if (!pastSceneSampleStates.TryGetValue(frame.Id, out source))
                 pastSceneSampleStates[frame.Id] = source = new PastSceneSource();
@@ -961,6 +970,7 @@ namespace EtgMultiplayer
 
         private byte[][] PublishPastScene(PastSceneWire.Frame frame, bool control)
         {
+            if (frame == null) return null;
             if (frame.Kind == PastSceneWire.End)
             {
                 pastSceneLatestStates.Remove(frame.Id);
@@ -975,7 +985,10 @@ namespace EtgMultiplayer
                 // `pastSceneLatestStates[id]` 被下一帧覆盖之前发完。
                 pastBodyPackets += packets.Length;
             }
-            if (control) pastSceneControls[frame.Id] = packets;
+            if (frame.Kind != PastSceneWire.SequentialTransition && control)
+            {
+                pastSceneControls[frame.Id] = packets;
+            }
             if (PastSceneWire.IsControl(frame.Kind))
             {
                 foreach (byte[] packet in packets) if (BroadcastWorldPacket(packet)) pastSceneSent++;
@@ -986,6 +999,11 @@ namespace EtgMultiplayer
 
         private void PublishPastSceneRenderer(PastSceneSource source, PastSceneWire.Frame frame, float now)
         {
+            if (frame == null) return;
+            if (!IsClient && IsSequentialPastTransitionLocked()
+                && frame.Kind != PastSceneWire.SequentialTransition
+                && frame.Kind != PastSceneWire.Outcome)
+                return;
             if (!(source.IsRogueBeam ? source.ShouldPublishFrame(frame, now) : source.ShouldPublishSample(frame, now))) return;
             if (!source.LastPublishWasRefresh || source.CachedPackets == null)
             {
@@ -1125,6 +1143,7 @@ namespace EtgMultiplayer
                     }
                 }
             }
+            if (!IsClient && IsSequentialPastTransitionLocked()) return;
             if (!pastSceneActive) return;
             RefreshPastSceneRoots(Time.unscaledTime);
             if (Time.unscaledTime >= pastSceneDiagAt)
@@ -1149,15 +1168,13 @@ namespace EtgMultiplayer
                 // （Pilot Past 不碰 EndTimesNebulaController）。剩下的候选需要读数区分：
                 // 场景里到底有没有那块背景、Pixelator 的背景相关开关两端是否一致。
                 Pixelator pix = Pixelator.HasInstance ? Pixelator.Instance : null;
-                Camera[] cameras = UnityEngine.Object.FindObjectsOfType<Camera>();
-                int bgCameras = 0;
-                foreach (Camera c in cameras) if (c != null && c.depth < 0f) bgCameras++;
+                int camCount = Camera.allCamerasCount;
                 LogBoth("PAST-BG-DIAG client=" + (IsClient ? 1 : 0)
                     + " gbuffer=" + (pix != null && pix.DoRenderGBuffer ? 1 : 0)
                     + " finalNonFaded=" + (pix != null && pix.DoFinalNonFadedLayer ? 1 : 0)
                     + " occlusion=" + (pix != null && pix.DoOcclusionLayer ? 1 : 0)
                     + " additionalBG=" + (pix != null && pix.AdditionalBGCamera != null ? 1 : 0)
-                    + " cameras=" + cameras.Length + " negDepthCameras=" + bgCameras
+                    + " cameras=" + camCount
                     + " fade=" + (pix != null ? pix.fade.ToString("F2") : "?")
                     + " fadeColor=" + (pix != null ? pix.FadeColor.ToString() : "?"));
                 // #619：`Quad` 是 fs_pilot 的星空背景（bundle 直读：material=`starnest_test`、
@@ -1167,16 +1184,17 @@ namespace EtgMultiplayer
                 if (IsClient)
                 {
                     int quadLocal = 0, quadOff = 0;
-                    string names = "";
+                    System.Text.StringBuilder namesBuilder = new System.Text.StringBuilder();
                     foreach (KeyValuePair<string, Renderer> entry in localPastSceneSources)
                     {
-                        names += " [" + entry.Key + "]=" + (entry.Value != null && entry.Value.enabled ? 1 : 0);
+                        namesBuilder.Append(" [").Append(entry.Key).Append("]=")
+                            .Append(entry.Value != null && entry.Value.enabled ? '1' : '0');
                         if (entry.Key.IndexOf("/Quad", StringComparison.Ordinal) < 0) continue;
                         quadLocal++;
                         if (entry.Value != null && !entry.Value.enabled) quadOff++;
                     }
                     LogStatusSample(ref pastSceneQuadLog, "PAST-QUAD-DIAG local=" + quadLocal + " disabled=" + quadOff
-                        + " tracked=" + localPastSceneSources.Count + " names=" + names, Time.unscaledTime, quadLocal == quadOff);
+                        + " tracked=" + localPastSceneSources.Count + " names=" + namesBuilder.ToString(), Time.unscaledTime, quadLocal == quadOff);
                 }
                 else
                 {
@@ -1584,9 +1602,19 @@ namespace EtgMultiplayer
 
         private void HandlePastScene(byte[] packet)
         {
-            if (!IsClient || BitConverter.ToUInt16(packet, 16) != myFloor) return;
+            if (!IsClient) return;
+            byte kind = packet[5];
+            ushort pktFloor = BitConverter.ToUInt16(packet, 16);
+            // SequentialTransition(20) 必须允许跨楼层送达（防乱序/切层瞬间的 floor 差丢包）
+            if (kind != PastSceneWire.SequentialTransition && pktFloor != myFloor) return;
+            if (kind != PastSceneWire.SequentialTransition && kind != PastSceneWire.Outcome)
+            {
+                bool blockOverlay = false;
+                OnClientSeqPastOverlayFilter(kind, pktFloor, ref blockOverlay);
+                if (blockOverlay) return;
+            }
             bool reapply = false;
-            if (packet[5] == PastSceneWire.Mesh || packet[5] == PastSceneWire.Particles)
+            if (kind == PastSceneWire.Mesh || kind == PastSceneWire.Particles)
             {
                 uint id = BitConverter.ToUInt32(packet, 12);
                 PastSceneVisual view;
@@ -2364,6 +2392,9 @@ namespace EtgMultiplayer
 
         private void ClearPastScene()
         {
+            bool preserveOpaqueSeqPast = IsClient
+                && seqPastOverlayPhase == SeqPastOverlayPhase.Opaque
+                && !settlementPending && !settlementFinalized && sessionStarted;
             ClearClientPilotPastPlay();
             ApplyArkSceneFollowers(false);
             if (arkSceneDungeon != null)
@@ -2419,7 +2450,7 @@ namespace EtgMultiplayer
                 }
                 Shader.SetGlobalFloat("_Tubiness", pastSceneSavedTubiness);
                 if (pastSceneBloom != null) pastSceneBloom.bloomIntensity = pastSceneSavedBloom;
-                if (Pixelator.HasInstance)
+                if (Pixelator.HasInstance && !preserveOpaqueSeqPast)
                 {
                     Pixelator.Instance.fade = pastSceneSavedFade; Pixelator.Instance.FadeColor = pastSceneSavedFadeColor;
                     Pixelator.Instance.AdditionalCoreStackRenderPass = pastSceneSavedCorePass;
@@ -2459,8 +2490,11 @@ namespace EtgMultiplayer
             if (clientPastTerminator != null) UnityEngine.Object.Destroy(clientPastTerminator.gameObject);
             foreach (dfPanel panel in clientPastCompletePanels.Values) if (panel != null) UnityEngine.Object.Destroy(panel.gameObject);
             clientPastCompletePanels.Clear(); hostPastCompletePanel = null; hostPastCompletePanelSource = null;
-            foreach (KeyValuePair<Renderer, bool> entry in localArkSceneRenderers)
-                if (entry.Key != null) entry.Key.enabled = entry.Value;
+            if (!preserveOpaqueSeqPast)
+            {
+                foreach (KeyValuePair<Renderer, bool> entry in localArkSceneRenderers)
+                    if (entry.Key != null) entry.Key.enabled = entry.Value;
+            }
             foreach (KeyValuePair<PlayerController, bool> entry in localArkScenePlayers)
                 if (entry.Key != null)
                 {
@@ -2476,7 +2510,7 @@ namespace EtgMultiplayer
             pastSceneSends.Clear(); pastSceneLatestStates.Clear(); pastSceneEndedViews.Clear();
             pastSceneSampleStates.Clear();
             pastSceneVfxPrefabs.Clear(); pastSceneTextures.Clear(); pastSceneTextAnchors.Clear(); hostPastSceneTextIds.Clear();
-            pastSceneCollections.Clear(); PastSceneVisual.ClearShaderCache();
+            pastSceneCollections.Clear();
             hostPastSceneTexts.Clear(); pastSceneShownTexts.Clear(); pastSceneDeferredTargets.Clear();
             pastSceneCameras.Clear(); pastScenePasses.Clear(); pastSceneAssembler.Clear();
             pastSceneTunnels.Clear(); pastSceneTunnelTemplate = null; pastSceneTunnelContainer = null;
@@ -2486,8 +2520,11 @@ namespace EtgMultiplayer
             hostPastTerminator = null; clientPastTerminator = null; pastClockDistortion = null; pastClockDesaturation = null;
             pastSceneRemovedScratch.Clear();
             pastSceneRootScans.Clear(); pastScenePrunedRoots.Clear(); pastScenePrunedControllers.Clear(); pastSceneSendIds.Clear();
+            if (!preserveOpaqueSeqPast)
+                localArkSceneRenderers.Clear();
+            localArkScenePlayers.Clear();
             pastSceneNextId = 32; pastSceneSequence = 0; pastSceneSampleAt = 0f; pastSceneControlAt = 0f; pastSceneDiscoverAt = 0f;
-            pastSceneHostScanAt = 0f; pastSceneDiagAt = 0f;
+            pastSceneHostScanAt = 0f; pastSceneDiagAt = Time.unscaledTime + 5f;
             pastSceneControllerScanAt = 0f; pastSceneClientFogAt = 0f; pastSceneHostInitialScanComplete = false;
             pastSceneQuadLog = default(StatusLogSample);
             pastSceneHostScanStage = 0; pastSceneDiscoverStage = 0;

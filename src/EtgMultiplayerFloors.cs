@@ -1218,7 +1218,7 @@ namespace EtgMultiplayer
                 ResetRemotePoseState("floor-descriptor-epoch");
                 ResetCombatSession();
                 ResetFloorDescriptors();
-                ResetSequentialPastQueue();
+                ResetSequentialPastQueue(true);
                 sessionEpoch = floor.epoch;
                 sessionStarted = true;
                 if (floor.restart)
@@ -1262,22 +1262,11 @@ namespace EtgMultiplayer
             BeginClientFloorTiming(floor);
             if (lobbyFirstLoad)
             {
-                if (mySlot > 0 && (floor.lobbyMembers & (1 << mySlot)) == 0)
-                {
-                    lobbyLoadMembers = 0;
-                    lobbyGameplayBegun = true;
-                    lobbyGameplayBeginSeen = true;
-                    ReleaseLobbyLoadInput();
-                    LogBoth("MIDRUN-FLOOR1-BARRIER-BYPASS slot=" + mySlot + " lobbyMembers=" + floor.lobbyMembers);
-                }
-                else
-                {
-                    lobbyLoadMembers = floor.lobbyMembers;
-                    lobbyGameplayBegun = false;
-                    lobbyGameplayBeginSeen = false;
-                    lobbyLoadDeadline = Time.unscaledTime + 120f;
-                    lobbyLoadStartedAt = Time.unscaledTime;
-                }
+                lobbyLoadMembers = floor.lobbyMembers;
+                lobbyGameplayBegun = false;
+                lobbyGameplayBeginSeen = mySlot > 0 && (floor.lobbyMembers & (1 << mySlot)) == 0;
+                lobbyLoadDeadline = Time.unscaledTime + 120f;
+                lobbyLoadStartedAt = Time.unscaledTime;
             }
             else if (floor.generation > 1 && lobbyLoadMembers != 0 && !lobbyGameplayBegun)
             {
@@ -1475,12 +1464,9 @@ namespace EtgMultiplayer
                 || lobbyLoadMembers == 0) return;
             if (IsClient && !lobbyGameplayBegun && mySlot > 0 && (lobbyLoadMembers & (1 << mySlot)) == 0)
             {
-                lobbyLoadMembers = 0;
-                lobbyGameplayBegun = true;
+                // Mid-run joiner on floor 1: do not wait for historical MsgLobbyGameplayBegin,
+                // but still wait for full ExplicitFloorRecoveryReady before unlocking.
                 lobbyGameplayBeginSeen = true;
-                ReleaseLobbyLoadInput();
-                LogBoth("MIDRUN-FLOOR1-BARRIER-BYPASS slot=" + mySlot + " via=tick");
-                return;
             }
             if (!lobbyGameplayBegun) HoldLobbyLoadInput();
             if (IsClient)
@@ -1592,6 +1578,7 @@ namespace EtgMultiplayer
 
         private void DrawLobbyLoadNotice()
         {
+            if (seqPastOverlayPhase == SeqPastOverlayPhase.Opaque && !settlementVisible) return;
             if (!sessionStarted || lobbyLoadMembers == 0 || lobbyGameplayBegun
                 || currentFloorDescriptor == null || currentFloorDescriptor.generation != 1) return;
             string text;
@@ -1695,6 +1682,7 @@ namespace EtgMultiplayer
         // 因此几条提示在任何分辨率下都不会叠在一起。样式跟随 UiSkin.DrawTip（深底金边的既有面板）。
         private void DrawClientFloorWaitNotice()
         {
+            if (seqPastOverlayPhase == SeqPastOverlayPhase.Opaque && !settlementVisible) return;
             int generation;
             if (!ClientWaitingForHostFloor(out generation))
             {
@@ -1859,12 +1847,28 @@ namespace EtgMultiplayer
                 ReleaseNetworkRestartInput();
                 LogBoth("Network restart input lock released: the descriptor's floor is in place.");
             }
+            if (seqPastInputLocked
+                && currentFloorDescriptor.generation != seqPastLockedSourceFloor
+                && FloorAlreadyStandsHere(currentFloorDescriptor))
+            {
+                bool clientSafe = !IsClient
+                    || clientLoadingFloor != null
+                    || lastFollowedFloor == currentFloorDescriptor.generation;
+                if (clientSafe)
+                {
+                    ReleaseSequentialPastInputLockOnly();
+                    LogBoth("SEQ-PAST: input lock released on target floor " + currentFloorDescriptor.generation
+                        + " (" + currentFloorDescriptor.scene + ") prior to NativeFloorReady.");
+                }
+            }
             if (!IsClient)
             {
                 if (hostFloorLoading && NativeFloorReady(currentFloorDescriptor))
                 {
                     hostFloorLoading = false;
-                    ClearSequentialPastTransitionOverlay();
+                    if (sequentialPastPhase == SequentialPastPhase.LoadingTarget)
+                        sequentialPastPhase = SequentialPastPhase.ActivePast;
+                    BeginFadeOutSequentialPastTransitionOverlay(true);
                     LogBoth("Host world ready: " + currentFloorDescriptor.generation + " " + currentFloorDescriptor.scene);
                     LogHostFloorTiming();
                 }
@@ -2146,6 +2150,7 @@ namespace EtgMultiplayer
             if (!NativeFloorReady(currentFloorDescriptor)) return;
             bool needReplay = peer.loadedFloor != hostFloorCounter || peer.floorReplayedFloor != hostFloorCounter;
             peer.loadedFloor = hostFloorCounter;
+            MarkHostCommittedRecoveryJournal(peer.participantId);
             SendHeartStorageFull();
             BeginDrillRoomReplay(peer);
             if (needReplay)

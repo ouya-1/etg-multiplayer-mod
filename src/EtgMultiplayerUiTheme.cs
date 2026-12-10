@@ -74,17 +74,30 @@ namespace EtgMultiplayer
         // + 四角黄铜铆钉。`unit` 是一个"像素"的屏幕尺寸。
         internal static void Panel(Rect rect, Color fill, Color border, float scale)
         {
+            Panel(rect, fill, border, scale, 1f);
+        }
+
+        internal static void Panel(Rect rect, Color fill, Color border, float scale, float alpha)
+        {
+            float a = Mathf.Clamp01(alpha);
+            if (a <= 0f) return;
             float unit = Mathf.Max(1f, Mathf.Round(scale));
-            Fill(new Rect(rect.x + 3f * unit, rect.y + 4f * unit, rect.width, rect.height), Shadow);
-            Fill(rect, fill);
-            Frame(rect, border, unit);
+            Color shadowCol = Shadow;
+            shadowCol.a *= a;
+            Color fillCol = fill;
+            fillCol.a *= a;
+            Color borderCol = border;
+            borderCol.a *= a;
+            Fill(new Rect(rect.x + 3f * unit, rect.y + 4f * unit, rect.width, rect.height), shadowCol);
+            Fill(rect, fillCol);
+            Frame(rect, borderCol, unit);
             Frame(new Rect(rect.x + 2f * unit, rect.y + 2f * unit, rect.width - 4f * unit, rect.height - 4f * unit),
-                WithAlpha(Backdrop, 0.55f), unit);
+                WithAlpha(Backdrop, 0.55f * a), unit);
             float rivet = 3f * unit;
-            Fill(new Rect(rect.x, rect.y, rivet, rivet), border);
-            Fill(new Rect(rect.xMax - rivet, rect.y, rivet, rivet), border);
-            Fill(new Rect(rect.x, rect.yMax - rivet, rivet, rivet), border);
-            Fill(new Rect(rect.xMax - rivet, rect.yMax - rivet, rivet, rivet), border);
+            Fill(new Rect(rect.x, rect.y, rivet, rivet), borderCol);
+            Fill(new Rect(rect.xMax - rivet, rect.y, rivet, rivet), borderCol);
+            Fill(new Rect(rect.x, rect.yMax - rivet, rivet, rivet), borderCol);
+            Fill(new Rect(rect.xMax - rivet, rect.yMax - rivet, rivet, rivet), borderCol);
         }
 
         // 竖直渐变底：用若干条横带近似（不建贴图），条数固定，开销与分辨率无关。
@@ -147,10 +160,18 @@ namespace EtgMultiplayer
         internal static void ShadowedLabel(Rect rect, string text, int pixels, Color color, TextAnchor anchor,
             bool bold, float scale)
         {
+            ShadowedLabel(rect, text, pixels, color, anchor, bold, scale, 1f);
+        }
+
+        internal static void ShadowedLabel(Rect rect, string text, int pixels, Color color, TextAnchor anchor,
+            bool bold, float scale, float alpha)
+        {
+            float a = Mathf.Clamp01(alpha);
+            if (a <= 0f) return;
             float unit = Mathf.Max(1f, Mathf.Round(scale));
             Label(new Rect(rect.x + unit, rect.y + unit, rect.width, rect.height), text, pixels,
-                WithAlpha(Backdrop, 0.9f), anchor, bold);
-            Label(rect, text, pixels, color, anchor, bold);
+                WithAlpha(Backdrop, 0.9f * a), anchor, bold);
+            Label(rect, text, pixels, WithAlpha(color, color.a * a), anchor, bold);
         }
 
         // 小标签（"P1"、"你"、"离线"）：实心底 + 居中粗体字。

@@ -31,11 +31,49 @@ namespace EtgMultiplayer
                 && player.healthHaver != null && !player.healthHaver.IsDead;
         }
 
-        private void UpdateReplicaRollCollision(SpeculativeRigidbody body)
+        private bool LocalCheeseWheelCollisionActive(PlayerController player)
         {
+            if (!IsClient || !sessionStarted || settlementPending || settlementFinalized
+                || CheckpointLocalBlocked || localDowned || player == null
+                || player.IsGhost || player.IsFalling
+                || player.healthHaver == null || player.healthHaver.IsDead)
+                return false;
+            if (cheeseSource != null && cheeseOwner == player) return true;
+            if (activeItemLocalCheeses.Count > 0 && player.activeItems != null)
+            {
+                for (int i = 0; i < player.activeItems.Count; i++)
+                {
+                    CheeseWheelItem cw = player.activeItems[i] as CheeseWheelItem;
+                    if (cw != null && cw.IsCurrentlyActive) return true;
+                }
+            }
+            return false;
+        }
+
+        private bool ReplicaContactGateActive(PlayerController player)
+        {
+            return LocalRollDamageActive(player) || LocalCheeseWheelCollisionActive(player);
+        }
+
+        private void SyncReplicaContactGateForBody(SpeculativeRigidbody body)
+        {
+            if (body == null) return;
             PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            if (LocalRollDamageActive(player)) body.RemoveCollisionLayerIgnoreOverride(ReplicaPlayerBodyIgnoreMask);
+            if (ReplicaContactGateActive(player)) body.RemoveCollisionLayerIgnoreOverride(ReplicaPlayerBodyIgnoreMask);
             else body.AddCollisionLayerIgnoreOverride(ReplicaPlayerBodyIgnoreMask);
+        }
+
+        private void RefreshReplicaContactGateNow(bool forceRefresh = false)
+        {
+            PlayerController player = GameManager.HasInstance && GameManager.Instance != null
+                ? GameManager.Instance.PrimaryPlayer : null;
+            bool active = ReplicaContactGateActive(player);
+            if (!forceRefresh && active == replicaRollCollisionActive) return;
+            replicaRollCollisionActive = active;
+            foreach (EnemyState enemy in enemyStates.Values)
+                if (enemy.floor == myFloor && enemy.actor != null && enemy.actor.specRigidbody != null)
+                    SyncReplicaContactGateForBody(enemy.actor.specRigidbody);
+            RefreshReplicaPartContactGates();
         }
 
         public static void RollDamagePlayerUpdatePostfix(PlayerController __instance)
@@ -43,12 +81,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.IsClient || !plugin.sessionStarted
                 || __instance != GameManager.Instance.PrimaryPlayer) return;
-            bool active = plugin.LocalRollDamageActive(__instance);
-            if (active == plugin.replicaRollCollisionActive) return;
-            plugin.replicaRollCollisionActive = active;
-            foreach (EnemyState enemy in plugin.enemyStates.Values)
-                if (enemy.floor == plugin.myFloor && enemy.actor != null && enemy.actor.specRigidbody != null)
-                    plugin.UpdateReplicaRollCollision(enemy.actor.specRigidbody);
+            plugin.RefreshReplicaContactGateNow();
         }
 
         public static bool RollDamageCollisionPrefix(PlayerController __instance, SpeculativeRigidbody __2)
