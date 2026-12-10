@@ -644,36 +644,41 @@ namespace EtgMultiplayer
                 steamSocketsFaulted = true;
                 bool hadLobby = steamLobby != null;
                 LeaveSteamLobby("sockets-pump-failed");
-                if (!hadLobby && (!hosting || activeTransportKind != TransportKind.Hybrid)
-                    && (IsClient || hosting || sessionStarted))
+                if (!hadLobby)
                 {
-                    bool wasInRunFallback = sessionStarted;
-                    ReleaseRecoveryProtection();
-                    ResetLocalSessionState();
-                    if (wasInRunFallback)
+                    try { ClearSteamParticipantBindings(); } catch { }
+                    try { CloseSteamTransportSessions(); } catch { }
+                    if (activeTransportKind == TransportKind.Steam && (IsClient || hosting || sessionStarted))
                     {
-                        try { SaveManager.DeleteCurrentSlotMidGameSave(); }
-                        catch (Exception saveError) { LogBoth("Failed to delete multiplayer mid-game save: " + saveError.Message); }
-                    }
-                    if (udpTransport != null)
-                    {
-                        stateCoalescer.Clear();
-                        activeTransport = udpTransport;
-                        activeTransportKind = TransportKind.Udp;
-                        hybridHostTransport = null;
-                    }
-                    linkError = MenuText("Steam network connection failed; returned to main menu.",
-                        "Steam 网络连接失败，已返回主菜单。");
-                    if (wasInRunFallback && GameManager.HasInstance && GameManager.Instance != null
-                        && !GameManager.Instance.IsFoyer)
-                    {
-                        if (GameManager.Instance.IsLoadingLevel)
-                            pendingSteamRemovedReturnToMenu = true;
-                        else
+                        bool wasInRunFallback = sessionStarted;
+                        ReleaseRecoveryProtection();
+                        ResetLocalSessionState();
+                        if (wasInRunFallback)
                         {
-                            if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
-                            GameManager.Instance.LoadMainMenu();
-                            reopenNetworkMenuAfterLeave = true;
+                            try { SaveManager.DeleteCurrentSlotMidGameSave(); }
+                            catch (Exception saveError) { LogBoth("Failed to delete multiplayer mid-game save: " + saveError.Message); }
+                        }
+                        if (udpTransport != null && !listenFailed)
+                        {
+                            stateCoalescer.Clear();
+                            activeTransport = udpTransport;
+                            activeTransportKind = TransportKind.Udp;
+                            hybridHostTransport = null;
+                        }
+                        linkError = MenuText("Steam network connection failed; returned to main menu.",
+                            "Steam 网络连接失败，已返回主菜单。");
+                        SetSteamNotice(linkError, 8f);
+                        if (!leavingSession && wasInRunFallback && GameManager.HasInstance && GameManager.Instance != null
+                            && !GameManager.Instance.IsFoyer)
+                        {
+                            if (GameManager.Instance.IsLoadingLevel)
+                                pendingSteamRemovedReturnToMenu = true;
+                            else
+                            {
+                                if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
+                                GameManager.Instance.LoadMainMenu();
+                                reopenNetworkMenuAfterLeave = true;
+                            }
                         }
                     }
                 }
@@ -1648,6 +1653,7 @@ namespace EtgMultiplayer
                 if (left && changed == OwnSteamId()
                     && (update.m_rgfChatMemberStateChange & RemovedMask) != 0u)
                 {
+                    if (leavingSession) return;
                     LogBoth("Steam lobby removed us (" + changed + "); leaving without auto-rejoin.");
                     SetSteamNotice(MenuText("You were removed from the Steam room.",
                         "你已被移出 Steam 房间。"), 8f);
@@ -2031,7 +2037,7 @@ namespace EtgMultiplayer
                 && (reason == "reconnect-exhausted" || reason == "membership-recovery-exhausted")
                 && (IsClient || sessionStarted);
             bool socketsFatal = reason == "sockets-pump-failed"
-                && (!hosting || activeTransportKind != TransportKind.Hybrid)
+                && activeTransportKind == TransportKind.Steam
                 && (IsClient || hosting || sessionStarted);
             bool fatalTerminate = exhausted || socketsFatal;
             bool wasInRun = sessionStarted;
@@ -2060,7 +2066,7 @@ namespace EtgMultiplayer
                 activeTransportKind = TransportKind.Udp;
                 hybridHostTransport = null;
             }
-            if (!sessionStarted && !hosting && !HasManualPeer && udpTransport != null)
+            if (!sessionStarted && !hosting && !HasManualPeer && udpTransport != null && !listenFailed)
             {
                 stateCoalescer.Clear();
                 activeTransport = udpTransport;
@@ -2070,7 +2076,7 @@ namespace EtgMultiplayer
             if (fatalTerminate)
             {
                 SetSteamNotice(linkError, 8f);
-                if (wasInRun && GameManager.HasInstance && GameManager.Instance != null
+                if (!leavingSession && wasInRun && GameManager.HasInstance && GameManager.Instance != null
                     && !GameManager.Instance.IsFoyer)
                 {
                     if (GameManager.Instance.IsLoadingLevel)

@@ -185,6 +185,8 @@ namespace EtgMultiplayer
         private float steamMembershipRefreshAt;
         private bool pendingSteamRemovedReturnToMenu;
         private bool reopenNetworkMenuAfterLeave;
+        private bool listenFailed;
+        private bool leavingSession;
         private void RefreshSteamMembership() { }
         private void ReleaseRecoveryProtection() { }
         private void ResetLocalSessionState() { sessionStarted = false; HasManualPeer = false; hosting = false; }

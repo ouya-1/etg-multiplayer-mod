@@ -441,10 +441,18 @@ namespace EtgMultiplayer
                         try { steamSocketsTransport.FlushFrame(); } catch { }
                     yield return null;
                 }
-                FinishLeaveMultiplayerTeardown(clearRunMidGameSave);
+                try
+                {
+                    FinishLeaveMultiplayerTeardown(clearRunMidGameSave);
+                }
+                catch (Exception e)
+                {
+                    LogBoth("Leave multiplayer cleanup failed: " + e);
+                }
             }
             finally
             {
+                localSessionLeftNatively = false;
                 leavingSession = false;
             }
         }

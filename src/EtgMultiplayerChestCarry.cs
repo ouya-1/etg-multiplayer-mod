@@ -700,6 +700,7 @@ namespace EtgMultiplayer
             // 一律回答"重复"且不重复登记；台账只作旁证（它的窗口只有 64 条，晚到的重发会被它忘掉）。
             if (stillRegistered || resolvedAlready)
             {
+                if (stillRegistered && existing != null) existing.awaitingReconnectRebind = false;
                 chestCarryDuplicates++;
                 SendChestCarryAck(connection.handle, token, ChestCarryWire.AckDuplicate, ChestCarryWire.ReasonNone,
                     stillRegistered ? existing.records : null);
