@@ -45,6 +45,7 @@ namespace UnityEngine
         public static implicit operator Vector3(Vector2 v) { return new Vector3(v.x, v.y, 0f); }
         public static implicit operator Vector2(Vector3 v) { return new Vector2(v.x, v.y); }
         public Vector2 XY() { return new Vector2(x, y); }
+        public static Vector3 zero { get { return new Vector3(0f, 0f, 0f); } }
     }
     public struct Quaternion { public static Quaternion identity = new Quaternion(); }
     public class Object
@@ -77,7 +78,18 @@ namespace UnityEngine
                 components[typeof(T)] = component = new T();
             return (T)component;
         }
-        public T GetComponent<T>() where T : class { return null; }
+        public void SetComponent<T>(T component) where T : class { components[typeof(T)] = component; }
+        public T GetComponent<T>() where T : class
+        {
+            object component;
+            if (components.TryGetValue(typeof(T), out component)) return (T)component;
+            foreach (object value in components.Values)
+            {
+                T typed = value as T;
+                if (typed != null) return typed;
+            }
+            return null;
+        }
         public T GetComponentInChildren<T>(bool includeInactive) where T : class { return null; }
     }
     public class Transform
@@ -159,10 +171,24 @@ public class SecretRoomManager
 }
 public static class ChestTeleporterItem { public static RoomHandler FindBossFoyer() { return null; } }
 
-public class PickupObject { public int PickupObjectId; public string name = "item"; }
+public class PickupObject
+{
+    public int PickupObjectId;
+    public string name = "item";
+    public GameObject gameObject = new GameObject();
+    public PickupObject() { gameObject.SetComponent(this); }
+}
 public class Gun : PickupObject { }
 public class PassiveItem : PickupObject { }
-public class PlayerItem : PickupObject { public void DidDamage(PlayerController player, float damage) { } }
+public class PlayerItem : PickupObject
+{
+    public bool consumable;
+    public int numberOfUses = 1;
+    public int CurrentRoomCooldown { get; set; }
+    public float CurrentTimeCooldown { get; set; }
+    public float CurrentDamageCooldown { get; set; }
+    public void DidDamage(PlayerController player, float damage) { }
+}
 public class HealPlayerItem : PlayerItem
 {
     public float healingAmount = 1000f;
@@ -207,6 +233,12 @@ public class PlayerController
     public enum EscapeSealedRoomStyle { TELEPORTER }
     public GameObject gameObject = new GameObject();
     public HealthHaver healthHaver = new HealthHaver();
+    public List<PlayerItem> activeItems = new List<PlayerItem>();
+    public int maxActiveItemsHeld = 2;
+    public void GetEquippedWith(PlayerItem item, bool switchTo = false)
+    {
+        if (item != null && !activeItems.Contains(item)) activeItems.Add(item);
+    }
     public List<StatModifier> ownerlessStatModifiers = new List<StatModifier>();
     public PlayerStatsComponent stats = new PlayerStatsComponent();
     public Vector2 CenterPosition;
@@ -436,6 +468,7 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private void RunWithFriendlyGoopAuthor(Action action) { if (action != null) action(); }
         // --- fixture boundaries (Unity/native/session), never product logic ------------------
         // Pinned by the runner against src/EtgMultiplayerIdentity.cs (:24 ProtocolRevision =
         // WireProtocol.Revision) and src/EtgMultiplayerProtocol.cs.  The product reads the revision at
@@ -737,6 +770,14 @@ namespace EtgMultiplayer
         public uint TestSubmit(PlayerItem item, byte profile, Vector2 point)
         {
             return SubmitActiveProfile(item, profile, point);
+        }
+        public uint TestSubmit(PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect)
+        {
+            return SubmitActiveProfile(item, profile, point, replacedLocalEffect, 0);
+        }
+        public byte[] TestBuildAnswer(int slot, int itemId, uint ordinal, byte profile, Vector2 point, byte result, byte reason)
+        {
+            return BuildActiveItemUsedPacket(slot, itemId, ordinal, profile, point, result, reason);
         }
         // Queues the request the way SubmitActiveProfile leaves it: one attempt already sent and
         // the first retransmission due immediately.
@@ -3387,6 +3428,9 @@ public static class ActiveItemAuthorityTest
             ExistingAnswerReplaysOutsideTheWindow();
             IdentityAndFloorResetRetirementState();
             ShieldAuthorityWindowUsesScaledClock();
+            RejectedReplacedActiveItemRestoresCooldownAndUses();
+            DeferredAndIndeterminateDoNotRollbackActiveItem();
+            RejectedAdditiveActiveItemDoesNotRollback();
         }
         catch (Exception exception)
         {
@@ -3399,5 +3443,89 @@ public static class ActiveItemAuthorityTest
             + (failedNames.Count == 0 ? "" : " failed=" + string.Join(",", failedNames.ToArray())));
         Console.Out.Flush();
         return failures == 0 ? 0 : 1;
+    }
+
+    private static void RejectedReplacedActiveItemRestoresCooldownAndUses()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = new EtgMultiplayer.EtgMultiplayerPlugin();
+        client.TestConfigureClient(1);
+        EtgMultiplayer.EtgMultiplayerPlugin.Instance = client;
+
+        PlayerController player = new PlayerController();
+        TargetedAttackPlayerItem item = new TargetedAttackPlayerItem { PickupObjectId = 443, numberOfUses = 2, CurrentRoomCooldown = 0, CurrentDamageCooldown = 0f, consumable = false };
+        player.activeItems.Add(item);
+        GameManager.Instance = new GameManager { PrimaryPlayer = player };
+        PickupObjectDatabase.Items[443] = item;
+
+        uint ordinal = client.TestSubmit(item, 1, new Vector2(3f, 4f), true);
+        item.numberOfUses = 1;
+        item.CurrentRoomCooldown = 3;
+        item.CurrentDamageCooldown = 150f;
+        EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemUsePostfix(item, false);
+
+        byte[] reject = client.TestBuildAnswer(1, 443, ordinal, 1, new Vector2(3f, 4f), 0, 2);
+        client.TestReceive(reject);
+
+        Check("b2-rollback-uses-restored", item.numberOfUses == 2);
+        Check("b2-rollback-room-cd-restored", item.CurrentRoomCooldown == 0);
+        Check("b2-rollback-dmg-cd-restored", item.CurrentDamageCooldown == 0f);
+
+        TargetedAttackPlayerItem consumable = new TargetedAttackPlayerItem { PickupObjectId = 444, numberOfUses = 1, consumable = true };
+        PickupObjectDatabase.Items[444] = consumable;
+        player.activeItems.Clear();
+        player.activeItems.Add(consumable);
+        uint ordinal2 = client.TestSubmit(consumable, 1, new Vector2(3f, 4f), true);
+        EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemUsePostfix(consumable, true);
+        player.activeItems.Remove(consumable);
+
+        byte[] reject2 = client.TestBuildAnswer(1, 444, ordinal2, 1, new Vector2(3f, 4f), 0, 2);
+        client.TestReceive(reject2);
+        Check("b2-rollback-consumable-readded", player.activeItems.Count == 1 && player.activeItems[0].PickupObjectId == 444);
+    }
+
+    private static void DeferredAndIndeterminateDoNotRollbackActiveItem()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = new EtgMultiplayer.EtgMultiplayerPlugin();
+        client.TestConfigureClient(1);
+        EtgMultiplayer.EtgMultiplayerPlugin.Instance = client;
+
+        PlayerController player = new PlayerController();
+        TargetedAttackPlayerItem item = new TargetedAttackPlayerItem { PickupObjectId = 443, numberOfUses = 2, CurrentRoomCooldown = 0 };
+        player.activeItems.Add(item);
+        GameManager.Instance = new GameManager { PrimaryPlayer = player };
+
+        uint ordinal = client.TestSubmit(item, 1, new Vector2(3f, 4f), true);
+        item.numberOfUses = 1;
+        item.CurrentRoomCooldown = 3;
+        EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemUsePostfix(item, false);
+
+        byte[] deferred = client.TestBuildAnswer(1, 443, ordinal, 1, new Vector2(3f, 4f), 0, 6);
+        client.TestReceive(deferred);
+        Check("b2-deferred-no-rollback", item.numberOfUses == 1 && item.CurrentRoomCooldown == 3);
+
+        byte[] indeterminate = client.TestBuildAnswer(1, 443, ordinal, 1, new Vector2(3f, 4f), 0, 7);
+        client.TestReceive(indeterminate);
+        Check("b2-indeterminate-no-rollback", item.numberOfUses == 1 && item.CurrentRoomCooldown == 3);
+    }
+
+    private static void RejectedAdditiveActiveItemDoesNotRollback()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = new EtgMultiplayer.EtgMultiplayerPlugin();
+        client.TestConfigureClient(1);
+        EtgMultiplayer.EtgMultiplayerPlugin.Instance = client;
+
+        PlayerController player = new PlayerController();
+        HealPlayerItem item = new HealPlayerItem { PickupObjectId = 109, numberOfUses = 2, CurrentRoomCooldown = 0 };
+        player.activeItems.Add(item);
+        GameManager.Instance = new GameManager { PrimaryPlayer = player };
+        PickupObjectDatabase.Items[109] = item;
+
+        uint ordinal = client.TestSubmit(item, 6, new Vector2(1f, 1f), false);
+        item.numberOfUses = 1;
+        item.CurrentRoomCooldown = 4;
+
+        byte[] reject = client.TestBuildAnswer(1, 109, ordinal, 6, new Vector2(1f, 1f), 0, 2);
+        client.TestReceive(reject);
+        Check("b2-additive-no-rollback", item.numberOfUses == 1 && item.CurrentRoomCooldown == 4);
     }
 }

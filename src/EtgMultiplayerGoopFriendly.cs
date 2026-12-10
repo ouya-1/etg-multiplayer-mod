@@ -13,7 +13,46 @@ namespace EtgMultiplayer
         private bool goopApplyingFriendly;
         private readonly Dictionary<DeadlyDeadlyGoopManager, HashSet<IntVector2>> friendlyGoopCells =
             new Dictionary<DeadlyDeadlyGoopManager, HashSet<IntVector2>>();
-        private readonly HashSet<object> friendlyGoopCoroutines = new HashSet<object>();
+        private readonly HashSet<GoopDoer> friendlyGoopDoers = new HashSet<GoopDoer>();
+
+        private sealed class FriendlyGoopCoroutineWrapper : IEnumerator, IDisposable
+        {
+            private readonly EtgMultiplayerPlugin plugin;
+            private readonly IEnumerator inner;
+
+            public FriendlyGoopCoroutineWrapper(EtgMultiplayerPlugin plugin, IEnumerator inner)
+            {
+                this.plugin = plugin;
+                this.inner = inner;
+            }
+
+            public object Current { get { return inner.Current; } }
+
+            public bool MoveNext()
+            {
+                bool active = plugin != null && plugin.hosting && plugin.sessionStarted;
+                if (active) plugin.goopFriendlyAuthorDepth++;
+                try
+                {
+                    return inner.MoveNext();
+                }
+                finally
+                {
+                    if (active && plugin.goopFriendlyAuthorDepth > 0) plugin.goopFriendlyAuthorDepth--;
+                }
+            }
+
+            public void Reset()
+            {
+                inner.Reset();
+            }
+
+            public void Dispose()
+            {
+                IDisposable disposable = inner as IDisposable;
+                if (disposable != null) disposable.Dispose();
+            }
+        }
 
         private bool goopPostSettleBaselineNeeded;
         private bool goopHostHadActiveCells;
@@ -21,12 +60,32 @@ namespace EtgMultiplayer
         private long goopLastZeroCheckSettleMarkers;
         private long goopLastZeroCheckProactiveOffers;
 
+        internal void RunWithFriendlyGoopAuthor(Action action)
+        {
+            if (action == null) return;
+            bool active = hosting && sessionStarted;
+            if (active) goopFriendlyAuthorDepth++;
+            try
+            {
+                action();
+            }
+            finally
+            {
+                if (active && goopFriendlyAuthorDepth > 0) goopFriendlyAuthorDepth--;
+            }
+        }
+
+        internal void RegisterFriendlyGoopDoer(GoopDoer doer)
+        {
+            if (doer != null && hosting && sessionStarted) friendlyGoopDoers.Add(doer);
+        }
+
         private void ClearFriendlyGoopFloorState()
         {
             goopFriendlyAuthorDepth = 0;
             goopApplyingFriendly = false;
             friendlyGoopCells.Clear();
-            friendlyGoopCoroutines.Clear();
+            friendlyGoopDoers.Clear();
             goopPostSettleBaselineNeeded = false;
             goopHostHadActiveCells = false;
             goopZeroCheckAt = 0f;
@@ -77,10 +136,9 @@ namespace EtgMultiplayer
             }
         }
 
-        private void TrackFriendlyGoopCellAdd(DeadlyDeadlyGoopManager manager, IntVector2 cell)
+        private void SetFriendlyGoopCell(DeadlyDeadlyGoopManager manager, IntVector2 cell, bool friendly)
         {
-            if (!sessionStarted || manager == null) return;
-            bool friendly = hosting ? goopFriendlyAuthorDepth > 0 : goopApplyingFriendly;
+            if (manager == null) return;
             if (friendly)
             {
                 HashSet<IntVector2> set;
@@ -97,6 +155,13 @@ namespace EtgMultiplayer
                 if (friendlyGoopCells.TryGetValue(manager, out set))
                     set.Remove(cell);
             }
+        }
+
+        private void TrackFriendlyGoopCellAdd(DeadlyDeadlyGoopManager manager, IntVector2 cell)
+        {
+            if (!sessionStarted || manager == null || goopNativeInstalling) return;
+            bool friendly = hosting ? goopFriendlyAuthorDepth > 0 : goopApplyingFriendly;
+            SetFriendlyGoopCell(manager, cell, friendly);
         }
 
         private void TrackFriendlyGoopCellRemove(DeadlyDeadlyGoopManager manager, IntVector2 cell)
@@ -132,6 +197,7 @@ namespace EtgMultiplayer
             PatchFriendlyAlways(harmony, typeof(GooperSynergyProcessor), "HandleRollFrame", alwaysPrefix, alwaysFinalizer);
             PatchFriendlyAlways(harmony, typeof(WingsItem), "DoGoop", alwaysPrefix, alwaysFinalizer);
             PatchFriendlyAlways(harmony, typeof(TargetedAttackPlayerItem), "HandleEngoopening", alwaysPrefix, alwaysFinalizer);
+            PatchFriendlyAlways(harmony, typeof(DirectionalAttackActiveItem), "HandleEngoopening", alwaysPrefix, alwaysFinalizer);
             PatchFriendlyAlways(harmony, typeof(HammerOfDawnController), "Update", alwaysPrefix, alwaysFinalizer);
             PatchFriendlyAlways(harmony, typeof(Decoy), "OnBreak", alwaysPrefix, alwaysFinalizer);
 
@@ -144,35 +210,27 @@ namespace EtgMultiplayer
                 new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("GoopFriendlyDoerPrefix")), condFinalizer);
             PatchFriendlyCond(harmony, AccessTools.Method(typeof(BasicBeamController), "HandleGoopFrame"),
                 new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("GoopFriendlyBeamPrefix")), condFinalizer);
+            PatchFriendlyCond(harmony, AccessTools.Method(typeof(SharkProjectile), "Move"),
+                new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("GoopFriendlySharkPrefix")), condFinalizer);
             PatchFriendlyCond(harmony, AccessTools.Method(typeof(AppliesGoopDoerModifier), "HandleHitEnemy"),
-                new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("GoopFriendlyAppliesPrefix")), condFinalizer);
+                new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("GoopFriendlyAppliesPrefix")),
+                new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("GoopFriendlyAppliesFinalizer")));
 
-            MethodInfo timedCircle = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "TimedAddGoopCircle_CR",
-                new Type[] { typeof(Vector2), typeof(float), typeof(float), typeof(bool) });
-            if (timedCircle != null)
+            HarmonyMethod timedPostfix = new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("GoopFriendlyTimedPostfix"));
+            MethodInfo[] timedMethods = new MethodInfo[]
             {
-                harmony.Patch(timedCircle,
-                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("GoopFriendlyTimedCirclePostfix")));
-                Type iterType = null;
-                Type[] nested = typeof(DeadlyDeadlyGoopManager).GetNestedTypes(BindingFlags.NonPublic | BindingFlags.Public);
-                for (int i = 0; i < nested.Length; i++)
-                {
-                    if (nested[i].Name.IndexOf("TimedAddGoopCircle_CR", StringComparison.Ordinal) >= 0)
-                    {
-                        iterType = nested[i];
-                        break;
-                    }
-                }
-                if (iterType != null)
-                {
-                    MethodInfo moveNext = AccessTools.Method(iterType, "MoveNext");
-                    if (moveNext != null)
-                    {
-                        harmony.Patch(moveNext,
-                            prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("GoopFriendlyTimedCircleMoveNextPrefix")),
-                            finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("GoopFriendlyTimedCircleMoveNextFinalizer")));
-                    }
-                }
+                AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "TimedAddGoopCircle_CR",
+                    new Type[] { typeof(Vector2), typeof(float), typeof(float), typeof(bool) }),
+                AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "TimedAddGoopLine_CR",
+                    new Type[] { typeof(Vector2), typeof(Vector2), typeof(float), typeof(float) }),
+                AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "TimedAddGoopArc_CR",
+                    new Type[] { typeof(Vector2), typeof(float), typeof(float), typeof(Vector2), typeof(float), typeof(AnimationCurve) }),
+                AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "TimedAddGoopRect_CR",
+                    new Type[] { typeof(Vector2), typeof(Vector2), typeof(float) })
+            };
+            for (int i = 0; i < timedMethods.Length; i++)
+            {
+                if (timedMethods[i] != null) harmony.Patch(timedMethods[i], postfix: timedPostfix);
             }
         }
 
@@ -228,7 +286,8 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && plugin.hosting && plugin.sessionStarted && __instance != null
                 && (__instance.GetComponent<PlayerController>() != null
-                    || (__instance.projectile != null && __instance.projectile.Owner is PlayerController)))
+                    || (__instance.projectile != null && __instance.projectile.Owner is PlayerController)
+                    || plugin.friendlyGoopDoers.Contains(__instance)))
             {
                 plugin.goopFriendlyAuthorDepth++;
                 __state = true;
@@ -250,17 +309,49 @@ namespace EtgMultiplayer
             __state = false;
         }
 
-        public static void GoopFriendlyAppliesPrefix(Projectile p1, out bool __state)
+        public static void GoopFriendlySharkPrefix(SharkProjectile __instance, out bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && plugin.hosting && plugin.sessionStarted
-                && p1 != null && p1.Owner is PlayerController)
+                && __instance != null && __instance.Owner is PlayerController)
             {
                 plugin.goopFriendlyAuthorDepth++;
                 __state = true;
                 return;
             }
             __state = false;
+        }
+
+        public static void GoopFriendlyAppliesPrefix(Projectile p1, SpeculativeRigidbody srb1, out int __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.hosting && plugin.sessionStarted
+                && p1 != null && p1.Owner is PlayerController)
+            {
+                plugin.goopFriendlyAuthorDepth++;
+                int beforeCount = srb1 != null ? srb1.GetComponents<GoopDoer>().Length : 0;
+                __state = beforeCount + 1;
+                return;
+            }
+            __state = 0;
+        }
+
+        public static Exception GoopFriendlyAppliesFinalizer(SpeculativeRigidbody srb1, int __state, Exception __exception)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__state > 0 && plugin != null)
+            {
+                if (plugin.goopFriendlyAuthorDepth > 0) plugin.goopFriendlyAuthorDepth--;
+                if (__exception == null && srb1 != null)
+                {
+                    GoopDoer[] after = srb1.GetComponents<GoopDoer>();
+                    for (int i = __state - 1; i < after.Length; i++)
+                    {
+                        if (after[i] != null) plugin.friendlyGoopDoers.Add(after[i]);
+                    }
+                }
+            }
+            return __exception;
         }
 
         public static Exception GoopFriendlyCondFinalizer(bool __state, Exception __exception)
@@ -271,39 +362,14 @@ namespace EtgMultiplayer
             return __exception;
         }
 
-        public static void GoopFriendlyTimedCirclePostfix(IEnumerator __result)
+        public static void GoopFriendlyTimedPostfix(ref IEnumerator __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && plugin.hosting && plugin.sessionStarted
                 && plugin.goopFriendlyAuthorDepth > 0 && __result != null)
             {
-                plugin.friendlyGoopCoroutines.Add(__result);
+                __result = new FriendlyGoopCoroutineWrapper(plugin, __result);
             }
-        }
-
-        public static void GoopFriendlyTimedCircleMoveNextPrefix(object __instance, out bool __state)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.hosting && plugin.sessionStarted
-                && __instance != null && plugin.friendlyGoopCoroutines.Contains(__instance))
-            {
-                plugin.goopFriendlyAuthorDepth++;
-                __state = true;
-                return;
-            }
-            __state = false;
-        }
-
-        public static Exception GoopFriendlyTimedCircleMoveNextFinalizer(object __instance, bool __result,
-            bool __state, Exception __exception)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (__state && plugin != null)
-            {
-                if (plugin.goopFriendlyAuthorDepth > 0) plugin.goopFriendlyAuthorDepth--;
-                if (!__result || __exception != null) plugin.friendlyGoopCoroutines.Remove(__instance);
-            }
-            return __exception;
         }
     }
 }

@@ -4315,8 +4315,24 @@ namespace EtgMultiplayer
             {
                 return;
             }
+            int targetShopId = 0;
+            bool shouldWake = false;
             BelloFiringFact fact;
-            if (!BelloReactionWire.TryReadFiring(packet, ProtocolRevision, out fact)) return;
+            BelloStealFailedFact stealFact;
+            if (BelloReactionWire.TryReadFiring(packet, ProtocolRevision, out fact))
+            {
+                targetShopId = fact.Shop;
+                shouldWake = fact.IsFiring;
+            }
+            else if (BelloReactionWire.TryReadStealFailed(packet, ProtocolRevision, out stealFact))
+            {
+                targetShopId = stealFact.Shop;
+                shouldWake = true;
+            }
+            else
+            {
+                return;
+            }
             bool loaded = false;
             if (StaticReferenceManager.AllShops != null)
             {
@@ -4324,7 +4340,7 @@ namespace EtgMultiplayer
                 {
                     BaseShopController s = StaticReferenceManager.AllShops[i];
                     if (s == null || s.cat == null || s.baseShopType != BaseShopController.AdditionalShopType.NONE) continue;
-                    if (EnvironmentId(0, s) == fact.Shop)
+                    if (EnvironmentId(0, s) == targetShopId)
                     {
                         loaded = true;
                         break;
@@ -4332,7 +4348,7 @@ namespace EtgMultiplayer
                 }
             }
             if (!MasteryHiddenFloorRules.ShouldWakeBelloForRemoteFiring(
-                true, __instance.sessionStarted, fact.IsFiring, fact.Shop, loaded))
+                true, __instance.sessionStarted, shouldWake, targetShopId, loaded))
             {
                 return;
             }
@@ -4347,7 +4363,7 @@ namespace EtgMultiplayer
                 {
                     continue;
                 }
-                if (EnvironmentId(0, shop) != fact.Shop) continue;
+                if (EnvironmentId(0, shop) != targetShopId) continue;
                 __instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(shop, gm.Dungeon), shop.transform);
                 return;
             }
@@ -6520,18 +6536,71 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private static int hostRadialSlowShopSeq;
+
         private static void HostRadialSlowShopPostfix(PlayerItem item, byte profile, Vector2 origin, bool applied)
         {
             if (!applied || profile != ActiveProfileRadialControl) return;
             RadialSlowItem control = item as RadialSlowItem;
             if (control == null || !control.AllowStealing || StaticReferenceManager.AllShops == null) return;
             float radius = control.EffectRadius;
+            float inTime = control.InTime;
+            float holdTime = control.HoldTime;
+            float outTime = control.OutTime;
+            float maxTimeModifier = control.MaxTimeModifier;
             for (int i = 0; i < StaticReferenceManager.AllShops.Count; i++)
             {
                 BaseShopController shop = StaticReferenceManager.AllShops[i];
-                if (shop == null) continue;
+                if (shop == null || shop.shopkeepFSM == null) continue;
                 if (Vector2.Distance(origin, shop.CenterPosition) <= radius)
-                    control.AffectShop(shop);
+                {
+                    AIAnimator shopkeep = shop.shopkeepFSM.GetComponent<AIAnimator>();
+                    string stealKey = "HostRadialSlowShop_" + (++hostRadialSlowShopSeq);
+                    shop.StartCoroutine(HostProcessShopSlow(
+                        shop, shopkeep, inTime, holdTime, outTime, maxTimeModifier, stealKey));
+                }
+            }
+        }
+
+        private static System.Collections.IEnumerator HostProcessShopSlow(
+            BaseShopController target,
+            AIAnimator shopkeep,
+            float inTime,
+            float holdTime,
+            float outTime,
+            float maxTimeModifier,
+            string stealKey)
+        {
+            if (target == null) yield break;
+            target.SetCapableOfBeingStolenFrom(true, stealKey);
+            try
+            {
+                float elapsed = 0f;
+                float holdDuration = holdTime + inTime;
+                if (holdDuration > 0f)
+                {
+                    while (elapsed < holdDuration && target != null && !target.WasCaughtStealing)
+                    {
+                        elapsed += BraveTime.DeltaTime;
+                        if (shopkeep != null) shopkeep.FpsScale = maxTimeModifier;
+                        yield return null;
+                    }
+                }
+                elapsed = 0f;
+                if (outTime > 0f)
+                {
+                    while (elapsed < outTime && target != null && !target.WasCaughtStealing)
+                    {
+                        elapsed += BraveTime.DeltaTime;
+                        if (shopkeep != null) shopkeep.FpsScale = Mathf.Lerp(maxTimeModifier, 1f, elapsed / outTime);
+                        yield return null;
+                    }
+                }
+            }
+            finally
+            {
+                if (shopkeep != null) shopkeep.FpsScale = 1f;
+                if (target != null) target.SetCapableOfBeingStolenFrom(false, stealKey);
             }
         }
 
@@ -7908,7 +7977,7 @@ namespace EtgMultiplayer
             if (goopItem != null && goopItem.goop != null)
             {
                 DeadlyDeadlyGoopManager mgr = DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(goopItem.goop);
-                if (mgr != null) mgr.TimedAddGoopCircle(position, goopItem.goopRadius);
+                if (mgr != null) __instance.RunWithFriendlyGoopAuthor(() => mgr.TimedAddGoopCircle(position, goopItem.goopRadius));
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;
@@ -7985,10 +8054,13 @@ namespace EtgMultiplayer
                         DeadlyDeadlyGoopManager mgr = DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(goop);
                         if (mgr != null)
                         {
-                            if (prefab.condition == PassiveGooperItem.Condition.OnDamaged)
-                                mgr.TimedAddGoopCircle(position, prefab.goopRadius);
-                            else
-                                mgr.AddGoopCircle(position, prefab.goopRadius);
+                            __instance.RunWithFriendlyGoopAuthor(() =>
+                            {
+                                if (prefab.condition == PassiveGooperItem.Condition.OnDamaged)
+                                    mgr.TimedAddGoopCircle(position, prefab.goopRadius);
+                                else
+                                    mgr.AddGoopCircle(position, prefab.goopRadius);
+                            });
                         }
                     }
                 }
@@ -8037,7 +8109,7 @@ namespace EtgMultiplayer
             if (prefab != null && prefab.RollGoop != null)
             {
                 DeadlyDeadlyGoopManager mgr = DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(prefab.RollGoop);
-                if (mgr != null) mgr.AddGoopCircle(position, prefab.RollGoopRadius);
+                if (mgr != null) __instance.RunWithFriendlyGoopAuthor(() => mgr.AddGoopCircle(position, prefab.RollGoopRadius));
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;
@@ -9371,8 +9443,9 @@ namespace EtgMultiplayer
                 ? itemPrefab.GetComponent<DodgeRollSynergyProcessor>() : null;
             if (proc != null && proc.GoopTrailGoop != null && proc.GoopTrailRadius > 0f)
             {
-                DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(proc.GoopTrailGoop)
-                    .AddGoopCircle(position, proc.GoopTrailRadius);
+                __instance.RunWithFriendlyGoopAuthor(() =>
+                    DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(proc.GoopTrailGoop)
+                        .AddGoopCircle(position, proc.GoopTrailRadius));
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;
@@ -9432,8 +9505,9 @@ namespace EtgMultiplayer
                 ? itemPrefab.GetComponent<GooperSynergyProcessor>() : null;
             if (proc != null && proc.goopDefinition != null && proc.goopRadius > 0f)
             {
-                DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(proc.goopDefinition)
-                    .AddGoopCircle(position, proc.goopRadius);
+                __instance.RunWithFriendlyGoopAuthor(() =>
+                    DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(proc.goopDefinition)
+                        .AddGoopCircle(position, proc.goopRadius));
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;
@@ -10259,7 +10333,8 @@ namespace EtgMultiplayer
             if (fireGoop != null)
             {
                 float radius = MasteryHiddenFloorRules.DecodeClampedCompanionIgniteRadius(id);
-                DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(fireGoop).AddGoopCircle(position, radius, -1, true);
+                __instance.RunWithFriendlyGoopAuthor(() =>
+                    DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(fireGoop).AddGoopCircle(position, radius, -1, true));
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;
@@ -11289,12 +11364,14 @@ namespace EtgMultiplayer
                     gd.goopDefinition = mod.goopDefinitionToUse;
                     gd.defaultGoopRadius = mod.goopRadius;
                     gd.isTimed = true;
+                    __instance.RegisterFriendlyGoopDoer(gd);
                 }
             }
             else
             {
-                DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(mod.goopDefinitionToUse)
-                    .TimedAddGoopCircle(position, mod.goopRadius, 1f);
+                __instance.RunWithFriendlyGoopAuthor(() =>
+                    DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(mod.goopDefinitionToUse)
+                        .TimedAddGoopCircle(position, mod.goopRadius, 1f));
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;

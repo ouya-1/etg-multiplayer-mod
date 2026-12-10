@@ -22,6 +22,13 @@ namespace EtgMultiplayer
         public bool IsFiring;
     }
 
+    internal struct BelloStealFailedFact
+    {
+        public byte Slot;
+        public uint Sequence;
+        public int Shop;
+    }
+
     internal struct BelloPrice
     {
         public byte Index;
@@ -46,6 +53,7 @@ namespace EtgMultiplayer
     internal static class BelloReactionWire
     {
         public const byte Message = 0xDF;
+        public const byte KindFiring = 0, KindReaction = 1, KindStealFailed = 2;
         public const int FiringSize = 20, ReactionHeader = 28, PriceSize = 10;
         public const int MaxClipBytes = 96, MaxPrices = 64;
         public const int MaxPacketSize = ReactionHeader + MaxClipBytes + MaxPrices * PriceSize;
@@ -75,6 +83,32 @@ namespace EtgMultiplayer
             fact = new BelloFiringFact { Slot = packet[5], Sequence = BitConverter.ToUInt32(packet, 8),
                 Shop = BitConverter.ToInt32(packet, 12), IsFiring = packet[16] != 0 };
             return fact.Sequence != 0 && fact.Shop >= 0 && (fact.Shop != 0 || !fact.IsFiring);
+        }
+
+        public static byte[] WriteStealFailed(BelloStealFailedFact fact, byte revision)
+        {
+            byte[] packet = new byte[FiringSize];
+            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            packet[4] = Message;
+            packet[5] = fact.Slot;
+            packet[6] = KindStealFailed;
+            packet[7] = revision;
+            Array.Copy(BitConverter.GetBytes(fact.Sequence), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(fact.Shop), 0, packet, 12, 4);
+            return packet;
+        }
+
+        public static bool TryReadStealFailed(byte[] packet, byte revision, out BelloStealFailedFact fact)
+        {
+            fact = new BelloStealFailedFact();
+            if (packet == null || packet.Length != FiringSize
+                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
+                || packet[4] != Message || packet[5] < 1 || packet[5] > 3
+                || packet[6] != KindStealFailed || packet[7] != revision
+                || packet[16] != 0 || packet[17] != 0 || packet[18] != 0 || packet[19] != 0) return false;
+            fact = new BelloStealFailedFact { Slot = packet[5], Sequence = BitConverter.ToUInt32(packet, 8),
+                Shop = BitConverter.ToInt32(packet, 12) };
+            return fact.Sequence != 0 && fact.Shop > 0;
         }
 
         public static byte[] WriteReaction(BelloReactionFrame frame, byte revision)

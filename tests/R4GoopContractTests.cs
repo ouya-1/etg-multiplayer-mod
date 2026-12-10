@@ -1116,7 +1116,9 @@ public static class R4GoopContractTests
         return a.definitionIndex == b.definitionIndex && a.stateFlags == b.stateFlags
             && a.strength == b.strength && a.remainingLife == b.remainingLife
             && a.fireTimer == b.fireTimer && a.electrifiedTime == b.electrifiedTime
-            && a.freezeTimer == b.freezeTimer && a.sourceId == b.sourceId && a.frameGooped == b.frameGooped;
+            && a.freezeTimer == b.freezeTimer && a.hasPlayedFireOutro == b.hasPlayedFireOutro
+            && a.friendlySource == b.friendlySource
+            && a.sourceId == b.sourceId && a.frameGooped == b.frameGooped;
     }
 
     // R4-G03/G07: the receiver reports the snapshot it installed, and the report is

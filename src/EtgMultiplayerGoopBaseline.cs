@@ -833,6 +833,8 @@ namespace EtgMultiplayer
                 goopCutManagerIndex++;
                 return true;
             }
+            HashSet<IntVector2> friendlySet;
+            friendlyGoopCells.TryGetValue(manager, out friendlySet);
             int budget = GoopCutCollectBatchCells;
             while (goopCutManagerKeyIndex < goopCutManagerKeys.Count && budget > 0)
             {
@@ -841,6 +843,7 @@ namespace EtgMultiplayer
                 GoopNativeLightCell record;
                 if (GoopNativeTryReadLight(map, cell, out record))
                 {
+                    record.friendlySource = friendlySet != null && friendlySet.Contains(cell);
                     goopCutReads++;
                     int roomId = GoopBaselineRoomId(cell);
                     int chunkX = cell.x >> 4, chunkY = cell.y >> 4;
@@ -1370,6 +1373,7 @@ namespace EtgMultiplayer
                 && a.freezeTimer == b.freezeTimer && a.selfIgnitionTimer == b.selfIgnitionTimer
                 && a.totalOnFireTime == b.totalOnFireTime
                 && a.hasPlayedFireOutro == b.hasPlayedFireOutro
+                && a.friendlySource == b.friendlySource
                 && a.sourceId == b.sourceId && a.frameGooped == b.frameGooped;
         }
 
@@ -2119,6 +2123,7 @@ namespace EtgMultiplayer
             record.remainingTimeTilSelfIgnition = wire.selfIgnitionTimer / (float)GoopWire.TicksPerSecond;
             record.totalOnFireTime = wire.totalOnFireTime;
             record.hasPlayedFireOutro = wire.hasPlayedFireOutro;
+            record.friendlySource = wire.friendlySource;
             record.sourceId = wire.sourceId;
             record.frameGooped = wire.frameGooped;
             return true;

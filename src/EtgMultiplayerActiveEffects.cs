@@ -791,10 +791,19 @@ namespace EtgMultiplayer
             // request keeps retrying until a real outcome (or the session ends) instead of expiring with
             // its visible effect lost.
             public bool deferred;
+            public bool replacedLocalEffect;
+            public PlayerItem itemRef;
+            public int preUses;
+            public int preRoomCooldown;
+            public float preTimeCooldown;
+            public float preDamageCooldown;
+            public bool wasConsumable;
+            public bool destroyedByThisUse;
         }
 
         private readonly List<PendingActiveItemRequest> activeItemPending =
             new List<PendingActiveItemRequest>();
+        private PendingActiveItemRequest activeItemUseInFlight;
 
         private void InstallActiveItemHooks(Harmony harmony)
         {
@@ -955,6 +964,14 @@ namespace EtgMultiplayer
                 harmony.Patch(rope, prefix: new HarmonyMethod(
                     typeof(EtgMultiplayerPlugin).GetMethod("ActiveItemEscapeRopePrefix")));
                 installed++;
+            }
+            MethodInfo playerItemUse = AccessTools.Method(typeof(PlayerItem), "Use",
+                new Type[] { typeof(PlayerController), typeof(float).MakeByRefType() });
+            if (playerItemUse != null)
+            {
+                harmony.Patch(playerItemUse,
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ActiveItemUsePostfix")),
+                    finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ActiveItemUseFinalizer")));
             }
             // R9.13 (the damage half of the item's own cooldown rule).  The native credit chain runs
             // inside `HealthHaver.ApplyDamage`, on whatever players *this* process has - which is the
@@ -1456,6 +1473,17 @@ namespace EtgMultiplayer
             pending.profile = profile;
             pending.point = point;
             pending.flags = flags;
+            pending.replacedLocalEffect = replacedLocalEffect;
+            if (replacedLocalEffect && item != null)
+            {
+                pending.itemRef = item;
+                pending.preUses = item.numberOfUses;
+                pending.preRoomCooldown = item.CurrentRoomCooldown;
+                pending.preTimeCooldown = item.CurrentTimeCooldown;
+                pending.preDamageCooldown = item.CurrentDamageCooldown;
+                pending.wasConsumable = item.consumable;
+                activeItemUseInFlight = pending;
+            }
             pending.nextAttemptAt = 0f;
             pending.deadline = Time.unscaledTime + ActiveItemGiveUpSeconds;
             activeItemPending.Add(pending);
@@ -2632,7 +2660,7 @@ namespace EtgMultiplayer
                     TargetedAttackPlayerItem targeted = (TargetedAttackPlayerItem)item;
                     DeadlyDeadlyGoopManager manager =
                         DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(targeted.goopDefinition);
-                    manager.TimedAddGoopCircle(point, targeted.goopRadius, 1f);
+                    RunWithFriendlyGoopAuthor(() => manager.TimedAddGoopCircle(point, targeted.goopRadius, 1f));
                     activeItemGoopCircleAccepted++;
                     return point;
                 }
@@ -2657,7 +2685,7 @@ namespace EtgMultiplayer
                     Vector2 end = start + direction * directional.attackLength;
                     DeadlyDeadlyGoopManager lineManager =
                         DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(directional.goopDefinition);
-                    lineManager.TimedAddGoopLine(start, end, directional.barrageRadius, 1f);
+                    RunWithFriendlyGoopAuthor(() => lineManager.TimedAddGoopLine(start, end, directional.barrageRadius, 1f));
                     activeItemGoopLineAccepted++;
                     return start;
                 }
@@ -3585,7 +3613,10 @@ namespace EtgMultiplayer
                         && packet[6] == ActiveItemReasonIndeterminate)
                         SendActiveItemReceipt(pending, 2);
                     else if (ordinaryRejection)
+                    {
+                        RollbackRejectedActiveItem(pending);
                         SendActiveItemReceipt(pending, ActiveItemReceiptRejected);
+                    }
                 }
                 // A first answer can also arrive after its pending was already abandoned; it is still
                 // applied below and confirmed here from the packet itself.
@@ -3786,10 +3817,65 @@ namespace EtgMultiplayer
             }
         }
 
+        public static void ActiveItemUsePostfix(PlayerItem __instance, bool __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            PendingActiveItemRequest inFlight = plugin.activeItemUseInFlight;
+            if (inFlight != null && ReferenceEquals(inFlight.itemRef, __instance))
+            {
+                inFlight.destroyedByThisUse = __result;
+                plugin.activeItemUseInFlight = null;
+            }
+        }
+
+        public static Exception ActiveItemUseFinalizer(PlayerItem __instance, Exception __exception)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.activeItemUseInFlight != null
+                && ReferenceEquals(plugin.activeItemUseInFlight.itemRef, __instance))
+            {
+                plugin.activeItemUseInFlight = null;
+            }
+            return __exception;
+        }
+
+        private void RollbackRejectedActiveItem(PendingActiveItemRequest pending)
+        {
+            if (pending == null || !pending.replacedLocalEffect) return;
+            PlayerController local = GameManager.HasInstance && GameManager.Instance != null
+                ? GameManager.Instance.PrimaryPlayer : null;
+            if (local == null || local.activeItems == null) return;
+            if (pending.itemRef != null && local.activeItems.Contains(pending.itemRef))
+            {
+                pending.itemRef.numberOfUses = pending.preUses;
+                pending.itemRef.CurrentRoomCooldown = pending.preRoomCooldown;
+                pending.itemRef.CurrentTimeCooldown = pending.preTimeCooldown;
+                pending.itemRef.CurrentDamageCooldown = pending.preDamageCooldown;
+                return;
+            }
+            if (!pending.destroyedByThisUse) return;
+            if (local.activeItems.Count >= local.maxActiveItemsHeld) return;
+            PlayerItem prefab = PickupObjectDatabase.GetById(pending.itemId) as PlayerItem;
+            if (prefab == null || prefab.gameObject == null) return;
+            Vector3 spawnPos = local.gameObject != null && local.gameObject.transform != null
+                ? local.gameObject.transform.position : Vector3.zero;
+            GameObject cloneGo = UnityEngine.Object.Instantiate(prefab.gameObject, spawnPos, Quaternion.identity);
+            if (cloneGo == null) return;
+            PlayerItem clone = cloneGo.GetComponent<PlayerItem>();
+            if (clone == null) return;
+            clone.numberOfUses = pending.preUses > 0 ? pending.preUses : 1;
+            clone.CurrentRoomCooldown = pending.preRoomCooldown;
+            clone.CurrentTimeCooldown = pending.preTimeCooldown;
+            clone.CurrentDamageCooldown = pending.preDamageCooldown;
+            local.GetEquippedWith(clone, false);
+        }
+
         private void ClearActiveItemState()
         {
             Array.Clear(lifeOrbAckRing, 0, lifeOrbAckRing.Length);
             lifeOrbAckCursor = 0;
+            activeItemUseInFlight = null;
             activeItemPending.Clear();
             activeItemWatermarks.Clear();
             activeItemRetiredBits.Clear();
