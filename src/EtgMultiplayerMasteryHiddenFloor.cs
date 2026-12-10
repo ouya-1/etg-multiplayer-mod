@@ -6544,6 +6544,7 @@ namespace EtgMultiplayer
             RadialSlowItem control = item as RadialSlowItem;
             if (control == null || !control.AllowStealing || StaticReferenceManager.AllShops == null) return;
             float radius = control.EffectRadius;
+            if (radius <= 0f) return;
             float inTime = control.InTime;
             float holdTime = control.HoldTime;
             float outTime = control.OutTime;
@@ -6551,7 +6552,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < StaticReferenceManager.AllShops.Count; i++)
             {
                 BaseShopController shop = StaticReferenceManager.AllShops[i];
-                if (shop == null || shop.shopkeepFSM == null) continue;
+                if (shop == null || !shop.isActiveAndEnabled || shop.shopkeepFSM == null) continue;
                 if (Vector2.Distance(origin, shop.CenterPosition) <= radius)
                 {
                     AIAnimator shopkeep = shop.shopkeepFSM.GetComponent<AIAnimator>();

@@ -594,7 +594,7 @@ namespace EtgMultiplayer
                         {
                             RequireRecovery(tailTag == 0x3152424Cu, "Invalid host checkpoint tail.");
                             byte rules = reader.ReadByte();
-                            RequireRecovery((rules & ~3) == 0, "Invalid host checkpoint lobby rules.");
+                            RequireRecovery(rules < 3, "Invalid host checkpoint lobby rules.");
                             checkpoint.lobbyRules = rules;
                         }
                     }

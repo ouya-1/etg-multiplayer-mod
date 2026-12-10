@@ -65,6 +65,7 @@ namespace UnityEngine
             instantiations++;
             return original;
         }
+        public static void Destroy(Object obj) { }
     }
     public class GameObject : Object
     {
@@ -3431,6 +3432,7 @@ public static class ActiveItemAuthorityTest
             RejectedReplacedActiveItemRestoresCooldownAndUses();
             DeferredAndIndeterminateDoNotRollbackActiveItem();
             RejectedAdditiveActiveItemDoesNotRollback();
+            MultiProfileSingleUseRollbackRequiresAllProfilesRejected();
         }
         catch (Exception exception)
         {
@@ -3527,5 +3529,43 @@ public static class ActiveItemAuthorityTest
         byte[] reject = client.TestBuildAnswer(1, 109, ordinal, 6, new Vector2(1f, 1f), 0, 2);
         client.TestReceive(reject);
         Check("b2-additive-no-rollback", item.numberOfUses == 1 && item.CurrentRoomCooldown == 4);
+    }
+
+    private static void MultiProfileSingleUseRollbackRequiresAllProfilesRejected()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = new EtgMultiplayer.EtgMultiplayerPlugin();
+        client.TestConfigureClient(1);
+        EtgMultiplayer.EtgMultiplayerPlugin.Instance = client;
+
+        PlayerController player = new PlayerController();
+        TargetedAttackPlayerItem item = new TargetedAttackPlayerItem { PickupObjectId = 443, numberOfUses = 2, CurrentRoomCooldown = 0 };
+        player.activeItems.Add(item);
+        GameManager.Instance = new GameManager { PrimaryPlayer = player };
+        PickupObjectDatabase.Items[443] = item;
+
+        // Case 1: 2 profiles in one Use(), 1st executed, 2nd rejected -> NO rollback
+        uint ord1 = client.TestSubmit(item, 1, new Vector2(3f, 4f), true);
+        uint ord2 = client.TestSubmit(item, 1, new Vector2(3f, 4f), true);
+        item.numberOfUses = 1;
+        item.CurrentRoomCooldown = 3;
+        EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemUsePostfix(item, false);
+
+        client.TestReceive(client.TestBuildAnswer(1, 443, ord1, 1, new Vector2(3f, 4f), 1, 0));
+        client.TestReceive(client.TestBuildAnswer(1, 443, ord2, 1, new Vector2(3f, 4f), 0, 2));
+        Check("b2-multiprofile-partial-exec-no-rollback", item.numberOfUses == 1 && item.CurrentRoomCooldown == 3);
+
+        // Case 2: 2 profiles in one Use(), both rejected -> rollback only after 2nd rejection
+        item.numberOfUses = 2;
+        item.CurrentRoomCooldown = 0;
+        uint ord3 = client.TestSubmit(item, 1, new Vector2(3f, 4f), true);
+        uint ord4 = client.TestSubmit(item, 1, new Vector2(3f, 4f), true);
+        item.numberOfUses = 1;
+        item.CurrentRoomCooldown = 3;
+        EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemUsePostfix(item, false);
+
+        client.TestReceive(client.TestBuildAnswer(1, 443, ord3, 1, new Vector2(3f, 4f), 0, 2));
+        Check("b2-multiprofile-wait-all-before-rollback", item.numberOfUses == 1 && item.CurrentRoomCooldown == 3);
+        client.TestReceive(client.TestBuildAnswer(1, 443, ord4, 1, new Vector2(3f, 4f), 0, 2));
+        Check("b2-multiprofile-all-rejected-rolls-back", item.numberOfUses == 2 && item.CurrentRoomCooldown == 0);
     }
 }

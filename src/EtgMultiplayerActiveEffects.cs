@@ -792,18 +792,26 @@ namespace EtgMultiplayer
             // its visible effect lost.
             public bool deferred;
             public bool replacedLocalEffect;
+            public PendingActiveUseBatch useBatch;
+        }
+
+        private sealed class PendingActiveUseBatch
+        {
             public PlayerItem itemRef;
+            public int itemId;
             public int preUses;
             public int preRoomCooldown;
             public float preTimeCooldown;
             public float preDamageCooldown;
-            public bool wasConsumable;
             public bool destroyedByThisUse;
+            public int remainingPending;
+            public bool anyExecuted;
+            public bool rolledBack;
         }
 
         private readonly List<PendingActiveItemRequest> activeItemPending =
             new List<PendingActiveItemRequest>();
-        private PendingActiveItemRequest activeItemUseInFlight;
+        private PendingActiveUseBatch activeItemUseInFlightBatch;
 
         private void InstallActiveItemHooks(Harmony harmony)
         {
@@ -1476,13 +1484,20 @@ namespace EtgMultiplayer
             pending.replacedLocalEffect = replacedLocalEffect;
             if (replacedLocalEffect && item != null)
             {
-                pending.itemRef = item;
-                pending.preUses = item.numberOfUses;
-                pending.preRoomCooldown = item.CurrentRoomCooldown;
-                pending.preTimeCooldown = item.CurrentTimeCooldown;
-                pending.preDamageCooldown = item.CurrentDamageCooldown;
-                pending.wasConsumable = item.consumable;
-                activeItemUseInFlight = pending;
+                PendingActiveUseBatch batch = activeItemUseInFlightBatch;
+                if (batch == null || !ReferenceEquals(batch.itemRef, item))
+                {
+                    batch = new PendingActiveUseBatch();
+                    batch.itemRef = item;
+                    batch.itemId = itemId;
+                    batch.preUses = item.numberOfUses;
+                    batch.preRoomCooldown = item.CurrentRoomCooldown;
+                    batch.preTimeCooldown = item.CurrentTimeCooldown;
+                    batch.preDamageCooldown = item.CurrentDamageCooldown;
+                    activeItemUseInFlightBatch = batch;
+                }
+                batch.remainingPending++;
+                pending.useBatch = batch;
             }
             pending.nextAttemptAt = 0f;
             pending.deadline = Time.unscaledTime + ActiveItemGiveUpSeconds;
@@ -3605,16 +3620,38 @@ namespace EtgMultiplayer
                     // confirmation and goes out here.
                     if (packet[5] == ActiveItemResultExecuted)
                     {
+                        if (pending.useBatch != null)
+                        {
+                            pending.useBatch.anyExecuted = true;
+                            pending.useBatch.remainingPending--;
+                        }
                         ackPending = true;
                         ackFrom = pending;
                         ackOwnerSlot = mySlot;
                     }
                     else if (packet[5] == ActiveItemResultRejected
                         && packet[6] == ActiveItemReasonIndeterminate)
+                    {
+                        if (pending.useBatch != null)
+                        {
+                            pending.useBatch.anyExecuted = true;
+                            pending.useBatch.remainingPending--;
+                        }
                         SendActiveItemReceipt(pending, 2);
+                    }
                     else if (ordinaryRejection)
                     {
-                        RollbackRejectedActiveItem(pending);
+                        if (pending.useBatch != null)
+                        {
+                            pending.useBatch.remainingPending--;
+                            if (pending.useBatch.remainingPending <= 0
+                                && !pending.useBatch.anyExecuted
+                                && !pending.useBatch.rolledBack)
+                            {
+                                pending.useBatch.rolledBack = true;
+                                RollbackRejectedActiveItem(pending.useBatch);
+                            }
+                        }
                         SendActiveItemReceipt(pending, ActiveItemReceiptRejected);
                     }
                 }
@@ -3821,61 +3858,69 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
-            PendingActiveItemRequest inFlight = plugin.activeItemUseInFlight;
-            if (inFlight != null && ReferenceEquals(inFlight.itemRef, __instance))
+            PendingActiveUseBatch batch = plugin.activeItemUseInFlightBatch;
+            if (batch != null && ReferenceEquals(batch.itemRef, __instance))
             {
-                inFlight.destroyedByThisUse = __result;
-                plugin.activeItemUseInFlight = null;
+                batch.destroyedByThisUse = __result;
+                plugin.activeItemUseInFlightBatch = null;
             }
         }
 
         public static Exception ActiveItemUseFinalizer(PlayerItem __instance, Exception __exception)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.activeItemUseInFlight != null
-                && ReferenceEquals(plugin.activeItemUseInFlight.itemRef, __instance))
+            if (plugin != null && plugin.activeItemUseInFlightBatch != null
+                && ReferenceEquals(plugin.activeItemUseInFlightBatch.itemRef, __instance))
             {
-                plugin.activeItemUseInFlight = null;
+                plugin.activeItemUseInFlightBatch = null;
             }
             return __exception;
         }
 
-        private void RollbackRejectedActiveItem(PendingActiveItemRequest pending)
+        private void RollbackRejectedActiveItem(PendingActiveUseBatch batch)
         {
-            if (pending == null || !pending.replacedLocalEffect) return;
+            if (batch == null) return;
             PlayerController local = GameManager.HasInstance && GameManager.Instance != null
                 ? GameManager.Instance.PrimaryPlayer : null;
             if (local == null || local.activeItems == null) return;
-            if (pending.itemRef != null && local.activeItems.Contains(pending.itemRef))
+            if (batch.itemRef != null && local.activeItems.Contains(batch.itemRef))
             {
-                pending.itemRef.numberOfUses = pending.preUses;
-                pending.itemRef.CurrentRoomCooldown = pending.preRoomCooldown;
-                pending.itemRef.CurrentTimeCooldown = pending.preTimeCooldown;
-                pending.itemRef.CurrentDamageCooldown = pending.preDamageCooldown;
+                batch.itemRef.numberOfUses = batch.preUses;
+                batch.itemRef.CurrentRoomCooldown = batch.preRoomCooldown;
+                batch.itemRef.CurrentTimeCooldown = batch.preTimeCooldown;
+                batch.itemRef.CurrentDamageCooldown = batch.preDamageCooldown;
                 return;
             }
-            if (!pending.destroyedByThisUse) return;
+            if (!batch.destroyedByThisUse) return;
             if (local.activeItems.Count >= local.maxActiveItemsHeld) return;
-            PlayerItem prefab = PickupObjectDatabase.GetById(pending.itemId) as PlayerItem;
+            PlayerItem prefab = PickupObjectDatabase.GetById(batch.itemId) as PlayerItem;
             if (prefab == null || prefab.gameObject == null) return;
             Vector3 spawnPos = local.gameObject != null && local.gameObject.transform != null
                 ? local.gameObject.transform.position : Vector3.zero;
             GameObject cloneGo = UnityEngine.Object.Instantiate(prefab.gameObject, spawnPos, Quaternion.identity);
             if (cloneGo == null) return;
             PlayerItem clone = cloneGo.GetComponent<PlayerItem>();
-            if (clone == null) return;
-            clone.numberOfUses = pending.preUses > 0 ? pending.preUses : 1;
-            clone.CurrentRoomCooldown = pending.preRoomCooldown;
-            clone.CurrentTimeCooldown = pending.preTimeCooldown;
-            clone.CurrentDamageCooldown = pending.preDamageCooldown;
+            if (clone == null)
+            {
+                UnityEngine.Object.Destroy(cloneGo);
+                return;
+            }
+            clone.numberOfUses = batch.preUses > 0 ? batch.preUses : 1;
+            clone.CurrentRoomCooldown = batch.preRoomCooldown;
+            clone.CurrentTimeCooldown = batch.preTimeCooldown;
+            clone.CurrentDamageCooldown = batch.preDamageCooldown;
             local.GetEquippedWith(clone, false);
+            if (!local.activeItems.Contains(clone))
+            {
+                UnityEngine.Object.Destroy(cloneGo);
+            }
         }
 
         private void ClearActiveItemState()
         {
             Array.Clear(lifeOrbAckRing, 0, lifeOrbAckRing.Length);
             lifeOrbAckCursor = 0;
-            activeItemUseInFlight = null;
+            activeItemUseInFlightBatch = null;
             activeItemPending.Clear();
             activeItemWatermarks.Clear();
             activeItemRetiredBits.Clear();
