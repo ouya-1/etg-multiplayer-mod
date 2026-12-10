@@ -375,6 +375,8 @@ namespace EtgMultiplayer
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
         private void ClearCookieRevival() { }
+        private void ClearAuthoredAudioPlayback() { }
+        private void DiscardConnectionWork(Peer peer) { }
         private void SetCoopChestMode(bool enabled) { }
         private void ClearHeroSacrifice() { }
         private void ValidateClientRecoveryAssets(ClientRecoveryJournal journal) { applications++; }
