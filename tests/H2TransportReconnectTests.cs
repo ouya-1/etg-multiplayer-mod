@@ -112,6 +112,7 @@ namespace EtgMultiplayer
         private void ResetMidRunJoinState(bool preserveLocalGhostWait = false) { worldState &= ~128; }
         private void ResetMapTeleportPending() { }
         private void EndClientBossIntro() { }
+        private void ClearClientDisconnectExtras() { }
         private void ClearBossDeathView() { }
         private void ResetCameraZoomLeases() { }
         private void ClearBossMusicState() { }

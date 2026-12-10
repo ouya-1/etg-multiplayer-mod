@@ -996,7 +996,8 @@ namespace EtgMultiplayer
             ResetMapTeleportPending();
             currentFloorDescriptor = floor;
             teamCloneSlot = 0;
-            if (floor.generation == 1) floor.lobbyMembers = lobbyLoadMembers;
+            if (floor.generation == 1)
+                floor.lobbyMembers = FoyerLobbyRules.Count(lobbyLoadMembers) >= 2 ? lobbyLoadMembers : (byte)0;
             hostFloorCounter = floor.generation;
             ResetHeartStorageFloor();
             hostFloorLoading = true;
@@ -1505,7 +1506,8 @@ namespace EtgMultiplayer
                 // 冻结掩码同时是发给各端的描述符里的一份**副本**：主机本地收缩后不同步它，
                 // 下一次 BroadcastSessionState 就会把已经释放的座位随旧描述符并回客户端冻结集合。
                 if (currentFloorDescriptor != null && currentFloorDescriptor.generation == 1)
-                    currentFloorDescriptor.lobbyMembers = lobbyLoadMembers;
+                    currentFloorDescriptor.lobbyMembers = FoyerLobbyRules.Count(lobbyLoadMembers) >= 2
+                        ? lobbyLoadMembers : (byte)0;
                 LogBoth("LOBBY LOAD_SEAT_RELEASED dropped=" + departedLobbyMembers + " members=" + lobbyLoadMembers);
             }
             if (lobbyGameplayBegun)

@@ -28,8 +28,11 @@ public sealed class RoomHandler
 {
     public readonly RoomArea area = new RoomArea();
     public enum VisibilityStatus { CURRENT }
+    public enum ActiveEnemyType { RoomClear, All }
     public BossTriggerZone[] bossTriggerZones;
     public bool IsSealed;
+    public bool hasActiveEnemies = true;
+    public bool HasActiveEnemies(ActiveEnemyType type) { return hasActiveEnemies; }
     public string GetRoomName() { return "fixture-room"; }
 }
 public sealed class RoomArea
