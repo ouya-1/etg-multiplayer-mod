@@ -312,7 +312,12 @@ namespace EtgMultiplayer
         private void ClearBossRevival()
         {
             IEnumerator routine = bossRevival;
-            if (routine == null) return;
+            if (routine == null)
+            {
+                bossRevivingPlayer = null;
+                bossNativeRevival = null;
+                return;
+            }
             bossRevivalAborted = true;
             try
             {
