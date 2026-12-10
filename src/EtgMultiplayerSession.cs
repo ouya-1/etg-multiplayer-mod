@@ -179,12 +179,25 @@ namespace EtgMultiplayer
                     {
                         rejectError = "Session full (4/4).";
                     }
-                    bool inDungeon = GameManager.HasInstance && GameManager.Instance != null
-                        && !GameManager.Instance.IsFoyer && !GameManager.Instance.IsLoadingLevel;
+                    bool clearRunMidGameSave = sessionStarted || settlementPending || settlementFinalized
+                        || myFloor > 0 || hostFloorCounter > 0;
+                    bool hasDungeonScene = GameManager.HasInstance && GameManager.Instance != null
+                        && !GameManager.Instance.IsFoyer;
+                    bool loadingLevel = hasDungeonScene && GameManager.Instance.IsLoadingLevel;
+                    bool inDungeon = hasDungeonScene && !loadingLevel;
                     ResetLocalSessionState();
+                    if (clearRunMidGameSave)
+                    {
+                        try { SaveManager.DeleteCurrentSlotMidGameSave(); }
+                        catch (Exception saveError) { LogBoth("Failed to delete multiplayer mid-game save: " + saveError.Message); }
+                    }
                     SteamSessionTeardown("rejected");
                     linkError = rejectError;
-                    if (inDungeon)
+                    if (loadingLevel)
+                    {
+                        pendingSteamRemovedReturnToMenu = true;
+                    }
+                    else if (inDungeon)
                     {
                         if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
                         GameManager.Instance.LoadMainMenu();

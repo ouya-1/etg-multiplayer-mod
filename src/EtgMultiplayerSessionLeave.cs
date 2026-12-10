@@ -15,7 +15,7 @@ namespace EtgMultiplayer
 
         private void HandleRemoteLeave()
         {
-            if (!IsClient) return;
+            if (!IsClient || leavingSession) return;
             remoteLeavePending = true;
             remoteLeaveWire = wireSessionId;
             remoteLeaveEpoch = sessionEpoch;

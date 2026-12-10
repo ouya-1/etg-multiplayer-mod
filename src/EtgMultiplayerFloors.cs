@@ -1376,7 +1376,7 @@ namespace EtgMultiplayer
         private bool ExplicitFloorRecoveryReady()
         {
             FloorDescriptor floor = currentFloorDescriptor;
-            return ClientFloorWaitAllowsReady()
+            return mySlot != 0 && ClientFloorWaitAllowsReady()
                 && floor != null && floor.epoch == sessionEpoch && floor.generation == myFloor
                 && lastFollowedFloor == floor.generation && clientLoadingFloor == null
                 && NativeFloorReady(floor) && LocalLayoutHash() != 0u && RatMazeBaselineReady;
@@ -1403,6 +1403,14 @@ namespace EtgMultiplayer
                 && clientFloorWait.epoch == sessionEpoch && clientFloorWait.generation == myFloor
                 && clientFloorWaitWire == wireSessionId && clientFloorWaitHost.Equals(manualPeer)
                 && clientFloorWaitSlot == mySlot;
+        }
+
+        private bool ClientFloorWaitBelongsToCurrentFloor()
+        {
+            return clientFloorWait != null && clientFloorWait == currentFloorDescriptor
+                && clientFloorWait.epoch == sessionEpoch && clientFloorWait.generation == myFloor
+                && clientFloorWaitWire == wireSessionId && clientFloorWaitHost.Equals(manualPeer)
+                && (clientFloorWaitSlot == mySlot || mySlot == 0);
         }
 
         private bool ClientFloorWaitExpired()
@@ -1867,7 +1875,7 @@ namespace EtgMultiplayer
             if (clientFloorWaitFailed) return;
             if (clientFloorWait != null)
             {
-                if (!ClientFloorWaitMatches()) return;
+                if (!ClientFloorWaitBelongsToCurrentFloor()) return;
                 if (ClientFloorWaitExpired()) { FailClientFloorWait(); return; }
             }
             TickLobbyLoadBarrier();
