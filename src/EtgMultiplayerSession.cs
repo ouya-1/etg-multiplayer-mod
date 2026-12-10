@@ -1334,6 +1334,7 @@ namespace EtgMultiplayer
 
         private void TickPeerMaintenance(float dt)
         {
+            if (leavingSession) return;
             if (TickRemoteLeave()) return;
             TickLobbyRemovals();
             // A long main-thread stall (level streaming, shader compile)
