@@ -1967,20 +1967,18 @@ namespace EtgMultiplayer
             BraveTime.ClearMultiplier(gameObject);
             GameManager.IsBossIntro = false;
             GameManager gm = GameManager.Instance;
-            if (gm == null)
+            if (gm != null)
             {
-                ReleaseZoomLease(ZoomLeaseBossIntro, null, false, false);
-                return;
-            }
-            gm.PreventPausing = bossSavedPreventPausing;
-            if (gm.PrimaryPlayer != null) gm.PrimaryPlayer.ClearInputOverride("etgm-boss-intro");
-            if (gm.MainCameraController != null)
-            {
-                gm.MainCameraController.StartTrackingPlayer();
-                gm.MainCameraController.SetManualControl(false);
+                gm.PreventPausing = bossSavedPreventPausing;
+                if (gm.PrimaryPlayer != null) gm.PrimaryPlayer.ClearInputOverride("etgm-boss-intro");
+                if (gm.MainCameraController != null)
+                {
+                    gm.MainCameraController.StartTrackingPlayer();
+                    gm.MainCameraController.SetManualControl(false);
+                }
             }
             // 由中心化缩放租约在无其他活跃租约时还原演出前基准缩放（相机为空时也必须释放占坑位）。
-            ReleaseZoomLease(ZoomLeaseBossIntro, gm.MainCameraController, false, false);
+            ReleaseZoomLease(ZoomLeaseBossIntro, gm != null ? gm.MainCameraController : null, false, false);
             if (GameUIRoot.Instance != null)
             {
                 if (GameUIRoot.Instance.bossController != null)

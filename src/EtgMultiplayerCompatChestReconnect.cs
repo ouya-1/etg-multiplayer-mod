@@ -282,10 +282,9 @@ namespace EtgMultiplayer
             {
                 target.IsOpen = false;
                 target.pickedUp = false;
-                string closedAnim = (def != null && !string.IsNullOrEmpty(def.ClosedAnimName))
-                    ? def.ClosedAnimName
-                    : target.spawnAnimName;
-                bool useLastFrame = def == null || def.ClosedAnimIsSpawnFallback;
+                bool hasDefClosed = def != null && !string.IsNullOrEmpty(def.ClosedAnimName);
+                string closedAnim = hasDefClosed ? def.ClosedAnimName : target.spawnAnimName;
+                bool useLastFrame = !hasDefClosed || def.ClosedAnimIsSpawnFallback;
                 ApplyStaticClipFrame(target, closedAnim, useLastFrame);
             }
             return true;

@@ -1038,6 +1038,25 @@ namespace EtgMultiplayer
             if (!__instance.IsPositionInGoop(center))
                 return true;
             IntVector2 cell = (center / DeadlyDeadlyGoopManager.GOOP_GRID_SIZE).ToIntVector2(VectorConversions.Floor);
+            PlayerController pc = actor as PlayerController;
+            if (pc != null && GoopPlayerStepAllowed() && __instance.goopDefinition != null
+                && __instance.goopDefinition.playerStepsChangeLifetime
+                && pc.IsGrounded && !pc.IsSlidingOverSurface && __instance.m_goopedCells != null)
+            {
+                for (int i = -2; i <= 2; i++)
+                {
+                    for (int j = -2; j <= 2; j++)
+                    {
+                        if (Mathf.Abs(i) + Mathf.Abs(j) > 3.5f) continue;
+                        DeadlyDeadlyGoopManager.GoopPositionData stepData;
+                        if (__instance.m_goopedCells.TryGetValue(new IntVector2(cell.x + i, cell.y + j), out stepData)
+                            && stepData.remainingLifespan > __instance.goopDefinition.playerStepsLifetime)
+                        {
+                            stepData.remainingLifespan = __instance.goopDefinition.playerStepsLifetime;
+                        }
+                    }
+                }
+            }
             if (actor.IsFlying)
             {
                 DeadlyDeadlyGoopManager.GoopPositionData data;
@@ -1049,7 +1068,6 @@ namespace EtgMultiplayer
                     return false;
                 }
             }
-            PlayerController pc = actor as PlayerController;
             if (pc != null && pc.CurrentGun != null && pc.CurrentGun.gunName == "Mermaid Gun")
             {
                 __result = false;
