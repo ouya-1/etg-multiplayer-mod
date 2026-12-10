@@ -15,7 +15,76 @@ namespace EtgMultiplayer
         private const byte PlayerShotTerminalReplay = 0x10;
         private readonly Dictionary<Projectile, PlayerShot> localPlayerShots = new Dictionary<Projectile, PlayerShot>();
         private readonly Dictionary<ulong, PlayerShot> teammateShots = new Dictionary<ulong, PlayerShot>();
-        private readonly HashSet<ulong> endedTeammateShots = new HashSet<ulong>();
+        private const int EndedShotsPerSlotCapacity = 1024;
+        private sealed class SlotEndedShots
+        {
+            public readonly HashSet<uint> ids = new HashSet<uint>();
+            public readonly Queue<uint> order = new Queue<uint>();
+        }
+        private readonly SlotEndedShots[] endedTeammateShotsBySlot = CreateEndedTeammateShotsBySlot();
+        private readonly Queue<GameObject> deferredShotDestroyQueue = new Queue<GameObject>();
+        private const int DeferredShotDestroysPerFrame = 16;
+
+        private static SlotEndedShots[] CreateEndedTeammateShotsBySlot()
+        {
+            SlotEndedShots[] tables = new SlotEndedShots[MaxPeers + 1];
+            for (int i = 0; i < tables.Length; i++) tables[i] = new SlotEndedShots();
+            return tables;
+        }
+
+        private bool IsTeammateShotEnded(int slot, uint id)
+        {
+            if (slot < 0 || slot >= endedTeammateShotsBySlot.Length || id == 0) return false;
+            return endedTeammateShotsBySlot[slot].ids.Contains(id);
+        }
+
+        private void MarkTeammateShotEnded(int slot, uint id)
+        {
+            if (slot < 0 || slot >= endedTeammateShotsBySlot.Length || id == 0) return;
+            SlotEndedShots table = endedTeammateShotsBySlot[slot];
+            if (!table.ids.Add(id)) return;
+            table.order.Enqueue(id);
+            while (table.order.Count > EndedShotsPerSlotCapacity)
+            {
+                uint evicted = table.order.Dequeue();
+                table.ids.Remove(evicted);
+            }
+        }
+
+        private void ClearEndedTeammateShotsForSlot(int slot)
+        {
+            if (slot < 0 || slot >= endedTeammateShotsBySlot.Length) return;
+            endedTeammateShotsBySlot[slot].ids.Clear();
+            endedTeammateShotsBySlot[slot].order.Clear();
+        }
+
+        private void ClearAllEndedTeammateShots()
+        {
+            for (int i = 0; i < endedTeammateShotsBySlot.Length; i++)
+            {
+                endedTeammateShotsBySlot[i].ids.Clear();
+                endedTeammateShotsBySlot[i].order.Clear();
+            }
+        }
+
+        private void EnqueueDeferredShotDestroy(GameObject go)
+        {
+            if (go == null) return;
+            go.SetActive(false);
+            deferredShotDestroyQueue.Enqueue(go);
+        }
+
+        private void DrainDeferredShotDestroys(int maxPerFrame)
+        {
+            int limit = maxPerFrame <= 0 ? int.MaxValue : maxPerFrame;
+            int count = 0;
+            while (count < limit && deferredShotDestroyQueue.Count > 0)
+            {
+                GameObject go = deferredShotDestroyQueue.Dequeue();
+                if (go != null) UnityEngine.Object.Destroy(go);
+                count++;
+            }
+        }
         private readonly Dictionary<uint, float> pendingPlayerShotEnds = new Dictionary<uint, float>();
         private readonly Dictionary<string, NetworkProjectile> playerShotTemplates = new Dictionary<string, NetworkProjectile>();
         private readonly HashSet<string> unknownPlayerShots = new HashSet<string>();
@@ -517,8 +586,9 @@ namespace EtgMultiplayer
                 gun = beam != null && beam.Gun != null ? beam.Gun : projectile.PossibleSourceGun;
             }
             if (gun == null) gun = GameManager.Instance.PrimaryPlayer.CurrentGun;
-            string key = (gun != null ? gun.PickupObjectId.ToString() : "-") + ":" + projectile.name
-                + ":" + PlayerShotSprite(projectile).Collection.name;
+            tk2dBaseSprite projSprite = PlayerShotSprite(projectile);
+            string colName = projSprite != null && projSprite.Collection != null ? projSprite.Collection.name : "-";
+            string key = (gun != null ? gun.PickupObjectId.ToString() : "-") + ":" + projectile.name + ":" + colName;
             NetworkProjectile description;
             if (playerShotTemplates.TryGetValue(key, out description)) return description;
             for (int matchMode = 0; matchMode < 3 && description == null; matchMode++)
@@ -786,6 +856,13 @@ namespace EtgMultiplayer
 
         private bool ValidatePlayerShotFrames(byte[] packet, int slot)
         {
+            uint unusedMask;
+            return ValidatePlayerShotFrames(packet, slot, out unusedMask);
+        }
+
+        private bool ValidatePlayerShotFrames(byte[] packet, int slot, out uint unknownTemplateMask)
+        {
+            unknownTemplateMask = 0u;
             // IsComplete bounds this packet to 20 records before either receive path.
             // Validate the whole packet before touching any live shot.
             for (int i = 0; i < packet[6]; i++)
@@ -809,7 +886,7 @@ namespace EtgMultiplayer
                 int allowedFlags = 15 | PlayerShotTerminalReplay;
                 if (kind == CompatShotShell.Kind && !neutral) allowedFlags |= CompatShotShell.ChargedArt;
                 if (id == 0 || duplicate || kind < 1 || kind > CompatShotShell.Kind || (flags & ~allowedFlags) != 0
-                    || (neutral ? (packet[o + 6] != 0 || packet[o + 7] != 0) : FromWireGunId(template) == NoRemoteGun)
+                    || (neutral && (packet[o + 6] != 0 || packet[o + 7] != 0))
                     || position.sqrMagnitude > 1e10f || velocity.sqrMagnitude > 1e10f
                     || Mathf.Abs(scale.x) > 100f || Mathf.Abs(scale.y) > 100f || Mathf.Abs(height) > 1000f)
                 {
@@ -820,6 +897,8 @@ namespace EtgMultiplayer
                         + "rejected=" + shotFrameRejected);
                     return false;
                 }
+                if (!neutral && FromWireGunId(template) == NoRemoteGun && i < 32)
+                    unknownTemplateMask |= (1u << i);
             }
             return true;
         }
@@ -860,7 +939,8 @@ namespace EtgMultiplayer
                 shotHeaderRejected++;
                 return false;
             }
-            if (!ValidatePlayerShotFrames(packet, slot)) return false;
+            uint unknownTemplateMask;
+            if (!ValidatePlayerShotFrames(packet, slot, out unknownTemplateMask)) return false;
             PlayerShotOwnerLease lease;
             if (!TryPlayerShotOwner(packet, out lease)) { shotHeaderRejected++; return false; }
             float receivedAt = SampleArrivalTime();
@@ -888,7 +968,7 @@ namespace EtgMultiplayer
                 int o = PlayerShotHeaderSize + i * PlayerShotRecordSize;
                 uint id = BitConverter.ToUInt32(packet, o);
                 ulong key = PlayerShotKey(slot, id);
-                if (endedTeammateShots.Contains(key))
+                if (IsTeammateShotEnded(slot, id))
                 {
                     // 这一发的结束宣告已经到过 ⇒ 之后的帧一律忽略。**这是"队友再也看不到这发"的
                     // 一个候选根因**（0x77 的补发帧与 0x78 的到达顺序），所以计数 + 按 id 报一次。
@@ -910,8 +990,11 @@ namespace EtgMultiplayer
                     }
                     ushort template = BitConverter.ToUInt16(packet, o + 4);
                     byte wireKind = packet[o + 8];
-                    if (shot.frame.template != template || shot.shell != (wireKind == CompatShotShell.Kind)
-                        || shot.frame.kind != CompatShotShell.ArtKind(wireKind, template, packet[o + 9])
+                    bool maskedShell = i < 32 && (unknownTemplateMask & (1u << i)) != 0u;
+                    bool expectedShell = maskedShell || wireKind == CompatShotShell.Kind;
+                    byte expectedArtKind = maskedShell ? CompatShotShell.Kind : CompatShotShell.ArtKind(wireKind, template, packet[o + 9]);
+                    if (shot.frame.template != template || shot.shell != expectedShell
+                        || shot.frame.kind != expectedArtKind
                         || shot.frame.module != packet[o + 6] || shot.frame.variant != packet[o + 7])
                     {
                         // 第 22 轮：同一个 id 的描述变了（本不该发生：描述在捕获时定死）—— 此前无计数器。
@@ -950,6 +1033,12 @@ namespace EtgMultiplayer
                     }
                 }
                 ReadPlayerShotFrame(packet, o, shot, sequence, slot, receivedAt, sourceMillis, mappedSource);
+                if (i < 32 && (unknownTemplateMask & (1u << i)) != 0u)
+                {
+                    shot.shell = true;
+                    shot.neutralVisual = true;
+                    shot.frame.kind = CompatShotShell.Kind;
+                }
                 // #247：首条记录=创建描述（建模型候选）；后续记录=可变更新（安全门/退模观察）。
                 UpdateTeammateShotModel(shot, existing, mappedSource);
                 teammateShots[key] = shot;
@@ -1181,7 +1270,7 @@ namespace EtgMultiplayer
                 for (int i = 0; i < canonical[6]; i++)
                 {
                     uint id = BitConverter.ToUInt32(canonical, PlayerShotHeaderSize + i * 4);
-                    if (!endedTeammateShots.Contains(PlayerShotKey(peer.assignedSlot, id))) newEnds.Add(id);
+                    if (!IsTeammateShotEnded(peer.assignedSlot, id)) newEnds.Add(id);
                 }
             }
             if (ending) { if (!HandlePlayerShotEnds(canonical)) return; }
@@ -1236,7 +1325,7 @@ namespace EtgMultiplayer
                     LogBoth("[shots-end] slot=" + slot + " id=" + id + " livedMs=" + Mathf.RoundToInt(lived)
                         + " visual=" + (ending.visual != null ? 1 : 0) + " lastSeq=" + (ending.frame != null ? ending.frame.sequence : 0));
                 }
-                endedTeammateShots.Add(key);
+                MarkTeammateShotEnded(slot, id);
                 DestroyTeammateShot(key);
             }
             return PlayerShotOwnerCurrent(lease);
@@ -1267,6 +1356,7 @@ namespace EtgMultiplayer
 
         private void TickTeammateShots(float dt)
         {
+            DrainDeferredShotDestroys(DeferredShotDestroysPerFrame);
             // Native callbacks may re-enter rendering; each nested pass keeps its own snapshot.
             bool ownsScratch = !teammateShotScratchInUse;
             List<KeyValuePair<ulong, PlayerShot>> snapshot = ownsScratch
@@ -1315,7 +1405,7 @@ namespace EtgMultiplayer
                     shot.neutralVisual = true;
                 }
                 string name = verboseLogs ? string.Concat("EtgmTeammateShot_", shot.frame.owner.ToString(), "_", shot.frame.id.ToString()) : "EtgmTeammateShot";
-                tk2dSprite created = shot.neutralVisual ? CompatShotShell.CreateNeutral(name) : AcquireTeammateShotVisual(sourceSprite, name);
+                tk2dSprite created = shot.neutralVisual ? AcquireNeutralTeammateShotVisual(name) : AcquireTeammateShotVisual(sourceSprite, name);
                 if (!PlayerShotRenderCurrent(key, shot))
                 {
                     if (created != null) UnityEngine.Object.Destroy(created.gameObject);
@@ -1907,7 +1997,7 @@ namespace EtgMultiplayer
             if (ticks <= 0) return 0;
             return ticks * 1000000L / System.Diagnostics.Stopwatch.Frequency;
         }
-        private void ClearPlayerShotState()
+        private void ClearPlayerShotState(bool preservePools = false)
         {
             List<PlayerShot> retired = new List<PlayerShot>(teammateShots.Values);
             playerShotLifetime = new object();
@@ -1920,7 +2010,7 @@ namespace EtgMultiplayer
             localPlayerShotOwner = null;
             localPlayerShots.Clear();
             pendingPlayerShotReplays.Clear();
-            endedTeammateShots.Clear();
+            ClearAllEndedTeammateShots();
             pendingPlayerShotEnds.Clear();
             loggedEndedLatchIds.Clear();
             shotDropLogSuppressed = 0;
@@ -1928,9 +2018,17 @@ namespace EtgMultiplayer
             teammateTrailZoneLogs = 0;   // #280：日志预算随会话复位；累计计数与 truncated 保留。
             playerShotTimer = 0f;
             teammateShotsEnded += retired.Count;
-            foreach (PlayerShot shot in retired) DestroyPlayerShotVisual(shot);
-            ClearTeammateShotVisualPool();
-            teammateShotPool.Clear();
+            if (!preservePools)
+            {
+                foreach (PlayerShot shot in retired) DestroyPlayerShotVisual(shot);
+                ClearTeammateShotVisualPool();
+                DrainDeferredShotDestroys(0);
+                teammateShotPool.Clear();
+            }
+            else
+            {
+                foreach (PlayerShot shot in retired) ReleaseTeammateShotToPool(shot);
+            }
             ClearPlayerMeshState();
         }
     }

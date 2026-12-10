@@ -686,8 +686,12 @@ namespace EtgMultiplayer
             replicaTouchCalls++;
             try
             {
-                if (RemoveActorCollisionHandlers(body)) replicaTouchDetached++;
-                UpdateReplicaRollCollision(body);
+                if (!state.touchDamageNeutralized)
+                {
+                    if (RemoveActorCollisionHandlers(body)) replicaTouchDetached++;
+                    state.touchDamageNeutralized = true;
+                }
+                SyncReplicaContactGateForBody(body);
                 actor.CollisionDamage = 0f;
             }
             catch (Exception e)

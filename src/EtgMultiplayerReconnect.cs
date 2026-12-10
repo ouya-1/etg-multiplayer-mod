@@ -517,6 +517,8 @@ namespace EtgMultiplayer
             bool seqPastLock = Instance != null && Instance.seqPastInputLocked
                 && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer == player;
             if (seqPastLock) player.ClearInputOverride("seq_past_transition");
+            bool hydrateLock = Instance != null && Instance.midRunHydrateLockedPlayer == player;
+            if (hydrateLock) player.ClearInputOverride(MidRunHydrateInput);
             try
             {
                 PlayerInputState input = player.CurrentInputState;
@@ -544,6 +546,7 @@ namespace EtgMultiplayer
             }
             finally
             {
+                if (hydrateLock) player.SetInputOverride(MidRunHydrateInput);
                 if (seqPastLock) player.SetInputOverride("seq_past_transition");
                 if (coopPastDuelLock) player.SetInputOverride("coop_past_duel");
                 if (waiting) player.SetInputOverride(ReconnectWait.InputKey);
@@ -848,6 +851,7 @@ namespace EtgMultiplayer
 
         private void ClearClientDisconnectExtras()
         {
+            ForceCleanupCheeseWheel(null, null);
             ClearMinigameAuthority(true);
             if (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null)
                 GameManager.Instance.PrimaryPlayer.ClearInputOverride("punchout");
@@ -1190,6 +1194,7 @@ namespace EtgMultiplayer
                 peer.recoveryRequired = false;
                 foreach (PickupOutcome outcome in pickupOutcomes.Values) outcome.acknowledged.Remove(peer.participantId);
             }
+            MarkHostCommittedRecoveryJournal(peer.participantId);
             // E7 fix (2026-09-19): replay what this peer missed while `BroadcastPacket` was skipping
             // it (stale `lastRx`).  W-1 起死亡半边由水位补发天然覆盖（peer 重连 ⇒ ACK 水位清零 ⇒
             // 环内 15s 全量重推），本调用现在只补播移除包。

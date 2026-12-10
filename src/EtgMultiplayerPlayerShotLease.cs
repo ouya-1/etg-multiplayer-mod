@@ -114,7 +114,7 @@ namespace EtgMultiplayer
             if (expected == null || !playerShotOwners.TryGetValue(slot, out current)
                 || !ReferenceEquals(current, expected)) return;
             playerShotOwners.Remove(slot);
-            endedTeammateShots.RemoveWhere(delegate(ulong key) { return (int)(key >> 32) == slot; });
+            ClearEndedTeammateShotsForSlot(slot);
             lastCasingTime[slot] = 0f;
             lastCasingPosition[slot] = Vector2.zero;
             // #246：owner 退役后该 slot 的源时钟 offset 必须重新播种（前 8 包）。
@@ -132,6 +132,19 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<ulong, PlayerShot> pair in retiring)
                 if (ReferenceEquals(pair.Value.ownerLease, expected))
                     DestroyPlayerShotVisual(pair.Value);
+        }
+
+        private void ForceRetirePlayerShotSlot(int slot)
+        {
+            if (slot <= 0 || slot > MaxPeers) return;
+            PlayerShotOwnerLease lease;
+            if (playerShotOwners.TryGetValue(slot, out lease) && lease != null)
+            {
+                RetirePlayerShotOwner(slot, lease);
+                return;
+            }
+            ClearEndedTeammateShotsForSlot(slot);
+            if (slot < playerShotSourceOffset.Length) playerShotSourceOffset[slot].Reset();
         }
 
         private void RetirePlayerShotPeer(Peer peer)

@@ -147,7 +147,7 @@ namespace EtgMultiplayer
         // 0.392.13 = #2244（PR #2245 彻底关闭联机复活宝箱，队友倒地后统一由长按救援、击杀 Boss 复活与切层复活承担，不再把普通宝箱变成复活宝箱），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件与 test_version_badge 验证。
         // 0.392.14 = 三轮静态+实机对抗审查确认的 25 项深层缺陷修复（11 项 P1 + 14 项 P2：闪烁消弹/吊灯机关/主机幽灵态切层门控/未握手包静默丢弃/Steam 主机离房与重连守卫/拾取回退清理/复活协程恢复/钻头房断连释放/诅咒版本单调递增/英雄献祭暂停守卫/迷你锁与原版锁同步/老鼠光束多目标与怪物穿墙视线/盾徽传送幽灵拦截/影分身与幽灵清理/高频热路径零分配与缓存加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线套件与隔离实机 EtG.exe 12/12 PASS 验证。
         // 0.392.15 = #2246（PR #2247 恢复房主权威资源鼠偷取、资源鼠戒指团队每层 1 次换货与客机动画/纸条同步）+ #2248（PR #2249 客机同步累加被老鼠偷取次数以支持前 5 张老鼠纸条解锁）+ #2250（PR #2251 修复客机嘲讽纸条预制体提取导致纸条不落地），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线线协议与版本徽章单测、以及双端隔离实机验证（S1+S2+S3 100% PASS）。
-        public const string PluginVersion = "0.395.0";
+        public const string PluginVersion = "0.396.0";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -1072,6 +1072,8 @@ namespace EtgMultiplayer
             public bool deathObserved;
             public bool clientTerminal;
             public bool displacerImage;
+            public bool touchDamageNeutralized;
+            public bool predictedEaten;
             public Guid deathParticipant;
             public bool roomDeathRecorded;
             public string guid;
@@ -1971,6 +1973,7 @@ namespace EtgMultiplayer
                 try { InstallConvictReplayHooks(h); }
                 catch (Exception e) { LogBoth("Convict replay hooks failed: " + e); }
                 TryInstallStartupHook("InstallPastSceneHooks", () => InstallPastSceneHooks(h));
+                TryInstallStartupHook("InstallSequentialPastHooks", () => InstallSequentialPastHooks(h));
                 try { InstallGunonReplayHooks(h); }
                 catch (Exception e) { LogBoth("Gunon replay hooks failed: " + e); }
                 try { InstallNetworkMenuHooks(h); }
@@ -2289,6 +2292,7 @@ namespace EtgMultiplayer
             TickGunonReplays();
             TickGuideReplays();
             TickConvictReplays();
+            TickSequentialPastTransition();
             // ALLOC-ATTR 帧首探针（A）：从这里到帧尾的差就是本插件整个 Update 的净堆增长。
             AllocFrameBegin();
             // R6 (plan 9.4 step 1): the frame begins once and every phase below
@@ -2519,6 +2523,7 @@ namespace EtgMultiplayer
             TickPlayerVitals(dt);
             TickPlayerViewport(dt);
             TickCoopLifecycle(dt);
+            TickClientGameplayReadiness();
             TickClientHotJoinAutoWarp();
             TickMidRunJoiners();
             TickGhostShots(dt);
@@ -2576,7 +2581,7 @@ namespace EtgMultiplayer
             worldTickMark = WorldTickSectionBegin(); TickActiveItemRequests(dt); WorldTickSectionEnd(WorldTickSlotActiveItemRequests, worldTickMark);
             // R9.5: the authoritative half of the shield profile - the host's own projectiles stop at a
             // shielded body while that window is open.
-            worldTickMark = WorldTickSectionBegin(); TickActiveItemShieldBlock(); WorldTickSectionEnd(WorldTickSlotActiveItemShield, worldTickMark);
+            worldTickMark = WorldTickSectionBegin(); TickActiveItemShieldBlock(); TickPendingCheeseEats(); WorldTickSectionEnd(WorldTickSlotActiveItemShield, worldTickMark);
             worldTickMark = WorldTickSectionBegin(); TickDamageCreditLedger(); WorldTickSectionEnd(WorldTickSlotDamageCredit, worldTickMark);
             worldTickMark = WorldTickSectionBegin();
             PruneDeathDescriptors();
@@ -2925,7 +2930,7 @@ namespace EtgMultiplayer
 
         partial void OnClientFloorNativeReady(GameManager gm)
         {
-            ClearSequentialPastTransitionOverlay();
+            BeginFadeOutSequentialPastTransitionOverlay(true);
             if (gm == null || gm.IsFoyer || gm.CurrentLevelOverrideState == GameManager.LevelOverrideState.FOYER)
                 return;
             int lateUnlocked = UnlockDepartedFoyerGuns(gm, true);
@@ -4262,6 +4267,8 @@ namespace EtgMultiplayer
                 || gm.Dungeon.data == null || gm.PrimaryPlayer == null) return false;
             PlayerController player = gm.PrimaryPlayer;
             RoomHandler room = player.CurrentRoom;
+            if (localMidRunGhostWaiting && room != null)
+                return true;
             if (player.IsFalling || room == null) return false;
             List<RoomHandler> rooms = gm.Dungeon.data.rooms;
             if (enemyDummiesFrame != Time.frameCount || room != enemyDummiesRoom || rooms != enemyDummiesRooms)
@@ -4399,6 +4406,7 @@ namespace EtgMultiplayer
             runBranchId = Guid.Empty;
             BeginRecoveryBarrier("session-start", 1);
             TickRecoveryBarrier();
+            hostCommittedRecoveryJournals.Clear();
             ResetParticipantRun();
             ResetCombatSession();
             ResetFloorDescriptors();
@@ -6538,6 +6546,9 @@ namespace EtgMultiplayer
             DrawSmoothing.ClearAll();
             reconnectWait.Clear(this);
             shooterContactCue.Clear();
+            ForceCleanupCheeseWheel(null, null);
+            ClearCheeseSuckVisualPool();
+            cheeseConsumedEnemies.Clear();
             ClearCoopPastDuel();
             playerDustCaptures.Clear();
             playerDustOwner = null;
@@ -6598,6 +6609,7 @@ namespace EtgMultiplayer
             ClearBlankTransactions();
             ResetNpcGunActions();
             ClearActiveItemState();
+            ClearCheeseWheelLeaseState();
             ClearBigShotgunPresentation();
             ClearInstantSlow();
             HideSettlement();
@@ -9814,9 +9826,11 @@ namespace EtgMultiplayer
             ResetCombatSession();
             ClearEnemies();
             ResetFloorDescriptors();
+            hostCommittedRecoveryJournals.Clear();
             ResetSequentialPastQueue();
             ClearPeerState();
             ClearManualPeer();
+            PastSceneVisual.ClearShaderCache();
             wireSessionId = Guid.Empty;
             ResetIdentityAnnouncements();
             hosting = false;
@@ -10642,31 +10656,36 @@ namespace EtgMultiplayer
         private void OnGUI()
         {
             DrawSystemClock();
-            if (!IsBlockingOverlayUiOpen())
+            bool suppressCombatHud = (seqPastOverlayPhase == SeqPastOverlayPhase.Opaque) && !settlementVisible;
+            if (!suppressCombatHud)
             {
-                DrawShooterContactCue();
-                DrawTeamVitals();
-                DrawDropInfoPanel();   // 左侧掉落物信息卡（用户需求 2026-09-20 第②项）；实现见 src/EtgMultiplayerDropInfoPanel.cs
-                DrawExitGateHint();
-                DrawFoyerGateHint();
-                DrawBossAssemblyHint();
-                DrawCoopLife();
-                DrawRescueHints();
+                if (!IsBlockingOverlayUiOpen())
+                {
+                    DrawShooterContactCue();
+                    DrawTeamVitals();
+                    DrawDropInfoPanel();   // 左侧掉落物信息卡（用户需求 2026-09-20 第②项）；实现见 src/EtgMultiplayerDropInfoPanel.cs
+                    DrawExitGateHint();
+                    DrawFoyerGateHint();
+                    DrawBossAssemblyHint();
+                    DrawCoopLife();
+                    DrawRescueHints();
+                }
+                else
+                {
+                    teamVitalsBottom = 0f;
+                    pingVisibleMask = 0;
+                    DrawDropInfoPanel();
+                }
+                coopCommsHud.Draw(this); // World and expanded-map HUD; pause and menus are gated separately.
+                DrawMinimapDockTooltip();
             }
-            else
-            {
-                teamVitalsBottom = 0f;
-                pingVisibleMask = 0;
-                DrawDropInfoPanel();
-            }
-            coopCommsHud.Draw(this); // World and expanded-map HUD; pause and menus are gated separately.
-            DrawMinimapDockTooltip();
+            DrawSequentialPastTransition();
             if (!reconnectWait.Draw(this)) DrawNotices();
             DrawSteamNotice();
             DrawLobbyLoadNotice();
             DrawClientFloorWaitNotice();   // #243：客机等待主机加载楼层的提示（实现见 src/EtgMultiplayerFloors.cs）
             DrawLayoutNotice();
-            DrawSequentialPastTransition();
+            if (seqPastOverlayPhase != SeqPastOverlayPhase.Hidden) DrawSystemClockAboveSeqPast();
             DrawSettlement();
             DrawRecoveryNotice();
             DrawHostCheckpointNotice();

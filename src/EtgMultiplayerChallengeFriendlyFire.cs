@@ -1139,7 +1139,7 @@ namespace EtgMultiplayer
 
         private void ChallengeFriendlyFireFinishShot(ulong key)
         {
-            endedTeammateShots.Add(key);
+            MarkTeammateShotEnded((int)(key >> 32), (uint)key);
             ChallengeFriendlyFireForget(key);
             DestroyTeammateShot(key);
         }

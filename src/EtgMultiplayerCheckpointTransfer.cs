@@ -265,6 +265,11 @@ namespace EtgMultiplayer
             // 全队多等一个往返，并会把"在 Past 里断线"塞进 P5-29 的续局领地。只加这一处早退，
             // 不动下面的 participants 逻辑。
             if (IsPastScene(custom)) return false;
+            if (IsSequentialPastTransitionLocked())
+            {
+                LogBoth("CHECKPOINT-SKIP-SEQ-PAST: skipping checkpoint barrier during sequential past transition to " + custom);
+                return false;
+            }
             if (hostCheckpointBarrier != null) return true;
             HostCheckpointBarrier barrier = new HostCheckpointBarrier {
                 id = Guid.NewGuid(), floor = floor, next = next, custom = custom, started = Time.unscaledTime

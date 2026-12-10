@@ -829,12 +829,6 @@ namespace EtgMultiplayer
                 harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, "TryReplayChestStateTrapPrefix"));
                 harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, "TryReplayShopStealableTrapPrefix"));
             }
-            MethodInfo openChestClient = AccessTools.Method(hooks, "OpenChestForClient",
-                new Type[] { typeof(int), typeof(Vector2) });
-            if (openChestClient != null)
-            {
-                harmony.Patch(openChestClient, prefix: new HarmonyMethod(hooks, "RejectLockBrokenChestOpenPrefix"));
-            }
             MethodInfo doorCollision = AccessTools.Method(typeof(DungeonDoorController), "OnRigidbodyCollision",
                 new Type[] { typeof(CollisionData) });
             if (doorCollision != null)
@@ -1419,11 +1413,36 @@ namespace EtgMultiplayer
                     prefix: new HarmonyMethod(hooks, "ClientGunGoopReloadClearPrefix"),
                     postfix: new HarmonyMethod(hooks, "ClientGunGoopReloadClearPostfix"));
             }
+            MethodInfo cheeseDoEffect = AccessTools.Method(typeof(CheeseWheelItem), "DoEffect",
+                new Type[] { typeof(PlayerController) });
+            if (cheeseDoEffect != null)
+            {
+                harmony.Patch(cheeseDoEffect,
+                    prefix: new HarmonyMethod(hooks, "ClientCheeseWheelDoEffectPrefix"),
+                    postfix: new HarmonyMethod(hooks, "ClientCheeseWheelDoEffectPostfix"));
+            }
+            MethodInfo cheesePreCollide = AccessTools.Method(typeof(CheeseWheelItem), "HandlePrerigidbodyCollision",
+                new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider), typeof(SpeculativeRigidbody), typeof(PixelCollider) });
+            if (cheesePreCollide != null)
+            {
+                harmony.Patch(cheesePreCollide, prefix: new HarmonyMethod(hooks, "ClientCheeseWheelPreCollisionPrefix"));
+            }
             MethodInfo cheeseCollide = AccessTools.Method(typeof(CheeseWheelItem), "HandleRigidbodyCollision",
                 new Type[] { typeof(CollisionData) });
             if (cheeseCollide != null)
             {
                 harmony.Patch(cheeseCollide, prefix: new HarmonyMethod(hooks, "ClientCheeseWheelCollisionPrefix"));
+            }
+            MethodInfo cheesePreDrop = AccessTools.Method(typeof(CheeseWheelItem), "OnPreDrop",
+                new Type[] { typeof(PlayerController) });
+            if (cheesePreDrop != null)
+            {
+                harmony.Patch(cheesePreDrop, prefix: new HarmonyMethod(hooks, "ClientCheeseWheelOnPreDropPrefix"));
+            }
+            MethodInfo playerItemOnDestroy = AccessTools.Method(typeof(PlayerItem), "OnDestroy", Type.EmptyTypes);
+            if (playerItemOnDestroy != null)
+            {
+                harmony.Patch(playerItemOnDestroy, prefix: new HarmonyMethod(hooks, "ClientCheeseWheelOnDestroyPrefix"));
             }
             MethodInfo kthuliberSoul = AccessTools.Method(
                 typeof(KthuliberProjectileController),
@@ -3149,8 +3168,8 @@ namespace EtgMultiplayer
                 if (chest == null || !chest.gameObject.scene.IsValid()) continue;
                 if (EnvironmentId(EnvironmentChest, chest) != id) continue;
                 Vector2 actual = chest.transform.position;
-                if (Math.Abs(actual.x - position.x) > 1f / 32f
-                    || Math.Abs(actual.y - position.y) > 1f / 32f) continue;
+                if (Math.Abs(actual.x - position.x) > 1.5f
+                    || Math.Abs(actual.y - position.y) > 1.5f) continue;
                 __instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(chest, gm.Dungeon), chest.transform);
                 __result = chest;
                 return;
@@ -3176,8 +3195,8 @@ namespace EtgMultiplayer
                 Chest chest = mirror.ChestSprite.GetComponent<Chest>();
                 if (chest == null || EnvironmentId(EnvironmentChest, chest) != id) continue;
                 Vector2 actual = chest.transform.position;
-                if (Math.Abs(actual.x - position.x) > 1f / 32f
-                    || Math.Abs(actual.y - position.y) > 1f / 32f)
+                if (Math.Abs(actual.x - position.x) > 1.5f
+                    || Math.Abs(actual.y - position.y) > 1.5f)
                 {
                     continue;
                 }
@@ -4990,21 +5009,6 @@ namespace EtgMultiplayer
             }
             __result = true;
             return false;
-        }
-
-        private static bool RejectLockBrokenChestOpenPrefix(EtgMultiplayerPlugin __instance,
-            int id, Vector2 position, ref byte __result)
-        {
-            if (__instance == null) return true;
-            Chest chest = FindTruthChest(id) ?? __instance.FindChestCarrySource(id, position);
-            if (MasteryHiddenFloorRules.ShouldRejectRemoteLockBrokenChestOpen(
-                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
-                chest != null && chest.IsLockBroken))
-            {
-                __result = EnvironmentAckTerminal;
-                return false;
-            }
-            return true;
         }
 
         private static void DoorKeyBulletCollisionPrefix(DungeonDoorController __instance, out bool __state)
@@ -7537,7 +7541,7 @@ namespace EtgMultiplayer
             return local >= 0 && PickupObjectDatabase.HasInstance ? PickupObjectDatabase.GetById(local) : null;
         }
 
-        private void SendCustomEnvironmentTrapRequest(int customId, Vector2 position, byte direction, int sourceWire = 0)
+        private bool SendCustomEnvironmentTrapRequest(int customId, Vector2 position, byte direction, int sourceWire = 0)
         {
             // Only these actions name a pickup in @8. Others name entities, native DB entries,
             // quantities or already-packed parameters; never translate those as inventory IDs.
@@ -7553,8 +7557,9 @@ namespace EtgMultiplayer
                     customId = EnvironmentWirePickupId(customId);
                     break;
             }
-            if (customId <= 0 || !TransportReady || !HasManualPeer) return;
-            if (!IsFinite(position.x) || !IsFinite(position.y)) return;
+            if (customId <= 0 || !TransportReady || !HasManualPeer) return false;
+            if (pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity) return false;
+            if (!IsFinite(position.x) || !IsFinite(position.y)) return false;
             uint txn = ++environmentRequestCounter;
             if (txn == 0) txn = ++environmentRequestCounter;
             byte[] packet = BuildEnvironmentTrapRequestPacket(customId, position, txn, direction);
@@ -7563,6 +7568,7 @@ namespace EtgMultiplayer
                 || direction == SpikedArmorIgniteTrapAction || direction == PinkGuonCharmTrapAction || direction == GrappleHitEnemyTrapAction)
                 ProjectileWire.WriteUInt32(packet, 32, unchecked((uint)sourceWire));
             DispatchEnvironmentRequest(packet, customId, txn);
+            return true;
         }
 
         private static int ResolveThrownGoopPickupId(ThrownGoopItem thrown)
@@ -10996,6 +11002,233 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private static readonly MethodInfo CheeseWheelPreCollisionMethod = AccessTools.Method(
+            typeof(CheeseWheelItem), "HandlePrerigidbodyCollision",
+            new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider), typeof(SpeculativeRigidbody), typeof(PixelCollider) });
+        private static readonly MethodInfo CheeseWheelCollisionMethod = AccessTools.Method(
+            typeof(CheeseWheelItem), "HandleRigidbodyCollision",
+            new Type[] { typeof(CollisionData) });
+        private readonly List<CheeseWheelItem> cheeseCleanupScratch = new List<CheeseWheelItem>();
+
+        private static bool IsActorEligibleForCheeseEat(AIActor actor, bool isPredictedEaten)
+        {
+            if (actor == null) return false;
+            HealthHaver hh = actor.healthHaver;
+            return MasteryHiddenFloorRules.CanCheeseWheelEatEnemy(
+                actor.IsNormalEnemy,
+                hh != null,
+                hh != null && hh.IsDead,
+                actor.IsGone,
+                hh != null && hh.IsVulnerable,
+                hh != null && hh.CanCurrentlyBeKilled,
+                actor.IsHarmlessEnemy,
+                hh != null && hh.IsBoss,
+                hh != null && hh.IsSubboss,
+                actor.FlagToSetOnDeath == GungeonFlags.BOSSKILLED_DEMONWALL,
+                actor.CompanionOwner != null,
+                actor.GetComponent<CompanionController>() != null,
+                actor.CanTargetPlayers,
+                isPredictedEaten);
+        }
+
+        private void ForceCleanupSingleCheeseWheel(PlayerController user, CheeseWheelItem item)
+        {
+            if (item != null)
+            {
+                bool wasTracked = activeItemLocalCheeses.ContainsKey(item);
+                if (!item.IsCurrentlyActive && !wasTracked) return;
+                SendCheeseWheelLeaseEnd(item);
+                item.IsCurrentlyActive = false;
+                if (user != null && user.specRigidbody != null)
+                {
+                    if (CheeseWheelPreCollisionMethod != null)
+                    {
+                        SpeculativeRigidbody.OnPreRigidbodyCollisionDelegate preDel =
+                            (SpeculativeRigidbody.OnPreRigidbodyCollisionDelegate)Delegate.CreateDelegate(
+                                typeof(SpeculativeRigidbody.OnPreRigidbodyCollisionDelegate),
+                                item, CheeseWheelPreCollisionMethod, false);
+                        if (preDel != null)
+                        {
+                            user.specRigidbody.OnPreRigidbodyCollision = (SpeculativeRigidbody.OnPreRigidbodyCollisionDelegate)
+                                Delegate.Remove(user.specRigidbody.OnPreRigidbodyCollision, preDel);
+                        }
+                    }
+                    if (CheeseWheelCollisionMethod != null)
+                    {
+                        SpeculativeRigidbody.OnRigidbodyCollisionDelegate colDel =
+                            (SpeculativeRigidbody.OnRigidbodyCollisionDelegate)Delegate.CreateDelegate(
+                                typeof(SpeculativeRigidbody.OnRigidbodyCollisionDelegate),
+                                item, CheeseWheelCollisionMethod, false);
+                        if (colDel != null)
+                        {
+                            user.specRigidbody.OnRigidbodyCollision = (SpeculativeRigidbody.OnRigidbodyCollisionDelegate)
+                                Delegate.Remove(user.specRigidbody.OnRigidbodyCollision, colDel);
+                        }
+                    }
+                }
+            }
+            if (user != null)
+            {
+                user.SetIsFlying(false, "pacman", false);
+                if (user.healthHaver != null) user.healthHaver.IsVulnerable = true;
+                user.IsVisible = true;
+            }
+            if (cheeseSource != null && (user == null || cheeseOwner == null || ReferenceEquals(cheeseOwner, user)))
+            {
+                GameObject src = cheeseSource;
+                if (SpawnManager.HasInstance && SpawnManager.Instance != null) SpawnManager.Despawn(src);
+                else UnityEngine.Object.Destroy(src);
+                EndPlayerCheeseSource();
+            }
+        }
+
+        private void ForceCleanupCheeseWheel(PlayerController user, CheeseWheelItem item)
+        {
+            if (user == null && GameManager.HasInstance && GameManager.Instance != null)
+            {
+                user = GameManager.Instance.PrimaryPlayer;
+            }
+            if (item != null)
+            {
+                ForceCleanupSingleCheeseWheel(user, item);
+            }
+            else
+            {
+                cheeseCleanupScratch.Clear();
+                foreach (CheeseWheelItem tracked in activeItemLocalCheeses.Keys)
+                {
+                    if (tracked != null) cheeseCleanupScratch.Add(tracked);
+                }
+                if (user != null && user.activeItems != null)
+                {
+                    for (int i = 0; i < user.activeItems.Count; i++)
+                    {
+                        CheeseWheelItem cw = user.activeItems[i] as CheeseWheelItem;
+                        if (cw != null && cw.IsCurrentlyActive && !cheeseCleanupScratch.Contains(cw))
+                        {
+                            cheeseCleanupScratch.Add(cw);
+                        }
+                    }
+                }
+                for (int i = 0; i < cheeseCleanupScratch.Count; i++)
+                {
+                    ForceCleanupSingleCheeseWheel(user, cheeseCleanupScratch[i]);
+                }
+                if (cheeseCleanupScratch.Count == 0 && cheeseSource != null)
+                {
+                    ForceCleanupSingleCheeseWheel(user, null);
+                }
+                cheeseCleanupScratch.Clear();
+            }
+            RefreshReplicaContactGateNow(true);
+        }
+
+        private static bool ClientCheeseWheelDoEffectPrefix(CheeseWheelItem __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null || __0 == null)
+            {
+                return true;
+            }
+            PlayerController owner = plugin.LocalOwnerForActiveItem(__instance);
+            if (owner == null || owner != __0 || !plugin.IsManagedActiveProfile(__instance, ActiveProfileCheeseWheel))
+            {
+                return true;
+            }
+            if (!__instance.IsCurrentlyActive)
+            {
+                if (plugin.activeItemLocalCheeses.ContainsKey(__instance))
+                {
+                    plugin.SendCheeseWheelLeaseEnd(__instance);
+                }
+                uint ordinal = plugin.SubmitActiveProfile(__instance, ActiveProfileCheeseWheel, __0.CenterPosition, false);
+                if (ordinal != 0) plugin.activeItemLocalCheeses[__instance] = ordinal;
+            }
+            return true;
+        }
+
+        private static void ClientCheeseWheelDoEffectPostfix(CheeseWheelItem __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null || __0 == null)
+            {
+                return;
+            }
+            PlayerController primary = GameManager.HasInstance && GameManager.Instance != null
+                ? GameManager.Instance.PrimaryPlayer : null;
+            if (__0 == primary)
+            {
+                plugin.RefreshReplicaContactGateNow(true);
+            }
+        }
+
+        private static bool ClientCheeseWheelOnPreDropPrefix(CheeseWheelItem __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.IsClient && __instance != null)
+            {
+                plugin.ForceCleanupCheeseWheel(__0, __instance);
+            }
+            return true;
+        }
+
+        private static bool ClientCheeseWheelOnDestroyPrefix(PlayerItem __instance)
+        {
+            CheeseWheelItem cw = __instance as CheeseWheelItem;
+            if (cw == null) return true;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.IsClient)
+            {
+                plugin.ForceCleanupCheeseWheel(null, cw);
+            }
+            return true;
+        }
+
+        private static bool ClientCheeseWheelPreCollisionPrefix(CheeseWheelItem __instance, SpeculativeRigidbody __0,
+            SpeculativeRigidbody __2)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null
+                || __0 == null || __2 == null)
+            {
+                return true;
+            }
+            PlayerController primary = GameManager.HasInstance && GameManager.Instance != null
+                ? GameManager.Instance.PrimaryPlayer : null;
+            if (primary == null || __0.gameActor != primary) return true;
+
+            AIActor actor = __2.aiActor;
+            if (actor != null)
+            {
+                HealthHaver hh = actor.healthHaver;
+                EnemyState enemy = null;
+                int enemyId = 0;
+                if (hh != null) plugin.TryFindEnemy(hh, out enemyId, out enemy);
+                if (actor.IsGone || (hh != null && hh.IsDead) || (enemy != null && enemy.predictedEaten))
+                {
+                    PhysicsEngine.SkipCollision = true;
+                    return false;
+                }
+                bool isBossOrWall = actor.FlagToSetOnDeath == GungeonFlags.BOSSKILLED_DEMONWALL
+                    || (hh != null && hh.IsBoss);
+                if (!isBossOrWall
+                    && (actor.CompanionOwner != null || !actor.CanTargetPlayers || actor.IsHarmlessEnemy
+                        || actor.GetComponent<CompanionController>() != null))
+                {
+                    PhysicsEngine.SkipCollision = true;
+                    return false;
+                }
+                return true;
+            }
+
+            if (__2.healthHaver != null && __2.healthHaver.IsDead)
+            {
+                PhysicsEngine.SkipCollision = true;
+                return false;
+            }
+            return true;
+        }
+
         private static bool ClientCheeseWheelCollisionPrefix(CheeseWheelItem __instance, CollisionData __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -11004,21 +11237,29 @@ namespace EtgMultiplayer
             {
                 return true;
             }
-            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            PlayerController primary = GameManager.HasInstance && GameManager.Instance != null
+                ? GameManager.Instance.PrimaryPlayer : null;
             if (primary == null || __0.MyRigidbody.gameActor != primary) return true;
 
-            AIActor actor = __0.OtherRigidbody.GetComponent<AIActor>();
-            if (actor != null && actor.IsNormalEnemy && actor.healthHaver != null && actor.healthHaver.IsVulnerable)
+            AIActor actor = __0.OtherRigidbody.aiActor != null
+                ? __0.OtherRigidbody.aiActor
+                : __0.OtherRigidbody.GetComponent<AIActor>();
+            if (actor != null)
             {
+                HealthHaver hh = actor.healthHaver;
+                if (hh == null || !actor.IsNormalEnemy || hh.IsDead || actor.IsGone || !hh.IsVulnerable)
+                {
+                    return false;
+                }
                 int enemyId;
                 EnemyState enemy;
-                if (!plugin.TryFindEnemy(actor.healthHaver, out enemyId, out enemy) || enemy.floor != plugin.myFloor
+                if (!plugin.TryFindEnemy(hh, out enemyId, out enemy) || enemy.floor != plugin.myFloor
                     || !MasteryHiddenFloorRules.ShouldForwardClientCheeseWheelCollision(
                         plugin.IsClient, plugin.sessionStarted, true, enemyId))
                 {
-                    return true;
+                    return false;
                 }
-                if (actor.FlagToSetOnDeath == GungeonFlags.BOSSKILLED_DEMONWALL || actor.healthHaver.IsBoss)
+                if (actor.FlagToSetOnDeath == GungeonFlags.BOSSKILLED_DEMONWALL || hh.IsBoss)
                 {
                     plugin.QueueEnemyHit(
                         enemyId,
@@ -11031,39 +11272,120 @@ namespace EtgMultiplayer
                         null,
                         false,
                         EnemyHitNativePlayerInstantEffect);
-                    return true;
+                    if (__0.MyRigidbody.knockbackDoer != null)
+                    {
+                        if (actor.FlagToSetOnDeath == GungeonFlags.BOSSKILLED_DEMONWALL)
+                            __0.MyRigidbody.knockbackDoer.ApplyKnockback(Vector2.down, 80f);
+                        else
+                            __0.MyRigidbody.knockbackDoer.ApplyKnockback(__0.Normal, 40f);
+                    }
+                    __0.MyRigidbody.RegisterTemporaryCollisionException(__0.OtherRigidbody, 0.5f);
+                    return false;
                 }
-                plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, CheeseWheelEatEnemyTrapAction);
+                if (!IsActorEligibleForCheeseEat(actor, enemy.predictedEaten))
+                {
+                    __0.MyRigidbody.RegisterTemporaryCollisionException(__0.OtherRigidbody, 0.5f);
+                    return false;
+                }
                 __0.MyRigidbody.RegisterTemporaryCollisionException(__0.OtherRigidbody, 0.5f);
+                if (plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, CheeseWheelEatEnemyTrapAction))
+                {
+                    enemy.predictedEaten = true;
+                    plugin.TrySpawnCheeseSuckVisual(actor, __0.MyRigidbody);
+                }
                 return false;
             }
 
-            MajorBreakable mb = __0.OtherRigidbody.GetComponent<MajorBreakable>();
+            MajorBreakable mb = __0.OtherRigidbody.majorBreakable != null
+                ? __0.OtherRigidbody.majorBreakable
+                : __0.OtherRigidbody.GetComponent<MajorBreakable>();
             BodyPartController bp = __0.OtherRigidbody.GetComponent<BodyPartController>();
-            if (mb != null && bp != null && mb.healthHaver != null)
+            if (mb != null && bp != null)
             {
-                int partEnemyId;
-                EnemyState partEnemy;
-                if (plugin.TryFindEnemy(mb.healthHaver, out partEnemyId, out partEnemy)
-                    && partEnemy.floor == plugin.myFloor
-                    && MasteryHiddenFloorRules.ShouldForwardClientCheeseWheelCollision(
-                        plugin.IsClient, plugin.sessionStarted, true, partEnemyId))
+                Vector2 normalized = (__0.MyRigidbody.UnitCenter - __0.OtherRigidbody.UnitCenter).normalized;
+                if (mb.healthHaver != null)
                 {
-                    Vector2 dir = (__0.OtherRigidbody.UnitCenter - __0.MyRigidbody.UnitCenter).normalized;
-                    plugin.QueueEnemyHit(
-                        partEnemyId,
-                        partEnemy,
-                        __instance.BossContactDamage / 2f,
-                        dir,
-                        CoreDamageTypes.None,
-                        DamageCategory.Normal,
-                        false,
-                        null,
-                        false,
-                        EnemyHitNativePlayerInstantEffect);
+                    int partEnemyId;
+                    EnemyState partEnemy;
+                    if (plugin.TryFindEnemy(mb.healthHaver, out partEnemyId, out partEnemy)
+                        && partEnemy.floor == plugin.myFloor
+                        && MasteryHiddenFloorRules.ShouldForwardClientCheeseWheelCollision(
+                            plugin.IsClient, plugin.sessionStarted, true, partEnemyId))
+                    {
+                        plugin.QueueEnemyHit(
+                            partEnemyId,
+                            partEnemy,
+                            __instance.BossContactDamage / 2f,
+                            normalized * -1f,
+                            CoreDamageTypes.None,
+                            DamageCategory.Normal,
+                            false,
+                            null,
+                            false,
+                            EnemyHitNativePlayerInstantEffect);
+                    }
+                    plugin.SendEnvironmentRequest(mb, EnvironmentMajor,
+                        __instance.BossContactDamage / 2f, normalized * -1f, false, false, false);
+                    if (__0.MyRigidbody.knockbackDoer != null)
+                    {
+                        __0.MyRigidbody.knockbackDoer.ApplyKnockback(normalized, 40f);
+                    }
+                    __0.MyRigidbody.RegisterTemporaryCollisionException(__0.OtherRigidbody, 0.5f);
+                    return false;
                 }
+                return true;
             }
             return true;
+        }
+
+        private void TryExecuteHostCheeseEat(int id, int slot, uint txn, PeerHandle source, bool allowPendingGrace)
+        {
+            Peer remote;
+            EnemyState state;
+            if (IsCoopDown(slot) || !remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != hostFloorCounter
+                || !enemyStates.TryGetValue(id, out state) || state == null
+                || state.floor != hostFloorCounter || state.actor == null
+                || cheeseConsumedEnemies.Contains(id)
+                || ((Vector2)remote.netPos - (Vector2)state.actor.CenterPosition).sqrMagnitude > 4096f)
+            {
+                SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                if (!allowPendingGrace) UpdateHostEnvironmentLedger(slot, txn, EnvironmentAckUnknown);
+                return;
+            }
+            if (!IsActorEligibleForCheeseEat(state.actor, false))
+            {
+                SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                if (!allowPendingGrace) UpdateHostEnvironmentLedger(slot, txn, EnvironmentAckUnknown);
+                return;
+            }
+            if (!HasActiveHostCheeseLease(slot))
+            {
+                if (allowPendingGrace && TryEnqueuePendingCheeseEat(slot, id, txn, source))
+                {
+                    return;
+                }
+                SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                if (!allowPendingGrace) UpdateHostEnvironmentLedger(slot, txn, EnvironmentAckUnknown);
+                return;
+            }
+            cheeseConsumedEnemies.Add(id);
+            int prevSlot = applyingEffectAttributionSlot;
+            applyingEffectAttributionSlot = slot;
+            try
+            {
+                KeyBulletManController keyMan = state.actor.GetComponent<KeyBulletManController>();
+                if (keyMan != null) keyMan.ForceHandleRewards();
+                bool playAudio = (Time.unscaledTime - hostCheeseLastEatAudioAt) >= CheeseEatAudioMinInterval;
+                if (playAudio) hostCheeseLastEatAudioAt = Time.unscaledTime;
+                state.actor.EraseFromExistenceWithRewards(!playAudio);
+            }
+            finally
+            {
+                applyingEffectAttributionSlot = prevSlot;
+            }
+            SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            if (!allowPendingGrace) UpdateHostEnvironmentLedger(slot, txn, EnvironmentAckApplied);
         }
 
         private static bool ApplyCheeseWheelEatEnemyTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
@@ -11075,34 +11397,7 @@ namespace EtgMultiplayer
             {
                 return true;
             }
-            Peer remote;
-            EnemyState state;
-            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
-                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
-                || !__instance.enemyStates.TryGetValue(id, out state) || state == null
-                || state.floor != __instance.hostFloorCounter || state.actor == null
-                || !state.actor.IsNormalEnemy || state.actor.healthHaver == null
-                || state.actor.healthHaver.IsDead || !state.actor.healthHaver.IsVulnerable
-                || state.actor.healthHaver.IsBoss
-                || state.actor.FlagToSetOnDeath == GungeonFlags.BOSSKILLED_DEMONWALL
-                || ((Vector2)remote.netPos - (Vector2)state.actor.CenterPosition).sqrMagnitude > 4096f)
-            {
-                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
-                return false;
-            }
-            int prevSlot = __instance.applyingEffectAttributionSlot;
-            __instance.applyingEffectAttributionSlot = slot;
-            try
-            {
-                KeyBulletManController keyMan = state.actor.GetComponent<KeyBulletManController>();
-                if (keyMan != null) keyMan.ForceHandleRewards();
-                state.actor.EraseFromExistenceWithRewards();
-            }
-            finally
-            {
-                __instance.applyingEffectAttributionSlot = prevSlot;
-            }
-            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            __instance.TryExecuteHostCheeseEat(id, slot, txn, source, true);
             return false;
         }
 

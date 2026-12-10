@@ -306,8 +306,8 @@ namespace EtgMultiplayer
                     if (data[6] == 1 && !clientHostResumeRequired
                         && (!sessionStarted || clientRecoveryCompletedEpoch != sessionEpoch))
                         clientRecoveryRequired = true;
-                    if (sessionChanged || bindingChanged || mySlot != data[5])
-                        ClearLocalActiveItemBinding(mySlot, data[5], sessionChanged);
+                    if (firstSlotAssignment || sessionChanged || bindingChanged || mySlot != data[5])
+                        ClearLocalActiveItemBinding(mySlot, data[5], sessionChanged || bindingChanged, true);
                     if (mySlot != data[5])
                     {
                         mySlot = data[5];
@@ -327,11 +327,7 @@ namespace EtgMultiplayer
                     if (lobbyLoadMembers != 0 && !lobbyGameplayBegun
                         && mySlot > 0 && (lobbyLoadMembers & (1 << mySlot)) == 0)
                     {
-                        lobbyLoadMembers = 0;
-                        lobbyGameplayBegun = true;
                         lobbyGameplayBeginSeen = true;
-                        ReleaseLobbyLoadInput();
-                        LogBoth("MIDRUN-FLOOR1-BARRIER-BYPASS slot=" + mySlot + " via=slot-assign");
                     }
                     if (clientHotJoinWarpPending && currentFloorDescriptor != null
                         && currentFloorDescriptor.generation == 1 && mySlot > 0

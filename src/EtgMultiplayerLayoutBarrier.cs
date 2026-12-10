@@ -167,6 +167,7 @@ namespace EtgMultiplayer
 
         private void DrawLayoutNotice()
         {
+            if (seqPastOverlayPhase == SeqPastOverlayPhase.Opaque && !settlementVisible) return;
             if (string.IsNullOrEmpty(layoutNoticeText) || Time.unscaledTime >= layoutNoticeUntil) return;
             UiSkin.DrawBanner(UiSkin.BannerRect(Screen.width * 0.5f, Screen.height * 0.28f,
                 Mathf.Min(620f, Screen.width - 32f), 54f), layoutNoticeText, 15);

@@ -379,7 +379,7 @@ namespace EtgMultiplayer
             if (personalPauseActive) return false;
             if (AmmonomiconController.HasInstance && AmmonomiconController.Instance != null
                 && (AmmonomiconController.Instance.IsOpen || AmmonomiconController.Instance.IsOpening)) return false;
-            if (GameManager.IsBossIntro || clientBossIntro || bossDeathView != null || seqPastTransitionVisible) return false;
+            if (GameManager.IsBossIntro || clientBossIntro || bossDeathView != null || seqPastOverlayPhase == SeqPastOverlayPhase.Opaque) return false;
             if (GameUIRoot.HasInstance && GameUIRoot.Instance != null && !GameUIRoot.Instance.IsCoreUIVisible()) return false;
             return !panelOpen && !settlementPending && !settlementFinalized;
         }

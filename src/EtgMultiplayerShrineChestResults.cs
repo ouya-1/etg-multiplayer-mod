@@ -37,7 +37,7 @@ namespace EtgMultiplayer
                 case 5: return rewards.S_Chest;
                 case 6: return rewards.Rainbow_Chest;
                 case 7: return rewards.Synergy_Chest;
-                default: return null;
+                default: return kind >= 8 ? rewards.D_Chest : null;
             }
         }
 

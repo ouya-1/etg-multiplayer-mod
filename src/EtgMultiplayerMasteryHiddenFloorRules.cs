@@ -2511,6 +2511,38 @@ namespace EtgMultiplayer
             return isClient && sessionActive && isLocalOwner && enemyId > 0;
         }
 
+        public static bool CanCheeseWheelEatEnemy(
+            bool isNormalEnemy,
+            bool hasHealthHaver,
+            bool isDead,
+            bool isGone,
+            bool isVulnerable,
+            bool canCurrentlyBeKilled,
+            bool isHarmlessEnemy,
+            bool isBoss,
+            bool isSubboss,
+            bool isDemonWall,
+            bool hasCompanionOwner,
+            bool hasCompanionController,
+            bool canTargetPlayers,
+            bool isPredictedEaten)
+        {
+            return isNormalEnemy
+                && hasHealthHaver
+                && !isDead
+                && !isGone
+                && isVulnerable
+                && canCurrentlyBeKilled
+                && !isHarmlessEnemy
+                && !isBoss
+                && !isSubboss
+                && !isDemonWall
+                && !hasCompanionOwner
+                && !hasCompanionController
+                && canTargetPlayers
+                && !isPredictedEaten;
+        }
+
         public static bool IsCheeseWheelEatEnemyTrapRequest(
             bool isAuthoritativeHost,
             bool sessionActive,
