@@ -2269,8 +2269,8 @@ namespace EtgMultiplayer
             ResetTerminalCoordination();
             ClearPastScene();
             ClearClientPilotPastPlay();
-            ClearBossDeathView();
             EndClientBossIntro();
+            ClearBossDeathView();
             ClearBossChildren();
             ClearGunonReplays();
             ClearGuideReplays();
@@ -2282,6 +2282,7 @@ namespace EtgMultiplayer
             ClearBossDialogues();
             ClearBossActorVisuals();
             ClearLichCosmic();
+            ReleaseBossCombatViewLease(GameManager.HasInstance ? GameManager.Instance : null, false);
             ResetCameraZoomLeases();
             foreach (int id in new List<int>(bossIntroSprites.Keys)) DestroyBossIntroActors(id);
             bossIntroMaterialLogged.Clear();
@@ -2318,7 +2319,6 @@ namespace EtgMultiplayer
                 }
             }
             bossHostManualCamera = false;
-            ReleaseBossCombatViewLease(GameManager.HasInstance ? GameManager.Instance : null, false);
             if (bossPitTilesAppliedRoom != null)
             {
                 ApplyBossRoomPitTiles(bossPitTilesAppliedRoom, false);

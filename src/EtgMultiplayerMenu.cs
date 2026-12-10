@@ -1498,6 +1498,7 @@ namespace EtgMultiplayer
                 EnterFoyerFromNetworkMenu();
                 return;
             }
+            if (TryConsumeNetworkPanelEscape()) return;
             if (Input.GetKeyDown(KeyCode.Escape) || (BraveInput.PlayerlessInstance != null
                 && BraveInput.PlayerlessInstance.ActiveActions != null
                 && BraveInput.PlayerlessInstance.ActiveActions.CancelAction.WasPressed))

@@ -565,10 +565,28 @@ namespace EtgMultiplayer
                 pendingDrillRoomEvents.Clear();
                 activeDrillTransition = null;
                 drillReplayCreation = null;
+                bool hadCameraHold = false;
+                bool hadParticipating = false;
                 foreach (DrillTransitionContext context in drillClientRooms.Values)
+                {
                     context.LocalShrink = false;
-                if (GameManager.Instance.PrimaryPlayer != null)
-                    GameManager.Instance.PrimaryPlayer.ClearInputOverride("shrinkage");
+                    if (context.LocalCameraHeld) hadCameraHold = true;
+                    if (context.LocalParticipating) hadParticipating = true;
+                    context.LocalCameraHeld = false;
+                    context.LocalParticipating = false;
+                }
+                GameManager gm = GameManager.Instance;
+                if (gm.PrimaryPlayer != null)
+                    gm.PrimaryPlayer.ClearInputOverride("shrinkage");
+                if (hadCameraHold && gm.MainCameraController != null
+                    && !clientBossIntro && bossDeathView == null && !bossCameraLeaseApplied
+                    && !bossHostManualCamera && !pastSceneActive && !minigameAuthority.IsActive
+                    && !IsParallelPunchoutActive())
+                {
+                    gm.MainCameraController.SetManualControl(false, false);
+                }
+                if (hadParticipating)
+                    AkSoundEngine.PostEvent("Stop_OBJ_paydaydrill_loop_01", gm.gameObject);
                 return;
             }
             ClearDrillRooms();

@@ -463,6 +463,7 @@ namespace EtgMultiplayer
                 && GameManager.Instance.PrimaryPlayer == player;
             bool pauseLock = Instance != null && Instance.personalPauseActive
                 && Instance.personalPausePlayer == player;
+            bool panelLock = Instance != null && Instance.panelInputLockedPlayer == player;
             // The boss-door gather holds native input on purpose between the landing warp and the intro
             // commit (EtgMultiplayerBossAssembly.ApplyBossBoarding). It is *our* gameplay lock, not a
             // readiness problem: counting it here made NativeFloorReady()/ExplicitFloorRecoveryReady()
@@ -507,6 +508,7 @@ namespace EtgMultiplayer
             if (boardingLock) player.ClearInputOverride("etgm-boss-assembly");
             if (gunSelectLock) player.ClearInputOverride("metal gear");
             if (pauseLock) player.ClearInputOverride(PersonalPauseSource);
+            if (panelLock) player.ClearInputOverride(NetworkPanelInputSource);
             bool waiting = Instance != null && Instance.reconnectWait.LockedPlayer == player;
             if (waiting) player.ClearInputOverride(ReconnectWait.InputKey);
             bool coopPastDuelLock = Instance != null && Instance.coopPastDuelInputLocked
@@ -545,6 +547,7 @@ namespace EtgMultiplayer
                 if (seqPastLock) player.SetInputOverride("seq_past_transition");
                 if (coopPastDuelLock) player.SetInputOverride("coop_past_duel");
                 if (waiting) player.SetInputOverride(ReconnectWait.InputKey);
+                if (panelLock) player.SetInputOverride(NetworkPanelInputSource);
                 if (pauseLock) player.SetInputOverride(PersonalPauseSource);
                 if (gunSelectLock) player.SetInputOverride("metal gear");
                 if (boardingLock) player.SetInputOverride("etgm-boss-assembly");
@@ -850,6 +853,7 @@ namespace EtgMultiplayer
                 GameManager.Instance.PrimaryPlayer.ClearInputOverride("punchout");
             clientRecoveryInventoryPrepared = false;
             ClearBossCameraLeaseOnDisconnect();
+            ReleaseClientMechCamera();
         }
 
         private void ClearClientInventoryPreparation()
@@ -1268,6 +1272,7 @@ namespace EtgMultiplayer
             ResetMidRunJoinState(localDowned && localMidRunGhostWaiting);
             ResetMapTeleportPending();
             EndClientBossIntro();
+            ClearClientDisconnectExtras();
             ClearBossDeathView();
             ResetCameraZoomLeases();
             ClearBossMusicState();

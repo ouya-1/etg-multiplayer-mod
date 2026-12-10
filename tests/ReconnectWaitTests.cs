@@ -72,8 +72,8 @@ namespace EtgMultiplayer
         private bool personalPauseActive,localDowned,hostFloorLoading,established=true;
         private int hostFloorCounter=2,myFloor=2,manualPeer=90,localBossBoardingKey; private uint peerLeaveRequests;
         private float noticeClickBlockUntil,peerAnnounceTimer; private int assignmentSends;
-        private object currentFloorDescriptor=new object(); private PlayerController recoveryProtectedPlayer,lobbyLoadLockedPlayer,personalPausePlayer;
-        private const byte ProtocolRevision=255; private const string RecoveryInput="recovery", LobbyLoadInput="lobby",PersonalPauseSource="menu",PastSceneInput="past";
+        private object currentFloorDescriptor=new object(); private PlayerController recoveryProtectedPlayer,lobbyLoadLockedPlayer,personalPausePlayer,panelInputLockedPlayer;
+        private const byte ProtocolRevision=255; private const string RecoveryInput="recovery", LobbyLoadInput="lobby",PersonalPauseSource="menu",NetworkPanelInputSource="panel",PastSceneInput="past";
         private int restores,lifeSends,rescueTicks,wipeTicks; private bool coopChestMode,panelOpen,ClientEndingReplayRequired,victorySettlementRequested,nativeDeathPageOwnsSettlement,localHeroFinished;
         private byte terminalSettlementPhase; private byte[] finalSettlementPacket; private object gunSoulReset,heroSacrificeRoutine,cookieRevival,chestRevival,bossRevival;
         private PlayerController heroSacrificePlayer,cookieRevivingPlayer,chestRevivingPlayer,bossRevivingPlayer,coopProtectedPlayer;

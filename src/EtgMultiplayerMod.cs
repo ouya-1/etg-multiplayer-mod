@@ -877,6 +877,9 @@ namespace EtgMultiplayer
         private byte mySlot;                // 0 = host, or unassigned client
 
         private bool panelOpen;
+        private const string NetworkPanelInputSource = "etgm_network_panel";
+        private PlayerController panelInputLockedPlayer;
+        private int panelEscapeConsumedFrame = -1;
         // 版本角标在左下角时面板不能压过去（EtgMultiplayerVersionBadge.cs 的角标宽度上限约 400）。
         private const float ScreenshotPanelMaxWidth = 418f;
         private string ipField = "127.0.0.1";
@@ -2311,6 +2314,8 @@ namespace EtgMultiplayer
             {
                 ToggleNetworkUi();
             }
+            TryConsumeNetworkPanelEscape();
+            SyncNetworkPanelInputLock();
             // R13.2：开局后的 Steam 邀请入口。只在真的有一个 Steam 房间时才有意义；
             // `SteamInviteFromGame` 在没有房间时会给出明确提示（不静默吞掉按键）。
             if (nativeRebindTarget < 0 && cfgInviteKey != null && Input.GetKeyDown(cfgInviteKey.Value))
@@ -10689,6 +10694,47 @@ namespace EtgMultiplayer
             DrawVersionBadge();
         }
 
+        private void SyncNetworkPanelInputLock()
+        {
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController want = panelOpen && gm != null && !gm.IsLoadingLevel ? gm.PrimaryPlayer : null;
+            if (panelInputLockedPlayer != null && panelInputLockedPlayer != want)
+            {
+                panelInputLockedPlayer.ClearInputOverride(NetworkPanelInputSource);
+                panelInputLockedPlayer = null;
+            }
+            if (want != null && panelInputLockedPlayer != want)
+            {
+                want.SetInputOverride(NetworkPanelInputSource);
+                panelInputLockedPlayer = want;
+            }
+        }
+
+        private void ReleaseNetworkPanelInputLock()
+        {
+            if (panelInputLockedPlayer != null)
+            {
+                panelInputLockedPlayer.ClearInputOverride(NetworkPanelInputSource);
+                panelInputLockedPlayer = null;
+            }
+        }
+
+        private bool TryConsumeNetworkPanelEscape()
+        {
+            if (panelEscapeConsumedFrame == Time.frameCount) return true;
+            if (!panelOpen || nativeRebindTarget >= 0) return false;
+            bool escPressed = Input.GetKeyDown(KeyCode.Escape)
+                || (BraveInput.PlayerlessInstance != null
+                    && BraveInput.PlayerlessInstance.ActiveActions != null
+                    && BraveInput.PlayerlessInstance.ActiveActions.CancelAction.WasPressed);
+            if (!escPressed) return false;
+            panelOpen = false;
+            panelEscapeConsumedFrame = Time.frameCount;
+            SyncNetworkPanelInputLock();
+            LogBoth("network panel closed by escape");
+            return true;
+        }
+
         // Applies a key rebinding and persists it.  Split out of the OnGUI
         // handler so tests can drive it without synthetic input.
         private void CommitRebindKey(int target, KeyCode pressed)
@@ -11393,6 +11439,7 @@ namespace EtgMultiplayer
             UnityEngine.SceneManagement.SceneManager.sceneLoaded -= RecoveryChallengeSceneLoaded;
             try { AllocRecorderFlush("destroy"); } catch (Exception e) { LogBoth("alloc recorder flush failed: " + e.Message); }
             Application.logMessageReceived -= CaptureNativeFloorError;
+            ReleaseNetworkPanelInputLock();
             CloseCrestConversation(crestConversation);
             TickNpcResponses(true);
             TickNpcConversationLocks(true);
