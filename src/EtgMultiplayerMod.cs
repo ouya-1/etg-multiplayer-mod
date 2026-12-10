@@ -10700,8 +10700,7 @@ namespace EtgMultiplayer
             PlayerController want = panelOpen && gm != null && !gm.IsLoadingLevel ? gm.PrimaryPlayer : null;
             if (panelInputLockedPlayer != null && panelInputLockedPlayer != want)
             {
-                panelInputLockedPlayer.ClearInputOverride(NetworkPanelInputSource);
-                panelInputLockedPlayer = null;
+                ReleaseNetworkPanelInputLock();
             }
             if (want != null && panelInputLockedPlayer != want)
             {
@@ -10714,6 +10713,8 @@ namespace EtgMultiplayer
         {
             if (panelInputLockedPlayer != null)
             {
+                BraveInput input = BraveInput.GetInstanceForPlayer(panelInputLockedPlayer.PlayerIDX);
+                if (input != null) input.Flush();
                 panelInputLockedPlayer.ClearInputOverride(NetworkPanelInputSource);
                 panelInputLockedPlayer = null;
             }

@@ -2270,6 +2270,23 @@ namespace EtgMultiplayer
             ClearPastScene();
             ClearClientPilotPastPlay();
             EndClientBossIntro();
+            if (bossCameraLeaseApplied && GameManager.HasInstance && GameManager.Instance.MainCameraController != null)
+            {
+                CameraController camera = GameManager.Instance.MainCameraController;
+                bossCameraLeaseApplied = false;
+                if (camera.OverridePosition == bossCameraLeaseAppliedPosition || !bossCameraLeaseSavedManual || !bossHostManualCamera)
+                {
+                    camera.OverridePosition = bossCameraLeaseSavedPosition;
+                    if (camera.ManualControl)
+                        camera.SetManualControl(false, false);
+                    camera.StartTrackingPlayer();
+                }
+            }
+            else
+            {
+                bossCameraLeaseApplied = false;
+            }
+            bossHostManualCamera = false;
             ClearBossDeathView();
             ClearBossChildren();
             ClearGunonReplays();
@@ -2300,25 +2317,6 @@ namespace EtgMultiplayer
             shownBossPortraits.Clear();
             bossSequence = 0;
             bossReceivedAt = -100f;
-            // #91：会话结束时先还镜头锁，再丢帧——否则 `bossReceivedAt` 清掉后
-            // `TickBossCameraLease` 已经不会再被这次状态变化驱动到。
-            if (bossCameraLeaseApplied && GameManager.HasInstance && GameManager.Instance.MainCameraController != null)
-            {
-                CameraController camera = GameManager.Instance.MainCameraController;
-                bossCameraLeaseApplied = false;
-                // 入场已经在上一行 `EndClientBossIntro()` 里还过锁，走到这里 `clientBossIntro`
-                // 必然是 false —— 所以这里**不需要** `TickBossCameraLease` 那条 `clientBossIntro` 守卫，
-                // 加了也是恒真。保留位置判据：锁若已被死亡演出之类改过就不动它
-                // （与 `EtgMultiplayerBossDeathView.ClearBossDeathView` 的 `OverridePosition == applied` 同形）。
-                if (camera.OverridePosition == bossCameraLeaseAppliedPosition || !bossCameraLeaseSavedManual || !bossHostManualCamera)
-                {
-                    camera.OverridePosition = bossCameraLeaseSavedPosition;
-                    if (camera.ManualControl)
-                        camera.SetManualControl(false, false);
-                    camera.StartTrackingPlayer();
-                }
-            }
-            bossHostManualCamera = false;
             if (bossPitTilesAppliedRoom != null)
             {
                 ApplyBossRoomPitTiles(bossPitTilesAppliedRoom, false);

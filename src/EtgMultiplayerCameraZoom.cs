@@ -136,7 +136,10 @@ namespace EtgMultiplayer
                 if (Pixelator.HasInstance && Pixelator.Instance != null)
                     cam.SetZoomScaleImmediate(appliedTarget);
                 else
+                {
                     cam.OverrideZoomScale = appliedTarget;
+                    cam.CurrentZoomScale = appliedTarget;
+                }
                 appliedCurrent = appliedTarget;
                 hasAppliedCurrentZoomLease = true;
             }
@@ -169,14 +172,15 @@ namespace EtgMultiplayer
             float restoreTarget = LocalZoomBaselineTarget();
             float restoreCurrent = (localZoomBaselineCurrent >= 0.1f && localZoomBaselineCurrent <= 10f)
                 ? localZoomBaselineCurrent : restoreTarget;
+            bool immediateViaPixelator = immediate && Pixelator.HasInstance && Pixelator.Instance != null;
             if (Mathf.Abs(cam.OverrideZoomScale - lastAppliedZoomTarget) <= 0.001f)
             {
-                if (immediate && Pixelator.HasInstance && Pixelator.Instance != null)
+                if (immediateViaPixelator)
                     cam.SetZoomScaleImmediate(restoreTarget);
                 else
                     cam.OverrideZoomScale = restoreTarget;
             }
-            if (!immediate && restoreCurrentFlag && Mathf.Abs(cam.CurrentZoomScale - lastAppliedZoomCurrent) <= 0.001f)
+            if (!immediateViaPixelator && restoreCurrentFlag && Mathf.Abs(cam.CurrentZoomScale - lastAppliedZoomCurrent) <= 0.001f)
                 cam.CurrentZoomScale = restoreCurrent;
         }
 
