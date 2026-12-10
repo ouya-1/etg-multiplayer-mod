@@ -532,6 +532,17 @@ namespace EtgMultiplayer
         private bool RosterAllDead()
         {
             if (!LocalVitalsReady() || CoopPastDuelActive()) return false;
+            if (!IsClient)
+            {
+                foreach (Peer peer in peers.Values)
+                {
+                    if (peer.assignedSlot <= 0 || peer.lastRx >= EffectivePeerTimeout(peer) || !peer.recoveryRequired)
+                        continue;
+                    CoopLife recoveringLife;
+                    if (!coopLives.TryGetValue(peer.assignedSlot, out recoveringLife) || !recoveringLife.downed)
+                        return false;
+                }
+            }
             bool any = false;
             for (int slot = 0; slot <= MaxPeers; slot++)
             {

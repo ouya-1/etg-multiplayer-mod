@@ -179,9 +179,17 @@ namespace EtgMultiplayer
                     {
                         rejectError = "Session full (4/4).";
                     }
+                    bool inDungeon = GameManager.HasInstance && GameManager.Instance != null
+                        && !GameManager.Instance.IsFoyer && !GameManager.Instance.IsLoadingLevel;
                     ResetLocalSessionState();
                     SteamSessionTeardown("rejected");
                     linkError = rejectError;
+                    if (inDungeon)
+                    {
+                        if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
+                        GameManager.Instance.LoadMainMenu();
+                        reopenNetworkMenuAfterLeave = true;
+                    }
                     return;
                 }
                 Peer connection;
@@ -1246,6 +1254,7 @@ namespace EtgMultiplayer
                 ResetMidRunJoinState(preserveLocalGhostWait: true);
                 ResetMapTeleportPending();
                 EndClientBossIntro();
+                ClearClientDisconnectExtras();
                 ClearBossDeathView();
                 ResetCameraZoomLeases();
                 ClearBossMusicState();

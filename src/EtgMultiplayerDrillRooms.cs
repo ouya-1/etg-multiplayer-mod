@@ -565,6 +565,10 @@ namespace EtgMultiplayer
                 pendingDrillRoomEvents.Clear();
                 activeDrillTransition = null;
                 drillReplayCreation = null;
+                foreach (DrillTransitionContext context in drillClientRooms.Values)
+                    context.LocalShrink = false;
+                if (GameManager.Instance.PrimaryPlayer != null)
+                    GameManager.Instance.PrimaryPlayer.ClearInputOverride("shrinkage");
                 return;
             }
             ClearDrillRooms();

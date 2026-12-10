@@ -2422,6 +2422,27 @@ namespace EtgMultiplayer
             ReleaseBossCombatViewLease(gm, otherOwnerActive);
         }
 
+        private void ClearBossCameraLeaseOnDisconnect()
+        {
+            bossHostManualCamera = false;
+            bossHostLockToRoom = false;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (bossCameraLeaseApplied)
+            {
+                bossCameraLeaseApplied = false;
+                CameraController camera = gm != null ? gm.MainCameraController : null;
+                if (camera != null && bossDeathView == null && !clientBossIntro)
+                {
+                    if (camera.OverridePosition == bossCameraLeaseAppliedPosition || !bossCameraLeaseSavedManual)
+                        camera.OverridePosition = bossCameraLeaseSavedPosition;
+                    if (camera.ManualControl)
+                        camera.SetManualControl(false, false);
+                    camera.StartTrackingPlayer();
+                }
+            }
+            ReleaseBossCombatViewLease(gm, false);
+        }
+
         private void ReleaseBossCombatViewLease(GameManager gm, bool yieldedToOtherOwner)
         {
             if (!bossCombatViewLeaseApplied) return;
