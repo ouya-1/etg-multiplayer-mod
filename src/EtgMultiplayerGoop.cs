@@ -1140,10 +1140,6 @@ namespace EtgMultiplayer
                 {
                     data.remainingFreezeTimer = stepFloor;
                 }
-                if (data.remainingElectrifiedTime > 0f && data.remainingElectrifiedTime < stepFloor)
-                {
-                    data.remainingElectrifiedTime = stepFloor;
-                }
             }
         }
 
