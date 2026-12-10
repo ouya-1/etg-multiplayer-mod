@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-10 v0.394.3 正式发行
+
+- 覆盖自 `v0.394.2` 起合入的 **PR #2259**（refs #2258，客机伙伴祭坛直接发奖修复、客机商店偷窃与主机可偷状态同步、3.5 层老鼠层尸体跟随及击败机甲鼠 Boss 击杀复活）。产品 `0.394.3` / `compat=394` / `wire=255`（**零协议破坏，与 `v0.394.0`～`v0.394.2` 完全互通**，不与 `v0.393.x` 及更早版本互通）；tag `v0.394.3` 固定 `c6cbee639584c59a0f75d8719d35003f4783e78f`，[大白话发布说明](RELEASE-v0.394.3.md)。
+- 依据 `v0.394.0` 整包并沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `7,254,016` B，SHA256 `C21EF99C9E8C6DE2EF1F6027A45345A93D382D70D8A4035623521ADB50E556D8`）；`check_harmony_contracts`（379 组补丁 0 错 0 警告）、`test_pickup_session_reset`（8/0）、`test_active_item_authority`（20/20）、`test_version_badge`（42/42）与隔离后台真实 `EtG.exe` 端到端实机验证 **14/14 全通**（BepInEx 0 报错）；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=66` 上传 asset 170（`EtG-Multiplayer-v0.394.3.zip`，`3,164,328` B，SHA256 `4FAA2FBE4AFC71ADF4537BCF7D82C6CB625A68F54E9BA0A3F0045D4DDCA03A41`）、asset 171（`EtG-Multiplayer-v0.394.3-full-20261210.zip`，`3,760,102` B，SHA256 `55CB2E2BED560AD89C4F8A262C7448BFE354944C10319107F4B05C69E33E7D72`）与 asset 172（`ouya_1-EtgMultiplayerMod-0.394.3.zip`，`3,253,990` B，SHA256 `43CBD3BC45F28D4472FB39AAC68EBA7F8566BBC31B049F4AFE3BBB3A925D913D`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=476319420`，脱敏提交 `6fd93515`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.394.3`（`is_active=true`）。
+
 ## 2026-12-10 v0.394.2 正式发行
 
 - 覆盖自 `v0.394.1` 起合入的 **PR #2257**（closes #2256，第二轮断线重连、局中热加入、Boss 房门、贝洛商店、友情饼干复活、镜头缩放与第三方 Mod 兼容对抗体检 16 项实机缺陷修复：3 P0 + 13 P1）。产品 `0.394.2` / `compat=394` / `wire=255`（**零协议破坏，与 `v0.394.0` / `v0.394.1` 完全互通**，不与 `v0.393.x` 及更早版本互通）；tag `v0.394.2` 固定 `9ed0902e58e8d7282ada96a371bf8c7aa6e68dca`，[大白话发布说明](RELEASE-v0.394.2.md)。
