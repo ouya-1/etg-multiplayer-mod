@@ -271,6 +271,7 @@ namespace EtgMultiplayer
             public bool restart;
             public bool resume;
             public bool rainbow;
+            public bool noFriendlyGoopDamage;
             public byte lobbyMembers;
             public byte bossRushMode;
             public byte cloneSlot;
@@ -870,6 +871,7 @@ namespace EtgMultiplayer
             int sent = 0;
             if (!hosting || IsClient || floor == null) return 0;
             floor.rainbow = GameStatsManager.Instance.rainbowRunToggled;
+            floor.noFriendlyGoopDamage = !FoyerLobbyRules.FriendlyGoopDamageAllowed(lobbyRules);
             byte[] template;
             if (!TryBuildFloorDescriptor(floor, "SendEarlyFloorDescriptor", out template)) return 0;
             foreach (Peer peer in peers.Values)
@@ -987,6 +989,7 @@ namespace EtgMultiplayer
         {
             RequireRecovery(FlushRecoveryWrites(), "Cannot begin host floor before recovery writes complete.");
             floor.rainbow = GameStatsManager.Instance.rainbowRunToggled;
+            floor.noFriendlyGoopDamage = !FoyerLobbyRules.FriendlyGoopDamageAllowed(lobbyRules);
             RequireRatSolution(floor);
             pendingArkReset = 0;
             PrepareCoopFloorLoad(floor.generation);
@@ -1065,7 +1068,8 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(floor.seed), 0, packet, 16, 4);
             Array.Copy(BitConverter.GetBytes(floor.nextIndex), 0, packet, 20, 4);
             packet[24] = (byte)((floor.restart ? 1 : 0) | (floor.rainbow ? 2 : 0)
-                | (customDestination ? CompatCustomFloorWire.FlagCustomDestination : 0));
+                | (customDestination ? CompatCustomFloorWire.FlagCustomDestination : 0)
+                | (floor.noFriendlyGoopDamage ? CompatCustomFloorWire.FlagNoFriendlyGoopDamage : 0));
             packet[25] = floor.resume ? (byte)1 : (byte)0;
             packet[26] = floor.resume ? (byte)0 : floor.lobbyMembers;
             packet[27] = floor.bossRushMode;
@@ -1108,6 +1112,7 @@ namespace EtgMultiplayer
             floor.customFloorKey = resolvedCustomKey;
             floor.restart = (packet[24] & 1) != 0;
             floor.rainbow = (packet[24] & 2) != 0;
+            floor.noFriendlyGoopDamage = (packet[24] & CompatCustomFloorWire.FlagNoFriendlyGoopDamage) != 0;
             floor.resume = packet[25] == 1;
             floor.lobbyMembers = packet[26];
             floor.bossRushMode = packet[27];
@@ -1125,7 +1130,9 @@ namespace EtgMultiplayer
             }
             if (floor.epoch == 0 || floor.generation < 1 || floor.generation > ushort.MaxValue
                 || floor.seed < 0 || floor.nextIndex < 0 || floor.nextIndex > 100
-                || (isCustomDestination ? packet[24] > CompatCustomFloorWire.ValidFlagsMask : packet[24] > 3)
+                || (isCustomDestination
+                    ? (packet[24] & ~CompatCustomFloorWire.ValidFlagsMask) != 0
+                    : (packet[24] & ~CompatCustomFloorWire.ValidVanillaFlagsMask) != 0)
                 || packet[25] > 1 || floor.cloneSlot > MaxPeers + 1
                 || !BossRushRoutes.ValidDestination(floor.bossRushMode, floor.nextIndex, floor.scene)
                 || !ValidPastRoute(floor)
@@ -1246,6 +1253,10 @@ namespace EtgMultiplayer
             ClearEnemies();
             ResetMapTeleportPending();
             currentFloorDescriptor = floor;
+            if (floor.noFriendlyGoopDamage)
+                lobbyRules = (byte)(lobbyRules & ~FoyerLobbyRules.RuleFriendlyGoopDamage);
+            else
+                lobbyRules = (byte)(lobbyRules | FoyerLobbyRules.RuleFriendlyGoopDamage);
             clientArkReset = arkReset;
             // FLOOR-TIMING：客机收到描述符的时刻（全部既有判据都已经过了才会走到这里）。
             BeginClientFloorTiming(floor);

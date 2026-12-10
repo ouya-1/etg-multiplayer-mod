@@ -151,11 +151,14 @@ namespace EtgMultiplayer
         private void RetireFoyerLobby()
         {
             bool returning = hosting && !IsClient && sessionStarted;
+            bool preserveRules = hosting && !IsClient;
+            byte savedLobbyRules = lobbyRules;
             // 设计 §4：发现字段的 phase 要反映"全队正在回大厅"；回到 LobbyOpen 后
             // TickFoyerLobby 会把它写回 lobby 并恢复 joinable（返回期间不接受新成员）。
             if (returning && SteamHasLobby) SetSteamRoomJoinable(false, "returning");
             lobbyRetiredEpoch = lobbyEpoch;
             ResetFoyerLobby();
+            if (preserveRules) lobbyRules = savedLobbyRules;
             lobbyReturning = returning;
             if (returning)
                 foreach (Peer peer in participants.Values)

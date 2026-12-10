@@ -273,6 +273,7 @@ namespace EtgMultiplayer
             checkpoint.incomeBranch = CurrentBranchId();
             checkpoint.incomeCommit = incomeLedger.CommitSeq;
             checkpoint.incomeCumulative = incomeLedger.TotalCommitted;
+            checkpoint.lobbyRules = lobbyRules;
             foreach (KeyValuePair<int, CheckpointPlayer> pair in barrier.players)
             {
                 checkpoint.players.Add(pair.Key, pair.Value);
@@ -347,6 +348,7 @@ namespace EtgMultiplayer
                         steamTransport.Authorize = IsSteamControlPeer;
                 }
                 sessionEpoch = epoch; hostSeed = checkpoint.hostSeed;
+                lobbyRules = checkpoint.lobbyRules;
                 EnsureHostDeathHooks();
                 hosting = sessionStarted = true;
                 OnCultistSessionJoinedInFoyer();

@@ -40,16 +40,15 @@ namespace EtgMultiplayer
         private static readonly MethodInfo belloStateSetter = AccessTools.PropertySetter(typeof(BaseShopController), "State");
         private static readonly MethodInfo belloPlayerFiredMethod = AccessTools.Method(typeof(BaseShopController), "PlayerFired");
         private static readonly MethodInfo belloLockItemsMethod = AccessTools.Method(typeof(BaseShopController), "LockItems");
-        private static readonly List<ShopItemController> belloNoItems = new List<ShopItemController>();
         private readonly Dictionary<BaseShopController, BelloBinding> belloBindings =
             new Dictionary<BaseShopController, BelloBinding>();
         private readonly Dictionary<int, BelloRemoteFiring> belloRemoteFiring = new Dictionary<int, BelloRemoteFiring>();
+        private readonly Dictionary<int, uint> belloRemoteStealFailedSeq = new Dictionary<int, uint>();
         private readonly Dictionary<int, BelloReactionFrame> belloReactions = new Dictionary<int, BelloReactionFrame>();
         private readonly HashSet<uint> belloBulletResources = new HashSet<uint>();
         private BelloFiringFact belloLastLocalFact;
         private float belloLocalPublishAt;
-        private uint belloFiringSequence, belloReactionSequence;
-        private BaseShopController belloGoneReplay;
+        private uint belloFiringSequence, belloReactionSequence, belloStealFailedSequence;
 
         private static BelloShopState ReadBelloState(BaseShopController shop)
         {
@@ -71,8 +70,6 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BelloPlayerFiredPostfix"));
             harmony.Patch(AccessTools.Method(typeof(BaseShopController), "NotifyStealFailed"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BelloStealFailedPostfix"));
-            harmony.Patch(AccessTools.Method(typeof(BaseShopController), "BeginState"),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BelloGoneItemsTranspiler"));
             harmony.Patch(AccessTools.PropertyGetter(typeof(BehaviorSpeculator), "TargetRigidbody"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BelloTargetRigidbodyPrefix"));
             harmony.Patch(AccessTools.PropertyGetter(typeof(BehaviorSpeculator), "TargetVelocity"),
@@ -142,7 +139,11 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !plugin.IsClient) return;
             BelloBinding binding = plugin.BindBello(__instance);
-            if (binding == null || !binding.PresentationOwned) return;
+            if (binding == null) return;
+            BelloStealFailedFact fact = new BelloStealFailedFact { Slot = plugin.mySlot,
+                Sequence = ++plugin.belloStealFailedSequence, Shop = binding.Id };
+            plugin.SendWorldPacket(BelloReactionWire.WriteStealFailed(fact, ProtocolRevision), plugin.manualPeer);
+            if (!binding.PresentationOwned) return;
             binding.PresentationOwned = false;
             binding.Keeper.aiAnimator.enabled = binding.AnimatorEnabled;
             binding.Keeper.spriteAnimator.enabled = binding.SpriteAnimatorEnabled;
@@ -221,30 +222,14 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private static IEnumerable<CodeInstruction> BelloGoneItemsTranspiler(IEnumerable<CodeInstruction> instructions)
-        {
-            MethodInfo items = AccessTools.Method(typeof(EtgMultiplayerPlugin), "BelloItemsForState");
-            foreach (CodeInstruction instruction in instructions)
-            {
-                if (instruction.opcode == OpCodes.Ldfld && Equals(instruction.operand, belloItemsField))
-                {
-                    instruction.opcode = OpCodes.Call;
-                    instruction.operand = items;
-                }
-                yield return instruction;
-            }
-        }
-
-        private static List<ShopItemController> BelloItemsForState(BaseShopController shop)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.belloGoneReplay == shop
-                && ReadBelloState(shop) == BelloShopState.Gone) return belloNoItems;
-            return (List<ShopItemController>)belloItemsField.GetValue(shop);
-        }
-
         private void HandleBelloFiring(byte[] packet, Peer connection)
         {
+            if (packet != null && packet.Length == BelloReactionWire.FiringSize
+                && packet[6] == BelloReactionWire.KindStealFailed)
+            {
+                HandleBelloStealFailed(packet, connection);
+                return;
+            }
             BelloFiringFact fact;
             if (!BelloReactionWire.TryReadFiring(packet, ProtocolRevision, out fact)
                 || fact.Slot != connection.assignedSlot) return;
@@ -262,6 +247,28 @@ namespace EtgMultiplayer
                 if (IsRemoteTargetEligible(connection.assignedSlot, connection)
                     && (state == BelloShopState.Default || state == BelloShopState.GunDrawn))
                     belloPlayerFiredMethod.Invoke(shop, null);
+                break;
+            }
+        }
+
+        private void HandleBelloStealFailed(byte[] packet, Peer connection)
+        {
+            BelloStealFailedFact fact;
+            if (!BelloReactionWire.TryReadStealFailed(packet, ProtocolRevision, out fact)
+                || fact.Slot != connection.assignedSlot) return;
+            uint previousSeq;
+            if (belloRemoteStealFailedSeq.TryGetValue(connection.assignedSlot, out previousSeq)
+                && unchecked((int)(fact.Sequence - previousSeq)) <= 0) return;
+            belloRemoteStealFailedSeq[connection.assignedSlot] = fact.Sequence;
+            belloEmptyField.SetValue(null, true);
+            foreach (BaseShopController shop in StaticReferenceManager.AllShops)
+            {
+                if (shop == null) continue;
+                BelloBinding binding = BindBello(shop);
+                if (binding == null || binding.Id != fact.Shop) continue;
+                if (ReadBelloState(shop) != BelloShopState.Gone)
+                    shop.NotifyStealFailed();
+                PublishBelloReaction(binding);
                 break;
             }
         }
@@ -351,15 +358,6 @@ namespace EtgMultiplayer
             if (state == BelloShopState.Gone && binding.PublishedState == BelloShopState.TeleportAway)
                 binding.TeleportCompleted = true;
             tk2dSpriteAnimator animator = binding.Keeper.spriteAnimator;
-            List<ShopItemController> items = (List<ShopItemController>)belloItemsField.GetValue(binding.Shop);
-            List<BelloPrice> prices = new List<BelloPrice>();
-            for (int index = 0; index < items.Count; index++)
-            {
-                ShopItemController item = items[index];
-                if (item != null && (state != BelloShopState.Gone || !item.Acquired))
-                    prices.Add(new BelloPrice { Index = (byte)index, Locked = item.Locked,
-                    Current = item.CurrentPrice, Override = item.OverridePrice });
-            }
             BelloReactionFrame frame = new BelloReactionFrame { Shop = binding.Id, Sequence = ++belloReactionSequence,
                 State = state, HitCount = (byte)hits, FsmEnabled = binding.Shop.shopkeepFSM.enabled,
                 Interactable = binding.Keeper.IsInteractable, CatActive = binding.Shop.cat.activeSelf,
@@ -367,7 +365,7 @@ namespace EtgMultiplayer
                 TeleportCompleted = binding.TeleportCompleted,
                 PreventTeleport = (bool)belloPreventTeleportField.GetValue(binding.Shop),
                 Clip = animator.CurrentClip != null ? animator.CurrentClip.name : "",
-                AnimationFrame = (ushort)animator.CurrentFrame, Prices = prices.ToArray() };
+                AnimationFrame = (ushort)animator.CurrentFrame, Prices = new BelloPrice[0] };
             if (!BroadcastWorldPacket(BelloReactionWire.WriteReaction(frame, ProtocolRevision))) return;
             binding.PublishedHitCount = hits;
             binding.PublishedState = state;
@@ -409,9 +407,7 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    belloGoneReplay = shop;
-                    try { belloStateSetter.Invoke(shop, new object[] { nativeState }); }
-                    finally { belloGoneReplay = null; }
+                    belloStateSetter.Invoke(shop, new object[] { nativeState });
                 }
             }
             belloHitCountField.SetValue(shop, (int)frame.HitCount);
@@ -419,25 +415,6 @@ namespace EtgMultiplayer
             shop.shopkeepFSM.enabled = frame.FsmEnabled;
             binding.Keeper.IsInteractable = frame.Interactable;
             shop.cat.SetActive(frame.CatActive);
-            List<ShopItemController> items = (List<ShopItemController>)belloItemsField.GetValue(shop);
-            if (frame.State == BelloShopState.Gone)
-            {
-                HashSet<byte> remaining = new HashSet<byte>();
-                foreach (BelloPrice price in frame.Prices) remaining.Add(price.Index);
-                for (int index = 0; index < items.Count; index++)
-                    if (items[index] != null && !items[index].Acquired && !remaining.Contains((byte)index))
-                        items[index].ForceOutOfStock();
-            }
-            foreach (BelloPrice price in frame.Prices)
-            {
-                if (price.Index >= items.Count || items[price.Index] == null) continue;
-                ShopItemController item = items[price.Index];
-                item.CurrentPrice = price.Current;
-                item.OverridePrice = price.Override;
-                item.Locked = price.Locked;
-                if (state != frame.State && frame.State == BelloShopState.Gone && price.Override == 0 && item.SetsFlagOnSteal)
-                    GameStatsManager.Instance.SetFlag(item.FlagToSetOnSteal, true);
-            }
             tk2dSpriteAnimator animator = binding.Keeper.spriteAnimator;
             if ((byte)frame.State >= (byte)BelloShopState.Hostile)
             {
@@ -533,6 +510,7 @@ namespace EtgMultiplayer
         private void RemoveBelloParticipant(int slot)
         {
             belloRemoteFiring.Remove(slot);
+            belloRemoteStealFailedSeq.Remove(slot);
         }
 
         private void ClearBelloReactions()
@@ -550,12 +528,12 @@ namespace EtgMultiplayer
                 }
             belloBindings.Clear();
             belloRemoteFiring.Clear();
+            belloRemoteStealFailedSeq.Clear();
             belloReactions.Clear();
             belloBulletResources.Clear();
             belloLastLocalFact = new BelloFiringFact();
-            belloFiringSequence = belloReactionSequence = 0;
+            belloFiringSequence = belloReactionSequence = belloStealFailedSequence = 0;
             belloLocalPublishAt = 0f;
-            belloGoneReplay = null;
         }
     }
 }

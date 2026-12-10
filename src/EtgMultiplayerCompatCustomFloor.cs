@@ -176,7 +176,9 @@ namespace EtgMultiplayer
         internal const byte FlagRestart = 1;
         internal const byte FlagRainbow = 2;
         internal const byte FlagCustomDestination = 4;
-        internal const byte ValidFlagsMask = 7;
+        internal const byte FlagNoFriendlyGoopDamage = 8;
+        internal const byte ValidVanillaFlagsMask = FlagRestart | FlagRainbow | FlagNoFriendlyGoopDamage;
+        internal const byte ValidFlagsMask = ValidVanillaFlagsMask | FlagCustomDestination;
         internal const int VanillaMaxSceneBytes = 96;
         internal const string ResourcefulRatScene = "ss_resourcefulrat";
         internal const int RatSolutionBytes = 6;
@@ -214,7 +216,7 @@ namespace EtgMultiplayer
                 if (data.Length != HeaderBytes + keyLen) return false;
                 return CompatCustomFloorCatalog.IsValidKeyBytes(data, HeaderBytes, keyLen);
             }
-            if (flags > 3) return false;
+            if ((flags & ~ValidVanillaFlagsMask) != 0) return false;
             int sceneLen = data[6];
             if (sceneLen == 0 || sceneLen > VanillaMaxSceneBytes || data.Length < HeaderBytes + sceneLen) return false;
             bool rat = MatchesAsciiLiteral(data, HeaderBytes, sceneLen, ResourcefulRatScene);
