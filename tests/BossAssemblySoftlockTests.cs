@@ -19,7 +19,7 @@ public partial class EtgMultiplayerPlugin
     private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
     private readonly Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();
     private readonly Dictionary<int, PlayerVitals> playerVitals = new Dictionary<int, PlayerVitals>();
-    private PlayerController cookieRevivingPlayer, heroSacrificePlayer;
+    private PlayerController cookieRevivingPlayer, heroSacrificePlayer, bossRevivingPlayer;
     private sealed class CoopLife { public int deaths; public byte reason; public bool downed; }
     private sealed class PlayerVitals { public byte flags; public Vector2 hitboxOffset; }
     private Component availableIntro = new GenericIntroDoer();
@@ -153,5 +153,41 @@ public partial class EtgMultiplayerPlugin
         Check(client.bossAssemblies.Count == 0 && client.localBossBoardingKey == 0
             && !player.locks.Contains("etgm-boss-assembly") && player.locks.Contains("unrelated"),
             "disconnect cleanup releases only boss boarding ownership");
+
+        // BUG-003: out-of-order phase=2 before room seal must still warp client when encounterCleared is false,
+        // and only skip warp once host authoritatively broadcasts FlagCleared.
+        GameManager.Instance = new GameManager();
+        var clientOutOfOrder = new EtgMultiplayerPlugin { IsClient = true, mySlot = 1 };
+        BossAssembly hostGate = clientOutOfOrder.Gate(205, 2, 102);
+        byte[] activePkt = clientOutOfOrder.BuildBossAssemblyPacket(hostGate);
+        Check(activePkt[31] == 0, "active phase=2 packet clears FlagCleared bit");
+        clientOutOfOrder.HandleBossAssembly(activePkt);
+        BossAssembly clientGate = clientOutOfOrder.bossAssemblies[205];
+        clientGate.room = new RoomHandler();
+        GameManager.Instance.Dungeon.data.room = clientGate.room;
+        int warpsBefore = GameManager.Instance.PrimaryPlayer.warps;
+        clientOutOfOrder.ApplyBossBoarding(clientGate);
+        Check(GameManager.Instance.PrimaryPlayer.warps == warpsBefore + 1 && clientGate.localToken == 102,
+            "client warps on out-of-order phase=2 before room seal when not cleared");
+
+        byte[] badFlags = clientOutOfOrder.BuildBossAssemblyPacket(hostGate);
+        badFlags[31] = 2;
+        uint seqBefore = clientGate.sequence;
+        clientOutOfOrder.HandleBossAssembly(badFlags);
+        Check(clientGate.sequence == seqBefore, "unknown packet[31] flags rejected");
+
+        GameManager.Instance = new GameManager();
+        var clientCleared = new EtgMultiplayerPlugin { IsClient = true, mySlot = 1 };
+        BossAssembly clearedSrc = clientCleared.Gate(206, 2, 103);
+        clearedSrc.encounterCleared = true;
+        byte[] clearedPkt = clientCleared.BuildBossAssemblyPacket(clearedSrc);
+        Check(clearedPkt[31] == BossAssembly.FlagCleared, "cleared phase=2 packet sets FlagCleared bit");
+        clientCleared.HandleBossAssembly(clearedPkt);
+        BossAssembly clearedGate = clientCleared.bossAssemblies[206];
+        clearedGate.room = new RoomHandler();
+        GameManager.Instance.Dungeon.data.room = clearedGate.room;
+        clientCleared.ApplyBossBoarding(clearedGate);
+        Check(GameManager.Instance.PrimaryPlayer.warps == 0 && clearedGate.localToken == 103,
+            "client skips warp when host authoritatively marks encounterCleared");
     }
 }

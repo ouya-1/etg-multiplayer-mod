@@ -15,7 +15,7 @@ namespace EtgMultiplayer
 
         private void HandleRemoteLeave()
         {
-            if (!IsClient) return;
+            if (!IsClient || leavingSession) return;
             remoteLeavePending = true;
             remoteLeaveWire = wireSessionId;
             remoteLeaveEpoch = sessionEpoch;
@@ -25,7 +25,7 @@ namespace EtgMultiplayer
 
         private bool TickRemoteLeave()
         {
-            if (!remoteLeavePending) return false;
+            if (!remoteLeavePending || leavingSession) return false;
             Peer peer;
             if (!IsClient || wireSessionId != remoteLeaveWire || sessionEpoch != remoteLeaveEpoch
                 || !manualPeer.Equals(remoteLeaveSource) || !peers.TryGetValue(remoteLeaveSource, out peer)

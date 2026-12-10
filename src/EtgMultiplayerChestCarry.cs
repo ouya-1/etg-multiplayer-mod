@@ -103,6 +103,7 @@ namespace EtgMultiplayer
             public int slot;
             public bool doubleTeleporters;
             public int floorReceived;
+            public bool awaitingReconnectRebind;
             public ChestTeleporterItem localItem;
             public readonly List<ChestCarryWire.Record> records = new List<ChestCarryWire.Record>();
             public readonly List<CachedChestData> localData = new List<CachedChestData>();
@@ -169,7 +170,8 @@ namespace EtgMultiplayer
                 // 于是这次重放被原地掐掉（不是拦方法：对 IEnumerator 方法返回 false 会让
                 // `StartCoroutine(null)` 直接抛异常，那是另一个坑）。后置钩子读完成型后的 `m_chestos` 再复位。
                 harmony.Patch(midGame, prefix: new HarmonyMethod(hooks.GetMethod("ChestCarryMidGamePrefix")),
-                    postfix: new HarmonyMethod(hooks.GetMethod("ChestCarryMidGamePostfix")));
+                    postfix: new HarmonyMethod(hooks.GetMethod("ChestCarryMidGamePostfix")),
+                    finalizer: new HarmonyMethod(hooks.GetMethod("ChestCarryMidGameFinalizer")));
                 applied++;
             }
             LogBoth("Chest carry hooks applied (" + applied + "/3): the host decides where the teleported"
@@ -223,11 +225,13 @@ namespace EtgMultiplayer
             return false;
         }
 
-        public static void ChestCarryMidGamePrefix(ChestTeleporterItem __instance)
+        public static void ChestCarryMidGamePrefix(ChestTeleporterItem __instance, out bool __state)
         {
+            __state = false;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !chestCarryAuthorityEnabled) return;
             ChestCarrySetSpawning(__instance, true);
+            __state = true;
         }
 
         public static void ChestCarryMidGamePostfix(ChestTeleporterItem __instance)
@@ -236,6 +240,11 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || !chestCarryAuthorityEnabled) return;
             ChestCarrySetSpawning(__instance, false);
             plugin.TakeOverChestCarry(__instance);
+        }
+
+        public static void ChestCarryMidGameFinalizer(ChestTeleporterItem __instance, bool __state)
+        {
+            if (__state) ChestCarrySetSpawning(__instance, false);
         }
 
         private void TakeOverChestCarry(ChestTeleporterItem item)
@@ -252,9 +261,14 @@ namespace EtgMultiplayer
             bool doubleTeleporters = LocalHasDoubleTeleporters(item.LastOwner);
             if (IsClient)
             {
-                // 缓存的箱子本身没丢（`m_chestos` 还在），只是这次重放被掐掉了 —— 于是**重新宣告一次**，
-                // 让主机在下一层给落点。这就是设计包 §6.6 里"重连/续局漏了接管"那条的正面堵法。
-                AnnounceChestCarry(item, chestCarryScratch, doubleTeleporters);
+                // 缓存的箱子本身没丢（`m_chestos` 还在），逐箱单条宣告以保持与初始登记粒度一致。
+                List<CachedChestData> single = new List<CachedChestData>(1);
+                for (int i = 0; i < chestCarryScratch.Count; i++)
+                {
+                    single.Clear();
+                    single.Add(chestCarryScratch[i]);
+                    AnnounceChestCarry(item, single, doubleTeleporters);
+                }
                 chestCarryReannounceAt = Time.unscaledTime + ChestCarryReannounceDelay;
                 chestCarryReannouncePending = true;
             }
@@ -481,7 +495,14 @@ namespace EtgMultiplayer
                     chestCarryScratch.Add(chestos[k]);
                 }
                 if (chestCarryScratch.Count == 0) continue;
-                AnnounceChestCarry(items[i], chestCarryScratch, LocalHasDoubleTeleporters(player));
+                bool doubleTeleporters = LocalHasDoubleTeleporters(player);
+                List<CachedChestData> single = new List<CachedChestData>(1);
+                for (int k = 0; k < chestCarryScratch.Count; k++)
+                {
+                    single.Clear();
+                    single.Add(chestCarryScratch[k]);
+                    AnnounceChestCarry(items[i], single, doubleTeleporters);
+                }
             }
         }
 
@@ -687,6 +708,7 @@ namespace EtgMultiplayer
             // 一律回答"重复"且不重复登记；台账只作旁证（它的窗口只有 64 条，晚到的重发会被它忘掉）。
             if (stillRegistered || resolvedAlready)
             {
+                if (stillRegistered && existing != null) existing.awaitingReconnectRebind = false;
                 chestCarryDuplicates++;
                 SendChestCarryAck(connection.handle, token, ChestCarryWire.AckDuplicate, ChestCarryWire.ReasonNone,
                     stillRegistered ? existing.records : null);
@@ -706,6 +728,19 @@ namespace EtgMultiplayer
             HostChestCarry duplicateCarry = FindDuplicateUnresolvedChestCarry(slot, records);
             if (duplicateCarry != null)
             {
+                duplicateCarry.awaitingReconnectRebind = false;
+                if (duplicateCarry.token != token)
+                {
+                    long oldKey = duplicateCarry.key;
+                    long newKey = ChestCarryKey(slot, token);
+                    hostChestCarries.Remove(oldKey);
+                    duplicateCarry.token = token;
+                    duplicateCarry.key = newKey;
+                    hostChestCarries[newKey] = duplicateCarry;
+                    int orderIndex = hostChestCarryOrder.IndexOf(oldKey);
+                    if (orderIndex >= 0) hostChestCarryOrder[orderIndex] = newKey;
+                    else hostChestCarryOrder.Add(newKey);
+                }
                 chestCarryDuplicates++;
                 SendChestCarryAck(connection.handle, token, ChestCarryWire.AckDuplicate, ChestCarryWire.ReasonNone,
                     duplicateCarry.records);
@@ -769,6 +804,14 @@ namespace EtgMultiplayer
                     { return ChestCarrryQualityName(r.quality) + "/" + r.flags; }).ToArray()) + "]");
         }
 
+        private void MarkHostChestCarriesAwaitingRebind(int slot)
+        {
+            if (slot <= 0) return;
+            foreach (HostChestCarry carry in hostChestCarries.Values)
+                if (carry != null && carry.slot == slot)
+                    carry.awaitingReconnectRebind = true;
+        }
+
         private HostChestCarry FindDuplicateUnresolvedChestCarry(int slot, List<ChestCarryWire.Record> records)
         {
             if (records == null || records.Count == 0) return null;
@@ -783,7 +826,15 @@ namespace EtgMultiplayer
                     ChestCarryWire.Record a = candidate.records[i];
                     ChestCarryWire.Record b = records[i];
                     if (a.quality != b.quality || a.flags != b.flags) { matched = false; break; }
-                    if (b.sourceId != 0 && (a.sourceId != b.sourceId || a.sourceFloor != b.sourceFloor))
+                    if (b.sourceId != 0)
+                    {
+                        if (a.sourceId != b.sourceId || a.sourceFloor != b.sourceFloor)
+                        {
+                            matched = false;
+                            break;
+                        }
+                    }
+                    else if (!candidate.awaitingReconnectRebind)
                     {
                         matched = false;
                         break;

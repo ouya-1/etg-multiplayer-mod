@@ -25,6 +25,12 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(hooks.GetMethod("PersonalPausePrefix")));
             harmony.Patch(AccessTools.Method(typeof(GameManager), "Unpause"),
                 prefix: new HarmonyMethod(hooks.GetMethod("PersonalPauseUnpausePrefix")));
+            MethodInfo forceUnpause = AccessTools.Method(typeof(GameManager), "ForceUnpause");
+            if (forceUnpause != null)
+            {
+                harmony.Patch(forceUnpause,
+                    postfix: new HarmonyMethod(hooks.GetMethod("PersonalPauseForceUnpausePostfix")));
+            }
             harmony.Patch(AccessTools.Method(typeof(GameManager), "InvariantUpdate"),
                 prefix: new HarmonyMethod(hooks.GetMethod("PersonalPauseInputPrefix")),
                 transpiler: new HarmonyMethod(hooks.GetMethod("PersonalPauseInputTranspiler")));
@@ -56,14 +62,20 @@ namespace EtgMultiplayer
             LogBoth("Personal multiplayer menu hooks installed; manual menus do not pause the world.");
         }
 
+        public static void PersonalPauseForceUnpausePostfix()
+        {
+            if (GameUIRoot.HasInstance && GameUIRoot.Instance != null)
+                GameUIRoot.Instance.ToggleAllDefaultLabels(true, "pause");
+        }
+
         public static bool PersonalPauseConversationInputPrefix()
         {
-            return Instance == null || !Instance.personalPauseActive;
+            return Instance == null || (!Instance.personalPauseActive && !Instance.panelOpen);
         }
 
         public static bool PersonalPauseDialogueAdvancePrefix(ref bool __0, ref bool __result)
         {
-            if (Instance == null || !Instance.personalPauseActive) return true;
+            if (Instance == null || (!Instance.personalPauseActive && !Instance.panelOpen)) return true;
             __0 = false;
             __result = false;
             return false;
@@ -255,18 +267,22 @@ namespace EtgMultiplayer
         public static bool PersonalPauseInputPrefix()
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.personalPauseActive || plugin.personalPauseClosedFrame < 0)
-                return true;
-            if (Time.frameCount <= plugin.personalPauseClosedFrame) return false;
-            if (plugin.personalPausePlayer != null)
+            if (plugin == null) return true;
+            if (plugin.personalPauseActive && plugin.personalPauseClosedFrame >= 0)
             {
-                BraveInput input = BraveInput.GetInstanceForPlayer(plugin.personalPausePlayer.PlayerIDX);
-                if (input != null) input.Flush();
-                plugin.personalPausePlayer.ClearInputOverride(PersonalPauseSource);
+                if (Time.frameCount <= plugin.personalPauseClosedFrame) return false;
+                if (plugin.personalPausePlayer != null)
+                {
+                    BraveInput input = BraveInput.GetInstanceForPlayer(plugin.personalPausePlayer.PlayerIDX);
+                    if (input != null) input.Flush();
+                    plugin.personalPausePlayer.ClearInputOverride(PersonalPauseSource);
+                }
+                plugin.personalPausePlayer = null;
+                plugin.personalPauseActive = false;
+                plugin.personalPauseClosedFrame = -1;
             }
-            plugin.personalPausePlayer = null;
-            plugin.personalPauseActive = false;
-            plugin.personalPauseClosedFrame = -1;
+            if (plugin.TryConsumeNetworkPanelEscape() || plugin.panelOpen)
+                return false;
             return true;
         }
 
@@ -277,6 +293,7 @@ namespace EtgMultiplayer
             if (plugin.personalPauseActive || plugin.sessionStarted || plugin.hosting || plugin.HasManualPeer)
                 plugin.EndPersonalBook();
             plugin.HandoffPersonalPause();
+            plugin.ReleaseNetworkPanelInputLock();
             plugin.personalGunSelectSources.Clear();
             plugin.ResetMapTeleportPending();
             plugin.personalPauseNotice = null;

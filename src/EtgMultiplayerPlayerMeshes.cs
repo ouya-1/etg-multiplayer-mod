@@ -656,10 +656,18 @@ namespace EtgMultiplayer
         private sealed class UnityGenericBeamRenderSink : ICompatBeamRenderSink
         {
             private readonly EtgMultiplayerPlugin plugin;
+            private Shader cachedDefaultSpriteShader;
 
             public UnityGenericBeamRenderSink(EtgMultiplayerPlugin owner)
             {
                 plugin = owner;
+            }
+
+            private Shader GetDefaultSpriteShader()
+            {
+                if (cachedDefaultSpriteShader == null)
+                    cachedDefaultSpriteShader = Shader.Find("Sprites/Default");
+                return cachedDefaultSpriteShader;
             }
 
             public object Apply(object existingHandle, CompatBeamMeshFrame frame)
@@ -682,7 +690,7 @@ namespace EtgMultiplayer
                     handle.Mesh.MarkDynamic();
                     visual.AddComponent<MeshFilter>().sharedMesh = handle.Mesh;
                     handle.Renderer = visual.AddComponent<MeshRenderer>();
-                    Shader fallback = Shader.Find("Sprites/Default");
+                    Shader fallback = GetDefaultSpriteShader();
                     if (fallback != null)
                     {
                         handle.Material = new Material(fallback);
@@ -698,7 +706,7 @@ namespace EtgMultiplayer
                         ? ShaderCache.Acquire("tk2d/CutoutVertexColorTintableTilted")
                         : frame.Header.Shader == 2
                             ? ShaderCache.Acquire("Brave/LitTk2dCustomFalloffTintableTiltedCutoutEmissive")
-                            : Shader.Find("Sprites/Default");
+                            : GetDefaultSpriteShader();
                     if (desired != null && handle.Material.shader != desired)
                         handle.Material.shader = desired;
                     if (handle.Material.HasProperty("_EmissivePower"))

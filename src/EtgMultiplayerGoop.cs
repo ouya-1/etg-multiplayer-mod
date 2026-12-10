@@ -1022,10 +1022,70 @@ namespace EtgMultiplayer
         public static bool GoopProcessActorPrefix(DeadlyDeadlyGoopManager __instance, GameActor actor, ref bool __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (GoopEffectAllowed(plugin, actor)
-                && (plugin == null || !plugin.ShouldSuppressFriendlyGoopDamage(__instance, actor)))
+            if (!GoopEffectAllowed(plugin, actor))
+            {
+                __result = false;
+                return false;
+            }
+            if (plugin == null || !plugin.ShouldSuppressFriendlyGoopDamage(__instance, actor))
                 return true;
-            __result = false;
+            if (__instance == null || actor == null || actor.specRigidbody == null)
+            {
+                __result = false;
+                return false;
+            }
+            Vector2 center = actor.specRigidbody.UnitCenter;
+            if (!__instance.IsPositionInGoop(center))
+                return true;
+            IntVector2 cell = (center / DeadlyDeadlyGoopManager.GOOP_GRID_SIZE).ToIntVector2(VectorConversions.Floor);
+            PlayerController pc = actor as PlayerController;
+            if (pc != null && GoopPlayerStepAllowed() && __instance.goopDefinition != null
+                && __instance.goopDefinition.playerStepsChangeLifetime
+                && pc.IsGrounded && !pc.IsSlidingOverSurface && __instance.m_goopedCells != null)
+            {
+                for (int i = -2; i <= 2; i++)
+                {
+                    for (int j = -2; j <= 2; j++)
+                    {
+                        if (Mathf.Abs(i) + Mathf.Abs(j) > 3.5f) continue;
+                        DeadlyDeadlyGoopManager.GoopPositionData stepData;
+                        if (__instance.m_goopedCells.TryGetValue(new IntVector2(cell.x + i, cell.y + j), out stepData)
+                            && stepData.remainingLifespan > __instance.goopDefinition.playerStepsLifetime)
+                        {
+                            stepData.remainingLifespan = __instance.goopDefinition.playerStepsLifetime;
+                        }
+                    }
+                }
+            }
+            if (actor.IsFlying)
+            {
+                DeadlyDeadlyGoopManager.GoopPositionData data;
+                if (__instance.m_goopedCells == null
+                    || !__instance.m_goopedCells.TryGetValue(cell, out data)
+                    || !data.IsOnFire)
+                {
+                    __result = false;
+                    return false;
+                }
+            }
+            if (pc != null && pc.CurrentGun != null && pc.CurrentGun.gunName == "Mermaid Gun")
+            {
+                __result = false;
+                return false;
+            }
+            if (__instance.m_containedActors != null)
+            {
+                if (!__instance.m_containedActors.ContainsKey(actor))
+                {
+                    __instance.m_containedActors.Add(actor, 0f);
+                    __instance.InitialGoopEffect(actor);
+                }
+                else
+                {
+                    __instance.m_containedActors[actor] += BraveTime.DeltaTime;
+                }
+            }
+            __result = true;
             return false;
         }
 
@@ -1139,10 +1199,6 @@ namespace EtgMultiplayer
                 if (data.remainingFreezeTimer > 0f && data.remainingFreezeTimer < stepFloor)
                 {
                     data.remainingFreezeTimer = stepFloor;
-                }
-                if (data.remainingElectrifiedTime > 0f && data.remainingElectrifiedTime < stepFloor)
-                {
-                    data.remainingElectrifiedTime = stepFloor;
                 }
             }
         }

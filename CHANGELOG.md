@@ -1,3 +1,12 @@
+## v0.395.0（2026-12-10）
+
+集中发布全仓深度对抗审查确认并逐条修好的 **35 项联机缺陷（4 个 P0 阻断 + 18 个 P1 严重 + 13 个 P2 体验与性能优化）**，全部 5 批次均通过合入后三路对抗复查与热修加固；**联机协议兼容代已升级至 `395`**（`wire=255` / 原生桥 ABI 5 `buildId=2026120301` 保持不变，**不与 `v0.394.x` 及更早版本互通，请全队统一升级**）：
+
+1. **4 项阻断级卡死/黑屏修复**：房主水滩断电后客机不再永久触电扣血；客机在隐藏层入口按保存后跳坑不再永久黑屏；Boss 房门乱序收包不再把客机永久关在门外；NPC 对话期间倒地、死亡或进入结算不再锁死整层镜头、小地图与 NPC。
+2. **友方火毒、主动道具与商店修复（6 项）**：关闭「友方火毒伤害」后补齐客机中继、延时火线/火弧/火阵、主动技能与动态附着火毒的全路径友方归属，且地面液体快照同步友方标记不再在重连/回放时擦除免疫名单；大厅「友方火毒伤害」开关随换层与存档检查点全队同步；客机主动道具被房主拒绝后完整回滚充能与消耗；贝洛激怒不再按主机下标覆写客机独立商品且同步客机偷窃拉黑；时间减速道具不再污染全局商店模板或在子商店报错。
+3. **界面、输入锁、镜头与音效修复（6 项）**：电钻房掉线释放镜头与电钻循环音效；个人暂停强解后恢复商店价格与悬浮标签；F8 联机面板开启自动锁玩法输入并支持 ESC 关闭；联机自定义音效节点切层销毁自动停音注销；Boss 死亡特写结束后正常还原镜头缩放；机甲镜头与 Boss 战斗视野断线/重连彻底复位。
+4. **网络离队、Steam 故障、换层与重连修复（6 项）**：暂停菜单离队多次发包并短冲刷再拆链，告别 8 秒幽灵占座；Steam 底层致命错误后客机与纯 Steam 房主干净复位并清中局存档（保留双栈房主降级 UDP）；换层等待期间断线不跳过超时收尾；宝箱传送器重连原地换键去重不再吞箱或刷双箱；Steam 断线重连补齐拳击锁与 Boss 镜头清理；加载中途被拒收自动退回主菜单并清理联机中局存档。
+5. **13 项手感、兼容与性能优化**：关友伤踩队友水滩恢复 Gungine 免费换弹与离滩清理；自定义角色未知第三方变身动画库不再远端冻结；Boss 击杀复活演出期间不再误判团灭；兼容宝箱重连回退生成动画改取静止末帧；Boss 入场异常结束释放缩放与界面锁；资源鼠偷窃视觉包补入低段校验；宝箱传送器读档异常兜底防卡死；温彻斯特小游戏恢复反射全量判空降级；收金币重播日志受详细开关门控；消除玩家开枪无效列表分配、弹丸反射空队列 60Hz 空转、飞行员过去激光先读顶点拷贝及默认光束每帧查找着色器开销。
 ## v0.394.4（2026-12-10）
 
 集中发布经隔离实机复现并全部修好的 **12 项断线重连与中途热加入缺陷（5 个 P0 + 7 个 P1）**；联机协议兼容代保持 **394**（wire=255 / 原生桥 ABI 5，零协议破坏，**与 v0.394.0 / v0.394.1 / v0.394.2 / v0.394.3 完全互通**，建议全队升级）：
@@ -31,41 +40,39 @@
 2. **局中热加入修复**：客机在局中幽灵等待阶段掉线时房主完整保留掉线与退房原因；满血进入幽灵观战能正常退出复活并完整保留血量与护甲；热加入金币/物品基线分片同步放宽滑动超时不再反复重传卡死；重连恢复期间自动解除残留 NPC 对话锁。
 3. **Boss 房门、钻头挑战房与英雄祭坛防卡关**：最终 Boss 房门开过之后不再突然反锁或残留空气墙；同层连续开多个钻头宝箱序号正确延续并安全跳过已消失宝箱；队友在英雄祭坛献祭中途掉线时自动清理祭坛状态，不再让房主永久暂停。
 4. **自定义角色重连、血条 HUD 与音效清理**：自定义 Mod 角色重连/续局能正确还原角色预设；队友血条面板正确过滤掉线空位同时保留房主血量显示；清场时同步清空敌人脚本音效缓存。
-## v0.394.0（2026-12-09）
+## 0.394.0
 
-本版针对玩家实机联机反馈的 6 个具体问题全部完成修复，并将联机协议兼容代升级至 **`394`**（`wire=255` / 原生桥 ABI 5；**与 `v0.393.x` 及更早版本不再互通，请全队统一升级**）：
+- Protocol compatibility bumped to **394** (`wire=255`, native bridge unchanged at ABI 5 / `2026120301`); all players must update to `0.394.0` to play together.
+- Fixed 6 player-reported live multiplayer issues:
+  - Fixed client-side fire/poison goop never fading out after host goop clears.
+  - Added a host-configurable lobby toggle **Friendly Goop Dmg** above Start Game (default ON); when OFF, teammate-created fire/poison goop no longer damages teammates while enemy goop still deals normal damage.
+  - Fixed Oubliette (1.5 secret floor) fireplace switch sync so pressing the switch opens the secret entrance for clients even if they never entered the fireplace room.
+  - Added bidirectional sync for vanilla animation-override transformations (Resourceful Rat set, Cormorant set, Payday Mask) so both host and clients see transformed visuals and animations properly.
+  - Fixed Dragun skull dropping 3 Obsidian Shell Casings instead of 1 by suppressing duplicate client break drops.
+  - Cleared stale multiplayer mid-game saves on normal run end / room disband so the main menu no longer shows a lingering Continue button.
+## 0.393.0
 
-1. **地上火毒不再永远不消，新增大厅「友方火毒伤害」开关**：修好了客机端火焰和毒液一直铺在地上消不掉的问题；房主在联机大厅「开始游戏」按钮上方可自由切换 `[√] 友方火毒伤害`（默认开启，关闭后队友留下的火毒不再误伤自己人，敌人火毒依然正常生效）。
-2. **1.5 隐藏层壁炉开关一人按、全队开**：房主按下壁炉隐藏开关后，哪怕客机队友根本没进过壁炉房间，客机端也会同步打开 1.5 层隐藏入口。
-3. **老鼠套、鸬鹚套、收获日面具变身主客机双向同步**：不管房主还是客机集齐变身，队友眼里都能正确看到变身后的外观和正常动作，解除变身也会同步恢复。
-4. **打完枪龙敲头骨不再多掉出 3 个黑曜石子弹壳**：关闭客机端重复碎裂掉落，现在全队统一只掉正常的那 1 个黑曜石子弹壳。
-5. **通关解散房间后主菜单不再残留「继续」按钮**：正常打完一局退出回主菜单或解散房间时自动清理残留联机中途存档。
-## v0.393.0（2026-12-09）
+- Protocol compatibility bumped to **393** (`wire=255`, native bridge unchanged at ABI 5 / `2026120301`); all players must update to `0.393.0` to play together.
+- Fixed 28 confirmed audit issues across reconnect, floor transitions, revival, shrines, and mod compatibility:
+  - Preserved Resourceful Rat keys and Spice usage counts across disconnect/reconnect.
+  - Extended floor-load and floor-generation disconnect grace timeout to 30 seconds for slower machines.
+  - Fixed post-reconnect/floor-transition state resync, Steam cross-game lobby filtering, stale lobby tail packets, and late-join ghost revival soft-locks.
+  - Fixed Boss revival interruption input-lock/invulnerability edge cases and ghost minimap/camera/music cleanup.
+  - Hardened shrine reservation refunds on disconnect, monotonic Spice sync, elevator exit log throttling, custom-floor checkpoint guards, and cold-load preemption diagnostics.
+## 0.392.15
 
-本版一次性修复全仓深度审计确认的 28 项联机高优与细节缺陷，并将联机协议兼容代升级至 **`393`**（`wire=255` / 原生桥 ABI 5；**与 `v0.392.x` 及更早版本不再互通，请全队统一升级**）：
+- Restored Resourceful Rat item theft and Ring of the Resourceful Rat swaps in multiplayer (#2246 / #2248 / #2250, live-verified in isolated 2-player runs):
+  - Host-authoritative Resourceful Rat theft now triggers only when all living players have left the item's room and moved past the safe distance, with synced animations and taunt notes on clients.
+  - Ring of the Resourceful Rat now works across the whole team (host or client holder), granting 1 same-tier replacement per ring per floor while preserving original pickup ownership (shared or private).
+  - Synced client `ITEMS_TAKEN_BY_RAT` progress on theft completion so clients can unlock Rat Notes 1–5 normally.
+  - Fixed client taunt note prefab extraction so taunt notes reliably spawn and remain readable on clients.
+## 0.392.14
 
-1. **断线重连完整保留资源鼠钥匙与香料层数**：掉线重连回来后不再丢失身上攒的资源鼠钥匙和吃过的香料次数。
-2. **切层与楼层生成超时放宽至 30 秒**：加载新楼层偏慢的电脑不再轻易在 8 秒就被房主误判掉线踢出。
-3. **重连/切层状态补发与 Steam 跨游戏房间过滤**：修复进层漏收楼层状态、回主菜单残留旧身份、大厅状态尾包与过期拒收干扰，以及 Steam 好友大厅误识别其他游戏房间的问题。
-4. **修复中途加入幽灵复活卡死与 Boss 复活中断锁死操作**：中途加入等待复活的幽灵收到任意复活信号都能正常拉起；Boss 复活被打断时不再锁死键盘或留下异常无敌态；退房或重连彻底清理幽灵小地图图标、镜头锁定与残留音乐。
-5. **神龛预约退还、香料单调递增与电梯日志限流**：队友使用神龛断连自动释放占用预约，香料同步防网络乱序回退且新局清零，电梯出口门控日志自动限流并在换层清缓存。
-6. **第三方 Mod 自定义楼层保护与冷加载检测**：遇到自定义楼层时检查点与快速重启安全跳过不报错，同时保持单 DLL 安装并在启动日志提示早期初始化抢占。
-## v0.392.15（2026-12-09）
-
-本版恢复联机模式下的资源鼠偷取与「资源鼠戒指」团队换货机制，并完成双人隔离实机验证与实机问题修复（#2246 / #2248 / #2250；兼容代保持 `392` / `wire=255` / 原生桥 ABI 5，**与 `v0.392.0`～`v0.392.14` 完全互通**）：
-
-1. **恢复联机资源鼠偷取与全队感知判定**：只有当所有存活队友都离开道具所在房间并超出安全距离后，房主才会触发资源鼠偷取并在客机同步偷取动画；任意队友留在房内或及时赶回都会阻止或吓跑老鼠。
-2. **「资源鼠戒指」全队共享每层换货**：无论房主还是客机持有资源鼠戒指，队伍每持有 1 枚戒指每层即可触发 1 次同品质免费换货，换出的新道具保持原被偷道具的归属（共享或私人）。
-3. **同步客机「被老鼠偷走次数」统计**：每次偷取完成时客机同步累加该统计，确保客机也能正常推进第 1～5 张老鼠纸条的解锁进度。
-4. **修复客机端嘲讽纸条未能生成落地的问题**：修复客机端纸条模板提取逻辑，主客机均可在原地看到并交互阅读嘲讽纸条。
-## v0.392.14 (2026-12-09)
-
-- 经三轮静态代码审查、三轮实机对抗验证与三子代理方案终审，修复 25 项联机稳定性、战斗同步与性能优化缺陷（11 项高优 + 14 项体验与性能加固）：
-  - 修复房主倒地成幽灵后全队卡在电梯出口无法切层的问题；
-  - 修复长按救援、友情饼干或 Boss 击杀复活被打断后锁死操作或永久无敌的问题，以及 Boss 复活位移偶发卡进危险落点的问题；
-  - 修复「闪烁消弹」在客机端失效、「血红斗篷」流血载体积累、「英雄献祭」中断残留时间倍率、老鼠机甲激光只锁单人与怪物隔墙透视锁定；
-  - 修复吊灯机关客机本地抢跑、客机拾取被拒残留假道具、迷你奖励门与撬锁双端分叉、盾徽传送阵幽灵误触与易碎枪械碎片错拾；
-  - 修复未握手玩家包误处理、Steam 房主退房与重连异常、开新局诅咒版本号回退、断连后钻头房/影分身/幽灵残留，以及多处高频热路径卡顿。
+- Fixed 25 verified multiplayer bugs (11 P1 + 14 P2) from 3 rounds of static and live adversarial audits:
+  - Fixed host-ghost blocking floor exit transitions, revival coroutine input/invulnerability recovery, and unsafe boss-revival landing cells.
+  - Fixed client Blink bullet-clear tracking, Crimson Cape bleed carrier reuse, Hero Sacrifice time-scale cleanup, Rat Mech multi-target laser assignment, and enemy line-of-sight checks.
+  - Fixed hanging trap client desync, rejected pickup cleanup, mini-lock/lock-breaking desync, Old Crest ghost blocking, and Fragile Gun piece pickup blocking.
+  - Fixed unhandshaked packet handling, Steam host lobby-leave/reconnect guards, monotonic curse revision, drill room / shadow player / ghost cleanup, and hot-path allocations.
 ## v0.392.13（2026-12-09）
 
 本版针对联机复活体验做了规则收口（#2244 / PR #2245；兼容代保持 `392` / `wire=255` / 原生桥 ABI 5，**与 `v0.392.0`～`v0.392.12` 完全互通**）：

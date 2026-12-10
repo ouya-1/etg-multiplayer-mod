@@ -34,14 +34,16 @@ namespace EtgMultiplayer
         internal readonly Chest ShellPrefab;
         internal readonly string ClosedAnimName;
         internal readonly string OpenAnimName;
+        internal readonly bool ClosedAnimIsSpawnFallback;
 
         internal CompatChestReconnectShellDef(string key, Chest shellPrefab,
-            string closedAnimName, string openAnimName)
+            string closedAnimName, string openAnimName, bool closedAnimIsSpawnFallback = false)
         {
             Key = key;
             ShellPrefab = shellPrefab;
             ClosedAnimName = closedAnimName ?? string.Empty;
             OpenAnimName = openAnimName ?? string.Empty;
+            ClosedAnimIsSpawnFallback = closedAnimIsSpawnFallback;
         }
     }
 
@@ -100,7 +102,8 @@ namespace EtgMultiplayer
         internal bool Register(string key, Chest shellPrefab, string closedAnimName, string openAnimName)
         {
             if (!IsValidKey(key) || shellPrefab == null) return false;
-            string resolvedClosed = string.IsNullOrEmpty(closedAnimName)
+            bool closedIsSpawnFallback = string.IsNullOrEmpty(closedAnimName);
+            string resolvedClosed = closedIsSpawnFallback
                 ? (shellPrefab.spawnAnimName ?? string.Empty)
                 : closedAnimName;
             string resolvedOpen = string.IsNullOrEmpty(openAnimName)
@@ -111,11 +114,12 @@ namespace EtgMultiplayer
             {
                 return prior.ShellPrefab == shellPrefab
                     && string.Equals(prior.ClosedAnimName, resolvedClosed, StringComparison.Ordinal)
-                    && string.Equals(prior.OpenAnimName, resolvedOpen, StringComparison.Ordinal);
+                    && string.Equals(prior.OpenAnimName, resolvedOpen, StringComparison.Ordinal)
+                    && prior.ClosedAnimIsSpawnFallback == closedIsSpawnFallback;
             }
             string existingKey;
             if (byPrefab.TryGetValue(shellPrefab, out existingKey)) return false;
-            byKey.Add(key, new CompatChestReconnectShellDef(key, shellPrefab, resolvedClosed, resolvedOpen));
+            byKey.Add(key, new CompatChestReconnectShellDef(key, shellPrefab, resolvedClosed, resolvedOpen, closedIsSpawnFallback));
             byPrefab.Add(shellPrefab, key);
             return true;
         }
@@ -278,10 +282,10 @@ namespace EtgMultiplayer
             {
                 target.IsOpen = false;
                 target.pickedUp = false;
-                string closedAnim = (def != null && !string.IsNullOrEmpty(def.ClosedAnimName))
-                    ? def.ClosedAnimName
-                    : target.spawnAnimName;
-                ApplyStaticClipFrame(target, closedAnim, false);
+                bool hasDefClosed = def != null && !string.IsNullOrEmpty(def.ClosedAnimName);
+                string closedAnim = hasDefClosed ? def.ClosedAnimName : target.spawnAnimName;
+                bool useLastFrame = !hasDefClosed || def.ClosedAnimIsSpawnFallback;
+                ApplyStaticClipFrame(target, closedAnim, useLastFrame);
             }
             return true;
         }

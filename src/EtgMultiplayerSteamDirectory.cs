@@ -193,12 +193,26 @@ namespace EtgMultiplayer
         private bool SteamPacketAuthorized(ulong member, byte[] packet, int offset, int count)
         {
             string id;
-            if (!RefreshSteamMembership() || !steamMembershipSnapshot.TryGetValue(member, out id)) return false;
+            if (!RefreshSteamMembership() || !steamMembershipSnapshot.TryGetValue(member, out id))
+            {
+                if (packet != null && count >= 8 && offset >= 0 && offset <= packet.Length - count
+                    && packet[offset + 4] == MsgLeaveSession
+                    && IsCompletePacket(packet, offset, count)
+                    && steamLobby != null)
+                {
+                    string memberId = member.ToString(CultureInfo.InvariantCulture);
+                    if (SteamIsHostSide() ? steamParticipantBindings.Contains(memberId)
+                        : (steamLobby.HostSteamIdValue != 0UL && member == steamLobby.HostSteamIdValue))
+                        return true;
+                }
+                return false;
+            }
             if (!lobbyRemovedSteamIds.Contains(id)) return ExpectedSteamLobbyMember(member, id);
             if (!SteamIsHostSide() || packet == null || count < 8 || offset < 0 || offset > packet.Length - count)
                 return false;
             byte opcode = packet[offset + 4];
-            return (opcode == MsgHello || (opcode == MsgLobbyKick && packet[offset + 6] == 1))
+            return (opcode == MsgHello || (opcode == MsgLobbyKick && packet[offset + 6] == 1)
+                || (opcode == MsgLeaveSession && steamParticipantBindings.Contains(id)))
                 && IsCompletePacket(packet, offset, count);
         }
 

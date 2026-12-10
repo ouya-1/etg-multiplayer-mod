@@ -132,6 +132,7 @@ namespace EtgMultiplayer
         private sealed class NpcWinchesterGame { }
         private sealed class NpcWinchesterShot { }
         private sealed class NpcWinchesterChest { }
+        private byte lobbyRules = 3;
         private static void ResetNpcWinchesterGames() { }
         private static List<NpcWinchesterGame> CaptureNpcWinchesterGames(PlayerController player)
         { return new List<NpcWinchesterGame>(); }

@@ -141,6 +141,9 @@ namespace EtgMultiplayer
                 case BabyDragunWire.MsgBabyDragunPose:
                     valid = BabyDragunWire.ValidRange(data, offset, length, ProtocolRevision);
                     return true;
+                case RatTheftVisualWire.Message:
+                    valid = RatTheftVisualWire.IsCompletePacket(data, offset, length, ProtocolRevision);
+                    return true;
                 default:
                     valid = false;
                     return false;

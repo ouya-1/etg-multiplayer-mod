@@ -170,7 +170,11 @@ namespace EtgMultiplayer
                 if (!restoreManual) bossDeathCamera.StartTrackingPlayer();
                 if (bossDeathSavedZoom < 0f && bossDeathSavedCurrentZoom < 0f) { }
             }
-            ReleaseZoomLease(ZoomLeaseBossDeath, bossDeathCamera, false, !owned);
+            bool yieldedZoom = clientBossIntro || GameManager.IsBossIntro || pastSceneActive
+                || minigameAuthority.IsActive || IsParallelPunchoutActive()
+                || clientMechCameraApplied || bossCombatViewLeaseApplied
+                || (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.IsLoadingLevel);
+            ReleaseZoomLease(ZoomLeaseBossDeath, bossDeathCamera, false, yieldedZoom);
             if ((owned || bossDeathView != null) && noOtherBossOwner && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null)
             {
                 PlayerController lp = GameManager.Instance.PrimaryPlayer;

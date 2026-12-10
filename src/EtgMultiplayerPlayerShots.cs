@@ -623,7 +623,8 @@ namespace EtgMultiplayer
             if (!LocalPlayerShotProductionCurrent(shot, context)) return;
             // 第 22 轮：与收端 `[shots-make]` 同格式的 id 对齐行（同一个 id 能被端到端追踪）。
             ShotMakeLog(true, shot.frame);
-            SendPlayerShots(new List<PlayerShot> { shot }, 0, 1);
+            // Capture only makes work eligible. The bounded producer owns SDK admission.
+            playerShotTimer = 0f;
         }
 
         // One line per (gun, projectile) that this channel cannot carry, so a run answers
@@ -738,18 +739,6 @@ namespace EtgMultiplayer
                 packet[o + 50] = shot.color.b; packet[o + 51] = shot.color.a;
             }
             return packet;
-        }
-
-        private void SendPlayerShots(List<PlayerShot> shots, int start, int count)
-        {
-            if (shots == null || start < 0 || count <= 0 || start > shots.Count - count) return;
-            for (int i = start; i < start + count; i++)
-            {
-                PlayerShot shot = shots[i];
-                if (!LocalPlayerShotProductionCurrent(shot, playerShotProductionContext)) continue;
-                // Capture only makes work eligible. The bounded producer owns SDK admission.
-                playerShotTimer = 0f;
-            }
         }
 
         // 收端丢弃点的有界日志：每 1s 最多一行（其余只累计到 `shotDropLogSuppressed`），

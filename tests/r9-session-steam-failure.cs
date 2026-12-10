@@ -10,6 +10,11 @@ public sealed class GameManager
     public void LoadMainMenu() { }
 }
 
+public static class SaveManager
+{
+    public static void DeleteCurrentSlotMidGameSave() { }
+}
+
 namespace UnityEngine
 {
     public static class Time { public static float realtimeSinceStartup, unscaledTime; }
@@ -180,6 +185,8 @@ namespace EtgMultiplayer
         private float steamMembershipRefreshAt;
         private bool pendingSteamRemovedReturnToMenu;
         private bool reopenNetworkMenuAfterLeave;
+        private bool listenFailed;
+        private bool leavingSession;
         private void RefreshSteamMembership() { }
         private void ReleaseRecoveryProtection() { }
         private void ResetLocalSessionState() { sessionStarted = false; HasManualPeer = false; hosting = false; }

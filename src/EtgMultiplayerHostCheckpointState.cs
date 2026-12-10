@@ -67,6 +67,7 @@ namespace EtgMultiplayer
             public ulong incomeCommit;
             public long incomeCumulative;
             public byte[] npcTransactions = new byte[0];
+            public byte lobbyRules = 3;
             // Runtime-only wire images of this frozen restore; cursors and retry timing belong to each peer.
             public byte[] restoreRaw, restorePreferred, restoreDigest;
             public readonly Dictionary<int, CheckpointPlayer> players = new Dictionary<int, CheckpointPlayer>();
@@ -501,6 +502,11 @@ namespace EtgMultiplayer
                     writer.Write(0x314B4643u); // "CFK1"
                     WriteCheckpointString(writer, checkpoint.floor.customFloorKey, CompatCustomFloorCatalog.MaxKeyBytes);
                 }
+                if (checkpoint.lobbyRules != 3)
+                {
+                    writer.Write(0x3152424Cu); // "LBR1"
+                    writer.Write(checkpoint.lobbyRules);
+                }
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Host checkpoint is too large.");
                 return stream.ToArray();
             }
@@ -576,11 +582,23 @@ namespace EtgMultiplayer
                             ApplyCardItemsText(entry.Value, checkpoint.players[entry.Key].vitals.equipText);
                     if (stream.Position < stream.Length)
                     {
-                        RequireRecovery(reader.ReadUInt32() == 0x314B4643u, "Invalid host checkpoint custom floor tail.");
-                        checkpoint.floor.customFloorKey = ReadCheckpointString(reader, CompatCustomFloorCatalog.MaxKeyBytes);
-                        RequireRecovery(CompatCustomFloorCatalog.IsValidKey(checkpoint.floor.customFloorKey),
-                            "Invalid host checkpoint custom floor key.");
+                        uint tailTag = reader.ReadUInt32();
+                        if (tailTag == 0x314B4643u)
+                        {
+                            checkpoint.floor.customFloorKey = ReadCheckpointString(reader, CompatCustomFloorCatalog.MaxKeyBytes);
+                            RequireRecovery(CompatCustomFloorCatalog.IsValidKey(checkpoint.floor.customFloorKey),
+                                "Invalid host checkpoint custom floor key.");
+                            tailTag = stream.Position < stream.Length ? reader.ReadUInt32() : 0u;
+                        }
+                        if (tailTag != 0u)
+                        {
+                            RequireRecovery(tailTag == 0x3152424Cu, "Invalid host checkpoint tail.");
+                            byte rules = reader.ReadByte();
+                            RequireRecovery(rules < 3, "Invalid host checkpoint lobby rules.");
+                            checkpoint.lobbyRules = rules;
+                        }
                     }
+                    checkpoint.floor.noFriendlyGoopDamage = (checkpoint.lobbyRules & 2) == 0;
                     RequireRecovery(stream.Position == stream.Length, "Unexpected host checkpoint suffix.");
                     EncodeHostCheckpoint(checkpoint, refs);
                     return checkpoint;

@@ -46,6 +46,7 @@ namespace EtgMultiplayer
             public float totalFrozenTime;
             public bool unfrozeLastFrame;
             public bool hasPlayedFireOutro;
+            public bool friendlySource;
             public bool hasFireIntro;
             public bool isOnFire;
             public bool isElectrified;
@@ -161,6 +162,7 @@ namespace EtgMultiplayer
             public bool selfIgnites;
             public bool hasFireIntro;
             public bool hasPlayedFireOutro;
+            public bool friendlySource;
             public bool lifespanOverridden;
             public float remainingLifespan;
             public float remainingFireTimer;
@@ -232,6 +234,7 @@ namespace EtgMultiplayer
             wire.selfIgnitionTimer = QuantizeSeconds(cell.remainingTimeTilSelfIgnition);
             wire.totalOnFireTime = cell.totalOnFireTime;
             wire.hasPlayedFireOutro = cell.hasPlayedFireOutro;
+            wire.friendlySource = cell.friendlySource;
             wire.sourceId = cell.sourceId;
             wire.frameGooped = cell.frameGooped;
             return wire;
@@ -260,6 +263,7 @@ namespace EtgMultiplayer
             wire.selfIgnitionTimer = QuantizeSeconds(cell.remainingTimeTilSelfIgnition);
             wire.totalOnFireTime = cell.totalOnFireTime;
             wire.hasPlayedFireOutro = cell.hasPlayedFireOutro;
+            wire.friendlySource = cell.friendlySource;
             wire.sourceId = cell.sourceId;
             wire.frameGooped = cell.frameGooped;
             return wire;
@@ -426,6 +430,7 @@ namespace EtgMultiplayer
                     for (int i = 0; i < extras.Count; i++)
                     {
                         manager.RemoveGoopedPosition(extras[i]);
+                        TrackFriendlyGoopCellRemove(manager, extras[i]);
                         goopNativeBlockExtras++;
                     }
                 }
@@ -434,6 +439,7 @@ namespace EtgMultiplayer
                     DeadlyDeadlyGoopManager.GoopPositionData data;
                     if (map == null || !map.TryGetValue(pair.Key, out data) || data == null) continue;
                     GoopNativeWrite(data, pair.Value);
+                    SetFriendlyGoopCell(manager, pair.Key, pair.Value.friendlySource);
                     MarkGoopCellDirty(manager, pair.Key);
                     restored++;
                 }
@@ -478,6 +484,7 @@ namespace EtgMultiplayer
             goopCellReplayGuard++;
             try { manager.RemoveGoopedPosition(cell); }
             finally { if (goopCellReplayGuard > 0) goopCellReplayGuard--; }
+            TrackFriendlyGoopCellRemove(manager, cell);
             goopNativeSweepRemoves++;
             return true;
         }
@@ -564,6 +571,7 @@ namespace EtgMultiplayer
                     manager.RemoveGoopedPosition(keys[i]);
             }
             finally { if (goopCellReplayGuard > 0) goopCellReplayGuard--; }
+            friendlyGoopCells.Remove(manager);
         }
 
         // ---- replay ageing + the cell-set digest (2026-09-20, round 2) ----

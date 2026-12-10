@@ -61,6 +61,7 @@ namespace EtgMultiplayer
 
         private sealed class BossAssembly
         {
+            public const byte FlagCleared = 1;
             public int key;
             public RoomHandler room;
             public Component selectedIntro;
@@ -79,6 +80,8 @@ namespace EtgMultiplayer
             public float nextAck;
             public float boardingDeadline;
             public bool introPending;
+            public bool encounterSeenActive;
+            public bool encounterCleared;
             private float hostPositionDeadline, firstPositionDeadline, secondPositionDeadline, thirdPositionDeadline;
             public readonly Vector2[] landing = new Vector2[4];
             public readonly Guid[] identities = new Guid[4];
@@ -589,6 +592,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(gate.meeting.x), 0, packet, 20, 4);
             Array.Copy(BitConverter.GetBytes(gate.meeting.y), 0, packet, 24, 4);
             packet[28] = gate.required; packet[29] = gate.mask; packet[30] = gate.acknowledgements;
+            packet[31] = gate.encounterCleared ? BossAssembly.FlagCleared : (byte)0;
             for (int slot = 0; slot < 4; slot++)
             {
                 Array.Copy(BitConverter.GetBytes(gate.landing[slot].x), 0, packet, 32 + slot * 8, 4);
@@ -605,7 +609,7 @@ namespace EtgMultiplayer
             uint token = BitConverter.ToUInt32(packet, 16);
             byte phase = packet[5], mask = packet[29];
             if (key <= 0 || sequence == 0 || phase > 2 || packet[6] > packet[28] || packet[28] > 4
-                || (mask & ~15) != 0 || (packet[30] & ~mask) != 0
+                || (mask & ~15) != 0 || (packet[30] & ~mask) != 0 || (packet[31] & ~BossAssembly.FlagCleared) != 0
                 || (phase > 0 && (token == 0 || mask == 0)) || (phase == 0 && token != 0)) return;
             Vector2 meeting = new Vector2(BitConverter.ToSingle(packet, 20), BitConverter.ToSingle(packet, 24));
             Vector2[] landing = new Vector2[4];
@@ -629,6 +633,7 @@ namespace EtgMultiplayer
             gate.sequence = sequence; gate.token = token; gate.phase = phase;
             gate.meeting = meeting; gate.present = packet[6]; gate.required = packet[28];
             gate.mask = mask; gate.acknowledgements = packet[30];
+            gate.encounterCleared = phase == 2 && (packet[31] & BossAssembly.FlagCleared) != 0;
             for (int slot = 0; slot < 4; slot++) { gate.landing[slot] = landing[slot]; gate.identities[slot] = identities[slot]; }
             if (phase == 2) ReleaseBossBoarding(gate);
         }
@@ -654,8 +659,11 @@ namespace EtgMultiplayer
             if (gate.localToken != gate.token)
             {
                 if (gate.phase == 2 && localBossBoardingKey != 0) return;
-                if (gate.phase == 2 && !gate.introPending && !gate.room.IsSealed
-                    && !gate.room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear))
+                bool cleared = IsClient
+                    ? gate.encounterCleared
+                    : (!gate.introPending && !gate.room.IsSealed
+                        && !gate.room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear));
+                if (gate.phase == 2 && cleared)
                 {
                     gate.localToken = gate.token;
                     return;
@@ -815,6 +823,8 @@ namespace EtgMultiplayer
         private void CommitBossBoarding(BossAssembly gate)
         {
             gate.phase = 2;
+            gate.encounterSeenActive = false;
+            gate.encounterCleared = false;
             ReleaseBossBoarding(gate);
             BroadcastWorldPacket(BuildBossAssemblyPacket(gate));
         }
@@ -937,6 +947,24 @@ namespace EtgMultiplayer
                     if (gate.introPending && canStartIntro)
                         StartAssembledBossIntro(gate);
                     TickBossBoardingCommit(gate, canStartIntro);
+                }
+                if (!IsClient && gate.phase == 2 && !gate.introPending)
+                {
+                    bool active = gate.room.IsSealed || gate.room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
+                    if (active)
+                    {
+                        gate.encounterSeenActive = true;
+                        if (gate.encounterCleared)
+                        {
+                            gate.encounterCleared = false;
+                            BroadcastWorldPacket(BuildBossAssemblyPacket(gate));
+                        }
+                    }
+                    else if (gate.encounterSeenActive && !gate.encounterCleared)
+                    {
+                        gate.encounterCleared = true;
+                        BroadcastWorldPacket(BuildBossAssemblyPacket(gate));
+                    }
                 }
                 if (!IsClient && publish) BroadcastWorldPacket(BuildBossAssemblyPacket(gate));
             }

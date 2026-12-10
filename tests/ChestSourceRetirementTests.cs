@@ -75,7 +75,8 @@ namespace HarmonyLib
     public class Harmony
     {
         public readonly List<MethodInfo> Prefixes = new List<MethodInfo>();
-        public void Patch(MethodInfo method, HarmonyMethod prefix = null, HarmonyMethod postfix = null)
+        public void Patch(MethodInfo method, HarmonyMethod prefix = null, HarmonyMethod postfix = null,
+            HarmonyMethod transpiler = null, HarmonyMethod finalizer = null)
         {
             if (prefix != null) Prefixes.Add(prefix.Method);
         }

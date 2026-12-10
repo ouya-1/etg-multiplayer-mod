@@ -42,6 +42,7 @@ namespace EtgMultiplayer
 
         private void ApplyPendingProjectileReflectionSnapshots(ReflectionTransportPeer peer)
         {
+            if (peer == null || peer.pendingReflections.Count == 0) return;
             foreach (KeyValuePair<uint, ProjectileReflectionReplicaState> pair in
                 new List<KeyValuePair<uint, ProjectileReflectionReplicaState>>(peer.pendingReflections))
                 if (ApplyProjectileReflectionSnapshot(pair.Value, peer.delivery.Route))

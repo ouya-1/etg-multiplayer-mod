@@ -311,6 +311,10 @@ namespace EtgMultiplayer
 
         // ---- cell records --------------------------------------------------
 
+        private const byte CellExtraFlagHasPlayedFireOutro = 1;
+        private const byte CellExtraFlagFriendlySource = 2;
+        private const byte CellExtraFlagsKnown = CellExtraFlagHasPlayedFireOutro | CellExtraFlagFriendlySource;
+
         public static void EncodeCell(GoopCellRecord cell, byte[] target, int offset)
         {
             target[offset] = cell.definitionIndex;
@@ -324,7 +328,10 @@ namespace EtgMultiplayer
             WriteUInt32(target, offset + 15, cell.frameGooped);
             WriteUInt16(target, offset + 19, cell.selfIgnitionTimer);
             WriteSingle(target, offset + 21, cell.totalOnFireTime);
-            target[offset + 25] = (byte)(cell.hasPlayedFireOutro ? 1 : 0);
+            byte extraFlags = 0;
+            if (cell.hasPlayedFireOutro) extraFlags |= CellExtraFlagHasPlayedFireOutro;
+            if (cell.friendlySource) extraFlags |= CellExtraFlagFriendlySource;
+            target[offset + 25] = extraFlags;
         }
 
         public static GoopCellRecord DecodeCell(byte[] source, int offset)
@@ -341,7 +348,9 @@ namespace EtgMultiplayer
             cell.frameGooped = ReadUInt32(source, offset + 15);
             cell.selfIgnitionTimer = ReadUInt16(source, offset + 19);
             cell.totalOnFireTime = ReadSingle(source, offset + 21);
-            cell.hasPlayedFireOutro = source[offset + 25] != 0;
+            byte extraFlags = source[offset + 25];
+            cell.hasPlayedFireOutro = (extraFlags & CellExtraFlagHasPlayedFireOutro) != 0;
+            cell.friendlySource = (extraFlags & CellExtraFlagFriendlySource) != 0;
             return cell;
         }
 
@@ -392,7 +401,7 @@ namespace EtgMultiplayer
                 }
                 GoopCellRecord cell = DecodeCell(source, at + 1);
                 if (cell.stateFlags != (byte)(cell.stateFlags & GoopCellFlags.Known)
-                    || source[at + 26] > 1 || cell.totalOnFireTime < 0f)
+                    || source[at + 26] > CellExtraFlagsKnown || cell.totalOnFireTime < 0f)
                 {
                     error = GoopWireError.BadCellState;
                     return false;
@@ -1176,6 +1185,7 @@ namespace EtgMultiplayer
         public ushort selfIgnitionTimer;
         public float totalOnFireTime;
         public bool hasPlayedFireOutro;
+        public bool friendlySource;
         public int sourceId;
         public uint frameGooped;
     }

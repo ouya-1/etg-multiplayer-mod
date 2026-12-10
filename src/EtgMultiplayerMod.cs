@@ -147,7 +147,7 @@ namespace EtgMultiplayer
         // 0.392.13 = #2244（PR #2245 彻底关闭联机复活宝箱，队友倒地后统一由长按救援、击杀 Boss 复活与切层复活承担，不再把普通宝箱变成复活宝箱），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件与 test_version_badge 验证。
         // 0.392.14 = 三轮静态+实机对抗审查确认的 25 项深层缺陷修复（11 项 P1 + 14 项 P2：闪烁消弹/吊灯机关/主机幽灵态切层门控/未握手包静默丢弃/Steam 主机离房与重连守卫/拾取回退清理/复活协程恢复/钻头房断连释放/诅咒版本单调递增/英雄献祭暂停守卫/迷你锁与原版锁同步/老鼠光束多目标与怪物穿墙视线/盾徽传送幽灵拦截/影分身与幽灵清理/高频热路径零分配与缓存加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线套件与隔离实机 EtG.exe 12/12 PASS 验证。
         // 0.392.15 = #2246（PR #2247 恢复房主权威资源鼠偷取、资源鼠戒指团队每层 1 次换货与客机动画/纸条同步）+ #2248（PR #2249 客机同步累加被老鼠偷取次数以支持前 5 张老鼠纸条解锁）+ #2250（PR #2251 修复客机嘲讽纸条预制体提取导致纸条不落地），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线线协议与版本徽章单测、以及双端隔离实机验证（S1+S2+S3 100% PASS）。
-        public const string PluginVersion = "0.394.4";
+        public const string PluginVersion = "0.395.0";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -877,6 +877,9 @@ namespace EtgMultiplayer
         private byte mySlot;                // 0 = host, or unassigned client
 
         private bool panelOpen;
+        private const string NetworkPanelInputSource = "etgm_network_panel";
+        private PlayerController panelInputLockedPlayer;
+        private int panelEscapeConsumedFrame = -1;
         // 版本角标在左下角时面板不能压过去（EtgMultiplayerVersionBadge.cs 的角标宽度上限约 400）。
         private const float ScreenshotPanelMaxWidth = 418f;
         private string ipField = "127.0.0.1";
@@ -2311,6 +2314,8 @@ namespace EtgMultiplayer
             {
                 ToggleNetworkUi();
             }
+            TryConsumeNetworkPanelEscape();
+            SyncNetworkPanelInputLock();
             // R13.2：开局后的 Steam 邀请入口。只在真的有一个 Steam 房间时才有意义；
             // `SteamInviteFromGame` 在没有房间时会给出明确提示（不静默吞掉按键）。
             if (nativeRebindTarget < 0 && cfgInviteKey != null && Input.GetKeyDown(cfgInviteKey.Value))
@@ -9481,7 +9486,7 @@ namespace EtgMultiplayer
                         int character = (int)pc.characterIdentity;
                         if ((uint)character <= MaxLobbyCharacterIdentity) ident = (byte)character;
                         bool pilotPose = CompatShadowCharacter.IsCustomIdentity(character) && !GhostWantsShip()
-                            && pc.OverrideAnimationLibrary == null;
+                            && ClassifyOverrideAnimationLibrary(pc) == OverrideAnimNone;
                         if (pilotPose)
                         {
                             flags |= FlagPilotPose;
@@ -10689,6 +10694,48 @@ namespace EtgMultiplayer
             DrawVersionBadge();
         }
 
+        private void SyncNetworkPanelInputLock()
+        {
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController want = panelOpen && gm != null && !gm.IsLoadingLevel ? gm.PrimaryPlayer : null;
+            if (panelInputLockedPlayer != null && panelInputLockedPlayer != want)
+            {
+                ReleaseNetworkPanelInputLock();
+            }
+            if (want != null && panelInputLockedPlayer != want)
+            {
+                want.SetInputOverride(NetworkPanelInputSource);
+                panelInputLockedPlayer = want;
+            }
+        }
+
+        private void ReleaseNetworkPanelInputLock()
+        {
+            if (panelInputLockedPlayer != null)
+            {
+                BraveInput input = BraveInput.GetInstanceForPlayer(panelInputLockedPlayer.PlayerIDX);
+                if (input != null) input.Flush();
+                panelInputLockedPlayer.ClearInputOverride(NetworkPanelInputSource);
+                panelInputLockedPlayer = null;
+            }
+        }
+
+        private bool TryConsumeNetworkPanelEscape()
+        {
+            if (panelEscapeConsumedFrame == Time.frameCount) return true;
+            if (!panelOpen || nativeRebindTarget >= 0) return false;
+            bool escPressed = Input.GetKeyDown(KeyCode.Escape)
+                || (BraveInput.PlayerlessInstance != null
+                    && BraveInput.PlayerlessInstance.ActiveActions != null
+                    && BraveInput.PlayerlessInstance.ActiveActions.CancelAction.WasPressed);
+            if (!escPressed) return false;
+            panelOpen = false;
+            panelEscapeConsumedFrame = Time.frameCount;
+            SyncNetworkPanelInputLock();
+            LogBoth("network panel closed by escape");
+            return true;
+        }
+
         // Applies a key rebinding and persists it.  Split out of the OnGUI
         // handler so tests can drive it without synthetic input.
         private void CommitRebindKey(int target, KeyCode pressed)
@@ -11393,6 +11440,7 @@ namespace EtgMultiplayer
             UnityEngine.SceneManagement.SceneManager.sceneLoaded -= RecoveryChallengeSceneLoaded;
             try { AllocRecorderFlush("destroy"); } catch (Exception e) { LogBoth("alloc recorder flush failed: " + e.Message); }
             Application.logMessageReceived -= CaptureNativeFloorError;
+            ReleaseNetworkPanelInputLock();
             CloseCrestConversation(crestConversation);
             TickNpcResponses(true);
             TickNpcConversationLocks(true);
