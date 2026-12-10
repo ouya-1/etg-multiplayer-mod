@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-10 v0.395.0正式发行
+
+- 覆盖 5 批次共 **35 项全仓深度对抗审查缺陷修复（4 P0 + 18 P1 + 13 P2）** 与各批三路对抗复查后置加固（Issue #2262/#2265/#2268/#2271/#2274，PR #2263/#2264/#2266/#2267/#2269/#2270/#2272/#2273/#2275/#2276/#2277）。兼容代升级至 **395 / wire255**（不再与 `v0.394.x` 互通），tag `v0.395.0` 固定 `8dbcf96e8d7083a7b371b31ac0c87404bc2686ea`。[发布说明（大白话版）](RELEASE-v0.395.0.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `7,268,864` B，SHA256 `3F6ED0AD973A07401FB7565E7A72FD8629E9881E390B6B4259F61898814FE1BE`）；`check_harmony_contracts`（378 组补丁 0 错 0 警告）、`test_version_badge`（42/42）、`test_protocol_revision_sync`（9/9）及全部关联离线回归测试全通；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=68` 上传 asset 176（`EtG-Multiplayer-v0.395.0.zip`，`3,139,743` B，SHA256 `12478B974B7CA14684CECDB8473E43F37AA4CF77DF113ADAFCD54CAF9D117C36`）、asset 177（`EtG-Multiplayer-v0.395.0-full-20261210.zip`，`3,735,517` B，SHA256 `88E6C26E0E0336EDF6E952316E6378FE9F2FD1FAF8C233B6850423059E8CC8CE`）与 asset 178（`ouya_1-EtgMultiplayerMod-0.395.0.zip`，`3,244,003` B，SHA256 `D29F94012B0059D4C0F417B3B256D4F175494DC5C9400752D7761036B80FBA51`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=476590752`，脱敏提交 `2a0f5f12`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.395.0`（`is_active=true`）。
+
 ## 2026-12-10 v0.394.4正式发行
 
 - 覆盖 **PR #2261**（refs #2260，集中发布 12 项断线重连与中途热加入实机缺陷修复：5 P0 + 7 P1）。兼容代保持 **394 / wire255**（零协议破坏，与 `v0.394.0`～`v0.394.3` 互通），tag `v0.394.4` 固定 `dd5ae19a7d77775c0895d8cb0fc3ea1f61d922ef`。[发布说明（大白话版）](RELEASE-v0.394.4.md)。
