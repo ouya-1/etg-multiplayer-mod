@@ -1022,10 +1022,52 @@ namespace EtgMultiplayer
         public static bool GoopProcessActorPrefix(DeadlyDeadlyGoopManager __instance, GameActor actor, ref bool __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (GoopEffectAllowed(plugin, actor)
-                && (plugin == null || !plugin.ShouldSuppressFriendlyGoopDamage(__instance, actor)))
+            if (!GoopEffectAllowed(plugin, actor))
+            {
+                __result = false;
+                return false;
+            }
+            if (plugin == null || !plugin.ShouldSuppressFriendlyGoopDamage(__instance, actor))
                 return true;
-            __result = false;
+            if (__instance == null || actor == null || actor.specRigidbody == null)
+            {
+                __result = false;
+                return false;
+            }
+            Vector2 center = actor.specRigidbody.UnitCenter;
+            if (!__instance.IsPositionInGoop(center))
+                return true;
+            IntVector2 cell = (center / DeadlyDeadlyGoopManager.GOOP_GRID_SIZE).ToIntVector2(VectorConversions.Floor);
+            if (actor.IsFlying)
+            {
+                DeadlyDeadlyGoopManager.GoopPositionData data;
+                if (__instance.m_goopedCells == null
+                    || !__instance.m_goopedCells.TryGetValue(cell, out data)
+                    || !data.IsOnFire)
+                {
+                    __result = false;
+                    return false;
+                }
+            }
+            PlayerController pc = actor as PlayerController;
+            if (pc != null && pc.CurrentGun != null && pc.CurrentGun.gunName == "Mermaid Gun")
+            {
+                __result = false;
+                return false;
+            }
+            if (__instance.m_containedActors != null)
+            {
+                if (!__instance.m_containedActors.ContainsKey(actor))
+                {
+                    __instance.m_containedActors.Add(actor, 0f);
+                    __instance.InitialGoopEffect(actor);
+                }
+                else
+                {
+                    __instance.m_containedActors[actor] += BraveTime.DeltaTime;
+                }
+            }
+            __result = true;
             return false;
         }
 

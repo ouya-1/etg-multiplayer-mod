@@ -19,7 +19,7 @@ public partial class EtgMultiplayerPlugin
     private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
     private readonly Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();
     private readonly Dictionary<int, PlayerVitals> playerVitals = new Dictionary<int, PlayerVitals>();
-    private PlayerController cookieRevivingPlayer, heroSacrificePlayer;
+    private PlayerController cookieRevivingPlayer, heroSacrificePlayer, bossRevivingPlayer;
     private sealed class CoopLife { public int deaths; public byte reason; public bool downed; }
     private sealed class PlayerVitals { public byte flags; public Vector2 hitboxOffset; }
     private Component availableIntro = new GenericIntroDoer();

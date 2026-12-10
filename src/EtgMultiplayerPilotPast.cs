@@ -108,9 +108,7 @@ namespace EtgMultiplayer
         private static bool BeamMeshOverlapsWorldBox(Mesh mesh, Transform tf,
             Vector3 c0, Vector3 c1, Vector3 c2, Vector3 c3)
         {
-            if (mesh == null || tf == null) return false;
-            Vector3[] verts = mesh.vertices;
-            if (verts == null || verts.Length < 3 || mesh.subMeshCount <= 0) return false;
+            if (mesh == null || tf == null || mesh.subMeshCount <= 0) return false;
             Vector3 p0 = tf.InverseTransformPoint(c0);
             Vector3 p1 = tf.InverseTransformPoint(c1);
             Vector3 p2 = tf.InverseTransformPoint(c2);
@@ -121,6 +119,8 @@ namespace EtgMultiplayer
             float maxY = Mathf.Max(Mathf.Max(p0.y, p1.y), Mathf.Max(p2.y, p3.y));
             Bounds bounds = mesh.bounds;
             if (maxX < bounds.min.x || minX > bounds.max.x || maxY < bounds.min.y || minY > bounds.max.y) return false;
+            Vector3[] verts = mesh.vertices;
+            if (verts == null || verts.Length < 3) return false;
 
             Vector2 q0 = new Vector2(p0.x, p0.y);
             Vector2 q1 = new Vector2(p1.x, p1.y);
