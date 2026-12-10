@@ -371,15 +371,15 @@ namespace EtgMultiplayer
                     NpcConversationCleanup(delegate {
                         if (ReferenceEquals(lease.npc.TalkingPlayer, lease.player)) lease.npc.TalkingPlayer = null;
                     });
-                }
-                NpcConversationCleanup(delegate { lease.npc.CloseTextBox(true); });
-                if (allowFsmReset)
-                {
-                    NpcConversationCleanup(delegate {
-                        if (lease.fsm != null && lease.fsm.Active
-                            && !string.IsNullOrEmpty(lease.fsm.StartState))
-                            lease.fsm.SetState(lease.fsm.StartState);
-                    });
+                    NpcConversationCleanup(delegate { lease.npc.CloseTextBox(true); });
+                    if (allowFsmReset)
+                    {
+                        NpcConversationCleanup(delegate {
+                            if (lease.fsm != null && lease.fsm.Active
+                                && !string.IsNullOrEmpty(lease.fsm.StartState))
+                                lease.fsm.SetState(lease.fsm.StartState);
+                        });
+                    }
                 }
             }
             else if (lease.player != null && object.ReferenceEquals(lease.player.TalkPartner, lease.npc))
