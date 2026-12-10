@@ -6,6 +6,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        partial void MarkOwnedAudioEmitterRegistered(GameObject target, bool value);
         private const int AuthoredAudioPlaybackEmitterLimit = 128, AuthoredAudioPlaybackBudget = 32;
         private const int AuthoredAudioPlaybackIdleLimit = 32;
         // The reliable layer acknowledges a frame on receipt and re-acknowledges duplicates, so
@@ -230,6 +231,7 @@ namespace EtgMultiplayer
                                 if (AkSoundEngine.UnregisterGameObj(emitter.gameObject) != AKRESULT.AK_Success)
                                     continue;
                                 emitter.unregistered = true;
+                                MarkOwnedAudioEmitterRegistered(emitter.gameObject, false);
                             }
                             if (emitter.unregistered && object.ReferenceEquals(emitter.recycleLease, authoredAudioPlaybackLease)
                                 && authoredAudioPlaybackIdle.Count < AuthoredAudioPlaybackIdleLimit)
@@ -515,7 +517,8 @@ namespace EtgMultiplayer
                     try
                     {
                         emitter.registered = AkSoundEngine.RegisterGameObj(emitter.gameObject) == AKRESULT.AK_Success;
-                        if (!emitter.registered) emitter.registrationAttempted = false;
+                        if (emitter.registered) MarkOwnedAudioEmitterRegistered(emitter.gameObject, true);
+                        else emitter.registrationAttempted = false;
                     }
                     catch
                     {
@@ -558,6 +561,7 @@ namespace EtgMultiplayer
                     return RecoverAuthoredAudioPlayback(stream, frame, packet, held);
                 }
                 emitter.registered = true;
+                MarkOwnedAudioEmitterRegistered(emitter.gameObject, true);
             }
             if (frame.Kind == AuthoredAudioDeliveryWire.End)
             {
@@ -748,6 +752,7 @@ namespace EtgMultiplayer
                                 if (AkSoundEngine.UnregisterGameObj(emitter.gameObject) != AKRESULT.AK_Success)
                                     continue;
                                 emitter.unregistered = true;
+                                MarkOwnedAudioEmitterRegistered(emitter.gameObject, false);
                             }
                             UnityEngine.Object.Destroy(emitter.gameObject);
                         }
@@ -831,6 +836,7 @@ namespace EtgMultiplayer
                             return false;
                         }
                         emitter.registered = true;
+                        MarkOwnedAudioEmitterRegistered(emitter.gameObject, true);
                     }
                 }
                 if (emitter.ownerLease != frame.OwnerLease || emitter.ownerId != frame.OwnerId
@@ -859,6 +865,7 @@ namespace EtgMultiplayer
                         return false;
                     }
                     emitter.registered = true;
+                    MarkOwnedAudioEmitterRegistered(emitter.gameObject, true);
                 }
                 if (frame.Site == 6)
                 {
