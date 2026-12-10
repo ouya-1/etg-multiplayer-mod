@@ -1243,12 +1243,16 @@ namespace EtgMultiplayer
             ClearNetworkChallengeRooms();
             ClearRoomChallengePlaceables();
             ClearGhostCorpses();
+            ClearAuthoredAudioPlayback();
+            ClearClientInventoryPreparation();
             if (personalPauseActive)
             {
                 EndPersonalBook();
                 HandoffPersonalPause();
             }
             clientRecoveryHandshake = null;
+            foreach (Peer existing in new System.Collections.Generic.List<Peer>(peers.Values))
+                DiscardConnectionWork(existing);
             peers.Clear();
             foreach (int slot in new System.Collections.Generic.List<int>(remotePlayers.Keys)) RemoveRemotePlayer(slot);
             ClearGhosts();

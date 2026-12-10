@@ -345,7 +345,7 @@ namespace EtgMultiplayer
         {
             BelloShopState state = ReadBelloState(binding.Shop);
             int hits = (int)belloHitCountField.GetValue(binding.Shop);
-            if (hits == 0) return;
+            if (hits == 0 && state == BelloShopState.Default) return;
             if (binding.PublishedHitCount == hits && binding.PublishedState == state
                 && Time.unscaledTime < binding.PublishAt) return;
             if (state == BelloShopState.Gone && binding.PublishedState == BelloShopState.TeleportAway)

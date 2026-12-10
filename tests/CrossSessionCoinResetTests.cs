@@ -226,6 +226,7 @@ namespace EtgMultiplayer
         private void ResetFloorDescriptors() { clientLoadingFloor = null; }
         private void ResetSequentialPastQueue() { }
         private void PrepareCoopFloorLoad(int floor) { }
+        private void ClearClientInventoryPreparation() { }
         private System.Collections.IEnumerator PrepareLocalClone(int floor, byte cloneSlot) { return null; }
         private void BeginLocalClone(int floor, byte selected) { }
         private void StartCoroutine(object routine) { }

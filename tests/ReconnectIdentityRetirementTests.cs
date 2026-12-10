@@ -139,6 +139,9 @@ namespace EtgMultiplayer
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
         private void ClearCookieRevival() { }
+        private void ClearAuthoredAudioPlayback() { }
+        private void ClearClientInventoryPreparation() { }
+        private void DiscardConnectionWork(Peer peer) { }
         private void SetCoopChestMode(bool value) { }
         private void ClearHeroSacrifice() { }
         private void CancelLocalClone() { }

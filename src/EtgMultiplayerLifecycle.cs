@@ -1312,7 +1312,8 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, CoopLife> pair in coopLives)
             {
                 Vector2 there;
-                if (pair.Key == mySlot || !pair.Value.downed || pair.Value.identity == Guid.Empty
+                if (pair.Key == mySlot || !pair.Value.downed || pair.Value.reason == LifeReasonMidRunWait
+                    || pair.Value.identity == Guid.Empty
                     || pair.Value.identity != ParticipantForSlot(pair.Key)
                     || !TryCoopAnchor(pair.Key, out there) || there.GetAbsoluteRoom() != player.CurrentRoom
                     || !RescueInRange(here, there, RescueRadius)) continue;
@@ -1397,7 +1398,8 @@ namespace EtgMultiplayer
             CoopLife life;
             Vector2 here, there;
             if (target > MaxPeers || target == rescuer || IsCoopDown(rescuer)
-                || !coopLives.TryGetValue(target, out life) || !life.downed || death != life.deaths
+                || !coopLives.TryGetValue(target, out life) || !life.downed
+                || life.reason == LifeReasonMidRunWait || death != life.deaths
                 || !TryCoopPosition(rescuer, out here) || !TryCoopAnchor(target, out there)
                 || !RescueInRange(here, there, RescueRadius))
             { CancelRescueChannel(rescuer, LifeReasonRescuerLost); return; }
@@ -1811,6 +1813,11 @@ namespace EtgMultiplayer
                         life.committedPublished = false;
                         SetLifePhase(life, LifePhaseAlive, LifeReasonFloorLoad);
                     }
+            if (localMidRunGhostWaiting)
+            {
+                localMidRunGhostWaiting = false;
+                if (localDowned) RestoreCoopPlayer(false);
+            }
             if (localDowned) RestoreCoopPlayer(true);
             else if (GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null
                 && GameManager.Instance.PrimaryPlayer.IsGhost)

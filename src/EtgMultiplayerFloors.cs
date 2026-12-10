@@ -771,7 +771,7 @@ namespace EtgMultiplayer
             floor.cloneSlot = teamCloneSlot;
             floor.pastMode = (byte)((GameManager.IsCoopPast ? 1 : 0) | (GameManager.IsGunslingerPast ? 2 : 0));
             floor.arkReset = pendingArkReset;
-            if (gm.CurrentGameMode == GameManager.GameMode.SHORTCUT)
+            if (gm.CurrentGameMode == GameManager.GameMode.SHORTCUT && floor.customFloorKey == null)
             {
                 floor.shortcutFloor = (byte)gm.LastShortcutFloorLoaded;
                 floor.firstShortcutFloor = gm.IsLoadingFirstShortcutFloor;
@@ -1199,6 +1199,7 @@ namespace EtgMultiplayer
             clientLoadingFloor = null;
             if (!newSession && floor.generation > myFloor)
             {
+                ClearClientInventoryPreparation();
                 BeginBlankFloorNamespace(myFloor, floor.generation);
                 ResetHeartStorageFloor();
             }
