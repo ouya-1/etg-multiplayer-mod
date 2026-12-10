@@ -48,6 +48,8 @@ namespace EtgMultiplayer
             AccessTools.Field(typeof(ArtfulDodgerRoomController), "m_targets");
         private static readonly FieldInfo NpcWinchesterRoomCameras =
             AccessTools.Field(typeof(ArtfulDodgerRoomController), "m_cameraZones");
+        private static readonly FieldInfo NpcWinchesterLastProjectileField =
+            AccessTools.Field(typeof(ArtfulDodgerGunController), "m_lastProjectile");
         private static readonly FieldInfo NpcWinchesterRewardWait =
             AccessTools.Field(typeof(WaitForSeconds), "m_Seconds");
 
@@ -263,21 +265,28 @@ namespace EtgMultiplayer
             game.phase = NpcWinchesterPhase.Waiting;
             game.waitingRemaining = 5f;
             game.waitingOwner = game.controller.gamePlayingPlayer;
-            game.lastProjectile = (Projectile)AccessTools.Field(typeof(ArtfulDodgerGunController),
-                "m_lastProjectile").GetValue(__instance);
-            game.observedWaiting = plugin.ObserveNpcWinchesterWaiting(game, __result);
-            __result = game.observedWaiting;
+            game.lastProjectile = NpcWinchesterLastProjectileField != null
+                ? NpcWinchesterLastProjectileField.GetValue(__instance) as Projectile
+                : null;
+            if (__result != null)
+            {
+                game.observedWaiting = plugin.ObserveNpcWinchesterWaiting(game, __result);
+                __result = game.observedWaiting;
+            }
             plugin.PersistClientRecovery();
         }
 
         private IEnumerator ObserveNpcWinchesterWaiting(NpcWinchesterGame game, IEnumerator native)
         {
-            FieldInfo remaining = AccessTools.Field(native.GetType(), "<elapsed>__0");
-            while (game.phase == NpcWinchesterPhase.Waiting)
+            FieldInfo remaining = native == null ? null : AccessTools.Field(native.GetType(), "<elapsed>__0");
+            while (game.phase == NpcWinchesterPhase.Waiting && native != null)
             {
                 while (ClientRecoveryBlocked) yield return null;
                 if (!native.MoveNext()) yield break;
-                game.waitingRemaining = Mathf.Max(0f, (float)remaining.GetValue(native));
+                if (remaining != null)
+                    game.waitingRemaining = Mathf.Max(0f, (float)remaining.GetValue(native));
+                else
+                    game.waitingRemaining = Mathf.Max(0f, game.waitingRemaining - Time.deltaTime);
                 yield return native.Current;
             }
         }
@@ -321,11 +330,15 @@ namespace EtgMultiplayer
             int source = NetworkRoomKey(__instance.GetAbsoluteParentRoom().area.basePosition);
             NpcWinchesterGame game = plugin.FindNpcWinchesterGame(source);
             if (game == null) return;
+            if (__result == null) return;
             if (game.resumeReward)
             {
                 game.resumeReward = false;
-                AccessTools.Field(__result.GetType(), "$PC").SetValue(__result, game.rewardStep);
-                AccessTools.Field(__result.GetType(), "<numBroken>__0").SetValue(__result, game.score);
+                Type resultType = __result.GetType();
+                FieldInfo pcField = AccessTools.Field(resultType, "$PC");
+                if (pcField != null) pcField.SetValue(__result, game.rewardStep);
+                FieldInfo brokenField = AccessTools.Field(resultType, "<numBroken>__0");
+                if (brokenField != null) brokenField.SetValue(__result, game.score);
             }
             else
             {
@@ -344,6 +357,7 @@ namespace EtgMultiplayer
 
         private IEnumerator ObserveNpcWinchesterReward(NpcWinchesterGame game, IEnumerator native)
         {
+            if (native == null) yield break;
             Type type = native.GetType();
             FieldInfo stepField = AccessTools.Field(type, "$PC");
             FieldInfo scoreField = AccessTools.Field(type, "<numBroken>__0");
@@ -355,12 +369,12 @@ namespace EtgMultiplayer
                 try { advanced = native.MoveNext(); }
                 finally { npcWinchesterRewardAdvancing = false; }
                 if (!advanced) break;
-                game.rewardStep = (int)stepField.GetValue(native);
-                game.score = (int)scoreField.GetValue(native);
+                if (stepField != null) game.rewardStep = (int)stepField.GetValue(native);
+                if (scoreField != null) game.score = (int)scoreField.GetValue(native);
                 game.phase = NpcWinchesterPhase.Reward;
                 game.silent = NpcWinchesterBool(game.machine, "SilentEnd");
                 game.shouldSpawnChest = NpcWinchesterBool(game.machine, "ShouldSpawnChest");
-                game.rewardRemaining = native.Current is WaitForSeconds
+                game.rewardRemaining = native.Current is WaitForSeconds && NpcWinchesterRewardWait != null
                     ? (float)NpcWinchesterRewardWait.GetValue(native.Current) : 0f;
                 PersistClientRecovery();
                 if (native.Current is WaitForSeconds)

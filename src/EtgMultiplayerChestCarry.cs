@@ -170,7 +170,8 @@ namespace EtgMultiplayer
                 // 于是这次重放被原地掐掉（不是拦方法：对 IEnumerator 方法返回 false 会让
                 // `StartCoroutine(null)` 直接抛异常，那是另一个坑）。后置钩子读完成型后的 `m_chestos` 再复位。
                 harmony.Patch(midGame, prefix: new HarmonyMethod(hooks.GetMethod("ChestCarryMidGamePrefix")),
-                    postfix: new HarmonyMethod(hooks.GetMethod("ChestCarryMidGamePostfix")));
+                    postfix: new HarmonyMethod(hooks.GetMethod("ChestCarryMidGamePostfix")),
+                    finalizer: new HarmonyMethod(hooks.GetMethod("ChestCarryMidGameFinalizer")));
                 applied++;
             }
             LogBoth("Chest carry hooks applied (" + applied + "/3): the host decides where the teleported"
@@ -224,11 +225,13 @@ namespace EtgMultiplayer
             return false;
         }
 
-        public static void ChestCarryMidGamePrefix(ChestTeleporterItem __instance)
+        public static void ChestCarryMidGamePrefix(ChestTeleporterItem __instance, out bool __state)
         {
+            __state = false;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !chestCarryAuthorityEnabled) return;
             ChestCarrySetSpawning(__instance, true);
+            __state = true;
         }
 
         public static void ChestCarryMidGamePostfix(ChestTeleporterItem __instance)
@@ -237,6 +240,11 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || !chestCarryAuthorityEnabled) return;
             ChestCarrySetSpawning(__instance, false);
             plugin.TakeOverChestCarry(__instance);
+        }
+
+        public static void ChestCarryMidGameFinalizer(ChestTeleporterItem __instance, bool __state)
+        {
+            if (__state) ChestCarrySetSpawning(__instance, false);
         }
 
         private void TakeOverChestCarry(ChestTeleporterItem item)

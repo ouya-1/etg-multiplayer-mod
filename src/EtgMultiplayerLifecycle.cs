@@ -655,7 +655,8 @@ namespace EtgMultiplayer
         {
             if (slot == (IsClient ? mySlot : 0) && (localDowned || GameManager.HasInstance
                 && GameManager.Instance.PrimaryPlayer != null && GameManager.Instance.PrimaryPlayer.IsGhost)
-                && cookieRevivingPlayer == null && heroSacrificePlayer == null) return true;
+                && cookieRevivingPlayer == null && heroSacrificePlayer == null
+                && bossRevivingPlayer == null) return true;
             CoopLife life;
             if (coopLives.TryGetValue(slot, out life) && (life.deaths > 0 || life.reason == LifeReasonMidRunWait))
                 return life.downed;

@@ -3391,8 +3391,9 @@ namespace EtgMultiplayer
                     coinRemoveResendsSent++;
                     // 只在**真正重播**时打一行：诊断行的计数往往在拾取之前就打完，光看计数
                     // 会把"没重播过"和"重播过但没打印"混为一谈（本轮已踩过）。
-                    LogBoth("Coin " + pair.Key + " removal rebroadcast #" + resend.sends
-                        + " (single-shot remove would have been lost under loss).");
+                    if (verboseLogs)
+                        LogBoth("Coin " + pair.Key + " removal rebroadcast #" + resend.sends
+                            + " (single-shot remove would have been lost under loss).");
                 }
                 if (done != null)
                     for (int i = 0; i < done.Count; i++) coinRemoveResends.Remove(done[i]);

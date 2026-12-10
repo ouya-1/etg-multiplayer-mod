@@ -9486,7 +9486,7 @@ namespace EtgMultiplayer
                         int character = (int)pc.characterIdentity;
                         if ((uint)character <= MaxLobbyCharacterIdentity) ident = (byte)character;
                         bool pilotPose = CompatShadowCharacter.IsCustomIdentity(character) && !GhostWantsShip()
-                            && pc.OverrideAnimationLibrary == null;
+                            && ClassifyOverrideAnimationLibrary(pc) == OverrideAnimNone;
                         if (pilotPose)
                         {
                             flags |= FlagPilotPose;
