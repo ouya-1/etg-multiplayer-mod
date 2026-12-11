@@ -42,6 +42,9 @@ namespace EtgMultiplayer
         internal void AddComponent(object value) { gameObject.AddComponent(value); }
     }
     public class DebrisObject { public bool Static; }
+    public class PickupMover { public bool enabled; }
+    public class Renderer { public bool enabled = true; }
+    public class tk2dBaseSprite { }
 
     public partial class EtgMultiplayerPlugin
     {

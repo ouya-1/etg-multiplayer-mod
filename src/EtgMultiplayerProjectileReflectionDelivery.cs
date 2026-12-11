@@ -222,6 +222,7 @@ namespace EtgMultiplayer
         private readonly Queue<Incoming> incoming = new Queue<Incoming>();
         private readonly SortedDictionary<ulong, Incoming> retained = new SortedDictionary<ulong, Incoming>();
         private readonly Queue<ulong> consumed = new Queue<ulong>();
+        private readonly List<Outgoing> scratchBatch = new List<Outgoing>(Window);
         private ulong nextSend = 1, nextReceive = 1;
         private float clock;
         private bool closed, flushing;
@@ -266,12 +267,14 @@ namespace EtgMultiplayer
                 || float.IsNaN(now) || float.IsInfinity(now) || now < clock) return 0;
             clock = now;
             int accepted = 0, attempts = 0;
-            var batch = new List<Outgoing>(outgoing.Values);
+            scratchBatch.Clear();
+            foreach (Outgoing entry in outgoing.Values) scratchBatch.Add(entry);
             flushing = true;
             try
             {
-                foreach (Outgoing item in batch)
+                for (int batchIndex = 0; batchIndex < scratchBatch.Count; batchIndex++)
                 {
+                    Outgoing item = scratchBatch[batchIndex];
                     Outgoing current;
                     if (closed || attempts >= maximumAttempts) break;
                     if (!outgoing.TryGetValue(item.Sequence, out current) || !object.ReferenceEquals(item, current)
@@ -299,7 +302,11 @@ namespace EtgMultiplayer
                     }
                 }
             }
-            finally { flushing = false; }
+            finally
+            {
+                scratchBatch.Clear();
+                flushing = false;
+            }
             return accepted;
         }
 

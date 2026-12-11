@@ -1,6 +1,7 @@
 using System;
-using System.IO;
+using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using HarmonyLib;
 
 namespace EtgMultiplayer
@@ -14,6 +15,68 @@ namespace EtgMultiplayer
 
         private static readonly FieldInfo PlayerReflectsField =
             AccessTools.Field(typeof(AgunimReflectProjectile), "m_playerReflects");
+
+        private static readonly Dictionary<int, uint> CachedConfigHashes = new Dictionary<int, uint>(16);
+
+        internal static bool SuppressPredictedFeedback;
+        internal static bool SuppressPredictedAudio;
+        internal static bool SuppressPredictedFriction;
+        internal static bool SuppressPredictedVfx;
+
+        internal static float GetExpectedPlayerReflectFriction(Projectile projectile)
+        {
+            if (projectile == null || PlayerReflectsField == null) return 0.065f;
+            AgunimReflectProjectile comp = projectile.GetComponent<AgunimReflectProjectile>();
+            if (comp == null || comp.PlayerReflectFriction == null || comp.PlayerReflectFriction.Length == 0)
+                return 0.065f;
+            int idx = (int)PlayerReflectsField.GetValue(comp);
+            if (idx < 0) idx = 0;
+            if (idx >= comp.PlayerReflectFriction.Length) idx = comp.PlayerReflectFriction.Length - 1;
+            float val = comp.PlayerReflectFriction[idx];
+            if (float.IsNaN(val) || float.IsInfinity(val) || val <= 0f) return 0.065f;
+            return val;
+        }
+
+        internal static void ClearConfigCache()
+        {
+            CachedConfigHashes.Clear();
+        }
+
+        private static void HashInt32(ref uint h, int value)
+        {
+            uint u = unchecked((uint)value);
+            h = (h ^ (u & 0xFFu)) * 16777619u;
+            h = (h ^ ((u >> 8) & 0xFFu)) * 16777619u;
+            h = (h ^ ((u >> 16) & 0xFFu)) * 16777619u;
+            h = (h ^ ((u >> 24) & 0xFFu)) * 16777619u;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct FloatIntUnion
+        {
+            [FieldOffset(0)] public float f;
+            [FieldOffset(0)] public int i;
+        }
+
+        private static void HashSingle(ref uint h, float value)
+        {
+            FloatIntUnion u = new FloatIntUnion();
+            u.f = value;
+            HashInt32(ref h, u.i);
+        }
+
+        private static bool HashFloatArray(ref uint h, float[] values)
+        {
+            if (values == null) return false;
+            HashInt32(ref h, values.Length);
+            for (int i = 0; i < values.Length; i++)
+            {
+                float v = values[i];
+                if (float.IsNaN(v) || float.IsInfinity(v)) return false;
+                HashSingle(ref h, v);
+            }
+            return true;
+        }
 
         private static bool TryComponent(Projectile projectile, out AgunimReflectProjectile component)
         {
@@ -33,27 +96,26 @@ namespace EtgMultiplayer
         private static bool TryConfiguration(AgunimReflectProjectile component, out uint hash)
         {
             hash = 0u;
-            if (component.NumBounces == null) return false;
-            using (MemoryStream stream = new MemoryStream())
-            using (BinaryWriter writer = new BinaryWriter(stream))
+            int instanceId = component.GetInstanceID();
+            uint cached;
+            if (CachedConfigHashes.TryGetValue(instanceId, out cached))
             {
-                writer.Write(component.NumBounces.Length);
-                foreach (int value in component.NumBounces) writer.Write(value);
-                foreach (float[] values in new float[][] { component.SpeedIncreases,
-                    component.AnimSpeedMultipliers, component.BossReflectSpreads,
-                    component.PlayerReflectFriction, component.BossReflectFriction })
-                {
-                    if (values == null) return false;
-                    writer.Write(values.Length);
-                    foreach (float value in values)
-                    {
-                        if (float.IsNaN(value) || float.IsInfinity(value)) return false;
-                        writer.Write(value);
-                    }
-                }
-                hash = ProjectileReflectionObservationCodec.Hash(stream.ToArray());
+                hash = cached;
                 return true;
             }
+            if (component.NumBounces == null) return false;
+            uint h = 2166136261u;
+            HashInt32(ref h, component.NumBounces.Length);
+            for (int i = 0; i < component.NumBounces.Length; i++) HashInt32(ref h, component.NumBounces[i]);
+            if (!HashFloatArray(ref h, component.SpeedIncreases)) return false;
+            if (!HashFloatArray(ref h, component.AnimSpeedMultipliers)) return false;
+            if (!HashFloatArray(ref h, component.BossReflectSpreads)) return false;
+            if (!HashFloatArray(ref h, component.PlayerReflectFriction)) return false;
+            if (!HashFloatArray(ref h, component.BossReflectFriction)) return false;
+            hash = h == 0u ? 1u : h;
+            if (CachedConfigHashes.Count >= 64) CachedConfigHashes.Clear();
+            CachedConfigHashes[instanceId] = hash;
+            return true;
         }
 
         private static bool CounterFits(AgunimReflectProjectile component, int count)
@@ -63,6 +125,17 @@ namespace EtgMultiplayer
             return count >= 0 && count <= component.SpeedIncreases.Length
                 && count <= component.AnimSpeedMultipliers.Length
                 && count <= component.PlayerReflectFriction.Length;
+        }
+
+        internal static bool CanExecuteNextPlayerReflection(Projectile projectile)
+        {
+            AgunimReflectProjectile component;
+            if (!TryComponent(projectile, out component)) return false;
+            if (component == null) return true;
+            int count = (int)PlayerReflectsField.GetValue(component);
+            return count >= 0 && count < component.SpeedIncreases.Length
+                && count < component.AnimSpeedMultipliers.Length
+                && count < component.PlayerReflectFriction.Length;
         }
 
         internal static bool TryCapture(Projectile projectile, out ProjectileReflectionAgunimState state)

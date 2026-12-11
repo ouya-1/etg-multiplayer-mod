@@ -543,8 +543,9 @@ namespace EtgMultiplayer
                 // 与「血条该不该显示」无关。
                 // 产品把它当成血条开关的后果：boss 入场到第一次挨打之间，
                 // 客机收到的帧 bit1 恒 0（w9/w10 实测 skipNoFlag≈3093），血条不亮。
+                bool bossBarActive = (ui != null && ui.IsActive) || hostRemoteBossBars.Contains(entry.Key);
                 frame.flags = (byte)((running ? 1 : 0)
-                    | (ui != null && ui.IsActive ? 2 : 0)
+                    | (bossBarActive ? 2 : 0)
                     | (actor.sprite.renderer.enabled ? 4 : 0) | (gull != null ? 8 : 0));
                 // #621：bit1 是三个条件的合取，客机血条只看得到结果。分开记，
                 // 才能回答「主机自己那一条血条到底亮没亮、为什么没亮」。
@@ -714,7 +715,8 @@ namespace EtgMultiplayer
             // （`decompiled/GameManager.cs:2269` 在 `!ManualControl` 时抢锁且不归还），
             // 而那是**本端**的 UI 状态，不该传到客机去锁别人的镜头 ⇒ 暂停时这一位恒 0。
             if (GameManager.HasInstance && !GameManager.Instance.IsPaused
-                && GameManager.Instance.MainCameraController != null)
+                && GameManager.Instance.MainCameraController != null
+                && IsHostInAnyFrameRoom(frames))
             {
                 CameraController cam = GameManager.Instance.MainCameraController;
                 if (cam.ManualControl) packet[5] |= BossPacketFlagHostManualCamera;
@@ -2266,6 +2268,7 @@ namespace EtgMultiplayer
 
         private void ClearBossState()
         {
+            ClearSilentBossIntros();
             ClearHostBossState();
             ResetTerminalCoordination();
             ClearPastScene();
@@ -2410,11 +2413,15 @@ namespace EtgMultiplayer
                     AcquireZoomLease(ZoomLeaseBossCombat, camera);
                     bossCombatViewSavedZoom = LocalZoomBaselineTarget();
                     bossCombatViewSavedLockToRoom = camera.LockToRoom;
+                    bossCombatViewSavedFuseBomb = camera.PreventFuseBombAimOffset;
                 }
                 bossCombatViewAppliedZoom = ApplyZoomLeaseRelative(ZoomLeaseBossCombat, camera,
                     frame.zoomTarget, frame.zoomTarget, false, false);
                 camera.LockToRoom = bossHostLockToRoom;
                 bossCombatViewAppliedLockToRoom = bossHostLockToRoom;
+                bool wantFuseBomb = bossHostLockToRoom;
+                camera.PreventFuseBombAimOffset = wantFuseBomb;
+                bossCombatViewAppliedFuseBomb = wantFuseBomb;
                 return;
             }
             if (!bossCombatViewLeaseApplied) return;
@@ -2452,6 +2459,8 @@ namespace EtgMultiplayer
             if (bossCombatViewSavedZoom < 0f && bossCombatViewAppliedZoom < 0f) { }
             if (camera.LockToRoom == bossCombatViewAppliedLockToRoom)
                 camera.LockToRoom = bossCombatViewSavedLockToRoom;
+            if (camera.PreventFuseBombAimOffset == bossCombatViewAppliedFuseBomb)
+                camera.PreventFuseBombAimOffset = bossCombatViewSavedFuseBomb;
         }
 
         private static void ApplyBossRoomPitTiles(RoomHandler room, bool blocked)

@@ -45,14 +45,14 @@ namespace EtgMultiplayer
             if (peer == null || peer.pendingReflections.Count == 0) return;
             foreach (KeyValuePair<uint, ProjectileReflectionReplicaState> pair in
                 new List<KeyValuePair<uint, ProjectileReflectionReplicaState>>(peer.pendingReflections))
-                if (ApplyProjectileReflectionSnapshot(pair.Value, peer.delivery.Route))
+                if (ApplyProjectileReflectionSnapshot(pair.Value, peer.delivery.Route, peer.delivery))
                     peer.pendingReflections.Remove(pair.Key);
         }
 
         private bool HandleProjectileReflectionSnapshot(ReflectionTransportPeer peer,
             ProjectileReflectionReplicaState snapshot)
         {
-            if (ApplyProjectileReflectionSnapshot(snapshot, peer.delivery.Route)) return true;
+            if (ApplyProjectileReflectionSnapshot(snapshot, peer.delivery.Route, peer.delivery)) return true;
             uint id = snapshot.Lease.ProjectileId;
             ProjectileReflectionReplicaState previous;
             if (peer.pendingReflections.TryGetValue(id, out previous))
@@ -73,7 +73,7 @@ namespace EtgMultiplayer
 
         // False requires bounded retention until its world metadata arrives, not an application ACK.
         private bool ApplyProjectileReflectionSnapshot(ProjectileReflectionReplicaState snapshot,
-            ProjectileReflectionDeliveryRoute route)
+            ProjectileReflectionDeliveryRoute route, ProjectileReflectionMessageDelivery channel = null)
         {
             if (!IsClient || hosting || !sessionStarted || snapshot == null || route == null || !route.IsValid
                 || route.WireSession != wireSessionId || route.Floor != myFloor
@@ -107,6 +107,34 @@ namespace EtgMultiplayer
             state.reflectionAppliedTo = null;
             state.reflectionComponentsRestored = false;
             state.reflectionMotionRestored = false;
+            // #13: Refresh client reflectionLease directly from host-owned Snapshot so rounds 2..N
+            // never fall back into Unavailable and incur a 1-RTT LeaseQuery blind window.
+            if (snapshot.Holder.IsValid && snapshot.Holder.Slot == 0
+                && snapshot.Holder.Incarnation == snapshot.Lease.AuthorityIncarnation
+                && state.projectile != null && !state.reflectionLeaseRetired)
+            {
+                bool canRefreshLease = state.reflectionLease == null
+                    || snapshot.Lease.Version > state.reflectionLease.Lease.Version
+                    || (snapshot.Lease.Version == state.reflectionLease.Lease.Version && !state.reflectionPrediction.Active);
+                if (canRefreshLease)
+                {
+                    state.reflectionLease = new ProjectileReflectionLeaseLookup(
+                        snapshot.Lease.ProjectileId, 0UL, ProjectileReflectionLeaseStatus.Available,
+                        snapshot.Lease, snapshot.Holder);
+                    if (channel != null) state.reflectionLeaseChannel = channel;
+                    state.reflectionLeaseProjectile = state.projectile;
+                    state.reflectionLeaseAttemptAt = Time.unscaledTime;
+                }
+            }
+            // #13: Only abort optimistic prediction if host lease advanced past it and is NOT our own in-flight grant.
+            if (state.reflectionPrediction.Active
+                && snapshot.Lease.Version > state.reflectionPrediction.ExpectedLeaseVersion
+                && (snapshot.Lease.Version > state.reflectionPrediction.ExpectedLeaseVersion + 1UL
+                    || !HasPendingClientReflectionFor(state.id, state.reflectionPrediction.ExpectedLeaseVersion)))
+            {
+                AbortClientReflectionPrediction(state, "snapshot-superseded");
+                TriggerClientReflectionRejectGrace();
+            }
             if (!IsProjectileSampleNewer(state.sequence, snapshot.WorldSequence))
             {
                 state.position = new Vector3(observation.X, observation.Y, observation.Z);

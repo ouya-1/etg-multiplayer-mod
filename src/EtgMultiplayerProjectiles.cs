@@ -206,6 +206,35 @@ namespace EtgMultiplayer
             public bool rigidbodyEnabled;
         }
 
+        internal enum ClientReflectionPredictionPhase : byte
+        {
+            Idle = 0,
+            Hitstop = 1,
+            Flying = 2,
+            Converging = 3
+        }
+
+        internal struct ClientReflectionPredictionState
+        {
+            public ClientReflectionPredictionPhase Phase;
+            public int PredictedSlashId;
+            public ulong ExpectedLeaseVersion;
+            public float PredictedStartUnscaledTime;
+            public float HitstopEndUnscaledTime;
+            public float TimeoutUnscaledTime;
+            public Vector2 SavedPos;
+            public Vector2 SavedVel;
+            public Vector2 PredictedPos;
+            public Vector2 PredictedVel;
+            public Vector2 VisualOffset;
+            public float VisualDecayTau;
+            public byte FeedbackPlayedMask;
+            public bool SavedCollidesWithPlayer;
+            public bool IsTier0;
+
+            public bool Active { get { return Phase != ClientReflectionPredictionPhase.Idle; } }
+        }
+
         private sealed class NetworkProjectile
         {
             public uint id;
@@ -261,6 +290,8 @@ namespace EtgMultiplayer
             public bool reflectionLeaseRetired;
             public bool? reflectionLeaseNativeSource;
             public float reflectionLeaseDemandUntil;
+            public bool isTier0Reflectable;
+            public ClientReflectionPredictionState reflectionPrediction;
             public float lastPacket;
             // Review P1-06/P2-10: dangerous-projectile creation and terminal
             // latency are measured per replica, not inferred from a queue.
@@ -335,6 +366,8 @@ namespace EtgMultiplayer
                 reflectionLeaseRetired = false;
                 reflectionLeaseNativeSource = null;
                 reflectionLeaseDemandUntil = 0f;
+                isTier0Reflectable = false;
+                reflectionPrediction = default(ClientReflectionPredictionState);
                 lastPacket = 0f;
                 receivedAt = 0f;
                 createdAt = 0f;
@@ -1242,9 +1275,13 @@ namespace EtgMultiplayer
             state.template = template;
             state.module = module;
             state.variant = variant;
-            if (ProjectileReflectionAgunimNative.IsReflectable(projectile)) projectile.IsReflectedBySword = true;
+            bool isTier0Reflectable = ProjectileReflectionAgunimNative.IsReflectable(projectile);
+            state.isTier0Reflectable = isTier0Reflectable;
+            if (isTier0Reflectable) projectile.IsReflectedBySword = true;
             hostProjectiles[state.id] = state;
             hostProjectileIds[projectile] = state.id;
+            if (isTier0Reflectable || projectile.IsReflectedBySword)
+                EnsureHostProjectileReflection(projectile);
             WatchProjectile(projectile);
             ReadHostProjectile(state);
             uint captureMillis = SourceMillisNow();
@@ -1432,7 +1469,15 @@ namespace EtgMultiplayer
             if (!hostProjectiles.TryGetValue(id, out state)) return;
             RetireHostProjectileReflection(state.projectile);
             RemoveMineFlayerTrailCapture(id);
-            if (!ReferenceEquals(state.projectile, null)) hostProjectileIds.Remove(state.projectile);
+            if (!ReferenceEquals(state.projectile, null))
+            {
+                if (state.projectile != null)
+                {
+                    state.projectile.IsReflectedBySword = false;
+                    state.projectile.LastReflectedSlashId = 0;
+                }
+                hostProjectileIds.Remove(state.projectile);
+            }
             hostProjectiles.Remove(id);
             ForgetMeduziProjectileVisual(id);
             bool hasExplosion = (state.terminalEffects & 1) != 0 && state.terminalExplosion != null;
@@ -1557,6 +1602,19 @@ namespace EtgMultiplayer
                 if (now < state.hostResumeAt) return false;
                 state.hostPaused = false;
                 state.hostResumeAt = 0f;
+                return true;
+            }
+            // #13: Tier-0 high-interaction reflectable projectiles (e.g. Agunim ball / sword-reflectable)
+            // run at 60Hz (16ms) and bypass the 0.4s straight-line keepalive so clients stay in ModeInterp.
+            bool tier0Reflectable = state.isTier0Reflectable || (state.flags & 0x40) != 0;
+            if (tier0Reflectable)
+            {
+                if (velocityChanged)
+                {
+                    state.hostConfirmSend = true;
+                    return true;
+                }
+                if (now - state.hostAnchorTime < 0.016f) return false;
                 return true;
             }
             // 按活跃敌弹海密度自适应纠偏上限（<=60 弹 30Hz / 61~140 弹 20Hz / >140 弹 15Hz），
@@ -1896,6 +1954,10 @@ namespace EtgMultiplayer
                     if (projectile == null || !remoteProjectiles.TryGetValue(state.id, out current)
                         || !ReferenceEquals(current, state)) continue;
                     if (state.committedFrame == Time.frameCount) continue;
+                    // #13: Client optimistic reflection prediction (Hitstop / Flying / timeout rollback).
+                    if (state.reflectionPrediction.Active
+                        && TickClientReflectionPrediction(state, projectile, Time.unscaledTime, nativeDelta))
+                        continue;
                     if (replicaStarveDiag)
                     {
                         float newest = state.motion.NewestTime;
@@ -1919,8 +1981,12 @@ namespace EtgMultiplayer
                         // #246 共享取样合同（两通道一致）：表现钟按 BraveTime.DeltaTime 推进（本地 hit-stop
                         // 停钟）；历史覆盖内插值，超过最新样本有界外推，超限 HOLD 不再前进。
                         // 二次对照（ETGM_REPLICA_LEGACY_CLOCK=1）：查询用墙钟；默认按游戏时间推进。
-                        if (legacyReplicaClock) state.clock.Align(Time.unscaledTime - ProjectileMotionHistory.Delay);
-                        else state.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay,
+                        float sampleDelay = ProjectileMotionHistory.Delay;
+                        if ((state.flags & 0x40) != 0
+                            || (state.reflectionLeaseNativeSource.HasValue && state.reflectionLeaseNativeSource.Value))
+                            sampleDelay = Tier0ReflectionPresentationDelay();
+                        if (legacyReplicaClock) state.clock.Align(Time.unscaledTime - sampleDelay);
+                        else state.clock.Advance(Time.unscaledTime - sampleDelay,
                             nativeDelta > 0f ? Time.unscaledDeltaTime : 0f, Time.frameCount);
                         sampleMode = state.clock.SampleTarget(state.motion, RemoteProjectileExtrapolationLimit,
                             state.velocity.x, state.velocity.y, out x, out y, out z);
@@ -1933,6 +1999,10 @@ namespace EtgMultiplayer
                     {
                         target = state.motion.TrySample(replicaPresentationTime, out x, out y, out z)
                             ? new Vector2(x, y) : (Vector2)state.position;
+                    }
+                    if (state.reflectionPrediction.Phase == ClientReflectionPredictionPhase.Converging)
+                    {
+                        target += state.reflectionPrediction.VisualOffset;
                     }
                     if (visualOnlyReplicas)
                     {
@@ -2733,6 +2803,15 @@ namespace EtgMultiplayer
                 projectile.specRigidbody.enabled = true;
                 projectile.specRigidbody.CollideWithTileMap = false;
                 projectile.specRigidbody.Reinitialize();
+                // #13: O(1) reflection projection registration & immediate Tier-0 LeaseQuery prefetch.
+                RememberClientReflectionProjection(projectile, state.id);
+                if ((state.flags & 0x40) != 0 || ProjectileReflectionAgunimNative.IsReflectable(projectile))
+                {
+                    state.isTier0Reflectable = true;
+                    state.reflectionLeaseNativeSource = true;
+                    NoteProjectileReflectionLeaseDemand(state.id, projectile);
+                    TryEnqueueImmediateTier0LeaseQuery(state);
+                }
                 ApplyProjectileVisual(state);
                 if (auditNoReplicaRigidbody)
                 {
@@ -3021,9 +3100,13 @@ namespace EtgMultiplayer
             // The disabled-component state this mod wrote is put back *before* the object
             // is parked, so the pool only ever holds a clean object and the next borrow
             // starts from the prefab's own state rather than the previous shot's.
+            if (state.reflectionPrediction.Active)
+                AbortClientReflectionPrediction(state, "destroyed");
             Projectile retired = state.projectile;
             if (retired != null)
             {
+                retired.LastReflectedSlashId = 0;
+                retired.IsReflectedBySword = false;
                 if (cachedOnNetworkProjectileDestroyed != null)
                     retired.OnDestruction -= cachedOnNetworkProjectileDestroyed;
                 watchedProjectiles.Remove(retired);

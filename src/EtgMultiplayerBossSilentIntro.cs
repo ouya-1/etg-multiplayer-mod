@@ -1,0 +1,371 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        // Batch 3 #8: Headless/silent boss intro wake-up when a remote client enters a mini-boss
+        // (or non-assembly boss) room while the host is physically elsewhere.
+        private readonly HashSet<int> silentActivatedIntros = new HashSet<int>();
+        private readonly HashSet<int> hostRemoteBossBars = new HashSet<int>();
+        private readonly Dictionary<RoomHandler, List<GenericIntroDoer>> silentBossRooms =
+            new Dictionary<RoomHandler, List<GenericIntroDoer>>();
+        private readonly List<tk2dSpriteAnimator> silentIntroAnimScratch = new List<tk2dSpriteAnimator>(16);
+        private RoomHandler hostAdoptedSilentBossRoom;
+        private int headlessIntroDepth;
+        private bool bossCombatViewAppliedFuseBomb;
+        private bool bossCombatViewSavedFuseBomb;
+
+        private static readonly FieldInfo GenericIntroIsFinishedField =
+            AccessTools.Field(typeof(GenericIntroDoer), "m_isFinished");
+        private static readonly FieldInfo GenericIntroRoomField =
+            AccessTools.Field(typeof(GenericIntroDoer), "m_room");
+
+        private void InstallBossSilentIntroHooks(Harmony harmony)
+        {
+            Type hooks = typeof(EtgMultiplayerPlugin);
+            MethodInfo triggerSeq = AccessTools.Method(typeof(GenericIntroDoer), "TriggerSequence",
+                new Type[] { typeof(PlayerController) });
+            if (triggerSeq != null)
+            {
+                HarmonyMethod silentPrefix = new HarmonyMethod(hooks, "RemoteSilentBossIntroPrefix");
+                silentPrefix.priority = Priority.Low;
+                harmony.Patch(triggerSeq, prefix: silentPrefix);
+            }
+
+            foreach (Type camOwner in new Type[] {
+                typeof(GenericIntroDoer),
+                typeof(HelicopterIntroDoer),
+                typeof(MetalGearRatIntroDoer),
+                typeof(DraGunController) })
+            {
+                MethodInfo modifyCam = AccessTools.Method(camOwner, "ModifyCamera", new Type[] { typeof(bool) });
+                if (modifyCam != null)
+                {
+                    harmony.Patch(modifyCam,
+                        prefix: new HarmonyMethod(hooks, "RemoteBossModifyCameraPrefix"));
+                }
+            }
+
+            MethodInfo restrictMotion = AccessTools.Method(typeof(GenericIntroDoer), "RestrictMotion",
+                new Type[] { typeof(bool) });
+            if (restrictMotion != null)
+            {
+                harmony.Patch(restrictMotion,
+                    prefix: new HarmonyMethod(hooks, "RemoteBossRestrictMotionPrefix"));
+            }
+
+            MethodInfo regBar = AccessTools.Method(typeof(GameUIBossHealthController), "RegisterBossHealthHaver",
+                new Type[] { typeof(HealthHaver), typeof(string) });
+            if (regBar != null)
+            {
+                harmony.Patch(regBar,
+                    prefix: new HarmonyMethod(hooks, "HostOffRoomBossBarPrefix"));
+            }
+        }
+
+        private static RoomHandler ResolveIntroRoom(GenericIntroDoer intro)
+        {
+            if (intro == null) return null;
+            if (GenericIntroRoomField != null)
+            {
+                RoomHandler fieldRoom = GenericIntroRoomField.GetValue(intro) as RoomHandler;
+                if (fieldRoom != null) return fieldRoom;
+            }
+            if (intro.aiActor != null && intro.aiActor.ParentRoom != null)
+                return intro.aiActor.ParentRoom;
+            if (intro.transform != null)
+            {
+                RoomHandler abs = intro.transform.position.GetAbsoluteRoom();
+                if (abs != null) return abs;
+                GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+                if (gm != null && gm.Dungeon != null && gm.Dungeon.data != null)
+                {
+                    IntVector2 cell = intro.transform.position.IntXY(VectorConversions.Floor);
+                    if (gm.Dungeon.data.CheckInBoundsAndValid(cell))
+                        return gm.Dungeon.data.GetAbsoluteRoomFromPosition(cell);
+                }
+            }
+            return null;
+        }
+
+        private bool IsHostPhysicallyInRoom(RoomHandler room)
+        {
+            if (room == null) return false;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController hostPlayer = gm != null ? gm.PrimaryPlayer : null;
+            if (hostPlayer == null || hostPlayer.IsGhost || localDowned) return false;
+            if (hostPlayer.CurrentRoom == room) return true;
+            return ResolveFootprintRoom(SampleRoomFootprint(hostPlayer), null) == room;
+        }
+
+        private bool IsHostInAnyFrameRoom(List<BossFrame> frames)
+        {
+            if (frames == null || frames.Count == 0) return false;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController hostPlayer = gm != null ? gm.PrimaryPlayer : null;
+            if (hostPlayer == null || hostPlayer.IsGhost || localDowned) return false;
+            RoomHandler cur = hostPlayer.CurrentRoom;
+            if (cur == null || cur.area == null)
+                cur = ResolveFootprintRoom(SampleRoomFootprint(hostPlayer), null);
+            if (cur == null || cur.area == null) return false;
+            IntVector2 hostBase = cur.area.basePosition;
+            for (int i = 0; i < frames.Count; i++)
+            {
+                if (frames[i].room == hostBase) return true;
+            }
+            return false;
+        }
+
+        [HarmonyPriority(Priority.Low)]
+        public static bool RemoteSilentBossIntroPrefix(GenericIntroDoer __instance, PlayerController enterer)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient || !plugin.hosting) return true;
+            if (__instance == null) return true;
+            RoomHandler room = ResolveIntroRoom(__instance);
+            if (room == null) return true;
+            if (plugin.IsHostPhysicallyInRoom(room)) return true;
+            // Host is NOT physically in this boss room: wake the boss silently without pulling host camera/UI/BGM.
+            plugin.ExecuteSilentGenericIntro(__instance, room);
+            return false;
+        }
+
+        public static bool RemoteBossModifyCameraPrefix(MonoBehaviour __instance, bool value)
+        {
+            if (!value) return true;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient || !plugin.hosting) return true;
+            if (plugin.headlessIntroDepth > 0) return false;
+            if (__instance == null) return true;
+            RoomHandler room = null;
+            GenericIntroDoer intro = __instance as GenericIntroDoer;
+            if (intro != null) room = ResolveIntroRoom(intro);
+            else
+            {
+                AIActor actor = __instance.GetComponent<AIActor>();
+                if (actor != null) room = actor.ParentRoom;
+                if (room == null && __instance.transform != null)
+                    room = __instance.transform.position.GetAbsoluteRoom();
+            }
+            if (room != null && !plugin.IsHostPhysicallyInRoom(room))
+                return false;
+            return true;
+        }
+
+        public static bool RemoteBossRestrictMotionPrefix(GenericIntroDoer __instance, bool value)
+        {
+            if (!value) return true;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient || !plugin.hosting) return true;
+            if (plugin.headlessIntroDepth > 0) return false;
+            RoomHandler room = ResolveIntroRoom(__instance);
+            if (room != null && !plugin.IsHostPhysicallyInRoom(room))
+                return false;
+            return true;
+        }
+
+        public static bool HostOffRoomBossBarPrefix(HealthHaver healthHaver)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient || !plugin.hosting) return true;
+            if (healthHaver == null) return true;
+            AIActor actor = healthHaver.aiActor;
+            if (actor == null) return true;
+            RoomHandler room = actor.ParentRoom;
+            if (room == null && actor.transform != null) room = actor.transform.position.GetAbsoluteRoom();
+            if (room == null) return true;
+            if (plugin.headlessIntroDepth > 0 || !plugin.IsHostPhysicallyInRoom(room))
+            {
+                plugin.RegisterHostRemoteBossBarForActor(actor);
+                return false;
+            }
+            return true;
+        }
+
+        private void RegisterHostRemoteBossBarForActor(AIActor actor)
+        {
+            if (actor == null) return;
+            foreach (KeyValuePair<int, EnemyState> entry in enemyStates)
+            {
+                if (entry.Value != null && entry.Value.actor == actor)
+                {
+                    hostRemoteBossBars.Add(entry.Key);
+                    return;
+                }
+            }
+        }
+
+        private void ExecuteSilentGenericIntro(GenericIntroDoer intro, RoomHandler room)
+        {
+            if (intro == null || room == null) return;
+            int introId = intro.GetInstanceID();
+            if (!silentActivatedIntros.Add(introId)) return;
+
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            CameraController cam = gm != null ? gm.MainCameraController : null;
+            bool hadCam = cam != null;
+            Vector3 savedOverridePos = hadCam ? cam.OverridePosition : Vector3.zero;
+            bool savedManual = hadCam && cam.ManualControl;
+            bool savedLockToRoom = hadCam && cam.LockToRoom;
+            bool savedFuseBomb = hadCam && cam.PreventFuseBombAimOffset;
+
+            headlessIntroDepth++;
+            try
+            {
+                AIActor actor = intro.aiActor;
+                if (actor != null)
+                {
+                    if (actor.State != AIActor.ActorState.Normal)
+                        actor.State = AIActor.ActorState.Normal;
+                    if (intro.InvisibleBeforeIntroAnim)
+                        actor.ToggleRenderers(true);
+                    if (actor.specRigidbody != null)
+                        actor.specRigidbody.enabled = true;
+                    if (actor.behaviorSpeculator != null)
+                        actor.behaviorSpeculator.enabled = true;
+                    if (actor.healthHaver != null && !actor.healthHaver.IsDead)
+                    {
+                        actor.healthHaver.IsVulnerable = true;
+                        if (actor.healthHaver.IsBoss && actor.healthHaver.HasHealthBar)
+                            RegisterHostRemoteBossBarForActor(actor);
+                    }
+                    ObjectVisibilityManager vis = actor.GetComponent<ObjectVisibilityManager>();
+                    if (vis != null) vis.ChangeToVisibility(RoomHandler.VisibilityStatus.CURRENT);
+                }
+
+                silentIntroAnimScratch.Clear();
+                intro.GetComponentsInChildren<tk2dSpriteAnimator>(true, silentIntroAnimScratch);
+                for (int i = 0; i < silentIntroAnimScratch.Count; i++)
+                {
+                    tk2dSpriteAnimator anim = silentIntroAnimScratch[i];
+                    if (anim != null) anim.alwaysUpdateOffscreen = true;
+                }
+
+                if (GenericIntroIsRunningField != null)
+                    GenericIntroIsRunningField.SetValue(intro, false);
+                if (GenericIntroIsFinishedField != null)
+                    GenericIntroIsFinishedField.SetValue(intro, true);
+
+                List<GenericIntroDoer> list;
+                if (!silentBossRooms.TryGetValue(room, out list))
+                {
+                    list = new List<GenericIntroDoer>(2);
+                    silentBossRooms[room] = list;
+                }
+                list.Add(intro);
+
+                PublishHostBossMusicSilent(intro, room);
+
+                if (intro.OnIntroFinished != null)
+                {
+                    try { intro.OnIntroFinished(); }
+                    catch (Exception ex)
+                    {
+                        LogBoth("Silent boss intro OnIntroFinished error: " + ex.Message);
+                    }
+                }
+                LogBoth("Silent boss intro woke " + (actor != null ? actor.name : intro.name)
+                    + " without pulling host camera (room=" + room.GetRoomName() + ").");
+            }
+            finally
+            {
+                silentIntroAnimScratch.Clear();
+                headlessIntroDepth--;
+                if (hadCam && cam != null)
+                {
+                    if (cam.ManualControl != savedManual) cam.SetManualControl(savedManual, false);
+                    cam.OverridePosition = savedOverridePos;
+                    cam.LockToRoom = savedLockToRoom;
+                    cam.PreventFuseBombAimOffset = savedFuseBomb;
+                    if (!savedManual) cam.StartTrackingPlayer();
+                }
+            }
+        }
+
+        private void AdoptSilentBossRoomOnHostJoin(RoomHandler room)
+        {
+            if (!hosting || IsClient || !sessionStarted) return;
+            if (hostAdoptedSilentBossRoom != null && hostAdoptedSilentBossRoom != room)
+                ReleaseAdoptedSilentBossRoom();
+            if (room == null) return;
+            List<GenericIntroDoer> intros;
+            if (!silentBossRooms.TryGetValue(room, out intros) || intros == null || intros.Count == 0) return;
+
+            bool anyAlive = false;
+            GameUIRoot uiRoot = GameUIRoot.HasInstance ? GameUIRoot.Instance : null;
+            for (int i = 0; i < intros.Count; i++)
+            {
+                GenericIntroDoer intro = intros[i];
+                if (intro == null || intro.aiActor == null) continue;
+                AIActor actor = intro.aiActor;
+                if (actor.IsGone || actor.healthHaver == null || actor.healthHaver.IsDead) continue;
+                anyAlive = true;
+                if (uiRoot != null && actor.healthHaver.IsBoss && actor.healthHaver.HasHealthBar)
+                {
+                    GameUIBossHealthController bar = actor.healthHaver.bossHealthBar == HealthHaver.BossBarType.SecondaryBar
+                        ? uiRoot.bossController2
+                        : (actor.healthHaver.bossHealthBar == HealthHaver.BossBarType.SubbossBar
+                            ? uiRoot.bossControllerSide
+                            : uiRoot.bossController);
+                    if (bar != null)
+                        bar.RegisterBossHealthHaver(actor.healthHaver, actor.healthHaver.overrideBossName);
+                }
+            }
+            if (!anyAlive)
+            {
+                silentBossRooms.Remove(room);
+                return;
+            }
+            hostAdoptedSilentBossRoom = room;
+            // Adopt boss music locally if the host isn't already playing it for this room.
+            if (bossMusicPlaying && !string.IsNullOrEmpty(bossMusicTrack) && !hostLocalBossMusicActive
+                && room.area != null
+                && bossMusicRoomX == room.area.basePosition.x && bossMusicRoomY == room.area.basePosition.y)
+            {
+                GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+                if (gm != null && gm.DungeonMusicController != null)
+                {
+                    bossMusicApplying = true;
+                    try
+                    {
+                        GameObject emitter = gm.gameObject;
+                        EnemyState ownerState;
+                        if (bossMusicOwnerId != 0 && enemyStates.TryGetValue(bossMusicOwnerId, out ownerState)
+                            && ownerState != null && ownerState.actor != null)
+                            emitter = ownerState.actor.gameObject;
+                        gm.DungeonMusicController.SwitchToBossMusic(bossMusicTrack, emitter);
+                        hostLocalBossMusicActive = true;
+                        hostLocalBossMusicRoomX = bossMusicRoomX;
+                        hostLocalBossMusicRoomY = bossMusicRoomY;
+                        hostLocalBossMusicOwnerId = bossMusicOwnerId;
+                        hostLocalBossMusicTrack = bossMusicTrack;
+                    }
+                    catch { }
+                    finally { bossMusicApplying = false; }
+                }
+            }
+        }
+
+        private void ReleaseAdoptedSilentBossRoom()
+        {
+            if (hostAdoptedSilentBossRoom == null) return;
+            hostAdoptedSilentBossRoom = null;
+        }
+
+        private void ClearSilentBossIntros()
+        {
+            silentActivatedIntros.Clear();
+            hostRemoteBossBars.Clear();
+            silentBossRooms.Clear();
+            silentIntroAnimScratch.Clear();
+            hostAdoptedSilentBossRoom = null;
+            headlessIntroDepth = 0;
+        }
+    }
+}

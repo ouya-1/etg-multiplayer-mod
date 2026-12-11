@@ -147,6 +147,7 @@ namespace EtgMultiplayer
             foreach (string method in new[] { "DoUnseal", "Update", "UnsealInternal", "Open" })
                 harmony.Patch(AccessTools.Method(typeof(DungeonDoorController), method),
                     prefix: new HarmonyMethod(hooks.GetMethod("BossAssemblyDoorPrefix")));
+            InstallBossSilentIntroHooks(harmony);
             LogBoth("Boss assembly hooks applied: gather, acknowledge native arrival, then start the intro.");
         }
 

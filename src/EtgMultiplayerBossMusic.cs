@@ -54,6 +54,13 @@ namespace EtgMultiplayer
         private GameObject clientBossMusicAppliedEmitter;
         private int clientBossMusicSilentRetries;
         private bool clientBossMusicHasApplied;
+        private int clientBossMusicRoomX, clientBossMusicRoomY;
+        private IntVector2 clientBossMusicLastRoomBase;
+        private bool clientBossMusicHasLastRoom;
+        private bool hostLocalBossMusicActive;
+        private int hostLocalBossMusicRoomX, hostLocalBossMusicRoomY;
+        private int hostLocalBossMusicOwnerId;
+        private string hostLocalBossMusicTrack = "";
 
         private void InstallBossMusicHooks(Harmony harmony)
         {
@@ -63,10 +70,13 @@ namespace EtgMultiplayer
                 Type hooks = typeof(EtgMultiplayerPlugin);
                 harmony.Patch(AccessTools.Method(typeof(DungeonFloorMusicController), "SwitchToBossMusic",
                         new Type[] { typeof(string), typeof(GameObject) }),
+                    prefix: new HarmonyMethod(hooks.GetMethod("BossMusicSwitchPrefix")),
                     postfix: new HarmonyMethod(hooks.GetMethod("BossMusicSwitchedPostfix")));
                 harmony.Patch(AccessTools.Method(typeof(DungeonFloorMusicController), "EndBossMusic", new Type[0]),
+                    prefix: new HarmonyMethod(hooks.GetMethod("BossMusicEndPrefix")),
                     postfix: new HarmonyMethod(hooks.GetMethod("BossMusicEndedPostfix")));
                 harmony.Patch(AccessTools.Method(typeof(DungeonFloorMusicController), "EndBossMusicNoVictory", new Type[0]),
+                    prefix: new HarmonyMethod(hooks.GetMethod("BossMusicEndPrefix")),
                     postfix: new HarmonyMethod(hooks.GetMethod("BossMusicEndedPostfix")));
                 // #318/g2-direct-audio：Dragun 换阶段时原生绕开 SwitchToBossMusic 直接切曲
                 //（decompiled/DraGunController.cs:440/503），没有这一处钩子，主机切了、客机还停在前一首。
@@ -130,10 +140,71 @@ namespace EtgMultiplayer
 
         // Runs on BOTH ends for the native call itself. Only the host publishes; the client's own
         // mirror call would otherwise re-enter this postfix, so applying is explicitly guarded.
+        public static bool BossMusicSwitchPrefix(string bossMusicString, GameObject source)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.bossMusicApplying || plugin.IsClient || !plugin.hosting)
+                return true;
+            if (plugin.headlessIntroDepth > 0)
+            {
+                plugin.PublishHostBossMusic(bossMusicString, source);
+                return false;
+            }
+            AIActor actor = source != null ? (source.GetComponent<AIActor>() ?? source.GetComponentInParent<AIActor>()) : null;
+            if (actor != null && actor.ParentRoom != null && !plugin.IsHostPhysicallyInRoom(actor.ParentRoom))
+            {
+                plugin.PublishHostBossMusic(bossMusicString, source);
+                return false;
+            }
+            return true;
+        }
+
+        public static bool BossMusicEndPrefix(DungeonFloorMusicController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.bossMusicApplying || plugin.IsClient || !plugin.hosting)
+                return true;
+            if (!plugin.hostLocalBossMusicActive && plugin.bossMusicPlaying)
+            {
+                // Host never played this boss track locally (silent remote boss); publish stop without
+                // disrupting host's own floor music.
+                plugin.bossMusicVictoryEnding = false;
+                plugin.bossMusicPlaying = false;
+                plugin.bossMusicTrack = "";
+                plugin.bossMusicStops++;
+                plugin.bossMusicNextSendAt = 0f;
+                plugin.LogBoth("boss music host silent-ended stops=" + plugin.bossMusicStops);
+                return false;
+            }
+            return true;
+        }
+
+        private void PublishHostBossMusicSilent(GenericIntroDoer intro, Dungeonator.RoomHandler room)
+        {
+            if (!sessionStarted || IsClient || !hosting || intro == null) return;
+            string track = !string.IsNullOrEmpty(intro.BossMusicEvent) ? intro.BossMusicEvent : "Play_MUS_Boss_Theme_01";
+            GameObject source = intro.aiActor != null ? intro.aiActor.gameObject : intro.gameObject;
+            PublishHostBossMusic(track, source);
+            if (room != null && room.area != null && bossMusicRoomX == 0 && bossMusicRoomY == 0)
+            {
+                bossMusicRoomX = room.area.basePosition.x;
+                bossMusicRoomY = room.area.basePosition.y;
+            }
+        }
+
         public static void BossMusicSwitchedPostfix(string bossMusicString, GameObject source)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null) plugin.PublishHostBossMusic(bossMusicString, source);
+            if (plugin == null) return;
+            plugin.PublishHostBossMusic(bossMusicString, source);
+            if (plugin.hosting && !plugin.IsClient && plugin.sessionStarted && !plugin.bossMusicApplying)
+            {
+                plugin.hostLocalBossMusicActive = true;
+                plugin.hostLocalBossMusicRoomX = plugin.bossMusicRoomX;
+                plugin.hostLocalBossMusicRoomY = plugin.bossMusicRoomY;
+                plugin.hostLocalBossMusicOwnerId = plugin.bossMusicOwnerId;
+                plugin.hostLocalBossMusicTrack = plugin.bossMusicTrack;
+            }
         }
 
         public static void BossMusicLichTransitionPostfix(object __instance)
@@ -188,6 +259,8 @@ namespace EtgMultiplayer
                 .GetValue(__instance);
             plugin.bossMusicPlaying = false;
             plugin.bossMusicTrack = "";
+            plugin.hostLocalBossMusicActive = false;
+            plugin.hostLocalBossMusicTrack = "";
             plugin.bossMusicStops++;
             plugin.bossMusicNextSendAt = 0f;
             plugin.LogBoth("boss music host ended stops=" + plugin.bossMusicStops);
@@ -252,6 +325,8 @@ namespace EtgMultiplayer
             clientBossMusicTrack = BossMusicWire.ReadName(packet);
             clientBossMusicPlaying = packet[5] == BossMusicWire.Playing;
             clientBossMusicOwnerId = BitConverter.ToUInt16(packet, 12);
+            clientBossMusicRoomX = BitConverter.ToInt32(packet, 16);
+            clientBossMusicRoomY = BitConverter.ToInt32(packet, 20);
             clientBossMusicVictoryEnding = (packet[6] & BossMusicWire.FlagVictory) != 0;
             clientBossMusicDragunTwo = (packet[6] & BossMusicWire.FlagDragunTwo) != 0;
             bossMusicClientPending = true;
@@ -260,28 +335,56 @@ namespace EtgMultiplayer
                     + " track=" + clientBossMusicTrack + " seq=" + sequence + " owner=" + clientBossMusicOwnerId);
         }
 
+        private bool IsClientEligibleForBossMusic(GameManager gm)
+        {
+            if (!clientBossMusicPlaying) return false;
+            if (clientBossMusicDragunTwo) return true;
+            if (string.Equals(clientBossMusicTrack, EndTimesTrack, StringComparison.Ordinal)) return true;
+            if (clientBossMusicRoomX == 0 && clientBossMusicRoomY == 0) return true;
+            PlayerController local = gm != null ? gm.PrimaryPlayer : null;
+            Dungeonator.RoomHandler curRoom = local != null ? local.CurrentRoom : null;
+            if (curRoom == null || curRoom.area == null) return false;
+            return curRoom.area.basePosition.x == clientBossMusicRoomX
+                && curRoom.area.basePosition.y == clientBossMusicRoomY;
+        }
+
         private void TickClientBossMusic()
         {
-            if (!bossMusicClientPending || !sessionStarted) return;
+            if (!sessionStarted) return;
             GameManager gm = GameManager.Instance;
             if (gm == null || gm.DungeonMusicController == null || gm.IsLoadingLevel) return;
+            PlayerController localPlayer = gm.PrimaryPlayer;
+            Dungeonator.RoomHandler curRoom = localPlayer != null ? localPlayer.CurrentRoom : null;
+            if (curRoom != null && curRoom.area != null)
+            {
+                IntVector2 curBase = curRoom.area.basePosition;
+                if (!clientBossMusicHasLastRoom || curBase != clientBossMusicLastRoomBase)
+                {
+                    clientBossMusicHasLastRoom = true;
+                    clientBossMusicLastRoomBase = curBase;
+                    if (clientBossMusicPlaying || clientBossMusicAppliedPlaying)
+                        bossMusicClientPending = true;
+                }
+            }
+            if (!bossMusicClientPending) return;
             bossMusicClientPending = false;
+            bool effectivePlaying = IsClientEligibleForBossMusic(gm);
             // Applying is idempotent. R38 replayed the stopped state every 2 s and called
             // EndBossMusicNoVictory each time, re-posting music the host never asked for. Only a real
             // state change (or boss emitter replacement/destruction such as Advanced Dragun ConvertToGold
             // replacing old DraGun with a new replica carrying the same track name) may call into the
             // native controller.
-            bool isEndTimes = clientBossMusicPlaying && !clientBossMusicDragunTwo
+            bool isEndTimes = effectivePlaying && !clientBossMusicDragunTwo
                 && string.Equals(clientBossMusicTrack, EndTimesTrack, StringComparison.Ordinal);
-            bool directSwitch = clientBossMusicDragunTwo || isEndTimes;
-            bool ownerChanged = clientBossMusicPlaying && !directSwitch
+            bool directSwitch = effectivePlaying && (clientBossMusicDragunTwo || isEndTimes);
+            bool ownerChanged = effectivePlaying && !directSwitch
                 && clientBossMusicOwnerId != clientBossMusicAppliedOwnerId;
-            bool emitterDead = clientBossMusicPlaying && !directSwitch
+            bool emitterDead = effectivePlaying && !directSwitch
                 && clientBossMusicAppliedEmitter == null;
-            bool stateChanged = clientBossMusicPlaying != clientBossMusicAppliedPlaying
-                || !string.Equals(clientBossMusicTrack, clientBossMusicAppliedTrack, StringComparison.Ordinal)
-                || clientBossMusicVictoryEnding != clientBossMusicAppliedVictoryEnding
-                || clientBossMusicDragunTwo != bossMusicAppliedDragunTwo
+            bool stateChanged = effectivePlaying != clientBossMusicAppliedPlaying
+                || (effectivePlaying && !string.Equals(clientBossMusicTrack, clientBossMusicAppliedTrack, StringComparison.Ordinal))
+                || (!effectivePlaying && clientBossMusicVictoryEnding != clientBossMusicAppliedVictoryEnding)
+                || (effectivePlaying && clientBossMusicDragunTwo != bossMusicAppliedDragunTwo)
                 || ownerChanged
                 || emitterDead
                 || !clientBossMusicHasApplied;
@@ -291,7 +394,7 @@ namespace EtgMultiplayer
             GameObject silentCheckTarget = directSwitch
                 ? gm.gameObject
                 : clientBossMusicAppliedEmitter;
-            bool emitterSilent = !stateChanged && clientBossMusicPlaying
+            bool emitterSilent = !stateChanged && effectivePlaying
                 && clientBossMusicSilentRetries < 6
                 && IsBossMusicEmitterSilent(silentCheckTarget);
             if (!stateChanged && !emitterSilent) return;
@@ -301,7 +404,7 @@ namespace EtgMultiplayer
                 GameObject previousEmitter = clientBossMusicAppliedEmitter;
                 GameObject appliedEmitter = null;
                 int appliedOwnerId = 0;
-                if (clientBossMusicPlaying && !string.IsNullOrEmpty(clientBossMusicTrack))
+                if (effectivePlaying && !string.IsNullOrEmpty(clientBossMusicTrack))
                 {
                     string emitterName;
                     if (clientBossMusicDragunTwo)
@@ -351,19 +454,22 @@ namespace EtgMultiplayer
                         + " owner=" + clientBossMusicOwnerId
                         + (emitterSilent ? " silentRetry=" + (clientBossMusicSilentRetries + 1) : ""));
                 }
-                else if (!clientBossMusicPlaying)
+                else if (!effectivePlaying)
                 {
                     if (previousEmitter != null) StopBossMusicEmitter(previousEmitter);
-                    if (clientBossMusicVictoryEnding && !clientEndingAnthemPlayed && !TimeTubeCreditsController.IsTimeTubing)
+                    bool victory = !clientBossMusicPlaying && clientBossMusicVictoryEnding
+                        && !clientEndingAnthemPlayed && !TimeTubeCreditsController.IsTimeTubing;
+                    if (victory)
                         gm.DungeonMusicController.EndBossMusic();
-                    else
+                    else if (clientBossMusicAppliedPlaying || !clientBossMusicHasApplied)
                         gm.DungeonMusicController.EndBossMusicNoVictory();
-                    LogBoth("boss music client stopped by host state victory=" + clientBossMusicVictoryEnding);
+                    LogBoth("boss music client stopped effective=0 hostPlaying=" + (clientBossMusicPlaying ? 1 : 0)
+                        + " victory=" + victory);
                 }
-                clientBossMusicAppliedPlaying = clientBossMusicPlaying;
-                clientBossMusicAppliedTrack = clientBossMusicTrack;
-                clientBossMusicAppliedVictoryEnding = clientBossMusicVictoryEnding;
-                bossMusicAppliedDragunTwo = clientBossMusicDragunTwo;
+                clientBossMusicAppliedPlaying = effectivePlaying;
+                clientBossMusicAppliedTrack = effectivePlaying ? clientBossMusicTrack : "";
+                clientBossMusicAppliedVictoryEnding = !effectivePlaying && !clientBossMusicPlaying && clientBossMusicVictoryEnding;
+                bossMusicAppliedDragunTwo = effectivePlaying && clientBossMusicDragunTwo;
                 clientBossMusicAppliedOwnerId = appliedOwnerId;
                 clientBossMusicAppliedEmitter = appliedEmitter;
                 clientBossMusicSilentRetries = emitterSilent ? clientBossMusicSilentRetries + 1 : 0;
@@ -455,6 +561,12 @@ namespace EtgMultiplayer
             clientBossMusicAppliedEmitter = null;
             clientBossMusicSilentRetries = 0;
             clientBossMusicHasApplied = false;
+            clientBossMusicRoomX = clientBossMusicRoomY = 0;
+            clientBossMusicHasLastRoom = false;
+            hostLocalBossMusicActive = false;
+            hostLocalBossMusicRoomX = hostLocalBossMusicRoomY = 0;
+            hostLocalBossMusicOwnerId = 0;
+            hostLocalBossMusicTrack = "";
             bossMusicClientPending = false;
         }
     }
