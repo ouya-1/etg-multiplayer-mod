@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-11 v0.397.0 正式发行
+
+- 覆盖 `20261210-1` 独立真实性复核终审 **3 个 Batch 共 11 项真实缺陷修复 + 1 项 `#02` MimicBeam 分出口诊断补证**（Issue #2287/#2289/#2291，PR #2288/#2290/#2292：Goop 小格合法域、基线拒装快速释放、切层超时同代隔离、Gunon 回放豁免 3s 回收、PastScene 动态贴图与索引优化、并行老鼠拳击 BGM 完整隔离、枪龙进场物理地下城门控、高级枪龙合成资源与多组件碎片拍平及 64 上限分包、Boss 三血条统计取或、Bashellisk/副本基座 `MajorBreakable` 精准排除、MimicBeam 拒绝分出口诊断）。产品 `0.397.0` / `compat=397` / `wire=255`（**不与 `v0.396.x` 及更早版本互通**）；tag `v0.397.0` 固定 `8ac1fb5b2b5b3f566a5cf6d64294289f8e117bbe`，[大白话发布说明](RELEASE-v0.397.0.md)。
+- 沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `7,437,824` B，SHA256 `1A5AB40B96ABC6B0CF96DACCEC0B17AA29001F9888C9D03B6184C2EFE3926109`）；`check_harmony_contracts`（381 组补丁 0 错 0 警告）、`test_protocol_revision_sync`（9/9）、`test_version_badge`（42/42）、`test_environment_trap_index`（97/0）、`test_r2_batch3_shards_routing_diag`（54/54）、`test_enemy_shard_fx_wire`（8/8 变异全捕）、`test_enemy_shard_zero_capture`（9/9）及 Batch 1/2/3 双端隔离真实 `EtG.exe`（Scene C）全链路回归均通过（0 异常、`RESIDUAL_ETG=0`、`TEMP_CLEANED=True`）；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=71` 上传 asset 185（`EtG-Multiplayer-v0.397.0.zip`，`3,207,728` B，SHA256 `2025F5425A5D083908CA77DE5A712C98E5B5BF8EC9C59BFDF7711CD1E478174D`）、asset 186（`EtG-Multiplayer-v0.397.0-full-20261211.zip`，`3,803,502` B，SHA256 `C5C7D0CC363F0DD5A8345B68B7FB5451BF88DB92C38DB9133900F207370E413A`）与 asset 187（`ouya_1-EtgMultiplayerMod-0.397.0.zip`，`3,376,594` B，SHA256 `4D98F14E23194E4E176EA22E3C3994C8CE579DE526C4775CFF6EE7F4294D1577`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=478222121`，脱敏提交 `91408b11`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.397.0`（`is_active=true`）。
+
 ## 2026-12-11 v0.396.1 正式发行
 
 - 覆盖 `20261211-1` 老鼠层实机反馈 **4 项定向热修**：UDP 同端点重连 8 秒死循环修复（`EtgMultiplayerUdpTransport.Close` 校验 `currentId == peer.id`）、主客机续局 GunSoul 世界恢复握手死锁修复（`HandleRecoveryHandshake` 放行 `peer.hostResumeRequired` + 节流诊断日志）、恢复/续局静默期刷新 `lastLocalValid` 修复客机看不见主机人物、移除跨楼层跳坑清扫并改为老鼠 Boss 1→2/2→3 同层地面塌陷联机重投（`CreateOwnedSharedPickup` + `PublishPickupDefinition`）。产品 `0.396.1` / `compat=396` / `wire=255`（**与 `v0.396.0` 完全互通**）；tag `v0.396.1` 固定 `96d268f995fda080dd1dd4c6ba77ebb7dd3f1b86`，[大白话发布说明](RELEASE-v0.396.1.md)。

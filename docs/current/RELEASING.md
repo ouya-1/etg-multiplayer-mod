@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-11 v0.397.0正式发行
+
+- 覆盖 `20261210-1` 独立真实性复核终审 **3 个 Batch 共 11 项真实缺陷修复 + 1 项 `#02` MimicBeam 分出口诊断补证**（Issue #2287/#2289/#2291，PR #2288/#2290/#2292）。兼容代升级至 **397 / wire255**（不再与 `v0.396.x` 互通），tag `v0.397.0` 固定 `8ac1fb5b2b5b3f566a5cf6d64294289f8e117bbe`。[发布说明（大白话版）](RELEASE-v0.397.0.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `7,437,824` B，SHA256 `1A5AB40B96ABC6B0CF96DACCEC0B17AA29001F9888C9D03B6184C2EFE3926109`）；`check_harmony_contracts`（381 组补丁 0 错 0 警告）、全部关键离线单测与 Batch 1/2/3 双端隔离真实 `EtG.exe`（Scene C）全链路实机回归全通；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=71` 上传 asset 185（`EtG-Multiplayer-v0.397.0.zip`，`3,207,728` B，SHA256 `2025F5425A5D083908CA77DE5A712C98E5B5BF8EC9C59BFDF7711CD1E478174D`）、asset 186（`EtG-Multiplayer-v0.397.0-full-20261211.zip`，`3,803,502` B，SHA256 `C5C7D0CC363F0DD5A8345B68B7FB5451BF88DB92C38DB9133900F207370E413A`）与 asset 187（`ouya_1-EtgMultiplayerMod-0.397.0.zip`，`3,376,594` B，SHA256 `4D98F14E23194E4E176EA22E3C3994C8CE579DE526C4775CFF6EE7F4294D1577`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=478222121`，脱敏提交 `91408b11`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.397.0`（`is_active=true`）。
+
 ## 2026-12-11 v0.396.1正式发行
 
 - 覆盖 `20261211-1` 老鼠层实机反馈 **4 项定向热修**（UDP 同端点重连 8 秒死循环、主客机续局 GunSoul 握手死锁、恢复静默期客机看不见主机人物、移除跨楼层跳坑清扫并改为老鼠 Boss 1→2/2→3 同层地面塌陷联机重投）。兼容代保持 **396 / wire255**（与 `v0.396.0` 完全互通），tag `v0.396.1` 固定 `96d268f995fda080dd1dd4c6ba77ebb7dd3f1b86`。[发布说明（大白话版）](RELEASE-v0.396.1.md)。
