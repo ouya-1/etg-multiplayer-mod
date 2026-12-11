@@ -738,8 +738,18 @@ namespace EtgMultiplayer
                 == GoopWireError.RadiusOutOfRange, "wire-rejects-add-fraction-above-one");
             Check(ValidateError(139, 8, WireOp(GoopWire.OpRemoveCell, 3f, 4f, 0.5f, eternal, 0))
                 == GoopWireError.RadiusOutOfRange, "wire-rejects-fraction-on-remove-cell");
+            // #20261210-r2 #01: AddCell/RemoveCell/IgniteCell use 0.25-unit sub-cell keys (+/-16384),
+            // whereas ForceClearCell uses 1.0-unit whole-tile cellPos (+/-4096).
             Check(ValidateError(139, 8, WireOp(GoopWire.OpIgniteCell, 5000f, 4f, 0f, eternal, 0))
-                == GoopWireError.AreaOutOfRange, "wire-rejects-cell-coordinate-out-of-range");
+                == GoopWireError.None, "wire-accepts-subcell-coordinate-within-16384");
+            Check(ValidateError(139, 8, WireOp(GoopWire.OpAddCell, 16384f, -16384f, 0.5f, eternal, 0))
+                == GoopWireError.None, "wire-accepts-subcell-at-16384-boundary");
+            Check(ValidateError(139, 8, WireOp(GoopWire.OpIgniteCell, 16385f, 4f, 0f, eternal, 0))
+                == GoopWireError.AreaOutOfRange, "wire-rejects-subcell-coordinate-out-of-range");
+            Check(ValidateError(139, 8, WireOp(GoopWire.OpForceClearCell, 4096f, -4096f, 0f, eternal, 0))
+                == GoopWireError.None, "wire-accepts-force-clear-at-4096-boundary");
+            Check(ValidateError(139, 8, WireOp(GoopWire.OpForceClearCell, 4097f, 4f, 0f, eternal, 0))
+                == GoopWireError.AreaOutOfRange, "wire-rejects-force-clear-above-4096");
             Check(ValidateError(139, 8, WireOp(GoopWire.OpRemoveCell, 3f, 4f, 0f, 0u, 0))
                 == GoopWireError.ZeroRemainingTicks, "wire-new-kinds-still-need-eternal-remainder");
             // A 138 peer is rejected at the handshake (Identity/WireProtocol), not here; what this

@@ -101,6 +101,7 @@ namespace EtgMultiplayer
         private long suspensions;
         private long completed;
         private long appliedReports;
+        private long refusedReports;
         private long expiredRetires;
         private long abandoned;
         private long staleApplied;
@@ -121,6 +122,7 @@ namespace EtgMultiplayer
         internal long Suspensions { get { return suspensions; } }
         internal long Completed { get { return completed; } }
         internal long AppliedReports { get { return appliedReports; } }
+        internal long RefusedReports { get { return refusedReports; } }
         internal long ExpiredRetires { get { return expiredRetires; } }
         internal long Abandoned { get { return abandoned; } }
         internal long StaleApplied { get { return staleApplied; } }
@@ -389,6 +391,22 @@ namespace EtgMultiplayer
                 || transfer.floorEpoch != floorEpoch || transfer.suspended || !transfer.Finished)
             { staleApplied++; return false; }
             return NoteApplied(streamPeer, transferId);
+        }
+
+        // Receiver install-refusal receipt (MsgGoopBaselineApplied with BaselineRefusedCells).
+        // Releases this peer's reserved transfer slot immediately so a follow-up repair request
+        // does not wait out UnconfirmedRetireSeconds, while keeping refusal metrics separate
+        // from AppliedReports.
+        internal bool NoteRefused(PeerHandle handle, int streamPeer, uint transferId, int floorEpoch)
+        {
+            Transfer transfer;
+            if (!byStreamPeer.TryGetValue(streamPeer, out transfer) || !transfer.handle.Equals(handle)
+                || transfer.floorEpoch != floorEpoch || transfer.suspended
+                || transfer.transferId != transferId)
+            { staleApplied++; return false; }
+            Release(transfer, false);
+            refusedReports++;
+            return true;
         }
 
         internal void AbandonPeer(PeerHandle handle)

@@ -392,6 +392,10 @@ namespace EtgMultiplayer
             {
                 clientGenAuthority.Clear();
                 clientGenAuthComplete = false;
+                if (currentFloorDescriptor != null)
+                    ArmTimedOutFloorGate(currentFloorDescriptor, "invalid-layout-payload");
+                else
+                    ArmTimedOutFloorGate(epoch, floor, "invalid-layout-payload");
                 pendingFoyerRestart = true;
                 LogBoth("DUNGEON-LAYOUT invalid authority payload; local generation refused: " + failure);
                 return;

@@ -718,7 +718,8 @@ namespace EtgMultiplayer
         // Inter-Past transition & custom victory settlement: compatibility 392 adds PastSceneWire.SequentialTransition (20) synchronized custom transition between queued Pasts; wire byte 255 unchanged.
         // RecoveryInventory CRS1 tail: compatibility 393 appends optional ratKeys & spiceCount tail (0x31535243) to RecoveryInventory for full reconnect/continuation parity; wire byte 255 unchanged.
         // v0.396.0: #20261210 Batch 1-3 backwards-compatible extensions (PastSceneWire Kind=20 SortingLayer/SortingOrder, 0x7D Req[6]/Ack[20..24], ActiveProfileCheeseWheel=14, 0x8D[26..31], 0x4B[34..35]); wire byte 255 unchanged.
-        public const int CompatibilityRevision = 396;
+        // v0.397.0: #20261210-r2 Batch 1 expands Goop sub-cell coordinate domain (OpAddCell/OpRemoveCell/OpIgniteCell ±16384; OpForceClearCell stays ±4096) and adds MsgGoopBaselineApplied refused sentinel (cells=-1); wire byte 255 unchanged.
+        public const int CompatibilityRevision = 397;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

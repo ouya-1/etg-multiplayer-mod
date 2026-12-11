@@ -85,7 +85,13 @@ namespace EtgMultiplayer
                     return true;
                 case MsgGoopOps:
                     GoopWireError opsError;
-                    valid = GoopWire.ValidateOpsRange(data, offset, length, ProtocolRevision, null, out opsError);
+                    byte failedKind;
+                    ulong failedOpId;
+                    float failedAx, failedAy;
+                    valid = GoopWire.ValidateOpsRange(data, offset, length, ProtocolRevision, null,
+                        out opsError, out failedKind, out failedOpId, out failedAx, out failedAy);
+                    if (!valid && opsError == GoopWireError.AreaOutOfRange)
+                        LogGoopOpsAreaOutOfRange("wire-range", failedKind, failedOpId, failedAx, failedAy, length);
                     return true;
                 case MsgGoopRequest:
                     GoopWireError requestError;
