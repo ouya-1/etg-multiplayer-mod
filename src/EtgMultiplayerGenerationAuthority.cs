@@ -48,11 +48,18 @@ namespace EtgMultiplayer
                 && clientGenAuthority.Count > 0;
         }
 
+        private static bool GenAuthorityCanOverrideNow(out EtgMultiplayerPlugin plugin)
+        {
+            plugin = Instance;
+            return genDiagOpen && unlockCheckReadDepth == 0 && plugin != null
+                && plugin.generationAssemblyOpen && plugin.ClientHasGenAuthorityForCurrentFloor();
+        }
+
         // 有主机快照就用快照值；没有快照或快照缺这个键就回退本机值（缺键记一次 GENAUTH-MISS）。
         private bool GenAuthorityTryOverride(string key, out string value)
         {
             value = null;
-            if (!genDiagOpen || !generationAssemblyOpen || !ClientHasGenAuthorityForCurrentFloor()) return false;
+            if (unlockCheckReadDepth > 0 || !genDiagOpen || !generationAssemblyOpen || !ClientHasGenAuthorityForCurrentFloor()) return false;
             string found;
             if (clientGenAuthority.TryGetValue(key, out found))
             {
@@ -404,8 +411,9 @@ namespace EtgMultiplayer
 
         public static bool GenAuthOverrideClover(Type __0, ref bool __result)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || __0 != typeof(SevenLeafCloverItem)) return true;
+            if (__0 != typeof(SevenLeafCloverItem)) return true;
+            EtgMultiplayerPlugin plugin;
+            if (!GenAuthorityCanOverrideNow(out plugin)) return true;
             string value;
             if (!plugin.GenAuthorityTryOverride("P:SevenLeafClover", out value)) return true;
             __result = value == "1";
@@ -419,7 +427,7 @@ namespace EtgMultiplayer
                 || __0 != typeof(SevenLeafCloverItem)) return;
             if (!plugin.IsClient)
                 __result |= plugin.generationAssemblyOpen ? plugin.generationRemoteClover : plugin.RemoteTeamHasClover();
-            if (genDiagOpen && plugin.generationAssemblyOpen)
+            if (genDiagOpen && unlockCheckReadDepth == 0 && plugin.generationAssemblyOpen)
                 genDiagSeen["P:SevenLeafClover"] = __result ? "1" : "0";
         }
 
@@ -430,7 +438,12 @@ namespace EtgMultiplayer
         public static bool GenAuthOverrideFlag(GungeonFlags flag, ref bool __result)
         {
             EtgMultiplayerPlugin p = Instance;
-            if (p == null) return true;
+            if (p != null && p.spawningSharedPickup && flag == GungeonFlags.ITEMSPECIFIC_AMMONOMICON_COMPLETE)
+            {
+                __result = false;
+                return false;
+            }
+            if (!GenAuthorityCanOverrideNow(out p)) return true;
             string v;
             if (!p.GenAuthorityTryOverride(GenAuthorityKeyFlag(flag), out v)) return true;
             __result = v == "1";
@@ -439,8 +452,8 @@ namespace EtgMultiplayer
 
         public static bool GenAuthOverrideStat(TrackedStats stat, ref float __result)
         {
-            EtgMultiplayerPlugin p = Instance;
-            if (p == null) return true;
+            EtgMultiplayerPlugin p;
+            if (!GenAuthorityCanOverrideNow(out p)) return true;
             string v;
             if (!p.GenAuthorityTryOverride(GenAuthorityKeyStat(stat), out v)) return true;
             float parsed;
@@ -450,8 +463,8 @@ namespace EtgMultiplayer
 
         public static bool GenAuthOverrideMax(TrackedMaximums stat, ref float __result)
         {
-            EtgMultiplayerPlugin p = Instance;
-            if (p == null) return true;
+            EtgMultiplayerPlugin p;
+            if (!GenAuthorityCanOverrideNow(out p)) return true;
             string v;
             if (!p.GenAuthorityTryOverride(GenAuthorityKeyMax(stat), out v)) return true;
             float parsed;
@@ -461,8 +474,8 @@ namespace EtgMultiplayer
 
         public static bool GenAuthOverrideEncounterGuid(string encounterGuid, ref int __result)
         {
-            EtgMultiplayerPlugin p = Instance;
-            if (p == null) return true;
+            EtgMultiplayerPlugin p;
+            if (!GenAuthorityCanOverrideNow(out p)) return true;
             string v;
             if (!p.GenAuthorityTryOverride(GenAuthorityKeyEncounter(encounterGuid), out v)) return true;
             int parsed;
@@ -472,8 +485,8 @@ namespace EtgMultiplayer
 
         public static bool GenAuthOverrideEncounterEntry(EncounterDatabaseEntry et, ref int __result)
         {
-            EtgMultiplayerPlugin p = Instance;
-            if (p == null) return true;
+            EtgMultiplayerPlugin p;
+            if (!GenAuthorityCanOverrideNow(out p)) return true;
             string v;
             if (!p.GenAuthorityTryOverride(GenAuthorityKeyEncounter(et == null ? "null" : et.myGuid), out v)) return true;
             int parsed;
@@ -483,8 +496,8 @@ namespace EtgMultiplayer
 
         public static bool GenAuthOverrideEncounterTrackable(EncounterTrackable et, ref int __result)
         {
-            EtgMultiplayerPlugin p = Instance;
-            if (p == null) return true;
+            EtgMultiplayerPlugin p;
+            if (!GenAuthorityCanOverrideNow(out p)) return true;
             string v;
             if (!p.GenAuthorityTryOverride(GenAuthorityKeyEncounter(et == null ? "null" : et.EncounterGuid), out v)) return true;
             int parsed;
@@ -494,8 +507,8 @@ namespace EtgMultiplayer
 
         public static bool GenAuthOverrideRoomGuid(string GUID, ref int __result)
         {
-            EtgMultiplayerPlugin p = Instance;
-            if (p == null) return true;
+            EtgMultiplayerPlugin p;
+            if (!GenAuthorityCanOverrideNow(out p)) return true;
             string v;
             if (!p.GenAuthorityTryOverride(GenAuthorityKeyRoom(GUID), out v)) return true;
             int parsed;
@@ -505,8 +518,8 @@ namespace EtgMultiplayer
 
         public static bool GenAuthOverrideRoomProto(PrototypeDungeonRoom prototype, ref int __result)
         {
-            EtgMultiplayerPlugin p = Instance;
-            if (p == null) return true;
+            EtgMultiplayerPlugin p;
+            if (!GenAuthorityCanOverrideNow(out p)) return true;
             string v;
             if (!p.GenAuthorityTryOverride(GenAuthorityKeyRoom(prototype == null ? "null" : prototype.GUID), out v)) return true;
             int parsed;

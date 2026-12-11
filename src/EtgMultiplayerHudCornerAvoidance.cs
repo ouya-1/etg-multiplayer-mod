@@ -31,6 +31,7 @@ namespace EtgMultiplayer
 
         private float MeasureHudCornerShift()
         {
+            if (!GameUIRoot.HasInstance) return 0f;
             GameUIRoot ui = GameUIRoot.Instance;
             if (ui == null || ui.Manager == null) return 0f;
             // 主菜单/大厅这类「前厅的菜单态」，原生自己把 UI 相机整个关掉

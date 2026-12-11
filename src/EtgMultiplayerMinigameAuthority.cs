@@ -333,8 +333,9 @@ namespace EtgMultiplayer
         {
             if (!IsClient || mySlot <= 0 || minigameAuthority.Kind != MinigameKind.Punchout
                 || !minigameAuthority.IsController(mySlot)) return;
-            BraveInput input = BraveInput.GetInstanceForPlayer(0);
-            GungeonActions actions = input == null ? null : input.ActiveActions;
+            BraveInput input;
+            if (!TryGetBraveInput(0, out input)) return;
+            GungeonActions actions = input.ActiveActions;
             if (actions == null) return;
             byte mask = 0;
             if (actions.PunchoutDodgeLeft.WasPressed) mask |= 1 << 0;
@@ -1629,6 +1630,33 @@ namespace EtgMultiplayer
             if (entry == null) return true;
             if (entry.floorGeneration != hostFloorCounter) return false;
             return SpawnParallelPunchoutLootEntry(entry);
+        }
+
+        internal int FlushPendingParallelPunchoutLedgerForPitSweep(int floorGen, List<int> rewardIdsOut)
+        {
+            if (parallelPunchoutRewardLedger == null || parallelPunchoutRewardLedger.PendingCount == 0) return 0;
+            int totalKeys = 0;
+            parallelPunchoutRewardLedger.ForEachPending(floorGen, delegate(DeferredRewardEntry entry)
+            {
+                if (entry == null) return;
+                if (entry.teamKeys > 0 && (entry.deliveredMask & 1u) == 0u)
+                {
+                    totalKeys += entry.teamKeys;
+                    entry.deliveredMask |= 1u;
+                }
+                if (entry.rewardList != null && rewardIdsOut != null)
+                {
+                    for (int i = 0; i < entry.rewardList.Length; i++)
+                    {
+                        uint bit = 1u << (i + 1);
+                        if ((entry.deliveredMask & bit) != 0u) continue;
+                        if (entry.rewardList[i] >= 0) rewardIdsOut.Add(entry.rewardList[i]);
+                        entry.deliveredMask |= bit;
+                    }
+                }
+                parallelPunchoutRewardLedger.MarkSpawned(entry);
+            });
+            return totalKeys;
         }
 
         private void SettleHostParallelPunchout()

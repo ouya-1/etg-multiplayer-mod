@@ -98,12 +98,12 @@ namespace EtgMultiplayer
         internal AppliesGoopDoerModifier[] LoadedGoopCatalog(Dungeon current, int currentFloor, float now)
         {
             if (goopCatalog == null || !ReferenceEquals(goopCatalogDungeon, current)
-                || goopCatalogFloor != currentFloor || now >= goopCatalogRefreshAt)
+                || goopCatalogFloor != currentFloor)
             {
                 goopCatalog = Resources.FindObjectsOfTypeAll<AppliesGoopDoerModifier>();
                 goopCatalogDungeon = current;
                 goopCatalogFloor = currentFloor;
-                goopCatalogRefreshAt = now + RefreshSeconds;
+                goopCatalogRefreshAt = now + 10f;
             }
             return goopCatalog;
         }
@@ -120,7 +120,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             int floor = plugin == null ? 0 : plugin.IsClient ? plugin.myFloor : plugin.hostFloorCounter;
-            return HiddenFloorSceneCache.Shared.RefreshIfNeeded(dungeon, floor, Time.unscaledTime, true);
+            return HiddenFloorSceneCache.Shared.RefreshIfNeeded(dungeon, floor, Time.unscaledTime, false);
         }
 
         private static T[] HiddenFloorCandidates<T>() where T : Component

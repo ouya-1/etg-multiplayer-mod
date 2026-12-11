@@ -344,6 +344,7 @@ namespace EtgMultiplayer
         private Process perfProcess;
         private TimeSpan perfLastCpu;
         private bool perfCpuBaselineValid;
+        private bool perfGcBaselineValid;
         private bool perfLastFrameCpuValid;
         // A managed GC pause inside the receive loop is attributed to "net" by
         // wall-clock accounting and looks exactly like a slow handler.  Gen0
@@ -799,6 +800,7 @@ namespace EtgMultiplayer
         private void ResetPerfCpuSample()
         {
             perfCpuBaselineValid = false;
+            perfGcBaselineValid = false;
             perfLastFrameCpuValid = false;
             perfLastFrameCpuMs = 0.0;
             perfLastFrameGc0 = 0;
@@ -816,39 +818,56 @@ namespace EtgMultiplayer
             perfLastFrameCpuValid = false;
             perfLastFrameCpuMs = 0.0;
             perfLastFrameGc0 = 0;
-            if (!profileEnabled || !perfReportAlways)
+            if (!profileEnabled)
+            {
+                perfCpuBaselineValid = false;
+                perfGcBaselineValid = false;
+                return;
+            }
+            // #E4: Sample GC.CollectionCount(0) unconditionally when profiling is enabled,
+            // decoupled from perfReportAlways, so Boehm STW GC pauses are not misattributed as STALL-OURS.
+            int gc0 = GC.CollectionCount(0);
+            if (!perfGcBaselineValid)
+            {
+                perfLastGc0 = gc0;
+                perfGcBaselineValid = true;
+            }
+            else
+            {
+                int gcDelta = gc0 - perfLastGc0;
+                perfLastGc0 = gc0;
+                if (gcDelta > 0)
+                {
+                    perfLastFrameGc0 = gcDelta;
+                    perfGc0Total += gcDelta;
+                }
+            }
+            if (!perfReportAlways)
             {
                 perfCpuBaselineValid = false;
                 return;
             }
             TimeSpan cpu;
-            int gc0;
             try
             {
                 if (perfProcess == null) perfProcess = Process.GetCurrentProcess();
                 cpu = perfProcess.TotalProcessorTime;
-                gc0 = GC.CollectionCount(0);
             }
-            catch (Exception) { perfProcess = null; ResetPerfCpuSample(); return; }
+            catch (Exception) { perfProcess = null; perfCpuBaselineValid = false; return; }
             if (!perfCpuBaselineValid)
             {
                 perfLastCpu = cpu;
-                perfLastGc0 = gc0;
                 perfCpuBaselineValid = true;
                 return;
             }
             double cpuMs = (cpu - perfLastCpu).TotalMilliseconds;
-            int gcDelta = gc0 - perfLastGc0;
             perfLastCpu = cpu;
-            perfLastGc0 = gc0;
-            if (cpuMs < 0.0 || gcDelta < 0) return;
+            if (cpuMs < 0.0) return;
             perfLastFrameCpuValid = true;
             perfCpuSamples++;
             perfCpuHistogram[PerfBucket(cpuMs, PerfFrameBucketMs)]++;
             if (cpuMs > perfCpuMaxMs) perfCpuMaxMs = cpuMs;
-            perfLastFrameGc0 = gcDelta;
             perfLastFrameCpuMs = cpuMs;
-            perfGc0Total += gcDelta;
         }
 
         // receivedAt -> appliedAt for one datagram, including any time spent in

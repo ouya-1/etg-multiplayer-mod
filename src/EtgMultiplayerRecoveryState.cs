@@ -520,6 +520,9 @@ namespace EtgMultiplayer
             recoveryInventoryQuarantine.Add(player);
             applyingRecovery = applyingPickupGrant = applyingPickupState = spawningSharedPickup = true;
             MidGameSaveData.IsInitializingPlayerData = EncounterTrackable.SuppressNextNotification = true;
+            suppressEncounterRecordDepth++;
+            suppressEncounterNotifyDepth++;
+            suppressRecoveryCustomNotifyDepth++;
             try
             {
                 RestoreGunSoulRecoveryPlayer(player, gunSoul);
@@ -621,6 +624,9 @@ namespace EtgMultiplayer
                 }
                 finally
                 {
+                    if (suppressRecoveryCustomNotifyDepth > 0) suppressRecoveryCustomNotifyDepth--;
+                    if (suppressEncounterNotifyDepth > 0) suppressEncounterNotifyDepth--;
+                    if (suppressEncounterRecordDepth > 0) suppressEncounterRecordDepth--;
                     applyingRecovery = oldRecovery;
                     applyingPickupGrant = oldGrant; applyingPickupState = oldState; spawningSharedPickup = oldSpawn;
                     MidGameSaveData.IsInitializingPlayerData = oldNative;

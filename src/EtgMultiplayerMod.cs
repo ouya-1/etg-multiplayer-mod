@@ -1523,6 +1523,8 @@ namespace EtgMultiplayer
             cfgTeamHudOffsetY = Config.Bind("UI", "TeamHudOffsetY", 0f,
                 new ConfigDescription("Vertical offset in 1080p reference pixels for the co-op team status HUD.",
                     new AcceptableValueRange<float>(-1000f, 1000f)));
+            BindEncounterGuardConfig();
+            BindPitSweepConfig();
             cfgDebugFakeJoin = Config.Bind("Debug", "SteamBoardFakeJoin", false,
                 "单设备调试：主菜单 Steam 房间页用 F7/F8 增减假人格子，预览四格大厅填充效果（只改显示，不影响真实联机）。");
             cfgDebugForceTurbo = Config.Bind("Debug", "ForceTurbo", false,
@@ -1762,6 +1764,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Generation random hooks failed: " + e); }
                 try { InstallGenerationAuthorityHooks(h); }
                 catch (Exception e) { LogBoth("Generation authority hooks failed: " + e); }
+                try { InstallEncounterGuardHooks(h); }
+                catch (Exception e) { LogBoth("Encounter guard hooks failed: " + e); }
                 try { InstallExitGateHooks(h); }
                 catch (Exception e) { LogBoth("Exit gate hooks failed: " + e); }
                 try { InstallFoyerGateHooks(h); }
@@ -2438,7 +2442,7 @@ namespace EtgMultiplayer
             ProfileCombatMark(CombatProfilePart.Core);
             // 计划 14.4：HUD 作用域的每帧驱动（原生只在拾取/换钥匙/进出前厅时调那个方法）。
             TickConsumablesHudScope();
-            if (GameUIRoot.Instance != null) TickConsumablesHud(GameUIRoot.Instance);
+            if (GameUIRoot.HasInstance && GameUIRoot.Instance != null) TickConsumablesHud(GameUIRoot.Instance);
             ProfileCombatMark(CombatProfilePart.ConsumablesHud);
             // R11（用户 2026-09-18）：结算页上的"队友显示 + 切换"。结算页是按需生成的，
             // 所以这里按固定间隔找一次；找到就接管那几个 label 的读数。
@@ -2618,7 +2622,9 @@ namespace EtgMultiplayer
             // R6-P10: a catalog publish is a bulk transfer that may have been
             // interrupted by the frame budget; it resumes here.
             tickMark = TickSectionBegin(); ServiceCatalogBroadcast(); TickSectionEnd(TickSlotServiceCatalogBroadcast, tickMark);
-            tickMark = TickSectionBegin(); TickGoopBaselineInstall(); TickSectionEnd(TickSlotGoopBaselineInstall, tickMark);
+            tickMark = TickSectionBegin(); TickGoopBaselineDrain(); TickGoopBaselineInstall(); TickSectionEnd(TickSlotGoopBaselineInstall, tickMark);
+            TickPitGuard();
+            TickPitSweepCarryover();
             tickMark = TickSectionBegin(); TickPickupSharingInput(); TickSectionEnd(TickSlotPickupSharingInput, tickMark);
             // 掉落物信息卡文案的外置 JSON：1Hz mtime 热更新 + 失败回落
             //（用户需求 2026-09-20 第③项）；实现见 src/EtgMultiplayerDropInfoText.cs
@@ -10689,6 +10695,7 @@ namespace EtgMultiplayer
             DrawSettlement();
             DrawRecoveryNotice();
             DrawHostCheckpointNotice();
+            DrawPitGuardAndSweepHud();
             DrawKeyConflictNotice();
             DrawDropInfoToggleNotice();
             if (panelOpen)
@@ -10728,14 +10735,36 @@ namespace EtgMultiplayer
             }
         }
 
+        private static bool TryGetBraveInput(int playerIdx, out BraveInput input)
+        {
+            if (playerIdx < 0 || !BraveInput.HasInstanceForPlayer(playerIdx))
+            {
+                input = null;
+                return false;
+            }
+            input = BraveInput.GetInstanceForPlayer(playerIdx);
+            return input != null;
+        }
+
+        private static bool TryGetBraveInput(PlayerController player, out BraveInput input)
+        {
+            if (player == null)
+            {
+                input = null;
+                return false;
+            }
+            return TryGetBraveInput(player.PlayerIDX, out input);
+        }
+
         private void ReleaseNetworkPanelInputLock()
         {
-            if (panelInputLockedPlayer != null)
+            PlayerController locked = panelInputLockedPlayer;
+            panelInputLockedPlayer = null;
+            if (locked != null)
             {
-                BraveInput input = BraveInput.GetInstanceForPlayer(panelInputLockedPlayer.PlayerIDX);
-                if (input != null) input.Flush();
-                panelInputLockedPlayer.ClearInputOverride(NetworkPanelInputSource);
-                panelInputLockedPlayer = null;
+                BraveInput input;
+                if (TryGetBraveInput(locked, out input)) input.Flush();
+                locked.ClearInputOverride(NetworkPanelInputSource);
             }
         }
 

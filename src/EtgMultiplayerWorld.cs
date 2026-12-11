@@ -678,6 +678,16 @@ namespace EtgMultiplayer
         // E7 修复（2026-09-19）：返回**是否真的发出**。原来它是 `void`，于是"会话闸门挡掉"与"已发出"
         // 在调用点无法区分 —— 实测（弱网 `r1-20260920-024*`，主机 `dedx=sent0:ns9:res0`）死亡描述符的
         // 重播路径把被丢掉的包也算作已发送，重播预算被无效消耗，客户端因此一条都收不到。
+        private bool IsWorldSessionEnvelopeReady()
+        {
+            return sessionStarted && sessionEpoch != 0 && wireSessionId != Guid.Empty;
+        }
+
+        private ushort CurrentWorldFloor()
+        {
+            return unchecked((ushort)(IsClient ? myFloor : hostFloorCounter));
+        }
+
         private bool BroadcastWorldPacket(byte[] packet)
         {
             if (!IsClient && gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3
@@ -688,7 +698,7 @@ namespace EtgMultiplayer
             }
             // 会话没开时 `WrapWorldPacket` 返回 null（裸发一定会被对端的会话闸门拒掉），
             // 这些发送点一个都不能把 null 丢进 socket。
-            if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty)
+            if (!IsWorldSessionEnvelopeReady())
             {
                 worldPacketsDroppedNoSession++;
                 return false;
@@ -702,7 +712,7 @@ namespace EtgMultiplayer
         }
         private void SendWorldPacket(byte[] packet, PeerHandle target)
         {
-            if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty)
+            if (!IsWorldSessionEnvelopeReady())
             {
                 worldPacketsDroppedNoSession++;
                 return;

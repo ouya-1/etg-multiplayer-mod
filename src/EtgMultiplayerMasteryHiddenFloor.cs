@@ -2851,6 +2851,12 @@ namespace EtgMultiplayer
                         float requiredDwell = falling ? 0f : (secret.IsResourcefulRatPit ? 0.25f : 0.45f);
                         if (secretStairsRemoteDwell[slot] >= requiredDwell)
                         {
+                            if (secret.IsResourcefulRatPit
+                                && ShouldDeferRemotePitfallForUnclaimedLoot(slot, secret.targetLevelName))
+                            {
+                                secretStairsRemoteDwell[slot] = 0f;
+                                continue;
+                            }
                             masteryHiddenFloorTransitionTriggered = true;
                             if (MasterySecretLoadingField != null) MasterySecretLoadingField.SetValue(secret, true);
                             Pixelator.Instance.FadeToBlack(0.35f);
@@ -2906,6 +2912,8 @@ namespace EtgMultiplayer
                                 if (sellPitRemoteDwell[slot] < 2.0f) continue;
                             }
                             sellPitRemoteDwell[slot] = 0f;
+                            if (ShouldDeferRemotePitfallForUnclaimedLoot(slot, "tt_nakatomi"))
+                                continue;
                             masteryHiddenFloorTransitionTriggered = true;
                             Pixelator.Instance.FadeToBlack(0.5f, false, 0.5f);
                             gm.DelayedLoadCustomLevel(0.5f, "tt_nakatomi");

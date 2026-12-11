@@ -50,6 +50,7 @@ namespace EtgMultiplayer
 
         public static void ConsumablePickupVfxPlayEffectPostfix(GameActor __instance, GameObject effect)
         {
+            if (floorSweepSilentDepth > 0) return;
             PickupObject pickup = activeConsumablePickupVfx;
             if (pickup == null || effect == null || __instance != activeConsumablePickupPlayer) return;
             EtgMultiplayerPlugin plugin = Instance;

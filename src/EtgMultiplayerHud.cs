@@ -133,6 +133,7 @@ namespace EtgMultiplayer
         private bool NativeHealthBottom(out float bottom)
         {
             bottom = 0f;
+            if (!GameUIRoot.HasInstance) return false;
             GameUIRoot ui = GameUIRoot.Instance;
             if (ui == null) return false;
             Vector2 origin = HudOrigin();
@@ -219,13 +220,14 @@ namespace EtgMultiplayer
         {
             teamVitalsBottom = 0f;
             pingVisibleMask = 0;
+            if (!sessionStarted || !GameManager.HasInstance || playerVitals.Count == 0) return;
             GameManager gm = GameManager.Instance;
-            GameUIRoot ui = GameUIRoot.Instance;
-            if (!sessionStarted || gm == null || gm.IsFoyer || gm.IsLoadingLevel || GameManager.IsBossIntro
+            if (gm == null || gm.IsFoyer || gm.IsLoadingLevel || GameManager.IsBossIntro
                 || gm.IsPaused || settlementVisible || gameOverRequested
-                || ui == null || !ui.IsCoreUIVisible() || ui.Manager == null || !ui.Manager.enabled
-                || ui.Manager.RenderCamera == null || !ui.Manager.RenderCamera.enabled
-                || playerVitals.Count == 0) return;
+                || !GameUIRoot.HasInstance) return;
+            GameUIRoot ui = GameUIRoot.Instance;
+            if (ui == null || !ui.IsCoreUIVisible() || ui.Manager == null || !ui.Manager.enabled
+                || ui.Manager.RenderCamera == null || !ui.Manager.RenderCamera.enabled) return;
             float scale = HudScale();
             if (teamNameStyle == null)
             {
