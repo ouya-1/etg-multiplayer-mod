@@ -150,6 +150,9 @@ namespace EtgMultiplayer
             public ushort lastOperationId;
             public byte lastPhase;
             public uint lastFirePoseSequence;
+            // Batch 2 (#5): 60ms opposite-flip ping-pong debounce state.
+            public float lastMirrorFlipAt;
+            public float lastAppliedAngle;
         }
 
         // #225: one pose sample's secondary weapon block, decoded by IngestWeaponFooter.  It is kept
@@ -198,6 +201,189 @@ namespace EtgMultiplayer
             public bool fromHash;
             // 原生只给没声明 PreventOutlines 的枪加描边；这条是从本进程自己那份 Gun 上读的。
             public bool preventOutlines;
+            // Batch 2 (#5): native gun orientation flags cached from the template.
+            public bool preventRotation;
+            public bool usesDirectionalIdleAnimations;
+            public bool forceFlat;
+        }
+
+        // Batch 2 (#5): KBM self-aim Schmitt deadzone (R_in=0.35, R_out=0.50) & remote 60ms flip debounce.
+        private const float KbmAimDeadzoneInSqr = 0.1225f;
+        private const float KbmAimDeadzoneOutSqr = 0.2500f;
+        private const float RemoteAimFlipDebounceSeconds = 0.06f;
+        private static readonly System.Reflection.FieldInfo PlayerCurrentGunAngleField =
+            AccessTools.Field(typeof(PlayerController), "m_currentGunAngle");
+        private static readonly Action<PlayerController, float> PlayerSetCurrentGunAngleDelegate =
+            BuildPlayerCurrentGunAngleSetter();
+
+        private static Action<PlayerController, float> BuildPlayerCurrentGunAngleSetter()
+        {
+            if (PlayerCurrentGunAngleField == null) return null;
+            try
+            {
+                System.Reflection.Emit.DynamicMethod dm = new System.Reflection.Emit.DynamicMethod(
+                    "Etgm_SetPlayerCurrentGunAngle", typeof(void),
+                    new Type[] { typeof(PlayerController), typeof(float) },
+                    typeof(PlayerController), true);
+                System.Reflection.Emit.ILGenerator il = dm.GetILGenerator();
+                il.Emit(System.Reflection.Emit.OpCodes.Ldarg_0);
+                il.Emit(System.Reflection.Emit.OpCodes.Ldarg_1);
+                il.Emit(System.Reflection.Emit.OpCodes.Stfld, PlayerCurrentGunAngleField);
+                il.Emit(System.Reflection.Emit.OpCodes.Ret);
+                return (Action<PlayerController, float>)dm.CreateDelegate(typeof(Action<PlayerController, float>));
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+        private bool localAimDeadzoneLatched;
+        private bool localAimAngleInitialized;
+        private float localAimLatchedDegrees;
+        private int localAimLatchedGunId = -1;
+        private bool localPrimaryHandOffsetLatched;
+        private Vector2 localLastPrimaryHandOffset;
+        private bool localSecondaryHandOffsetLatched;
+        private Vector2 localLastSecondaryHandOffset;
+
+        private void ResetLocalAimDeadzoneState()
+        {
+            localAimDeadzoneLatched = false;
+            localAimAngleInitialized = false;
+            localAimLatchedGunId = -1;
+            localPrimaryHandOffsetLatched = false;
+            localLastPrimaryHandOffset = Vector2.zero;
+            localSecondaryHandOffsetLatched = false;
+            localLastSecondaryHandOffset = Vector2.zero;
+        }
+
+        private bool IsLocalKbmAimDeadzoneActive(PlayerController player, Vector2 aimPoint,
+            out Vector2 center, out Vector2 delta)
+        {
+            center = Vector2.zero;
+            delta = Vector2.zero;
+            if (player == null || !player.IsPrimaryPlayer || player.forceAimPoint.HasValue
+                || player is PlayerSpaceshipController)
+            {
+                localAimDeadzoneLatched = false;
+                return false;
+            }
+            BraveInput input = BraveInput.GetInstanceForPlayer(player.PlayerIDX);
+            if (input == null || !input.IsKeyboardAndMouse())
+            {
+                localAimDeadzoneLatched = false;
+                return false;
+            }
+            if (player.specRigidbody != null && player.specRigidbody.HitboxPixelCollider != null)
+                center = player.specRigidbody.HitboxPixelCollider.UnitCenter;
+            else
+                center = player.CenterPosition;
+            delta = aimPoint - center;
+            float sqr = delta.sqrMagnitude;
+            if (localAimDeadzoneLatched)
+            {
+                if (sqr >= KbmAimDeadzoneOutSqr)
+                {
+                    localAimDeadzoneLatched = false;
+                    return false;
+                }
+                return true;
+            }
+            if (sqr <= KbmAimDeadzoneInSqr)
+            {
+                localAimDeadzoneLatched = true;
+                return true;
+            }
+            return false;
+        }
+
+        private float ResolveStabilizedAimDegrees(PlayerController player, Vector2 aimPoint, int currentGunId)
+        {
+            if (currentGunId != localAimLatchedGunId)
+            {
+                localAimDeadzoneLatched = false;
+                localPrimaryHandOffsetLatched = false;
+                localSecondaryHandOffsetLatched = false;
+                localAimLatchedGunId = currentGunId;
+            }
+            Vector2 center, delta;
+            if (IsLocalKbmAimDeadzoneActive(player, aimPoint, out center, out delta) && localAimAngleInitialized)
+                return localAimLatchedDegrees;
+            if (delta.sqrMagnitude < 1e-6f)
+            {
+                Vector3 c = player.CenterPosition;
+                delta = aimPoint - new Vector2(c.x, c.y);
+            }
+            if (delta.sqrMagnitude < 1e-6f && localAimAngleInitialized)
+                return localAimLatchedDegrees;
+            float degrees = Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg;
+            if (degrees < 0f) degrees += 360f;
+            localAimLatchedDegrees = degrees;
+            localAimAngleInitialized = true;
+            return degrees;
+        }
+
+        private Vector2 StabilizeLocalHandOffset(Vector2 sampled, ref bool latched, ref Vector2 lastOffset)
+        {
+            if (localAimDeadzoneLatched && latched)
+            {
+                // Suppress sudden horizontal cross-center jitter while the cursor is inside the deadzone.
+                if ((sampled.x > 0.05f && lastOffset.x < -0.05f) || (sampled.x < -0.05f && lastOffset.x > 0.05f))
+                    return lastOffset;
+            }
+            lastOffset = sampled;
+            latched = true;
+            return sampled;
+        }
+
+        public static void LocalGunAimDeadzonePrefix(Gun __instance, ref Vector3 ownerAimPoint)
+        {
+            EtgMultiplayerPlugin mod = Instance;
+            if (mod == null || __instance == null) return;
+            PlayerController player = __instance.CurrentOwner as PlayerController;
+            if (player == null || !player.IsPrimaryPlayer || IsShadowPlayer(player)) return;
+            int gunId = player.CurrentGun != null ? player.CurrentGun.PickupObjectId : __instance.PickupObjectId;
+            if (gunId != mod.localAimLatchedGunId)
+            {
+                mod.localAimDeadzoneLatched = false;
+                mod.localPrimaryHandOffsetLatched = false;
+                mod.localSecondaryHandOffsetLatched = false;
+                mod.localAimLatchedGunId = gunId;
+            }
+            Vector2 center, delta;
+            if (mod.IsLocalKbmAimDeadzoneActive(player, new Vector2(ownerAimPoint.x, ownerAimPoint.y), out center, out delta))
+            {
+                if (mod.localAimAngleInitialized)
+                {
+                    float rad = mod.localAimLatchedDegrees * Mathf.Deg2Rad;
+                    ownerAimPoint = new Vector3(center.x + Mathf.Cos(rad) * 2.0f,
+                        center.y + Mathf.Sin(rad) * 2.0f, ownerAimPoint.z);
+                }
+            }
+            else if (delta.sqrMagnitude > 1e-4f)
+            {
+                float degrees = Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg;
+                if (degrees < 0f) degrees += 360f;
+                mod.localAimLatchedDegrees = degrees;
+                mod.localAimAngleInitialized = true;
+            }
+        }
+
+        public static void LocalPlayerHandleFlippingPrefix(PlayerController __instance, ref float gunAngle)
+        {
+            EtgMultiplayerPlugin mod = Instance;
+            if (mod == null || __instance == null || !__instance.IsPrimaryPlayer || IsShadowPlayer(__instance)) return;
+            if (!mod.localAimDeadzoneLatched || !mod.localAimAngleInitialized || __instance.forceAimPoint.HasValue) return;
+            gunAngle = mod.localAimLatchedDegrees;
+            if (PlayerSetCurrentGunAngleDelegate != null)
+            {
+                PlayerSetCurrentGunAngleDelegate(__instance, mod.localAimLatchedDegrees);
+            }
+            else if (PlayerCurrentGunAngleField != null)
+            {
+                try { PlayerCurrentGunAngleField.SetValue(__instance, mod.localAimLatchedDegrees); }
+                catch (Exception) { }
+            }
         }
 
         // Bounded diagnostic: one line per slot per RemoteGunLogSeconds that answers, from the objects
@@ -470,11 +656,8 @@ namespace EtgMultiplayer
                 if (gunId != NoRemoteGun)
                 {
                     gunInHand = gun;
-                    Vector3 center = player.CenterPosition;
                     Vector2 aimPoint = player.unadjustedAimPoint;
-                    Vector2 aim = aimPoint - new Vector2(center.x, center.y);
-                    float degrees = Mathf.Atan2(aim.y, aim.x) * Mathf.Rad2Deg;
-                    if (degrees < 0f) degrees += 360f;
+                    float degrees = ResolveStabilizedAimDegrees(player, aimPoint, gun.PickupObjectId);
                     angle = (ushort)Mathf.Clamp(Mathf.RoundToInt(degrees * 65535f / 360f), 0, 65535);
                     state = GunStateFlags(gun, player);
                     // The hand position the game itself is drawing at this sample, measured against
@@ -483,7 +666,9 @@ namespace EtgMultiplayer
                     // hand reaches out along the aim), so it has to travel per sample.
                     Vector3 gunPos = gun.transform.position;
                     Vector3 rootPos = player.transform.position;
-                    handOffset = new Vector2(gunPos.x - rootPos.x, gunPos.y - rootPos.y);
+                    handOffset = StabilizeLocalHandOffset(
+                        new Vector2(gunPos.x - rootPos.x, gunPos.y - rootPos.y),
+                        ref localPrimaryHandOffsetLatched, ref localLastPrimaryHandOffset);
                     tk2dBaseSprite gunSprite = gun.sprite;
                     if (gunSprite != null)
                     {
@@ -497,6 +682,7 @@ namespace EtgMultiplayer
                 }
                 else
                 {
+                    ResetLocalAimDeadzoneState();
                     SlashPhase(PhaseIdle, null);
                     PlayerSpaceshipController ship = player as PlayerSpaceshipController;
                     if (ship != null && ShipAimAngleField != null)
@@ -533,16 +719,15 @@ namespace EtgMultiplayer
                 {
                     secondaryInHand = secondary;
                     secondaryPresent = true;
-                    Vector3 center = player.CenterPosition;
                     Vector2 aimPoint = player.unadjustedAimPoint;
-                    Vector2 aim = aimPoint - new Vector2(center.x, center.y);
-                    float degrees = Mathf.Atan2(aim.y, aim.x) * Mathf.Rad2Deg;
-                    if (degrees < 0f) degrees += 360f;
+                    float degrees = ResolveStabilizedAimDegrees(player, aimPoint, gunInHand != null ? gunInHand.PickupObjectId : secondary.PickupObjectId);
                     secondaryAngle = (ushort)Mathf.Clamp(Mathf.RoundToInt(degrees * 65535f / 360f), 0, 65535);
                     secondaryState = GunStateFlags(secondary, player, true);
                     Vector3 gunPos = secondary.transform.position;
                     Vector3 rootPos = player.transform.position;
-                    secondaryHandOffset = new Vector2(gunPos.x - rootPos.x, gunPos.y - rootPos.y);
+                    secondaryHandOffset = StabilizeLocalHandOffset(
+                        new Vector2(gunPos.x - rootPos.x, gunPos.y - rootPos.y),
+                        ref localSecondaryHandOffsetLatched, ref localLastSecondaryHandOffset);
                     tk2dBaseSprite secondarySprite = secondary.sprite;
                     if (secondarySprite != null)
                     {
@@ -1928,6 +2113,7 @@ namespace EtgMultiplayer
             if (peer.remotePhase != PhaseCharge) RetireRemoteCharge(slot, "phase-left");
             RemoteGunVisual visual;
             bool exists = remoteGunVisuals.TryGetValue(slot, out visual) && visual.go != null;
+            bool wasDrawReady = exists && visual.drawReady;
             if (exists)
             {
                 // Presentation must not undo a failed sprite or placement update.
@@ -2038,6 +2224,7 @@ namespace EtgMultiplayer
             {
                 if (exists) DisposeRemoteGunVisual(slot, "switch");
                 visual = CreateRemoteGunVisual(slot, peer, resource, ghost, descriptor);
+                wasDrawReady = false;
                 if (visual.go == null)
                 {
                     RetireRemoteCharge(slot, "create-failed");
@@ -2066,7 +2253,9 @@ namespace EtgMultiplayer
             // 身体选了旧样本时，首枪几何也选同拍；当前身份/descriptor/资源和操作门保持即时。
             bool playedGeometry = peer.presGunPlayed && peer.presGunId == peer.remoteGunId;
             float footerAngle = peer.remoteGunAngle * 360f / 65535f;
-            bool footerMirrored = MirrorGun(visual.footerMirrored, footerAngle);
+            bool footerMirrored = resource.usesDirectionalIdleAnimations
+                ? false
+                : MirrorGun(visual.footerMirrored, footerAngle);
             float angle = playedGeometry ? peer.presGunAngle * 360f / 65535f : footerAngle;
             // The offset is the hand the shooter's own game is drawing at this sample, measured
             // against the same character root the ghost is positioned with, so it is applied as
@@ -2075,7 +2264,27 @@ namespace EtgMultiplayer
             // A sample that carries no hand of its own (the very first after a switch) falls back
             // to the anchor the descriptor published, so the gun never appears at the body centre.
             if (offset.sqrMagnitude < 1e-6f) offset = descriptor.handAnchor;
-            bool mirrored = MirrorGun(visual.mirrored, angle);
+            bool mirrored = resource.usesDirectionalIdleAnimations
+                ? false
+                : MirrorGun(visual.mirrored, angle);
+            ushort appliedAimAngle = peer.remoteGunAngle;
+            if (!resource.usesDirectionalIdleAnimations && wasDrawReady && mirrored != visual.mirrored)
+            {
+                float now = Time.unscaledTime;
+                if (Mathf.Abs(Mathf.DeltaAngle(visual.lastAppliedAngle, angle)) > 150f
+                    && now - visual.lastMirrorFlipAt < RemoteAimFlipDebounceSeconds)
+                {
+                    mirrored = visual.mirrored;
+                    angle = visual.lastAppliedAngle;
+                    footerMirrored = visual.footerMirrored;
+                    footerAngle = visual.lastAppliedAngle;
+                    appliedAimAngle = visual.aimAngle;
+                }
+                else
+                {
+                    visual.lastMirrorFlipAt = now;
+                }
+            }
             try
             {
                 visual.go.transform.position = new Vector3(centre.x + offset.x, centre.y + offset.y,
@@ -2083,13 +2292,17 @@ namespace EtgMultiplayer
                 // The game's own rule: the gun's attach point rotates to the aim and the sprite is
                 // mirrored vertically past 105 degrees (back below 75), so a left-aiming gun is
                 // drawn as the same sprite rather than as its upside-down twin.
-                visual.go.transform.localRotation = Quaternion.Euler(0f, 0f, angle);
+                visual.go.transform.localRotation = resource.preventRotation
+                    ? Quaternion.identity
+                    : Quaternion.Euler(0f, 0f, angle);
                 tk2dBaseSprite gunSprite = visual.sprite;
                 if (gunSprite != null)
                 {
-                    gunSprite.FlipY = mirrored;
-                    gunSprite.renderer.enabled = true;
-                    gunSprite.UpdateZDepth();
+                    bool flipChanged = gunSprite.FlipY != mirrored;
+                    if (flipChanged) gunSprite.FlipY = mirrored;
+                    if (gunSprite.renderer != null && !gunSprite.renderer.enabled)
+                        gunSprite.renderer.enabled = true;
+                    if (!resource.forceFlat) gunSprite.UpdateZDepth();
                 }
             }
             catch (Exception e)
@@ -2103,7 +2316,8 @@ namespace EtgMultiplayer
             }
             visual.mirrored = mirrored;
             visual.footerMirrored = footerMirrored;
-            visual.aimAngle = peer.remoteGunAngle;
+            visual.lastAppliedAngle = angle;
+            visual.aimAngle = appliedAimAngle;
             visual.stateFlags = peer.remoteGunState;
             visual.lastOperationId = peer.remoteOperationId;
             visual.lastPhase = peer.remotePhase;
@@ -2134,6 +2348,7 @@ namespace EtgMultiplayer
         {
             RemoteGunVisual visual;
             bool exists = remoteSecondaryGunVisuals.TryGetValue(slot, out visual) && visual.go != null;
+            bool wasDrawReady = exists && visual.drawReady;
             if (exists)
             {
                 visual.drawReady = false;
@@ -2191,6 +2406,7 @@ namespace EtgMultiplayer
             {
                 if (exists) DisposeRemoteSecondaryGunVisual(slot, "switch");
                 visual = CreateRemoteSecondaryGunVisual(slot, ghost, descriptor, resource, sample.spriteId);
+                wasDrawReady = false;
                 if (visual.go == null) return;
             }
             else if (visual.sprite == null || visual.spriteId != sample.spriteId
@@ -2202,18 +2418,39 @@ namespace EtgMultiplayer
             float angle = sample.angle * 360f / 65535f;
             Vector2 offset = sample.offset;
             if (offset.sqrMagnitude < 1e-6f) offset = descriptor.secondaryHandAnchor;
-            bool mirrored = MirrorGun(visual.mirrored, angle);
+            bool mirrored = resource.usesDirectionalIdleAnimations
+                ? false
+                : MirrorGun(visual.mirrored, angle);
+            ushort appliedAimAngle = sample.angle;
+            if (!resource.usesDirectionalIdleAnimations && wasDrawReady && mirrored != visual.mirrored)
+            {
+                float now = Time.unscaledTime;
+                if (Mathf.Abs(Mathf.DeltaAngle(visual.lastAppliedAngle, angle)) > 150f
+                    && now - visual.lastMirrorFlipAt < RemoteAimFlipDebounceSeconds)
+                {
+                    mirrored = visual.mirrored;
+                    angle = visual.lastAppliedAngle;
+                    appliedAimAngle = visual.aimAngle;
+                }
+                else
+                {
+                    visual.lastMirrorFlipAt = now;
+                }
+            }
             try
             {
                 visual.go.transform.position = new Vector3(centre.x + offset.x, centre.y + offset.y,
                     ghost.transform.position.z - 0.01f);
-                visual.go.transform.localRotation = Quaternion.Euler(0f, 0f, angle);
+                visual.go.transform.localRotation = resource.preventRotation
+                    ? Quaternion.identity
+                    : Quaternion.Euler(0f, 0f, angle);
                 tk2dBaseSprite gunSprite = visual.sprite;
                 if (gunSprite != null)
                 {
-                    gunSprite.FlipY = mirrored;
-                    gunSprite.renderer.enabled = true;
-                    gunSprite.UpdateZDepth();
+                    if (gunSprite.FlipY != mirrored) gunSprite.FlipY = mirrored;
+                    if (gunSprite.renderer != null && !gunSprite.renderer.enabled)
+                        gunSprite.renderer.enabled = true;
+                    if (!resource.forceFlat) gunSprite.UpdateZDepth();
                 }
             }
             catch (Exception e)
@@ -2224,7 +2461,8 @@ namespace EtgMultiplayer
                 return;
             }
             visual.mirrored = mirrored;
-            visual.aimAngle = sample.angle;
+            visual.lastAppliedAngle = angle;
+            visual.aimAngle = appliedAimAngle;
             visual.stateFlags = sample.state;
             visual.lastOperationId = sample.operationId;
             visual.lastPhase = sample.phase;
@@ -2718,6 +2956,7 @@ namespace EtgMultiplayer
             gunVfxOverrideAddress = 0u;
             reloadScenePendingGun = null;
             reloadScenePendingBits = 0;
+            ResetLocalAimDeadzoneState();
         }
 
         private void InvalidateGunVisualResources()
@@ -2768,6 +3007,9 @@ namespace EtgMultiplayer
                     if (resource.spriteId <= 0 && gunSprite.spriteId > 0)
                         resource.spriteId = gunSprite.spriteId;
                     resource.preventOutlines = gun.PreventOutlines;
+                    resource.preventRotation = gun.preventRotation;
+                    resource.usesDirectionalIdleAnimations = gun.usesDirectionalIdleAnimations;
+                    resource.forceFlat = gun.forceFlat;
                     if (gunVisualResources.Count >= GunVisualCacheCapacity) gunVisualResources.Clear();
                     gunVisualResources[gunId] = resource;
                     return resource;
@@ -3605,6 +3847,21 @@ namespace EtgMultiplayer
                         prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GuardRailgunChargeDespawn"));
             }
             catch (Exception e) { LogBoth("gun presentation: RailgunChargeEffectController.OnDespawned guard failed: " + e); }
+            // Batch 2 (#5): KBM self-aim Schmitt deadzone on Gun.HandleAimRotation & PlayerController.HandleFlipping
+            try
+            {
+                var aimRot = AccessTools.Method(typeof(Gun), "HandleAimRotation",
+                    new Type[] { typeof(Vector3), typeof(bool), typeof(float) });
+                if (aimRot != null)
+                    harmony.Patch(aimRot,
+                        prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "LocalGunAimDeadzonePrefix"));
+                var handleFlip = AccessTools.Method(typeof(PlayerController), "HandleFlipping",
+                    new Type[] { typeof(float) });
+                if (handleFlip != null)
+                    harmony.Patch(handleFlip,
+                        prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "LocalPlayerHandleFlippingPrefix"));
+            }
+            catch (Exception e) { LogBoth("gun presentation: KBM aim deadzone patch failed: " + e); }
             // #228: the native reload triggers of the ticket guns.  Both are iterator methods, so a
             // prefix runs when StartCoroutine receives them (the scheduling frame); the spawn
             // itself happens DelayTime/0.75s later inside the coroutine.  A missing method only
@@ -4092,13 +4349,13 @@ namespace EtgMultiplayer
                     lease.lastFireOverrideAddress = peer.remoteMuzzleOverrideAddress;
                     visual.lastFirePoseSequence = peer.poseGate.Watermark.PoseSeq;
                     remoteGunVisuals[slot] = visual;
-                    ReplayRemoteGunFire(peer, lease, slot, angle, visual.mirrored, fireFlags);
+                    ReplayRemoteGunFire(peer, lease, slot, angle, visual.footerMirrored, fireFlags);
                 }
                 if (peer.remotePhase == PhaseReload && peer.remoteOperationId != 0
                     && peer.remoteOperationId != lease.lastReloadOperationId)
                 {
                     lease.lastReloadOperationId = peer.remoteOperationId;
-                    ReplayRemoteGunReload(peer, lease, slot, angle, visual.mirrored, flags);
+                    ReplayRemoteGunReload(peer, lease, slot, angle, visual.footerMirrored, flags);
                 }
                 // #228: reload-scene event bits (non-fire samples only) and the placed-object
                 // reload scene.  One line keeps the #217 fire/reload replay above untouched.

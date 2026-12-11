@@ -96,7 +96,22 @@ namespace EtgMultiplayer
         private static readonly FieldInfo DuelBeamBonesField =
             AccessTools.Field(typeof(BasicBeamController), "m_bones");
         private static readonly MethodInfo DuelBeamGetBonePositionMethod =
-            AccessTools.Method(typeof(BasicBeamController), "GetBonePosition");
+            AccessTools.Method(typeof(BasicBeamController), "GetBonePosition",
+                new Type[] { typeof(BasicBeamController.BeamBone) });
+        private static readonly Func<BasicBeamController, BasicBeamController.BeamBone, Vector2> DuelBeamGetBonePositionDelegate =
+            CreateDuelBeamGetBonePositionDelegate();
+        private static readonly List<Vector2> duelBoneScratch = new List<Vector2>(64);
+
+        private static Func<BasicBeamController, BasicBeamController.BeamBone, Vector2> CreateDuelBeamGetBonePositionDelegate()
+        {
+            if (DuelBeamGetBonePositionMethod == null) return null;
+            try
+            {
+                return (Func<BasicBeamController, BasicBeamController.BeamBone, Vector2>)Delegate.CreateDelegate(
+                    typeof(Func<BasicBeamController, BasicBeamController.BeamBone, Vector2>), DuelBeamGetBonePositionMethod);
+            }
+            catch (Exception) { return null; }
+        }
         private static readonly FieldInfo DuelActiveEffectsField =
             AccessTools.Field(typeof(GameActor), "m_activeEffects");
 
@@ -1431,13 +1446,21 @@ namespace EtgMultiplayer
             step++;
             plugin.duelBeamStepCounter[beamId] = step;
 
-            IList bones = DuelBeamBonesField != null ? DuelBeamBonesField.GetValue(__instance) as IList : null;
-            if (bones == null || bones.Count < 2 || DuelBeamGetBonePositionMethod == null) return;
+            if (DuelBeamBonesField == null || DuelBeamGetBonePositionDelegate == null) return;
+            LinkedList<BasicBeamController.BeamBone> bones =
+                DuelBeamBonesField.GetValue(__instance) as LinkedList<BasicBeamController.BeamBone>;
+            if (bones == null || bones.Count < 2) return;
             uint shotId = (uint)(beamId & 0x7FFFFFFF) | 0x40000000u;
 
-            Vector2[] bonePositions = new Vector2[bones.Count];
-            for (int b = 0; b < bones.Count; b++)
-                bonePositions[b] = (Vector2)DuelBeamGetBonePositionMethod.Invoke(__instance, new object[] { bones[b] });
+            duelBoneScratch.Clear();
+            LinkedListNode<BasicBeamController.BeamBone> node = bones.First;
+            while (node != null)
+            {
+                duelBoneScratch.Add(DuelBeamGetBonePositionDelegate(__instance, node.Value));
+                node = node.Next;
+            }
+            int boneCount = duelBoneScratch.Count;
+            if (boneCount < 2) return;
 
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
@@ -1445,10 +1468,10 @@ namespace EtgMultiplayer
                 Vector2 targetPos;
                 if (!plugin.TryGetDuelSlotPosition(slot, out targetPos)) continue;
                 bool hitBeam = false;
-                Vector2 prev = bonePositions[0];
-                for (int b = 1; b < bonePositions.Length; b++)
+                Vector2 prev = duelBoneScratch[0];
+                for (int b = 1; b < boneCount; b++)
                 {
-                    Vector2 curr = bonePositions[b];
+                    Vector2 curr = duelBoneScratch[b];
                     if (CoopPastDuelRules.SegmentHitsBox(prev.x, prev.y, curr.x, curr.y,
                             targetPos.x, targetPos.y, CoopPastDuelHitboxHalfWidth, CoopPastDuelHitboxHalfHeight))
                     {

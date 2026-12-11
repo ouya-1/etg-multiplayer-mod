@@ -569,7 +569,8 @@ namespace EtgMultiplayer
         {
             public CompatBeamMeshHeader Header;
             public CompatBeamVertex[] Vertices;
-            public bool[] ReceivedChunks;
+            public ulong ReceivedMask;
+            public int TotalChunks;
             public int ReceivedCount;
             public int PendingBytes;
             public float PendingSince;
@@ -581,15 +582,28 @@ namespace EtgMultiplayer
             public CompatBeamMeshFrame Frame = new CompatBeamMeshFrame();
             public object RenderHandle;
             public float LastPacket;
+            public uint Generation;
+            public bool Dirty;
         }
 
+        private const int MaxPooledPendingSlots = 64;
+        private const int MaxPooledVertexArraysPerBucket = 32;
+        private const int SmallVertexBucketSize = CompatBeamMeshWire.ChunkVertices;
+        private const int MediumVertexBucketSize = 512;
+        private const int LargeVertexBucketSize = CompatBeamMeshWire.MaxVertices;
+
         private readonly ICompatBeamRenderSink sink;
+        private readonly Action<ulong, uint> onDirty;
         private readonly Dictionary<ulong, PendingSlot> pending = new Dictionary<ulong, PendingSlot>();
         private readonly Dictionary<ulong, PendingSlot> superseded = new Dictionary<ulong, PendingSlot>();
         private readonly Dictionary<ulong, ActiveBeam> active = new Dictionary<ulong, ActiveBeam>();
         private readonly HashSet<ulong> ended = new HashSet<ulong>();
         private readonly Dictionary<ulong, uint> rejectedSequences = new Dictionary<ulong, uint>();
         private readonly List<ulong> scratchKeys = new List<ulong>(32);
+        private readonly Stack<PendingSlot> pendingSlotPool = new Stack<PendingSlot>(16);
+        private readonly Stack<CompatBeamVertex[]> smallVertexPool = new Stack<CompatBeamVertex[]>(16);
+        private readonly Stack<CompatBeamVertex[]> mediumVertexPool = new Stack<CompatBeamVertex[]>(8);
+        private readonly Stack<CompatBeamVertex[]> largeVertexPool = new Stack<CompatBeamVertex[]>(4);
 
         private long pendingBytes;
         private long supersededBytes;
@@ -604,8 +618,59 @@ namespace EtgMultiplayer
         internal long PendingBytesTotal { get { return pendingBytes + supersededBytes; } }
 
         internal CompatBeamMeshReceiver(ICompatBeamRenderSink renderSink)
+            : this(renderSink, null)
+        {
+        }
+
+        internal CompatBeamMeshReceiver(ICompatBeamRenderSink renderSink, Action<ulong, uint> onDirtyCallback)
         {
             sink = renderSink;
+            onDirty = onDirtyCallback;
+        }
+
+        private CompatBeamVertex[] RentVertices(int minCount)
+        {
+            if (minCount <= SmallVertexBucketSize)
+                return smallVertexPool.Count > 0 ? smallVertexPool.Pop() : new CompatBeamVertex[SmallVertexBucketSize];
+            if (minCount <= MediumVertexBucketSize)
+                return mediumVertexPool.Count > 0 ? mediumVertexPool.Pop() : new CompatBeamVertex[MediumVertexBucketSize];
+            return largeVertexPool.Count > 0 ? largeVertexPool.Pop() : new CompatBeamVertex[LargeVertexBucketSize];
+        }
+
+        private void ReturnVertices(CompatBeamVertex[] arr)
+        {
+            if (arr == null) return;
+            if (arr.Length == SmallVertexBucketSize)
+            {
+                if (smallVertexPool.Count < MaxPooledVertexArraysPerBucket) smallVertexPool.Push(arr);
+            }
+            else if (arr.Length == MediumVertexBucketSize)
+            {
+                if (mediumVertexPool.Count < MaxPooledVertexArraysPerBucket) mediumVertexPool.Push(arr);
+            }
+            else if (arr.Length == LargeVertexBucketSize)
+            {
+                if (largeVertexPool.Count < MaxPooledVertexArraysPerBucket) largeVertexPool.Push(arr);
+            }
+        }
+
+        private PendingSlot RentPendingSlot()
+        {
+            return pendingSlotPool.Count > 0 ? pendingSlotPool.Pop() : new PendingSlot();
+        }
+
+        private void ReturnPendingSlot(PendingSlot slot, bool returnVertices)
+        {
+            if (slot == null) return;
+            if (returnVertices && slot.Vertices != null) ReturnVertices(slot.Vertices);
+            slot.Vertices = null;
+            slot.ReceivedMask = 0UL;
+            slot.TotalChunks = 0;
+            slot.ReceivedCount = 0;
+            slot.PendingBytes = 0;
+            slot.PendingSince = 0f;
+            slot.LastPacket = 0f;
+            if (pendingSlotPool.Count < MaxPooledPendingSlots) pendingSlotPool.Push(slot);
         }
 
         internal static ulong MakeKey(int slot, uint id)
@@ -728,6 +793,12 @@ namespace EtgMultiplayer
                     return false;
                 }
 
+                if (totalChunks > 64)
+                {
+                    FramesRejected++;
+                    return false;
+                }
+
                 if (pSlot == null)
                 {
                     if (sSlot != null)
@@ -744,6 +815,7 @@ namespace EtgMultiplayer
                 {
                     superseded.Remove(key);
                     supersededBytes -= sSlot.PendingBytes;
+                    ReturnPendingSlot(sSlot, true);
                 }
 
                 if (pSlot != null)
@@ -754,18 +826,28 @@ namespace EtgMultiplayer
                     supersededBytes += pSlot.PendingBytes;
                 }
 
-                stored = new PendingSlot();
+                stored = RentPendingSlot();
                 stored.Header = header;
-                stored.Vertices = new CompatBeamVertex[total];
-                stored.ReceivedChunks = new bool[totalChunks];
+                stored.Vertices = RentVertices(total);
+                stored.ReceivedMask = 0UL;
+                stored.TotalChunks = totalChunks;
+                stored.ReceivedCount = 0;
                 stored.PendingBytes = frameBytes;
                 stored.PendingSince = now;
                 pending[key] = stored;
                 pendingBytes += frameBytes;
             }
 
+            if (chunkIndex < 0 || chunkIndex >= 64 || chunkIndex >= stored.TotalChunks)
+            {
+                ReleasePendingSlot(key, inSuperseded);
+                FramesRejected++;
+                return false;
+            }
+
             stored.LastPacket = now;
-            if (stored.ReceivedChunks[chunkIndex])
+            ulong chunkBit = 1UL << chunkIndex;
+            if ((stored.ReceivedMask & chunkBit) != 0UL)
             {
                 if (CompatBeamMeshCodec.SameChunkPayload(stored.Vertices, start, packet, count))
                     return true;
@@ -783,9 +865,9 @@ namespace EtgMultiplayer
                 return false;
             }
 
-            stored.ReceivedChunks[chunkIndex] = true;
+            stored.ReceivedMask |= chunkBit;
             stored.ReceivedCount++;
-            if (stored.ReceivedCount != stored.ReceivedChunks.Length) return true;
+            if (stored.ReceivedCount != stored.TotalChunks) return true;
 
             if (inSuperseded)
             {
@@ -800,6 +882,7 @@ namespace EtgMultiplayer
                 {
                     superseded.Remove(key);
                     supersededBytes -= sSlot.PendingBytes;
+                    ReturnPendingSlot(sSlot, true);
                 }
             }
 
@@ -807,6 +890,7 @@ namespace EtgMultiplayer
             if (active.TryGetValue(key, out target)
                 && unchecked((int)(stored.Header.Sequence - target.Frame.Header.Sequence)) <= 0)
             {
+                ReturnPendingSlot(stored, true);
                 StaleDrops++;
                 return true;
             }
@@ -815,6 +899,7 @@ namespace EtgMultiplayer
             {
                 if (active.Count >= CompatBeamMeshWire.MaxActiveBeams)
                 {
+                    ReturnPendingSlot(stored, true);
                     FramesRejected++;
                     return false;
                 }
@@ -822,11 +907,22 @@ namespace EtgMultiplayer
                 active[key] = target;
             }
 
+            if (target.Frame.Vertices != null) ReturnVertices(target.Frame.Vertices);
             target.Frame.Header = stored.Header;
             target.Frame.Vertices = stored.Vertices;
             target.Frame.VertexCount = stored.Header.TotalVertices;
             target.LastPacket = now;
-            if (sink != null) target.RenderHandle = sink.Apply(target.RenderHandle, target.Frame);
+            target.Generation++;
+            ReturnPendingSlot(stored, false);
+            if (onDirty != null)
+            {
+                target.Dirty = true;
+                onDirty(key, target.Generation);
+            }
+            else if (sink != null)
+            {
+                target.RenderHandle = sink.Apply(target.RenderHandle, target.Frame);
+            }
             FramesCommitted++;
             committed = true;
             return true;
@@ -841,13 +937,59 @@ namespace EtgMultiplayer
                 active[key] = target;
             }
             if (target.Frame.Vertices == null || target.Frame.Vertices.Length < count)
-                target.Frame.Vertices = new CompatBeamVertex[count];
+            {
+                if (target.Frame.Vertices != null) ReturnVertices(target.Frame.Vertices);
+                target.Frame.Vertices = RentVertices(count);
+            }
             CompatBeamMeshCodec.TryDecodeChunkVertices(packet, count, target.Frame.Vertices, 0);
             target.Frame.Header = header;
             target.Frame.VertexCount = count;
             target.LastPacket = now;
-            if (sink != null) target.RenderHandle = sink.Apply(target.RenderHandle, target.Frame);
+            target.Generation++;
+            if (onDirty != null)
+            {
+                target.Dirty = true;
+                onDirty(key, target.Generation);
+            }
+            else if (sink != null)
+            {
+                target.RenderHandle = sink.Apply(target.RenderHandle, target.Frame);
+            }
             FramesCommitted++;
+        }
+
+        internal bool ApplyDirty(ulong key, uint generation)
+        {
+            ActiveBeam beam;
+            if (!active.TryGetValue(key, out beam)) return false;
+            if (!beam.Dirty) return false;
+            beam.Dirty = false;
+            if (sink != null) beam.RenderHandle = sink.Apply(beam.RenderHandle, beam.Frame);
+            return true;
+        }
+
+        internal bool TryGetActiveFrameWithLastPacket(ulong key, out CompatBeamMeshFrame frame, out float lastPacket)
+        {
+            ActiveBeam beam;
+            if (active.TryGetValue(key, out beam))
+            {
+                frame = beam.Frame;
+                lastPacket = beam.LastPacket;
+                return true;
+            }
+            frame = null;
+            lastPacket = 0f;
+            return false;
+        }
+
+        internal void CollectActiveFrames(List<CompatBeamMeshFrame> target)
+        {
+            if (target == null || active.Count == 0) return;
+            foreach (ActiveBeam beam in active.Values)
+            {
+                if (beam != null && beam.Frame != null && beam.Frame.VertexCount > 0)
+                    target.Add(beam.Frame);
+            }
         }
 
         internal bool TryGetActiveFrame(int slot, uint id, out CompatBeamMeshFrame frame)
@@ -959,8 +1101,16 @@ namespace EtgMultiplayer
                 foreach (ulong key in active.Keys) scratchKeys.Add(key);
                 for (int i = 0; i < scratchKeys.Count; i++) DestroyActive(scratchKeys[i]);
             }
-            pending.Clear();
-            superseded.Clear();
+            if (pending.Count > 0)
+            {
+                foreach (PendingSlot slot in pending.Values) ReturnPendingSlot(slot, true);
+                pending.Clear();
+            }
+            if (superseded.Count > 0)
+            {
+                foreach (PendingSlot slot in superseded.Values) ReturnPendingSlot(slot, true);
+                superseded.Clear();
+            }
             ended.Clear();
             rejectedSequences.Clear();
             pendingBytes = 0;
@@ -975,20 +1125,30 @@ namespace EtgMultiplayer
                 if (!superseded.TryGetValue(key, out stale)) return;
                 supersededBytes -= stale.PendingBytes;
                 superseded.Remove(key);
+                ReturnPendingSlot(stale, true);
                 return;
             }
             PendingSlot current;
             if (!pending.TryGetValue(key, out current)) return;
             pendingBytes -= current.PendingBytes;
             pending.Remove(key);
+            ReturnPendingSlot(current, true);
         }
 
         private void DestroyActive(ulong key)
         {
             ActiveBeam beam;
             if (!active.TryGetValue(key, out beam)) return;
+            beam.Generation++;
+            beam.Dirty = false;
             active.Remove(key);
             if (sink != null && beam.RenderHandle != null) sink.Destroy(beam.RenderHandle);
+            beam.RenderHandle = null;
+            if (beam.Frame != null && beam.Frame.Vertices != null)
+            {
+                ReturnVertices(beam.Frame.Vertices);
+                beam.Frame.Vertices = null;
+            }
         }
 
         private void RecordRejectedSequence(ulong key, uint sequence)

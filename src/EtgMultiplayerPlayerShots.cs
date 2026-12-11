@@ -85,8 +85,48 @@ namespace EtgMultiplayer
                 count++;
             }
         }
+        private struct ShotTemplateKey : IEquatable<ShotTemplateKey>
+        {
+            public int GunId;
+            public int CollectionId;
+            public int SpriteId;
+            public string ProjName;
+
+            public bool Equals(ShotTemplateKey other)
+            {
+                return GunId == other.GunId
+                    && CollectionId == other.CollectionId
+                    && SpriteId == other.SpriteId
+                    && string.Equals(ProjName, other.ProjName, StringComparison.Ordinal);
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is ShotTemplateKey && Equals((ShotTemplateKey)obj);
+            }
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int h = 17;
+                    h = h * 31 + GunId;
+                    h = h * 31 + CollectionId;
+                    h = h * 31 + SpriteId;
+                    h = h * 31 + (ProjName != null ? StringComparer.Ordinal.GetHashCode(ProjName) : 0);
+                    return h;
+                }
+            }
+        }
+
+        private const float UnresolvedShotNegativeCacheTtlSeconds = 8.0f;
+        private const int MaxUnresolvedShotNegativeCacheEntries = 512;
+        private const int MaxPlayerShotTemplatesEntries = 2048;
         private readonly Dictionary<uint, float> pendingPlayerShotEnds = new Dictionary<uint, float>();
-        private readonly Dictionary<string, NetworkProjectile> playerShotTemplates = new Dictionary<string, NetworkProjectile>();
+        private readonly Dictionary<ShotTemplateKey, NetworkProjectile> playerShotTemplates =
+            new Dictionary<ShotTemplateKey, NetworkProjectile>(256);
+        private readonly Dictionary<ShotTemplateKey, float> unresolvedPlayerShotKeys =
+            new Dictionary<ShotTemplateKey, float>(64);
         private readonly HashSet<string> unknownPlayerShots = new HashSet<string>();
         // Ground-drop cosmetics for teammates: the native casing is spawned by
         // the shooter's own gun, so no other process ever sees it.  Rather than
@@ -576,6 +616,12 @@ namespace EtgMultiplayer
 
         private NetworkProjectile DescribePlayerShot(Projectile projectile)
         {
+            if (projectile == null) return null;
+            // Batch 2 (#12): first-frame uninitialized sprite guard — never write negative cache
+            // when the sprite or its collection is not ready yet.
+            tk2dBaseSprite projSprite = PlayerShotSprite(projectile);
+            if (projSprite == null || projSprite.Collection == null) return null;
+
             // A visual template hint is useful even for an item-spawned shot. It is
             // not proof that the remote shadow gun will fire this projectile.
             int sourceId = PlayerShotSourceId(projectile);
@@ -585,12 +631,26 @@ namespace EtgMultiplayer
                 BeamController beam = projectile.GetComponent<BeamController>();
                 gun = beam != null && beam.Gun != null ? beam.Gun : projectile.PossibleSourceGun;
             }
-            if (gun == null) gun = GameManager.Instance.PrimaryPlayer.CurrentGun;
-            tk2dBaseSprite projSprite = PlayerShotSprite(projectile);
-            string colName = projSprite != null && projSprite.Collection != null ? projSprite.Collection.name : "-";
-            string key = (gun != null ? gun.PickupObjectId.ToString() : "-") + ":" + projectile.name + ":" + colName;
+            if (gun == null && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null)
+                gun = GameManager.Instance.PrimaryPlayer.CurrentGun;
+
+            ShotTemplateKey key = default(ShotTemplateKey);
+            key.GunId = gun != null ? gun.PickupObjectId : -1;
+            key.CollectionId = projSprite.Collection.GetInstanceID();
+            key.SpriteId = projSprite.spriteId;
+            key.ProjName = projectile.name;
+
             NetworkProjectile description;
             if (playerShotTemplates.TryGetValue(key, out description)) return description;
+
+            float now = Time.unscaledTime;
+            float failedAt;
+            if (unresolvedPlayerShotKeys.TryGetValue(key, out failedAt))
+            {
+                if (now - failedAt < UnresolvedShotNegativeCacheTtlSeconds) return null;
+                unresolvedPlayerShotKeys.Remove(key);
+            }
+
             for (int matchMode = 0; matchMode < 3 && description == null; matchMode++)
             {
                 description = DescribeGunShot(gun, projectile, matchMode);
@@ -602,9 +662,24 @@ namespace EtgMultiplayer
                         if (description != null) break;
                     }
             }
-            if (description != null) playerShotTemplates[key] = description;
-            else if (unknownPlayerShots.Count < 30 && unknownPlayerShots.Add(key))
-                LogBoth("Teammate projectile asset unresolved: " + key);
+            if (description != null)
+            {
+                if (playerShotTemplates.Count >= MaxPlayerShotTemplatesEntries)
+                    playerShotTemplates.Clear();
+                playerShotTemplates[key] = description;
+            }
+            else
+            {
+                if (unresolvedPlayerShotKeys.Count >= MaxUnresolvedShotNegativeCacheEntries)
+                    unresolvedPlayerShotKeys.Clear();
+                unresolvedPlayerShotKeys[key] = now;
+                if (unknownPlayerShots.Count < 30)
+                {
+                    string logKey = (gun != null ? gun.PickupObjectId.ToString() : "-") + ":" + projectile.name + ":" + projSprite.Collection.name;
+                    if (unknownPlayerShots.Add(logKey))
+                        LogBoth("Teammate projectile asset unresolved: " + logKey);
+                }
+            }
             return description;
         }
 
@@ -2013,6 +2088,8 @@ namespace EtgMultiplayer
             ClearAllEndedTeammateShots();
             pendingPlayerShotEnds.Clear();
             loggedEndedLatchIds.Clear();
+            playerShotTemplates.Clear();
+            unresolvedPlayerShotKeys.Clear();
             shotDropLogSuppressed = 0;
             shotEndArrivalLogs = 0;   // 第 26 轮：`[shots-end]` 读数预算随会话清理复位。
             teammateTrailZoneLogs = 0;   // #280：日志预算随会话复位；累计计数与 truncated 保留。
