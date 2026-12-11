@@ -1190,7 +1190,18 @@ namespace EtgMultiplayer
             }
             if (peer.recoveryRequired)
             {
-                if (!GunSoulPeerWorldRecoveryReady(peer)) return;
+                if (!peer.hostResumeRequired && !GunSoulPeerWorldRecoveryReady(peer))
+                {
+                    recoveryHandshakeRejectReason = "gunsoul-world-recovery";
+                    recoveryHandshakeRejectTimer -= Time.unscaledDeltaTime;
+                    if (recoveryHandshakeRejectTimer <= 0f)
+                    {
+                        recoveryHandshakeRejectTimer = 2f;
+                        LogBoth("HOST-RESUME-DIAG handshake refused reason=" + recoveryHandshakeRejectReason
+                            + " from=" + source + " identity=" + process.ToString("N"));
+                    }
+                    return;
+                }
                 peer.recoveryRequired = false;
                 foreach (PickupOutcome outcome in pickupOutcomes.Values) outcome.acknowledged.Remove(peer.participantId);
             }

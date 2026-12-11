@@ -55,6 +55,7 @@ namespace EtgMultiplayer
         private readonly DeferredRewardLedger pitSweepCarryoverLedger = new DeferredRewardLedger(64);
         private readonly List<IntVector2> pitBfsQueue = new List<IntVector2>(64);
         private readonly HashSet<int> pitBfsVisited = new HashSet<int>();
+        private readonly HashSet<int> ratCollapseRelocatedRooms = new HashSet<int>();
 
         private sealed class PitSweepCarryoverPayload
         {
@@ -156,6 +157,7 @@ namespace EtgMultiplayer
             }
             pitFlightLastHoverAt.Clear();
             localClaimedPickupNetIds.Clear();
+            ratCollapseRelocatedRooms.Clear();
             floorLootSummaryDirty = true;
             if (activateReport && pendingFloorSweepReport.totalItems > 0)
             {
@@ -583,6 +585,115 @@ namespace EtgMultiplayer
                 + " sweptHost=" + sweptHost + " sweptRemote=" + sweptRemote
                 + " carryover=" + carryover + " coins=" + coinsSwept
                 + " punchoutFlushed=" + punchoutFlushed + " skipped=" + skipped);
+        }
+
+        // 老鼠 Boss 房同层地面塌陷（1→2 阶段、2→3 阶段）未捡掉落重投到下层房间地面。
+        // 不跨楼层清扫，只在地面突然塌陷的非加载跳转时触发。
+        private void RelocateRatPhaseCollapseLoot(RoomHandler srcRoom, RoomHandler dstRoom, string phaseTag)
+        {
+            if (IsClient || !hosting || !sessionStarted || srcRoom == null || dstRoom == null) return;
+            if (srcRoom.area == null || dstRoom.area == null) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+
+            int srcRoomKey = NetworkRoomKey(srcRoom.area.basePosition);
+            if (!ratCollapseRelocatedRooms.Add(srcRoomKey)) return;
+
+            IntVector2 bestCell = dstRoom.GetBestRewardLocation(IntVector2.One);
+            Vector2 dropPos = bestCell != IntVector2.Zero ? bestCell.ToCenterVector2() : dstRoom.area.UnitCenter;
+
+            int relocated = 0;
+            int punchoutFlushed = 0;
+            int skipped = 0;
+
+            scratchSweepPickups.Clear();
+            scratchPunchoutRewardIds.Clear();
+            floorSweepSilentDepth++;
+            try
+            {
+                if (phaseTag == "rat-phase2-to-3")
+                {
+                    int pendingRewards = FlushPendingParallelPunchoutLedgerForPitSweep(hostFloorCounter, scratchPunchoutRewardIds);
+                    for (int i = 0; i < pendingRewards && i < scratchPunchoutRewardIds.Count; i++)
+                    {
+                        PickupObject prefab = PickupObjectDatabase.GetById(scratchPunchoutRewardIds[i]);
+                        if (prefab == null) { skipped++; continue; }
+                        int idx = relocated + punchoutFlushed;
+                        float angle = idx * 0.85f;
+                        float radius = idx == 0 ? 0f : 0.75f + 0.18f * (idx % 4);
+                        Vector2 targetPos = dropPos + new Vector2(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius);
+                        try
+                        {
+                            PickupState state = CapturePickupState(prefab);
+                            NetPickup spawned = state != null
+                                ? CreateOwnedSharedPickup(nextPickupNetId++, state.CopyForAcquisition(), targetPos, Guid.Empty)
+                                : null;
+                            if (spawned != null)
+                            {
+                                PublishPickupDefinition(spawned);
+                                punchoutFlushed++;
+                            }
+                            else
+                            {
+                                LootEngine.SpawnItem(prefab.gameObject, targetPos, Vector2.zero, 0f, false, true, false);
+                                punchoutFlushed++;
+                            }
+                        }
+                        catch (Exception) { skipped++; }
+                    }
+                }
+
+                foreach (KeyValuePair<int, NetPickup> kv in netPickupsById)
+                {
+                    NetPickup entry = kv.Value;
+                    if (IsPickupExcludedFromSweep(entry)) continue;
+                    if (entry.pickup == null || entry.pickup.transform == null) continue;
+                    Vector2 pos = entry.pickup.transform.position;
+                    RoomHandler pickupRoom = gm.Dungeon.data.GetAbsoluteRoomFromPosition(
+                        pos.ToIntVector2(VectorConversions.Floor));
+                    if (!ReferenceEquals(pickupRoom, srcRoom)) continue;
+                    scratchSweepPickups.Add(entry);
+                }
+
+                for (int i = 0; i < scratchSweepPickups.Count; i++)
+                {
+                    NetPickup entry = scratchSweepPickups[i];
+                    if (entry == null || entry.claimed || entry.pickup == null || entry.state == null) continue;
+                    PickupState redropState = entry.state.CopyForAcquisition();
+                    Guid redropOwner = entry.owner;
+                    int idx = relocated + punchoutFlushed;
+                    float angle = idx * 0.85f;
+                    float radius = idx == 0 ? 0f : 0.75f + 0.18f * (idx % 4);
+                    Vector2 targetPos = dropPos + new Vector2(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius);
+                    try
+                    {
+                        CommitHostPickup(entry, 255);
+                        NetPickup spawned = CreateOwnedSharedPickup(nextPickupNetId++, redropState, targetPos, redropOwner);
+                        if (spawned != null)
+                        {
+                            PublishPickupDefinition(spawned);
+                            relocated++;
+                        }
+                        else
+                        {
+                            skipped++;
+                        }
+                    }
+                    catch (Exception) { skipped++; }
+                }
+            }
+            finally
+            {
+                if (floorSweepSilentDepth > 0) floorSweepSilentDepth--;
+                scratchSweepPickups.Clear();
+                scratchPunchoutRewardIds.Clear();
+            }
+
+            if (relocated > 0 || punchoutFlushed > 0 || skipped > 0)
+            {
+                LogBoth("RAT-COLLAPSE-REDROP phase=" + phaseTag + " floor=" + hostFloorCounter
+                    + " relocated=" + relocated + " punchout=" + punchoutFlushed + " skipped=" + skipped);
+            }
         }
 
         private bool IsPickupExcludedFromSweep(NetPickup entry)
