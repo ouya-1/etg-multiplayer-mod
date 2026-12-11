@@ -18,6 +18,12 @@ namespace EtgMultiplayer
         private static readonly Type downwellShadowType = typeof(AfterImageTrailController).GetNestedType("Shadow", BindingFlags.NonPublic);
         private static readonly FieldInfo downwellSpriteField = AccessTools.Field(downwellShadowType, "sprite");
         private static readonly FieldInfo downwellTimerField = AccessTools.Field(downwellShadowType, "timer");
+        private static readonly Type downwellLinkedListType = downwellActiveField != null ? downwellActiveField.FieldType : null;
+        private static readonly PropertyInfo downwellListFirstProp = downwellLinkedListType != null ? downwellLinkedListType.GetProperty("First") : null;
+        private static readonly PropertyInfo downwellListLastProp = downwellLinkedListType != null ? downwellLinkedListType.GetProperty("Last") : null;
+        private static readonly PropertyInfo downwellNodeNextProp = downwellListFirstProp != null ? downwellListFirstProp.PropertyType.GetProperty("Next") : null;
+        private static readonly PropertyInfo downwellNodeValueProp = downwellListFirstProp != null ? downwellListFirstProp.PropertyType.GetProperty("Value") : null;
+        private readonly List<object> downwellDestroyedScratch = new List<object>(8);
 
         private sealed class DownwellSource
         {
@@ -85,21 +91,52 @@ namespace EtgMultiplayer
                 Owner = player, Controller = controller, Lifetime = controller.shadowLifetime });
         }
 
+        private static object GetLastLinkedListShadow(object list)
+        {
+            if (list == null) return null;
+            if (downwellListLastProp != null && downwellNodeValueProp != null)
+            {
+                object lastNode = downwellListLastProp.GetValue(list, null);
+                return lastNode != null ? downwellNodeValueProp.GetValue(lastNode, null) : null;
+            }
+            object last = null;
+            foreach (object shadow in (IEnumerable)list) last = shadow;
+            return last;
+        }
+
+        private void MarkDownwellLinkedListShadows(DownwellSource source, object list, bool active)
+        {
+            if (list == null) return;
+            if (downwellListFirstProp != null && downwellNodeNextProp != null && downwellNodeValueProp != null)
+            {
+                object node = downwellListFirstProp.GetValue(list, null);
+                while (node != null)
+                {
+                    object native = downwellNodeValueProp.GetValue(node, null);
+                    if (native != null) TrackPlayerDownwellShadow(source, native).Active = active;
+                    node = downwellNodeNextProp.GetValue(node, null);
+                }
+                return;
+            }
+            foreach (object native in (IEnumerable)list)
+                TrackPlayerDownwellShadow(source, native).Active = active;
+        }
+
         public static void PlayerDownwellAfterImageSpawnPrefix(AfterImageTrailController __instance, out object __state)
         {
             __state = null;
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.downwellSources.ContainsKey(__instance)) return;
-            foreach (object shadow in (IEnumerable)downwellActiveField.GetValue(__instance)) __state = shadow;
+            if (plugin == null || plugin.downwellSources.Count == 0 || !plugin.downwellSources.ContainsKey(__instance)) return;
+            __state = GetLastLinkedListShadow(downwellActiveField.GetValue(__instance));
         }
 
         public static void PlayerDownwellAfterImageSpawnPostfix(AfterImageTrailController __instance, object __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.downwellSources.Count == 0) return;
             DownwellSource source;
-            if (plugin == null || !plugin.downwellSources.TryGetValue(__instance, out source)) return;
-            object last = null;
-            foreach (object shadow in (IEnumerable)downwellActiveField.GetValue(__instance)) last = shadow;
+            if (!plugin.downwellSources.TryGetValue(__instance, out source)) return;
+            object last = GetLastLinkedListShadow(downwellActiveField.GetValue(__instance));
             if (last == null || ReferenceEquals(last, __state)) return;
             DownwellShadow captured;
             if (source.Shadows.TryGetValue(last, out captured)) captured.Generation++;
@@ -125,15 +162,17 @@ namespace EtgMultiplayer
         public static void PlayerDownwellAfterImageLatePostfix(AfterImageTrailController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.downwellSources.Count == 0) return;
             DownwellSource source;
-            if (plugin != null && plugin.downwellSources.TryGetValue(__instance, out source)) plugin.SamplePlayerDownwellAfterImage(source);
+            if (plugin.downwellSources.TryGetValue(__instance, out source)) plugin.SamplePlayerDownwellAfterImage(source);
         }
 
         public static void PlayerDownwellAfterImageDestroyPostfix(AfterImageTrailController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.downwellSources.Count == 0) return;
             DownwellSource source;
-            if (plugin == null || !plugin.downwellSources.TryGetValue(__instance, out source)) return;
+            if (!plugin.downwellSources.TryGetValue(__instance, out source)) return;
             source.Ended = true;
             plugin.SamplePlayerDownwellAfterImage(source);
         }
@@ -145,13 +184,11 @@ namespace EtgMultiplayer
             {
                 source.Lifetime = source.Controller.shadowLifetime;
                 foreach (DownwellShadow shadow in source.Shadows.Values) shadow.Active = false;
-                foreach (object native in (IEnumerable)downwellActiveField.GetValue(source.Controller))
-                    TrackPlayerDownwellShadow(source, native).Active = true;
-                foreach (object native in (IEnumerable)downwellInactiveField.GetValue(source.Controller))
-                    TrackPlayerDownwellShadow(source, native).Active = false;
+                MarkDownwellLinkedListShadows(source, downwellActiveField.GetValue(source.Controller), true);
+                MarkDownwellLinkedListShadows(source, downwellInactiveField.GetValue(source.Controller), false);
             }
             if (!sessionStarted || !LocalVitalsReady()) return;
-            List<object> destroyed = null;
+            downwellDestroyedScratch.Clear();
             foreach (var pair in source.Shadows)
             {
                 DownwellShadow shadow = pair.Value;
@@ -164,10 +201,7 @@ namespace EtgMultiplayer
                         SendPlayerDownwellAfterImage(source, shadow, terminal.Flags, true, terminal);
                     }
                     if (!controllerAlive)
-                    {
-                        if (destroyed == null) destroyed = new List<object>();
-                        destroyed.Add(pair.Key);
-                    }
+                        downwellDestroyedScratch.Add(pair.Key);
                     continue;
                 }
                 ushort flags = CurrentDownwellFlags(source, shadow);
@@ -177,7 +211,8 @@ namespace EtgMultiplayer
                 if (lifecycle || activeDue || now >= shadow.NextRestatement)
                     SendPlayerDownwellAfterImage(source, shadow, flags, lifecycle);
             }
-            if (destroyed != null) foreach (object native in destroyed) source.Shadows.Remove(native);
+            for (int i = 0; i < downwellDestroyedScratch.Count; i++)
+                source.Shadows.Remove(downwellDestroyedScratch[i]);
         }
 
         private static ushort CurrentDownwellFlags(DownwellSource source, DownwellShadow shadow)

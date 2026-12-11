@@ -52,6 +52,9 @@ namespace EtgMultiplayer
         private static Gun[] stockShadowGuns;
         // An in-flight shot can outlive the held Unity object (for example, on gun destruction).
         private readonly Dictionary<Projectile, int> firedShotSources = new Dictionary<Projectile, int>(256);
+        // Batch 2 (#12/#10): per-instance forced 0x79 beam relay set for duct-tape secondary beams,
+        // external modules, and synergy/free-fire derived sub-beams that ShadowPlayerGuns cannot draw.
+        private readonly HashSet<Projectile> forcedMeshRelayBeams = new HashSet<Projectile>();
 
         // Observe the native getter's *cold* bundle load, before it returns the mutable
         // list to content adapters. If some plugin loaded it before us there is no trusted
@@ -123,8 +126,11 @@ namespace EtgMultiplayer
             PlayerController player = gun.CurrentOwner as PlayerController;
             if (player != null && player == GameManager.Instance.PrimaryPlayer)
             {
+                Projectile lastProj = gun.LastProjectile;
                 int source = module.IsDuctTapeModule || module.isExternalAddedModule ? -1 : gun.PickupObjectId;
-                plugin.firedShotSources[gun.LastProjectile] = source;
+                plugin.firedShotSources[lastProj] = source;
+                if (source < 0 && lastProj != null && lastProj.GetComponent<BeamController>() != null)
+                    plugin.forcedMeshRelayBeams.Add(lastProj);
                 // A setter in the native volley is evidence of a discharge, not a held trigger.
                 if (source < 0 || plugin.pickupWireMap == null || plugin.pickupWireMap.ShadowGun(source) == null
                     || (module.shootStyle != ProjectileModule.ShootStyle.SemiAutomatic
@@ -138,7 +144,37 @@ namespace EtgMultiplayer
 
         public static void ForgetFiredShot(Projectile __instance)
         {
-            if (Instance != null) Instance.firedShotSources.Remove(__instance);
+            if (Instance != null)
+            {
+                Instance.firedShotSources.Remove(__instance);
+                Instance.forcedMeshRelayBeams.Remove(__instance);
+            }
+        }
+
+        // Batch 2 (#12/#10): propagate source gun ownership to derived beams without blindly
+        // marking synergy/free-fire sub-beams as shadow-eligible (which would make them invisible).
+        private void InheritDerivedBeamSource(BeamController parent, BeamController child, bool isSynergyOrFreeFire)
+        {
+            if (child == null || child.projectile == null) return;
+            Projectile childProj = child.projectile;
+            if (isSynergyOrFreeFire || parent == null || parent.projectile == null
+                || forcedMeshRelayBeams.Contains(parent.projectile))
+            {
+                forcedMeshRelayBeams.Add(childProj);
+                firedShotSources[childProj] = -1;
+                return;
+            }
+            int parentSource = PlayerShotSourceId(parent.projectile);
+            if (parentSource >= 0 && pickupWireMap != null && pickupWireMap.ShadowGun(parentSource) != null)
+            {
+                firedShotSources[childProj] = parentSource;
+                forcedMeshRelayBeams.Remove(childProj);
+            }
+            else
+            {
+                forcedMeshRelayBeams.Add(childProj);
+                firedShotSources[childProj] = -1;
+            }
         }
 
         private int PlayerShotSourceId(Projectile projectile)
@@ -150,6 +186,7 @@ namespace EtgMultiplayer
         private bool ShadowDrawsPlayerShot(PlayerController player, Projectile projectile)
         {
             return ShadowPlayerGunsEnabled && player != null && !(player is PlayerSpaceshipController)
+                && projectile != null && !forcedMeshRelayBeams.Contains(projectile)
                 && pickupWireMap != null && pickupWireMap.ShadowGun(PlayerShotSourceId(projectile)) != null
                 && !ShadowShotRequiresAuthoritativeRelay(projectile);
         }

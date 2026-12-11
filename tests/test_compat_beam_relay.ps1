@@ -43,7 +43,7 @@ $meshMembers = @(
     'pendingPlayerMeshes','teammateMeshes','endedPlayerMeshes','pendingPlayerMeshEnds',
     'unresolvedPlayerMeshes','scratchTrailSnapshot','scratchMeshSnapshot','scratchMeshEndSnapshot',
     'scratchMeshEndIds','scratchPendingMeshSnapshot','scratchSupersededMeshSnapshot',
-    'scratchTeammateMeshSnapshot','meshQueuedSendBytes','meshServiceCursor','nextPlayerMeshId','playerMeshSequence',
+    'scratchTeammateMeshSnapshot','meshQueuedSendBytes','meshTier0Cursor','meshTier1Cursor','nextPlayerMeshId','playerMeshSequence',
     'playerMeshTimer','playerMeshFramesReceived','playerMeshBytesSent',
     'PlayerMeshFrame','LocalPlayerMesh','RemotePlayerMesh','PlayerTrailSource',
     'MeshFloatBits','WriteMeshShort','WriteMeshUInt32','WriteMeshSingle','IsCompletePlayerMesh','ResolvePlayerMeshSprite','ValidQuadPattern','ReadQuadPattern',
@@ -61,9 +61,40 @@ if ($playerMeshes.Contains('playerMeshIndices')) { $meshMembers += 'playerMeshIn
 if ($usePacketSlice) { $meshMembers += 'IsCompletePlayerMeshSlice' }
 if (-not $isBaseline) {
     $meshMembers += @(
-        'genericBeamEncodeScratch','genericBeamReceiver','ResolveLocalBeamGunId',
+        'genericBeamEncodeScratch','genericBeamReceiver','ResolveLocalBeamGunId','ResolveLocalBeamGunIdTracked',
         'GenericBeamVisualHandle','UnityGenericBeamRenderSink','EnsureGenericBeamReceiver',
-        'HandleGenericBeamMesh'
+        'HandleGenericBeamMesh','TrackedLocalBeam','PlayerMeshHeaderLite','DirtyMeshToken',
+        'BeamMaterialKey','GenericBeamAtlasEntry',
+        'PersistentBeamMeshStaleSeconds','TransientNonBeamMeshStaleSeconds','MeshExpirySweepIntervalSeconds',
+        'LocalBeamDiffCheckIntervalSeconds','MeshSendHardBudgetMs','MeshReceiveDirtyHardBudgetMs',
+        'MaxPooledPacketBuffersPerSize','MaxPooledMeshFrames','MaxPooledRemoteVisuals',
+        'propEmissivePower','propBlackBullet','propEmissiveColorPower','propOverrideColor','propTintColor','propMainTex',
+        'meshShaderPropsInitialized','cachedCutoutBeamShader','cachedEmissiveBeamShader','cachedDefaultSpriteBeamShader',
+        'cachedWhite4x4Texture','cachedWhiteDefaultMaterial',
+        'uploadMeshVerts','uploadMeshUvs','uploadMeshColors','uploadMeshNormals','uploadMeshIndices',
+        'sharedPatternIndicesCache','sharedBackNormals',
+        'localBeamRegistry','localBeamPruneScratch','meshPacketBufferPool','playerMeshFramePool',
+        'meshVec3PoolSmall','meshVec3PoolMed','meshVec3PoolLarge',
+        'meshVec2PoolSmall','meshVec2PoolMed','meshVec2PoolLarge',
+        'meshColPoolSmall','meshColPoolMed','meshColPoolLarge',
+        'sharedBeamMaterialPool','remoteBeamVisualPool','dirtyRemoteMeshQueue',
+        'dirtyStandardMeshKeys','dirtyGenericMeshKeys','genericBeamAtlasCache',
+        'globalBeamAtlasPrefabs','globalBeamAtlasIndexBuilt',
+        'cachedChainLightningVfxSprite','cachedChainLightningVfxScanned',
+        'cachedElectricDispersalPrefab','cachedElectricDispersalScanned',
+        'remoteDispersalEmitter','localBeamDiffCheckAt','meshExpiryTimer','remoteMeshGenerationCounter',
+        'EnsureMeshShaderProps','GetCachedCutoutBeamShader','GetCachedEmissiveBeamShader',
+        'GetCachedDefaultSpriteShader','GetCachedWhiteDefaultMaterial','GetOrCreateSharedBeamMaterial',
+        'GetSharedPatternIndices','UploadMeshZeroGc','RentPacketBuffer','ReturnPacketBuffer','ReturnSendQueueBuffers',
+        'RentFrameVertexArrays','ReturnFrameVertexArrays','RentPlayerMeshFrame','ReturnPlayerMeshFrame',
+        'DiscoverLocalPlayerMeshesFromRegistry','CaptureLocalPlayerMeshInternal',
+        'SamePlayerMeshAssetHeader','SameMeshPayloadHeader',
+        'SpriteDefMatchesFrameUv','TryExtractAtlasFromProjectile','EnsureGlobalBeamAtlasIndex',
+        'CollectBeamPrefabsFromModule','ResolveGenericBeamAtlas','ResolveGenericBeamProjectileForDispersal',
+        'OnGenericBeamDirty','RentRemotePlayerMesh','RecycleOrDestroyPlayerMeshVisual',
+        'ModifyProjChainLinkVfxField','LocalBasicBeamSpriteField','LocalRaidenBeamSpriteField','LocalReverseBeamSpriteField',
+        'ResolveDefaultChainLightningVfxSprite','GunContainsSpriteCollection',
+        'RegisterLocalBeamImmediate','ResolveBeamMainSprite'
     )
 }
 
@@ -72,13 +103,15 @@ $members = @(
     Get-Members 'EtgMultiplayerWeapons.cs' ($(if ($isBaseline) { @('NoRemoteGun','ToWireGunId','FromWireGunId','ResolveWireGun','PhaseFire','PhaseCharge','PhaseSlash','PhaseThrownOut','RemoteSecondarySample','RemoteWeaponDescriptor') } else { @('NoRemoteGun','ToWireGunId','FromWireGunId','ResolveWireGun','PhaseIdle','PhaseFire','PhaseCharge','PhaseSlash','PhaseThrownOut','RemoteSecondarySample','RemoteWeaponDescriptor','ShadowShotBit','ShadowShotPulse','primaryShot') }))
     Get-Members 'EtgMultiplayerShadowPlayer.cs' @(
         'ShadowPlayerGunsEnabled','shadowPlayerSet','shadowProjectiles','shadowBeams',
+        'shadowBeamSourceGunIds','BasicBeamReflectedBeamField','GunClearBeamsMethod','shadowDestroyBeamScratch','shadowDestroyBeamVisited',
         'shadowProjectilesCreated','shadowBeamsCreated','shadowEffectFrames','shadowActionDepth',
         'shadowEffectDepth','ShadowPeerRig','shadowPeers',
         'IsShadowPlayer','IsShadowProjectile','IsShadowBeam',
+        'ForceDestroyShadowBeamRecursive','ForceDestroyShadowGunBeams',
         'ShadowBeamEffectEnter','ShadowBeamEffectExit','TickShadowPlayer','EquipShadowGun'
     )
     Get-Members 'EtgMultiplayerProjectiles.cs' @('ProjectileMatches')
-    Get-Members 'EtgMultiplayerPlayerShots.cs' @('PlayerShotSprite','DescribePlayerShot','DescribeGunShot','PlayerShotFrameMatches','TryGunShotModule','GunShotProjectileAt','ResolvePlayerShotPrefab','PlayerShotKey')
+    Get-Members 'EtgMultiplayerPlayerShots.cs' @('ShotTemplateKey','UnresolvedShotNegativeCacheTtlSeconds','MaxPlayerShotTemplatesEntries','MaxUnresolvedShotNegativeCacheEntries','unresolvedPlayerShotKeys','PlayerShotSprite','DescribePlayerShot','DescribeGunShot','PlayerShotFrameMatches','TryGunShotModule','GunShotProjectileAt','ResolvePlayerShotPrefab','PlayerShotKey')
     Get-Members 'EtgMultiplayerPlayerMeshes.cs' $meshMembers
 )
 

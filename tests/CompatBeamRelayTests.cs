@@ -73,9 +73,14 @@ namespace UnityEngine
         }
     }
 
+    [Flags]
+    public enum HideFlags { None = 0, DontSave = 52 }
+
     public class Object
     {
         public string name;
+        public HideFlags hideFlags;
+        public int GetInstanceID() { return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this); }
         public static readonly List<Gun> Clones = new List<Gun>();
         public static readonly List<GameObject> DestroyedObjects = new List<GameObject>();
         public static GameObject Instantiate(GameObject prefab)
@@ -105,19 +110,50 @@ namespace UnityEngine
         public Vector3 TransformPoint(Vector3 local) { return new Vector3(position.x + local.x, position.y + local.y, position.z + local.z); }
     }
 
+    public struct Bounds
+    {
+        public Vector3 center;
+        public Vector3 size;
+        public Bounds(Vector3 c, Vector3 s) { center = c; size = s; }
+    }
+
+    public enum TextureFormat { RGBA32 }
+
+    public class Texture : Object { }
+
+    public class Texture2D : Texture
+    {
+        public Texture2D(int w, int h, TextureFormat fmt, bool mip) { }
+        public void SetPixels32(Color32[] pixels) { }
+        public void Apply(bool updateMipmaps, bool makeNoLongerReadable) { }
+    }
+
     public class Shader : Object
     {
         public static Shader Find(string n) { return new Shader { name = n }; }
+        public static int PropertyToID(string name) { return name != null ? name.GetHashCode() : 0; }
+    }
+
+    public class MaterialPropertyBlock
+    {
+        public readonly Dictionary<int, float> Floats = new Dictionary<int, float>();
+        public readonly Dictionary<int, Color32> Colors = new Dictionary<int, Color32>();
+        public void Clear() { Floats.Clear(); Colors.Clear(); }
+        public void SetFloat(int id, float v) { Floats[id] = v; }
+        public void SetColor(int id, Color32 c) { Colors[id] = c; }
     }
 
     public class Material : Object
     {
         public Shader shader;
+        public Texture mainTexture;
         public readonly Dictionary<string, float> Floats = new Dictionary<string, float>();
         public readonly Dictionary<string, Color32> Colors = new Dictionary<string, Color32>();
         public Material(Shader s) { shader = s; }
-        public Material(Material m) { shader = m != null ? m.shader : null; }
+        public Material(Material m) { shader = m != null ? m.shader : null; mainTexture = m != null ? m.mainTexture : null; }
         public bool HasProperty(string p) { return true; }
+        public bool HasProperty(int id) { return true; }
+        public void EnableKeyword(string k) { }
         public void SetFloat(string p, float v) { Floats[p] = v; }
         public void SetColor(string p, Color32 c) { Colors[p] = c; }
         public float GetFloat(string p) { float v; return Floats.TryGetValue(p, out v) ? v : 0f; }
@@ -132,10 +168,17 @@ namespace UnityEngine
         public Color32[] colors32 = new Color32[4];
         public Vector3[] normals = new Vector3[4];
         public int[] triangles = new int[] { 0, 1, 2, 0, 2, 3 };
+        public Bounds bounds;
         public int vertexCount { get { return vertices != null ? vertices.Length : 0; } }
         public int subMeshCount = 1;
         public void MarkDynamic() { }
-        public void Clear() { }
+        public void Clear() { vertices = new Vector3[0]; triangles = new int[0]; }
+        public void Clear(bool keepVertexLayout) { Clear(); }
+        public void SetVertices(List<Vector3> v) { vertices = v.ToArray(); }
+        public void SetUVs(int channel, List<Vector2> u) { uv = u.ToArray(); }
+        public void SetColors(List<Color32> c) { colors32 = c.ToArray(); }
+        public void SetNormals(List<Vector3> n) { normals = n.ToArray(); }
+        public void SetTriangles(List<int> t, int submesh, bool calculateBounds) { triangles = t.ToArray(); }
         public void RecalculateBounds() { }
     }
 
@@ -156,6 +199,13 @@ namespace UnityEngine
         public string sortingLayerName = "Default";
         public int sortingOrder;
         public Material sharedMaterial;
+        public MaterialPropertyBlock lastPropBlock;
+        public void SetPropertyBlock(MaterialPropertyBlock block) { lastPropBlock = block; }
+    }
+
+    public class TrailRenderer : Renderer
+    {
+        public void Clear() { }
     }
 
     public class MeshRenderer : Renderer { }
@@ -208,6 +258,8 @@ namespace UnityEngine
         public static int FloorToInt(float n) { return (int)Math.Floor(n); }
         public static int RoundToInt(float n) { return (int)Math.Round(n); }
         public static float Abs(float n) { return Math.Abs(n); }
+        public static float Max(float a, float b) { return a > b ? a : b; }
+        public static float Min(float a, float b) { return a < b ? a : b; }
     }
 }
 
@@ -236,10 +288,14 @@ public class GameManager
     public Dungeon Dungeon;
 }
 
-public class tk2dSpriteDefinition { public Material material = new Material(new Shader { name = "Sprites/Default" }); }
-public class tk2dSpriteCollectionData
+public class tk2dSpriteDefinition
 {
-    public string name = "fixture-collection";
+    public Material material = new Material(new Shader { name = "Sprites/Default" });
+    public Vector2[] uvs;
+}
+public class tk2dSpriteCollectionData : UnityEngine.Object
+{
+    public tk2dSpriteCollectionData() { name = "fixture-collection"; }
     public tk2dSpriteDefinition[] spriteDefinitions = new tk2dSpriteDefinition[] { new tk2dSpriteDefinition() };
 }
 public class tk2dBaseSprite
@@ -274,18 +330,45 @@ public class ChainLightningModifier
     public GameObject LinkVFXPrefab;
 }
 
-public class BeamController : UnityEngine.Object
+public class AfterImageTrailController : Component
+{
+    public bool enabled = true;
+    public bool spawnShadows;
+}
+
+public class ModifyProjectileSynergyProcessor : Component
+{
+    public GameObject ChainLinkVFX;
+}
+
+public class FireSubBeamSynergyProcessor : Component
+{
+    public Projectile SubBeamProjectile;
+}
+
+public class ComplexProjectileModifier : PassiveItem
+{
+    public GameObject ChainLightningVFX;
+}
+
+public class BeamController : Component
 {
     public Gun Gun;
     public GameActor Owner;
+    public Projectile projectile;
     public static int NativeControllerCreated;
     public static int FrameUpdateInvocations;
     public BeamController() { NativeControllerCreated++; }
+    public virtual void DestroyBeam() { }
+    public T GetComponent<T>() where T : class { return gameObject != null ? gameObject.GetComponent<T>() : null; }
 }
 public class BasicBeamController : BeamController
 {
     public void FrameUpdate() { FrameUpdateInvocations++; }
 }
+public class RaidenBeamController : BeamController { }
+public class ReverseBeamController : BeamController { }
+public class ModuleShootData { public BeamController beam; }
 
 public class Projectile
 {
@@ -319,12 +402,12 @@ public class Projectile
 public class ProjectileModule
 {
     public enum ShootStyle { SemiAutomatic, Charged, Beam, Automatic }
-    public class Charge { public Projectile Projectile; }
+    public class ChargeProjectile { public Projectile Projectile; }
     public ShootStyle shootStyle;
     public bool IsDuctTapeModule, isExternalAddedModule;
     public List<Projectile> projectiles = new List<Projectile>();
     public Projectile finalProjectile;
-    public List<Charge> chargeProjectiles;
+    public List<ChargeProjectile> chargeProjectiles;
     public ProjectileVolleyData finalVolley;
 }
 public class ProjectileVolleyData { public List<ProjectileModule> projectiles; }
@@ -361,7 +444,11 @@ public class Gun : PickupObject
     public bool SuppressLaserSight;
     public bool HasBeenPickedUp, LocalInfiniteAmmo, blankDuringReload, reflectDuringReload, lowersAudioWhileFiring, ceased;
     public ProjectileVolleyData RawSourceVolley, alternateVolley;
+    public ProjectileVolleyData Volley { get { return RawSourceVolley; } }
+    public List<int> DuctTapeMergedGunIDs;
+    public List<ModuleShootData> ActiveBeams;
     public ProjectileModule singleModule = new ProjectileModule();
+    public T[] GetComponents<T>() where T : class { return new T[0]; }
     public Gun(int id)
     {
         PickupObjectId = id;
@@ -429,6 +516,13 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class RemoteDispersalParticleEmitter
+        {
+            public void Clear() { }
+            public void TryEmitDestructionBurst(EtgMultiplayerPlugin p, Projectile prefab, Vector3 origin, Vector3[] verts, int count, float age) { }
+            public void TryEmitGenericDestructionBurst(EtgMultiplayerPlugin p, CompatBeamMeshFrame frame, float age) { }
+        }
+
         public static EtgMultiplayerPlugin Instance;
         private const uint Magic = 0x4554474Du;
         private const byte ProtocolRevision = 5;
@@ -442,8 +536,8 @@ namespace EtgMultiplayer
         private long PerfP2MeshForgets;
         private BepInEx.Configuration.ConfigEntry<bool> cfgShadowPlayerGuns =
             new BepInEx.Configuration.ConfigEntry<bool> { Value = true };
-        private readonly Dictionary<string, NetworkProjectile> playerShotTemplates =
-            new Dictionary<string, NetworkProjectile>();
+        private readonly Dictionary<ShotTemplateKey, NetworkProjectile> playerShotTemplates =
+            new Dictionary<ShotTemplateKey, NetworkProjectile>();
         private readonly HashSet<string> unknownPlayerShots = new HashSet<string>();
         private readonly Dictionary<int, RemoteSecondarySample> remoteSecondarySamples =
             new Dictionary<int, RemoteSecondarySample>();
@@ -880,23 +974,28 @@ namespace EtgMultiplayer
 
                 if (enterMethod != null && enterMethod.ReturnType == typeof(bool))
                 {
+                    bool enterTakesState = enterMethod.GetParameters().Length == 2;
                     BasicBeamController undeclaredShadowBeam = new BasicBeamController { Gun = undeclaredExtGun, Owner = shadowPc };
                     shadowBeams.Add(undeclaredShadowBeam);
-                    bool allowUndeclared = (bool)enterMethod.Invoke(null, new object[] { undeclaredShadowBeam });
+                    object[] args1 = enterTakesState ? new object[] { undeclaredShadowBeam, false } : new object[] { undeclaredShadowBeam };
+                    bool allowUndeclared = (bool)enterMethod.Invoke(null, args1);
                     Check("redlight3/block-undeclared-shadow-beam-frameupdate", !allowUndeclared);
 
                     BasicBeamController nullGunShadowBeam = new BasicBeamController { Gun = null, Owner = shadowPc };
-                    bool allowNullGun = (bool)enterMethod.Invoke(null, new object[] { nullGunShadowBeam });
+                    object[] args2 = enterTakesState ? new object[] { nullGunShadowBeam, false } : new object[] { nullGunShadowBeam };
+                    bool allowNullGun = (bool)enterMethod.Invoke(null, args2);
                     Check("redlight3/block-null-gun-shadow-beam-frameupdate", !allowNullGun);
 
                     BasicBeamController approvedShadowBeam = new BasicBeamController { Gun = declaredExtGun, Owner = shadowPc };
                     shadowBeams.Add(approvedShadowBeam);
-                    bool allowApproved = (bool)enterMethod.Invoke(null, new object[] { approvedShadowBeam });
-                    ShadowBeamEffectExit(approvedShadowBeam);
+                    object[] args3 = enterTakesState ? new object[] { approvedShadowBeam, false } : new object[] { approvedShadowBeam };
+                    bool allowApproved = (bool)enterMethod.Invoke(null, args3);
+                    ShadowBeamEffectExit(enterTakesState ? (bool)args3[1] : allowApproved);
                     Check("redlight3/allow-declared-safe-shadow-beam-frameupdate", allowApproved);
 
                     BasicBeamController localPlayerBeam = new BasicBeamController { Gun = undeclaredExtGun, Owner = GameManager.Instance.PrimaryPlayer };
-                    bool allowLocal = (bool)enterMethod.Invoke(null, new object[] { localPlayerBeam });
+                    object[] args4 = enterTakesState ? new object[] { localPlayerBeam, false } : new object[] { localPlayerBeam };
+                    bool allowLocal = (bool)enterMethod.Invoke(null, args4);
                     Check("redlight3/allow-local-player-beam-frameupdate", allowLocal);
                 }
 

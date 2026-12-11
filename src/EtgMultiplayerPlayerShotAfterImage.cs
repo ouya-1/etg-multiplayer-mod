@@ -104,8 +104,21 @@ namespace EtgMultiplayer
                 if (active == 0) UnityEngine.Object.Destroy(gameObject);
                 return;
             }
+            if (source.renderer == null || !source.renderer.enabled || !source.gameObject.activeInHierarchy)
+            {
+                lastSpawnPosition = source.transform.position;
+                return;
+            }
+            Vector2 currentPos = source.transform.position;
+            float sqrDist = (currentPos - lastSpawnPosition).sqrMagnitude;
+            if (sqrDist > 16.0f)
+            {
+                lastSpawnPosition = currentPos;
+                return;
+            }
             if (spawnTimer > 0f) spawnTimer -= delta;
-            if (spawnTimer > 0f || Vector2.Distance(lastSpawnPosition, source.transform.position) <= settings.minTranslation) return;
+            float minTrans = settings.minTranslation;
+            if (spawnTimer > 0f || sqrDist <= minTrans * minTrans) return;
             if (available == null)
             {
                 if (countedAsShotTrail && shadows.Count >= MaxShadowsPerTrail)

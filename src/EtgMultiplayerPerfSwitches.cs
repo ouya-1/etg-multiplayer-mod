@@ -281,18 +281,19 @@ namespace EtgMultiplayer
             return false;
         }
 
-        // P2 scan body: same filters/order as DiscoverLocalPlayerMeshes (keep in sync), but the
-        // per-projectile sprite enumeration fills a single reused List through the Unity
-        // GetComponentsInChildren<T>(true, List<T>) overload (F3) instead of allocating an array.
+        // P2 scan body: unified with Batch 2 (#12/#10) event-driven localBeamRegistry +
+        // non-beam trail/tiled-sprite reuse pass, fixing the missing !customBody guard.
         private void DiscoverLocalPlayerMeshesListReuse()
         {
+            DiscoverLocalPlayerMeshesFromRegistry(true);
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             foreach (Projectile projectile in StaticReferenceManager.AllProjectiles)
             {
                 if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.Owner != player
                     || ShadowDrawsPlayerShot(player, projectile)) continue;
+                if (projectile.GetComponent<BeamController>() != null) continue;
                 tk2dBaseSprite body = PlayerShotSprite(projectile);
-                bool customBody = projectile.GetComponent<BeamController>() != null || body is tk2dTiledSprite;
+                bool customBody = body is tk2dTiledSprite;
                 NetworkProjectile description = null;
                 perfP2SpriteScratch.Clear();
                 projectile.GetComponentsInChildren<tk2dBaseSprite>(true, perfP2SpriteScratch);
@@ -300,7 +301,7 @@ namespace EtgMultiplayer
                 {
                     tk2dBaseSprite sprite = perfP2SpriteScratch[i];
                     if (sprite == null) continue;
-                    if ((!customBody && sprite == body) || body == null || body.Collection == null) continue;
+                    if ((!customBody && sprite == body) || (!customBody && (body == null || body.Collection == null))) continue;
                     CaptureLocalPlayerMesh(projectile, sprite, ref description);
                 }
             }
@@ -317,6 +318,7 @@ namespace EtgMultiplayer
                 }
                 CaptureLocalPlayerMesh(pair.Value.projectile, trailSprite, ref pair.Value.description);
             }
+            perfP2SpriteScratch.Clear();
         }
 
         // F1 hook body: clear the trail-sprite memo for a pooled projectile. Called from
