@@ -571,6 +571,11 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(teleporterUpdate, postfix: new HarmonyMethod(hooks, "TeleporterTeammateActivatePostfix"));
             }
+            MethodInfo teleporterSetReturn = AccessTools.Method(typeof(TeleporterController), "SetReturnActive");
+            if (teleporterSetReturn != null)
+            {
+                harmony.Patch(teleporterSetReturn, prefix: new HarmonyMethod(hooks, "TeleporterSetReturnActivePrefix"));
+            }
             MethodInfo demonBeam = AccessTools.Method(typeof(DemonFaceController), "HandleBeam",
                 new Type[] { typeof(BasicBeamController) });
             if (demonBeam != null)
@@ -3027,6 +3032,15 @@ namespace EtgMultiplayer
             }
             __result = MasteryHiddenFloorRules.ComputeSharedRatSolutionHash(plugin.wireSessionId.ToByteArray());
             return false;
+        }
+
+        // #2293: 切层竞态下 TeleporterController.portalVFX 可能已随旧层销毁，防止 HandleTeleport 协程抛出空引用异常。
+        private static bool TeleporterSetReturnActivePrefix(TeleporterController __instance)
+        {
+            if (__instance == null || __instance.portalVFX == null) return false;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm != null && gm.IsLoadingLevel) return false;
+            return true;
         }
 
         private static void TeleporterTeammateActivatePostfix(TeleporterController __instance)

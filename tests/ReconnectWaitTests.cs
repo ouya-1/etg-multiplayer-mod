@@ -21,7 +21,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         /* PRODUCT */
-        private enum PlayerInputState { AllInput, FoyerInputOnly, NoInput }
+        private enum PlayerInputState { AllInput, FoyerInputOnly, OnlyMovement, NoInput }
         private enum ColliderType { HitBox }
         private enum CoopRevivalKind : byte { Ordinary, FriendshipCookie, HeroSacrifice, Chest, ChestImmediate, Boss }
         private class Body { public int resets; public Vector2 GetUnitCenter(ColliderType type){return new Vector2(0,0);} public void Reinitialize(){resets++;} }
