@@ -69,4 +69,84 @@ namespace EtgMultiplayer
             return !hasAliveEntry && (now == 0f || now >= nextEmptyScanAt);
         }
     }
+
+    // #E4: Exponential backoff, short-TTL negative cache, and early-start queue for floor trap indexing.
+    // Kept in EtgMultiplayerTrapLookupCache.cs so offline TrapIndex slice tests compile cleanly.
+    internal static class FloorTrapIndexBackoff
+    {
+        private const int MaxPendingEarly = 256;
+        private const float NegativeCacheTtlSeconds = 1.5f;
+        private const int NegativeCacheMask = 255;
+
+        private struct NegativeSlot
+        {
+            public int id;
+            public float expireAt;
+        }
+
+        internal static int MissStreak;
+        internal static readonly List<object> PendingEarlyTraps = new List<object>(MaxPendingEarly);
+        private static readonly NegativeSlot[] NegativeSlots = new NegativeSlot[NegativeCacheMask + 1];
+
+        private static void ClearNegativeCache()
+        {
+            System.Array.Clear(NegativeSlots, 0, NegativeSlots.Length);
+        }
+
+        internal static void Reset()
+        {
+            MissStreak = 0;
+            PendingEarlyTraps.Clear();
+            ClearNegativeCache();
+        }
+
+        internal static void QueueEarly(object trap)
+        {
+            if (trap == null || PendingEarlyTraps.Count >= MaxPendingEarly) return;
+            PendingEarlyTraps.Add(trap);
+        }
+
+        internal static void OnTrapIndexed(int id)
+        {
+            MissStreak = 0;
+            if (id > 0)
+            {
+                int idx = id & NegativeCacheMask;
+                if (NegativeSlots[idx].id == id) NegativeSlots[idx].id = 0;
+            }
+        }
+
+        internal static bool IsNegativelyCached(int id, float now)
+        {
+            if (id <= 0) return false;
+            int idx = id & NegativeCacheMask;
+            if (NegativeSlots[idx].id != id) return false;
+            if (now < NegativeSlots[idx].expireAt) return true;
+            NegativeSlots[idx].id = 0;
+            return false;
+        }
+
+        internal static void RecordMiss(int id, float now)
+        {
+            if (id <= 0) return;
+            int idx = id & NegativeCacheMask;
+            NegativeSlots[idx].id = id;
+            NegativeSlots[idx].expireAt = now + NegativeCacheTtlSeconds;
+        }
+
+        internal static float NextRefreshInterval(float baseSeconds, bool discoveredChange)
+        {
+            if (discoveredChange)
+            {
+                MissStreak = 0;
+                ClearNegativeCache();
+                return baseSeconds;
+            }
+            MissStreak++;
+            if (MissStreak <= 1) return baseSeconds;
+            if (MissStreak == 2) return 2.0f;
+            if (MissStreak == 3) return 5.0f;
+            return 10.0f;
+        }
+    }
 }

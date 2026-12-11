@@ -3348,6 +3348,8 @@ namespace EtgMultiplayer
                 byId[id] = entries.Count;
             }
 
+            public int Count { get { return entries.Count; } }
+
             public bool ContainsId(int id) { return byId.ContainsKey(id); }
 
             private static Transform LiveTransform(T item, bool active)
@@ -3422,6 +3424,7 @@ namespace EtgMultiplayer
             trapIndexDungeon = null;
             trapIndexScenes = default(FloorScenes);
             trapIndexRefreshAt = 0f;
+            FloorTrapIndexBackoff.Reset();
             cachedHangingTraps.Clear();
             cachedBasicTraps.Clear();
             cachedCrushDoors.Clear();
@@ -3433,9 +3436,21 @@ namespace EtgMultiplayer
 
         private static void RebuildTrapLookupCaches(Dungeon dungeon, float now)
         {
-            ClearTrapLookupCaches();
+            bool sameDungeon = ReferenceEquals(trapIndexDungeon, dungeon);
+            int prevTotal = sameDungeon
+                ? (cachedHangingTraps.Count + cachedBasicTraps.Count + cachedCrushDoors.Count
+                    + cachedMineCartSwitches.Count + cachedFlamePipes.Count + cachedBraziers.Count
+                    + cachedAlarmMushrooms.Count)
+                : -1;
+            cachedHangingTraps.Clear();
+            cachedBasicTraps.Clear();
+            cachedCrushDoors.Clear();
+            cachedMineCartSwitches.Clear();
+            cachedFlamePipes.Clear();
+            cachedBraziers.Clear();
+            cachedAlarmMushrooms.Clear();
+            if (!sameDungeon) FloorTrapIndexBackoff.MissStreak = 0;
             trapIndexDungeon = dungeon;
-            trapIndexRefreshAt = now + TrapIndexRefreshSeconds;
             trapIndexScenes = new FloorScenes(dungeon);
             for (int pass = 0; trapIndexScenes.ReadRoots(pass, trapIndexRoots); pass++)
             {
@@ -3447,12 +3462,38 @@ namespace EtgMultiplayer
             }
             trapIndexScratch.Clear();
             trapIndexRoots.Clear();
+            if (FloorTrapIndexBackoff.PendingEarlyTraps.Count > 0)
+            {
+                for (int i = 0; i < FloorTrapIndexBackoff.PendingEarlyTraps.Count; i++)
+                {
+                    BraveBehaviour early = FloorTrapIndexBackoff.PendingEarlyTraps[i] as BraveBehaviour;
+                    if (early != null && early.gameObject != null && trapIndexScenes.Contains(early.gameObject))
+                        IndexFloorTrap(early);
+                }
+                FloorTrapIndexBackoff.PendingEarlyTraps.Clear();
+            }
+            int newTotal = cachedHangingTraps.Count + cachedBasicTraps.Count + cachedCrushDoors.Count
+                + cachedMineCartSwitches.Count + cachedFlamePipes.Count + cachedBraziers.Count
+                + cachedAlarmMushrooms.Count;
+            float interval = FloorTrapIndexBackoff.NextRefreshInterval(
+                TrapIndexRefreshSeconds, !sameDungeon || newTotal != prevTotal);
+            trapIndexRefreshAt = now + interval;
         }
 
         public static void FloorTrapStartedPostfix(BraveBehaviour __instance)
         {
-            if (trapIndexDungeon != null && GameManager.HasInstance && GameManager.Instance.Dungeon == trapIndexDungeon
-                && trapIndexScenes.Contains(__instance.gameObject)) IndexFloorTrap(__instance);
+            if (__instance == null) return;
+            if (trapIndexDungeon == null)
+            {
+                FloorTrapIndexBackoff.QueueEarly(__instance);
+                return;
+            }
+            if (GameManager.HasInstance && GameManager.Instance.Dungeon == trapIndexDungeon
+                && trapIndexScenes.Contains(__instance.gameObject))
+            {
+                IndexFloorTrap(__instance);
+                FloorTrapIndexBackoff.OnTrapIndexed(EnvironmentId(EnvironmentTrap, __instance));
+            }
         }
 
         private static void IndexFloorTrap(BraveBehaviour item)
@@ -3485,7 +3526,7 @@ namespace EtgMultiplayer
             T match = targets.FindExact(id, position, true);
             if (match != null) return match;
             float now = Time.unscaledTime;
-            if (now >= trapIndexRefreshAt)
+            if (now >= trapIndexRefreshAt && !FloorTrapIndexBackoff.IsNegativelyCached(id, now))
             {
                 RebuildTrapLookupCaches(dungeon, now);
                 match = targets.FindExact(id, position, true);
@@ -3498,6 +3539,8 @@ namespace EtgMultiplayer
                 if (match != null) return match;
                 if (wakeSleeping) match = targets.FindNearest(position, false);
             }
+            if (match == null && !IsFloorTrapIdIndexed(id) && FloorTrapIndexBackoff.MissStreak >= 2)
+                FloorTrapIndexBackoff.RecordMiss(id, now);
             if (match != null)
                 Instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(match, dungeon), match.transform);
             return match;

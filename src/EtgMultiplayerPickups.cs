@@ -684,6 +684,7 @@ namespace EtgMultiplayer
         private void TrackPickup(NetPickup entry)
         {
             netPickupsById[entry.netId] = entry;
+            MarkFloorLootSummaryDirty();
             // R6-P13: write the reverse direction once, on the entry itself.
             entry.groundObjectId = entry.pickup.GetInstanceID();
             netPickupsByObject[entry.groundObjectId] = entry;
@@ -1199,6 +1200,7 @@ namespace EtgMultiplayer
                 LogBoth("V3B-REMOVED netId=" + entry.netId + " id=" + entry.pickupObjectId
                     + " owner=" + entry.owner + " hosting=" + hosting);
             netPickupsById.Remove(entry.netId);
+            MarkFloorLootSummaryDirty();
             // R6-P13: the object key is on the entry (reverse index).  The legacy shape
             // walked every tracked object and compared values - O(table) per removal, on a
             // path that runs once per pickup in a run.  A scan is still possible for an
@@ -1381,6 +1383,7 @@ namespace EtgMultiplayer
             outcome.packet = packet;
             pendingPickupSpawns.Remove(id);
             pickupSpawnRetryAt.Remove(id);
+            if (outcome.winner == participantId) RecordClientAutoSweptPickup(state.pickupId);
             LogBoth("PICKUP-OUTCOME net=" + id + " item=" + state.pickupId + " winner=" + outcome.slot
                 + " mine=" + (outcome.winner == participantId) + " floor=" + myFloor);
             // V04（0x5A）：主机的移除广播证明这条撤回已经落地 ⇒ 待发的撤回条目收工。
@@ -2035,6 +2038,7 @@ namespace EtgMultiplayer
                 foreach (NetPickup entry in new List<NetPickup>(netPickupsById.Values))
                     DestroyGroundPickup(entry.pickup, "session-teardown");
             netPickupsById.Clear();
+            MarkFloorLootSummaryDirty();
             netPickupsByObject.Clear();
             scratchPickupSnapshot.Clear();
             pendingLocalDrops.Clear();

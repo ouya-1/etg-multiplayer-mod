@@ -16,7 +16,8 @@ namespace EtgMultiplayer
     {
         None = 0,
         ParallelPunchout = 1,
-        GunslingGround = 2
+        GunslingGround = 2,
+        PitSweepCarryover = 3
     }
 
     public sealed class DeferredRewardEntry
@@ -36,6 +37,9 @@ namespace EtgMultiplayer
         public Vector3 cachedBasePos;
         public bool hasCachedAnchor;
         public object context;
+        public bool allowCrossFloorCarryover;
+        public Guid targetParticipantId;
+        public int maxCarryoverFloor;
 
         public void Reset()
         {
@@ -54,6 +58,9 @@ namespace EtgMultiplayer
             cachedBasePos = Vector3.zero;
             hasCachedAnchor = false;
             context = null;
+            allowCrossFloorCarryover = false;
+            targetParticipantId = Guid.Empty;
+            maxCarryoverFloor = 0;
         }
     }
 
@@ -263,6 +270,18 @@ namespace EtgMultiplayer
             return abandoned;
         }
 
+        public void ForEachPending(int floorGeneration, Action<DeferredRewardEntry> visitor)
+        {
+            if (pendingCount == 0 || visitor == null) return;
+            for (int index = 0; index < entries.Length; index++)
+            {
+                DeferredRewardEntry entry = entries[index];
+                if (entry.state == DeferredRewardDeliveryState.Pending
+                    && entry.floorGeneration == floorGeneration)
+                    visitor(entry);
+            }
+        }
+
         public void WakeAll(float now)
         {
             if (pendingCount == 0) return;
@@ -287,8 +306,12 @@ namespace EtgMultiplayer
                 if (entry.state != DeferredRewardDeliveryState.Pending) continue;
                 if (entry.floorGeneration != currentFloorGeneration)
                 {
-                    AbandonEntry(entry, "floor-exit", log);
-                    continue;
+                    if (!entry.allowCrossFloorCarryover
+                        || (entry.maxCarryoverFloor > 0 && currentFloorGeneration > entry.maxCarryoverFloor))
+                    {
+                        AbandonEntry(entry, "floor-exit", log);
+                        continue;
+                    }
                 }
                 if (now < entry.retryAt) continue;
                 bool delivered = false;

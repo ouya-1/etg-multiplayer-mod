@@ -6,6 +6,7 @@ using System.Reflection.Emit;
 using Dungeonator;
 using HarmonyLib;
 using HutongGames.PlayMaker;
+using UnityEngine;
 
 namespace EtgMultiplayer
 {
@@ -35,6 +36,14 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ClientSecretFloorEntryPrefix"));
             harmony.Patch(AccessTools.Method(typeof(SecretFloorInteractableController), "HandleFlightCollider"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostHiddenFloorEntryPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(SecretFloorInteractableController), "HandleFlightCollider"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HostSecretFlightPitfallGuardPrefix"));
+            MethodInfo sellFlight = AccessTools.Method(typeof(SellCellController), "HandleFlightCollider");
+            if (sellFlight != null)
+            {
+                harmony.Patch(sellFlight,
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HostSellFlightPitfallGuardPrefix"));
+            }
             harmony.Patch(AccessTools.Method(typeof(SecretFloorInteractableController), "HandleTriggerRemain"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ClientSecretFloorTriggerRemainPrefix"));
             harmony.Patch(AccessTools.Method(typeof(SecretFloorInteractableController), "HandleTriggerRemain"),
@@ -44,6 +53,7 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(SecretFloorInteractableController), "Interact"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostHiddenFloorInteractPrefix"));
             harmony.Patch(AccessTools.Method(typeof(PlayerController), "Fall"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HostPitfallGuardPrefix"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ClientPitfallRouteTranspiler"));
             MethodInfo respawn = AccessTools.Method(typeof(PlayerController), "PitRespawn");
             harmony.Patch(respawn,
@@ -87,6 +97,70 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __0 == null) return true;
             return !__0.IsGhost;
+        }
+
+        public static bool HostPitfallGuardPrefix(PlayerController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient || !plugin.hosting || __instance == null)
+                return true;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || !ReferenceEquals(__instance, gm.PrimaryPlayer)) return true;
+            string targetScene = plugin.ResolvePitfallFloorDestination(__instance);
+            if (string.IsNullOrEmpty(targetScene)) return true;
+            Vector2 pitCenter = __instance.specRigidbody != null
+                ? __instance.specRigidbody.UnitCenter
+                : (Vector2)__instance.transform.position;
+            return !plugin.TryGuardHostPitfallEntry(__instance, targetScene, pitCenter, false);
+        }
+
+        public static bool HostSecretFlightPitfallGuardPrefix(SecretFloorInteractableController __instance, SpeculativeRigidbody __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient || !plugin.hosting || __instance == null || __0 == null)
+                return true;
+            PlayerController player = __0.GetComponent<PlayerController>();
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (player == null || gm == null || !ReferenceEquals(player, gm.PrimaryPlayer)) return true;
+            plugin.ResetHoverIfStale(__instance, SecretFloorHoverField);
+            if (!__instance.IsResourcefulRatPit || string.IsNullOrEmpty(__instance.targetLevelName)) return true;
+            float hover = SecretFloorHoverField != null ? (float)SecretFloorHoverField.GetValue(__instance) : 0f;
+            // Vanilla SecretFloorInteractableController.HandleFlightCollider triggers at m_timeHovering > 0.5f.
+            if (hover + BraveTime.DeltaTime < 0.45f) return true;
+            Vector2 pitCenter = __instance.specRigidbody != null
+                ? __instance.specRigidbody.UnitCenter
+                : (Vector2)__instance.transform.position;
+            if (plugin.TryGuardHostPitfallEntry(player, __instance.targetLevelName, pitCenter, true))
+            {
+                if (SecretFloorHoverField != null) SecretFloorHoverField.SetValue(__instance, 0f);
+                return false;
+            }
+            return true;
+        }
+
+        public static bool HostSellFlightPitfallGuardPrefix(SellCellController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient || !plugin.hosting || __instance == null)
+                return true;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController player = gm != null ? gm.PrimaryPlayer : null;
+            if (player == null || player.IsGhost || !player.IsFlying) return true;
+            Rect sellRect = new Rect(__instance.transform.position.XY(), new Vector2(3f, 3f));
+            if (!sellRect.Contains(player.CenterPosition)) return true;
+            plugin.ResetHoverIfStale(__instance, SellCellHoverField);
+            float hover = SellCellHoverField != null ? (float)SellCellHoverField.GetValue(__instance) : 0f;
+            // Vanilla SellCellController.HandleFlightCollider triggers at m_timeHovering > 2f.
+            if (hover + BraveTime.DeltaTime < 1.95f) return true;
+            Vector2 pitCenter = __instance.specRigidbody != null
+                ? __instance.specRigidbody.UnitCenter
+                : (Vector2)__instance.transform.position + new Vector2(1.5f, 1.5f);
+            if (plugin.TryGuardHostPitfallEntry(player, "tt_nakatomi", pitCenter, true))
+            {
+                if (SellCellHoverField != null) SellCellHoverField.SetValue(__instance, 0f);
+                return false;
+            }
+            return true;
         }
 
         public static IEnumerable<CodeInstruction> ClientPitfallRouteTranspiler(IEnumerable<CodeInstruction> instructions,

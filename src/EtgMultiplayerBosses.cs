@@ -2089,6 +2089,7 @@ namespace EtgMultiplayer
         private long bossBarFramesWant, bossBarFramesLit;
         private void BossBarCountFrames(int visibleCount)
         {
+            if (!GameUIRoot.HasInstance) return;
             GameUIRoot ui = GameUIRoot.Instance;
             if (ui == null) return;
             if (visibleCount > 0) { bossBarFramesWant++; if (ui.bossController.IsActive) bossBarFramesLit++; }
@@ -2102,7 +2103,7 @@ namespace EtgMultiplayer
             AccessTools.Field(typeof(GameUIBossHealthController), "m_barsActive");
         private void LogBossBarDiag(string why, int visibleCount)
         {
-            GameUIRoot ui = GameUIRoot.Instance;
+            GameUIRoot ui = GameUIRoot.HasInstance ? GameUIRoot.Instance : null;
             string now = why + " visible=" + visibleCount
                 + " ui=" + (ui == null ? "null" : "ok")
                 + " active=" + (ui == null ? "-" : (ui.bossController.IsActive ? 1 : 0) + "/"
@@ -2180,7 +2181,7 @@ namespace EtgMultiplayer
                 bossBarSignature = "";
                 return;
             }
-            if (GameUIRoot.Instance == null) { LogBossBarDiag("no-uiroot", visible.Count); return; }
+            if (!GameUIRoot.HasInstance || GameUIRoot.Instance == null) { LogBossBarDiag("no-uiroot", visible.Count); return; }
             bossBarUpdates++;
             // #621：`BOSS-BAR` 只在值变化时打印，所以它只能回答「曾经点亮」，
             // 回答不了「亮着的时间占多少」。有当前或上一帧的血条时逐帧计数，

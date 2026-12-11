@@ -1330,8 +1330,9 @@ namespace EtgMultiplayer
 
         private bool RescueActionHeld(PlayerController player)
         {
-            BraveInput input = BraveInput.GetInstanceForPlayer(player.PlayerIDX);
-            return input != null && input.ActiveActions != null && input.ActiveActions.InteractAction.IsPressed;
+            BraveInput input;
+            if (!TryGetBraveInput(player, out input)) return false;
+            return input.ActiveActions != null && input.ActiveActions.InteractAction.IsPressed;
         }
 
         private int FindLocalRescueTarget(PlayerController player)

@@ -273,8 +273,8 @@ namespace EtgMultiplayer
                 if (Time.frameCount <= plugin.personalPauseClosedFrame) return false;
                 if (plugin.personalPausePlayer != null)
                 {
-                    BraveInput input = BraveInput.GetInstanceForPlayer(plugin.personalPausePlayer.PlayerIDX);
-                    if (input != null) input.Flush();
+                    BraveInput input;
+                    if (TryGetBraveInput(plugin.personalPausePlayer, out input)) input.Flush();
                     plugin.personalPausePlayer.ClearInputOverride(PersonalPauseSource);
                 }
                 plugin.personalPausePlayer = null;

@@ -970,13 +970,15 @@ namespace EtgMultiplayer
             return !float.IsNaN(life) && !float.IsInfinity(life) && life < float.MaxValue * 0.5f;
         }
 
-        // Unified baseline-install check (Batch 3 #4; future Batch 4 #E4 can also check goopChunkInboundQueue here).
+        // Unified baseline-install check (Batch 3 #4 + Batch 4 #E4 inbound chunk drain queue).
         internal static bool IsClientGoopBaselineInstalling(EtgMultiplayerPlugin plugin)
         {
             if (plugin == null) return false;
             return plugin.goopNativeInstalling
                 || plugin.goopBaselineInstallStage != GoopBaselineStageIdle
-                || plugin.GoopInstallQueued > 0;
+                || plugin.GoopInstallQueued > 0
+                || plugin.goopChunkInboundQueue.Count > 0
+                || plugin.pendingGoopBaselineEndPacket != null;
         }
 
         [HarmonyPriority(Priority.First)]
@@ -3131,6 +3133,7 @@ namespace EtgMultiplayer
             clientGoopBaselineChunks = 0;
             clientGoopBaselineFloor = 0;
             clientGoopBaselineAt = 0f;
+            ClearGoopChunkInboundQueue();
             clientGoopBaselineParts.Clear();
             clientGoopBaselineReceivedCells = 0;
             // S3-01/S3-04: the assembly phase and the install claim are floor state too.  The

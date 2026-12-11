@@ -164,7 +164,7 @@ namespace EtgMultiplayer
         [HarmonyPriority(Priority.First)]
         public static bool ShadowAudioSuppressPrefix(GameObject __1, ref uint __result)
         {
-            if (shadowActionDepth > 0 || shadowEffectDepth > 0 || IsShadowAudioEmitter(__1))
+            if (shadowActionDepth > 0 || shadowEffectDepth > 0 || floorSweepSilentDepth > 0 || IsShadowAudioEmitter(__1))
             {
                 __result = 0u;
                 return false;
@@ -386,6 +386,14 @@ namespace EtgMultiplayer
             MethodInfo regStat = AccessTools.Method(typeof(GameStatsManager), "RegisterStatChange",
                 new Type[] { typeof(TrackedStats), typeof(float) });
             if (regStat != null) { harmony.Patch(regStat, prefix: new HarmonyMethod(voidPrefix)); count++; }
+
+            MethodInfo singleIncDiff = AccessTools.Method(typeof(GameStatsManager), "SingleIncrementDifferentiator",
+                new Type[] { typeof(EncounterTrackable) });
+            if (singleIncDiff != null) { harmony.Patch(singleIncDiff, prefix: new HarmonyMethod(voidPrefix)); count++; }
+
+            MethodInfo setFlag = AccessTools.Method(typeof(GameStatsManager), "SetFlag",
+                new Type[] { typeof(GungeonFlags), typeof(bool) });
+            if (setFlag != null) { harmony.Patch(setFlag, prefix: new HarmonyMethod(voidPrefix)); count++; }
 
             MethodInfo shake1 = AccessTools.Method(typeof(CameraController), "DoScreenShake",
                 new Type[] { typeof(ScreenShakeSettings), typeof(Vector2?), typeof(bool) });

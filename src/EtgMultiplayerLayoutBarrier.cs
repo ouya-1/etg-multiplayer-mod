@@ -216,24 +216,24 @@ namespace EtgMultiplayer
             else harmony.Patch(target, postfix: method);
         }
 
-        public static void GenDiagFlag(GungeonFlags flag, bool __result) { if (genDiagOpen) GenDiagRecord("F:" + flag, __result ? "1" : "0"); }
-        public static void GenDiagStat(TrackedStats stat, float __result) { if (genDiagOpen) GenDiagRecord("S:" + stat, GenDiagNum(__result)); }
-        public static void GenDiagMax(TrackedMaximums stat, float __result) { if (genDiagOpen) GenDiagRecord("M:" + stat, GenDiagNum(__result)); }
-        public static void GenDiagEncounterGuid(string encounterGuid, int __result) { if (genDiagOpen) GenDiagRecord("E:" + encounterGuid, __result.ToString()); }
-        public static void GenDiagEncounterEntry(EncounterDatabaseEntry et, int __result) { if (genDiagOpen) GenDiagRecord("E:" + (et == null ? "null" : et.myGuid), __result.ToString()); }
-        public static void GenDiagEncounterTrackable(EncounterTrackable et, int __result) { if (genDiagOpen) GenDiagRecord("E:" + (et == null ? "null" : et.EncounterGuid), __result.ToString()); }
-        public static void GenDiagRoomGuid(string GUID, int __result) { if (genDiagOpen) GenDiagRecord("R:" + GUID, __result.ToString()); }
-        public static void GenDiagRoomProto(PrototypeDungeonRoom prototype, int __result) { if (genDiagOpen) GenDiagRecord("R:" + (prototype == null ? "null" : prototype.GUID), __result.ToString()); }
-        public static void GenDiagPasts(int __result) { if (genDiagOpen) GenDiagRecord("PB", __result.ToString()); }
+        public static void GenDiagFlag(GungeonFlags flag, bool __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord("F:" + flag, __result ? "1" : "0"); }
+        public static void GenDiagStat(TrackedStats stat, float __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord("S:" + stat, GenDiagNum(__result)); }
+        public static void GenDiagMax(TrackedMaximums stat, float __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord("M:" + stat, GenDiagNum(__result)); }
+        public static void GenDiagEncounterGuid(string encounterGuid, int __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord("E:" + encounterGuid, __result.ToString()); }
+        public static void GenDiagEncounterEntry(EncounterDatabaseEntry et, int __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord("E:" + (et == null ? "null" : et.myGuid), __result.ToString()); }
+        public static void GenDiagEncounterTrackable(EncounterTrackable et, int __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord("E:" + (et == null ? "null" : et.EncounterGuid), __result.ToString()); }
+        public static void GenDiagRoomGuid(string GUID, int __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord("R:" + GUID, __result.ToString()); }
+        public static void GenDiagRoomProto(PrototypeDungeonRoom prototype, int __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord("R:" + (prototype == null ? "null" : prototype.GUID), __result.ToString()); }
+        public static void GenDiagPasts(int __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord("PB", __result.ToString()); }
         public static void GenDiagFlowPrefix(string flowName)
         {
-            if (!genDiagOpen) return;
+            if (!genDiagOpen || unlockCheckReadDepth > 0) return;
             genDiagFlow = genDiagFlow == null ? flowName : genDiagFlow + "+" + flowName;
             GenDiagRecord("FLOW:" + flowName, "1");
         }
         public static void GenDiagPrereq(DungeonPrerequisite __instance, bool __result)
         {
-            if (!genDiagOpen || __instance == null) return;
+            if (!genDiagOpen || unlockCheckReadDepth > 0 || __instance == null) return;
             DungeonPrerequisite p = __instance;
             string key;
             switch (p.prerequisiteType)
@@ -270,6 +270,7 @@ namespace EtgMultiplayer
 
         private static void GenDiagRecord(string key, string value)
         {
+            if (unlockCheckReadDepth > 0) return;
             try
             {
                 genDiagCalls++;

@@ -79,6 +79,8 @@ namespace EtgMultiplayer
         private bool clientFloorNativeWaitStarted, clientFloorWaitFailed;
         private float clientNativeLoadStartedAt, clientNativeLoadLogAt;
         private int clientNativeLoadErrors;
+        private int clientNativeLoadExceptions;
+        private int clientNativeLoadNoiseSuppressed;
         private bool hostFloorLoading;
         private byte pendingArkReset;
         private byte clientArkReset;
@@ -704,6 +706,8 @@ namespace EtgMultiplayer
             FloorDescriptor floor = plugin.hostContinuationPending && custom == ResourcefulRatScene
                 ? plugin.continuingHostCheckpoint.floor : plugin.DescribeNativeDestination(custom, false);
             if (floor == null) return true;
+            if (plugin.IsFloorTransitionApplicableForPitSweep(floor, custom))
+                plugin.TryCommitPitSweepOnce(plugin.sessionEpoch, plugin.hostFloorCounter, floor, custom);
             if (plugin.TryBeginHostCheckpoint(floor, false, custom)) return false;
             plugin.BeginHostFloor(floor);
             plugin.nativeFloorLoadDepth++;
@@ -813,6 +817,9 @@ namespace EtgMultiplayer
         private bool HostEarlyFloorDescriptorAllowed(FloorDescriptor floor)
         {
             if (floor == null) return false;
+            if (IsFloorTransitionApplicableForPitSweep(floor, floor.scene)
+                && !IsPitSweepCommitted(sessionEpoch, hostFloorCounter))
+                return false;
             if (!recoveryRuntimeEnabled) return true;  // 整条检查点路径关闭
             if (checkpointLoadBypass) return true;     // CheckpointTransfer.cs:229
             if (floor.restart) return true;            // 同 :229
@@ -1002,6 +1009,7 @@ namespace EtgMultiplayer
             if (floor.generation == 1)
                 floor.lobbyMembers = FoyerLobbyRules.Count(lobbyLoadMembers) >= 2 ? lobbyLoadMembers : (byte)0;
             hostFloorCounter = floor.generation;
+            ResetPitSweepFloorState(true);
             ResetHeartStorageFloor();
             hostFloorLoading = true;
             HoldLobbyLoadInput();
@@ -1311,6 +1319,7 @@ namespace EtgMultiplayer
             pendingStartSeen = gm == null || gm.PrimaryPlayer == null || gm.IsLoadingLevel;
             floorReadySendTimer = 0f;
             hasPendingRoomSeal = false;
+            ResetPitSweepFloorState(false);
             InvalidateRemoteFloorPosition();
             BeginFloorTransitionTrace(floor);
             LogBoth("Accepted world " + floor.generation + " destination=" + floor.scene + " seed=" + floor.seed);
@@ -1774,6 +1783,7 @@ namespace EtgMultiplayer
                 + " roomInDungeon=" + (player != null && player.CurrentRoom != null && gm.Dungeon != null
                     && gm.Dungeon.data != null && gm.Dungeon.data.rooms.Contains(player.CurrentRoom))
                 + " inputReady=" + (player != null && NativePlayerInputReady(player))
+                + " braveInput=" + (player != null && BraveInput.HasInstanceForPlayer(player.PlayerIDX))
                 + " overrides=[" + InputOverrideBreakdown(player) + "]";
         }
 
@@ -1812,19 +1822,38 @@ namespace EtgMultiplayer
         private void CaptureNativeFloorError(string message, string stackTrace, LogType type)
         {
             if (fileLog == null || (type != LogType.Exception && type != LogType.Error && type != LogType.Assert)) return;
-            if (!sessionStarted || !IsClient || clientLoadingFloor == null || clientNativeLoadErrors >= 16)
+            if (!sessionStarted || !IsClient || clientLoadingFloor == null)
             {
                 FlushFileLog();
                 return;
             }
-            clientNativeLoadErrors++;
+            bool isException = type == LogType.Exception;
+            if (!isException && !string.IsNullOrEmpty(message)
+                && message.IndexOf("BraveInput.GetInstanceForPlayer", StringComparison.Ordinal) >= 0)
+            {
+                clientNativeLoadNoiseSuppressed++;
+                if (clientNativeLoadNoiseSuppressed > 1) return;
+            }
+            int count;
+            if (isException)
+            {
+                if (clientNativeLoadExceptions >= 16) { FlushFileLog(); return; }
+                count = ++clientNativeLoadExceptions;
+            }
+            else
+            {
+                if (clientNativeLoadErrors >= 16) { FlushFileLog(); return; }
+                count = ++clientNativeLoadErrors;
+            }
             // Do not feed Unity's log callback back through the Unity/BepInEx logger.
             try
             {
                 fileLog.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff")
                     + " FLOOR-NATIVE-ERROR floor=" + clientLoadingFloor.generation
                     + " epoch=" + clientLoadingFloor.epoch + " type=" + type
-                    + " count=" + clientNativeLoadErrors + " " + message);
+                    + " count=" + count
+                    + (clientNativeLoadNoiseSuppressed > 0 ? " noise=" + clientNativeLoadNoiseSuppressed : "")
+                    + " " + message);
                 fileLog.WriteLine(stackTrace);
                 fileLog.Flush();
             }
@@ -2070,6 +2099,8 @@ namespace EtgMultiplayer
             clientNativeLoadStartedAt = Time.unscaledTime;
             clientNativeLoadLogAt = clientNativeLoadStartedAt + 5f;
             clientNativeLoadErrors = 0;
+            clientNativeLoadExceptions = 0;
+            clientNativeLoadNoiseSuppressed = 0;
             // FLOOR-TIMING：客机真正开始原生生成的时刻（与主机同一锚点口径，可直接相减）。
             if (floorTimingClientFloor == currentFloorDescriptor.generation)
                 floorTimingClientLoadStartAt = clientNativeLoadStartedAt;
