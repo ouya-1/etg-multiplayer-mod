@@ -476,7 +476,10 @@ namespace EtgMultiplayer
             {
                 // UDP 无连接：单个 peer 的"关闭"在 IP 实现里没有内核动作，
                 // 只是把句柄从映射里摘掉，免得后续还能往它发。
-                if (peer.endpoint != null) handleIds.Remove(peer.endpoint);
+                // 注意同 endpoint 重连时 HandleFor 已分配新 id，淘汰旧句柄不得误删新映射。
+                int currentId;
+                if (peer.endpoint != null && handleIds.TryGetValue(peer.endpoint, out currentId) && currentId == peer.id)
+                    handleIds.Remove(peer.endpoint);
             }
 
             // 对端句柄：IP 实现里就是 endpoint 的稳定编号。同一个 endpoint 永远同一个 id，

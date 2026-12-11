@@ -706,8 +706,6 @@ namespace EtgMultiplayer
             FloorDescriptor floor = plugin.hostContinuationPending && custom == ResourcefulRatScene
                 ? plugin.continuingHostCheckpoint.floor : plugin.DescribeNativeDestination(custom, false);
             if (floor == null) return true;
-            if (plugin.IsFloorTransitionApplicableForPitSweep(floor, custom))
-                plugin.TryCommitPitSweepOnce(plugin.sessionEpoch, plugin.hostFloorCounter, floor, custom);
             if (plugin.TryBeginHostCheckpoint(floor, false, custom)) return false;
             plugin.BeginHostFloor(floor);
             plugin.nativeFloorLoadDepth++;
@@ -817,9 +815,6 @@ namespace EtgMultiplayer
         private bool HostEarlyFloorDescriptorAllowed(FloorDescriptor floor)
         {
             if (floor == null) return false;
-            if (IsFloorTransitionApplicableForPitSweep(floor, floor.scene)
-                && !IsPitSweepCommitted(sessionEpoch, hostFloorCounter))
-                return false;
             if (!recoveryRuntimeEnabled) return true;  // 整条检查点路径关闭
             if (checkpointLoadBypass) return true;     // CheckpointTransfer.cs:229
             if (floor.restart) return true;            // 同 :229

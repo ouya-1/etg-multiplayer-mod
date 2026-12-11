@@ -68,6 +68,11 @@ namespace EtgMultiplayer
             harmony.Patch(RatBossRoomPitfallMethod,
                 prefix: new HarmonyMethod(hooks, "ClientRatBossRoomPitfallPrefix"),
                 postfix: new HarmonyMethod(hooks, "HostRatBossRoomPitfallPostfix"));
+            if (MechRoomRewardPitfallMethod != null)
+            {
+                harmony.Patch(MechRoomRewardPitfallMethod,
+                    postfix: new HarmonyMethod(hooks, "HostMechRoomRewardPitfallPostfix"));
+            }
             harmony.Patch(AccessTools.Method(typeof(MetalGearRatRoomController), "EnablePitfalls"),
                 prefix: new HarmonyMethod(hooks, "ClientMechRoomEnablePitfallsPrefix"));
             harmony.Patch(AccessTools.Method(typeof(MetalGearRatRoomController), "TransformToDestroyedRoom"),
@@ -314,7 +319,18 @@ namespace EtgMultiplayer
             {
                 IntVector2 cell = mechRoom.GetBestRewardLocation(IntVector2.One);
                 plugin.RelocateDownedAnchorsTo(cell.ToCenterVector2());
+                plugin.RelocateRatPhaseCollapseLoot(ratRoom, mechRoom, "rat-phase1-to-2");
             }
+        }
+
+        public static void HostMechRoomRewardPitfallPostfix(MetalGearRatRoomController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted || __instance == null) return;
+            RoomHandler mechRoom = __instance.transform.position.GetAbsoluteRoom();
+            RoomHandler rewardRoom = mechRoom != null ? mechRoom.TargetPitfallRoom : null;
+            if (mechRoom != null && rewardRoom != null)
+                plugin.RelocateRatPhaseCollapseLoot(mechRoom, rewardRoom, "rat-phase2-to-3");
         }
 
         public static void HostMechRoomDestroyedPostfix(MetalGearRatRoomController __instance)
