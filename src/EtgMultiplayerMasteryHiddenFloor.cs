@@ -576,6 +576,11 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(teleporterSetReturn, prefix: new HarmonyMethod(hooks, "TeleporterSetReturnActivePrefix"));
             }
+            MethodInfo teleporterClearReturn = AccessTools.Method(typeof(TeleporterController), "ClearReturnActive");
+            if (teleporterClearReturn != null)
+            {
+                harmony.Patch(teleporterClearReturn, prefix: new HarmonyMethod(hooks, "TeleporterSetReturnActivePrefix"));
+            }
             MethodInfo demonBeam = AccessTools.Method(typeof(DemonFaceController), "HandleBeam",
                 new Type[] { typeof(BasicBeamController) });
             if (demonBeam != null)

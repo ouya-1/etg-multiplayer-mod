@@ -176,10 +176,13 @@ namespace EtgMultiplayer
             // 否则主机不在附近时计时器不推进、TriggerTrap 不触发导致机关哑火。
             if (!plugin.challengeFlameTraps.ContainsKey(trap) && !trackedTimer && !isProjectileTrap)
                 return false;
+            if (room == null) return false;
             foreach (Peer peer in plugin.remotePlayers.Values)
             {
                 RoomHandler occupied = plugin.ResolveRemoteRoom(peer);
-                if (occupied == room || occupied != null && occupied.connectedRooms.Contains(room)) return true;
+                if (occupied != null && (occupied == room
+                    || (occupied.connectedRooms != null && occupied.connectedRooms.Contains(room))))
+                    return true;
             }
             return false;
         }
