@@ -24,7 +24,7 @@ namespace EtgMultiplayer
         private const int EnemyChildTransformFrames = 2;
         private const float EnemyChildTransformSeconds = 0.033f;
         private const float EnemyChildHeartbeatSeconds = 0.25f;
-        private const float EnemyChildPendingSeconds = 1.5f;
+        private const float EnemyChildPendingSeconds = 4.0f;
         private const int EnemyChildPendingMax = 256;
         private const float EnemyChildSummarySeconds = 10f;
         private static readonly int EnemyChildEmissivePowerId = Shader.PropertyToID("_EmissivePower");

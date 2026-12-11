@@ -5146,6 +5146,11 @@ namespace EtgMultiplayer
             {
                 byte[] packet = pendingEnvironmentSends[index];
                 if (onlyKind != 0 && packet[25] != onlyKind) { index++; continue; }
+                if (IsKnownUnknownBreakableRequest(packet))
+                {
+                    pendingEnvironmentSends.RemoveAt(index);
+                    continue;
+                }
                 if (IsTerminalEnvironmentRequest(packet))
                 {
                     pendingEnvironmentSends.RemoveAt(index);
@@ -5254,9 +5259,39 @@ namespace EtgMultiplayer
             // Unknown: the host does not know the object and has no terminal
             // record.  Fail the request now instead of retrying to the deadline.
             ClearPredictedCheeseEat(pending.packet, pending.id);
+            RecordKnownUnknownBreakable(pending.packet, pending.id);
             environmentRequestUnknown++;
             EnvironmentLogThrottled("unknown", "Environment request for unknown id=" + pending.id
                 + " was rejected by the host (txn=" + txn + ")");
+        }
+
+        private readonly HashSet<long> clientKnownUnknownBreakables = new HashSet<long>();
+
+        private static bool IsBreakableEnvironmentKind(byte kind)
+        {
+            return kind == EnvironmentMinor || kind == EnvironmentMajor || kind == EnvironmentObject;
+        }
+
+        private static long UnknownBreakableKey(byte kind, int id)
+        {
+            return ((long)kind << 32) | (uint)id;
+        }
+
+        private void RecordKnownUnknownBreakable(byte[] packet, int id)
+        {
+            if (packet == null || packet.Length <= 25) return;
+            byte kind = packet[25];
+            if (!IsBreakableEnvironmentKind(kind)) return;
+            if (clientKnownUnknownBreakables.Count < 4096)
+                clientKnownUnknownBreakables.Add(UnknownBreakableKey(kind, id));
+        }
+
+        private bool IsKnownUnknownBreakableRequest(byte[] packet)
+        {
+            if (packet == null || packet.Length <= 25 || clientKnownUnknownBreakables.Count == 0) return false;
+            byte kind = packet[25];
+            if (!IsBreakableEnvironmentKind(kind)) return false;
+            return clientKnownUnknownBreakables.Contains(UnknownBreakableKey(kind, BitConverter.ToInt32(packet, 8)));
         }
 
         private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0)
@@ -7212,6 +7247,7 @@ namespace EtgMultiplayer
             ClearColumnState();
             RefundChestKeyEscrows();
             pendingEnvironmentRequests.Clear();
+            clientKnownUnknownBreakables.Clear();
             // Review P1-02: the deferred host queue and the queued client
             // replays are part of the world generation too; a request admitted
             // before a floor change must not be applied to the next floor.

@@ -66,6 +66,7 @@ namespace EtgMultiplayer
 
         private void LogRemoteGunPresentation(int slot, string message)
         {
+            if (!verboseLogs) return;
             float last;
             if (remoteGunPresentationLogAt.TryGetValue(slot, out last)
                 && Time.unscaledTime - last < RemoteGunPresentationLogSeconds) return;

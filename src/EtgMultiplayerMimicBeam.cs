@@ -532,7 +532,17 @@ namespace EtgMultiplayer
                     Vector3 normal = normalMatrix.MultiplyVector(mimicBeamNormalScratch[i]).normalized;
                     v.NX = normal.x; v.NY = normal.y; v.NZ = normal.z;
                 }
-                if (hasUv) { v.U = mimicBeamUvScratch[i].x; v.V = mimicBeamUvScratch[i].y; }
+                if (hasUv)
+                {
+                    float u = mimicBeamUvScratch[i].x;
+                    float vv = mimicBeamUvScratch[i].y;
+                    // Clamp tiny floating-point epsilon overshoot (e.g. -1e-6 or 1.00001 from tk2d/beam UVs)
+                    // while preserving strict rejection for NaN/Infinity or out-of-range tiled UVs.
+                    if (u >= -0.02f && u <= 1.02f) u = Mathf.Clamp01(u);
+                    if (vv >= -0.02f && vv <= 1.02f) vv = Mathf.Clamp01(vv);
+                    v.U = u;
+                    v.V = vv;
+                }
                 if (hasColors)
                 {
                     Color32 c = mimicBeamColorScratch[i];
