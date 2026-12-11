@@ -5087,6 +5087,7 @@ namespace EtgMultiplayer
 
         private void DispatchEnvironmentRequest(byte[] packet, int id, uint txn)
         {
+            if (IsKnownUnknownBreakableRequest(packet)) return;
             if (IsTerminalEnvironmentRequest(packet))
             {
                 EnvironmentLogThrottled("terminal-send-suppressed", "Environment terminal suppress source=dispatch id="
@@ -5265,7 +5266,8 @@ namespace EtgMultiplayer
                 + " was rejected by the host (txn=" + txn + ")");
         }
 
-        private readonly HashSet<long> clientKnownUnknownBreakables = new HashSet<long>();
+        private const float UnknownBreakableCooldownSeconds = 2.0f;
+        private readonly Dictionary<long, float> clientKnownUnknownBreakables = new Dictionary<long, float>();
 
         private static bool IsBreakableEnvironmentKind(byte kind)
         {
@@ -5282,8 +5284,9 @@ namespace EtgMultiplayer
             if (packet == null || packet.Length <= 25) return;
             byte kind = packet[25];
             if (!IsBreakableEnvironmentKind(kind)) return;
-            if (clientKnownUnknownBreakables.Count < 4096)
-                clientKnownUnknownBreakables.Add(UnknownBreakableKey(kind, id));
+            long key = UnknownBreakableKey(kind, id);
+            if (clientKnownUnknownBreakables.ContainsKey(key) || clientKnownUnknownBreakables.Count < 4096)
+                clientKnownUnknownBreakables[key] = Time.unscaledTime + UnknownBreakableCooldownSeconds;
         }
 
         private bool IsKnownUnknownBreakableRequest(byte[] packet)
@@ -5291,7 +5294,15 @@ namespace EtgMultiplayer
             if (packet == null || packet.Length <= 25 || clientKnownUnknownBreakables.Count == 0) return false;
             byte kind = packet[25];
             if (!IsBreakableEnvironmentKind(kind)) return false;
-            return clientKnownUnknownBreakables.Contains(UnknownBreakableKey(kind, BitConverter.ToInt32(packet, 8)));
+            long key = UnknownBreakableKey(kind, BitConverter.ToInt32(packet, 8));
+            float until;
+            if (!clientKnownUnknownBreakables.TryGetValue(key, out until)) return false;
+            if (Time.unscaledTime >= until)
+            {
+                clientKnownUnknownBreakables.Remove(key);
+                return false;
+            }
+            return true;
         }
 
         private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0)

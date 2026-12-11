@@ -268,7 +268,6 @@ namespace EtgMultiplayer
             new List<KeyValuePair<MeshFilter, LocalPlayerMesh>>(16);
         private readonly Stopwatch meshBudgetStopwatch = new Stopwatch();
         private float localBeamDiffCheckAt;
-        private float localNonBeamScanAt;
         private float meshExpiryTimer;
         private uint remoteMeshGenerationCounter;
 
@@ -1038,48 +1037,43 @@ namespace EtgMultiplayer
         {
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             DiscoverLocalPlayerMeshesFromRegistry(true);
-            float now = Time.unscaledTime;
-            if (now >= localNonBeamScanAt)
+            IList<Projectile> allProj = StaticReferenceManager.AllProjectiles;
+            if (allProj != null)
             {
-                localNonBeamScanAt = now + 0.25f;
-                IList<Projectile> allProj = StaticReferenceManager.AllProjectiles;
-                if (allProj != null)
+                for (int pi = 0; pi < allProj.Count; pi++)
                 {
-                    for (int pi = 0; pi < allProj.Count; pi++)
+                    Projectile projectile = allProj[pi];
+                    if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.Owner != player
+                        || ShadowDrawsPlayerShot(player, projectile)) continue;
+                    BeamController beam = projectile.GetComponent<BeamController>();
+                    if (beam != null)
                     {
-                        Projectile projectile = allProj[pi];
-                        if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.Owner != player
-                            || ShadowDrawsPlayerShot(player, projectile)) continue;
-                        BeamController beam = projectile.GetComponent<BeamController>();
-                        if (beam != null)
+                        // Fallback if called directly in unit tests where Start() hook did not fire.
+                        if (!localBeamRegistry.ContainsKey(beam))
                         {
-                            // Fallback if called directly in unit tests where Start() hook did not fire.
-                            if (!localBeamRegistry.ContainsKey(beam))
+                            tk2dBaseSprite beamBody = PlayerShotSprite(projectile);
+                            NetworkProjectile beamDesc = null;
+                            playerMeshSpriteScratch.Clear();
+                            projectile.GetComponentsInChildren<tk2dBaseSprite>(true, playerMeshSpriteScratch);
+                            for (int i = 0; i < playerMeshSpriteScratch.Count; i++)
                             {
-                                tk2dBaseSprite beamBody = PlayerShotSprite(projectile);
-                                NetworkProjectile beamDesc = null;
-                                playerMeshSpriteScratch.Clear();
-                                projectile.GetComponentsInChildren<tk2dBaseSprite>(true, playerMeshSpriteScratch);
-                                for (int i = 0; i < playerMeshSpriteScratch.Count; i++)
-                                {
-                                    tk2dBaseSprite sprite = playerMeshSpriteScratch[i];
-                                    if (sprite != null) CaptureLocalPlayerMeshInternal(projectile, sprite, ref beamDesc, 0, true, sprite != beamBody, null);
-                                }
+                                tk2dBaseSprite sprite = playerMeshSpriteScratch[i];
+                                if (sprite != null) CaptureLocalPlayerMeshInternal(projectile, sprite, ref beamDesc, 0, true, sprite != beamBody, null);
                             }
-                            continue;
                         }
-                        tk2dBaseSprite body = PlayerShotSprite(projectile);
-                        bool customBody = body is tk2dTiledSprite;
-                        if (!customBody && projectile.transform.childCount == 0) continue;
-                        NetworkProjectile description = null;
-                        playerMeshSpriteScratch.Clear();
-                        projectile.GetComponentsInChildren<tk2dBaseSprite>(true, playerMeshSpriteScratch);
-                        for (int si = 0; si < playerMeshSpriteScratch.Count; si++)
-                        {
-                            tk2dBaseSprite sprite = playerMeshSpriteScratch[si];
-                            if ((!customBody && sprite == body) || (!customBody && (body == null || body.Collection == null))) continue;
-                            CaptureLocalPlayerMesh(projectile, sprite, ref description);
-                        }
+                        continue;
+                    }
+                    tk2dBaseSprite body = PlayerShotSprite(projectile);
+                    bool customBody = body is tk2dTiledSprite;
+                    if (!customBody && projectile.transform.childCount == 0) continue;
+                    NetworkProjectile description = null;
+                    playerMeshSpriteScratch.Clear();
+                    projectile.GetComponentsInChildren<tk2dBaseSprite>(true, playerMeshSpriteScratch);
+                    for (int si = 0; si < playerMeshSpriteScratch.Count; si++)
+                    {
+                        tk2dBaseSprite sprite = playerMeshSpriteScratch[si];
+                        if ((!customBody && sprite == body) || (!customBody && (body == null || body.Collection == null))) continue;
+                        CaptureLocalPlayerMesh(projectile, sprite, ref description);
                     }
                 }
             }
@@ -2888,7 +2882,6 @@ namespace EtgMultiplayer
             playerMeshTimer = 0f;
             meshExpiryTimer = 0f;
             localBeamDiffCheckAt = 0f;
-            localNonBeamScanAt = 0f;
         }
     }
 }

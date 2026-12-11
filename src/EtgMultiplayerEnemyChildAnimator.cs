@@ -25,6 +25,7 @@ namespace EtgMultiplayer
         private const float EnemyChildTransformSeconds = 0.033f;
         private const float EnemyChildHeartbeatSeconds = 0.25f;
         private const float EnemyChildPendingSeconds = 4.0f;
+        private const float EnemyChildTableRetrySeconds = 1.5f;
         private const int EnemyChildPendingMax = 256;
         private const float EnemyChildSummarySeconds = 10f;
         private static readonly int EnemyChildEmissivePowerId = Shader.PropertyToID("_EmissivePower");
@@ -140,7 +141,7 @@ namespace EtgMultiplayer
             if (enemyChildTables.TryGetValue(guid, out table)
                 && (!EnemyChildTableRetry(table) || Time.unscaledTime < table.retryAt)) return table;
             table = BuildEnemyChildTable(guid);
-            table.retryAt = Time.unscaledTime + EnemyChildPendingSeconds;
+            table.retryAt = Time.unscaledTime + EnemyChildTableRetrySeconds;
             enemyChildTables[guid] = table;
             enemyChildTablesBuilt++;
             if (table.excluded == null) enemyChildSlotsTotal += table.paths.Length;

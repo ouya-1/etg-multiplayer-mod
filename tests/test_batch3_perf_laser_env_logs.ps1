@@ -9,14 +9,11 @@ function Assert-True([bool]$cond, [string]$msg) {
     $script:passed++
 }
 
-# 1. PlayerMeshes zero-alloc grow-only + non-beam scan throttling
+# 1. PlayerMeshes zero-alloc grow-only + childless non-tiled fast-path
 $pmSrc = Get-Content (Join-Path $Repo "src\EtgMultiplayerPlayerMeshes.cs") -Raw
-Assert-True ($pmSrc -match 'private float localNonBeamScanAt;') "localNonBeamScanAt field added"
-Assert-True ($pmSrc -match 'if \(now >= localNonBeamScanAt\)') "non-beam projectile scan throttled"
 Assert-True ($pmSrc -match 'if \(!customBody && projectile\.transform\.childCount == 0\) continue;') "childless non-tiled bullets skip GetComponentsInChildren"
 Assert-True ($pmSrc -match 'frame\.vertices\.Length < activeVertices') "ReadLocalPlayerMesh uses grow-only capacity"
 Assert-True ($pmSrc -match 'for \(int i = 0; i < activeVertices; i\+\+\)') "ReadLocalPlayerMesh loops activeVertices, not full buffer capacity"
-Assert-True ($pmSrc -match 'localNonBeamScanAt = 0f;') "localNonBeamScanAt reset on cleanup"
 
 # 2. PastSceneVisual zero-alloc mesh/particle scratch buffers & MarkDynamic
 $psvSrc = Get-Content (Join-Path $Repo "src\EtgMultiplayerPastSceneVisual.cs") -Raw
@@ -28,17 +25,19 @@ Assert-True ($psvSrc -match 'string\[\] existing = target\.shaderKeywords;') "Ap
 
 # 3. MimicBeam UV epsilon clamp
 $mbSrc = Get-Content (Join-Path $Repo "src\EtgMultiplayerMimicBeam.cs") -Raw
-Assert-True ($mbSrc -match 'if \(u >= -0\.02f && u <= 1\.02f\) u = Mathf\.Clamp01\(u\);') "MimicBeam clamps epsilon U overshoot"
-Assert-True ($mbSrc -match 'if \(vv >= -0\.02f && vv <= 1\.02f\) vv = Mathf\.Clamp01\(vv\);') "MimicBeam clamps epsilon V overshoot"
+Assert-True ($mbSrc -match 'if \(u >= -0\.001f && u <= 1\.001f\) u = Mathf\.Clamp01\(u\);') "MimicBeam clamps epsilon U overshoot"
+Assert-True ($mbSrc -match 'if \(vv >= -0\.001f && vv <= 1\.001f\) vv = Mathf\.Clamp01\(vv\);') "MimicBeam clamps epsilon V overshoot"
 
-# 4. EnemyChildAnimator pending TTL raised
+# 4. EnemyChildAnimator pending TTL raised (without slowing table retry)
 $ecSrc = Get-Content (Join-Path $Repo "src\EtgMultiplayerEnemyChildAnimator.cs") -Raw
 Assert-True ($ecSrc -match 'EnemyChildPendingSeconds = 4\.0f;') "EnemyChildPendingSeconds raised to 4.0f"
+Assert-True ($ecSrc -match 'EnemyChildTableRetrySeconds = 1\.5f;') "EnemyChildTableRetrySeconds kept at 1.5f"
 
-# 5. Environment client unknown breakable suppression
+# 5. Environment client unknown breakable short-TTL cooldown (dispatch + queue)
 $envSrc = Get-Content (Join-Path $Repo "src\EtgMultiplayerEnvironment.cs") -Raw
-Assert-True ($envSrc -match 'clientKnownUnknownBreakables') "clientKnownUnknownBreakables set added"
-Assert-True ($envSrc -match 'IsKnownUnknownBreakableRequest\(packet\)') "TickEnvironmentSends drops known-unknown breakables"
+Assert-True ($envSrc -match 'UnknownBreakableCooldownSeconds = 2\.0f;') "Unknown breakable cooldown uses short TTL"
+Assert-True ($envSrc -match 'DispatchEnvironmentRequest[\s\S]{0,120}if \(IsKnownUnknownBreakableRequest\(packet\)\) return;') "DispatchEnvironmentRequest checks unknown breakable cooldown"
+Assert-True ($envSrc -match 'TickEnvironmentSends[\s\S]{0,500}if \(IsKnownUnknownBreakableRequest\(packet\)\)') "TickEnvironmentSends checks unknown breakable cooldown"
 Assert-True ($envSrc -match 'RecordKnownUnknownBreakable\(pending\.packet, pending\.id\);') "HandleEnvironmentAck records unknown breakables"
 Assert-True ($envSrc -match 'clientKnownUnknownBreakables\.Clear\(\);') "clientKnownUnknownBreakables cleared on floor reset"
 
