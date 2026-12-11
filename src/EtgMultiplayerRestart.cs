@@ -98,6 +98,7 @@ namespace EtgMultiplayer
                 || (appliedFoyerRestartSequence != 0
                     && unchecked((sbyte)(sequence - appliedFoyerRestartSequence)) <= 0)) return;
             appliedFoyerRestartSequence = sequence;
+            ClearTimedOutFloorGate();
             LogBoth("Host requested a coordinated return to the foyer.");
             if (!sessionStarted && GameManager.HasInstance && GameManager.Instance.IsFoyer)
             {

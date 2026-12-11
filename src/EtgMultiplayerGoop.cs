@@ -1406,6 +1406,9 @@ namespace EtgMultiplayer
         private static void GoopRecordCell(EtgMultiplayerPlugin plugin, DeadlyDeadlyGoopManager manager,
             byte op, int x, int y, float fraction)
         {
+            if (!GoopWire.CellCoordinateInRangeForKind(op, x)
+                || !GoopWire.CellCoordinateInRangeForKind(op, y))
+                return;
             ushort index = 0;
             if (manager != null)
             {
@@ -2250,6 +2253,20 @@ namespace EtgMultiplayer
 
         // ---- client replay ----
 
+        private int goopOpsAreaOutOfRangeLogs;
+        private const int MaxGoopOpsAreaOutOfRangeLogs = 8;
+
+        private static void LogGoopOpsAreaOutOfRange(string source, byte kind, ulong opId, float ax, float ay, int length)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.goopOpsAreaOutOfRangeLogs >= MaxGoopOpsAreaOutOfRangeLogs) return;
+            plugin.goopOpsAreaOutOfRangeLogs++;
+            plugin.LogBoth("Goop ops AreaOutOfRange: source=" + source + " kind=" + kind
+                + " opId=" + opId + " ax=" + ax.ToString("G9", System.Globalization.CultureInfo.InvariantCulture)
+                + " ay=" + ay.ToString("G9", System.Globalization.CultureInfo.InvariantCulture)
+                + " len=" + length);
+        }
+
         private void HandleGoopOps(byte[] packet)
         {
             if (!IsClient) return;
@@ -2257,9 +2274,20 @@ namespace EtgMultiplayer
             GoopWireError error;
             if (!GoopWire.TryReadOpsInto(packet, ProtocolRevision, null, receivedGoopOps, out sequence, out error))
             {
+                int packetLen = packet == null ? 0 : packet.Length;
                 goopInvalidDrops++;
-                if (goopInvalidDrops <= 3)
-                    LogBoth("Goop ops refused: " + error + " (len=" + packet.Length + ")");
+                if (error == GoopWireError.AreaOutOfRange)
+                {
+                    GoopWireError diagError;
+                    byte failedKind;
+                    ulong failedOpId;
+                    float failedAx, failedAy;
+                    GoopWire.ValidateOpsRange(packet, 0, packetLen, ProtocolRevision, null,
+                        out diagError, out failedKind, out failedOpId, out failedAx, out failedAy);
+                    LogGoopOpsAreaOutOfRange("handler", failedKind, failedOpId, failedAx, failedAy, packetLen);
+                }
+                else if (goopInvalidDrops <= 3)
+                    LogBoth("Goop ops refused: " + error + " (len=" + packetLen + ")");
                 return;
             }
             // The staleness filter is per stream.  A replay datagram is numbered from the same counter
@@ -3166,6 +3194,8 @@ namespace EtgMultiplayer
 
         private void ClearGoopState()
         {
+            goopOpsAreaOutOfRangeLogs = 0;
+            ClearPendingGoopBaselineRefusal();
             ClearGoopCaptureScopes();
             goopCellCreations.Clear();
             goopCellRefreshSentAt.Clear();

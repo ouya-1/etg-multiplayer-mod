@@ -1161,12 +1161,98 @@ namespace EtgMultiplayer
             QueueRecoveryFloor(floor);
         }
 
+        // #20261210-r2 #06: isolates a just-failed (epoch, generation) after a timeout/invalid-layout
+        // foyer return so periodic host descriptor broadcasts do not immediately re-admit the same
+        // failed generation while keeping subsequent new runs (new epoch), floor advances, or new
+        // wire sessions unblocked. Keep as a private field; never pass by value or expose as a property.
+        internal struct TimedOutFloorGate
+        {
+            public bool active;
+            public uint epoch;
+            public int generation;
+            public Guid wireSession;
+
+            public void Arm(uint floorEpoch, int floorGeneration, Guid sessionWireId)
+            {
+                if (floorEpoch == 0 || floorGeneration < 1) return;
+                active = true;
+                epoch = floorEpoch;
+                generation = floorGeneration;
+                wireSession = sessionWireId;
+            }
+
+            public void Clear()
+            {
+                active = false;
+                epoch = 0u;
+                generation = 0;
+                wireSession = Guid.Empty;
+            }
+
+            public bool ShouldSuppressAndUpdate(uint incomingEpoch, int incomingGeneration, Guid currentWireSession)
+            {
+                if (!active) return false;
+                if (currentWireSession != wireSession)
+                {
+                    Clear();
+                    return false;
+                }
+                int epochDelta = unchecked((int)(incomingEpoch - epoch));
+                if (epochDelta > 0 || (epochDelta == 0 && incomingGeneration > generation))
+                {
+                    Clear();
+                    return false;
+                }
+                return true;
+            }
+        }
+
+        private TimedOutFloorGate timedOutFloorGate;
+        private int timedOutFloorSuppressLogged;
+
+        private void ArmTimedOutFloorGate(FloorDescriptor floor, string reason)
+        {
+            if (floor == null) return;
+            ArmTimedOutFloorGate(floor.epoch, floor.generation, reason);
+        }
+
+        private void ArmTimedOutFloorGate(uint floorEpoch, int floorGeneration, string reason)
+        {
+            if (floorEpoch == 0 || floorGeneration < 1) return;
+            timedOutFloorGate.Arm(floorEpoch, floorGeneration, wireSessionId);
+            timedOutFloorSuppressLogged = 0;
+            LogBoth("FLOOR-RECOVERY-GATE armed epoch=" + floorEpoch + " gen=" + floorGeneration
+                + " reason=" + (reason ?? ""));
+        }
+
+        private void ClearTimedOutFloorGate()
+        {
+            timedOutFloorGate.Clear();
+            timedOutFloorSuppressLogged = 0;
+        }
+
+        private bool ShouldSuppressTimedOutFloor(FloorDescriptor floor)
+        {
+            if (floor == null) return false;
+            if (!timedOutFloorGate.ShouldSuppressAndUpdate(floor.epoch, floor.generation, wireSessionId))
+                return false;
+            if (timedOutFloorSuppressLogged == 0)
+            {
+                timedOutFloorSuppressLogged++;
+                LogBoth("FLOOR-RECOVERY-GATE suppressed re-entry of failed floor epoch=" + floor.epoch
+                    + " gen=" + floor.generation + " scene=" + (floor.scene ?? "")
+                    + " (waiting for new session or newer floor)");
+            }
+            return true;
+        }
+
         private FloorDescriptor pendingRecoveryFloor;
         private Guid pendingRecoveryFloorWire;
         private PeerHandle pendingRecoveryFloorPeer;
 
         private void QueueRecoveryFloor(FloorDescriptor floor)
         {
+            if (ShouldSuppressTimedOutFloor(floor)) return;
             bool newSession = !sessionStarted || floor.epoch != sessionEpoch;
             if (sessionStarted && newSession && unchecked((int)(floor.epoch - sessionEpoch)) < 0) return;
             if (!newSession && currentFloorDescriptor != null && floor.generation <= currentFloorDescriptor.generation)
@@ -1181,6 +1267,7 @@ namespace EtgMultiplayer
 
         private void TickRecoveryFloor()
         {
+            if (pendingFoyerRestart) return;
             FloorDescriptor floor = pendingRecoveryFloor;
             if (floor == null) return;
             if (!IsClient || pendingRecoveryFloorWire != wireSessionId || !pendingRecoveryFloorPeer.Equals(manualPeer))
@@ -2049,6 +2136,7 @@ namespace EtgMultiplayer
                 LogBoth("GENAUTH-WAIT-TIMEOUT floor=" + currentFloorDescriptor.generation
                     + " waited=" + waited.ToString("0.0") + "s pending=" + (ClientGenAuthorityPendingForFloor(currentFloorDescriptor.generation) ? 1 : 0)
                     + " (generation cancelled; returning to foyer)");
+                ArmTimedOutFloorGate(currentFloorDescriptor, "genauth-timeout");
                 pendingFoyerRestart = true;
                 TraceFloorTransition("snapshot-timeout", true);
                 return;
