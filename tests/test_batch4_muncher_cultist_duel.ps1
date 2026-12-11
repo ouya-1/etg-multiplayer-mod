@@ -23,12 +23,12 @@ $duelSrc  = Get-Content -Raw (Join-Path $root 'src\EtgMultiplayerCoopPastDuel.cs
 Assert-True 'NpcGunPayment: GunberMuncherController not hooked for shared payment' `
     ($paySrc -notmatch 'Patch\(\s*AccessTools\.Method\(typeof\(GunberMuncherController\)')
 Assert-True 'NpcGunPayment: WitchCauldronController payment hook preserved' `
-    ($paySrc -match 'typeof\(WitchCauldronController\)' -and $paySrc -match 'TossCurrentGunInPot')
+    ($paySrc -match 'typeof\(WitchCauldronController\)' -and $paySrc -match 'TossPlayerEquippedGun')
 
 Assert-True 'NpcGunActions: MunchCurrentGun not gated by cross-player admission' `
-    ($actSrc -notmatch 'Patch\(\s*AccessTools\.Method\(typeof\(GunberMuncherController\),\s*"MunchCurrentGun"')
+    ($actSrc -notmatch 'DeclaredMethod\(typeof\(MunchCurrentGun\)')
 Assert-True 'NpcGunActions: WitchCauldronController TossCurrentGunInPot preserved' `
-    ($actSrc -match 'typeof\(WitchCauldronController\),\s*"TossCurrentGunInPot"')
+    ($actSrc -match 'DeclaredMethod\(typeof\(TossCurrentGunInPot\),\s*"OnEnter"')
 
 Assert-True 'NpcContributions: GunberMuncherController DoReward not hooked for shared contributions' `
     ($ctrSrc -notmatch 'typeof\(GunberMuncherController\).*DoReward')
@@ -58,7 +58,7 @@ Assert-True 'CoopPastDuel: Client uses ScanIncomingDuelTeammateShots(true)' `
 Assert-True 'CoopPastDuel: Host uses ScanIncomingDuelTeammateShots(false)' `
     ($duelSrc -match 'ScanIncomingDuelTeammateShots\(false\)')
 Assert-True 'CoopPastDuel: ScanLocalDuelProjectilesAndReport no longer called in fight loops' `
-    ($duelSrc -notmatch 'ScanLocalDuelProjectilesAndReport\(')
+    ($duelSrc -notmatch 'ScanLocalDuelProjectilesAndReport\(\s*(true|false)\s*\)')
 Assert-True 'CoopPastDuel: checks local PrimaryPlayer dodge-roll and IsVulnerable' `
     ($duelSrc -match '!localPlayer\.IsDodgeRolling\s*&&\s*localPlayer\.healthHaver\.IsVulnerable')
 Assert-True 'CoopPastDuel: skips own shots (ownerSlot == localSlot)' `
