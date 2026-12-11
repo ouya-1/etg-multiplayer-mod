@@ -311,7 +311,7 @@ namespace EtgMultiplayer
         // definition's full duration.  Restoring a running status therefore keeps the
         // intro marked as played; a cell that was *not* burning keeps it false so the
         // real intro still plays once.
-        private void GoopNativeWrite(DeadlyDeadlyGoopManager.GoopPositionData data, GoopNativeCell record)
+        private void GoopNativeWrite(DeadlyDeadlyGoopManager.GoopPositionData data, GoopNativeCell record, GoopDefinition def)
         {
             bool wasElectrified = data.IsElectrified;
             data.IsOnFire = record.isOnFire;
@@ -336,6 +336,25 @@ namespace EtgMultiplayer
             data.elecTriggerSemaphore = record.elecTriggerSemaphore;
             data.lastSourceID = record.sourceId;
             data.frameGooped = unchecked((int)record.frameGooped);
+
+            if (data.IsFrozen && data.remainingFreezeTimer > 0f)
+            {
+                data.IsOnFire = false;
+                data.remainingFireTimer = 0f;
+            }
+            if (IsFiniteGoopCell(data))
+            {
+                float fade = SanitizeGoopFadePeriod(def);
+                if (data.IsOnFire && data.remainingLifespan <= fade)
+                {
+                    data.IsOnFire = false;
+                    data.remainingFireTimer = 0f;
+                }
+                else if (data.IsOnFire && data.remainingLifespan > fade + 1f)
+                {
+                    data.HasPlayedFireOutro = false;
+                }
+            }
         }
 
         // Measured in the T06 spike: one AddGoopedPosition call occupies a whole
@@ -438,7 +457,7 @@ namespace EtgMultiplayer
                 {
                     DeadlyDeadlyGoopManager.GoopPositionData data;
                     if (map == null || !map.TryGetValue(pair.Key, out data) || data == null) continue;
-                    GoopNativeWrite(data, pair.Value);
+                    GoopNativeWrite(data, pair.Value, manager.goopDefinition);
                     SetFriendlyGoopCell(manager, pair.Key, pair.Value.friendlySource);
                     MarkGoopCellDirty(manager, pair.Key);
                     restored++;
@@ -528,6 +547,7 @@ namespace EtgMultiplayer
         internal bool GoopReplayCellRemove(DeadlyDeadlyGoopManager manager, IntVector2 cell)
         {
             if (!goopNativeAdapterReady || manager == null) return false;
+            if (!GoopNativeCellExists(manager, cell)) return true;
             manager.RemoveGoopedPosition(cell);
             return true;
         }
@@ -610,8 +630,8 @@ namespace EtgMultiplayer
                     if (GoopHasNewerCellCreation(cell, op.opId)) continue;
                     if (data.frameGooped != frame) continue;
                     if (!GoopOpCoversCell(op, cell, grid)) continue;
+                    if (!IsFiniteGoopCell(data)) continue;          // eternal/non-finite: nothing to age
                     float remaining = data.remainingLifespan;
-                    if (remaining == float.MaxValue) continue;      // eternal: nothing to age
                     // Never shorten a cell that is already at least as old as the authority's own
                     // remainder: the correction exists to remove the *excess* life a late replay hands
                     // out, so being unable to over-shorten makes it idempotent and safe against a
@@ -620,6 +640,12 @@ namespace EtgMultiplayer
                     float next = remaining - ageSeconds;
                     if (next < 0f) next = 0f;
                     data.remainingLifespan = next;
+                    float fade = SanitizeGoopFadePeriod(manager.goopDefinition);
+                    if (data.IsOnFire && next <= fade)
+                    {
+                        data.IsOnFire = false;
+                        data.remainingFireTimer = 0f;
+                    }
                     MarkGoopCellDirty(manager, cell);
                     aged++;
                 }

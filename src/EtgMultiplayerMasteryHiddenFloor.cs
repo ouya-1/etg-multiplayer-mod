@@ -4099,7 +4099,8 @@ namespace EtgMultiplayer
                     exactMatch = true;
                     break;
                 }
-                if (finitePos)
+                // #1: Forbid binding a cart that already holds a different valid MineCartKey via 1u fallback.
+                if (finitePos && !IsMineCartKeyed(cart))
                 {
                     float sq = ((Vector2)cart.transform.position - position).sqrMagnitude;
                     if (sq <= best)

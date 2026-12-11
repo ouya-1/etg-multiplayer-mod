@@ -309,8 +309,12 @@ namespace EtgMultiplayer
                 string label = method.Name + (personal ? "/personal/" : "/") + parameters.Length + "/" + currencyHooks;
                 try
                 {
+                    HarmonyMethod transpiler = (!personal && parameters.Length == 7)
+                        ? new HarmonyMethod(hooks, "WorldRewardPassiveTranspiler")
+                        : null;
                     harmony.Patch(method,
                         prefix: new HarmonyMethod(hooks.GetMethod(personal ? "PersonalCurrencySpawnPrefix" : "CurrencySpawnPrefix")),
+                        transpiler: transpiler,
                         finalizer: new HarmonyMethod(hooks.GetMethod(personal ? "PersonalCurrencySpawnFinalizer" : "CurrencySpawnFinalizer")));
                     InstallTrace("OK " + label);
                 }
@@ -351,6 +355,12 @@ namespace EtgMultiplayer
             // 本版没有 `CurrencyPickup.OnEnable`（AccessTools 会报一次"未找到"），所以激活入口不挂；
             // 入世入口是 `CurrencyPickup.Start`（新对象）与 `DebrisObject.Trigger`（每次扔进世界）。
             LogBoth("Coin entry hooks: debrisTrigger=" + debrisTriggerHooks);
+            MethodInfo maybeRespawn = AccessTools.Method(typeof(DebrisObject), "MaybeRespawnIfImportant");
+            if (maybeRespawn != null)
+            {
+                InstallPatch(harmony, "DebrisObject.MaybeRespawnIfImportant", maybeRespawn,
+                    "ClientDebrisRespawnPrefix", null);
+            }
             MethodInfo coinStart = AccessTools.Method(typeof(CurrencyPickup), "Start");
             if (coinStart != null)
             {
@@ -468,17 +478,24 @@ namespace EtgMultiplayer
         public static IEnumerable<CodeInstruction> WorldRewardPassiveTranspiler(
             IEnumerable<CodeInstruction> original, MethodBase __originalMethod)
         {
-            Type flagType = __originalMethod.DeclaringType == typeof(AIActor)
-                ? typeof(BankBagItem) : typeof(AmazingChestAheadItem);
             MethodInfo getter = AccessTools.Method(typeof(PassiveItem), "IsFlagSetAtAll");
             MethodInfo typeFromHandle = AccessTools.Method(typeof(Type), "GetTypeFromHandle");
             MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "WorldRewardPassiveFlag");
             List<CodeInstruction> instructions = new List<CodeInstruction>(original);
             for (int index = 2; index < instructions.Count; index++)
+            {
                 if (instructions[index].Calls(getter) && instructions[index - 1].Calls(typeFromHandle)
-                    && instructions[index - 2].opcode == OpCodes.Ldtoken
-                    && Equals(instructions[index - 2].operand, flagType))
-                    instructions[index].operand = replacement;
+                    && instructions[index - 2].opcode == OpCodes.Ldtoken)
+                {
+                    Type operandType = instructions[index - 2].operand as Type;
+                    if (operandType != null
+                        && (typeof(BankBagItem).IsAssignableFrom(operandType)
+                            || typeof(AmazingChestAheadItem).IsAssignableFrom(operandType)))
+                    {
+                        instructions[index].operand = replacement;
+                    }
+                }
+            }
             return instructions;
         }
 
@@ -721,9 +738,24 @@ namespace EtgMultiplayer
         // cannot swallow native failures and cannot leak on a throw.
         private static int deathRewardDepth;
 
-        public static void DeathRewardPrefix()
+        public static bool DeathRewardPrefix()
         {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted && plugin.IsClient)
+                return false;
             deathRewardDepth++;
+            return true;
+        }
+
+        public static bool ClientDebrisRespawnPrefix(DebrisObject __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || __instance == null)
+                return true;
+            CurrencyPickup coin = __instance.GetComponent<CurrencyPickup>();
+            if (coin != null && !coin.IsMetaCurrency)
+                return false;
+            return true;
         }
 
         public static Exception DeathRewardFinalizer(Exception __exception)
@@ -1576,7 +1608,13 @@ namespace EtgMultiplayer
                 }
                 return true;
             }
-            if (metaCoin != null) return true;
+            if (metaCoin != null)
+            {
+                int instId = metaCoin.GetInstanceID();
+                if (plugin.rejectedCoinObjects.Contains(instId) || plugin.ContainsAnnouncedCoin(instId))
+                    return false;
+                return true;
+            }
             if (!plugin.IsNetworkGroundPickup(__instance))
             {
                 if (__instance is FragileGunItemPiece && (plugin.ClientRecoveryBlocked || plugin.CheckpointLocalBlocked))

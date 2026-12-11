@@ -2125,6 +2125,7 @@ namespace EtgMultiplayer
             ReplayParallelPunchoutTo(peer.handle);
             ReplayCompatPersistentVisualsTo(peer.handle);
             ReplayCompatChestReconnectSnapshotsTo(peer.handle);
+            ReplayMineCartBaselineTo(peer.handle);
             peer.floorReplayedFloor = hostFloorCounter;
         }
 

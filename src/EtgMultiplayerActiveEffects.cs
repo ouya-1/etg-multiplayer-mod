@@ -1365,12 +1365,17 @@ namespace EtgMultiplayer
             // 权威端（每端只有自己的本地玩家会上原生车），它的驾驶者层下一拍就会发现原生车没了，
             // 把"我下车了"上报给 host，由 host 把驾驶权顺延给车上最早的那一位。这里不需要额外做什么，
             // 只要**按原生顺序**把这半段跑完（玩家从原生 rider 槽里出得来），上面那条上报才有得可看。
-            if (user.IsInMinecart)
+            if (user.IsInMinecart || plugin.LocalCartKey() != 0)
             {
                 RoomHandler riderRoom = user.CurrentRoom;
                 if (riderRoom != null && riderRoom.CompletelyPreventLeaving) return true;
                 MineCartController cart = user.currentMineCart;
                 if (cart != null) cart.EvacuateSpecificPlayer(user, true);
+                else if (plugin.LocalCartKey() != 0)
+                {
+                    plugin.SendOrApplyCartLeave(plugin.LocalCartKey(), null);
+                    plugin.ReleaseLocalCartRole(user);
+                }
             }
             plugin.SubmitActiveProfile(__instance, ActiveProfileEscapeRope, owner.CenterPosition);
             return false;

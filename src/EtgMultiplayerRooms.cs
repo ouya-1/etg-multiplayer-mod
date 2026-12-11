@@ -457,9 +457,12 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             if (plugin != null && plugin.sessionStarted && !plugin.IsClient && plugin.hosting
                 && plugin.IsLivingLocalRoomOccupant(p)
-                && plugin.ResolveFootprintRoom(SampleRoomFootprint(p), null) == __instance
-                && !IsPermanentSecretRoom(__instance) && plugin.ghostExploredRooms.Add(__instance))
-                plugin.PublishNetworkRoom(__instance);
+                && plugin.ResolveFootprintRoom(SampleRoomFootprint(p), null) == __instance)
+            {
+                plugin.AdoptSilentBossRoomOnHostJoin(__instance);
+                if (!IsPermanentSecretRoom(__instance) && plugin.ghostExploredRooms.Add(__instance))
+                    plugin.PublishNetworkRoom(__instance);
+            }
             if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || plugin.applyingNetworkRoom
                 || p == null || gm == null || gm.PrimaryPlayer != p || p.CurrentRoom != __instance) return;
             if (gm.Dungeon != null && gm.Dungeon.data != null && gm.Dungeon.data.rooms != null)
@@ -700,6 +703,7 @@ namespace EtgMultiplayer
                     {
                         AIActor actor = state.actor;
                         if (actor == null || actor.ParentRoom != room) continue;
+                        if (hostTriggeredBossIntros.Contains(actor.GetInstanceID())) continue;
                         GenericIntroDoer intro = actor.GetComponent<GenericIntroDoer>();
                         if (intro == null || intro.triggerType != GenericIntroDoer.TriggerType.BossTriggerZone) continue;
                         ObjectVisibilityManager visibility = intro.GetComponent<ObjectVisibilityManager>();
@@ -728,6 +732,7 @@ namespace EtgMultiplayer
                     AIActor actor = state.actor;
                     if (actor == null || actor.ParentRoom != room || actor.IsGone
                         || actor.healthHaver == null || actor.healthHaver.IsDead) continue;
+                    if (hostTriggeredBossIntros.Contains(actor.GetInstanceID())) continue;
                     GenericIntroDoer intro = actor.GetComponent<GenericIntroDoer>();
                     if (intro == null) continue;
                     bool isRunning = GenericIntroIsRunningField != null && (bool)GenericIntroIsRunningField.GetValue(intro);
@@ -1221,6 +1226,7 @@ namespace EtgMultiplayer
 
         private void ClearNetworkRooms()
         {
+            ClearSilentBossIntros();
             ClearNpcOxSources();
             foreach (NpcGunslingTask task in npcGunslingTasks)
             {

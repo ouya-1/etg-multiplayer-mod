@@ -242,6 +242,9 @@ namespace EtgMultiplayer
             UpdateClientBossBars(visible, room, visible.Count == 0 ? "" : "77");
         }
 
+        private static readonly float[] bossStateFloatScratch = new float[8];
+        private static readonly int[] bossStateFiniteOffsets = new int[] { 44, 48, 52, 60, 64, 68, 76, 80, 84, 88, 92, 96, 100 };
+        private bool IsHostInAnyFrameRoom(List<BossFrame> frames) { return frames != null && frames.Count > 0; }
         private static GameUIBossHealthController BossController(HealthHaver health) { return GameUIRoot.Instance.bossController; }
         private static string BossHealthBarName(HealthHaver health, RoomHandler room) { return "fixture"; }
         private void LogBossBarDiag(string eventName, int count) { }

@@ -62,7 +62,13 @@ namespace UnityEngine
     public sealed class Transform { public Vector3 position; }
     public struct Quaternion { public static Quaternion identity { get { return new Quaternion(); } } }
     public static class Time { public static float unscaledTime; }
-    public static class Mathf { public static int Clamp(int v, int lo, int hi) { return Math.Min(Math.Max(lo, v), hi); } }
+    public static class Mathf
+    {
+        public static int Clamp(int v, int lo, int hi) { return Math.Min(Math.Max(lo, v), hi); }
+        public static float Clamp(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+        public static float Max(float a, float b) { return a > b ? a : b; }
+        public static int RoundToInt(float f) { return (int)Math.Round(f); }
+    }
 }
 
 public class PickupObject : UnityEngine.Object
@@ -70,6 +76,9 @@ public class PickupObject : UnityEngine.Object
     public GameObject gameObject;
     public Transform transform = new Transform();
     public int PickupObjectId = 68;
+    public Renderer renderer;
+    public tk2dBaseSprite sprite;
+    public T GetComponent<T>() where T : UnityEngine.Object { return gameObject != null ? gameObject.GetComponent<T>() : null; }
 }
 public sealed class CurrencyPickup : PickupObject
 {
@@ -93,6 +102,12 @@ public sealed class DebrisObject : UnityEngine.Object
     public static int triggers;
     public void Trigger(Vector3 a, float b, bool c = false) { triggers++; }
 }
+public sealed class PickupMover : UnityEngine.Object { public bool enabled; }
+public sealed class Renderer : UnityEngine.Object { public bool enabled = true; }
+public struct Color { public float r, g, b, a; public static Color white { get { return new Color { r = 1f, g = 1f, b = 1f, a = 1f }; } } }
+public sealed class tk2dBaseSprite : UnityEngine.Object { public Color color = Color.white; }
+public sealed class BankBagItem { public static float cachedCoinLifespan = 15f; }
+namespace Dungeonator { public sealed class RoomHandler { } }
 public static class SpawnManager
 {
     public static GameObject SpawnDebris(GameObject prefab, Vector3 position, Quaternion rotation)
@@ -224,7 +239,29 @@ namespace EtgMultiplayer
         private void ResetRemotePoseState(string reason) { }
         private void ResetCombatSession() { }
         private void ResetFloorDescriptors() { clientLoadingFloor = null; }
-        private void ResetSequentialPastQueue() { }
+        private void ResetSequentialPastQueue(bool includeHold = false) { }
+        private void ResetMapTeleportPending() { }
+        private byte lobbyRules;
+        private static class FoyerLobbyRules { public const byte RuleFriendlyGoopDamage = 0x02; }
+        private readonly Dictionary<int, int> personalGunSelectSources = new Dictionary<int, int>();
+        private readonly Dictionary<int, float> peerFloorMismatchSince = new Dictionary<int, float>();
+        private readonly HashSet<Guid> hostCommittedRecoveryJournals = new HashSet<Guid>();
+        private static class PastSceneVisual { public static void ClearShaderCache() { } }
+        private void ResetIdentityAnnouncements() { }
+        private void OnCultistSessionLeftInFoyer() { }
+        private void RotateConnectionProcessId(string reason) { }
+        private readonly List<int> pendingPersonalCoinCredits = new List<int>();
+        private sealed class PersonalCoinCreditDedupStub { public void Reset(Guid branchId) { } }
+        private readonly PersonalCoinCreditDedupStub personalCoinCreditDedup = new PersonalCoinCreditDedupStub();
+        private Vector2 CoinCollectorPosition(byte slot, Vector2 fallback) { return fallback; }
+        private bool IsPlayerInSameRoomAsPoint(byte slot, Vector2 point) { return true; }
+        private bool SameRoomAsSlot(int slot, Vector2 point) { return true; }
+        private Dungeonator.RoomHandler CoinAttractRoomAt(Vector2 point) { return null; }
+        private int hostDeferredPersonalCurrency;
+        private readonly HashSet<int> personalSpawnedCoinIds = new HashSet<int>();
+        private int coinAttractSnapshotFrame = -1;
+        private readonly int[] hostRecentTeamMints = new int[64];
+        private int hostRecentTeamMintCursor;
         private void PrepareCoopFloorLoad(int floor) { }
         private void ClearClientInventoryPreparation() { }
         private System.Collections.IEnumerator PrepareLocalClone(int floor, byte cloneSlot) { return null; }

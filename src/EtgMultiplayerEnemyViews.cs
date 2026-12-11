@@ -427,7 +427,7 @@ namespace EtgMultiplayer
             ShelletonRespawnController respawn = __instance as ShelletonRespawnController;
             AIActor actor = respawn != null ? respawn.aiActor : (AIActor)NativeBehaviorActor.GetValue(__instance);
             if (actor == null) return;
-            plugin.UpdateNetworkEnemyTarget(actor);
+            plugin.UpdateNetworkEnemyTarget(actor, true);
             SpeculativeRigidbody target = actor.TargetRigidbody;
             TeleportBehavior teleport = __instance as TeleportBehavior;
             Rect bounds;

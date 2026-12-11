@@ -450,7 +450,7 @@ namespace EtgMultiplayer
 
             internal static bool Expired(float now, float expireAt, float marginSeconds)
             {
-                return expireAt != float.MaxValue && now >= expireAt + marginSeconds;
+                return expireAt != float.MaxValue && now + marginSeconds >= expireAt;
             }
 
             internal static long RemovedCap(long wanted)
@@ -1399,6 +1399,23 @@ namespace EtgMultiplayer
         // instead of re-spending the lobby's bulk share on everyone.  Returns how many transfers were
         // opened; a refusal is counted by reason inside the tracker and by goopBaselineTransfersRefused
         // here.
+        private readonly Dictionary<int, ulong> goopPeerSentDefFingerprints = new Dictionary<int, ulong>();
+
+        private void EnsurePeerHasGoopDefinitionsBeforeBaseline(Peer peer)
+        {
+            if (peer == null || peer.assignedSlot <= 0 || goopDefinitions.Count == 0) return;
+            ulong curFp = GoopDefinitionTableFingerprint();
+            ulong sentFp;
+            if (!goopDefinitionsDirty && goopPeerSentDefFingerprints.TryGetValue(peer.assignedSlot, out sentFp) && sentFp == curFp)
+                return;
+            byte[] defBytes = GoopDefinitionTableBytesOrBuild();
+            if (defBytes != null && defBytes.Length > 0)
+            {
+                SendWorldPacket(defBytes, peer.handle);
+                goopPeerSentDefFingerprints[peer.assignedSlot] = curFp;
+            }
+        }
+
         private int OpenBaselineTransfers(Peer requester, uint baselineId, int floorEpoch,
             List<byte[]> datagrams)
         {
@@ -1408,10 +1425,13 @@ namespace EtgMultiplayer
             int opened = 0;
             if (requester != null)
             {
-                if (requester.assignedSlot > 0 && PeerSendable(requester.handle)
-                    && tracker.TryOpen(requester.handle, BaselineStreamPeer(requester), baselineId,
+                if (requester.assignedSlot > 0 && PeerSendable(requester.handle))
+                {
+                    EnsurePeerHasGoopDefinitionsBeforeBaseline(requester);
+                    if (tracker.TryOpen(requester.handle, BaselineStreamPeer(requester), baselineId,
                         floorEpoch, datagrams, trackerNow, WorldEnvelopeSize))
-                    opened++;
+                        opened++;
+                }
                 if (opened == 0) goopBaselineTransfersRefused++;
                 return opened;
             }
@@ -1420,6 +1440,7 @@ namespace EtgMultiplayer
                 Peer target = entry.Value;
                 if (target == null || target.assignedSlot <= 0) continue;
                 if (!PeerSendable(target.handle)) continue;
+                EnsurePeerHasGoopDefinitionsBeforeBaseline(target);
                 if (tracker.TryOpen(target.handle, BaselineStreamPeer(target), baselineId, floorEpoch,
                         datagrams, trackerNow, WorldEnvelopeSize)) opened++;
                 else goopBaselineTransfersRefused++;

@@ -36,6 +36,35 @@ namespace EtgMultiplayer
                 state.reflectionLeaseDemandUntil = Time.unscaledTime + ReflectionLeaseDemandSeconds;
         }
 
+        private void TryEnqueueImmediateTier0LeaseQuery(NetworkProjectile state)
+        {
+            if (!IsClient || state == null || !ReflectionLeaseObjectCurrent(state, state.projectile)) return;
+            ReflectionTransportPeer peer;
+            if (!reflectionTransportPeers.TryGetValue(manualPeer, out peer) || !ReflectionTransportPeerCurrent(peer)
+                || !peer.ready || peer.delivery == null || peer.delivery.Closed) return;
+            if (peer.leaseQueries.ContainsKey(state.id)
+                || peer.leaseQueries.Count >= ProjectileReflectionDeliveryChannel.Window
+                || peer.nextLeaseQuery >= ulong.MaxValue - 1) return;
+            ProjectileReflectionLeaseLookup known;
+            if (TryGetProjectileReflectionLease(peer, state, out known)) return;
+            float now = Time.unscaledTime;
+            ProjectileReflectionMessage message = ProjectileReflectionMessageCodec.CreateLeaseQuery(
+                state.id, peer.nextLeaseQuery + 1);
+            ulong sequence;
+            if (!peer.delivery.TryEnqueue(message, out sequence)) return;
+            peer.nextLeaseQuery++;
+            peer.leaseQueries.Add(state.id, new PendingReflectionLeaseQuery {
+                world = state, projectile = state.projectile, channel = peer.delivery,
+                query = message.Lookup, queuedAt = now
+            });
+            state.reflectionLeaseChannel = peer.delivery;
+            state.reflectionLeaseProjectile = state.projectile;
+            state.reflectionLease = null;
+            state.reflectionLeaseAttemptAt = now;
+            reflectionLeaseQueries++;
+            FlushReflectionTransportBatch(peer.handle, 4);
+        }
+
         private bool ReflectionLeaseObjectCurrent(NetworkProjectile state, Projectile projectile)
         {
             NetworkProjectile current;

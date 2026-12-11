@@ -187,9 +187,16 @@ namespace EtgMultiplayer
             // instead of entering the team income ledger. -1 = normal shared coin.
             public int personalOwnerSlot = -1;
             public float personalExpiresAt;
+            public float personalElapsed;
+            public float personalLifespan;
             public bool personalLocalNative;
             public bool personalMoverDisabled;
             public CurrencyPickup pickup; // this process's display copy
+            public PickupMover cachedMover;
+            public DebrisObject cachedDebris;
+            public Renderer cachedRenderer;
+            public tk2dBaseSprite cachedSprite;
+            public int instanceId;
             public bool announced;      // this process asked the host to mint it
             public Guid announcedBy;    // host: which participant announced it
             public uint announceToken;  // host: the token that announced it
@@ -377,12 +384,39 @@ namespace EtgMultiplayer
             public uint coinId;
             public uint revision;
             public int ownerSlot;
+            public byte collectorSlot;
+            public Guid ownerParticipantId;
             public int amount;
-            public Guid incarnation;
             public byte[] packet;
             public float nextRetryAt;
             public int attempts;
         }
+
+        private struct HostRecentTeamMint
+        {
+            public uint coinId;
+            public uint revision;
+            public int floor;
+            public ushort pickupObjectId;
+            public int amount;
+            public Vector2 position;
+            public float time;
+            public uint foldedSlotMask;
+        }
+
+        private const int HostRecentTeamMintCapacity = 64;
+        private const float HostTeamFoldWindowSeconds = 0.6f;
+        private const float HostTeamFoldDistSq = 6.25f; // 2.5u^2
+        private const float CoinMagnetMaxDistanceSq = 81f; // 9u^2
+        private const float CoinAudioThrottleSeconds = 0.05f;
+        private const float CoinBloopThrottleSeconds = 0.12f;
+
+        private readonly HostRecentTeamMint[] hostRecentTeamMints = new HostRecentTeamMint[HostRecentTeamMintCapacity];
+        private int hostRecentTeamMintCursor;
+        private readonly HashSet<int> personalSpawnedCoinIds = new HashSet<int>();
+        private int hostDeferredPersonalCurrency;
+        private float lastCoinSoundAt = -10f;
+        private float lastCoinBloopAt = -10f;
 
         private readonly Dictionary<uint, PendingPersonalCoinCredit> pendingPersonalCoinCredits =
             new Dictionary<uint, PendingPersonalCoinCredit>();
@@ -391,6 +425,7 @@ namespace EtgMultiplayer
         private long personalCoinsRegistered;
         private long personalCoinsReturned;
         private long personalCoinsCreditsApplied;
+        private long coinAnnounceTeamFolds;
 
         private uint nextCoinId = 1;
         private uint nextCoinAnnounceToken = 1;
@@ -645,7 +680,13 @@ namespace EtgMultiplayer
                 || netPickupsByObject.ContainsKey(coin.GetInstanceID())
                 || ContainsAnnouncedCoin(coin.GetInstanceID())) return;
             coinSpawnsObserved++;
-            bool isPersonal = personalWalletCoinDepth > 0 && !coin.IsMetaCurrency;
+            int coinInstId = coin.GetInstanceID();
+            bool isPersonal = (personalWalletCoinDepth > 0 || personalSpawnedCoinIds.Contains(coinInstId)) && !coin.IsMetaCurrency;
+            if (isPersonal)
+            {
+                if (personalSpawnedCoinIds.Count >= 1024) personalSpawnedCoinIds.Clear();
+                personalSpawnedCoinIds.Add(coinInstId);
+            }
             if (IsClient)
             {
                 // A coin minted by this client's local replay belongs to the
@@ -730,13 +771,22 @@ namespace EtgMultiplayer
             // The host observed this coin natively: its origin is a host event,
             // so the value and the identity are both authoritative.
             world.spawnedAt = Time.unscaledTime;
+            world.instanceId = coin.GetInstanceID();
+            world.cachedMover = coin.GetComponent<PickupMover>();
+            world.cachedDebris = coin.debris;
+            world.cachedRenderer = coin.renderer;
+            world.cachedSprite = coin.sprite;
             if (personalOwnerSlot >= 0)
             {
                 uint seq = ++nextPersonalCoinSeq;
                 if (seq == 0u || seq >= PersonalCoinRules.SequenceMask) { seq = 1u; nextPersonalCoinSeq = 1u; }
                 world.ordinal = PersonalCoinRules.EncodePersonalOrdinal(personalOwnerSlot, seq);
                 world.personalLocalNative = true;
-                world.personalExpiresAt = world.spawnedAt + PersonalCoinRules.ResolveLifespanSeconds(BankBagItem.cachedCoinLifespan);
+                world.personalLifespan = PersonalCoinRules.ResolveLifespanSeconds(BankBagItem.cachedCoinLifespan);
+                world.personalElapsed = 0f;
+                world.personalExpiresAt = world.spawnedAt + world.personalLifespan;
+                if (world.cachedMover != null) world.cachedMover.enabled = false;
+                world.personalMoverDisabled = true;
                 personalCoinsRegistered++;
             }
             else
@@ -756,7 +806,11 @@ namespace EtgMultiplayer
             world.revision = coinTerminals.RevisionOf(world.coinId);
             world.phase = CoinPhaseGrounded;
             worldCoins[world.coinId] = world;
-            coinIdByObject[coin.GetInstanceID()] = world.coinId;
+            coinIdByObject[world.instanceId] = world.coinId;
+            if (!world.isMeta && personalOwnerSlot < 0)
+            {
+                RecordHostRecentTeamMint(world);
+            }
             BroadcastWorldPacket(BuildCoinSpawn(world));
         }
 
@@ -776,9 +830,12 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
             if (plugin.applyingPickupGrant) return true;
             if (__instance.IsMetaCurrency) return true;
-            if (plugin.rejectedCoinObjects.Contains(__instance.GetInstanceID())) return false;
+            int instId = __instance.GetInstanceID();
+            if (plugin.rejectedCoinObjects.Contains(instId) || plugin.ContainsAnnouncedCoin(instId)) return false;
             GameManager gm = GameManager.Instance;
-            if (player == null || player.IsGhost || gm == null || gm.IsFoyer || gm.IsLoadingLevel
+            int localSlot = plugin.IsClient ? plugin.mySlot : 0;
+            if (player == null || player.IsGhost || plugin.IsCoopDown(localSlot)
+                || gm == null || gm.IsFoyer || gm.IsLoadingLevel
                 || (plugin.IsClient && (plugin.pendingStartSeen || plugin.followLoadTimer >= 0f
                     || plugin.clientLoadingFloor != null)))
             {
@@ -786,10 +843,12 @@ namespace EtgMultiplayer
                 return false;
             }
             uint coinId;
-            if (!plugin.coinIdByObject.TryGetValue(__instance.GetInstanceID(), out coinId))
+            if (!plugin.coinIdByObject.TryGetValue(instId, out coinId))
             {
+                if (plugin.CoinWirePickupId(__instance) < 0)
+                    return true;
                 plugin.ObserveWorldCoin(__instance);
-                if (!plugin.coinIdByObject.TryGetValue(__instance.GetInstanceID(), out coinId))
+                if (!plugin.coinIdByObject.TryGetValue(instId, out coinId))
                 {
                     plugin.ResetCoinPickupLatch(__instance);
                     return false;
@@ -1087,13 +1146,25 @@ namespace EtgMultiplayer
                     coinClaimStalePoseAccepts++;
                 }
             }
-            // #20261129-5: When PickupMover is active (room-clear magnet), host and client pull the
-            // coin toward different players so livePos diverges from the client's copy; accept if the
-            // coin has an active PickupMover or the claimant is near either livePos or registeredPos.
-            bool coinMagnetActive = found && coin.pickup != null && coin.pickup.GetComponent<PickupMover>() != null;
+            // #20261129-5 / Batch3 #2: Tighten magnet exemption: never exempt personal coins or meta,
+            // require mover.enabled, same room, and within 9u of livePos or registeredPos.
+            bool coinMagnetWithin = false;
+            if (found && !coin.isMeta && coin.personalOwnerSlot < 0 && coin.pickup != null)
+            {
+                PickupMover mover = coin.cachedMover != null ? coin.cachedMover : coin.pickup.GetComponent<PickupMover>();
+                if (mover != null && mover.enabled
+                    && ((claimerPos - livePos).sqrMagnitude <= CoinMagnetMaxDistanceSq
+                        || (claimerPos - registeredPos).sqrMagnitude <= CoinMagnetMaxDistanceSq))
+                {
+                    Dungeonator.RoomHandler coinRoom = CoinAttractRoomAt(livePos);
+                    Dungeonator.RoomHandler claimerRoom = CoinAttractRoomAt(claimerPos);
+                    if (coinRoom == null || claimerRoom == null || ReferenceEquals(coinRoom, claimerRoom))
+                        coinMagnetWithin = true;
+                }
+            }
             bool withinRange = (claimerPos - livePos).sqrMagnitude <= CoinClaimMaxDistanceSq
                 || (claimerPos - registeredPos).sqrMagnitude <= CoinClaimMaxDistanceSq
-                || coinMagnetActive;
+                || coinMagnetWithin;
             // Meta currency also collects natively when its player leaves the room.
             if (!valid || claimerFloor != coin.floor
                 || (!coin.isMeta && !withinRange)
@@ -1361,6 +1432,15 @@ namespace EtgMultiplayer
             if (!coinTerminals.CanMarkTerminal(coin.coinId))
             {
                 coinTerminalCapacityHolds++;
+                if (claimId != 0u)
+                {
+                    RecordAndSendClaimAnswer(new CoinClaimResult {
+                        ClaimId = claimId, CoinId = coin.coinId,
+                        Outcome = CoinClaimOutcome.Rejected,
+                        ResultRevision = coin.revision,
+                        Amount = coin.amount,
+                        CommitSeq = 0UL, CumulativeEarned = 0L }, claimant);
+                }
                 return;
             }
             FinishCoin(coin, collectorSlot, 0UL);
@@ -1375,39 +1455,46 @@ namespace EtgMultiplayer
             int amount = Mathf.Clamp(coin.amount, 0, 10000);
             if (ownerSlot == 0)
             {
-                PlayerController hostPlayer = GameManager.HasInstance && GameManager.Instance != null
-                    ? GameManager.Instance.PrimaryPlayer : null;
-                if (hostPlayer != null && hostPlayer.carriedConsumables != null && amount > 0)
+                if (amount > 0)
                 {
-                    hostPlayer.carriedConsumables.Currency += amount;
-                    personalCoinsReturned++;
-                    if (collectorSlot != 0)
+                    PlayerController hostPlayer = GameManager.HasInstance && GameManager.Instance != null
+                        ? GameManager.Instance.PrimaryPlayer : null;
+                    if (hostPlayer != null && hostPlayer.carriedConsumables != null)
                     {
-                        try { AkSoundEngine.PostEvent("Play_OBJ_coin_small_01", hostPlayer.gameObject); }
-                        catch (Exception) { }
+                        hostPlayer.carriedConsumables.Currency += amount;
+                        personalCoinsReturned++;
+                        if (collectorSlot != 0)
+                            TryPlayCoinAudio("Play_OBJ_coin_small_01", hostPlayer.gameObject);
+                    }
+                    else
+                    {
+                        hostDeferredPersonalCurrency += amount;
+                        personalCoinsReturned++;
                     }
                 }
             }
             else if (ownerSlot > 0 && amount > 0)
             {
                 Peer ownerPeer = FindPeerBySlot(ownerSlot);
-                if (ownerPeer != null)
+                Guid ownerParticipant = ownerPeer != null ? ownerPeer.participantId : coin.announcedBy;
+                if (ownerPeer != null || ownerParticipant != Guid.Empty)
                 {
                     Guid branch = IncomeBranch();
                     byte[] pkt = PersonalCoinRules.BuildPacket(Magic, ProtocolRevision,
                         PersonalCoinRules.SubTypeCredit, (byte)ownerSlot, collectorSlot,
                         branch, coin.coinId, coin.revision, amount);
-                    SendRunPacket(pkt, ownerPeer.handle);
+                    if (ownerPeer != null) SendRunPacket(pkt, ownerPeer.handle);
                     PendingPersonalCoinCredit pending = new PendingPersonalCoinCredit();
                     pending.branch = branch;
                     pending.coinId = coin.coinId;
                     pending.revision = coin.revision;
                     pending.ownerSlot = ownerSlot;
+                    pending.collectorSlot = collectorSlot;
+                    pending.ownerParticipantId = ownerParticipant;
                     pending.amount = amount;
-                    pending.incarnation = ownerPeer.incarnationId;
                     pending.packet = pkt;
                     pending.nextRetryAt = Time.unscaledTime + CoinClaimRetrySeconds;
-                    pending.attempts = 1;
+                    pending.attempts = ownerPeer != null ? 1 : 0;
                     pendingPersonalCoinCredits[coin.coinId] = pending;
                     personalCoinsReturned++;
                 }
@@ -1433,19 +1520,18 @@ namespace EtgMultiplayer
                 PlayerController localPlayer = GameManager.HasInstance && GameManager.Instance != null
                     ? GameManager.Instance.PrimaryPlayer : null;
                 if (localPlayer == null || localPlayer.carriedConsumables == null) return;
-                byte[] ack = PersonalCoinRules.BuildPacket(Magic, ProtocolRevision,
-                    PersonalCoinRules.SubTypeAck, ownerSlot, collectorSlot,
-                    localBranch, coinId, revision, amount);
-                SendRunPacket(ack, manualPeer);
                 if (personalCoinCreditDedup.TryClaimCredit(branch, localBranch, mySlot, ownerSlot, coinId, amount))
                 {
                     localPlayer.carriedConsumables.Currency += amount;
                     personalCoinsCreditsApplied++;
-                    try { AkSoundEngine.PostEvent("Play_OBJ_coin_small_01", localPlayer.gameObject); }
-                    catch (Exception) { }
+                    TryPlayCoinAudio("Play_OBJ_coin_small_01", localPlayer.gameObject);
                     LogBoth("Personal coin credit applied: coin=" + coinId + " +" + amount
                         + " (collected by slot" + collectorSlot + ")");
                 }
+                byte[] ack = PersonalCoinRules.BuildPacket(Magic, ProtocolRevision,
+                    PersonalCoinRules.SubTypeAck, ownerSlot, collectorSlot,
+                    localBranch, coinId, revision, amount);
+                SendRunPacket(ack, manualPeer);
                 return;
             }
             if (subType == PersonalCoinRules.SubTypeAck)
@@ -1454,7 +1540,9 @@ namespace EtgMultiplayer
                 PendingPersonalCoinCredit pending;
                 if (pendingPersonalCoinCredits.TryGetValue(coinId, out pending)
                     && pending.revision == revision
-                    && pending.incarnation.Equals(connection.incarnationId))
+                    && pending.branch.Equals(branch)
+                    && (pending.ownerParticipantId == Guid.Empty
+                        || pending.ownerParticipantId.Equals(connection.participantId)))
                 {
                     pendingPersonalCoinCredits.Remove(coinId);
                 }
@@ -2272,6 +2360,25 @@ namespace EtgMultiplayer
                 coin.ordinal = BitConverter.ToUInt32(packet, at + 28);
                 coin.personalOwnerSlot = (coin.ordinal & 0x80000000u) != 0u
                     ? (int)((coin.ordinal >> 24) & 0x0Fu) : -1;
+                if (coin.personalOwnerSlot >= 0)
+                {
+                    ushort remainCs = BitConverter.ToUInt16(packet, at + 34);
+                    float fullLife = PersonalCoinRules.ResolveLifespanSeconds(BankBagItem.cachedCoinLifespan);
+                    coin.personalLifespan = fullLife;
+                    if (remainCs > 0 && remainCs <= 60000)
+                    {
+                        float remaining = remainCs * 0.01f;
+                        if (remaining > fullLife) fullLife = remaining;
+                        coin.personalLifespan = fullLife;
+                        coin.personalElapsed = Mathf.Max(0f, fullLife - remaining);
+                    }
+                    else
+                    {
+                        coin.personalElapsed = 0f;
+                    }
+                    coin.spawnedAt = Time.unscaledTime - coin.personalElapsed;
+                    coin.personalExpiresAt = Time.unscaledTime + Mathf.Max(0f, coin.personalLifespan - coin.personalElapsed);
+                }
                 coin.floor = floor;
                 coin.phase = CoinPhaseGrounded;
                 worldCoins[coinId] = coin;
@@ -2350,7 +2457,16 @@ namespace EtgMultiplayer
                 Array.Copy(BitConverter.GetBytes(coin.sourceEventId), 0, packet, offset + 20, 8);
                 Array.Copy(BitConverter.GetBytes(coin.ordinal), 0, packet, offset + 28, 4);
                 Array.Copy(BitConverter.GetBytes((ushort)coin.floor), 0, packet, offset + 32, 2);
-                Array.Copy(BitConverter.GetBytes((ushort)0), 0, packet, offset + 34, 2);
+                ushort remainCs = 0;
+                if (coin.personalOwnerSlot >= 0 && coin.personalLifespan > 0f)
+                {
+                    float remaining = Mathf.Max(0.01f, coin.personalLifespan - coin.personalElapsed);
+                    int cs = Mathf.RoundToInt(remaining * 100f);
+                    if (cs < 1) cs = 1;
+                    if (cs > 60000) cs = 60000;
+                    remainCs = (ushort)cs;
+                }
+                Array.Copy(BitConverter.GetBytes(remainCs), 0, packet, offset + 34, 2);
                 offset += CoinBaselineCoinSize;
             }
             return StampCoinPacket(packet, generation);
@@ -2418,7 +2534,9 @@ namespace EtgMultiplayer
             if (coin.personalOwnerSlot >= 0)
             {
                 coin.spawnedAt = Time.unscaledTime;
-                coin.personalExpiresAt = coin.spawnedAt + 6f;
+                coin.personalLifespan = PersonalCoinRules.ResolveLifespanSeconds(BankBagItem.cachedCoinLifespan);
+                coin.personalElapsed = 0f;
+                coin.personalExpiresAt = coin.spawnedAt + coin.personalLifespan;
             }
             if (!coinTerminals.MarkGrounded(coinId, revision))
             {
@@ -2523,16 +2641,28 @@ namespace EtgMultiplayer
             // 去重就是查 `coinIdByObject`。登记晚一步，这枚副本会被当成一枚新的原生币再登记一次
             // （实测：宣告采纳的币被提交两次、钱包 +2，多出来的 origin 就是那次原生登记）。
             coin.pickup = replica;
-            coinIdByObject[replica.GetInstanceID()] = coin.coinId;
+            coin.instanceId = replica.GetInstanceID();
+            rejectedCoinObjects.Remove(coin.instanceId);
+            coin.cachedMover = replica.GetComponent<PickupMover>();
+            coin.cachedRenderer = replica.renderer;
+            coin.cachedSprite = replica.sprite;
+            replica.PreventPickup = false;
+            if (coin.cachedRenderer != null) coin.cachedRenderer.enabled = true;
+            if (coin.cachedSprite != null) coin.cachedSprite.color = Color.white;
+            if (coin.personalOwnerSlot >= 0)
+            {
+                if (coin.cachedMover != null) coin.cachedMover.enabled = false;
+                coin.personalMoverDisabled = true;
+                if (coin.personalLifespan <= 0f)
+                    coin.personalLifespan = PersonalCoinRules.ResolveLifespanSeconds(BankBagItem.cachedCoinLifespan);
+            }
+            coinIdByObject[coin.instanceId] = coin.coinId;
             if (!string.IsNullOrEmpty(groundLootTracePath) && groundLootTraceLines < 600)
                 SweepTrace("replica coin=" + coin.coinId + " pick=" + coin.pickupObjectId
-                    + " inst=" + replica.GetInstanceID() + " pos=" + coin.position
+                    + " inst=" + coin.instanceId + " pos=" + coin.position
                     + " announced=" + (coin.announced ? 1 : 0));
-            // 照原生 LootEngine.SpawnCurrency 的构造补齐：`SpawnManager.SpawnDebris` 只给一个裸
-            // prefab，币的"落在地上"由 DebrisObject 完成（原生对同一批 prefab 也是
-            // GetOrAddComponent + Trigger）。少了这一步，副本没有 DebrisObject：既不算可拾取的
-            // 地面掉落，也和权威端那枚的形态不同——四端读数会因此对不上（B 端 debris=0 就是它）。
             DebrisObject debris = go.GetOrAddComponent<DebrisObject>();
+            coin.cachedDebris = debris;
             debris.shouldUseSRBMotion = true;
             debris.angularVelocity = 0f;
             debris.Priority = EphemeralObject.EphemeralPriority.Critical;
@@ -2738,8 +2868,29 @@ namespace EtgMultiplayer
                     + " from slot " + connection.assignedSlot);
                 return;
             }
-            int hostAmount = Mathf.Clamp(template.currencyValue, 0, 10000);
-            if (hostAmount != clientAmount) coinAnnounceValueMismatches++;
+            bool isPersonal = !template.IsMetaCurrency && PersonalCoinRules.IsPersonalOrdinal(clientOrdinal);
+            int hostAmount = isPersonal && clientAmount > 0
+                ? Mathf.Clamp(clientAmount, 1, 10000)
+                : Mathf.Clamp(template.currencyValue, 0, 10000);
+            if (!isPersonal && hostAmount != clientAmount) coinAnnounceValueMismatches++;
+            if (!template.IsMetaCurrency && !isPersonal)
+            {
+                uint foldedCoinId, foldedRevision;
+                if (TryFoldClientTeamAnnounce(connection.assignedSlot, hostFloorCounter, pickupObjectId, hostAmount, position,
+                    out foldedCoinId, out foldedRevision))
+                {
+                    AnnounceReceipt folded = new AnnounceReceipt {
+                        CoinId = foldedCoinId, Revision = foldedRevision, SourceEventId = clientSource,
+                        Ordinal = clientOrdinal, PickupObjectId = pickupObjectId, ClientAmount = clientAmount, State = 1
+                    };
+                    window.Active[token] = folded;
+                    window.InsertOrder.Enqueue(token);
+                    CheckAnnounceWindowPressure(window, connection.assignedSlot);
+                    coinAnnounceTeamFolds++;
+                    SendWorldPacket(BuildCoinAdopt(token, foldedCoinId, foldedRevision), connection.handle);
+                    return;
+                }
+            }
             TryAdvanceHostCoinCut();
             WorldCoin world = new WorldCoin();
             world.coinId = nextCoinId;
@@ -2750,7 +2901,6 @@ namespace EtgMultiplayer
             world.phase = CoinPhaseGrounded;
             world.isMeta = template.IsMetaCurrency;
             if (world.isMeta) metaCoinsRegistered++;
-            bool isPersonal = !world.isMeta && PersonalCoinRules.IsPersonalOrdinal(clientOrdinal);
             world.announced = true;
             world.announcedBy = connection.participantId;
             world.announceToken = token;
@@ -2759,7 +2909,9 @@ namespace EtgMultiplayer
             {
                 world.personalOwnerSlot = connection.assignedSlot;
                 world.ordinal = PersonalCoinRules.EncodePersonalOrdinal(connection.assignedSlot, token);
-                world.personalExpiresAt = world.spawnedAt + PersonalCoinRules.ResolveLifespanSeconds(BankBagItem.cachedCoinLifespan);
+                world.personalLifespan = PersonalCoinRules.ResolveLifespanSeconds(BankBagItem.cachedCoinLifespan);
+                world.personalElapsed = 0f;
+                world.personalExpiresAt = world.spawnedAt + world.personalLifespan;
                 personalCoinsRegistered++;
             }
             else
@@ -3516,6 +3668,18 @@ namespace EtgMultiplayer
                 && now >= coinBaselineRequestAt)
                 RequestIncomeBaseline("retry");
 
+            if (hosting && hostDeferredPersonalCurrency > 0)
+            {
+                PlayerController hostPlayer = GameManager.HasInstance && GameManager.Instance != null
+                    ? GameManager.Instance.PrimaryPlayer : null;
+                if (hostPlayer != null && hostPlayer.carriedConsumables != null)
+                {
+                    hostPlayer.carriedConsumables.Currency += hostDeferredPersonalCurrency;
+                    hostDeferredPersonalCurrency = 0;
+                    TryPlayCoinAudio("Play_OBJ_coin_small_01", hostPlayer.gameObject);
+                }
+            }
+
             if (hosting && pendingPersonalCoinCredits.Count > 0)
             {
                 Guid currentBranch = IncomeBranch();
@@ -3523,12 +3687,20 @@ namespace EtgMultiplayer
                 foreach (KeyValuePair<uint, PendingPersonalCoinCredit> pair in pendingPersonalCoinCredits)
                 {
                     PendingPersonalCoinCredit credit = pair.Value;
-                    Peer ownerPeer = credit.branch.Equals(currentBranch) ? FindPeerBySlot(credit.ownerSlot) : null;
-                    if (ownerPeer == null || !credit.incarnation.Equals(ownerPeer.incarnationId))
+                    if (!credit.branch.Equals(currentBranch))
                     {
                         if (retiredCredits == null) retiredCredits = new List<uint>();
                         retiredCredits.Add(pair.Key);
                         continue;
+                    }
+                    Peer ownerPeer = FindPeerForPersonalCredit(credit);
+                    if (ownerPeer == null) continue; // Retain across disconnect/reconnect on same branch
+                    if (ownerPeer.assignedSlot != credit.ownerSlot && ownerPeer.assignedSlot > 0)
+                    {
+                        credit.ownerSlot = ownerPeer.assignedSlot;
+                        credit.packet = PersonalCoinRules.BuildPacket(Magic, ProtocolRevision,
+                            PersonalCoinRules.SubTypeCredit, (byte)credit.ownerSlot, credit.collectorSlot,
+                            credit.branch, credit.coinId, credit.revision, credit.amount);
                     }
                     if (now < credit.nextRetryAt) continue;
                     credit.attempts++;
@@ -3542,24 +3714,28 @@ namespace EtgMultiplayer
 
             if (worldCoins.Count > 0)
             {
+                float gameDt = BraveTime.DeltaTime;
                 foreach (KeyValuePair<uint, WorldCoin> pair in worldCoins)
                 {
                     WorldCoin coin = pair.Value;
-                    if (coin.personalOwnerSlot < 0 || coin.personalLocalNative) continue;
+                    if (coin.personalOwnerSlot < 0) continue;
                     if (coin.phase != CoinPhaseGrounded) continue;
+                    if (coin.personalLifespan <= 0f)
+                        coin.personalLifespan = PersonalCoinRules.ResolveLifespanSeconds(BankBagItem.cachedCoinLifespan);
+                    if (gameDt > 0f)
+                        coin.personalElapsed += gameDt;
+                    if (coin.personalLocalNative) continue;
                     if (ReferenceEquals(coin.pickup, null) || coin.pickup == null) continue;
                     if (!coin.personalMoverDisabled)
                     {
                         coin.personalMoverDisabled = true;
-                        if (coin.spawnedAt <= 0f) coin.spawnedAt = now;
-                        coin.personalExpiresAt = coin.spawnedAt + PersonalCoinRules.ResolveLifespanSeconds(BankBagItem.cachedCoinLifespan);
-                        PickupMover mover = coin.pickup.GetComponent<PickupMover>();
+                        PickupMover mover = coin.cachedMover != null ? coin.cachedMover : coin.pickup.GetComponent<PickupMover>();
+                        coin.cachedMover = mover;
                         if (mover != null) mover.enabled = false;
                     }
-                    if (coin.personalExpiresAt <= 0f || coin.pickup.renderer == null) continue;
-                    float lifespan = coin.personalExpiresAt - coin.spawnedAt;
-                    if (lifespan > 0f)
-                        coin.pickup.renderer.enabled = !PersonalCoinRules.ShouldFlickerHide(now - coin.spawnedAt, lifespan);
+                    Renderer rend = coin.cachedRenderer != null ? coin.cachedRenderer : coin.pickup.renderer;
+                    if (rend != null && coin.personalLifespan > 0f)
+                        rend.enabled = !PersonalCoinRules.ShouldFlickerHide(coin.personalElapsed, coin.personalLifespan);
                 }
             }
 
@@ -3573,7 +3749,8 @@ namespace EtgMultiplayer
                 {
                     WorldCoin coin = pair.Value;
                     if (MetaCoinRules.ShouldSkipHostExpiryScan(coin.isMeta, coin.localCollectedMeta)) continue;
-                    bool expiredPersonal = coin.personalOwnerSlot >= 0 && coin.personalExpiresAt > 0f && now >= coin.personalExpiresAt;
+                    bool expiredPersonal = coin.personalOwnerSlot >= 0 && coin.personalLifespan > 0f
+                        && coin.personalElapsed >= coin.personalLifespan;
                     if (ReferenceEquals(coin.pickup, null) || coin.pickup == null || expiredPersonal)
                     {
                         // Unity-lifetime null: the native world destroyed it.
@@ -3633,9 +3810,14 @@ namespace EtgMultiplayer
                     {
                         try
                         {
-                            GameManager.Instance.PrimaryPlayer.BloopItemAboveHead(display.sprite, display.overrideBloopSpriteName);
-                            AkSoundEngine.PostEvent(display.sprite != null && display.sprite.name.Contains("Silver")
-                                ? "Play_OBJ_coin_medium_01" : "Play_OBJ_coin_small_01", GameManager.Instance.PrimaryPlayer.gameObject);
+                            if (now - lastCoinBloopAt >= CoinBloopThrottleSeconds)
+                            {
+                                lastCoinBloopAt = now;
+                                GameManager.Instance.PrimaryPlayer.BloopItemAboveHead(display.sprite, display.overrideBloopSpriteName);
+                            }
+                            string sfx = display.sprite != null && display.sprite.name.Contains("Silver")
+                                ? "Play_OBJ_coin_medium_01" : "Play_OBJ_coin_small_01";
+                            TryPlayCoinAudio(sfx, GameManager.Instance.PrimaryPlayer.gameObject);
                         }
                         catch (Exception) { }
                     }
@@ -3652,16 +3834,93 @@ namespace EtgMultiplayer
             }
         }
 
+        private void RecordHostRecentTeamMint(WorldCoin world)
+        {
+            HostRecentTeamMint entry = new HostRecentTeamMint();
+            entry.coinId = world.coinId;
+            entry.revision = world.revision;
+            entry.floor = world.floor;
+            entry.pickupObjectId = world.pickupObjectId;
+            entry.amount = world.amount;
+            entry.position = world.position;
+            entry.time = Time.unscaledTime;
+            entry.foldedSlotMask = 0u;
+            hostRecentTeamMints[hostRecentTeamMintCursor] = entry;
+            hostRecentTeamMintCursor = (hostRecentTeamMintCursor + 1) % HostRecentTeamMintCapacity;
+        }
+
+        private bool TryFoldClientTeamAnnounce(int slot, int floor, ushort pickupObjectId, int amount, Vector2 position,
+            out uint coinId, out uint revision)
+        {
+            coinId = 0u;
+            revision = 0u;
+            if (slot <= 0 || slot >= 32) return false;
+            uint slotBit = 1u << slot;
+            float now = Time.unscaledTime;
+            for (int i = 0; i < HostRecentTeamMintCapacity; i++)
+            {
+                HostRecentTeamMint entry = hostRecentTeamMints[i];
+                if (entry.coinId == 0u) continue;
+                if (now - entry.time > HostTeamFoldWindowSeconds) continue;
+                if (entry.floor != floor || entry.pickupObjectId != pickupObjectId || entry.amount != amount) continue;
+                if ((entry.foldedSlotMask & slotBit) != 0u) continue;
+                if ((entry.position - position).sqrMagnitude > HostTeamFoldDistSq) continue;
+                hostRecentTeamMints[i].foldedSlotMask |= slotBit;
+                coinId = entry.coinId;
+                revision = entry.revision;
+                return true;
+            }
+            return false;
+        }
+
+        private Peer FindPeerForPersonalCredit(PendingPersonalCoinCredit credit)
+        {
+            if (credit.ownerParticipantId != Guid.Empty)
+            {
+                foreach (Peer peer in peers.Values)
+                {
+                    if (peer != null && peer.assignedSlot > 0 && peer.lastRx < PeerTimeout
+                        && peer.participantId.Equals(credit.ownerParticipantId))
+                        return peer;
+                }
+            }
+            return FindPeerBySlot(credit.ownerSlot);
+        }
+
+        private void TryPlayCoinAudio(string eventName, GameObject target)
+        {
+            if (target == null) return;
+            float now = Time.unscaledTime;
+            if (now - lastCoinSoundAt < CoinAudioThrottleSeconds) return;
+            lastCoinSoundAt = now;
+            try { AkSoundEngine.PostEvent(eventName, target); }
+            catch (Exception) { }
+        }
+
         private void StartCoinFlight(uint coinId, byte collectorSlot)
         {
             WorldCoin coin;
             if (!worldCoins.TryGetValue(coinId, out coin)) return;
             if (coin.pickup == null) return;
+            byte targetSlot = collectorSlot;
+            if (coin.personalOwnerSlot >= 0 && coin.personalOwnerSlot <= 255
+                && coin.personalOwnerSlot != collectorSlot)
+            {
+                Vector2 coinPos = coin.pickup.transform.position;
+                Vector2 ownerPos = CoinCollectorPosition((byte)coin.personalOwnerSlot, coinPos);
+                if ((ownerPos - coinPos).sqrMagnitude < 144f)
+                {
+                    Dungeonator.RoomHandler coinRoom = CoinAttractRoomAt(coinPos);
+                    Dungeonator.RoomHandler ownerRoom = CoinAttractRoomAt(ownerPos);
+                    if (coinRoom == null || ownerRoom == null || ReferenceEquals(coinRoom, ownerRoom))
+                        targetSlot = (byte)coin.personalOwnerSlot;
+                }
+            }
             CoinFlight flight = new CoinFlight();
             flight.coin = coin;
             flight.from = coin.pickup.transform.position;
             flight.start = Time.unscaledTime;
-            flight.collectorSlot = collectorSlot;
+            flight.collectorSlot = targetSlot;
             coinFlights.Add(flight);
         }
 
@@ -3683,21 +3942,28 @@ namespace EtgMultiplayer
 
         private void RetireCoinView(WorldCoin coin)
         {
+            if (coin == null) return;
+            int instId = coin.instanceId;
+            if (instId == 0 && !ReferenceEquals(coin.pickup, null))
+                instId = coin.pickup.GetInstanceID();
             uint owner;
-            if (coin.pickup != null && coinIdByObject.TryGetValue(coin.pickup.GetInstanceID(), out owner)
-                && owner == coin.coinId)
-                UnityEngine.Object.Destroy(coin.pickup.gameObject);
-            // Unity fake-null still leaves the managed reverse index behind.
-            List<int> stale = null;
-            foreach (KeyValuePair<int, uint> pair in coinIdByObject)
-                if (pair.Value == coin.coinId)
+            if (instId != 0)
+            {
+                personalSpawnedCoinIds.Remove(instId);
+                rejectedCoinObjects.Remove(instId);
+                if (coinIdByObject.TryGetValue(instId, out owner) && owner == coin.coinId)
                 {
-                    if (stale == null) stale = new List<int>();
-                    stale.Add(pair.Key);
+                    coinIdByObject.Remove(instId);
+                    if (coin.pickup != null)
+                        UnityEngine.Object.Destroy(coin.pickup.gameObject);
                 }
-            if (stale != null)
-                foreach (int key in stale) coinIdByObject.Remove(key);
+            }
             coin.pickup = null;
+            coin.cachedMover = null;
+            coin.cachedDebris = null;
+            coin.cachedRenderer = null;
+            coin.cachedSprite = null;
+            coin.instanceId = 0;
         }
 
         private bool TryExpireWorldCoin(WorldCoin coin, bool announce)
@@ -3739,6 +4005,12 @@ namespace EtgMultiplayer
             coinTerminals.Clear();
             coinClaims.Clear();
             pendingIncomeCommits.Clear();
+            pendingPersonalCoinCredits.Clear();
+            personalCoinCreditDedup.Reset(CurrentBranchId());
+            hostDeferredPersonalCurrency = 0;
+            personalSpawnedCoinIds.Clear();
+            Array.Clear(hostRecentTeamMints, 0, hostRecentTeamMints.Length);
+            hostRecentTeamMintCursor = 0;
             clientClaims.Clear();
             announcedCoins.Clear();
             pendingAnnounceSendQueue.Clear();
@@ -3803,6 +4075,10 @@ namespace EtgMultiplayer
             pendingCoinExpirations.Clear();
             coinRemoveResends.Clear();
             localCollectedMetaCoins.Clear();
+            personalSpawnedCoinIds.Clear();
+            Array.Clear(hostRecentTeamMints, 0, hostRecentTeamMints.Length);
+            hostRecentTeamMintCursor = 0;
+            coinAttractSnapshotFrame = -1;
             metaCoinClaimsSent = 0L;
         }
 

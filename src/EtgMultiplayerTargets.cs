@@ -10,15 +10,53 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private enum NetworkTargetSelectionKind
+        {
+            None = 0,
+            LocalHost = 1,
+            RemoteProxy = 2
+        }
+
+        private struct TargetCandidate
+        {
+            public bool IsLocal;
+            public int Slot;
+            public SpeculativeRigidbody Body;
+            public Vector2 Position;
+            public RoomHandler Room;
+        }
+
+        private struct EnemyTargetTrack
+        {
+            public SpeculativeRigidbody Target;
+            public NetworkTargetSelectionKind Kind;
+            public float LockedUntil;
+            public float LastViewportUpdateAt;
+        }
+
+        private const float TargetStickySeconds = 0.85f;
+        private const float TargetHysteresisRatioSq = 0.5625f; // 0.75^2
+        private const float TargetHysteresisMinDeltaSq = 2.25f; // 1.5u^2
+        private const float TargetViewportThrottleSeconds = 0.15f;
+
         private readonly Dictionary<int, SpeculativeRigidbody> remoteTargetBodies =
             new Dictionary<int, SpeculativeRigidbody>();
         private readonly HashSet<int> remoteTargetScratchLive = new HashSet<int>();
         private readonly List<int> remoteTargetScratchRetired = new List<int>();
+        private readonly List<AIActor> remoteTargetScratchRelease = new List<AIActor>(16);
         private readonly HashSet<RoomHandler> targetSelectionRooms = new HashSet<RoomHandler>();
         private readonly Dictionary<AIActor, SpeculativeRigidbody> networkEnemyTargets =
             new Dictionary<AIActor, SpeculativeRigidbody>();
+        private readonly Dictionary<AIActor, EnemyTargetTrack> enemyTargetTracks =
+            new Dictionary<AIActor, EnemyTargetTrack>();
+        private readonly TargetCandidate[] targetCandidateScratch = new TargetCandidate[8];
+        private readonly SpeculativeRigidbody[] targetLosIgnoreScratch = new SpeculativeRigidbody[16];
+        private int targetLosIgnoreCount;
+        private int targetLocalFootprintFrame = -1;
+        private RoomHandler targetLocalFootprintRoom;
+        private Func<SpeculativeRigidbody, bool> targetLosInnerExcluder;
+        private Func<SpeculativeRigidbody, bool> targetLosExcluderDelegate;
         private float targetSelectionTimer;
-        private float targetDropLogAt;
         private readonly HashSet<AIActor> targetDropLogged = new HashSet<AIActor>();
         private static readonly FieldInfo CubeChargePrimeTime = AccessTools.Field(typeof(ZeldaChargeBehavior), "m_primeAnimTime");
         private static readonly FieldInfo CubeChargeDirection = AccessTools.Field(typeof(ZeldaChargeBehavior), "m_chargeDir");
@@ -36,6 +74,11 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("RemoteBulletBankPlayerPosition")));
             harmony.Patch(typeof(AIActor).GetMethod("HasLineOfSightToRigidbody"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("RemoteTargetSightPostfix")));
+            MethodInfo losFromPos = AccessTools.Method(typeof(AIActor), "HasLineOfSightToTargetFromPosition",
+                new Type[] { typeof(Vector2) });
+            if (losFromPos != null)
+                harmony.Patch(losFromPos,
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("RemoteTargetSightFromPosPostfix")));
             harmony.Patch(AccessTools.Method(typeof(ZeldaChargeBehavior), "Update"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RemoteCubeChargeTranspiler"));
             MethodInfo ratBeamsFire = AccessTools.Method(typeof(MetalGearRatBeamsBehavior), "Fire");
@@ -135,18 +178,107 @@ namespace EtgMultiplayer
         public static void RemoteTargetSightPostfix(AIActor __instance, SpeculativeRigidbody targetRigidbody,
             ref bool __result)
         {
+            if (__result) return;
             EtgMultiplayerPlugin plugin = Instance;
-            if (__result || plugin == null || plugin.IsClient || !plugin.hosting || !plugin.LocalVitalsReady()
-                || !__instance.CanTargetPlayers || __instance.CanTargetEnemies || __instance.specRigidbody == null
-                || !plugin.IsRemoteTargetBody(targetRigidbody) || !targetRigidbody.enabled
-                || !targetRigidbody.gameObject.activeInHierarchy || !targetRigidbody.CollideWithOthers) return;
-            PixelCollider hitbox = targetRigidbody.HitboxPixelCollider;
-            if (hitbox == null || !hitbox.Enabled) return;
+            if (plugin == null || plugin.IsClient || !plugin.hosting || !plugin.LocalVitalsReady()) return;
+            if (__instance == null || !__instance.CanTargetPlayers || __instance.CanTargetEnemies
+                || __instance.specRigidbody == null || targetRigidbody == null) return;
             Vector2 origin = __instance.LosPoint != null ? __instance.LosPoint.transform.position.XY()
                 : __instance.specRigidbody.UnitCenter;
+            if (plugin.HasTeammatePenetratingLineOfSight(__instance, origin, targetRigidbody))
+                __result = true;
+        }
+
+        public static void RemoteTargetSightFromPosPostfix(AIActor __instance, Vector2 hypotheticalPosition,
+            ref bool __result)
+        {
+            if (__result) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.hosting || !plugin.LocalVitalsReady()) return;
+            if (__instance == null || !__instance.CanTargetPlayers || __instance.CanTargetEnemies
+                || __instance.specRigidbody == null) return;
+            SpeculativeRigidbody targetRigidbody = __instance.TargetRigidbody;
+            if (targetRigidbody == null) return;
+            if (plugin.HasTeammatePenetratingLineOfSight(__instance, hypotheticalPosition, targetRigidbody))
+                __result = true;
+        }
+
+        private bool HasTeammatePenetratingLineOfSight(AIActor actor, Vector2 origin, SpeculativeRigidbody targetRigidbody)
+        {
+            if (actor == null || targetRigidbody == null || !targetRigidbody.enabled
+                || !targetRigidbody.gameObject.activeInHierarchy || !targetRigidbody.CollideWithOthers)
+                return false;
+            bool isRemote = IsRemoteTargetBody(targetRigidbody);
+            bool isLocal = false;
+            PlayerController local = GameManager.HasInstance && GameManager.Instance != null
+                ? GameManager.Instance.PrimaryPlayer : null;
+            if (!isRemote && local != null && local.specRigidbody == targetRigidbody)
+                isLocal = true;
+            if (!isRemote && !isLocal) return false;
+
+            PixelCollider hitbox = targetRigidbody.HitboxPixelCollider;
+            if (hitbox == null || !hitbox.Enabled) return false;
             Vector2 min = hitbox.UnitBottomLeft, max = hitbox.UnitTopRight;
-            // Native zero-length rays miss; an origin already inside the target needs no ray.
-            __result = origin.x >= min.x && origin.x <= max.x && origin.y >= min.y && origin.y <= max.y;
+            if (origin.x >= min.x && origin.x <= max.x && origin.y >= min.y && origin.y <= max.y)
+                return true;
+
+            int ignoreCount = 0;
+            targetLosIgnoreScratch[ignoreCount++] = actor.specRigidbody;
+            if (local != null && local.specRigidbody != null && local.specRigidbody != targetRigidbody
+                && ignoreCount < targetLosIgnoreScratch.Length)
+            {
+                targetLosIgnoreScratch[ignoreCount++] = local.specRigidbody;
+            }
+            foreach (SpeculativeRigidbody proxy in remoteTargetBodies.Values)
+            {
+                if (proxy != null && proxy != targetRigidbody && ignoreCount < targetLosIgnoreScratch.Length)
+                    targetLosIgnoreScratch[ignoreCount++] = proxy;
+            }
+            // Only re-cast when there is at least one other player/proxy that could have occluded the ray.
+            if (ignoreCount <= 1) return false;
+            targetLosIgnoreCount = ignoreCount;
+            targetLosInnerExcluder = actor.m_rigidbodyExcluder;
+            if (targetLosExcluderDelegate == null)
+                targetLosExcluderDelegate = TargetLosExcluderCallback;
+
+            Vector2 targetCenter = targetRigidbody.GetUnitCenter(ColliderType.HitBox);
+            Vector2 delta = targetCenter - origin;
+            float dist = delta.magnitude;
+            if (dist <= 0.001f)
+            {
+                targetLosIgnoreCount = 0;
+                targetLosInnerExcluder = null;
+                return true;
+            }
+            int mask = CollisionMask.GetComplexEnemyVisibilityMask(actor.CanTargetPlayers, actor.CanTargetEnemies);
+            RaycastResult result = null;
+            bool ok = false;
+            try
+            {
+                bool hit = PhysicsEngine.Instance.Raycast(origin, delta, dist, out result,
+                    true, true, mask, null, false, targetLosExcluderDelegate, actor.specRigidbody);
+                ok = hit && result != null && result.SpeculativeRigidbody == targetRigidbody;
+            }
+            finally
+            {
+                if (result != null) RaycastResult.Pool.Free(ref result);
+                for (int i = 0; i < ignoreCount; i++) targetLosIgnoreScratch[i] = null;
+                targetLosIgnoreCount = 0;
+                targetLosInnerExcluder = null;
+            }
+            return ok;
+        }
+
+        private bool TargetLosExcluderCallback(SpeculativeRigidbody body)
+        {
+            if (body != null)
+            {
+                for (int i = 0; i < targetLosIgnoreCount; i++)
+                {
+                    if (ReferenceEquals(targetLosIgnoreScratch[i], body)) return true;
+                }
+            }
+            return targetLosInnerExcluder != null && targetLosInnerExcluder(body);
         }
 
         public static bool RemoteBulletBankPlayerPosition(AIBulletBank __instance, ref Vector2 __result)
@@ -280,6 +412,7 @@ namespace EtgMultiplayer
                         if (actor.OverrideTarget == previous) actor.OverrideTarget = null;
                         networkEnemyTargets.Remove(actor);
                     }
+                    enemyTargetTracks.Remove(actor);
                 }
             }
         }
@@ -291,8 +424,74 @@ namespace EtgMultiplayer
             foreach (RoomHandler adjacent in room.connectedRooms) targetSelectionRooms.Add(adjacent);
         }
 
-        private void UpdateNetworkEnemyTarget(AIActor actor)
+        private RoomHandler ResolveRemoteTargetRoomReadOnly(Peer peer)
         {
+            if (peer == null || !peer.hasPos) return null;
+            if (peer.remoteOccupiedRoom != null) return peer.remoteOccupiedRoom;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return null;
+            IntVector2 cell = peer.netPos.IntXY(VectorConversions.Floor);
+            if (!gm.Dungeon.data.CheckInBoundsAndValid(cell)) return null;
+            return gm.Dungeon.data.GetAbsoluteRoomFromPosition(cell);
+        }
+
+        private int GatherRoomTargetCandidates(RoomHandler room)
+        {
+            int count = 0;
+            PlayerController local = GameManager.HasInstance && GameManager.Instance != null
+                ? GameManager.Instance.PrimaryPlayer : null;
+            if (IsLivingLocalRoomOccupant(local) && !local.IsStealthed && local.specRigidbody != null)
+            {
+                RoomHandler localRoom = local.CurrentRoom;
+                if (localRoom == null)
+                {
+                    int curFrame = Time.frameCount;
+                    if (targetLocalFootprintFrame != curFrame)
+                    {
+                        targetLocalFootprintFrame = curFrame;
+                        targetLocalFootprintRoom = ResolveFootprintRoom(SampleRoomFootprint(local), null);
+                    }
+                    localRoom = targetLocalFootprintRoom;
+                }
+                if (localRoom == room && count < targetCandidateScratch.Length)
+                {
+                    targetCandidateScratch[count].IsLocal = true;
+                    targetCandidateScratch[count].Slot = 0;
+                    targetCandidateScratch[count].Body = local.specRigidbody;
+                    targetCandidateScratch[count].Position = local.specRigidbody.GetUnitCenter(ColliderType.HitBox);
+                    targetCandidateScratch[count].Room = room;
+                    count++;
+                }
+            }
+            foreach (KeyValuePair<int, SpeculativeRigidbody> pair in remoteTargetBodies)
+            {
+                if (count >= targetCandidateScratch.Length) break;
+                SpeculativeRigidbody body = pair.Value;
+                Peer peer;
+                if (body == null || !body.enabled || !body.gameObject.activeInHierarchy || !body.m_initialized) continue;
+                if (!remotePlayers.TryGetValue(pair.Key, out peer) || peer == null || peer.remoteStealthed) continue;
+                if (!IsRemoteTargetEligible(pair.Key, peer)) continue;
+                if (ResolveRemoteTargetRoomReadOnly(peer) != room) continue;
+                targetCandidateScratch[count].IsLocal = false;
+                targetCandidateScratch[count].Slot = pair.Key;
+                targetCandidateScratch[count].Body = body;
+                targetCandidateScratch[count].Position = body.GetUnitCenter(ColliderType.HitBox);
+                targetCandidateScratch[count].Room = room;
+                count++;
+            }
+            return count;
+        }
+
+        private void UpdateNetworkEnemyTarget(AIActor actor, bool fromViewportHook = false)
+        {
+            if (actor == null) return;
+            float now = Time.unscaledTime;
+            EnemyTargetTrack track;
+            bool hasTrack = enemyTargetTracks.TryGetValue(actor, out track);
+            if (fromViewportHook && hasTrack && now - track.LastViewportUpdateAt < TargetViewportThrottleSeconds
+                && track.Target != null && track.Target.enabled && track.Target.gameObject.activeInHierarchy)
+                return;
+
             SpeculativeRigidbody previous;
             networkEnemyTargets.TryGetValue(actor, out previous);
             if (!actor.enabled || !actor.gameObject.activeInHierarchy
@@ -301,6 +500,7 @@ namespace EtgMultiplayer
             {
                 if (previous != null && actor.OverrideTarget == previous) actor.OverrideTarget = null;
                 networkEnemyTargets.Remove(actor);
+                enemyTargetTracks.Remove(actor);
                 return;
             }
             if (!actor.CanTargetPlayers || actor.CanTargetEnemies || actor.CompanionOwner != null
@@ -308,121 +508,204 @@ namespace EtgMultiplayer
             {
                 if (previous != null && actor.OverrideTarget == previous) actor.OverrideTarget = null;
                 networkEnemyTargets.Remove(actor);
-                if (previous != null) LogTargetDrop(actor, previous, "ineligible canPlayers=" + actor.CanTargetPlayers
-                    + " canEnemies=" + actor.CanTargetEnemies + " companion=" + (actor.CompanionOwner != null)
-                    + " health=" + (actor.healthHaver != null ? actor.healthHaver.GetCurrentHealth().ToString("0.0") : "null")
-                    + " dead=" + (actor.healthHaver != null && actor.healthHaver.IsDead));
+                enemyTargetTracks.Remove(actor);
+                if (previous != null && CanLogTargetDrop(actor))
+                    LogTargetDropDiagnostic(actor, "ineligible canPlayers=" + actor.CanTargetPlayers
+                        + " canEnemies=" + actor.CanTargetEnemies + " companion=" + (actor.CompanionOwner != null)
+                        + " health=" + (actor.healthHaver != null ? actor.healthHaver.GetCurrentHealth().ToString("0.0") : "null")
+                        + " dead=" + (actor.healthHaver != null && actor.healthHaver.IsDead));
                 return;
             }
             if (actor.OverrideTarget != null && actor.OverrideTarget != previous) return;
-            if (!actor.healthHaver.IsBoss && !CanEngageNetworkRoom(actor.GetAbsoluteParentRoom()))
+            RoomHandler room = actor.GetAbsoluteParentRoom();
+            if (!actor.healthHaver.IsBoss && !CanEngageNetworkRoom(room))
             {
                 if (previous != null && actor.OverrideTarget == previous) actor.OverrideTarget = null;
                 networkEnemyTargets.Remove(actor);
+                enemyTargetTracks.Remove(actor);
                 return;
             }
             if (actor.IsGone)
             {
-                if (previous != null && IsRemoteEnemyTargetInRoom(previous, actor.GetAbsoluteParentRoom()))
+                if (previous != null && IsRemoteEnemyTargetInRoom(previous, room))
                     actor.OverrideTarget = previous;
                 else
                 {
                     if (previous != null && actor.OverrideTarget == previous) actor.OverrideTarget = null;
                     networkEnemyTargets.Remove(actor);
+                    enemyTargetTracks.Remove(actor);
                 }
                 return;
             }
-            SpeculativeRigidbody next = SelectNetworkEnemyTarget(actor, previous);
-            if (next == null)
+
+            SpeculativeRigidbody nextBody;
+            NetworkTargetSelectionKind kind = SelectNetworkEnemyTarget(actor, room, hasTrack ? track : default(EnemyTargetTrack), now, out nextBody);
+            if (fromViewportHook) track.LastViewportUpdateAt = now;
+
+            if (kind == NetworkTargetSelectionKind.None)
             {
                 if (previous != null && actor.OverrideTarget == previous) actor.OverrideTarget = null;
                 networkEnemyTargets.Remove(actor);
-                if (previous != null)
+                enemyTargetTracks.Remove(actor);
+                if (previous != null && CanLogTargetDrop(actor))
                 {
-                    RoomHandler room = actor.GetAbsoluteParentRoom();
-                    LogTargetDrop(actor, previous, "no candidate room=" + (room != null ? room.GetRoomName() : "null")
+                    LogTargetDropDiagnostic(actor, "no candidate room=" + (room != null ? room.GetRoomName() : "null")
                         + " proxies=" + remoteTargetBodies.Count);
                 }
+                return;
+            }
+
+            bool switched = !hasTrack || track.Kind != kind || track.Target != nextBody;
+            if (switched)
+            {
+                // Stagger sticky duration slightly by actor instance id to avoid synchronized herd-switching.
+                float jitter = ((actor.GetInstanceID() & 0x7) * 0.025f);
+                track.LockedUntil = now + TargetStickySeconds + jitter;
+            }
+            track.Kind = kind;
+            track.Target = nextBody;
+            enemyTargetTracks[actor] = track;
+
+            if (kind == NetworkTargetSelectionKind.LocalHost)
+            {
+                // Local host won: clear OverrideTarget so native AI targets host naturally (never log as a drop).
+                if (previous != null && actor.OverrideTarget == previous) actor.OverrideTarget = null;
+                networkEnemyTargets.Remove(actor);
             }
             else
             {
-                actor.OverrideTarget = next;
-                networkEnemyTargets[actor] = next;
+                actor.OverrideTarget = nextBody;
+                networkEnemyTargets[actor] = nextBody;
                 actor.HasBeenEngaged = true;
             }
         }
 
-        // Once per actor: the selector runs for every foe on the floor, and a
-        // global time throttle let one permanently-dead enemy starve everyone
-        // else's diagnostics.
-        private void LogTargetDrop(AIActor actor, SpeculativeRigidbody previous, string reason)
+        private bool CanLogTargetDrop(AIActor actor)
         {
-            if (actor == null || previous == null) return;
-            if (targetDropLogged.Count >= 64 && !targetDropLogged.Contains(actor)) return;
-            if (!targetDropLogged.Add(actor)) return;
+            if (actor == null) return false;
+            if (targetDropLogged.Count >= 64 && !targetDropLogged.Contains(actor)) return false;
+            return targetDropLogged.Add(actor);
+        }
+
+        private void LogTargetDropDiagnostic(AIActor actor, string reason)
+        {
             LogBoth("enemy target dropped: " + actor.name + " guid=" + actor.EnemyGuid + " " + reason);
         }
 
         private static bool NativeTargetHasObjectPermanence(AIActor actor)
         {
-            if (actor.behaviorSpeculator == null || actor.behaviorSpeculator.TargetBehaviors == null
-                || actor.behaviorSpeculator.TargetBehaviors.Count != 1) return false;
-            TargetPlayerBehavior target = actor.behaviorSpeculator.TargetBehaviors[0] as TargetPlayerBehavior;
-            return target != null && target.ObjectPermanence;
+            if (actor == null || actor.behaviorSpeculator == null || actor.behaviorSpeculator.TargetBehaviors == null)
+                return false;
+            List<TargetBehaviorBase> behaviors = actor.behaviorSpeculator.TargetBehaviors;
+            for (int i = 0; i < behaviors.Count; i++)
+            {
+                TargetPlayerBehavior target = behaviors[i] as TargetPlayerBehavior;
+                if (target != null && target.ObjectPermanence) return true;
+            }
+            return false;
         }
 
-        private SpeculativeRigidbody SelectNetworkEnemyTarget(AIActor actor, SpeculativeRigidbody previous)
+        private NetworkTargetSelectionKind SelectNetworkEnemyTarget(AIActor actor, RoomHandler room,
+            EnemyTargetTrack track, float now, out SpeculativeRigidbody selectedBody)
         {
-            RoomHandler room = actor.GetAbsoluteParentRoom();
-            if (room == null || actor.specRigidbody == null) return null;
-            if (actor.SuppressTargetSwitch && IsRemoteEnemyTargetInRoom(previous, room)) return previous;
+            selectedBody = null;
+            if (room == null || actor.specRigidbody == null) return NetworkTargetSelectionKind.None;
+            int candidateCount = GatherRoomTargetCandidates(room);
+            if (candidateCount == 0) return NetworkTargetSelectionKind.None;
+
             Vector2 origin = actor.specRigidbody.GetUnitCenter(ColliderType.HitBox);
-            PlayerController local = GameManager.Instance.PrimaryPlayer;
-            float distance = float.MaxValue;
-            if (IsLivingLocalRoomOccupant(local) && local.CurrentRoom == room && !local.IsStealthed
-                && ((NativeTargetHasObjectPermanence(actor) && actor.TargetRigidbody == local.specRigidbody)
-                    || actor.HasLineOfSightToRigidbody(local.specRigidbody)))
-                distance = (local.specRigidbody.GetUnitCenter(ColliderType.HitBox) - origin).sqrMagnitude;
-            SpeculativeRigidbody selected = null;
-            // Native TargetPlayerBehavior keeps an acquired target without rechecking sight.
-            // Only retain the known remote target; new candidates still need native sight.
-            if (NativeTargetHasObjectPermanence(actor) && IsRemoteEnemyTargetInRoom(previous, room))
+            bool hasPermanence = NativeTargetHasObjectPermanence(actor);
+
+            // Check if the previously tracked target is still a valid candidate in this room.
+            int prevIdx = -1;
+            float prevDistSq = float.MaxValue;
+            if (track.Kind != NetworkTargetSelectionKind.None && track.Target != null)
             {
-                float retainedDistance = (previous.GetUnitCenter(ColliderType.HitBox) - origin).sqrMagnitude;
-                if (retainedDistance < distance)
+                for (int i = 0; i < candidateCount; i++)
                 {
-                    selected = previous;
-                    distance = retainedDistance;
+                    if (targetCandidateScratch[i].Body == track.Target)
+                    {
+                        prevIdx = i;
+                        prevDistSq = (targetCandidateScratch[i].Position - origin).sqrMagnitude;
+                        break;
+                    }
                 }
             }
-            foreach (KeyValuePair<int, SpeculativeRigidbody> pair in remoteTargetBodies)
+
+            if (prevIdx >= 0 && actor.SuppressTargetSwitch)
             {
-                Peer peer;
-                if (pair.Value == null || !pair.Value.enabled || !pair.Value.gameObject.activeInHierarchy
-                    || !pair.Value.m_initialized || !remotePlayers.TryGetValue(pair.Key, out peer)
-                    || peer.remoteStealthed || !IsRemoteTargetEligible(pair.Key, peer)
-                    || ResolveRemoteRoom(peer) != room) continue;
-                SpeculativeRigidbody body = pair.Value;
-                float candidate = (body.GetUnitCenter(ColliderType.HitBox) - origin).sqrMagnitude;
-                if (candidate >= distance || !actor.HasLineOfSightToRigidbody(body)) continue;
-                selected = body;
-                distance = candidate;
+                selectedBody = targetCandidateScratch[prevIdx].Body;
+                return targetCandidateScratch[prevIdx].IsLocal
+                    ? NetworkTargetSelectionKind.LocalHost
+                    : NetworkTargetSelectionKind.RemoteProxy;
             }
-            return selected;
+
+            // Tier 1: candidates with LOS (or retained object permanence); Tier 2: nearest same-room fallback.
+            int bestLosIdx = -1;
+            float bestLosDistSq = float.MaxValue;
+            int bestFallbackIdx = -1;
+            float bestFallbackDistSq = float.MaxValue;
+            bool prevHasLos = false;
+
+            for (int i = 0; i < candidateCount; i++)
+            {
+                float dSq = (targetCandidateScratch[i].Position - origin).sqrMagnitude;
+                if (dSq < bestFallbackDistSq)
+                {
+                    bestFallbackDistSq = dSq;
+                    bestFallbackIdx = i;
+                }
+                bool hasLos = (i == prevIdx && hasPermanence)
+                    || actor.HasLineOfSightToRigidbody(targetCandidateScratch[i].Body);
+                if (i == prevIdx) prevHasLos = hasLos;
+                if (hasLos && dSq < bestLosDistSq)
+                {
+                    bestLosDistSq = dSq;
+                    bestLosIdx = i;
+                }
+            }
+
+            int chosenIdx = bestLosIdx >= 0 ? bestLosIdx : bestFallbackIdx;
+            float chosenDistSq = bestLosIdx >= 0 ? bestLosDistSq : bestFallbackDistSq;
+
+            // Sticky lock & hysteresis: keep previous candidate unless challenger is decisively closer
+            // or previous lost LOS while challenger has LOS.
+            if (prevIdx >= 0 && chosenIdx != prevIdx)
+            {
+                bool chosenHasLos = bestLosIdx >= 0;
+                bool upgradedToLos = chosenHasLos && !prevHasLos;
+                if (!upgradedToLos)
+                {
+                    bool stickyActive = now < track.LockedUntil;
+                    bool decisivelyCloser = chosenDistSq < prevDistSq * TargetHysteresisRatioSq
+                        && (prevDistSq - chosenDistSq) > TargetHysteresisMinDeltaSq;
+                    if (stickyActive || !decisivelyCloser)
+                        chosenIdx = prevIdx;
+                }
+            }
+
+            if (chosenIdx < 0) return NetworkTargetSelectionKind.None;
+            selectedBody = targetCandidateScratch[chosenIdx].Body;
+            return targetCandidateScratch[chosenIdx].IsLocal
+                ? NetworkTargetSelectionKind.LocalHost
+                : NetworkTargetSelectionKind.RemoteProxy;
         }
 
         private void RemoveRemoteTarget(int slot)
         {
             SpeculativeRigidbody body;
             if (!remoteTargetBodies.TryGetValue(slot, out body)) return;
-            List<AIActor> release = new List<AIActor>();
+            remoteTargetScratchRelease.Clear();
             foreach (KeyValuePair<AIActor, SpeculativeRigidbody> entry in networkEnemyTargets)
-                if (entry.Value == body) release.Add(entry.Key);
-            foreach (AIActor actor in release)
+                if (entry.Value == body) remoteTargetScratchRelease.Add(entry.Key);
+            for (int i = 0; i < remoteTargetScratchRelease.Count; i++)
             {
+                AIActor actor = remoteTargetScratchRelease[i];
                 if (actor != null && actor.OverrideTarget == body) actor.OverrideTarget = null;
                 networkEnemyTargets.Remove(actor);
+                enemyTargetTracks.Remove(actor);
             }
+            remoteTargetScratchRelease.Clear();
             remoteTargetBodies.Remove(slot);
             if (body != null)
             {
@@ -437,6 +720,9 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<AIActor, SpeculativeRigidbody> entry in networkEnemyTargets)
                 if (entry.Key != null && entry.Key.OverrideTarget == entry.Value) entry.Key.OverrideTarget = null;
             networkEnemyTargets.Clear();
+            enemyTargetTracks.Clear();
+            targetLocalFootprintFrame = -1;
+            targetLocalFootprintRoom = null;
             targetDropLogged.Clear();
             foreach (SpeculativeRigidbody body in remoteTargetBodies.Values)
                 if (body != null)

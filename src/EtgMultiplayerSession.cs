@@ -1083,6 +1083,19 @@ namespace EtgMultiplayer
             ClearCompatProjectileImpactVfxSlot(connection.assignedSlot);
             ClearCompatAttachedVfxSlot(connection.assignedSlot);
             ClearCompatWorldPointVfxSlot(connection.assignedSlot);
+            coinAttractSnapshotFrame = -1;
+            if (!IsClient && connection.assignedSlot > 0)
+            {
+                CleanupSlotFromAllMineCarts(connection.assignedSlot);
+                goopPeerSentDefFingerprints.Remove(connection.assignedSlot);
+            }
+            else if (IsClient)
+            {
+                GameManager gmCart = GameManager.HasInstance ? GameManager.Instance : null;
+                ReleaseLocalCartRole(gmCart != null ? gmCart.PrimaryPlayer : null);
+                cartRiders.Clear();
+                cartDrivers.Clear();
+            }
             ReleasePeerOrigin(connection);
             ReleasePeerPoseNamespace(connection);
         }
@@ -1115,6 +1128,12 @@ namespace EtgMultiplayer
             ClearCompatProjectileImpactVfxSlot(slot);
             ClearCompatAttachedVfxSlot(slot);
             ClearCompatWorldPointVfxSlot(slot);
+            coinAttractSnapshotFrame = -1;
+            if (!IsClient && slot > 0)
+            {
+                CleanupSlotFromAllMineCarts(slot);
+                goopPeerSentDefFingerprints.Remove(slot);
+            }
             ClearCompanionPetSlot(slot);
             if (IsClient)
             {

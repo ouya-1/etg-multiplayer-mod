@@ -137,6 +137,7 @@ public partial class EtgMultiplayerPlugin
     public static EtgMultiplayerPlugin Instance;
     private bool sessionStarted;
     private bool IsClient;
+    private void InstallBossSilentIntroHooks(Harmony harmony) { }
     private sealed class BossAssembly
     {
         public int key;

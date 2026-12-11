@@ -828,7 +828,7 @@ namespace EtgMultiplayer
             MethodInfo timelessEffect = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "DoTimelessGoopEffect");
             if (timelessEffect != null)
             {
-                harmony.Patch(timelessEffect, prefix: new HarmonyMethod(GetType().GetMethod("GoopEffectPrefix")),
+                harmony.Patch(timelessEffect, prefix: new HarmonyMethod(GetType().GetMethod("GoopTimelessEffectPrefix")),
                     postfix: new HarmonyMethod(GetType().GetMethod("GoopEffectPostfix")));
             }
             MethodInfo processActor = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "ProcessGameActor",
@@ -857,13 +857,6 @@ namespace EtgMultiplayer
                 harmony.Patch(freezeCell,
                     prefix: new HarmonyMethod(GetType().GetMethod("GoopFreezeCellPrefix")),
                     postfix: new HarmonyMethod(GetType().GetMethod("GoopFreezeCellPostfix")));
-            }
-            MethodInfo goopLateUpdate = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "LateUpdate",
-                Type.EmptyTypes);
-            if (goopLateUpdate != null)
-            {
-                harmony.Patch(goopLateUpdate,
-                    prefix: new HarmonyMethod(GetType().GetMethod("GoopClientLateUpdatePrefix")));
             }
             // #254: the four per-cell native entries and the nesting depths that keep them from being
             // stamped twice.  Installed as prefix/postfix pairs; a missing target is counted
@@ -952,9 +945,38 @@ namespace EtgMultiplayer
                 PatchGoopCellHook(harmony, AccessTools.Method(manager, name), "GoopClientWritePrefix", null);
             PatchGoopCellHook(harmony, AccessTools.Method(manager, "AddGoopedPosition",
                 new Type[] { typeof(IntVector2), typeof(float), typeof(bool), typeof(int), typeof(int) }),
-                "GoopClientWritePrefix", null);
+                "GoopClientWritePrefix", "GoopAddPositionFireVisualPostfix");
             PatchGoopCellHook(harmony, AccessTools.Method(manager, "RemoveGoopedPosition",
-                new Type[] { typeof(IntVector2) }), "GoopClientWritePrefix", null);
+                new Type[] { typeof(IntVector2) }), "GoopClientRemoveCellWritePrefix", null);
+            PatchGoopCellHook(harmony, AccessTools.Method(manager, "RemoveGoopedPosition",
+                new Type[] { typeof(List<IntVector2>) }), "GoopClientRemoveListPrefix", null,
+                finalizerName: "GoopClientRemoveListFinalizer");
+        }
+
+        private bool goopClientNativeDecayRemoving;
+
+        internal static float SanitizeGoopFadePeriod(GoopDefinition def)
+        {
+            if (def == null) return 0f;
+            float fade = def.fadePeriod;
+            if (float.IsNaN(fade) || float.IsInfinity(fade) || fade < 0f) return 0f;
+            return fade;
+        }
+
+        internal static bool IsFiniteGoopCell(DeadlyDeadlyGoopManager.GoopPositionData data)
+        {
+            if (data == null || data.eternal) return false;
+            float life = data.remainingLifespan;
+            return !float.IsNaN(life) && !float.IsInfinity(life) && life < float.MaxValue * 0.5f;
+        }
+
+        // Unified baseline-install check (Batch 3 #4; future Batch 4 #E4 can also check goopChunkInboundQueue here).
+        internal static bool IsClientGoopBaselineInstalling(EtgMultiplayerPlugin plugin)
+        {
+            if (plugin == null) return false;
+            return plugin.goopNativeInstalling
+                || plugin.goopBaselineInstallStage != GoopBaselineStageIdle
+                || plugin.GoopInstallQueued > 0;
         }
 
         [HarmonyPriority(Priority.First)]
@@ -963,6 +985,57 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             return plugin == null || !plugin.IsClient || !plugin.sessionStarted
                 || plugin.applyingNetworkGoop || plugin.goopNativeInstalling;
+        }
+
+        [HarmonyPriority(Priority.First)]
+        public static bool GoopClientRemoveCellWritePrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin == null || !plugin.IsClient || !plugin.sessionStarted
+                || plugin.applyingNetworkGoop || plugin.goopNativeInstalling
+                || plugin.goopClientNativeDecayRemoving;
+        }
+
+        [HarmonyPriority(Priority.First)]
+        public static bool GoopClientRemoveListPrefix(DeadlyDeadlyGoopManager __instance, List<IntVector2> __0, out bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted
+                || plugin.applyingNetworkGoop || plugin.goopNativeInstalling)
+                return true;
+            if (__instance == null || __0 == null) return false;
+            if (!IsClientGoopBaselineInstalling(plugin) && ReferenceEquals(__0, __instance.m_removalPositions))
+            {
+                plugin.goopClientNativeDecayRemoving = true;
+                __state = true;
+                return true;
+            }
+            return false;
+        }
+
+        public static Exception GoopClientRemoveListFinalizer(Exception __exception, bool __state)
+        {
+            if (__state)
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin != null) plugin.goopClientNativeDecayRemoving = false;
+            }
+            return __exception;
+        }
+
+        [HarmonyPriority(Priority.Low)]
+        public static void GoopAddPositionFireVisualPostfix(DeadlyDeadlyGoopManager __instance, IntVector2 __0)
+        {
+            if (__instance == null || __instance.goopDefinition == null || __instance.m_goopedCells == null) return;
+            DeadlyDeadlyGoopManager.GoopPositionData data;
+            if (!__instance.m_goopedCells.TryGetValue(__0, out data) || data == null) return;
+            if (data.HasPlayedFireOutro && IsFiniteGoopCell(data))
+            {
+                float fade = SanitizeGoopFadePeriod(__instance.goopDefinition);
+                if (data.remainingLifespan > fade + 1f)
+                    data.HasPlayedFireOutro = false;
+            }
         }
 
         private bool PatchGoopCellHook(Harmony harmony, MethodBase target, string prefixName,
@@ -1019,6 +1092,32 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private static bool EnforceFiniteGoopDecayAtCell(DeadlyDeadlyGoopManager manager, IntVector2 cell)
+        {
+            if (manager == null || manager.m_goopedCells == null) return false;
+            DeadlyDeadlyGoopManager.GoopPositionData data;
+            if (!manager.m_goopedCells.TryGetValue(cell, out data) || data == null) return false;
+            if (!IsFiniteGoopCell(data)) return false;
+            float fade = SanitizeGoopFadePeriod(manager.goopDefinition);
+            if (data.IsOnFire && data.remainingLifespan <= fade)
+            {
+                data.IsOnFire = false;
+                data.remainingFireTimer = 0f;
+            }
+            if (data.remainingLifespan <= 0f && !data.IsElectrified)
+                return true; // expired non-electrified cell: suppress effect
+            return false;
+        }
+
+        public static bool GoopTimelessEffectPrefix(DeadlyDeadlyGoopManager __instance, GameActor actor, IntVector2 goopPosition)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!GoopEffectAllowed(plugin, actor)) return false;
+            if (EnforceFiniteGoopDecayAtCell(__instance, goopPosition)) return false;
+            if (plugin != null && plugin.ShouldSuppressFriendlyGoopDamage(__instance, actor)) return false;
+            return true;
+        }
+
         public static bool GoopProcessActorPrefix(DeadlyDeadlyGoopManager __instance, GameActor actor, ref bool __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -1026,6 +1125,16 @@ namespace EtgMultiplayer
             {
                 __result = false;
                 return false;
+            }
+            if (__instance != null && actor != null && actor.specRigidbody != null)
+            {
+                Vector2 actorCenter = actor.specRigidbody.UnitCenter;
+                IntVector2 actorCell = (actorCenter / DeadlyDeadlyGoopManager.GOOP_GRID_SIZE).ToIntVector2(VectorConversions.Floor);
+                if (EnforceFiniteGoopDecayAtCell(__instance, actorCell))
+                {
+                    __result = false;
+                    return false;
+                }
             }
             if (plugin == null || !plugin.ShouldSuppressFriendlyGoopDamage(__instance, actor))
                 return true;
@@ -1177,32 +1286,6 @@ namespace EtgMultiplayer
             GoopRecord(plugin, __instance, GoopWire.OpElectrifyCircle, cx, cy, 0.5f, 0f, 0f, -1, false);
         }
 
-        public static void GoopClientLateUpdatePrefix(DeadlyDeadlyGoopManager __instance)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted
-                || plugin.applyingNetworkGoop || plugin.goopNativeInstalling
-                || __instance == null || __instance.goopDefinition == null
-                || __instance.m_goopedCells == null || __instance.m_goopedCells.Count == 0)
-            {
-                return;
-            }
-            float stepFloor = Mathf.Max(0.25f, BraveTime.DeltaTime * 5f);
-            float floor = __instance.goopDefinition.fadePeriod + stepFloor;
-            foreach (DeadlyDeadlyGoopManager.GoopPositionData data in __instance.m_goopedCells.Values)
-            {
-                if (data == null) continue;
-                if (data.remainingLifespan > 0f && data.remainingLifespan < floor)
-                {
-                    data.remainingLifespan = floor;
-                }
-                if (data.remainingFreezeTimer > 0f && data.remainingFreezeTimer < stepFloor)
-                {
-                    data.remainingFreezeTimer = stepFloor;
-                }
-            }
-        }
-
         public static void GoopFreezeCellPrefix(DeadlyDeadlyGoopManager __instance, IntVector2 __0, out bool __state)
         {
             __state = false;
@@ -1300,9 +1383,11 @@ namespace EtgMultiplayer
             // #256: record which manager an op touched while a staged cut is reading it, so the cut
             // job can re-read a manager the world changed under it instead of pinning a torn snapshot.
             if (plugin.goopCutCollecting && manager != null) plugin.NoteGoopCutManagerOp(manager, record.opId);
-            if (plugin.goopJournal.Count > GoopJournalCapacity + GoopJournalPruneSlack)
+            int effectiveJournalCap = plugin.goopCutStage != GoopCutStageIdle
+                ? GoopJournalCapacity * 2 : GoopJournalCapacity;
+            if (plugin.goopJournal.Count > effectiveJournalCap + GoopJournalPruneSlack)
             {
-                int trim = plugin.goopJournal.Count - GoopJournalCapacity;
+                int trim = plugin.goopJournal.Count - effectiveJournalCap;
                 plugin.goopJournal.RemoveRange(0, trim);
                 plugin.goopExpiredReplayRejects += trim;
             }
@@ -3157,6 +3242,8 @@ namespace EtgMultiplayer
             pendingGoopOps.Clear();
             receivedGoopOps.Clear();
             goopBatchSent = 0;
+            goopClientNativeDecayRemoving = false;
+            goopPeerSentDefFingerprints.Clear();
             goopJournal.Clear();
             goopResendQueue.Clear();
             ClearGoopResendJobs();

@@ -38,6 +38,21 @@ namespace EtgMultiplayer
         public GameObject gameObject = new GameObject();
     }
     public class DebrisObject { public bool Static; }
+    public class PickupMover { public bool enabled; }
+    public class Renderer { public bool enabled = true; }
+    public class tk2dBaseSprite { }
+    public class BankBagItem { public static float cachedCoinLifespan = 15f; }
+    public static class Time { public static float unscaledTime; }
+    public static class Mathf
+    {
+        public static float Clamp(float v, float min, float max) { return v < min ? min : (v > max ? max : v); }
+        public static float Max(float a, float b) { return a > b ? a : b; }
+        public static int RoundToInt(float f) { return (int)Math.Round(f); }
+    }
+    internal static class PersonalCoinRules
+    {
+        public static float ResolveLifespanSeconds(float lifespan) { return lifespan > 0f ? lifespan : 15f; }
+    }
     // The income ledger only uses this to format diagnostics; the wire key itself is not under test.
     internal static class WireSessionKey { public static string ShortId(Guid id) { return id.ToString("N").Substring(0, 8); } }
 

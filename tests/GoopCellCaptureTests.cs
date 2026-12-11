@@ -369,6 +369,8 @@ namespace EtgMultiplayer
         private readonly List<GoopOp> goopJournal = new List<GoopOp>();
         private const int GoopJournalCapacity = 512;
         private const int GoopJournalPruneSlack = 64;
+        private const int GoopCutStageIdle = 0;
+        private int goopCutStage = GoopCutStageIdle;
         private float goopFlushAt = -1f, goopDiagAt;
         private bool goopCutCollecting;
         private long goopStamps, goopDefinitionOverflow, goopExpiredReplayRejects;
