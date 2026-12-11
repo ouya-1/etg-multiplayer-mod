@@ -12,6 +12,21 @@ namespace EtgMultiplayer
 
         /// <summary>Register a local custom chest visual shell by stable key (namespace:name).
         /// Visual-only: opening authority, loot rolls, personal ownership and dedup stay on existing paths.</summary>
+        public interface ICustomChestAdapter
+        {
+            bool Matches(Chest chest);
+            bool CanClientOpen(Chest chest, PlayerController opener);
+        }
+
+        internal static readonly List<ICustomChestAdapter> CustomChestAdapters =
+            new List<ICustomChestAdapter>();
+
+        public static void RegisterCustomChestAdapter(ICustomChestAdapter adapter)
+        {
+            if (adapter != null && !CustomChestAdapters.Contains(adapter))
+                CustomChestAdapters.Add(adapter);
+        }
+
         public static bool RegisterCustomChestVisual(string key, Chest shellPrefab,
             string closedAnimName = null, string openAnimName = null)
         {
@@ -40,6 +55,23 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = EtgMultiplayerPlugin.Instance;
             if (plugin != null && plugin.TryGetBoundCustomChestVisualKey(chest, out key)) return true;
             return CustomChestVisuals.TryGetKeyForPrefab(chest, out key);
+        }
+    }
+
+    internal static class CompatCustomChestAdapters
+    {
+        internal static bool AllowsClientOpen(Chest chest, PlayerController opener)
+        {
+            List<CompatApi.ICustomChestAdapter> adapters = CompatApi.CustomChestAdapters;
+            for (int i = 0; i < adapters.Count; i++)
+            {
+                CompatApi.ICustomChestAdapter adapter = adapters[i];
+                if (adapter != null && adapter.Matches(chest))
+                {
+                    if (!adapter.CanClientOpen(chest, opener)) return false;
+                }
+            }
+            return true;
         }
     }
 

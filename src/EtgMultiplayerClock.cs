@@ -12,12 +12,21 @@ namespace EtgMultiplayer
         private long systemClockMillis = -1;
         private char systemClockRole;
         private string systemClockText;
+        private bool drawingClockAboveSeqPast;
 
         private void DrawSystemClock()
         {
+            if (seqPastOverlayPhase != SeqPastOverlayPhase.Hidden && !drawingClockAboveSeqPast) return;
             if (suppressSystemClock || Event.current == null || Event.current.type != EventType.Repaint
                 || Screen.width < 132 || Screen.height < 32) return;
             DrawSystemClockAt(DateTimeOffset.Now);
+        }
+
+        private void DrawSystemClockAboveSeqPast()
+        {
+            drawingClockAboveSeqPast = true;
+            try { DrawSystemClock(); }
+            finally { drawingClockAboveSeqPast = false; }
         }
 
         private void DrawSystemClockAt(DateTimeOffset now)

@@ -56,6 +56,20 @@ namespace EtgMultiplayer
         // E6：最近一次**成功接收分片**的时刻 —— 看门狗用它区分"传输在进行"与"真的停滞"，
         // 否则一个耗时超过 TTL 的健康大传输会被误判为停滞并触发快照重拉（P0-1 的churn）。
         private float goopBaselineProgressAt;
+        // #E4: Lossless dedicated inbound queue for 0x4E GoopChunk packets so floor-transition
+        // bursts drain smoothly across frames without triggering Boehm STW GC spikes.
+        private struct PendingGoopChunkPacket
+        {
+            public uint baselineId;
+            public byte[] payload;
+        }
+        private readonly Queue<PendingGoopChunkPacket> goopChunkInboundQueue = new Queue<PendingGoopChunkPacket>();
+        private byte[] pendingGoopBaselineEndPacket;
+        private uint pendingGoopBaselineEndId;
+        private const double GoopChunkDrainLoadingBudgetMs = 2.5;
+        private const int GoopChunkDrainLoadingMaxChunks = 16;
+        private const double GoopChunkDrainPlayingBudgetMs = 1.0;
+        private const int GoopChunkDrainPlayingMaxChunks = 6;
         private readonly Dictionary<long, GoopBaselineChunk> clientGoopBaselineParts =
             new Dictionary<long, GoopBaselineChunk>();
         // Bounded history of the blocks this receiver already verified, so a repeated answer is
@@ -450,7 +464,7 @@ namespace EtgMultiplayer
 
             internal static bool Expired(float now, float expireAt, float marginSeconds)
             {
-                return expireAt != float.MaxValue && now >= expireAt + marginSeconds;
+                return expireAt != float.MaxValue && now + marginSeconds >= expireAt;
             }
 
             internal static long RemovedCap(long wanted)
@@ -1399,6 +1413,23 @@ namespace EtgMultiplayer
         // instead of re-spending the lobby's bulk share on everyone.  Returns how many transfers were
         // opened; a refusal is counted by reason inside the tracker and by goopBaselineTransfersRefused
         // here.
+        private readonly Dictionary<int, ulong> goopPeerSentDefFingerprints = new Dictionary<int, ulong>();
+
+        private void EnsurePeerHasGoopDefinitionsBeforeBaseline(Peer peer)
+        {
+            if (peer == null || peer.assignedSlot <= 0 || goopDefinitions.Count == 0) return;
+            ulong curFp = GoopDefinitionTableFingerprint();
+            ulong sentFp;
+            if (!goopDefinitionsDirty && goopPeerSentDefFingerprints.TryGetValue(peer.assignedSlot, out sentFp) && sentFp == curFp)
+                return;
+            byte[] defBytes = GoopDefinitionTableBytesOrBuild();
+            if (defBytes != null && defBytes.Length > 0)
+            {
+                SendWorldPacket(defBytes, peer.handle);
+                goopPeerSentDefFingerprints[peer.assignedSlot] = curFp;
+            }
+        }
+
         private int OpenBaselineTransfers(Peer requester, uint baselineId, int floorEpoch,
             List<byte[]> datagrams)
         {
@@ -1408,10 +1439,13 @@ namespace EtgMultiplayer
             int opened = 0;
             if (requester != null)
             {
-                if (requester.assignedSlot > 0 && PeerSendable(requester.handle)
-                    && tracker.TryOpen(requester.handle, BaselineStreamPeer(requester), baselineId,
+                if (requester.assignedSlot > 0 && PeerSendable(requester.handle))
+                {
+                    EnsurePeerHasGoopDefinitionsBeforeBaseline(requester);
+                    if (tracker.TryOpen(requester.handle, BaselineStreamPeer(requester), baselineId,
                         floorEpoch, datagrams, trackerNow, WorldEnvelopeSize))
-                    opened++;
+                        opened++;
+                }
                 if (opened == 0) goopBaselineTransfersRefused++;
                 return opened;
             }
@@ -1420,6 +1454,7 @@ namespace EtgMultiplayer
                 Peer target = entry.Value;
                 if (target == null || target.assignedSlot <= 0) continue;
                 if (!PeerSendable(target.handle)) continue;
+                EnsurePeerHasGoopDefinitionsBeforeBaseline(target);
                 if (tracker.TryOpen(target.handle, BaselineStreamPeer(target), baselineId, floorEpoch,
                         datagrams, trackerNow, WorldEnvelopeSize)) opened++;
                 else goopBaselineTransfersRefused++;
@@ -1522,8 +1557,16 @@ namespace EtgMultiplayer
         // S3-01/S3-04: throw the assembly away (floor barrier, teardown).  The phase and the
         // ledger go with it: a superseded snapshot must not keep a live Applied claim, and a
         // torn-down assembly must not be reported as pending progress by the watchdog.
+        private void ClearGoopChunkInboundQueue()
+        {
+            goopChunkInboundQueue.Clear();
+            pendingGoopBaselineEndPacket = null;
+            pendingGoopBaselineEndId = 0;
+        }
+
         private void AbandonGoopBaselineAssembly()
         {
+            ClearGoopChunkInboundQueue();
             clientGoopBaselineId = 0;
             clientGoopBaselineHash = 0;
             clientGoopBaselineChunks = 0;
@@ -1801,6 +1844,7 @@ namespace EtgMultiplayer
             // R1 (plan K2 ③): a new Begin is one of the four claim-release events; the claim
             // and every commit cursor die with the assembly they belonged to.
             GoopBaselineReleaseClaim();
+            ClearGoopChunkInboundQueue();
             clientGoopBaselineParts.Clear();
             clientGoopBaselineReceivedCells = 0;
             goopBaselineKeep = null;
@@ -1834,17 +1878,86 @@ namespace EtgMultiplayer
             if (clientGoopBaselinePhase == GoopBaselinePhaseInstalling
                 || clientGoopBaselinePhase == GoopBaselinePhaseCommitting) return;
             goopChunkHandlerSeen++;
+            if (clientGoopBaselineId != 0 && packet != null && packet.Length >= 14
+                && packet[4] == GoopWire.MsgGoopChunk
+                && ReadGoopBaselineId(packet) != clientGoopBaselineId)
+            {
+                goopBaselineStaleDrops++;
+                return;
+            }
+            // #E4: Enqueue into dedicated lossless inbound queue (owned byte[] since 0x4E is never borrowed).
+            if (packet != null && clientGoopBaselineId != 0)
+            {
+                goopChunkInboundQueue.Enqueue(new PendingGoopChunkPacket
+                {
+                    baselineId = clientGoopBaselineId,
+                    payload = packet
+                });
+                goopBaselineProgressAt = Time.unscaledTime;
+                return;
+            }
+            ProcessGoopChunkNow(packet);
+        }
+
+        private void TickGoopBaselineDrain()
+        {
+            if (!IsClient || !sessionStarted) return;
+            if (goopChunkInboundQueue.Count == 0 && pendingGoopBaselineEndPacket == null) return;
+            if (clientGoopBaselinePhase == GoopBaselinePhaseInstalling
+                || clientGoopBaselinePhase == GoopBaselinePhaseCommitting
+                || clientGoopBaselineId == 0)
+            {
+                ClearGoopChunkInboundQueue();
+                return;
+            }
+            bool loading = (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.IsLoadingLevel)
+                || clientLoadingFloor != null;
+            double budgetMs = loading ? GoopChunkDrainLoadingBudgetMs : GoopChunkDrainPlayingBudgetMs;
+            int maxChunks = loading ? GoopChunkDrainLoadingMaxChunks : GoopChunkDrainPlayingMaxChunks;
+            long startTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+            double ticksToMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            int drained = 0;
+            try
+            {
+                while (goopChunkInboundQueue.Count > 0 && drained < maxChunks)
+                {
+                    PendingGoopChunkPacket item = goopChunkInboundQueue.Dequeue();
+                    if (item.baselineId != clientGoopBaselineId)
+                    {
+                        goopBaselineStaleDrops++;
+                        continue;
+                    }
+                    ProcessGoopChunkNow(item.payload);
+                    drained++;
+                    if (clientGoopBaselineId == 0) break;
+                    double elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - startTicks) * ticksToMs;
+                    if (elapsedMs >= budgetMs) break;
+                }
+                if (drained > 0) goopBaselineProgressAt = Time.unscaledTime;
+                if (goopChunkInboundQueue.Count == 0 && pendingGoopBaselineEndPacket != null)
+                {
+                    byte[] endPacket = pendingGoopBaselineEndPacket;
+                    uint endId = pendingGoopBaselineEndId;
+                    pendingGoopBaselineEndPacket = null;
+                    pendingGoopBaselineEndId = 0;
+                    if (endId == clientGoopBaselineId && clientGoopBaselineId != 0)
+                        ProcessGoopBaselineEndNow(endPacket);
+                }
+            }
+            catch (Exception ex)
+            {
+                LogBoth("Goop baseline drain exception: " + ex.Message);
+                AbandonGoopBaselineAssembly();
+            }
+        }
+
+        private void ProcessGoopChunkNow(byte[] packet)
+        {
+            if (clientGoopBaselinePhase == GoopBaselinePhaseInstalling
+                || clientGoopBaselinePhase == GoopBaselinePhaseCommitting) return;
             GoopChunkWire chunk;
             List<GoopCellRecord> cells;
             GoopWireError error;
-            // Stale before malformed: the validator refuses a part of a superseded baseline
-            // through its own id expectation (StaleBaseline), so every one of them used to land
-            // in the shape counter while the stale counter stayed 0 (measured: 571 per client in
-            // run 20260920-232828-615, a real loss that read as a wire defect).  The guard keeps
-            // genuine malformed datagrams in `sh`: it only diverts a datagram that really is a
-            // chunk message of the goop wire with a readable id, and only once this receiver has
-            // an announced baseline id - before the first Begin (`clientGoopBaselineId == 0`)
-            // nothing changes.
             if (clientGoopBaselineId != 0 && packet != null && packet.Length >= 14
                 && packet[4] == GoopWire.MsgGoopChunk
                 && ReadGoopBaselineId(packet) != clientGoopBaselineId)
@@ -1954,6 +2067,21 @@ namespace EtgMultiplayer
         }
 
         private void HandleGoopBaselineEnd(byte[] packet)
+        {
+            if (clientGoopBaselinePhase == GoopBaselinePhaseInstalling
+                || clientGoopBaselinePhase == GoopBaselinePhaseCommitting) return;
+            uint baselineId = ReadGoopBaselineId(packet);
+            if (goopChunkInboundQueue.Count > 0 && baselineId != 0 && baselineId == clientGoopBaselineId)
+            {
+                pendingGoopBaselineEndPacket = packet;
+                pendingGoopBaselineEndId = baselineId;
+                goopBaselineProgressAt = Time.unscaledTime;
+                return;
+            }
+            ProcessGoopBaselineEndNow(packet);
+        }
+
+        private void ProcessGoopBaselineEndNow(byte[] packet)
         {
             // R1 (plan N5 ③): an End that arrives while committing/installing was already
             // verified and folded; ignore the duplicate.

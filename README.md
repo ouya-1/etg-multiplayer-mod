@@ -30,7 +30,7 @@
 
 ## 当前版本与功能边界（坦诚说明）
 
-当前最新版本：**`v0.395.0`**（兼容代 `compat=395` / 协议 `wire=255` / 原生桥 `ABI 5`, `buildId=2026120301`，**不与 `v0.394.x` 及更早版本互通，请全队统一升级至 `v0.395.0`**）。
+当前最新版本：**`v0.396.0`**（兼容代 `compat=396` / 协议 `wire=255` / 原生桥 `ABI 5`, `buildId=2026120301`，**不与 `v0.394.x` 及更早版本互通，请全队统一升级至 `v0.396.0`**）。
 
 | 功能 / 状态 | 当前支持情况 | 说明 |
 | :--- | :---: | :--- |
@@ -47,19 +47,19 @@
 
 ## 快速安装
 
-> **联机铁律**：房主与所有队友必须安装**同兼容代版本**（当前最新版本 **`v0.395.0`**，兼容代 `394`，与 `v0.394.0` / `v0.394.1` 互通；**与 `v0.393.x` 及更早版本不再互相连接**，建议全队统一升级至 `v0.395.0`）。
+> **联机铁律**：房主与所有队友必须安装**同兼容代版本**（当前最新版本 **`v0.396.0`**，兼容代 `394`，与 `v0.394.0` / `v0.394.1` 互通；**与 `v0.393.x` 及更早版本不再互相连接**，建议全队统一升级至 `v0.396.0`）。
 
 ### 方式 A：首次安装（推荐，使用整包）
 
 1. 完全退出《挺进地牢》游戏。
-2. 前往 [GitHub Releases](https://github.com/ouya-1/etg-multiplayer-mod/releases/latest) 下载最新 **整包**（文件名包含 `-full-`，如 `EtG-Multiplayer-v0.395.0-full-20261210.zip`）。
+2. 前往 [GitHub Releases](https://github.com/ouya-1/etg-multiplayer-mod/releases/latest) 下载最新 **整包**（文件名包含 `-full-`，如 `EtG-Multiplayer-v0.396.0-full-20261211.zip`）。
 3. 将压缩包直接解压到《挺进地牢》**游戏根目录**（即包含 `EtG.exe` 的目录），覆盖合并即可。
    - *提示*：整包内含 BepInEx 引导框架，会覆盖 `doorstop_config.ini`；如有自定义配置请提前备份。
 
 ### 方式 B：已有 BepInEx 环境（仅更新 Mod 插件）
 
 1. 完全退出游戏。
-2. 前往 [GitHub Releases](https://github.com/ouya-1/etg-multiplayer-mod/releases/latest) 下载最新 **插件升级包**（如 `EtG-Multiplayer-v0.395.0.zip`；亦提供 Thunderstore 标准包 `ouya_1-EtgMultiplayerMod-0.395.0.zip`）。
+2. 前往 [GitHub Releases](https://github.com/ouya-1/etg-multiplayer-mod/releases/latest) 下载最新 **插件升级包**（如 `EtG-Multiplayer-v0.396.0.zip`；亦提供 Thunderstore 标准包 `ouya_1-EtgMultiplayerMod-0.396.0.zip`）。
 3. 将压缩包内的 **`EtgMultiplayerMod.dll`** 以及整个 **`etgm_native/`** 文件夹**一并**复制到 `BepInEx/plugins/` 目录下覆盖旧文件。
    - *重要*：**切勿只替换 DLL！** `etgm_native/` 内含原生网络桥 `etgm_steamnet_bridge.dll` 与版本校验文件 `etgm_steamnet_bridge.dll.build.txt`，必须保持版本严格匹配。
 

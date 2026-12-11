@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace EtgMultiplayer
@@ -425,11 +426,59 @@ namespace EtgMultiplayer
             return true;
         }
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct FloatBits
+        {
+            [FieldOffset(0)] public float Value;
+            [FieldOffset(0)] public uint Bits;
+        }
+
+        private static uint Fnv1aStep(uint hash, byte value)
+        {
+            hash ^= value;
+            return hash * 16777619u;
+        }
+
+        private static uint Fnv1aStepUInt16(uint hash, ushort value)
+        {
+            hash = Fnv1aStep(hash, (byte)(value & 0xFF));
+            return Fnv1aStep(hash, (byte)((value >> 8) & 0xFF));
+        }
+
+        private static uint Fnv1aStepUInt32(uint hash, uint value)
+        {
+            hash = Fnv1aStep(hash, (byte)(value & 0xFF));
+            hash = Fnv1aStep(hash, (byte)((value >> 8) & 0xFF));
+            hash = Fnv1aStep(hash, (byte)((value >> 16) & 0xFF));
+            return Fnv1aStep(hash, (byte)((value >> 24) & 0xFF));
+        }
+
         public static uint HashCells(List<GoopCellRecord> cells)
         {
-            byte[] buffer = new byte[cells.Count * CellRecordSize];
-            for (int i = 0; i < cells.Count; i++) EncodeCell(cells[i], buffer, i * CellRecordSize);
-            return Fnv1a(buffer, 0, buffer.Length);
+            uint hash = 2166136261u;
+            int count = cells == null ? 0 : cells.Count;
+            for (int i = 0; i < count; i++)
+            {
+                GoopCellRecord cell = cells[i];
+                hash = Fnv1aStep(hash, cell.definitionIndex);
+                hash = Fnv1aStep(hash, cell.stateFlags);
+                hash = Fnv1aStep(hash, cell.strength);
+                hash = Fnv1aStepUInt16(hash, cell.remainingLife);
+                hash = Fnv1aStepUInt16(hash, cell.fireTimer);
+                hash = Fnv1aStepUInt16(hash, cell.electrifiedTime);
+                hash = Fnv1aStepUInt16(hash, cell.freezeTimer);
+                hash = Fnv1aStepUInt32(hash, unchecked((uint)cell.sourceId));
+                hash = Fnv1aStepUInt32(hash, cell.frameGooped);
+                hash = Fnv1aStepUInt16(hash, cell.selfIgnitionTimer);
+                FloatBits fb = default(FloatBits);
+                fb.Value = cell.totalOnFireTime;
+                hash = Fnv1aStepUInt32(hash, fb.Bits);
+                byte extraFlags = 0;
+                if (cell.hasPlayedFireOutro) extraFlags |= CellExtraFlagHasPlayedFireOutro;
+                if (cell.friendlySource) extraFlags |= CellExtraFlagFriendlySource;
+                hash = Fnv1aStep(hash, extraFlags);
+            }
+            return hash == 0u ? 1u : hash;
         }
 
         // ---- live ops ------------------------------------------------------
@@ -1024,6 +1073,11 @@ namespace EtgMultiplayer
             {
                 error = GoopWireError.HashMismatch;
                 return false;
+            }
+            if (cells != null && chunk.cellCount > 0 && chunk.cellCount <= MaxDecodedCellsPerChunk
+                && cells.Capacity < chunk.cellCount)
+            {
+                cells.Capacity = chunk.cellCount;
             }
             int decoded, maxDefinition;
             if (!ScanCells(data, payloadOffset, payloadLength, cells, out decoded, out maxDefinition, out error)) return false;

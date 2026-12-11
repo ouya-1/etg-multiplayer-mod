@@ -67,6 +67,26 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private enum ClientGameplayReadiness
+        {
+            Handshaking = 0,
+            LoadingFloor = 1,
+            RestoringState = 2,
+            GhostWait = 3,
+            Ready = 4
+        }
+
+        [Flags]
+        private enum ReadinessBlockMask
+        {
+            None = 0,
+            FloorMismatch = 1,
+            RecoveryPending = 2,
+            ExplicitFloorPending = 4,
+            WarpPending = 8
+        }
+
+        private const string MidRunHydrateInput = "etgm-midrun-hydrate";
         // User-requested default: mid-run join enabled by default in host lobby.
         private bool allowMidRunJoin = true;
         private int lastPublishedInRunPeerCount = -1;
@@ -74,6 +94,13 @@ namespace EtgMultiplayer
         private bool localMidRunGhostWaiting;
         private bool clientHotJoinWarpPending;
         private int clientHotJoinWarpFloor;
+        private ClientGameplayReadiness clientGameplayReadiness = ClientGameplayReadiness.Handshaking;
+        private ReadinessBlockMask clientReadinessBlockMask = ReadinessBlockMask.None;
+        private float midRunHydrateLockStartedAt;
+        private PlayerController midRunHydrateLockedPlayer;
+        private bool midRunHydrateInputHeld;
+        private bool midRunHydrateSafeRoomReleased;
+        private readonly HashSet<Guid> hostCommittedRecoveryJournals = new HashSet<Guid>();
         private readonly HashSet<int> midRunGhostWaitSlots = new HashSet<int>();
         private readonly HashSet<int> midRunCatchUpPendingSlots = new HashSet<int>();
         private readonly Dictionary<Guid, int> midRunCatchUpGrantedFloorByParticipant = new Dictionary<Guid, int>();
@@ -119,9 +146,122 @@ namespace EtgMultiplayer
             if (!preserveLocalGhostWait) localMidRunGhostWaiting = false;
             clientHotJoinWarpPending = false;
             clientHotJoinWarpFloor = 0;
+            clientGameplayReadiness = ClientGameplayReadiness.Handshaking;
+            clientReadinessBlockMask = ReadinessBlockMask.None;
+            ReleaseMidRunHydrateInputLock();
             midRunGhostWaitSlots.Clear();
             midRunCatchUpPendingSlots.Clear();
             midRunCatchUpGrantedFloorByParticipant.Clear();
+        }
+
+        internal bool HostAllowsNoJournalFallback(Guid participant)
+        {
+            return participant != Guid.Empty && !hostCommittedRecoveryJournals.Contains(participant);
+        }
+
+        internal void MarkHostCommittedRecoveryJournal(Guid participant)
+        {
+            if (participant != Guid.Empty) hostCommittedRecoveryJournals.Add(participant);
+        }
+
+        private void ReleaseMidRunHydrateInputLock()
+        {
+            if (midRunHydrateLockedPlayer != null)
+            {
+                midRunHydrateLockedPlayer.ClearInputOverride(MidRunHydrateInput);
+                midRunHydrateLockedPlayer = null;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm != null && gm.PrimaryPlayer != null)
+                gm.PrimaryPlayer.ClearInputOverride(MidRunHydrateInput);
+            midRunHydrateInputHeld = false;
+            midRunHydrateLockStartedAt = 0f;
+            midRunHydrateSafeRoomReleased = false;
+        }
+
+        private ClientGameplayReadiness ComputeClientGameplayReadiness(out ReadinessBlockMask mask)
+        {
+            mask = ReadinessBlockMask.None;
+            if (!IsClient || !sessionStarted || !TransportReady || !HasManualPeer
+                || link != LinkState.Connected || mySlot == 0)
+            {
+                return ClientGameplayReadiness.Handshaking;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.IsLoadingLevel || clientLoadingFloor != null
+                || currentFloorDescriptor == null || lastFollowedFloor != myFloor)
+            {
+                mask |= ReadinessBlockMask.FloorMismatch;
+                return ClientGameplayReadiness.LoadingFloor;
+            }
+            if (clientRecoveryRequired || clientHostResumeRequired)
+                mask |= ReadinessBlockMask.RecoveryPending;
+            if (!ExplicitFloorRecoveryReady())
+                mask |= ReadinessBlockMask.ExplicitFloorPending;
+            if (clientHotJoinWarpPending)
+                mask |= ReadinessBlockMask.WarpPending;
+            if (mask != ReadinessBlockMask.None)
+                return ClientGameplayReadiness.RestoringState;
+            if (localMidRunGhostWaiting)
+                return ClientGameplayReadiness.GhostWait;
+            return ClientGameplayReadiness.Ready;
+        }
+
+        private void TickClientGameplayReadiness()
+        {
+            if (!IsClient)
+            {
+                if (midRunHydrateInputHeld) ReleaseMidRunHydrateInputLock();
+                clientGameplayReadiness = sessionStarted ? ClientGameplayReadiness.Ready : ClientGameplayReadiness.Handshaking;
+                clientReadinessBlockMask = ReadinessBlockMask.None;
+                return;
+            }
+            ReadinessBlockMask nextMask;
+            ClientGameplayReadiness next = ComputeClientGameplayReadiness(out nextMask);
+            if (next != clientGameplayReadiness || nextMask != clientReadinessBlockMask)
+            {
+                LogBoth("CLIENT-READINESS: " + clientGameplayReadiness + " -> " + next + " mask=" + (int)nextMask);
+                clientGameplayReadiness = next;
+                clientReadinessBlockMask = nextMask;
+            }
+            bool shouldHoldLock = next == ClientGameplayReadiness.RestoringState;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController player = gm != null ? gm.PrimaryPlayer : null;
+            if (shouldHoldLock && player != null && gm != null && !gm.IsFoyer && !gm.IsLoadingLevel)
+            {
+                if (midRunHydrateSafeRoomReleased && midRunHydrateLockedPlayer == null)
+                {
+                    // Safe-room movement safeguard already released for this wait window.
+                }
+                else if (!midRunHydrateInputHeld || midRunHydrateLockedPlayer != player)
+                {
+                    if (midRunHydrateLockedPlayer != null && midRunHydrateLockedPlayer != player)
+                        midRunHydrateLockedPlayer.ClearInputOverride(MidRunHydrateInput);
+                    midRunHydrateSafeRoomReleased = false;
+                    player.SetInputOverride(MidRunHydrateInput);
+                    midRunHydrateLockedPlayer = player;
+                    midRunHydrateInputHeld = true;
+                    if (midRunHydrateLockStartedAt <= 0f) midRunHydrateLockStartedAt = Time.unscaledTime;
+                }
+                else if (Time.unscaledTime - midRunHydrateLockStartedAt >= 6.0f)
+                {
+                    // Safe-room movement safeguard: release movement input override after 6s while
+                    // active-item and drop gates remain blocked until ClientGameplayReadiness.Ready.
+                    RoomHandler room = player.CurrentRoom;
+                    bool inSafeRoom = room != null && !room.IsSealed
+                        && !room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
+                    if (inSafeRoom)
+                    {
+                        player.ClearInputOverride(MidRunHydrateInput);
+                        midRunHydrateLockedPlayer = null;
+                        midRunHydrateSafeRoomReleased = true;
+                    }
+                }
+            }
+            else if (midRunHydrateInputHeld || midRunHydrateSafeRoomReleased)
+            {
+                ReleaseMidRunHydrateInputLock();
+            }
         }
 
         private void NoteMidRunJoinAdmitted(int slot)
@@ -129,6 +269,7 @@ namespace EtgMultiplayer
             if (slot <= 0 || slot > MaxPeers) return;
             midRunGhostWaitSlots.Remove(slot);
             midRunCatchUpPendingSlots.Add(slot);
+            RetireActiveItemAnswersForRebind(slot, Guid.Empty);
             LogBoth("MIDRUN-ADMIT: slot=" + slot + " floor=" + hostFloorCounter);
         }
 
@@ -493,6 +634,7 @@ namespace EtgMultiplayer
             if (player.CurrentRoom != hostRoom) player.ForceChangeRoom(hostRoom);
             if (gm.MainCameraController != null) gm.MainCameraController.ForceToPlayerPosition(player);
             clientHotJoinWarpPending = false;
+            enemyDummiesFrame = -1;
             LogBoth("MIDRUN-CLIENT-WARP: slot=" + mySlot + " floor=" + myFloor + " to=" + targetPos);
         }
 

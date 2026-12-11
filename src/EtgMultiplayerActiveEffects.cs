@@ -114,6 +114,37 @@ namespace EtgMultiplayer
         // 而 mod 的主动道具闸门 `useAccepted=useRejected=0`（完全没看到这次使用）。
         private const byte ActiveProfileCorpseBlast = 11;
         private const byte ActiveProfileDrill = 13;
+        private const byte ActiveProfileCheeseWheel = 14;
+        private const byte ActiveItemRequestFlagsCheeseEnded = 0x40;
+        private const float CheeseWheelLeaseSlackSeconds = 1.5f;
+        private const float PendingCheeseEatGraceSeconds = 0.15f;
+        private const int PendingCheeseEatSlotCapacity = 8;
+        private const float CheeseEatAudioMinInterval = 0.06f;
+
+        private sealed class CheeseWheelLease
+        {
+            public uint sessionEpoch;
+            public uint ordinal;
+            public float expiresAt;
+        }
+
+        private sealed class PendingCheeseEatRequest
+        {
+            public int enemyId;
+            public uint txn;
+            public PeerHandle source;
+            public float expiresAt;
+            public uint epoch;
+        }
+
+        private readonly Dictionary<int, CheeseWheelLease> cheeseWheelLeases = new Dictionary<int, CheeseWheelLease>();
+        private readonly Dictionary<int, List<PendingCheeseEatRequest>> pendingCheeseEatsBySlot =
+            new Dictionary<int, List<PendingCheeseEatRequest>>();
+        private readonly HashSet<int> cheeseConsumedEnemies = new HashSet<int>();
+        private readonly Dictionary<CheeseWheelItem, uint> activeItemLocalCheeses =
+            new Dictionary<CheeseWheelItem, uint>();
+        private readonly List<int> cheeseEatSlotScratch = new List<int>();
+        private float hostCheeseLastEatAudioAt;
         // 反例（`r1-20260917-213806-417`）：主机执行了那次爆炸（fx=2），三个客户端 fx=0——
         // 尸体是没了，但**表现**没有跨端。这条消息把"炸了哪几具"带过去，接收端只重放表现
         // （那件道具自己的特效预制体 + 它自己的震屏设置），不带任何伤害。
@@ -469,13 +500,42 @@ namespace EtgMultiplayer
             activeItemRestoredOrdinal = activeItemUseOrdinal;
         }
 
-        private void ClearLocalActiveItemBinding(int oldSlot, int newSlot, bool wireChanged)
+        private float activeItemBlockedLogAt;
+
+        private bool IsAnyManagedActiveItem(PlayerItem item)
+        {
+            if (item == null) return false;
+            return IsManagedActiveProfile(item, ActiveProfileRevive)
+                || IsManagedActiveProfile(item, ActiveProfileDrill)
+                || IsManagedActiveProfile(item, ActiveProfileStrike)
+                || IsManagedActiveProfile(item, ActiveProfileGoopCircle)
+                || IsManagedActiveProfile(item, ActiveProfileGoopLine)
+                || IsManagedActiveProfile(item, ActiveProfileRadialControl)
+                || IsManagedActiveProfile(item, ActiveProfileShield)
+                || IsManagedActiveProfile(item, ActiveProfileHeal)
+                || IsManagedActiveProfile(item, ActiveProfileEscape)
+                || IsManagedActiveProfile(item, ActiveProfileSummon)
+                || IsManagedActiveProfile(item, ActiveProfileRoomObject)
+                || IsManagedActiveProfile(item, ActiveProfileCorpseBlast)
+                || IsManagedActiveProfile(item, ActiveProfileEscapeRope)
+                || IsManagedActiveProfile(item, ActiveProfileCheeseWheel);
+        }
+
+        private void ClearLocalActiveItemBinding(int oldSlot, int newSlot, bool wireChanged, bool resetOrdinal = false)
         {
             activeItemPending.Clear();
             activeItemAckPackets.Clear();
             activeItemAckOrder.Clear();
             lastActiveItemRequestPacket = null;
             Array.Clear(lastActiveItemRequestByProfile, 0, lastActiveItemRequestByProfile.Length);
+            if (resetOrdinal || wireChanged)
+            {
+                if (!clientRecoveryRequired)
+                {
+                    activeItemUseOrdinal = 0u;
+                    activeItemRestoredOrdinal = 0u;
+                }
+            }
             if (wireChanged) activeItemHealAppliedKeys.Clear();
             else
             {
@@ -489,22 +549,39 @@ namespace EtgMultiplayer
             activeItemLocalBoundSlot = newSlot;
         }
 
+        private readonly List<long> activeItemRateKeyScratch = new List<long>();
+
+        private void ClearActiveItemNextAllowedForSlot(int slot)
+        {
+            if (activeItemNextAllowed.Count == 0) return;
+            activeItemRateKeyScratch.Clear();
+            foreach (KeyValuePair<long, float> entry in activeItemNextAllowed)
+            {
+                if ((int)(entry.Key >> 40) == slot)
+                    activeItemRateKeyScratch.Add(entry.Key);
+            }
+            for (int i = 0; i < activeItemRateKeyScratch.Count; i++)
+                activeItemNextAllowed.Remove(activeItemRateKeyScratch[i]);
+            activeItemRateKeyScratch.Clear();
+        }
+
         private void RetireActiveItemAnswersForRebind(int slot, Guid incarnation)
         {
             Guid bound;
-            if (activeItemAnswerIncarnation.TryGetValue(slot, out bound) && bound != incarnation)
+            if (incarnation == Guid.Empty || (activeItemAnswerIncarnation.TryGetValue(slot, out bound) && bound != incarnation))
             {
-                activeItemAnswerIncarnation.Remove(slot);
-                activeItemAnswers.Remove(bound);
-                activeItemAnswerOrder.Remove(bound);
-                // The watermark belongs to the connection that produced it.  Leaving it behind would
-                // make the new owner's ordinal one look like an old, already-reached ordinal - it would
-                // be answered (or, worse, deliberately silenced) as a retransmission of a stranger's
-                // activation instead of being executed.
+                if (activeItemAnswerIncarnation.TryGetValue(slot, out bound))
+                {
+                    activeItemAnswerIncarnation.Remove(slot);
+                    activeItemAnswers.Remove(bound);
+                    activeItemAnswerOrder.Remove(bound);
+                }
                 activeItemWatermarks.Remove(slot);
                 activeItemRetiredBits.Remove(slot);
                 activeItemShieldUntil.Remove(slot);
+                RetireCheeseWheelSlot(slot);
                 ClearActiveItemSlotReceipts(slot);
+                ClearActiveItemNextAllowedForSlot(slot);
                 activeItemAnswerSlotRebinds++;
                 LogBoth("Active-item answer cache rebound: slot " + slot
                     + " changed connection, the previous incarnation's answers and watermark are dropped");
@@ -978,6 +1055,7 @@ namespace EtgMultiplayer
             if (playerItemUse != null)
             {
                 harmony.Patch(playerItemUse,
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ActiveItemUsePrefix")),
                     postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ActiveItemUsePostfix")),
                     finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ActiveItemUseFinalizer")));
             }
@@ -1287,12 +1365,17 @@ namespace EtgMultiplayer
             // 权威端（每端只有自己的本地玩家会上原生车），它的驾驶者层下一拍就会发现原生车没了，
             // 把"我下车了"上报给 host，由 host 把驾驶权顺延给车上最早的那一位。这里不需要额外做什么，
             // 只要**按原生顺序**把这半段跑完（玩家从原生 rider 槽里出得来），上面那条上报才有得可看。
-            if (user.IsInMinecart)
+            if (user.IsInMinecart || plugin.LocalCartKey() != 0)
             {
                 RoomHandler riderRoom = user.CurrentRoom;
                 if (riderRoom != null && riderRoom.CompletelyPreventLeaving) return true;
                 MineCartController cart = user.currentMineCart;
                 if (cart != null) cart.EvacuateSpecificPlayer(user, true);
+                else if (plugin.LocalCartKey() != 0)
+                {
+                    plugin.SendOrApplyCartLeave(plugin.LocalCartKey(), null);
+                    plugin.ReleaseLocalCartRole(user);
+                }
             }
             plugin.SubmitActiveProfile(__instance, ActiveProfileEscapeRope, owner.CenterPosition);
             return false;
@@ -1401,6 +1484,10 @@ namespace EtgMultiplayer
                 // wild-west entrance, whose branch does not escape at all) are evaluated on the host
                 // against that room and are refusals - never an accepted use that moves nobody.
                 return item is EscapeRopeItem;
+            }
+            if (profile == ActiveProfileCheeseWheel)
+            {
+                return item is CheeseWheelItem;
             }
             return false;
         }
@@ -1996,6 +2083,8 @@ namespace EtgMultiplayer
                 connection.incarnationId);
             if (HandleActiveItemShieldEndRequest(connection.assignedSlot, source, item, ordinal,
                 profile, requestFlags, point)) return;
+            if (HandleActiveItemCheeseEndRequest(connection.assignedSlot, source, item, ordinal,
+                profile, requestFlags, point)) return;
             ActiveItemAnswer recorded;
             if (answers.TryGetValue(ordinal, out recorded) && recorded.generation != activeItemAnswerGeneration)
             {
@@ -2359,7 +2448,8 @@ namespace EtgMultiplayer
             // else here is a body-centred report and only the slack of the replicated pose is allowed.
             if (profile == ActiveProfileShield || profile == ActiveProfileHeal
                 || profile == ActiveProfileEscape || profile == ActiveProfileSummon
-                || profile == ActiveProfileCorpseBlast || profile == ActiveProfileRevive || profile == ActiveProfileDrill)
+                || profile == ActiveProfileCorpseBlast || profile == ActiveProfileRevive
+                || profile == ActiveProfileDrill || profile == ActiveProfileCheeseWheel)
                 return ActiveItemNoReachCheck;
             return 2f;
         }
@@ -2743,6 +2833,22 @@ namespace EtgMultiplayer
                 activeItemShieldAccepted++;
                 LogBoth("Authoritative shield window for " + itemId + " on slot " + slot + " until +"
                     + shield.MaxShieldTime + "s at " + origin);
+                return point;
+            }
+            if (profile == ActiveProfileCheeseWheel)
+            {
+                CheeseWheelItem cw = (CheeseWheelItem)item;
+                float leaseSeconds = (cw.duration > 1f ? cw.duration : 1f) + CheeseWheelLeaseSlackSeconds;
+                CheeseWheelLease lease;
+                if (!cheeseWheelLeases.TryGetValue(slot, out lease) || ordinal >= lease.ordinal || lease.sessionEpoch != sessionEpoch)
+                {
+                    lease = new CheeseWheelLease();
+                    cheeseWheelLeases[slot] = lease;
+                }
+                lease.sessionEpoch = sessionEpoch;
+                lease.ordinal = ordinal;
+                lease.expiresAt = Time.unscaledTime + leaseSeconds;
+                FlushPendingCheeseEatsForSlot(slot, lease);
                 return point;
             }
             // Profile 6: the heal's own "every player" rule, applied here to the host's own body (the
@@ -3499,6 +3605,7 @@ namespace EtgMultiplayer
             byte profile = packet[ActiveItemProfileOffset];
             bool oldOwnResult = IsClient && mySlot != 0 && packet[25] == mySlot && ordinal <= activeItemRestoredOrdinal;
             if (HandleActiveItemShieldEndResult(packet, itemId, ordinal, profile)) return;
+            if (HandleActiveItemCheeseEndResult(packet, itemId, ordinal, profile)) return;
             TeleporterPrototypeItem teleporter = item as TeleporterPrototypeItem;
             if (profile == ActiveProfileEscape && teleporter == null && packet[5] == ActiveItemResultExecuted) return;
             if (profile == ActiveProfileEscape && packet[27] == TeleporterFlash)
@@ -3578,8 +3685,9 @@ namespace EtgMultiplayer
                 {
                     PendingActiveItemRequest pending = activeItemPending[i];
                     if (pending.itemId != itemId || pending.ordinal != ordinal) continue;
-                    if (pending.profile == ActiveProfileShield
-                        && pending.flags == ActiveItemRequestFlagsShieldEnded) continue;
+                    if ((pending.profile == ActiveProfileShield && pending.flags == ActiveItemRequestFlagsShieldEnded)
+                        || (pending.profile == ActiveProfileCheeseWheel && pending.flags == ActiveItemRequestFlagsCheeseEnded))
+                        continue;
                     if (packet[25] != (byte)mySlot) continue;
                     // The result contract: `Deferred` is not an outcome - the authority has not admitted
                     // the activation yet - so the pending stays and keeps retrying (the authority answers
@@ -3854,6 +3962,31 @@ namespace EtgMultiplayer
             }
         }
 
+        public static bool ActiveItemUsePrefix(PlayerItem __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            if (!plugin.IsClient || __instance == null || __0 == null) return true;
+            if (!GameManager.HasInstance || GameManager.Instance == null || __0 != GameManager.Instance.PrimaryPlayer)
+                return true;
+            if (__instance.IsCurrentlyActive || __instance.IsOnCooldown || !__instance.CanBeUsed(__0))
+                return true;
+            if (!plugin.IsAnyManagedActiveItem(__instance)) return true;
+            if (plugin.clientGameplayReadiness == ClientGameplayReadiness.Ready
+                && plugin.activeItemUseOrdinal < uint.MaxValue)
+                return true;
+            float now = Time.unscaledTime;
+            if (now >= plugin.activeItemBlockedLogAt)
+            {
+                plugin.activeItemBlockedLogAt = now + 1f;
+                plugin.LogBoth("ACTIVE-BLOCK-NOT-READY readiness=" + plugin.clientGameplayReadiness
+                    + " mask=" + (int)plugin.clientReadinessBlockMask
+                    + " item=" + __instance.PickupObjectId
+                    + " ordinal=" + plugin.activeItemUseOrdinal);
+            }
+            return false;
+        }
+
         public static void ActiveItemUsePostfix(PlayerItem __instance, bool __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -4051,6 +4184,172 @@ namespace EtgMultiplayer
                     RetireHostProjectileAfterNativeDeath(id);
                     activeItemShieldBlocked++;
                 }
+            }
+        }
+
+        private void ClearCheeseWheelLeaseState()
+        {
+            cheeseWheelLeases.Clear();
+            pendingCheeseEatsBySlot.Clear();
+            cheeseConsumedEnemies.Clear();
+            activeItemLocalCheeses.Clear();
+            hostCheeseLastEatAudioAt = 0f;
+        }
+
+        private void RetireCheeseWheelSlot(int slot)
+        {
+            cheeseWheelLeases.Remove(slot);
+            pendingCheeseEatsBySlot.Remove(slot);
+        }
+
+        private bool HandleActiveItemCheeseEndRequest(int slot, PeerHandle source, PlayerItem item, uint ordinal,
+            byte profile, byte flags, Vector2 point)
+        {
+            if (profile != ActiveProfileCheeseWheel || flags != ActiveItemRequestFlagsCheeseEnded) return false;
+            if (!IsManagedActiveProfile(item, profile)) { activeItemUseInvalid++; return true; }
+            CheeseWheelLease lease;
+            if (cheeseWheelLeases.TryGetValue(slot, out lease) && lease.sessionEpoch == sessionEpoch && lease.ordinal <= ordinal)
+            {
+                lease.expiresAt = 0f;
+            }
+            byte[] answer = BuildActiveItemUsedPacket(slot, item.PickupObjectId, ordinal, profile, point,
+                ActiveItemResultExecuted, ActiveItemReasonNone);
+            if (answer == null) return true;
+            answer[ActiveItemRequestFlagsOffset] = ActiveItemRequestFlagsCheeseEnded;
+            SendWorldPacket(answer, source);
+            return true;
+        }
+
+        private bool HandleActiveItemCheeseEndResult(byte[] packet, int itemId, uint ordinal, byte profile)
+        {
+            if (profile != ActiveProfileCheeseWheel
+                || packet[ActiveItemRequestFlagsOffset] != ActiveItemRequestFlagsCheeseEnded) return false;
+            if (!IsClient || packet[25] != mySlot || packet[5] != ActiveItemResultExecuted) return true;
+            for (int i = activeItemPending.Count - 1; i >= 0; i--)
+            {
+                PendingActiveItemRequest pending = activeItemPending[i];
+                if (pending.itemId == itemId && pending.ordinal == ordinal && pending.profile == profile
+                    && pending.flags == ActiveItemRequestFlagsCheeseEnded)
+                    activeItemPending.RemoveAt(i);
+            }
+            return true;
+        }
+
+        private void SendCheeseWheelLeaseEnd(CheeseWheelItem item)
+        {
+            if (item == null) return;
+            uint ordinal;
+            if (!activeItemLocalCheeses.TryGetValue(item, out ordinal)) return;
+            activeItemLocalCheeses.Remove(item);
+            if (!IsClient || !sessionStarted) return;
+            PendingActiveItemRequest pending = new PendingActiveItemRequest();
+            pending.itemId = item.PickupObjectId;
+            pending.ordinal = ordinal;
+            pending.profile = ActiveProfileCheeseWheel;
+            pending.flags = ActiveItemRequestFlagsCheeseEnded;
+            pending.deadline = Time.unscaledTime + ActiveItemGiveUpSeconds;
+            activeItemPending.Add(pending);
+            SendActiveItemRequest(pending);
+        }
+
+        private bool HasActiveHostCheeseLease(int slot)
+        {
+            CheeseWheelLease lease;
+            return cheeseWheelLeases.TryGetValue(slot, out lease)
+                && lease != null
+                && lease.sessionEpoch == sessionEpoch
+                && Time.unscaledTime <= lease.expiresAt;
+        }
+
+        private void UpdateHostEnvironmentLedger(int slot, uint txn, byte status)
+        {
+            Peer peer;
+            if (TryPeerBySlot(slot, out peer) && peer != null && peer.environmentLedger != null)
+            {
+                peer.environmentLedger.Update(txn, status);
+            }
+        }
+
+        private bool TryEnqueuePendingCheeseEat(int slot, int enemyId, uint txn, PeerHandle source)
+        {
+            List<PendingCheeseEatRequest> list;
+            if (!pendingCheeseEatsBySlot.TryGetValue(slot, out list))
+            {
+                list = new List<PendingCheeseEatRequest>();
+                pendingCheeseEatsBySlot[slot] = list;
+            }
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (list[i].txn == txn || list[i].enemyId == enemyId)
+                {
+                    if (resolvingEnvironmentTrap != null && resolvingEnvironmentTrap.txn == txn)
+                        resolvingEnvironmentTrap.trapDeferredToExternalQueue = true;
+                    return true;
+                }
+            }
+            if (list.Count >= PendingCheeseEatSlotCapacity) return false;
+            list.Add(new PendingCheeseEatRequest {
+                enemyId = enemyId,
+                txn = txn,
+                source = source,
+                expiresAt = Time.unscaledTime + PendingCheeseEatGraceSeconds,
+                epoch = sessionEpoch
+            });
+            if (resolvingEnvironmentTrap != null && resolvingEnvironmentTrap.txn == txn)
+                resolvingEnvironmentTrap.trapDeferredToExternalQueue = true;
+            return true;
+        }
+
+        private void FlushPendingCheeseEatsForSlot(int slot, CheeseWheelLease lease)
+        {
+            List<PendingCheeseEatRequest> list;
+            if (!pendingCheeseEatsBySlot.TryGetValue(slot, out list)) return;
+            pendingCheeseEatsBySlot.Remove(slot);
+            if (list == null || list.Count == 0) return;
+            float now = Time.unscaledTime;
+            for (int i = 0; i < list.Count; i++)
+            {
+                PendingCheeseEatRequest req = list[i];
+                if (req.epoch == sessionEpoch && now <= req.expiresAt && lease != null && now <= lease.expiresAt)
+                {
+                    TryExecuteHostCheeseEat(req.enemyId, slot, req.txn, req.source, false);
+                }
+                else
+                {
+                    SendEnvironmentAck(req.source, EnvironmentAckUnknown, req.txn, req.enemyId, 0f);
+                    UpdateHostEnvironmentLedger(slot, req.txn, EnvironmentAckUnknown);
+                }
+            }
+        }
+
+        private void TickPendingCheeseEats()
+        {
+            if (!hosting || pendingCheeseEatsBySlot.Count == 0) return;
+            cheeseEatSlotScratch.Clear();
+            foreach (int slot in pendingCheeseEatsBySlot.Keys) cheeseEatSlotScratch.Add(slot);
+            float now = Time.unscaledTime;
+            for (int s = 0; s < cheeseEatSlotScratch.Count; s++)
+            {
+                int slot = cheeseEatSlotScratch[s];
+                List<PendingCheeseEatRequest> list;
+                if (!pendingCheeseEatsBySlot.TryGetValue(slot, out list) || list == null) continue;
+                bool hasLease = HasActiveHostCheeseLease(slot);
+                for (int i = list.Count - 1; i >= 0; i--)
+                {
+                    PendingCheeseEatRequest req = list[i];
+                    if (req.epoch != sessionEpoch || now > req.expiresAt)
+                    {
+                        list.RemoveAt(i);
+                        SendEnvironmentAck(req.source, EnvironmentAckUnknown, req.txn, req.enemyId, 0f);
+                        UpdateHostEnvironmentLedger(slot, req.txn, EnvironmentAckUnknown);
+                    }
+                    else if (hasLease)
+                    {
+                        list.RemoveAt(i);
+                        TryExecuteHostCheeseEat(req.enemyId, slot, req.txn, req.source, false);
+                    }
+                }
+                if (list.Count == 0) pendingCheeseEatsBySlot.Remove(slot);
             }
         }
 

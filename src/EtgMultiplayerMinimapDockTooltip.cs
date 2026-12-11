@@ -123,7 +123,8 @@ namespace EtgMultiplayer
 
             bool minimapActive = controller.m_active;
             bool isFullscreen = Minimap.Instance.IsFullscreen;
-            BraveInput input = BraveInput.PrimaryPlayerInstance;
+            BraveInput input;
+            TryGetBraveInput(0, out input);
             bool mapPressed = input != null && input.ActiveActions != null && input.ActiveActions.MapAction.IsPressed;
             bool kbm = input != null && input.IsKeyboardAndMouse();
             bool showPcPanels = MinimapDockDragRules.ShouldShowPcMinimapPanels(mapPressed, Minimap.Instance.HeldOpen, kbm);

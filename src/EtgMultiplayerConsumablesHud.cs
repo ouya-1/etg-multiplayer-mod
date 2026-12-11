@@ -1,5 +1,6 @@
 using System;
 using System.Reflection;
+using System.Reflection.Emit;
 using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
@@ -24,10 +25,66 @@ namespace EtgMultiplayer
         //   * 只动硬币标签与它的图标；键/特殊钥匙/Blank 面板一概不碰（那是原生布局，我们要的是
         //     "被藏起来的东西重新看得见"，不是重排 HUD）。
         private bool consumablesHudCached;
+        private bool consumablesHudModifiedByUs;
+        private bool consumablesHudSpriteLookupAttempted;
+        private float consumablesHudSpriteRetryAt;
+        private GameUIRoot consumablesHudCachedUiRoot;
         private dfLabel consumablesHudCachedLabel;
         private dfSprite consumablesHudCachedSprite;
         private bool consumablesHudCoinLabelVisible = true;
         private bool consumablesHudCoinSpriteVisible = true;
+        // #E4: C# 5 DynamicMethod(skipVisibility: true) accessors with FieldInfo fallback (safe on Unity 2017.4 Mono 2.0).
+        private static readonly FieldInfo dfControlRawVisibleField = AccessTools.Field(typeof(dfControl), "isVisible");
+        private static readonly FieldInfo uiRootCoinSpriteField = AccessTools.Field(typeof(GameUIRoot), "p_playerCoinSprite");
+        private static readonly Func<dfControl, bool> dfControlRawVisibleGetter = BuildDfControlRawVisibleGetter();
+        private static readonly Func<GameUIRoot, dfSprite> uiRootCoinSpriteGetter = BuildUiRootCoinSpriteGetter();
+
+        private static Func<dfControl, bool> BuildDfControlRawVisibleGetter()
+        {
+            try
+            {
+                FieldInfo field = dfControlRawVisibleField;
+                if (field != null && field.FieldType == typeof(bool))
+                {
+                    DynamicMethod dm = new DynamicMethod("EtgmGetDfControlIsVisible", typeof(bool),
+                        new Type[] { typeof(dfControl) }, typeof(dfControl), true);
+                    ILGenerator il = dm.GetILGenerator();
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Ldfld, field);
+                    il.Emit(OpCodes.Ret);
+                    return (Func<dfControl, bool>)dm.CreateDelegate(typeof(Func<dfControl, bool>));
+                }
+            }
+            catch (Exception) { }
+            return null;
+        }
+
+        private static Func<GameUIRoot, dfSprite> BuildUiRootCoinSpriteGetter()
+        {
+            try
+            {
+                FieldInfo field = uiRootCoinSpriteField;
+                if (field != null && field.FieldType == typeof(dfSprite))
+                {
+                    DynamicMethod dm = new DynamicMethod("EtgmGetUiRootCoinSprite", typeof(dfSprite),
+                        new Type[] { typeof(GameUIRoot) }, typeof(GameUIRoot), true);
+                    ILGenerator il = dm.GetILGenerator();
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Ldfld, field);
+                    il.Emit(OpCodes.Ret);
+                    return (Func<GameUIRoot, dfSprite>)dm.CreateDelegate(typeof(Func<GameUIRoot, dfSprite>));
+                }
+            }
+            catch (Exception) { }
+            return null;
+        }
+
+        private static bool GetControlRawVisible(dfControl control)
+        {
+            if (control == null) return false;
+            if (dfControlRawVisibleGetter != null) return dfControlRawVisibleGetter(control);
+            return control.IsVisible;
+        }
         private long consumablesHudWrites;
         private long consumablesHudRestores;
         // `acted` = 会话内**真的检查/必要时写**的帧；`idle` = 不在会话里（前厅/单机/未开局）的帧。
@@ -52,6 +109,7 @@ namespace EtgMultiplayer
         // 前厅，插件那一面旗还是开的，于是前厅里照样"在场"）。作用域这件事不该依赖别人的旗。
         private bool ConsumablesHudShouldShow()
         {
+            if (!GameManager.HasInstance) return false;
             GameManager gm = GameManager.Instance;
             if (gm == null || gm.Dungeon == null || gm.IsLoadingLevel) return false;
             if (gm.IsFoyer || gm.CurrentLevelOverrideState == GameManager.LevelOverrideState.FOYER)
@@ -64,6 +122,7 @@ namespace EtgMultiplayer
         // 进入"非联机画面"（前厅/单机菜单）那一刻复位：下一次进地牢重新采样原生可见性。
         private void TickConsumablesHudScope()
         {
+            if (!GameManager.HasInstance) return;
             GameManager gm = GameManager.Instance;
             bool inRun = ConsumablesHudShouldShow();
             if (inRun) { consumablesHudFoyerSince = -1f; return; }
@@ -92,23 +151,38 @@ namespace EtgMultiplayer
             if (ui == null) return;
             dfLabel label = ui.p_playerCoinLabel;
             if (label == null) return;
+            if (consumablesHudCachedUiRoot != ui)
+            {
+                consumablesHudCachedUiRoot = ui;
+                consumablesHudCachedLabel = null;
+                consumablesHudCachedSprite = null;
+                consumablesHudSpriteLookupAttempted = false;
+                consumablesHudSpriteRetryAt = 0f;
+            }
             dfSprite sprite = consumablesHudCachedSprite;
-            if (consumablesHudCachedLabel != label || sprite == null)
+            bool needLookup = consumablesHudCachedLabel != label
+                || (sprite == null && (!consumablesHudSpriteLookupAttempted || Time.unscaledTime >= consumablesHudSpriteRetryAt));
+            if (needLookup)
             {
                 sprite = null;
                 try
                 {
-                    if (label.Parent != null) sprite = label.Parent.GetComponentInChildren<dfSprite>();
+                    if (uiRootCoinSpriteGetter != null) sprite = uiRootCoinSpriteGetter(ui);
+                    else if (uiRootCoinSpriteField != null) sprite = uiRootCoinSpriteField.GetValue(ui) as dfSprite;
+                    if (sprite == null && label.Parent != null)
+                        sprite = label.Parent.GetComponentInChildren<dfSprite>();
                 }
                 catch (Exception) { }
                 consumablesHudCachedLabel = label;
                 consumablesHudCachedSprite = sprite;
+                consumablesHudSpriteLookupAttempted = true;
+                consumablesHudSpriteRetryAt = sprite == null ? Time.unscaledTime + 1.0f : 0f;
             }
             // 进会话之前先记住原生当时的样子（一次就够，之后每帧都用它做还原基准）。
             if (!consumablesHudCached)
             {
-                consumablesHudCoinLabelVisible = label.IsVisible;
-                consumablesHudCoinSpriteVisible = sprite == null || sprite.IsVisible;
+                consumablesHudCoinLabelVisible = GetControlRawVisible(label);
+                consumablesHudCoinSpriteVisible = sprite == null || GetControlRawVisible(sprite);
                 consumablesHudCached = true;
             }
             if (ConsumablesHudShouldShow())
@@ -123,30 +197,38 @@ namespace EtgMultiplayer
                         + " epoch=" + sessionEpoch + " floor=" + myFloor + ")");
                 }
                 consumablesHudActedFrames++;
-                if (!label.IsVisible)
+                // #E4: Yield for this frame if parent container is intentionally hidden (cutscene / 3rd-party HUD mod).
+                if (label.Parent != null && !GetControlRawVisible(label.Parent)) return;
+                if (!GetControlRawVisible(label))
                 {
                     label.IsVisible = true;
+                    consumablesHudModifiedByUs = true;
                     consumablesHudWrites++;
                 }
-                if (sprite != null && !sprite.IsVisible)
+                if (sprite != null && (sprite.Parent == null || GetControlRawVisible(sprite.Parent))
+                    && !GetControlRawVisible(sprite))
                 {
                     sprite.IsVisible = true;
+                    consumablesHudModifiedByUs = true;
                     consumablesHudWrites++;
                 }
                 return;
             }
             // 不在会话里：把**我们改过的**东西还回原生状态（用户单机界面上不该留下联机的痕迹）。
             consumablesHudIdleFrames++;
-            if (consumablesHudCached && label.IsVisible != consumablesHudCoinLabelVisible)
+            if (consumablesHudCached && (consumablesHudModifiedByUs || GetControlRawVisible(label) != consumablesHudCoinLabelVisible))
             {
-                label.IsVisible = consumablesHudCoinLabelVisible;
-                consumablesHudRestores++;
-            }
-            if (consumablesHudCached && sprite != null
-                && sprite.IsVisible != consumablesHudCoinSpriteVisible)
-            {
-                sprite.IsVisible = consumablesHudCoinSpriteVisible;
-                consumablesHudRestores++;
+                if (GetControlRawVisible(label) != consumablesHudCoinLabelVisible)
+                {
+                    label.IsVisible = consumablesHudCoinLabelVisible;
+                    consumablesHudRestores++;
+                }
+                if (sprite != null && GetControlRawVisible(sprite) != consumablesHudCoinSpriteVisible)
+                {
+                    sprite.IsVisible = consumablesHudCoinSpriteVisible;
+                    consumablesHudRestores++;
+                }
+                consumablesHudModifiedByUs = false;
             }
         }
 
@@ -154,6 +236,10 @@ namespace EtgMultiplayer
         private void ResetConsumablesHudSession()
         {
             consumablesHudCached = false;
+            consumablesHudModifiedByUs = false;
+            consumablesHudSpriteLookupAttempted = false;
+            consumablesHudSpriteRetryAt = 0f;
+            consumablesHudCachedUiRoot = null;
             consumablesHudCachedLabel = null;
             consumablesHudCachedSprite = null;
             consumablesHudActedFrames = 0;

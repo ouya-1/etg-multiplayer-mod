@@ -277,7 +277,7 @@ namespace EtgMultiplayer
         private static float PanelLayoutScale(Vector2 screen)
         {
             if (screen.x <= 0f || screen.y <= 0f) return 1f;
-            return Mathf.Min(screen.x / PanelDesignWidth, screen.y / PanelDesignHeight);
+            return Mathf.Max(0.25f, Mathf.Min(screen.x / PanelDesignWidth, screen.y / PanelDesignHeight));
         }
 
         private float reopenNetworkMenuAt = -1f;

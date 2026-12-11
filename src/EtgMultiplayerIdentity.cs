@@ -586,7 +586,12 @@ namespace EtgMultiplayer
                 peer.drillRoomReplayStarted = false;
                 peer.loadedFloor = 0;
                 peer.floorReplayedFloor = 0;
-                if (assignedSlot > 0) MarkHostChestCarriesAwaitingRebind(assignedSlot);
+                if (assignedSlot > 0)
+                {
+                    MarkHostChestCarriesAwaitingRebind(assignedSlot);
+                    RetireActiveItemAnswersForRebind(assignedSlot, Guid.Empty);
+                    ForceRetirePlayerShotSlot(assignedSlot);
+                }
             }
             peer.assignedSlot = assignedSlot;
             peer.contentVerified = true;
@@ -607,7 +612,7 @@ namespace EtgMultiplayer
             peer.handle = endpoint;
             peer.participantId = identity;
             peer.processIdentity = process;
-            if (restarted && sessionStarted) peer.recoveryRequired = true;
+            if (restarted && sessionStarted && !HostAllowsNoJournalFallback(identity)) peer.recoveryRequired = true;
             peer.lastRx = 0f;
             peers[endpoint] = peer;
             participants[identity] = peer;

@@ -212,6 +212,28 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<int, FrozenEnvironmentId> environmentFrozenIdByInstance =
             new Dictionary<int, FrozenEnvironmentId>();
+        private readonly Dictionary<int, int> chestFrozenIdByInstance = new Dictionary<int, int>(256);
+        private readonly Dictionary<int, int> chestIdAliases = new Dictionary<int, int>(64);
+        private readonly Dictionary<int, float> pendingUnlockedChestOpens = new Dictionary<int, float>();
+        private readonly HashSet<int> hostOpeningChestInstances = new HashSet<int>();
+        private readonly HashSet<uint> settledChestKeyTxnTombstones = new HashSet<uint>();
+        private readonly List<uint> chestKeyEscrowCleanupScratch = new List<uint>();
+        private float chestDiagLogAt;
+
+        private enum ChestRejectReason : byte
+        {
+            None = 0,
+            NotFound = 1,
+            Terminal = 2,
+            TemporarilyUnopenable = 3,
+            DrillInProgress = 4,
+            KeyRequired = 5,
+            Mimic = 6,
+            Busy = 7,
+            LockBroken = 8,
+            Sealed = 9,
+            CustomBlocked = 10
+        }
         private readonly HashSet<int> environmentFrozenIdLiveScratch = new HashSet<int>();
         private readonly List<int> environmentFrozenIdKeyScratch = new List<int>();
         private readonly HashSet<int> environmentMissLoggedIds = new HashSet<int>();
@@ -340,6 +362,7 @@ namespace EtgMultiplayer
             public float receivedAt;
             public float trapRetryAt;
             public byte trapAck;
+            public bool trapDeferredToExternalQueue;
             public PeerHandle source;
         }
         private PendingEnvironmentRequest resolvingEnvironmentTrap;
@@ -1182,6 +1205,12 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(hooks, "CoopChestTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(Chest), "ConfigureOnPlacement"),
                 postfix: new HarmonyMethod(hooks, "CoopChestPlacementPostfix"));
+            MethodInfo floorChestPlacer = AccessTools.Method(typeof(FloorChestPlacer), "ConfigureOnPlacement",
+                new Type[] { typeof(RoomHandler) });
+            if (floorChestPlacer != null)
+                harmony.Patch(floorChestPlacer,
+                    prefix: new HarmonyMethod(hooks, "FloorChestPlacerPrefix"),
+                    postfix: new HarmonyMethod(hooks, "FloorChestPlacerPostfix"));
             harmony.Patch(AccessTools.Method(typeof(Chest), "ToggleCoopChests"),
                 prefix: new HarmonyMethod(hooks, "CoopChestTogglePrefix"));
             foreach (string method in new string[] { "BecomeCoopChest", "UnbecomeCoopChest" })
@@ -2261,8 +2290,19 @@ namespace EtgMultiplayer
         private int FrozenEnvironmentIdOf(byte kind, Component component)
         {
             if (component == null || component.transform == null) return 0;
+            int instance = component.GetInstanceID();
+            if (kind == EnvironmentChest)
+            {
+                int chestId;
+                if (chestFrozenIdByInstance.TryGetValue(instance, out chestId) && chestId > 0)
+                {
+                    environmentFrozenIdHits++;
+                    return chestId;
+                }
+                return 0;
+            }
             FrozenEnvironmentId frozen;
-            if (environmentFrozenIdByInstance.TryGetValue(component.GetInstanceID(), out frozen)
+            if (environmentFrozenIdByInstance.TryGetValue(instance, out frozen)
                 && frozen != null && frozen.kind == kind && frozen.id > 0)
             {
                 environmentFrozenIdHits++;
@@ -2287,6 +2327,13 @@ namespace EtgMultiplayer
             if (IsNpcPersonalReward(component)) return;
             if (kind == EnvironmentPedestal && IsReplicaOrConvertedPedestal(component as RewardPedestal)) return;
             int instance = component.GetInstanceID();
+            if (kind == EnvironmentChest)
+            {
+                if (chestFrozenIdByInstance.ContainsKey(instance)) return;
+                int chestId = ComputeEnvironmentId(EnvironmentChest, component);
+                if (chestId > 0) chestFrozenIdByInstance[instance] = chestId;
+                return;
+            }
             if (environmentFrozenIdByInstance.ContainsKey(instance)) return;
             if (environmentFrozenIdByInstance.Count >= EnvironmentFrozenIdCapacity)
             {
@@ -2298,6 +2345,52 @@ namespace EtgMultiplayer
             frozen.kind = kind;
             frozen.id = ComputeEnvironmentId(kind, component);
             environmentFrozenIdByInstance[instance] = frozen;
+        }
+
+        internal void ReFreezeEnvironmentChestId(Chest chest)
+        {
+            if (chest == null || chest.transform == null || IsNpcPersonalReward(chest)) return;
+            int instance = chest.GetInstanceID();
+            int oldId = 0;
+            chestFrozenIdByInstance.TryGetValue(instance, out oldId);
+            int newId = ComputeEnvironmentId(EnvironmentChest, chest);
+            if (newId <= 0) return;
+            chestFrozenIdByInstance[instance] = newId;
+            if (oldId > 0 && oldId != newId)
+            {
+                chestIdAliases[oldId] = newId;
+                LogChestDiagThrottled("alias", "[chest-diag][freeze] alias " + oldId + " -> " + newId
+                    + " pos=" + chest.transform.position);
+            }
+            if (chest.majorBreakable != null)
+            {
+                int majorInst = chest.majorBreakable.GetInstanceID();
+                int majorId = ComputeEnvironmentId(EnvironmentMajor, chest.majorBreakable);
+                if (majorId > 0)
+                {
+                    environmentFrozenIdByInstance[majorInst] = new FrozenEnvironmentId
+                    {
+                        kind = EnvironmentMajor,
+                        id = majorId
+                    };
+                }
+            }
+        }
+
+        public static void FloorChestPlacerPrefix(out int __state)
+        {
+            __state = StaticReferenceManager.AllChests != null ? StaticReferenceManager.AllChests.Count : 0;
+        }
+
+        public static void FloorChestPlacerPostfix(int __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || StaticReferenceManager.AllChests == null) return;
+            for (int i = __state; i < StaticReferenceManager.AllChests.Count; i++)
+            {
+                Chest placed = StaticReferenceManager.AllChests[i];
+                if (placed != null) plugin.ReFreezeEnvironmentChestId(placed);
+            }
         }
 
         // 重建时清掉"这一层已经不存在"的冻结项：用重建后的活体集合做差集，不去碰已销毁的引用。
@@ -2791,7 +2884,16 @@ namespace EtgMultiplayer
         // request when *any* authoritative state arrived within 3 units, so a
         // neighbouring object's update could confirm a request the host never
         // accepted; the ACK names the transaction it answers.
-        private void SendEnvironmentAck(PeerHandle source, byte status, uint txn, int id, float applied)
+        private void LogChestDiagThrottled(string tag, string message)
+        {
+            float now = Time.unscaledTime;
+            if (now < chestDiagLogAt) return;
+            chestDiagLogAt = now + 0.35f;
+            LogBoth(message);
+        }
+
+        private void SendEnvironmentAck(PeerHandle source, byte status, uint txn, int id, float applied,
+            byte rejectReason = 0, int resolvedId = 0)
         {
             if (source.IsValid == false) return;
             PendingEnvironmentRequest request = resolvingEnvironmentTrap;
@@ -2809,6 +2911,8 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(txn), 0, packet, 8, 4);
             Array.Copy(BitConverter.GetBytes(id), 0, packet, 12, 4);
             Array.Copy(BitConverter.GetBytes(applied), 0, packet, 16, 4);
+            packet[20] = rejectReason;
+            Array.Copy(BitConverter.GetBytes(resolvedId), 0, packet, 21, 4);
             SendWorldPacket(packet, source);
             environmentAcksSent++;
         }
@@ -2905,6 +3009,10 @@ namespace EtgMultiplayer
                     packet[EnvironmentFlipDirectionOffset], packet, now < deadline);
             }
             finally { resolvingEnvironmentTrap = previous; }
+            if (request.trapDeferredToExternalQueue)
+            {
+                return true;
+            }
             if (request.trapAck == EnvironmentAckBusy)
             {
                 if (now < deadline)
@@ -2917,6 +3025,18 @@ namespace EtgMultiplayer
             }
             ledger.Update(request.txn, request.trapAck);
             return true;
+        }
+
+        private void ClearPredictedCheeseEat(byte[] packet, int id)
+        {
+            if (packet != null && packet.Length >= EnvironmentPacketSize
+                && packet[25] == EnvironmentTrap
+                && packet[EnvironmentFlipDirectionOffset] == CheeseWheelEatEnemyTrapAction)
+            {
+                EnemyState est;
+                if (enemyStates.TryGetValue(id, out est) && est != null)
+                    est.predictedEaten = false;
+            }
         }
 
         // Host side: a client stepped on (or shot, or rolled through) a trap.  The trap's own
@@ -3228,6 +3348,8 @@ namespace EtgMultiplayer
                 byId[id] = entries.Count;
             }
 
+            public int Count { get { return entries.Count; } }
+
             public bool ContainsId(int id) { return byId.ContainsKey(id); }
 
             private static Transform LiveTransform(T item, bool active)
@@ -3302,6 +3424,7 @@ namespace EtgMultiplayer
             trapIndexDungeon = null;
             trapIndexScenes = default(FloorScenes);
             trapIndexRefreshAt = 0f;
+            FloorTrapIndexBackoff.Reset();
             cachedHangingTraps.Clear();
             cachedBasicTraps.Clear();
             cachedCrushDoors.Clear();
@@ -3313,9 +3436,21 @@ namespace EtgMultiplayer
 
         private static void RebuildTrapLookupCaches(Dungeon dungeon, float now)
         {
-            ClearTrapLookupCaches();
+            bool sameDungeon = ReferenceEquals(trapIndexDungeon, dungeon);
+            int prevTotal = sameDungeon
+                ? (cachedHangingTraps.Count + cachedBasicTraps.Count + cachedCrushDoors.Count
+                    + cachedMineCartSwitches.Count + cachedFlamePipes.Count + cachedBraziers.Count
+                    + cachedAlarmMushrooms.Count)
+                : -1;
+            cachedHangingTraps.Clear();
+            cachedBasicTraps.Clear();
+            cachedCrushDoors.Clear();
+            cachedMineCartSwitches.Clear();
+            cachedFlamePipes.Clear();
+            cachedBraziers.Clear();
+            cachedAlarmMushrooms.Clear();
+            if (!sameDungeon) FloorTrapIndexBackoff.MissStreak = 0;
             trapIndexDungeon = dungeon;
-            trapIndexRefreshAt = now + TrapIndexRefreshSeconds;
             trapIndexScenes = new FloorScenes(dungeon);
             for (int pass = 0; trapIndexScenes.ReadRoots(pass, trapIndexRoots); pass++)
             {
@@ -3327,12 +3462,38 @@ namespace EtgMultiplayer
             }
             trapIndexScratch.Clear();
             trapIndexRoots.Clear();
+            if (FloorTrapIndexBackoff.PendingEarlyTraps.Count > 0)
+            {
+                for (int i = 0; i < FloorTrapIndexBackoff.PendingEarlyTraps.Count; i++)
+                {
+                    BraveBehaviour early = FloorTrapIndexBackoff.PendingEarlyTraps[i] as BraveBehaviour;
+                    if (early != null && early.gameObject != null && trapIndexScenes.Contains(early.gameObject))
+                        IndexFloorTrap(early);
+                }
+                FloorTrapIndexBackoff.PendingEarlyTraps.Clear();
+            }
+            int newTotal = cachedHangingTraps.Count + cachedBasicTraps.Count + cachedCrushDoors.Count
+                + cachedMineCartSwitches.Count + cachedFlamePipes.Count + cachedBraziers.Count
+                + cachedAlarmMushrooms.Count;
+            float interval = FloorTrapIndexBackoff.NextRefreshInterval(
+                TrapIndexRefreshSeconds, !sameDungeon || newTotal != prevTotal);
+            trapIndexRefreshAt = now + interval;
         }
 
         public static void FloorTrapStartedPostfix(BraveBehaviour __instance)
         {
-            if (trapIndexDungeon != null && GameManager.HasInstance && GameManager.Instance.Dungeon == trapIndexDungeon
-                && trapIndexScenes.Contains(__instance.gameObject)) IndexFloorTrap(__instance);
+            if (__instance == null) return;
+            if (trapIndexDungeon == null)
+            {
+                FloorTrapIndexBackoff.QueueEarly(__instance);
+                return;
+            }
+            if (GameManager.HasInstance && GameManager.Instance.Dungeon == trapIndexDungeon
+                && trapIndexScenes.Contains(__instance.gameObject))
+            {
+                IndexFloorTrap(__instance);
+                FloorTrapIndexBackoff.OnTrapIndexed(EnvironmentId(EnvironmentTrap, __instance));
+            }
         }
 
         private static void IndexFloorTrap(BraveBehaviour item)
@@ -3365,7 +3526,7 @@ namespace EtgMultiplayer
             T match = targets.FindExact(id, position, true);
             if (match != null) return match;
             float now = Time.unscaledTime;
-            if (now >= trapIndexRefreshAt)
+            if (now >= trapIndexRefreshAt && !FloorTrapIndexBackoff.IsNegativelyCached(id, now))
             {
                 RebuildTrapLookupCaches(dungeon, now);
                 match = targets.FindExact(id, position, true);
@@ -3378,6 +3539,8 @@ namespace EtgMultiplayer
                 if (match != null) return match;
                 if (wakeSleeping) match = targets.FindNearest(position, false);
             }
+            if (match == null && !IsFloorTrapIdIndexed(id) && FloorTrapIndexBackoff.MissStreak >= 2)
+                FloorTrapIndexBackoff.RecordMiss(id, now);
             if (match != null)
                 Instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(match, dungeon), match.transform);
             return match;
@@ -3860,13 +4023,16 @@ namespace EtgMultiplayer
 
         private bool TryReplayChestFuse(int id, Vector2 position, byte status)
         {
+            int resolvedAliasId = ResolveChestIdAlias(id);
             if (!IsChestFuseStatus(status) || IsChestCarrySourceTerminal(id)) return true;
-            Chest chest = FindTruthChest(id) ?? FindChestCarrySource(id, position);
+            Chest chest = FindTruthChest(resolvedAliasId) ?? FindChestCarrySource(resolvedAliasId, position);
             if (chest == null)
             {
                 foreach (Chest candidate in StaticReferenceManager.AllChests)
                 {
-                    if (candidate != null && EnvironmentId(EnvironmentChest, candidate) == id)
+                    if (candidate == null) continue;
+                    int cid = EnvironmentId(EnvironmentChest, candidate);
+                    if (cid == id || cid == resolvedAliasId)
                     {
                         chest = candidate;
                         break;
@@ -3929,17 +4095,23 @@ namespace EtgMultiplayer
                 return ApplyEnvironmentFlipRequest(packet, id, slot, txn, source);
             if (kind == EnvironmentChest)
             {
+                bool hasPaidKey = packet[6] != 0;
+                int resolvedId;
+                ChestRejectReason reason;
                 if (IsChestCarrySourceTerminal(id))
                     return ReplyEnvironmentTerminalState(id, txn, source);
-                byte answer = OpenChestForClient(id, position);
+                byte answer = OpenChestForClient(id, position, hasPaidKey, out resolvedId, out reason);
                 EnvironmentState state;
-                if (answer == EnvironmentAckBusy || answer == EnvironmentAckTerminal
-                    && environmentStates.TryGetValue(id, out state)
+                if ((answer == EnvironmentAckBusy || answer == EnvironmentAckTerminal)
+                    && (reason == ChestRejectReason.None
+                        || reason == ChestRejectReason.NotFound
+                        || reason == ChestRejectReason.Terminal)
+                    && environmentStates.TryGetValue(resolvedId > 0 ? resolvedId : id, out state)
                     && (state.destroyed || state.lastStatus == EnvironmentOpened || state.lastStatus == EnvironmentChestCarried))
                 {
-                    return ReplyEnvironmentTerminalState(id, txn, source);
+                    return ReplyEnvironmentTerminalState(resolvedId > 0 ? resolvedId : id, txn, source);
                 }
-                SendEnvironmentAck(source, answer, txn, id, 0f);
+                SendEnvironmentAck(source, answer, txn, id, 0f, (byte)reason, resolvedId);
                 if (answer == EnvironmentAckApplied) environmentRequestsApplied++;
                 return answer;
             }
@@ -4113,27 +4285,225 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private byte OpenChestForClient(int id, Vector2 position)
+        private bool IsDrillInProgress(Chest chest)
         {
-            Chest chest = FindTruthChest(id) ?? FindChestCarrySource(id, position);
-            if (chest == null) return EnvironmentAckBusy;
-            if (chest.pickedUp || chest.IsOpen || chest.IsBroken || chest.IsSealed || chest.IsLockBroken)
-                return EnvironmentAckTerminal;
-            GameManager gm = GameManager.Instance;
-            PlayerController opener = gm != null ? gm.PrimaryPlayer : null;
-            if (opener == null) return EnvironmentAckUnknown;
+            if (chest == null) return false;
+            foreach (DrillTransitionContext ctx in drillHostRooms.Values)
+            {
+                if (ctx != null && ctx.Chest == chest && !ctx.Completed) return true;
+            }
+            return false;
+        }
+
+        private static bool HasVisibleLockAnimator(Chest chest)
+        {
+            return chest != null && chest.LockAnimator != null
+                && chest.LockAnimator.renderer != null && chest.LockAnimator.renderer.enabled;
+        }
+
+        private int ResolveChestIdAlias(int id)
+        {
+            int lookupId = id;
+            int hops = 0;
+            int aliased;
+            while (hops < 4 && chestIdAliases.TryGetValue(lookupId, out aliased) && aliased > 0 && aliased != lookupId)
+            {
+                lookupId = aliased;
+                hops++;
+            }
+            return lookupId;
+        }
+
+        private Chest ResolveAuthoritativeChest(int id, Vector2 position, out int resolvedId, out ChestRejectReason reason)
+        {
+            resolvedId = id;
+            reason = ChestRejectReason.None;
+            int lookupId = ResolveChestIdAlias(id);
+            resolvedId = lookupId;
+
+            // L0: BossRewardChest instance + TruthChest
+            EnvironmentState envState;
+            if (environmentStates.TryGetValue(lookupId, out envState)
+                && envState.bossRewardChestInstance != null)
+            {
+                return envState.bossRewardChestInstance;
+            }
+            Chest truth = FindTruthChest(lookupId);
+            if (truth != null) return truth;
+
+            // L1: Index loop over StaticReferenceManager.AllChests matching exact ID
+            if (StaticReferenceManager.AllChests != null)
+            {
+                Chest bestL1 = null;
+                float bestL1Sqr = float.MaxValue;
+                for (int i = 0; i < StaticReferenceManager.AllChests.Count; i++)
+                {
+                    Chest c = StaticReferenceManager.AllChests[i];
+                    if (c == null || c.gameObject == null) continue;
+                    if (EnvironmentId(EnvironmentChest, c) != lookupId) continue;
+                    float sqr = ((Vector2)c.transform.position - position).sqrMagnitude;
+                    if (bestL1 == null || sqr < bestL1Sqr)
+                    {
+                        bestL1 = c;
+                        bestL1Sqr = sqr;
+                    }
+                }
+                if (bestL1 != null) return bestL1;
+
+                // L2: Same-room unique-neighbor fallback within <= 1.5f (sqr <= 2.25f)
+                RoomHandler reqRoom = position.GetAbsoluteRoom();
+                Chest uniqueNeighbor = null;
+                int neighborCount = 0;
+                for (int i = 0; i < StaticReferenceManager.AllChests.Count; i++)
+                {
+                    Chest c = StaticReferenceManager.AllChests[i];
+                    if (c == null || c.gameObject == null) continue;
+                    if (reqRoom != null && c.transform.position.GetAbsoluteRoom() != reqRoom) continue;
+                    float sqr = ((Vector2)c.transform.position - position).sqrMagnitude;
+                    if (sqr <= 2.25f)
+                    {
+                        uniqueNeighbor = c;
+                        neighborCount++;
+                        if (neighborCount > 1) break;
+                    }
+                }
+                if (neighborCount == 1 && uniqueNeighbor != null)
+                {
+                    int actualId = EnvironmentId(EnvironmentChest, uniqueNeighbor);
+                    if (actualId > 0)
+                    {
+                        resolvedId = actualId;
+                        chestIdAliases[id] = actualId;
+                        if (lookupId != id) chestIdAliases[lookupId] = actualId;
+                    }
+                    LogChestDiagThrottled("l2", "[chest-diag][host] L2 unique-neighbor id=" + id
+                        + " -> resolvedId=" + resolvedId + " pos=" + position);
+                    return uniqueNeighbor;
+                }
+                if (neighborCount > 1)
+                {
+                    reason = ChestRejectReason.Busy;
+                    LogChestDiagThrottled("l2-ambig", "[chest-diag][host] L2 ambiguous neighbors=" + neighborCount
+                        + " id=" + id + " pos=" + position);
+                    return null;
+                }
+            }
+
+            // L3: Sleeping / Mirror chest wake via FindChestCarrySource
+            Chest sleeping = FindChestCarrySource(lookupId, position);
+            if (sleeping != null)
+            {
+                int actualId = EnvironmentId(EnvironmentChest, sleeping);
+                if (actualId > 0) resolvedId = actualId;
+                return sleeping;
+            }
+            reason = ChestRejectReason.NotFound;
+            return null;
+        }
+
+        private byte OpenChestForClient(int id, Vector2 position, bool hasPaidKey,
+            out int resolvedId, out ChestRejectReason reason)
+        {
+            Chest chest = ResolveAuthoritativeChest(id, position, out resolvedId, out reason);
+            if (chest == null)
+            {
+                LogChestDiagThrottled("missing", "[chest-diag][host] reject id=" + id
+                    + " reason=" + reason + " pos=" + position);
+                return EnvironmentAckBusy;
+            }
+            int instId = chest.GetInstanceID();
+            if (!hostOpeningChestInstances.Add(instId))
+            {
+                reason = ChestRejectReason.Busy;
+                LogChestDiagThrottled("busy", "[chest-diag][host] reject id=" + resolvedId + " reason=Busy");
+                return EnvironmentAckBusy;
+            }
             try
             {
-                bool wasLocked = chest.IsLocked;
-                if (wasLocked) chest.Unlock();
+                if (chest.TemporarilyUnopenable)
+                {
+                    reason = ChestRejectReason.TemporarilyUnopenable;
+                    LogChestDiagThrottled("temp-unopen", "[chest-diag][host] reject id=" + resolvedId + " reason=TemporarilyUnopenable");
+                    return EnvironmentAckTerminal;
+                }
+                if (IsDrillInProgress(chest))
+                {
+                    reason = ChestRejectReason.DrillInProgress;
+                    LogChestDiagThrottled("drill", "[chest-diag][host] reject id=" + resolvedId + " reason=DrillInProgress");
+                    return EnvironmentAckTerminal;
+                }
+                if (chest.pickedUp || chest.IsOpen || chest.IsBroken)
+                {
+                    reason = ChestRejectReason.Terminal;
+                    LogChestDiagThrottled("term", "[chest-diag][host] reject id=" + resolvedId + " reason=Terminal");
+                    return EnvironmentAckTerminal;
+                }
+                if (chest.IsSealed)
+                {
+                    reason = ChestRejectReason.Sealed;
+                    LogChestDiagThrottled("sealed", "[chest-diag][host] reject id=" + resolvedId + " reason=Sealed");
+                    return EnvironmentAckTerminal;
+                }
+                if (chest.IsLockBroken)
+                {
+                    reason = ChestRejectReason.LockBroken;
+                    LogChestDiagThrottled("lockbroken", "[chest-diag][host] reject id=" + resolvedId + " reason=LockBroken");
+                    return EnvironmentAckTerminal;
+                }
+                if (chest.IsLocked && !hasPaidKey && HasVisibleLockAnimator(chest))
+                {
+                    reason = ChestRejectReason.KeyRequired;
+                    LogChestDiagThrottled("keyreq", "[chest-diag][host] reject id=" + resolvedId + " reason=KeyRequired");
+                    return EnvironmentAckTerminal;
+                }
+                GameManager gm = GameManager.Instance;
+                PlayerController opener = gm != null ? gm.PrimaryPlayer : null;
+                if (opener == null)
+                {
+                    reason = ChestRejectReason.Busy;
+                    return EnvironmentAckUnknown;
+                }
+                if (!CompatCustomChestAdapters.AllowsClientOpen(chest, opener))
+                {
+                    reason = ChestRejectReason.CustomBlocked;
+                    LogChestDiagThrottled("custom", "[chest-diag][host] reject id=" + resolvedId + " reason=CustomBlocked");
+                    return EnvironmentAckTerminal;
+                }
+                if (chest.IsLocked) chest.Unlock();
                 PrepareRatChestBeforeClientOpen(chest);
                 chest.Open(opener);
-                if (!chest.pickedUp && !chest.IsGlitched && !(wasLocked && ChestBecameMimic(chest)))
+                if (!chest.pickedUp && !chest.IsOpen && !chest.IsGlitched && !ChestBecameMimic(chest))
+                {
+                    reason = ChestRejectReason.Terminal;
+                    LogChestDiagThrottled("open-noop", "[chest-diag][host] open-noop id=" + resolvedId + " reason=Terminal");
                     return EnvironmentAckTerminal;
-                LogBoth("Chest opened for remote participant id=" + id);
+                }
+                if (chest.IsGlitched)
+                {
+                    EnvironmentState glitchState;
+                    if (!environmentStates.TryGetValue(resolvedId, out glitchState))
+                    {
+                        glitchState = new EnvironmentState { id = resolvedId, kind = EnvironmentChest, position = chest.transform.position };
+                        environmentStates[resolvedId] = glitchState;
+                    }
+                    glitchState.lastStatus = EnvironmentOpened;
+                    glitchState.revision++;
+                    if (glitchState.revision == 0) glitchState.revision = 1;
+                }
+                reason = ChestRejectReason.None;
+                LogBoth("Chest opened for remote participant id=" + resolvedId + (resolvedId != id ? " (alias of " + id + ")" : ""));
                 return EnvironmentAckApplied;
             }
-            catch (Exception e) { LogBoth("Chest request failed: " + e.Message); return EnvironmentAckUnknown; }
+            catch (Exception e)
+            {
+                reason = ChestRejectReason.Busy;
+                LogBoth("Chest request failed: " + e.Message);
+                return EnvironmentAckUnknown;
+            }
+            finally
+            {
+                hostOpeningChestInstances.Remove(instId);
+            }
         }
 
         private static void PrepareRatChestBeforeClientOpen(Chest chest)
@@ -4177,36 +4547,80 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || plugin.replayingEnvironment
                 || __instance == null || NpcPersonalSource(__instance) != null) return true;
+            if (__instance.TemporarilyUnopenable)
+            {
+                plugin.LogChestDiagThrottled("client-temp", "[chest-diag][client] blocked TemporarilyUnopenable");
+                return false;
+            }
             int id = EnvironmentId(EnvironmentChest, __instance);
-            if (plugin.IsChestCarrySourceTerminal(id)) return false;
+            if (plugin.IsChestCarrySourceTerminal(id))
+            {
+                plugin.LogChestDiagThrottled("client-term", "[chest-diag][client] blocked terminal id=" + id);
+                return false;
+            }
             foreach (ChestKeyEscrow escrow in plugin.chestKeyEscrows.Values)
-                if (escrow.id == id) return false;
+            {
+                if (escrow.id == id)
+                {
+                    plugin.LogChestDiagThrottled("client-escrow", "[chest-diag][client] blocked escrow-in-flight id=" + id);
+                    return false;
+                }
+            }
             if (!__instance.IsLocked || __instance.IsSealed || __instance.IsLockBroken) return true;
             if (__instance.pickedUp || __instance.IsOpen || __instance.IsBroken || !DrillChestInteractPrefix(__instance))
+            {
+                plugin.LogChestDiagThrottled("client-state", "[chest-diag][client] blocked state/drill id=" + id);
                 return false;
+            }
+            if (!CompatCustomChestAdapters.AllowsClientOpen(__instance, __0))
+            {
+                plugin.LogChestDiagThrottled("client-custom", "[chest-diag][client] blocked custom-adapter id=" + id);
+                return false;
+            }
 
             PlayerConsumables payer = __0.carriedConsumables;
             bool ratKey = __instance.ChestIdentifier == Chest.SpecialChestIdentifier.RAT;
+            bool phantomLock = false;
             if (ratKey)
             {
                 if (payer.ResourcefulRatKeys <= 0) return true;
             }
-            else if (__instance.LockAnimator == null || !__instance.LockAnimator.renderer.enabled
-                || (!payer.InfiniteKeys && payer.KeyBullets <= 0)) return true;
+            else if (!HasVisibleLockAnimator(__instance))
+            {
+                // PhantomLock: locked chest without visible LockAnimator; never return true to vanilla Unlock(),
+                // route to host with hasPaidKey=false for authoritative adjudication.
+                phantomLock = true;
+            }
+            else if (!payer.InfiniteKeys && payer.KeyBullets <= 0)
+            {
+                return true;
+            }
 
             if (id <= 0 || !plugin.ChestRequestConnectionReady
-                || plugin.pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity) return false;
+                || plugin.pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity)
+            {
+                plugin.LogChestDiagThrottled("client-conn", "[chest-diag][client] blocked id=" + id
+                    + " connReady=" + plugin.ChestRequestConnectionReady
+                    + " queue=" + plugin.pendingEnvironmentSends.Count);
+                return false;
+            }
             Vector2 position = __instance.transform.position;
             if (!IsFinite(position.x) || !IsFinite(position.y)) return false;
             uint txn = ++plugin.environmentRequestCounter;
             if (txn == 0) txn = ++plugin.environmentRequestCounter;
-            plugin.pendingEnvironmentSends.Add(plugin.BuildEnvironmentRequestPacket(id, EnvironmentChest, 1f, position, txn));
+            byte[] pkt = plugin.BuildEnvironmentRequestPacket(id, EnvironmentChest, 1f, position, txn);
+            bool hasPaidKey = !phantomLock;
+            pkt[6] = hasPaidKey ? (byte)1 : (byte)0;
+            plugin.pendingEnvironmentSends.Add(pkt);
             plugin.environmentSendsPaced++;
-            bool infiniteKey = !ratKey && payer.InfiniteKeys;
-            plugin.chestKeyEscrows.Add(txn, new ChestKeyEscrow { id = id, payer = payer, ratKey = ratKey,
-                infiniteKey = infiniteKey, queuedAt = Time.unscaledTime });
-            if (ratKey) payer.ResourcefulRatKeys--;
-            else if (!infiniteKey) payer.KeyBullets--;
+            if (hasPaidKey)
+            {
+                bool infiniteKey = !ratKey && payer.InfiniteKeys;
+                plugin.chestKeyEscrows.Add(txn, new ChestKeyEscrow { id = id, payer = payer, ratKey = ratKey,
+                    infiniteKey = infiniteKey, queuedAt = Time.unscaledTime });
+                if (ratKey) payer.ResourcefulRatKeys--;
+                else if (!infiniteKey) payer.KeyBullets--;
+            }
             return false;
         }
 
@@ -4215,6 +4629,7 @@ namespace EtgMultiplayer
             ChestKeyEscrow escrow;
             if (!chestKeyEscrows.TryGetValue(txn, out escrow)) return;
             chestKeyEscrows.Remove(txn);
+            if (!settledChestKeyTxnTombstones.Add(txn)) return;
             if (status != EnvironmentAckApplied) escrow.Refund();
             else if (!escrow.ratKey) GameStatsManager.Instance.RegisterStatChange(TrackedStats.CHESTS_UNLOCKED_WITH_KEY_BULLETS, 1f);
         }
@@ -4242,7 +4657,7 @@ namespace EtgMultiplayer
 
         private void CancelUnsentChestKeys(float now)
         {
-            if (chestKeyEscrows.Count == 0 || pendingEnvironmentSends.Count == 0) return;
+            if (chestKeyEscrows.Count == 0) return;
             bool connected = ChestRequestConnectionReady;
             for (int index = pendingEnvironmentSends.Count - 1; index >= 0; index--)
             {
@@ -4251,10 +4666,28 @@ namespace EtgMultiplayer
                 uint txn = BitConverter.ToUInt32(packet, 12);
                 ChestKeyEscrow escrow;
                 if (!chestKeyEscrows.TryGetValue(txn, out escrow)
-                    || connected && now < escrow.queuedAt + EnvironmentRequestTotalTimeout) continue;
+                    || (connected && now < escrow.queuedAt + EnvironmentRequestTotalTimeout)) continue;
                 pendingEnvironmentSends.RemoveAt(index);
                 SettleChestKey(txn, EnvironmentAckUnknown);
             }
+            if (chestKeyEscrows.Count == 0) return;
+            chestKeyEscrowCleanupScratch.Clear();
+            foreach (KeyValuePair<uint, ChestKeyEscrow> pair in chestKeyEscrows)
+            {
+                if (!pendingEnvironmentRequests.ContainsKey(pair.Key)
+                    && ((!connected && now >= pair.Value.queuedAt + 0.5f)
+                        || now >= pair.Value.queuedAt + 5.5f))
+                {
+                    chestKeyEscrowCleanupScratch.Add(pair.Key);
+                }
+            }
+            for (int i = 0; i < chestKeyEscrowCleanupScratch.Count; i++)
+            {
+                uint orphanTxn = chestKeyEscrowCleanupScratch[i];
+                pendingEnvironmentRequests.Remove(orphanTxn);
+                SettleChestKey(orphanTxn, EnvironmentAckUnknown);
+            }
+            chestKeyEscrowCleanupScratch.Clear();
         }
 
         private void RefundChestKeyEscrows()
@@ -4296,6 +4729,21 @@ namespace EtgMultiplayer
                     && __instance.ChestIdentifier == Chest.SpecialChestIdentifier.NORMAL;
                 return true;
             }
+            if (__instance.TemporarilyUnopenable)
+            {
+                plugin.LogChestDiagThrottled("open-temp", "[chest-diag][client] ChestOpenPrefix blocked TemporarilyUnopenable");
+                return false;
+            }
+            int clientOpenId = EnvironmentId(EnvironmentChest, __instance);
+            float openUntil;
+            if (plugin.pendingUnlockedChestOpens.TryGetValue(clientOpenId, out openUntil)
+                && Time.unscaledTime < openUntil)
+                return false;
+            if (!CompatCustomChestAdapters.AllowsClientOpen(__instance, __0)) return false;
+            if (clientOpenId <= 0 || !plugin.ChestRequestConnectionReady
+                || plugin.pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity)
+                return false;
+            plugin.pendingUnlockedChestOpens[clientOpenId] = Time.unscaledTime + 1.5f;
             plugin.SendEnvironmentRequest(__instance, EnvironmentChest, 1f);
             return false;
         }
@@ -4410,7 +4858,9 @@ namespace EtgMultiplayer
         private bool TryReplayChestOpen(int id, Vector2 position)
         {
             if (IsChestCarrySourceTerminal(id)) return true;
-            Chest chest = FindTruthChest(id) ?? FindChestCarrySource(id, position);
+            int resolvedId;
+            ChestRejectReason unusedReason;
+            Chest chest = ResolveAuthoritativeChest(id, position, out resolvedId, out unusedReason);
             if (chest == null) return false;
             if (chest.IsTruthChest)
             {
@@ -4418,7 +4868,13 @@ namespace EtgMultiplayer
                 ApplyTruthChestUnseal(chest);
             }
             if (chest.pickedUp && chest.IsOpen) return true;
-            if (ChangeCoopChest(chest, environmentStates[id].coopChest).routine != null) return false;
+            EnvironmentState chestState;
+            environmentStates.TryGetValue(id, out chestState);
+            if (chestState == null && resolvedId > 0 && resolvedId != id)
+                environmentStates.TryGetValue(resolvedId, out chestState);
+            bool isCoopChest = chestState != null && chestState.coopChest;
+            bool isChestRevival = chestState != null && chestState.chestRevival;
+            if (ChangeCoopChest(chest, isCoopChest).routine != null) return false;
             // Visual-only replay.  The authoritative loot arrives through the
             // host's personal-reward path; running the native Open here would
             // roll the client's own DetermineContents, duplicate (destroyed)
@@ -4426,6 +4882,8 @@ namespace EtgMultiplayer
             // transformations, all of which the host already decides.
             try
             {
+                if (chest.ChestIdentifier == Chest.SpecialChestIdentifier.SECRET_RAINBOW)
+                    chest.RevealSecretRainbow();
                 chest.pickedUp = true;
                 chest.IsOpen = true;
                 ClearReplayChestLock(chest);
@@ -4436,11 +4894,13 @@ namespace EtgMultiplayer
                 string anim = chest.overrideOpenAnimName;
                 if (string.IsNullOrEmpty(anim)) anim = chest.openAnimName;
                 string customOpenAnim;
-                if (!environmentStates[id].coopChest && TryApplyCustomChestOpenVisual(id, chest, out customOpenAnim))
+                if (!isCoopChest
+                    && (TryApplyCustomChestOpenVisual(id, chest, out customOpenAnim)
+                        || (resolvedId > 0 && resolvedId != id && TryApplyCustomChestOpenVisual(resolvedId, chest, out customOpenAnim))))
                     anim = customOpenAnim;
                 if (!string.IsNullOrEmpty(anim) && chest.spriteAnimator != null)
                     chest.spriteAnimator.Play(anim);
-                if (environmentStates[id].chestRevival) chest.StartCoroutine(RunChestExchange(chest, true));
+                if (isChestRevival) chest.StartCoroutine(RunChestExchange(chest, true));
                 else AkSoundEngine.PostEvent("play_obj_chest_open_01", chest.gameObject);
                 if (chest.ChestIdentifier == Chest.SpecialChestIdentifier.RAT)
                     foreach (tk2dSpriteAnimator subAnimator in chest.SubAnimators)
@@ -4648,6 +5108,8 @@ namespace EtgMultiplayer
                 if (IsTerminalEnvironmentRequest(packet))
                 {
                     pendingEnvironmentSends.RemoveAt(index);
+                    if (packet[25] == EnvironmentChest)
+                        SettleChestKey(BitConverter.ToUInt32(packet, 12), EnvironmentAckTerminal);
                     EnvironmentLogThrottled("terminal-send-suppressed", "Environment terminal suppress source=dequeue id="
                         + BitConverter.ToInt32(packet, 8) + " txn=" + BitConverter.ToUInt32(packet, 12));
                     continue;
@@ -4725,11 +5187,22 @@ namespace EtgMultiplayer
             uint txn = BitConverter.ToUInt32(packet, 8);
             byte status = packet[6];
             if (status < EnvironmentAckApplied || status > EnvironmentAckBusy) return;
+            ChestRejectReason chestReason = (ChestRejectReason)packet[20];
+            int resolvedId = BitConverter.ToInt32(packet, 21);
             ClientEnvironmentRequest pending;
             if (status == EnvironmentAckBusy) return;
             if (!pendingEnvironmentRequests.TryGetValue(txn, out pending)) return;
             pendingEnvironmentRequests.Remove(txn);
+            pendingUnlockedChestOpens.Remove(pending.id);
+            if (resolvedId > 0) pendingUnlockedChestOpens.Remove(resolvedId);
+            if (pending.packet[25] == EnvironmentChest && resolvedId > 0 && resolvedId != pending.id)
+                chestIdAliases[resolvedId] = pending.id;
             SettleChestKey(txn, status);
+            if (pending.packet[25] == EnvironmentChest && status != EnvironmentAckApplied)
+            {
+                LogChestDiagThrottled("ack-rej", "[chest-diag][client] ack status=" + status
+                    + " reason=" + chestReason + " id=" + pending.id + " resolvedId=" + resolvedId + " txn=" + txn);
+            }
             if (pending.packet[25] == BigShotgunEnvironmentKind) CompleteBigShotgun(txn, status);
             if (IsNpcPersonalVariantPacket(pending.packet)) CompleteNpcPersonalVariant(txn, status);
             if (status == EnvironmentAckApplied || status == EnvironmentAckTerminal)
@@ -4739,6 +5212,7 @@ namespace EtgMultiplayer
             }
             // Unknown: the host does not know the object and has no terminal
             // record.  Fail the request now instead of retrying to the deadline.
+            ClearPredictedCheeseEat(pending.packet, pending.id);
             environmentRequestUnknown++;
             EnvironmentLogThrottled("unknown", "Environment request for unknown id=" + pending.id
                 + " was rejected by the host (txn=" + txn + ")");
@@ -5225,6 +5699,7 @@ namespace EtgMultiplayer
             {
                 ClientEnvironmentRequest request = pendingEnvironmentRequests[expired[i]];
                 pendingEnvironmentRequests.Remove(expired[i]);
+                ClearPredictedCheeseEat(request.packet, request.id);
                 SettleChestKey(request.txn, 0);
                 if (request.packet[25] == BigShotgunEnvironmentKind) CompleteBigShotgun(request.txn, 0);
                 if (IsNpcPersonalVariantPacket(request.packet)) CompleteNpcPersonalVariant(request.txn, 0);
@@ -5343,7 +5818,7 @@ namespace EtgMultiplayer
                 || packet[7] != ProtocolRevision) return;
             bool hasBirth = packet[25] == EnvironmentChest && (packet[27] & 8) != 0;
             if (hasBirth != (packet.Length == BossRewardChestPacketSize)) return;
-            if (hasBirth && (packet[40] < 1 || packet[40] > 7 || packet[41] < 1 || packet[41] > 2
+            if (hasBirth && (packet[40] < 1 || packet[41] < 1 || packet[41] > 2
                 || packet[42] > 2 || packet[43] > 2 || BitConverter.ToUInt16(packet, 44) > 127
                 || !IsFinite(BitConverter.ToSingle(packet, 46)))) return;
             if (packet[25] == RatMazeWire.EnvironmentKind)
@@ -6766,6 +7241,11 @@ namespace EtgMultiplayer
             coopChestTransforms.Clear();
             // 冻结 id 属于"这一层那些对象"：换层后实例全换，冻结表必须跟着换（否则新对象会继承旧 id）。
             environmentFrozenIdByInstance.Clear();
+            chestFrozenIdByInstance.Clear();
+            chestIdAliases.Clear();
+            pendingUnlockedChestOpens.Clear();
+            hostOpeningChestInstances.Clear();
+            settledChestKeyTxnTombstones.Clear();
             completedMimicChestSources.Clear();
             completedMimicPedestalSources.Clear();
             environmentMissLoggedIds.Clear();

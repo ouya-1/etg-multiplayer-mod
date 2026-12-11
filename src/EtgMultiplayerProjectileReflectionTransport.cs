@@ -27,6 +27,7 @@ namespace EtgMultiplayer
             internal float lastHello = float.NaN, lastOffer = float.NaN;
             internal bool ready, closed;
             internal ProjectileReflectionMessageDelivery delivery;
+            internal Func<byte[], bool> cachedSendCallback;
             internal readonly Dictionary<uint, ulong> publishedReflections = new Dictionary<uint, ulong>();
             internal readonly Dictionary<uint, PendingReflectionLeaseQuery> leaseQueries =
                 new Dictionary<uint, PendingReflectionLeaseQuery>();
@@ -444,6 +445,23 @@ namespace EtgMultiplayer
             ulong sequence;
             return reflectionTransportPeers.TryGetValue(target, out peer) && ReflectionTransportPeerCurrent(peer)
                 && peer.ready && peer.delivery != null && peer.delivery.TryEnqueue(message, out sequence);
+        }
+
+        private void FlushReflectionTransportBatch(PeerHandle target, int maxAttempts = 4)
+        {
+            ReflectionTransportPeer peer;
+            if (!reflectionTransportPeers.TryGetValue(target, out peer) || !ReflectionTransportPeerCurrent(peer)
+                || !peer.ready || peer.delivery == null || peer.delivery.Closed
+                || peer.delivery.OutboxCount == 0) return;
+            if (peer.cachedSendCallback == null)
+            {
+                ReflectionTransportPeer captured = peer;
+                peer.cachedSendCallback = delegate(byte[] packet) {
+                    return SendReflectionTransportPacket(captured, ProjectileReflectionTransportWire.WrapDelivery(packet));
+                };
+            }
+            int limit = maxAttempts < 1 ? 1 : (maxAttempts > 4 ? 4 : maxAttempts);
+            peer.delivery.Flush(Time.unscaledTime, peer.cachedSendCallback, limit);
         }
 
         private bool PeekProjectileReflectionMessage(PeerHandle source, out ReflectionTransportInbound inbound)

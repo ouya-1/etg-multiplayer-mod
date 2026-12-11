@@ -261,7 +261,12 @@ namespace EtgMultiplayer
             // thrown-gun failure.
             // Patched on the private ThrowGun itself, so both entries (ForceThrowGun and the
             // game's CeaseAttack branch) are counted once each.
+            harmony.Patch(typeof(Gun).GetMethod("PrepGunForThrow", all),
+                prefix: new HarmonyMethod(hooks.GetMethod("PrepGunForThrowPrefix")));
+            harmony.Patch(typeof(Gun).GetMethod("ForceThrowGun", all),
+                prefix: new HarmonyMethod(hooks.GetMethod("ForceThrowGunPrefix")));
             harmony.Patch(typeof(Gun).GetMethod("ThrowGun", all),
+                prefix: new HarmonyMethod(hooks.GetMethod("ThrowGunPrefix")),
                 postfix: new HarmonyMethod(hooks.GetMethod("ThrowGunPostfix")));
             harmony.Patch(typeof(Gun).GetMethod("CeaseAttack"),
                 postfix: new HarmonyMethod(hooks.GetMethod("CeaseAttackPostfix")));
@@ -325,13 +330,111 @@ namespace EtgMultiplayer
             return operation > 0 && operation < int.MaxValue - 1;
         }
 
+        private float dropBlockLogAt;
+
+        private bool CanBeginLocalEquipmentDrop(PickupObject item, out string blockReason)
+        {
+            blockReason = null;
+            if (!sessionStarted) return true;
+            if (ArkController.IsResettingPlayers || droppingGunSoulIntoPile) return true;
+            if (item == null) { blockReason = "null-item"; return false; }
+            if (localDowned) { blockReason = "local-downed"; return false; }
+            if (settlementPending || settlementFinalized) { blockReason = "settlement"; return false; }
+            if (CheckpointLocalBlocked) { blockReason = "checkpoint-blocked"; return false; }
+            if (IsClient)
+            {
+                if (clientGameplayReadiness != ClientGameplayReadiness.Ready)
+                {
+                    blockReason = "readiness-" + clientGameplayReadiness;
+                    return false;
+                }
+                if (!TransportReady || !HasManualPeer || link != LinkState.Connected || mySlot == 0)
+                {
+                    blockReason = "conn-not-ready";
+                    return false;
+                }
+                if (ClientRecoveryBlocked)
+                {
+                    blockReason = "recovery-blocked";
+                    return false;
+                }
+            }
+            if (CapturePickupState(item) == null)
+            {
+                blockReason = "uncapturable-item";
+                return false;
+            }
+            if (!CanAdmitLocalPickupDrop())
+            {
+                blockReason = "drop-capacity";
+                return false;
+            }
+            return true;
+        }
+
+        private void LogDropBlockThrottled(string reason, PickupObject item)
+        {
+            float now = Time.unscaledTime;
+            if (now < dropBlockLogAt) return;
+            dropBlockLogAt = now + 1f;
+            LogBoth("DROP-BLOCK reason=" + (reason ?? "unknown")
+                + " item=" + (item != null ? item.name : "-")
+                + " id=" + (item != null ? item.PickupObjectId : -1));
+        }
+
+        public static bool PrepGunForThrowPrefix(Gun __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
+            string blockReason;
+            if (!plugin.CanBeginLocalEquipmentDrop(__instance, out blockReason))
+            {
+                plugin.LogDropBlockThrottled("prep-throw:" + blockReason, __instance);
+                return false;
+            }
+            return true;
+        }
+
+        public static bool ForceThrowGunPrefix(Gun __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
+            string blockReason;
+            if (!plugin.CanBeginLocalEquipmentDrop(__instance, out blockReason))
+            {
+                plugin.LogDropBlockThrottled("force-throw:" + blockReason, __instance);
+                return false;
+            }
+            return true;
+        }
+
+        public static bool ThrowGunPrefix(Gun __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
+            string blockReason;
+            if (!plugin.CanBeginLocalEquipmentDrop(__instance, out blockReason))
+            {
+                PlayerController owner = __instance.CurrentOwner as PlayerController;
+                if (owner != null && owner.inventory != null && owner.inventory.AllGuns != null
+                    && !owner.inventory.AllGuns.Contains(__instance))
+                {
+                    // CeaseAttack already removed the gun from inventory before calling ThrowGun();
+                    // allow ThrowGun to proceed rather than permanently deleting the gun.
+                    return true;
+                }
+                plugin.LogDropBlockThrottled("throw:" + blockReason, __instance);
+                return false;
+            }
+            return true;
+        }
+
         public static bool EquipmentDropAllowedPrefix(PickupObject __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __0 == null) return true;
             if (ArkController.IsResettingPlayers) return true;
             if (plugin.droppingGunSoulIntoPile) return true;
-            if (plugin.localDowned || plugin.settlementPending || plugin.settlementFinalized || plugin.CheckpointLocalBlocked) return false;
             if (__0 is Gun && ReadShareKey(false) && (plugin.shareKeyConsumed || plugin.PrivatePickupToShare() != null))
             {
                 plugin.shareKeyConsumed = true;
@@ -339,10 +442,12 @@ namespace EtgMultiplayer
             }
             try
             {
-                if (plugin.ClientRecoveryBlocked || CapturePickupState(__0) == null) return false;
-                // #20261129-3: PersistClientRecovery can transiently return false while an earlier drop
-                // ack is in flight (pendingLocalDrops.Count > 0) or vitals sequence is 0; do not
-                // permanently lock the player out of dropping items.
+                string blockReason;
+                if (!plugin.CanBeginLocalEquipmentDrop(__0, out blockReason))
+                {
+                    plugin.LogDropBlockThrottled(blockReason, __0);
+                    return false;
+                }
                 if (plugin.npcShopPurchasing == 0) plugin.PersistClientRecovery();
                 return true;
             }
@@ -423,6 +528,8 @@ namespace EtgMultiplayer
                 else if (gm.IsFoyer) gate = "foyer";
                 else if (gm.IsLoadingLevel) gate = "loading";
                 else if (EquipmentKind(pickup) == 0) gate = "not-equipment";
+                else if (IsClient && clientGameplayReadiness != ClientGameplayReadiness.Ready) gate = "client-not-ready";
+                else if (IsClient && (!TransportReady || !HasManualPeer || link != LinkState.Connected || mySlot == 0)) gate = "conn-not-ready";
                 else if (IsClient && pendingStartSeen) gate = "client-start-pending";
                 else if (IsClient && followLoadTimer >= 0f) gate = "client-follow-load";
                 else if (IsClient && clientLoadingFloor != null) gate = "client-floor-loading";
@@ -514,6 +621,7 @@ namespace EtgMultiplayer
                     return;
                 }
                 if (!CanAdmitLocalPickupDrop()) return;
+                bool durableNow = !IsClient || IsHeartStorageDrop(state) || PersistClientRecovery();
                 int id = nextDropId;
                 if (id <= 0) throw new InvalidOperationException("Drop sequence exhausted.");
                 if (drop.heartStorageTransaction != 0)
@@ -524,6 +632,7 @@ namespace EtgMultiplayer
                 PendingDrop pending = new PendingDrop();
                 pending.state = state;
                 pending.escrow = drop;
+                pending.durable = durableNow;
                 byte[] request = BuildPickupMessage(MsgPickupDrop, id, state,
                     drop.pickup.transform.position, participantId, mySlot);
                 if (request == null) return;
@@ -575,6 +684,7 @@ namespace EtgMultiplayer
         private void TrackPickup(NetPickup entry)
         {
             netPickupsById[entry.netId] = entry;
+            MarkFloorLootSummaryDirty();
             // R6-P13: write the reverse direction once, on the entry itself.
             entry.groundObjectId = entry.pickup.GetInstanceID();
             netPickupsByObject[entry.groundObjectId] = entry;
@@ -1090,6 +1200,7 @@ namespace EtgMultiplayer
                 LogBoth("V3B-REMOVED netId=" + entry.netId + " id=" + entry.pickupObjectId
                     + " owner=" + entry.owner + " hosting=" + hosting);
             netPickupsById.Remove(entry.netId);
+            MarkFloorLootSummaryDirty();
             // R6-P13: the object key is on the entry (reverse index).  The legacy shape
             // walked every tracked object and compared values - O(table) per removal, on a
             // path that runs once per pickup in a run.  A scan is still possible for an
@@ -1272,6 +1383,7 @@ namespace EtgMultiplayer
             outcome.packet = packet;
             pendingPickupSpawns.Remove(id);
             pickupSpawnRetryAt.Remove(id);
+            if (outcome.winner == participantId) RecordClientAutoSweptPickup(state.pickupId);
             LogBoth("PICKUP-OUTCOME net=" + id + " item=" + state.pickupId + " winner=" + outcome.slot
                 + " mine=" + (outcome.winner == participantId) + " floor=" + myFloor);
             // V04（0x5A）：主机的移除广播证明这条撤回已经落地 ⇒ 待发的撤回条目收工。
@@ -1926,6 +2038,7 @@ namespace EtgMultiplayer
                 foreach (NetPickup entry in new List<NetPickup>(netPickupsById.Values))
                     DestroyGroundPickup(entry.pickup, "session-teardown");
             netPickupsById.Clear();
+            MarkFloorLootSummaryDirty();
             netPickupsByObject.Clear();
             scratchPickupSnapshot.Clear();
             pendingLocalDrops.Clear();

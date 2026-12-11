@@ -25,12 +25,29 @@ namespace EtgMultiplayer
             new HashSet<Projectile>();
         private static readonly HashSet<BeamController> shadowBeams =
             new HashSet<BeamController>();
+        // Batch 2 (#10): immutable source gun ID locked at shadow beam creation time so gun swaps
+        // never misattribute an existing shadow beam in ShadowBeamEffectEnter.
+        private static readonly Dictionary<BeamController, int> shadowBeamSourceGunIds =
+            new Dictionary<BeamController, int>(16);
+        private static readonly List<BeamController> shadowDeadBeamsScratch =
+            new List<BeamController>(16);
         private static readonly HashSet<Transform> shadowRootTransforms =
             new HashSet<Transform>();
         private static readonly HashSet<Transform> shadowEntityTransforms =
             new HashSet<Transform>();
         private static int shadowProjectilesCreated;
         private static int shadowBeamsCreated;
+
+        private static readonly FieldInfo BasicBeamReflectedBeamField =
+            AccessTools.Field(typeof(BasicBeamController), "m_reflectedBeam");
+        private static readonly MethodInfo GunClearBeamsMethod =
+            AccessTools.Method(typeof(Gun), "ClearBeams");
+        private static readonly MethodInfo ChainLightningClearLinkMethod =
+            AccessTools.Method(typeof(ChainLightningModifier), "ClearLink");
+        private static readonly List<BeamController> shadowDestroyBeamScratch =
+            new List<BeamController>(16);
+        private static readonly HashSet<BeamController> shadowDestroyBeamVisited =
+            new HashSet<BeamController>();
 
         private static bool IsDeadShadowProjectile(Projectile p) { return p == null; }
         private static bool IsDeadShadowBeam(BeamController b) { return b == null; }
@@ -40,6 +57,15 @@ namespace EtgMultiplayer
         {
             if (shadowProjectiles.Count > 0) shadowProjectiles.RemoveWhere(IsDeadShadowProjectile);
             if (shadowBeams.Count > 0) shadowBeams.RemoveWhere(IsDeadShadowBeam);
+            if (shadowBeamSourceGunIds.Count > 0)
+            {
+                shadowDeadBeamsScratch.Clear();
+                foreach (BeamController b in shadowBeamSourceGunIds.Keys)
+                    if (b == null) shadowDeadBeamsScratch.Add(b);
+                for (int i = 0; i < shadowDeadBeamsScratch.Count; i++)
+                    shadowBeamSourceGunIds.Remove(shadowDeadBeamsScratch[i]);
+                shadowDeadBeamsScratch.Clear();
+            }
             if (shadowRootTransforms.Count > 0) shadowRootTransforms.RemoveWhere(IsDeadShadowTransform);
             if (shadowEntityTransforms.Count > 0) shadowEntityTransforms.RemoveWhere(IsDeadShadowTransform);
         }
@@ -74,6 +100,7 @@ namespace EtgMultiplayer
             public float semiAutoTimer;
             public float activeDynamicRelayUntil;
             public float primaryBeamRestartNextAt;
+            public float primaryBeamRestartBackoff;
             public bool primaryTrickAlternate;
             public Gun secondaryGun;
             public ushort secondaryGunId = NoRemoteGun;
@@ -82,6 +109,7 @@ namespace EtgMultiplayer
             public float secondarySemiAutoTimer;
             public float secondaryDynamicRelayUntil;
             public float secondaryBeamRestartNextAt;
+            public float secondaryBeamRestartBackoff;
             public bool secondaryTrickAlternate;
             public IntVector2 lastRoomCell;
             public bool hasRoomCell;
@@ -136,7 +164,7 @@ namespace EtgMultiplayer
         [HarmonyPriority(Priority.First)]
         public static bool ShadowAudioSuppressPrefix(GameObject __1, ref uint __result)
         {
-            if (shadowActionDepth > 0 || shadowEffectDepth > 0 || IsShadowAudioEmitter(__1))
+            if (shadowActionDepth > 0 || shadowEffectDepth > 0 || floorSweepSilentDepth > 0 || IsShadowAudioEmitter(__1))
             {
                 __result = 0u;
                 return false;
@@ -239,23 +267,44 @@ namespace EtgMultiplayer
                 count++;
             }
 
+            // Batch 2 (#12): dynamically scan all non-abstract BeamController subclasses across
+            // loaded assemblies so custom/third-party mod beam controllers get full shadow suppression.
             MethodInfo beamEnter = typeof(EtgMultiplayerPlugin).GetMethod("ShadowBeamEffectEnter");
             MethodInfo beamExit = typeof(EtgMultiplayerPlugin).GetMethod("ShadowBeamEffectExit");
-            Type[] beamControllers = new Type[] {
-                typeof(BasicBeamController), typeof(RaidenBeamController), typeof(ReverseBeamController) };
+            List<Type> beamControllers = CollectConcreteBeamControllerTypes();
             string[] beamMethods = new string[] {
                 "Update", "LateUpdatePosition", "FrameUpdate", "HandleBeamFrame" };
-            for (int c = 0; c < beamControllers.Length; c++)
+            for (int c = 0; c < beamControllers.Count; c++)
             {
                 for (int m = 0; m < beamMethods.Length; m++)
                 {
                     MethodInfo beamMethod = AccessTools.DeclaredMethod(beamControllers[c], beamMethods[m]);
-                    if (beamMethod == null) continue;
-                    harmony.Patch(beamMethod,
-                        prefix: new HarmonyMethod(beamEnter),
-                        finalizer: new HarmonyMethod(beamExit));
-                    count++;
+                    if (beamMethod == null || beamMethod.IsAbstract || beamMethod.ContainsGenericParameters) continue;
+                    try
+                    {
+                        harmony.Patch(beamMethod,
+                            prefix: new HarmonyMethod(beamEnter),
+                            finalizer: new HarmonyMethod(beamExit));
+                        count++;
+                    }
+                    catch (Exception) { }
                 }
+            }
+
+            // Batch 2 (#10): block shadow projectiles from running ChainLightningModifier updates/links
+            // (eliminates ghost damage and double-drawn links when 0x79 part=33 is authoritative).
+            MethodInfo chainSuppressPrefix = typeof(EtgMultiplayerPlugin).GetMethod("ShadowChainLightningPrefix");
+            MethodInfo chainPostRb = AccessTools.Method(typeof(ChainLightningModifier), "PostRigidbodyUpdate");
+            if (chainPostRb != null && chainSuppressPrefix != null)
+            {
+                harmony.Patch(chainPostRb, prefix: new HarmonyMethod(chainSuppressPrefix));
+                count++;
+            }
+            MethodInfo chainUpdateLink = AccessTools.Method(typeof(ChainLightningModifier), "UpdateLinkToProjectile");
+            if (chainUpdateLink != null && chainSuppressPrefix != null)
+            {
+                harmony.Patch(chainUpdateLink, prefix: new HarmonyMethod(chainSuppressPrefix));
+                count++;
             }
 
             MethodInfo contKb = AccessTools.Method(typeof(KnockbackDoer), "ApplyContinuousKnockback",
@@ -338,6 +387,14 @@ namespace EtgMultiplayer
                 new Type[] { typeof(TrackedStats), typeof(float) });
             if (regStat != null) { harmony.Patch(regStat, prefix: new HarmonyMethod(voidPrefix)); count++; }
 
+            MethodInfo singleIncDiff = AccessTools.Method(typeof(GameStatsManager), "SingleIncrementDifferentiator",
+                new Type[] { typeof(EncounterTrackable) });
+            if (singleIncDiff != null) { harmony.Patch(singleIncDiff, prefix: new HarmonyMethod(voidPrefix)); count++; }
+
+            MethodInfo setFlag = AccessTools.Method(typeof(GameStatsManager), "SetFlag",
+                new Type[] { typeof(GungeonFlags), typeof(bool) });
+            if (setFlag != null) { harmony.Patch(setFlag, prefix: new HarmonyMethod(voidPrefix)); count++; }
+
             MethodInfo shake1 = AccessTools.Method(typeof(CameraController), "DoScreenShake",
                 new Type[] { typeof(ScreenShakeSettings), typeof(Vector2?), typeof(bool) });
             if (shake1 != null) { harmony.Patch(shake1, prefix: new HarmonyMethod(voidPrefix)); count++; }
@@ -383,6 +440,32 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(heroSlash, prefix: new HarmonyMethod(
                     typeof(EtgMultiplayerPlugin).GetMethod("ShadowHeroSwordSlashPrefix")));
+                count++;
+            }
+
+            // Batch 2 (#5): silence shadow gun shoot effects, charge-complete poofs, and delayed shell
+            // casings (including coroutine frames of HandleSlash) so shadow guns never emit duplicate
+            // Blasphemy slash arcs or VFX alongside RemoteGunVisual.
+            MethodInfo shootEffects = AccessTools.Method(typeof(Gun), "HandleShootEffects",
+                new Type[] { typeof(ProjectileModule) });
+            if (shootEffects != null)
+            {
+                harmony.Patch(shootEffects, prefix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("ShadowGunShootEffectsPrefix")));
+                count++;
+            }
+            MethodInfo chargePoof = AccessTools.Method(typeof(Gun), "DoChargeCompletePoof", Type.EmptyTypes);
+            if (chargePoof != null)
+            {
+                harmony.Patch(chargePoof, prefix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("ShadowGunShootEffectsPrefix")));
+                count++;
+            }
+            MethodInfo shellDelay = AccessTools.Method(typeof(Gun), "HandleShellCasingFireDelay", Type.EmptyTypes);
+            if (shellDelay != null)
+            {
+                harmony.Patch(shellDelay, prefix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("ShadowGunShellCasingDelayPrefix")));
                 count++;
             }
 
@@ -574,9 +657,66 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private static List<Type> CollectConcreteBeamControllerTypes()
+        {
+            List<Type> result = new List<Type>(8);
+            HashSet<Type> seen = new HashSet<Type>();
+            Type baseType = typeof(BeamController);
+            Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
+            for (int a = 0; a < assemblies.Length; a++)
+            {
+                Type[] types;
+                try { types = assemblies[a].GetTypes(); }
+                catch (ReflectionTypeLoadException rtle) { types = rtle.Types; }
+                catch (Exception) { continue; }
+                if (types == null) continue;
+                for (int t = 0; t < types.Length; t++)
+                {
+                    Type candidate = types[t];
+                    if (candidate == null || candidate.IsAbstract || candidate.IsGenericTypeDefinition) continue;
+                    if (!baseType.IsAssignableFrom(candidate)) continue;
+                    if (seen.Add(candidate)) result.Add(candidate);
+                }
+            }
+            if (seen.Add(typeof(BasicBeamController))) result.Add(typeof(BasicBeamController));
+            if (seen.Add(typeof(RaidenBeamController))) result.Add(typeof(RaidenBeamController));
+            if (seen.Add(typeof(ReverseBeamController))) result.Add(typeof(ReverseBeamController));
+            return result;
+        }
+
+        public static bool ShadowChainLightningPrefix(ChainLightningModifier __instance)
+        {
+            if (__instance == null) return true;
+            Projectile proj = __instance.projectile;
+            if (proj == null) return true;
+            if (IsShadowProjectile(proj) || IsShadowPlayer(proj.Owner)) return false;
+            return true;
+        }
+
         public static bool ShadowHeroSwordSlashPrefix(Gun __instance)
         {
             return __instance == null || !IsShadowPlayer(__instance.CurrentOwner);
+        }
+
+        public static bool ShadowGunShootEffectsPrefix(Gun __instance)
+        {
+            if (shadowActionDepth > 0) return false;
+            return __instance == null || !IsShadowPlayer(__instance.CurrentOwner);
+        }
+
+        private static System.Collections.IEnumerator EmptyShadowEnumerator()
+        {
+            yield break;
+        }
+
+        public static bool ShadowGunShellCasingDelayPrefix(Gun __instance, ref System.Collections.IEnumerator __result)
+        {
+            if (shadowActionDepth > 0 || (__instance != null && IsShadowPlayer(__instance.CurrentOwner)))
+            {
+                __result = EmptyShadowEnumerator();
+                return false;
+            }
+            return true;
         }
 
         public static bool ShadowGunBlockedPrefix(Gun __instance, ref bool __result)
@@ -599,8 +739,6 @@ namespace EtgMultiplayer
             AccessTools.Field(typeof(Gun), "rawVolley");
         private static readonly FieldInfo GunModuleDataField =
             AccessTools.Field(typeof(Gun), "m_moduleData");
-        private static readonly MethodInfo GunClearBeamsMethod =
-            AccessTools.Method(typeof(Gun), "ClearBeams");
 
         public static void LocalGunFinishReloadPostfix(Gun __instance, bool __1)
         {
@@ -1004,6 +1142,23 @@ namespace EtgMultiplayer
             if (bore != null)
                 DisarmShadowCerebralBore(bore, discard);
 
+            // Batch 2 (#10): disarm ChainLightningModifier on shadow projectiles so 0x79 part=33 is
+            // the single visual truth and shadow projectiles never inflict ghost chain damage.
+            ChainLightningModifier chainMod = p.GetComponent<ChainLightningModifier>();
+            if (chainMod != null)
+            {
+                try
+                {
+                    if (ChainLightningClearLinkMethod != null)
+                        ChainLightningClearLinkMethod.Invoke(chainMod, null);
+                }
+                catch (Exception) { }
+                chainMod.LinkVFXPrefab = null;
+                chainMod.damagePerHit = 0f;
+                chainMod.maximumLinkDistance = 0f;
+                chainMod.enabled = false;
+            }
+
             if (discard)
             {
                 SpawnProjModifier spawner = p.GetComponent<SpawnProjModifier>();
@@ -1050,6 +1205,10 @@ namespace EtgMultiplayer
             if (beam != null)
             {
                 if (shadowBeams.Add(beam)) shadowBeamsCreated++;
+                int lockedGunId = beam.Gun != null ? beam.Gun.PickupObjectId
+                    : (p.PossibleSourceGun != null ? p.PossibleSourceGun.PickupObjectId : -1);
+                if (!shadowBeamSourceGunIds.ContainsKey(beam))
+                    shadowBeamSourceGunIds[beam] = lockedGunId;
                 beam.HitsPlayers = false;
                 BasicBeamController basic = beam as BasicBeamController;
                 if (basic != null) basic.angularKnockback = false;
@@ -1093,32 +1252,113 @@ namespace EtgMultiplayer
             }
         }
 
-        public static bool ShadowBeamEffectEnter(BeamController __instance)
+        // Batch 2 (#12/#10): flattened top-level finalizer with out bool __state (no shadowEffectFrames
+        // list scan) and immutable source gun ID lookup from shadowBeamSourceGunIds.
+        public static bool ShadowBeamEffectEnter(BeamController __instance, out bool __state)
         {
-            bool shadowOwned = IsShadowBeam(__instance) || (__instance != null && IsShadowPlayer(__instance.Owner));
+            __state = false;
+            bool shadowOwned = IsShadowBeam(__instance)
+                || (__instance != null && (IsShadowPlayer(__instance.Owner)
+                    || (__instance.Gun != null && IsShadowPlayer(__instance.Gun.CurrentOwner))));
             if (shadowOwned)
             {
-                int beamGunId = __instance != null && __instance.Gun != null ? __instance.Gun.PickupObjectId : -1;
+                int beamGunId = -1;
+                if (__instance != null)
+                {
+                    shadowBeams.Add(__instance);
+                    if (!shadowBeamSourceGunIds.TryGetValue(__instance, out beamGunId))
+                    {
+                        beamGunId = __instance.Gun != null ? __instance.Gun.PickupObjectId : -1;
+                        shadowBeamSourceGunIds[__instance] = beamGunId;
+                    }
+                }
                 CompatPickupWireMap map = Instance != null ? Instance.pickupWireMap : null;
                 if (!CompatBeamRelayPolicy.AllowShadowBeamFrameUpdate(map, true, beamGunId))
                     return false;
-                shadowEffectFrames.Add(__instance);
-                shadowEffectDepth++;
+                if (shadowEffectDepth == 0)
+                {
+                    shadowEffectDepth++;
+                    __state = true;
+                }
             }
             return true;
         }
 
-        public static void ShadowBeamEffectExit(BeamController __instance)
+        public static void ShadowBeamEffectExit(bool __state)
         {
-            for (int i = shadowEffectFrames.Count - 1; i >= 0; i--)
+            if (__state && shadowEffectDepth > 0)
+                shadowEffectDepth--;
+        }
+
+        // Batch 2 (#12): recursively destroy a shadow beam and its m_reflectedBeam chain so
+        // Dissipate/Persist beams cannot linger with SelfUpdate=true after gun swap/cease/disconnect.
+        private static void ForceDestroyShadowBeamRecursive(BeamController beam)
+        {
+            if (beam == null || !shadowDestroyBeamVisited.Add(beam)) return;
+            BasicBeamController basic = beam as BasicBeamController;
+            if (basic != null && BasicBeamReflectedBeamField != null)
             {
-                if (object.ReferenceEquals(shadowEffectFrames[i], __instance))
+                BasicBeamController reflected = BasicBeamReflectedBeamField.GetValue(basic) as BasicBeamController;
+                if (reflected != null)
                 {
-                    shadowEffectFrames.RemoveAt(i);
-                    if (shadowEffectDepth > 0) shadowEffectDepth--;
-                    break;
+                    BasicBeamReflectedBeamField.SetValue(basic, null);
+                    ForceDestroyShadowBeamRecursive(reflected);
                 }
             }
+            shadowBeams.Remove(beam);
+            shadowBeamSourceGunIds.Remove(beam);
+            try { beam.DestroyBeam(); }
+            catch (Exception)
+            {
+                try { if (beam.gameObject != null) UnityEngine.Object.Destroy(beam.gameObject); }
+                catch (Exception) { }
+            }
+        }
+
+        private static void ForceDestroyShadowGunBeams(Gun gun)
+        {
+            if (gun == null) return;
+            shadowDestroyBeamScratch.Clear();
+            shadowDestroyBeamVisited.Clear();
+            List<ModuleShootData> activeBeams = gun.ActiveBeams;
+            try
+            {
+                if (activeBeams != null && activeBeams.Count > 0)
+                {
+                    for (int i = 0; i < activeBeams.Count; i++)
+                    {
+                        ModuleShootData data = activeBeams[i];
+                        if (data != null && data.beam != null)
+                            shadowDestroyBeamScratch.Add(data.beam);
+                    }
+                }
+                for (int i = 0; i < shadowDestroyBeamScratch.Count; i++)
+                    ForceDestroyShadowBeamRecursive(shadowDestroyBeamScratch[i]);
+            }
+            finally
+            {
+                shadowDestroyBeamScratch.Clear();
+                shadowDestroyBeamVisited.Clear();
+            }
+            try
+            {
+                if (GunClearBeamsMethod != null) GunClearBeamsMethod.Invoke(gun, null);
+                else if (activeBeams != null) activeBeams.Clear();
+            }
+            catch (Exception) { }
+        }
+
+        private static bool HasLiveActiveBeam(Gun gun)
+        {
+            if (gun == null) return false;
+            List<ModuleShootData> activeBeams = gun.ActiveBeams;
+            if (activeBeams == null || activeBeams.Count == 0) return false;
+            for (int i = 0; i < activeBeams.Count; i++)
+            {
+                ModuleShootData entry = activeBeams[i];
+                if (entry != null && entry.beam != null) return true;
+            }
+            return false;
         }
 
         public static bool ShadowEffectVoidPrefix()
@@ -1261,6 +1501,7 @@ namespace EtgMultiplayer
                 shadowActionDepth++;
                 try
                 {
+                    ForceDestroyShadowGunBeams(oldGun);
                     oldGun.CeaseAttack(false, null);
                     if (rig.pc != null && rig.pc.inventory != null)
                     {
@@ -1282,6 +1523,7 @@ namespace EtgMultiplayer
                 rig.secondarySemiAutoTimer = 0f;
                 rig.secondaryDynamicRelayUntil = 0f;
                 rig.secondaryBeamRestartNextAt = 0f;
+                rig.secondaryBeamRestartBackoff = 0.15f;
                 rig.secondaryTrickAlternate = false;
                 if (rig.pc != null && rig.pc.inventory != null)
                     rig.pc.inventory.m_currentSecondaryGun = null;
@@ -1295,6 +1537,7 @@ namespace EtgMultiplayer
                 rig.semiAutoTimer = 0f;
                 rig.activeDynamicRelayUntil = 0f;
                 rig.primaryBeamRestartNextAt = 0f;
+                rig.primaryBeamRestartBackoff = 0.15f;
                 rig.primaryTrickAlternate = false;
                 if (rig.pc != null && rig.pc.inventory != null)
                     rig.pc.inventory.m_currentGun = null;
@@ -1360,6 +1603,26 @@ namespace EtgMultiplayer
                 Renderer[] renderers = gunGo.GetComponentsInChildren<Renderer>(true);
                 for (int i = 0; i < renderers.Length; i++)
                     if (renderers[i] != null) renderers[i].enabled = false;
+                // Batch 2 (#5): disable any AfterImageTrailController and TrailRenderer on shadow guns
+                // so shadow guns never emit duplicate trail ghosts.
+                AfterImageTrailController[] afterImages = gunGo.GetComponentsInChildren<AfterImageTrailController>(true);
+                for (int i = 0; i < afterImages.Length; i++)
+                {
+                    if (afterImages[i] != null)
+                    {
+                        afterImages[i].spawnShadows = false;
+                        afterImages[i].enabled = false;
+                    }
+                }
+                TrailRenderer[] trailRenderers = gunGo.GetComponentsInChildren<TrailRenderer>(true);
+                for (int i = 0; i < trailRenderers.Length; i++)
+                {
+                    if (trailRenderers[i] != null)
+                    {
+                        trailRenderers[i].Clear();
+                        trailRenderers[i].enabled = false;
+                    }
+                }
 
                 if (secondary)
                 {
@@ -1391,6 +1654,7 @@ namespace EtgMultiplayer
                     ? remoteSecondaryGunVisuals : remoteGunVisuals;
                 bool mirrored = visuals.TryGetValue(slot, out visual) && visual.drawReady && visual.gunId == gun.PickupObjectId
                     ? visual.mirrored : MirrorGun(gun.sprite != null && gun.sprite.FlipY, degrees);
+                if (gun.preventRotation || gun.usesDirectionalIdleAnimations) mirrored = false;
                 Vector3 hand = ghostPos + new Vector3(handOffset.x, handOffset.y, 0f);
                 if (gun.transform.parent != null)
                     gun.transform.parent.position = hand;
@@ -1448,16 +1712,34 @@ namespace EtgMultiplayer
                             gun.CeaseAttack(false, null);
                             wasFiring = false;
                         }
+                        bool isBeamGun = gun.HasShootStyle(ProjectileModule.ShootStyle.Beam);
+                        bool hasLiveBeam = isBeamGun && HasLiveActiveBeam(gun);
+                        if (hasLiveBeam && rig != null)
+                        {
+                            if (isSecondary) rig.secondaryBeamRestartBackoff = 0.15f;
+                            else rig.primaryBeamRestartBackoff = 0.15f;
+                        }
                         float beamNextAt = rig != null
                             ? (isSecondary ? rig.secondaryBeamRestartNextAt : rig.primaryBeamRestartNextAt) : 0f;
-                        bool beamRestart = !gun.IsFiring && gun.HasShootStyle(ProjectileModule.ShootStyle.Beam)
+                        bool beamRestart = isBeamGun && !hasLiveBeam && !gun.IsFiring
                             && Time.unscaledTime >= beamNextAt;
                         if (!wasFiring || beamRestart)
                         {
                             if (beamRestart && rig != null)
                             {
-                                if (isSecondary) rig.secondaryBeamRestartNextAt = Time.unscaledTime + 0.15f;
-                                else rig.primaryBeamRestartNextAt = Time.unscaledTime + 0.15f;
+                                float curBackoff = isSecondary ? rig.secondaryBeamRestartBackoff : rig.primaryBeamRestartBackoff;
+                                if (curBackoff < 0.15f) curBackoff = 0.15f;
+                                float nextBackoff = Mathf.Min(curBackoff * 2f, 0.60f);
+                                if (isSecondary)
+                                {
+                                    rig.secondaryBeamRestartNextAt = Time.unscaledTime + curBackoff;
+                                    rig.secondaryBeamRestartBackoff = nextBackoff;
+                                }
+                                else
+                                {
+                                    rig.primaryBeamRestartNextAt = Time.unscaledTime + curBackoff;
+                                    rig.primaryBeamRestartBackoff = nextBackoff;
+                                }
                             }
                             gun.Attack(null, null);
                             if (rig != null)
@@ -1497,15 +1779,32 @@ namespace EtgMultiplayer
                     {
                         if (rig != null)
                         {
-                            if (isSecondary) rig.secondarySemiAutoTimer = 0f;
-                            else rig.semiAutoTimer = 0f;
+                            if (isSecondary)
+                            {
+                                rig.secondarySemiAutoTimer = 0f;
+                                rig.secondaryBeamRestartBackoff = 0.15f;
+                            }
+                            else
+                            {
+                                rig.semiAutoTimer = 0f;
+                                rig.primaryBeamRestartBackoff = 0.15f;
+                            }
                         }
                         if (wasFiring)
                         {
+                            if (gun.HasShootStyle(ProjectileModule.ShootStyle.Beam))
+                                ForceDestroyShadowGunBeams(gun);
                             gun.CeaseAttack(true, null);
                             wasFiring = false;
                         }
+                        else if (gun.HasShootStyle(ProjectileModule.ShootStyle.Beam) && HasLiveActiveBeam(gun))
+                        {
+                            ForceDestroyShadowGunBeams(gun);
+                            gun.CeaseAttack(true, null);
+                        }
                     }
+                    if (gun.sprite != null && gun.sprite.renderer != null && gun.sprite.renderer.enabled)
+                        gun.ToggleRenderers(false);
                 }
                 catch (Exception ex)
                 {
@@ -1623,11 +1922,13 @@ namespace EtgMultiplayer
             {
                 if (rig.activeGun != null)
                 {
+                    ForceDestroyShadowGunBeams(rig.activeGun);
                     try { rig.activeGun.CeaseAttack(false, null); } catch (Exception) { }
                     UnityEngine.Object.Destroy(rig.activeGun.gameObject);
                 }
                 if (rig.secondaryGun != null)
                 {
+                    ForceDestroyShadowGunBeams(rig.secondaryGun);
                     try { rig.secondaryGun.CeaseAttack(false, null); } catch (Exception) { }
                     UnityEngine.Object.Destroy(rig.secondaryGun.gameObject);
                 }
@@ -1665,6 +1966,17 @@ namespace EtgMultiplayer
             List<int> slots = new List<int>(shadowPeers.Keys);
             for (int i = 0; i < slots.Count; i++) DestroyShadowPeer(slots[i]);
             shadowPlayerSet.Clear();
+            if (shadowBeams.Count > 0)
+            {
+                shadowDestroyBeamScratch.Clear();
+                shadowDestroyBeamVisited.Clear();
+                foreach (BeamController orphanBeam in shadowBeams)
+                    if (orphanBeam != null) shadowDestroyBeamScratch.Add(orphanBeam);
+                for (int i = 0; i < shadowDestroyBeamScratch.Count; i++)
+                    ForceDestroyShadowBeamRecursive(shadowDestroyBeamScratch[i]);
+                shadowDestroyBeamScratch.Clear();
+                shadowDestroyBeamVisited.Clear();
+            }
             foreach (Projectile proj in shadowProjectiles)
             {
                 if (proj != null && proj.gameObject != null)
@@ -1672,6 +1984,7 @@ namespace EtgMultiplayer
             }
             shadowProjectiles.Clear();
             shadowBeams.Clear();
+            shadowBeamSourceGunIds.Clear();
             shadowRootTransforms.Clear();
             shadowEntityTransforms.Clear();
             shadowEffectFrames.Clear();

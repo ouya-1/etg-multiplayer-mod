@@ -35,7 +35,7 @@ namespace EtgMultiplayer
                     || p.panelOpen || p.nativeRebindTarget >= 0 || dfGUIManager.ActiveControl is dfTextbox
                     || (p.multiplayerOptionsMenu != null && p.multiplayerOptionsMenu.IsVisible)
                     || (AmmonomiconController.HasInstance && (AmmonomiconController.Instance.IsOpen || AmmonomiconController.Instance.IsOpening))
-                    || (GameUIRoot.Instance != null && (GameUIRoot.Instance.MetalGearActive || GameUIRoot.Instance.DisplayingConversationBar))) return false;
+                    || (GameUIRoot.HasInstance && GameUIRoot.Instance != null && (GameUIRoot.Instance.MetalGearActive || GameUIRoot.Instance.DisplayingConversationBar))) return false;
                 Minimap minimap = Minimap.HasInstance ? Minimap.Instance : null;
                 if (minimap != null && minimap.IsFullscreen)
                 {

@@ -613,6 +613,7 @@ namespace EtgMultiplayer
                 if (TryBeginHeroSacrifice()) return;
                 if (TryBeginTeamClone()) return;
                 if (TryBeginGunSoulReset()) return;
+                AbortSequentialPastQueue("team-wipe");
             }
             gameOverRequested = true;
             gameOverRequests++;
@@ -684,6 +685,7 @@ namespace EtgMultiplayer
         {
             if (localDowned || settlementFinalized || player == null || !player.healthHaver.IsDead) return;
             RecoverCoopPitFall(player);
+            if (IsClient) ForceCleanupCheeseWheel(player, null);
             localDownAnchor = player.specRigidbody.GetUnitCenter(ColliderType.HitBox);
             ProtectCoopPlayer(player);
             localDowned = true;
@@ -1328,8 +1330,9 @@ namespace EtgMultiplayer
 
         private bool RescueActionHeld(PlayerController player)
         {
-            BraveInput input = BraveInput.GetInstanceForPlayer(player.PlayerIDX);
-            return input != null && input.ActiveActions != null && input.ActiveActions.InteractAction.IsPressed;
+            BraveInput input;
+            if (!TryGetBraveInput(player, out input)) return false;
+            return input.ActiveActions != null && input.ActiveActions.InteractAction.IsPressed;
         }
 
         private int FindLocalRescueTarget(PlayerController player)
@@ -1485,7 +1488,7 @@ namespace EtgMultiplayer
 
         private void TickTeamWipeRelease(float dt)
         {
-            if (!sessionStarted || gameOverRequested || CoopPastDuelActive())
+            if (!sessionStarted || gameOverRequested || CoopPastDuelActive() || IsSequentialPastTransitionLocked())
             {
                 wipeHoldSeconds = 0f;
                 return;

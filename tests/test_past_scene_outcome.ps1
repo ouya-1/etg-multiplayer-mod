@@ -69,7 +69,7 @@ try {
         $sources['EtgMultiplayerPastScene.cs'] = $sources['EtgMultiplayerPastScene.cs'].Replace($needle, 'false')
     }
     $pieces = [Collections.Generic.List[string]]::new()
-    $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { partial void OnClientSequentialPastTransitionFrame(PastSceneWire.Frame frame);')
+    $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { partial void OnClientSequentialPastTransitionFrame(PastSceneWire.Frame frame); partial void OnClientSeqPastOverlayFilter(byte kind, ushort pktFloor, ref bool block);')
     $victoryEntry = if ($hasTerminalCoordination) { @('CoopVictoryPagePrefix', 'EtgMultiplayerLifecycle.cs') } else { @('PastSceneOutcomePrefix', 'EtgMultiplayerPastScene.cs') }
     $entries = @($victoryEntry, @('ApplyPastSceneFrame', 'EtgMultiplayerPastScene.cs'),
             @('OpenClientPastVictoryPage', 'EtgMultiplayerLifecycle.cs'), @('HandlePastScene', 'EtgMultiplayerPastScene.cs'))

@@ -428,6 +428,7 @@ public class RadialSlowItem : PlayerItem
     public float EffectRadius = 5f, InTime = 0.1f, HoldTime = 0.5f, OutTime = 0.1f, MaxTimeModifier = 0.5f;
 }
 public class ActiveShieldItem : PlayerItem { public float MaxShieldTime = 5f; }
+public class CheeseWheelItem : PlayerItem { public float duration = 10f; }
 public class CorpseExplodeActiveItem : PlayerItem { public ExplosionData CorpseExplosionData = new ExplosionData(); }
 public class DirectionalAttackActiveItem : PlayerItem
 {
@@ -561,6 +562,11 @@ namespace EtgMultiplayer
         // The authority's own result path is the product's (`HandleActiveItemUse` -> real preflight ->
         // the answer the product encodes); these are the session/native surfaces it reads.
         private bool hosting = true;
+        private uint sessionEpoch = 1;
+        private const byte EnvironmentAckUnknown = 2;
+        private void SendEnvironmentAck(PeerHandle target, byte status, uint txn, int id, float value) { }
+        private void UpdateHostEnvironmentLedger(int slot, uint txn, byte status) { }
+        private void TryExecuteHostCheeseEat(int id, int slot, uint txn, PeerHandle source, bool allowPendingGrace) { }
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         // Drill world/member state is an explicit boundary. None of the authority cases starts a Drill.

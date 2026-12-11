@@ -66,6 +66,19 @@ namespace EtgMultiplayer
         }
 
         private readonly Dictionary<int, ReplicaBodyFrame> replicaBodyFrames = new Dictionary<int, ReplicaBodyFrame>();
+
+        private void RefreshReplicaPartContactGates()
+        {
+            foreach (ReplicaBodyFrame frame in replicaBodyFrames.Values)
+            {
+                if (frame == null || frame.parts == null) continue;
+                for (int i = 0; i < frame.parts.Count; i++)
+                {
+                    ReplicaBodyPart part = frame.parts[i];
+                    if (part != null && part.body != null) SyncReplicaContactGateForBody(part.body);
+                }
+            }
+        }
         private uint bossPartsSequence;
         private float bossPartsSendTimer;
 
@@ -110,7 +123,9 @@ namespace EtgMultiplayer
             body.gameActor = actor;
             body.CollideWithTileMap = false;
             body.CollideWithOthers = false;
-            body.AddCollisionLayerIgnoreOverride(ReplicaPlayerBodyIgnoreMask);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null) plugin.SyncReplicaContactGateForBody(body);
+            else body.AddCollisionLayerIgnoreOverride(ReplicaPlayerBodyIgnoreMask);
             body.CanPush = body.CanBePushed = body.CanCarry = body.CanBeCarried = false;
             body.UpdateCollidersOnRotation = source.UpdateCollidersOnRotation;
             body.UpdateCollidersOnScale = source.UpdateCollidersOnScale;

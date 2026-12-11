@@ -19,10 +19,24 @@ namespace EtgMultiplayer
             }
         }
 
+        private static readonly GungeonActions.GungeonActionType[] NativeGameplayActionTypes = BuildNativeGameplayActionTypes();
         private readonly string[] multiplayerKeyConflicts = new string[5];
+        private readonly List<string> keyConflictScratchNames = new List<string>(8);
         private float keyConflictScanAt, keyConflictNoticeUntil;
         private string keyConflictNotice;
         private GUIStyle keyConflictNoticeStyle;
+
+        private static GungeonActions.GungeonActionType[] BuildNativeGameplayActionTypes()
+        {
+            Array all = Enum.GetValues(typeof(GungeonActions.GungeonActionType));
+            List<GungeonActions.GungeonActionType> list = new List<GungeonActions.GungeonActionType>(all.Length);
+            for (int i = 0; i < all.Length; i++)
+            {
+                GungeonActions.GungeonActionType type = (GungeonActions.GungeonActionType)all.GetValue(i);
+                if (NativeGameplayAction(type)) list.Add(type);
+            }
+            return list.ToArray();
+        }
 
         private KeyCode MultiplayerKey(int target)
         {
@@ -69,34 +83,50 @@ namespace EtgMultiplayer
         private void RefreshKeyConflicts()
         {
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm != null && gm.IsLoadingLevel)
+            {
+                keyConflictScanAt = Time.unscaledTime + 0.5f;
+                return;
+            }
             PlayerController player = gm != null ? gm.PrimaryPlayer : null;
-            BraveInput input = player != null ? BraveInput.GetInstanceForPlayer(player.PlayerIDX) : BraveInput.PlayerlessInstance;
+            BraveInput input;
+            if (player != null)
+            {
+                if (!TryGetBraveInput(player, out input)) input = BraveInput.PlayerlessInstance;
+            }
+            else
+            {
+                input = BraveInput.PlayerlessInstance;
+            }
             GungeonActions actions = input != null ? input.ActiveActions : null;
             for (int target = 0; target < multiplayerKeyConflicts.Length; target++)
             {
                 KeyCode key = MultiplayerKey(target);
-                List<string> names = new List<string>();
+                keyConflictScratchNames.Clear();
                 for (int other = 0; other < multiplayerKeyConflicts.Length; other++)
                     if (other != target && key != KeyCode.None && key == MultiplayerKey(other))
-                        names.Add(MultiplayerKeyLabel(other));
+                        keyConflictScratchNames.Add(MultiplayerKeyLabel(other));
                 if (actions != null)
-                    foreach (GungeonActions.GungeonActionType type in Enum.GetValues(typeof(GungeonActions.GungeonActionType)))
+                {
+                    for (int t = 0; t < NativeGameplayActionTypes.Length; t++)
                     {
-                        if (!NativeGameplayAction(type)) continue;
+                        GungeonActions.GungeonActionType type = NativeGameplayActionTypes[t];
                         PlayerAction action = actions.GetActionFromType(type);
                         if (action == null) continue;
-                        foreach (BindingSource binding in action.Bindings)
+                        var bindings = action.Bindings;
+                        for (int b = 0; b < bindings.Count; b++)
                         {
-                            KeyBindingSource keyboard = binding as KeyBindingSource;
+                            KeyBindingSource keyboard = bindings[b] as KeyBindingSource;
                             if (keyboard == null || !MultiplayerKeyConflict.Overlaps(keyboard.Control, key)) continue;
-                            names.Add(NativeKeyActionName(type, action));
+                            keyConflictScratchNames.Add(NativeKeyActionName(type, action));
                             break;
                         }
                     }
-                multiplayerKeyConflicts[target] = names.Count == 0 ? null
+                }
+                multiplayerKeyConflicts[target] = keyConflictScratchNames.Count == 0 ? null
                     : MenuText(
-                        "Key conflict: " + key + " is bound to [" + MultiplayerKeyLabel(target) + "] and [" + string.Join(", ", names.ToArray()) + "]",
-                        "快捷键冲突：" + key + " 同时绑定【" + MultiplayerKeyLabel(target) + "】与【" + string.Join("、", names.ToArray()) + "】");
+                        "Key conflict: " + key + " is bound to [" + MultiplayerKeyLabel(target) + "] and [" + string.Join(", ", keyConflictScratchNames.ToArray()) + "]",
+                        "快捷键冲突：" + key + " 同时绑定【" + MultiplayerKeyLabel(target) + "】与【" + string.Join("、", keyConflictScratchNames.ToArray()) + "】");
             }
             keyConflictScanAt = Time.unscaledTime + 1f;
         }

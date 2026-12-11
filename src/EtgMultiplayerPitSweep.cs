@@ -1,0 +1,1127 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Text;
+using BepInEx.Configuration;
+using Dungeonator;
+using HutongGames.PlayMaker;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        // #7: Pitfall floor-transition guard + authoritative floor loot sweep + cross-floor carryover.
+        private const int PitSweepImmediateQuota = 24;
+        private const int PitSweepDeferredPerFrame = 2;
+        private const float PitSweepBounceCooldown = 0.35f;
+        private const float PitSweepConfirmWindow = 3.5f;
+        private const float PitSweepReportDelay = 0.6f;
+        private const float PitSweepReportDuration = 4.5f;
+        private const int PitSweepCarryoverMaxFloors = 2;
+
+        private ConfigEntry<string> cfgPitGuardMode;
+
+        private uint lastPitSweepEpoch;
+        private int lastPitSweepFloor = -1;
+        private bool pitSweepInProgress;
+        private int sweepRoundRobinCursor;
+
+        private bool floorLootSummaryDirty = true;
+        private bool cachedHasHighValueLoot;
+        private int cachedHighValueLootCount;
+
+        private struct PitGuardState
+        {
+            public string confirmTargetKey;
+            public float confirmUntil;
+            public float bounceCooldownUntil;
+            public float noticeUntil;
+            public string cachedNoticeText;
+        }
+        private PitGuardState hostPitGuard;
+        private readonly float[] remotePitfallConfirmUntil = new float[MaxPeers + 1];
+        private readonly string[] remotePitfallConfirmScene = new string[MaxPeers + 1];
+
+        // Hover-reset tracking for SecretFloorInteractableController / SellCellController (fixes vanilla m_timeHovering leak).
+        private readonly Dictionary<int, float> pitFlightLastHoverAt = new Dictionary<int, float>();
+
+        // Reusable sweep scratch buffers (0-GC hot path).
+        private readonly List<NetPickup> scratchSweepPickups = new List<NetPickup>(64);
+        private readonly List<WorldCoin> scratchSweepCoins = new List<WorldCoin>(64);
+        private readonly List<int> scratchPunchoutRewardIds = new List<int>(16);
+        private readonly HashSet<int> localClaimedPickupNetIds = new HashSet<int>();
+        private readonly StringBuilder sweepTextBuilder = new StringBuilder(160);
+        private readonly DeferredRewardLedger pitSweepCarryoverLedger = new DeferredRewardLedger(64);
+        private readonly List<IntVector2> pitBfsQueue = new List<IntVector2>(64);
+        private readonly HashSet<int> pitBfsVisited = new HashSet<int>();
+
+        private sealed class PitSweepCarryoverPayload
+        {
+            public PickupState state;
+            public int pickupId;
+            public string displayName;
+        }
+
+        private sealed class PendingFloorSweepReport
+        {
+            public bool active;
+            public bool armedForFloor;
+            public float readyAt;
+            public float expiresAt;
+            public int totalItems;
+            public int keys;
+            public int ratKeys;
+            public int blanks;
+            public int armor;
+            public int ammo;
+            public int coins;
+            public int equipment;
+            public string highlight1;
+            public string highlight2;
+            public string cachedTitle;
+            public string cachedDetail;
+
+            public void Clear()
+            {
+                active = false;
+                armedForFloor = false;
+                readyAt = 0f;
+                expiresAt = 0f;
+                totalItems = keys = ratKeys = blanks = armor = ammo = coins = equipment = 0;
+                highlight1 = highlight2 = cachedTitle = cachedDetail = null;
+            }
+        }
+        private readonly PendingFloorSweepReport pendingFloorSweepReport = new PendingFloorSweepReport();
+        private bool clientPitSweepWindowActive;
+        private float clientPitSweepWindowUntil;
+
+        private static readonly FieldInfo KeyBulletPickedField =
+            HarmonyLib.AccessTools.Field(typeof(KeyBulletPickup), "m_hasBeenPickedUp");
+        private static readonly FieldInfo DebrisIsFallingField =
+            HarmonyLib.AccessTools.Field(typeof(DebrisObject), "isFalling");
+        private static readonly FieldInfo DebrisIsPitFallingField =
+            HarmonyLib.AccessTools.Field(typeof(DebrisObject), "isPitFalling");
+        private static readonly FieldInfo SecretFloorHoverField =
+            HarmonyLib.AccessTools.Field(typeof(SecretFloorInteractableController), "m_timeHovering");
+        private static readonly FieldInfo SellCellHoverField =
+            HarmonyLib.AccessTools.Field(typeof(SellCellController), "m_timeHovering");
+        private static readonly FieldInfo SellCellExplodedField =
+            HarmonyLib.AccessTools.Field(typeof(SellCellController), "m_isExploded");
+
+        private sealed class ShopPriceAccessor
+        {
+            public PropertyInfo priceProp;
+            public FieldInfo priceField;
+            public PropertyInfo purchasedProp;
+            public FieldInfo purchasedField;
+        }
+        private static readonly Dictionary<Type, ShopPriceAccessor> ShopInteractablePriceCache =
+            new Dictionary<Type, ShopPriceAccessor>();
+
+        private void BindPitSweepConfig()
+        {
+            cfgPitGuardMode = Config.Bind("Gameplay", "PitGuardMode", "Smart",
+                new ConfigDescription(
+                    "Pitfall floor-transition guard mode: Smart (bounce once when valuable loot remains), AlwaysConfirm (always bounce once), AutoCollectOnly (no bounce, sweep only).",
+                    new AcceptableValueList<string>("Smart", "AlwaysConfirm", "AutoCollectOnly")));
+        }
+
+        private string GetPitGuardMode()
+        {
+            return cfgPitGuardMode != null && !string.IsNullOrEmpty(cfgPitGuardMode.Value)
+                ? cfgPitGuardMode.Value : "Smart";
+        }
+
+        internal void MarkFloorLootSummaryDirty()
+        {
+            floorLootSummaryDirty = true;
+        }
+
+        private bool IsPitSweepCommitted(uint epoch, int floorGen)
+        {
+            return lastPitSweepEpoch == epoch && lastPitSweepFloor == floorGen;
+        }
+
+        private void ResetPitSweepFloorState(bool activateReport)
+        {
+            hostPitGuard.confirmTargetKey = null;
+            hostPitGuard.confirmUntil = 0f;
+            hostPitGuard.bounceCooldownUntil = 0f;
+            hostPitGuard.noticeUntil = 0f;
+            for (int i = 0; i < remotePitfallConfirmUntil.Length; i++)
+            {
+                remotePitfallConfirmUntil[i] = 0f;
+                remotePitfallConfirmScene[i] = null;
+            }
+            pitFlightLastHoverAt.Clear();
+            localClaimedPickupNetIds.Clear();
+            floorLootSummaryDirty = true;
+            if (activateReport && pendingFloorSweepReport.totalItems > 0)
+            {
+                pendingFloorSweepReport.armedForFloor = true;
+                pendingFloorSweepReport.readyAt = 0f;
+                pendingFloorSweepReport.expiresAt = 0f;
+                BuildSweepReportStrings();
+            }
+            if (IsClient)
+            {
+                clientPitSweepWindowActive = true;
+                clientPitSweepWindowUntil = Time.unscaledTime + 8.0f;
+            }
+        }
+
+        private void ClearPitSweepSessionState()
+        {
+            lastPitSweepEpoch = 0u;
+            lastPitSweepFloor = -1;
+            pitSweepInProgress = false;
+            sweepRoundRobinCursor = 0;
+            pitSweepCarryoverLedger.ClearAll("session-reset", null);
+            pendingFloorSweepReport.Clear();
+            clientPitSweepWindowActive = false;
+            clientPitSweepWindowUntil = 0f;
+            ResetPitSweepFloorState(false);
+        }
+
+        private bool IsPitSweepExcludedFloor(FloorDescriptor floor, string targetScene)
+        {
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.IsFoyer) return true;
+            if (clonePreparationPending) return true;
+            if (gm.CurrentGameMode == GameManager.GameMode.BOSSRUSH
+                || gm.CurrentGameMode == GameManager.GameMode.SUPERBOSSRUSH) return true;
+            if (floor != null)
+            {
+                if (floor.restart) return true;
+                if (IsPastScene(floor.scene)) return true;
+                if (floor.scene == "tt_foyer" || floor.scene == "tt_tutorial") return true;
+            }
+            if (!string.IsNullOrEmpty(targetScene))
+            {
+                if (targetScene == "midgamesave" || targetScene == "tt_foyer" || targetScene == "tt_tutorial")
+                    return true;
+                if (IsPastScene(targetScene)) return true;
+            }
+            if (gm.Dungeon != null && gm.Dungeon.gameObject != null)
+            {
+                string curScene = gm.Dungeon.gameObject.scene.name;
+                if (curScene == "tt_foyer" || curScene == "tt_tutorial" || IsPastScene(curScene)) return true;
+            }
+            return false;
+        }
+
+        private bool IsFloorTransitionApplicableForPitSweep(FloorDescriptor floor, string custom)
+        {
+            if (floor == null || string.IsNullOrEmpty(custom)) return false;
+            return !IsPitSweepExcludedFloor(floor, custom);
+        }
+
+        private string ResolvePitfallFloorDestination(PlayerController player)
+        {
+            if (player == null) return null;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.IsFoyer) return null;
+            // Exclude same-floor room-to-room pitfalls and elevator maintenance shafts.
+            RoomHandler room = player.CurrentRoom;
+            if (room != null)
+            {
+                if (room.TargetPitfallRoom != null) return null;
+                if (room.RoomFallValidForMaintenance()) return null;
+                if (gm.Dungeon.data != null)
+                {
+                    IntVector2 cell = player.CenterPosition.ToIntVector2(VectorConversions.Floor);
+                    if (gm.Dungeon.data.CheckInBoundsAndValid(cell))
+                    {
+                        CellData cd = gm.Dungeon.data[cell];
+                        if (cd != null && cd.targetPitfallRoom != null) return null;
+                    }
+                }
+            }
+            string dest = player.LevelToLoadOnPitfall;
+            if (string.IsNullOrEmpty(dest)
+                && gm.Dungeon.tileIndices != null
+                && gm.Dungeon.tileIndices.tilesetId == GlobalDungeonData.ValidTilesets.CATACOMBGEON
+                && room != null && room.area != null
+                && room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.SPECIAL
+                && (room.area.PrototypeRoomSpecialSubcategory == PrototypeDungeonRoom.RoomSpecialSubCategory.STANDARD_SHOP
+                    || room.area.PrototypeRoomSpecialSubcategory == PrototypeDungeonRoom.RoomSpecialSubCategory.WEIRD_SHOP))
+            {
+                dest = "tt_nakatomi";
+            }
+            if (string.IsNullOrEmpty(dest) || dest == "midgamesave") return null;
+            if (IsPitSweepExcludedFloor(null, dest)) return null;
+            return dest;
+        }
+
+        private bool HasUncollectedHighValueFloorLoot()
+        {
+            if (!floorLootSummaryDirty) return cachedHasHighValueLoot;
+            floorLootSummaryDirty = false;
+            int count = 0;
+            if (parallelPunchoutRewardLedger != null && parallelPunchoutRewardLedger.PendingCount > 0)
+                count += parallelPunchoutRewardLedger.PendingCount;
+            foreach (KeyValuePair<int, NetPickup> pair in netPickupsById)
+            {
+                NetPickup entry = pair.Value;
+                if (entry == null || entry.claimed || entry.pickup == null) continue;
+                if (IsPickupExcludedFromSweep(entry)) continue;
+                if (IsHighValueLootForPitGuard(entry.pickup)) count++;
+            }
+            cachedHighValueLootCount = count;
+            cachedHasHighValueLoot = count > 0;
+            return cachedHasHighValueLoot;
+        }
+
+        private static bool IsHighValueLootForPitGuard(PickupObject pickup)
+        {
+            if (pickup == null) return false;
+            if (pickup is Gun || pickup is PassiveItem || pickup is KeyBulletPickup) return true;
+            if (pickup is SilencerItem) return true;
+            if (pickup is PlayerItem) return true;
+            HealthPickup hp = pickup as HealthPickup;
+            if (hp != null && hp.armorAmount > 0) return true;
+            if (pickup is AmmoPickup) return true;
+            return false;
+        }
+
+        private bool TryGuardHostPitfallEntry(PlayerController player, string targetScene, Vector2 pitCenter, bool isFlying)
+        {
+            if (player == null || string.IsNullOrEmpty(targetScene)) return false;
+            string mode = GetPitGuardMode();
+            if (mode == "AutoCollectOnly") return false;
+            float now = Time.unscaledTime;
+            if (now < hostPitGuard.bounceCooldownUntil)
+            {
+                ApplyAtomicPitReset(player, pitCenter, isFlying);
+                return true;
+            }
+            if (hostPitGuard.confirmTargetKey == targetScene && now < hostPitGuard.confirmUntil)
+            {
+                // Confirmed within 3.5s window: allow native transition.
+                hostPitGuard.confirmTargetKey = null;
+                hostPitGuard.confirmUntil = 0f;
+                hostPitGuard.noticeUntil = 0f;
+                return false;
+            }
+            if (mode == "Smart" && !HasUncollectedHighValueFloorLoot()) return false;
+
+            hostPitGuard.confirmTargetKey = targetScene;
+            hostPitGuard.confirmUntil = now + PitSweepConfirmWindow;
+            hostPitGuard.bounceCooldownUntil = now + PitSweepBounceCooldown;
+            hostPitGuard.noticeUntil = hostPitGuard.confirmUntil;
+            int lootCount = cachedHighValueLootCount;
+            hostPitGuard.cachedNoticeText = MenuText(
+                "Floor still has uncollected loot (" + lootCount + "). Jump in again within 3.5s to auto-collect & descend.",
+                "本层仍有未拾取战利品（" + lootCount + " 件），3.5 秒内再次跳入将自动回收并进入下一层");
+            ApplyAtomicPitReset(player, pitCenter, isFlying);
+            LogBoth("PIT-GUARD-DEFER target=" + targetScene + " loot=" + lootCount
+                + " flying=" + isFlying + " pos=" + player.CenterPosition);
+            return true;
+        }
+
+        private void ApplyAtomicPitReset(PlayerController player, Vector2 pitCenter, bool isFlying)
+        {
+            try { player.ClearDodgeRollState(); } catch (Exception) { }
+            if (player.specRigidbody != null) player.specRigidbody.Velocity = Vector2.zero;
+            player.previousMineCart = null;
+            player.LevelToLoadOnPitfall = string.Empty;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            DungeonData data = gm != null && gm.Dungeon != null ? gm.Dungeon.data : null;
+            if (isFlying)
+            {
+                Vector2 dir = (Vector2)player.CenterPosition - pitCenter;
+                if (dir.sqrMagnitude < 0.001f) dir = Vector2.down;
+                dir.Normalize();
+                Vector2 pushed = pitCenter + dir * 1.6f;
+                player.transform.position = new Vector3(pushed.x, pushed.y, player.transform.position.z);
+                if (player.specRigidbody != null) player.specRigidbody.Reinitialize();
+                return;
+            }
+            if (data != null)
+            {
+                IntVector2 start = player.CenterPosition.ToIntVector2(VectorConversions.Floor);
+                IntVector2 safe;
+                if (TryFindNearestSafeFloorCell(data, start, out safe))
+                {
+                    Vector3 target = new Vector3(safe.x + 0.5f, safe.y + 0.5f, player.transform.position.z);
+                    player.transform.position = target;
+                    if (player.specRigidbody != null) player.specRigidbody.Reinitialize();
+                }
+            }
+        }
+
+        private bool TryFindNearestSafeFloorCell(DungeonData data, IntVector2 start, out IntVector2 safe)
+        {
+            safe = start;
+            pitBfsQueue.Clear();
+            pitBfsVisited.Clear();
+            pitBfsQueue.Add(start);
+            pitBfsVisited.Add((start.x & 0xFFFF) | (start.y << 16));
+            int head = 0;
+            int maxVisited = 64;
+            while (head < pitBfsQueue.Count && head < maxVisited)
+            {
+                IntVector2 cur = pitBfsQueue[head++];
+                if (data.CheckInBoundsAndValid(cur))
+                {
+                    CellData cd = data[cur];
+                    if (cd != null && cd.type == CellType.FLOOR && !cd.isOccupied)
+                    {
+                        safe = cur;
+                        return true;
+                    }
+                }
+                for (int d = 0; d < 4; d++)
+                {
+                    IntVector2 next = cur + IntVector2.Cardinals[d];
+                    int key = (next.x & 0xFFFF) | (next.y << 16);
+                    if (pitBfsVisited.Add(key) && pitBfsQueue.Count < maxVisited)
+                        pitBfsQueue.Add(next);
+                }
+            }
+            return false;
+        }
+
+        private bool ShouldDeferRemotePitfallForUnclaimedLoot(int slot, string targetScene)
+        {
+            if (slot <= 0 || slot > MaxPeers || string.IsNullOrEmpty(targetScene)) return false;
+            if (IsPitSweepExcludedFloor(null, targetScene)) return false;
+            string mode = GetPitGuardMode();
+            if (mode == "AutoCollectOnly") return false;
+            float now = Time.unscaledTime;
+            if (remotePitfallConfirmScene[slot] == targetScene && now < remotePitfallConfirmUntil[slot])
+            {
+                remotePitfallConfirmScene[slot] = null;
+                remotePitfallConfirmUntil[slot] = 0f;
+                return false;
+            }
+            if (mode == "Smart" && !HasUncollectedHighValueFloorLoot()) return false;
+            remotePitfallConfirmScene[slot] = targetScene;
+            remotePitfallConfirmUntil[slot] = now + PitSweepConfirmWindow;
+            LogBoth("PIT-GUARD-DEFER remote slot=" + slot + " target=" + targetScene + " loot=" + cachedHighValueLootCount);
+            return true;
+        }
+
+        internal bool ResetHoverIfStale(Component controller, FieldInfo hoverField)
+        {
+            if (controller == null || hoverField == null) return false;
+            int id = controller.GetInstanceID();
+            float now = Time.unscaledTime;
+            float last;
+            if (pitFlightLastHoverAt.TryGetValue(id, out last) && now - last > 0.1f)
+            {
+                try { hoverField.SetValue(controller, 0f); } catch (Exception) { }
+            }
+            pitFlightLastHoverAt[id] = now;
+            return true;
+        }
+
+        // ---- Phase 2: Single authoritative pit-sweep transaction on host ----
+        private void TryCommitPitSweepOnce(uint epoch, int floorGen, FloorDescriptor floor, string targetScene)
+        {
+            if (IsClient || !hosting || !sessionStarted) return;
+            if (pitSweepInProgress) return;
+            if (IsPitSweepCommitted(epoch, floorGen)) return;
+            if (!IsFloorTransitionApplicableForPitSweep(floor, targetScene)) return;
+
+            lastPitSweepEpoch = epoch;
+            lastPitSweepFloor = floorGen;
+            pitSweepInProgress = true;
+            pendingFloorSweepReport.Clear();
+            int sweptHost = 0, sweptRemote = 0, carryover = 0, coinsSwept = 0, punchoutFlushed = 0, skipped = 0;
+            floorSweepSilentDepth++;
+            try
+            {
+                // 1) Atomically harvest pending parallel punchout rewards for this floor.
+                scratchPunchoutRewardIds.Clear();
+                int punchoutKeys = FlushPendingParallelPunchoutLedgerForPitSweep(floorGen, scratchPunchoutRewardIds);
+                GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+                PlayerController hostPlayer = gm != null ? gm.PrimaryPlayer : null;
+                if (punchoutKeys > 0 && hostPlayer != null)
+                {
+                    PickupObject ratKeyPrefab = PickupObjectDatabase.GetById(727);
+                    for (int k = 0; k < punchoutKeys; k++)
+                    {
+                        if (ratKeyPrefab != null && TryAcquireSharedPickup(CapturePickupState(ratKeyPrefab), null, hostPlayer))
+                        {
+                            sweptHost++;
+                            punchoutFlushed++;
+                            RecordHostSweepReportItem(ratKeyPrefab);
+                        }
+                    }
+                }
+                for (int i = 0; i < scratchPunchoutRewardIds.Count; i++)
+                {
+                    int itemId = scratchPunchoutRewardIds[i];
+                    PickupObject prefab = PickupObjectDatabase.GetById(itemId);
+                    if (prefab == null) continue;
+                    PickupState state;
+                    string failReason;
+                    if (!TryCapturePickupStateForSweep(prefab, out state, out failReason)) { skipped++; continue; }
+                    if (sweptHost + sweptRemote < PitSweepImmediateQuota && hostPlayer != null
+                        && CanHostAcceptSweptPickup(hostPlayer, prefab, state))
+                    {
+                        if (TryAcquireSharedPickup(state, null, hostPlayer))
+                        {
+                            sweptHost++;
+                            punchoutFlushed++;
+                            RecordHostSweepReportItem(prefab);
+                            continue;
+                        }
+                    }
+                    EnqueuePitSweepCarryover(floorGen, state, prefab, participantId);
+                    carryover++;
+                    punchoutFlushed++;
+                }
+
+                // 2) Route grounded floor coins through authoritative currency ledgers.
+                scratchSweepCoins.Clear();
+                foreach (KeyValuePair<uint, WorldCoin> pair in worldCoins)
+                {
+                    WorldCoin coin = pair.Value;
+                    if (coin == null || coin.phase != CoinPhaseGrounded || coin.floor != floorGen) continue;
+                    if (coinTerminals.IsTerminal(coin.coinId)) continue;
+                    if (coin.isMeta) { skipped++; continue; }
+                    scratchSweepCoins.Add(coin);
+                }
+                for (int i = 0; i < scratchSweepCoins.Count; i++)
+                {
+                    WorldCoin coin = scratchSweepCoins[i];
+                    try
+                    {
+                        if (coin.phase != CoinPhaseGrounded || coinTerminals.IsTerminal(coin.coinId)) continue;
+                        if (coin.personalOwnerSlot >= 0)
+                            GrantPersonalCoinReturn(coin, (byte)coin.personalOwnerSlot, 0u, default(PeerHandle));
+                        else
+                            GrantTeamIncome(coin, 0, 0u, default(PeerHandle));
+                        coinsSwept += coin.amount > 0 ? coin.amount : 1;
+                    }
+                    catch (Exception) { skipped++; }
+                }
+                if (coinsSwept > 0)
+                {
+                    pendingFloorSweepReport.coins += coinsSwept;
+                    pendingFloorSweepReport.totalItems++;
+                }
+
+                // 3) Authoritatively sweep tracked ground pickups.
+                scratchSweepPickups.Clear();
+                foreach (KeyValuePair<int, NetPickup> pair in netPickupsById)
+                {
+                    NetPickup entry = pair.Value;
+                    if (entry != null && !entry.claimed && entry.pickup != null)
+                        scratchSweepPickups.Add(entry);
+                }
+                for (int i = 0; i < scratchSweepPickups.Count; i++)
+                {
+                    NetPickup entry = scratchSweepPickups[i];
+                    if (entry == null || entry.claimed || entry.pickup == null) continue;
+                    try
+                    {
+                        if (IsPickupExcludedFromSweep(entry)) { skipped++; continue; }
+                        PickupObject pickup = entry.pickup;
+                        // Cancel in-progress rat theft if pickup is still alive.
+                        if (activeHostRatThefts.ContainsKey(entry.netId) || pickup.IsBeingEyedByRat)
+                            NotifyHostPickupClaimedForRatTheft(entry, 0);
+
+                        byte targetSlot;
+                        Guid targetGuid;
+                        bool immediateOk = SelectPitSweepRecipient(entry, hostPlayer,
+                            sweptHost + sweptRemote < PitSweepImmediateQuota && HasHostPickupCapacity(1),
+                            out targetSlot, out targetGuid);
+
+                        if (immediateOk)
+                        {
+                            if (targetSlot == 0)
+                            {
+                                if (hostPlayer != null && MarkKeyBulletNotDuplicate(pickup)
+                                    && TryAcquireSharedPickup(entry.state, pickup, hostPlayer))
+                                {
+                                    CommitHostPickup(entry, 0);
+                                    sweptHost++;
+                                    RecordHostSweepReportItem(pickup);
+                                    continue;
+                                }
+                            }
+                            else if (targetSlot <= MaxPeers)
+                            {
+                                if (MarkKeyBulletNotDuplicate(pickup))
+                                {
+                                    CommitHostPickup(entry, targetSlot);
+                                    sweptRemote++;
+                                    continue;
+                                }
+                            }
+                        }
+                        if (targetGuid != Guid.Empty)
+                        {
+                            PickupState safeState;
+                            string failReason;
+                            if (TryCapturePickupStateForSweep(pickup, out safeState, out failReason))
+                            {
+                                CommitHostPickup(entry, 255);
+                                EnqueuePitSweepCarryover(floorGen, safeState, pickup, targetGuid);
+                                carryover++;
+                                continue;
+                            }
+                        }
+                        skipped++;
+                    }
+                    catch (Exception) { skipped++; }
+                }
+            }
+            finally
+            {
+                if (floorSweepSilentDepth > 0) floorSweepSilentDepth--;
+                pitSweepInProgress = false;
+                scratchSweepPickups.Clear();
+                scratchSweepCoins.Clear();
+                scratchPunchoutRewardIds.Clear();
+            }
+            LogBoth("FLOOR-PIT-SWEEP floor=" + floorGen + " target=" + targetScene
+                + " sweptHost=" + sweptHost + " sweptRemote=" + sweptRemote
+                + " carryover=" + carryover + " coins=" + coinsSwept
+                + " punchoutFlushed=" + punchoutFlushed + " skipped=" + skipped);
+        }
+
+        private bool IsPickupExcludedFromSweep(NetPickup entry)
+        {
+            if (entry == null || entry.claimed || entry.pickup == null || entry.state == null) return true;
+            PickupObject pickup = entry.pickup;
+            // Exclude rainbow-chest mutually exclusive remaining items.
+            if (entry.rainbowGroup != null) return true;
+            // Exclude unpicked or mimic pedestals.
+            if (entry.pedestal != null && (entry.pedestal.pickedUp || entry.pedestal.IsMimic)) return true;
+            // Exclude active gun-soul piles, jail keys, quest/puzzle/note items.
+            if (droppingGunSoulIntoPile || pickup is PileOfDarkSoulsPickup || pickup is NPCCellKeyItem
+                || pickup is RobotArmItem || pickup is RobotArmBalloonsItem || pickup is SimplePuzzleItem
+                || pickup is FragileGunItemPiece || pickup is NotePassiveItem) return true;
+            // Exclude falling debris.
+            if (entry.debris != null)
+            {
+                if (DebrisIsFallingField != null)
+                {
+                    try { if ((bool)DebrisIsFallingField.GetValue(entry.debris)) return true; }
+                    catch (Exception) { }
+                }
+                if (DebrisIsPitFallingField != null)
+                {
+                    try { if ((bool)DebrisIsPitFallingField.GetValue(entry.debris)) return true; }
+                    catch (Exception) { }
+                }
+            }
+            // Exclude player-dropped guns/items (flags & 1 = HasBeenPickedUp/m_pickedUpThisRun; Gun flags & 8 = HasEverBeenAcquired).
+            if (entry.state.kind >= 1 && entry.state.kind <= 3)
+            {
+                if ((entry.state.flags & 1) != 0) return true;
+                if (entry.state.kind == 1 && (entry.state.flags & 8) != 0) return true;
+            }
+            // Exclude unpaid shop items (vanilla + generic third-party shop controllers).
+            if (IsUnpaidShopPickup(pickup)) return true;
+            // Exclude non-equipment / unregistered external wire items.
+            if (EquipmentKind(pickup) == 0 && !(pickup is HealthPickup) && !(pickup is AmmoPickup)
+                && !(pickup is KeyBulletPickup) && !(pickup is SilencerItem)) return true;
+            return false;
+        }
+
+        private static bool IsUnpaidShopPickup(PickupObject pickup)
+        {
+            if (pickup == null) return true;
+            if (pickup.IsBeingSold) return true;
+            Transform t = pickup.transform;
+            if (t != null)
+            {
+                if (t.GetComponentInParent<ShopItemController>() != null) return true;
+                if (t.GetComponentInParent<BaseShopController>() != null) return true;
+                if (t.GetComponentInParent<ShopSubsidiaryZone>() != null) return true;
+            }
+            // Generic shop-room fallback for third-party shop interactables (never inspect PickupObject/RewardPedestal itself).
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            RoomHandler room = gm != null && gm.Dungeon != null && gm.Dungeon.data != null
+                ? gm.Dungeon.data.GetAbsoluteRoomFromPosition(pickup.transform.position.IntXY(VectorConversions.Floor))
+                : null;
+            if (room != null && room.area != null
+                && (room.area.PrototypeRoomSpecialSubcategory == PrototypeDungeonRoom.RoomSpecialSubCategory.STANDARD_SHOP
+                    || room.area.PrototypeRoomSpecialSubcategory == PrototypeDungeonRoom.RoomSpecialSubCategory.WEIRD_SHOP))
+            {
+                MonoBehaviour[] comps = pickup.GetComponents<MonoBehaviour>();
+                for (int i = 0; i < comps.Length; i++)
+                {
+                    MonoBehaviour mb = comps[i];
+                    if (mb == null || mb is PickupObject || mb is RewardPedestal || !(mb is IPlayerInteractable)) continue;
+                    if (HasUnpaidPriceOnInteractable(mb)) return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool HasUnpaidPriceOnInteractable(MonoBehaviour interactable)
+        {
+            Type type = interactable.GetType();
+            ShopPriceAccessor acc;
+            if (!ShopInteractablePriceCache.TryGetValue(type, out acc))
+            {
+                acc = new ShopPriceAccessor();
+                string[] priceNames = new string[] { "CurrentPrice", "ModifiedPrice", "PurchasePrice", "price", "cost" };
+                for (int i = 0; i < priceNames.Length; i++)
+                {
+                    acc.priceProp = type.GetProperty(priceNames[i], BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (acc.priceProp != null) break;
+                    acc.priceField = type.GetField(priceNames[i], BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (acc.priceField != null) break;
+                }
+                acc.purchasedProp = type.GetProperty("Purchased", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                acc.purchasedField = type.GetField("m_purchased", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                ShopInteractablePriceCache[type] = acc;
+            }
+            try
+            {
+                if (acc.purchasedProp != null && acc.purchasedProp.PropertyType == typeof(bool) && (bool)acc.purchasedProp.GetValue(interactable, null))
+                    return false;
+                if (acc.purchasedField != null && acc.purchasedField.FieldType == typeof(bool) && (bool)acc.purchasedField.GetValue(interactable))
+                    return false;
+                object val = acc.priceProp != null ? acc.priceProp.GetValue(interactable, null)
+                    : (acc.priceField != null ? acc.priceField.GetValue(interactable) : null);
+                if (val is int && (int)val > 0) return true;
+                if (val is float && (float)val > 0f) return true;
+            }
+            catch (Exception) { }
+            return false;
+        }
+
+        private static bool MarkKeyBulletNotDuplicate(PickupObject pickup)
+        {
+            KeyBulletPickup key = pickup as KeyBulletPickup;
+            if (key == null || KeyBulletPickedField == null) return true;
+            try
+            {
+                if ((bool)KeyBulletPickedField.GetValue(key)) return false;
+            }
+            catch (Exception) { }
+            return true;
+        }
+
+        private bool CanHostAcceptSweptPickup(PlayerController hostPlayer, PickupObject pickup, PickupState state)
+        {
+            if (hostPlayer == null || hostPlayer.healthHaver == null || hostPlayer.healthHaver.IsDead || hostPlayer.IsGhost)
+                return false;
+            if (pickup is SilencerItem) return true;
+            if (pickup is KeyBulletPickup) return true;
+            HealthPickup hp = pickup as HealthPickup;
+            if (hp != null)
+            {
+                if (hp.armorAmount > 0) return true;
+                if (hp.healAmount > 0f)
+                {
+                    float maxHp = hostPlayer.healthHaver.GetMaxHealth();
+                    return maxHp > 0f && hostPlayer.healthHaver.GetCurrentHealth() < maxHp;
+                }
+                return false;
+            }
+            AmmoPickup ammo = pickup as AmmoPickup;
+            if (ammo != null)
+            {
+                if (hostPlayer.inventory == null || hostPlayer.inventory.AllGuns == null) return false;
+                List<Gun> guns = hostPlayer.inventory.AllGuns;
+                for (int i = 0; i < guns.Count; i++)
+                {
+                    Gun g = guns[i];
+                    if (g != null && !g.InfiniteAmmo && g.CanGainAmmo && g.ammo < g.AdjustedMaxAmmo)
+                        return true;
+                }
+                return false;
+            }
+            // Curse safety (< 10 to prevent spawning Lord of the Jammed).
+            float itemCurse = EstimatePickupCurse(pickup);
+            if (itemCurse > 0f && hostPlayer.stats != null
+                && hostPlayer.stats.GetStatValue(PlayerStats.StatType.Curse) + itemCurse >= 10f)
+                return false;
+            // Active item capacity check (do not overwrite existing active item).
+            PlayerItem active = pickup as PlayerItem;
+            if (active != null && !(pickup is SilencerItem))
+            {
+                int held = hostPlayer.activeItems != null ? hostPlayer.activeItems.Count : 0;
+                int cap = hostPlayer.maxActiveItemsHeld;
+                if (cap < 1) cap = 1;
+                if (held >= cap) return false;
+            }
+            return true;
+        }
+
+        private static bool TryCapturePickupStateForSweep(PickupObject pickup, out PickupState state, out string failReason)
+        {
+            state = null;
+            failReason = null;
+            if (pickup == null)
+            {
+                failReason = "null-pickup";
+                return false;
+            }
+            state = CapturePickupState(pickup);
+            if (state == null)
+            {
+                failReason = "capture-failed";
+                return false;
+            }
+            return true;
+        }
+
+        private static float EstimatePickupCurse(PickupObject pickup)
+        {
+            float curse = 0f;
+            PassiveItem passive = pickup as PassiveItem;
+            if (passive != null && passive.passiveStatModifiers != null)
+            {
+                for (int i = 0; i < passive.passiveStatModifiers.Length; i++)
+                    if (passive.passiveStatModifiers[i].statToBoost == PlayerStats.StatType.Curse)
+                        curse += passive.passiveStatModifiers[i].amount;
+            }
+            Gun gun = pickup as Gun;
+            if (gun != null && gun.passiveStatModifiers != null)
+            {
+                for (int i = 0; i < gun.passiveStatModifiers.Length; i++)
+                    if (gun.passiveStatModifiers[i].statToBoost == PlayerStats.StatType.Curse)
+                        curse += gun.passiveStatModifiers[i].amount;
+            }
+            return curse;
+        }
+
+        private bool IsRemoteSlotHealthyForImmediateSweep(int slot)
+        {
+            if (slot <= 0 || slot > MaxPeers) return false;
+            Peer peer;
+            if (!TryGetConnectedPeerBySlot(slot, out peer)) return false;
+            PlayerVitals v;
+            if (playerVitals.TryGetValue(slot, out v) && v != null)
+            {
+                if ((v.flags & 1) != 0) return false; // downed/ghost
+            }
+            return true;
+        }
+
+        private bool TryGetConnectedPeerBySlot(int slot, out Peer found)
+        {
+            found = null;
+            foreach (Peer peer in peers.Values)
+            {
+                if (peer != null && peer.assignedSlot == slot && peer.lastRx < PeerTimeout && peer.participantId != Guid.Empty)
+                {
+                    found = peer;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private bool SelectPitSweepRecipient(NetPickup entry, PlayerController hostPlayer, bool allowImmediate,
+            out byte slot, out Guid targetGuid)
+        {
+            slot = 255;
+            targetGuid = Guid.Empty;
+            PickupObject pickup = entry.pickup;
+            // Private ownership strictly honored: never transfer to another player.
+            if (entry.owner != Guid.Empty)
+            {
+                targetGuid = entry.owner;
+                if (entry.owner == participantId)
+                {
+                    if (allowImmediate && CanHostAcceptSweptPickup(hostPlayer, pickup, entry.state))
+                    {
+                        slot = 0;
+                        return true;
+                    }
+                    return false;
+                }
+                foreach (Peer peer in peers.Values)
+                {
+                    if (peer != null && peer.participantId == entry.owner && peer.assignedSlot > 0 && peer.assignedSlot <= MaxPeers)
+                    {
+                        if (allowImmediate && IsRemoteSlotHealthyForImmediateSweep(peer.assignedSlot)
+                            && (pickupWireMap == null || pickupWireMap.ToWirePickupId(entry.state.pickupId) >= 0))
+                        {
+                            slot = (byte)peer.assignedSlot;
+                            return true;
+                        }
+                        return false;
+                    }
+                }
+                return false;
+            }
+
+            // Public drops: conservative rules for cursed items & active items (host only; never force onto remote).
+            bool hostOnly = (pickup is PlayerItem && !(pickup is SilencerItem)) || EstimatePickupCurse(pickup) > 0f;
+            if (hostOnly || pickup is HealthPickup || pickup is AmmoPickup || pickup is KeyBulletPickup || pickup is SilencerItem)
+            {
+                if (CanHostAcceptSweptPickup(hostPlayer, pickup, entry.state))
+                {
+                    targetGuid = participantId;
+                    if (allowImmediate) { slot = 0; return true; }
+                    return false;
+                }
+                return false;
+            }
+
+            // Round-robin public equipment across healthy online slots.
+            int totalSlots = MaxPeers + 1;
+            for (int step = 0; step < totalSlots; step++)
+            {
+                int candidate = (sweepRoundRobinCursor + step) % totalSlots;
+                if (candidate == 0)
+                {
+                    if (CanHostAcceptSweptPickup(hostPlayer, pickup, entry.state))
+                    {
+                        sweepRoundRobinCursor = (candidate + 1) % totalSlots;
+                        targetGuid = participantId;
+                        if (allowImmediate) { slot = 0; return true; }
+                        return false;
+                    }
+                }
+                else
+                {
+                    Peer remote;
+                    if (TryGetConnectedPeerBySlot(candidate, out remote)
+                        && (pickupWireMap == null || pickupWireMap.ToWirePickupId(entry.state.pickupId) >= 0))
+                    {
+                        sweepRoundRobinCursor = (candidate + 1) % totalSlots;
+                        targetGuid = remote.participantId;
+                        if (allowImmediate && IsRemoteSlotHealthyForImmediateSweep(candidate))
+                        {
+                            slot = (byte)candidate;
+                            return true;
+                        }
+                        return false;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private void EnqueuePitSweepCarryover(int sourceFloor, PickupState state, PickupObject pickup, Guid targetGuid)
+        {
+            if (state == null || targetGuid == Guid.Empty) return;
+            PitSweepCarryoverPayload payload = new PitSweepCarryoverPayload
+            {
+                state = state.CopyForAcquisition(),
+                pickupId = state.pickupId,
+                displayName = pickup != null ? pickup.EncounterNameOrDisplayName : ("#" + state.pickupId)
+            };
+            DeferredRewardEntry entry = pitSweepCarryoverLedger.Enqueue(
+                sourceFloor, DeferredRewardSourceKind.PitSweepCarryover,
+                state.pickupId, (uint)nextPickupNetId++, 0, null, Time.unscaledTime, payload, null);
+            if (entry != null)
+            {
+                entry.allowCrossFloorCarryover = true;
+                entry.targetParticipantId = targetGuid;
+                entry.maxCarryoverFloor = sourceFloor + PitSweepCarryoverMaxFloors;
+            }
+        }
+
+        private void TickPitGuard()
+        {
+            float now = Time.unscaledTime;
+            if (hostPitGuard.confirmUntil > 0f && now >= hostPitGuard.confirmUntil)
+            {
+                hostPitGuard.confirmTargetKey = null;
+                hostPitGuard.confirmUntil = 0f;
+            }
+            if (clientPitSweepWindowActive && now >= clientPitSweepWindowUntil)
+            {
+                clientPitSweepWindowActive = false;
+                if (pendingFloorSweepReport.totalItems > 0 && !pendingFloorSweepReport.armedForFloor)
+                {
+                    pendingFloorSweepReport.armedForFloor = true;
+                    BuildSweepReportStrings();
+                }
+            }
+        }
+
+        private int pitSweepCarryoverDeliveredThisFrame;
+        private GameManager pitSweepCarryoverGm;
+        private Func<DeferredRewardEntry, bool> cachedPitSweepCarryoverCallback;
+        private Action<string> cachedPitSweepLogBoth;
+
+        private bool TryDeliverPitSweepCarryoverEntry(DeferredRewardEntry entry)
+        {
+            if (pitSweepCarryoverDeliveredThisFrame >= PitSweepDeferredPerFrame) return false;
+            PitSweepCarryoverPayload payload = entry.context as PitSweepCarryoverPayload;
+            if (payload == null || payload.state == null) return true;
+            PickupObject prefab = PickupObjectDatabase.GetById(payload.pickupId);
+            if (prefab == null) return true;
+            GameManager gm = pitSweepCarryoverGm;
+            if (entry.targetParticipantId == participantId)
+            {
+                PlayerController hostPlayer = gm != null ? gm.PrimaryPlayer : null;
+                if (hostPlayer == null || hostPlayer.healthHaver == null || hostPlayer.healthHaver.IsDead || hostPlayer.IsGhost)
+                    return false;
+                if (TryAcquireSharedPickup(payload.state, null, hostPlayer))
+                {
+                    pitSweepCarryoverDeliveredThisFrame++;
+                    RecordHostSweepReportItem(prefab);
+                    LogBoth("PIT-SWEEP-CARRYOVER-DELIVER slot=0 item=" + payload.pickupId + " floor=" + hostFloorCounter);
+                    return true;
+                }
+                return false;
+            }
+            foreach (Peer peer in peers.Values)
+            {
+                if (peer != null && peer.participantId == entry.targetParticipantId
+                    && peer.assignedSlot > 0 && peer.assignedSlot <= MaxPeers
+                    && IsRemoteSlotHealthyForImmediateSweep(peer.assignedSlot))
+                {
+                    Vector2 pos = gm != null && gm.PrimaryPlayer != null ? (Vector2)gm.PrimaryPlayer.CenterPosition : Vector2.zero;
+                    if (CommitDirectHostPickup(prefab, (byte)peer.assignedSlot, pos))
+                    {
+                        pitSweepCarryoverDeliveredThisFrame++;
+                        LogBoth("PIT-SWEEP-CARRYOVER-DELIVER slot=" + peer.assignedSlot + " item=" + payload.pickupId + " floor=" + hostFloorCounter);
+                        return true;
+                    }
+                    return false;
+                }
+            }
+            return false;
+        }
+
+        private void TickPitSweepCarryover()
+        {
+            if (IsClient || !hosting || !sessionStarted) return;
+            if (pitSweepCarryoverLedger.PendingCount == 0) return;
+            if (IsHostOrClientLoading() || !LocalVitalsReady()) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.IsPaused || gm.IsFoyer) return;
+            if (cachedPitSweepCarryoverCallback == null) cachedPitSweepCarryoverCallback = TryDeliverPitSweepCarryoverEntry;
+            if (cachedPitSweepLogBoth == null) cachedPitSweepLogBoth = LogBoth;
+            pitSweepCarryoverDeliveredThisFrame = 0;
+            pitSweepCarryoverGm = gm;
+            floorSweepSilentDepth++;
+            try
+            {
+                pitSweepCarryoverLedger.Tick(hostFloorCounter, Time.unscaledTime,
+                    cachedPitSweepCarryoverCallback, cachedPitSweepLogBoth);
+            }
+            finally
+            {
+                pitSweepCarryoverGm = null;
+                if (floorSweepSilentDepth > 0) floorSweepSilentDepth--;
+            }
+        }
+
+        private void RecordHostSweepReportItem(PickupObject pickup)
+        {
+            if (pickup == null) return;
+            pendingFloorSweepReport.totalItems++;
+            KeyBulletPickup key = pickup as KeyBulletPickup;
+            if (key != null)
+            {
+                if (key.IsRatKey) pendingFloorSweepReport.ratKeys++;
+                else pendingFloorSweepReport.keys++;
+                return;
+            }
+            if (pickup is SilencerItem) { pendingFloorSweepReport.blanks++; return; }
+            HealthPickup hp = pickup as HealthPickup;
+            if (hp != null && hp.armorAmount > 0) { pendingFloorSweepReport.armor += hp.armorAmount; return; }
+            if (pickup is AmmoPickup) { pendingFloorSweepReport.ammo++; return; }
+            pendingFloorSweepReport.equipment++;
+            string name = pickup.EncounterNameOrDisplayName;
+            if (!string.IsNullOrEmpty(name))
+            {
+                if (pendingFloorSweepReport.highlight1 == null) pendingFloorSweepReport.highlight1 = name;
+                else if (pendingFloorSweepReport.highlight2 == null) pendingFloorSweepReport.highlight2 = name;
+            }
+        }
+
+        internal void RecordClientAutoSweptPickup(int pickupId)
+        {
+            if (!IsClient) return;
+            if (!clientPitSweepWindowActive && !IsHostOrClientLoading()) return;
+            PickupObject prefab = PickupObjectDatabase.GetById(pickupId);
+            if (prefab != null) RecordHostSweepReportItem(prefab);
+            else pendingFloorSweepReport.totalItems++;
+            pendingFloorSweepReport.armedForFloor = true;
+            BuildSweepReportStrings();
+        }
+
+        private void BuildSweepReportStrings()
+        {
+            sweepTextBuilder.Length = 0;
+            pendingFloorSweepReport.cachedTitle = MenuText(
+                "Auto-collected items from previous floor",
+                "已自动回收上一层遗留战利品");
+            if (pendingFloorSweepReport.equipment > 0)
+            {
+                sweepTextBuilder.Append(MenuText("Gear x", "装备 x")).Append(pendingFloorSweepReport.equipment);
+                if (!string.IsNullOrEmpty(pendingFloorSweepReport.highlight1))
+                {
+                    sweepTextBuilder.Append(" (").Append(pendingFloorSweepReport.highlight1);
+                    if (!string.IsNullOrEmpty(pendingFloorSweepReport.highlight2))
+                        sweepTextBuilder.Append(", ").Append(pendingFloorSweepReport.highlight2);
+                    sweepTextBuilder.Append(')');
+                }
+            }
+            AppendSweepCount(pendingFloorSweepReport.ratKeys, "Rat Key x", "老鼠钥匙 x");
+            AppendSweepCount(pendingFloorSweepReport.keys, "Key x", "钥匙 x");
+            AppendSweepCount(pendingFloorSweepReport.blanks, "Blank x", "空响弹 x");
+            AppendSweepCount(pendingFloorSweepReport.armor, "Armor x", "护甲 x");
+            AppendSweepCount(pendingFloorSweepReport.ammo, "Ammo x", "弹药 x");
+            AppendSweepCount(pendingFloorSweepReport.coins, "Shells x", "弹壳 x");
+            pendingFloorSweepReport.cachedDetail = sweepTextBuilder.ToString();
+        }
+
+        private void AppendSweepCount(int count, string en, string zh)
+        {
+            if (count <= 0) return;
+            if (sweepTextBuilder.Length > 0) sweepTextBuilder.Append("  ");
+            sweepTextBuilder.Append(MenuText(en, zh)).Append(count);
+        }
+
+        private void DrawPitGuardAndSweepHud()
+        {
+            if (!sessionStarted) return;
+            if (Event.current == null || Event.current.type != EventType.Repaint) return;
+            float now = Time.unscaledTime;
+            if (now < hostPitGuard.noticeUntil && !string.IsNullOrEmpty(hostPitGuard.cachedNoticeText))
+            {
+                float w = Mathf.Min(Screen.width * 0.65f, 640f);
+                float h = 38f;
+                Rect box = new Rect((Screen.width - w) * 0.5f, Screen.height * 0.14f, w, h);
+                Color prev = GUI.color;
+                GUI.color = new Color(0.08f, 0.08f, 0.12f, 0.88f);
+                GUI.Box(box, GUIContent.none);
+                GUI.color = new Color(1f, 0.86f, 0.35f, 1f);
+                GUI.Label(new Rect(box.x + 12f, box.y + 8f, box.width - 24f, box.height - 16f), hostPitGuard.cachedNoticeText);
+                GUI.color = prev;
+            }
+            if (pendingFloorSweepReport.armedForFloor && pendingFloorSweepReport.totalItems > 0)
+            {
+                if (IsHostOrClientLoading()) return;
+                GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+                PlayerController player = gm != null ? gm.PrimaryPlayer : null;
+                if (player == null || player.CurrentInputState != PlayerInputState.AllInput) return;
+                if (pendingFloorSweepReport.readyAt <= 0f)
+                {
+                    pendingFloorSweepReport.readyAt = now + PitSweepReportDelay;
+                    pendingFloorSweepReport.expiresAt = pendingFloorSweepReport.readyAt + PitSweepReportDuration;
+                    return;
+                }
+                if (now < pendingFloorSweepReport.readyAt) return;
+                if (now >= pendingFloorSweepReport.expiresAt)
+                {
+                    pendingFloorSweepReport.Clear();
+                    return;
+                }
+                float alpha = Mathf.Clamp01((pendingFloorSweepReport.expiresAt - now) / 0.6f);
+                float w = Mathf.Min(Screen.width * 0.62f, 600f);
+                float h = 54f;
+                Rect box = new Rect((Screen.width - w) * 0.5f, Screen.height * 0.21f, w, h);
+                Color prev = GUI.color;
+                GUI.color = new Color(0.07f, 0.11f, 0.16f, 0.88f * alpha);
+                GUI.Box(box, GUIContent.none);
+                GUI.color = new Color(0.55f, 0.95f, 0.65f, alpha);
+                GUI.Label(new Rect(box.x + 12f, box.y + 6f, box.width - 24f, 20f), pendingFloorSweepReport.cachedTitle ?? "");
+                GUI.color = new Color(0.95f, 0.95f, 0.95f, alpha);
+                GUI.Label(new Rect(box.x + 12f, box.y + 26f, box.width - 24f, 22f), pendingFloorSweepReport.cachedDetail ?? "");
+                GUI.color = prev;
+            }
+        }
+    }
+}

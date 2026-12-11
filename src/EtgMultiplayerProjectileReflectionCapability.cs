@@ -2,9 +2,25 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private int reflectionLeasePrefetchFrame = -1;
+        private bool runtimeObservedReflector;
+
+        private void NoteRuntimeObservedReflector()
+        {
+            runtimeObservedReflector = true;
+        }
+
         private void UpdateProjectileReflectionLeasePrefetch()
         {
             if (!IsClient || remoteProjectiles.Count == 0) return;
+            int frame = UnityEngine.Time.frameCount;
+            if (reflectionLeasePrefetchFrame == frame) return;
+            reflectionLeasePrefetchFrame = frame;
+            if (runtimeObservedReflector)
+            {
+                reflectionLeasePrefetch = true;
+                return;
+            }
             GameManager manager = GameManager.Instance;
             PlayerController player = manager == null ? null : manager.PrimaryPlayer;
             reflectionLeasePrefetch = player != null && PlayerCanReflectProjectiles(player);
@@ -42,14 +58,23 @@ namespace EtgMultiplayer
         {
             if (gun == null) return false;
             if ((gun.IsHeroSword && gun.HeroSwordDoesntBlank) || (gun.blankDuringReload && gun.reflectDuringReload)) return true;
+            if (ModuleCanReflectProjectiles(gun.singleModule)) return true;
             ProjectileVolleyData volley = gun.Volley;
             if (volley == null)
             {
                 if (ModuleCanReflectProjectiles(gun.DefaultModule)) return true;
             }
-            else
-                foreach (ProjectileModule module in volley.projectiles)
-                    if (ModuleCanReflectProjectiles(module)) return true;
+            else if (volley.projectiles != null)
+            {
+                for (int i = 0; i < volley.projectiles.Count; i++)
+                    if (ModuleCanReflectProjectiles(volley.projectiles[i])) return true;
+            }
+            ProjectileVolleyData rawVolley = gun.RawSourceVolley;
+            if (rawVolley != null && !object.ReferenceEquals(rawVolley, volley) && rawVolley.projectiles != null)
+            {
+                for (int i = 0; i < rawVolley.projectiles.Count; i++)
+                    if (ModuleCanReflectProjectiles(rawVolley.projectiles[i])) return true;
+            }
             ProjectileVolleyData reload = gun.OptionalReloadVolley;
             if (reload != null)
                 foreach (ProjectileModule module in reload.projectiles)

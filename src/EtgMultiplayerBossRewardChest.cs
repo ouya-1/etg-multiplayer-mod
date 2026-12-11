@@ -48,7 +48,11 @@ namespace EtgMultiplayer
             RewardManager rewards = GameManager.Instance.RewardManager;
             byte kind = 1;
             while (kind <= 7 && ShrineChestPrefab(rewards, kind) != prefab) kind++;
-            if (kind > 7) return;
+            if (kind > 7)
+            {
+                // Relax kind > 7 truncation: map custom/extended prefabs to kind=8 so BossRewardChest birth still syncs.
+                kind = 8;
+            }
             bool coop = (string)AccessTools.Field(typeof(Chest), "overrideOpenAnimName").GetValue(chest) == "coop_chest_open";
             bool locked = coop ? (bool)AccessTools.Field(typeof(Chest), "m_cachedLockedState").GetValue(chest) : chest.IsLocked;
             int id = EnvironmentId(EnvironmentChest, chest);
@@ -59,7 +63,7 @@ namespace EtgMultiplayer
                 environmentStates[id] = state;
             }
             state.bossRewardChest = new ShrineChestResult { prefab = kind,
-                lootKind = chest.lootTable.lootTable == rewards.GunsLootTable ? (byte)1 : (byte)2,
+                lootKind = (chest.lootTable != null && chest.lootTable.lootTable == rewards.GunsLootTable) ? (byte)1 : (byte)2,
                 chestType = (byte)chest.ChestType, identifier = (byte)chest.ChestIdentifier,
                 flags = (ushort)((chest.IsRainbowChest ? ShrineChestResult.Rainbow : 0)
                     | (chest.IsGlitched ? ShrineChestResult.Glitch : 0)

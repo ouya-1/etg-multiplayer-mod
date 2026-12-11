@@ -169,8 +169,8 @@ namespace EtgMultiplayer
         {
             if (__instance == null || !Minimap.HasInstance || Minimap.Instance == null) return;
             if (!Minimap.Instance.HeldOpen) return;
-            BraveInput input = BraveInput.PrimaryPlayerInstance;
-            if (input == null) return;
+            BraveInput input;
+            if (!TryGetBraveInput(0, out input)) return;
             if (!MinimapDockDragRules.ShouldShowPcMinimapPanels(false, true, input.IsKeyboardAndMouse())) return;
 
             List<Tuple<tk2dSprite, PassiveItem>> items = minimapUiDockItemsField != null
@@ -242,7 +242,8 @@ namespace EtgMultiplayer
                 return;
             }
 
-            BraveInput input = BraveInput.PrimaryPlayerInstance;
+            BraveInput input;
+            TryGetBraveInput(0, out input);
             bool mapPressed = input != null && input.ActiveActions != null && input.ActiveActions.MapAction.IsPressed;
             bool kbm = input != null && input.IsKeyboardAndMouse();
             if (!MinimapDockDragRules.ShouldShowPcMinimapPanels(mapPressed, Minimap.Instance.HeldOpen, kbm))

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
 
@@ -281,6 +282,378 @@ namespace EtgMultiplayer
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileReflectionSpawnFinalizer"))
                     { priority = Priority.Last });
             InstallProjectileReflectionCallerHooks(harmony);
+            InstallProjectileReflectionFeedbackHooks(harmony);
+        }
+
+        private static readonly MethodInfo CachedReflectBulletMethod = AccessTools.DeclaredMethod(
+            typeof(PassiveReflectItem), "ReflectBullet",
+            new Type[] { typeof(Projectile), typeof(bool), typeof(GameActor),
+                typeof(float), typeof(float), typeof(float), typeof(float) });
+
+        private sealed class ReflectionEntryFieldCache
+        {
+            public FieldInfo ownerField;
+            public FieldInfo retargetField;
+            public FieldInfo speedField;
+        }
+
+        private static readonly Dictionary<Type, ReflectionEntryFieldCache> ReflectionEntryFieldsByType =
+            new Dictionary<Type, ReflectionEntryFieldCache>(16);
+
+        private float clientReflectionPostRejectGraceUntil;
+
+        private void InstallProjectileReflectionFeedbackHooks(Harmony harmony)
+        {
+            MethodInfo sticky = AccessTools.Method(typeof(StickyFrictionManager), "RegisterCustomStickyFriction",
+                new Type[] { typeof(float), typeof(float), typeof(bool), typeof(bool) });
+            if (sticky != null)
+            {
+                harmony.Patch(sticky, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin),
+                    "SuppressPredictedStickyFrictionPrefix"));
+            }
+            MethodInfo postEvent = AccessTools.Method(typeof(AkSoundEngine), "PostEvent",
+                new Type[] { typeof(string), typeof(GameObject) });
+            if (postEvent != null)
+            {
+                harmony.Patch(postEvent, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin),
+                    "SuppressPredictedAudioPrefix"));
+            }
+            MethodInfo agunimOnReflected = AccessTools.Method(typeof(AgunimReflectProjectile), "OnReflected",
+                new Type[] { typeof(Projectile) });
+            if (agunimOnReflected != null)
+            {
+                harmony.Patch(agunimOnReflected, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin),
+                    "SuppressPredictedAgunimOnReflectedPrefix"));
+            }
+        }
+
+        public static bool SuppressPredictedStickyFrictionPrefix()
+        {
+            if (ProjectileReflectionAgunimNative.SuppressPredictedFeedback
+                && ProjectileReflectionAgunimNative.SuppressPredictedFriction)
+                return false;
+            return true;
+        }
+
+        public static bool SuppressPredictedAudioPrefix(string in_pszEventName)
+        {
+            if (ProjectileReflectionAgunimNative.SuppressPredictedFeedback
+                && ProjectileReflectionAgunimNative.SuppressPredictedAudio
+                && (in_pszEventName == "Play_BOSS_agunim_deflect_01"
+                    || in_pszEventName == "Play_OBJ_metalskin_deflect_01"))
+                return false;
+            return true;
+        }
+
+        private static readonly FieldInfo AgunimPlayerReflectsFieldRef =
+            AccessTools.Field(typeof(AgunimReflectProjectile), "m_playerReflects");
+
+        public static bool SuppressPredictedAgunimOnReflectedPrefix(AgunimReflectProjectile __instance, Projectile p)
+        {
+            if (!ProjectileReflectionAgunimNative.SuppressPredictedFeedback
+                || !ProjectileReflectionAgunimNative.SuppressPredictedVfx
+                || __instance == null || p == null || !(p.Owner is PlayerController))
+                return true;
+            // Keep authoritative state advancement exact while skipping duplicate VFX/friction/audio.
+            if (AgunimPlayerReflectsFieldRef == null) return true;
+            int reflects = (int)AgunimPlayerReflectsFieldRef.GetValue(__instance);
+            if (__instance.SpeedIncreases == null || __instance.AnimSpeedMultipliers == null
+                || reflects < 0 || reflects >= __instance.SpeedIncreases.Length
+                || reflects >= __instance.AnimSpeedMultipliers.Length)
+                return false;
+            if (p.spriteAnimator != null && p.spriteAnimator.OverrideTimeScale < 0f)
+                p.spriteAnimator.OverrideTimeScale = 1f;
+            p.Speed += __instance.SpeedIncreases[reflects];
+            if (p.spriteAnimator != null)
+                p.spriteAnimator.OverrideTimeScale *= __instance.AnimSpeedMultipliers[reflects];
+            AgunimPlayerReflectsFieldRef.SetValue(__instance, reflects + 1);
+            return false;
+        }
+
+        private float Tier0ReflectionPresentationDelay()
+        {
+            float jitter = 0.014f;
+            if (IsClient && peers != null)
+            {
+                Peer hostPeer;
+                if (peers.TryGetValue(manualPeer, out hostPeer) && hostPeer != null && hostPeer.rttMs > 0f)
+                    jitter = (hostPeer.rttMs * 0.001f) * 0.25f;
+            }
+            float delay = 1.5f * jitter;
+            if (delay < 0.018f) delay = 0.018f;
+            if (delay > 0.040f) delay = 0.040f;
+            return delay;
+        }
+
+        private static bool IsPredictedTileBlocked(Vector2 pos)
+        {
+            if (!GameManager.HasInstance || GameManager.Instance == null
+                || GameManager.Instance.Dungeon == null || GameManager.Instance.Dungeon.data == null)
+                return false;
+            IntVector2 cellPos = new IntVector2(Mathf.FloorToInt(pos.x), Mathf.FloorToInt(pos.y));
+            DungeonData data = GameManager.Instance.Dungeon.data;
+            if (!data.CheckInBoundsAndValid(cellPos)) return true;
+            CellData cell = data[cellPos];
+            if (cell == null) return true;
+            if (data.isFaceWallHigher(cellPos.x, cellPos.y) || data.isFaceWallLower(cellPos.x, cellPos.y))
+                return false;
+            return cell.type == CellType.WALL;
+        }
+
+        private static List<AIActor> reflectionEnemyScratch = new List<AIActor>(16);
+
+        private static Vector2 ComputePredictedReflectionVelocity(Projectile p, GameActor newOwner,
+            bool retarget, float minimumSpeed)
+        {
+            Vector2 dir = -p.Direction;
+            if (retarget && newOwner != null)
+            {
+                PlayerController player = newOwner as PlayerController;
+                if (player != null && player.CurrentRoom != null)
+                {
+                    reflectionEnemyScratch.Clear();
+                    player.CurrentRoom.GetActiveEnemies(RoomHandler.ActiveEnemyType.All, ref reflectionEnemyScratch);
+                    if (reflectionEnemyScratch.Count > 0)
+                    {
+                        float bestSq = float.MaxValue;
+                        Vector2 pPos = p.specRigidbody != null ? p.specRigidbody.UnitCenter : (Vector2)p.transform.position;
+                        for (int i = 0; i < reflectionEnemyScratch.Count; i++)
+                        {
+                            AIActor enemy = reflectionEnemyScratch[i];
+                            if (enemy == null || enemy.healthHaver == null || enemy.healthHaver.IsDead
+                                || enemy.specRigidbody == null) continue;
+                            Vector2 diff = enemy.specRigidbody.UnitCenter - pPos;
+                            float sq = diff.sqrMagnitude;
+                            if (sq > 0.0001f && sq < bestSq)
+                            {
+                                bestSq = sq;
+                                dir = diff.normalized;
+                            }
+                        }
+                        reflectionEnemyScratch.Clear();
+                    }
+                }
+            }
+            if (dir.sqrMagnitude < 0.0001f) dir = Vector2.right;
+            else dir.Normalize();
+            float speed = Mathf.Max(p.Speed, minimumSpeed);
+            if (speed < 6f) speed = 12f;
+            return dir * speed;
+        }
+
+        private void BeginClientReflectionPrediction(NetworkProjectile state, Projectile p,
+            GameActor newOwner, bool retarget, float minimumSpeed, int slashId)
+        {
+            if (state == null || p == null || p.specRigidbody == null) return;
+            bool isTier0 = (state.flags & 0x40) != 0 || ProjectileReflectionAgunimNative.IsReflectable(p);
+            float now = Time.unscaledTime;
+            float rtt = 0.08f;
+            Peer hostPeer;
+            if (peers != null && peers.TryGetValue(manualPeer, out hostPeer) && hostPeer != null && hostPeer.rttMs > 0f)
+                rtt = hostPeer.rttMs * 0.001f;
+            float timeout = Mathf.Clamp(2f * rtt + 0.08f, 0.18f, 0.35f);
+            Vector2 currentPos = p.transform.position;
+            Vector2 predictedVel = ComputePredictedReflectionVelocity(p, newOwner, retarget, minimumSpeed);
+
+            ClientReflectionPredictionState pred = default(ClientReflectionPredictionState);
+            pred.PredictedSlashId = slashId;
+            pred.ExpectedLeaseVersion = state.reflectionLease != null ? state.reflectionLease.Lease.Version : 0UL;
+            pred.PredictedStartUnscaledTime = now;
+            pred.TimeoutUnscaledTime = now + timeout;
+            pred.SavedPos = currentPos;
+            pred.SavedVel = state.velocity;
+            pred.PredictedPos = currentPos;
+            pred.PredictedVel = predictedVel;
+            pred.SavedCollidesWithPlayer = p.collidesWithPlayer;
+            pred.IsTier0 = isTier0;
+
+            p.collidesWithPlayer = false;
+
+            if (isTier0)
+            {
+                float hitstop = Mathf.Clamp(ProjectileReflectionAgunimNative.GetExpectedPlayerReflectFriction(p), 0.050f, 0.080f);
+                pred.Phase = ClientReflectionPredictionPhase.Hitstop;
+                pred.HitstopEndUnscaledTime = now + hitstop;
+                pred.FeedbackPlayedMask = 7; // audio + vfx + local hitstop
+                AgunimReflectProjectile agunim = p.GetComponent<AgunimReflectProjectile>();
+                if (agunim != null)
+                {
+                    if (agunim.PlayerReflectVfx != null)
+                        agunim.PlayerReflectVfx.SpawnAtPosition(p.transform.position);
+                    AkSoundEngine.PostEvent("Play_BOSS_agunim_deflect_01", p.gameObject);
+                }
+                else
+                {
+                    AkSoundEngine.PostEvent("Play_OBJ_metalskin_deflect_01", p.gameObject);
+                }
+            }
+            else
+            {
+                pred.Phase = ClientReflectionPredictionPhase.Flying;
+                pred.HitstopEndUnscaledTime = now;
+                pred.FeedbackPlayedMask = 0;
+            }
+            state.reflectionPrediction = pred;
+        }
+
+        private bool TickClientReflectionPrediction(NetworkProjectile state, Projectile projectile,
+            float now, float nativeDelta)
+        {
+            if (state == null || projectile == null || !state.reflectionPrediction.Active) return false;
+            if (state.reflectionPrediction.Phase == ClientReflectionPredictionPhase.Converging)
+            {
+                float dt = nativeDelta > 0f ? Time.unscaledDeltaTime : 0f;
+                float tau = state.reflectionPrediction.VisualDecayTau > 0.005f
+                    ? state.reflectionPrediction.VisualDecayTau : 0.035f;
+                if (dt > 0f)
+                {
+                    float decay = Mathf.Exp(-dt / tau);
+                    state.reflectionPrediction.VisualOffset *= decay;
+                }
+                if (state.reflectionPrediction.VisualOffset.sqrMagnitude < 0.0025f)
+                    state.reflectionPrediction = default(ClientReflectionPredictionState);
+                return false;
+            }
+            if (now >= state.reflectionPrediction.TimeoutUnscaledTime)
+            {
+                AbortClientReflectionPrediction(state, "timeout");
+                return false;
+            }
+            PlayerController local = GameManager.HasInstance && GameManager.Instance != null
+                ? GameManager.Instance.PrimaryPlayer : null;
+            if (local == null || local.healthHaver == null || local.healthHaver.IsDead)
+            {
+                AbortClientReflectionPrediction(state, "player-dead");
+                return false;
+            }
+            if (state.reflectionPrediction.Phase == ClientReflectionPredictionPhase.Hitstop)
+            {
+                if (now >= state.reflectionPrediction.HitstopEndUnscaledTime)
+                {
+                    state.reflectionPrediction.Phase = ClientReflectionPredictionPhase.Flying;
+                }
+                else
+                {
+                    // Single-ball local visual hitstop + +/-0.06u micro-shake (never touches BraveTime/StickyFrictionManager).
+                    float phase = (now - state.reflectionPrediction.PredictedStartUnscaledTime) * 180f;
+                    float jx = Mathf.Sin(phase) * 0.06f;
+                    float jy = Mathf.Cos(phase * 1.3f) * 0.06f;
+                    Vector3 placed = projectile.transform.position;
+                    placed.x = state.reflectionPrediction.SavedPos.x + jx;
+                    placed.y = state.reflectionPrediction.SavedPos.y + jy;
+                    projectile.transform.position = placed;
+                    return true;
+                }
+            }
+            if (state.reflectionPrediction.Phase == ClientReflectionPredictionPhase.Flying)
+            {
+                float stepDt = nativeDelta > 0f ? Mathf.Min(Time.unscaledDeltaTime, 0.05f) : 0f;
+                if (stepDt > 0f)
+                {
+                    Vector2 nextPos = state.reflectionPrediction.PredictedPos + state.reflectionPrediction.PredictedVel * stepDt;
+                    if (!state.reflectionPrediction.IsTier0 || !IsPredictedTileBlocked(nextPos))
+                        state.reflectionPrediction.PredictedPos = nextPos;
+                }
+                Vector3 placed = projectile.transform.position;
+                placed.x = state.reflectionPrediction.PredictedPos.x;
+                placed.y = state.reflectionPrediction.PredictedPos.y;
+                projectile.transform.position = placed;
+                if (projectile.specRigidbody != null) projectile.specRigidbody.Reinitialize();
+                return true;
+            }
+            return false;
+        }
+
+        private void BeginClientReflectionConvergence(NetworkProjectile state, Projectile projectile,
+            ClientReflectionPredictionState priorPred)
+        {
+            if (state == null || projectile == null || !priorPred.Active) return;
+            float now = Time.unscaledTime;
+            float dtPostHitstop = Mathf.Clamp(now - priorPred.HitstopEndUnscaledTime, 0f, 0.12f);
+            Vector2 authPos = projectile.transform.position;
+            Vector2 authVel = projectile.specRigidbody != null ? projectile.specRigidbody.Velocity : state.velocity;
+            Vector2 authForward = authPos + authVel * dtPostHitstop;
+            if (priorPred.IsTier0 && IsPredictedTileBlocked(authForward))
+                authForward = authPos;
+            Vector2 predPos = priorPred.Phase == ClientReflectionPredictionPhase.Hitstop
+                ? priorPred.SavedPos : priorPred.PredictedPos;
+            Vector2 offset = predPos - authForward;
+            if (offset.sqrMagnitude < 0.0025f)
+            {
+                state.reflectionPrediction = default(ClientReflectionPredictionState);
+                return;
+            }
+            if (offset.sqrMagnitude > 4.0f)
+                offset = offset.normalized * 2.0f;
+            ClientReflectionPredictionState conv = default(ClientReflectionPredictionState);
+            conv.Phase = ClientReflectionPredictionPhase.Converging;
+            conv.VisualOffset = offset;
+            conv.VisualDecayTau = 0.035f;
+            state.reflectionPrediction = conv;
+        }
+
+        private void AbortClientReflectionPrediction(NetworkProjectile state, string reason)
+        {
+            if (state == null) return;
+            if (state.reflectionPrediction.Active && state.projectile != null)
+                state.projectile.collidesWithPlayer = state.reflectionPrediction.SavedCollidesWithPlayer;
+            state.reflectionPrediction = default(ClientReflectionPredictionState);
+            if (state.projectile != null)
+            {
+                for (int i = clientReflectionPending.Count - 1; i >= 0; i--)
+                {
+                    ClientReflectionPending item = clientReflectionPending[i];
+                    if (item == null || !ReferenceEquals(item.projectile, state.projectile)) continue;
+                    if (item.applied != null && !item.confirmed) continue;
+                    if (item.endpoint != null) item.endpoint.Close();
+                    item.request = null;
+                    item.granted = false;
+                    item.grant = null;
+                    clientReflectionPending.RemoveAt(i);
+                }
+            }
+        }
+
+        private bool HasPendingClientReflectionFor(uint projectileId, ulong expectedVersion)
+        {
+            for (int i = 0; i < clientReflectionPending.Count; i++)
+            {
+                ClientReflectionPending item = clientReflectionPending[i];
+                if (item != null && item.id == projectileId && item.request != null
+                    && item.request.ExpectedLease.Version == expectedVersion)
+                    return true;
+            }
+            return false;
+        }
+
+        private void TriggerClientReflectionRejectGrace()
+        {
+            float graceNow = Time.unscaledTime;
+            float targetUntil = graceNow + 0.10f;
+            if (targetUntil > clientReflectionPostRejectGraceUntil + 0.015f)
+            {
+                clientReflectionPostRejectGraceUntil = targetUntil;
+                PlayerController localGracePlayer = GameManager.HasInstance && GameManager.Instance != null
+                    ? GameManager.Instance.PrimaryPlayer : null;
+                if (localGracePlayer != null && localGracePlayer.healthHaver != null
+                    && localGracePlayer.healthHaver.IsVulnerable)
+                {
+                    localGracePlayer.healthHaver.TriggerInvulnerabilityPeriod(0.10f);
+                }
+            }
+        }
+
+        private bool TrySendHostReflectionAborted(ReflectionTransportPeer peer,
+            ProjectileReflectionRequest request, byte[] invocation, uint reasonHash)
+        {
+            if (peer == null || request == null || invocation == null || invocation.Length == 0) return false;
+            uint code = reasonHash == 0u ? 1u : reasonHash;
+            ProjectileReflectionMessage msg = ProjectileReflectionMessageCodec.Create(
+                ProjectileReflectionMessageKind.Result, request, default(ProjectileReflectionParticipant),
+                0u, code, TxnState.Aborted, invocation, null);
+            if (msg == null || !QueueProjectileReflectionMessage(peer.handle, msg)) return false;
+            FlushReflectionTransportBatch(peer.handle, 4);
+            return true;
         }
 
         public static void ProjectileReflectionSpawnPrefix(Projectile __instance, bool __runOriginal,
@@ -798,7 +1171,6 @@ namespace EtgMultiplayer
         {
             id = 0u;
             if (p == null || !IsClient || !sessionStarted) return ClientReflectionProjection.NotProjection;
-            RememberClientReflectionProjections();
             NetworkProjectile state;
             uint tableId;
             if (remoteProjectileIds.TryGetValue(p, out id))
@@ -1181,9 +1553,7 @@ namespace EtgMultiplayer
                 deferred.replayed = true;
                 deferred.scope.replayed = true;
             }
-            MethodInfo reflect = AccessTools.DeclaredMethod(typeof(PassiveReflectItem), "ReflectBullet",
-                new Type[] { typeof(Projectile), typeof(bool), typeof(GameActor),
-                    typeof(float), typeof(float), typeof(float), typeof(float) });
+            MethodInfo reflect = CachedReflectBulletMethod;
             if (reflect == null) return false;
             NativeReflectionCallerScope previous = nativeReflectionCaller;
             NativeReflectionDeferredCall previousReplay = clientReflectionReplaying;
@@ -1389,8 +1759,26 @@ namespace EtgMultiplayer
             ClientReflectionPending pending, ProjectileReflectionGrant grant, byte[] stateBytes)
         {
             NativeReflectionSnapshot applied = null;
+            NetworkProjectile predWorld = null;
+            ClientReflectionPredictionState priorPred = default(ClientReflectionPredictionState);
+            if (pending != null && remoteProjectiles.TryGetValue(pending.id, out predWorld) && predWorld != null)
+            {
+                priorPred = predWorld.reflectionPrediction;
+                predWorld.reflectionPrediction = default(ClientReflectionPredictionState);
+            }
+            bool prevSuppress = ProjectileReflectionAgunimNative.SuppressPredictedFeedback;
+            bool prevAudio = ProjectileReflectionAgunimNative.SuppressPredictedAudio;
+            bool prevFriction = ProjectileReflectionAgunimNative.SuppressPredictedFriction;
+            bool prevVfx = ProjectileReflectionAgunimNative.SuppressPredictedVfx;
             try
             {
+                if (priorPred.Active && priorPred.FeedbackPlayedMask != 0)
+                {
+                    ProjectileReflectionAgunimNative.SuppressPredictedFeedback = true;
+                    ProjectileReflectionAgunimNative.SuppressPredictedAudio = (priorPred.FeedbackPlayedMask & 1) != 0;
+                    ProjectileReflectionAgunimNative.SuppressPredictedVfx = (priorPred.FeedbackPlayedMask & 2) != 0;
+                    ProjectileReflectionAgunimNative.SuppressPredictedFriction = (priorPred.FeedbackPlayedMask & 4) != 0;
+                }
                 // The grant carries the host's stopped state: that block is the
                 // pre-state the authorized reflection must start from. Restoring
                 // it first is what makes the replayed parent call reflect the
@@ -1409,6 +1797,15 @@ namespace EtgMultiplayer
             {
                 LogBoth("Granted client reflection failed: " + e.GetType().Name + " " + e.Message);
             }
+            finally
+            {
+                ProjectileReflectionAgunimNative.SuppressPredictedFeedback = prevSuppress;
+                ProjectileReflectionAgunimNative.SuppressPredictedAudio = prevAudio;
+                ProjectileReflectionAgunimNative.SuppressPredictedFriction = prevFriction;
+                ProjectileReflectionAgunimNative.SuppressPredictedVfx = prevVfx;
+            }
+            if (applied != null && predWorld != null && priorPred.Active && pending != null)
+                BeginClientReflectionConvergence(predWorld, pending.projectile, priorPred);
             uint resultHash = applied == null ? 0u : applied.hash;
             byte state = pending.endpoint.CompleteExecution(grant, resultHash);
             // The granted window is over. Hand the lease back so the authority
@@ -1435,7 +1832,11 @@ namespace EtgMultiplayer
                 pending.reportStartedAt = now;
                 pending.reportBackoff = ProjectileReflectionDeliveryChannel.RetrySeconds;
                 pending.reportAt = now + pending.reportBackoff;
-                if (QueueProjectileReflectionMessage(peer.handle, message)) clientReflectionReported++;
+                if (QueueProjectileReflectionMessage(peer.handle, message))
+                {
+                    clientReflectionReported++;
+                    FlushReflectionTransportBatch(peer.handle, 4);
+                }
             }
             int pendingIndex = clientReflectionPending.IndexOf(pending);
             if (pendingIndex >= 0)
@@ -1485,6 +1886,7 @@ namespace EtgMultiplayer
                 projectile.Owner = owner;
                 projectile.Shooter = shooter;
                 ApplyReflectionObservation(projectile, observation);
+                if (projectile.specRigidbody != null) projectile.specRigidbody.Reinitialize();
                 return ProjectileReflectionAgunimNative.TryRestoreStopped(projectile, agunim);
             }
             finally
@@ -1718,6 +2120,29 @@ namespace EtgMultiplayer
                 || message == null || message.Request == null || peer.delivery == null) return false;
             clientReflectionResultsSeen++;
             string resultOutcome = "pending";
+            if (message.State == TxnState.Aborted && message.ResultHash != 0u)
+            {
+                for (int i = clientReflectionPending.Count - 1; i >= 0; i--)
+                {
+                    ClientReflectionPending pendingAborted = clientReflectionPending[i];
+                    if (pendingAborted == null || pendingAborted.request == null) continue;
+                    if (!pendingAborted.request.SameDelivery(message.Request)) continue;
+                    if (pendingAborted.endpoint != null)
+                        pendingAborted.endpoint.ObserveRejection(pendingAborted.request, TxnState.Aborted, message.ResultHash);
+                    NetworkProjectile abortedWorld;
+                    if (remoteProjectiles.TryGetValue(pendingAborted.id, out abortedWorld) && abortedWorld != null)
+                        AbortClientReflectionPrediction(abortedWorld, "host-aborted");
+                    else
+                    {
+                        if (pendingAborted.endpoint != null) pendingAborted.endpoint.Close();
+                        clientReflectionPending.RemoveAt(i);
+                    }
+                    TriggerClientReflectionRejectGrace();
+                    RememberClientReflectionResultTrace(message.ResultHash, "aborted");
+                    return true;
+                }
+                return true;
+            }
             if (message.State != TxnState.Executed || message.ResultHash == 0u)
             {
                 clientReflectionResultRejection = "state=" + message.State;
@@ -1891,6 +2316,7 @@ namespace EtgMultiplayer
                 || !entry.authority.CurrentLease.SameProjectile(request.ExpectedLease))
             {
                 hostReflectionRequestStale++;
+                TrySendHostReflectionAborted(peer, request, message.Invocation, 0xA001u);
                 return false;
             }
             // Same projectile is not the same authority. The version must be the one
@@ -1925,11 +2351,19 @@ namespace EtgMultiplayer
                 || entry.epoch != sessionEpoch || entry.binding != LocalOriginBinding())
             {
                 hostReflectionRequestStale++;
+                TrySendHostReflectionAborted(peer, request, message.Invocation, 0xA002u);
                 return false;
             }
             if (entry.authority.Phase != ProjectileReflectionPhase.Stable)
             {
                 hostReflectionRequestDuplicate++;
+                TrySendHostReflectionAborted(peer, request, message.Invocation, 0xA003u);
+                return false;
+            }
+            if (!ProjectileReflectionAgunimNative.CanExecuteNextPlayerReflection(entry.projectile))
+            {
+                hostReflectionRequestStale++;
+                TrySendHostReflectionAborted(peer, request, message.Invocation, 0xA004u);
                 return false;
             }
             // The invocation must name the requester's own player as the new owner.
@@ -1978,6 +2412,7 @@ namespace EtgMultiplayer
             entry.pendingGrant = null;
             entry.pendingGrantInvocation = null;
             entry.pendingGrantChannel = null;
+            FlushReflectionTransportBatch(peer.handle, 4);
             return true;
         }
 
@@ -2166,16 +2601,23 @@ namespace EtgMultiplayer
             minimumSpeed = 0f;
             if (instance == null) return false;
             Type type = instance.GetType();
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-            FieldInfo ownerField = type.GetField("m_owner", flags);
-            FieldInfo retargetField = type.GetField("retargetReflectedBullet", flags);
-            FieldInfo speedField = type.GetField("minReflectedBulletSpeed", flags);
-            if (ownerField == null || retargetField == null || speedField == null) return false;
-            owner = ownerField.GetValue(instance) as GameActor;
+            ReflectionEntryFieldCache cache;
+            if (!ReflectionEntryFieldsByType.TryGetValue(type, out cache))
+            {
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                cache = new ReflectionEntryFieldCache {
+                    ownerField = type.GetField("m_owner", flags),
+                    retargetField = type.GetField("retargetReflectedBullet", flags),
+                    speedField = type.GetField("minReflectedBulletSpeed", flags)
+                };
+                ReflectionEntryFieldsByType[type] = cache;
+            }
+            if (cache.ownerField == null || cache.retargetField == null || cache.speedField == null) return false;
+            owner = cache.ownerField.GetValue(instance) as GameActor;
             if (owner == null) return false;
-            object value = retargetField.GetValue(instance);
+            object value = cache.retargetField.GetValue(instance);
             retarget = value is bool && (bool)value;
-            value = speedField.GetValue(instance);
+            value = cache.speedField.GetValue(instance);
             minimumSpeed = value is float ? (float)value : 0f;
             return true;
         }
@@ -2234,10 +2676,36 @@ namespace EtgMultiplayer
                     clientReflectionTailSkipped = true;
                     return false;
                 }
-                bool forwarded = projection == ClientReflectionProjection.Live
-                    && ForwardClientReflectionRequest(p, newOwner, retarget, minimumSpeed, scale, damage, spread);
-                if (projection == ClientReflectionProjection.Unavailable) NoteProjectileReflectionLeaseDemand(clientId, p);
-                if (!forwarded) clientReflectionRejected++;
+                NoteRuntimeObservedReflector();
+                NetworkProjectile predState = null;
+                int currentSlashId = 0;
+                if (nativeReflectionCaller != null && nativeReflectionCaller.deferred != null
+                    && nativeReflectionCaller.deferred.method != null
+                    && nativeReflectionCaller.deferred.method.DeclaringType == typeof(Gun)
+                    && nativeReflectionCaller.deferred.method.Name == "HandleHeroSwordSlash"
+                    && nativeReflectionCaller.deferred.arguments != null
+                    && nativeReflectionCaller.deferred.arguments.Length > 3
+                    && nativeReflectionCaller.deferred.arguments[3] is int)
+                {
+                    currentSlashId = (int)nativeReflectionCaller.deferred.arguments[3];
+                }
+                if (clientId != 0u) remoteProjectiles.TryGetValue(clientId, out predState);
+                bool duplicatePredictedSlash = predState != null && predState.reflectionPrediction.Active
+                    && currentSlashId != 0 && predState.reflectionPrediction.PredictedSlashId == currentSlashId;
+                bool forwarded = false;
+                if (!duplicatePredictedSlash)
+                {
+                    forwarded = projection == ClientReflectionProjection.Live
+                        && ForwardClientReflectionRequest(p, newOwner, retarget, minimumSpeed, scale, damage, spread);
+                    if (forwarded && predState != null)
+                        BeginClientReflectionPrediction(predState, p, newOwner, retarget, minimumSpeed, currentSlashId);
+                }
+                if (projection == ClientReflectionProjection.Unavailable)
+                {
+                    NoteProjectileReflectionLeaseDemand(clientId, p);
+                    if (predState != null) TryEnqueueImmediateTier0LeaseQuery(predState);
+                }
+                if (!forwarded && !duplicatePredictedSlash) clientReflectionRejected++;
                 // Nothing of this parent entry may touch a host projection: not
                 // the native body, and not the synchronous tail that follows it
                 // (Owner/Shooter rewrites, ammo, audio, position, rigidbody

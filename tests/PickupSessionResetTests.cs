@@ -40,6 +40,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<Guid, DropReceiptWindow> dropReceiptWindows = new Dictionary<Guid, DropReceiptWindow>();
         private int destroyed;
         private void ClearPedestalViews() { }
+        private void MarkFloorLootSummaryDirty() { }
         private void ClearPickupAcquisitions() { pickupAcquisitions.Clear(); }
         private void ClearWorldLootState() { }
         private void ResetPersonalLootRunHistory() { }

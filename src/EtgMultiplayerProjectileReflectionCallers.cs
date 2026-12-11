@@ -765,6 +765,14 @@ namespace EtgMultiplayer
             if (!__runOriginal || plugin == null || !plugin.sessionStarted
                 || plugin.wireSessionId == Guid.Empty || plugin.sessionEpoch == 0
                 || plugin.LocalOriginBinding() == 0u) return true;
+            // #13: Blasphemy (HeroSwordDoesntBlank == false) destroys bullets rather than reflecting;
+            // exit early so it never enters reflection tracking or queues.
+            if (__originalMethod != null && __originalMethod.DeclaringType == typeof(Gun)
+                && __originalMethod.Name == "HandleHeroSwordSlash")
+            {
+                Gun swordGun = __instance as Gun;
+                if (swordGun != null && !swordGun.HeroSwordDoesntBlank) return true;
+            }
             // The host keeps its execution-permit scope exactly as before. The
             // client opens the same bracket for a different reason: its parent
             // caller is about to run postprocessing around a ReflectBullet that
@@ -949,6 +957,7 @@ namespace EtgMultiplayer
                 && scope.deferred.waiting && !scope.deferred.replayed)
             {
                 if (ReferenceEquals(nativeReflectionCaller, scope)) nativeReflectionCaller = scope.parent;
+                if (IsClient) FlushReflectionTransportBatch(manualPeer, 4);
                 return;
             }
             bool valid = NativeReflectionCallerCurrent(scope) && ReferenceEquals(nativeReflectionCaller, scope);

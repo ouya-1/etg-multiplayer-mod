@@ -255,19 +255,48 @@ namespace EtgMultiplayer
 
         // 全场景扫一遍"房间原型路径上的车"，按房间归成升序表；顺路把 `mineCartHandles` 索引建起来，
         // 后面的每帧对账（归位 / 例外）就只看缓存，不再做任何扫描。
+        private readonly HashSet<RoomHandler> infiniteMinecartRooms = new HashSet<RoomHandler>();
+        private bool infiniteMinecartRoomsScanned;
+
+        private bool RoomHasInfiniteMinecartZone(RoomHandler room)
+        {
+            if (room == null) return false;
+            if (!infiniteMinecartRoomsScanned)
+            {
+                infiniteMinecartRoomsScanned = true;
+                infiniteMinecartRooms.Clear();
+                InfiniteMinecartZone[] zones = UnityEngine.Object.FindObjectsOfType<InfiniteMinecartZone>();
+                if (zones != null)
+                {
+                    for (int i = 0; i < zones.Length; i++)
+                    {
+                        InfiniteMinecartZone zone = zones[i];
+                        if (zone == null) continue;
+                        RoomHandler zoneRoom = zone.transform.position.GetAbsoluteRoom();
+                        if (zoneRoom != null) infiniteMinecartRooms.Add(zoneRoom);
+                    }
+                }
+            }
+            return infiniteMinecartRooms.Contains(room);
+        }
+
         private void ObserveSeatCandidates()
         {
             cartSeatObserved.Clear();
             foreach (MineCartController cart in UnityEngine.Object.FindObjectsOfType<MineCartController>())
             {
                 if (cart == null || !IsMineCartKeyed(cart)) continue;
+                // #1: Deterministic prototype filter only (no runtime occupation/bodySize dependency).
+                if (cart.AlwaysMoving || cart.ForceActive || cart.carriedCargo != null) continue;
+                if (cart.GetComponent<CartTurretController>() != null) continue;
                 PathMover mover = cart.GetComponent<PathMover>();
                 if (mover == null || mover.Path == null) continue;
                 RoomHandler room = cart.transform.position.GetAbsoluteRoom();
-                if (room == null || RoomHasMineCartFactory(room)) continue;
+                if (room == null || RoomHasMineCartFactory(room) || RoomHasInfiniteMinecartZone(room)) continue;
                 if (!IsRoomPrototypePath(room, mover.Path)) continue;
                 int key = MineCartKey(cart);
                 if (key <= 0) continue;
+                FreezeCartIdentity(cart, key, mover.Path);
                 RegisterKeyedCart(cart, key);
                 int roomKey = MineCartRoomKey(room);
                 if (roomKey == 0) continue;
@@ -345,11 +374,6 @@ namespace EtgMultiplayer
                 if (cartSeatRoomExtras.TryGetValue(roomKey, out extras))
                     for (int i = 0; i < extras.Count; i++)
                         if (CachedMineCartHandle(extras[i]) != null) InsertSorted(cartSeatManagedList, extras[i]);
-            }
-            for (int i = 0; i < cartSeatManagedList.Count && i < MineCartSeatPairLimit; i++)
-            {
-                MineCartHandle handle = CachedMineCartHandle(cartSeatManagedList[i]);
-                if (handle != null && handle.cart.specRigidbody != null) cartSeatBodies.Add(handle.cart.specRigidbody);
             }
             int signature = SeatSetSignature();
             if (signature != cartSeatPairsSignature)
@@ -525,71 +549,140 @@ namespace EtgMultiplayer
             mover.Path = baseMover.Path;
             mover.PathStartNode = startNode;
             mover.RoomHandler = room;
+            mover.nodeOffset = baseMover.nodeOffset;
+            mover.IsUsingAlternateTargets = baseMover.IsUsingAlternateTargets;
             mover.PathSpeed = 0f;   // 空车不许自己沿路径跑（`MineCartController.Update` 会把它收停）
             mover.Paused = true;
             cart.AlwaysMoving = false;
             cart.ForceActive = false;
+            cart.IsOnlyPlayerMinecart = true;
+            cartSeatPendingStaticStart.Add(mover.GetInstanceID());
+            int createdKey = MineCartKey(cart);
+            if (createdKey > 0)
+            {
+                FreezeCartIdentity(cart, createdKey, baseMover.Path);
+                RegisterKeyedCart(cart, createdKey);
+            }
             try { room.RegisterInteractable(cart); }
             catch (Exception error) { SeatFailure("RegisterInteractable threw: " + error.Message); }
             return cart;
         }
 
-        // 车-车例外：双向登记（`CanCollideWith` 两边都会查，只登一边就还留一条能撞的路）。
+        // #1: 按 roomKey 分房双向登记车-车例外，解除全局 16 辆截断并杜绝跨房死引用泄漏。
         private void RegisterSeatCollisionExceptions()
         {
-            for (int i = 0; i < cartSeatBodies.Count; i++)
+            foreach (KeyValuePair<int, List<int>> roomEntry in cartSeatNativeKeys)
             {
-                for (int j = i + 1; j < cartSeatBodies.Count; j++)
+                cartSeatBodies.Clear();
+                List<int> natives = roomEntry.Value;
+                for (int i = 0; i < natives.Count; i++)
                 {
-                    SpeculativeRigidbody left = cartSeatBodies[i];
-                    SpeculativeRigidbody right = cartSeatBodies[j];
-                    if (left == null || right == null || left == right) continue;
-                    try
+                    MineCartHandle handle = CachedMineCartHandle(natives[i]);
+                    if (handle != null && handle.cart != null && handle.cart.specRigidbody != null)
+                        cartSeatBodies.Add(handle.cart.specRigidbody);
+                }
+                List<int> extras;
+                if (cartSeatRoomExtras.TryGetValue(roomEntry.Key, out extras))
+                {
+                    for (int i = 0; i < extras.Count; i++)
                     {
-                        left.RegisterSpecificCollisionException(right);
-                        right.RegisterSpecificCollisionException(left);
-                        cartSeatPairRegistrations++;
+                        MineCartHandle handle = CachedMineCartHandle(extras[i]);
+                        if (handle != null && handle.cart != null && handle.cart.specRigidbody != null)
+                            cartSeatBodies.Add(handle.cart.specRigidbody);
                     }
-                    catch (Exception error) { SeatFailure("collision exception threw: " + error.Message); }
+                }
+                for (int i = 0; i < cartSeatBodies.Count; i++)
+                {
+                    for (int j = i + 1; j < cartSeatBodies.Count; j++)
+                    {
+                        SpeculativeRigidbody left = cartSeatBodies[i];
+                        SpeculativeRigidbody right = cartSeatBodies[j];
+                        if (left == null || right == null || left == right) continue;
+                        try
+                        {
+                            left.RegisterSpecificCollisionException(right);
+                            right.RegisterSpecificCollisionException(left);
+                            cartSeatPairRegistrations++;
+                        }
+                        catch (Exception error) { SeatFailure("collision exception threw: " + error.Message); }
+                    }
                 }
             }
+            cartSeatBodies.Clear();
         }
 
         // ------------------------------------------------------------------
-        // 3. 每帧对账：无主车归位
+        // 3. 每帧对账：无主车归位（主机单一权威 + 0.40s 防抖 + 占格筛查）
         // ------------------------------------------------------------------
+        private bool IsAnyPlayerNearCartStart(Vector2 startPos)
+        {
+            const float radiusSq = 4.84f; // 2.2u^2
+            PlayerController local = GameManager.HasInstance && GameManager.Instance != null
+                ? GameManager.Instance.PrimaryPlayer : null;
+            if (local != null)
+            {
+                if (local.IsFalling) return true;
+                if (((Vector2)local.CenterPosition - startPos).sqrMagnitude < radiusSq) return true;
+            }
+            foreach (KeyValuePair<int, Peer> pair in remotePlayers)
+            {
+                Peer peer = pair.Value;
+                if (peer == null || !peer.hasPos) continue;
+                Vector2 peerPos = peer.netPos;
+                if ((peerPos - startPos).sqrMagnitude < radiusSq) return true;
+            }
+            return false;
+        }
+
         private void TickMineCartSeatReconcile()
         {
             if (cartSeatManagedList.Count == 0) return;
+            float now = Time.unscaledTime;
             PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             for (int i = 0; i < cartSeatManagedList.Count; i++)
             {
                 int key = cartSeatManagedList[i];
-                // 有乘员表（有人 / 刚有人）：这辆车归镜像那条链管（驾驶者上报、其余端镜像），本文件不碰。
-                if (cartRiders.ContainsKey(key)) { cartSeatRidden.Add(key); continue; }
-                if (cartSeatRidden.Contains(key)) continue;   // 被骑过的车停在哪就是哪（原生态），不搬
+                if (cartRiders.ContainsKey(key)) { cartSeatRidden.Add(key); cartSeatDriftSince.Remove(key); continue; }
+                if (cartSeatRidden.Contains(key)) continue;
                 MineCartHandle handle = CachedMineCartHandle(key);
                 if (handle == null) continue;
                 MineCartController cart = handle.cart;
                 PathMover mover = handle.mover;
                 if (cart == null || mover == null || mover.Path == null) continue;
                 if (cart.occupation != MineCartController.CartOccupationState.EMPTY) continue;
-                if (cart.AlwaysMoving || cart.ForceActive) continue;   // 自己会走的车不归我们管
+                if (cart.AlwaysMoving || cart.ForceActive || cart.carriedCargo != null) continue;
                 if (player != null && player.currentMineCart == cart) continue;
                 if (mover.RoomHandler == null || mover.Path.nodes == null
                     || mover.PathStartNode < 0 || mover.PathStartNode >= mover.Path.nodes.Count) continue;
-                // 原生 `HandlePushCarts` 的"顶"只改 `PathSpeed`，所以先把这份不动的状态钉住：
-                // `Paused = true` 会让 `PathMover.Update` 把刚体路径速度写成 0。
                 if (!mover.Paused) mover.Paused = true;
+                if (mover.PathSpeed != 0f) mover.PathSpeed = 0f;
+                // #1: Clients never independently WarpToStart(); only the host authorizes empty-cart warps.
+                if (IsClient) continue;
                 Vector2 start = mover.GetPositionOfNode(mover.PathStartNode);
                 if (!IsFinite(start.x) || !IsFinite(start.y)) continue;
                 if (((Vector2)cart.transform.position - start).sqrMagnitude
-                    <= MineCartSeatSettleSlack * MineCartSeatSettleSlack) continue;
-                mover.WarpToStart();   // 原生公开入口（掉坑重生也用这一条）
-                mover.PathSpeed = 0f;
-                mover.Paused = true;
-                MineCartLog("seat-settle", "Mine cart seats: an unridden seat cart drifted off its start node,"
-                    + " warping it back (key=" + key + ")");
+                    <= MineCartSeatSettleSlack * MineCartSeatSettleSlack)
+                {
+                    cartSeatDriftSince.Remove(key);
+                    continue;
+                }
+                float driftAt;
+                if (!cartSeatDriftSince.TryGetValue(key, out driftAt))
+                {
+                    cartSeatDriftSince[key] = now;
+                    continue;
+                }
+                if (now - driftAt < 0.40f) continue;
+                if (IsAnyPlayerNearCartStart(start))
+                {
+                    cartSeatDriftSince[key] = now - 0.15f; // defer 0.25s
+                    continue;
+                }
+                cartSeatDriftSince.Remove(key);
+                StaticWarpCartToStart(mover, cart);
+                RecordAndBroadcastHostEmptyCartState(key, MineCartEmptyModeWarped, start);
+                if (CanMineCartLog("seat-settle"))
+                    MineCartLog("seat-settle", "Mine cart seats: host statically warped drifted seat cart (key=" + key + ")");
             }
         }
 
@@ -639,6 +732,8 @@ namespace EtgMultiplayer
             cartSeatManagedList.Clear();
             cartSeatUsedCells.Clear();
             cartSeatBodies.Clear();
+            infiniteMinecartRooms.Clear();
+            infiniteMinecartRoomsScanned = false;
             cartSeatPairsSignature = 0;
             cartSeatNextPassAt = 0f;
             cartSeatPlayers = 0;

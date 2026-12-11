@@ -36,11 +36,14 @@ namespace EtgMultiplayer
 
         private bool IsChestCarrySourceTerminal(int id)
         {
+            int resolvedId = ResolveChestIdAlias(id);
             EnvironmentState state;
             if (environmentStates.TryGetValue(id, out state)
                 && state.kind == EnvironmentChest && state.lastStatus == EnvironmentChestCarried) return true;
+            if (resolvedId != id && environmentStates.TryGetValue(resolvedId, out state)
+                && state.kind == EnvironmentChest && state.lastStatus == EnvironmentChestCarried) return true;
             foreach (PendingChestCarry pending in pendingChestCarries.Values)
-                if (pending.sourceId == id && pending.sourceAccepted) return true;
+                if ((pending.sourceId == id || pending.sourceId == resolvedId) && pending.sourceAccepted) return true;
             return false;
         }
 
@@ -49,14 +52,28 @@ namespace EtgMultiplayer
             EnvironmentState state;
             if (environmentStates.TryGetValue(id, out state) && state.bossRewardChestInstance != null)
                 return state.bossRewardChestInstance;
-            Chest found = null;
-            foreach (Chest candidate in StaticReferenceManager.AllChests)
+            Chest closest = null;
+            float bestSqr = float.MaxValue;
+            if (StaticReferenceManager.AllChests != null)
             {
-                if (candidate == null || EnvironmentId(EnvironmentChest, candidate) != id) continue;
-                if (found != null) return null;
-                found = candidate;
+                for (int i = 0; i < StaticReferenceManager.AllChests.Count; i++)
+                {
+                    Chest candidate = StaticReferenceManager.AllChests[i];
+                    if (candidate == null || EnvironmentId(EnvironmentChest, candidate) != id) continue;
+                    float sqr = ((Vector2)candidate.transform.position - position).sqrMagnitude;
+                    if (closest == null)
+                    {
+                        closest = candidate;
+                        bestSqr = sqr;
+                    }
+                    else if (sqr <= 2.25f && sqr < bestSqr)
+                    {
+                        closest = candidate;
+                        bestSqr = sqr;
+                    }
+                }
             }
-            return found;
+            return closest;
         }
 
         private static void RetireChestCarrySource(Chest source, ChestTeleporterItem item)

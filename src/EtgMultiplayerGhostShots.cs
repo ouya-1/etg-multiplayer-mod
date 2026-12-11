@@ -97,14 +97,16 @@ namespace EtgMultiplayer
                 && !manager.IsPaused && !CheckpointLocalBlocked && Time.timeScale > 0f
                 && !BackgroundInputGuardActive())
             {
-                BraveInput input = BraveInput.GetInstanceForPlayer(player.PlayerIDX);
+                BraveInput input;
+                if (!TryGetBraveInput(player, out input)) return;
                 if (input.GetButtonUp(GungeonActions.GungeonActionType.Shoot))
                     input.ConsumeButtonUp(GungeonActions.GungeonActionType.Shoot);
                 if (player.SuppressThisClick)
                 {
                     if (input.GetButtonDown(GungeonActions.GungeonActionType.Shoot))
                         input.ConsumeButtonDown(GungeonActions.GungeonActionType.Shoot);
-                    if (!input.ActiveActions.ShootAction.IsPressed) player.SuppressThisClick = false;
+                    if (input.ActiveActions != null && !input.ActiveActions.ShootAction.IsPressed)
+                        player.SuppressThisClick = false;
                 }
                 else if (ghostShotTime >= nextLocalGhostShotAt
                     && (input.GetButtonDown(GungeonActions.GungeonActionType.Shoot)

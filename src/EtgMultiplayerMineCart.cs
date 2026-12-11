@@ -46,6 +46,14 @@ namespace EtgMultiplayer
         private const int MineCartRiderCountOffset = 20;
         private const int MineCartDriverOffset = 21;
         private const int MineCartRiderSlotOffset = 22;
+        // #1: 0x8D 保留区 [26..31]（包长严格保持 40 字节，CompatRevision=396）：
+        // [26]=emptyMode (0=LegacyEmpty, 1=Parked, 2=WarpedToStart), [27]=flags(0), [28..31]=uint32 stateSeq。
+        private const int MineCartEmptyModeOffset = 26;
+        private const int MineCartFlagsOffset = 27;
+        private const int MineCartStateSeqOffset = 28;
+        private const byte MineCartEmptyModeLegacy = 0;
+        private const byte MineCartEmptyModeParked = 1;
+        private const byte MineCartEmptyModeWarped = 2;
         // 本端角色：本进程的本地玩家相对这辆车是什么身份。
         private const int MineCartRoleNone = 0;
         private const int MineCartRoleDriver = 1;     // 原生上车，转向走原生
@@ -84,6 +92,45 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, string> cartWheelClip = new Dictionary<int, string>();
         private readonly Dictionary<int, float> cartWheelFraction = new Dictionary<int, float>();
         private readonly Dictionary<int, int> cartRestateFrame = new Dictionary<int, int>();
+
+        // #1: 冻结身份与初始路径缓存（按 instanceId），防道岔改写 Path 与跨房边界导致 key 漂移
+        private static readonly Dictionary<int, int> cartInstanceInitialKey = new Dictionary<int, int>(64);
+        private static readonly Dictionary<int, SerializedPath> cartInstanceInitialPath = new Dictionary<int, SerializedPath>(64);
+        private readonly HashSet<int> cartSeatPendingStaticStart = new HashSet<int>();
+        private readonly Dictionary<int, float> cartSeatDriftSince = new Dictionary<int, float>(32);
+
+        // #1: 0x8D 单调状态序号与权威空车停泊/归位表 + 3 次补发队列
+        private uint hostCartStateSeq;
+        private readonly Dictionary<int, uint> cartLastStateSeq = new Dictionary<int, uint>(64);
+        private struct EmptyCartAuthState
+        {
+            public byte emptyMode;
+            public Vector2 pose;
+            public uint seq;
+            public int remainingBursts;
+            public float nextBurstAt;
+        }
+        private readonly Dictionary<int, EmptyCartAuthState> cartEmptyAuthoritativeState =
+            new Dictionary<int, EmptyCartAuthState>(64);
+
+        // #1: 司机 + 乘客统一防 1-RTT 旧包回吸抑制窗与翻滚/下车保护窗
+        private int cartPendingLeaveKey;
+        private float cartPendingLeaveUntil;
+        private uint cartPendingLeaveMinSeq;
+        private SerializedPath cartLastEvacuatedPath;
+        private Vector2 cartLastEvacuatedPos;
+        private float cartLastEvacuatedUntil;
+        private bool cartSavedKnockbackValid;
+        private float cartSavedKnockbackMultiplier = 1f;
+
+        private static readonly FieldInfo PathMoverCurrentIndexField =
+            AccessTools.Field(typeof(PathMover), "m_currentIndex");
+        private static readonly FieldInfo PathMoverCurrentDeltaField =
+            AccessTools.Field(typeof(PathMover), "m_currentIndexDelta");
+        private static readonly FieldInfo PathMoverPrevMotionField =
+            AccessTools.Field(typeof(PathMover), "prevMotionVec");
+        private static readonly MethodInfo PathMoverPathToNextNodeMethod =
+            AccessTools.Method(typeof(PathMover), "PathToNextNode");
         // 诊断（只读）：每个 key 上复述**累计**发生过多少次 —— 一次采样就能回答"这辆车到底被复述过没有"。
         private readonly Dictionary<int, int> cartRestateCount = new Dictionary<int, int>();
         // 诊断（只读）：**每具车对象**被复述前缀调用过多少次（按 `GetInstanceID` 计）。
@@ -214,10 +261,295 @@ namespace EtgMultiplayer
             if (lateUpdate != null)
                 harmony.Patch(lateUpdate, prefix: new HarmonyMethod(
                     typeof(EtgMultiplayerPlugin).GetMethod("MineCartLateUpdatePrefix")));
+            MethodInfo cornerReached = AccessTools.Method(typeof(MineCartController), "HandleCornerReached");
+            if (cornerReached != null)
+                harmony.Patch(cornerReached, prefix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("MineCartHandleCornerReachedPrefix")));
+            MethodInfo pathMoverStart = AccessTools.Method(typeof(PathMover), "Start");
+            if (pathMoverStart != null)
+                harmony.Patch(pathMoverStart, postfix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("MineCartPathMoverStartPostfix")));
+            MethodInfo handlePushCarts = AccessTools.Method(typeof(MineCartController), "HandlePushCarts");
+            if (handlePushCarts != null)
+                harmony.Patch(handlePushCarts, prefix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("MineCartHandlePushCartsPrefix")));
+            MethodInfo preCollision = AccessTools.Method(typeof(MineCartController), "HandlePreRigidbodyCollision");
+            if (preCollision != null)
+                harmony.Patch(preCollision, prefix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("MineCartPreCollisionPrefix")));
+            MethodInfo evacuate = AccessTools.Method(typeof(MineCartController), "Evacuate",
+                new Type[] { typeof(bool), typeof(bool) });
+            if (evacuate != null)
+                harmony.Patch(evacuate,
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("MineCartEvacuatePrefix")),
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("MineCartEvacuatePostfix")));
+            MethodInfo pitRespawn = AccessTools.Method(typeof(MineCartController), "HandlePlayerPitRespawn",
+                new Type[] { typeof(PlayerController) });
+            if (pitRespawn != null)
+                harmony.Patch(pitRespawn, postfix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("MineCartPitRespawnPostfix")));
             LogBoth("Mine cart hooks applied" + (interact != null ? "" : " [Interact missing]")
                 + (becomeOccupied != null ? "" : " [BecomeOccupied missing]")
                 + (lateUpdate != null ? "" : " [LateUpdate missing]")
                 + ": a cart carries 4 riders and the earliest rider drives.");
+        }
+
+        private static void FreezeCartIdentity(MineCartController cart, int key, SerializedPath path)
+        {
+            if (cart == null || key <= 0) return;
+            int id = cart.GetInstanceID();
+            if (!cartInstanceInitialKey.ContainsKey(id))
+            {
+                if (cartInstanceInitialKey.Count >= 256) cartInstanceInitialKey.Clear();
+                cartInstanceInitialKey[id] = key;
+            }
+            if (path != null && !cartInstanceInitialPath.ContainsKey(id))
+            {
+                if (cartInstanceInitialPath.Count >= 256) cartInstanceInitialPath.Clear();
+                cartInstanceInitialPath[id] = path;
+            }
+        }
+
+        private static SerializedPath GetInitialCartPath(MineCartController cart)
+        {
+            if (cart == null) return null;
+            SerializedPath cached;
+            if (cartInstanceInitialPath.TryGetValue(cart.GetInstanceID(), out cached) && cached != null)
+                return cached;
+            PathMover mover = cart.GetComponent<PathMover>();
+            if (mover != null && mover.Path != null)
+            {
+                if (cartInstanceInitialPath.Count >= 256) cartInstanceInitialPath.Clear();
+                cartInstanceInitialPath[cart.GetInstanceID()] = mover.Path;
+                return mover.Path;
+            }
+            return null;
+        }
+
+        private bool IsManagedSeatCart(MineCartController cart)
+        {
+            if (cart == null || cart.AlwaysMoving || cart.ForceActive || cart.carriedCargo != null) return false;
+            if (cart.GetComponent<CartTurretController>() != null) return false;
+            int key = MineCartKey(cart);
+            if (key <= 0) return false;
+            return cartSeatManagedList.Contains(key);
+        }
+
+        private void StaticWarpCartToStart(PathMover mover, MineCartController cart)
+        {
+            if (mover == null || cart == null || mover.Path == null || mover.Path.nodes == null
+                || mover.PathStartNode < 0 || mover.PathStartNode >= mover.Path.nodes.Count) return;
+            try
+            {
+                if (PathMoverCurrentIndexField != null) PathMoverCurrentIndexField.SetValue(mover, mover.PathStartNode);
+                if (PathMoverCurrentDeltaField != null) PathMoverCurrentDeltaField.SetValue(mover, 1);
+                if (PathMoverPrevMotionField != null) PathMoverPrevMotionField.SetValue(mover, Vector2.zero);
+                Vector2 start = mover.GetPositionOfNode(mover.PathStartNode);
+                if (IsFinite(start.x) && IsFinite(start.y))
+                    cart.transform.position = new Vector3(start.x, start.y, cart.transform.position.z);
+                if (cart.specRigidbody != null)
+                {
+                    cart.specRigidbody.Velocity = Vector2.zero;
+                    cart.specRigidbody.Reinitialize();
+                }
+                if (PathMoverPathToNextNodeMethod != null) PathMoverPathToNextNodeMethod.Invoke(mover, null);
+                mover.PathSpeed = 0f;
+                mover.Paused = true;
+                if (cart.specRigidbody != null) cart.specRigidbody.Velocity = Vector2.zero;
+                // Register short temporary collision exception for any player overlapping the warp target.
+                PlayerController local = GameManager.HasInstance && GameManager.Instance != null
+                    ? GameManager.Instance.PrimaryPlayer : null;
+                if (local != null && local.specRigidbody != null && cart.specRigidbody != null
+                    && ((Vector2)local.CenterPosition - (Vector2)cart.transform.position).sqrMagnitude <= 4.0f)
+                {
+                    local.specRigidbody.RegisterTemporaryCollisionException(cart.specRigidbody, 0.05f, null);
+                    cart.specRigidbody.RegisterTemporaryCollisionException(local.specRigidbody, 0.05f, null);
+                }
+            }
+            catch (Exception) { }
+        }
+
+        public static bool MineCartHandleCornerReachedPrefix(MineCartController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
+            if (__instance.occupation == MineCartController.CartOccupationState.EMPTY
+                && !__instance.ForceActive && !__instance.AlwaysMoving && __instance.carriedCargo == null)
+            {
+                PathMover mover = __instance.GetComponent<PathMover>();
+                if (mover != null && mover.Paused && plugin.IsManagedSeatCart(__instance))
+                    return false;
+            }
+            return true;
+        }
+
+        public static void MineCartPathMoverStartPostfix(PathMover __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return;
+            if (!plugin.cartSeatPendingStaticStart.Remove(__instance.GetInstanceID())) return;
+            MineCartController cart = __instance.GetComponent<MineCartController>();
+            if (cart == null || cart.AlwaysMoving || cart.ForceActive || cart.carriedCargo != null) return;
+            __instance.CancelInvoke("PathToNextNode");
+            __instance.PathSpeed = 0f;
+            __instance.Paused = true;
+            if (cart.specRigidbody != null) cart.specRigidbody.Velocity = Vector2.zero;
+        }
+
+        public static bool MineCartHandlePushCartsPrefix(MineCartController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
+            // Only suppress HandlePushCarts for seat-managed carts; cargo/turret/factory carts stay native.
+            if (plugin.IsManagedSeatCart(__instance)) return false;
+            return true;
+        }
+
+        public static bool MineCartPreCollisionPrefix(MineCartController __instance,
+            SpeculativeRigidbody myRigidbody, PixelCollider myPixelCollider,
+            SpeculativeRigidbody otherRigidbody, PixelCollider otherPixelCollider)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null || otherRigidbody == null) return true;
+            PlayerController player = otherRigidbody.gameActor as PlayerController;
+            if (player == null) return true;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.PrimaryPlayer != player) return true;
+            bool rollOrNonRollFly = player.IsDodgeRolling || (player.IsFlying && !player.CanDodgeRollWhileFlying);
+            if (!rollOrNonRollFly) return true;
+            if (!IsMineCartKeyed(__instance)) return true;
+
+            int key = MineCartKey(__instance);
+            float now = Time.unscaledTime;
+            bool occupiedByOther = __instance.occupation == MineCartController.CartOccupationState.ENEMY
+                || __instance.occupation == MineCartController.CartOccupationState.CARGO
+                || __instance.carriedCargo != null;
+            List<int> riders;
+            bool isFull = plugin.cartRiders.TryGetValue(key, out riders) && riders.Count >= MineCartCapacity;
+            bool hasPendingBoard = plugin.pendingCartRequest != null && plugin.pendingCartRequestOp == MineCartOpBoard;
+            bool withinTakeoffDebounce = (plugin.cartLastEvacuatedUntil - 0.25f) > 0f
+                && now - (plugin.cartLastEvacuatedUntil - 0.25f) < 0.05f;
+            if (occupiedByOther || isFull || hasPendingBoard || withinTakeoffDebounce)
+            {
+                PhysicsEngine.SkipCollision = true;
+                return false;
+            }
+            SerializedPath thisPath = GetInitialCartPath(__instance);
+            bool samePath = thisPath != null && plugin.cartLastEvacuatedPath != null
+                && ReferenceEquals(thisPath, plugin.cartLastEvacuatedPath);
+            if (samePath && (now < plugin.cartLastEvacuatedUntil
+                || ((Vector2)player.CenterPosition - plugin.cartLastEvacuatedPos).sqrMagnitude < 3.24f))
+            {
+                PhysicsEngine.SkipCollision = true;
+                return false;
+            }
+            // Cross-track jump or eligible board: do NOT call ForceStopDodgeRoll() before async confirmation;
+            // initiate atomic board request and let player keep roll invulnerability until seated.
+            if (player.currentMineCart != __instance && plugin.LocalCartKey() != key)
+            {
+                plugin.TryLocalCartBecomeOccupied(__instance, player);
+                PhysicsEngine.SkipCollision = true;
+                return false;
+            }
+            return true;
+        }
+
+        public static void MineCartEvacuatePrefix(MineCartController __instance, ref bool doRoll, bool isPitfalling,
+            out PlayerController __state)
+        {
+            __state = null;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController player = gm != null ? gm.PrimaryPlayer : null;
+            if (player == null || player.currentMineCart != __instance) return;
+            __state = player;
+            // #1: Static disembark (doRoll == false) over pure abyss with no safe land within 2.0u:
+            // avoid dropping into pit with FallingProhibited=false; keep safe roll direction.
+            if (!doRoll && !isPitfalling && !player.IsInputOverridden && !player.IsFalling
+                && GameManager.Instance.Dungeon != null && GameManager.Instance.Dungeon.data != null)
+            {
+                IntVector2 centerCell = player.CenterPosition.ToIntVector2(VectorConversions.Floor);
+                DungeonData data = GameManager.Instance.Dungeon.data;
+                bool hasSafeLand = false;
+                for (int dx = -2; dx <= 2 && !hasSafeLand; dx++)
+                {
+                    for (int dy = -2; dy <= 2; dy++)
+                    {
+                        IntVector2 c = new IntVector2(centerCell.x + dx, centerCell.y + dy);
+                        if (data.CheckInBoundsAndValid(c) && data[c] != null && data[c].type == CellType.FLOOR)
+                        {
+                            hasSafeLand = true;
+                            break;
+                        }
+                    }
+                }
+                if (!hasSafeLand) doRoll = true;
+            }
+        }
+
+        public static void MineCartEvacuatePostfix(MineCartController __instance, bool doRoll, PlayerController __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            PlayerController player = __state;
+            if (plugin == null || !plugin.sessionStarted || __instance == null || player == null) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.PrimaryPlayer != player) return;
+            float now = Time.unscaledTime;
+            SerializedPath evacuatedPath = GetInitialCartPath(__instance);
+            plugin.cartLastEvacuatedPath = evacuatedPath;
+            plugin.cartLastEvacuatedPos = player.CenterPosition;
+            plugin.cartLastEvacuatedUntil = now + 0.25f;
+            if (player.specRigidbody == null) return;
+            Vector2 pPos = player.CenterPosition;
+            foreach (KeyValuePair<int, MineCartHandle> pair in plugin.mineCartHandles)
+            {
+                MineCartHandle handle = pair.Value;
+                if (handle == null || handle.cart == null || handle.cart == __instance
+                    || handle.cart.specRigidbody == null) continue;
+                float distSq = ((Vector2)handle.cart.transform.position - pPos).sqrMagnitude;
+                if (doRoll)
+                {
+                    SerializedPath otherPath = GetInitialCartPath(handle.cart);
+                    bool sameTrack = evacuatedPath != null && otherPath != null
+                        && ReferenceEquals(evacuatedPath, otherPath);
+                    if (sameTrack && distSq <= 16.0f)
+                    {
+                        player.specRigidbody.RegisterTemporaryCollisionException(handle.cart.specRigidbody, 0.25f, null);
+                        handle.cart.specRigidbody.RegisterTemporaryCollisionException(player.specRigidbody, 0.25f, null);
+                    }
+                    else if (!sameTrack && distSq <= 1.25f)
+                    {
+                        player.specRigidbody.RegisterTemporaryCollisionException(handle.cart.specRigidbody, 0.05f, null);
+                        handle.cart.specRigidbody.RegisterTemporaryCollisionException(player.specRigidbody, 0.05f, null);
+                    }
+                }
+                else if (distSq <= 6.25f)
+                {
+                    player.specRigidbody.RegisterTemporaryCollisionException(handle.cart.specRigidbody, 0.25f, null);
+                    handle.cart.specRigidbody.RegisterTemporaryCollisionException(player.specRigidbody, 0.25f, null);
+                }
+            }
+        }
+
+        public static void MineCartPitRespawnPostfix(MineCartController __instance, PlayerController obj)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            PlayerController player = obj;
+            if (plugin == null || !plugin.sessionStarted || player == null || player.specRigidbody == null) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.PrimaryPlayer != player) return;
+            Vector2 pPos = player.CenterPosition;
+            foreach (KeyValuePair<int, MineCartHandle> pair in plugin.mineCartHandles)
+            {
+                MineCartHandle handle = pair.Value;
+                if (handle == null || handle.cart == null || handle.cart.specRigidbody == null) continue;
+                if (((Vector2)handle.cart.transform.position - pPos).sqrMagnitude <= 2.25f)
+                {
+                    player.specRigidbody.RegisterTemporaryCollisionException(handle.cart.specRigidbody, 0.14f, null);
+                    handle.cart.specRigidbody.RegisterTemporaryCollisionException(player.specRigidbody, 0.14f, null);
+                }
+            }
         }
 
         public static bool MineCartBecomeOccupiedPrefix(MineCartController __instance, PlayerController player)
@@ -293,6 +625,10 @@ namespace EtgMultiplayer
         private static int MineCartKey(MineCartController cart)
         {
             if (cart == null || cart.transform == null) return 0;
+            int instanceId = cart.GetInstanceID();
+            int frozenKey;
+            if (cartInstanceInitialKey.TryGetValue(instanceId, out frozenKey) && frozenKey > 0)
+                return frozenKey;
             RoomHandler room = cart.transform.position.GetAbsoluteRoom();
             IntVector2 origin = room != null ? room.area.basePosition : IntVector2.Zero;
             IntVector2 cell = IntVector2.Zero;
@@ -317,7 +653,10 @@ namespace EtgMultiplayer
                 hash = (hash ^ (uint)origin.y) * 16777619u;
                 hash = (hash ^ (uint)cell.x) * 16777619u;
                 hash = (hash ^ (uint)cell.y) * 16777619u;
-                return (int)(hash & 0x7fffffff);
+                int computed = (int)(hash & 0x7fffffff);
+                if (identified && computed > 0)
+                    FreezeCartIdentity(cart, computed, mover != null ? mover.Path : null);
+                return computed;
             }
         }
 
@@ -372,14 +711,18 @@ namespace EtgMultiplayer
             foreach (MineCartController cart in HiddenFloorCandidates<MineCartController>())
             {
                 if (cart == null || !cart.gameObject.activeInHierarchy) continue;
+                if (IsMineCartKeyed(cart))
+                {
+                    int cartKey = MineCartKey(cart);
+                    if (cartKey > 0) RegisterKeyedCart(cart, cartKey);
+                    // #1: Never misbind a cart that already holds a different valid MineCartKey via 1u fallback.
+                    continue;
+                }
                 if (finitePosition)
                 {
                     float distance = ((Vector2)cart.transform.position - position).sqrMagnitude;
                     if (distance <= best) { best = distance; nearest = cart; }
                 }
-                if (!IsMineCartKeyed(cart)) continue;
-                int cartKey = MineCartKey(cart);
-                if (cartKey > 0) RegisterKeyedCart(cart, cartKey);
             }
             if (mineCartHandles.TryGetValue(key, out handle) && handle.cart != null)
             {
@@ -406,14 +749,20 @@ namespace EtgMultiplayer
             return fallback;
         }
 
-        private void MineCartLog(string channel, string message)
+        private bool CanMineCartLog(string channel)
         {
             float last;
             if (mineCartLogLast.TryGetValue(channel, out last) && Time.unscaledTime - last < 1f)
             {
                 mineCartLogSuppressed++;
-                return;
+                return false;
             }
+            return true;
+        }
+
+        private void MineCartLog(string channel, string message)
+        {
+            if (!CanMineCartLog(channel)) return;
             mineCartLogLast[channel] = Time.unscaledTime;
             LogBoth(message + (mineCartLogSuppressed > 0 ? " (+" + mineCartLogSuppressed + " suppressed)" : ""));
             mineCartLogSuppressed = 0;
@@ -553,6 +902,10 @@ namespace EtgMultiplayer
 
         private void SendOrApplyCartBoard(MineCartController cart, int key, PlayerController player)
         {
+            // #1: Active board clears evacuate protection and leave suppression windows immediately.
+            cartLastEvacuatedUntil = 0f;
+            cartPendingLeaveKey = 0;
+            cartPendingLeaveUntil = 0f;
             Vector2 cartPosition = cart.transform.position;
             Vector2 playerPosition = player.CenterPosition;
             cartBoardRequests++;
@@ -571,6 +924,11 @@ namespace EtgMultiplayer
             cartLeaveRequests++;
             if (IsClient)
             {
+                uint lastSeq;
+                cartLastStateSeq.TryGetValue(key, out lastSeq);
+                cartPendingLeaveKey = key;
+                cartPendingLeaveUntil = Time.unscaledTime + 1.5f;
+                cartPendingLeaveMinSeq = lastSeq;
                 Vector2 cartPosition = cart != null ? (Vector2)cart.transform.position : Vector2.zero;
                 SendCartRequest(MineCartOpLeave, key, cartPosition, Vector2.zero);
                 return;
@@ -639,7 +997,8 @@ namespace EtgMultiplayer
                 MineCartLog("full", "Mine cart: board refused, cart is full key=" + key);
                 return;
             }
-            if (IsRiderAnywhere(slot)) { cartBoardRejects++; return; }
+            int existingCartKey = FindCartKeyForSlot(slot);
+            if (existingCartKey == key) return;
             MineCartHandle handle = FindMineCartHandle(key, cartPosition);
             if (handle == null) { cartBoardRejects++; return; }
             MineCartController cart = handle.cart;
@@ -663,6 +1022,10 @@ namespace EtgMultiplayer
                     + " slot=" + slot);
                 return;
             }
+            // #1: Atomic cart swap when player jumps/boards from oldKey to newKey.
+            if (existingCartKey > 0 && existingCartKey != key)
+                ApplyCartLeave(slot, existingCartKey);
+            cartEmptyAuthoritativeState.Remove(key);
             AddCartRider(key, slot);
             SetCartAuthoritativePose(key, cart.transform.position, false);
             cartBoardsApplied++;
@@ -677,9 +1040,12 @@ namespace EtgMultiplayer
             if (!cartRiders.TryGetValue(key, out riders) || !riders.Remove(slot)) return;
             if (riders.Count == 0)
             {
-                // 空表：先广播一条"清空"再忘记这个 key —— 否则客户端镜像里还留着这辆车，
-                // 乘员会一直钉在一辆已经不存在的车上。
-                SendCartEmptyState(key);
+                // 空表：先记录权威停泊坐标并广播一条"清空"再忘记这个 key。
+                Vector2 parkedPose;
+                if (cartAuthoritativePose.TryGetValue(key, out parkedPose) && IsFinite(parkedPose.x) && IsFinite(parkedPose.y))
+                    RecordAndBroadcastHostEmptyCartState(key, MineCartEmptyModeParked, parkedPose);
+                else
+                    SendCartEmptyState(key, MineCartEmptyModeLegacy, Vector2.zero, NextHostCartStateSeq());
                 ForgetCart(key);
                 return;
             }
@@ -698,8 +1064,92 @@ namespace EtgMultiplayer
         {
             if (IsClient) return;
             List<int> riders;
-            if (!cartRiders.TryGetValue(key, out riders) || riders.Count == 0) SendCartEmptyState(key);
+            if (!cartRiders.TryGetValue(key, out riders) || riders.Count == 0)
+                SendCartEmptyState(key, MineCartEmptyModeLegacy, Vector2.zero, NextHostCartStateSeq());
             else SendCartState(key, true);
+        }
+
+        private uint NextHostCartStateSeq()
+        {
+            hostCartStateSeq++;
+            if (hostCartStateSeq == 0u) hostCartStateSeq = 1u;
+            return hostCartStateSeq;
+        }
+
+        private int FindCartKeyForSlot(int slot)
+        {
+            foreach (KeyValuePair<int, List<int>> pair in cartRiders)
+                if (pair.Value != null && pair.Value.Contains(slot)) return pair.Key;
+            return 0;
+        }
+
+        private void RecordAndBroadcastHostEmptyCartState(int key, byte emptyMode, Vector2 pose)
+        {
+            if (IsClient || !sessionStarted || key <= 0) return;
+            uint seq = NextHostCartStateSeq();
+            EmptyCartAuthState state = new EmptyCartAuthState();
+            state.emptyMode = emptyMode;
+            state.pose = pose;
+            state.seq = seq;
+            state.remainingBursts = 2; // immediate + 0.15s + 0.35s
+            state.nextBurstAt = Time.unscaledTime + 0.15f;
+            if (cartEmptyAuthoritativeState.Count >= MineCartKeyLimit && !cartEmptyAuthoritativeState.ContainsKey(key))
+                cartEmptyAuthoritativeState.Clear();
+            cartEmptyAuthoritativeState[key] = state;
+            SendCartEmptyState(key, emptyMode, pose, seq);
+        }
+
+        private void TickHostEmptyCartBursts()
+        {
+            if (IsClient || !sessionStarted || cartEmptyAuthoritativeState.Count == 0) return;
+            float now = Time.unscaledTime;
+            cartKeyScratch.Clear();
+            foreach (KeyValuePair<int, EmptyCartAuthState> pair in cartEmptyAuthoritativeState)
+                if (pair.Value.remainingBursts > 0 && now >= pair.Value.nextBurstAt)
+                    cartKeyScratch.Add(pair.Key);
+            for (int i = 0; i < cartKeyScratch.Count; i++)
+            {
+                int key = cartKeyScratch[i];
+                if (cartRiders.ContainsKey(key)) { cartEmptyAuthoritativeState.Remove(key); continue; }
+                EmptyCartAuthState st;
+                if (!cartEmptyAuthoritativeState.TryGetValue(key, out st) || st.remainingBursts <= 0) continue;
+                SendCartEmptyState(key, st.emptyMode, st.pose, st.seq);
+                st.remainingBursts--;
+                st.nextBurstAt = now + 0.20f;
+                cartEmptyAuthoritativeState[key] = st;
+            }
+        }
+
+        private void CleanupSlotFromAllMineCarts(int slot)
+        {
+            if (IsClient || slot <= 0 || cartRiders.Count == 0) return;
+            cartKeyScratch.Clear();
+            foreach (KeyValuePair<int, List<int>> pair in cartRiders)
+                if (pair.Value != null && pair.Value.Contains(slot)) cartKeyScratch.Add(pair.Key);
+            for (int i = 0; i < cartKeyScratch.Count; i++)
+                ApplyCartLeave(slot, cartKeyScratch[i]);
+        }
+
+        private void ReplayMineCartBaselineTo(PeerHandle target)
+        {
+            if (IsClient || !sessionStarted) return;
+            foreach (KeyValuePair<int, List<int>> pair in cartRiders)
+            {
+                List<int> riders = pair.Value;
+                if (riders == null || riders.Count == 0) continue;
+                Vector2 pose;
+                if (!cartAuthoritativePose.TryGetValue(pair.Key, out pose)) continue;
+                int driver;
+                if (!cartDrivers.TryGetValue(pair.Key, out driver)) driver = MineCartNoDriver;
+                byte[] packet = BuildCartStatePacket(pair.Key, riders, driver, pose, NextHostCartStateSeq());
+                SendWorldPacket(packet, target);
+            }
+            foreach (KeyValuePair<int, EmptyCartAuthState> pair in cartEmptyAuthoritativeState)
+            {
+                if (cartRiders.ContainsKey(pair.Key)) continue;
+                byte[] packet = BuildCartEmptyStatePacket(pair.Key, pair.Value.emptyMode, pair.Value.pose, pair.Value.seq);
+                SendWorldPacket(packet, target);
+            }
         }
 
         private void SendCartState(int key, bool force)
@@ -717,6 +1167,13 @@ namespace EtgMultiplayer
             cartStateSentAt[key] = now;
             int driver;
             if (!cartDrivers.TryGetValue(key, out driver)) driver = MineCartNoDriver;
+            byte[] packet = BuildCartStatePacket(key, riders, driver, pose, NextHostCartStateSeq());
+            BroadcastWorldPacket(packet);
+            cartStatesSent++;
+        }
+
+        private byte[] BuildCartStatePacket(int key, List<int> riders, int driver, Vector2 pose, uint stateSeq)
+        {
             byte[] packet = new byte[MineCartPacketSize];
             Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
             packet[4] = MsgMineCartState;
@@ -730,13 +1187,14 @@ namespace EtgMultiplayer
             packet[MineCartDriverOffset] = (byte)driver;
             for (int i = 0; i < riders.Count && i < MineCartCapacity; i++)
                 packet[MineCartRiderSlotOffset + i] = (byte)riders[i];
-            BroadcastWorldPacket(packet);
-            cartStatesSent++;
+            packet[MineCartEmptyModeOffset] = MineCartEmptyModeLegacy;
+            packet[MineCartFlagsOffset] = 0;
+            Array.Copy(BitConverter.GetBytes(stateSeq), 0, packet, MineCartStateSeqOffset, 4);
+            return packet;
         }
 
-        private void SendCartEmptyState(int key)
+        private byte[] BuildCartEmptyStatePacket(int key, byte emptyMode, Vector2 pose, uint stateSeq)
         {
-            if (IsClient || !sessionStarted) return;
             byte[] packet = new byte[MineCartPacketSize];
             Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
             packet[4] = MsgMineCartState;
@@ -744,8 +1202,23 @@ namespace EtgMultiplayer
             packet[6] = MineCartKindState;
             packet[7] = ProtocolRevision;
             Array.Copy(BitConverter.GetBytes(key), 0, packet, MineCartKeyOffset, 4);
+            if (emptyMode == MineCartEmptyModeParked || emptyMode == MineCartEmptyModeWarped)
+            {
+                Array.Copy(BitConverter.GetBytes(pose.x), 0, packet, MineCartCartPosOffset, 4);
+                Array.Copy(BitConverter.GetBytes(pose.y), 0, packet, MineCartCartPosOffset + 4, 4);
+            }
             packet[MineCartRiderCountOffset] = 0;
             packet[MineCartDriverOffset] = MineCartNoDriver;
+            packet[MineCartEmptyModeOffset] = emptyMode;
+            packet[MineCartFlagsOffset] = 0;
+            Array.Copy(BitConverter.GetBytes(stateSeq), 0, packet, MineCartStateSeqOffset, 4);
+            return packet;
+        }
+
+        private void SendCartEmptyState(int key, byte emptyMode, Vector2 pose, uint stateSeq)
+        {
+            if (IsClient || !sessionStarted) return;
+            byte[] packet = BuildCartEmptyStatePacket(key, emptyMode, pose, stateSeq);
             BroadcastWorldPacket(packet);
             cartStatesSent++;
         }
@@ -809,7 +1282,7 @@ namespace EtgMultiplayer
             // 那边的乘员会一直钉在一辆已经没人的车上（最多钉到镜像过期）。
             if (riders.Count == 0)
             {
-                SendCartEmptyState(key);
+                SendCartEmptyState(key, MineCartEmptyModeLegacy, Vector2.zero, NextHostCartStateSeq());
                 ForgetCart(key);
             }
         }
@@ -851,10 +1324,13 @@ namespace EtgMultiplayer
                     // 驾驶者在别的进程时，下一份上报会立刻覆盖它。
                     SetCartAuthoritativePose(key, handle.cart.transform.position, false);
                 }
-                if (handle != null) ValidateCartRiders(key, handle.cart);
+                // #1: ValidateCartRiders runs even when handle == null (sleeping room) so offline/downed
+                // slots are evicted instead of permanently locking a cart.
+                ValidateCartRiders(key, handle != null ? handle.cart : null);
                 if (!cartRiders.ContainsKey(key)) continue;   // 校验把最后一位也清掉了
                 SendCartState(key, false);
             }
+            TickHostEmptyCartBursts();
         }
 
         // ------------------------------------------------------------------
@@ -866,6 +1342,17 @@ namespace EtgMultiplayer
                 || packet[6] != MineCartKindState) return;
             int key = BitConverter.ToInt32(packet, MineCartKeyOffset);
             if (key <= 0) return;
+            byte emptyMode = packet[MineCartEmptyModeOffset];
+            uint stateSeq = BitConverter.ToUInt32(packet, MineCartStateSeqOffset);
+            if (stateSeq != 0u)
+            {
+                uint lastSeq;
+                if (cartLastStateSeq.TryGetValue(key, out lastSeq) && unchecked((int)(stateSeq - lastSeq)) <= 0)
+                    return;
+                if (cartLastStateSeq.Count >= MineCartKeyLimit && !cartLastStateSeq.ContainsKey(key))
+                    cartLastStateSeq.Clear();
+                cartLastStateSeq[key] = stateSeq;
+            }
             byte count = packet[MineCartRiderCountOffset];
             byte driver = packet[MineCartDriverOffset];
             if (count > MineCartCapacity || (driver != MineCartNoDriver && driver > MaxPeers))
@@ -876,7 +1363,46 @@ namespace EtgMultiplayer
             if (count == 0)
             {
                 cartStatesReceived++;
+                if (cartPendingLeaveKey == key && (stateSeq == 0u || unchecked((int)(stateSeq - cartPendingLeaveMinSeq)) > 0))
+                {
+                    cartPendingLeaveKey = 0;
+                    cartPendingLeaveUntil = 0f;
+                }
                 ForgetCart(key);
+                if (emptyMode == MineCartEmptyModeParked || emptyMode == MineCartEmptyModeWarped)
+                {
+                    Vector2 emptyPose = new Vector2(BitConverter.ToSingle(packet, MineCartCartPosOffset),
+                        BitConverter.ToSingle(packet, MineCartCartPosOffset + 4));
+                    if (IsFinite(emptyPose.x) && IsFinite(emptyPose.y))
+                    {
+                        MineCartHandle emptyHandle = FindMineCartHandle(key, emptyPose);
+                        if (emptyHandle != null && emptyHandle.cart != null && emptyHandle.mover != null)
+                        {
+                            if (emptyMode == MineCartEmptyModeWarped)
+                                StaticWarpCartToStart(emptyHandle.mover, emptyHandle.cart);
+                            else
+                            {
+                                emptyHandle.mover.PathSpeed = 0f;
+                                emptyHandle.mover.Paused = true;
+                                emptyHandle.cart.transform.position = new Vector3(emptyPose.x, emptyPose.y,
+                                    emptyHandle.cart.transform.position.z);
+                                if (emptyHandle.cart.specRigidbody != null)
+                                {
+                                    emptyHandle.cart.specRigidbody.Velocity = Vector2.zero;
+                                    emptyHandle.cart.specRigidbody.Reinitialize();
+                                }
+                            }
+                            PlayerController local = GameManager.HasInstance && GameManager.Instance != null
+                                ? GameManager.Instance.PrimaryPlayer : null;
+                            if (local != null && local.specRigidbody != null && emptyHandle.cart.specRigidbody != null
+                                && ((Vector2)local.CenterPosition - emptyPose).sqrMagnitude <= 6.25f)
+                            {
+                                local.specRigidbody.RegisterTemporaryCollisionException(emptyHandle.cart.specRigidbody, 0.25f, null);
+                                emptyHandle.cart.specRigidbody.RegisterTemporaryCollisionException(local.specRigidbody, 0.25f, null);
+                            }
+                        }
+                    }
+                }
                 return;
             }
             cartRidersScratch.Clear();
@@ -891,6 +1417,22 @@ namespace EtgMultiplayer
                 BitConverter.ToSingle(packet, MineCartCartPosOffset + 4));
             if (!IsFinite(pose.x) || !IsFinite(pose.y)) { cartStateRejects++; return; }
             cartStatesReceived++;
+            if (cartPendingLeaveKey == key)
+            {
+                bool containsLocal = cartRidersScratch.Contains(LocalCartSlot);
+                if (stateSeq != 0u && unchecked((int)(stateSeq - cartPendingLeaveMinSeq)) > 0 && !containsLocal)
+                {
+                    cartPendingLeaveKey = 0;
+                    cartPendingLeaveUntil = 0f;
+                }
+                else if (containsLocal && Time.unscaledTime < cartPendingLeaveUntil)
+                {
+                    // Suppress 1-RTT in-flight host state from re-inserting local slot while leave is pending.
+                    cartRidersScratch.Remove(LocalCartSlot);
+                    if (driver == LocalCartSlot)
+                        driver = (byte)(cartRidersScratch.Count > 0 ? cartRidersScratch[0] : MineCartNoDriver);
+                }
+            }
             ApplyCartTable(key, cartRidersScratch, driver, pose);
         }
 
@@ -1366,6 +1908,9 @@ namespace EtgMultiplayer
             }
             if (!cartLocalDriverNative)
             {
+                // #1: Suppress driver 1-RTT snapback during pending leave window.
+                if (cartPendingLeaveKey == key && Time.unscaledTime < cartPendingLeaveUntil)
+                    return;
                 // 只有活着的身体才上原生车：倒地的那一位归倒地那条链管，别把尸体装进 rider 槽。
                 if (alive && player.currentMineCart == null
                     && cart.occupation != MineCartController.CartOccupationState.ENEMY
@@ -1419,6 +1964,11 @@ namespace EtgMultiplayer
             cartLocalRole = MineCartRolePassenger;
             cartLocalRoleCart = cart;
             cartLocalDriverNative = false;
+            if (player.knockbackDoer != null && !cartSavedKnockbackValid)
+            {
+                cartSavedKnockbackMultiplier = player.knockbackDoer.weight;
+                cartSavedKnockbackValid = true;
+            }
             if (player.specRigidbody != null && cart.specRigidbody != null)
             {
                 try
@@ -1438,6 +1988,8 @@ namespace EtgMultiplayer
         // 并且沿用原生的 1/16 单位死区，避免每帧抖动。
         private void PinLocalPlayerToCart(PlayerController player, MineCartHandle handle, int slot)
         {
+            if (handle != null && cartPendingLeaveKey == handle.key && Time.unscaledTime < cartPendingLeaveUntil)
+                return;
             Transform seat = handle.seat;
             if (seat == null || player.specRigidbody == null) { cartUnresolved++; return; }
             Vector2 anchor = (Vector2)seat.position + MineCartPassengerOffset(slot);
@@ -1470,12 +2022,16 @@ namespace EtgMultiplayer
                     {
                         player.specRigidbody.DeregisterSpecificCollisionException(cart.specRigidbody);
                         cart.specRigidbody.DeregisterSpecificCollisionException(player.specRigidbody);
-                        OnTeleportedObstacleReinitialized(cart.specRigidbody);
+                        player.specRigidbody.RegisterTemporaryCollisionException(cart.specRigidbody, 0.25f, null);
+                        cart.specRigidbody.RegisterTemporaryCollisionException(player.specRigidbody, 0.25f, null);
                     }
                     catch (Exception) { }
                 }
                 if (player != null)
                 {
+                    if (cartSavedKnockbackValid && player.knockbackDoer != null)
+                        player.knockbackDoer.weight = cartSavedKnockbackMultiplier;
+                    cartSavedKnockbackValid = false;
                     // 只在人还站着时还输入：倒下的那一位的输入状态归倒地那条链管，
                     // 这里恢复 AllInput 会让人倒着还能走。
                     if (alive) player.CurrentInputState = PlayerInputState.AllInput;
@@ -1570,6 +2126,18 @@ namespace EtgMultiplayer
             pendingCartRequestFirstSentAt = 0f;
             pendingCartRequestNextRetryAt = 0f;
             mineCartLogLast.Clear();
+            cartInstanceInitialKey.Clear();
+            cartInstanceInitialPath.Clear();
+            cartSeatPendingStaticStart.Clear();
+            cartSeatDriftSince.Clear();
+            cartLastStateSeq.Clear();
+            cartEmptyAuthoritativeState.Clear();
+            cartPendingLeaveKey = 0;
+            cartPendingLeaveUntil = 0f;
+            cartPendingLeaveMinSeq = 0u;
+            cartLastEvacuatedPath = null;
+            cartLastEvacuatedUntil = 0f;
+            cartSavedKnockbackValid = false;
             // 席位计划（`MineCartSeats.cs`）：冻结的车表、补出来的车、例外指纹都要跟着换层一起清。
             ClearMineCartSeats();
         }

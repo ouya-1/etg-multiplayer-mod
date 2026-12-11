@@ -58,7 +58,7 @@ namespace EtgMultiplayer
         {
             if (lifespan <= 0f || elapsed < lifespan * 0.75f || elapsed >= lifespan) return false;
             float flicker = elapsed - lifespan * 0.75f;
-            return (flicker % 0.2f) > 0.15f;
+            return (flicker % 0.2f) <= 0.15f;
         }
 
         public static byte[] BuildPacket(uint magic, byte protocolRevision, byte subType,

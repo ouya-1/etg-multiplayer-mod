@@ -15,7 +15,9 @@ namespace EtgMultiplayer
     // 因此房清门、落地门、claim 判据、账本、wire/Rev 全部不动。
     public partial class EtgMultiplayerPlugin
     {
-        private const float CoinAttractSwitchMargin = 2f;
+        private const float CoinAttractSwitchMargin = 4f;
+        private const float CoinAttractDwellSeconds = 0.45f;
+        private const float CoinAttractCloseLockDistSq = 3.24f; // 1.8u^2
         private const float CoinAttractPoseFreshSeconds = 0.35f;
         private const int CoinAttractMaxCandidates = 3;
         private const int CoinAttractLogLimit = 64;
@@ -81,10 +83,12 @@ namespace EtgMultiplayer
         // ---- 运行时侧（不进离线抽取）：缓存、重定向、归零、有界计数、目标清理 ----
 
         private static readonly CoinAttractCandidate[] coinAttractScratch = new CoinAttractCandidate[CoinAttractMaxCandidates];
+        private int coinAttractSnapshotFrame = -1;
+        private int coinAttractSnapshotFloor = -1;
+        private int coinAttractSnapshotCount;
         private readonly Dictionary<int, int> coinAttractMoverCoin = new Dictionary<int, int>();
         private long coinAttractRedirects, coinAttractFreezes, coinAttractLocalKeeps, coinAttractSwitches;
         private long coinAttractRoomUnknown, coinAttractTargetClears, coinAttractErrors, coinAttractCacheResets;
-        private int coinAttractCacheCoinCount = -1;
 
         private void InstallCoinAttractHook(Harmony harmony)
         {
@@ -119,8 +123,12 @@ namespace EtgMultiplayer
             CurrencyPickup pickup = mover.GetComponent<CurrencyPickup>();
             if (pickup == null) { coinAttractMoverCoin[key] = 0; return false; }
             uint id;
-            if (!coinIdByObject.TryGetValue(pickup.GetInstanceID(), out id) || !worldCoins.TryGetValue(id, out known)
-                || !PersonalCoinRules.ShouldAttractToRemote(known.isMeta, known.personalOwnerSlot))
+            if (!coinIdByObject.TryGetValue(pickup.GetInstanceID(), out id) || !worldCoins.TryGetValue(id, out known))
+            {
+                // Do not negative-cache unregistered CurrencyPickups: they may be registered later.
+                return false;
+            }
+            if (!PersonalCoinRules.ShouldAttractToRemote(known.isMeta, known.personalOwnerSlot))
             {
                 coinAttractMoverCoin[key] = 0;
                 return false;
@@ -167,23 +175,71 @@ namespace EtgMultiplayer
                 bool hasLocal = !plugin.IsCoopDown(localSlot);
                 Vector2 localPos = hasLocal ? local.CenterPosition : Vector2.zero;
                 float now = Time.unscaledTime;
-                int candidateCount = 0;
-                foreach (KeyValuePair<int, Peer> pair in plugin.remotePlayers)
+                int frame = Time.frameCount;
+                if (plugin.coinAttractSnapshotFrame != frame || plugin.coinAttractSnapshotFloor != coin.floor)
                 {
-                    Peer peer = pair.Value;
-                    if (peer == null || peer.assignedSlot < 0) continue;
-                    if (!peer.hasPos || peer.floor != coin.floor) continue;
-                    if (now - peer.poseUpdatedAt > CoinAttractPoseFreshSeconds) continue;
-                    if (plugin.IsCoopDown(peer.assignedSlot)) continue;
-                    if (candidateCount >= CoinAttractMaxCandidates) break;
-                    coinAttractScratch[candidateCount].slot = peer.assignedSlot;
-                    coinAttractScratch[candidateCount].position = peer.netPos;
-                    candidateCount++;
+                    plugin.coinAttractSnapshotFrame = frame;
+                    plugin.coinAttractSnapshotFloor = coin.floor;
+                    int count = 0;
+                    foreach (KeyValuePair<int, Peer> pair in plugin.remotePlayers)
+                    {
+                        Peer peer = pair.Value;
+                        if (peer == null || peer.assignedSlot < 0) continue;
+                        if (!peer.hasPos || peer.floor != coin.floor) continue;
+                        if (now - peer.poseUpdatedAt > CoinAttractPoseFreshSeconds) continue;
+                        if (plugin.IsCoopDown(peer.assignedSlot)) continue;
+                        if (count >= CoinAttractMaxCandidates) break;
+                        coinAttractScratch[count].slot = peer.assignedSlot;
+                        coinAttractScratch[count].position = peer.netPos;
+                        count++;
+                    }
+                    plugin.coinAttractSnapshotCount = count;
                 }
-                int chosen = PickCoinAttractSlot(coinPos, localSlot, hasLocal, localPos, coin.attractSlot,
-                    coinAttractScratch, candidateCount, CoinAttractSwitchMargin);
+                int candidateCount = plugin.coinAttractSnapshotCount;
+                int chosen;
+                bool keepCurrent = false;
+                if (coin.attractSlot >= 0)
+                {
+                    Vector2 curPos = Vector2.zero;
+                    bool curValid = false;
+                    if (coin.attractSlot == localSlot)
+                    {
+                        if (hasLocal) { curPos = localPos; curValid = true; }
+                    }
+                    else
+                    {
+                        for (int i = 0; i < candidateCount; i++)
+                        {
+                            if (coinAttractScratch[i].slot == coin.attractSlot)
+                            {
+                                curPos = coinAttractScratch[i].position;
+                                curValid = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (curValid && ((curPos - coinPos).sqrMagnitude <= CoinAttractCloseLockDistSq
+                        || (now - coin.attractSince) < CoinAttractDwellSeconds))
+                    {
+                        keepCurrent = true;
+                    }
+                }
+                if (keepCurrent)
+                    chosen = coin.attractSlot;
+                else
+                    chosen = PickCoinAttractSlot(coinPos, localSlot, hasLocal, localPos, coin.attractSlot,
+                        coinAttractScratch, candidateCount, CoinAttractSwitchMargin);
                 if (chosen < 0) { coin.attractSlot = -1; return; }
-                if (chosen == localSlot) { coin.attractSlot = -1; plugin.coinAttractLocalKeeps++; return; }
+                if (chosen == localSlot)
+                {
+                    if (coin.attractSlot != localSlot)
+                    {
+                        coin.attractSlot = localSlot;
+                        coin.attractSince = now;
+                    }
+                    plugin.coinAttractLocalKeeps++;
+                    return;
+                }
                 Peer target;
                 if (!plugin.remotePlayers.TryGetValue(chosen, out target) || target == null) { coin.attractSlot = -1; return; }
                 RoomHandler coinRoom = CoinAttractRoomAt(coinPos);
@@ -234,12 +290,14 @@ namespace EtgMultiplayer
         private void TickCoinAttract(float now)
         {
             if (worldCoins.Count == 0) return;
-            if (coinAttractMoverCoin.Count > CoinAttractCacheLimit || (coinAttractCacheCoinCount >= 0 && coinAttractCacheCoinCount != worldCoins.Count))
+            if (coinAttractMoverCoin.Count > CoinAttractCacheLimit)
             {
                 coinAttractMoverCoin.Clear();
                 coinAttractCacheResets++;
             }
-            coinAttractCacheCoinCount = worldCoins.Count;
+            int localSlot = IsClient ? mySlot : 0;
+            bool localAlive = GameManager.HasInstance && GameManager.Instance != null
+                && GameManager.Instance.PrimaryPlayer != null && !IsCoopDown(localSlot);
             int examined = 0;
             foreach (KeyValuePair<uint, WorldCoin> pair in worldCoins)
             {
@@ -247,10 +305,20 @@ namespace EtgMultiplayer
                 WorldCoin coin = pair.Value;
                 if (coin.attractSlot < 0) continue;
                 if (coin.phase != CoinPhaseGrounded || coin.pickup == null) { coin.attractSlot = -1; continue; }
+                if (coin.attractSlot == localSlot)
+                {
+                    if (!localAlive)
+                    {
+                        coin.attractSlot = -1;
+                        coinAttractTargetClears++;
+                    }
+                    continue;
+                }
                 Peer peer;
                 if (!remotePlayers.TryGetValue(coin.attractSlot, out peer) || peer == null || !peer.hasPos
                     || peer.floor != coin.floor
-                    || now - peer.poseUpdatedAt > CoinAttractPoseFreshSeconds)
+                    || now - peer.poseUpdatedAt > CoinAttractPoseFreshSeconds
+                    || IsCoopDown(coin.attractSlot))
                 {
                     coin.attractSlot = -1;
                     coinAttractTargetClears++;

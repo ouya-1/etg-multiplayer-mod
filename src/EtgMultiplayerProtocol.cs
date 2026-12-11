@@ -717,7 +717,8 @@ namespace EtgMultiplayer
         // Cultist Past FFA: compatibility 391 upgrades CoopPastDuelWire (0xFB) to 2-4 player FFA aliveMask + dialogue/attack uplinks and adds MsgBossFlagProgress (0xE9) kind 12 directed Cultist past reward + Save ACK; wire byte 255 unchanged.
         // Inter-Past transition & custom victory settlement: compatibility 392 adds PastSceneWire.SequentialTransition (20) synchronized custom transition between queued Pasts; wire byte 255 unchanged.
         // RecoveryInventory CRS1 tail: compatibility 393 appends optional ratKeys & spiceCount tail (0x31535243) to RecoveryInventory for full reconnect/continuation parity; wire byte 255 unchanged.
-        public const int CompatibilityRevision = 395; // v0.395.0: #2265 Batch 2 gameplay authority fixes (friendly goop attribution & baseline bit, lobbyRules floor/checkpoint sync, active-item rejection rollback, Bello steal-failed uplink & per-player stock preservation, RadialSlow prefab safety); wire byte 255 unchanged.
+        // v0.396.0: #20261210 Batch 1-3 backwards-compatible extensions (PastSceneWire Kind=20 SortingLayer/SortingOrder, 0x7D Req[6]/Ack[20..24], ActiveProfileCheeseWheel=14, 0x8D[26..31], 0x4B[34..35]); wire byte 255 unchanged.
+        public const int CompatibilityRevision = 396;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

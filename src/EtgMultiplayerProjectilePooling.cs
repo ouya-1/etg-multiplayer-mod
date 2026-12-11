@@ -85,6 +85,7 @@ namespace EtgMultiplayer
         {
             if (projectile == null) return;
             projectile.IsReflectedBySword = false;
+            projectile.LastReflectedSlashId = 0;
             PooledVisualBaseline baseline;
             if (!pooledVisualBaselines.TryGetValue(projectile, out baseline)) return;
             projectile.damageTypes = baseline.damageTypes;

@@ -2083,6 +2083,8 @@ namespace EtgMultiplayer
         private void ResetCombatSession()
         {
             DelayedCombatOwnerPatch.ClearRecordedBuffOwners();
+            ClearPitSweepSessionState();
+            ResetLocalWeaponSendState();
             ResetCoopSession();
             ResetPickupSession();
             ResetVitalsSession();

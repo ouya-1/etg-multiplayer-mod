@@ -46,7 +46,9 @@ namespace EtgMultiplayer
         private const float DoorLockRetryInterval = 0.35f;
         private const float DoorLockTotalTimeout = 5f;
         private const float DoorStateLifetime = 15f;
-        private const float DoorIndexRefreshSeconds = 0.5f;
+        private const float DoorIndexRefreshSeconds = 5.0f;
+        private const float DoorIndexMaxBackoffSeconds = 15.0f;
+        private int doorIndexMissStreak;
         // 主机每帧应用的门锁请求数（原生 `Unlock()` 会带动画与 `unregister`，与 `HostEnvironmentRequestsPerFrame`
         // 同一个"不做无界工作"的取舍；门锁的真正并发量远小于环境物件）。
         private const int DoorLockAppliesPerFrame = 2;
@@ -1309,7 +1311,17 @@ namespace EtgMultiplayer
 
         private void CollectDoorSnapshotTargetsInto(List<object> outputTargets)
         {
-            RebuildDoorIndex(GameManager.Instance.Dungeon);
+            Dungeon dungeon = GameManager.HasInstance ? GameManager.Instance.Dungeon : null;
+            if (dungeon == null) return;
+            if (!DoorIndexIsCurrent(dungeon))
+                RebuildDoorIndex(dungeon);
+            else
+            {
+                // #E4: Incrementally fold StaticReferenceManager.AllLocks without triggering a full scene walk.
+                List<InteractableLock> locks = StaticReferenceManager.AllLocks;
+                if (locks != null)
+                    for (int i = 0; i < locks.Count; i++) IndexDoorLock(locks[i]);
+            }
             foreach (KeyValuePair<int, object> pair in doorObjectById)
             {
                 DungeonDoorController door = pair.Value as DungeonDoorController;
@@ -1401,8 +1413,10 @@ namespace EtgMultiplayer
         private void RebuildDoorIndex(Dungeon dungeon)
         {
             float now = Time.unscaledTime;
-            if (DoorIndexIsCurrent(dungeon) && now < doorIndexRefreshAt) return;
-            doorIndexRefreshAt = now + DoorIndexRefreshSeconds;
+            bool sameFloor = DoorIndexIsCurrent(dungeon);
+            if (sameFloor && now < doorIndexRefreshAt) return;
+            int prevCount = sameFloor ? doorObjectById.Count : -1;
+            if (!sameFloor) doorIndexMissStreak = 0;
             doorIndexDungeon = dungeon;
             doorIndexRoomsHost = GameObject.Find("_Rooms");
             if (doorIndexRoomsHost == null || doorIndexRoomsHost.scene == dungeon.gameObject.scene)
@@ -1441,6 +1455,13 @@ namespace EtgMultiplayer
             List<InteractableLock> locks = StaticReferenceManager.AllLocks;
             if (locks != null)
                 foreach (InteractableLock candidate in locks) IndexDoorLock(candidate);
+            if (!sameFloor || doorObjectById.Count != prevCount)
+                doorIndexMissStreak = 0;
+            else if (doorIndexMissStreak < 3)
+                doorIndexMissStreak++;
+            float interval = doorIndexMissStreak == 0 ? DoorIndexRefreshSeconds
+                : (doorIndexMissStreak == 1 ? 10.0f : DoorIndexMaxBackoffSeconds);
+            doorIndexRefreshAt = now + interval;
         }
 
         private bool DoorIndexIsCurrent(Dungeon dungeon)
