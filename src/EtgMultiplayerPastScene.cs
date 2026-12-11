@@ -254,6 +254,19 @@ namespace EtgMultiplayer
         private readonly SceneAssetCache<string, Texture> pastSceneTextures = new SceneAssetCache<string, Texture>();
         private static readonly SceneAssetCache<string, tk2dSpriteCollectionData> pastSceneCollections =
             new SceneAssetCache<string, tk2dSpriteCollectionData>();
+        // #20261210-r2 #10: per-bundle prefab name index + one-time static preload + throttled
+        // loaded-texture index so client PastScene packet handling avoids repeated GetAllAssetNames()
+        // and Resources.FindObjectsOfTypeAll<Texture>() full-engine scans on the main thread.
+        private static readonly Dictionary<AssetBundle, Dictionary<string, List<string>>> pastSceneBundlePrefabIndex =
+            new Dictionary<AssetBundle, Dictionary<string, List<string>>>();
+        private static readonly List<AssetBundle> pastSceneStaleBundlesScratch = new List<AssetBundle>();
+        private static readonly HashSet<AssetBundle> pastSceneLiveBundlesScratch = new HashSet<AssetBundle>();
+        private static readonly Dictionary<string, Texture> pastSceneLoadedTextureIndex =
+            new Dictionary<string, Texture>(StringComparer.Ordinal);
+        private static float pastSceneTextureIndexBuiltAt = -10f;
+        private static bool pastSceneStaticResourcesLoaded;
+        private BulletPastRoomController cachedBulletPastRoomController;
+        private bool cachedBulletPastRoomChecked;
         private readonly Dictionary<uint, Transform> pastSceneTextAnchors = new Dictionary<uint, Transform>();
         private readonly Dictionary<Transform, uint> hostPastSceneTextIds = new Dictionary<Transform, uint>();
         private readonly Dictionary<Transform, PastSceneWire.Frame> hostPastSceneTexts = new Dictionary<Transform, PastSceneWire.Frame>();
@@ -1880,26 +1893,155 @@ namespace EtgMultiplayer
             return cached;
         }
 
+        internal static Dictionary<string, List<string>> BuildBundlePrefabIndexFromNames(string[] assetNames)
+        {
+            Dictionary<string, List<string>> map = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            if (assetNames == null) return map;
+            const string prefabExt = ".prefab";
+            for (int i = 0; i < assetNames.Length; i++)
+            {
+                string path = assetNames[i];
+                if (string.IsNullOrEmpty(path) || !path.EndsWith(prefabExt, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                int slash = path.LastIndexOf('/');
+                int bslash = path.LastIndexOf('\\');
+                if (bslash > slash) slash = bslash;
+                int nameStart = slash + 1;
+                int nameLen = path.Length - nameStart - prefabExt.Length;
+                if (nameLen <= 0) continue;
+                string key = path.Substring(nameStart, nameLen);
+                List<string> paths;
+                if (!map.TryGetValue(key, out paths))
+                {
+                    paths = new List<string>(1);
+                    map[key] = paths;
+                }
+                paths.Add(path);
+            }
+            return map;
+        }
+
+        private static tk2dSpriteCollectionData FindPastSceneCollectionInBundles(
+            Dictionary<string, AssetBundle> bundles, string collectionName)
+        {
+            if (bundles == null || string.IsNullOrEmpty(collectionName)) return null;
+            pastSceneLiveBundlesScratch.Clear();
+            try
+            {
+                foreach (AssetBundle live in bundles.Values)
+                    if (live != null && !live.isStreamedSceneAssetBundle) pastSceneLiveBundlesScratch.Add(live);
+                if (pastSceneBundlePrefabIndex.Count > 0)
+                {
+                    pastSceneStaleBundlesScratch.Clear();
+                    foreach (AssetBundle indexed in pastSceneBundlePrefabIndex.Keys)
+                        if (indexed == null || !pastSceneLiveBundlesScratch.Contains(indexed))
+                            pastSceneStaleBundlesScratch.Add(indexed);
+                    for (int i = 0; i < pastSceneStaleBundlesScratch.Count; i++)
+                        pastSceneBundlePrefabIndex.Remove(pastSceneStaleBundlesScratch[i]);
+                    pastSceneStaleBundlesScratch.Clear();
+                }
+                foreach (AssetBundle bundle in pastSceneLiveBundlesScratch)
+                {
+                    Dictionary<string, List<string>> map;
+                    if (!pastSceneBundlePrefabIndex.TryGetValue(bundle, out map))
+                    {
+                        map = BuildBundlePrefabIndexFromNames(bundle.GetAllAssetNames());
+                        pastSceneBundlePrefabIndex[bundle] = map;
+                    }
+                    List<string> paths;
+                    if (!map.TryGetValue(collectionName, out paths)) continue;
+                    for (int i = 0; i < paths.Count; i++)
+                    {
+                        GameObject prefab = bundle.LoadAsset<GameObject>(paths[i]);
+                        if (prefab == null) continue;
+                        tk2dSpriteCollectionData collection = prefab.GetComponent<tk2dSpriteCollectionData>();
+                        if (collection != null) return collection;
+                    }
+                }
+                return null;
+            }
+            finally
+            {
+                pastSceneLiveBundlesScratch.Clear();
+            }
+        }
+
+        private static void EnsurePastSceneStaticResourcesLoaded()
+        {
+            if (pastSceneStaticResourcesLoaded) return;
+            pastSceneStaticResourcesLoaded = true;
+            BraveResources.Load("Clockhair");
+            BraveResources.Load("Global VFX/shatter_mask");
+            BraveResources.Load("Global Prefabs/ModTunnel_02");
+        }
+
+        private Texture FindBulletmanEndingTexture(string textureName)
+        {
+            if (string.IsNullOrEmpty(textureName)) return null;
+            if (currentFloorDescriptor != null && !string.IsNullOrEmpty(currentFloorDescriptor.scene)
+                && !string.Equals(currentFloorDescriptor.scene, "fs_bullet", StringComparison.OrdinalIgnoreCase))
+                return null;
+            if (cachedBulletPastRoomController == null && !cachedBulletPastRoomChecked)
+            {
+                cachedBulletPastRoomChecked = true;
+                BulletPastRoomController[] controllers = UnityEngine.Object.FindObjectsOfType<BulletPastRoomController>();
+                if (controllers != null)
+                {
+                    for (int i = 0; i < controllers.Length; i++)
+                    {
+                        BulletPastRoomController ctrl = controllers[i];
+                        if (ctrl != null && ctrl.BulletmanEndingFrames != null && ctrl.BulletmanEndingFrames.Length > 0)
+                        {
+                            cachedBulletPastRoomController = ctrl;
+                            break;
+                        }
+                    }
+                }
+            }
+            BulletPastRoomController roomCtrl = cachedBulletPastRoomController;
+            if (roomCtrl == null || roomCtrl.BulletmanEndingFrames == null) return null;
+            Texture2D[] frames = roomCtrl.BulletmanEndingFrames;
+            for (int j = 0; j < frames.Length; j++)
+            {
+                Texture2D tex = frames[j];
+                if (tex != null && string.Equals(tex.name, textureName, StringComparison.Ordinal))
+                    return tex;
+            }
+            return null;
+        }
+
+        private static Texture FindLoadedTextureIndexed(string textureName, float now, out bool scanned)
+        {
+            scanned = false;
+            if (string.IsNullOrEmpty(textureName)) return null;
+            Texture cached;
+            if (pastSceneLoadedTextureIndex.TryGetValue(textureName, out cached) && cached != null)
+                return cached;
+            if (pastSceneLoadedTextureIndex.Count == 0 || now - pastSceneTextureIndexBuiltAt >= 1f)
+            {
+                scanned = true;
+                pastSceneLoadedTextureIndex.Clear();
+                pastSceneTextureIndexBuiltAt = now;
+                foreach (Texture tex in Resources.FindObjectsOfTypeAll<Texture>())
+                {
+                    if (tex == null || string.IsNullOrEmpty(tex.name)) continue;
+                    if (!pastSceneLoadedTextureIndex.ContainsKey(tex.name))
+                        pastSceneLoadedTextureIndex[tex.name] = tex;
+                }
+                if (pastSceneLoadedTextureIndex.TryGetValue(textureName, out cached) && cached != null)
+                    return cached;
+            }
+            return null;
+        }
+
         private static tk2dSpriteCollectionData FindPastSceneCollection(string collectionName)
         {
             foreach (tk2dSpriteCollectionData candidate in Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>())
                 if (candidate != null && candidate.spriteCollectionName == collectionName) return candidate;
-            string suffix = "/" + collectionName.ToLowerInvariant() + ".prefab";
             Dictionary<string, AssetBundle> bundles = ResourceManager.LoadedBundles;
             if (bundles == null) return null;
-            foreach (AssetBundle bundle in bundles.Values)
-            {
-                if (bundle == null || bundle.isStreamedSceneAssetBundle) continue;
-                foreach (string path in bundle.GetAllAssetNames())
-                {
-                    if (!path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) continue;
-                    GameObject prefab = bundle.LoadAsset<GameObject>(path);
-                    if (prefab == null) continue;
-                    tk2dSpriteCollectionData collection = prefab.GetComponent<tk2dSpriteCollectionData>();
-                    if (collection == null) { UnityEngine.Object.Destroy(prefab); continue; }
-                    return collection;
-                }
-            }
+            tk2dSpriteCollectionData bundleCollection = FindPastSceneCollectionInBundles(bundles, collectionName);
+            if (bundleCollection != null) return bundleCollection;
             // 极少数 collection 没有 `<名字>.prefab` 这条容器路径：`Timefall_Collection`
             // 的 GameObject 是 bundle 里的游离根对象（father=0、无 container 条目）。
             // 但它被 `timefallcorpse.prefab` 的根 `tk2dSprite.collection` 直接引用，
@@ -1952,30 +2094,52 @@ namespace EtgMultiplayer
             // 它们只在 boss / 结局演出真正实例化时才被带进内存，而客机不跑本地导演。
             // `FindObjectsOfTypeAll` 只看已加载对象，所以必须在找不到时按容器路径补加载
             // ——否则结局演出与巨型激光永远拿不到正确图集。
-            tk2dSpriteCollectionData found = LoadPastSceneCollection(name);
-            // `materialInsts` 是 `[NonSerialized]`，只有 `Init()` 填得出来
-            // （`decompiled/tk2dSpriteCollectionData.cs:392-450`）。客机这边没有精灵
-            // 引用过该 collection 时它还是 null——`inst` 是唯一会触发 `Init()` 的
-            // 公开入口，必须走它而不是直接读字段。
-            tk2dSpriteCollectionData collection = found != null ? found.inst : null;
-            if (collection != null)
+            bool isDynamicSpriteFromTexture = name.StartsWith(PastSceneCapture.SpriteFromTexturePrefix, StringComparison.Ordinal);
+            if (isDynamicSpriteFromTexture && name.Length <= PastSceneCapture.SpriteFromTexturePrefix.Length)
+                return null;
+            string rawTextureName = isDynamicSpriteFromTexture
+                ? name.Substring(PastSceneCapture.SpriteFromTexturePrefix.Length)
+                : name;
+            Texture endingFrame = FindBulletmanEndingTexture(rawTextureName);
+            if (endingFrame != null)
             {
-                // 主机渲染用的是 `materialInsts[materialId].mainTexture`；单图集 collection
-                // 下它就是 `textures[0]` 同一张。
-                Material template = collection.materialInsts != null && collection.materialInsts.Length > 0
-                    ? collection.materialInsts[0] : null;
-                Texture atlas = template != null && template.mainTexture != null
-                    ? template.mainTexture
-                    : collection.textures != null && collection.textures.Length > 0 ? collection.textures[0] : null;
-                if (atlas != null) { pastSceneTextures.Record(name, atlas, now); LogBoth("PAST-SCENE texture resolved: " + name); return atlas; }
+                pastSceneTextures.Record(name, endingFrame, now);
+                LogBoth("PAST-SCENE texture resolved (ending-frame): " + name);
+                return endingFrame;
             }
-            BraveResources.Load("Clockhair");
-            BraveResources.Load("Global VFX/shatter_mask");
-            BraveResources.Load("Global Prefabs/ModTunnel_02");
-            foreach (Texture texture in Resources.FindObjectsOfTypeAll<Texture>())
-                if (texture != null && texture.name == name) { pastSceneTextures.Record(name, texture, now); return texture; }
-            pastSceneTextures.Record(name, null, now);
-            LogBoth("PAST-SCENE texture unavailable: " + name);
+            if (!isDynamicSpriteFromTexture)
+            {
+                tk2dSpriteCollectionData found = LoadPastSceneCollection(name);
+                // `materialInsts` 是 `[NonSerialized]`，只有 `Init()` 填得出来
+                // （`decompiled/tk2dSpriteCollectionData.cs:392-450`）。客机这边没有精灵
+                // 引用过该 collection 时它还是 null——`inst` 是唯一会触发 `Init()` 的
+                // 公开入口，必须走它而不是直接读字段。
+                tk2dSpriteCollectionData collection = found != null ? found.inst : null;
+                if (collection != null)
+                {
+                    // 主机渲染用的是 `materialInsts[materialId].mainTexture`；单图集 collection
+                    // 下它就是 `textures[0]` 同一张。
+                    Material template = collection.materialInsts != null && collection.materialInsts.Length > 0
+                        ? collection.materialInsts[0] : null;
+                    Texture atlas = template != null && template.mainTexture != null
+                        ? template.mainTexture
+                        : collection.textures != null && collection.textures.Length > 0 ? collection.textures[0] : null;
+                    if (atlas != null) { pastSceneTextures.Record(name, atlas, now); LogBoth("PAST-SCENE texture resolved: " + name); return atlas; }
+                }
+            }
+            EnsurePastSceneStaticResourcesLoaded();
+            bool scanned;
+            Texture indexed = FindLoadedTextureIndexed(rawTextureName, now, out scanned);
+            if (indexed != null)
+            {
+                pastSceneTextures.Record(name, indexed, now);
+                return indexed;
+            }
+            if (scanned)
+            {
+                pastSceneTextures.Record(name, null, now);
+                LogBoth("PAST-SCENE texture unavailable: " + name);
+            }
             return null;
         }
 
@@ -2511,6 +2675,14 @@ namespace EtgMultiplayer
             pastSceneSampleStates.Clear();
             pastSceneVfxPrefabs.Clear(); pastSceneTextures.Clear(); pastSceneTextAnchors.Clear(); hostPastSceneTextIds.Clear();
             pastSceneCollections.Clear();
+            pastSceneBundlePrefabIndex.Clear();
+            pastSceneLiveBundlesScratch.Clear();
+            pastSceneStaleBundlesScratch.Clear();
+            pastSceneLoadedTextureIndex.Clear();
+            pastSceneTextureIndexBuiltAt = -10f;
+            pastSceneStaticResourcesLoaded = false;
+            cachedBulletPastRoomController = null;
+            cachedBulletPastRoomChecked = false;
             hostPastSceneTexts.Clear(); pastSceneShownTexts.Clear(); pastSceneDeferredTargets.Clear();
             pastSceneCameras.Clear(); pastScenePasses.Clear(); pastSceneAssembler.Clear();
             pastSceneTunnels.Clear(); pastSceneTunnelTemplate = null; pastSceneTunnelContainer = null;

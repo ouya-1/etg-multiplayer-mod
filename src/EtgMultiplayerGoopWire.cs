@@ -137,7 +137,11 @@ namespace EtgMultiplayer
         public const int BaselineEndSize = 14;
         // BaselineApplied: magic(4) type(1) revision(1) baselineId(4) floor(2)
         //                  cells(4) aggregateHash(4)
+        // cells >= 0 reports an installed baseline; cells == BaselineRefusedCells (-1) reports
+        // an explicit install refusal so the host can release the peer's unconfirmed transfer slot
+        // without advancing coverage or counting the snapshot as applied.
         public const int BaselineAppliedSize = 20;
+        public const int BaselineRefusedCells = -1;
 
         public const int CellRecordSize = 26;
         public const int MaxChunkParts = 64;
@@ -215,21 +219,50 @@ namespace EtgMultiplayer
                 || kind == OpElectrifyLine;
         }
 
+        public const float MaxWorldCoordinate = 4096f;
+        // Native DeadlyDeadlyGoopManager uses GOOP_GRID_SIZE = 0.25f (4 sub-cells per world unit),
+        // so sub-cell keys for AddCell/RemoveCell/IgniteCell span +/- (4096 * 4) = +/- 16384.
+        // ForceClearGoopsInCell takes whole-tile cellPos (1.0 world unit) and stays within +/- 4096.
+        public const float MaxGoopSubCellCoordinate = MaxWorldCoordinate * 4f;
+
         // A per-cell op has no shape family: its record carries a native IntVector2 argument in
-        // ax/ay (integral, within the same coordinate bound the shape kinds use).  Kind 11 also
-        // carries its radiusFraction in bx (the AddGoopPoints bitmap fraction, 0..1); 12/13/14 keep
-        // bx/by/cx zeroed.  This is checked before the shape branches, never through them.
+        // ax/ay (integral).  Kinds 11/12/13 carry 0.25-unit m_goopedCells keys (+/- 16384);
+        // kind 14 (ForceClearGoopsInCell) carries a 1.0-unit tile cellPos (+/- 4096).  Kind 11
+        // also carries its radiusFraction in bx (the AddGoopPoints bitmap fraction, 0..1);
+        // 12/13/14 keep bx/by/cx zeroed.  This is checked before the shape branches, never through them.
         public static bool IsCellKind(byte kind)
         {
             return kind == OpAddCell || kind == OpRemoveCell || kind == OpIgniteCell
                 || kind == OpForceClearCell;
         }
 
+        public static bool IsSubCellKind(byte kind)
+        {
+            return kind == OpAddCell || kind == OpRemoveCell || kind == OpIgniteCell;
+        }
+
         public static bool CellCoordinateInRange(float value)
         {
             if (float.IsNaN(value) || float.IsInfinity(value)) return false;
             if (value != (float)Math.Round((double)value)) return false;
-            return Math.Abs(value) <= 4096f;
+            return Math.Abs(value) <= MaxWorldCoordinate;
+        }
+
+        public static bool SubCellCoordinateInRange(float value)
+        {
+            if (float.IsNaN(value) || float.IsInfinity(value)) return false;
+            if (value != (float)Math.Round((double)value)) return false;
+            return Math.Abs(value) <= MaxGoopSubCellCoordinate;
+        }
+
+        public static bool CellCoordinateInRangeForKind(byte kind, float value)
+        {
+            return IsSubCellKind(kind) ? SubCellCoordinateInRange(value) : CellCoordinateInRange(value);
+        }
+
+        public static bool IsBaselineRefusedCells(int cells)
+        {
+            return cells == BaselineRefusedCells;
         }
 
         public static bool RadiusInRange(float radius)
@@ -245,7 +278,7 @@ namespace EtgMultiplayer
         public static bool PointInRange(float x, float y)
         {
             return !float.IsNaN(x) && !float.IsInfinity(x) && !float.IsNaN(y) && !float.IsInfinity(y)
-                && Math.Abs(x) <= 4096f && Math.Abs(y) <= 4096f;
+                && Math.Abs(x) <= MaxWorldCoordinate && Math.Abs(y) <= MaxWorldCoordinate;
         }
 
         public static bool RectInRange(float minX, float minY, float maxX, float maxY)
@@ -265,6 +298,16 @@ namespace EtgMultiplayer
             if (!IsFiniteFloat(ax) || !IsFiniteFloat(ay) || !IsFiniteFloat(bx)
                 || !IsFiniteFloat(by) || !IsFiniteFloat(cx))
                 return false;
+            if (IsCellKind(op))
+            {
+                if (!CellCoordinateInRangeForKind(op, ax) || !CellCoordinateInRangeForKind(op, ay)) return false;
+                if (op == OpAddCell)
+                {
+                    if (!(bx >= 0f && bx <= 1f)) return false;
+                }
+                else if (bx != 0f) return false;
+                return by == 0f && cx == 0f;
+            }
             if (IsCircleKind(op)) return RadiusInRange(bx);
             if (op == OpRing) return NonNegativeRadiusInRange(bx) && RadiusInRange(by) && by >= bx;
             if (IsLineKind(op)) return RadiusInRange(cx) && PointInRange(ax, ay) && PointInRange(bx, by);
@@ -577,7 +620,21 @@ namespace EtgMultiplayer
         internal static bool ValidateOpsRange(byte[] data, int start, int packetLength, byte expectedRevision, int? definitionCount,
             out GoopWireError error)
         {
+            byte failedKind;
+            ulong failedOpId;
+            float failedAx, failedAy;
+            return ValidateOpsRange(data, start, packetLength, expectedRevision, definitionCount,
+                out error, out failedKind, out failedOpId, out failedAx, out failedAy);
+        }
+
+        internal static bool ValidateOpsRange(byte[] data, int start, int packetLength, byte expectedRevision, int? definitionCount,
+            out GoopWireError error, out byte failedKind, out ulong failedOpId, out float failedAx, out float failedAy)
+        {
             error = GoopWireError.None;
+            failedKind = 0;
+            failedOpId = 0UL;
+            failedAx = 0f;
+            failedAy = 0f;
             if (data == null || packetLength < OpsHeaderSize) { error = GoopWireError.TooShort; return false; }
             if (ReadUInt32(data, start) != 0x4D475445u) { error = GoopWireError.BadMagic; return false; }
             if (data[start + 4] != MsgGoopOps) { error = GoopWireError.BadType; return false; }
@@ -598,10 +655,18 @@ namespace EtgMultiplayer
             for (int i = 0, at = OpsHeaderSize; i < count; i++, at += OpRecordSize)
             {
                 byte kind = data[start + at + 22];
-                if (kind > OpKindMax) { error = GoopWireError.BadOpKind; return false; }
+                if (kind > OpKindMax)
+                {
+                    error = GoopWireError.BadOpKind;
+                    failedKind = kind; failedOpId = ReadUInt64(data, start + at);
+                    failedAx = ReadSingle(data, start + at + 23); failedAy = ReadSingle(data, start + at + 27);
+                    return false;
+                }
                 if (definitionCount.HasValue && ReadUInt16(data, start + at + 16) >= definitionCount.Value)
                 {
                     error = GoopWireError.UnknownDefinition;
+                    failedKind = kind; failedOpId = ReadUInt64(data, start + at);
+                    failedAx = ReadSingle(data, start + at + 23); failedAy = ReadSingle(data, start + at + 27);
                     return false;
                 }
                 // A *live* op must carry a real remainder, but a *replayed* record is allowed to
@@ -611,59 +676,107 @@ namespace EtgMultiplayer
                 // datagram invalid - and the receiver's own sentinel branch in ApplyGoopOp
                 // unreachable - so a single settled id inside a replay discarded up to 14 ops.
                 if (ReadUInt32(data, start + at + 12) == 0u && data[start + OpsFlagsOffset] != OpsFlagReplay)
-                { error = GoopWireError.ZeroRemainingTicks; return false; }
-                for (int f = 0; f < 5; f++)
                 {
-                    float value = ReadSingle(data, start + at + 23 + f * 4);
-                    if (float.IsNaN(value) || float.IsInfinity(value)) { error = GoopWireError.NonFinite; return false; }
+                    error = GoopWireError.ZeroRemainingTicks;
+                    failedKind = kind; failedOpId = ReadUInt64(data, start + at);
+                    failedAx = ReadSingle(data, start + at + 23); failedAy = ReadSingle(data, start + at + 27);
+                    return false;
+                }
+                float ax = ReadSingle(data, start + at + 23);
+                float ay = ReadSingle(data, start + at + 27);
+                float bx = ReadSingle(data, start + at + 31);
+                float by = ReadSingle(data, start + at + 35);
+                float cx = ReadSingle(data, start + at + 39);
+                if (!IsFiniteFloat(ax) || !IsFiniteFloat(ay) || !IsFiniteFloat(bx)
+                    || !IsFiniteFloat(by) || !IsFiniteFloat(cx))
+                {
+                    error = GoopWireError.NonFinite;
+                    failedKind = kind; failedOpId = ReadUInt64(data, start + at);
+                    failedAx = ax; failedAy = ay;
+                    return false;
                 }
                 if (IsCellKind(kind))
                 {
-                    // Same non-finite gate as every record ran above; here the values must also be
-                    // integral native cell coordinates inside the shape families' bound.
-                    if (!CellCoordinateInRange(ReadSingle(data, start + at + 23))
-                        || !CellCoordinateInRange(ReadSingle(data, start + at + 27)))
-                    { error = GoopWireError.AreaOutOfRange; return false; }
-                    float fraction = ReadSingle(data, start + at + 31);
+                    // Sub-cell ops (AddCell/RemoveCell/IgniteCell) use 0.25-unit keys (+/- 16384);
+                    // ForceClearCell uses 1.0-unit tile coordinates (+/- 4096).
+                    if (!CellCoordinateInRangeForKind(kind, ax)
+                        || !CellCoordinateInRangeForKind(kind, ay))
+                    {
+                        error = GoopWireError.AreaOutOfRange;
+                        failedKind = kind; failedOpId = ReadUInt64(data, start + at);
+                        failedAx = ax; failedAy = ay;
+                        return false;
+                    }
                     if (kind == OpAddCell)
                     {
-                        if (!(fraction >= 0f && fraction <= 1f)) { error = GoopWireError.RadiusOutOfRange; return false; }
+                        if (!(bx >= 0f && bx <= 1f))
+                        {
+                            error = GoopWireError.RadiusOutOfRange;
+                            failedKind = kind; failedOpId = ReadUInt64(data, start + at);
+                            failedAx = ax; failedAy = ay;
+                            return false;
+                        }
                     }
-                    else if (fraction != 0f) { error = GoopWireError.RadiusOutOfRange; return false; }
-                    if (ReadSingle(data, start + at + 35) != 0f || ReadSingle(data, start + at + 39) != 0f)
-                    { error = GoopWireError.AreaOutOfRange; return false; }
+                    else if (bx != 0f)
+                    {
+                        error = GoopWireError.RadiusOutOfRange;
+                        failedKind = kind; failedOpId = ReadUInt64(data, start + at);
+                        failedAx = ax; failedAy = ay;
+                        return false;
+                    }
+                    if (by != 0f || cx != 0f)
+                    {
+                        error = GoopWireError.AreaOutOfRange;
+                        failedKind = kind; failedOpId = ReadUInt64(data, start + at);
+                        failedAx = ax; failedAy = ay;
+                        return false;
+                    }
                     continue;
                 }
                 if (IsCircleKind(kind))
                 {
-                    if (!RadiusInRange(ReadSingle(data, start + at + 31))) { error = GoopWireError.RadiusOutOfRange; return false; }
+                    if (!RadiusInRange(bx))
+                    {
+                        error = GoopWireError.RadiusOutOfRange;
+                        failedKind = kind; failedOpId = ReadUInt64(data, start + at);
+                        failedAx = ax; failedAy = ay;
+                        return false;
+                    }
                 }
                 else if (kind == OpRing)
                 {
-                    float minRadius = ReadSingle(data, start + at + 31);
-                    float maxRadius = ReadSingle(data, start + at + 35);
-                    if (!NonNegativeRadiusInRange(minRadius) || !RadiusInRange(maxRadius) || maxRadius < minRadius)
+                    if (!NonNegativeRadiusInRange(bx) || !RadiusInRange(by) || by < bx)
                     {
                         error = GoopWireError.RadiusOutOfRange;
+                        failedKind = kind; failedOpId = ReadUInt64(data, start + at);
+                        failedAx = ax; failedAy = ay;
                         return false;
                     }
                 }
                 else if (IsLineKind(kind))
                 {
-                    if (!RadiusInRange(ReadSingle(data, start + at + 39))) { error = GoopWireError.RadiusOutOfRange; return false; }
-                    if (!PointInRange(ReadSingle(data, start + at + 23), ReadSingle(data, start + at + 27))
-                        || !PointInRange(ReadSingle(data, start + at + 31), ReadSingle(data, start + at + 35)))
+                    if (!RadiusInRange(cx))
+                    {
+                        error = GoopWireError.RadiusOutOfRange;
+                        failedKind = kind; failedOpId = ReadUInt64(data, start + at);
+                        failedAx = ax; failedAy = ay;
+                        return false;
+                    }
+                    if (!PointInRange(ax, ay) || !PointInRange(bx, by))
                     {
                         error = GoopWireError.AreaOutOfRange;
+                        failedKind = kind; failedOpId = ReadUInt64(data, start + at);
+                        failedAx = ax; failedAy = ay;
                         return false;
                     }
                 }
                 else if (kind == OpRect)
                 {
-                    if (!RectInRange(ReadSingle(data, start + at + 23), ReadSingle(data, start + at + 27),
-                            ReadSingle(data, start + at + 31), ReadSingle(data, start + at + 35)))
+                    if (!RectInRange(ax, ay, bx, by))
                     {
                         error = GoopWireError.AreaOutOfRange;
+                        failedKind = kind; failedOpId = ReadUInt64(data, start + at);
+                        failedAx = ax; failedAy = ay;
                         return false;
                     }
                 }
@@ -725,6 +838,11 @@ namespace EtgMultiplayer
             return packet;
         }
 
+        public static byte[] BuildBaselineRefused(uint baselineId, ushort floor, uint aggregateHash, byte revision)
+        {
+            return BuildBaselineApplied(baselineId, floor, BaselineRefusedCells, aggregateHash, revision);
+        }
+
         public static bool ValidateBaselineApplied(byte[] data, byte expectedRevision, out uint baselineId,
             out ushort floor, out int cells, out uint aggregateHash, out GoopWireError error)
         {
@@ -745,7 +863,7 @@ namespace EtgMultiplayer
             floor = ReadUInt16(data, offset + 10);
             cells = ReadInt32(data, offset + 12);
             aggregateHash = ReadUInt32(data, offset + 16);
-            if (baselineId == 0 || floor == 0 || cells < 0) { error = GoopWireError.BadRequest; return false; }
+            if (baselineId == 0 || floor == 0 || cells < BaselineRefusedCells) { error = GoopWireError.BadRequest; return false; }
             return true;
         }
 

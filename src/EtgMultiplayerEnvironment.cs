@@ -2267,6 +2267,9 @@ namespace EtgMultiplayer
         {
             if (component == null || component.transform == null) return 0;
             if (IsNpcPersonalReward(component)) return 0;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (kind == EnvironmentMajor && plugin != null && plugin.IsExcludedMajorEnvironmentView(component)) return 0;
+            if (kind == EnvironmentPedestal && plugin != null && plugin.IsReplicaOrConvertedPedestal(component as RewardPedestal)) return 0;
             if (kind == EnvironmentMinor)
             {
                 int kickable = KickableEnvironmentId(component);
@@ -2276,7 +2279,6 @@ namespace EtgMultiplayer
             if (kind == EnvironmentMinor || kind == EnvironmentMajor || kind == EnvironmentObject
                 || kind == EnvironmentChest || kind == EnvironmentPedestal)
             {
-                EtgMultiplayerPlugin plugin = Instance;
                 if (plugin != null)
                 {
                     int frozen = plugin.FrozenEnvironmentIdOf(kind, component);
@@ -2321,11 +2323,34 @@ namespace EtgMultiplayer
             return false;
         }
 
+        internal static bool ShouldExcludeMajorEnvironmentSync(bool isNpcPersonal,
+            bool isReplicaOrConvertedPedestal, bool isBashelliskBodySegment)
+        {
+            return isNpcPersonal || isReplicaOrConvertedPedestal || isBashelliskBodySegment;
+        }
+
+        private bool IsExcludedMajorEnvironmentView(Component component)
+        {
+            if (component == null) return false;
+            bool isBashelliskBody = component.GetComponent<BashelliskBodyController>() != null;
+            RewardPedestal pedestal = component as RewardPedestal;
+            if (pedestal == null) pedestal = component.GetComponent<RewardPedestal>();
+            bool isConvertedOrReplicaPedestal = pedestal != null && IsReplicaOrConvertedPedestal(pedestal);
+            return ShouldExcludeMajorEnvironmentSync(false, isConvertedOrReplicaPedestal, isBashelliskBody);
+        }
+
+        private bool IsExcludedMajorBreakable(Component component)
+        {
+            if (component == null) return false;
+            return IsNpcPersonalReward(component) || IsExcludedMajorEnvironmentView(component);
+        }
+
         private void FreezeEnvironmentId(byte kind, Component component)
         {
             if (component == null || component.transform == null) return;
             if (IsNpcPersonalReward(component)) return;
             if (kind == EnvironmentPedestal && IsReplicaOrConvertedPedestal(component as RewardPedestal)) return;
+            if (kind == EnvironmentMajor && IsExcludedMajorEnvironmentView(component)) return;
             int instance = component.GetInstanceID();
             if (kind == EnvironmentChest)
             {
@@ -2656,6 +2681,15 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted) return true;
             NpcPersonalRewardSource personal = NpcPersonalSource(__instance);
             if (personal != null) return personal.variantRequest == 0;
+            if (plugin.IsExcludedMajorEnvironmentView(__instance))
+            {
+                if (plugin.IsClient && !plugin.replayingEnvironment && __instance != null)
+                {
+                    RewardPedestal pedestal = __instance.GetComponent<RewardPedestal>();
+                    if (pedestal != null && plugin.IsReplicaOrConvertedPedestal(pedestal)) return false;
+                }
+                return true;
+            }
             Chest chest = __instance.GetComponent<Chest>();
             if (chest != null && plugin.IsChestCarrySourceTerminal(EnvironmentId(EnvironmentChest, chest))) return false;
             if (!plugin.IsClient || plugin.replayingEnvironment) return true;
@@ -2678,6 +2712,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
+            if (plugin.IsExcludedMajorBreakable(__instance)) return;
             Chest chest = __instance.GetComponent<Chest>();
             if (chest != null && plugin.IsChestCarrySourceTerminal(EnvironmentId(EnvironmentChest, chest))) return;
             plugin.PublishBreakable(__instance, EnvironmentMajor, true, 0f);
@@ -2690,6 +2725,7 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.replayingEnvironment) return true;
             NpcPersonalRewardSource personal = NpcPersonalSource(__instance);
             if (personal != null) return personal.variantRequest == 0;
+            if (plugin.IsExcludedMajorEnvironmentView(__instance)) return true;
             // Client-side bullet/explosion damage on a major breakable becomes
             // a host request; the host applies it natively and broadcasts the
             // resulting HP stage back to everyone.
@@ -4130,6 +4166,11 @@ namespace EtgMultiplayer
                 if (kind == EnvironmentMajor)
                 {
                     MajorBreakable major = (MajorBreakable)target;
+                    if (IsExcludedMajorBreakable(major))
+                    {
+                        SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                        return EnvironmentAckUnknown;
+                    }
                     if (major.IsDestroyed)
                     {
                         SendEnvironmentAck(source, EnvironmentAckTerminal, txn, id, 0f);
@@ -5722,6 +5763,7 @@ namespace EtgMultiplayer
         {
             if (component == null || !sessionStarted || IsClient) return;
             if (IsNpcPersonalReward(component)) return;
+            if (kind == EnvironmentMajor && IsExcludedMajorEnvironmentView(component)) return;
             int id = EnvironmentId(kind, component);
             if (id <= 0) return;
             EnvironmentState state;
@@ -6489,7 +6531,7 @@ namespace EtgMultiplayer
                 for (int i = 0; i < majorList.Count; i++)
                 {
                     MajorBreakable item = majorList[i];
-                    if (item == null) continue;
+                    if (item == null || IsExcludedMajorBreakable(item)) continue;
                     if (IndexEnvironmentObject(EnvironmentId(kind, item), item)) seeded++;
                 }
             }
@@ -6647,6 +6689,7 @@ namespace EtgMultiplayer
                 {
                     MajorBreakable item = majorList[i];
                     if (item == null) { environmentSceneObjects.Remove(item); majorList.RemoveAt(i--); continue; }
+                    if (IsExcludedMajorBreakable(item)) continue;
                     environmentListWalkItems++;
                     environmentResolveListLive++;
                     if (EnvironmentId(kind, item) == id) return item;

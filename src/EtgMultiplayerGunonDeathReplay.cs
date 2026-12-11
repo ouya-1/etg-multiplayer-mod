@@ -45,6 +45,20 @@ namespace EtgMultiplayer
         private int gunonReplayGeneration;
         private int gunonReplayMoveNextDepth;
         private bool gunonReplayHooksInstalled;
+
+        // #20261210-r2 #07: exposes active Gunon replay body ownership so EtgMultiplayerReplicaDiscard
+        // does not despawn/destroy the Gunon replica at its 3-second deadline while HandleBossDeath
+        // is still running.
+        private bool HasActiveGunonReplayLease(AIActor actor)
+        {
+            if (actor == null || gunonReplayLeases.Count == 0) return false;
+            foreach (GunonReplayLease lease in gunonReplayLeases.Values)
+            {
+                if (lease != null && !lease.Finished && ReferenceEquals(lease.Actor, actor))
+                    return true;
+            }
+            return false;
+        }
         private long gunonReplayStarted;
         private long gunonReplayEndingHandoffs;
         private long gunonReplayEndingFailures;

@@ -173,6 +173,44 @@ namespace EtgMultiplayer
         private long goopChunkDuplicateParts;
         private string goopChunkGuardSample = string.Empty;
         private long goopBaselineInstalledCells, goopBaselineApplied, goopBaselineAppliedReports;
+        private long goopBaselineRefusedReports, goopBaselineRetiredRefusals;
+        private uint pendingGoopBaselineRefuseId;
+        private ushort pendingGoopBaselineRefuseFloor;
+        private uint pendingGoopBaselineRefuseHash;
+
+        private void ClearPendingGoopBaselineRefusal()
+        {
+            pendingGoopBaselineRefuseId = 0u;
+            pendingGoopBaselineRefuseFloor = 0;
+            pendingGoopBaselineRefuseHash = 0u;
+        }
+
+        private void QueueOrSendGoopBaselineRefusal(uint baselineId, ushort floor, uint aggregateHash)
+        {
+            if (baselineId == 0u || floor == 0 || aggregateHash == 0u || !HasManualPeer) return;
+            pendingGoopBaselineRefuseId = baselineId;
+            pendingGoopBaselineRefuseFloor = floor;
+            pendingGoopBaselineRefuseHash = aggregateHash;
+            FlushPendingGoopBaselineRefusal();
+        }
+
+        private void FlushPendingGoopBaselineRefusal()
+        {
+            if (pendingGoopBaselineRefuseId == 0u) return;
+            if (!IsClient || !HasManualPeer || !sessionStarted || myFloor != pendingGoopBaselineRefuseFloor)
+            {
+                ClearPendingGoopBaselineRefusal();
+                return;
+            }
+            if (!IsWorldSessionEnvelopeReady()) return;
+            byte[] packet = GoopWire.BuildBaselineRefused(pendingGoopBaselineRefuseId,
+                pendingGoopBaselineRefuseFloor, pendingGoopBaselineRefuseHash, ProtocolRevision);
+            SendResult result = TrySendWorldPacketToPeer(packet, manualPeer);
+            if (result == SendResult.WouldBlock) return;
+            if (result == SendResult.Sent || result == SendResult.BufferConsumed)
+                goopBaselineRefusedReports++;
+            ClearPendingGoopBaselineRefusal();
+        }
         // R6-P03: reports that matched a baseline this host sent (full install)
         // versus reports that could not be a full install of a known baseline.
         private long goopBaselineVerifiedReports, goopBaselineHalfReadyRejects;
@@ -2302,6 +2340,7 @@ namespace EtgMultiplayer
         // once the soft budget is used; the hard budget is a second stop that is never bypassed.
         private void TickGoopBaselineInstall()
         {
+            FlushPendingGoopBaselineRefusal();
             if (goopBaselineClaimRefused) return;
             // R5: bounded warm-up while the client is loading a floor / pending a start.  It is
             // outside the install timing below and never runs in normal gameplay.  The empty
@@ -3127,8 +3166,15 @@ namespace EtgMultiplayer
                         + (goopBaselineClaimHoleSample.Length == 0 ? "" : " hole=" + goopBaselineClaimHoleSample)
                         + " (not reporting it)");
                 }
+                uint refusedBaselineId = clientGoopBaselineId;
+                uint refusedBaselineHash = clientGoopBaselineHash;
                 goopBaselineClaimRefused = true;
                 goopBaselineInstallStage = GoopBaselineStageIdle;
+                // Notify the host that this specific baseline was refused so it can release this
+                // peer's unconfirmed transfer slot immediately instead of waiting ~30s for expiry.
+                // Do not advance coverage or mark the baseline verified.
+                if (refusedBaselineId != 0 && refusedBaselineHash != 0u && myFloor > 0 && myFloor <= ushort.MaxValue)
+                    QueueOrSendGoopBaselineRefusal(refusedBaselineId, (ushort)myFloor, refusedBaselineHash);
                 // The refused claim stays until a new Begin, but its assembly is no longer
                 // installing. Release the busy/duplicate-parts gates before asking for repair.
                 AbandonGoopBaselineAssembly();
@@ -3257,6 +3303,31 @@ namespace EtgMultiplayer
                 out aggregate, out error))
             {
                 goopBaselineShapeRejects++;
+                return;
+            }
+            if (GoopWire.IsBaselineRefusedCells(cells))
+            {
+                uint knownRefused;
+                if (!goopBaselineSentAggregates.TryGetValue(baselineId, out knownRefused)
+                    || knownRefused != aggregate)
+                {
+                    goopBaselineHalfReadyRejects++;
+                    return;
+                }
+                goopBaselineRefusedReports++;
+                if (baselineTransfers != null)
+                {
+                    Peer refusingPeer;
+                    if (peers.TryGetValue(from, out refusingPeer) && refusingPeer != null
+                        && floor == GoopTransferFloor
+                        && baselineTransfers.NoteRefused(from, BaselineStreamPeer(refusingPeer), baselineId, floor))
+                    {
+                        goopBaselineRetiredRefusals++;
+                        ReleaseSentBaselineAggregate(baselineId);
+                        LogBoth("Goop baseline " + baselineId + " refused by slot=" + refusingPeer.assignedSlot
+                            + " floor=" + floor + " (transfer slot released for retry)");
+                    }
+                }
                 return;
             }
             goopBaselineAppliedReports++;
@@ -3433,6 +3504,8 @@ namespace EtgMultiplayer
                 + ":tref" + goopBaselineTransfersRefused
                 + ":tsus" + goopBaselineTransfersSuspended
                 + ":tret" + goopBaselineRetiredReports
+                + ":rrp" + goopBaselineRefusedReports
+                + ":rret" + goopBaselineRetiredRefusals
                 + ":tfb" + goopBaselineFloorBarrier
                 // P0-1 diag: "verified but not yet applied" is published explicitly, plus the
                 // live install-queue depth and the backpressure refusals.  Before this the gap

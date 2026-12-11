@@ -142,6 +142,25 @@ namespace EtgMultiplayer
         private int mimicBeamBegins, mimicBeamCeases, mimicBeamPendingBytes;
         private int mimicBeamTxVisible, mimicBeamTxCease, mimicBeamRxVisible, mimicBeamRxCease;
         private int mimicBeamGeometryRejected;
+        private int mimicBeamRejVertexCount;
+        private int mimicBeamRejTriangleCount;
+        private int mimicBeamRejCollection;
+        private int mimicBeamRejIndexRange;
+        private int mimicBeamRejHeader;
+        private int mimicBeamRejPos;
+        private int mimicBeamRejNormal;
+        private int mimicBeamRejUv;
+        private int mimicBeamRejOther;
+        private int mimicBeamRejDamaging;
+        private bool mimicBeamRejHasUvExtrema;
+        private float mimicBeamRejMinU;
+        private float mimicBeamRejMaxU;
+        private float mimicBeamRejMinV;
+        private float mimicBeamRejMaxV;
+        private bool mimicBeamRejHasNormalExtrema;
+        private float mimicBeamRejMaxNormalAbs;
+        private bool mimicBeamRejHasPosExtrema;
+        private float mimicBeamRejMaxPosAbs;
         private float mimicBeamDiagAt;
         private StatusLogSample mimicBeamStatusLog;
 
@@ -315,11 +334,139 @@ namespace EtgMultiplayer
         private readonly List<Color32> mimicBeamColorScratch = new List<Color32>(64);
         private readonly List<int> mimicBeamTriangleScratch = new List<int>(96);
 
+        internal const byte MimicBeamRejReasonNone = 0;
+        internal const byte MimicBeamRejReasonVertexCount = 1;
+        internal const byte MimicBeamRejReasonTriangleCount = 2;
+        internal const byte MimicBeamRejReasonCollection = 3;
+        internal const byte MimicBeamRejReasonIndexRange = 4;
+        internal const byte MimicBeamRejReasonHeader = 5;
+        internal const byte MimicBeamRejReasonPos = 6;
+        internal const byte MimicBeamRejReasonNormal = 7;
+        internal const byte MimicBeamRejReasonUv = 8;
+        internal const byte MimicBeamRejReasonOther = 9;
+
+        private static bool IsValidBeamVertexPosition(float value)
+        {
+            return MimicBeamWire.Finite(value, 512f) && value <= 32767f / 64f;
+        }
+
+        internal static byte ClassifyMimicBeamGeometryRejection(MimicBeamWire.Frame frame,
+            out bool hasUv, out float minU, out float maxU, out float minV, out float maxV,
+            out bool hasNormal, out float maxNormalAbs,
+            out bool hasPos, out float maxPosAbs)
+        {
+            if (frame != null && MimicBeamWire.ValidGeometry(frame))
+            {
+                hasUv = false; minU = 0f; maxU = 0f; minV = 0f; maxV = 0f;
+                hasNormal = false; maxNormalAbs = 0f;
+                hasPos = false; maxPosAbs = 0f;
+                return MimicBeamRejReasonNone;
+            }
+            return ClassifyMimicBeamGeometryRejectionCore(frame,
+                out hasUv, out minU, out maxU, out minV, out maxV,
+                out hasNormal, out maxNormalAbs, out hasPos, out maxPosAbs);
+        }
+
+        private static byte ClassifyMimicBeamGeometryRejectionCore(MimicBeamWire.Frame frame,
+            out bool hasUv, out float minU, out float maxU, out float minV, out float maxV,
+            out bool hasNormal, out float maxNormalAbs,
+            out bool hasPos, out float maxPosAbs)
+        {
+            hasUv = false; minU = 0f; maxU = 0f; minV = 0f; maxV = 0f;
+            hasNormal = false; maxNormalAbs = 0f;
+            hasPos = false; maxPosAbs = 0f;
+            if (frame == null) return MimicBeamRejReasonHeader;
+            if (frame.Collection == 0 && (frame.Flags & MimicBeamWire.Visible) != 0)
+                return MimicBeamRejReasonCollection;
+            if (!MimicBeamWire.ValidHeader(frame))
+                return MimicBeamRejReasonHeader;
+            if (frame.Vertices == null) return MimicBeamRejReasonVertexCount;
+            int count = frame.Vertices.Length;
+            if (count < 4 || count > MimicBeamWire.MaxVertices || count % 4 != 0)
+                return MimicBeamRejReasonVertexCount;
+            if (frame.Indices == null) return MimicBeamRejReasonTriangleCount;
+            int triangleCount = frame.Indices.Length;
+            if (triangleCount < 6 || triangleCount > MimicBeamWire.MaxIndices || triangleCount % 3 != 0)
+                return MimicBeamRejReasonTriangleCount;
+            for (int i = 0; i < triangleCount; i++)
+                if (frame.Indices[i] >= count) return MimicBeamRejReasonIndexRange;
+            byte reason = MimicBeamRejReasonNone;
+            for (int i = 0; i < count; i++)
+            {
+                MimicBeamVertex v = frame.Vertices[i];
+                if (!IsValidBeamVertexPosition(v.X) || !IsValidBeamVertexPosition(v.Y)
+                    || !IsValidBeamVertexPosition(v.Z))
+                {
+                    if (reason == MimicBeamRejReasonNone) reason = MimicBeamRejReasonPos;
+                    UpdateAbsExtrema(v.X, ref hasPos, ref maxPosAbs);
+                    UpdateAbsExtrema(v.Y, ref hasPos, ref maxPosAbs);
+                    UpdateAbsExtrema(v.Z, ref hasPos, ref maxPosAbs);
+                }
+                if (!MimicBeamWire.Finite(v.NX, 1f) || !MimicBeamWire.Finite(v.NY, 1f)
+                    || !MimicBeamWire.Finite(v.NZ, 1f))
+                {
+                    if (reason == MimicBeamRejReasonNone) reason = MimicBeamRejReasonNormal;
+                    UpdateAbsExtrema(v.NX, ref hasNormal, ref maxNormalAbs);
+                    UpdateAbsExtrema(v.NY, ref hasNormal, ref maxNormalAbs);
+                    UpdateAbsExtrema(v.NZ, ref hasNormal, ref maxNormalAbs);
+                }
+                if (!MimicBeamWire.Finite(v.U, 1f) || !MimicBeamWire.Finite(v.V, 1f)
+                    || v.U < 0f || v.V < 0f)
+                {
+                    if (reason == MimicBeamRejReasonNone) reason = MimicBeamRejReasonUv;
+                    UpdateRangeExtrema(v.U, v.V, ref hasUv, ref minU, ref maxU, ref minV, ref maxV);
+                }
+            }
+            if (reason != MimicBeamRejReasonNone) return reason;
+            // All mesh arrays and vertices passed, so the header/presentation check failed.
+            return MimicBeamRejReasonHeader;
+        }
+
+        private static void UpdateAbsExtrema(float value, ref bool hasValue, ref float maxAbs)
+        {
+            if (float.IsNaN(value) || float.IsInfinity(value)) return;
+            float a = Math.Abs(value);
+            if (!hasValue || a > maxAbs) { maxAbs = a; hasValue = true; }
+        }
+
+        private static void UpdateRangeExtrema(float u, float v, ref bool hasValue,
+            ref float minU, ref float maxU, ref float minV, ref float maxV)
+        {
+            if (float.IsNaN(u) || float.IsInfinity(u) || float.IsNaN(v) || float.IsInfinity(v)) return;
+            if (!hasValue)
+            {
+                minU = maxU = u;
+                minV = maxV = v;
+                hasValue = true;
+                return;
+            }
+            if (u < minU) minU = u;
+            if (u > maxU) maxU = u;
+            if (v < minV) minV = v;
+            if (v > maxV) maxV = v;
+        }
+
+        private void RecordMimicBeamBuildRejection(byte reason, bool damaging)
+        {
+            if (damaging) mimicBeamRejDamaging++;
+            if (reason == MimicBeamRejReasonVertexCount) mimicBeamRejVertexCount++;
+            else if (reason == MimicBeamRejReasonTriangleCount) mimicBeamRejTriangleCount++;
+            else if (reason == MimicBeamRejReasonCollection) mimicBeamRejCollection++;
+            else if (reason == MimicBeamRejReasonIndexRange) mimicBeamRejIndexRange++;
+            else if (reason == MimicBeamRejReasonHeader) mimicBeamRejHeader++;
+            else if (reason == MimicBeamRejReasonPos) mimicBeamRejPos++;
+            else if (reason == MimicBeamRejReasonNormal) mimicBeamRejNormal++;
+            else if (reason == MimicBeamRejReasonUv) mimicBeamRejUv++;
+            else mimicBeamRejOther++;
+        }
+
         private MimicBeamWire.Frame BuildFrame(int id, Component beam, MeshFilter filter,
             MeshRenderer renderer, Mesh mesh)
         {
             Transform pivot = filter != null ? filter.transform : beam.transform;
             Vector3 origin = pivot.position;
+            BasicBeamController basic = beam as BasicBeamController;
+            bool isDamaging = basic != null && basic.State == BasicBeamController.BeamState.Firing && basic.HitsPlayers;
             mimicBeamVertexScratch.Clear();
             mimicBeamUvScratch.Clear();
             mimicBeamColorScratch.Clear();
@@ -330,20 +477,30 @@ namespace EtgMultiplayer
             mesh.GetTriangles(mimicBeamTriangleScratch, 0);
             int count = mimicBeamVertexScratch.Count;
             int triangleCount = mimicBeamTriangleScratch.Count;
-            if (count < 4 || count > MimicBeamWire.MaxVertices || count % 4 != 0) return null;
+            if (count < 4 || count > MimicBeamWire.MaxVertices || count % 4 != 0)
+            {
+                RecordMimicBeamBuildRejection(MimicBeamRejReasonVertexCount, isDamaging);
+                return null;
+            }
             if (triangleCount < 6 || triangleCount > MimicBeamWire.MaxIndices
-                || triangleCount % 3 != 0) return null;
+                || triangleCount % 3 != 0)
+            {
+                RecordMimicBeamBuildRejection(MimicBeamRejReasonTriangleCount, isDamaging);
+                return null;
+            }
 
             MimicBeamWire.Frame frame = new MimicBeamWire.Frame();
             frame.EnemyId = (ushort)id;
             frame.EmitterSlot = (byte)(id >> 16);
             frame.Flags = MimicBeamWire.Visible;
-            BasicBeamController basic = beam as BasicBeamController;
-            if (basic != null && basic.State == BasicBeamController.BeamState.Firing && basic.HitsPlayers)
-                frame.Flags |= MimicBeamWire.Damaging;
+            if (isDamaging) frame.Flags |= MimicBeamWire.Damaging;
             frame.Collection = 0;
             frame.Collection = MimicBeamCollectionId(beam);
-            if (frame.Collection == 0) return null;
+            if (frame.Collection == 0)
+            {
+                RecordMimicBeamBuildRejection(MimicBeamRejReasonCollection, isDamaging);
+                return null;
+            }
             // The mesh pivot in world axes; the view is not re-derived from actor aim.
             frame.X = origin.x; frame.Y = origin.y; frame.Z = origin.z;
             frame.ScaleX = frame.ScaleY = frame.ScaleZ = 1f;
@@ -393,14 +550,36 @@ namespace EtgMultiplayer
             for (int i = 0; i < triangleCount; i++)
             {
                 int index = mimicBeamTriangleScratch[i];
-                if (index < 0 || index >= count) return null;
+                if (index < 0 || index >= count)
+                {
+                    RecordMimicBeamBuildRejection(MimicBeamRejReasonIndexRange, isDamaging);
+                    return null;
+                }
                 outIndices[i] = (ushort)index;
             }
             frame.Vertices = outVertices;
             frame.Indices = outIndices;
             // The monotonic sequence is stamped by the caller after this returns, so
             // validate the geometry/pose identity here (not the full frame).
-            if (!MimicBeamWire.ValidGeometry(frame)) return null;
+            if (!MimicBeamWire.ValidGeometry(frame))
+            {
+                bool fHasUv, fHasNormal, fHasPos;
+                float fMinU, fMaxU, fMinV, fMaxV, fMaxNormal, fMaxPos;
+                byte reason = ClassifyMimicBeamGeometryRejectionCore(frame,
+                    out fHasUv, out fMinU, out fMaxU, out fMinV, out fMaxV,
+                    out fHasNormal, out fMaxNormal, out fHasPos, out fMaxPos);
+                RecordMimicBeamBuildRejection(reason, isDamaging);
+                if (fHasUv)
+                {
+                    UpdateRangeExtrema(fMinU, fMinV, ref mimicBeamRejHasUvExtrema,
+                        ref mimicBeamRejMinU, ref mimicBeamRejMaxU, ref mimicBeamRejMinV, ref mimicBeamRejMaxV);
+                    UpdateRangeExtrema(fMaxU, fMaxV, ref mimicBeamRejHasUvExtrema,
+                        ref mimicBeamRejMinU, ref mimicBeamRejMaxU, ref mimicBeamRejMinV, ref mimicBeamRejMaxV);
+                }
+                if (fHasNormal) UpdateAbsExtrema(fMaxNormal, ref mimicBeamRejHasNormalExtrema, ref mimicBeamRejMaxNormalAbs);
+                if (fHasPos) UpdateAbsExtrema(fMaxPos, ref mimicBeamRejHasPosExtrema, ref mimicBeamRejMaxPosAbs);
+                return null;
+            }
             return frame;
         }
 
@@ -832,7 +1011,8 @@ namespace EtgMultiplayer
                     if (now - pair.Value.usedAt > 2f) mimicBeamExpired.Add(pair.Key);
                 foreach (int id in mimicBeamExpired) DestroyMimicBeamView(id);
             }
-            if (now - mimicBeamDiagAt > 10f && (mimicBeamSent != 0 || mimicBeamReceived != 0))
+            if (now - mimicBeamDiagAt > 10f && (mimicBeamSent != 0 || mimicBeamReceived != 0
+                || mimicBeamGeometryRejected != 0 || mimicBeamRejected != 0))
             {
                 mimicBeamDiagAt = now;
                 string message = "Mimic beam sync tx=" + mimicBeamSent + " rx=" + mimicBeamReceived
@@ -842,6 +1022,30 @@ namespace EtgMultiplayer
                     + " txVisible=" + mimicBeamTxVisible + " txCease=" + mimicBeamTxCease
                     + " rxVisible=" + mimicBeamRxVisible + " rxCease=" + mimicBeamRxCease
                     + " geometryRejected=" + mimicBeamGeometryRejected
+                    + (mimicBeamGeometryRejected > 0
+                        ? " geomRejDetail=v:" + mimicBeamRejVertexCount
+                            + "/t:" + mimicBeamRejTriangleCount
+                            + "/col:" + mimicBeamRejCollection
+                            + "/idx:" + mimicBeamRejIndexRange
+                            + "/hdr:" + mimicBeamRejHeader
+                            + "/pos:" + mimicBeamRejPos
+                            + "/nrm:" + mimicBeamRejNormal
+                            + "/uv:" + mimicBeamRejUv
+                            + "/oth:" + mimicBeamRejOther
+                            + "/dmg:" + mimicBeamRejDamaging
+                            + (mimicBeamRejHasUvExtrema
+                                ? "/uvRange=" + mimicBeamRejMinU.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                                    + ".." + mimicBeamRejMaxU.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                                    + "," + mimicBeamRejMinV.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                                    + ".." + mimicBeamRejMaxV.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                                : "")
+                            + (mimicBeamRejHasNormalExtrema
+                                ? "/nrmMax=" + mimicBeamRejMaxNormalAbs.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                                : "")
+                            + (mimicBeamRejHasPosExtrema
+                                ? "/posMax=" + mimicBeamRejMaxPosAbs.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                                : "")
+                        : "")
                     + " assemblyExpired=" + mimicBeamDropped;
                 LogStatusSample(ref mimicBeamStatusLog, message, now, mimicBeamViews.Count == 0
                     && mimicBeamPending.Count == 0 && mimicBeamRejected == 0 && mimicBeamResourceMisses == 0
@@ -1106,6 +1310,25 @@ namespace EtgMultiplayer
             mimicBeamStatusLog = default(StatusLogSample);
             mimicBeamTxVisible = 0; mimicBeamTxCease = 0; mimicBeamRxVisible = 0; mimicBeamRxCease = 0;
             mimicBeamGeometryRejected = 0;
+            mimicBeamRejVertexCount = 0;
+            mimicBeamRejTriangleCount = 0;
+            mimicBeamRejCollection = 0;
+            mimicBeamRejIndexRange = 0;
+            mimicBeamRejHeader = 0;
+            mimicBeamRejPos = 0;
+            mimicBeamRejNormal = 0;
+            mimicBeamRejUv = 0;
+            mimicBeamRejOther = 0;
+            mimicBeamRejDamaging = 0;
+            mimicBeamRejHasUvExtrema = false;
+            mimicBeamRejMinU = 0f;
+            mimicBeamRejMaxU = 0f;
+            mimicBeamRejMinV = 0f;
+            mimicBeamRejMaxV = 0f;
+            mimicBeamRejHasNormalExtrema = false;
+            mimicBeamRejMaxNormalAbs = 0f;
+            mimicBeamRejHasPosExtrema = false;
+            mimicBeamRejMaxPosAbs = 0f;
         }
     }
 }

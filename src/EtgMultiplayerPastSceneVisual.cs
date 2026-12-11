@@ -54,14 +54,58 @@ namespace EtgMultiplayer
                     Texture value = material.GetTexture(name);
                     properties.Add(new PastSceneWire.Property { Name = name, Type = 2, Texture = value != null ? value.name : "" });
                 }
-            string texture = material.mainTexture != null ? material.mainTexture.name : "";
+            string mainTextureName = material.mainTexture != null ? material.mainTexture.name : "";
             tk2dBaseSprite sprite = owner != null ? owner.GetComponent<tk2dBaseSprite>() : null;
             tk2dSpriteCollectionData collection = sprite != null ? sprite.Collection : null;
-            if (collection != null && collection.spriteCollectionName != "")
-                texture = collection.spriteCollectionName;
+            string collectionName = collection != null ? collection.spriteCollectionName : "";
+            bool collectionIsTransient = collection != null && collection.Transient;
+            tk2dSpriteFromTexture spriteFromTexture = null;
+            if (owner != null && (collection == null || collectionIsTransient
+                || (!string.IsNullOrEmpty(collectionName)
+                    && collectionName.StartsWith(SpriteFromTexturePrefix, StringComparison.Ordinal))))
+                spriteFromTexture = owner.GetComponent<tk2dSpriteFromTexture>();
+            string sftTextureName = spriteFromTexture != null && spriteFromTexture.texture != null
+                ? spriteFromTexture.texture.name : "";
+            string texture = ResolveMaterialTextureKey(
+                mainTextureName,
+                collectionName,
+                collectionIsTransient,
+                spriteFromTexture != null,
+                sftTextureName);
             return new PastSceneWire.MaterialState { Shader = material.shader != null ? material.shader.name : "",
                 Texture = texture,
                 Keywords = material.shaderKeywords, Properties = properties.ToArray() };
+        }
+
+        // #20261210-r2 #08: preserve static tk2d spriteCollectionName (avoiding "atlas0" collisions),
+        // but for dynamic tk2dSpriteFromTexture / Transient collections emit the underlying Texture name
+        // instead of the transient "SpriteFromTexture <name>" collection name.
+        public const string SpriteFromTexturePrefix = "SpriteFromTexture ";
+
+        public static string ResolveMaterialTextureKey(string mainTextureName, string collectionName,
+            bool collectionIsTransient, bool hasSpriteFromTexture, string spriteFromTextureName)
+        {
+            bool hasSftPrefix = !string.IsNullOrEmpty(collectionName)
+                && collectionName.StartsWith(SpriteFromTexturePrefix, StringComparison.Ordinal);
+            bool isSpriteFromTexture = hasSpriteFromTexture || hasSftPrefix;
+            if (isSpriteFromTexture)
+            {
+                if (!string.IsNullOrEmpty(spriteFromTextureName)) return spriteFromTextureName;
+                if (!string.IsNullOrEmpty(mainTextureName)) return mainTextureName;
+                if (hasSftPrefix && collectionName.Length > SpriteFromTexturePrefix.Length)
+                    return collectionName.Substring(SpriteFromTexturePrefix.Length);
+                return "";
+            }
+            if (collectionIsTransient)
+            {
+                // Preserve collectionName for transient third-party Mod atlases whose mainTexture is
+                // empty or generic ("atlas0", "atlas1", ...) to avoid multi-atlas name collisions.
+                bool genericAtlas = string.IsNullOrEmpty(mainTextureName)
+                    || mainTextureName.StartsWith("atlas", StringComparison.OrdinalIgnoreCase);
+                if (!genericAtlas) return mainTextureName;
+            }
+            if (!string.IsNullOrEmpty(collectionName)) return collectionName;
+            return mainTextureName ?? "";
         }
 
         public static PastSceneWire.Frame ReadRenderer(Renderer renderer, uint id, string source)
