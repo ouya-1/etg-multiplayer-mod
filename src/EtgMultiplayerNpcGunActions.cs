@@ -34,12 +34,11 @@ namespace EtgMultiplayer
 
         partial void InstallNpcGunActionHooks(Harmony harmony)
         {
-            foreach (Type type in new Type[] { typeof(MunchCurrentGun), typeof(TossCurrentGunInPot) })
-                harmony.Patch(AccessTools.DeclaredMethod(type, "OnEnter", Type.EmptyTypes),
-                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcGunActionEnterPrefix"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcGunActionDebitTranspiler"));
-            harmony.Patch(AccessTools.DeclaredMethod(typeof(MunchCurrentGun), "OnUpdate", Type.EmptyTypes),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcMuncherActionUpdatePrefix"));
+            // GunberMuncherController (MunchCurrentGun) runs per-player locally without cross-player
+            // NpcTrade locks; only WitchCauldronController (TossCurrentGunInPot) uses shared trade admission.
+            harmony.Patch(AccessTools.DeclaredMethod(typeof(TossCurrentGunInPot), "OnEnter", Type.EmptyTypes),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcGunActionEnterPrefix"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcGunActionDebitTranspiler"));
             harmony.Patch(AccessTools.DeclaredMethod(typeof(TossCurrentGunInPot), "OnUpdate", Type.EmptyTypes),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcWitchActionUpdatePrefix"));
             harmony.Patch(AccessTools.DeclaredMethod(typeof(FsmStateAction), "OnExit", Type.EmptyTypes),

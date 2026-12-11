@@ -733,7 +733,7 @@ namespace EtgMultiplayer
             if (coopPastDuelPhase == CoopPastDuelWire.PhaseFight)
             {
                 if (!coopPastDuelLocalSpectator)
-                    ScanLocalDuelProjectilesAndReport(true);
+                    ScanIncomingDuelTeammateShots(true);
                 UpdateDuelCamera();
             }
         }
@@ -962,11 +962,10 @@ namespace EtgMultiplayer
                 coopPastDuelSpectatorMask = CoopPastDuelWire.ComputeSpectatorMask(coopPastDuelAliveMask, coopPastDuelConnectedMask);
             }
 
-            // 3. Collect all hits in this batch (host local/shadow projectiles + non-shadow teammate shots + queued client hits).
+            // 3. Collect all hits in this batch (victim-authoritative incoming shots for host + queued client victim/beam/sword hits).
             duelBatchHits.Clear();
             if (!coopPastDuelLocalSpectator)
-                ScanLocalDuelProjectilesAndReport(false);
-            ScanHostRemoteTeammateShots();
+                ScanIncomingDuelTeammateShots(false);
             for (int i = 0; i < duelQueuedClientHits.Count; i++)
                 duelBatchHits.Add(duelQueuedClientHits[i]);
             duelQueuedClientHits.Clear();
@@ -1313,14 +1312,28 @@ namespace EtgMultiplayer
                 for (int i = 0; i < dead.Count; i++) duelLocalProjectiles.Remove(dead[i]);
         }
 
-        private void ScanHostRemoteTeammateShots()
+        // Victim-authoritative projectile hit detection: each peer checks incoming remote teammate
+        // shots ONLY against its own live PrimaryPlayer hitbox (respecting local dodge-roll and
+        // invulnerability), eliminating phantom hits caused by ghost-position network latency.
+        private void ScanIncomingDuelTeammateShots(bool sendToHost)
         {
-            List<DuelTargetCandidate> candidates = new List<DuelTargetCandidate>(4);
+            int localSlot = CoopPastLocalSlot();
+            if (coopPastDuelLocalDead || coopPastDuelLocalSpectator
+                || !CoopPastDuelRules.IsSlotInMask(coopPastDuelAliveMask, localSlot))
+                return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController localPlayer = gm != null ? gm.PrimaryPlayer : null;
+            if (localPlayer == null || localPlayer.healthHaver == null) return;
+            Vector2 localCenter;
+            if (!TryGetDuelSlotPosition(localSlot, out localCenter)) return;
+            bool localVulnerable = !localPlayer.IsDodgeRolling && localPlayer.healthHaver.IsVulnerable;
+
             foreach (KeyValuePair<ulong, PlayerShot> pair in teammateShots)
             {
                 PlayerShot shot = pair.Value;
                 if (shot == null || shot.visual == null) continue;
                 int ownerSlot = (int)(pair.Key >> 32);
+                if (ownerSlot == localSlot) continue;
                 uint shotId = (uint)(pair.Key & 0xFFFFFFFFu);
                 if (!CoopPastDuelRules.IsSlotInMask(coopPastDuelAliveMask, ownerSlot)) continue;
                 if (duelBlankTerminatedShots.Contains(pair.Key)) continue;
@@ -1336,37 +1349,28 @@ namespace EtgMultiplayer
                 state.PreviousPos = currentPos;
                 state.HasPrevious = true;
 
-                candidates.Clear();
-                for (int slot = 0; slot <= MaxPeers; slot++)
-                {
-                    if (slot == ownerSlot || !CoopPastDuelRules.IsSlotInMask(coopPastDuelAliveMask, slot)) continue;
-                    if (state.HitSlots.Contains(slot)) continue;
-                    Vector2 targetCenter;
-                    if (!TryGetDuelSlotPosition(slot, out targetCenter)) continue;
-                    float hitT;
-                    if (CoopPastDuelRules.SegmentHitsBoxT(prevPos.x, prevPos.y, currentPos.x, currentPos.y,
-                            targetCenter.x, targetCenter.y, CoopPastDuelHitboxHalfWidth, CoopPastDuelHitboxHalfHeight, out hitT))
-                    {
-                        candidates.Add(new DuelTargetCandidate { Slot = slot, T = hitT, Center = targetCenter });
-                    }
-                }
-                if (candidates.Count == 0) continue;
-                candidates.Sort((a, b) => a.T.CompareTo(b.T));
-                DuelTargetCandidate nearest = candidates[0];
-                state.HitSlots.Add(nearest.Slot);
+                if (!localVulnerable || state.HitSlots.Contains(localSlot)) continue;
+                float hitT;
+                if (!CoopPastDuelRules.SegmentHitsBoxT(prevPos.x, prevPos.y, currentPos.x, currentPos.y,
+                        localCenter.x, localCenter.y, CoopPastDuelHitboxHalfWidth, CoopPastDuelHitboxHalfHeight, out hitT))
+                    continue;
+
+                state.HitSlots.Add(localSlot);
                 Vector2 dir = (currentPos - prevPos).sqrMagnitude > 0.0001f ? (currentPos - prevPos).normalized : Vector2.right;
-                duelBatchHits.Add(new DuelPendingHit
+                DuelPendingHit hit = new DuelPendingHit
                 {
                     Attacker = ownerSlot,
-                    Target = nearest.Slot,
+                    Target = localSlot,
                     ShotId = shotId,
                     Damage = 0.5f,
                     DamageTypes = 0,
                     Direction = dir,
-                    HitPoint = nearest.Center,
+                    HitPoint = localCenter,
                     AttackKind = CoopPastDuelWire.AttackProjectile,
                     HitStep = 0u
-                });
+                };
+                if (sendToHost) SendClientDuelAttackUplink(hit);
+                else duelBatchHits.Add(hit);
             }
         }
 
@@ -1775,7 +1779,10 @@ namespace EtgMultiplayer
             }
             if (pkt.Kind == CoopPastDuelWire.KindAttack)
             {
-                if (coopPastDuelPhase != CoopPastDuelWire.PhaseFight || pkt.Attacker != senderSlot) return;
+                bool validReporter = pkt.AttackKind == CoopPastDuelWire.AttackProjectile
+                    ? (pkt.Target == senderSlot && pkt.Attacker != senderSlot && pkt.Attacker >= 0 && pkt.Attacker <= MaxPeers)
+                    : (pkt.Attacker == senderSlot);
+                if (coopPastDuelPhase != CoopPastDuelWire.PhaseFight || !validReporter) return;
                 duelQueuedClientHits.Add(new DuelPendingHit
                 {
                     Attacker = pkt.Attacker,

@@ -34,23 +34,19 @@ namespace EtgMultiplayer
         {
             if (NpcGetOwnedGun == null) throw new MissingMemberException("GunInventory.GetOwnedCopy");
             npcOwnedGun = (NpcOwnedGun)Delegate.CreateDelegate(typeof(NpcOwnedGun), NpcGetOwnedGun);
-            MethodInfo muncher = AccessTools.Method(typeof(GunberMuncherController), "TossPlayerEquippedGun",
-                new Type[] { typeof(PlayerController) });
+            // GunberMuncherController runs per-player independently via NpcPersonalRewardSource
+            // (see EtgMultiplayerNpcPersonalRewards.cs); only WitchCauldronController uses the
+            // shared cross-player NpcTrade payment ledger.
             MethodInfo witch = AccessTools.Method(typeof(WitchCauldronController), "TossPlayerEquippedGun",
                 new Type[] { typeof(PlayerController) });
-            foreach (MethodInfo entry in new MethodInfo[] { muncher, witch })
-            {
-                if (entry == null) throw new MissingMemberException("NPC gun payment entry");
-                harmony.Patch(entry, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcGunPaymentPrefix"),
-                    finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcGunPaymentFinalizer"));
-            }
-            harmony.Patch(muncher, transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcMuncherDebitTranspiler"));
+            if (witch == null) throw new MissingMemberException("NPC gun payment entry");
+            harmony.Patch(witch, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcGunPaymentPrefix"),
+                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcGunPaymentFinalizer"));
             harmony.Patch(AccessTools.Method(typeof(GunInventory), "RemoveGunFromInventory", new Type[] { typeof(Gun) }),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcGunRemovalPrefix"),
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcGunRemovalFinalizer"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcGunRemovalTranspiler"));
             InstallNpcGunActionHooks(harmony);
-            InstallNpcMuncherCycleHooks(harmony);
             npcGunPaymentReady = true;
         }
 
