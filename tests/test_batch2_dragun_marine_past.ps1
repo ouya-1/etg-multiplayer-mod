@@ -27,17 +27,24 @@ Assert-True ($bossSrc -match 'LogUpdatePhaseException\("BossState"') "BossState 
 
 $projSrc = Get-Content (Join-Path $Repo "src\EtgMultiplayerProjectiles.cs") -Raw
 Assert-True ($projSrc -match 'projectile\.baseData != null \? projectile\.baseData\.damage : 0\.5f') "ReadHostProjectile baseData guarded"
-Assert-True ($projSrc -match 'rawVelocity = delta / readDt;') "ManualControl velocity synthesis present"
+Assert-True ($projSrc -match 'synthesizedVelocity = delta / readDt;') "ManualControl velocity synthesis present"
+Assert-True ($projSrc -match 'deltaSqr > 0\.0001f && deltaSqr <= 25f') "ManualControl teleport delta capped"
+Assert-True ($projSrc -match 'synthesizedWallVelocity\s*\?\s*synthesizedVelocity') "ManualControl velocity avoids double timeScale"
+Assert-True ($projSrc -match 'state\.hostPaused = true;[\s\S]{0,220}state\.hostLastReadPos = \(Vector2\)state\.position;') "Pause refreshes hostLastReadPos"
 
 $bsgSrc = Get-Content (Join-Path $Repo "src\EtgMultiplayerBigShotgunPresentation.cs") -Raw
 Assert-True ($bsgSrc -match 'if \(local\.Sprite == null \|\| local\.Sprite\.transform == null\) continue;') "BigShotgun Sprite guarded"
 
 $roomSrc = Get-Content (Join-Path $Repo "src\EtgMultiplayerRooms.cs") -Raw
-Assert-True ($roomSrc -match 'if \(enemies == 0 && HasLiveBossInRoom\(room\)\) enemies = 1;') "HasLiveBossInRoom guards portal boss room-clear"
+Assert-True ($roomSrc -match 'bool liveBossFallback = enemies == 0 && room\.IsSealed && HasLiveBossInRoom\(room\);') "HasLiveBossInRoom gated by room.IsSealed"
+Assert-True ($roomSrc -match 'bool hasAnyActive = room\.HasActiveEnemies\(RoomHandler\.ActiveEnemyType\.All\) \|\| liveBossFallback;') "flags bit 4 synced with liveBossFallback"
+Assert-True ($roomSrc -match '!actor\.IgnoreForRoomClear && !actor\.IsHarmlessEnemy[\s\S]{0,120}actor\.healthHaver\.IsBoss') "HasLiveBossInRoom filters non-boss / harmless / ignored"
 
 $pastSrc = Get-Content (Join-Path $Repo "src\EtgMultiplayerPastSceneVisual.cs") -Raw
 Assert-True ($pastSrc -match 'FallbackShadersFor\(string name\)') "Shader fallback helper present"
 Assert-True ($pastSrc -match 'Mobile/Particles/Multiply') "Particles/Multiply fallback includes Mobile/Particles/Multiply"
-Assert-True ($pastSrc -match 'Particles/Alpha Blended') "Particles/Multiply fallback includes Particles/Alpha Blended"
+Assert-True ($pastSrc -match 'Legacy Shaders/Particles/Multiply') "Particles/Multiply fallback includes Legacy Shaders/Particles/Multiply"
+Assert-True (-not ($pastSrc -match 'FallbackShadersFor[\s\S]{0,300}Particles/Alpha Blended')) "Multiply fallback does not mix incompatible Alpha Blended"
+Assert-True ($pastSrc -match 'pastSceneShaders\.Record\(fb, fbShader, now\)') "Fallback cached under fallback key without poisoning exact key"
 
 Write-Host "BATCH2_TESTS_OK passed=$passed"

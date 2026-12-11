@@ -258,8 +258,10 @@ namespace EtgMultiplayer
         // `Shader.Find` 索引到的情况能救回来；确实没加载的仍然返回 null，行为不变。
         internal static string[] FallbackShadersFor(string name)
         {
-            if (name == "Particles/Multiply" || name == "Mobile/Particles/Multiply")
-                return new string[] { "Mobile/Particles/Multiply", "Particles/Alpha Blended", "Particles/Alpha Blended Premultiply", "tk2d/BlendVertexColor" };
+            if (name == "Particles/Multiply")
+                return new string[] { "Mobile/Particles/Multiply", "Legacy Shaders/Particles/Multiply", "Particles/Multiply (Double)" };
+            if (name == "Mobile/Particles/Multiply")
+                return new string[] { "Particles/Multiply", "Legacy Shaders/Particles/Multiply", "Particles/Multiply (Double)" };
             return null;
         }
 
@@ -278,23 +280,35 @@ namespace EtgMultiplayer
             if (string.IsNullOrEmpty(name)) return null;
             float now = Time.unscaledTime;
             Shader shader;
-            if (pastSceneShaders.TryGet(name, now, out shader)) return shader;
-            shader = FindExactLoadedShader(name);
-            if (shader == null)
+            if (pastSceneShaders.TryGet(name, now, out shader))
             {
-                string[] fallbacks = FallbackShadersFor(name);
-                if (fallbacks != null)
+                if (shader != null) return shader;
+            }
+            else
+            {
+                shader = FindExactLoadedShader(name);
+                pastSceneShaders.Record(name, shader, now);
+                if (shader != null) return shader;
+            }
+            // Exact shader is not loaded yet; try blend-compatible Multiply fallbacks
+            // without poisoning pastSceneShaders[name] so a late-loaded exact shader still wins.
+            string[] fallbacks = FallbackShadersFor(name);
+            if (fallbacks != null)
+            {
+                for (int i = 0; i < fallbacks.Length; i++)
                 {
-                    for (int i = 0; i < fallbacks.Length; i++)
+                    string fb = fallbacks[i];
+                    if (fb == name) continue;
+                    Shader fbShader;
+                    if (!pastSceneShaders.TryGet(fb, now, out fbShader))
                     {
-                        if (fallbacks[i] == name) continue;
-                        shader = FindExactLoadedShader(fallbacks[i]);
-                        if (shader != null) break;
+                        fbShader = FindExactLoadedShader(fb);
+                        pastSceneShaders.Record(fb, fbShader, now);
                     }
+                    if (fbShader != null) return fbShader;
                 }
             }
-            pastSceneShaders.Record(name, shader, now);
-            return shader;
+            return null;
         }
 
         internal static void ClearShaderCache()
