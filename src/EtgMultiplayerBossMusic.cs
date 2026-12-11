@@ -61,6 +61,28 @@ namespace EtgMultiplayer
         private int hostLocalBossMusicRoomX, hostLocalBossMusicRoomY;
         private int hostLocalBossMusicOwnerId;
         private string hostLocalBossMusicTrack = "";
+        // #20261210-r2 #09: tracks when client boss music mirror yielded DungeonMusicController
+        // ownership to an active local parallel Punchout match so neither play nor stop branches
+        // interfere with Punchout's own phase music or Teardown.
+        private bool clientBossMusicYieldedToPunchout;
+
+        internal enum ParallelPunchoutMusicAction
+        {
+            Normal,
+            YieldControl,
+            ResumeActiveTrack,
+            AbsorbStoppedAfterYield
+        }
+
+        internal static ParallelPunchoutMusicAction EvaluateParallelPunchoutMusicControl(
+            bool parallelPunchoutActive, bool previouslyYielded, bool hostReportsPlaying)
+        {
+            if (parallelPunchoutActive) return ParallelPunchoutMusicAction.YieldControl;
+            if (!previouslyYielded) return ParallelPunchoutMusicAction.Normal;
+            return hostReportsPlaying
+                ? ParallelPunchoutMusicAction.ResumeActiveTrack
+                : ParallelPunchoutMusicAction.AbsorbStoppedAfterYield;
+        }
 
         private void InstallBossMusicHooks(Harmony harmony)
         {
@@ -114,6 +136,7 @@ namespace EtgMultiplayer
         private void PublishHostBossMusic(string bossMusicString, GameObject source)
         {
             if (!sessionStarted || bossMusicApplying || IsClient) return;
+            if (IsParallelPunchoutActive()) return;
             if (string.IsNullOrEmpty(bossMusicString)) return;
             bossMusicTrack = bossMusicString;
             bossMusicPlaying = true;
@@ -145,6 +168,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.bossMusicApplying || plugin.IsClient || !plugin.hosting)
                 return true;
+            if (plugin.IsParallelPunchoutActive()) return true;
             if (plugin.headlessIntroDepth > 0)
             {
                 plugin.PublishHostBossMusic(bossMusicString, source);
@@ -164,6 +188,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.bossMusicApplying || plugin.IsClient || !plugin.hosting)
                 return true;
+            if (plugin.IsParallelPunchoutActive()) return true;
             if (!plugin.hostLocalBossMusicActive && plugin.bossMusicPlaying)
             {
                 // Host never played this boss track locally (silent remote boss); publish stop without
@@ -197,7 +222,8 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
             plugin.PublishHostBossMusic(bossMusicString, source);
-            if (plugin.hosting && !plugin.IsClient && plugin.sessionStarted && !plugin.bossMusicApplying)
+            if (plugin.hosting && !plugin.IsClient && plugin.sessionStarted && !plugin.bossMusicApplying
+                && !plugin.IsParallelPunchoutActive())
             {
                 plugin.hostLocalBossMusicActive = true;
                 plugin.hostLocalBossMusicRoomX = plugin.bossMusicRoomX;
@@ -252,6 +278,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.bossMusicApplying || plugin.IsClient) return;
+            if (plugin.IsParallelPunchoutActive()) return;
             if (!plugin.bossMusicPlaying) return;
             // Native EndBossMusic sets m_isVictoryState; EndBossMusicNoVictory does not. Read the
             // native flag rather than adding a second hook, so both stop variants stay distinct.
@@ -273,6 +300,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.bossMusicApplying || plugin.IsClient) return;
+            if (plugin.IsParallelPunchoutActive()) return;
             plugin.bossMusicTrack = DragunTwoTrack;
             plugin.bossMusicPlaying = true;
             plugin.bossMusicDragunTwo = true;
@@ -353,6 +381,41 @@ namespace EtgMultiplayer
             if (!sessionStarted) return;
             GameManager gm = GameManager.Instance;
             if (gm == null || gm.DungeonMusicController == null || gm.IsLoadingLevel) return;
+            ParallelPunchoutMusicAction punchoutAction = EvaluateParallelPunchoutMusicControl(
+                IsParallelPunchoutActive(), clientBossMusicYieldedToPunchout, clientBossMusicPlaying);
+            if (punchoutAction == ParallelPunchoutMusicAction.YieldControl)
+            {
+                // Local parallel Punchout owns DungeonMusicController exclusively: yield without
+                // entering either the play or stop (EndBossMusic/EndBossMusicNoVictory) branch.
+                if (!clientBossMusicYieldedToPunchout)
+                {
+                    if (clientBossMusicAppliedEmitter != null && clientBossMusicAppliedEmitter != gm.gameObject)
+                        StopBossMusicEmitter(clientBossMusicAppliedEmitter);
+                    clientBossMusicYieldedToPunchout = true;
+                    clientBossMusicAppliedPlaying = false;
+                    clientBossMusicAppliedTrack = "";
+                    clientBossMusicAppliedVictoryEnding = false;
+                    bossMusicAppliedDragunTwo = false;
+                    clientBossMusicAppliedOwnerId = 0;
+                    clientBossMusicAppliedEmitter = null;
+                    clientBossMusicSilentRetries = 0;
+                }
+                return;
+            }
+            if (punchoutAction == ParallelPunchoutMusicAction.ResumeActiveTrack)
+            {
+                clientBossMusicYieldedToPunchout = false;
+                bossMusicClientPending = true;
+            }
+            else if (punchoutAction == ParallelPunchoutMusicAction.AbsorbStoppedAfterYield)
+            {
+                clientBossMusicYieldedToPunchout = false;
+                clientBossMusicAppliedPlaying = false;
+                clientBossMusicAppliedTrack = "";
+                clientBossMusicAppliedVictoryEnding = !clientBossMusicPlaying && clientBossMusicVictoryEnding;
+                clientBossMusicHasApplied = true;
+                bossMusicClientPending = false;
+            }
             PlayerController localPlayer = gm.PrimaryPlayer;
             Dungeonator.RoomHandler curRoom = localPlayer != null ? localPlayer.CurrentRoom : null;
             if (curRoom != null && curRoom.area != null)
@@ -527,9 +590,16 @@ namespace EtgMultiplayer
 
         private void ClearBossMusicState()
         {
+            bool punchoutActive = IsParallelPunchoutActive();
             if (clientBossMusicAppliedEmitter != null)
-                StopBossMusicEmitter(clientBossMusicAppliedEmitter);
+            {
+                bool isGameManagerEmitter = GameManager.HasInstance && GameManager.Instance != null
+                    && clientBossMusicAppliedEmitter == GameManager.Instance.gameObject;
+                if (!punchoutActive || !isGameManagerEmitter)
+                    StopBossMusicEmitter(clientBossMusicAppliedEmitter);
+            }
             if ((clientBossMusicAppliedPlaying || bossMusicPlaying)
+                && !punchoutActive
                 && GameManager.HasInstance && GameManager.Instance != null
                 && GameManager.Instance.DungeonMusicController != null)
             {
@@ -538,6 +608,7 @@ namespace EtgMultiplayer
                 catch { }
                 finally { bossMusicApplying = false; }
             }
+            clientBossMusicYieldedToPunchout = false;
             bossMusicTrack = "";
             bossMusicPlaying = false;
             bossMusicOwnerId = 0;

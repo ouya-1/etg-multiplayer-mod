@@ -20,9 +20,16 @@ namespace EtgMultiplayer
     {
         private readonly List<ReplicaDiscardLease> replicaDiscardBodies = new List<ReplicaDiscardLease>();
 
+        internal static bool ShouldExemptReplicaDiscard(bool aliveNonTerminal, bool activeDeathPlayback,
+            bool pendingDeathVisual, bool activeGunonReplay)
+        {
+            return aliveNonTerminal || activeDeathPlayback || pendingDeathVisual || activeGunonReplay;
+        }
+
         private void ScheduleReplicaDiscard(EnemyState state)
         {
             if (state == null || state.actor == null || !state.actor.gameObject.activeInHierarchy) return;
+            if (HasActiveGunonReplayLease(state.actor)) return;
             foreach (ReplicaDiscardLease pending in replicaDiscardBodies)
                 if (pending != null && pending.ownsBody && ReferenceEquals(pending.actor, state.actor)) return;
             ReplicaDiscardLease lease = state.actor.gameObject.AddComponent<ReplicaDiscardLease>();
@@ -41,18 +48,25 @@ namespace EtgMultiplayer
                 replicaDiscardBodies.RemoveAt(index);
                 if (lease == null) continue;
                 AIActor actor = lease.actor;
-                bool presenting = false;
+                bool aliveNonTerminal = false;
+                bool activeDeathPlayback = false;
+                bool pendingDeathVisual = false;
+                bool activeGunonReplay = false;
                 if (actor != null)
                 {
                     foreach (EnemyState current in enemyStates.Values)
-                        if (current != null && ReferenceEquals(current.actor, actor) && !current.clientTerminal) { presenting = true; break; }
+                        if (current != null && ReferenceEquals(current.actor, actor) && !current.clientTerminal) { aliveNonTerminal = true; break; }
                     EnemyDeathPlayback playback;
-                    presenting |= activeEnemyDeaths.TryGetValue(actor.gameObject.GetInstanceID(), out playback)
+                    activeDeathPlayback = activeEnemyDeaths.TryGetValue(actor.gameObject.GetInstanceID(), out playback)
                         && playback.body == actor.gameObject;
-                    if (!presenting)
+                    if (!aliveNonTerminal && !activeDeathPlayback)
                         foreach (PendingEnemyDeathVisual pending in pendingEnemyDeathVisuals)
-                            if (pending.state != null && ReferenceEquals(pending.state.actor, actor)) { presenting = true; break; }
+                            if (pending.state != null && ReferenceEquals(pending.state.actor, actor)) { pendingDeathVisual = true; break; }
+                    if (!aliveNonTerminal && !activeDeathPlayback && !pendingDeathVisual)
+                        activeGunonReplay = HasActiveGunonReplayLease(actor);
                 }
+                bool presenting = ShouldExemptReplicaDiscard(aliveNonTerminal, activeDeathPlayback,
+                    pendingDeathVisual, activeGunonReplay);
                 if (lease.ownsBody && actor != null && !presenting)
                 {
                     DropReplicaBodyPartsFor(actor);
