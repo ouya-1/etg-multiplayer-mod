@@ -1473,6 +1473,8 @@ namespace EtgMultiplayer
                 return;
             }
             plugin.convertedBossPedestals.Add(__instance.GetInstanceID());
+            if (__instance.majorBreakable != null)
+                plugin.environmentFrozenIdByInstance.Remove(__instance.majorBreakable.GetInstanceID());
             Vector2 position = __instance.transform.position;
             // The pedestal's native item selection already ran for the host.
             // Every remote identity receives its own independently rolled
