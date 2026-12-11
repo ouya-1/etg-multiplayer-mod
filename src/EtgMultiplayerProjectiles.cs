@@ -1664,10 +1664,24 @@ namespace EtgMultiplayer
         private void ReadHostProjectile(NetworkProjectile state)
         {
             Projectile projectile = state.projectile;
-            state.position = projectile.transform.position;
-            state.velocity = projectile.specRigidbody != null ? projectile.specRigidbody.Velocity : Vector2.zero;
-            state.velocity *= BraveTime.DeltaTime > 0f ? Time.timeScale : 0f;
-            state.damage = projectile.baseData.damage;
+            Vector3 currentPos = projectile.transform.position;
+            Vector2 rawVelocity = projectile.specRigidbody != null ? projectile.specRigidbody.Velocity : Vector2.zero;
+            // ManualControl bullets (e.g. BossFinalMarineBelch1.SnakeBullet) move by directly writing transform.position
+            // while leaving specRigidbody.Velocity == Vector2.zero; synthesize velocity from position delta so clients
+            // interpolate smoothly instead of stalling at zero velocity.
+            if (rawVelocity.sqrMagnitude < 0.0001f && state.hostLastReadTime > 0f && BraveTime.DeltaTime > 0f)
+            {
+                float readDt = Time.unscaledTime - state.hostLastReadTime;
+                if (readDt > 0.001f && readDt < 0.25f)
+                {
+                    Vector2 delta = new Vector2(currentPos.x - state.hostLastReadPos.x, currentPos.y - state.hostLastReadPos.y);
+                    if (delta.sqrMagnitude > 0.0001f)
+                        rawVelocity = delta / readDt;
+                }
+            }
+            state.position = currentPos;
+            state.velocity = rawVelocity * (BraveTime.DeltaTime > 0f ? Time.timeScale : 0f);
+            state.damage = projectile.baseData != null ? projectile.baseData.damage : 0.5f;
             state.damageTypes = projectile.damageTypes;
             state.angle = projectile.transform.eulerAngles.z;
             state.flags = (byte)((projectile.IsBlackBullet ? 1 : 0) | (projectile.collidesWithPlayer ? 2 : 0)

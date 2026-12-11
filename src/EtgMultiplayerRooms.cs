@@ -811,9 +811,23 @@ namespace EtgMultiplayer
                 // raw count the occupant of a cleared room could never reopen it.
                 int enemies = Math.Min(65535, room.GetActiveEnemiesCount(RoomHandler.ActiveEnemyType.RoomClear));
                 if (enemies > 0) enemies = Math.Min(65535, LiveRoomClearEnemies(room));
+                if (enemies == 0 && HasLiveBossInRoom(room)) enemies = 1;
                 ProjectileWire.WriteUInt16(packet, offset + 6, (ushort)enemies);
             }
             return packet;
+        }
+
+        private bool HasLiveBossInRoom(RoomHandler room)
+        {
+            if (room == null || hostBossCandidates == null || hostBossCandidates.Count == 0) return false;
+            foreach (KeyValuePair<int, EnemyState> entry in hostBossCandidates)
+            {
+                AIActor actor = entry.Value != null ? entry.Value.actor : null;
+                if (actor != null && actor.ParentRoom == room
+                    && actor.healthHaver != null && !actor.healthHaver.IsDead)
+                    return true;
+            }
+            return false;
         }
 
         private void PublishNetworkRoom(RoomHandler room)

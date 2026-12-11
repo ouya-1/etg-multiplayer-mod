@@ -256,16 +256,43 @@ namespace EtgMultiplayer
         // 建出来的材质缺 shader，Unity 画成洋红（用户截图 2026-11-08）。
         // 这里在 `Shader.Find` 失败后到全量已加载资源里按名字捞一次——已加载但未被
         // `Shader.Find` 索引到的情况能救回来；确实没加载的仍然返回 null，行为不变。
+        internal static string[] FallbackShadersFor(string name)
+        {
+            if (name == "Particles/Multiply" || name == "Mobile/Particles/Multiply")
+                return new string[] { "Mobile/Particles/Multiply", "Particles/Alpha Blended", "Particles/Alpha Blended Premultiply", "tk2d/BlendVertexColor" };
+            return null;
+        }
+
+        private static Shader FindExactLoadedShader(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            Shader shader = ShaderCache.Acquire(name);
+            if (shader == null)
+                foreach (Shader candidate in Resources.FindObjectsOfTypeAll<Shader>())
+                    if (candidate != null && candidate.name == name) { shader = candidate; break; }
+            return shader;
+        }
+
         internal static Shader FindLoadedShader(string name)
         {
             if (string.IsNullOrEmpty(name)) return null;
             float now = Time.unscaledTime;
             Shader shader;
             if (pastSceneShaders.TryGet(name, now, out shader)) return shader;
-            shader = ShaderCache.Acquire(name);
+            shader = FindExactLoadedShader(name);
             if (shader == null)
-                foreach (Shader candidate in Resources.FindObjectsOfTypeAll<Shader>())
-                    if (candidate != null && candidate.name == name) { shader = candidate; break; }
+            {
+                string[] fallbacks = FallbackShadersFor(name);
+                if (fallbacks != null)
+                {
+                    for (int i = 0; i < fallbacks.Length; i++)
+                    {
+                        if (fallbacks[i] == name) continue;
+                        shader = FindExactLoadedShader(fallbacks[i]);
+                        if (shader != null) break;
+                    }
+                }
+            }
             pastSceneShaders.Record(name, shader, now);
             return shader;
         }
