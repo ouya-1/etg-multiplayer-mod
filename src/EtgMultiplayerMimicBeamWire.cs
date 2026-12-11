@@ -154,7 +154,7 @@ namespace EtgMultiplayer
             return Finite(value, 512f) && value <= 32767f / 64f;
         }
 
-        private static bool ValidHeader(Frame frame)
+        internal static bool ValidHeader(Frame frame)
         {
             if (frame == null || !ValidPresentation(frame.Flags, frame.Collection, frame.X, frame.Y, frame.Z,
                 frame.Radius, frame.ScaleX, frame.ScaleY, frame.ScaleZ, frame.Layer, frame.SortingOrder)) return false;

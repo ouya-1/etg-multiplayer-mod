@@ -2087,13 +2087,30 @@ namespace EtgMultiplayer
         // `bossBarFramesLit` = 那一刻原生 bossController 真的亮着的帧。
         // 只看「曾经 active=1」会把闪一下就灭也算通过，这两个数才回答「是否持续可见」。
         private long bossBarFramesWant, bossBarFramesLit;
+
+        internal static bool IsAnyBossBarActive(bool primary, bool secondary, bool side)
+        {
+            return primary || secondary || side;
+        }
+
+        internal static void AccumulateBossBarFrames(int visibleCount, bool anyActive,
+            ref long framesWant, ref long framesLit)
+        {
+            if (visibleCount <= 0) return;
+            framesWant++;
+            if (anyActive) framesLit++;
+        }
+
         private void BossBarCountFrames(int visibleCount)
         {
             if (!GameUIRoot.HasInstance) return;
             GameUIRoot ui = GameUIRoot.Instance;
             if (ui == null) return;
-            if (visibleCount > 0) { bossBarFramesWant++; if (ui.bossController.IsActive) bossBarFramesLit++; }
-            else if (ui.bossController.IsActive) bossBarFramesLit++;
+            bool anyActive = IsAnyBossBarActive(
+                ui.bossController != null && ui.bossController.IsActive,
+                ui.bossController2 != null && ui.bossController2.IsActive,
+                ui.bossControllerSide != null && ui.bossControllerSide.IsActive);
+            AccumulateBossBarFrames(visibleCount, anyActive, ref bossBarFramesWant, ref bossBarFramesLit);
         }
         private float bossBarHostDiagAt = -99f;
         private string bossBarDiagLast = "";
@@ -2106,8 +2123,9 @@ namespace EtgMultiplayer
             GameUIRoot ui = GameUIRoot.HasInstance ? GameUIRoot.Instance : null;
             string now = why + " visible=" + visibleCount
                 + " ui=" + (ui == null ? "null" : "ok")
-                + " active=" + (ui == null ? "-" : (ui.bossController.IsActive ? 1 : 0) + "/"
-                    + (ui.bossController2.IsActive ? 1 : 0) + "/" + (ui.bossControllerSide.IsActive ? 1 : 0))
+                + " active=" + (ui == null ? "-" : (ui.bossController != null && ui.bossController.IsActive ? 1 : 0) + "/"
+                    + (ui.bossController2 != null && ui.bossController2.IsActive ? 1 : 0) + "/"
+                    + (ui.bossControllerSide != null && ui.bossControllerSide.IsActive ? 1 : 0))
                 + " reg=" + bossBarRegisters + " dereg=" + bossBarDeregisters + " clear=" + bossBarClears
                 + " skipNoFlag=" + bossBarNoFlag + " skipNoHealth=" + bossBarNoHealth
                 + " hp=" + BossBarDiagHealth()

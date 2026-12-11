@@ -45,9 +45,12 @@ namespace EtgMultiplayer
             public uint hostFrame, hostUtcMs;
         }
         private readonly List<EnemyShardBurstRecord> captured = new List<EnemyShardBurstRecord>();
+        private static int stubClusterOffset = 0;
+        private static AIActor ShardOwnerActor(SpawnShardsOnDeath owner) { return owner == null ? null : owner.aiActor; }
+        private static int ShardClusterOffsetFor(SpawnShardsOnDeath owner) { return owner == null ? -1 : stubClusterOffset; }
         private int EnemyIdForActor(AIActor actor) { int id; return actorIds.TryGetValue(actor, out id) ? id : -1; }
-        private bool ResolveShardSlot(SpawnShardsOnDeath owner, DebrisObject debris, int clusters, out byte cluster, out byte index)
-        { cluster = 0; index = 0; return clusters == 1; }
+        private bool ResolveShardSlot(SpawnShardsOnDeath owner, DebrisObject debris, int clusters, int clusterOffset, out byte cluster, out byte index)
+        { cluster = (byte)clusterOffset; index = 0; return clusterOffset >= 0 && clusters == 1; }
         private UnityEngine.Vector3 ShardTriggerForce(DebrisObject debris) { return new UnityEngine.Vector3(); }
         private static float StartingHeightOf(DebrisObject debris) { return 0.5f; }
         private static short QuantizeShardForce(float value) { return (short)value; }
@@ -95,6 +98,13 @@ namespace EtgMultiplayer
                 missing.NoteDeathShardOwner(44, ushort.MaxValue);
                 Capture(missing, unknown);
                 Check(missing.captured.Count == 1 && missing.captured[0].id == ushort.MaxValue, "maximum wire id keeps original capture");
+                stubClusterOffset = -1;
+                EtgMultiplayerPlugin detached = new EtgMultiplayerPlugin();
+                SpawnShardsOnDeath detachedOwner = Owner(45);
+                detached.NoteDeathShardOwner(45, 7);
+                Capture(detached, detachedOwner);
+                stubClusterOffset = 0;
+                Check(detached.captured.Count == 0, "negative cluster offset aborts shard capture cleanly");
                 Console.WriteLine("SHARD_ZERO_CAPTURE PASS checks=" + checks);
                 return 0;
             }

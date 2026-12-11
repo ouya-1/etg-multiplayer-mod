@@ -67,7 +67,7 @@ public static class EnemyShardFxWireTests
     {
         System.Reflection.MethodInfo method = PluginType().GetMethod("ValidateEnemyShardBurst",
             System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
-        return (bool)method.Invoke(null, new object[] { packet, revision });
+        return (bool)method.Invoke(null, new object[] { packet, revision, 0, -1 });
     }
 
     private static object Read(byte[] packet, int index)
@@ -122,10 +122,12 @@ public static class EnemyShardFxWireTests
         Check(ConstInt("EnemyShardBurstMaxRecords") == 41, "MaxRecords=(1164-8)/28=41");
         // #370：每次死亡上限必须 ≥ 资源卡允许的最大碎片数（Mimic 一族 Σmax=16），
         // 否则主机侧就截断，客机画的比原生少。
-        Check(ConstInt("EnemyShardBurstPerDeathMax") == 16, "per-death bound covers the largest shard card (16)");
-        Check(ConstInt("EnemyShardBurstChunkMax") >= ConstInt("EnemyShardBurstPerDeathMax"),
-            "one death's facts fit in a single chunk");
+        Check(ConstInt("EnemyShardBurstPerDeathMax") == 64, "per-death bound covers multi-component boss shard bursts (64)");
         Check(ConstInt("EnemyShardBurstChunkMax") == 16, "per-packet chunk bound is 16");
+        Check(ConstInt("EnemyShardBurstChunkMax") <= ConstInt("EnemyShardBurstMaxRecords"),
+            "per-packet chunk fits within max wire records");
+        Check(ConstInt("EnemyShardBurstPerDeathMax") <= ConstInt("EnemyShardBurstPendingMax"),
+            "per-death cap fits within pending queue bound");
         Check(ConstInt("EnemyShardBurstPendingMax") == 256, "pending bound is 256");
 
         uint utc = (uint)(1792878080218UL % 4294967296UL);

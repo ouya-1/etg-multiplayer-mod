@@ -33,7 +33,7 @@ namespace EtgMultiplayer
         private const int EnemyShardBurstRecordSize = 28;
         private const int EnemyShardBurstMaxRecords =
             (WireProtocol.MaxInnerPayload - EnemyShardBurstHeaderSize) / EnemyShardBurstRecordSize;
-        private const int EnemyShardBurstPerDeathMax = 16;
+        private const int EnemyShardBurstPerDeathMax = 64;
         private const int EnemyShardBurstChunkMax = 16;
         private const int EnemyShardBurstPendingMax = 256;
         private const float EnemyShardBurstForceUnits = 100f;
@@ -57,6 +57,9 @@ namespace EtgMultiplayer
             public float expiresAt; // Client pending queue only; not on the wire.
         }
 
+        private const int ShardPrefabFlatClusterCacheCap = 256;
+        private static readonly List<SpawnShardsOnDeath> shardComponentScratch = new List<SpawnShardsOnDeath>(8);
+        private readonly Dictionary<int, ShardCluster[]> shardPrefabFlatClusters = new Dictionary<int, ShardCluster[]>();
         private readonly Dictionary<int, ushort> shardDeathWireIds = new Dictionary<int, ushort>();
         private readonly HashSet<int> shardCaptureBeforeIds = new HashSet<int>();
         private readonly List<EnemyShardBurstRecord> shardBurstBatch = new List<EnemyShardBurstRecord>();
@@ -202,11 +205,118 @@ namespace EtgMultiplayer
             shardDeathWireIds[deathInstance] = wireId;
         }
 
+        private static AIActor ShardOwnerActor(SpawnShardsOnDeath owner)
+        {
+            if (owner == null) return null;
+            AIActor actor = null;
+            try { actor = owner.aiActor; } catch (Exception) { actor = null; }
+            if (actor != null) return actor;
+            try
+            {
+                Transform cursor = owner.transform;
+                while (cursor != null)
+                {
+                    actor = cursor.GetComponent<AIActor>();
+                    if (actor != null) return actor;
+                    cursor = cursor.parent;
+                }
+            }
+            catch (Exception) { actor = null; }
+            return actor;
+        }
+
+        internal static int FlattenShardClusterOffset(int[] componentClusterCounts, int ownerComponentIndex)
+        {
+            if (componentClusterCounts == null || ownerComponentIndex < 0
+                || ownerComponentIndex >= componentClusterCounts.Length) return -1;
+            int offset = 0;
+            for (int i = 0; i < ownerComponentIndex; i++)
+            {
+                int count = componentClusterCounts[i];
+                if (count > 0) offset += count;
+            }
+            return offset;
+        }
+
+        internal static bool ResolveFlattenedShardClusterIndex(int[] componentClusterCounts, int flatClusterIndex,
+            out int componentIndex, out int localClusterIndex)
+        {
+            componentIndex = -1;
+            localClusterIndex = -1;
+            if (componentClusterCounts == null || flatClusterIndex < 0) return false;
+            int offset = 0;
+            for (int i = 0; i < componentClusterCounts.Length; i++)
+            {
+                int count = componentClusterCounts[i];
+                if (count <= 0) continue;
+                if (flatClusterIndex < offset + count)
+                {
+                    componentIndex = i;
+                    localClusterIndex = flatClusterIndex - offset;
+                    return true;
+                }
+                offset += count;
+            }
+            return false;
+        }
+
+        private static int ShardClusterOffsetFor(SpawnShardsOnDeath owner)
+        {
+            if (owner == null) return -1;
+            AIActor actor = ShardOwnerActor(owner);
+            if (actor == null || actor.gameObject == null) return -1;
+            shardComponentScratch.Clear();
+            actor.gameObject.GetComponentsInChildren<SpawnShardsOnDeath>(true, shardComponentScratch);
+            int offset = 0;
+            int found = -1;
+            for (int i = 0; i < shardComponentScratch.Count; i++)
+            {
+                SpawnShardsOnDeath candidate = shardComponentScratch[i];
+                if (ReferenceEquals(candidate, owner)) { found = offset; break; }
+                if (candidate != null && candidate.shardClusters != null)
+                    offset += candidate.shardClusters.Length;
+            }
+            shardComponentScratch.Clear();
+            return found;
+        }
+
+        private ShardCluster ResolveFlattenedShardCluster(AIActor prefab, byte flatCluster)
+        {
+            if (prefab == null || prefab.gameObject == null) return null;
+            int prefabId = prefab.gameObject.GetInstanceID();
+            ShardCluster[] flat;
+            if (!shardPrefabFlatClusters.TryGetValue(prefabId, out flat))
+            {
+                shardComponentScratch.Clear();
+                prefab.gameObject.GetComponentsInChildren<SpawnShardsOnDeath>(true, shardComponentScratch);
+                int total = 0;
+                for (int i = 0; i < shardComponentScratch.Count; i++)
+                {
+                    SpawnShardsOnDeath shards = shardComponentScratch[i];
+                    if (shards != null && shards.shardClusters != null)
+                        total += shards.shardClusters.Length;
+                }
+                flat = total > 0 ? new ShardCluster[total] : new ShardCluster[0];
+                int write = 0;
+                for (int i = 0; i < shardComponentScratch.Count; i++)
+                {
+                    SpawnShardsOnDeath shards = shardComponentScratch[i];
+                    if (shards == null || shards.shardClusters == null) continue;
+                    for (int c = 0; c < shards.shardClusters.Length; c++)
+                        flat[write++] = shards.shardClusters[c];
+                }
+                shardComponentScratch.Clear();
+                if (shardPrefabFlatClusters.Count >= ShardPrefabFlatClusterCacheCap)
+                    shardPrefabFlatClusters.Clear();
+                shardPrefabFlatClusters[prefabId] = flat;
+            }
+            return flatCluster < flat.Length ? flat[flatCluster] : null;
+        }
+
         private int ShardWireIdFor(SpawnShardsOnDeath owner)
         {
             if (owner == null) return -1;
-            AIActor actor = null;
-            try { actor = owner.aiActor; } catch (Exception) { actor = null; }
+            AIActor actor = ShardOwnerActor(owner);
             if (actor == null || actor.gameObject == null) return -1;
             int instance = actor.gameObject.GetInstanceID();
             ushort wireId;
@@ -241,11 +351,13 @@ namespace EtgMultiplayer
             plugin.shardCaptureActive = false;
             int wireId = plugin.ShardWireIdFor(__instance);
             if (wireId < 0) return;
+            int clusterOffset = ShardClusterOffsetFor(__instance);
+            if (clusterOffset < 0) return;
             int clusterCount = __instance.shardClusters == null ? 0 : __instance.shardClusters.Length;
             List<DebrisObject> all = StaticReferenceManager.AllDebris;
             if (all == null) return;
             int captured = 0;
-            // 上限仍存在（每次死亡 16 条，与单包上限一致），但必须盖住资源卡允许的最大值。真的截断时，
+            // 上限仍存在（每次死亡 64 条、单包 16 条分块发送），但必须盖住资源卡允许的最大值。真的截断时，
             // 客机拿到的碎片就比原生少，而「少了几条」在汇总计数里看不出来；这里只读地数出被截断的条数，
             // 让判据能回答「资源卡说 10 条、客机画了 8 条」这类差。
             int fresh = 0;
@@ -256,7 +368,7 @@ namespace EtgMultiplayer
                 if (plugin.shardCaptureBeforeIds.Contains(debris.gameObject.GetInstanceID())) continue;
                 byte clusterIndex;
                 byte objectIndex;
-                if (!plugin.ResolveShardSlot(__instance, debris, clusterCount,
+                if (!plugin.ResolveShardSlot(__instance, debris, clusterCount, clusterOffset,
                     out clusterIndex, out objectIndex)) continue;
                 fresh++;
                 if (captured >= EnemyShardBurstPerDeathMax) continue;
@@ -314,8 +426,9 @@ namespace EtgMultiplayer
                 if (packet == null) break;
                 if (!BroadcastWorldPacket(packet))
                 {
-                    shardDropped += count;
-                    break;
+                    shardDropped += shardBurstBatch.Count - start;
+                    shardBurstBatch.Clear();
+                    return;
                 }
                 shardRecordsSent += count;
                 start += count;
@@ -334,33 +447,36 @@ namespace EtgMultiplayer
         }
 
         private bool ResolveShardSlot(SpawnShardsOnDeath owner, DebrisObject debris, int clusterCount,
-            out byte clusterIndex, out byte objectIndex)
+            int clusterOffset, out byte clusterIndex, out byte objectIndex)
         {
             clusterIndex = 0;
             objectIndex = 0;
-            if (owner.shardClusters == null) return false;
+            if (owner.shardClusters == null || clusterOffset < 0) return false;
             string debrisName = debris.gameObject.name;
             for (int c = 0; c < owner.shardClusters.Length; c++)
             {
                 ShardCluster cluster = owner.shardClusters[c];
                 if (cluster == null || cluster.clusterObjects == null) continue;
+                int flatCluster = clusterOffset + c;
+                if (flatCluster > Byte.MaxValue) continue;
                 for (int o = 0; o < cluster.clusterObjects.Length; o++)
                 {
                     DebrisObject prefab = cluster.clusterObjects[o];
                     if (prefab == null || prefab.gameObject == null) continue;
                     if (!String.Equals(prefab.gameObject.name + "(Clone)", debrisName, StringComparison.Ordinal)
                         && !debrisName.StartsWith(prefab.gameObject.name, StringComparison.Ordinal)) continue;
-                    if (c > Byte.MaxValue || o > Byte.MaxValue) continue;
-                    clusterIndex = (byte)c;
+                    if (o > Byte.MaxValue) continue;
+                    clusterIndex = (byte)flatCluster;
                     objectIndex = (byte)o;
                     return true;
                 }
             }
             if (clusterCount == 1 && owner.shardClusters[0] != null
                 && owner.shardClusters[0].clusterObjects != null
-                && owner.shardClusters[0].clusterObjects.Length == 1)
+                && owner.shardClusters[0].clusterObjects.Length == 1
+                && clusterOffset <= Byte.MaxValue)
             {
-                clusterIndex = 0;
+                clusterIndex = (byte)clusterOffset;
                 objectIndex = 0;
                 return true;
             }
@@ -435,14 +551,7 @@ namespace EtgMultiplayer
                 shardReplayMissing += miss;
                 return false;
             }
-            SpawnShardsOnDeath shards = prefab.GetComponent<SpawnShardsOnDeath>();
-            if (shards == null || shards.shardClusters == null
-                || record.cluster >= shards.shardClusters.Length)
-            {
-                shardReplayMissing += miss;
-                return false;
-            }
-            ShardCluster cluster = shards.shardClusters[record.cluster];
+            ShardCluster cluster = ResolveFlattenedShardCluster(prefab, record.cluster);
             if (cluster == null || cluster.clusterObjects == null
                 || record.objectIndex >= cluster.clusterObjects.Length)
             {
@@ -496,7 +605,7 @@ namespace EtgMultiplayer
             if (enemyStates.TryGetValue(wireId, out state) && state != null) guid = state.guid;
             if (String.IsNullOrEmpty(guid)) guid = DeadEnemyGuid(wireId);
             if (String.IsNullOrEmpty(guid)) return null;
-            try { return EnemyDatabase.GetOrLoadByGuid(guid); }
+            try { return ResolveEnemyResourcePrefab(guid); }
             catch (Exception) { return null; }
         }
 
@@ -529,6 +638,8 @@ namespace EtgMultiplayer
         {
             shardCaptureActive = false;
             shardCaptureOwner = null;
+            shardComponentScratch.Clear();
+            shardPrefabFlatClusters.Clear();
             shardDeathWireIds.Clear();
             shardCaptureBeforeIds.Clear();
             shardBurstBatch.Clear();
