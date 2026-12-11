@@ -99,7 +99,9 @@ namespace EtgMultiplayer
         private static readonly FieldInfo KeyBulletPickedField =
             HarmonyLib.AccessTools.Field(typeof(KeyBulletPickup), "m_hasBeenPickedUp");
         private static readonly FieldInfo DebrisIsFallingField =
-            HarmonyLib.AccessTools.Field(typeof(DebrisObject), "m_isFalling");
+            HarmonyLib.AccessTools.Field(typeof(DebrisObject), "isFalling");
+        private static readonly FieldInfo DebrisIsPitFallingField =
+            HarmonyLib.AccessTools.Field(typeof(DebrisObject), "isPitFalling");
         private static readonly FieldInfo SecretFloorHoverField =
             HarmonyLib.AccessTools.Field(typeof(SecretFloorInteractableController), "m_timeHovering");
         private static readonly FieldInfo SellCellHoverField =
@@ -596,10 +598,18 @@ namespace EtgMultiplayer
                 || pickup is RobotArmItem || pickup is RobotArmBalloonsItem || pickup is SimplePuzzleItem
                 || pickup is FragileGunItemPiece || pickup is NotePassiveItem) return true;
             // Exclude falling debris.
-            if (entry.debris != null && DebrisIsFallingField != null)
+            if (entry.debris != null)
             {
-                try { if ((bool)DebrisIsFallingField.GetValue(entry.debris)) return true; }
-                catch (Exception) { }
+                if (DebrisIsFallingField != null)
+                {
+                    try { if ((bool)DebrisIsFallingField.GetValue(entry.debris)) return true; }
+                    catch (Exception) { }
+                }
+                if (DebrisIsPitFallingField != null)
+                {
+                    try { if ((bool)DebrisIsPitFallingField.GetValue(entry.debris)) return true; }
+                    catch (Exception) { }
+                }
             }
             // Exclude player-dropped guns/items (flags & 1 = HasBeenPickedUp/m_pickedUpThisRun; Gun flags & 8 = HasEverBeenAcquired).
             if (entry.state.kind >= 1 && entry.state.kind <= 3)

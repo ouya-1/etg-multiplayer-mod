@@ -21,8 +21,6 @@ namespace EtgMultiplayer
         private bool bossCombatViewAppliedFuseBomb;
         private bool bossCombatViewSavedFuseBomb;
 
-        private static readonly FieldInfo GenericIntroIsFinishedField =
-            AccessTools.Field(typeof(GenericIntroDoer), "m_isFinished");
         private static readonly FieldInfo GenericIntroRoomField =
             AccessTools.Field(typeof(GenericIntroDoer), "m_room");
 
@@ -249,8 +247,6 @@ namespace EtgMultiplayer
 
                 if (GenericIntroIsRunningField != null)
                     GenericIntroIsRunningField.SetValue(intro, false);
-                if (GenericIntroIsFinishedField != null)
-                    GenericIntroIsFinishedField.SetValue(intro, true);
 
                 List<GenericIntroDoer> list;
                 if (!silentBossRooms.TryGetValue(room, out list))
