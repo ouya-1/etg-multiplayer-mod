@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-11 v0.396.1 正式发行
+
+- 覆盖 `20261211-1` 老鼠层实机反馈 **4 项定向热修**：UDP 同端点重连 8 秒死循环修复（`EtgMultiplayerUdpTransport.Close` 校验 `currentId == peer.id`）、主客机续局 GunSoul 世界恢复握手死锁修复（`HandleRecoveryHandshake` 放行 `peer.hostResumeRequired` + 节流诊断日志）、恢复/续局静默期刷新 `lastLocalValid` 修复客机看不见主机人物、移除跨楼层跳坑清扫并改为老鼠 Boss 1→2/2→3 同层地面塌陷联机重投（`CreateOwnedSharedPickup` + `PublishPickupDefinition`）。产品 `0.396.1` / `compat=396` / `wire=255`（**与 `v0.396.0` 完全互通**）；tag `v0.396.1` 固定 `96d268f995fda080dd1dd4c6ba77ebb7dd3f1b86`，[大白话发布说明](RELEASE-v0.396.1.md)。
+- 沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `7,421,440` B，SHA256 `C6D7AEFF7E4541A08F0F0659B387F754B628982BA8241E2DCB649275910E61F4`）；`check_harmony_contracts`（381 组补丁 0 错 0 警告）、`test_protocol_revision_sync`（9/9）、`test_version_badge`（42/42）、`test_h2_transport_reconnect`（12/12 负控）、`test_pickup_session_reset`（8/0）全通，并完成针对性 4 场景隔离真实 `EtG.exe` 实机回归（0 异常、`RESIDUAL_ETG=0`）；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=70` 上传 asset 182（`EtG-Multiplayer-v0.396.1.zip`，`3,199,121` B，SHA256 `66E864792BE90FF369EF399BC3B5D94E65E34AD5FC179EBC0D427E581E4FBD75`）、asset 183（`EtG-Multiplayer-v0.396.1-full-20261211.zip`，`3,794,895` B，SHA256 `CA8B2A48341B8E025AA64923D4213DFA1B7BCDD791C41DB78F4DD1337D676E1D`）与 asset 184（`ouya_1-EtgMultiplayerMod-0.396.1.zip`，`3,322,488` B，SHA256 `F9F44AC633888F9E5C6DD86DF709693015C3DC8E16DEAE17D03DF16CA71CD274`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=478044043`，脱敏提交 `9f1f0fab`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.396.1`（`is_active=true`）。
+
 ## 2026-12-11 v0.396.0 正式发行
 
 - 覆盖 `20261210-1` 4 人实机联机 4 批次共 **19 项问题修复与体验优化（4 P0 + 9 P1 + 6 P2）**（Issue #2279/#2281/#2283/#2285，PR #2280/#2282/#2284/#2286 + 发版前 Harmony 契约修复 `a7d535da`）。产品 `0.396.0` / `compat=396` / `wire=255`（**不与 `v0.395.x` 及更早版本互通**）；tag `v0.396.0` 固定 `a7d535da921c238f63c4303236fc0582e0efa745`，[大白话发布说明](RELEASE-v0.396.0.md)。
