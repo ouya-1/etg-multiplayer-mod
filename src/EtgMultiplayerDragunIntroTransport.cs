@@ -26,7 +26,36 @@ namespace EtgMultiplayer
         private const float DragunIntroFreshSeconds = 0.35f;
 
         private readonly Dictionary<int, DragunIntroStream> dragunIntroStreams = new Dictionary<int, DragunIntroStream>();
+        private readonly List<int> dragunIntroUnboundRemoveScratch = new List<int>();
         private int dragunIntroStreamsDropped;
+
+        // #20261210-r2 #12: do not create/bind a DragunIntroStream while the client has accepted
+        // a new logical floor descriptor but has not yet loaded the target physical Dungeon.
+        // Uses FloorAlreadyStandsHere (physical floor/room match without input-lock or IsFalling
+        // checks) so Boss intro input overrides ("etgm-boss-intro"), BossDeathView, or pit falls
+        // never drop valid 0xBB frames once the target floor is physically loaded.
+        internal static bool ShouldAcceptDragunIntroForWorld(bool hasGameManager, bool isLoadingLevel,
+            bool hasDungeon, bool hasFloorDescriptor, bool followingHostLoad,
+            bool hasClientLoadingFloor, bool floorStandsHere)
+        {
+            if (!hasGameManager || isLoadingLevel || !hasDungeon) return false;
+            if (hasFloorDescriptor && (followingHostLoad || hasClientLoadingFloor || !floorStandsHere))
+                return false;
+            return true;
+        }
+
+        private bool IsClientDragunWorldReady(GameManager gameManager)
+        {
+            bool hasDesc = currentFloorDescriptor != null;
+            return ShouldAcceptDragunIntroForWorld(
+                gameManager != null,
+                gameManager != null && gameManager.IsLoadingLevel,
+                gameManager != null && gameManager.Dungeon != null,
+                hasDesc,
+                followingHostLoad,
+                clientLoadingFloor != null,
+                !hasDesc || FloorAlreadyStandsHere(currentFloorDescriptor));
+        }
         // #318/room-customAmbient：0xBB 收到的帧被**应用**了多少次、被哪一层拒了多少次。
         // `clientParts` 读的是收到的 Frame，应用与否看不见；不记这一组，通道"活着"和
         // "画面真的变了"就分不开。
@@ -49,7 +78,7 @@ namespace EtgMultiplayer
             if (!IsClient || !sessionStarted) return;
             if (data == null || !DragunIntroWire.Valid(data, ProtocolRevision)) return;
             GameManager gameManager = GameManager.Instance;
-            if (gameManager == null || gameManager.IsLoadingLevel || gameManager.Dungeon == null) return;
+            if (!IsClientDragunWorldReady(gameManager)) return;
             int id = BitConverter.ToUInt16(data, 12);
             if (IsEnemyTombstoned(id)) return;
             DragunIntroStream stream;
@@ -63,7 +92,7 @@ namespace EtgMultiplayer
                 stream = new DragunIntroStream
                 {
                     Assembler = new DragunIntroWire.Assembler((ushort)id),
-                    World = gameManager.Dungeon,
+                    World = null,
                 };
                 dragunIntroStreams[id] = stream;
             }
@@ -141,7 +170,15 @@ namespace EtgMultiplayer
                     || state.actor != stream.Actor)) leave = true;
                 if (leave)
                 {
-                    // Retain the owner as a closed tombstone until world reset so a
+                    if (stream.World == null && stream.Actor == null)
+                    {
+                        // Stream never bound to a target-world Dragun actor: discard cleanly instead
+                        // of leaving a permanent Closed tombstone that blocks the real target floor.
+                        DisposeDragunIntroView(stream);
+                        dragunIntroUnboundRemoveScratch.Add(entry.Key);
+                        continue;
+                    }
+                    // Retain the bound owner as a closed tombstone until world reset so a
                     // late chunk cannot resurrect it.
                     stream.Closed = true;
                     DisposeDragunIntroView(stream);
@@ -154,6 +191,12 @@ namespace EtgMultiplayer
                     continue;
                 }
                 TryApplyDragunIntroFrame(entry.Key, stream);
+            }
+            if (dragunIntroUnboundRemoveScratch.Count > 0)
+            {
+                for (int i = 0; i < dragunIntroUnboundRemoveScratch.Count; i++)
+                    dragunIntroStreams.Remove(dragunIntroUnboundRemoveScratch[i]);
+                dragunIntroUnboundRemoveScratch.Clear();
             }
         }
 
