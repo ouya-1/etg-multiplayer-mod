@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -19,19 +20,38 @@ namespace EtgMultiplayer
         internal const byte Message = 0x37;
         internal const int PhraseCount = 6;
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct CoopSignalBytes
+        {
+            [FieldOffset(0)] internal uint U;
+            [FieldOffset(0)] internal float F;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            internal void Write4(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         internal static byte[] Build(CoopSignal signal)
         {
             byte[] packet = new byte[signal.Kind == CoopSignalKind.Ping ? 20 : 13];
-            BitConverter.GetBytes(WireProtocol.Magic).CopyTo(packet, 0);
+            new CoopSignalBytes { U = WireProtocol.Magic }.Write4(packet, 0);
             packet[4] = Message;
             packet[5] = signal.Slot;
             packet[6] = (byte)signal.Kind;
             packet[7] = WireProtocol.Revision;
-            BitConverter.GetBytes(signal.Sequence).CopyTo(packet, 8);
+            new CoopSignalBytes { U = signal.Sequence }.Write4(packet, 8);
             if (signal.Kind == CoopSignalKind.Ping)
             {
-                BitConverter.GetBytes(signal.X).CopyTo(packet, 12);
-                BitConverter.GetBytes(signal.Y).CopyTo(packet, 16);
+                new CoopSignalBytes { F = signal.X }.Write4(packet, 12);
+                new CoopSignalBytes { F = signal.Y }.Write4(packet, 16);
             }
             else packet[12] = signal.PhraseId;
             return packet;

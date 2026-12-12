@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
@@ -138,20 +139,46 @@ namespace EtgMultiplayer
             return MeduziState(behavior) == nativeState && authored == name;
         }
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct MeduziAnimationBytes
+        {
+            [FieldOffset(0)] internal uint U;
+            [FieldOffset(0)] internal ushort H;
+            [FieldOffset(0)] internal float F;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            internal void Write2(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+            }
+
+            internal void Write4(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         private void SendMeduziAnimation(int id, int kind, int direction, float time, string name)
         {
             if (id < 0 || id > ushort.MaxValue) return;
             byte[] packet = new byte[MeduziPresentationWire.AnimationSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            new MeduziAnimationBytes { U = WireProtocol.Magic }.Write4(packet, 0);
             packet[4] = kind == MeduziPresentationWire.UnityAnimation
                 ? MsgMeduziAnimation : MeduziPresentationWire.EventMessage;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(++meduziSequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes((ushort)id), 0, packet, 12, 2);
+            new MeduziAnimationBytes { U = ++meduziSequence }.Write4(packet, 8);
+            new MeduziAnimationBytes { H = (ushort)id }.Write2(packet, 12);
             packet[14] = (byte)kind; packet[15] = (byte)direction;
-            Array.Copy(BitConverter.GetBytes(time), 0, packet, 16, 4);
+            new MeduziAnimationBytes { F = time }.Write4(packet, 16);
             if (kind >= MeduziPresentationWire.BodyCancelled)
-                Array.Copy(BitConverter.GetBytes(string.IsNullOrEmpty(name) ? 0u : BossChildrenWire.Key(name)), 0, packet, 20, 4);
+                new MeduziAnimationBytes { U = string.IsNullOrEmpty(name) ? 0u : BossChildrenWire.Key(name) }.Write4(packet, 20);
             BroadcastWorldPacket(packet);
             if (kind != MeduziPresentationWire.UnityAnimation || MeduziAnimationTraceEnabled)
                 LogBoth("meduzi animation host id=" + id + " kind=" + kind + " direction=" + direction
