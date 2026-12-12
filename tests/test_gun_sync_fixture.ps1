@@ -56,10 +56,17 @@ internal static class HoverWireShapeProbe
         Check(CompanionsWire.HoverPoseLength == 12, "const-pose-length");
         Check(CompanionsWire.FlagHoverYFlip == 16, "const-yflip-flag");
         Check(CompanionsWire.FlagDefinition == 1, "const-definition-flag");
+#if LEGACY_ZERO_HOVER_SENTINEL
         Check(CompanionsWire.StateHeader == 22 && CompanionsWire.RecordHeaderSize == 10
             && CompanionsWire.MaxRecords == 20, "const-state-layout");
         Check(CompanionsWire.StateHeader + CompanionsWire.RecordHeaderSize
             + CompanionsWire.HoverPoseLength == 44, "const-record-layout");
+#else
+        Check(CompanionsWire.StateHeader == 26 && CompanionsWire.RecordHeaderSize == 18
+            && CompanionsWire.MaxRecords == 20, "const-state-layout");
+        Check(CompanionsWire.StateHeader + CompanionsWire.RecordHeaderSize
+            + CompanionsWire.HoverPoseLength == 56, "const-record-layout");
+#endif
 
         // 2) 合法 kind4：12B 姿态载荷写在 definition 里，随全量表每拍重发。
         byte[] good = Hover(null, null, null, null, null, null, null, null);
@@ -169,7 +176,6 @@ internal static class HoverWireShapeProbe
             new byte[] { 1 }, new byte[] { 0 }, new bool[] { true }, null, new int[] { 0 }), 136),
             "kind2-id-zero");
 
-        // 5) 容量上界：20 条 kind4 恰好 22+20×22=462B，落在内层 1164B 预算内。
         uint[] keys = new uint[20];
         int[] gunIds = new int[20], spriteIds = new int[20], zeros = new int[20];
         float[] aims = new float[20], relXs = new float[20], relYs = new float[20];
@@ -273,7 +279,8 @@ function Invoke-GunHoverWireShapeProbe {
         $exe = Join-Path $work 'hover-wire-shape.exe'
         $compileArgs = @('-nologo','-noconfig','-utf8output','-codepage:65001','-langversion:5',
             "-out:$exe", "-r:$framework\System.dll", "-r:$framework\System.Core.dll",
-            $probePath, $wireCopy, (Join-Path $project 'src/EtgMultiplayerPacketSlice.cs'))
+            $probePath, $wireCopy, (Join-Path $project 'src/EtgMultiplayerPacketSlice.cs'),
+            (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs'))
         $compileLog = @(& $compiler @compileArgs 2>&1)
         if ($LASTEXITCODE -ne 0) { throw ('kind4 wire probe compile failed: ' + ($compileLog -join ' ')) }
         $probeLog = @(& $exe 2>&1)

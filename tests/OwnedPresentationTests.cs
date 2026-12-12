@@ -162,6 +162,7 @@ namespace EtgMultiplayer
         private uint nextCompanionKey,companionSequence;
         private long companionTick,companionSkippedKind,companionSkippedUnidentified;
         private float companionNextDefinitionAt,companionStateTimer;
+        private bool companionEmptyFollowup;
         private string companionLastEvent;
         private long companionStateRejected,companionStateReceived,companionEndsReceived,companionRelayed,
             companionDefinitionPending,companionPrefabUnresolved,companionEntryOverflow,
@@ -884,9 +885,11 @@ namespace EtgMultiplayer
                 Check(Math.Abs(q.pos.x)<.2&&q.pos.y>2.8,"one sample free-runs orbit without perframe phase drag");
             });
             Case("sender namespace",delegate {
-                var p=Client();p.SendCompanionState();p.companionRemovedKeys.Add(1);p.SendCompanionEnds();
-                Check(CompanionsWire.StateHeader==22&&CompanionsWire.EndsHeader==20,"versioned header layouts explicit");
-                Check(p.sent[0].Length>=22&&BitConverter.ToInt32(p.sent[0],12)==1&&BitConverter.ToUInt32(p.sent[0],16)==88,"state stamps floor and binding");
+                var p=Client();p.companionLocalLive.Add(new LocalCompanion { key=1, kind=CompanionKindActor });
+                p.SendCompanionState();p.companionRemovedKeys.Add(1);p.SendCompanionEnds();
+                Check(CompanionsWire.StateHeader==26&&CompanionsWire.EndsHeader==20,"versioned header layouts explicit");
+                Check(p.sent[0][6]==1&&p.sent[0].Length==CompanionsWire.StateHeader+CompanionsWire.RecordHeaderSize
+                    &&BitConverter.ToInt32(p.sent[0],12)==1&&BitConverter.ToUInt32(p.sent[0],16)==88,"state stamps floor and binding");
                 Check(p.sent[1].Length>=24&&BitConverter.ToInt32(p.sent[1],12)==1&&BitConverter.ToUInt32(p.sent[1],16)==88,"ends stamp same namespace");
                 byte[] current=State(1,1,1,77);Check(!CompanionsWire.IsStateShape(current,119),"old reader rejects new revision");
                 current[7]=119;Check(!CompanionsWire.IsStateShape(current,ProtocolRevision),"new reader rejects old revision");

@@ -424,6 +424,7 @@ namespace EtgMultiplayer
         private uint nextCompanionKey;
         private uint companionSequence;
         private float companionStateTimer;
+        private bool companionEmptyFollowup;
         private float companionNextDefinitionAt;
         private float companionDiagnosticTimer;
         private int companionFloor = -1;
@@ -1226,16 +1227,20 @@ namespace EtgMultiplayer
         // ═══════════════════════════════════════════════════════════════════
         private void SendCompanionChannel(float dt, bool localReady)
         {
-            if (companionRemovedKeys.Count > 0)
+            if (!localReady)
             {
-                if (localReady) SendCompanionEnds();
                 companionRemovedKeys.Clear();
+                return;
             }
-            if (!localReady) return;
+            bool removing = companionRemovedKeys.Count != 0;
             companionStateTimer -= dt;
-            if (companionStateTimer > 0f) return;
+            if (companionStateTimer > 0f && !removing) return;
             companionStateTimer = CompanionStateInterval;
+            bool endingLast = removing && !companionLocalLive.Exists(entry => !entry.definitionUnresolved);
+            if (removing && !endingLast) SendCompanionEnds();
             SendCompanionState();
+            if (endingLast) SendCompanionEnds();
+            companionRemovedKeys.Clear();
         }
 
         // 身份定义的字节：kind=2 是 LE int32 物品 id；kind=1 是 ASCII guid（截到 `ActorGuidMax`）。
@@ -1322,6 +1327,7 @@ namespace EtgMultiplayer
             // 只发**身份可上线**的条目。不可上线的条目（`definitionUnresolved`）在这条链上
             // 唯一正确的处置就是不发：退回旧形式 = 让对端去猜一个预制体，扩展开关没开 = 让
             // 旧端整包丢状态。两者都比"这一具暂时不可见"更坏，且后者还会连累同包的其他同伴。
+            bool wasEmpty = companionPublishable.Count == 0;
             companionPublishable.Clear();
             for (int i = 0; i < companionLocalLive.Count; i++)
             {
@@ -1330,9 +1336,12 @@ namespace EtgMultiplayer
                 if (companionPublishable.Count >= CompanionsWire.MaxRecords) { companionEntryOverflow++; break; }
                 companionPublishable.Add(candidate);
             }
+            bool empty = companionPublishable.Count == 0;
+            if (wasEmpty && empty && !companionEmptyFollowup) return;
+            companionEmptyFollowup = !wasEmpty && empty && companionRemovedKeys.Count == 0;
             float sampledAt = Time.unscaledTime;
             uint sourceTick = unchecked((uint)Environment.TickCount);
-            bool refreshDefinitions = sampledAt >= companionNextDefinitionAt;
+            bool refreshDefinitions = wasEmpty || sampledAt >= companionNextDefinitionAt;
             int first = 0;
             do
             {

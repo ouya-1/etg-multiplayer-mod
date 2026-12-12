@@ -89,7 +89,7 @@ try {
         $null = New-Item -ItemType Directory -Path $sideDirectory
         $sourcePaths = @()
         $sideSources = $sources
-        if ($side -ceq 'candidate') { $sideSources += 'EtgMultiplayerPacketSlice.cs' }
+        if ($side -ceq 'candidate') { $sideSources += 'EtgMultiplayerPacketSlice.cs','EtgMultiplayerProjectileWire.cs' }
         foreach ($source in $sideSources) {
             $destination = Join-Path $sideDirectory $source
             if ($side -ceq 'baseline') {
