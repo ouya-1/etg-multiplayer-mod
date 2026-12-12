@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -52,17 +53,17 @@ namespace EtgMultiplayer
         internal static byte[] Build(byte revision, GripMasterBanishEvent message)
         {
             byte[] packet = new byte[Size];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            Put(packet, 0, WireProtocol.Magic);
             packet[4] = Message;
             packet[5] = message.Slot;
             packet[6] = (byte)message.Kind;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(message.Attempt), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(message.Enemy), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(message.Origin), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(message.Destination), 0, packet, 20, 4);
-            Array.Copy(BitConverter.GetBytes(message.HitX), 0, packet, 24, 4);
-            Array.Copy(BitConverter.GetBytes(message.HitY), 0, packet, 28, 4);
+            Put(packet, 8, message.Attempt);
+            Put(packet, 12, message.Enemy);
+            Put(packet, 16, message.Origin);
+            Put(packet, 20, message.Destination);
+            Put(packet, 24, message.HitX);
+            Put(packet, 28, message.HitY);
             return packet;
         }
 
@@ -84,6 +85,39 @@ namespace EtgMultiplayer
             message = new GripMasterBanishEvent((GripMasterBanishKind)packet[6], packet[5],
                 attempt, enemy, BitConverter.ToInt32(packet, 16), BitConverter.ToInt32(packet, 20), hitX, hitY);
             return true;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeWord
+        {
+            [FieldOffset(0)] public uint U32;
+            [FieldOffset(0)] public int I32;
+            [FieldOffset(0)] public float F32;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+        }
+
+        private static void Put(byte[] packet, int offset, uint value)
+        {
+            NativeWord word = new NativeWord { U32 = value };
+            packet[offset] = word.B0;
+            packet[offset + 1] = word.B1;
+            packet[offset + 2] = word.B2;
+            packet[offset + 3] = word.B3;
+        }
+
+        private static void Put(byte[] packet, int offset, float value)
+        {
+            NativeWord word = new NativeWord { F32 = value };
+            Put(packet, offset, word.U32);
+        }
+
+        private static void Put(byte[] packet, int offset, int value)
+        {
+            NativeWord word = new NativeWord { I32 = value };
+            Put(packet, offset, word.U32);
         }
     }
 }

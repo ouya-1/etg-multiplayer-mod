@@ -353,6 +353,18 @@
 
 新增 `tests/test_wave1_w{1..6}_wire_alloc.ps1` 全通过，协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析），`dots/dot` 6 路独立复核全部 PASS。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 方案 A 第 2 波：24 个线编码文件零临时数组直写（#2351）
+
+基线 `dd062deb`，C398/wire255 不变。6 路并发将 24 个文件共 179 处 `BitConverter.GetBytes` 全部替换为文件内私有 `[StructLayout(LayoutKind.Explicit)]` 原生序直写（179→0，无跨文件共享依赖）：
+- W1（`LordOfTheJammed` 8、`HelicopterDeathWire` 8、`ProjectileDescriptor` 8、`GullOutroWire` 6）：四路径千次合计 `14,896,000→4,944,000 B`（-66.8%）。
+- W2（`PlayerBurnBurstWire` 8、`Reconnect` 8、`InstantSlowWire` 8、`GunSoulWorldRecovery` 6）：各 12,000 次 `3,840,000→768,000` / `5,376,000→2,304,000` / `3,744,000→672,000` / `1,344,000→576,000 B`。
+- W3（`CompatChestReconnect` 8、`SellDelivery` 8、`TorchWire` 8、`EnemyTransmogrifyWire` 6）：900 例逐字节等价，10,000 轮合计 `14,000,000→4,400,000 B`（-68.6%）。
+- W4（`GunSoulReset` 8、`BossFlagProgress` 8、`BigShotgun` 8、`BabyDragunWire` 7）：每万组 `3,760,000→1,200,000` / `3,520,000→960,000` / `3,200,000→640,000` / `10,400,000→2,400,000 B`。
+- W5（`NpcBlocknerWire` 8、`AdrenalineWire` 8、`PlayerArmorDropWire` 7、`KickableWire` 7）：5 路万次合计 `12,400,000→2,800,000 B`（-77.4%）。
+- W6（`GripMasterBanishWire` 7、`PressureDoorWire` 7、`BossDialogueWire` 7、`FuselierTrapsWire` 7）：万次 `2,800,000→560,000` / `2,880,000→640,000` / `3,200,000→960,000` / `2,800,000→560,000 B`。
+
+新增 `tests/test_wave2_w{1..6}_wire_alloc.ps1` 全通过，协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析），`dots/dot` 6 路独立复核全部 PASS。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。
