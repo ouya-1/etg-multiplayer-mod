@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace EtgMultiplayer
@@ -59,15 +60,42 @@ namespace EtgMultiplayer
         public const int MaxPacketSize = ReactionHeader + MaxClipBytes + MaxPrices * PriceSize;
         public const float RefreshSeconds = 0.1f;
 
+        // Overlay each scalar at offset zero to preserve native byte order, including ushort.
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [FieldOffset(0)] public uint U32;
+            [FieldOffset(0)] public int I32;
+            [FieldOffset(0)] public ushort U16;
+            [FieldOffset(0)] public float F32;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write2(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+            }
+
+            public void Write4(byte[] packet, int offset)
+            {
+                Write2(packet, offset);
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         public static byte[] WriteFiring(BelloFiringFact fact, byte revision)
         {
             byte[] packet = new byte[FiringSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            new NativeBytes { U32 = WireProtocol.Magic }.Write4(packet, 0);
             packet[4] = Message;
             packet[5] = fact.Slot;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(fact.Sequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(fact.Shop), 0, packet, 12, 4);
+            new NativeBytes { U32 = fact.Sequence }.Write4(packet, 8);
+            new NativeBytes { I32 = fact.Shop }.Write4(packet, 12);
             packet[16] = fact.IsFiring ? (byte)1 : (byte)0;
             return packet;
         }
@@ -88,13 +116,13 @@ namespace EtgMultiplayer
         public static byte[] WriteStealFailed(BelloStealFailedFact fact, byte revision)
         {
             byte[] packet = new byte[FiringSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            new NativeBytes { U32 = WireProtocol.Magic }.Write4(packet, 0);
             packet[4] = Message;
             packet[5] = fact.Slot;
             packet[6] = KindStealFailed;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(fact.Sequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(fact.Shop), 0, packet, 12, 4);
+            new NativeBytes { U32 = fact.Sequence }.Write4(packet, 8);
+            new NativeBytes { I32 = fact.Shop }.Write4(packet, 12);
             return packet;
         }
 
@@ -121,21 +149,21 @@ namespace EtgMultiplayer
             }
             int priceCount = frame.Prices == null ? 0 : (frame.Prices.Length > MaxPrices ? MaxPrices : frame.Prices.Length);
             byte[] packet = new byte[ReactionHeader + clipLength + priceCount * PriceSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            new NativeBytes { U32 = WireProtocol.Magic }.Write4(packet, 0);
             packet[4] = Message;
             packet[6] = 1;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(frame.Sequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(frame.Shop), 0, packet, 12, 4);
+            new NativeBytes { U32 = frame.Sequence }.Write4(packet, 8);
+            new NativeBytes { I32 = frame.Shop }.Write4(packet, 12);
             packet[16] = (byte)frame.State;
             packet[17] = frame.HitCount;
             packet[18] = (byte)((frame.FsmEnabled ? 1 : 0) | (frame.Interactable ? 2 : 0)
                 | (frame.CatActive ? 4 : 0) | (frame.EmptyFutureShops ? 8 : 0)
                 | (frame.TeleportCompleted ? 16 : 0) | (frame.PreventTeleport ? 32 : 0));
             packet[19] = (byte)clipLength;
-            Array.Copy(BitConverter.GetBytes(frame.AnimationFrame), 0, packet, 20, 2);
+            new NativeBytes { U16 = frame.AnimationFrame }.Write2(packet, 20);
             packet[22] = (byte)priceCount;
-            Array.Copy(BitConverter.GetBytes(frame.Facing), 0, packet, 24, 4);
+            new NativeBytes { F32 = frame.Facing }.Write4(packet, 24);
             Array.Copy(clip, 0, packet, ReactionHeader, clipLength);
             for (int index = 0; index < priceCount; index++)
             {
@@ -143,8 +171,8 @@ namespace EtgMultiplayer
                 int offset = ReactionHeader + clipLength + index * PriceSize;
                 packet[offset] = price.Index;
                 packet[offset + 1] = (byte)((price.Locked ? 1 : 0) | (price.Override.HasValue ? 2 : 0));
-                Array.Copy(BitConverter.GetBytes(price.Current), 0, packet, offset + 2, 4);
-                Array.Copy(BitConverter.GetBytes(price.Override.GetValueOrDefault()), 0, packet, offset + 6, 4);
+                new NativeBytes { I32 = price.Current }.Write4(packet, offset + 2);
+                new NativeBytes { I32 = price.Override.GetValueOrDefault() }.Write4(packet, offset + 6);
             }
             return packet;
         }
