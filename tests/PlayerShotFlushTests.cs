@@ -30,7 +30,10 @@ namespace EtgMultiplayer
         class Peer
         {
             public bool playerShotShell, recoveryRequired, transportRecoveryPending;
-            public uint generation;
+            public PeerHandle handle;
+            public int assignedSlot;
+            public uint originBinding, connectionGeneration;
+            public Guid participantId;
         }
         enum SendResult { Sent, WouldBlock, NotConnected, Dropped }
         static class WireProtocol { public const byte ScopeFloor = 1; }
@@ -43,6 +46,9 @@ namespace EtgMultiplayer
         readonly List<PlayerShot> localPlayerShots = new List<PlayerShot>();
         readonly List<PlayerShotProductionEntry> window = new List<PlayerShotProductionEntry>();
         readonly Peer[] peers = { new Peer(), new Peer(), new Peer() };
+#if SHARED_ROUTE
+        readonly PlayerShotRoute[] routes = new PlayerShotRoute[3];
+#endif
         readonly PlayerShotOwnerLease owner = new PlayerShotOwnerLease();
         readonly PlayerShotOwnerLease relay = new PlayerShotOwnerLease { slot = 1 };
         readonly List<string> attempts = new List<string>();
@@ -54,7 +60,14 @@ namespace EtgMultiplayer
         bool PlayerShotProductionEntryCurrent(PlayerShotProductionEntry entry)
         { entryChecks++; return entry.owner != null; }
         bool PlayerShotTargetIdentityCurrent(PlayerShotProductionTarget target)
-        { identityChecks++; return !target.retired && target.peer.generation == target.generation; }
+        {
+            identityChecks++;
+#if SHARED_ROUTE
+            return !target.retired && target.peer.connectionGeneration == target.route.generation;
+#else
+            return !target.retired && target.peer.connectionGeneration == target.generation;
+#endif
+        }
         byte[] BuildPlayerShotPacket(List<PlayerShot> shots, int start, int count, uint source, bool acceptsShell, byte[] packet)
         { packet[4] = MsgPlayerShots; packet[6] = (byte)count; return packet; }
         byte[] BuildPlayerShotEndsPacket(List<uint> ids, PlayerShotOwnerLease lease, byte[] packet)
@@ -91,8 +104,20 @@ namespace EtgMultiplayer
                 ProjectileWire.WriteUInt32(entry.record, 0, id);
             }
             for (int index = 0; index < recipients; index++)
+            {
+#if SHARED_ROUTE
+                if (routes[index] == null)
+                {
+                    peers[index].assignedSlot = index + 1;
+                    peers[index].handle = new PeerHandle { slot = index + 1 };
+                    routes[index] = new PlayerShotRoute(peers[index], null);
+                }
+                entry.targets.Add(new PlayerShotProductionTarget(routes[index]));
+#else
                 entry.targets.Add(new PlayerShotProductionTarget { peer = peers[index], slot = index + 1,
                     handle = new PeerHandle { slot = index + 1 } });
+#endif
+            }
             window.Add(entry);
             return entry;
         }
@@ -137,7 +162,7 @@ namespace EtgMultiplayer
             correction.sendDecision = PlayerShotSendDecision.Correction;
             foreach (var target in correction.targets) target.nextFrameAt = 11f;
             model.send = delegate(int attempt) {
-                if (attempt == 1) { model.peers[1].generation++; return SendResult.NotConnected; }
+                if (attempt == 1) { model.peers[1].connectionGeneration++; return SendResult.NotConnected; }
                 return SendResult.Sent;
             };
             model.FlushPlayerShotProduction(model.window);
@@ -166,7 +191,7 @@ namespace EtgMultiplayer
             var live = failed.Add(1, false, 1, 3);
             failed.send = delegate(int attempt) {
                 if (attempt == 1) throw new InvalidOperationException("send exception");
-                failed.peers[1].generation++;
+                failed.peers[1].connectionGeneration++;
                 return SendResult.Sent;
             };
             failed.FlushPlayerShotProduction(failed.window);

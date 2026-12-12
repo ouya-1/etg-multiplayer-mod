@@ -18,22 +18,44 @@ namespace EtgMultiplayer
         private sealed class PlayerShotProductionContext
         {
             public object lifetime;
-            public Guid session, participant, hostParticipant, hostTransportParticipant;
-            public uint epoch, binding, hostBinding, hostGeneration, hostTransportBinding;
+            public Guid session, participant;
+            public uint epoch, binding;
             public int floor, slot;
             public bool client, hosting;
             public PlayerController player;
-            public Peer host, hostIdentity;
-            public PeerHandle hostHandle;
+            public PlayerShotProductionTarget hostTarget;
+        }
+
+        private sealed class PlayerShotRoute
+        {
+            public readonly Peer peer, identity;
+            public readonly PeerHandle handle;
+            public readonly Guid participant, identityParticipant;
+            public readonly int slot;
+            public readonly uint binding, generation, identityBinding;
+
+            public PlayerShotRoute(Peer peer, Peer identity)
+            {
+                this.peer = peer;
+                handle = peer.handle;
+                slot = peer.assignedSlot;
+                binding = peer.originBinding;
+                generation = peer.connectionGeneration;
+                participant = peer.participantId;
+                this.identity = identity;
+                if (identity == null) return;
+                identityBinding = identity.originBinding;
+                identityParticipant = identity.participantId;
+            }
         }
 
         private sealed class PlayerShotProductionTarget
         {
-            public Peer peer, identity;
-            public PeerHandle handle;
-            public Guid participant, identityParticipant;
-            public int slot;
-            public uint binding, generation, identityBinding;
+            public readonly PlayerShotRoute route;
+            public PlayerShotProductionTarget(PlayerShotRoute route) { this.route = route; }
+            public Peer peer { get { return route.peer; } }
+            public PeerHandle handle { get { return route.handle; } }
+            public int slot { get { return route.slot; } }
             public bool retired, birthSent, endSent;
             public uint sentVersion, attemptedFrameVersion;
             public float nextFrameAt, nextEndAt, firstEndAt;
@@ -123,12 +145,7 @@ namespace EtgMultiplayer
                 floor = IsClient ? myFloor : hostFloorCounter, slot = IsClient ? mySlot : 0,
                 client = IsClient, hosting = hosting,
                 player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null,
-                host = host, hostIdentity = identity, hostHandle = manualPeer,
-                hostBinding = identity == null ? 0 : identity.originBinding,
-                hostGeneration = host == null ? 0 : host.connectionGeneration,
-                hostParticipant = identity == null ? Guid.Empty : identity.participantId,
-                hostTransportBinding = host == null ? 0 : host.originBinding,
-                hostTransportParticipant = host == null ? Guid.Empty : host.participantId
+                hostTarget = host == null ? null : new PlayerShotProductionTarget(new PlayerShotRoute(host, identity))
             };
         }
 
@@ -146,20 +163,9 @@ namespace EtgMultiplayer
                 || !GameManager.HasInstance || context.player == null
                 || !ReferenceEquals(context.player, GameManager.Instance.PrimaryPlayer)) return false;
             if (!IsClient) return hosting;
-            Peer host, identity;
             return context.slot > 0 && context.slot <= MaxPeers && TransportReady
-                && !ClientRecoveryBlocked && context.hostHandle.Equals(manualPeer)
-                && peers.TryGetValue(context.hostHandle, out host) && ReferenceEquals(host, context.host)
-                && host.handle.Equals(context.hostHandle) && host.assignedSlot == 0
-                && host.originBinding == context.hostTransportBinding
-                && host.connectionGeneration == context.hostGeneration
-                && host.participantId == context.hostTransportParticipant
-                && !host.recoveryRequired && !host.transportRecoveryPending
-                && remotePlayers.TryGetValue(0, out identity) && ReferenceEquals(identity, context.hostIdentity)
-                && identity.handle.Equals(context.hostHandle) && identity.assignedSlot == 0
-                && identity.originBinding == context.hostBinding && context.hostBinding != 0
-                && identity.participantId == context.hostParticipant
-                && RemoteIdentityAdmitted(0, context.hostBinding, identity);
+                && !ClientRecoveryBlocked && PlayerShotTargetIdentityCurrent(context.hostTarget)
+                && !context.hostTarget.peer.recoveryRequired && !context.hostTarget.peer.transportRecoveryPending;
         }
 
         private bool SamePlayerShotIdNamespace(PlayerShotProductionContext a, PlayerShotProductionContext b)
@@ -272,22 +278,22 @@ namespace EtgMultiplayer
         {
             Peer identity = null;
             if (IsClient) remotePlayers.TryGetValue(peer.assignedSlot, out identity);
-            return new PlayerShotProductionTarget {
-                peer = peer, handle = peer.handle, slot = peer.assignedSlot,
-                binding = peer.originBinding, generation = peer.connectionGeneration,
-                participant = peer.participantId, identity = identity,
-                identityBinding = identity == null ? 0 : identity.originBinding,
-                identityParticipant = identity == null ? Guid.Empty : identity.participantId
-            };
+            return new PlayerShotProductionTarget(new PlayerShotRoute(peer, identity));
         }
 
         private static bool PlayerShotPeerUnchanged(PlayerShotProductionTarget target)
         {
             return target != null && !target.retired && target.peer != null
                 && target.peer.handle.Equals(target.handle) && target.peer.assignedSlot == target.slot
-                && target.peer.originBinding == target.binding
-                && target.peer.connectionGeneration == target.generation
-                && target.peer.participantId == target.participant;
+                && target.peer.originBinding == target.route.binding
+                && target.peer.connectionGeneration == target.route.generation
+                && target.peer.participantId == target.route.participant;
+        }
+
+        private PlayerShotProductionTarget AcceptedPlayerShotTarget(Peer peer)
+        {
+            PlayerShotProductionTarget accepted = playerShotAcceptedRecipients[peer.assignedSlot - 1];
+            return PlayerShotPeerUnchanged(accepted) && ReferenceEquals(accepted.peer, peer) ? accepted : null;
         }
 
         private bool PlayerShotTargetIdentityCurrent(PlayerShotProductionTarget target)
@@ -296,20 +302,21 @@ namespace EtgMultiplayer
             return PlayerShotPeerUnchanged(target)
                 && peers.TryGetValue(target.handle, out peer) && ReferenceEquals(peer, target.peer)
                 && (IsClient ? target.slot == 0 && target.handle.Equals(manualPeer)
-                    && remotePlayers.TryGetValue(0, out identity) && ReferenceEquals(identity, target.identity)
+                    && remotePlayers.TryGetValue(0, out identity) && ReferenceEquals(identity, target.route.identity)
                     && identity.handle.Equals(target.handle) && identity.assignedSlot == target.slot
-                    && identity.originBinding == target.identityBinding && target.identityBinding != 0
-                    && identity.participantId == target.identityParticipant
-                    && RemoteIdentityAdmitted(0, target.identityBinding, identity)
-                    : target.binding != 0 && ReferenceEquals(FindPeerBySlot(target.slot), target.peer));
+                    && identity.originBinding == target.route.identityBinding && target.route.identityBinding != 0
+                    && identity.participantId == target.route.identityParticipant
+                    && RemoteIdentityAdmitted(0, target.route.identityBinding, identity)
+                    : target.route.binding != 0 && ReferenceEquals(FindPeerBySlot(target.slot), target.peer));
         }
 
         private void CapturePlayerShotTargets(PlayerShotProductionEntry entry, Peer except)
         {
             if (IsClient)
             {
-                if (entry.context.host != null && entry.CanPresentTo(entry.context.host))
-                    entry.targets.Add(CapturePlayerShotTarget(entry.context.host));
+                PlayerShotProductionTarget host = entry.context.hostTarget;
+                if (host != null && entry.CanPresentTo(host.peer))
+                    entry.targets.Add(new PlayerShotProductionTarget(host.route));
                 return;
             }
             for (int slot = 1; slot <= MaxPeers; slot++)
@@ -317,7 +324,9 @@ namespace EtgMultiplayer
                 Peer peer = FindPeerBySlot(slot);
                 if (peer == null || ReferenceEquals(peer, except) || !entry.CanPresentTo(peer)
                     || peer.recoveryRequired || peer.transportRecoveryPending) continue;
-                PlayerShotProductionTarget target = CapturePlayerShotTarget(peer);
+                PlayerShotProductionTarget accepted = AcceptedPlayerShotTarget(peer);
+                PlayerShotProductionTarget target = accepted == null ? CapturePlayerShotTarget(peer)
+                    : new PlayerShotProductionTarget(accepted.route);
                 if (PlayerShotTargetIdentityCurrent(target)) entry.targets.Add(target);
             }
         }
@@ -498,7 +507,7 @@ namespace EtgMultiplayer
                             while (index < entry.targets.Count && entry.targets[index].slot != accepted.slot) index++;
                             if (index < entry.targets.Count && !entry.targets[index].retired
                                 && SamePlayerShotTarget(entry.targets[index], accepted)) continue;
-                            PlayerShotProductionTarget target = CapturePlayerShotTarget(accepted.peer);
+                            PlayerShotProductionTarget target = new PlayerShotProductionTarget(accepted.route);
                             if (index < entry.targets.Count) entry.targets[index] = target;
                             else entry.targets.Add(target);
                         }
@@ -600,7 +609,7 @@ namespace EtgMultiplayer
                             while (index < entry.targets.Count && entry.targets[index].slot != accepted.slot) index++;
                             if (index < entry.targets.Count && !entry.targets[index].retired
                                 && SamePlayerShotTarget(entry.targets[index], accepted)) continue;
-                            PlayerShotProductionTarget target = CapturePlayerShotTarget(accepted.peer);
+                            PlayerShotProductionTarget target = new PlayerShotProductionTarget(accepted.route);
                             if (index < entry.targets.Count) entry.targets[index] = target;
                             else entry.targets.Add(target);
                         }
@@ -662,10 +671,12 @@ namespace EtgMultiplayer
                 && (!target.birthSent || entry.version != target.sentVersion || entry.ended);
         }
 
-        private static bool SamePlayerShotTarget(PlayerShotProductionTarget a, PlayerShotProductionTarget b)
+        private static bool SamePlayerShotTarget(PlayerShotProductionTarget first, PlayerShotProductionTarget second)
         {
-            return ReferenceEquals(a.peer, b.peer) && a.handle.Equals(b.handle) && a.slot == b.slot
-                && a.binding == b.binding && a.generation == b.generation && a.participant == b.participant;
+            PlayerShotRoute left = first.route, right = second.route;
+            return ReferenceEquals(left, right) || (ReferenceEquals(left.peer, right.peer) && left.handle.Equals(right.handle)
+                && left.slot == right.slot && left.binding == right.binding && left.generation == right.generation
+                && left.participant == right.participant);
         }
 
         private byte[] BuildPlayerShotProductionBatch(List<PlayerShotProductionEntry> entries, bool ending,

@@ -14,6 +14,12 @@ namespace EtgMultiplayer
     {
         const byte ProtocolRevision = 255;
         class PlayerController { }
+        class GameManager
+        {
+            public static bool HasInstance = true;
+            public static readonly GameManager Instance = new GameManager();
+            public PlayerController PrimaryPlayer = new PlayerController();
+        }
         struct LinearShotModel { }
         static class PlayerShotModel { public static bool Trace; }
         class PeerHandle { }
@@ -37,9 +43,10 @@ namespace EtgMultiplayer
         readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         PeerHandle manualPeer;
         bool hosting = true, sessionStarted = true, IsClient, ClientRecoveryBlocked, verboseLogs;
+        bool gameOverRequested, settlementFinalized, TransportReady = true, admitted = true;
         int hostFloorCounter = 7, myFloor, mySlot;
         uint currentEnvelopeBinding = 41, sessionEpoch = 3;
-        Guid wireSessionId = Guid.NewGuid();
+        Guid wireSessionId = Guid.NewGuid(), participantId = Guid.NewGuid();
         Peer source;
         Action onFrame;
         static int checks;
@@ -56,15 +63,15 @@ namespace EtgMultiplayer
                 playerShotAcceptedRecipients[slot - 1] = CapturePlayerShotTarget(peer);
             }
             source = remotePlayers[1];
-            playerShotProductionContext = new PlayerShotProductionContext();
+            playerShotProductionContext = CapturePlayerShotProductionContext();
             localPlayerShotOwner = new PlayerShotOwnerLease { floor = 7, binding = 40 };
         }
 
-        Peer FindPeerBySlot(int slot) { return remotePlayers[slot]; }
-        bool RemoteIdentityAdmitted(int slot, uint binding, Peer identity) { throw new NotSupportedException(); }
+        Peer FindPeerBySlot(int slot) { Peer peer; return remotePlayers.TryGetValue(slot, out peer) ? peer : null; }
+        bool RemoteIdentityAdmitted(int slot, uint binding, Peer identity) { return admitted; }
+        uint LocalOriginBinding() { return 40; }
         bool PrepareLocalPlayerShotOwner() { return true; }
         bool PreparePlayerShotProduction() { return true; }
-        bool PlayerShotProductionContextCurrent(PlayerShotProductionContext context) { return context == playerShotProductionContext; }
         bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         void LogBoth(string message) { }
         void DestroyTeammateShot(ulong key) { teammateShots.Remove(key); }
@@ -231,6 +238,60 @@ namespace EtgMultiplayer
                 "end-only relay without a recipient record does not enroll a target");
         }
 
+        static void RecipientChanges()
+        {
+            var host = new EtgMultiplayerPlugin();
+            host.Receive(Packet(false, 2, 1, 1, 100));
+            var first = host.Entry(1).targets[0];
+            var second = host.Entry(2).targets[0];
+            first.endSent = true;
+            first.nextEndAt = 11f;
+            first.sentVersion = 1;
+            first.retired = true;
+            Check(!second.endSent && second.nextEndAt == 0f && second.sentVersion == 0
+                && host.PlayerShotTargetIdentityCurrent(second) && host.PlayerShotTargetIdentityCurrent(host.playerShotAcceptedRecipients[1]),
+                "retirement, versions and retry timers belong to one entry");
+            host.Receive(Packet(false, 2, 1, 2, 200));
+            Check(host.Entry(1).targets[0] != first && host.Entry(2).targets[0] == second,
+                "reacquire only the retired delivery");
+            var recipient = host.remotePlayers[2];
+            recipient.connectionGeneration++;
+            host.Receive(Packet(true, 1, 3, 3, 300));
+            Check(!host.PlayerShotTargetIdentityCurrent(second) && host.PlayerShotTargetIdentityCurrent(host.Entry(3).targets[0]),
+                "new end uses current peer even before the roster refreshes");
+            host.playerShotAcceptedRecipients[1] = host.CapturePlayerShotTarget(recipient);
+            host.Receive(Packet(false, 2, 1, 4, 400));
+            Check(host.Entry(2).targets[0] != second && host.PlayerShotTargetIdentityCurrent(host.Entry(2).targets[0])
+                && host.Entry(1).targets[0] != host.Entry(2).targets[0], "replacement recipient gets separate fresh deliveries");
+
+            var client = new EtgMultiplayerPlugin { IsClient = true, hosting = false, mySlot = 1, myFloor = 7 };
+            var transport = new Peer();
+            var identity = new Peer { handle = transport.handle, originBinding = 40 };
+            client.manualPeer = transport.handle;
+            client.peers.Add(transport.handle, transport);
+            client.remotePlayers.Add(0, identity);
+            var context = client.CapturePlayerShotProductionContext();
+            var local = new PlayerShotProductionEntry { context = context };
+            var other = new PlayerShotProductionEntry { context = context };
+            client.CapturePlayerShotTargets(local, null);
+            client.CapturePlayerShotTargets(other, null);
+            local.targets[0].retired = true;
+            Check(client.PlayerShotProductionContextCurrent(context) && client.PlayerShotTargetIdentityCurrent(other.targets[0])
+                && !client.PlayerShotTargetIdentityCurrent(local.targets[0]), "client deliveries cannot retire the session target");
+            client.admitted = false;
+            Check(!client.PlayerShotProductionContextCurrent(context), "client still requires an admitted identity");
+            client.admitted = true;
+            transport.transportRecoveryPending = true;
+            Check(!client.PlayerShotProductionContextCurrent(context), "client rejects recovering transport");
+            transport.transportRecoveryPending = false;
+            identity.originBinding++;
+            Check(!client.PlayerShotProductionContextCurrent(context) && !client.PlayerShotTargetIdentityCurrent(other.targets[0]),
+                "previous host binding invalidates client context and delivery");
+            context = client.CapturePlayerShotProductionContext();
+            transport.connectionGeneration++;
+            Check(!client.PlayerShotProductionContextCurrent(context), "transport generation is independent of host identity");
+        }
+
         static void EndAdmission()
         {
             var host = new EtgMultiplayerPlugin();
@@ -271,21 +332,32 @@ namespace EtgMultiplayer
                 if (round == 1) Console.WriteLine("ALLOC update={0} ALLOC repeatEnd={1}", update, repeatEnd);
             }
             Check(host.Entry(1).version == 2001 && host.playerShotProduction.Count == 260, "allocation samples admit every update");
-            var fresh = new EtgMultiplayerPlugin();
-            long before = Allocated();
-            fresh.Receive(live);
-            long birth = Allocated() - before;
-            before = Allocated();
-            fresh.Receive(end);
-            long endOnly = Allocated() - before;
-            Check(fresh.playerShotProduction.Count == 260, "both allocation samples populated the queue");
-            Console.WriteLine("ALLOC birth={0} ALLOC endOnly={1}", birth, endOnly);
+            for (int recipients = 0; recipients <= 2; recipients++)
+            {
+                var fresh = new EtgMultiplayerPlugin();
+                for (int slot = recipients + 2; slot <= MaxPeers; slot++)
+                {
+                    fresh.peers.Remove(fresh.remotePlayers[slot].handle);
+                    fresh.remotePlayers.Remove(slot);
+                    fresh.playerShotAcceptedRecipients[slot - 1] = null;
+                }
+                long before = Allocated();
+                fresh.Receive(live);
+                long birth = Allocated() - before;
+                before = Allocated();
+                fresh.Receive(end);
+                long endOnly = Allocated() - before;
+                Check(fresh.playerShotProduction.Count == 260 && fresh.Entry(20).targets.Count == recipients
+                    && fresh.Entry(340).targets.Count == recipients, "both samples retained their entries and recipients");
+                Console.WriteLine("ALLOC birth{0}={1} ALLOC endOnly{0}={2}", recipients, birth, endOnly);
+            }
         }
 
         static void Main()
         {
             AdmissionAndLifetime();
             SourceIdentityChanges();
+            RecipientChanges();
             EndAdmission();
             Allocations();
             Console.WriteLine("SHOT_RELAY checks={0} failures=0", checks);

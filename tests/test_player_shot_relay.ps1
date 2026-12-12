@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([string]$OutputDirectory, [string]$BaselineRevision = 'fc7cb44b')
+param([string]$OutputDirectory, [string]$BaselineRevision = 'c2084efa')
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $project 'src'
@@ -17,9 +17,11 @@ try {
             'playerShotOwners','playerShotLifetime','localPlayerShotOwner','PlayerShotPeer','IsCompletePlayerShotPacket',
             'PlayerShotOwnerContextCurrent','PlayerShotOwnerCurrent','TryPlayerShotOwner','BuildPlayerShotHeader','?WritePlayerShotHeader')
         'EtgMultiplayerPlayerShotProduction.cs' = @('PlayerShotProductionCapacity','PlayerShotQueuedPoseLifetime',
-            'PlayerShotProductionContext','PlayerShotProductionTarget','PlayerShotProductionEntry','playerShotProduction',
+            'PlayerShotProductionContext','CapturePlayerShotProductionContext','PlayerShotProductionContextCurrent',
+            '?PlayerShotRoute','PlayerShotProductionTarget','PlayerShotProductionEntry','playerShotProduction',
             'playerShotProductionOrder','playerShotProductionContext','playerShotAcceptedRecipients','playerShotProductionExpired',
-            'CapturePlayerShotTarget','CapturePlayerShotTargets','?PlayerShotPeerUnchanged','PlayerShotTargetIdentityCurrent','PlayerShotProductionEntryCurrent',
+            'CapturePlayerShotTarget','CapturePlayerShotTargets','?PlayerShotPeerUnchanged','?AcceptedPlayerShotTarget',
+            'PlayerShotTargetIdentityCurrent','PlayerShotProductionEntryCurrent',
             'SamePlayerShotTarget','EnqueuePlayerShotRelay','playerShotEndScratch','playerShotLocalScratch','BuildPlayerShotProductionBatch')
     }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
@@ -48,7 +50,13 @@ try {
         foreach ($row in [regex]::Matches($test.Text, 'ALLOC (\w+)=(\d+)')) { $sizes[$row.Groups[1].Value] = [long]$row.Groups[2].Value }
         if ($side -eq 'baseline') { $before = $sizes }
     }
-    foreach ($case in 'update','repeatEnd','birth','endOnly') {
+    foreach ($case in 'update','repeatEnd') {
+        if (!$sizes.ContainsKey($case) -or $sizes[$case] -ne 0) { throw "$case should remain allocation-free" }
+    }
+    foreach ($case in 'birth0','endOnly0') {
+        if (!$sizes.ContainsKey($case) -or $sizes[$case] -gt $before[$case]) { throw "$case allocation increased" }
+    }
+    foreach ($case in 'birth1','endOnly1','birth2','endOnly2') {
         if (!$before[$case] -or !$sizes.ContainsKey($case) -or $sizes[$case] -ge $before[$case]) { throw "$case allocation did not decrease" }
     }
 } finally {
