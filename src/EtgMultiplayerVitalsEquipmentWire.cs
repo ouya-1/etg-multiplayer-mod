@@ -55,9 +55,9 @@ namespace EtgMultiplayer
             int width = capacity - HeaderSize;
             int start = page * width;
             Array.Clear(packet, offset, capacity);
-            Array.Copy(BitConverter.GetBytes(revision), 0, packet, offset, 4);
-            Array.Copy(BitConverter.GetBytes(text.Length), 0, packet, offset + 4, 4);
-            Array.Copy(BitConverter.GetBytes(page), 0, packet, offset + 8, 4);
+            VitalsEquipmentWireWrite(packet, offset, revision);
+            VitalsEquipmentWireWrite(packet, offset + 4, unchecked((uint)text.Length));
+            VitalsEquipmentWireWrite(packet, offset + 8, unchecked((uint)page));
             Encoding.ASCII.GetBytes(text, start, Math.Min(width, text.Length - start), packet, offset + HeaderSize);
         }
 
@@ -112,6 +112,29 @@ namespace EtgMultiplayer
                 }
                 return complete;
             }
+        }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct VitalsEquipmentWireBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] internal uint Value;
+            [System.Runtime.InteropServices.FieldOffset(0)] internal byte B0;
+            [System.Runtime.InteropServices.FieldOffset(1)] internal byte B1;
+            [System.Runtime.InteropServices.FieldOffset(2)] internal byte B2;
+            [System.Runtime.InteropServices.FieldOffset(3)] internal byte B3;
+        }
+
+        private static void VitalsEquipmentWireWrite(byte[] packet, int offset, uint value)
+        {
+            if (packet == null) throw new ArgumentNullException("destinationArray");
+            if (offset < 0) throw new ArgumentOutOfRangeException("destinationIndex");
+            if (offset > packet.Length - 4) throw new ArgumentException("Destination array is too short.", "destinationArray");
+            VitalsEquipmentWireBytes bytes = new VitalsEquipmentWireBytes();
+            bytes.Value = value;
+            packet[offset] = bytes.B0;
+            packet[offset + 1] = bytes.B1;
+            packet[offset + 2] = bytes.B2;
+            packet[offset + 3] = bytes.B3;
         }
     }
 }

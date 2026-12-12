@@ -53,7 +53,7 @@ namespace EtgMultiplayer
             // the receiver; enqueueing or sending a chunk never installs its cut there.
             byte[] payload = BuildCoinBaseline();
             if (!CoinBaselineWire.ValidPayload(payload)) return false;
-            Array.Copy(BitConverter.GetBytes(frontier), 0, payload, 38, 4);
+            CoinBaselineTransferWrite(payload, 38, frontier);
             CoinBaselineWire.Snapshot snapshot = new CoinBaselineWire.Snapshot(payload,
                 coinBaselineSequence + 1, hostFloorCounter, frontier);
             coinBaselineSequence++;
@@ -152,6 +152,29 @@ namespace EtgMultiplayer
             coinBaselineSequence = 0;
             coinSnapshotApplying = false;
             coinSnapshotRevisionBoundary = 0;
+        }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct CoinBaselineTransferBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] internal uint Value;
+            [System.Runtime.InteropServices.FieldOffset(0)] internal byte B0;
+            [System.Runtime.InteropServices.FieldOffset(1)] internal byte B1;
+            [System.Runtime.InteropServices.FieldOffset(2)] internal byte B2;
+            [System.Runtime.InteropServices.FieldOffset(3)] internal byte B3;
+        }
+
+        private static void CoinBaselineTransferWrite(byte[] packet, int offset, uint value)
+        {
+            if (packet == null) throw new ArgumentNullException("destinationArray");
+            if (offset < 0) throw new ArgumentOutOfRangeException("destinationIndex");
+            if (offset > packet.Length - 4) throw new ArgumentException("Destination array is too short.", "destinationArray");
+            CoinBaselineTransferBytes bytes = new CoinBaselineTransferBytes();
+            bytes.Value = value;
+            packet[offset] = bytes.B0;
+            packet[offset + 1] = bytes.B1;
+            packet[offset + 2] = bytes.B2;
+            packet[offset + 3] = bytes.B3;
         }
     }
 }

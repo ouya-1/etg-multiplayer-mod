@@ -74,12 +74,12 @@ namespace EtgMultiplayer
         public static byte[] BuildAck(byte slot, uint terminal)
         {
             byte[] packet = new byte[AckSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            DeathStreamWireWrite(packet, 0, WireProtocol.Magic);
             packet[4] = MsgDeathAck;
             packet[5] = slot;
             packet[6] = 0;                        // flags 保留 0
             packet[7] = WireProtocol.Revision;
-            Array.Copy(BitConverter.GetBytes(terminal), 0, packet, 8, 4);
+            DeathStreamWireWrite(packet, 8, terminal);
             return packet;
         }
 
@@ -115,6 +115,29 @@ namespace EtgMultiplayer
             packet[7] = WireProtocol.Revision;
             WriteStreamSeq(packet, seq);
             return packet;
+        }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct DeathStreamWireBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] internal uint Value;
+            [System.Runtime.InteropServices.FieldOffset(0)] internal byte B0;
+            [System.Runtime.InteropServices.FieldOffset(1)] internal byte B1;
+            [System.Runtime.InteropServices.FieldOffset(2)] internal byte B2;
+            [System.Runtime.InteropServices.FieldOffset(3)] internal byte B3;
+        }
+
+        private static void DeathStreamWireWrite(byte[] packet, int offset, uint value)
+        {
+            if (packet == null) throw new ArgumentNullException("destinationArray");
+            if (offset < 0) throw new ArgumentOutOfRangeException("destinationIndex");
+            if (offset > packet.Length - 4) throw new ArgumentException("Destination array is too short.", "destinationArray");
+            DeathStreamWireBytes bytes = new DeathStreamWireBytes();
+            bytes.Value = value;
+            packet[offset] = bytes.B0;
+            packet[offset + 1] = bytes.B1;
+            packet[offset + 2] = bytes.B2;
+            packet[offset + 3] = bytes.B3;
         }
     }
 }

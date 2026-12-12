@@ -483,13 +483,24 @@ namespace EtgMultiplayer
                 | ((uint)packet[offset + 3] << 24);
         }
 
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct CompatPersistentVisualBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] internal float Value;
+            [System.Runtime.InteropServices.FieldOffset(0)] internal byte B0;
+            [System.Runtime.InteropServices.FieldOffset(1)] internal byte B1;
+            [System.Runtime.InteropServices.FieldOffset(2)] internal byte B2;
+            [System.Runtime.InteropServices.FieldOffset(3)] internal byte B3;
+        }
+
         private static void WriteSingle(byte[] packet, int offset, float value)
         {
-            byte[] bytes = BitConverter.GetBytes(value);
-            packet[offset] = bytes[0];
-            packet[offset + 1] = bytes[1];
-            packet[offset + 2] = bytes[2];
-            packet[offset + 3] = bytes[3];
+            CompatPersistentVisualBytes bytes = new CompatPersistentVisualBytes();
+            bytes.Value = value;
+            packet[offset] = bytes.B0;
+            packet[offset + 1] = bytes.B1;
+            packet[offset + 2] = bytes.B2;
+            packet[offset + 3] = bytes.B3;
         }
     }
 
