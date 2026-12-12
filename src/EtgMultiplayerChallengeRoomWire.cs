@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -30,41 +31,70 @@ namespace EtgMultiplayer
             internal Vector2Record(float x, float y) { X = x; Y = y; }
         }
 
+        // Overlay each scalar with its native byte order, as BitConverter does.
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [FieldOffset(0)] internal ushort ShortValue;
+            [FieldOffset(0)] internal uint UIntValue;
+            [FieldOffset(0)] internal int IntValue;
+            [FieldOffset(0)] internal float FloatValue;
+            [FieldOffset(0)] internal byte B0;
+            [FieldOffset(1)] internal byte B1;
+            [FieldOffset(2)] internal byte B2;
+            [FieldOffset(3)] internal byte B3;
+        }
+
+        private static void Write16(byte[] packet, int offset, ushort value)
+        {
+            NativeBytes bytes = new NativeBytes { ShortValue = value };
+            packet[offset] = bytes.B0;
+            packet[offset + 1] = bytes.B1;
+        }
+
+        private static void Write32(byte[] packet, int offset, NativeBytes bytes)
+        {
+            packet[offset] = bytes.B0;
+            packet[offset + 1] = bytes.B1;
+            packet[offset + 2] = bytes.B2;
+            packet[offset + 3] = bytes.B3;
+        }
+
         internal static byte[] WriteSnapshot(uint sequence, byte mode, IList<GroupRecord> groups)
         {
             int length = 12;
             foreach (GroupRecord group in groups)
                 length += 18 + group.Modifiers.Length * 2 + group.ZonePositions.Length * 8;
             byte[] packet = new byte[length];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            Write32(packet, 0, new NativeBytes { UIntValue = WireProtocol.Magic });
             packet[4] = Message;
             packet[5] = Snapshot;
             packet[6] = (byte)groups.Count;
             packet[7] = mode;
-            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
+            Write32(packet, 8, new NativeBytes { UIntValue = sequence });
             int offset = 12;
             foreach (GroupRecord group in groups)
             {
-                Array.Copy(BitConverter.GetBytes(group.Room), 0, packet, offset, 4);
-                Array.Copy(BitConverter.GetBytes(group.Generation), 0, packet, offset + 4, 4);
+                Write32(packet, offset, new NativeBytes { IntValue = group.Room });
+                Write32(packet, offset + 4, new NativeBytes { UIntValue = group.Generation });
                 packet[offset + 8] = group.Mode;
                 packet[offset + 9] = (byte)group.Modifiers.Length;
                 packet[offset + 10] = (byte)group.ZonePositions.Length;
-                Array.Copy(BitConverter.GetBytes(group.ZoneProgress), 0, packet, offset + 12, 4);
+                Write32(packet, offset + 12, new NativeBytes { FloatValue = group.ZoneProgress });
                 ushort occupied = 0;
                 for (int index = 0; index < group.ZoneOccupied.Length; index++)
                     if (group.ZoneOccupied[index]) occupied |= (ushort)(1 << index);
-                Array.Copy(BitConverter.GetBytes(occupied), 0, packet, offset + 16, 2);
+                Write16(packet, offset + 16, occupied);
                 offset += 18;
                 foreach (ushort modifier in group.Modifiers)
                 {
-                    Array.Copy(BitConverter.GetBytes(modifier), 0, packet, offset, 2);
+                    Write16(packet, offset, modifier);
                     offset += 2;
                 }
                 foreach (Vector2Record position in group.ZonePositions)
                 {
-                    Array.Copy(BitConverter.GetBytes(position.X), 0, packet, offset, 4);
-                    Array.Copy(BitConverter.GetBytes(position.Y), 0, packet, offset + 4, 4);
+                    Write32(packet, offset, new NativeBytes { FloatValue = position.X });
+                    Write32(packet, offset + 4, new NativeBytes { FloatValue = position.Y });
                     offset += 8;
                 }
             }
@@ -105,16 +135,16 @@ namespace EtgMultiplayer
             ushort modifier, float x, float y, int gunslingTarget = 0)
         {
             byte[] packet = new byte[32];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            Write32(packet, 0, new NativeBytes { UIntValue = WireProtocol.Magic });
             packet[4] = Message;
             packet[5] = kind;
-            Array.Copy(BitConverter.GetBytes(modifier), 0, packet, 6, 2);
-            Array.Copy(BitConverter.GetBytes(room), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(generation), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(x), 0, packet, 20, 4);
-            Array.Copy(BitConverter.GetBytes(y), 0, packet, 24, 4);
-            Array.Copy(BitConverter.GetBytes(gunslingTarget), 0, packet, 28, 4);
+            Write16(packet, 6, modifier);
+            Write32(packet, 8, new NativeBytes { IntValue = room });
+            Write32(packet, 12, new NativeBytes { UIntValue = generation });
+            Write32(packet, 16, new NativeBytes { UIntValue = sequence });
+            Write32(packet, 20, new NativeBytes { FloatValue = x });
+            Write32(packet, 24, new NativeBytes { FloatValue = y });
+            Write32(packet, 28, new NativeBytes { IntValue = gunslingTarget });
             return packet;
         }
 
