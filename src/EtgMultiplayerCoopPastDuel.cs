@@ -1070,10 +1070,31 @@ namespace EtgMultiplayer
                 hit.Direction.x, hit.Direction.y, hit.HitPoint.x, hit.HitPoint.y,
                 hit.AttackKind, hit.HitStep, ProtocolRevision);
             if (pkt != null) BroadcastWorldPacket(pkt);
+            if (hit.AttackKind == CoopPastDuelWire.AttackProjectile && hit.Attacker == 0)
+                RetireLocalDuelProjectileOnHit(hit.ShotId);
             if (hit.Target == 0)
                 ApplyLocalDuelDamage(hit.Damage, hit.Direction, (CoreDamageTypes)hit.DamageTypes);
             else
                 TriggerRemoteHurtPresentation(hit.Target);
+        }
+
+        private void RetireLocalDuelProjectileOnHit(uint shotId)
+        {
+            if (shotId == 0u) return;
+            foreach (KeyValuePair<Projectile, PlayerShot> pair in localPlayerShots)
+            {
+                Projectile proj = pair.Key;
+                PlayerShot shot = pair.Value;
+                if (proj == null || shot == null || shot.frame == null || shot.frame.id != shotId) continue;
+                if (!proj.gameObject.activeInHierarchy) return;
+                PierceProjModifier pierce = proj.GetComponent<PierceProjModifier>();
+                bool piercing = proj.BulletScriptSettings.surviveRigidbodyCollisions
+                    || (pierce != null && !pierce.preventPenetrationOfActors
+                        && (pierce.BeastModeLevel == PierceProjModifier.BeastModeStatus.BEAST_MODE_LEVEL_ONE || pierce.penetration > 0));
+                if (!piercing)
+                    proj.DieInAir(true, false, false, true);
+                return;
+            }
         }
 
         private void ApplyLocalDuelDamage(float damage, Vector2 direction, CoreDamageTypes damageTypes)
@@ -1217,101 +1238,6 @@ namespace EtgMultiplayer
             };
         }
 
-        private void ScanLocalDuelProjectilesAndReport(bool sendToHost)
-        {
-            int localSlot = CoopPastLocalSlot();
-            if (!CoopPastDuelRules.IsSlotInMask(coopPastDuelAliveMask, localSlot)) return;
-
-            // Ensure any newly captured non-shadow localPlayerShots are also tracked.
-            foreach (KeyValuePair<Projectile, PlayerShot> pair in localPlayerShots)
-            {
-                if (pair.Key != null && pair.Value != null && !duelLocalProjectiles.ContainsKey(pair.Key))
-                    AddLocalDuelProjectile(pair.Key, pair.Value.frame.id);
-            }
-
-            List<Projectile> dead = null;
-            List<DuelTargetCandidate> candidates = new List<DuelTargetCandidate>(4);
-            foreach (KeyValuePair<Projectile, DuelTrackedProjectile> pair in duelLocalProjectiles)
-            {
-                Projectile proj = pair.Key;
-                DuelTrackedProjectile tracked = pair.Value;
-                if (proj == null || !proj.gameObject.activeInHierarchy)
-                {
-                    if (dead == null) dead = new List<Projectile>();
-                    dead.Add(proj);
-                    continue;
-                }
-                // Update (previous, current) ONCE per projectile per frame, shared across all alive targets.
-                Vector2 currentPos = proj.sprite != null ? proj.sprite.WorldCenter : proj.transform.position.XY();
-                Vector2 prevPos = tracked.HasPrevious ? tracked.PreviousPos : currentPos;
-                tracked.PreviousPos = currentPos;
-                tracked.HasPrevious = true;
-
-                candidates.Clear();
-                for (int slot = 0; slot <= MaxPeers; slot++)
-                {
-                    if (slot == localSlot || !CoopPastDuelRules.IsSlotInMask(coopPastDuelAliveMask, slot)) continue;
-                    if (tracked.HitSlots.Contains(slot)) continue;
-                    Vector2 targetCenter;
-                    if (!TryGetDuelSlotPosition(slot, out targetCenter)) continue;
-                    float hitT;
-                    if (CoopPastDuelRules.SegmentHitsBoxT(prevPos.x, prevPos.y, currentPos.x, currentPos.y,
-                            targetCenter.x, targetCenter.y, CoopPastDuelHitboxHalfWidth, CoopPastDuelHitboxHalfHeight, out hitT))
-                    {
-                        candidates.Add(new DuelTargetCandidate { Slot = slot, T = hitT, Center = targetCenter });
-                    }
-                }
-                if (candidates.Count == 0) continue;
-                candidates.Sort((a, b) => a.T.CompareTo(b.T));
-
-                bool stopped = false;
-                for (int c = 0; c < candidates.Count; c++)
-                {
-                    DuelTargetCandidate target = candidates[c];
-                    tracked.HitSlots.Add(target.Slot);
-                    float dmg = ChallengeFriendlyFireRules.PlayerHitDamage(
-                        tracked.BaseDamage, tracked.DuelHitsDealt > 0, tracked.DuelHitsDealt,
-                        GameManager.HasInstance && GameManager.Instance != null ? GameManager.Instance.PierceDamageScaling : new[] { 1f });
-                    if (dmg <= 0f) dmg = 0.5f;
-                    tracked.DuelHitsDealt++;
-                    Vector2 dir = (currentPos - prevPos);
-                    if (dir.sqrMagnitude < 0.0001f) dir = proj.Direction;
-                    if (dir.sqrMagnitude < 0.0001f) dir = Vector2.right;
-                    dir.Normalize();
-
-                    DuelPendingHit hit = new DuelPendingHit
-                    {
-                        Attacker = localSlot,
-                        Target = target.Slot,
-                        ShotId = tracked.ShotId,
-                        Damage = dmg,
-                        DamageTypes = (int)proj.damageTypes,
-                        Direction = dir,
-                        HitPoint = target.Center,
-                        AttackKind = CoopPastDuelWire.AttackProjectile,
-                        HitStep = 0u
-                    };
-                    if (sendToHost) SendClientDuelAttackUplink(hit);
-                    else duelBatchHits.Add(hit);
-
-                    if (tracked.RemainingPierces == 0)
-                    {
-                        stopped = true;
-                        break;
-                    }
-                    if (tracked.RemainingPierces != int.MaxValue) tracked.RemainingPierces--;
-                }
-                if (stopped)
-                {
-                    proj.DieInAir(false, true, true, false);
-                    if (dead == null) dead = new List<Projectile>();
-                    dead.Add(proj);
-                }
-            }
-            if (dead != null)
-                for (int i = 0; i < dead.Count; i++) duelLocalProjectiles.Remove(dead[i]);
-        }
-
         // Victim-authoritative projectile hit detection: each peer checks incoming remote teammate
         // shots ONLY against its own live PrimaryPlayer hitbox (respecting local dodge-roll and
         // invulnerability), eliminating phantom hits caused by ghost-position network latency.
@@ -1336,7 +1262,12 @@ namespace EtgMultiplayer
                 if (ownerSlot == localSlot) continue;
                 uint shotId = (uint)(pair.Key & 0xFFFFFFFFu);
                 if (!CoopPastDuelRules.IsSlotInMask(coopPastDuelAliveMask, ownerSlot)) continue;
-                if (duelBlankTerminatedShots.Contains(pair.Key)) continue;
+                if (duelBlankTerminatedShots.Contains(pair.Key))
+                {
+                    if (shot.visual.gameObject != null && shot.visual.gameObject.activeSelf)
+                        shot.visual.gameObject.SetActive(false);
+                    continue;
+                }
 
                 DuelRemoteShotState state;
                 if (!duelRemoteShotStates.TryGetValue(pair.Key, out state))
@@ -1371,6 +1302,19 @@ namespace EtgMultiplayer
                 };
                 if (sendToHost) SendClientDuelAttackUplink(hit);
                 else duelBatchHits.Add(hit);
+            }
+
+            if (duelRemoteShotStates.Count > teammateShots.Count)
+            {
+                List<ulong> stale = null;
+                foreach (ulong key in duelRemoteShotStates.Keys)
+                {
+                    if (teammateShots.ContainsKey(key)) continue;
+                    if (stale == null) stale = new List<ulong>();
+                    stale.Add(key);
+                }
+                if (stale != null)
+                    for (int i = 0; i < stale.Count; i++) duelRemoteShotStates.Remove(stale[i]);
             }
         }
 
@@ -1547,18 +1491,35 @@ namespace EtgMultiplayer
             float radiusSq = radius * radius;
             int localSlot = CoopPastLocalSlot();
 
-            // 1. If another player blanked, clear OUR clearable local/shadow projectiles in range.
+            // 1. If another player blanked, clear OUR clearable local projectiles in range.
             if (localSlot != blankerSlot)
             {
-                List<Projectile> toRemove = null;
-                foreach (KeyValuePair<Projectile, DuelTrackedProjectile> pair in duelLocalProjectiles)
+                foreach (KeyValuePair<Projectile, PlayerShot> pair in localPlayerShots)
                 {
                     Projectile proj = pair.Key;
                     if (proj == null || !proj.gameObject.activeInHierarchy) continue;
                     if (proj.ImmuneToBlanks) continue;
                     Vector2 pos = proj.sprite != null ? proj.sprite.WorldCenter : proj.transform.position.XY();
                     if ((pos - centerPoint).sqrMagnitude > radiusSq) continue;
-                    if (!IsClient) duelBlankTerminatedShots.Add(PlayerShotKey(localSlot, pair.Value.ShotId));
+                    if (pair.Value != null && pair.Value.frame != null)
+                        duelBlankTerminatedShots.Add(PlayerShotKey(localSlot, pair.Value.frame.id));
+                    proj.DieInAir(true, false, false, true);
+                }
+
+                List<Projectile> toRemove = null;
+                foreach (KeyValuePair<Projectile, DuelTrackedProjectile> pair in duelLocalProjectiles)
+                {
+                    Projectile proj = pair.Key;
+                    if (proj == null || !proj.gameObject.activeInHierarchy)
+                    {
+                        if (toRemove == null) toRemove = new List<Projectile>();
+                        toRemove.Add(proj);
+                        continue;
+                    }
+                    if (proj.ImmuneToBlanks) continue;
+                    Vector2 pos = proj.sprite != null ? proj.sprite.WorldCenter : proj.transform.position.XY();
+                    if ((pos - centerPoint).sqrMagnitude > radiusSq) continue;
+                    duelBlankTerminatedShots.Add(PlayerShotKey(localSlot, pair.Value.ShotId));
                     proj.DieInAir(true, false, false, true);
                     if (toRemove == null) toRemove = new List<Projectile>();
                     toRemove.Add(proj);
@@ -1567,7 +1528,7 @@ namespace EtgMultiplayer
                     for (int i = 0; i < toRemove.Count; i++) duelLocalProjectiles.Remove(toRemove[i]);
             }
 
-            // 2. Clear remote teammate shot visuals belonging to ownerSlot != blankerSlot (and terminate authoritative attacks on host).
+            // 2. Clear remote teammate shot visuals belonging to ownerSlot != blankerSlot and latch blank termination on both Host and Client.
             List<ulong> clearedRemote = null;
             foreach (KeyValuePair<ulong, PlayerShot> pair in teammateShots)
             {
@@ -1576,7 +1537,7 @@ namespace EtgMultiplayer
                 PlayerShot shot = pair.Value;
                 if (shot == null || shot.visual == null) continue;
                 if ((shot.visual.WorldCenter - centerPoint).sqrMagnitude > radiusSq) continue;
-                if (!IsClient) duelBlankTerminatedShots.Add(pair.Key);
+                duelBlankTerminatedShots.Add(pair.Key);
                 if (shot.visual.gameObject != null) UnityEngine.Object.Destroy(shot.visual.gameObject);
                 if (clearedRemote == null) clearedRemote = new List<ulong>();
                 clearedRemote.Add(pair.Key);
@@ -1824,6 +1785,8 @@ namespace EtgMultiplayer
                     coopPastDuelConnectedMask = pkt.ConnectedMask;
                     coopPastDuelSpectatorMask = pkt.SpectatorMask;
                 }
+                if (pkt.AttackKind == CoopPastDuelWire.AttackProjectile && pkt.Attacker == mySlot)
+                    RetireLocalDuelProjectileOnHit(pkt.ShotId);
                 if (pkt.Target == mySlot)
                     ApplyLocalDuelDamage(pkt.Damage, new Vector2(pkt.DirectionX, pkt.DirectionY), (CoreDamageTypes)pkt.DamageTypes);
                 else

@@ -30,6 +30,12 @@ namespace EtgMultiplayer
         [ThreadStatic] private static PlayerController npcPersonalSpawnPlayer;
         [ThreadStatic] private static Guid npcPersonalSpawnOwner;
         private static FieldInfo npcMuncherDoRewardPlayerField;
+
+        public struct NpcMuncherPersonalScope
+        {
+            public PlayerController Player;
+            public Guid Owner;
+        }
         private const string NpcPersonalChestTag = "|npc-personal";
         private static readonly MethodInfo NpcPersonalChestLaunch = AccessTools.Method(typeof(ChestTeleporterItem), "LaunchChestSpawns");
         private static readonly FieldInfo NpcPersonalCarrySpawning = AccessTools.Field(typeof(ChestTeleporterItem), "m_isSpawning");
@@ -104,7 +110,11 @@ namespace EtgMultiplayer
                     iterator = nested;
                     break;
                 }
-            if (iterator == null) return;
+            if (iterator == null)
+            {
+                if (Instance != null) Instance.Logger.LogWarning("NPC-PERSONAL: GunberMuncherController.<DoReward> iterator not found");
+                return;
+            }
             npcMuncherDoRewardPlayerField = null;
             foreach (FieldInfo field in iterator.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
                 if (field.FieldType == typeof(PlayerController))
@@ -113,24 +123,31 @@ namespace EtgMultiplayer
                     break;
                 }
             MethodInfo moveNext = AccessTools.Method(iterator, "MoveNext", Type.EmptyTypes);
-            if (moveNext == null || npcMuncherDoRewardPlayerField == null) return;
+            if (moveNext == null || npcMuncherDoRewardPlayerField == null)
+            {
+                if (Instance != null) Instance.Logger.LogWarning("NPC-PERSONAL: GunberMuncherController.<DoReward> MoveNext or player field not found");
+                return;
+            }
             harmony.Patch(moveNext,
                 prefix: new HarmonyMethod(hooks, "NpcMuncherPersonalRewardPrefix"),
                 finalizer: new HarmonyMethod(hooks, "NpcMuncherPersonalRewardFinalizer"));
         }
 
-        public static void NpcMuncherPersonalRewardPrefix(object __instance, out PlayerController __state)
+        public static void NpcMuncherPersonalRewardPrefix(object __instance, out NpcMuncherPersonalScope __state)
         {
-            __state = npcPersonalSpawnPlayer;
-            if (__instance == null || npcMuncherDoRewardPlayerField == null) return;
-            PlayerController player = npcMuncherDoRewardPlayerField.GetValue(__instance) as PlayerController;
-            PlayerController scoped = NpcPersonalServicePlayer(player);
-            if (scoped != null) npcPersonalSpawnPlayer = scoped;
+            __state.Player = npcPersonalSpawnPlayer;
+            __state.Owner = npcPersonalSpawnOwner;
+            PlayerController player = (__instance != null && npcMuncherDoRewardPlayerField != null)
+                ? (npcMuncherDoRewardPlayerField.GetValue(__instance) as PlayerController)
+                : null;
+            npcPersonalSpawnPlayer = NpcPersonalServicePlayer(player);
+            npcPersonalSpawnOwner = Guid.Empty;
         }
 
-        public static Exception NpcMuncherPersonalRewardFinalizer(Exception __exception, PlayerController __state)
+        public static Exception NpcMuncherPersonalRewardFinalizer(Exception __exception, NpcMuncherPersonalScope __state)
         {
-            npcPersonalSpawnPlayer = __state;
+            npcPersonalSpawnPlayer = __state.Player;
+            npcPersonalSpawnOwner = __state.Owner;
             return __exception;
         }
 
