@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -24,37 +25,63 @@ namespace EtgMultiplayer
             internal float X, Y, Z, StateTimer, TriggerTimer, DisabledTimer;
         }
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [FieldOffset(0)] internal uint U32;
+            [FieldOffset(0)] internal int I32;
+            [FieldOffset(0)] internal ushort U16;
+            [FieldOffset(0)] internal float F32;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            internal void Write16(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+            }
+
+            internal void Write32(byte[] packet, int offset)
+            {
+                Write16(packet, offset);
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         internal static byte[] Write(uint sequence, byte revision, IList<Record> records, int start, int count)
         {
             byte[] packet = new byte[12 + count * RecordSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            new NativeBytes { U32 = WireProtocol.Magic }.Write32(packet, 0);
             packet[4] = ChallengeRoomWire.Message;
             packet[5] = Kind;
             packet[6] = (byte)count;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
+            new NativeBytes { U32 = sequence }.Write32(packet, 8);
             for (int index = 0; index < count; index++)
             {
                 Record record = records[start + index];
                 int offset = 12 + index * RecordSize;
-                Array.Copy(BitConverter.GetBytes(record.Id), 0, packet, offset, 4);
-                Array.Copy(BitConverter.GetBytes(record.Room), 0, packet, offset + 4, 4);
-                Array.Copy(BitConverter.GetBytes(record.Generation), 0, packet, offset + 8, 4);
-                Array.Copy(BitConverter.GetBytes(record.CatalogId), 0, packet, offset + 12, 2);
-                Array.Copy(BitConverter.GetBytes(record.Variant), 0, packet, offset + 14, 2);
+                new NativeBytes { U32 = record.Id }.Write32(packet, offset);
+                new NativeBytes { I32 = record.Room }.Write32(packet, offset + 4);
+                new NativeBytes { U32 = record.Generation }.Write32(packet, offset + 8);
+                new NativeBytes { U16 = record.CatalogId }.Write16(packet, offset + 12);
+                new NativeBytes { U16 = record.Variant }.Write16(packet, offset + 14);
                 packet[offset + 16] = record.Type;
                 packet[offset + 17] = record.Mode;
                 packet[offset + 18] = record.Flags;
                 packet[offset + 19] = record.Phase;
-                Array.Copy(BitConverter.GetBytes(record.LocationX), 0, packet, offset + 20, 4);
-                Array.Copy(BitConverter.GetBytes(record.LocationY), 0, packet, offset + 24, 4);
-                Array.Copy(BitConverter.GetBytes(record.X), 0, packet, offset + 28, 4);
-                Array.Copy(BitConverter.GetBytes(record.Y), 0, packet, offset + 32, 4);
-                Array.Copy(BitConverter.GetBytes(record.Z), 0, packet, offset + 36, 4);
-                Array.Copy(BitConverter.GetBytes(record.StateTimer), 0, packet, offset + 40, 4);
-                Array.Copy(BitConverter.GetBytes(record.TriggerTimer), 0, packet, offset + 44, 4);
-                Array.Copy(BitConverter.GetBytes(record.DisabledTimer), 0, packet, offset + 48, 4);
-                Array.Copy(BitConverter.GetBytes(record.HammerId), 0, packet, offset + 52, 2);
+                new NativeBytes { I32 = record.LocationX }.Write32(packet, offset + 20);
+                new NativeBytes { I32 = record.LocationY }.Write32(packet, offset + 24);
+                new NativeBytes { F32 = record.X }.Write32(packet, offset + 28);
+                new NativeBytes { F32 = record.Y }.Write32(packet, offset + 32);
+                new NativeBytes { F32 = record.Z }.Write32(packet, offset + 36);
+                new NativeBytes { F32 = record.StateTimer }.Write32(packet, offset + 40);
+                new NativeBytes { F32 = record.TriggerTimer }.Write32(packet, offset + 44);
+                new NativeBytes { F32 = record.DisabledTimer }.Write32(packet, offset + 48);
+                new NativeBytes { U16 = record.HammerId }.Write16(packet, offset + 52);
             }
             return packet;
         }
