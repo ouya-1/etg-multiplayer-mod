@@ -269,6 +269,42 @@
 
 新增 `tests/test_forge_hammer_wire_alloc.ps1` 对照 `1639cf57` 通过：0 弹 `1,144→136`（-88.1%）、1 弹 `1,176→136`（-88.4%）、64 弹 `3,448→392`（-88.6%）、255 弹 `10,320→1,152 B/包`（-88.8%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 主动效果剩余 14 处线编码直写（#2338）
+
+基线 `a8f2adfe`，C398/wire255 不变。`src/EtgMultiplayerActiveEffects.cs:101–122,1782–1795,3426–3443,3512–3522` 三类 28 字节包改用显式布局值类型按原生字节序直写，`BitConverter.GetBytes` 14→0。
+
+新增 `tests/test_active_effects_remaining_wire_alloc.ps1` 对照 `a8f2adfe` 通过：请求/应答各 `216→56 B/包`（-74.1%），伤害积分 `184→56 B/包`（-69.6%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 老鼠暗门线编码直写（#2339）
+
+基线 `a8f2adfe`，C398/wire255 不变。`src/EtgMultiplayerRatTrapdoorWire.cs:29–92` 改用显式布局值类型按原生字节序直写，`BitConverter.GetBytes` 14→0。
+
+新增 `tests/test_rat_trapdoor_wire_alloc.ps1` 对照 `a8f2adfe` 通过：State `832→576`（-30.8%）、Dig128 `13,568→1,088`（-92.0%）、Goop `256→96`（-62.5%）、Blank `224→64`（-71.4%）、Explosion `288→64 B/包`（-77.8%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 生命周期线编码直写（#2340）
+
+基线 `a8f2adfe`，C398/wire255 不变。`src/EtgMultiplayerLifecycle.cs:1416–1418,1606–1695` 改用显式布局值类型按原生字节序直写，`BitConverter.GetBytes` 14→0。
+
+新增 `tests/test_lifecycle_wire_alloc.ps1` 对照 `a8f2adfe` 通过：生命周期包 `1,688→440 B/包`（-73.9%），救援脉冲写入 `64→0 B/次`（-100%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 宝箱搬运线编码直写（#2341）
+
+基线 `a8f2adfe`，C398/wire255 不变。`src/EtgMultiplayerChestCarryWire.cs:327–343,408–411,482–499` 改用显式布局值类型按原生字节序直写，`BitConverter.GetBytes` 14→0。
+
+新增 `tests/test_chest_carry_wire_alloc.ps1` 对照 `a8f2adfe` 通过：Carry/Remove 1 条 `248→56`（-77.4%）、4 条 `688→112`（-83.7%）；Ack 1 条 `112→48`（-57.1%）、4 条 `120→56 B/包`（-53.3%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 贝洛店主反应线编码直写（#2342）
+
+基线 `a8f2adfe`，C398/wire255 不变。`src/EtgMultiplayerBelloReactionWire.cs:63–175` 改用显式布局值类型按原生字节序直写，`BitConverter.GetBytes` 13→0。
+
+新增 `tests/test_bello_reaction_wire_alloc.ps1` 对照 `a8f2adfe` 通过：开火/偷窃失败各 `144→48`（-66.7%）、反应满包 `5,168→912`（-82.4%）、空包 `216→56 B/包`（-74.1%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 枪龙入场线编码直写（#2343）
+
+基线 `a8f2adfe`，C398/wire255 不变。`src/EtgMultiplayerDragunIntroWire.cs:61–90,104–136` 改用显式布局值类型按原生字节序直写，`BitConverter.GetBytes` 13→0。
+
+新增 `tests/test_dragun_intro_wire_alloc.ps1` 对照 `a8f2adfe` 通过：每包 17 条精灵 `9,608→1,832 B`（-80.9%）、粒子 `11,784→1,832 B`（-84.5%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。
