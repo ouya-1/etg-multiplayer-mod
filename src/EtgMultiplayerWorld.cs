@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Net;
 using System.Text;
@@ -117,6 +118,35 @@ namespace EtgMultiplayer
         // chain spends a whole clip before its corpse, so a grace inside that window reads as a late
         // animation, not as a body that refuses to die.
         private const float CorpseGraceSeconds = 1.5f;
+        [StructLayout(LayoutKind.Explicit)]
+        private struct WorldWireBits
+        {
+            [FieldOffset(0)] public ushort USHORT;
+            [FieldOffset(0)] public uint UINT;
+            [FieldOffset(0)] public float FLOAT;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+        }
+        private static void WriteWorld(byte[] data, int at, ushort value)
+        {
+            var bits = new WorldWireBits { USHORT = value };
+            data[at] = bits.B0; data[at + 1] = bits.B1;
+        }
+        private static void WriteWorld(byte[] data, int at, uint value)
+        {
+            var bits = new WorldWireBits { UINT = value };
+            data[at] = bits.B0; data[at + 1] = bits.B1;
+            data[at + 2] = bits.B2; data[at + 3] = bits.B3;
+        }
+        private static void WriteWorld(byte[] data, int at, float value)
+        {
+            var bits = new WorldWireBits { FLOAT = value };
+            data[at] = bits.B0; data[at + 1] = bits.B1;
+            data[at + 2] = bits.B2; data[at + 3] = bits.B3;
+        }
+
         private sealed class PendingCorpseGrace
         {
             public EnemyState state;
@@ -1152,17 +1182,17 @@ namespace EtgMultiplayer
                 realBody = entryPrefab is AIActorDummy;
             }
             byte[] packet = new byte[26 + length];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            WriteWorld(packet, 0, Magic);
             packet[4] = MsgEnemySpawn;
-            Array.Copy(BitConverter.GetBytes((ushort)id), 0, packet, 6, 2);
+            WriteWorld(packet, 6, (ushort)id);
             packet[8] = (byte)length;
             Array.Copy(name, 0, packet, 9, length);
             int tail = 9 + length;
-            Array.Copy(BitConverter.GetBytes(position.x), 0, packet, tail, 4);
-            Array.Copy(BitConverter.GetBytes(position.y), 0, packet, tail + 4, 4);
-            Array.Copy(BitConverter.GetBytes(position.z), 0, packet, tail + 8, 4);
+            WriteWorld(packet, tail, position.x);
+            WriteWorld(packet, tail + 4, position.y);
+            WriteWorld(packet, tail + 8, position.z);
             packet[tail + 12] = realBody ? (byte)1 : (byte)0;
-            Array.Copy(BitConverter.GetBytes(state.sampleSeq), 0, packet, tail + 13, 4);
+            WriteWorld(packet, tail + 13, state.sampleSeq);
             return packet;
         }
 
@@ -1232,12 +1262,12 @@ namespace EtgMultiplayer
             }
             if (ids.Count == 0) return;
             byte[] packet = new byte[8 + ids.Count * 2];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            WriteWorld(packet, 0, Magic);
             packet[4] = MsgEnemyRequest;
             packet[5] = mySlot;
             packet[6] = (byte)ids.Count;
             for (int i = 0; i < ids.Count; i++)
-                Array.Copy(BitConverter.GetBytes((ushort)ids[i]), 0, packet, 8 + i * 2, 2);
+                WriteWorld(packet, 8 + i * 2, (ushort)ids[i]);
             SendWorldPacket(packet, manualPeer);
             enemyRecoveryRequestsSent++;
             enemyRecoveryIdsSent += ids.Count;
@@ -1252,13 +1282,13 @@ namespace EtgMultiplayer
             ICollection<int> displacerImageIds = null)
         {
             byte[] removal = new byte[8 + 3 * count];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, removal, 0, 4);
+            WriteWorld(removal, 0, Magic);
             removal[4] = MsgEnemyRemove;
             removal[6] = (byte)count;
             for (int i = 0; i < count; i++)
             {
                 int id = ids[start + i];
-                Array.Copy(BitConverter.GetBytes((ushort)id), 0, removal, 8 + 3 * i, 2);
+                WriteWorld(removal, 8 + 3 * i, (ushort)id);
                 if (silentRetiredEnemyIds.Contains(id))
                 {
                     removal[8 + 3 * i + 2] = CompanionAdmission.DeathFlagsSilentRetire;

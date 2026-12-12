@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Text;
 
@@ -49,7 +50,20 @@ namespace EtgMultiplayer
             sorted.Sort(delegate(Particle a, Particle b) { return Identity(a).CompareTo(Identity(b)); });
             uint hash = 2166136261;
             foreach (Particle part in sorted)
-                foreach (byte value in BitConverter.GetBytes(Identity(part))) hash = unchecked((hash ^ value) * 16777619);
+            {
+                var bits = new TreadWireBits { ULONG = Identity(part) };
+                unchecked
+                {
+                    hash = (hash ^ bits.B0) * 16777619;
+                    hash = (hash ^ bits.B1) * 16777619;
+                    hash = (hash ^ bits.B2) * 16777619;
+                    hash = (hash ^ bits.B3) * 16777619;
+                    hash = (hash ^ bits.B4) * 16777619;
+                    hash = (hash ^ bits.B5) * 16777619;
+                    hash = (hash ^ bits.B6) * 16777619;
+                    hash = (hash ^ bits.B7) * 16777619;
+                }
+            }
             return hash == 0 ? 1u : hash;
         }
         private static bool Finite(float value, float limit)
@@ -77,29 +91,61 @@ namespace EtgMultiplayer
         {
             if (!ValidFrame(frame)) return null;
             byte[] data = new byte[HeaderSize + ParticleSize * frame.Particles.Length + SpriteSize * frame.Sprites.Length];
-            Put(data, 0, BitConverter.GetBytes(WireProtocol.Magic));
+            Put(data, 0, WireProtocol.Magic);
             data[4] = Message; data[6] = (byte)frame.Particles.Length; data[7] = revision;
-            Put(data, 8, BitConverter.GetBytes(frame.Sequence)); Put(data, 12, BitConverter.GetBytes(frame.Enemy));
+            Put(data, 8, frame.Sequence); Put(data, 12, frame.Enemy);
             data[14] = (byte)frame.Sprites.Length;
-            Put(data, 16, BitConverter.GetBytes(frame.PathHash)); Put(data, 20, BitConverter.GetBytes(frame.PathCount));
+            Put(data, 16, frame.PathHash); Put(data, 20, frame.PathCount);
             int at = HeaderSize;
             foreach (Particle part in frame.Particles)
             {
-                Put(data, at, BitConverter.GetBytes(part.Path)); Put(data, at + 4, BitConverter.GetBytes(part.Component));
-                data[at + 6] = part.Flags; Put(data, at + 8, BitConverter.GetBytes(part.Resource)); at += ParticleSize;
+                Put(data, at, part.Path); Put(data, at + 4, part.Component);
+                data[at + 6] = part.Flags; Put(data, at + 8, part.Resource); at += ParticleSize;
             }
             foreach (Sprite part in frame.Sprites)
             {
-                Put(data, at, BitConverter.GetBytes(part.Id)); Put(data, at + 4, BitConverter.GetBytes(part.Collection));
-                Put(data, at + 8, BitConverter.GetBytes(part.Frame)); data[at + 10] = part.Kind; data[at + 11] = part.Flags;
+                Put(data, at, part.Id); Put(data, at + 4, part.Collection);
+                Put(data, at + 8, part.Frame); data[at + 10] = part.Kind; data[at + 11] = part.Flags;
                 float[] pose = { part.X, part.Y, part.Z, part.Angle, part.ScaleX, part.ScaleY, part.Height };
-                for (int i = 0; i < pose.Length; i++) Put(data, at + 12 + i * 4, BitConverter.GetBytes(pose[i]));
+                for (int i = 0; i < pose.Length; i++) Put(data, at + 12 + i * 4, pose[i]);
                 data[at + 40] = part.R; data[at + 41] = part.G; data[at + 42] = part.B; data[at + 43] = part.A;
-                Put(data, at + 44, BitConverter.GetBytes(part.Material)); data[at + 48] = part.Layer; at += SpriteSize;
+                Put(data, at + 44, part.Material); data[at + 48] = part.Layer; at += SpriteSize;
             }
             return data;
         }
-        private static void Put(byte[] data, int at, byte[] value) { Array.Copy(value, 0, data, at, value.Length); }
+        [StructLayout(LayoutKind.Explicit)]
+        private struct TreadWireBits
+        {
+            [FieldOffset(0)] public ushort USHORT;
+            [FieldOffset(0)] public uint UINT;
+            [FieldOffset(0)] public float FLOAT;
+            [FieldOffset(0)] public ulong ULONG;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+            [FieldOffset(4)] public byte B4;
+            [FieldOffset(5)] public byte B5;
+            [FieldOffset(6)] public byte B6;
+            [FieldOffset(7)] public byte B7;
+        }
+        private static void Put(byte[] data, int at, ushort value)
+        {
+            var bits = new TreadWireBits { USHORT = value };
+            data[at] = bits.B0; data[at + 1] = bits.B1;
+        }
+        private static void Put(byte[] data, int at, uint value)
+        {
+            var bits = new TreadWireBits { UINT = value };
+            data[at] = bits.B0; data[at + 1] = bits.B1;
+            data[at + 2] = bits.B2; data[at + 3] = bits.B3;
+        }
+        private static void Put(byte[] data, int at, float value)
+        {
+            var bits = new TreadWireBits { FLOAT = value };
+            data[at] = bits.B0; data[at + 1] = bits.B1;
+            data[at + 2] = bits.B2; data[at + 3] = bits.B3;
+        }
         public static bool TryRead(byte[] data, byte revision, out Frame frame)
         {
             return TryReadRange(data, 0, data == null ? 0 : data.Length, revision, out frame);
