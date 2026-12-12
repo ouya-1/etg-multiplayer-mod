@@ -305,6 +305,42 @@
 
 新增 `tests/test_dragun_intro_wire_alloc.ps1` 对照 `a8f2adfe` 通过：每包 17 条精灵 `9,608→1,832 B`（-80.9%）、粒子 `11,784→1,832 B`（-84.5%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 美杜莎视觉线编码直写（#2344）
+
+基线 `56b4fe47`，C398/wire255 不变。`src/EtgMultiplayerMeduziVisuals.cs:17–60,219–227,474–485` 改用显式布局值类型按原生字节序直写，`BitConverter.GetBytes` 13→0。
+
+新增 `tests/test_meduzi_visuals_wire_alloc.ps1` 对照 `56b4fe47` 通过：状态包 `248→56 B`（-77.4%）、事件包 `392→64 B`（-83.7%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 结算计分板线编码直写（#2345）
+
+基线 `56b4fe47`，C398/wire255 不变。`src/EtgMultiplayerScoreboard.cs:719–816,957–962,1150` 改用显式布局值类型按原生字节序直写，`BitConverter.GetBytes` 13→0。
+
+新增 `tests/test_scoreboard_wire_alloc.ps1` 对照 `56b4fe47` 通过：结算 `848→560 B`（-34.0%）、ACK `312→216 B`（-30.8%）、Ready `80→48 B/包`（-40.0%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 医生 NPC 线编码直写（#2346）
+
+基线 `56b4fe47`，C398/wire255 不变。`src/EtgMultiplayerNpcDoctorWire.cs:28–82` 改用显式布局值类型按原生字节序直写 169 字节包，`BitConverter.GetBytes` 13→0。
+
+新增 `tests/test_npc_doctor_wire_alloc.ps1` 对照 `56b4fe47` 通过（60 包逐字节对照）：5 视觉项 `1,512→200 B/包`（-86.8%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 宏伟度线编码直写（#2347）
+
+基线 `56b4fe47`，C398/wire255 不变。`src/EtgMultiplayerMagnificence.cs:408–441,501–514` 改用显式布局值类型按原生字节序直写 44/24 字节包，`BitConverter.GetBytes` 12→0。
+
+新增 `tests/test_magnificence_wire_alloc.ps1` 对照 `56b4fe47` 通过：状态 `392→72 B`（-81.6%）、上报 `208→48 B/包`（-76.9%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 双人过去决斗线编码直写（#2348）
+
+基线 `56b4fe47`，C398/wire255 不变。`src/EtgMultiplayerCoopPastDuelWire.cs:272–334` 改用显式布局值类型按原生字节序直写 64 字节包，`BitConverter.GetBytes` 11→0。
+
+新增 `tests/test_coop_past_duel_wire_alloc.ps1` 对照 `56b4fe47` 通过：`BuildHit` `440→88 B/包`（-80.0%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 拾取物线编码直写（#2349）
+
+基线 `56b4fe47`，C398/wire255 不变。`src/EtgMultiplayerPickups.cs:640,705–768,814,930–931,1779,1859` 改用显式布局值类型按原生字节序直写，`BitConverter.GetBytes` 11→0。
+
+新增 `tests/test_pickups_wire_alloc.ps1` 对照 `56b4fe47` 通过：消息 `280→120`（-57.1%）、控制 `80→48`（-40.0%）、认领 `144→48`（-66.7%）、楼层/回执/撤回各 `112→48 B/次`（-57.1%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。
