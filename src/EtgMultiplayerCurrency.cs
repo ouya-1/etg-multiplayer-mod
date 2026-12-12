@@ -3388,76 +3388,76 @@ namespace EtgMultiplayer
         private byte[] BuildCoinSpawn(WorldCoin coin)
         {
             byte[] packet = new byte[CoinSpawnPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new StatsBytes { U32 = Magic }.Put32(packet, 0);
             packet[4] = MsgCoinSpawn;
             packet[5] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(coin.coinId), 0, packet, 6, 4);
-            Array.Copy(BitConverter.GetBytes(coin.pickupObjectId), 0, packet, 10, 2);
-            Array.Copy(BitConverter.GetBytes((ushort)coin.amount), 0, packet, 12, 2);
+            new StatsBytes { U32 = coin.coinId }.Put32(packet, 6);
+            new StatsBytes { U16 = coin.pickupObjectId }.Put16(packet, 10);
+            new StatsBytes { U16 = (ushort)coin.amount }.Put16(packet, 12);
             Vector2 pose = CoinWirePose(coin);
-            Array.Copy(BitConverter.GetBytes(pose.x), 0, packet, 14, 4);
-            Array.Copy(BitConverter.GetBytes(pose.y), 0, packet, 18, 4);
-            Array.Copy(BitConverter.GetBytes(coin.revision), 0, packet, 22, 4);
-            Array.Copy(BitConverter.GetBytes(coin.sourceEventId), 0, packet, 26, 8);
-            Array.Copy(BitConverter.GetBytes(coin.ordinal), 0, packet, 34, 4);
+            new StatsBytes { Single = pose.x }.Put32(packet, 14);
+            new StatsBytes { Single = pose.y }.Put32(packet, 18);
+            new StatsBytes { U32 = coin.revision }.Put32(packet, 22);
+            new StatsBytes { U64 = coin.sourceEventId }.Put64(packet, 26);
+            new StatsBytes { U32 = coin.ordinal }.Put32(packet, 34);
             return StampCoinPacket(packet);
         }
 
         private byte[] BuildCoinClaim(uint coinId, uint claimId, Vector2 at)
         {
             byte[] packet = new byte[CoinClaimPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new StatsBytes { U32 = Magic }.Put32(packet, 0);
             packet[4] = MsgCoinClaim;
             packet[5] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(coinId), 0, packet, 6, 4);
-            Array.Copy(BitConverter.GetBytes(claimId), 0, packet, 10, 4);
-            Array.Copy(BitConverter.GetBytes(at.x), 0, packet, 14, 4);
-            Array.Copy(BitConverter.GetBytes(at.y), 0, packet, 18, 4);
+            new StatsBytes { U32 = coinId }.Put32(packet, 6);
+            new StatsBytes { U32 = claimId }.Put32(packet, 10);
+            new StatsBytes { Single = at.x }.Put32(packet, 14);
+            new StatsBytes { Single = at.y }.Put32(packet, 18);
             return StampCoinPacket(packet);
         }
 
         private byte[] BuildCoinGrant(IncomeCommit commit, int amount)
         {
             byte[] packet = new byte[CoinGrantPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new StatsBytes { U32 = Magic }.Put32(packet, 0);
             packet[4] = MsgCoinGrant;
             packet[5] = ProtocolRevision;
             Array.Copy(commit.BranchId.ToByteArray(), 0, packet, 6, 16);
-            Array.Copy(BitConverter.GetBytes(commit.CommitSeq), 0, packet, 22, 8);
-            Array.Copy(BitConverter.GetBytes(commit.CumulativeEarned), 0, packet, 30, 8);
-            Array.Copy(BitConverter.GetBytes(commit.CoinId), 0, packet, 38, 4);
-            Array.Copy(BitConverter.GetBytes(commit.ContentHash), 0, packet, 42, 4);
+            new StatsBytes { U64 = commit.CommitSeq }.Put64(packet, 22);
+            new StatsBytes { U64 = unchecked((ulong)commit.CumulativeEarned) }.Put64(packet, 30);
+            new StatsBytes { U32 = commit.CoinId }.Put32(packet, 38);
+            new StatsBytes { U32 = commit.ContentHash }.Put32(packet, 42);
             // The amount is display/diagnostic only: the receiver credits
             // `cumulativeEarned - appliedEarned`, never this number.
-            Array.Copy(BitConverter.GetBytes((ushort)Mathf.Clamp(amount, 0, 10000)), 0, packet, 46, 2);
+            new StatsBytes { U16 = (ushort)Mathf.Clamp(amount, 0, 10000) }.Put16(packet, 46);
             packet[48] = commit.CollectorSlot;
-            Array.Copy(BitConverter.GetBytes(commit.SourceEventId), 0, packet, 49, 8);
-            Array.Copy(BitConverter.GetBytes(commit.Ordinal), 0, packet, 57, 4);
-            Array.Copy(BitConverter.GetBytes(commit.TerminalRevision), 0, packet, 61, 4);
+            new StatsBytes { U64 = commit.SourceEventId }.Put64(packet, 49);
+            new StatsBytes { U32 = commit.Ordinal }.Put32(packet, 57);
+            new StatsBytes { U32 = commit.TerminalRevision }.Put32(packet, 61);
             return StampCoinPacket(packet);
         }
 
         private byte[] BuildCoinAdopt(uint token, uint coinId, uint revision)
         {
             byte[] packet = new byte[CoinAdoptPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new StatsBytes { U32 = Magic }.Put32(packet, 0);
             packet[4] = MsgCoinAdopt;
             packet[5] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(token), 0, packet, 6, 4);
-            Array.Copy(BitConverter.GetBytes(coinId), 0, packet, 10, 4);
-            Array.Copy(BitConverter.GetBytes(revision), 0, packet, 14, 4);
+            new StatsBytes { U32 = token }.Put32(packet, 6);
+            new StatsBytes { U32 = coinId }.Put32(packet, 10);
+            new StatsBytes { U32 = revision }.Put32(packet, 14);
             return StampCoinPacket(packet);
         }
 
         private byte[] BuildCoinRemove(uint coinId, uint revision, byte terminalState)
         {
             byte[] packet = new byte[CoinRemovePacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new StatsBytes { U32 = Magic }.Put32(packet, 0);
             packet[4] = MsgCoinRemove;
             packet[5] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(coinId), 0, packet, 6, 4);
+            new StatsBytes { U32 = coinId }.Put32(packet, 6);
             packet[10] = terminalState;
-            Array.Copy(BitConverter.GetBytes(revision), 0, packet, 11, 4);
+            new StatsBytes { U32 = revision }.Put32(packet, 11);
             return StampCoinPacket(packet);
         }
 

@@ -33,6 +33,8 @@ $pieces.Add('using System; using System.Collections.Generic; namespace EtgMultip
 $pieces.Add('private readonly List<CoinFlight> coinFlights = new List<CoinFlight>();')
 $pieces.Add('private sealed class CoinFlight { public WorldCoin coin; }')
 $pieces.Add((Get-Block $body 'private sealed class WorldCoin'))
+$combat = Get-Content -Raw (Join-Path $project 'src/EtgMultiplayerCombat.cs')
+$pieces.Add((Get-Block $combat '// Native byte order, like BitConverter'))
 foreach ($header in @('private Vector2 CoinWirePose(WorldCoin coin)', 'private void FollowCoinWirePose(WorldCoin coin, Vector2 pose)', 'private byte[] BuildCoinSpawn(WorldCoin coin)')) {
     $pieces.Add((Get-Block $body $header))
 }
