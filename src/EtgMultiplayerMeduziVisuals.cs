@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using HarmonyLib;
 using UnityEngine;
 
@@ -12,6 +13,51 @@ namespace EtgMultiplayer
         private const byte MsgMeduziVisual = MeduziPresentationWire.StateMessage;
         private const byte MsgMeduziEvent = MeduziPresentationWire.EventMessage;
         private uint meduziSequence;
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct MeduziWord
+        {
+            [FieldOffset(0)] public uint Unsigned;
+            [FieldOffset(0)] public int Signed;
+            [FieldOffset(0)] public float Single;
+            [FieldOffset(0)] public ushort ShortId;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+
+            public void Write(byte[] packet, int offset, int count)
+            {
+                if (offset < 0) throw new ArgumentOutOfRangeException("offset");
+                if ((count != 2 && count != 4) || offset > packet.Length - count)
+                    throw new ArgumentException("Invalid Meduzi field size or destination.");
+                packet[offset] = B0;
+                packet[offset + 1] = B1;
+                if (count == 2) return;
+                packet[offset + 2] = B2;
+                packet[offset + 3] = B3;
+            }
+        }
+
+        private static void WriteMeduzi(byte[] packet, int offset, uint value)
+        {
+            new MeduziWord { Unsigned = value }.Write(packet, offset, 4);
+        }
+
+        private static void WriteMeduzi(byte[] packet, int offset, int value)
+        {
+            new MeduziWord { Signed = value }.Write(packet, offset, 4);
+        }
+
+        private static void WriteMeduzi(byte[] packet, int offset, float value)
+        {
+            new MeduziWord { Single = value }.Write(packet, offset, 4);
+        }
+
+        private static void WriteMeduzi(byte[] packet, int offset, ushort value)
+        {
+            new MeduziWord { ShortId = value }.Write(packet, offset, 2);
+        }
         private const byte MedGunHand = MeduziPresentationWire.GunHand;
         private const byte MedTransparency = MeduziPresentationWire.Transparency;
         private const byte MedOutline = MeduziPresentationWire.Outline;
@@ -171,14 +217,14 @@ namespace EtgMultiplayer
                 | (underwater != null && shadowSprite != null ? MedShadow : 0) | (crawlActive ? MedCrawl : 0)
                 | (crawlVisible ? MedCrawlSprite : 0));
             byte[] packet = new byte[MeduziPresentationWire.StateSize];
-            Array.Copy(BitConverter.GetBytes(MeduziPresentationWire.Magic), 0, packet, 0, 4);
+            WriteMeduzi(packet, 0, MeduziPresentationWire.Magic);
             packet[4] = MeduziPresentationWire.StateMessage; packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(++meduziSequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes((ushort)id), 0, packet, 12, 2);
+            WriteMeduzi(packet, 8, ++meduziSequence);
+            WriteMeduzi(packet, 12, (ushort)id);
             packet[14] = flags; packet[15] = state;
-            Array.Copy(BitConverter.GetBytes(shadow), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(crawlVisible ? crawl.spriteId : -1), 0, packet, 20, 4);
-            Array.Copy(BitConverter.GetBytes(crawl != null ? crawl.transform.eulerAngles.z : 0f), 0, packet, 24, 4);
+            WriteMeduzi(packet, 16, shadow);
+            WriteMeduzi(packet, 20, crawlVisible ? crawl.spriteId : -1);
+            WriteMeduzi(packet, 24, crawl != null ? crawl.transform.eulerAngles.z : 0f);
             TraceMeduziVisualBody(id, actor);
             BroadcastWorldPacket(packet);
             byte old;
@@ -426,16 +472,17 @@ namespace EtgMultiplayer
             int id;
             if (actor == null || !TryFindEnemyActor(actor, out id) || id < 0 || id > ushort.MaxValue) return;
             byte[] packet = new byte[MeduziPresentationWire.EventSize];
-            Array.Copy(BitConverter.GetBytes(MeduziPresentationWire.Magic), 0, packet, 0, 4);
+            WriteMeduzi(packet, 0, MeduziPresentationWire.Magic);
             packet[4] = MeduziPresentationWire.EventMessage; packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(++meduziSequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes((ushort)id), 0, packet, 12, 2);
+            WriteMeduzi(packet, 8, ++meduziSequence);
+            WriteMeduzi(packet, 12, (ushort)id);
             packet[14] = MeduziPresentationWire.StoneDistortion;
-            Array.Copy(BitConverter.GetBytes(duration), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(center.x), 0, packet, 20, 4);
-            Array.Copy(BitConverter.GetBytes(center.y), 0, packet, 24, 4);
-            float[] values = { intensity, thickness, radius };
-            for (int i = 0; i < values.Length; i++) Array.Copy(BitConverter.GetBytes(values[i]), 0, packet, 28 + i * 4, 4);
+            WriteMeduzi(packet, 16, duration);
+            WriteMeduzi(packet, 20, center.x);
+            WriteMeduzi(packet, 24, center.y);
+            WriteMeduzi(packet, 28, intensity);
+            WriteMeduzi(packet, 32, thickness);
+            WriteMeduzi(packet, 36, radius);
             BroadcastWorldPacket(packet);
             LogBoth("meduzi event host id=" + id + " kind=stone seq=" + meduziSequence);
         }
