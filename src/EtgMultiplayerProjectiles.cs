@@ -725,7 +725,7 @@ namespace EtgMultiplayer
         public static void ProjectileTrapFirePrefix(out bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            __state = plugin != null && plugin.sessionStarted && plugin.hosting && !plugin.IsClient;
+            __state = plugin != null && plugin.sessionStarted && (plugin.hosting || plugin.IsClient);
             if (!__state) return;
             plugin.trapModuleShotDepth++;
             plugin.trapModuleShotFrame = Time.frameCount;
@@ -775,9 +775,33 @@ namespace EtgMultiplayer
                 trapModuleShotHashes.Clear();
                 return;
             }
-            if (!sessionStarted || !hosting || IsClient) return;
+            if (!sessionStarted) return;
             Projectile projectile = created.GetComponent<Projectile>();
             if (projectile == null) return;
+            if (IsClient)
+            {
+                // #2293: 主机侧现已为远端客机唤醒 ProjectileTrapController 并广播模块弹，
+                // 客机侧须与 HandleTrapBankProjectile 对齐走 fail-open 抑制，防止双份不同步弹幕。
+                bool authorityOpen = Time.unscaledTime - trapAuthoritySeenAt <= TrapAuthorityWindowSeconds;
+                uint localHash = TrapBulletResourceHash(prefab);
+                bool resolvable = localHash != 0u && LookupTrapBulletPrefab(localHash) != null;
+                if (!resolvable && localHash != 0u && EnsureTrapBulletIndex())
+                    resolvable = LookupTrapBulletPrefab(localHash) != null;
+                if (!TrapSuppressionAllowed(authorityOpen, resolvable))
+                {
+                    if (authorityOpen) clientTrapSuppressSkipped++;
+                    return;
+                }
+                clientTrapSuppressed++;
+                if (projectile.specRigidbody != null) projectile.specRigidbody.enabled = false;
+                UnityEngine.Object.Destroy(created);
+                TrapAuthorityLog("client-suppress", "ProjectileTrap module shot suppressed on this end ("
+                    + prefab.name + "): the host owns this bullet, suppress=" + clientTrapSuppressed
+                    + " replicaTotal=" + clientTrapReplicas + " skip=" + clientTrapSuppressSkipped
+                    + " hash=" + localHash);
+                return;
+            }
+            if (!hosting) return;
             // 内容指纹取 SpawnProjectile 的 prefab 实参：spawn 出的 clone 名带 "(Clone)"，
             // 与客户端索引里的 prefab 名不一致（TrapBulletResourceHash 吃 prefab.name）。
             uint hash = TrapBulletResourceHash(prefab);
