@@ -3248,6 +3248,10 @@ namespace EtgMultiplayer
 
         private void ClearMasteryAndHiddenFloorState()
         {
+            sleepingGunslingCacheDungeon = null;
+            sleepingGunslingCache = null;
+            sleepingGunslingNextEmptyScanAt = 0f;
+            ClearGunslingNpcCache();
             ownedClientBlinkIterators.Clear();
             foreach (BleedCarrierEntry entry in clientBleedCarriers.Values)
                 if (entry != null && entry.projectile != null && entry.projectile.gameObject != null)

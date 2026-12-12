@@ -3385,6 +3385,8 @@ namespace EtgMultiplayer
             retiredHostProjectileStates.Clear();
             hostProjectileStatePool.Clear();
             enemyScriptOwners.Clear();
+            enemyTemplateCache.Clear();
+            ClearEnemyResourcePrefabCache();
             meduziBankCaptureLogs.Clear();
             pendingProjectiles.Clear();
             clientProjectileStatePool.Clear();

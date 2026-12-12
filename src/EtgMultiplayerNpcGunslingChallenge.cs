@@ -11,6 +11,14 @@ namespace EtgMultiplayer
         private TalkDoerLite[] gunslingNpcCache;
         private float gunslingNpcNextEmptyScanAt;
 
+        private void ClearGunslingNpcCache()
+        {
+            localNpcGunslingTarget = null;
+            gunslingNpcCacheDungeon = null;
+            gunslingNpcCache = null;
+            gunslingNpcNextEmptyScanAt = 0f;
+        }
+
         private static bool HasAliveGunslingNpc(TalkDoerLite[] cache)
         {
             if (cache == null) return false;

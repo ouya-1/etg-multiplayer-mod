@@ -25,9 +25,7 @@ namespace EtgMultiplayer
         private static readonly Dictionary<string, AIActor> enemyPrefabsByGuid =
             new Dictionary<string, AIActor>(StringComparer.Ordinal);
 
-        // 解析缓存：预制体是全局资源，一局只解析一次；失败留计数与一次日志，不刷屏。
-        // #93 修复 CS0120：解析入口由 static 的 ResolveEnemyResourcePrefab 调用，缓存字段必须是 static ——
-        // 预制体本身是进程级资源，'同一 prefab 只解析一次' 的语义不变。
+        // #93 静态解析入口使用楼层级缓存；切层时释放预制体引用，保留诊断计数。
         private static AIActor advancedDragunPrefabResolved;
         private static int advancedDragunResolveAttempts;
         private static int advancedDragunResolveMisses;
@@ -82,6 +80,12 @@ namespace EtgMultiplayer
             Transform parent = actor.transform.parent;
             if (parent == null || FindStatueResourcePart(parent.gameObject, actor.name) != actor) return null;
             return StatueResourcePrefix + actor.name;
+        }
+
+        private static void ClearEnemyResourcePrefabCache()
+        {
+            enemyPrefabsByGuid.Clear();
+            advancedDragunPrefabResolved = null;
         }
 
         private static AIActor ResolveEnemyResourcePrefab(string identity)
