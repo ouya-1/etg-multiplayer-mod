@@ -191,6 +191,12 @@
 
 新增 `tests/test_coin_result_alloc.ps1` 对照 `3aaa082c` 通过（8 组边界逐字节等价、独立缓冲与 4,096 次采样）：由 `392→168 B/包`（-57.1%，每包少 224 B）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 金币账本哈希 CommitContentHash 分块直写（#2325）
+
+基线 `0e123062`，C398/wire255 不变。`src/EtgMultiplayerCurrency.cs:614–636` 中 `CommitContentHash` 改为先哈希 GUID 16 字节数组，再复用该数组分两轮（`8+8` 与 `4+8+4` 字节）通过 `StatsBytes` 按原生字节序直写，消除 5 个 `BitConverter.GetBytes` 数值数组与 32 字节拼接缓冲，保留 48 字节 FNV-1a 迭代顺序、负数位型与零哈希映射。
+
+新增 `tests/test_coin_commit_hash_alloc.ps1` 对照 `0e123062` 通过（4,100 组哈希完全等价，100,000 次采样）：托管分配由 `25,600,000→4,000,000 B`（-84.4%，每次少 216 B）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。本文件剩余 20 处 `BitConverter.GetBytes`（`SendIncomeAck`/`WriteIncomeJournal`/`baselineIdFrom`/`BuildCoinLedger`），待实机频次采样再排期。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。

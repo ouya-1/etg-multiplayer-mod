@@ -617,15 +617,21 @@ namespace EtgMultiplayer
             // FNV-1a 32 over the commit identity: it is what a duplicate announce
             // is compared against, so it must cover every field of the mint.
             uint hash = 2166136261u;
-            byte[] branchBytes = branch.ToByteArray();
-            for (int i = 0; i < branchBytes.Length; i++) { hash ^= branchBytes[i]; hash *= 16777619u; }
-            byte[] numbers = new byte[8 + 8 + 4 + 8 + 4];
-            Array.Copy(BitConverter.GetBytes(commitSeq), 0, numbers, 0, 8);
-            Array.Copy(BitConverter.GetBytes(cumulative), 0, numbers, 8, 8);
-            Array.Copy(BitConverter.GetBytes(coinId), 0, numbers, 16, 4);
-            Array.Copy(BitConverter.GetBytes(sourceEventId), 0, numbers, 20, 8);
-            Array.Copy(BitConverter.GetBytes(ordinal), 0, numbers, 28, 4);
-            for (int i = 0; i < numbers.Length; i++) { hash ^= numbers[i]; hash *= 16777619u; }
+            // Reuse the consumed Guid array for two native-endian blocks (as in BitConverter).
+            byte[] block = branch.ToByteArray();
+            unchecked
+            {
+                for (int i = 0; i < block.Length; i++) hash = (hash ^ block[i]) * 16777619u;
+
+                new StatsBytes { U64 = commitSeq }.Put64(block, 0);
+                new StatsBytes { U64 = (ulong)cumulative }.Put64(block, 8);
+                for (int i = 0; i < block.Length; i++) hash = (hash ^ block[i]) * 16777619u;
+
+                new StatsBytes { U32 = coinId }.Put32(block, 0);
+                new StatsBytes { U64 = sourceEventId }.Put64(block, 4);
+                new StatsBytes { U32 = ordinal }.Put32(block, 12);
+                for (int i = 0; i < block.Length; i++) hash = (hash ^ block[i]) * 16777619u;
+            }
             return hash == 0u ? 1u : hash;
         }
 
