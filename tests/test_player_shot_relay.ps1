@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([string]$OutputDirectory, [string]$BaselineRevision = 'c2084efa')
+param([string]$OutputDirectory, [string]$BaselineRevision = '6838317f')
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $project 'src'
@@ -38,7 +38,8 @@ try {
         $slice = Join-Path $run.Scratch "$side.cs"
         & (Join-Path $project 'tools/extract_product_members.ps1') -Source $root -Out $slice -Members $members
         $exe = Join-Path $run.Scratch "$side.exe"
-        $compile = Invoke-OfflineFixtureProcess $run $compiler @('/nologo','/langversion:5','/utf8output','/optimize+',
+        $layout = if (Select-String -LiteralPath $slice -SimpleMatch 'int TargetCount {' -Quiet) { 'INLINE_TARGETS' } else { 'LIST_TARGETS' }
+        $compile = Invoke-OfflineFixtureProcess $run $compiler @('/nologo','/langversion:5','/utf8output','/optimize+',"/define:$layout",
             '/nowarn:0649,0414,0169',"/out:$exe",$slice,(Join-Path $PSScriptRoot 'PlayerShotRelayTests.cs'),
             (Join-Path $source 'EtgMultiplayerProjectileWire.cs'),(Join-Path $source 'EtgMultiplayerCompatShotShellWire.cs'),
             (Join-Path $source 'EtgMultiplayerAllocA1Pilot.cs')) "$side-compile"
@@ -48,13 +49,13 @@ try {
         if ($test.ExitCode) { throw "$side relay behavior failed" }
         $sizes = @{}
         foreach ($row in [regex]::Matches($test.Text, 'ALLOC (\w+)=(\d+)')) { $sizes[$row.Groups[1].Value] = [long]$row.Groups[2].Value }
+        foreach ($case in 'update','repeatEnd') {
+            if (!$sizes.ContainsKey($case) -or $sizes[$case] -ne 0) { throw "$side $case should remain allocation-free" }
+        }
         if ($side -eq 'baseline') { $before = $sizes }
     }
-    foreach ($case in 'update','repeatEnd') {
-        if (!$sizes.ContainsKey($case) -or $sizes[$case] -ne 0) { throw "$case should remain allocation-free" }
-    }
     foreach ($case in 'birth0','endOnly0') {
-        if (!$sizes.ContainsKey($case) -or $sizes[$case] -gt $before[$case]) { throw "$case allocation increased" }
+        if (!$before.ContainsKey($case) -or !$sizes.ContainsKey($case) -or $sizes[$case] -gt $before[$case]) { throw "$case allocation increased" }
     }
     foreach ($case in 'birth1','endOnly1','birth2','endOnly2') {
         if (!$before[$case] -or !$sizes.ContainsKey($case) -or $sizes[$case] -ge $before[$case]) { throw "$case allocation did not decrease" }

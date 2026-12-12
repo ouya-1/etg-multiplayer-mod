@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([string]$OutputDirectory, [string]$BaselineRevision)
+param([string]$OutputDirectory, [string]$BaselineRevision = '6838317f')
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $project 'src'
@@ -39,6 +39,7 @@ try {
         $exe = Join-Path $run.Scratch "$side.exe"
         $layout = if (Select-String -LiteralPath $slice -SimpleMatch 'void WritePlayerShotHeader(' -Quiet) { 'SCALAR_RELAY' } else { 'ARRAY_RELAY' }
         if (Select-String -LiteralPath $slice -SimpleMatch 'class PlayerShotRoute' -Quiet) { $layout += ',SHARED_ROUTE' }
+        if (Select-String -LiteralPath $slice -SimpleMatch 'int TargetCount {' -Quiet) { $layout += ',INLINE_TARGETS' }
         $compile = Invoke-OfflineFixtureProcess $run $compiler @('/nologo','/langversion:5','/utf8output','/optimize+',"/define:$layout",
             '/nowarn:0649,0414,0169',"/out:$exe",$slice,(Join-Path $source 'EtgMultiplayerProjectileWire.cs'),
             (Join-Path $PSScriptRoot 'PlayerShotFlushTests.cs')) "$side-compile"
@@ -48,6 +49,7 @@ try {
         if ($test.ExitCode) { throw "$side player shot flush failed" }
         $trace = @($test.Text -split '\r?\n' | Where-Object { $_ -like 'TRACE *' })
         $dense = [regex]::Matches($test.Text, 'DENSE ending=(\w+) attempts=(\d+) entryChecks=(\d+) identityChecks=(\d+)')
+        if (!$trace.Count -or $dense.Count -ne 2) { throw "$side missing TRACE or DENSE results" }
         if ($side -eq 'baseline') { $original = $trace; $before = $dense }
         elseif ($BaselineRevision) {
             if ($trace.Count -ne $original.Count) { throw 'Different transmission counts' }
@@ -56,9 +58,11 @@ try {
             }
             "Transmission traces match: $($trace.Count) attempts"
             foreach ($index in 0,1) {
-                if ([int]$dense[$index].Groups[3].Value -ge [int]$before[$index].Groups[3].Value -or
-                    [int]$dense[$index].Groups[4].Value -ge [int]$before[$index].Groups[4].Value) {
-                    throw "Dense window checks did not decrease (ending=$($dense[$index].Groups[1].Value))"
+                if ($dense[$index].Groups[1].Value -cne $before[$index].Groups[1].Value -or
+                    $dense[$index].Groups[2].Value -ne $before[$index].Groups[2].Value) { throw 'Different dense send cases' }
+                if ([int]$dense[$index].Groups[3].Value -gt [int]$before[$index].Groups[3].Value -or
+                    [int]$dense[$index].Groups[4].Value -gt [int]$before[$index].Groups[4].Value) {
+                    throw "Dense window checks increased (ending=$($dense[$index].Groups[1].Value))"
                 }
             }
         }

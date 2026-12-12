@@ -54,6 +54,14 @@ namespace EtgMultiplayer
         readonly List<string> attempts = new List<string>();
         int entryChecks, identityChecks, attemptCount;
         static int checks;
+
+#if INLINE_TARGETS
+        static int TargetCount(PlayerShotProductionEntry entry) { return entry.TargetCount; }
+        static PlayerShotProductionTarget TargetAt(PlayerShotProductionEntry entry, int index) { return entry.GetTarget(index); }
+#else
+        static int TargetCount(PlayerShotProductionEntry entry) { return entry.targets.Count; }
+        static PlayerShotProductionTarget TargetAt(PlayerShotProductionEntry entry, int index) { return entry.targets[index]; }
+#endif
         bool trace = true;
         Func<int, SendResult> send;
 
@@ -112,7 +120,11 @@ namespace EtgMultiplayer
                     peers[index].handle = new PeerHandle { slot = index + 1 };
                     routes[index] = new PlayerShotRoute(peers[index], null);
                 }
+#if INLINE_TARGETS
+                entry.AddTarget(new PlayerShotProductionTarget(routes[index]));
+#else
                 entry.targets.Add(new PlayerShotProductionTarget(routes[index]));
+#endif
 #else
                 entry.targets.Add(new PlayerShotProductionTarget { peer = peers[index], slot = index + 1,
                     handle = new PeerHandle { slot = index + 1 } });
@@ -131,9 +143,9 @@ namespace EtgMultiplayer
         static void Ordering()
         {
             var mixed = new EtgMultiplayerPlugin();
-            mixed.Add(1, false, 10).targets[0].nextFrameAt = 3f;
-            mixed.Add(2, false, 20).targets[0].nextFrameAt = 2f;
-            mixed.Add(3, false, 10).targets[0].nextFrameAt = 1f;
+            TargetAt(mixed.Add(1, false, 10), 0).nextFrameAt = 3f;
+            TargetAt(mixed.Add(2, false, 20), 0).nextFrameAt = 2f;
+            TargetAt(mixed.Add(3, false, 10), 0).nextFrameAt = 1f;
             mixed.Add(4, true, 10).ended = true;
             mixed.Add(5, true, 20).ended = true;
             mixed.Add(6, true, 20);
@@ -150,24 +162,24 @@ namespace EtgMultiplayer
             terminal.send = attempt => attempt == 1 ? SendResult.WouldBlock : SendResult.Sent;
             terminal.FlushPlayerShotProduction(terminal.window);
             Check(string.Join(",", terminal.attempts) == "1:frame:1,2:frame:1,2:end:1,1:frame:2", "birth unlocks end per recipient in same flush");
-            Check(!pending.targets[0].birthSent && !pending.targets[0].endSent && pending.targets[1].endSent,
+            Check(!TargetAt(pending, 0).birthSent && !TargetAt(pending, 0).endSent && TargetAt(pending, 1).endSent,
                 "blocked recipient never credited");
             Time.unscaledTime += .06f;
             terminal.FlushPlayerShotProduction(terminal.window);
-            Check(pending.targets[0].endSent && terminal.attempts[4] == "2:end:1", "end retry precedes unblocked birth");
+            Check(TargetAt(pending, 0).endSent && terminal.attempts[4] == "2:end:1", "end retry precedes unblocked birth");
             Time.unscaledTime = 10f;
             var model = new EtgMultiplayerPlugin();
             var correction = model.Add(3, false, 1, 3);
             correction.modelLinear = true;
             correction.sendDecision = PlayerShotSendDecision.Correction;
-            foreach (var target in correction.targets) target.nextFrameAt = 11f;
+            for (int i = 0; i < TargetCount(correction); i++) TargetAt(correction, i).nextFrameAt = 11f;
             model.send = delegate(int attempt) {
                 if (attempt == 1) { model.peers[1].connectionGeneration++; return SendResult.NotConnected; }
                 return SendResult.Sent;
             };
             model.FlushPlayerShotProduction(model.window);
-            Check(string.Join(",", model.attempts) == "1:frame:3,3:frame:3" && correction.targets[0].attemptedFrameVersion == 2
-                && correction.targets[0].sentVersion == 0 && correction.targets[2].sentVersion == 2,
+            Check(string.Join(",", model.attempts) == "1:frame:3,3:frame:3" && TargetAt(correction, 0).attemptedFrameVersion == 2
+                && TargetAt(correction, 0).sentVersion == 0 && TargetAt(correction, 2).sentVersion == 2,
                 "correction overrides timer once; callback invalidates second peer");
             var expired = new EtgMultiplayerPlugin();
             var replay = expired.Add(1, true);
@@ -175,8 +187,8 @@ namespace EtgMultiplayer
             replay.observedAt = 9.25f;
             replay.record[9] = PlayerShotTerminalReplay;
             var oldEnd = expired.Add(2);
-            oldEnd.ended = oldEnd.targets[0].endSent = true;
-            oldEnd.targets[0].firstEndAt = 9f;
+            oldEnd.ended = TargetAt(oldEnd, 0).endSent = true;
+            TargetAt(oldEnd, 0).firstEndAt = 9f;
             expired.FlushPlayerShotProduction(expired.window);
             Check(string.Join(",", expired.attempts) == "1:end:1", "terminal lifetime and repeat deadline");
             var recovering = new EtgMultiplayerPlugin();
@@ -196,13 +208,13 @@ namespace EtgMultiplayer
             };
             failed.FlushPlayerShotProduction(failed.window);
             Check(string.Join(",", failed.attempts) == "1:frame:1,2:frame:1" && failed.playerShotProductionSendFailures == 1
-                && !live.targets[0].birthSent && !live.targets[1].birthSent && !live.targets[2].birthSent,
+                && !TargetAt(live, 0).birthSent && !TargetAt(live, 1).birthSent && !TargetAt(live, 2).birthSent,
                 "exception consumes attempt; invalidated recipient stops the flush before credit");
             failed.attempts.Clear();
             failed.send = null;
             Time.unscaledTime += .06f;
             failed.FlushPlayerShotProduction(failed.window);
-            Check(string.Join(",", failed.attempts) == "3:frame:1,1:frame:1" && live.targets[0].birthSent && live.targets[2].birthSent,
+            Check(string.Join(",", failed.attempts) == "3:frame:1,1:frame:1" && TargetAt(live, 0).birthSent && TargetAt(live, 2).birthSent,
                 "unattempted peer leads retry; replacement gets no stale frame");
             Time.unscaledTime = 10f;
         }
@@ -215,8 +227,9 @@ namespace EtgMultiplayer
             for (int round = 0; round < 3; round++)
             {
                 foreach (var entry in host.window)
-                    foreach (var target in entry.targets)
+                    for (int i = 0; i < TargetCount(entry); i++)
                     {
+                        var target = TargetAt(entry, i);
                         target.birthSent = target.endSent = false;
                         target.nextFrameAt = target.nextEndAt = 1f;
                     }
@@ -249,8 +262,9 @@ namespace EtgMultiplayer
                     if (relayed && random.Next(2) == 0) entry.record[9] = PlayerShotTerminalReplay;
                     entry.modelLinear = !relayed && random.Next(2) == 0;
                     entry.sendDecision = (PlayerShotSendDecision)random.Next(5);
-                    foreach (var target in entry.targets)
+                    for (int i = 0; i < TargetCount(entry); i++)
                     {
+                        var target = TargetAt(entry, i);
                         target.nextFrameAt = random.Next(8, 12);
                         target.nextEndAt = random.Next(8, 12);
                         target.birthSent = random.Next(2) == 0;

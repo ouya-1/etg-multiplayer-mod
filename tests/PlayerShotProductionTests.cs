@@ -816,10 +816,16 @@ namespace EtgMultiplayer
                 if (production != null)
                     foreach (DictionaryEntry pair in (IDictionary)production.GetValue(p))
                     {
-                        IEnumerable targets = (IEnumerable)pair.Value.GetType().GetField("targets").GetValue(pair.Value);
-                        foreach (object target in targets)
+                        Type type = pair.Value.GetType();
+                        FieldInfo field = type.GetField("targets");
+                        IList list = field == null ? null : (IList)field.GetValue(pair.Value);
+                        int count = list != null ? list.Count : (int)type.GetProperty("TargetCount").GetValue(pair.Value, null);
+                        for (int i = 0; i < count; i++)
+                        {
+                            object target = list != null ? list[i] : type.GetMethod("GetTarget").Invoke(pair.Value, new object[] { i });
                             Require(!(bool)target.GetType().GetField("birthSent").GetValue(target),
                                 "Recovery-retired work accepted an SDK completion into its old target receipt.");
+                        }
                     }
             });
             Case("target-handle-fence", delegate {

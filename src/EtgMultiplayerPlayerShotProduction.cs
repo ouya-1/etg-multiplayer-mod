@@ -95,7 +95,36 @@ namespace EtgMultiplayer
             public bool modelCorrectionVisual, modelCorrectionAngle, modelCorrectionPosition;
             public PlayerShotSendDecision sendDecision;
             public LinkedListNode<PlayerShotProductionEntry> node;
-            public readonly List<PlayerShotProductionTarget> targets = new List<PlayerShotProductionTarget>();
+            // MaxPeers = 3；按加入顺序存放，同槽重获时原位替换。
+            private PlayerShotProductionTarget target0, target1, target2;
+            public int TargetCount { get; private set; }
+
+            public PlayerShotProductionTarget GetTarget(int index)
+            {
+                return index == 0 ? target0 : index == 1 ? target1 : target2;
+            }
+
+            private void SetTarget(int index, PlayerShotProductionTarget target)
+            {
+                if (index == 0) target0 = target;
+                else if (index == 1) target1 = target;
+                else target2 = target;
+            }
+
+            public void AddTarget(PlayerShotProductionTarget target) { SetTarget(TargetCount++, target); }
+
+            public void AcceptTarget(PlayerShotProductionTarget accepted)
+            {
+                for (int i = 0; i < TargetCount; i++)
+                {
+                    PlayerShotProductionTarget current = GetTarget(i);
+                    if (current.slot != accepted.slot) continue;
+                    if (current.retired || !SamePlayerShotTarget(current, accepted))
+                        SetTarget(i, new PlayerShotProductionTarget(accepted.route));
+                    return;
+                }
+                AddTarget(new PlayerShotProductionTarget(accepted.route));
+            }
         }
 
         private sealed class PlayerShotCaptureCandidate
@@ -316,7 +345,7 @@ namespace EtgMultiplayer
             {
                 PlayerShotProductionTarget host = entry.context.hostTarget;
                 if (host != null && entry.CanPresentTo(host.peer))
-                    entry.targets.Add(new PlayerShotProductionTarget(host.route));
+                    entry.AddTarget(new PlayerShotProductionTarget(host.route));
                 return;
             }
             for (int slot = 1; slot <= MaxPeers; slot++)
@@ -327,7 +356,7 @@ namespace EtgMultiplayer
                 PlayerShotProductionTarget accepted = AcceptedPlayerShotTarget(peer);
                 PlayerShotProductionTarget target = accepted == null ? CapturePlayerShotTarget(peer)
                     : new PlayerShotProductionTarget(accepted.route);
-                if (PlayerShotTargetIdentityCurrent(target)) entry.targets.Add(target);
+                if (PlayerShotTargetIdentityCurrent(target)) entry.AddTarget(target);
             }
         }
 
@@ -435,8 +464,8 @@ namespace EtgMultiplayer
             // 必须拉回现在，否则 200ms replay 窗内一帧都不发、结束消息先到。nextEndAt 保持原值（0）：
             // ending 到期条件本身已含 now>=replayUntil；先到 replay 后到 end 与 RetireWithoutReplay 的
             // "立即结束"路径都依赖它不被推迟。
-            for (int i = 0; i < entry.targets.Count; i++)
-                entry.targets[i].nextFrameAt = endedAt;
+            for (int i = 0; i < entry.TargetCount; i++)
+                entry.GetTarget(i).nextFrameAt = endedAt;
             shot.replayUntil = entry.replayUntil;
             pendingPlayerShotEnds[shot.frame.id] = entry.replayUntil;
             pendingPlayerShotReplays.Add(shot);
@@ -503,13 +532,7 @@ namespace EtgMultiplayer
                         {
                             if (!PlayerShotTargetIdentityCurrent(accepted) || !entry.CanPresentTo(accepted.peer) || ReferenceEquals(accepted.peer, origin)
                                 || accepted.peer.recoveryRequired || accepted.peer.transportRecoveryPending) continue;
-                            int index = 0;
-                            while (index < entry.targets.Count && entry.targets[index].slot != accepted.slot) index++;
-                            if (index < entry.targets.Count && !entry.targets[index].retired
-                                && SamePlayerShotTarget(entry.targets[index], accepted)) continue;
-                            PlayerShotProductionTarget target = new PlayerShotProductionTarget(accepted.route);
-                            if (index < entry.targets.Count) entry.targets[index] = target;
-                            else entry.targets.Add(target);
+                            entry.AcceptTarget(accepted);
                         }
                 }
             }
@@ -605,13 +628,7 @@ namespace EtgMultiplayer
                         {
                             if (!PlayerShotTargetIdentityCurrent(accepted) || !entry.CanPresentTo(accepted.peer)
                                 || accepted.peer.recoveryRequired || accepted.peer.transportRecoveryPending) continue;
-                            int index = 0;
-                            while (index < entry.targets.Count && entry.targets[index].slot != accepted.slot) index++;
-                            if (index < entry.targets.Count && !entry.targets[index].retired
-                                && SamePlayerShotTarget(entry.targets[index], accepted)) continue;
-                            PlayerShotProductionTarget target = new PlayerShotProductionTarget(accepted.route);
-                            if (index < entry.targets.Count) entry.targets[index] = target;
-                            else entry.targets.Add(target);
+                            entry.AcceptTarget(accepted);
                         }
                     // #247：首采样判定资格（RF-3），此后每采样点算发送决策（ended/replay 不进这里，RF-4）。
                     if (entry.modelPending) SeedPlayerShotModel(entry);
@@ -621,8 +638,9 @@ namespace EtgMultiplayer
             if (!entry.ended && (now < entry.observedAt || now - entry.observedAt >= PlayerShotQueuedPoseLifetime))
             { RemovePlayerShotProduction(entry); playerShotProductionExpired++; return false; }
             bool complete = entry.ended && now >= entry.replayUntil;
-            foreach (PlayerShotProductionTarget target in entry.targets)
+            for (int targetIndex = 0; targetIndex < entry.TargetCount; targetIndex++)
             {
+                PlayerShotProductionTarget target = entry.GetTarget(targetIndex);
                 if (!PlayerShotTargetIdentityCurrent(target) || !target.birthSent
                     && (target.peer.recoveryRequired || target.peer.transportRecoveryPending)) target.retired = true;
                 if (!target.retired && entry.neutralShell && !target.peer.playerShotShell) target.retired = true;
@@ -735,8 +753,9 @@ namespace EtgMultiplayer
                 {
                     PlayerShotProductionEntry entry = window[index];
                     if (ending && !entry.ended) continue;
-                    foreach (PlayerShotProductionTarget target in entry.targets)
+                    for (int targetIndex = 0; targetIndex < entry.TargetCount; targetIndex++)
                     {
+                        PlayerShotProductionTarget target = entry.GetTarget(targetIndex);
                         bool targetEnding;
                         if (!PlayerShotTargetDue(entry, target, selectionTime, out targetEnding) || (ending && !targetEnding)) continue;
                         float due = targetEnding ? target.nextEndAt : target.nextFrameAt;
@@ -761,8 +780,9 @@ namespace EtgMultiplayer
                         || (!ending && entry.local == null && (entry.record == null || entry.relaySequence != first.relaySequence))
                         // #246：本地条目按源采样时刻同包（跨帧积压拆多包）；中继条目已由同 sequence 隐含同批。
                         || (!ending && entry.local != null && entry.sampleMillis != first.sampleMillis)) continue;
-                    foreach (PlayerShotProductionTarget target in entry.targets)
+                    for (int targetIndex = 0; targetIndex < entry.TargetCount; targetIndex++)
                     {
+                        PlayerShotProductionTarget target = entry.GetTarget(targetIndex);
                         bool targetEnding;
                         if (!SamePlayerShotTarget(target, recipient) || !PlayerShotTargetDue(entry, target, selectionTime, out targetEnding)
                             || targetEnding != ending || !PlayerShotTargetCurrent(entry, target)) continue;
@@ -912,13 +932,13 @@ namespace EtgMultiplayer
                     entry.modelCorrectionPosition = true;
                     entry.sendDecision = PlayerShotSendDecision.Correction;
                     playerShotModelBounceReanchors++;
-                    for (int i = 0; i < entry.targets.Count; i++) entry.targets[i].nextFrameAt = now;
+                    for (int i = 0; i < entry.TargetCount; i++) entry.GetTarget(i).nextFrameAt = now;
                     return;
                 }
                 entry.modelLinear = false;
                 playerShotModelDemotions++;
                 entry.sendDecision = PlayerShotSendDecision.Full;   // 当帧补一条全记录锚点，此后全记录按密度降频
-                for (int i = 0; i < entry.targets.Count; i++) entry.targets[i].nextFrameAt = now;
+                for (int i = 0; i < entry.TargetCount; i++) entry.GetTarget(i).nextFrameAt = now;
                 return;
             }
             bool visual = entry.modelHasSentSnapshot && PlayerShotAppearanceChanged(frame.spriteId, frame.flags,
