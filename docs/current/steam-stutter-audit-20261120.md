@@ -107,6 +107,12 @@
 
 新增 `tests/test_visual_wire_encode.ps1` 双版本对照 `e44496f0` 通过（覆盖雕像空帧/单分片/多分片/UTF-8 材质名、尘土与美杜莎 UV/Arc，逐字节等价、交叉解码通过且 `GetBytes` 清零）；`tests/test_statue_trail_wire.ps1` 56/56、`tests/test_statue_eye_wire.ps1` 13/13、协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。通用高频战斗路径 Wire 编码减分配至此阶段性收口（剩余 `ChallengeFriendlyFireWire` 与 `ActiveEffects.SendCorpseBlastFx` 属特定模式/道具场景，待实机频次证据）。本轮临时输出目录已清；未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 客机 Boss 状态收包暂存字典复用（#2310）
+
+基线 `f40ad2ec`，C398/wire255 不变。`src/EtgMultiplayerBosses.cs` 中客机 `HandleBossState` 改为复用独立暂存字典 `incomingBossFrames`，每新包先清空、整包校验通过后才发布到 `bossFrames`，会话清理时同步清空。保留旧序号丢弃、拒包不发布半包、合法空包清展示与逐条 `BossFrame` 分配原语义；同步更新 `tests/test_boss_alive_2097.ps1` 抽取字段。
+
+新增 `tests/test_boss_receive_2310.ps1` 对照 `f40ad2ec` 通过：预热后 4,096 包采样，0/1/3 条记录托管分配由 `327,680→0 B`（-100%）、`1,376,256→491,520 B`（-64.3%，每包少 216 B）、`2,359,296→1,474,560 B`（-37.5%，每包少 216 B）。旧 `tests/test_boss_alive_2097.ps1` 因历史夹具缺 `LogUpdatePhaseException` 替身编译失败，保留记录未改写。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。

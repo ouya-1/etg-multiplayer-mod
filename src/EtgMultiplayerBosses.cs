@@ -34,6 +34,7 @@ namespace EtgMultiplayer
         private static readonly FieldInfo GullIntroPhase = AccessTools.Field(typeof(GatlingGullIntroDoer), "m_currentPhase");
         private static readonly FieldInfo GullIntroGun = AccessTools.Field(typeof(GatlingGullIntroDoer), "gunObject");
         private readonly Dictionary<int, BossFrame> bossFrames = new Dictionary<int, BossFrame>();
+        private readonly Dictionary<int, BossFrame> incomingBossFrames = new Dictionary<int, BossFrame>();
         private readonly Dictionary<int, tk2dSprite> bossIntroSprites = new Dictionary<int, tk2dSprite>();
         private readonly Dictionary<int, tk2dSprite> bossIntroGuns = new Dictionary<int, tk2dSprite>();
         private readonly Dictionary<int, ParticleSystem> bossIntroFeathers = new Dictionary<int, ParticleSystem>();
@@ -786,7 +787,9 @@ namespace EtgMultiplayer
             bool hostPitTilesBlocked = (packet[5] & BossPacketFlagHostPitTilesBlocked) != 0;
             bool hostSpotlight = (packet[5] & BossPacketFlagHostSpotlight) != 0;
             bool hostBlankLimited = (packet[5] & BossPacketFlagHostBlankLimited) != 0;
-            Dictionary<int, BossFrame> incoming = new Dictionary<int, BossFrame>();
+            // Rejected packets can leave a partial batch; only publish after full validation.
+            Dictionary<int, BossFrame> incoming = incomingBossFrames;
+            incoming.Clear();
             for (int i = 0; i < packet[6]; i++)
             {
                 int offset = 12 + i * BossRecordSize;
@@ -2344,6 +2347,7 @@ namespace EtgMultiplayer
             bossBarHealth.Clear();
             bossBarRoom = null;
             bossFrames.Clear();
+            incomingBossFrames.Clear();
             shownBossPortraits.Clear();
             bossSequence = 0;
             bossReceivedAt = -100f;
