@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Net;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.InteropServices;
 using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
@@ -1412,9 +1413,9 @@ namespace EtgMultiplayer
             localRescueTarget = target;
             int death = target >= 0 ? GetCoopLife(target).deaths : 0;
             byte[] pulse = BuildPacket(MsgRescuePulse, mySlot, Vector3.zero);
-            Array.Copy(BitConverter.GetBytes(++localRescueSequence), 0, pulse, 8, 4);
+            LifecycleWord.Write(pulse, 8, ++localRescueSequence);
             pulse[12] = target >= 0 ? (byte)target : (byte)255;
-            Array.Copy(BitConverter.GetBytes(death), 0, pulse, 16, 4);
+            LifecycleWord.Write(pulse, 16, death);
             if (IsClient) SendWorldPacket(pulse, manualPeer);
             else AcceptRescuePulse(0, pulse);
         }
@@ -1602,17 +1603,61 @@ namespace EtgMultiplayer
             return true;
         }
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct LifecycleWord
+        {
+            [FieldOffset(0)] public int Signed;
+            [FieldOffset(0)] public uint Unsigned;
+            [FieldOffset(0)] public float Single;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+
+            private void CopyTo(byte[] buffer, int offset)
+            {
+                if (buffer == null) throw new ArgumentNullException("destinationArray");
+                if (offset < 0) throw new ArgumentOutOfRangeException("destinationIndex");
+                if (offset > buffer.Length - 4) throw new ArgumentException("Destination array is too short.");
+                buffer[offset] = B0;
+                buffer[offset + 1] = B1;
+                buffer[offset + 2] = B2;
+                buffer[offset + 3] = B3;
+            }
+
+            public static void Write(byte[] buffer, int offset, int value)
+            {
+                LifecycleWord word = new LifecycleWord();
+                word.Signed = value;
+                word.CopyTo(buffer, offset);
+            }
+
+            public static void Write(byte[] buffer, int offset, uint value)
+            {
+                LifecycleWord word = new LifecycleWord();
+                word.Unsigned = value;
+                word.CopyTo(buffer, offset);
+            }
+
+            public static void Write(byte[] buffer, int offset, float value)
+            {
+                LifecycleWord word = new LifecycleWord();
+                word.Single = value;
+                word.CopyTo(buffer, offset);
+            }
+        }
+
         private byte[] BuildCoopLifePacket()
         {
             UpdateCoopChestMode();
             byte[] packet = new byte[16 + 4 * CoopLifeRecordSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            LifecycleWord.Write(packet, 0, Magic);
             packet[4] = MsgCoopLife;
             packet[5] = coopChestMode ? (byte)1 : (byte)0;
             packet[6] = 4;
             packet[7] = settlementFinalized ? (byte)2 : settlementPending ? (byte)1 : (byte)0;
-            Array.Copy(BitConverter.GetBytes(++coopLifeRevision), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(hostFloorCounter), 0, packet, 12, 4);
+            LifecycleWord.Write(packet, 8, ++coopLifeRevision);
+            LifecycleWord.Write(packet, 12, hostFloorCounter);
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 CoopLife life = GetCoopLife(slot);
@@ -1634,20 +1679,20 @@ namespace EtgMultiplayer
                 packet[offset + 1] = life.phase;
                 packet[offset + 2] = life.rescuer < 0 ? (byte)255 : (byte)life.rescuer;
                 packet[offset + 3] = life.reason;
-                Array.Copy(BitConverter.GetBytes(life.deaths), 0, packet, offset + 4, 4);
-                Array.Copy(BitConverter.GetBytes(life.revivedDeaths), 0, packet, offset + 8, 4);
-                Array.Copy(BitConverter.GetBytes(life.episodeTicks), 0, packet, offset + 12, 4);
+                LifecycleWord.Write(packet, offset + 4, life.deaths);
+                LifecycleWord.Write(packet, offset + 8, life.revivedDeaths);
+                LifecycleWord.Write(packet, offset + 12, life.episodeTicks);
                 Array.Copy(life.identity.ToByteArray(), 0, packet, offset + 16, 16);
-                Array.Copy(BitConverter.GetBytes(life.lifeRevision), 0, packet, offset + 32, 4);
-                Array.Copy(BitConverter.GetBytes(life.reviveFloor), 0, packet, offset + 36, 4);
-                Array.Copy(BitConverter.GetBytes(life.anchor.x), 0, packet, offset + 40, 4);
-                Array.Copy(BitConverter.GetBytes(life.anchor.y), 0, packet, offset + 44, 4);
+                LifecycleWord.Write(packet, offset + 32, life.lifeRevision);
+                LifecycleWord.Write(packet, offset + 36, life.reviveFloor);
+                LifecycleWord.Write(packet, offset + 40, life.anchor.x);
+                LifecycleWord.Write(packet, offset + 44, life.anchor.y);
                 packet[offset + 48] = life.profile;
                 packet[offset + 49] = life.downed ? (byte)1 : (byte)0;
                 packet[offset + 50] = life.phase == LifePhaseAlive ? (byte)0 : (byte)1;
                 packet[offset + 51] = (byte)life.revival;
-                Array.Copy(BitConverter.GetBytes(life.progress), 0, packet, offset + 52, 4);
-                Array.Copy(BitConverter.GetBytes(life.ghostSpeed), 0, packet, offset + 56, 4);
+                LifecycleWord.Write(packet, offset + 52, life.progress);
+                LifecycleWord.Write(packet, offset + 56, life.ghostSpeed);
             }
             return packet;
         }
