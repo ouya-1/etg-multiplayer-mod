@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -268,6 +269,33 @@ namespace EtgMultiplayer
             return TryReadSlice(data, revision, out packet);
         }
 
+        // Overlay numeric fields with their native bytes, matching BitConverter.
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [FieldOffset(0)] public uint UInt32;
+            [FieldOffset(0)] public ushort UInt16;
+            [FieldOffset(0)] public int Int32;
+            [FieldOffset(0)] public float Single;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write16(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+            }
+
+            public void Write32(byte[] packet, int offset)
+            {
+                Write16(packet, offset);
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         private static byte[] Build(byte kind, byte flags, uint sequence, ushort round,
             byte aliveMask, byte participantMask, byte connectedMask, byte phase, int winner,
             int attacker, int target, uint shotId, float damage, int damageTypes,
@@ -277,13 +305,13 @@ namespace EtgMultiplayer
         {
             if (sequence == 0u) return null;
             byte[] packet = new byte[Size];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            new NativeBytes { UInt32 = WireProtocol.Magic }.Write32(packet, 0);
             packet[4] = Message;
             packet[5] = kind;
             packet[6] = flags;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(round), 0, packet, 12, 2);
+            new NativeBytes { UInt32 = sequence }.Write32(packet, 8);
+            new NativeBytes { UInt16 = round }.Write16(packet, 12);
             packet[14] = aliveMask;
             packet[15] = participantMask;
             packet[16] = connectedMask;
@@ -292,18 +320,18 @@ namespace EtgMultiplayer
             packet[19] = (byte)winner;
             packet[20] = (byte)attacker;
             packet[21] = (byte)target;
-            Array.Copy(BitConverter.GetBytes(shotId), 0, packet, 22, 4);
-            Array.Copy(BitConverter.GetBytes(damage), 0, packet, 26, 4);
-            Array.Copy(BitConverter.GetBytes(damageTypes), 0, packet, 30, 4);
-            Array.Copy(BitConverter.GetBytes(directionX), 0, packet, 34, 4);
-            Array.Copy(BitConverter.GetBytes(directionY), 0, packet, 38, 4);
-            Array.Copy(BitConverter.GetBytes(hitX), 0, packet, 42, 4);
-            Array.Copy(BitConverter.GetBytes(hitY), 0, packet, 46, 4);
+            new NativeBytes { UInt32 = shotId }.Write32(packet, 22);
+            new NativeBytes { Single = damage }.Write32(packet, 26);
+            new NativeBytes { Int32 = damageTypes }.Write32(packet, 30);
+            new NativeBytes { Single = directionX }.Write32(packet, 34);
+            new NativeBytes { Single = directionY }.Write32(packet, 38);
+            new NativeBytes { Single = hitX }.Write32(packet, 42);
+            new NativeBytes { Single = hitY }.Write32(packet, 46);
             packet[50] = dialogueStep;
             packet[51] = (byte)dialogueSpeaker;
             packet[52] = overtimeMask;
             packet[53] = attackKind;
-            Array.Copy(BitConverter.GetBytes(hitStep), 0, packet, 54, 4);
+            new NativeBytes { UInt32 = hitStep }.Write32(packet, 54);
             return packet;
         }
 
