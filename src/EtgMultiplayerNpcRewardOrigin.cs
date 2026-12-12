@@ -59,14 +59,14 @@ namespace EtgMultiplayer
             if (NpcSpawnItemMethod == null || NpcSpawnInternalMethod == null)
                 throw new MissingMemberException("LootEngine NPC reward spawn signatures");
             npcSpawnInternal = (NpcSpawnInternal)Delegate.CreateDelegate(typeof(NpcSpawnInternal), NpcSpawnInternalMethod);
-            MethodInfo muncher = FindNpcRewardIterator(typeof(GunberMuncherController), "DoReward", true);
+            // GunberMuncherController rewards are tagged as personal rewards in EtgMultiplayerNpcPersonalRewards.cs
+            // so they never stall at authority=unverified; only WitchCauldronController uses NpcRewardOrigin.
             MethodInfo witch = FindNpcRewardIterator(typeof(WitchCauldronController), "DelayedItemSpawn", false);
             harmony.Patch(NpcSpawnItemMethod,
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcSpawnItemPrefix"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcSpawnItemTranspiler"),
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcSpawnItemFinalizer"));
-            foreach (MethodInfo body in new MethodInfo[] { muncher, witch })
-                harmony.Patch(body, transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcRewardSiteTranspiler"));
+            harmony.Patch(witch, transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcRewardSiteTranspiler"));
             npcRewardOriginReady = true;
         }
 

@@ -14,7 +14,7 @@ namespace EtgMultiplayer
 
         private bool ShadowPlayerGunsEnabled
         {
-            get { return cfgShadowPlayerGuns != null && cfgShadowPlayerGuns.Value; }
+            get { return cfgShadowPlayerGuns != null && cfgShadowPlayerGuns.Value && !coopPastDuelActive; }
         }
 
         private const string ShadowPlayerActorName = "EtgShadowPlayer";
