@@ -1,10 +1,30 @@
 using System;
 using UnityEngine;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct HollowPresentationBits
+        {
+            [FieldOffset(0)] public int Deaths;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write(byte[] packet, int offset)
+            {
+                if (offset > packet.Length - 4) throw new System.ArgumentException();
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         private const int DeathPresentationOffset = RoomFootprintWire.Offset + RoomFootprintWire.Size;
         private const int DeathPresentationSize = 5;
         private const byte DeathPresentationHollow = 1;
@@ -104,7 +124,7 @@ namespace EtgMultiplayer
                     flags |= (byte)((overrideKind << DeathPresentationOverrideShift) & DeathPresentationOverrideMask);
             }
             packet[DeathPresentationOffset] = flags;
-            Array.Copy(BitConverter.GetBytes(localVitals.deaths), 0, packet, DeathPresentationOffset + 1, 4);
+            new HollowPresentationBits { Deaths = localVitals.deaths }.Write(packet, DeathPresentationOffset + 1);
         }
 
         private static void IngestDeathPresentation(Peer peer, byte[] packet)

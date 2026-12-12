@@ -3,11 +3,31 @@ using System.Collections.Generic;
 using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct KickableBits
+        {
+            [FieldOffset(0)] public int Id;
+            [FieldOffset(0)] public float Single;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         private sealed class KickableBinding
         {
             public KickableObject item;
@@ -403,9 +423,9 @@ namespace EtgMultiplayer
             if ((value.Flags & KickableWire.Broken) != 0)
             {
                 byte[] broken = new byte[EnvironmentPacketSize];
-                Array.Copy(BitConverter.GetBytes(value.Id), 0, broken, 8, 4);
-                Array.Copy(BitConverter.GetBytes(value.X), 0, broken, 16, 4);
-                Array.Copy(BitConverter.GetBytes(value.Y), 0, broken, 20, 4);
+                new KickableBits { Id = value.Id }.Write(broken, 8);
+                new KickableBits { Single = value.X }.Write(broken, 16);
+                new KickableBits { Single = value.Y }.Write(broken, 20);
                 broken[25] = EnvironmentMinor;
                 if (!TryReplayEnvironmentState(broken)) return;
                 ClearPendingEnvironmentReplay(value.Id);

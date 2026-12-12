@@ -1,9 +1,17 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
     internal static class ChallengeCircleWire
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct ChallengeCircleWireBits
+        {
+            [FieldOffset(0)] public float Single;
+            [FieldOffset(0)] public uint Word;
+        }
+
         internal const byte Message = 0xEE;
         internal const byte Tell = 1;
         internal const byte Links = 2;
@@ -160,7 +168,7 @@ namespace EtgMultiplayer
 
         private static void WriteSingle(byte[] packet, int offset, float value)
         {
-            WriteUInt32(packet, offset, unchecked((uint)BitConverter.ToInt32(BitConverter.GetBytes(value), 0)));
+            WriteUInt32(packet, offset, new ChallengeCircleWireBits { Single = value }.Word);
         }
 
         private static bool IsFinite(float value)

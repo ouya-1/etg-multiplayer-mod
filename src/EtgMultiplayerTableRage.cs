@@ -1,11 +1,31 @@
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct TableRageBits
+        {
+            [FieldOffset(0)] public uint Word;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write(byte[] packet, int offset)
+            {
+                if (offset > packet.Length - 4) throw new System.ArgumentException();
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         public struct TableFlipOrigin
         {
             public byte slot;
@@ -58,7 +78,7 @@ namespace EtgMultiplayer
             TableFlipOrigin origin;
             if (!tableFlipOrigins.TryGetValue(id, out origin)) origin.slot = 255;
             packet[27] = origin.slot;
-            System.BitConverter.GetBytes(origin.binding).CopyTo(packet, 28);
+            new TableRageBits { Word = origin.binding }.Write(packet, 28);
         }
 
         public static bool TableFlockingPrefix(TableFlipItem __instance, FlippableCover table, out TableFlipOrigin? __state)
