@@ -77,6 +77,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, byte[]> roomStateSendBuffers = new Dictionary<int, byte[]>();
         private readonly Dictionary<int, NetworkRoom> roomStateIncoming = new Dictionary<int, NetworkRoom>();
         private uint roomStateSequence;
+        private bool publishingNetworkRoom;
         private float roomStateTimer;
         private float roomObservationTimer;
         private bool applyingNetworkRoom;
@@ -778,14 +779,16 @@ namespace EtgMultiplayer
         }
 
         private byte[] BuildRoomStatePacket(List<RoomHandler> rooms, int start, int count, uint sequence,
-            bool reuseBuffer = false)
+            bool reuseBuffer = false, RoomHandler first = null, RoomHandler second = null)
         {
             int length = 12 + count * RoomRecordSize;
+            // Keep hook sends separate from a one-room snapshot tail during reentry.
+            int bufferKey = rooms == null ? -length : length;
             byte[] packet;
             if (!reuseBuffer || (!IsClient && gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3))
                 packet = new byte[length];
-            else if (!roomStateSendBuffers.TryGetValue(length, out packet))
-                roomStateSendBuffers[length] = packet = new byte[length];
+            else if (!roomStateSendBuffers.TryGetValue(bufferKey, out packet))
+                roomStateSendBuffers[bufferKey] = packet = new byte[length];
             ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgRoomState;
             packet[5] = 0;
@@ -794,7 +797,7 @@ namespace EtgMultiplayer
             ProjectileWire.WriteUInt32(packet, 8, sequence);
             for (int i = 0; i < count; i++)
             {
-                RoomHandler room = rooms[start + i];
+                RoomHandler room = rooms != null ? rooms[start + i] : (i == 0 ? first : second);
                 int offset = 12 + i * RoomRecordSize;
                 ProjectileWire.WriteUInt16(packet, offset, unchecked((ushort)room.area.basePosition.x));
                 ProjectileWire.WriteUInt16(packet, offset + 2, unchecked((ushort)room.area.basePosition.y));
@@ -838,15 +841,21 @@ namespace EtgMultiplayer
         private void PublishNetworkRoom(RoomHandler room)
         {
             if (IsClient || !hosting || !sessionStarted || room == null || !CanCreateEnemyDummies()) return;
-            byte[] packet = BuildRoomStatePacket(new List<RoomHandler> { room }, 0, 1, roomStateSequence + 1, true);
-            int key = NetworkRoomKey(room.area.basePosition);
-            int signature = BitConverter.ToInt32(packet, 16); // flags, logical door revision, live RoomClear count
-            int previous;
-            // Only hook publications are deduped; periodic floor snapshots still repair loss.
-            if (publishedRoomSignatures.TryGetValue(key, out previous) && previous == signature) return;
-            publishedRoomSignatures[key] = signature;
-            roomStateSequence++;
-            BroadcastWorldPacket(packet);
+            bool nested = publishingNetworkRoom;
+            publishingNetworkRoom = true;
+            try
+            {
+                byte[] packet = BuildRoomStatePacket(null, 0, 1, roomStateSequence + 1, !nested, room);
+                int key = NetworkRoomKey(room.area.basePosition);
+                int signature = BitConverter.ToInt32(packet, 16); // flags, logical door revision, live RoomClear count
+                int previous;
+                // Only hook publications are deduped; periodic floor snapshots still repair loss.
+                if (publishedRoomSignatures.TryGetValue(key, out previous) && previous == signature) return;
+                publishedRoomSignatures[key] = signature;
+                roomStateSequence++;
+                BroadcastWorldPacket(packet);
+            }
+            finally { publishingNetworkRoom = nested; }
         }
 
         private void HandleRoomState(byte[] packet)

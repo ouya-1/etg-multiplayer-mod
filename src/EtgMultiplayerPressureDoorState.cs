@@ -67,11 +67,13 @@ namespace EtgMultiplayer
             terminal.value.Held = !PressureDoorNativeOpen(door);
             terminal.value.Sequence = ++roomStateSequence;
             if (terminal.value.Sequence == 0) terminal.value.Sequence = ++roomStateSequence;
-            var rooms = new List<Dungeonator.RoomHandler>();
-            if (door.upstreamRoom != null) rooms.Add(door.upstreamRoom);
-            if (door.downstreamRoom != null && !rooms.Contains(door.downstreamRoom))
-                rooms.Add(door.downstreamRoom);
-            BroadcastWorldPacket(BuildRoomStatePacket(rooms, 0, rooms.Count, terminal.value.Sequence));
+            Dungeonator.RoomHandler first = door.upstreamRoom;
+            Dungeonator.RoomHandler second = door.downstreamRoom;
+            if (first == null) { first = second; second = null; }
+            else if (second != null && EqualityComparer<Dungeonator.RoomHandler>.Default.Equals(first, second))
+                second = null;
+            int count = first == null ? 0 : (second == null ? 1 : 2);
+            BroadcastWorldPacket(BuildRoomStatePacket(null, 0, count, terminal.value.Sequence, false, first, second));
             BroadcastWorldPacket(PressureDoorWire.Build(Magic, ProtocolRevision, false, terminal.value));
         }
 
