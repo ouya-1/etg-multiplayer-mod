@@ -341,6 +341,18 @@
 
 新增 `tests/test_pickups_wire_alloc.ps1` 对照 `56b4fe47` 通过：消息 `280→120`（-57.1%）、控制 `80→48`（-40.0%）、认领 `144→48`（-66.7%）、楼层/回执/撤回各 `112→48 B/次`（-57.1%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 方案 A 第 1 波：18 个高频线编码文件零临时数组直写（#2350）
+
+基线 `9511495d`，C398/wire255 不变。6 路并发将 18 个文件共 154 处 `BitConverter.GetBytes` 全部替换为文件内私有 `[StructLayout(LayoutKind.Explicit)]` 原生序直写（154→0，无跨文件共享依赖）：
+- W1（`TreadnaughtPresentationWire` 14→0、`World` 10→0、`StatsWire` 5→0）：每千次 `1,504,000→672,000` / `656,000→144,000` / `2,512,000→400,000 B`。
+- W2（`Jammed` 11→0、`DoorLockWire` 10→0、`MovingHazardWire` 1→0）：每万次 Assign `3,120,000→560,000`、State/门 `2,160,000→560,000`、Hazard `1,920,000→640,000 B`。
+- W3（`Blanks` 10→0、`HeartStorageWire` 10→0、`DaggerReticleWire` 7→0）：每万轮 `5,360,000→1,200,000` / `5,040,000→1,840,000` / `8,080,008→3,280,000 B`。
+- W4（`CrestWire` 10→0、`BeholsterChargeWire` 7→0、`Session` 5→0）：每万轮 `4,480,000→1,280,000` / `7,280,000→2,560,000` / `1,600,000→0 B`。
+- W5（`FoyerLobby` 10→0、`BossAssembly` 9→0、`Floors` 9→0）：每万次写入 `3,200,000→0` / `2,880,000→0` / `2,880,000→0 B`。
+- W6（`NpcPersonalRewards` 9→0、`MinigameAuthorityWire` 9→0、`Identity` 8→0）：每万批写入 `2,880,000→0` / `2,880,000→0` / `2,560,000→0 B`。
+
+新增 `tests/test_wave1_w{1..6}_wire_alloc.ps1` 全通过，协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析），`dots/dot` 6 路独立复核全部 PASS。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。

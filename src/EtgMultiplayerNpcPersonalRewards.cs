@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
@@ -27,6 +28,53 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NpcPersonalRewardBits
+        {
+            [FieldOffset(0)] public uint Word;
+            [FieldOffset(0)] private byte B0;
+            [FieldOffset(1)] private byte B1;
+            [FieldOffset(2)] private byte B2;
+            [FieldOffset(3)] private byte B3;
+            [FieldOffset(0)] public float Single;
+            [FieldOffset(0)] public ushort Short;
+
+            public static void Write(byte[] data, int at, ushort value)
+            {
+                Check(data, at, 2);
+                NpcPersonalRewardBits bits = new NpcPersonalRewardBits { Short = value };
+                data[at] = bits.B0;
+                data[at + 1] = bits.B1;
+            }
+
+            public static void Write(byte[] data, int at, float value)
+            {
+                Write(data, at, new NpcPersonalRewardBits { Single = value }.Word);
+            }
+
+            public static void Write(byte[] data, int at, int value)
+            {
+                Write(data, at, unchecked((uint)value));
+            }
+
+            public static void Write(byte[] data, int at, uint value)
+            {
+                Check(data, at, 4);
+                NpcPersonalRewardBits bits = new NpcPersonalRewardBits { Word = value };
+                data[at] = bits.B0;
+                data[at + 1] = bits.B1;
+                data[at + 2] = bits.B2;
+                data[at + 3] = bits.B3;
+            }
+
+            private static void Check(byte[] data, int at, int size)
+            {
+                if (data == null) throw new ArgumentNullException("data");
+                if (at < 0) throw new ArgumentOutOfRangeException("at");
+                if (at > data.Length - size) throw new ArgumentException("Destination too short.");
+            }
+        }
+
         [ThreadStatic] private static PlayerController npcPersonalSpawnPlayer;
         [ThreadStatic] private static Guid npcPersonalSpawnOwner;
         private static FieldInfo npcMuncherDoRewardPlayerField;
@@ -451,23 +499,23 @@ namespace EtgMultiplayer
                 PickupObject item = contents[index];
                 int wire = item == null || pickupWireMap == null ? -1 : pickupWireMap.ToWirePickupId(item.PickupObjectId);
                 if (wire < 0) return false;
-                BitConverter.GetBytes((ushort)wire).CopyTo(packet, NpcPersonalVariantHeader + index * 2);
+                NpcPersonalRewardBits.Write(packet, NpcPersonalVariantHeader + index * 2, (ushort)wire);
             }
-            BitConverter.GetBytes(Magic).CopyTo(packet, 0);
+            NpcPersonalRewardBits.Write(packet, 0, Magic);
             packet[4] = MsgEnvironmentState; packet[5] = mySlot; packet[7] = ProtocolRevision;
             int id = chest.GetInstanceID() & int.MaxValue;
             uint request = ++environmentRequestCounter;
             if (request == 0) request = ++environmentRequestCounter;
-            BitConverter.GetBytes(id).CopyTo(packet, 8);
-            BitConverter.GetBytes(request).CopyTo(packet, 12);
-            BitConverter.GetBytes(chest.transform.position.x).CopyTo(packet, 16);
-            BitConverter.GetBytes(chest.transform.position.y).CopyTo(packet, 20);
+            NpcPersonalRewardBits.Write(packet, 8, id);
+            NpcPersonalRewardBits.Write(packet, 12, request);
+            NpcPersonalRewardBits.Write(packet, 16, chest.transform.position.x);
+            NpcPersonalRewardBits.Write(packet, 20, chest.transform.position.y);
             packet[24] = EnvironmentDamaged; packet[25] = NpcPersonalVariantKind;
             packet[26] = (byte)(glitch ? 1 : 0); packet[27] = template;
-            BitConverter.GetBytes(chest.mimicOffset.x).CopyTo(packet, 28);
-            BitConverter.GetBytes(chest.mimicOffset.y).CopyTo(packet, 32);
+            NpcPersonalRewardBits.Write(packet, 28, chest.mimicOffset.x);
+            NpcPersonalRewardBits.Write(packet, 32, chest.mimicOffset.y);
             if (!glitch) new Guid(chest.MimicGuid).ToByteArray().CopyTo(packet, 36);
-            BitConverter.GetBytes((ushort)count).CopyTo(packet, 52);
+            NpcPersonalRewardBits.Write(packet, 52, (ushort)count);
             source.variantRequest = request;
             DispatchEnvironmentRequest(packet, id, request);
             NpcPersonalUnopenable.SetValue(chest, true);

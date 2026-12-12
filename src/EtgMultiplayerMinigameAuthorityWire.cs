@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -103,6 +104,53 @@ namespace EtgMultiplayer
 
     public static class MinigameAuthorityWire
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct MinigameAuthorityBits
+        {
+            [FieldOffset(0)] public uint Word;
+            [FieldOffset(0)] private byte B0;
+            [FieldOffset(1)] private byte B1;
+            [FieldOffset(2)] private byte B2;
+            [FieldOffset(3)] private byte B3;
+            [FieldOffset(0)] public float Single;
+            [FieldOffset(0)] public ushort Short;
+
+            public static void Write(byte[] data, int at, ushort value)
+            {
+                Check(data, at, 2);
+                MinigameAuthorityBits bits = new MinigameAuthorityBits { Short = value };
+                data[at] = bits.B0;
+                data[at + 1] = bits.B1;
+            }
+
+            public static void Write(byte[] data, int at, float value)
+            {
+                Write(data, at, new MinigameAuthorityBits { Single = value }.Word);
+            }
+
+            public static void Write(byte[] data, int at, int value)
+            {
+                Write(data, at, unchecked((uint)value));
+            }
+
+            public static void Write(byte[] data, int at, uint value)
+            {
+                Check(data, at, 4);
+                MinigameAuthorityBits bits = new MinigameAuthorityBits { Word = value };
+                data[at] = bits.B0;
+                data[at + 1] = bits.B1;
+                data[at + 2] = bits.B2;
+                data[at + 3] = bits.B3;
+            }
+
+            private static void Check(byte[] data, int at, int size)
+            {
+                if (data == null) throw new ArgumentNullException("data");
+                if (at < 0) throw new ArgumentOutOfRangeException("at");
+                if (at > data.Length - size) throw new ArgumentException("Destination too short.");
+            }
+        }
+
         public const byte Message = 0xF9;
         public const int HeaderSize = 16;
         public const int MaxSlots = 4;
@@ -349,7 +397,7 @@ namespace EtgMultiplayer
             if (count > 4) count = 4;
             data[21] = (byte)count;
             for (int index = 0; index < count; index++)
-                BitConverter.GetBytes(rewards[index]).CopyTo(data, 24 + index * 4);
+                MinigameAuthorityBits.Write(data, 24 + index * 4, rewards[index]);
             return data;
         }
 
@@ -388,7 +436,7 @@ namespace EtgMultiplayer
             int count = report.Rewards == null ? 0 : Math.Min(MaxParallelRewards, report.Rewards.Length);
             data[23] = (byte)count;
             for (int index = 0; index < count; index++)
-                BitConverter.GetBytes(report.Rewards[index]).CopyTo(data, 24 + index * 4);
+                MinigameAuthorityBits.Write(data, 24 + index * 4, report.Rewards[index]);
             return data;
         }
 
@@ -477,7 +525,7 @@ namespace EtgMultiplayer
             data[22] = (byte)count;
             data[23] = (byte)(terminal.Flags & (TerminalFlagPlaceWonNpc | TerminalFlagPlaceLostNote));
             for (int index = 0; index < count; index++)
-                BitConverter.GetBytes(terminal.Rewards[index]).CopyTo(data, 24 + index * 4);
+                MinigameAuthorityBits.Write(data, 24 + index * 4, terminal.Rewards[index]);
             return data;
         }
 
@@ -502,11 +550,11 @@ namespace EtgMultiplayer
             int payload = PayloadSize((byte)frame);
             if (payload < 0) throw new ArgumentOutOfRangeException("frame");
             byte[] data = new byte[HeaderSize + payload];
-            BitConverter.GetBytes(WireProtocol.Magic).CopyTo(data, 0);
+            MinigameAuthorityBits.Write(data, 0, WireProtocol.Magic);
             data[4] = Message;
             data[6] = connectedMask;
             data[7] = revision;
-            BitConverter.GetBytes(sequence).CopyTo(data, 8);
+            MinigameAuthorityBits.Write(data, 8, sequence);
             data[12] = (byte)kind;
             data[13] = (byte)frame;
             data[15] = Reliable;
@@ -515,18 +563,18 @@ namespace EtgMultiplayer
 
         private static void LittleEndian16(byte[] data, int at, ushort value)
         {
-            BitConverter.GetBytes(value).CopyTo(data, at);
+            MinigameAuthorityBits.Write(data, at, value);
         }
 
         private static void Float(byte[] data, int at, float value)
         {
-            BitConverter.GetBytes(value).CopyTo(data, at);
+            MinigameAuthorityBits.Write(data, at, value);
         }
 
         private static void WritePart(byte[] data, int at, MinigamePunchoutPart part)
         {
-            BitConverter.GetBytes(part.Collection).CopyTo(data, at);
-            BitConverter.GetBytes(part.Sprite).CopyTo(data, at + 4);
+            MinigameAuthorityBits.Write(data, at, part.Collection);
+            MinigameAuthorityBits.Write(data, at + 4, part.Sprite);
             data[at + 6] = part.Flags;
             Float(data, at + 8, part.X);
             Float(data, at + 12, part.Y);

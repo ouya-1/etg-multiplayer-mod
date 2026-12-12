@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Net;
 using System.Text;
@@ -8,6 +9,38 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct IdentityWireBits
+        {
+            [FieldOffset(0)] public uint Word;
+            [FieldOffset(0)] private byte B0;
+            [FieldOffset(1)] private byte B1;
+            [FieldOffset(2)] private byte B2;
+            [FieldOffset(3)] private byte B3;
+
+            public static void Write(byte[] data, int at, int value)
+            {
+                Write(data, at, unchecked((uint)value));
+            }
+
+            public static void Write(byte[] data, int at, uint value)
+            {
+                Check(data, at, 4);
+                IdentityWireBits bits = new IdentityWireBits { Word = value };
+                data[at] = bits.B0;
+                data[at + 1] = bits.B1;
+                data[at + 2] = bits.B2;
+                data[at + 3] = bits.B3;
+            }
+
+            private static void Check(byte[] data, int at, int size)
+            {
+                if (data == null) throw new ArgumentNullException("data");
+                if (at < 0) throw new ArgumentOutOfRangeException("at");
+                if (at > data.Length - size) throw new ArgumentException("Destination too short.");
+            }
+        }
+
         private const byte MsgHello = 0x09;
         // 15: enemy snapshots carry a per-entity sample sequence (B1, plan 6.1).
         // A 14 client cannot be mixed into a 15 session: the enemy record grew
@@ -233,13 +266,13 @@ namespace EtgMultiplayer
             Array.Copy(BuildPacket(MsgIdentity, (byte)slot, Vector3.zero, character), packet, PacketSize);
             packet[7] = ProtocolRevision;
             Array.Copy(identity.ToByteArray(), 0, packet, 8, 16);
-            Array.Copy(BitConverter.GetBytes(binding), 0, packet, 24, 4);
+            IdentityWireBits.Write(packet, 24, binding);
             Array.Copy(wireSessionId.ToByteArray(), 0, packet, 28, 16);
-            Array.Copy(BitConverter.GetBytes(sessionStarted ? sessionEpoch : 0u), 0, packet, 44, 4);
+            IdentityWireBits.Write(packet, 44, sessionStarted ? sessionEpoch : 0u);
             identityAnnouncementSequence++;
             if (identityAnnouncementSequence == 0u) identityAnnouncementSequence++;
-            Array.Copy(BitConverter.GetBytes(identityAnnouncementSequence), 0, packet, 48, 4);
-            Array.Copy(BitConverter.GetBytes(IsClient ? lastRosterRevision : rosterRevision), 0, packet, 52, 4);
+            IdentityWireBits.Write(packet, 48, identityAnnouncementSequence);
+            IdentityWireBits.Write(packet, 52, IsClient ? lastRosterRevision : rosterRevision);
             return packet;
         }
 
@@ -296,10 +329,9 @@ namespace EtgMultiplayer
             packet[7] = 1 | 2 | 4; // bit 0: checkpoint deflate; bit 1: 0x77 visual shells; bit 2: stable transmogrify VFX tokens.
             Array.Copy(participantId.ToByteArray(), 0, packet, 8, 16);
             Array.Copy(connectionProcessId.ToByteArray(), 0, packet, 24, 16);
-            Array.Copy(BitConverter.GetBytes(content), 0, packet, ContentManifest.HelloFingerprintOffset, 4);
+            IdentityWireBits.Write(packet, ContentManifest.HelloFingerprintOffset, content);
             Array.Copy(admissionAttemptId.ToByteArray(), 0, packet, ContentManifest.HelloAttemptOffset, 16);
-            Array.Copy(BitConverter.GetBytes(WireProtocol.CompatibilityRevision), 0, packet,
-                ContentManifest.HelloCompatibilityOffset, 4);
+            IdentityWireBits.Write(packet, ContentManifest.HelloCompatibilityOffset, WireProtocol.CompatibilityRevision);
             CompatCatalogHello.Write(packet, ContentManifest.HelloSize, pickupWireMap.CatalogStamp, pickupWireMap.LayoutStamp);
             SendTo(packet, manualPeer);
         }
@@ -653,14 +685,13 @@ namespace EtgMultiplayer
             Array.Copy(peer.participantId.ToByteArray(), 0, packet, 8, 16);
             uint binding = BindPeerOrigin(peer);
             Array.Copy(wireSessionId.ToByteArray(), 0, packet, 24, 16);
-            Array.Copy(BitConverter.GetBytes(binding), 0, packet, 40, 4);
+            IdentityWireBits.Write(packet, 40, binding);
             packet[7] = ProtocolRevision;
             packet[44] = teamEntryCommitted || !Foyer.DoMainMenu ? (byte)1 : (byte)0;
             packet[45] = peer.checkpointDeflate ? (byte)1 : (byte)0;
             packet[46] = peer.playerShotShell ? (byte)1 : (byte)0;
             packet[47] = peer.stablePoof ? (byte)1 : (byte)0;
-            Array.Copy(BitConverter.GetBytes(WireProtocol.CompatibilityRevision), 0, packet,
-                TeamEntryWire.CompatibilityOffset, 4);
+            IdentityWireBits.Write(packet, TeamEntryWire.CompatibilityOffset, WireProtocol.CompatibilityRevision);
             return packet;
         }
 
