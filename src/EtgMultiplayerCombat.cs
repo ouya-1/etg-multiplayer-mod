@@ -1669,7 +1669,7 @@ namespace EtgMultiplayer
             {
                 int count = Math.Min(StatsMaxRecordsPerPacket, records.Count - start);
                 byte[] packet = new byte[12 + count * StatsRecordSize];
-                Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+                new StatsBytes { U32 = Magic }.Put32(packet, 0);
                 packet[4] = MsgRunStats;
                 packet[5] = full ? StatsFlagFull : (byte)0;
                 packet[6] = (byte)count;
@@ -1677,7 +1677,7 @@ namespace EtgMultiplayer
                 // 这一版网关加上检查之后，少了它每一份快照都会被静默拒收（实测
                 // `r1-20260918-032523-038`：三个客户端 `slots=0 received=0`，四端账本全空）。
                 packet[7] = ProtocolRevision;
-                Array.Copy(BitConverter.GetBytes(statsRevision), 0, packet, 8, 4);
+                new StatsBytes { U32 = statsRevision }.Put32(packet, 8);
                 for (int i = 0; i < count; i++)
                 {
                     PlayerRunStats record = records[start + i];
@@ -1825,14 +1825,66 @@ namespace EtgMultiplayer
             }
         }
 
-        // 一条记录 56 字节：slot、character、标志位、保留一字节、记录自己的版本、四个累计值，
+        // Native byte order, like BitConverter and the corresponding stats readers.
+        // The caller owns the complete header or has checked the whole record.
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct StatsBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public ushort U16;
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint U32;
+            [System.Runtime.InteropServices.FieldOffset(0)] public int I32;
+            [System.Runtime.InteropServices.FieldOffset(0)] public float Single;
+            [System.Runtime.InteropServices.FieldOffset(0)] public ulong U64;
+            [System.Runtime.InteropServices.FieldOffset(0)] public double Double;
+            [System.Runtime.InteropServices.FieldOffset(0)] private byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] private byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] private byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] private byte b3;
+            [System.Runtime.InteropServices.FieldOffset(4)] private byte b4;
+            [System.Runtime.InteropServices.FieldOffset(5)] private byte b5;
+            [System.Runtime.InteropServices.FieldOffset(6)] private byte b6;
+            [System.Runtime.InteropServices.FieldOffset(7)] private byte b7;
+
+            public void Put16(byte[] dst, int at)
+            {
+                dst[at] = b0;
+                dst[at + 1] = b1;
+            }
+
+            public void Put32(byte[] dst, int at)
+            {
+                Put16(dst, at);
+                dst[at + 2] = b2;
+                dst[at + 3] = b3;
+            }
+
+            public void Put64(byte[] dst, int at)
+            {
+                Put32(dst, at);
+                dst[at + 4] = b4;
+                dst[at + 5] = b5;
+                dst[at + 6] = b6;
+                dst[at + 7] = b7;
+            }
+        }
+
+        // Sequential Guid matches ToByteArray on little-endian Mono only.
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct StatsIdentityBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public Guid Value;
+            [System.Runtime.InteropServices.FieldOffset(0)] public StatsBytes First;
+            [System.Runtime.InteropServices.FieldOffset(8)] public StatsBytes Last;
+        }
+
+        // 固定头 56 字节：slot、character、标志位、保留一字节、记录自己的版本、四个累计值，
         // 16 字节**参与者身份**（R12 计划 14.3.2），末尾 4 字节**参战时长**（R11 计划 14.3.7）。
         // 容量**在这里**判：这条记录有好几个入口（快照、结算、checkpoint 编码），定宽缓冲漏改一次
         // 就是一次"编译通过、T06-01 也通过、只有 lifecycle 才炸"的静默回归（§11.90 实测两处）。
         private void WriteRunStatsRecord(byte[] packet, int offset, int slot, PlayerRunStats stats, bool network = false,
             string recoveryText = null, Func<int, int> recoveryCardId = null)
         {
-            if (packet == null || offset < 0 || offset + StatsRecordSize > packet.Length)
+            if (packet == null || offset < 0 || offset > packet.Length - StatsRecordSize)
                 throw new ArgumentException("run stats record does not fit: length="
                     + (packet == null ? -1 : packet.Length) + " offset=" + offset);
             if (stats == null) throw new ArgumentNullException("stats");
@@ -1841,15 +1893,20 @@ namespace EtgMultiplayer
             packet[offset + 2] = (byte)((stats.departed ? StatsFlagDeparted : 0)
                 | (stats.retired ? StatsFlagRetired : 0));
             packet[offset + 3] = 0;
-            Array.Copy(BitConverter.GetBytes(stats.revision), 0, packet, offset + 4, 4);
-            Array.Copy(BitConverter.GetBytes(stats.damageDealt), 0, packet, offset + 8, 8);
-            Array.Copy(BitConverter.GetBytes(stats.kills), 0, packet, offset + 16, 4);
-            Array.Copy(BitConverter.GetBytes(stats.damageTaken), 0, packet, offset + 20, 8);
-            Array.Copy(BitConverter.GetBytes(stats.deaths), 0, packet, offset + 28, 4);
-            Array.Copy(BitConverter.GetBytes(stats.revives), 0, packet, offset + 32, 4);
-            Array.Copy(stats.participantId.ToByteArray(), 0, packet, offset + StatsIdentityOffset, 16);
-            Array.Copy(BitConverter.GetBytes(stats.participation), 0, packet,
-                offset + StatsParticipationOffset, 4);
+            new StatsBytes { U32 = stats.revision }.Put32(packet, offset + 4);
+            new StatsBytes { Double = stats.damageDealt }.Put64(packet, offset + 8);
+            new StatsBytes { I32 = stats.kills }.Put32(packet, offset + 16);
+            new StatsBytes { Double = stats.damageTaken }.Put64(packet, offset + 20);
+            new StatsBytes { I32 = stats.deaths }.Put32(packet, offset + 28);
+            new StatsBytes { I32 = stats.revives }.Put32(packet, offset + 32);
+            if (BitConverter.IsLittleEndian)
+            {
+                StatsIdentityBytes id = new StatsIdentityBytes { Value = stats.participantId };
+                id.First.Put64(packet, offset + StatsIdentityOffset);
+                id.Last.Put64(packet, offset + StatsIdentityOffset + 8);
+            }
+            else Array.Copy(stats.participantId.ToByteArray(), 0, packet, offset + StatsIdentityOffset, 16);
+            new StatsBytes { Single = stats.participation }.Put32(packet, offset + StatsParticipationOffset);
             // 按房间的份额：最多 `StatsMaxShares` 项，按伤害降序取前几项（一个房间里打得最多的
             // 那几间才是账；超出的部分并进"其它"这一项，绝不静默丢掉）。
             // 份额区从"参战时长之后"开始，且起点+整块必须仍在**这一条记录**之内——第一次实跑把
@@ -1871,7 +1928,7 @@ namespace EtgMultiplayer
                 int id = i < stats.cardItems.Count ? stats.cardItems[i] : 0;
                 if (id != 0 && recoveryCardId != null) id = recoveryCardId(id);
                 else if (network && id != 0) id = Math.Max(0, CompatEquipmentRefs.MapId(map, id, true));
-                Array.Copy(BitConverter.GetBytes((ushort)(id & 0xFFFF)), 0, packet, offset + i * 2, 2);
+                new StatsBytes { U16 = (ushort)(id & 0xFFFF) }.Put16(packet, offset + i * 2);
             }
             string items = wireText ?? (network ? "" : stats.cardItemsText) ?? "";
             int length = items.Length < StatsCardItemsTextBytes ? items.Length
@@ -1895,6 +1952,12 @@ namespace EtgMultiplayer
         {
             for (int i = 0; i < capacity; i++) packet[offset + i] = 0;
             if (string.IsNullOrEmpty(text)) return;
+            if (Encoding.UTF8.GetByteCount(text) < capacity)
+            {
+                Encoding.UTF8.GetBytes(text, 0, text.Length, packet, offset);
+                return;
+            }
+            // Preserve the original byte cut even in the middle of a UTF-8 sequence.
             byte[] bytes = Encoding.UTF8.GetBytes(text);
             Array.Copy(bytes, 0, packet, offset, Math.Min(bytes.Length, capacity - 1));
         }
@@ -1916,7 +1979,7 @@ namespace EtgMultiplayer
             statsShareScratch.Clear();
             for (int i = 0; i < stats.rooms.Count; i++)
                 if (stats.rooms[i] != null) statsShareScratch.Add(stats.rooms[i]);
-            statsShareScratch.Sort(StatsShareCompare);
+            statsShareScratch.Sort(StatsShareOrder);
             bool hasOverflow = statsShareScratch.Count > StatsMaxShares;
             for (int i = 0; i < statsShareScratch.Count; i++)
             {
@@ -1931,38 +1994,30 @@ namespace EtgMultiplayer
                     continue;
                 }
                 int at = offset + written * StatsShareSize;
-                Array.Copy(BitConverter.GetBytes(share.wireRoom ?? RoomShareHash(share.room)), 0, packet, at, 8);
-                Array.Copy(BitConverter.GetBytes((float)share.damage), 0, packet, at + 8, 4);
-                Array.Copy(BitConverter.GetBytes(share.kills), 0, packet, at + 12, 4);
-                Array.Copy(BitConverter.GetBytes(share.bosses), 0, packet, at + 16, 4);
-                Array.Copy(BitConverter.GetBytes((float)share.bossDamage), 0, packet, at + 20, 4);
+                new StatsBytes { U64 = share.wireRoom ?? RoomShareHash(share.room) }.Put64(packet, at);
+                new StatsBytes { Single = (float)share.damage }.Put32(packet, at + 8);
+                new StatsBytes { I32 = share.kills }.Put32(packet, at + 12);
+                new StatsBytes { I32 = share.bosses }.Put32(packet, at + 16);
+                new StatsBytes { Single = (float)share.bossDamage }.Put32(packet, at + 20);
                 written++;
             }
             if (otherKills > 0 || otherBosses > 0 || other > 0f)
             {
                 int at = offset + written * StatsShareSize;
                 // 0 = "其它房间"这一格（一个真实的房间名哈希不会是 0，因为名字非空）。
-                Array.Copy(BitConverter.GetBytes(0ul), 0, packet, at, 8);
-                Array.Copy(BitConverter.GetBytes((float)other), 0, packet, at + 8, 4);
-                Array.Copy(BitConverter.GetBytes(otherKills), 0, packet, at + 12, 4);
-                Array.Copy(BitConverter.GetBytes(otherBosses), 0, packet, at + 16, 4);
-                Array.Copy(BitConverter.GetBytes((float)otherBossDamage), 0, packet, at + 20, 4);
+                new StatsBytes { U64 = 0ul }.Put64(packet, at);
+                new StatsBytes { Single = (float)other }.Put32(packet, at + 8);
+                new StatsBytes { I32 = otherKills }.Put32(packet, at + 12);
+                new StatsBytes { I32 = otherBosses }.Put32(packet, at + 16);
+                new StatsBytes { Single = (float)otherBossDamage }.Put32(packet, at + 20);
                 written++;
             }
-            for (int i = written; i < StatsMaxShares; i++)
-            {
-                int at = offset + i * StatsShareSize;
-                // 空位必须整格清零：只把哈希写成 0、伤害/击杀还留着上一次的字节，读回来就是
-                // 一格"身份为空但数字不为空"的假账。
-                Array.Copy(BitConverter.GetBytes(0ul), 0, packet, at, 8);
-                Array.Copy(BitConverter.GetBytes(0f), 0, packet, at + 8, 4);
-                Array.Copy(BitConverter.GetBytes(0), 0, packet, at + 12, 4);
-                Array.Copy(BitConverter.GetBytes(0), 0, packet, at + 16, 4);
-                Array.Copy(BitConverter.GetBytes(0), 0, packet, at + 20, 4);
-            }
+            if (written < StatsMaxShares)
+                Array.Clear(packet, offset + written * StatsShareSize, (StatsMaxShares - written) * StatsShareSize);
         }
 
         private readonly List<RoomLedgerShare> statsShareScratch = new List<RoomLedgerShare>();
+        private static readonly Comparison<RoomLedgerShare> StatsShareOrder = StatsShareCompare;
         private static int StatsShareCompare(RoomLedgerShare a, RoomLedgerShare b)
         {
             return b.damage.CompareTo(a.damage);
