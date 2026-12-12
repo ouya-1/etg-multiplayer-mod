@@ -104,6 +104,7 @@ namespace UnityEngine
     {
         public GameObject gameObject;
         public Transform parent;
+        public int childCount;
         public Quaternion localRotation;
         public Vector3 localPosition, position;
         public Transform() { }
@@ -370,15 +371,20 @@ public class RaidenBeamController : BeamController { }
 public class ReverseBeamController : BeamController { }
 public class ModuleShootData { public BeamController beam; }
 
-public class Projectile
+public class Projectile : Component
 {
-    public string name = "fixture-bullet";
+    public Projectile() { name = "fixture-bullet"; gameObject = new GameObject(); }
     public GameActor Owner;
     public Gun PossibleSourceGun;
     public BeamController beam;
     public tk2dBaseSprite sprite = new tk2dTiledSprite();
-    public tk2dBaseSprite[] childSprites;
-    public GameObject gameObject = new GameObject();
+    private tk2dBaseSprite[] childSprites;
+    public int childScans;
+    public void SetChildSprites(params tk2dBaseSprite[] sprites)
+    {
+        childSprites = sprites;
+        transform.childCount = sprites.Length;
+    }
     public bool SkipDistanceElapsedCheck;
     public T GetComponent<T>() where T : class
     {
@@ -389,6 +395,7 @@ public class Projectile
     public T GetComponentInChildren<T>(bool inactive) where T : class { return sprite as T; }
     public T[] GetComponentsInChildren<T>(bool inactive) where T : class
     {
+        childScans++;
         if (childSprites != null && typeof(T) == typeof(tk2dBaseSprite)) return childSprites as T[];
         return sprite != null ? new T[] { sprite as T } : new T[0];
     }
@@ -834,7 +841,7 @@ namespace EtgMultiplayer
                 tk2dTiledSprite childBeamSprite = new tk2dTiledSprite();
                 childBeamSprite.Collection = new tk2dSpriteCollectionData { name = "custom-external-beam-atlas" };
                 extBeamProj.sprite = null; // root sprite null!
-                extBeamProj.childSprites = new tk2dBaseSprite[] { childBeamSprite };
+                extBeamProj.SetChildSprites(childBeamSprite);
                 StaticReferenceManager.AllProjectiles.Add(extBeamProj);
 
                 mod.DiscoverLocalPlayerMeshes();
@@ -888,6 +895,12 @@ namespace EtgMultiplayer
                 mod.DiscoverLocalPlayerMeshes();
                 Check("dedup/vanilla-shadow-beam-0hz", mod.localPlayerMeshes.Count == 0,
                     "count=" + mod.localPlayerMeshes.Count);
+#if PR14_CANDIDATE
+                mod.coopPastDuelActive = true;
+                mod.DiscoverLocalPlayerMeshes();
+                Check("fallback/duel-vanilla-beam-relayed", mod.localPlayerMeshes.Count == 1);
+                mod.coopPastDuelActive = false;
+#endif
 
                 // 2d: CompatApi.RegisterShadowSafeGun-declared external gun beam -> 0 Hz (NOT captured on 0x79)
                 mod.ClearPlayerMeshState();
@@ -919,6 +932,17 @@ namespace EtgMultiplayer
                 mod.DiscoverLocalPlayerMeshes();
                 Check("fallback/duct-tape-beam-relayed", mod.localPlayerMeshes.Count == 1,
                     "count=" + mod.localPlayerMeshes.Count);
+#if PR14_CANDIDATE
+                mod.ClearPlayerMeshState();
+                StaticReferenceManager.AllProjectiles.Clear();
+                Projectile ordinary = new Projectile { Owner = primary, sprite = new tk2dBaseSprite() };
+                StaticReferenceManager.AllProjectiles.Add(ordinary);
+                mod.DiscoverLocalPlayerMeshes();
+                Check("capture/childless-ordinary-skips-scan", ordinary.childScans == 0);
+                ordinary.SetChildSprites(new tk2dTiledSprite());
+                mod.DiscoverLocalPlayerMeshes();
+                Check("capture/ordinary-with-child-scans", ordinary.childScans == 1);
+#endif
             }
 
             // ================================================================

@@ -29,6 +29,12 @@
 
 另跑旧 `tests/test_compat_beam_relay.ps1` 编译失败：抽取夹具缺 `coopPastDuelActive`、`Projectile.transform`，未改旧夹具，不算中继回归通过。专项和编译 scratch 已清理，保留轻量日志。未实机、未部署、未用 WINDOW，N/T 不适用；#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 光束中继离线夹具恢复（#2299）
+
+基线 `58699f0a`。仅候选投影从 `EtgMultiplayerCoopPastDuel.cs` 抽取 `coopPastDuelActive`；弹丸替身复用 `Component.transform`，子精灵同步子节点计数。保留原 94 项，新增决斗时原版光束转网格、普通弹丸无子节点跳过扫描和有子节点执行扫描。`tests/test_compat_beam_relay.ps1` 候选 97/97 通过；`tests/test_beam_minor_collision.ps1` 安装版 IL 3/3、替身行为 11/11 通过。未重跑历史负控，前轮编译失败记录保留。
+
+未改产品或协议，未实机、未部署、未用 WINDOW，N/T 不适用；#377 帧时收益仍未验。中继临时目录、碰撞夹具 scratch 已清理，保留碰撞轻量日志。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。
