@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -44,6 +45,25 @@ namespace EtgMultiplayer
     // ============================================================================================
     public static class EtgMultiplayerHeartStorageWire
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct HeartWireBits
+        {
+            [FieldOffset(0)] public uint UINT;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+        }
+
+        private static void WriteHeartBits(byte[] data, int offset, uint value)
+        {
+            HeartWireBits bits = new HeartWireBits { UINT = value };
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+            data[offset + 2] = bits.B2;
+            data[offset + 3] = bits.B3;
+        }
+
         public const byte MsgStorage = 0x98;    // host -> all（floor）
         public const byte MsgDeposit = 0x99;    // client -> host（floor）
         public const byte MsgWithdraw = 0x9A;   // client -> host（floor）
@@ -168,12 +188,12 @@ namespace EtgMultiplayer
             if (count < 1) count = 1;
             if (count > MaxSlots) count = MaxSlots;
             byte[] packet = new byte[StorageSize(count)];
-            Array.Copy(BitConverter.GetBytes(WireMagic), packet, 4);
+            WriteHeartBits(packet, 0, WireMagic);
             packet[4] = MsgStorage;
             packet[StorageFlagsOffset] = full ? StorageFlagFull : (byte)0;
             packet[StorageCountOffset] = (byte)count;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(tableRevision), 0, packet, StorageRevisionOffset, 4);
+            WriteHeartBits(packet, StorageRevisionOffset, tableRevision);
             for (int i = 0; i < count; i++)
             {
                 int slot = slots != null && i < slots.Length ? slots[i] : i;
@@ -188,41 +208,41 @@ namespace EtgMultiplayer
         public static byte[] BuildStorageSlot(byte revision, uint tableRevision, int slot, int halfHearts, uint txn = 0)
         {
             byte[] packet = new byte[StorageSingleSize];
-            Array.Copy(BitConverter.GetBytes(WireMagic), packet, 4);
+            WriteHeartBits(packet, 0, WireMagic);
             packet[4] = MsgStorage;
             packet[StorageFlagsOffset] = 0;
             packet[StorageCountOffset] = 1;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(tableRevision), 0, packet, StorageRevisionOffset, 4);
+            WriteHeartBits(packet, StorageRevisionOffset, tableRevision);
             packet[StorageRecordsOffset] = (byte)slot;
             packet[StorageRecordsOffset + 1] = (byte)ClampSlot(halfHearts);
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, StorageTxnOffset, 4);
+            WriteHeartBits(packet, StorageTxnOffset, txn);
             return packet;
         }
 
         public static byte[] BuildDeposit(byte revision, byte slot, byte heartKind, uint txn, uint pickupNetId)
         {
             byte[] packet = new byte[DepositSize];
-            Array.Copy(BitConverter.GetBytes(WireMagic), packet, 4);
+            WriteHeartBits(packet, 0, WireMagic);
             packet[4] = MsgDeposit;
             packet[5] = slot;
             packet[6] = 0;
             packet[7] = revision;
             packet[DepositKindOffset] = heartKind;
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, DepositTxnOffset, 4);
-            Array.Copy(BitConverter.GetBytes(pickupNetId), 0, packet, DepositNetIdOffset, 4);
+            WriteHeartBits(packet, DepositTxnOffset, txn);
+            WriteHeartBits(packet, DepositNetIdOffset, pickupNetId);
             return packet;
         }
 
         public static byte[] BuildWithdraw(byte revision, byte slot, uint txn)
         {
             byte[] packet = new byte[WithdrawSize];
-            Array.Copy(BitConverter.GetBytes(WireMagic), packet, 4);
+            WriteHeartBits(packet, 0, WireMagic);
             packet[4] = MsgWithdraw;
             packet[5] = slot;
             packet[6] = 0;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, WithdrawTxnOffset, 4);
+            WriteHeartBits(packet, WithdrawTxnOffset, txn);
             return packet;
         }
 
