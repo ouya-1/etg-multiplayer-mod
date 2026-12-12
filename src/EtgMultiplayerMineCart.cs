@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
@@ -836,19 +837,39 @@ namespace EtgMultiplayer
         // ------------------------------------------------------------------
         // 客户端：请求
         // ------------------------------------------------------------------
+        // Overlapping fields expose the native byte order used by BitConverter.
+        [StructLayout(LayoutKind.Explicit)]
+        private struct MineCartWord
+        {
+            [FieldOffset(0)] public uint Bits;
+            [FieldOffset(0)] public float Position;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         private byte[] BuildMineCartRequest(byte op, int key, Vector2 cartPosition, Vector2 playerPosition)
         {
             byte[] packet = new byte[MineCartPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            new MineCartWord { Bits = unchecked((uint)Magic) }.Write(packet, 0);
             packet[4] = MsgMineCartRequest;
             packet[5] = mySlot;
             packet[6] = op;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(key), 0, packet, MineCartKeyOffset, 4);
-            Array.Copy(BitConverter.GetBytes(cartPosition.x), 0, packet, MineCartCartPosOffset, 4);
-            Array.Copy(BitConverter.GetBytes(cartPosition.y), 0, packet, MineCartCartPosOffset + 4, 4);
-            Array.Copy(BitConverter.GetBytes(playerPosition.x), 0, packet, MineCartPlayerPosOffset, 4);
-            Array.Copy(BitConverter.GetBytes(playerPosition.y), 0, packet, MineCartPlayerPosOffset + 4, 4);
+            new MineCartWord { Bits = unchecked((uint)key) }.Write(packet, MineCartKeyOffset);
+            new MineCartWord { Position = cartPosition.x }.Write(packet, MineCartCartPosOffset);
+            new MineCartWord { Position = cartPosition.y }.Write(packet, MineCartCartPosOffset + 4);
+            new MineCartWord { Position = playerPosition.x }.Write(packet, MineCartPlayerPosOffset);
+            new MineCartWord { Position = playerPosition.y }.Write(packet, MineCartPlayerPosOffset + 4);
             return packet;
         }
 
@@ -1175,43 +1196,43 @@ namespace EtgMultiplayer
         private byte[] BuildCartStatePacket(int key, List<int> riders, int driver, Vector2 pose, uint stateSeq)
         {
             byte[] packet = new byte[MineCartPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            new MineCartWord { Bits = unchecked((uint)Magic) }.Write(packet, 0);
             packet[4] = MsgMineCartState;
             packet[5] = mySlot;
             packet[6] = MineCartKindState;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(key), 0, packet, MineCartKeyOffset, 4);
-            Array.Copy(BitConverter.GetBytes(pose.x), 0, packet, MineCartCartPosOffset, 4);
-            Array.Copy(BitConverter.GetBytes(pose.y), 0, packet, MineCartCartPosOffset + 4, 4);
+            new MineCartWord { Bits = unchecked((uint)key) }.Write(packet, MineCartKeyOffset);
+            new MineCartWord { Position = pose.x }.Write(packet, MineCartCartPosOffset);
+            new MineCartWord { Position = pose.y }.Write(packet, MineCartCartPosOffset + 4);
             packet[MineCartRiderCountOffset] = (byte)riders.Count;
             packet[MineCartDriverOffset] = (byte)driver;
             for (int i = 0; i < riders.Count && i < MineCartCapacity; i++)
                 packet[MineCartRiderSlotOffset + i] = (byte)riders[i];
             packet[MineCartEmptyModeOffset] = MineCartEmptyModeLegacy;
             packet[MineCartFlagsOffset] = 0;
-            Array.Copy(BitConverter.GetBytes(stateSeq), 0, packet, MineCartStateSeqOffset, 4);
+            new MineCartWord { Bits = stateSeq }.Write(packet, MineCartStateSeqOffset);
             return packet;
         }
 
         private byte[] BuildCartEmptyStatePacket(int key, byte emptyMode, Vector2 pose, uint stateSeq)
         {
             byte[] packet = new byte[MineCartPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            new MineCartWord { Bits = unchecked((uint)Magic) }.Write(packet, 0);
             packet[4] = MsgMineCartState;
             packet[5] = mySlot;
             packet[6] = MineCartKindState;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(key), 0, packet, MineCartKeyOffset, 4);
+            new MineCartWord { Bits = unchecked((uint)key) }.Write(packet, MineCartKeyOffset);
             if (emptyMode == MineCartEmptyModeParked || emptyMode == MineCartEmptyModeWarped)
             {
-                Array.Copy(BitConverter.GetBytes(pose.x), 0, packet, MineCartCartPosOffset, 4);
-                Array.Copy(BitConverter.GetBytes(pose.y), 0, packet, MineCartCartPosOffset + 4, 4);
+                new MineCartWord { Position = pose.x }.Write(packet, MineCartCartPosOffset);
+                new MineCartWord { Position = pose.y }.Write(packet, MineCartCartPosOffset + 4);
             }
             packet[MineCartRiderCountOffset] = 0;
             packet[MineCartDriverOffset] = MineCartNoDriver;
             packet[MineCartEmptyModeOffset] = emptyMode;
             packet[MineCartFlagsOffset] = 0;
-            Array.Copy(BitConverter.GetBytes(stateSeq), 0, packet, MineCartStateSeqOffset, 4);
+            new MineCartWord { Bits = stateSeq }.Write(packet, MineCartStateSeqOffset);
             return packet;
         }
 

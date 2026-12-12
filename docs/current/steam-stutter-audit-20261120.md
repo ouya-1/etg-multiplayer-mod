@@ -197,6 +197,42 @@
 
 新增 `tests/test_coin_commit_hash_alloc.ps1` 对照 `0e123062` 通过（4,100 组哈希完全等价，100,000 次采样）：托管分配由 `25,600,000→4,000,000 B`（-84.4%，每次少 216 B）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。本文件剩余 20 处 `BitConverter.GetBytes`（`SendIncomeAck`/`WriteIncomeJournal`/`baselineIdFrom`/`BuildCoinLedger`），待实机频次采样再排期。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 金币剩余 20 处整数编码直写（#2326）
+
+基线 `273e062c`，C398/wire255 不变。`src/EtgMultiplayerCurrency.cs:1831,1835–1838,1959–1962,2299–2300,3361,3365–3369,3371–3373`（`SendIncomeAck`/`WriteIncomeJournal`/`baselineIdFrom`/`BuildCoinLedger`）全部改用 `StatsBytes` 按原生字节序直写，`BitConverter.GetBytes` 20→0，保留负数 `unchecked((ulong)...)` 位模式与独立缓冲区语义。
+
+新增 `tests/test_coin_remaining_alloc.ps1` 对照 `273e062c` 通过（75 组边界逐字节等价，10,000 批四路径）：`11,200,024→4,800,000 B`（-57.1%，每批少 640 B）；货币全量 5 项回归测试全过。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 挑战友伤线编码直写（#2327）
+
+基线 `273e062c`，C398/wire255 不变。`src/EtgMultiplayerChallengeFriendlyFire.cs:75–139` 线编码改用显式布局值类型按原生字节序直写（最后一字段占 104–107），`BitConverter.GetBytes` 24→0，未触碰 `:838` 碰撞/动画或准入逻辑。
+
+新增 `tests/test_challenge_ff_wire_alloc.ps1` 对照 `273e062c` 通过（50,000 包，覆盖负数/特殊浮点/UTF-8 255/256 截断）：`46,800,000→8,400,000 B`（`936→168 B/包`，-82.1%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### GunSoul 重置线编码直写（#2328）
+
+基线 `273e062c`，C398/wire255 不变。`src/EtgMultiplayerGunSoulResetWire.cs:41–107` 改用显式布局值类型按原生字节序直写 56 字节头与 32 字节步载荷，`BitConverter.GetBytes` 23→0。
+
+新增 `tests/test_gunsoul_reset_wire_alloc.ps1` 对照 `273e062c` 通过（覆盖 0/1/32/33 步、负数、NaN/Inf、截断与越界）：0/1/32 步分配由 `504→120`（-76.2%）、`888→152`（-82.9%）、`12,792→1,144 B/次`（-91.1%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 挑战房线编码直写（#2329）
+
+基线 `273e062c`，C398/wire255 不变。`src/EtgMultiplayerChallengeRoomWire.cs:34–147` 改用显式布局值类型按原生字节序直写事件与快照，`BitConverter.GetBytes` 17→0，保留组+11 留零与上限逻辑。
+
+新增 `tests/test_challenge_room_wire_alloc.ps1` 对照 `273e062c` 通过（15 组对照）：事件 `312→56`（-82.1%）、空快照 `104→40`（-61.5%）、单组空快照 `328→136`（-58.5%）、2/3/2 快照 `968→200`（-79.3%）、4/26/11 快照 `7,472→752 B/次`（-89.9%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 大霰弹枪线编码直写（#2330）
+
+基线 `273e062c`，C398/wire255 不变。`src/EtgMultiplayerBigShotgunWire.cs:21–65` 改用显式布局值类型按原生字节序直写 88 字节包（写入止于 87），`BitConverter.GetBytes` 17→0，保留独立包与 GUID 数组。
+
+新增 `tests/test_big_shotgun_wire_alloc.ps1` 对照 `273e062c` 通过（100,000 包，覆盖边界/负零/NaN/Inf）：`69,600,024→15,200,000 B`（`696→152 B/包`，-78.2%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 矿车线编码直写（#2331）
+
+基线 `273e062c`，C398/wire255 不变。`src/EtgMultiplayerMineCart.cs:840–872,1199–1235` 改用显式布局值类型按原生字节序直写 40 字节包（最大写至 31），`BitConverter.GetBytes` 16→0，保留独立包与玩法逻辑。
+
+新增 `tests/test_minecart_wire_alloc.ps1` 对照 `273e062c` 通过（10,890 组独立包，每类 50,000 次）：请求 `256→64`（-75.0%）、乘员/停泊空车 `224→64`（-71.4%）、旧模式空车 `160→64 B/包`（-60.0%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。
