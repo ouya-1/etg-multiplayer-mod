@@ -1318,8 +1318,15 @@ namespace EtgMultiplayer
 
         public static void WriteSingle(byte[] target, int offset, float value)
         {
-            byte[] bytes = BitConverter.GetBytes(value);
-            Array.Copy(bytes, 0, target, offset, 4);
+            // Keep native byte order and Array.Copy's all-or-nothing argument checks.
+            if (!BitConverter.IsLittleEndian || target == null || offset < 0 || offset > target.Length - 4)
+            {
+                Array.Copy(BitConverter.GetBytes(value), 0, target, offset, 4);
+                return;
+            }
+            FloatBits bits = default(FloatBits);
+            bits.Value = value;
+            WriteUInt32(target, offset, bits.Bits);
         }
 
         public static float ReadSingle(byte[] source, int offset)
