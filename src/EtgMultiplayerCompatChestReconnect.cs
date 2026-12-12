@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Text;
 using Dungeonator;
@@ -164,6 +165,26 @@ namespace EtgMultiplayer
         internal const int Header = 48;
         internal const int MaxKeyBytes = CompatChestReconnectVisualRegistry.MaxKeyBytes;
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct WireWord
+        {
+            [FieldOffset(0)] public int Int;
+            [FieldOffset(0)] public uint UInt;
+            [FieldOffset(0)] public float Float;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         internal static byte[] Build(uint sessionEpoch, int floorGeneration, int roomKey,
             int chestId, uint revision, float x, float y, bool isOpen,
             string key, byte protocolRevision)
@@ -173,22 +194,22 @@ namespace EtgMultiplayer
                 || !CompatChestReconnectVisualRegistry.IsValidKey(key)) return null;
             int keyLen = key.Length;
             byte[] packet = new byte[Header + keyLen];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            new WireWord { UInt = unchecked((uint)WireProtocol.Magic) }.Write(packet, 0);
             packet[4] = 0x7D;
             packet[5] = 0;
             packet[6] = 0;
             packet[7] = protocolRevision;
-            Array.Copy(BitConverter.GetBytes(chestId), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(revision), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(y), 0, packet, 20, 4);
+            new WireWord { Int = chestId }.Write(packet, 8);
+            new WireWord { UInt = revision }.Write(packet, 12);
+            new WireWord { Float = x }.Write(packet, 16);
+            new WireWord { Float = y }.Write(packet, 20);
             packet[24] = StatusSnapshot;
             packet[25] = EnvironmentKind;
             packet[26] = (byte)keyLen;
             packet[27] = isOpen ? FlagOpen : (byte)0;
-            Array.Copy(BitConverter.GetBytes(sessionEpoch), 0, packet, 28, 4);
-            Array.Copy(BitConverter.GetBytes(floorGeneration), 0, packet, 32, 4);
-            Array.Copy(BitConverter.GetBytes(roomKey), 0, packet, 36, 4);
+            new WireWord { UInt = sessionEpoch }.Write(packet, 28);
+            new WireWord { Int = floorGeneration }.Write(packet, 32);
+            new WireWord { Int = roomKey }.Write(packet, 36);
             for (int i = 0; i < keyLen; ++i) packet[Header + i] = (byte)key[i];
             return packet;
         }
