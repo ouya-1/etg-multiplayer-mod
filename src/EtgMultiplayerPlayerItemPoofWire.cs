@@ -16,11 +16,31 @@
 //             | x f32@12 | y f32@16 | z f32@20
 //             | field[24]@24（ASCII 标识符，尾部 NUL 填充）
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
     public static class PlayerItemPoofWire
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [FieldOffset(0)] internal uint U32;
+            [FieldOffset(0)] internal float F32;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            internal void Write4(byte[] data, int offset)
+            {
+                data[offset] = b0;
+                data[offset + 1] = b1;
+                data[offset + 2] = b2;
+                data[offset + 3] = b3;
+            }
+        }
+
         public const byte Message = 0xD8;
         public const int HeaderSize = 8;
         public const int RecordSize = 48;
@@ -72,7 +92,7 @@ namespace EtgMultiplayer
             if (records == null || count <= 0 || count > MaxRecords || start < 0
                 || start > records.Length - count || ownerSlot > MaxOwnerSlot) return null;
             byte[] data = new byte[HeaderSize + RecordSize * count];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, data, 0, 4);
+            new NativeBytes { U32 = WireProtocol.Magic }.Write4(data, 0);
             data[4] = Message;
             data[5] = (byte)count;
             data[6] = ownerSlot;
@@ -82,15 +102,15 @@ namespace EtgMultiplayer
                 Record record = records[start + i];
                 if (!ValidRecord(record)) return null;
                 int at = HeaderSize + i * RecordSize;
-                Array.Copy(BitConverter.GetBytes(record.itemId), 0, data, at, 4);
-                Array.Copy(BitConverter.GetBytes(record.eventSeq), 0, data, at + 4, 4);
+                new NativeBytes { U32 = record.itemId }.Write4(data, at);
+                new NativeBytes { U32 = record.eventSeq }.Write4(data, at + 4);
                 data[at + 8] = (byte)record.field.Length;
                 data[at + 9] = 0;
                 data[at + 10] = 0;
                 data[at + 11] = 0;
-                Array.Copy(BitConverter.GetBytes(record.x), 0, data, at + 12, 4);
-                Array.Copy(BitConverter.GetBytes(record.y), 0, data, at + 16, 4);
-                Array.Copy(BitConverter.GetBytes(record.z), 0, data, at + 20, 4);
+                new NativeBytes { F32 = record.x }.Write4(data, at + 12);
+                new NativeBytes { F32 = record.y }.Write4(data, at + 16);
+                new NativeBytes { F32 = record.z }.Write4(data, at + 20);
                 for (int n = 0; n < record.field.Length; n++)
                     data[at + NameOffset + n] = (byte)record.field[n];
             }

@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
@@ -9,6 +10,32 @@ namespace EtgMultiplayer
 
     internal static class NpcTradeWire
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [FieldOffset(0)] internal uint U32;
+            [FieldOffset(0)] internal int I32;
+            [FieldOffset(0)] internal ushort U16;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            internal void Write2(byte[] data, int offset)
+            {
+                data[offset] = b0;
+                data[offset + 1] = b1;
+            }
+
+            internal void Write4(byte[] data, int offset)
+            {
+                data[offset] = b0;
+                data[offset + 1] = b1;
+                data[offset + 2] = b2;
+                data[offset + 3] = b3;
+            }
+        }
+
         public const byte Request = 0xB3, Reply = 0xB4, Version = 1;
         public const int Header = 64, Chunk = 1100;
 
@@ -64,12 +91,12 @@ namespace EtgMultiplayer
             {
                 int length = Math.Min(Chunk, payload.Length - index * Chunk);
                 byte[] packet = new byte[Header + length];
-                Array.Copy(BitConverter.GetBytes(0x4D475445u), packet, 4);
+                new NativeBytes { U32 = 0x4D475445u }.Write4(packet, 0);
                 packet[4] = type; packet[5] = Version; packet[6] = (byte)command;
                 Array.Copy(id.ToByteArray(), 0, packet, 8, 16);
-                Array.Copy(BitConverter.GetBytes(payload.Length), 0, packet, 24, 4);
-                Array.Copy(BitConverter.GetBytes((ushort)index), 0, packet, 28, 2);
-                Array.Copy(BitConverter.GetBytes((ushort)count), 0, packet, 30, 2);
+                new NativeBytes { I32 = payload.Length }.Write4(packet, 24);
+                new NativeBytes { U16 = (ushort)index }.Write2(packet, 28);
+                new NativeBytes { U16 = (ushort)count }.Write2(packet, 30);
                 Array.Copy(hash, 0, packet, 32, 32);
                 Array.Copy(payload, index * Chunk, packet, Header, length); packets.Add(packet);
             }
