@@ -45,10 +45,18 @@
 
 旧悬浮姿态脚本候选姿态 186/186，整套因旧包长断言失败。分开历史与现行布局后，独立运行其形状探针，历史 49/49、现行 50/50；未重跑整套或旧拥有者总夹具。`%TEMP%/etgm-hover858-54bed3274ea64f9faa116c850a7a7764` 输出所有者检查阻塞清理，未绕过；其余本轮离线 scratch 已清，保留轻量日志。未部署、未实机、未用 WINDOW，N/T 不适用；#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 玩家弹幕发送选批（#2301）
+
+基线 `2d571390`，C398/wire255 不变。`FlushPlayerShotProduction` 每包一趟选首，先判时间和优先级，再查条目与目标身份，保留首条索引，不再调用 `IndexOf`。End 优先，同类同到期时刻保留原遍历顺序。仍逐包重选、从首条循环合批，保留本地采样时刻、中继序号、每目标结果和每轮 12 包预算。中继终值首发成功的目标本轮即可发 End。
+
+`tests/test_player_shot_flush.ps1 -BaselineRevision 2d571390` 抽取两版实际选批及结果处理，身份、时钟、本地编码、模型记账、封包和发送用替身。两版各 173 项通过，含 80 组混合窗口、阻塞重试、回调换代、异常及 0.75/1 秒边界。1,795 条有返回结果的发送记录（收件人、类别、条目顺序、结果）一致，抛异常路径另验。未验证真实租约替换、SDK 或线上包量。
+
+256 条 × 3 个目标的离线窗口，普通帧 12 包，目标身份检查调用 18,924→504；结束 6 包，8,406→1,548。两组预热后调度分配均 0 B。全量 732 源编译 0 错 54 警告；Harmony 契约 381 组 0 错，751 个动态位置未解析。独立静核无阻断。scratch 已清，保留轻量日志。未实机、未部署、未用 WINDOW，N/T 不适用；检查次数不是帧时，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。
-- **01 §3，动画和调度。** 无事件的循环帧也要比较碰撞顶点和中心：友伤用 `shot.visual` 重建碰撞盒，过去决斗读 `WorldCenter`（`ChallengeFriendlyFire.cs:838`、`CoopPastDuel.cs:1278`）。调度可分桶，但中继首发成功会改变同轮后续 End 的发送资格，不能只在轮首算一次（`PlayerShotProduction.cs:640,710,818`）。
+- **01 §3，动画和调度。** 无事件的循环帧也要比较碰撞顶点和中心：友伤用 `shot.visual` 重建碰撞盒，过去决斗读 `WorldCenter`（`ChallengeFriendlyFire.cs:838`、`CoopPastDuel.cs:1278`）。#2301 已减少选首扫描；中继首发成功会改变同轮后续 End 的发送资格，不能只在轮首算一次。
 - **01 §4，逐击确认和特效。** Ack 还需目标 ID 和原请求上下文。Life Orb、拳击星及伤害/击杀回调挂在两层分发入口，逐条回调要在删除 pending 前执行一次（`ActiveEffects.cs:4449`、`PunchoutStars.cs:154`、`MasteryHiddenFloor.cs:5535`）。主机每帧 8 次即时、4 次排队处理，入队不等于落伤，不能按整批提前确认。`0x3C` 按槽位和绑定拒旧序号；终结事件 10 若等 200 ms 重放结束再发，事件 11 已到则 10 被丢弃，即使已关联弹丸 ID 仍不等价（`CompatProjectileImpactVfx.cs:355`、`PlayerShotProduction.cs:417`）。
 - **02 §二，增援限频。** `0xFD` 的 `AudioSequence` 还决定 `0xBF` 音效等待、播放或跳过；新快照中缺对应记录可能直接消费音效。保留音频唤醒、首个匹配快照和终态，验证音效先到与短命特效（`ReinforcementVfx.cs:162,253,275`、`AuthoredAudioPlayback.cs:473`）。
 - **03 §二，延迟建体。** 客机追踪、连锁、近战只选有实体的目标，追踪看的是弹丸所在房间（`PlayerProjectileTargets.cs:156`、原版 `HomingModifier.cs:32`）。宝箱怪死亡还会触发 `OnChestBroken`，可能回血（`MasteryHiddenFloor.cs:5476`、原版 `ChestBrokenItem.cs:21`）。不要在 `enemyStates` 塞空 actor；回放超过 3 秒的旧姿态还可能导致新实体立即被清掉（`Mod.cs:5337,5823`）。先分开长期定义和待建队列，复用已有出生戳、终局补记及 GUID 原型查询。子动画暂存从 397 的 1.5 秒改为 398 的 **4 秒**；槽位表重试及 VFX 仍是 1.5 秒（`EnemyChildAnimator.cs:27`、`EnemyVfx.cs:38`）。

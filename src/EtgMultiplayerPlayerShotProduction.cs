@@ -632,17 +632,21 @@ namespace EtgMultiplayer
                 && Mathf.Abs(frame.scale.y) <= 100f && Mathf.Abs(shot.height) <= 1000f;
         }
 
-        private bool PlayerShotTargetDue(PlayerShotProductionEntry entry, PlayerShotProductionTarget target, bool ending)
+        private bool PlayerShotTargetCurrent(PlayerShotProductionEntry entry, PlayerShotProductionTarget target)
         {
-            if (!PlayerShotProductionEntryCurrent(entry) || !PlayerShotTargetIdentityCurrent(target)
-                || target.peer.recoveryRequired || target.peer.transportRecoveryPending) return false;
-            float now = Time.unscaledTime;
+            return PlayerShotProductionEntryCurrent(entry) && PlayerShotTargetIdentityCurrent(target)
+                && !target.peer.recoveryRequired && !target.peer.transportRecoveryPending;
+        }
+
+        private static bool PlayerShotTargetDue(PlayerShotProductionEntry entry, PlayerShotProductionTarget target,
+            float now, out bool ending)
+        {
             bool pendingRelayBirth = entry.local == null && entry.ended && entry.record != null
                 && (entry.record[9] & PlayerShotTerminalReplay) != 0 && !target.birthSent
                 && now >= entry.observedAt && now - entry.observedAt < PlayerShotQueuedPoseLifetime;
+            ending = entry.ended && !pendingRelayBirth && now >= entry.replayUntil;
             if (ending)
-                return entry.ended && !pendingRelayBirth && now >= entry.replayUntil && now >= target.nextEndAt
-                    && (!target.endSent || now - target.firstEndAt < PlayerShotEndRepeatWindow);
+                return now >= target.nextEndAt && (!target.endSent || now - target.firstEndAt < PlayerShotEndRepeatWindow);
             if (entry.local == null && entry.ended)
                 return pendingRelayBirth && now >= target.nextFrameAt;
             if (!entry.ended && entry.modelLinear)
@@ -699,7 +703,6 @@ namespace EtgMultiplayer
 
         private void FlushPlayerShotProduction(List<PlayerShotProductionEntry> window)
         {
-            int budget = PlayerShotSendBudget;
             // Each recipient still gets its own header/sequence, admission and send outcome.
             // Reuse only the encoded body of an identical fan-out batch in this flush.
             byte[] batchBuffer = playerShotBatchBuffer, previousFull = playerShotPreviousBatchBuffer;
@@ -707,29 +710,35 @@ namespace EtgMultiplayer
             List<PlayerShotProductionEntry> batch = playerShotBatchScratch;
             List<PlayerShotProductionTarget> targets = playerShotTargetScratch;
             uint[] versions = playerShotVersionScratch;
-            for (int pass = 0; pass < PlayerShotSendBudget && budget > 0; pass++)
+            for (int pass = 0; pass < PlayerShotSendBudget; pass++)
             {
-                PlayerShotProductionEntry first = null;
+                int firstIndex = -1;
                 PlayerShotProductionTarget recipient = null;
-                bool ending = true;
-                for (int kind = 0; kind < 2 && first == null; kind++)
+                bool ending = false;
+                float earliest = float.PositiveInfinity;
+                float selectionTime = Time.unscaledTime;
+                for (int index = 0; index < window.Count; index++)
                 {
-                    ending = kind == 0;
-                    float earliest = float.PositiveInfinity;
-                    foreach (PlayerShotProductionEntry entry in window)
+                    PlayerShotProductionEntry entry = window[index];
+                    if (ending && !entry.ended) continue;
+                    foreach (PlayerShotProductionTarget target in entry.targets)
                     {
-                        foreach (PlayerShotProductionTarget target in entry.targets)
-                        {
-                            float due = ending ? target.nextEndAt : target.nextFrameAt;
-                            if (PlayerShotTargetDue(entry, target, ending) && due < earliest)
-                            { first = entry; recipient = target; earliest = due; }
-                        }
+                        bool targetEnding;
+                        if (!PlayerShotTargetDue(entry, target, selectionTime, out targetEnding) || (ending && !targetEnding)) continue;
+                        float due = targetEnding ? target.nextEndAt : target.nextFrameAt;
+                        if (targetEnding == ending && due >= earliest) continue;
+                        if (!PlayerShotTargetCurrent(entry, target)) continue;
+                        firstIndex = index;
+                        recipient = target;
+                        ending = targetEnding;
+                        earliest = due;
                     }
+                    if (ending && earliest == 0f) break;
                 }
-                if (first == null) break;
+                if (firstIndex < 0) break;
+                PlayerShotProductionEntry first = window[firstIndex];
                 batch.Clear();
                 targets.Clear();
-                int firstIndex = window.IndexOf(first);
                 for (int candidate = 0; candidate < window.Count; candidate++)
                 {
                     PlayerShotProductionEntry entry = window[(firstIndex + candidate) % window.Count];
@@ -740,8 +749,15 @@ namespace EtgMultiplayer
                         // #246：本地条目按源采样时刻同包（跨帧积压拆多包）；中继条目已由同 sequence 隐含同批。
                         || (!ending && entry.local != null && entry.sampleMillis != first.sampleMillis)) continue;
                     foreach (PlayerShotProductionTarget target in entry.targets)
-                        if (SamePlayerShotTarget(target, recipient) && PlayerShotTargetDue(entry, target, ending))
-                        { versions[batch.Count] = entry.version; batch.Add(entry); targets.Add(target); break; }
+                    {
+                        bool targetEnding;
+                        if (!SamePlayerShotTarget(target, recipient) || !PlayerShotTargetDue(entry, target, selectionTime, out targetEnding)
+                            || targetEnding != ending || !PlayerShotTargetCurrent(entry, target)) continue;
+                        versions[batch.Count] = entry.version;
+                        batch.Add(entry);
+                        targets.Add(target);
+                        break;
+                    }
                     if (batch.Count >= (ending ? 240 : 20)) break;
                 }
                 long encodeStart = PlayerShotModel.Diag ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
@@ -783,7 +799,6 @@ namespace EtgMultiplayer
                 try
                 {
                     if (encodeStart != 0L) playerShotModelEncodeTicks += System.Diagnostics.Stopwatch.GetTimestamp() - encodeStart;
-                    budget--;
                     now = Time.unscaledTime;
                     for (int i = 0; i < targets.Count; i++)
                         if (ending) targets[i].nextEndAt = now + ProjectileSnapshotInterval;
