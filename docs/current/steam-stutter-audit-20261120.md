@@ -389,6 +389,18 @@
 
 新增 `tests/test_wave4_w{1..6}_wire_alloc.ps1` 全通过，协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错，`dots/dot` 6 路独立复核全部 PASS（128.36s）。至此 **方案 A（#2350–#2353）4 波收官**：累计清零 93 个生产文件共 500 处 `BitConverter.GetBytes`；全仓仅余 7 个白名单文件共 21 处（`CompanionsWire` 8 `ForTest`、`PlayerShotLease` 5 / `PlayerShots` 4 `AllocA1Pilot` 对照、`DeathStreamWire:112` 1 测试夹具、`GoopWire:1324` 1 大端/非法参数回退、`Protocol:891` 1 静态构造指纹、`Stats` 1 `ForTest`）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 弹幕优化三案剩余零协议破坏项第 1 波（#2354）
+
+基线 `69eb3559`，C398/wire255 不变。6 路并发落地 01/02/03 文档剩余 6 项零协议破坏优化：
+- G1（`0xFD` `ReinforcementVfx`）：新增通道内 20Hz（50ms）稳态活跃限频（音频唤醒/集合顺序/离散态/变换与缩放/TimeScale/终态即时透传，不改共享 `IdleBroadcastCadence`），复用 `Snapshot` 与 `Record[]` 并新增 count-aware 编码；`tests/test_plan_w1_g1_reinforcement_vfx.ps1` 29/29 通过，60 帧发送 `60→4`，预热快照准备分配 `7,680→0 B`。
+- G2（`0xBF` `AuthoredAudioDelivery`）：新增 `AuthoredAudioDeliveryInbox.ReceiveOwnedSequence`，对已核实独占数组的主客机收件入口跳过冗余 `Clone()`（保留 `Receive`/`ReceiveSequence`/`TryPeek` 防御语义）；`tests/test_plan_w1_g2_authored_audio_inbox.ps1` 46,353/46,353 通过，10,000 包（92B）收包+退休分配 `4,555,448→3,350,320 B`（省 `1,205,128 B` / `120.51 B/包`）。
+- G3（`WrapPoseForOrigin` 逐点审计）：`EtgMultiplayerWorld.cs` 新增租借归还即时发包辅助，将 16 个文件共 17 处同步发包改用 `RentForSend`/`ReturnAfterSend`（保留 `PlayerRageFace` 跨帧包）；`tests/test_plan_w1_g3_wrap_pose_origin.ps1` 8/8 通过，10,000 次 64B 发送 `1,280,000→0 B`。
+- G4（`03 §四` `PostAuthoredAudio`）：`ETGM_AUDIO_FAST` 改为启动期静态缓存（启动期生效），补齐客机隔离早退路径 `aaHookTicks`/`aaHookCalls` 统计，保留重复 actor 冲突拒判；`tests/test_plan_w1_g4_audio_hook_hotpath.ps1` 9/9 通过，100,000 次环境读取 `100,000→0`。
+- G5（`03 §三` 跨层缓存清理）：换层/会话 `ClearEnemies()` 联动清理 `sleepingGunslingCacheDungeon`、`gunslingNpcCacheDungeon`、`enemyPrefabsByGuid`、`advancedDragunPrefabResolved`、`enemyTemplateCache`；`tests/test_plan_w1_g5_crossfloor_cache_cleanup.ps1` 5/5 通过。
+- G6（`0x35` 分页复用 + `0x3C` 构包 scratch）：`VitalsEquipmentWire` 按槽复用精确校验后的 ASCII 分页对象，`CompatProjectileImpactVfx` 复用重入安全 48B 构包 scratch 并接入同步中继；`tests/test_plan_w1_g6_vitals_impact_alloc.ps1` 15/15 通过，万次分页 `1,360,000→0 B`、冲击构包 `720,000→0 B`。
+
+协议同步 9/9、`test_state_hot_paths.ps1` 全通过、全量编译 0 错、Harmony 契约 381 组 0 错。`dots/dot` 独立复核 R2/R3/R4/R5/R6 PASS，R1 初审补齐变换字段比较后已核实 `AudioSequence` 即唯一单调源 ID。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。

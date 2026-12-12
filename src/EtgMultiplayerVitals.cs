@@ -419,7 +419,7 @@ namespace EtgMultiplayer
             float ghostSpeed = BitConverter.ToSingle(packet, 16 + VitalsRecordSize);
             if (!IsFinite(anchor.x) || !IsFinite(anchor.y) || anchor.sqrMagnitude > 10000000f) return;
             if (!IsFinite(ghostSpeed) || ghostSpeed < 0f) return;
-            PlayerVitals incoming = ReadVitalsNetworkRecord(packet, 8);
+            PlayerVitals incoming = ReadVitalsNetworkRecord(packet, 8, slot);
             if (incoming == null) return;
             AssembleVitalsEquipment(slot, incoming);
             PlayerVitals previous;
@@ -617,10 +617,12 @@ namespace EtgMultiplayer
                 : CardItemsText(RecoveryInventoryItems(inventory));
         }
 
-        private static PlayerVitals ReadVitalsNetworkRecord(byte[] packet, int offset, PlayerVitals reuse = null)
+        private PlayerVitals ReadVitalsNetworkRecord(byte[] packet, int offset, int slot, PlayerVitals reuse = null)
         {
             if (packet == null || offset < 0 || offset + VitalsRecordSize > packet.Length) return null;
-            VitalsEquipmentWire.Page page = VitalsEquipmentWire.Read(packet, offset + VitalsCoreSize);
+            VitalsEquipmentWire.Assembly cache;
+            vitalsEquipment.TryGetValue(slot, out cache);
+            VitalsEquipmentWire.Page page = VitalsEquipmentWire.Read(packet, offset + VitalsCoreSize, VitalsEquipmentWire.Size, cache);
             if (page == null) return null;
             PlayerVitals vitals = ReadVitalsCore(packet, offset, "", reuse);
             if (vitals == null) return null;
@@ -868,7 +870,7 @@ namespace EtgMultiplayer
                 if (slot > MaxPeers || (seenSlots & (1 << slot)) != 0) return;
                 PlayerVitals scratch;
                 incoming.TryGetValue(slot, out scratch);
-                PlayerVitals vitals = ReadVitalsNetworkRecord(packet, offset, scratch);
+                PlayerVitals vitals = ReadVitalsNetworkRecord(packet, offset, slot, scratch);
                 if (vitals == null) return;
                 seenSlots |= 1 << slot;
                 incoming[slot] = vitals;
