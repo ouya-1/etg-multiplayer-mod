@@ -147,7 +147,7 @@ namespace EtgMultiplayer
         // 0.392.13 = #2244（PR #2245 彻底关闭联机复活宝箱，队友倒地后统一由长按救援、击杀 Boss 复活与切层复活承担，不再把普通宝箱变成复活宝箱），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件与 test_version_badge 验证。
         // 0.392.14 = 三轮静态+实机对抗审查确认的 25 项深层缺陷修复（11 项 P1 + 14 项 P2：闪烁消弹/吊灯机关/主机幽灵态切层门控/未握手包静默丢弃/Steam 主机离房与重连守卫/拾取回退清理/复活协程恢复/钻头房断连释放/诅咒版本单调递增/英雄献祭暂停守卫/迷你锁与原版锁同步/老鼠光束多目标与怪物穿墙视线/盾徽传送幽灵拦截/影分身与幽灵清理/高频热路径零分配与缓存加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线套件与隔离实机 EtG.exe 12/12 PASS 验证。
         // 0.392.15 = #2246（PR #2247 恢复房主权威资源鼠偷取、资源鼠戒指团队每层 1 次换货与客机动画/纸条同步）+ #2248（PR #2249 客机同步累加被老鼠偷取次数以支持前 5 张老鼠纸条解锁）+ #2250（PR #2251 修复客机嘲讽纸条预制体提取导致纸条不落地），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线线协议与版本徽章单测、以及双端隔离实机验证（S1+S2+S3 100% PASS）。
-        public const string PluginVersion = "0.397.0";
+        public const string PluginVersion = "0.398.0";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -2448,37 +2448,57 @@ namespace EtgMultiplayer
             // 所以这里按固定间隔找一次；找到就接管那几个 label 的读数。
             TickDeathSummary(dt);
             ProfileCombatMark(CombatProfilePart.DeathSummary);
-            TickProjectileSync(dt);
-            UpdateProjectileReflectionLeasePrefetch();
-            TickProjectileReflectionTransport();
+            try
+            {
+                TickProjectileSync(dt);
+                UpdateProjectileReflectionLeasePrefetch();
+                TickProjectileReflectionTransport();
+            }
+            catch (Exception ex) { LogUpdatePhaseException("CombatProjectiles", ex); }
             ProfileCombatMark(CombatProfilePart.Projectiles);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
-            TickPlayerShots(dt);
-            TickBigShotgunPresentation();
-            TickInstantSlow();
-            TickPlayerImpactAudio(dt);
-            TickPlayerBurnBurst();
-            TickPlayerItemPoof();
-            TickCompatAttachedVfx();
-            TickCompatWorldPointVfx();
-            TickKickableKickAudio();
-            TickCatalogRequests(dt);
+            try
+            {
+                TickPlayerShots(dt);
+                TickBigShotgunPresentation();
+                TickInstantSlow();
+                TickPlayerImpactAudio(dt);
+                TickPlayerBurnBurst();
+                TickPlayerItemPoof();
+                TickCompatAttachedVfx();
+                TickCompatWorldPointVfx();
+                TickKickableKickAudio();
+                TickCatalogRequests(dt);
+            }
+            catch (Exception ex) { LogUpdatePhaseException("CombatPlayerShots", ex); }
             ProfileCombatMark(CombatProfilePart.PlayerShots);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             workGovernor.Enter(FrameWorkGovernor.PhaseMesh, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
-            TickPlayerMeshes(dt);
-            // #643：玩家围巾的持续飘动网格（与玩家网格同拍；采集本机原生那一份并上行/广播）。
-            TickScarfMesh();
+            try
+            {
+                TickPlayerMeshes(dt);
+                // #643：玩家围巾的持续飘动网格（与玩家网格同拍；采集本机原生那一份并上行/广播）。
+                TickScarfMesh();
+            }
+            catch (Exception ex) { LogUpdatePhaseException("CombatPlayerMeshes", ex); }
             ProfileCombatMark(CombatProfilePart.PlayerMeshes);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
-            TickRocketSync(dt);
-            ProfileCombatMark(CombatProfilePart.Rockets);
-            TickCameraZoomBaseline();
-            TickPersonalPauseCompat();
-            TickCoopUiRestore();
-            TickBossSync(dt);
+            try
+            {
+                TickRocketSync(dt);
+                ProfileCombatMark(CombatProfilePart.Rockets);
+                TickCameraZoomBaseline();
+                TickPersonalPauseCompat();
+                TickCoopUiRestore();
+            }
+            catch (Exception ex) { LogUpdatePhaseException("CombatRocketsCompat", ex); }
+            try
+            {
+                TickBossSync(dt);
+            }
+            catch (Exception ex) { LogUpdatePhaseException("BossSync", ex); }
             TickBossDialogue();
             TickBossMusic();
             TickBossActorVisuals(dt);
@@ -4262,6 +4282,33 @@ namespace EtgMultiplayer
         private RoomHandler enemyDummiesRoom;
         private List<RoomHandler> enemyDummiesRooms;
         private bool canCreateEnemyDummiesThisFrame;
+
+        private readonly Dictionary<string, float> updatePhaseExcLastLog = new Dictionary<string, float>();
+        private readonly Dictionary<string, int> updatePhaseExcCounts = new Dictionary<string, int>();
+
+        internal void LogUpdatePhaseException(string phase, Exception ex)
+        {
+            if (ex == null) return;
+            string key = string.IsNullOrEmpty(phase) ? "unknown" : phase;
+            int count;
+            updatePhaseExcCounts.TryGetValue(key, out count);
+            count++;
+            updatePhaseExcCounts[key] = count;
+            float now = Time.unscaledTime;
+            float lastAt;
+            if (updatePhaseExcLastLog.TryGetValue(key, out lastAt) && now - lastAt < 5f) return;
+            updatePhaseExcLastLog[key] = now;
+            string stack = ex.StackTrace ?? "";
+            int nl = stack.IndexOf('\n');
+            if (nl >= 0)
+            {
+                int nl2 = stack.IndexOf('\n', nl + 1);
+                if (nl2 >= 0) stack = stack.Substring(0, nl2).Replace("\r", "").Replace("\n", " | ");
+                else stack = stack.Replace("\r", "").Replace("\n", " | ");
+            }
+            LogBoth("UPDATE-EXC phase=" + key + " count=" + count + " type=" + ex.GetType().Name
+                + " msg=" + (ex.Message ?? "") + " at=" + stack);
+        }
 
         private bool CanCreateEnemyDummies()
         {

@@ -194,7 +194,13 @@ namespace EtgMultiplayer
 
         public static void ApplyMaterial(Material target, PastSceneWire.MaterialState state, Func<string, Texture> resolve)
         {
-            target.shaderKeywords = state.Keywords;
+            if (state.Keywords != null && state.Keywords.Length > 0)
+                target.shaderKeywords = state.Keywords;
+            else
+            {
+                string[] existing = target.shaderKeywords;
+                if (existing != null && existing.Length > 0) target.shaderKeywords = state.Keywords;
+            }
             if (state.Texture != "") target.mainTexture = resolve(state.Texture);
             foreach (PastSceneWire.Property property in state.Properties)
             {
@@ -223,6 +229,12 @@ namespace EtgMultiplayer
         private readonly Func<string, Texture> resolve;
         private Material[] materials = new Material[0];
         private string[] shaders = new string[0];
+        private readonly List<Vector3> scratchVertices = new List<Vector3>();
+        private readonly List<Vector2> scratchUv = new List<Vector2>();
+        private readonly List<Vector2> scratchUv2 = new List<Vector2>();
+        private readonly List<Color32> scratchColors = new List<Color32>();
+        private readonly List<Vector3> scratchNormals = new List<Vector3>();
+        private ParticleSystem.Particle[] scratchParticles = new ParticleSystem.Particle[0];
         private static readonly SceneAssetCache<string, Shader> pastSceneShaders = new SceneAssetCache<string, Shader>();
         // #619：`ShaderCache.Acquire` 返回 `Shader.Find(name)`，找不到就是 null，
         // `new Material(null)` 不抛但材质是坏的，此后每帧 `ApplyMaterial` 都 NRE
@@ -256,18 +268,59 @@ namespace EtgMultiplayer
         // 建出来的材质缺 shader，Unity 画成洋红（用户截图 2026-11-08）。
         // 这里在 `Shader.Find` 失败后到全量已加载资源里按名字捞一次——已加载但未被
         // `Shader.Find` 索引到的情况能救回来；确实没加载的仍然返回 null，行为不变。
+        internal static string[] FallbackShadersFor(string name)
+        {
+            if (name == "Particles/Multiply")
+                return new string[] { "Mobile/Particles/Multiply", "Legacy Shaders/Particles/Multiply", "Particles/Multiply (Double)" };
+            if (name == "Mobile/Particles/Multiply")
+                return new string[] { "Particles/Multiply", "Legacy Shaders/Particles/Multiply", "Particles/Multiply (Double)" };
+            return null;
+        }
+
+        private static Shader FindExactLoadedShader(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            Shader shader = ShaderCache.Acquire(name);
+            if (shader == null)
+                foreach (Shader candidate in Resources.FindObjectsOfTypeAll<Shader>())
+                    if (candidate != null && candidate.name == name) { shader = candidate; break; }
+            return shader;
+        }
+
         internal static Shader FindLoadedShader(string name)
         {
             if (string.IsNullOrEmpty(name)) return null;
             float now = Time.unscaledTime;
             Shader shader;
-            if (pastSceneShaders.TryGet(name, now, out shader)) return shader;
-            shader = ShaderCache.Acquire(name);
-            if (shader == null)
-                foreach (Shader candidate in Resources.FindObjectsOfTypeAll<Shader>())
-                    if (candidate != null && candidate.name == name) { shader = candidate; break; }
-            pastSceneShaders.Record(name, shader, now);
-            return shader;
+            if (pastSceneShaders.TryGet(name, now, out shader))
+            {
+                if (shader != null) return shader;
+            }
+            else
+            {
+                shader = FindExactLoadedShader(name);
+                pastSceneShaders.Record(name, shader, now);
+                if (shader != null) return shader;
+            }
+            // Exact shader is not loaded yet; try blend-compatible Multiply fallbacks
+            // without poisoning pastSceneShaders[name] so a late-loaded exact shader still wins.
+            string[] fallbacks = FallbackShadersFor(name);
+            if (fallbacks != null)
+            {
+                for (int i = 0; i < fallbacks.Length; i++)
+                {
+                    string fb = fallbacks[i];
+                    if (fb == name) continue;
+                    Shader fbShader;
+                    if (!pastSceneShaders.TryGet(fb, now, out fbShader))
+                    {
+                        fbShader = FindExactLoadedShader(fb);
+                        pastSceneShaders.Record(fb, fbShader, now);
+                    }
+                    if (fbShader != null) return fbShader;
+                }
+            }
+            return null;
         }
 
         internal static void ClearShaderCache()
@@ -331,6 +384,7 @@ namespace EtgMultiplayer
             else
             {
                 mesh = new Mesh();
+                mesh.MarkDynamic();
                 root.AddComponent<MeshFilter>().sharedMesh = mesh;
                 renderer = root.AddComponent<MeshRenderer>();
             }
@@ -370,39 +424,48 @@ namespace EtgMultiplayer
                 int count = frame.Vertices.Length / 10;
                 var main = system.main; main.maxParticles = Math.Max(1, count);
                 main.scalingMode = ParticleSystemScalingMode.Shape;
-                ParticleSystem.Particle[] particles = new ParticleSystem.Particle[count];
+                if (scratchParticles.Length < count)
+                    scratchParticles = new ParticleSystem.Particle[Math.Max(count, scratchParticles.Length * 2)];
                 for (int index = 0; index < count; index++)
                 {
                     int offset = index * 10;
-                    particles[index] = new ParticleSystem.Particle { position = new Vector3(frame.Vertices[offset],
+                    scratchParticles[index] = new ParticleSystem.Particle { position = new Vector3(frame.Vertices[offset],
                         frame.Vertices[offset + 1], frame.Vertices[offset + 2]), startSize = frame.Vertices[offset + 3],
                         rotation = frame.Vertices[offset + 4], startLifetime = frame.Vertices[offset + 5],
                         remainingLifetime = frame.Vertices[offset + 6], randomSeed = (uint)frame.Vertices[offset + 7]
                             | ((uint)frame.Vertices[offset + 8] << 16), startColor = new Color32(frame.Colors[index * 4],
                             frame.Colors[index * 4 + 1], frame.Colors[index * 4 + 2], frame.Colors[index * 4 + 3]) };
                 }
-                system.SetParticles(particles, count);
+                system.SetParticles(scratchParticles, count);
                 system.Pause(false);
             }
             else
             {
                 int count = frame.Vertices.Length / 3;
-                Vector3[] vertices = new Vector3[count];
-                Vector2[] uv = new Vector2[count];
-                Vector2[] uv2 = new Vector2[frame.Uv2.Length / 2];
-                Color32[] colors = new Color32[frame.Colors.Length / 4];
-                Vector3[] normals = new Vector3[frame.Normals.Length / 3];
+                int uv2Count = frame.Uv2.Length / 2;
+                int colorCount = frame.Colors.Length / 4;
+                int normalCount = frame.Normals.Length / 3;
+                scratchVertices.Clear();
+                scratchUv.Clear();
+                scratchUv2.Clear();
+                scratchColors.Clear();
+                scratchNormals.Clear();
                 for (int index = 0; index < count; index++)
                 {
-                    vertices[index] = new Vector3(frame.Vertices[index * 3], frame.Vertices[index * 3 + 1], frame.Vertices[index * 3 + 2]);
-                    uv[index] = new Vector2(frame.Uv[index * 2], frame.Uv[index * 2 + 1]);
+                    scratchVertices.Add(new Vector3(frame.Vertices[index * 3], frame.Vertices[index * 3 + 1], frame.Vertices[index * 3 + 2]));
+                    scratchUv.Add(new Vector2(frame.Uv[index * 2], frame.Uv[index * 2 + 1]));
                 }
-                for (int index = 0; index < colors.Length; index++) colors[index] = new Color32(frame.Colors[index * 4],
-                    frame.Colors[index * 4 + 1], frame.Colors[index * 4 + 2], frame.Colors[index * 4 + 3]);
-                for (int index = 0; index < normals.Length; index++) normals[index] = new Vector3(frame.Normals[index * 3],
-                    frame.Normals[index * 3 + 1], frame.Normals[index * 3 + 2]);
-                for (int index = 0; index < uv2.Length; index++) uv2[index] = new Vector2(frame.Uv2[index * 2], frame.Uv2[index * 2 + 1]);
-                mesh.Clear(); mesh.vertices = vertices; mesh.uv = uv; mesh.uv2 = uv2; mesh.colors32 = colors; mesh.normals = normals;
+                for (int index = 0; index < colorCount; index++) scratchColors.Add(new Color32(frame.Colors[index * 4],
+                    frame.Colors[index * 4 + 1], frame.Colors[index * 4 + 2], frame.Colors[index * 4 + 3]));
+                for (int index = 0; index < normalCount; index++) scratchNormals.Add(new Vector3(frame.Normals[index * 3],
+                    frame.Normals[index * 3 + 1], frame.Normals[index * 3 + 2]));
+                for (int index = 0; index < uv2Count; index++) scratchUv2.Add(new Vector2(frame.Uv2[index * 2], frame.Uv2[index * 2 + 1]));
+                mesh.Clear(false);
+                mesh.SetVertices(scratchVertices);
+                mesh.SetUVs(0, scratchUv);
+                if (uv2Count > 0) mesh.SetUVs(1, scratchUv2);
+                if (colorCount > 0) mesh.SetColors(scratchColors);
+                if (normalCount > 0) mesh.SetNormals(scratchNormals);
                 mesh.subMeshCount = frame.Triangles.Length;
                 for (int submesh = 0; submesh < frame.Triangles.Length; submesh++) mesh.SetTriangles(frame.Triangles[submesh], submesh, false);
                 mesh.RecalculateBounds();

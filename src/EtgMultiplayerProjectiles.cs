@@ -725,7 +725,7 @@ namespace EtgMultiplayer
         public static void ProjectileTrapFirePrefix(out bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            __state = plugin != null && plugin.sessionStarted && plugin.hosting && !plugin.IsClient;
+            __state = plugin != null && plugin.sessionStarted && (plugin.hosting || plugin.IsClient);
             if (!__state) return;
             plugin.trapModuleShotDepth++;
             plugin.trapModuleShotFrame = Time.frameCount;
@@ -775,9 +775,33 @@ namespace EtgMultiplayer
                 trapModuleShotHashes.Clear();
                 return;
             }
-            if (!sessionStarted || !hosting || IsClient) return;
+            if (!sessionStarted) return;
             Projectile projectile = created.GetComponent<Projectile>();
             if (projectile == null) return;
+            if (IsClient)
+            {
+                // #2293: 主机侧现已为远端客机唤醒 ProjectileTrapController 并广播模块弹，
+                // 客机侧须与 HandleTrapBankProjectile 对齐走 fail-open 抑制，防止双份不同步弹幕。
+                bool authorityOpen = Time.unscaledTime - trapAuthoritySeenAt <= TrapAuthorityWindowSeconds;
+                uint localHash = TrapBulletResourceHash(prefab);
+                bool resolvable = localHash != 0u && LookupTrapBulletPrefab(localHash) != null;
+                if (!resolvable && localHash != 0u && EnsureTrapBulletIndex())
+                    resolvable = LookupTrapBulletPrefab(localHash) != null;
+                if (!TrapSuppressionAllowed(authorityOpen, resolvable))
+                {
+                    if (authorityOpen) clientTrapSuppressSkipped++;
+                    return;
+                }
+                clientTrapSuppressed++;
+                if (projectile.specRigidbody != null) projectile.specRigidbody.enabled = false;
+                UnityEngine.Object.Destroy(created);
+                TrapAuthorityLog("client-suppress", "ProjectileTrap module shot suppressed on this end ("
+                    + prefab.name + "): the host owns this bullet, suppress=" + clientTrapSuppressed
+                    + " replicaTotal=" + clientTrapReplicas + " skip=" + clientTrapSuppressSkipped
+                    + " hash=" + localHash);
+                return;
+            }
+            if (!hosting) return;
             // 内容指纹取 SpawnProjectile 的 prefab 实参：spawn 出的 clone 名带 "(Clone)"，
             // 与客户端索引里的 prefab 名不一致（TrapBulletResourceHash 吃 prefab.name）。
             uint hash = TrapBulletResourceHash(prefab);
@@ -1582,6 +1606,7 @@ namespace EtgMultiplayer
                 state.hostPaused = true;
                 state.hostResumeAt = 0f;
                 state.hostAnchorTime += now - state.hostLastReadTime;
+                state.hostLastReadPos = (Vector2)state.position;
                 state.hostLastReadTime = now;
                 return now >= state.hostKeepaliveAt;
             }
@@ -1664,10 +1689,41 @@ namespace EtgMultiplayer
         private void ReadHostProjectile(NetworkProjectile state)
         {
             Projectile projectile = state.projectile;
-            state.position = projectile.transform.position;
-            state.velocity = projectile.specRigidbody != null ? projectile.specRigidbody.Velocity : Vector2.zero;
-            state.velocity *= BraveTime.DeltaTime > 0f ? Time.timeScale : 0f;
-            state.damage = projectile.baseData.damage;
+            Vector3 currentPos = projectile.transform.position;
+            Vector2 rawVelocity = projectile.specRigidbody != null ? projectile.specRigidbody.Velocity : Vector2.zero;
+            // ManualControl bullets (e.g. BossFinalMarineBelch1.SnakeBullet) move by directly writing transform.position
+            // while leaving specRigidbody.Velocity == Vector2.zero; synthesize velocity from position delta so clients
+            // interpolate smoothly instead of stalling at zero velocity.
+            bool synthesizedWallVelocity = false;
+            Vector2 synthesizedVelocity = Vector2.zero;
+            if (rawVelocity.sqrMagnitude < 0.0001f && state.hostLastReadTime > 0f
+                && BraveTime.DeltaTime > 0f && !state.hostPaused)
+            {
+                float readDt = Time.unscaledTime - state.hostLastReadTime;
+                if (readDt > 0.001f && readDt < 0.25f)
+                {
+                    Vector2 delta = new Vector2(currentPos.x - state.hostLastReadPos.x, currentPos.y - state.hostLastReadPos.y);
+                    float deltaSqr = delta.sqrMagnitude;
+                    // Ignore tiny jitter (<0.01u) and teleport jumps (>5u in a single sample window).
+                    if (deltaSqr > 0.0001f && deltaSqr <= 25f)
+                    {
+                        synthesizedVelocity = delta / readDt;
+                        float maxSpeed = projectile.baseData != null && projectile.baseData.speed > 0f
+                            ? Mathf.Max(projectile.baseData.speed * 2.5f, 40f)
+                            : 60f;
+                        if (synthesizedVelocity.sqrMagnitude > maxSpeed * maxSpeed)
+                            synthesizedVelocity = synthesizedVelocity.normalized * maxSpeed;
+                        synthesizedWallVelocity = true;
+                    }
+                }
+            }
+            state.position = currentPos;
+            // delta / readDt uses wall-clock unscaledTime so it is already scaled by Time.timeScale;
+            // do not multiply by Time.timeScale a second time.
+            state.velocity = synthesizedWallVelocity
+                ? synthesizedVelocity
+                : rawVelocity * (BraveTime.DeltaTime > 0f ? Time.timeScale : 0f);
+            state.damage = projectile.baseData != null ? projectile.baseData.damage : 0.5f;
             state.damageTypes = projectile.damageTypes;
             state.angle = projectile.transform.eulerAngles.z;
             state.flags = (byte)((projectile.IsBlackBullet ? 1 : 0) | (projectile.collidesWithPlayer ? 2 : 0)

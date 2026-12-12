@@ -165,18 +165,24 @@ namespace EtgMultiplayer
         {
             if (manager.PlayerIsNearRoom(room)) return true;
             EtgMultiplayerPlugin plugin = Instance;
-            bool trackedTimer = trap != null && !(trap is ProjectileTrapController)
+            bool isProjectileTrap = trap is ProjectileTrapController;
+            bool trackedTimer = trap != null && !isProjectileTrap
                 && trap.triggerMethod == BasicTrapController.TriggerMethod.Timer;
             if (plugin == null || !plugin.sessionStarted || trap == null) return false;
             if (plugin.IsClient)
                 return trackedTimer && trap.m_state != BasicTrapController.State.Ready
                     && !plugin.challengeFlameTraps.ContainsKey(trap);
-            if (!plugin.challengeFlameTraps.ContainsKey(trap) && !trackedTimer)
+            // #2293: 主机侧 ProjectileTrapController（含 Rotating Fire 等投射机关）也需感知远端客机在房/邻房，
+            // 否则主机不在附近时计时器不推进、TriggerTrap 不触发导致机关哑火。
+            if (!plugin.challengeFlameTraps.ContainsKey(trap) && !trackedTimer && !isProjectileTrap)
                 return false;
+            if (room == null) return false;
             foreach (Peer peer in plugin.remotePlayers.Values)
             {
                 RoomHandler occupied = plugin.ResolveRemoteRoom(peer);
-                if (occupied == room || occupied != null && occupied.connectedRooms.Contains(room)) return true;
+                if (occupied != null && (occupied == room
+                    || (occupied.connectedRooms != null && occupied.connectedRooms.Contains(room))))
+                    return true;
             }
             return false;
         }

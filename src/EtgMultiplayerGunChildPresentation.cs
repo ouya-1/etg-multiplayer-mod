@@ -732,7 +732,7 @@ namespace EtgMultiplayer
                 scratchGunChildSlots.Add(pair.Key);
             for (int i = 0; i < scratchGunChildSlots.Count; i++)
                 RetireRemoteGunChildPresentation(scratchGunChildSlots[i]);
-            LogBoth("REMOTE-GUN-CHILD retire-all " + reason);
+            if (verboseLogs) LogBoth("REMOTE-GUN-CHILD retire-all " + reason);
         }
 
         // Inactive stage -> clone -> strip non-render components -> authored local pose copied to
@@ -835,7 +835,7 @@ namespace EtgMultiplayer
 
         private void LogRemoteGunChild(RemoteGunChildPresentation record, string reason)
         {
-            if (record == null) return;
+            if (record == null || !verboseLogs) return;
             try
             {
                 float now = Time.unscaledTime;

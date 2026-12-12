@@ -540,6 +540,7 @@ namespace EtgMultiplayer
                 return onlyCutsceneLock || ReadinessPolicy.InputReady(
                     input == PlayerInputState.AllInput,
                     input == PlayerInputState.FoyerInputOnly,
+                    input == PlayerInputState.OnlyMovement,
                     GameManager.HasInstance && GameManager.Instance.IsFoyer,
                     GameManager.HasInstance && GameManager.Instance.IsLoadingLevel,
                     downLock);

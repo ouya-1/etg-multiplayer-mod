@@ -42,9 +42,8 @@ namespace EtgMultiplayer
 
         private void InstallNpcContributionHooks(Harmony harmony)
         {
-            harmony.Patch(AccessTools.Method(typeof(GunberMuncherController), "DoReward",
-                new Type[] { typeof(PlayerController) }),
-                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcContributionRoutinePostfix"));
+            // GunberMuncherController runs per-player via NpcPersonalRewardSource; only WitchCauldronController
+            // participates in cross-player contribution tracking.
             harmony.Patch(AccessTools.Method(typeof(WitchCauldronController), "DelayedItemSpawn",
                 new Type[] { typeof(GameObject), typeof(float) }),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcContributionRoutinePostfix"));

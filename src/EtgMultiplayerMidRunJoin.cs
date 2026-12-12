@@ -196,7 +196,9 @@ namespace EtgMultiplayer
             }
             if (clientRecoveryRequired || clientHostResumeRequired)
                 mask |= ReadinessBlockMask.RecoveryPending;
-            if (!ExplicitFloorRecoveryReady())
+            // #2293: 本层已确立（ClientFloorEstablished）后，不再因瞬时掉坑/小地图/NPC 输入锁退回 RestoringState，
+            // 避免给客机套上 etgm-midrun-hydrate 硬锁并阻断 CanBeginLocalEquipmentDrop。
+            if (!ExplicitFloorRecoveryReady() && !ClientFloorEstablished())
                 mask |= ReadinessBlockMask.ExplicitFloorPending;
             if (clientHotJoinWarpPending)
                 mask |= ReadinessBlockMask.WarpPending;

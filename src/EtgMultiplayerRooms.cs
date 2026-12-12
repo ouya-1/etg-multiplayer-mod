@@ -798,22 +798,41 @@ namespace EtgMultiplayer
                 int offset = 12 + i * RoomRecordSize;
                 ProjectileWire.WriteUInt16(packet, offset, unchecked((ushort)room.area.basePosition.x));
                 ProjectileWire.WriteUInt16(packet, offset + 2, unchecked((ushort)room.area.basePosition.y));
-                packet[offset + 4] = (byte)((room.IsSealed ? 1 : 0)
-                    | (room.visibility != RoomHandler.VisibilityStatus.OBSCURED ? 2 : 0)
-                    | (room.HasActiveEnemies(RoomHandler.ActiveEnemyType.All) ? 4 : 0)
-                    | (room.RevealedOnMap ? 32 : 0)
-                    | BossWallRoomFlag(room)
-                    | (ghostExploredRooms.Contains(room) ? 16 : 0));
-                remoteEntryDoorRevisions.TryGetValue(room, out packet[offset + 5]);
                 // Publish live enemies, not the raw list length: a room unseals
                 // natively while its dead-but-not-yet-deregistered actors are still
                 // listed, and a client gates its own doors on this number.  With the
                 // raw count the occupant of a cleared room could never reopen it.
                 int enemies = Math.Min(65535, room.GetActiveEnemiesCount(RoomHandler.ActiveEnemyType.RoomClear));
                 if (enemies > 0) enemies = Math.Min(65535, LiveRoomClearEnemies(room));
+                bool liveBossFallback = enemies == 0 && room.IsSealed && HasLiveBossInRoom(room);
+                if (liveBossFallback) enemies = 1;
+                bool hasAnyActive = room.HasActiveEnemies(RoomHandler.ActiveEnemyType.All) || liveBossFallback;
+                packet[offset + 4] = (byte)((room.IsSealed ? 1 : 0)
+                    | (room.visibility != RoomHandler.VisibilityStatus.OBSCURED ? 2 : 0)
+                    | (hasAnyActive ? 4 : 0)
+                    | (room.RevealedOnMap ? 32 : 0)
+                    | BossWallRoomFlag(room)
+                    | (ghostExploredRooms.Contains(room) ? 16 : 0));
+                remoteEntryDoorRevisions.TryGetValue(room, out packet[offset + 5]);
                 ProjectileWire.WriteUInt16(packet, offset + 6, (ushort)enemies);
             }
             return packet;
+        }
+
+        private bool HasLiveBossInRoom(RoomHandler room)
+        {
+            if (room == null || hostBossCandidates == null || hostBossCandidates.Count == 0) return false;
+            foreach (KeyValuePair<int, EnemyState> entry in hostBossCandidates)
+            {
+                AIActor actor = entry.Value != null ? entry.Value.actor : null;
+                if (actor != null && actor.ParentRoom == room
+                    && actor.gameObject != null && actor.gameObject.activeInHierarchy
+                    && !actor.IgnoreForRoomClear && !actor.IsHarmlessEnemy
+                    && actor.healthHaver != null && actor.healthHaver.IsBoss
+                    && !actor.healthHaver.IsDead)
+                    return true;
+            }
+            return false;
         }
 
         private void PublishNetworkRoom(RoomHandler room)
