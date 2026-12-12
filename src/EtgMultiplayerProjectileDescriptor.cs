@@ -83,6 +83,33 @@ namespace EtgMultiplayer
     // it changes.  Descriptors - never asset paths or type names - are what travels.
     public static class ProjectileDescriptorCatalog
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public ushort UshortValue;
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint UintValue;
+            [System.Runtime.InteropServices.FieldOffset(0)] public byte B0;
+            [System.Runtime.InteropServices.FieldOffset(1)] public byte B1;
+            [System.Runtime.InteropServices.FieldOffset(2)] public byte B2;
+            [System.Runtime.InteropServices.FieldOffset(3)] public byte B3;
+        }
+
+        private static void WriteNative(byte[] data, int offset, ushort value)
+        {
+            NativeBytes bits = new NativeBytes { UshortValue = value };
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+        }
+
+        private static void WriteNative(byte[] data, int offset, uint value)
+        {
+            NativeBytes bits = new NativeBytes { UintValue = value };
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+            data[offset + 2] = bits.B2;
+            data[offset + 3] = bits.B3;
+        }
+
         public const byte MsgTemplateCatalogRequest = 0x16; // client -> host
         public const byte MsgTemplateCatalog = 0x17;        // host -> clients
         public const byte RequestSize = 14;
@@ -107,11 +134,11 @@ namespace EtgMultiplayer
         public static byte[] BuildCatalogRequest(uint magic, byte revision, ushort floor, uint fingerprint)
         {
             byte[] packet = new byte[RequestSize];
-            Array.Copy(BitConverter.GetBytes(magic), 0, packet, 0, 4);
+            WriteNative(packet, 0, magic);
             packet[4] = MsgTemplateCatalogRequest;
             packet[5] = revision;
-            Array.Copy(BitConverter.GetBytes(floor), 0, packet, 6, 2);
-            Array.Copy(BitConverter.GetBytes(fingerprint), 0, packet, 8, 4);
+            WriteNative(packet, 6, floor);
+            WriteNative(packet, 8, fingerprint);
             return packet;
         }
 
@@ -142,21 +169,21 @@ namespace EtgMultiplayer
                 size += EntryFixedSize + length;
             }
             byte[] packet = new byte[size];
-            Array.Copy(BitConverter.GetBytes(magic), 0, packet, 0, 4);
+            WriteNative(packet, 0, magic);
             packet[4] = MsgTemplateCatalog;
             packet[5] = revision;
-            Array.Copy(BitConverter.GetBytes(floor), 0, packet, 6, 2);
+            WriteNative(packet, 6, floor);
             packet[8] = (byte)part;
             packet[9] = (byte)parts;
-            Array.Copy(BitConverter.GetBytes((ushort)totalEntries), 0, packet, 10, 2);
-            Array.Copy(BitConverter.GetBytes(fingerprint), 0, packet, 12, 4);
+            WriteNative(packet, 10, (ushort)totalEntries);
+            WriteNative(packet, 12, fingerprint);
             int offset = ChunkHeaderSize;
             for (int i = 0; i < count; i++)
             {
                 ProjectileDescriptorWire2 entry = entries[start + i];
                 string guid = entry.guid ?? string.Empty;
                 packet[offset] = entry.kind;
-                Array.Copy(BitConverter.GetBytes(entry.template), 0, packet, offset + 1, 2);
+                WriteNative(packet, offset + 1, entry.template);
                 packet[offset + 3] = entry.module;
                 packet[offset + 4] = entry.variant;
                 packet[offset + 5] = (byte)guid.Length;

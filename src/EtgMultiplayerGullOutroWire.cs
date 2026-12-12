@@ -6,6 +6,43 @@ namespace EtgMultiplayer
     // 0 = corpse, 1 = native shadow, 2..101 = the native sequence's 100 crows.
     public static class GullOutroWire
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public ushort UshortValue;
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint UintValue;
+            [System.Runtime.InteropServices.FieldOffset(0)] public float FloatValue;
+            [System.Runtime.InteropServices.FieldOffset(0)] public byte B0;
+            [System.Runtime.InteropServices.FieldOffset(1)] public byte B1;
+            [System.Runtime.InteropServices.FieldOffset(2)] public byte B2;
+            [System.Runtime.InteropServices.FieldOffset(3)] public byte B3;
+        }
+
+        private static void WriteNative(byte[] data, int offset, ushort value)
+        {
+            NativeBytes bits = new NativeBytes { UshortValue = value };
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+        }
+
+        private static void WriteNative(byte[] data, int offset, uint value)
+        {
+            NativeBytes bits = new NativeBytes { UintValue = value };
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+            data[offset + 2] = bits.B2;
+            data[offset + 3] = bits.B3;
+        }
+
+        private static void WriteNative(byte[] data, int offset, float value)
+        {
+            NativeBytes bits = new NativeBytes { FloatValue = value };
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+            data[offset + 2] = bits.B2;
+            data[offset + 3] = bits.B3;
+        }
+
         public const byte Message = 0xB7;
         public const int HeaderSize = 16, RecordSize = 48, PerPacket = 23, MaxParts = 102;
         public const float SampleInterval = 0.05f;
@@ -37,11 +74,11 @@ namespace EtgMultiplayer
             {
                 int count = Math.Min(PerPacket, frame.Parts.Length - c * PerPacket);
                 byte[] packet = new byte[HeaderSize + count * RecordSize];
-                Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+                WriteNative(packet, 0, WireProtocol.Magic);
                 packet[4] = Message; packet[5] = (byte)frame.Parts.Length;
                 packet[6] = (byte)count; packet[7] = revision;
-                Array.Copy(BitConverter.GetBytes(frame.Sequence), 0, packet, 8, 4);
-                Array.Copy(BitConverter.GetBytes(frame.Enemy), 0, packet, 12, 2);
+                WriteNative(packet, 8, frame.Sequence);
+                WriteNative(packet, 12, frame.Enemy);
                 packet[14] = (byte)c; packet[15] = (byte)chunks;
                 for (int i = 0; i < count; i++)
                 {
@@ -49,12 +86,12 @@ namespace EtgMultiplayer
                     if (p == null || !ids.Add(p.Id)) return null;
                     int at = HeaderSize + i * RecordSize;
                     packet[at] = p.Id; packet[at + 1] = p.Flags;
-                    Array.Copy(BitConverter.GetBytes(p.Sprite), 0, packet, at + 2, 2);
-                    Array.Copy(BitConverter.GetBytes(p.Collection), 0, packet, at + 4, 4);
+                    WriteNative(packet, at + 2, p.Sprite);
+                    WriteNative(packet, at + 4, p.Collection);
                     float[] values = { p.X, p.Y, p.Z, p.Angle, p.ScaleX, p.ScaleY,
                         p.SpriteScaleX, p.SpriteScaleY, p.Height };
                     for (int n = 0; n < values.Length; n++)
-                        Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, at + 8 + n * 4, 4);
+                        WriteNative(packet, at + 8 + n * 4, values[n]);
                     packet[at + 44] = p.R; packet[at + 45] = p.G;
                     packet[at + 46] = p.B; packet[at + 47] = p.A;
                 }
