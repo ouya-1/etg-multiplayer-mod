@@ -5,6 +5,26 @@ namespace EtgMultiplayer
 {
     internal static class InstantSingleVisualWire
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct VisualBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint bits;
+            [System.Runtime.InteropServices.FieldOffset(0)] public byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] public byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] public byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] public byte b3;
+        }
+
+        private static void VisualWrite32(byte[] packet, int offset, uint value)
+        {
+            VisualBytes bytes = default(VisualBytes);
+            bytes.bits = value;
+            packet[offset] = bytes.b0;
+            packet[offset + 1] = bytes.b1;
+            packet[offset + 2] = bytes.b2;
+            packet[offset + 3] = bytes.b3;
+        }
+
         internal const byte Message = 0x36;
         internal const byte White = 1, Friction = 2, Freeze = 4;
         internal const byte IgnorePools = 1, FlipX = 2, FlipY = 4, Perpendicular = 8;
@@ -38,12 +58,12 @@ namespace EtgMultiplayer
         internal static byte[] Build(Frame frame, byte revision)
         {
             byte[] packet = new byte[HeaderSize + frame.Calls.Length * CallSize + frame.Poses.Length * PoseSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            VisualWrite32(packet, 0, unchecked((uint)WireProtocol.Magic));
             packet[4] = Message;
             packet[5] = frame.Slot;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(frame.Sequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(frame.GunId), 0, packet, 12, 4);
+            VisualWrite32(packet, 8, frame.Sequence);
+            VisualWrite32(packet, 12, unchecked((uint)frame.GunId));
             packet[16] = (byte)frame.Calls.Length;
             packet[17] = (byte)frame.Poses.Length;
             int offset = HeaderSize;
