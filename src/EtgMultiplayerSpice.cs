@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -8,6 +9,27 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct SpiceNative
+        {
+            [FieldOffset(0)] public uint Value;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write32(byte[] packet, int offset)
+            {
+                if (packet == null) throw new ArgumentNullException("destinationArray");
+                if (packet.Length - offset < 4) throw new ArgumentException("Destination array was not long enough.");
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+
+        }
+
         private const byte MsgSpiceState = 0xEB;
         private const string GenerationSpiceKey = "P:Spice";
         private byte spiceStage;
@@ -73,12 +95,12 @@ namespace EtgMultiplayer
                 : SpiceLootCount(GameManager.Instance.PrimaryPlayer, false));
             uint sequence = IsClient ? ++spiceReportSequence : ++spiceStateSequence;
             byte[] packet = new byte[12];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new SpiceNative { Value = Magic }.Write32(packet, 0);
             packet[4] = MsgSpiceState;
             packet[5] = IsClient ? mySlot : (byte)0;
             packet[6] = stage;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
+            new SpiceNative { Value = sequence }.Write32(packet, 8);
             if (IsClient) SendWorldPacket(packet, manualPeer);
             else { spiceStage = stage; BroadcastWorldPacket(packet); }
         }
