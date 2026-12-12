@@ -11,6 +11,7 @@ namespace EtgMultiplayer
     {
         // Observation only: this ring is not a reliable outbox or a playback baseline.
         private const int AuthoredAudioObservationCapacity = 256;
+        private static readonly bool authoredAudioFastClient = Environment.GetEnvironmentVariable("ETGM_AUDIO_FAST") != "0";
         private const int AuthoredAudioNameLimit = 256;
         // SourceKind distinguishes the legacy enemy sites (0) from the gun channel added for
         // #220: one local-player gun tenure (1) and its duck (global GameManager) events (2).
@@ -692,14 +693,17 @@ namespace EtgMultiplayer
             long audioHookStart = System.Diagnostics.Stopwatch.GetTimestamp();
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && plugin.IsClient && IsQuarantinedAuthoredAudioSource(source))
+            {
+                plugin.aaHookTicks += System.Diagnostics.Stopwatch.GetTimestamp() - audioHookStart;
+                plugin.aaHookCalls++;
                 return 0;
+            }
             // 客机不产生 authored audio，CaptureAuthoredAudioOrigin() 在客机上恒为 default。
             // 原实现仍继续跑 CaptureAuthoredAudioEnemyOwner（遍历全部 enemyStates）、
             // CaptureAuthoredAudioEmitterOwner（必要时 AddComponent）和 journal Reserve——
             // 每个 PostEvent 都付一次；受击/密集弹幕时同帧几十次 PostEvent，正好对应用户
             // "客机受击明显掉帧"。客机只需要原生播放（隔离源仍返回 0）。
-            if (plugin != null && plugin.IsClient
-                && Environment.GetEnvironmentVariable("ETGM_AUDIO_FAST") != "0")
+            if (plugin != null && plugin.IsClient && authoredAudioFastClient)
             {
                 uint clientPlayingId = AkSoundEngine.PostEvent(eventName, emitter);
                 plugin.aaHookTicks += System.Diagnostics.Stopwatch.GetTimestamp() - audioHookStart;
@@ -830,6 +834,9 @@ namespace EtgMultiplayer
 
         private AuthoredAudioEnemyOwner CaptureAuthoredAudioEnemyOwner(UnityEngine.Object source, int site)
         {
+            // Skip source hierarchy resolution when there cannot be an owner. Never cache
+            // actor associations: the roster can change without its count changing.
+            if (enemyStates.Count == 0) return default(AuthoredAudioEnemyOwner);
             Transform sourceParent;
             string childSlot;
             AIActor actor = AuthoredAudioSourceActor(source, site, out sourceParent, out childSlot);
@@ -842,10 +849,17 @@ namespace EtgMultiplayer
                 // A duplicate roster association is ambiguous, not permission to choose one.
                 if (owner.state != null || pair.Key < 0 || pair.Key > ushort.MaxValue
                     || string.IsNullOrEmpty(state.guid)) return default(AuthoredAudioEnemyOwner);
-                owner = new AuthoredAudioEnemyOwner { id = pair.Key, floor = state.floor,
-                    guid = state.guid, actor = actor, state = state, lease = state.authoredAudioLease,
-                    source = source, site = site, sourceParent = sourceParent, childSlot = childSlot,
-                    rosterCount = enemyStates.Count };
+                owner.id = pair.Key;
+                owner.floor = state.floor;
+                owner.guid = state.guid;
+                owner.actor = actor;
+                owner.state = state;
+                owner.lease = state.authoredAudioLease;
+                owner.source = source;
+                owner.site = site;
+                owner.sourceParent = sourceParent;
+                owner.childSlot = childSlot;
+                owner.rosterCount = enemyStates.Count;
             }
             return owner;
         }
