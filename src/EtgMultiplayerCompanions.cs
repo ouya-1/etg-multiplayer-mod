@@ -1414,13 +1414,12 @@ namespace EtgMultiplayer
                 : !CompanionsWire.IsStateShape(packet, ProtocolRevision)) return;
             if (BitConverter.ToUInt32(packet, 16) != peer.originBinding
                 || BitConverter.ToInt32(packet, 12) != hostFloorCounter) return;
-            byte[] canonical = (byte[])packet.Clone();
-            canonical[5] = (byte)peer.assignedSlot;
-            if (ending) HandleCompanionEnds(canonical);
-            else HandleCompanionState(canonical);
+            packet[5] = (byte)peer.assignedSlot;
+            if (ending) HandleCompanionEnds(packet);
+            else HandleCompanionState(packet);
             companionRelayed++;
             foreach (Peer recipient in peers.Values)
-                if (recipient != peer && recipient.assignedSlot > 0) SendWorldPacket(canonical, recipient.handle);
+                if (recipient != peer && recipient.assignedSlot > 0) SendWorldPacket(packet, recipient.handle);
         }
 
         private void HandleCompanionState(byte[] data)

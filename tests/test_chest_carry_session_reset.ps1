@@ -130,7 +130,7 @@ $executable = Join-Path $output 'ChestCarrySessionResetTests.exe'
 $compilePaths = @(
     $fixturePath, $generatedPath, $sourcePath, (Join-Path $PSScriptRoot 'ChestCarrySessionResetTests.cs')
 )
-foreach ($name in @('ChestCarry', 'ChestCarryWire', 'TransactionLedger', 'Protocol', 'ReliableStream', 'TorchWire', 'LobbyRules')) {
+foreach ($name in @('ChestCarry', 'ChestCarryWire', 'TransactionLedger', 'Protocol', 'ReliableStream', 'TorchWire', 'LobbyRules', 'ProjectileWire')) {
     $compilePaths += Join-Path $SourceDirectory ('EtgMultiplayer' + $name + '.cs')
 }
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'

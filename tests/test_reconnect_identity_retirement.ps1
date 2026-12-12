@@ -54,6 +54,10 @@ try {
         'EtgMultiplayerReconnect.cs' = @('ReconnectCurrentClient', 'ResetCurrentClientForReconnect', 'RebindSteamClientForReconnect')
         'EtgMultiplayerBlanks.cs' = @('FindPeerBySlot')
     }
+    if ((Read-Product 'EtgMultiplayerSession.cs').Contains('ClearSlotVitalsEquipment(')) {
+        $specifications['EtgMultiplayerVitals.cs'] = @('ClearSlotVitalsEquipment')
+        $specifications['EtgMultiplayerPersonalLootDedup.cs'] = @('recordedSlotEquipment')
+    }
     $generated = [Text.StringBuilder]::new()
     $null = $generated.AppendLine('using System; using System.Collections.Generic; using System.Net; using UnityEngine;')
     $null = $generated.AppendLine('namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')

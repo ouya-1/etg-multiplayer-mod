@@ -629,6 +629,12 @@ namespace EtgMultiplayer
             return vitals;
         }
 
+        private void ClearSlotVitalsEquipment(int slot)
+        {
+            vitalsEquipment.Remove(slot);
+            recordedSlotEquipment[slot] = null;
+        }
+
         private void AssembleVitalsEquipment(int slot, PlayerVitals incoming)
         {
             PlayerVitals previous;
@@ -760,7 +766,7 @@ namespace EtgMultiplayer
                         {
                             previous.equipText = incoming.equipText;
                             previous.equipmentRevision = incoming.equipmentRevision;
-                            if (!string.IsNullOrEmpty(incoming.equipText))
+                            if (incoming.equipmentComplete || incoming.equipmentPage == null)
                                 RecordPersonalSlotEquipmentText(slot, incoming.equipText);
                             PlayerRunStats equipmentStats = GetRunStats(slot);
                             if (equipmentStats.cardItemsText != incoming.equipText)
@@ -792,7 +798,7 @@ namespace EtgMultiplayer
             if ((incoming.equipmentComplete || !string.IsNullOrEmpty(incoming.equipText))
                 && stats.cardItemsText != incoming.equipText)
                 ApplyCardItemsText(stats, incoming.equipText);
-            if (!string.IsNullOrEmpty(incoming.equipText))
+            if (incoming.equipmentComplete || incoming.equipmentPage == null)
                 RecordPersonalSlotEquipmentText(slot, incoming.equipText);
             stats.revision++;
             stats.deaths += incoming.deaths - (previous != null ? previous.deaths : 0);
@@ -874,7 +880,7 @@ namespace EtgMultiplayer
                 int slot = packet[12 + i * VitalsRecordSize];
                 PlayerVitals snapshot = incoming[slot];
                 AssembleVitalsEquipment(slot, snapshot);
-                RecordPersonalSlotEquipmentText(slot, snapshot.equipText);
+                if (snapshot.equipmentComplete) RecordPersonalSlotEquipmentText(slot, snapshot.equipText);
                 PlayerVitals vitals;
                 if (!playerVitals.TryGetValue(slot, out vitals)) playerVitals[slot] = vitals = new PlayerVitals();
                 vitals.sequence = snapshot.sequence;

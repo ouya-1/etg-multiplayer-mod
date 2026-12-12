@@ -2531,13 +2531,13 @@ namespace EtgMultiplayer
             tablePushAuthors[id] = pushingSlot;
             tableFlipSentAt[id] = Time.unscaledTime;
             byte[] packet = new byte[TableFlipPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgTableFlip;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(revision), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
+            ProjectileWire.WriteUInt32(packet, 8, unchecked((uint)id));
+            ProjectileWire.WriteUInt32(packet, 12, revision);
+            ProjectileWire.WriteSingle(packet, 16, position.x);
+            ProjectileWire.WriteSingle(packet, 20, position.y);
             packet[24] = direction;
             packet[25] = cover.IsFlipped ? (byte)1 : (byte)0;
             packet[26] = pushingSlot;
@@ -2940,15 +2940,15 @@ namespace EtgMultiplayer
                 request.trapAck = status;
             }
             byte[] packet = new byte[EnvironmentPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgEnvironmentAck;
             packet[6] = status;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(applied), 0, packet, 16, 4);
+            ProjectileWire.WriteUInt32(packet, 8, txn);
+            ProjectileWire.WriteUInt32(packet, 12, unchecked((uint)id));
+            ProjectileWire.WriteSingle(packet, 16, applied);
             packet[20] = rejectReason;
-            Array.Copy(BitConverter.GetBytes(resolvedId), 0, packet, 21, 4);
+            ProjectileWire.WriteUInt32(packet, 21, unchecked((uint)resolvedId));
             SendWorldPacket(packet, source);
             environmentAcksSent++;
         }
@@ -5025,14 +5025,14 @@ namespace EtgMultiplayer
         private byte[] BuildEnvironmentTrapRequestPacket(int id, Vector2 position, uint txn, byte direction = 0)
         {
             byte[] packet = new byte[EnvironmentPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgEnvironmentState;
             packet[5] = mySlot;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
+            ProjectileWire.WriteUInt32(packet, 8, unchecked((uint)id));
+            ProjectileWire.WriteUInt32(packet, 12, txn);
+            ProjectileWire.WriteSingle(packet, 16, position.x);
+            ProjectileWire.WriteSingle(packet, 20, position.y);
             packet[24] = EnvironmentTrapRequest;
             packet[25] = EnvironmentTrap;
             if (direction != 0) packet[EnvironmentFlipDirectionOffset] = direction;
@@ -5058,14 +5058,14 @@ namespace EtgMultiplayer
         private byte[] BuildEnvironmentFlipRequestPacket(int id, byte direction, Vector2 position, uint txn, bool playerMicroBlank = false)
         {
             byte[] packet = new byte[EnvironmentPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgEnvironmentState;
             packet[5] = mySlot;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
+            ProjectileWire.WriteUInt32(packet, 8, unchecked((uint)id));
+            ProjectileWire.WriteUInt32(packet, 12, txn);
+            ProjectileWire.WriteSingle(packet, 16, position.x);
+            ProjectileWire.WriteSingle(packet, 20, position.y);
             packet[24] = EnvironmentFlipRequest;
             packet[25] = EnvironmentTableSpawn;
             packet[EnvironmentFlipDirectionOffset] = direction;
@@ -5174,23 +5174,23 @@ namespace EtgMultiplayer
             bool forceDamageOverride = false)
         {
             byte[] packet = new byte[EnvironmentPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgEnvironmentState;
             packet[5] = mySlot;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
+            ProjectileWire.WriteUInt32(packet, 8, unchecked((uint)id));
+            ProjectileWire.WriteUInt32(packet, 12, txn);
+            ProjectileWire.WriteSingle(packet, 16, position.x);
+            ProjectileWire.WriteSingle(packet, 20, position.y);
             packet[24] = EnvironmentDamaged;
             packet[25] = kind;
             if (kind == EnvironmentMajor)
             {
                 packet[27] = (byte)((isSourceEnemy ? 1 : 0) | (isExplosion ? 2 : 0) | (forceDamageOverride ? 4 : 0));
-                BitConverter.GetBytes(sourceDirection.x).CopyTo(packet, 32);
-                BitConverter.GetBytes(sourceDirection.y).CopyTo(packet, 36);
+                ProjectileWire.WriteSingle(packet, 32, sourceDirection.x);
+                ProjectileWire.WriteSingle(packet, 36, sourceDirection.y);
             }
-            Array.Copy(BitConverter.GetBytes(damage), 0, packet, 28, 4);
+            ProjectileWire.WriteSingle(packet, 28, damage);
             return packet;
         }
 
@@ -5681,14 +5681,14 @@ namespace EtgMultiplayer
         {
             if (!HasManualPeer) return;
             byte[] packet = new byte[TableFlipPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgTableFlip;
             packet[6] = 1;  // push report, not an authoritative flip
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(revision), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
+            ProjectileWire.WriteUInt32(packet, 8, unchecked((uint)id));
+            ProjectileWire.WriteUInt32(packet, 12, revision);
+            ProjectileWire.WriteSingle(packet, 16, position.x);
+            ProjectileWire.WriteSingle(packet, 20, position.y);
             packet[24] = direction;
             packet[25] = 1;
             tablePendingPushRevisions[id] = revision;
@@ -5854,33 +5854,33 @@ namespace EtgMultiplayer
         {
             ShrineChestResult birth = state.bossRewardChest;
             byte[] packet = new byte[birth == null ? EnvironmentPacketSize : BossRewardChestPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgEnvironmentState;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(state.id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(state.revision), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(state.position.x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(state.position.y), 0, packet, 20, 4);
+            ProjectileWire.WriteUInt32(packet, 8, unchecked((uint)state.id));
+            ProjectileWire.WriteUInt32(packet, 12, state.revision);
+            ProjectileWire.WriteSingle(packet, 16, state.position.x);
+            ProjectileWire.WriteSingle(packet, 20, state.position.y);
             packet[24] = status;
             packet[25] = state.kind;
             packet[27] = (byte)((state.coopChest ? 1 : 0) | (state.chestRevival ? 2 : 0) | (state.truthChest ? 4 : 0)
                 | (birth != null ? 8 : 0));
-            Array.Copy(BitConverter.GetBytes(state.hitPoints), 0, packet, 28, 4);
+            ProjectileWire.WriteSingle(packet, 28, state.hitPoints);
             if (direction != 0) packet[EnvironmentFlipDirectionOffset] = direction;
             if (state.kind == EnvironmentChest && status == EnvironmentChestCarried)
             {
                 packet[EnvironmentFlipDirectionOffset] = state.chestCarrySlot;
-                Array.Copy(BitConverter.GetBytes(state.chestCarryToken), 0, packet, 32, 4);
+                ProjectileWire.WriteUInt32(packet, 32, state.chestCarryToken);
             }
             // Table births use @32 for their stable pickup source, never the environment ID at @8.
             else if (state.kind == EnvironmentTableSpawn && status == EnvironmentSpawned)
-                BitConverter.GetBytes(state.tableSourceWire).CopyTo(packet, 32);
+                ProjectileWire.WriteUInt32(packet, 32, unchecked((uint)state.tableSourceWire));
             if (birth != null)
             {
                 packet[40] = birth.prefab; packet[41] = birth.lootKind;
                 packet[42] = birth.chestType; packet[43] = birth.identifier;
-                BitConverter.GetBytes(birth.flags).CopyTo(packet, 44);
-                BitConverter.GetBytes(birth.z).CopyTo(packet, 46);
+                ProjectileWire.WriteUInt16(packet, 44, birth.flags);
+                ProjectileWire.WriteSingle(packet, 46, birth.z);
             }
             return packet;
         }
@@ -7163,13 +7163,13 @@ namespace EtgMultiplayer
                 if (!tableFlipPositions.TryGetValue(flip.Key, out position)) continue;
                 tableFlipSentAt[flip.Key] = Time.unscaledTime;
                 byte[] packet = new byte[TableFlipPacketSize];
-                Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+                ProjectileWire.WriteUInt32(packet, 0, Magic);
                 packet[4] = MsgTableFlip;
                 packet[7] = ProtocolRevision;
-                Array.Copy(BitConverter.GetBytes(flip.Key), 0, packet, 8, 4);
-                Array.Copy(BitConverter.GetBytes(revision), 0, packet, 12, 4);
-                Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 16, 4);
-                Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
+                ProjectileWire.WriteUInt32(packet, 8, unchecked((uint)flip.Key));
+                ProjectileWire.WriteUInt32(packet, 12, revision);
+                ProjectileWire.WriteSingle(packet, 16, position.x);
+                ProjectileWire.WriteSingle(packet, 20, position.y);
                 packet[24] = direction;
                 packet[25] = 1;
                 byte pushingSlot;

@@ -138,14 +138,18 @@ namespace EtgMultiplayer
             personalLootDedupHooksInstalled = true;
         }
 
+        private readonly string[] recordedSlotEquipment = new string[MaxPeers + 1];
+
         private void ResetPersonalLootRunHistory()
         {
             personalSlotSeenPickups.Clear();
+            Array.Clear(recordedSlotEquipment, 0, recordedSlotEquipment.Length);
         }
 
         private void RecordPersonalSlotEquipmentText(int slot, string equipText)
         {
             if (slot < 0 || slot > MaxPeers || string.IsNullOrEmpty(equipText)) return;
+            if (recordedSlotEquipment[slot] == equipText) return;
             HashSet<int> seen;
             if (!personalSlotSeenPickups.TryGetValue(slot, out seen))
             {
@@ -154,6 +158,7 @@ namespace EtgMultiplayer
             }
             if (seen.Count >= 1024) return;
             PersonalLootDedupRules.ParseEquipmentIds(equipText, seen);
+            recordedSlotEquipment[slot] = equipText;
         }
 
         private static void CollectLocalPlayerOwnedIds(PlayerController player, HashSet<int> owned)

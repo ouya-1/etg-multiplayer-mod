@@ -60,6 +60,7 @@ $exe = Join-Path $output 'Floor5PastPerfCacheTests.exe'
 $compileSources = @(
     $slicePath,
     (Join-Path $source 'EtgMultiplayerFloorScenes.cs'),
+    (Join-Path $source 'EtgMultiplayerProjectileWire.cs'),
     (Join-Path $source 'EtgMultiplayerTrapLookupCache.cs'),
     (Join-Path $source 'EtgMultiplayerPastSceneWire.cs'),
     (Join-Path $source 'EtgMultiplayerProtocol.cs'),

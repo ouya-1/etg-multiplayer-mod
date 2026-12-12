@@ -44,7 +44,10 @@ foreach ($mode in $modes) {
         (Join-Path $source 'EtgMultiplayerReliableStream.cs'), (Join-Path $source 'EtgMultiplayerTransactionLedger.cs'),
         (Join-Path $PSScriptRoot 'Floor5PastPerfCacheTests.cs'),
         (Join-Path $PSScriptRoot 'EnvironmentTrapIndexTests.cs'))
-    if ($mode -eq 'candidate') { $sources += Join-Path $source 'EtgMultiplayerFloorScenes.cs' }
+    if ($mode -eq 'candidate') {
+        $sources += Join-Path $source 'EtgMultiplayerFloorScenes.cs'
+        $sources += Join-Path $source 'EtgMultiplayerProjectileWire.cs'
+    }
     & $compiler -nologo -utf8output -codepage:65001 -optimize+ -target:library "-out:$dll" @defines @sources
     if ($LASTEXITCODE) { throw "Trap index fixture compilation failed ($mode)" }
     $fixture = [Reflection.Assembly]::LoadFile($dll).GetType('EtgMultiplayer.EtgMultiplayerPlugin')
