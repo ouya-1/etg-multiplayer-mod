@@ -36,6 +36,45 @@ namespace EtgMultiplayer
         private int reinforcementSnapshotFrame = -1;
         private IdleBroadcastCadence reinforcementBroadcast;
         private bool reinforcementAudioWake;
+        // The retained send buffer also holds the last published discrete state.
+        private readonly ReinforcementVfxWire.Snapshot reinforcementOutgoing =
+            new ReinforcementVfxWire.Snapshot { Records = new ReinforcementVfxWire.Record[0] };
+        private int reinforcementPublishedCount;
+        private float reinforcementNextActive;
+
+        private bool PrepareReinforcementSnapshot(float now, float timeScale)
+        {
+            List<ReinforcementVfxWire.Record> records = reinforcementSnapshotRecords;
+            bool wake = reinforcementAudioWake;
+            reinforcementAudioWake = false;
+            bool due = reinforcementBroadcast.ShouldSend(now, records.Count != 0 || wake);
+            ReinforcementVfxWire.Snapshot snapshot = reinforcementOutgoing;
+            if (!wake && records.Count == reinforcementPublishedCount)
+            {
+                if (records.Count == 0 && !due) return false;
+                if (records.Count != 0 && now < reinforcementNextActive && timeScale == snapshot.TimeScale)
+                {
+                    int i = 0;
+                    for (; i < records.Count; i++)
+                    {
+                        ReinforcementVfxWire.Record a = records[i], b = snapshot.Records[i];
+                        if (a.AudioSequence != b.AudioSequence || a.Paused != b.Paused ||
+                            a.RoomX != b.RoomX || a.RoomY != b.RoomY || a.Kind != b.Kind ||
+                            a.Enemy != b.Enemy || a.Frames != b.Frames || a.Fps != b.Fps ||
+                            a.X != b.X || a.Y != b.Y || a.Z != b.Z || a.Height != b.Height ||
+                            a.ScaleX != b.ScaleX || a.ScaleY != b.ScaleY || a.ScaleZ != b.ScaleZ) break;
+                    }
+                    if (i == records.Count) return false;
+                }
+            }
+            if (records.Count > snapshot.Records.Length)
+                snapshot.Records = new ReinforcementVfxWire.Record[records.Capacity];
+            records.CopyTo(snapshot.Records);
+            snapshot.TimeScale = timeScale;
+            reinforcementPublishedCount = records.Count;
+            reinforcementNextActive = now + 0.05f;
+            return true;
+        }
         private double reinforcementClockOffset;
         private bool reinforcementClockSeeded;
         private uint reinforcementSnapshotLocalMs;
@@ -159,18 +198,17 @@ namespace EtgMultiplayer
             }
             foreach (ulong sequence in ended) reinforcementSources.Remove(sequence);
             ended.Clear();
-            bool active = records.Count != 0 || reinforcementAudioWake;
-            reinforcementAudioWake = false;
-            if (!reinforcementBroadcast.ShouldSend(Time.unscaledTime, active)) return;
+            if (!PrepareReinforcementSnapshot(Time.unscaledTime, Time.timeScale)) return;
             uint snapshotSequence = ++reinforcementSnapshotSequence;
             if (snapshotSequence == 0) snapshotSequence = ++reinforcementSnapshotSequence;
-            ReinforcementVfxWire.Snapshot snapshot = new ReinforcementVfxWire.Snapshot {
-                Sequence = snapshotSequence, HostMs = unchecked((uint)Environment.TickCount),
-                ScaledTime = BraveTime.ScaledTimeSinceStartup, TimeScale = Time.timeScale, Records = records.ToArray() };
+            ReinforcementVfxWire.Snapshot snapshot = reinforcementOutgoing;
+            snapshot.Sequence = snapshotSequence;
+            snapshot.HostMs = unchecked((uint)Environment.TickCount);
+            snapshot.ScaledTime = BraveTime.ScaledTimeSinceStartup;
             int start = 0;
             do
             {
-                BroadcastWorldPacket(ReinforcementVfxWire.Encode(snapshot, start, ProtocolRevision));
+                BroadcastWorldPacket(ReinforcementVfxWire.Encode(snapshot, records.Count, start, ProtocolRevision));
                 start += ReinforcementVfxWire.MaxRecords;
             } while (start < records.Count);
             records.Clear();
@@ -285,6 +323,8 @@ namespace EtgMultiplayer
             reinforcementReceiver = new ReinforcementVfxWire.Receiver();
             reinforcementClockSeeded = false; reinforcementSnapshotFrame = -1;
             reinforcementBroadcast = default(IdleBroadcastCadence);
+            reinforcementPublishedCount = 0;
+            reinforcementNextActive = 0f;
             reinforcementAudioWake = false;
         }
     }
