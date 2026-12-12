@@ -5,6 +5,30 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct BossDeathViewBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint U;
+            [System.Runtime.InteropServices.FieldOffset(0)] public int I;
+            [System.Runtime.InteropServices.FieldOffset(0)] public ushort S;
+            [System.Runtime.InteropServices.FieldOffset(0)] public float F;
+            [System.Runtime.InteropServices.FieldOffset(0)] private byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] private byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] private byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] private byte b3;
+
+            public void Write(byte[] target, int offset)
+            {
+                target[offset] = b0; target[offset + 1] = b1;
+                target[offset + 2] = b2; target[offset + 3] = b3;
+            }
+
+            public void Write16(byte[] target, int offset)
+            {
+                target[offset] = b0; target[offset + 1] = b1;
+            }
+        }
+
         private const string BossDeathViewReason = "etgm-boss-death-view";
         private uint bossDeathViewSequence;
         private BossDeathViewStream bossDeathView;
@@ -54,20 +78,20 @@ namespace EtgMultiplayer
             // The actor disappears before the native white fade and input lock finish.
             if (retirement.lifetime.Ended && pixelator.fade >= 1f && !locked) retirement.viewEnded = true;
             byte[] packet = new byte[BossDeathViewWire.Size];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            new BossDeathViewBytes { U = Magic }.Write(packet, 0);
             packet[4] = BossDeathViewWire.MsgBossDeathView;
             packet[5] = retirement.viewEnded ? (byte)0
                 : (byte)(BossDeathViewWire.Active | (locked ? BossDeathViewWire.Locked : 0));
             packet[7] = ProtocolRevision;
             if (++bossDeathViewSequence == 0) bossDeathViewSequence++;
-            Array.Copy(BitConverter.GetBytes(bossDeathViewSequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes((ushort)id), 0, packet, 12, 2);
-            Array.Copy(BitConverter.GetBytes(retirement.room.x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(retirement.room.y), 0, packet, 20, 4);
+            new BossDeathViewBytes { U = bossDeathViewSequence }.Write(packet, 8);
+            new BossDeathViewBytes { S = (ushort)id }.Write16(packet, 12);
+            new BossDeathViewBytes { I = retirement.room.x }.Write(packet, 16);
+            new BossDeathViewBytes { I = retirement.room.y }.Write(packet, 20);
             Vector3 position = camera.transform.position;
             float[] values = { position.x, position.y, NormalizeHostZoom(camera.OverrideZoomScale), NormalizeHostZoom(camera.CurrentZoomScale), pixelator.fade };
             for (int n = 0; n < values.Length; n++)
-                Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, 24 + n * 4, 4);
+                new BossDeathViewBytes { F = values[n] }.Write(packet, 24 + n * 4);
             Color32 color = pixelator.FadeColor;
             packet[44] = color.r; packet[45] = color.g; packet[46] = color.b; packet[47] = color.a;
             if (BossDeathViewWire.Valid(packet, ProtocolRevision)) BroadcastWorldPacket(packet);
