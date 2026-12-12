@@ -19,7 +19,7 @@ try {
             'PlayerShotHighDensityHighThreshold','PlayerShotHighDensityHighInterval','PlayerShotHighDensityMidThreshold',
             'PlayerShotHighDensityMidInterval','PlayerShotNonModelInterval','playerShotFramesSent','playerShotReplayFramesSent',
             'playerShotModelEncodeTicks')
-        'EtgMultiplayerPlayerShotLease.cs' = @('PlayerShotHeaderSize','PlayerShotOwnerLease')
+        'EtgMultiplayerPlayerShotLease.cs' = @('PlayerShotHeaderSize','PlayerShotOwnerLease','PlayerShotSourceOffset','?WritePlayerShotHeader')
         'EtgMultiplayerProjectiles.cs' = @('ProjectileSnapshotInterval')
     }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
@@ -37,7 +37,8 @@ try {
         $slice = Join-Path $run.Scratch "$side.cs"
         & (Join-Path $project 'tools/extract_product_members.ps1') -Source $root -Out $slice -Members $members
         $exe = Join-Path $run.Scratch "$side.exe"
-        $compile = Invoke-OfflineFixtureProcess $run $compiler @('/nologo','/langversion:5','/utf8output','/optimize+',
+        $layout = if (Select-String -LiteralPath $slice -SimpleMatch 'void WritePlayerShotHeader(' -Quiet) { 'SCALAR_RELAY' } else { 'ARRAY_RELAY' }
+        $compile = Invoke-OfflineFixtureProcess $run $compiler @('/nologo','/langversion:5','/utf8output','/optimize+',"/define:$layout",
             '/nowarn:0649,0414,0169',"/out:$exe",$slice,(Join-Path $source 'EtgMultiplayerProjectileWire.cs'),
             (Join-Path $PSScriptRoot 'PlayerShotFlushTests.cs')) "$side-compile"
         if ($compile.ExitCode) { throw $compile.Text }

@@ -166,7 +166,7 @@ namespace EtgMultiplayer
             new List<KeyValuePair<Projectile, PlayerShot>>();
         private readonly List<KeyValuePair<uint, float>> scratchShotEnds =
             new List<KeyValuePair<uint, float>>();
-        private readonly List<uint> scratchShotEndIds = new List<uint>();
+        private readonly bool[] playerShotRelayNewEnds = new bool[240];
         private readonly List<KeyValuePair<ulong, PlayerShot>> scratchTeammateShotSnapshot =
             new List<KeyValuePair<ulong, PlayerShot>>();
         private readonly List<Collider> scratchTeammateShotColliders = new List<Collider>();
@@ -1332,24 +1332,21 @@ namespace EtgMultiplayer
             Guid session = wireSessionId;
             uint epoch = sessionEpoch, binding = peer.originBinding;
             int floor = hostFloorCounter;
-            byte[] canonical = (byte[])packet.Clone();
-            canonical[5] = (byte)peer.assignedSlot;
+            packet[5] = (byte)peer.assignedSlot;
             PlayerShotProductionTarget sourceIdentity = CapturePlayerShotTarget(peer);
             PlayerShotOwnerLease incomingOwner;
-            if (!TryPlayerShotOwner(canonical, out incomingOwner)
+            if (!TryPlayerShotOwner(packet, out incomingOwner)
                 || !PlayerShotTargetIdentityCurrent(sourceIdentity)) return;
-            HashSet<uint> newEnds = null;
             if (ending)
             {
-                newEnds = new HashSet<uint>();
-                for (int i = 0; i < canonical[6]; i++)
+                for (int index = 0; index < packet[6]; index++)
                 {
-                    uint id = BitConverter.ToUInt32(canonical, PlayerShotHeaderSize + i * 4);
-                    if (!IsTeammateShotEnded(peer.assignedSlot, id)) newEnds.Add(id);
+                    uint id = BitConverter.ToUInt32(packet, PlayerShotHeaderSize + index * 4);
+                    playerShotRelayNewEnds[index] = !IsTeammateShotEnded(peer.assignedSlot, id);
                 }
+                if (!HandlePlayerShotEnds(packet)) return;
             }
-            if (ending) { if (!HandlePlayerShotEnds(canonical)) return; }
-            else if (!HandlePlayerShots(canonical)) return;
+            else if (!HandlePlayerShots(packet)) return;
             Peer current;
             PlayerShotOwnerLease lease;
             if (!sessionStarted || session != wireSessionId || epoch != sessionEpoch || floor != hostFloorCounter
@@ -1358,10 +1355,10 @@ namespace EtgMultiplayer
                 || !PlayerShotTargetIdentityCurrent(sourceIdentity)
                 || !playerShotOwners.TryGetValue(peer.assignedSlot, out lease)
                 || !ReferenceEquals(incomingOwner, lease) || !PlayerShotOwnerCurrent(lease)) return;
-            for (int i = 0; i < canonical[6]; i++)
+            for (int index = 0; index < packet[6]; index++)
                 peer.highestPlayerShotId = Math.Max(peer.highestPlayerShotId,
-                    BitConverter.ToUInt32(canonical, PlayerShotHeaderSize + i * (ending ? 4 : PlayerShotRecordSize)));
-            EnqueuePlayerShotRelay(canonical, lease, peer, ending, newEnds);
+                    BitConverter.ToUInt32(packet, PlayerShotHeaderSize + index * (ending ? 4 : PlayerShotRecordSize)));
+            EnqueuePlayerShotRelay(packet, lease, sourceIdentity, ending);
         }
 
         private void ForgetLocalPlayerShot(Projectile projectile, bool captureFinalPosition = true)

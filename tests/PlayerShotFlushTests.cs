@@ -11,6 +11,8 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        const uint Magic = 0x4D475445;
+        const byte ProtocolRevision = 255;
         class PlayerController { }
         class PlayerShot { }
         struct LinearShotModel { }
@@ -79,9 +81,13 @@ namespace EtgMultiplayer
             if (relayed)
             {
                 entry.record = new byte[PlayerShotRecordSize];
+#if ARRAY_RELAY
                 entry.header = new byte[PlayerShotHeaderSize];
                 entry.endHeader = new byte[PlayerShotHeaderSize];
                 ProjectileWire.WriteUInt32(entry.header, 8, sample);
+#else
+                entry.relaySequence = sample;
+#endif
                 ProjectileWire.WriteUInt32(entry.record, 0, id);
             }
             for (int index = 0; index < recipients; index++)

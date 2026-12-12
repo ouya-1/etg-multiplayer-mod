@@ -1,0 +1,56 @@
+#requires -Version 7.0
+param([string]$OutputDirectory, [string]$BaselineRevision = 'c9966a9e')
+$ErrorActionPreference = 'Stop'
+$project = Split-Path -Parent $PSScriptRoot
+$source = Join-Path $project 'src'
+. (Join-Path $PSScriptRoot 'steam-evidence/OfflineFixture.ps1')
+$run = New-OfflineFixture $OutputDirectory 'etgm-shot-relay-'
+try {
+    $members = @{
+        'EtgMultiplayerMod.cs' = @('Magic','MaxPeers')
+        'EtgMultiplayerPlayerShots.cs' = @('MsgPlayerShots','MsgPlayerShotEnds','PlayerShotRecordSize',
+            'PlayerShotTerminalReplay','PlayerShotSendDecision','PlayerShotKey','playerShotSequence','teammateShots',
+            'EndedShotsPerSlotCapacity','SlotEndedShots','endedTeammateShotsBySlot','CreateEndedTeammateShotsBySlot',
+            'IsTeammateShotEnded','MarkTeammateShotEnded','ClearEndedTeammateShotsForSlot','shotEndArrivalLogs',
+            '?playerShotRelayNewEnds','RelayPlayerShotPacket','HandlePlayerShotEnds')
+        'EtgMultiplayerPlayerShotLease.cs' = @('PlayerShotHeaderSize','PlayerShotSourceOffset','PlayerShotOwnerLease',
+            'playerShotOwners','playerShotLifetime','localPlayerShotOwner','PlayerShotPeer','IsCompletePlayerShotPacket',
+            'PlayerShotOwnerContextCurrent','PlayerShotOwnerCurrent','TryPlayerShotOwner','BuildPlayerShotHeader','?WritePlayerShotHeader')
+        'EtgMultiplayerPlayerShotProduction.cs' = @('PlayerShotProductionCapacity','PlayerShotQueuedPoseLifetime',
+            'PlayerShotProductionContext','PlayerShotProductionTarget','PlayerShotProductionEntry','playerShotProduction',
+            'playerShotProductionOrder','playerShotProductionContext','playerShotAcceptedRecipients','playerShotProductionExpired',
+            'CapturePlayerShotTarget','CapturePlayerShotTargets','PlayerShotTargetIdentityCurrent','PlayerShotProductionEntryCurrent',
+            'SamePlayerShotTarget','EnqueuePlayerShotRelay','playerShotEndScratch','playerShotLocalScratch','BuildPlayerShotProductionBatch')
+    }
+    $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    foreach ($side in 'baseline','candidate') {
+        $root = $source
+        if ($side -eq 'baseline') {
+            $root = $run.Scratch
+            foreach ($name in $members.Keys) {
+                $lines = git -C $project show "${BaselineRevision}:src/$name"
+                if ($LASTEXITCODE) { throw "Baseline missing $name" }
+                [IO.File]::WriteAllLines((Join-Path $root $name), $lines)
+            }
+        }
+        $slice = Join-Path $run.Scratch "$side.cs"
+        & (Join-Path $project 'tools/extract_product_members.ps1') -Source $root -Out $slice -Members $members
+        $exe = Join-Path $run.Scratch "$side.exe"
+        $compile = Invoke-OfflineFixtureProcess $run $compiler @('/nologo','/langversion:5','/utf8output','/optimize+',
+            '/nowarn:0649,0414,0169',"/out:$exe",$slice,(Join-Path $PSScriptRoot 'PlayerShotRelayTests.cs'),
+            (Join-Path $source 'EtgMultiplayerProjectileWire.cs'),(Join-Path $source 'EtgMultiplayerCompatShotShellWire.cs'),
+            (Join-Path $source 'EtgMultiplayerAllocA1Pilot.cs')) "$side-compile"
+        if ($compile.ExitCode) { throw $compile.Text }
+        $test = Invoke-OfflineFixtureProcess $run $exe @() $side
+        $test.Text
+        if ($test.ExitCode) { throw "$side relay behavior failed" }
+        $sizes = @{}
+        foreach ($row in [regex]::Matches($test.Text, 'ALLOC (\w+)=(\d+)')) { $sizes[$row.Groups[1].Value] = [long]$row.Groups[2].Value }
+        if ($side -eq 'baseline') { $before = $sizes }
+    }
+    foreach ($case in 'update','repeatEnd','birth','endOnly') {
+        if (!$before[$case] -or !$sizes.ContainsKey($case) -or $sizes[$case] -ge $before[$case]) { throw "$case allocation did not decrease" }
+    }
+} finally {
+    Remove-OfflineFixtureScratch $run
+}

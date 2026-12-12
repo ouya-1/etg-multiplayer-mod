@@ -46,7 +46,8 @@ namespace EtgMultiplayer
             public PlayerShotOwnerLease owner;
             public PlayerShotProductionTarget origin;
             public PlayerShot local;
-            public byte[] header, endHeader, record;
+            public byte[] record;
+            public uint relaySequence, endSequence, endSampleMillis;
             public uint id, version;
             // #246：本条目姿态的源采样时刻（Time.unscaledTime ms，与位置读取同 tick）。终值姿态沿用
             // 最后采样时刻（不重打）；同 sampleMillis 的条目才允许同包（Flush 分组）。
@@ -427,12 +428,14 @@ namespace EtgMultiplayer
             pendingPlayerShotReplays.Add(shot);
         }
 
-        private void EnqueuePlayerShotRelay(byte[] packet, PlayerShotOwnerLease owner, Peer origin,
-            bool ending, HashSet<uint> newEnds)
+        private void EnqueuePlayerShotRelay(byte[] packet, PlayerShotOwnerLease owner,
+            PlayerShotProductionTarget sourceIdentity, bool ending)
         {
             if (!PreparePlayerShotProduction() || !PlayerShotOwnerCurrent(owner)) return;
+            Peer origin = sourceIdentity.peer;
             PlayerShotProductionContext context = playerShotProductionContext;
             uint sequence = BitConverter.ToUInt32(packet, 8);
+            uint sampleMillis = BitConverter.ToUInt32(packet, PlayerShotSourceOffset);
             for (int i = 0; i < packet[6]; i++)
             {
                 int offset = PlayerShotHeaderSize + i * (ending ? 4 : PlayerShotRecordSize);
@@ -451,35 +454,31 @@ namespace EtgMultiplayer
                 { RemovePlayerShotProduction(entry); entry = null; }
                 if (entry == null)
                 {
-                    if (ending && (newEnds == null || !newEnds.Contains(id))) continue;
+                    if (ending && !playerShotRelayNewEnds[i]) continue;
                     if (playerShotProduction.Count >= PlayerShotProductionCapacity)
                     { playerShotProductionCapacityDrops++; continue; }
                     entry = new PlayerShotProductionEntry {
                         key = key, id = id, slot = owner.slot, context = context, owner = owner,
-                        origin = CapturePlayerShotTarget(origin), observedAt = observedAt,
+                        origin = sourceIdentity, observedAt = observedAt,
                         neutralShell = remote != null && remote.frame.kind == CompatShotShell.Kind
                     };
                     CapturePlayerShotTargets(entry, origin);
                     playerShotProduction.Add(key, entry);
                     entry.node = playerShotProductionOrder.AddLast(entry);
                 }
-                if (entry.ended && !ending) continue;
-                if (!ending && entry.record != null
-                    && unchecked((int)(sequence - BitConverter.ToUInt32(entry.header, 8))) <= 0) continue;
-                if (ending && entry.ended) continue;
+                if (entry.ended) continue;
                 if (ending)
                 {
-                    if (entry.endHeader == null || entry.endHeader.Length != PlayerShotHeaderSize)
-                        entry.endHeader = new byte[PlayerShotHeaderSize];
-                    Array.Copy(packet, 0, entry.endHeader, 0, PlayerShotHeaderSize);
+                    entry.endSequence = sequence;
+                    entry.endSampleMillis = sampleMillis;
                     entry.ended = true;
                     entry.replayUntil = Time.unscaledTime;
                 }
                 else
                 {
-                    if (entry.header == null || entry.header.Length != PlayerShotHeaderSize)
-                        entry.header = new byte[PlayerShotHeaderSize];
-                    Array.Copy(packet, 0, entry.header, 0, PlayerShotHeaderSize);
+                    if (entry.record != null && unchecked((int)(sequence - entry.relaySequence)) <= 0) continue;
+                    entry.relaySequence = sequence;
+                    entry.sampleMillis = sampleMillis;
                     if (entry.record == null || entry.record.Length != PlayerShotRecordSize)
                         entry.record = new byte[PlayerShotRecordSize];
                     Array.Copy(packet, offset, entry.record, 0, PlayerShotRecordSize);
@@ -683,9 +682,8 @@ namespace EtgMultiplayer
                 // #246：整批共用 first 的源采样时刻；同批已由 Flush 分组保证 sampleMillis 相同。
                 return BuildPlayerShotPacket(shots, 0, shots.Count, first.sampleMillis, acceptsShell, packet);
             }
-            Array.Copy(ending ? first.endHeader : first.header, packet, PlayerShotHeaderSize);
-            packet[4] = ending ? MsgPlayerShotEnds : MsgPlayerShots;
-            packet[6] = (byte)entries.Count;
+            WritePlayerShotHeader(packet, ending ? MsgPlayerShotEnds : MsgPlayerShots, entries.Count, first.owner,
+                ending ? first.endSequence : first.relaySequence, ending ? first.endSampleMillis : first.sampleMillis);
             for (int i = 0; i < entries.Count; i++)
                 if (ending) ProjectileWire.WriteUInt32(packet, PlayerShotHeaderSize + i * 4, entries[i].id);
                 else
@@ -744,8 +742,7 @@ namespace EtgMultiplayer
                     PlayerShotProductionEntry entry = window[(firstIndex + candidate) % window.Count];
                     if (entry.slot != first.slot || !ReferenceEquals(entry.owner, first.owner)
                         || (entry.local == null) != (first.local == null)
-                        || (!ending && entry.local == null && (entry.record == null
-                            || BitConverter.ToUInt32(entry.header, 8) != BitConverter.ToUInt32(first.header, 8)))
+                        || (!ending && entry.local == null && (entry.record == null || entry.relaySequence != first.relaySequence))
                         // #246：本地条目按源采样时刻同包（跨帧积压拆多包）；中继条目已由同 sequence 隐含同批。
                         || (!ending && entry.local != null && entry.sampleMillis != first.sampleMillis)) continue;
                     foreach (PlayerShotProductionTarget target in entry.targets)
