@@ -10,6 +10,37 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct FoyerLobbyWireBits
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint Word;
+            [System.Runtime.InteropServices.FieldOffset(0)] public byte B0;
+            [System.Runtime.InteropServices.FieldOffset(1)] public byte B1;
+            [System.Runtime.InteropServices.FieldOffset(2)] public byte B2;
+            [System.Runtime.InteropServices.FieldOffset(3)] public byte B3;
+        }
+
+        private static void WriteFoyerLobbyWire(byte[] target, int offset, int value)
+        {
+            WriteFoyerLobbyWire(target, offset, unchecked((uint)value));
+        }
+
+        private static void WriteFoyerLobbyWire(byte[] target, int offset, uint value)
+        {
+            CopyFoyerLobbyWire(target, offset, new FoyerLobbyWireBits { Word = value });
+        }
+
+        private static void CopyFoyerLobbyWire(byte[] target, int offset, FoyerLobbyWireBits bits)
+        {
+            if (target == null) throw new ArgumentNullException("destinationArray");
+            if (offset < 0) throw new ArgumentOutOfRangeException("destinationIndex");
+            if (offset > target.Length - 4) throw new ArgumentException();
+            target[offset] = bits.B0;
+            target[offset + 1] = bits.B1;
+            target[offset + 2] = bits.B2;
+            target[offset + 3] = bits.B3;
+        }
+
         private const byte MsgLobbyReady = 0xA5;
         private const byte MsgLobbyState = 0xA6;
         private const byte MsgLobbyAck = 0xA7;
@@ -391,15 +422,15 @@ namespace EtgMultiplayer
             WritePacketHeader(state, MsgLobbyState, 0, Vector3.zero, 0, 0, 0);
             state[6] = lobbyMembers;
             state[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(lobbyEpoch), 0, state, 8, 4);
-            Array.Copy(BitConverter.GetBytes(lobbyRevision), 0, state, 12, 4);
+            WriteFoyerLobbyWire(state, 8, lobbyEpoch);
+            WriteFoyerLobbyWire(state, 12, lobbyRevision);
             state[16] = lobbyReady;
             state[17] = lobbyStage;
             state[18] = lobbyStage == 2
                 ? (byte)Mathf.Clamp(Mathf.CeilToInt(lobbyCountdownAt - Time.unscaledTime), 0, 3)
                 : (byte)0;
             state[19] = lobbyFoyerMask;
-            Array.Copy(BitConverter.GetBytes(lobbyStartId), 0, state, 20, 4);
+            WriteFoyerLobbyWire(state, 20, lobbyStartId);
             // 设计 §5.2/§8：重连保留的槽位与剩余秒数（每槽位 1 字节，槽位 0 是房主，不需要）。
             state[140] = lobbyHoldMask;
             for (int slot = 1; slot <= MaxPeers; slot++)
@@ -423,7 +454,7 @@ namespace EtgMultiplayer
                     state[24 + 25 * i] = (byte)bytes.Length;
                     Array.Copy(bytes, 0, state, 25 + 25 * i, bytes.Length);
                 }
-                Array.Copy(BitConverter.GetBytes(lobbyAcknowledgedRequests[i]), 0, state, 124 + 4 * i, 4);
+                WriteFoyerLobbyWire(state, 124 + 4 * i, lobbyAcknowledgedRequests[i]);
             }
             if (target.IsValid) SendTo(state, target);
             else
@@ -462,8 +493,8 @@ namespace EtgMultiplayer
             byte[] packet = BuildPacket(MsgLobbyReady, (byte)mySlot, Vector3.zero);
             packet[6] = lobbyReadyDesired ? (byte)1 : (byte)0;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(lobbyEpoch), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(lobbyRequestId), 0, packet, 12, 4);
+            WriteFoyerLobbyWire(packet, 8, lobbyEpoch);
+            WriteFoyerLobbyWire(packet, 12, lobbyRequestId);
             SendTo(packet, manualPeer);
             lobbyRequestAt = Time.unscaledTime + 0.4f;
         }
@@ -526,7 +557,7 @@ namespace EtgMultiplayer
             if (!IsClient || mySlot == 0 || !HasManualPeer || string.IsNullOrEmpty(localPlayerName)) return;
             byte[] name = Encoding.UTF8.GetBytes(SteamRoomText.Clean(localPlayerName, 24));
             byte[] packet = new byte[8 + name.Length];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            WriteFoyerLobbyWire(packet, 0, Magic);
             packet[4] = MsgLobbyName;
             packet[5] = (byte)mySlot;
             packet[6] = (byte)name.Length;
@@ -540,7 +571,7 @@ namespace EtgMultiplayer
             if (!IsClient || mySlot == 0 || lobbyEpoch == 0 || !HasManualPeer) return;
             byte[] packet = BuildPacket(MsgLobbyFoyerReady, (byte)mySlot, Vector3.zero);
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(lobbyEpoch), 0, packet, 8, 4);
+            WriteFoyerLobbyWire(packet, 8, lobbyEpoch);
             SendTo(packet, manualPeer);
         }
 
@@ -624,8 +655,8 @@ namespace EtgMultiplayer
             {
                 byte[] ack = BuildPacket(MsgLobbyAck, (byte)mySlot, Vector3.zero);
                 ack[7] = ProtocolRevision;
-                Array.Copy(BitConverter.GetBytes(lobbyEpoch), 0, ack, 8, 4);
-                Array.Copy(BitConverter.GetBytes(lobbyStartId), 0, ack, 12, 4);
+                WriteFoyerLobbyWire(ack, 8, lobbyEpoch);
+                WriteFoyerLobbyWire(ack, 12, lobbyStartId);
                 SendTo(ack, manualPeer);
             }
         }

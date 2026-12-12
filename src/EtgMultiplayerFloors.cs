@@ -10,6 +10,37 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct FloorsWireBits
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint Word;
+            [System.Runtime.InteropServices.FieldOffset(0)] public byte B0;
+            [System.Runtime.InteropServices.FieldOffset(1)] public byte B1;
+            [System.Runtime.InteropServices.FieldOffset(2)] public byte B2;
+            [System.Runtime.InteropServices.FieldOffset(3)] public byte B3;
+        }
+
+        private static void WriteFloorsWire(byte[] target, int offset, int value)
+        {
+            WriteFloorsWire(target, offset, unchecked((uint)value));
+        }
+
+        private static void WriteFloorsWire(byte[] target, int offset, uint value)
+        {
+            CopyFloorsWire(target, offset, new FloorsWireBits { Word = value });
+        }
+
+        private static void CopyFloorsWire(byte[] target, int offset, FloorsWireBits bits)
+        {
+            if (target == null) throw new ArgumentNullException("destinationArray");
+            if (offset < 0) throw new ArgumentOutOfRangeException("destinationIndex");
+            if (offset > target.Length - 4) throw new ArgumentException();
+            target[offset] = bits.B0;
+            target[offset + 1] = bits.B1;
+            target[offset + 2] = bits.B2;
+            target[offset + 3] = bits.B3;
+        }
+
         partial void CheckClientPlayerReadyForFloorLoad(PlayerController player, ref bool ready);
         partial void OnClientFloorNativeReady(GameManager gm);
 
@@ -1060,16 +1091,16 @@ namespace EtgMultiplayer
                 throw new InvalidOperationException("Invalid custom floor destination: " + floor.scene);
             byte[] scene = Encoding.ASCII.GetBytes(wireDestination);
             byte[] packet = new byte[28 + scene.Length + (!customDestination && floor.scene == ResourcefulRatScene ? RatSolutionBytes : 0)];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            WriteFloorsWire(packet, 0, Magic);
             packet[4] = MsgFloorDescriptor;
             packet[5] = floor.cloneSlot;
             packet[6] = (byte)scene.Length;
             packet[7] = (byte)(floor.pastMode | (floor.arkReset << 2)
                 | (floor.shortcutFloor << 4) | (floor.firstShortcutFloor ? 128 : 0));
-            Array.Copy(BitConverter.GetBytes(floor.epoch), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(floor.generation), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(floor.seed), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(floor.nextIndex), 0, packet, 20, 4);
+            WriteFloorsWire(packet, 8, floor.epoch);
+            WriteFloorsWire(packet, 12, floor.generation);
+            WriteFloorsWire(packet, 16, floor.seed);
+            WriteFloorsWire(packet, 20, floor.nextIndex);
             packet[24] = (byte)((floor.restart ? 1 : 0) | (floor.rainbow ? 2 : 0)
                 | (customDestination ? CompatCustomFloorWire.FlagCustomDestination : 0)
                 | (floor.noFriendlyGoopDamage ? CompatCustomFloorWire.FlagNoFriendlyGoopDamage : 0));
@@ -1652,8 +1683,8 @@ namespace EtgMultiplayer
             {
                 byte[] packet = BuildPacket(MsgLobbyGameplayBegin, 0, Vector3.zero);
                 packet[7] = ProtocolRevision;
-                Array.Copy(BitConverter.GetBytes(sessionEpoch), 0, packet, 8, 4);
-                Array.Copy(BitConverter.GetBytes(1), 0, packet, 12, 4);
+                WriteFloorsWire(packet, 8, sessionEpoch);
+                WriteFloorsWire(packet, 12, 1);
                 BroadcastPacket(packet);
                 lobbyBeginBroadcastAt = Time.unscaledTime + 0.5f;
             }
@@ -2076,8 +2107,8 @@ namespace EtgMultiplayer
                     floorReadySendTimer = 0.5f;
                     byte[] ready = BuildPacket(MsgFloorReady, mySlot, Vector3.zero);
                     ready[6] = lobbyGameplayBegun && myFloor == 1 ? (byte)1 : (byte)0;
-                    Array.Copy(BitConverter.GetBytes(sessionEpoch), 0, ready, 8, 4);
-                    Array.Copy(BitConverter.GetBytes(myFloor), 0, ready, 12, 4);
+                    WriteFloorsWire(ready, 8, sessionEpoch);
+                    WriteFloorsWire(ready, 12, myFloor);
                     WriteLayoutHashToFloorReady(ready);
                     SendTo(ready, manualPeer);
                     if (mySlot != 0 && !clientRecoveryRequired && !clientHostResumeRequired

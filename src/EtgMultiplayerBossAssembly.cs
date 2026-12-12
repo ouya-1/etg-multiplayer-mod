@@ -10,6 +10,43 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct BossAssemblyWireBits
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint Word;
+            [System.Runtime.InteropServices.FieldOffset(0)] public float Single;
+            [System.Runtime.InteropServices.FieldOffset(0)] public byte B0;
+            [System.Runtime.InteropServices.FieldOffset(1)] public byte B1;
+            [System.Runtime.InteropServices.FieldOffset(2)] public byte B2;
+            [System.Runtime.InteropServices.FieldOffset(3)] public byte B3;
+        }
+
+        private static void WriteBossAssemblyWire(byte[] target, int offset, int value)
+        {
+            WriteBossAssemblyWire(target, offset, unchecked((uint)value));
+        }
+
+        private static void WriteBossAssemblyWire(byte[] target, int offset, uint value)
+        {
+            CopyBossAssemblyWire(target, offset, new BossAssemblyWireBits { Word = value });
+        }
+
+        private static void WriteBossAssemblyWire(byte[] target, int offset, float value)
+        {
+            CopyBossAssemblyWire(target, offset, new BossAssemblyWireBits { Single = value });
+        }
+
+        private static void CopyBossAssemblyWire(byte[] target, int offset, BossAssemblyWireBits bits)
+        {
+            if (target == null) throw new ArgumentNullException("destinationArray");
+            if (offset < 0) throw new ArgumentOutOfRangeException("destinationIndex");
+            if (offset > target.Length - 4) throw new ArgumentException();
+            target[offset] = bits.B0;
+            target[offset + 1] = bits.B1;
+            target[offset + 2] = bits.B2;
+            target[offset + 3] = bits.B3;
+        }
+
         private const byte MsgBossAssembly = 0x75;
         private const byte MsgBossAssemblyAck = 0x76;
         private const int BossAssemblyPacketSize = 128;
@@ -585,19 +622,19 @@ namespace EtgMultiplayer
         private byte[] BuildBossAssemblyPacket(BossAssembly gate)
         {
             byte[] packet = new byte[BossAssemblyPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            WriteBossAssemblyWire(packet, 0, Magic);
             packet[4] = MsgBossAssembly; packet[5] = gate.phase; packet[6] = gate.present; packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(gate.key), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(++bossAssemblySequence), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(gate.token), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(gate.meeting.x), 0, packet, 20, 4);
-            Array.Copy(BitConverter.GetBytes(gate.meeting.y), 0, packet, 24, 4);
+            WriteBossAssemblyWire(packet, 8, gate.key);
+            WriteBossAssemblyWire(packet, 12, ++bossAssemblySequence);
+            WriteBossAssemblyWire(packet, 16, gate.token);
+            WriteBossAssemblyWire(packet, 20, gate.meeting.x);
+            WriteBossAssemblyWire(packet, 24, gate.meeting.y);
             packet[28] = gate.required; packet[29] = gate.mask; packet[30] = gate.acknowledgements;
             packet[31] = gate.encounterCleared ? BossAssembly.FlagCleared : (byte)0;
             for (int slot = 0; slot < 4; slot++)
             {
-                Array.Copy(BitConverter.GetBytes(gate.landing[slot].x), 0, packet, 32 + slot * 8, 4);
-                Array.Copy(BitConverter.GetBytes(gate.landing[slot].y), 0, packet, 36 + slot * 8, 4);
+                WriteBossAssemblyWire(packet, 32 + slot * 8, gate.landing[slot].x);
+                WriteBossAssemblyWire(packet, 36 + slot * 8, gate.landing[slot].y);
                 Array.Copy(gate.identities[slot].ToByteArray(), 0, packet, 64 + slot * 16, 16);
             }
             return packet;
@@ -713,7 +750,7 @@ namespace EtgMultiplayer
             if (Time.unscaledTime < gate.nextAck) return;
             gate.nextAck = Time.unscaledTime + 0.2f;
             byte[] ack = BuildPickupControl(MsgBossAssemblyAck, gate.key);
-            Array.Copy(BitConverter.GetBytes(gate.token), 0, ack, 12, 4);
+            WriteBossAssemblyWire(ack, 12, gate.token);
             SendWorldPacket(ack, manualPeer);
         }
 
