@@ -113,6 +113,12 @@
 
 新增 `tests/test_boss_receive_2310.ps1` 对照 `f40ad2ec` 通过：预热后 4,096 包采样，0/1/3 条记录托管分配由 `327,680→0 B`（-100%）、`1,376,256→491,520 B`（-64.3%，每包少 216 B）、`2,359,296→1,474,560 B`（-37.5%，每包少 216 B）。旧 `tests/test_boss_alive_2097.ps1` 因历史夹具缺 `LogUpdatePhaseException` 替身编译失败，保留记录未改写。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 客机敌怪爆炸视图清扫复用 ID 快照（#2312）
+
+基线 `727ea1bb`，C398/wire255 不变。`src/EtgMultiplayerEnemyExplosionVisuals.cs` 中 `TickEnemyExplosionVisuals()` 在非空帧不再每次 `new List<uint>(enemyExplosionViews.Keys)`，改为复用实例级暂存列表 `explosionViewIdsScratch`：进入时先摘除字段引用防重入污染，遍历前填充当前键快照，在 `try/finally` 中清空并归还字段；保留播放回调、异常日志与清理顺序原语义。
+
+新增 `tests/test_explosion_views_2312.ps1` 对照 `727ea1bb` 通过（覆盖播放、重入修改、异常日志与定时清理行为，以及 4,096 轮清扫分配采样）：`views=0` 为 `0→0 B`，`views=1/16/128` 托管分配分别由 `294,912→131,072 B`（-55.6%）、`524,288→360,448 B`（-31.2%）、`2,359,296→2,195,456 B`（-6.9%），每轮稳定减少 `40 B`（4,096 轮 `-163,840 B`）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。
