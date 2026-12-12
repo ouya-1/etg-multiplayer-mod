@@ -8,7 +8,7 @@
 
 [388.9](RELEASE-v0.388.9.md)：H1–H4合，18/18与34/34离线及[六层双端](../../build/real-play-h1h4-floorprog6-20261204-090920)过，未永久部署；#2129–#2132缺口开放。
 
-公网/四人长局待测。[性能](steam-stutter-audit-20261120.md) · [基线](project-review-20261125.md)
+#377 [弹幕方案复核](steam-stutter-audit-20261120.md)：398 仅审查，空表与逐击确认待修订。公网/四人长局待测。[基线](project-review-20261125.md)
 
 
 ## 检查点与发行

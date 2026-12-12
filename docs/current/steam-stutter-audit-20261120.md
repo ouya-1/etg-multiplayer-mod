@@ -1,5 +1,33 @@
 # Steam 联机卡顿源码审查
 
+## 2026-12-12 弹幕优化三案复核（#377）
+
+**结论：可作分批路线，不宜整批照做。** 对照 01、02（12:28 版）及 03（10:30 版）、`a31d0c17`（v0.398.0，C398/wire255）、原版调用链与 `20261211-3` 四份 v0.397.0 日志。`0x79` 容量复用已随 #2295 合入，不重复派工。以下行号按复核时主线，文件名省略 `src/EtgMultiplayer` 前缀。仅源码审查和旧日志复算，未改产品或原方案，未编译、未实机、未用 WINDOW，N/T 不适用。#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 先做什么（02 第一批）
+
+| 建议 | 处置 | 理由与验证重点 |
+|---|---|---|
+| `0x35` 装备去重 | 可先做 | 只省已入账的相同完整文本解析。`Vitals.cs:639` 缺页会沿用旧文本；`:855` 同版本仍要接补页并更新生命、状态。保留 `HostContinuation.cs:400` 恢复入账，重置或换座后重新记账。 |
+| 环境包直接写数值 | 可先做 | `Environment.cs` 的 48 处 `BitConverter.GetBytes` 是 `0x7D` 28 处、`0x7C` 15 处、`0x85` 5 处，不是每份快照调用 48 次。核对翻桌、请求与确认，尤其 `:2951` 未对齐的 ID、`:5882` 的 2 字节 flags 与偏移 46 的 z。 |
+| `0x9E/0x9F` 中继去拷贝 | 可单拆 | 当前内包为独立数组，保留主机按连接改写槽号。不要据此把 `0xBF` 跨帧收件、已消费记录和延后播放队列改为借用临时数组（`AuthoredAudioDelivery.cs:369,394`、`AuthoredAudioPlayback.cs:303`）。 |
+| `0x9E` 静默所有空表 | 先补乱序用例 | `Companions.cs:1435,1466,1494,1508` 在读条数前就推进状态与移除共用的序号。若已收 9、非空 10 迟到、空表 11 先到，原实现拒绝 10；省掉 11 且移除尚未到达时，10 仍可能恢复旧表现。反向也要核空表抢先使较早的移除被拒。先区分持续空闲与转空，覆盖换绑定、重入和移除乱序。`tests/HotWireWriterTests.cs:151` 当前用空表测包头，实施时改用非空样本并单测静默。 |
+
+### 不宜直接实施的部分
+
+- **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。
+- **01 §3，动画和调度。** 无事件的循环帧也要比较碰撞顶点和中心：友伤用 `shot.visual` 重建碰撞盒，过去决斗读 `WorldCenter`（`ChallengeFriendlyFire.cs:838`、`CoopPastDuel.cs:1278`）。调度可分桶，但中继首发成功会改变同轮后续 End 的发送资格，不能只在轮首算一次（`PlayerShotProduction.cs:640,710,818`）。
+- **01 §4，逐击确认和特效。** Ack 还需目标 ID 和原请求上下文。Life Orb、拳击星及伤害/击杀回调挂在两层分发入口，逐条回调要在删除 pending 前执行一次（`ActiveEffects.cs:4449`、`PunchoutStars.cs:154`、`MasteryHiddenFloor.cs:5535`）。主机每帧 8 次即时、4 次排队处理，入队不等于落伤，不能按整批提前确认。`0x3C` 按槽位和绑定拒旧序号；终结事件 10 若等 200 ms 重放结束再发，事件 11 已到则 10 被丢弃，即使已关联弹丸 ID 仍不等价（`CompatProjectileImpactVfx.cs:355`、`PlayerShotProduction.cs:417`）。
+- **02 §二，增援限频。** `0xFD` 的 `AudioSequence` 还决定 `0xBF` 音效等待、播放或跳过；新快照中缺对应记录可能直接消费音效。保留音频唤醒、首个匹配快照和终态，验证音效先到与短命特效（`ReinforcementVfx.cs:162,253,275`、`AuthoredAudioPlayback.cs:473`）。
+- **03 §二，延迟建体。** 客机追踪、连锁、近战只选有实体的目标，追踪看的是弹丸所在房间（`PlayerProjectileTargets.cs:156`、原版 `HomingModifier.cs:32`）。宝箱怪死亡还会触发 `OnChestBroken`，可能回血（`MasteryHiddenFloor.cs:5476`、原版 `ChestBrokenItem.cs:21`）。不要在 `enemyStates` 塞空 actor；回放超过 3 秒的旧姿态还可能导致新实体立即被清掉（`Mod.cs:5337,5823`）。先分开长期定义和待建队列，复用已有出生戳、终局补记及 GUID 原型查询。子动画暂存从 397 的 1.5 秒改为 398 的 **4 秒**；槽位表重试及 VFX 仍是 1.5 秒（`EnemyChildAnimator.cs:27`、`EnemyVfx.cs:38`）。
+- **03 §三、四，内存和音效。** 保持强制 GC 停用。除原型外可追踪 `sleepingGunslingCacheDungeon`、`gunslingNpcCacheDungeon` 在换层回收点是否仍引用旧地牢；强引用不等于已证实泄漏。`AUDIO-HOOK` 还受插件 Update 内清零及汇总限制（`AllocAttribution.cs:95,210`），不能覆盖整帧；`EnemyScriptAudio.cs:243` 另有 Owner 查询。
+
+### 日志能说明什么
+
+- 01 表中主机 22:44:47 的 `0x20` 为 2,560 包、61 ms，单次处理最大 0.214 ms。`combatHitApplyMax=11.783` 在 21:59:52 已出现，是累计峰值，不是该 10 秒的落伤峰值（`Profiler.cs:209,1419,1509`；pid23052 第 1887、12143、12148 行）。
+- `ghostParts: players` 计整个 `TickGhosts`。主机两窗 1,084.742/1,162 与 188.958/1,143，折合每帧 0.934 与 0.165 ms；前后两次 `gun=658` 只确认两个采样点，不能据此断定中间停束。`ALLOC-ATTR` 与 `PROFILE` 窗口也不同步。应先分测持束时间、查询次数和耗时，再决定是否换协议。
+- 02 的 3.4 秒可复算为四端 `0x35`、`0x7D` 子包 1,967.642 + 924.441 ms，加主机纯空表窗口 521 ms。分母 64,816 ms 仅取各窗 Top 6，部分子包的父包未进榜；环境优化是写包，统计却是收包。**5.27% 不是可节省帧时或收益上界。** 同理 pid2372 在 22:45:07 窗的 `projectiles` 单帧峰值 3.936 ms，`0xC8` 子包峰值 280.399 ms；后者也不能据此认定为 GC 起因。收益须用同版本、同负载的前后对照。
+
 ## v0.388.7 五层实战后：Batch E（#2120）
 
 基线 `1ddc5f6d`，C388/wire255/ABI5 `2026120301` 不变。五层基线实机矿洞油灯 Host 595、Client 1715 格，相差 1120；`0x11` 最高 14.5 ms、`0x4C` 21.5 ms、`0x48` 19.4 ms 是原始审查结果，不是候选耗时。Abbey 首房 `pedestal acquisition net=1` 旧超时另列 #2119，产品拾取字典仍在提交后回收。
