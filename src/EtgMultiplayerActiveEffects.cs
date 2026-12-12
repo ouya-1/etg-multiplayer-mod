@@ -2633,23 +2633,27 @@ namespace EtgMultiplayer
             {
                 int count = Math.Min(CorpseBlastFxMaxPoints, corpseBlastPoints.Count - start);
                 byte[] packet = new byte[CorpseBlastFxHeader + count * CorpseBlastFxPointSize];
-                Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+                StatsBytes bits = new StatsBytes { U32 = WireProtocol.Magic };
+                bits.Put32(packet, 0);
                 packet[4] = MsgCorpseBlastFx;
                 packet[6] = (byte)count;
                 packet[7] = ProtocolRevision;
-                Array.Copy(BitConverter.GetBytes(wireId), 0, packet, 8, 4);
+                bits.I32 = wireId;
+                bits.Put32(packet, 8);
                 for (int i = 0; i < count; i++)
                 {
                     Vector2 point = corpseBlastPoints[start + i];
                     int at = CorpseBlastFxHeader + i * CorpseBlastFxPointSize;
-                    Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(point.x)), 0, packet, at, 2);
-                    Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(point.y)), 0, packet, at + 2, 2);
+                    bits.U16 = unchecked((ushort)QuantiseCorpsePosition(point.x));
+                    bits.Put16(packet, at);
+                    bits.U16 = unchecked((ushort)QuantiseCorpsePosition(point.y));
+                    bits.Put16(packet, at + 2);
                     Vector2 direction = start + i < corpseBlastDirections.Count
                         ? corpseBlastDirections[start + i] : Vector2.zero;
-                    Array.Copy(BitConverter.GetBytes(QuantiseCorpseDirection(direction.x)), 0,
-                        packet, at + 4, 2);
-                    Array.Copy(BitConverter.GetBytes(QuantiseCorpseDirection(direction.y)), 0,
-                        packet, at + 6, 2);
+                    bits.U16 = unchecked((ushort)QuantiseCorpseDirection(direction.x));
+                    bits.Put16(packet, at + 4);
+                    bits.U16 = unchecked((ushort)QuantiseCorpseDirection(direction.y));
+                    bits.Put16(packet, at + 6);
                     packet[at + 8] = start + i < corpseBlastFlags.Count
                         ? corpseBlastFlags[start + i] : (byte)0;
                     packet[at + 9] = 0;
