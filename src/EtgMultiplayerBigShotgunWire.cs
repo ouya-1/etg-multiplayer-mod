@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -17,31 +18,51 @@ namespace EtgMultiplayer
         internal const byte Message = 0x6E;
         internal const int Size = 88;
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeWord
+        {
+            [FieldOffset(0)] internal uint UInt;
+            [FieldOffset(0)] internal int Int;
+            [FieldOffset(0)] internal float Float;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            internal void Write(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         internal static byte[] Build(BigShotgunFrame frame, byte revision)
         {
             byte[] packet = new byte[Size];
-            BitConverter.GetBytes(WireProtocol.Magic).CopyTo(packet, 0);
+            new NativeWord { UInt = WireProtocol.Magic }.Write(packet, 0);
             packet[4] = Message;
             packet[5] = frame.Slot;
             packet[6] = frame.End ? (byte)1 : (byte)0;
             packet[7] = revision;
-            BitConverter.GetBytes(frame.Id).CopyTo(packet, 8);
-            BitConverter.GetBytes(frame.Sequence).CopyTo(packet, 12);
-            BitConverter.GetBytes(frame.Floor).CopyTo(packet, 16);
+            new NativeWord { UInt = frame.Id }.Write(packet, 8);
+            new NativeWord { UInt = frame.Sequence }.Write(packet, 12);
+            new NativeWord { Int = frame.Floor }.Write(packet, 16);
             frame.Enemy.ToByteArray().CopyTo(packet, 20);
-            BitConverter.GetBytes(frame.SpriteId).CopyTo(packet, 36);
-            BitConverter.GetBytes(frame.X).CopyTo(packet, 40);
-            BitConverter.GetBytes(frame.Y).CopyTo(packet, 44);
-            BitConverter.GetBytes(frame.Z).CopyTo(packet, 48);
-            BitConverter.GetBytes(frame.Rotation).CopyTo(packet, 52);
-            BitConverter.GetBytes(frame.ScaleX).CopyTo(packet, 56);
-            BitConverter.GetBytes(frame.ScaleY).CopyTo(packet, 60);
-            BitConverter.GetBytes(frame.ScaleZ).CopyTo(packet, 64);
-            BitConverter.GetBytes(frame.OffsetX).CopyTo(packet, 68);
-            BitConverter.GetBytes(frame.OffsetY).CopyTo(packet, 72);
-            BitConverter.GetBytes(frame.OffsetZ).CopyTo(packet, 76);
-            BitConverter.GetBytes(frame.Height).CopyTo(packet, 80);
-            BitConverter.GetBytes(frame.Layer).CopyTo(packet, 84);
+            new NativeWord { Int = frame.SpriteId }.Write(packet, 36);
+            new NativeWord { Float = frame.X }.Write(packet, 40);
+            new NativeWord { Float = frame.Y }.Write(packet, 44);
+            new NativeWord { Float = frame.Z }.Write(packet, 48);
+            new NativeWord { Float = frame.Rotation }.Write(packet, 52);
+            new NativeWord { Float = frame.ScaleX }.Write(packet, 56);
+            new NativeWord { Float = frame.ScaleY }.Write(packet, 60);
+            new NativeWord { Float = frame.ScaleZ }.Write(packet, 64);
+            new NativeWord { Float = frame.OffsetX }.Write(packet, 68);
+            new NativeWord { Float = frame.OffsetY }.Write(packet, 72);
+            new NativeWord { Float = frame.OffsetZ }.Write(packet, 76);
+            new NativeWord { Float = frame.Height }.Write(packet, 80);
+            new NativeWord { Int = frame.Layer }.Write(packet, 84);
             return packet;
         }
 
