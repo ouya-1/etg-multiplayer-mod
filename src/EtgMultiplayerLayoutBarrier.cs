@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
@@ -25,6 +26,26 @@ namespace EtgMultiplayer
     //    注意：窗口内同一帧里别的游戏逻辑（大厅 UI 等）的读数也会混入，诊断用，不作判据。
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct LayoutBarrierNative32
+        {
+            [FieldOffset(0)] public uint Value;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void CopyTo(byte[] target, int offset)
+            {
+                if (target == null) throw new ArgumentNullException("destinationArray");
+                if (offset > target.Length - 4) throw new ArgumentException("Destination array was not long enough.");
+                target[offset] = b0;
+                target[offset + 1] = b1;
+                target[offset + 2] = b2;
+                target[offset + 3] = b3;
+            }
+        }
+
         private ConfigEntry<bool> cfgAllowLayoutMismatch;
 
         private int localLayoutFloor = -1;
@@ -80,7 +101,7 @@ namespace EtgMultiplayer
         private void WriteLayoutHashToFloorReady(byte[] ready)
         {
             uint hash = LocalLayoutHash();
-            Array.Copy(BitConverter.GetBytes(hash), 0, ready, 16, 4);
+            new LayoutBarrierNative32 { Value = hash }.CopyTo(ready, 16);
         }
 
         private void AcceptPeerLayoutHash(Peer peer, byte[] packet)

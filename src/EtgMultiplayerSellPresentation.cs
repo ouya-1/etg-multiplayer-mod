@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
@@ -10,6 +11,25 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct SellPresentationNative32
+        {
+            [FieldOffset(0)] public uint Value;
+            [FieldOffset(0)] public float Scale;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void CopyTo(byte[] target, int offset)
+            {
+                target[offset] = b0;
+                target[offset + 1] = b1;
+                target[offset + 2] = b2;
+                target[offset + 3] = b3;
+            }
+        }
+
         private const byte MsgSellPickup = 0x5D;
         private const byte EnvironmentSellPit = 16;
         private const int SellPickupTailSize = 8;
@@ -82,8 +102,8 @@ namespace EtgMultiplayer
             sale.revision++;
             sale.packet = new byte[definition.Length + SellPickupTailSize];
             Array.Copy(definition, sale.packet, definition.Length);
-            Array.Copy(BitConverter.GetBytes(sale.revision), 0, sale.packet, definition.Length, 4);
-            Array.Copy(BitConverter.GetBytes(sale.scale), 0, sale.packet, definition.Length + 4, 4);
+            new SellPresentationNative32 { Value = sale.revision }.CopyTo(sale.packet, definition.Length);
+            new SellPresentationNative32 { Scale = sale.scale }.CopyTo(sale.packet, definition.Length + 4);
             if (sale.firstPacket == null)
             {
                 sale.firstPacket = sale.packet;

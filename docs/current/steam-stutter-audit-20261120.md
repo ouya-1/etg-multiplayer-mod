@@ -377,6 +377,18 @@
 
 新增 `tests/test_wave3_w{1..6}_wire_alloc.ps1` 全通过，协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析），`dots/dot` 6 路独立复核全部 PASS。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 方案 A 第 4 波（收官）：27 个线编码文件零临时数组直写（#2353）
+
+基线 `3dee28cc`，C398/wire255 不变。6 路并发将最后 27 个生产线编码文件共 49 处 `BitConverter.GetBytes` 全部替换为文件内私有 `[StructLayout(LayoutKind.Explicit)]` 原生序直写（49→0，保留 `EtgMultiplayerDeathStreamWire.cs:112` 测试夹具 1 处，无跨文件共享依赖）：
+- W1（`Kickable` 3、`KickableKickAudioWire` 3、`TableRage` 1、`ChallengeCircleWire` 1、`HollowPresentation` 1）：万次 `1,520,000→560,000` / `2,240,008→640,000` / `880,000→560,000 B`。
+- W2（`InstantSingleVisualWire` 3、`LichCosmicWire` 3、`CoinNamespace` 1、`Restart` 1、`ReplicaParts` 1）：万次 `3,600,000→2,640,000` / `2,080,000→1,120,000` / `720,000→400,000` / `1,040,000→720,000 B`。
+- W3（`VitalsEquipmentWire` 3、`DeathStreamWire` 2 生产清零 + `:112` 测试夹具保留、`RecoveryJournal` 1、`CoinBaselineTransfer` 1、`CompatPersistentVisual` 1）：万次 Vitals `960,000→0`、Death `1,040,000→400,000`、后三项 `320,000→0 B`。
+- W4（`StatsEquipment` 3、`ConsumablePickupVfxWire` 3、`Names` 1、`LobbyRemoval` 1）：十万次 `9,600,016→0` / `9,600,000→0` / `3,200,000→0 B`。
+- W5（`Superhot` 3、`MeduziCorpseWire` 2、`Spice` 2、`RoomLighting` 1）：万次 Superhot 主机 `1,200,000→560,000`/客机 `1,520,000→560,000`、Meduzi/Spice `1,040,000→400,000`、RoomLighting `880,000→560,000 B`。
+- W6（`Clover` 2、`SellPresentation` 2、`PlayerCosmicWire` 2、`LayoutBarrier` 1）：万次 `1,040,000→400,032` / `1,200,000→560,000` / `1,360,000→720,000` / `320,000→0 B`。
+
+新增 `tests/test_wave4_w{1..6}_wire_alloc.ps1` 全通过，协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错，`dots/dot` 6 路独立复核全部 PASS（128.36s）。至此 **方案 A（#2350–#2353）4 波收官**：累计清零 93 个生产文件共 500 处 `BitConverter.GetBytes`；全仓仅余 7 个白名单文件共 21 处（`CompanionsWire` 8 `ForTest`、`PlayerShotLease` 5 / `PlayerShots` 4 `AllocA1Pilot` 对照、`DeathStreamWire:112` 1 测试夹具、`GoopWire:1324` 1 大端/非法参数回退、`Protocol:891` 1 静态构造指纹、`Stats` 1 `ForTest`）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。
