@@ -360,6 +360,15 @@ namespace EtgMultiplayer
         }
         internal bool ReceiveSequence(byte[] packet, byte revision, out ulong sequence)
         {
+            return ReceiveCore(packet, revision, false, out sequence);
+        }
+        // Exclusive arrays only: a new packet stays immutable through the retired duplicate window.
+        internal bool ReceiveOwnedSequence(byte[] packet, byte revision, out ulong sequence)
+        {
+            return ReceiveCore(packet, revision, true, out sequence);
+        }
+        private bool ReceiveCore(byte[] packet, byte revision, bool owned, out ulong sequence)
+        {
             sequence = 0;
             AuthoredAudioDeliveryWire.Frame f;
             if (!AuthoredAudioDeliveryWire.TryInspect(packet, revision, out f) || f.Kind == AuthoredAudioDeliveryWire.Ack) return false;
@@ -383,7 +392,7 @@ namespace EtgMultiplayer
                 else
                 {
                     if (f.Sequence != nextSequence || packets.Count >= Capacity) return false;
-                    packets.Add(f.Sequence, (byte[])packet.Clone()); nextSequence++;
+                    packets.Add(f.Sequence, owned ? packet : (byte[])packet.Clone()); nextSequence++;
                 }
             }
             sequence = f.Sequence;

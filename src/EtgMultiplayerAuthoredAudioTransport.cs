@@ -608,7 +608,8 @@ namespace EtgMultiplayer
             ulong sequence;
             ulong oldStream = authoredAudioInbox.Stream;
             object scope = authoredAudioDeliveryLease;
-            if (authoredAudioInbox.ReceiveSequence(packet, ProtocolRevision, out sequence))
+            // Event 0xBF is copied out of the datagram, never a borrowed envelope buffer.
+            if (authoredAudioInbox.ReceiveOwnedSequence(packet, ProtocolRevision, out sequence))
             {
                 ulong acceptedStream = authoredAudioInbox.Stream;
                 if (oldStream != authoredAudioInbox.Stream) ClearAuthoredAudioPlayback();
@@ -839,7 +840,8 @@ namespace EtgMultiplayer
             }
             ulong oldStream = endpoint.inbox.Stream;
             ulong sequence;
-            if (endpoint.inbox.ReceiveSequence(packet, ProtocolRevision, out sequence))
+            // Host dispatch uses the same exclusive 0xBF copy as client delivery.
+            if (endpoint.inbox.ReceiveOwnedSequence(packet, ProtocolRevision, out sequence))
             {
                 ulong acceptedStream = endpoint.inbox.Stream;
                 if (oldStream != acceptedStream)
