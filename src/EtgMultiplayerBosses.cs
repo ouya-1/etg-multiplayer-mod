@@ -544,9 +544,10 @@ namespace EtgMultiplayer
                 // 产品把它当成血条开关的后果：boss 入场到第一次挨打之间，
                 // 客机收到的帧 bit1 恒 0（w9/w10 实测 skipNoFlag≈3093），血条不亮。
                 bool bossBarActive = (ui != null && ui.IsActive) || hostRemoteBossBars.Contains(entry.Key);
+                bool bodyRendererEnabled = actor.sprite.renderer != null && actor.sprite.renderer.enabled;
                 frame.flags = (byte)((running ? 1 : 0)
                     | (bossBarActive ? 2 : 0)
-                    | (actor.sprite.renderer.enabled ? 4 : 0) | (gull != null ? 8 : 0));
+                    | (bodyRendererEnabled ? 4 : 0) | (gull != null ? 8 : 0));
                 // #621：bit1 是三个条件的合取，客机血条只看得到结果。分开记，
                 // 才能回答「主机自己那一条血条到底亮没亮、为什么没亮」。
                 if (verboseLogs && Time.unscaledTime - bossBarHostDiagAt >= 5f)
@@ -690,7 +691,7 @@ namespace EtgMultiplayer
                     frame.shadowPosition = shadow.transform.position;
                     frame.shadowSprite = shadow.spriteId;
                     frame.shadowHeight = shadow.HeightOffGround;
-                    if (shadow.renderer.enabled) frame.flags |= 64;
+                    if (shadow.renderer != null && shadow.renderer.enabled) frame.flags |= 64;
                 }
                 if (!running)
                 {
@@ -886,8 +887,13 @@ namespace EtgMultiplayer
                 if (bossPartsSendTimer <= 0f)
                 {
                     bossPartsSendTimer = 0.05f;
-                    if (HasLiveBosses) BroadcastBossParts();
-                    BroadcastBossChildren();
+                    if (HasLiveBosses)
+                    {
+                        try { BroadcastBossParts(); }
+                        catch (Exception ex) { LogUpdatePhaseException("BossParts", ex); }
+                    }
+                    try { BroadcastBossChildren(); }
+                    catch (Exception ex) { LogUpdatePhaseException("BossChildren", ex); }
                 }
             }
             if (!HasLiveBosses && hostBossStateClearRemaining == 0) return;
@@ -895,7 +901,8 @@ namespace EtgMultiplayer
             if (bossSendTimer <= 0f)
             {
                 bossSendTimer = 0.1f;
-                BroadcastBossState();
+                try { BroadcastBossState(); }
+                catch (Exception ex) { LogUpdatePhaseException("BossState", ex); }
             }
         }
 

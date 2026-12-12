@@ -256,18 +256,59 @@ namespace EtgMultiplayer
         // 建出来的材质缺 shader，Unity 画成洋红（用户截图 2026-11-08）。
         // 这里在 `Shader.Find` 失败后到全量已加载资源里按名字捞一次——已加载但未被
         // `Shader.Find` 索引到的情况能救回来；确实没加载的仍然返回 null，行为不变。
+        internal static string[] FallbackShadersFor(string name)
+        {
+            if (name == "Particles/Multiply")
+                return new string[] { "Mobile/Particles/Multiply", "Legacy Shaders/Particles/Multiply", "Particles/Multiply (Double)" };
+            if (name == "Mobile/Particles/Multiply")
+                return new string[] { "Particles/Multiply", "Legacy Shaders/Particles/Multiply", "Particles/Multiply (Double)" };
+            return null;
+        }
+
+        private static Shader FindExactLoadedShader(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            Shader shader = ShaderCache.Acquire(name);
+            if (shader == null)
+                foreach (Shader candidate in Resources.FindObjectsOfTypeAll<Shader>())
+                    if (candidate != null && candidate.name == name) { shader = candidate; break; }
+            return shader;
+        }
+
         internal static Shader FindLoadedShader(string name)
         {
             if (string.IsNullOrEmpty(name)) return null;
             float now = Time.unscaledTime;
             Shader shader;
-            if (pastSceneShaders.TryGet(name, now, out shader)) return shader;
-            shader = ShaderCache.Acquire(name);
-            if (shader == null)
-                foreach (Shader candidate in Resources.FindObjectsOfTypeAll<Shader>())
-                    if (candidate != null && candidate.name == name) { shader = candidate; break; }
-            pastSceneShaders.Record(name, shader, now);
-            return shader;
+            if (pastSceneShaders.TryGet(name, now, out shader))
+            {
+                if (shader != null) return shader;
+            }
+            else
+            {
+                shader = FindExactLoadedShader(name);
+                pastSceneShaders.Record(name, shader, now);
+                if (shader != null) return shader;
+            }
+            // Exact shader is not loaded yet; try blend-compatible Multiply fallbacks
+            // without poisoning pastSceneShaders[name] so a late-loaded exact shader still wins.
+            string[] fallbacks = FallbackShadersFor(name);
+            if (fallbacks != null)
+            {
+                for (int i = 0; i < fallbacks.Length; i++)
+                {
+                    string fb = fallbacks[i];
+                    if (fb == name) continue;
+                    Shader fbShader;
+                    if (!pastSceneShaders.TryGet(fb, now, out fbShader))
+                    {
+                        fbShader = FindExactLoadedShader(fb);
+                        pastSceneShaders.Record(fb, fbShader, now);
+                    }
+                    if (fbShader != null) return fbShader;
+                }
+            }
+            return null;
         }
 
         internal static void ClearShaderCache()

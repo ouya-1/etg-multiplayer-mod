@@ -1606,6 +1606,7 @@ namespace EtgMultiplayer
                 state.hostPaused = true;
                 state.hostResumeAt = 0f;
                 state.hostAnchorTime += now - state.hostLastReadTime;
+                state.hostLastReadPos = (Vector2)state.position;
                 state.hostLastReadTime = now;
                 return now >= state.hostKeepaliveAt;
             }
@@ -1688,10 +1689,41 @@ namespace EtgMultiplayer
         private void ReadHostProjectile(NetworkProjectile state)
         {
             Projectile projectile = state.projectile;
-            state.position = projectile.transform.position;
-            state.velocity = projectile.specRigidbody != null ? projectile.specRigidbody.Velocity : Vector2.zero;
-            state.velocity *= BraveTime.DeltaTime > 0f ? Time.timeScale : 0f;
-            state.damage = projectile.baseData.damage;
+            Vector3 currentPos = projectile.transform.position;
+            Vector2 rawVelocity = projectile.specRigidbody != null ? projectile.specRigidbody.Velocity : Vector2.zero;
+            // ManualControl bullets (e.g. BossFinalMarineBelch1.SnakeBullet) move by directly writing transform.position
+            // while leaving specRigidbody.Velocity == Vector2.zero; synthesize velocity from position delta so clients
+            // interpolate smoothly instead of stalling at zero velocity.
+            bool synthesizedWallVelocity = false;
+            Vector2 synthesizedVelocity = Vector2.zero;
+            if (rawVelocity.sqrMagnitude < 0.0001f && state.hostLastReadTime > 0f
+                && BraveTime.DeltaTime > 0f && !state.hostPaused)
+            {
+                float readDt = Time.unscaledTime - state.hostLastReadTime;
+                if (readDt > 0.001f && readDt < 0.25f)
+                {
+                    Vector2 delta = new Vector2(currentPos.x - state.hostLastReadPos.x, currentPos.y - state.hostLastReadPos.y);
+                    float deltaSqr = delta.sqrMagnitude;
+                    // Ignore tiny jitter (<0.01u) and teleport jumps (>5u in a single sample window).
+                    if (deltaSqr > 0.0001f && deltaSqr <= 25f)
+                    {
+                        synthesizedVelocity = delta / readDt;
+                        float maxSpeed = projectile.baseData != null && projectile.baseData.speed > 0f
+                            ? Mathf.Max(projectile.baseData.speed * 2.5f, 40f)
+                            : 60f;
+                        if (synthesizedVelocity.sqrMagnitude > maxSpeed * maxSpeed)
+                            synthesizedVelocity = synthesizedVelocity.normalized * maxSpeed;
+                        synthesizedWallVelocity = true;
+                    }
+                }
+            }
+            state.position = currentPos;
+            // delta / readDt uses wall-clock unscaledTime so it is already scaled by Time.timeScale;
+            // do not multiply by Time.timeScale a second time.
+            state.velocity = synthesizedWallVelocity
+                ? synthesizedVelocity
+                : rawVelocity * (BraveTime.DeltaTime > 0f ? Time.timeScale : 0f);
+            state.damage = projectile.baseData != null ? projectile.baseData.damage : 0.5f;
             state.damageTypes = projectile.damageTypes;
             state.angle = projectile.transform.eulerAngles.z;
             state.flags = (byte)((projectile.IsBlackBullet ? 1 : 0) | (projectile.collidesWithPlayer ? 2 : 0)

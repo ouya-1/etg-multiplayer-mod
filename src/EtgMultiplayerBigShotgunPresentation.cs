@@ -101,6 +101,7 @@ namespace EtgMultiplayer
                     continue;
                 }
                 if (!copy.gameObject.activeInHierarchy || Time.unscaledTime < local.SampleAt) continue;
+                if (local.Sprite == null || local.Sprite.transform == null) continue;
                 Vector3 position = copy.position, scale = copy.lossyScale, offset = local.Sprite.transform.localPosition;
                 local.Frame.X = position.x; local.Frame.Y = position.y; local.Frame.Z = position.z;
                 local.Frame.Rotation = copy.eulerAngles.z;
