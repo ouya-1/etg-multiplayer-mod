@@ -365,6 +365,18 @@
 
 新增 `tests/test_wave2_w{1..6}_wire_alloc.ps1` 全通过，协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析），`dots/dot` 6 路独立复核全部 PASS。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 方案 A 第 3 波：24 个线编码文件零临时数组直写（#2352）
+
+基线 `232b292c`，C398/wire255 不变。6 路并发将 24 个文件共 118 处 `BitConverter.GetBytes` 全部替换为文件内私有 `[StructLayout(LayoutKind.Explicit)]` 原生序直写（118→0，无跨文件共享依赖）：
+- W1（`CoinBaselineWire` 6、`MapTeleportWire` 6、`NpcTutorialWire` 4、`HuntProgress` 3）：每次 Coin `336→144`、Map 请求 `184→56`/裁决 `104→40`、Npc `176→48`、Hunt `168→72`/`136→40 B`。
+- W2（`BossDeathView` 6、`BossMusicWire` 6、`RoomLightingWire` 4、`EnemyKillProgress` 4）：万次 `5,760,000→2,560,000` / `3,440,000→1,520,000` / `2,080,000→800,000` / `2,000,000→720,000 B`。
+- W3（`EnemyExplosionWire` 7、`CheckpointTransfer` 6、`Spectres` 4、`GunSoulRecovery` 4）：4,096 次 `3,604,480→983,040` / `1,835,008→1,048,576` / `1,048,576→524,288` / `688,128→163,840 B`。
+- W4（`PlayerItemPoofWire` 6、`DemonFaceWaterWire` 5、`ProjectileDescriptorWire` 4、`NpcTradeWire` 4）：千次 `272,000→80,000` / `224,000→64,000` / `168,000→40,000` / `1,960,224→1,704,000 B`。
+- W5（`MeduziAnimation` 5、`CompatCustomChest` 5、`GenerationAuthority` 5、`CoopSignalState` 4）：万包 `2,080,000→480,000` / `2,320,000→720,000` / `2,480,000→880,000` / `1,760,000→480,000 B`。
+- W6（`FireplaceWire` 5、`RatTheftWire` 5、`BulletKingWire` 5、`BossActorVisualWire` 5）：万次 `2,240,000→640,000` / `2,480,000→880,000` / `2,080,000→480,000` / `2,080,000→480,000 B`。
+
+新增 `tests/test_wave3_w{1..6}_wire_alloc.ps1` 全通过，协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析），`dots/dot` 6 路独立复核全部 PASS。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。

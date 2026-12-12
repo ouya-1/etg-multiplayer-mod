@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace EtgMultiplayer
@@ -56,6 +57,33 @@ namespace EtgMultiplayer
             return !float.IsNaN(value) && !float.IsInfinity(value);
         }
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [FieldOffset(0)] public float F32;
+            [FieldOffset(0)] public int I32;
+            [FieldOffset(0)] public uint U32;
+            [FieldOffset(0)] public ushort U16;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write2(byte[] data, int offset)
+            {
+                data[offset] = b0;
+                data[offset + 1] = b1;
+            }
+
+            public void Write4(byte[] data, int offset)
+            {
+                data[offset] = b0;
+                data[offset + 1] = b1;
+                data[offset + 2] = b2;
+                data[offset + 3] = b3;
+            }
+        }
+
         public static byte[] Write(byte revision, byte kind, byte flags, int netId, float x, float y, string targetItemName)
         {
             if (kind < KindStart || kind > KindComplete) return null;
@@ -72,15 +100,15 @@ namespace EtgMultiplayer
                 while (nameLen > 0 && (nameBytes[nameLen] & 0xC0) == 0x80) nameLen--;
             }
             byte[] packet = new byte[HeaderSize + nameLen];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            new NativeBytes { U32 = WireProtocol.Magic }.Write4(packet, 0);
             packet[4] = Message;
             packet[5] = kind;
             packet[6] = flags;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(netId), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(x), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(y), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes((ushort)nameLen), 0, packet, 20, 2);
+            new NativeBytes { I32 = netId }.Write4(packet, 8);
+            new NativeBytes { F32 = x }.Write4(packet, 12);
+            new NativeBytes { F32 = y }.Write4(packet, 16);
+            new NativeBytes { U16 = (ushort)nameLen }.Write2(packet, 20);
             if (nameLen > 0) Array.Copy(nameBytes, 0, packet, HeaderSize, nameLen);
             return packet;
         }

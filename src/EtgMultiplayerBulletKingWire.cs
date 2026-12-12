@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 
 namespace EtgMultiplayer
@@ -118,11 +119,37 @@ namespace EtgMultiplayer
             return true;
         }
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [FieldOffset(0)] public short I16;
+            [FieldOffset(0)] public uint U32;
+            [FieldOffset(0)] public ushort U16;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write2(byte[] data, int offset)
+            {
+                data[offset] = b0;
+                data[offset + 1] = b1;
+            }
+
+            public void Write4(byte[] data, int offset)
+            {
+                data[offset] = b0;
+                data[offset + 1] = b1;
+                data[offset + 2] = b2;
+                data[offset + 3] = b3;
+            }
+        }
+
         public static byte[] Encode(Batch batch, byte revision)
         {
             if (!Valid(batch)) return null;
             byte[] data = new byte[HeaderSize + batch.Records.Length * RecordSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), data, 4);
+            new NativeBytes { U32 = WireProtocol.Magic }.Write4(data, 0);
             data[4] = Message;
             data[ReservedOffset] = 0;
             data[CountOffset] = (byte)batch.Records.Length;
@@ -131,12 +158,12 @@ namespace EtgMultiplayer
             {
                 Record record = batch.Records[i];
                 int at = HeaderSize + i * RecordSize;
-                Array.Copy(BitConverter.GetBytes(record.Id), 0, data, at + IdOffset, 2);
+                new NativeBytes { U16 = record.Id }.Write2(data, at + IdOffset);
                 data[at + KindOffset] = record.Kind;
                 data[at + FlagsOffset] = record.Flags;
-                Array.Copy(BitConverter.GetBytes(record.DirectionX), 0, data, at + DirectionXOffset, 2);
-                Array.Copy(BitConverter.GetBytes(record.DirectionY), 0, data, at + DirectionYOffset, 2);
-                Array.Copy(BitConverter.GetBytes(record.Sequence), 0, data, at + SequenceOffset, 4);
+                new NativeBytes { I16 = record.DirectionX }.Write2(data, at + DirectionXOffset);
+                new NativeBytes { I16 = record.DirectionY }.Write2(data, at + DirectionYOffset);
+                new NativeBytes { U32 = record.Sequence }.Write4(data, at + SequenceOffset);
             }
             return data;
         }
