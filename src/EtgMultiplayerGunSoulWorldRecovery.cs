@@ -9,6 +9,39 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct GunSoulWorldRecoveryBits
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint vuint;
+            [System.Runtime.InteropServices.FieldOffset(0)] public int vint;
+            [System.Runtime.InteropServices.FieldOffset(0)] public byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] public byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] public byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] public byte b3;
+
+            public void Copy4(byte[] buffer, int offset)
+            {
+                buffer[offset] = b0;
+                buffer[offset + 1] = b1;
+                buffer[offset + 2] = b2;
+                buffer[offset + 3] = b3;
+            }
+        }
+
+        private static void GunSoulWorldRecoveryWrite(byte[] buffer, int offset, uint value)
+        {
+            GunSoulWorldRecoveryBits bits = new GunSoulWorldRecoveryBits();
+            bits.vuint = value;
+            bits.Copy4(buffer, offset);
+        }
+
+        private static void GunSoulWorldRecoveryWrite(byte[] buffer, int offset, int value)
+        {
+            GunSoulWorldRecoveryBits bits = new GunSoulWorldRecoveryBits();
+            bits.vint = value;
+            bits.Copy4(buffer, offset);
+        }
+
         private sealed class GunSoulWorldObject
         {
             public GameObject value;
@@ -376,12 +409,12 @@ namespace EtgMultiplayer
                 gunSoulWorldPending.TryGetValue(next, out pending);
                 if (pending == null && gunSoulWorldEnd != null && next > gunSoulWorldEnd.history) pending = gunSoulWorldPendingLive;
                 byte[] request = new byte[12];
-                Array.Copy(BitConverter.GetBytes(Magic), request, 4);
+                GunSoulWorldRecoveryWrite(request, 0, Magic);
                 request[4] = GunSoulResetWire.AckMessage;
                 request[5] = 1;
                 request[6] = (byte)(128 | (pending != null ? pending.MissingPart() : 0));
                 request[7] = ProtocolRevision;
-                Array.Copy(BitConverter.GetBytes(next), 0, request, 8, 4);
+                GunSoulWorldRecoveryWrite(request, 8, next);
                 SendWorldPacket(request, manualPeer);
                 gunSoulWorldRequestAt = Time.unscaledTime + 0.35f;
             }
@@ -414,12 +447,12 @@ namespace EtgMultiplayer
             gunSoulWorldRecoveryReady = true;
             if (!sendDue || (!clientRecoveryRequired && !clientHostResumeRequired)) return;
             byte[] receipt = new byte[12];
-            Array.Copy(BitConverter.GetBytes(Magic), receipt, 4);
+            GunSoulWorldRecoveryWrite(receipt, 0, Magic);
             receipt[4] = GunSoulResetWire.AckMessage;
             receipt[5] = 2;
             receipt[6] = 128;
             receipt[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(gunSoulWorldHistoryApplied), 0, receipt, 8, 4);
+            GunSoulWorldRecoveryWrite(receipt, 8, gunSoulWorldHistoryApplied);
             SendWorldPacket(receipt, manualPeer);
         }
 
@@ -509,12 +542,12 @@ namespace EtgMultiplayer
             gunSoulWorldOnlineResultApplied = true;
             if (!sendDue) return;
             byte[] receipt = new byte[12];
-            Array.Copy(BitConverter.GetBytes(Magic), receipt, 4);
+            GunSoulWorldRecoveryWrite(receipt, 0, Magic);
             receipt[4] = GunSoulResetWire.AckMessage;
             receipt[5] = 3;
             receipt[6] = 128;
             receipt[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(gunSoulWorldHistoryApplied), 0, receipt, 8, 4);
+            GunSoulWorldRecoveryWrite(receipt, 8, gunSoulWorldHistoryApplied);
             SendWorldPacket(receipt, manualPeer);
         }
 

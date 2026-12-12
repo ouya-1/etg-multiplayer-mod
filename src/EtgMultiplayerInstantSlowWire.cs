@@ -4,6 +4,56 @@ namespace EtgMultiplayer
 {
     internal static class InstantSlowWire
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct InstantSlowWireBits
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint vuint;
+            [System.Runtime.InteropServices.FieldOffset(0)] public int vint;
+            [System.Runtime.InteropServices.FieldOffset(0)] public float vfloat;
+            [System.Runtime.InteropServices.FieldOffset(0)] public ushort vushort;
+            [System.Runtime.InteropServices.FieldOffset(0)] public byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] public byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] public byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] public byte b3;
+
+            public void Copy4(byte[] buffer, int offset)
+            {
+                buffer[offset] = b0;
+                buffer[offset + 1] = b1;
+                buffer[offset + 2] = b2;
+                buffer[offset + 3] = b3;
+            }
+        }
+
+        private static void InstantSlowWireWrite(byte[] buffer, int offset, uint value)
+        {
+            InstantSlowWireBits bits = new InstantSlowWireBits();
+            bits.vuint = value;
+            bits.Copy4(buffer, offset);
+        }
+
+        private static void InstantSlowWireWrite(byte[] buffer, int offset, int value)
+        {
+            InstantSlowWireBits bits = new InstantSlowWireBits();
+            bits.vint = value;
+            bits.Copy4(buffer, offset);
+        }
+
+        private static void InstantSlowWireWrite(byte[] buffer, int offset, float value)
+        {
+            InstantSlowWireBits bits = new InstantSlowWireBits();
+            bits.vfloat = value;
+            bits.Copy4(buffer, offset);
+        }
+
+        private static void InstantSlowWireWrite(byte[] buffer, int offset, ushort value)
+        {
+            InstantSlowWireBits bits = new InstantSlowWireBits();
+            bits.vushort = value;
+            buffer[offset] = bits.b0;
+            buffer[offset + 1] = bits.b1;
+        }
+
         internal const byte Message = 0x23;
         internal const int Size = 32;
         internal const int SourceSlotOffset = 5;
@@ -24,17 +74,17 @@ namespace EtgMultiplayer
                 || inTime < 0f || holdTime < 0f || outTime < 0f || modifier < 0f || modifier > 1f)
                 return null;
             byte[] packet = new byte[Size];
-            BitConverter.GetBytes(WireProtocol.Magic).CopyTo(packet, 0);
+            InstantSlowWireWrite(packet, 0, WireProtocol.Magic);
             packet[4] = Message;
             packet[5] = slot;
             packet[7] = revision;
-            BitConverter.GetBytes(sequence).CopyTo(packet, SequenceOffset);
-            BitConverter.GetBytes((ushort)enemyId).CopyTo(packet, EnemyIdOffset);
-            BitConverter.GetBytes((ushort)floor).CopyTo(packet, FloorOffset);
-            BitConverter.GetBytes(inTime).CopyTo(packet, InTimeOffset);
-            BitConverter.GetBytes(holdTime).CopyTo(packet, HoldTimeOffset);
-            BitConverter.GetBytes(outTime).CopyTo(packet, OutTimeOffset);
-            BitConverter.GetBytes(modifier).CopyTo(packet, ModifierOffset);
+            InstantSlowWireWrite(packet, SequenceOffset, sequence);
+            InstantSlowWireWrite(packet, EnemyIdOffset, (ushort)enemyId);
+            InstantSlowWireWrite(packet, FloorOffset, (ushort)floor);
+            InstantSlowWireWrite(packet, InTimeOffset, inTime);
+            InstantSlowWireWrite(packet, HoldTimeOffset, holdTime);
+            InstantSlowWireWrite(packet, OutTimeOffset, outTime);
+            InstantSlowWireWrite(packet, ModifierOffset, modifier);
             return packet;
         }
 

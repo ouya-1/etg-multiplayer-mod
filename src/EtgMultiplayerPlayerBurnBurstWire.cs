@@ -24,6 +24,47 @@ namespace EtgMultiplayer
 {
     public static class PlayerBurnBurstWire
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct PlayerBurnBurstWireBits
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint vuint;
+            [System.Runtime.InteropServices.FieldOffset(0)] public int vint;
+            [System.Runtime.InteropServices.FieldOffset(0)] public float vfloat;
+            [System.Runtime.InteropServices.FieldOffset(0)] public byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] public byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] public byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] public byte b3;
+
+            public void Copy4(byte[] buffer, int offset)
+            {
+                buffer[offset] = b0;
+                buffer[offset + 1] = b1;
+                buffer[offset + 2] = b2;
+                buffer[offset + 3] = b3;
+            }
+        }
+
+        private static void PlayerBurnBurstWireWrite(byte[] buffer, int offset, uint value)
+        {
+            PlayerBurnBurstWireBits bits = new PlayerBurnBurstWireBits();
+            bits.vuint = value;
+            bits.Copy4(buffer, offset);
+        }
+
+        private static void PlayerBurnBurstWireWrite(byte[] buffer, int offset, int value)
+        {
+            PlayerBurnBurstWireBits bits = new PlayerBurnBurstWireBits();
+            bits.vint = value;
+            bits.Copy4(buffer, offset);
+        }
+
+        private static void PlayerBurnBurstWireWrite(byte[] buffer, int offset, float value)
+        {
+            PlayerBurnBurstWireBits bits = new PlayerBurnBurstWireBits();
+            bits.vfloat = value;
+            bits.Copy4(buffer, offset);
+        }
+
         public const byte Message = 0xD7;
         public const int HeaderSize = 8;
         public const int RecordSize = 28;
@@ -54,7 +95,7 @@ namespace EtgMultiplayer
             if (records == null || count <= 0 || count > MaxRecords || start < 0
                 || start > records.Length - count || ownerSlot > MaxOwnerSlot) return null;
             byte[] data = new byte[HeaderSize + RecordSize * count];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, data, 0, 4);
+            PlayerBurnBurstWireWrite(data, 0, WireProtocol.Magic);
             data[4] = Message;
             data[5] = (byte)count;
             data[6] = ownerSlot;
@@ -64,13 +105,13 @@ namespace EtgMultiplayer
                 Record record = records[start + i];
                 if (!ValidRecord(record)) return null;
                 int at = HeaderSize + i * RecordSize;
-                Array.Copy(BitConverter.GetBytes(record.eventId), 0, data, at, 4);
-                Array.Copy(BitConverter.GetBytes(record.minX), 0, data, at + 4, 4);
-                Array.Copy(BitConverter.GetBytes(record.minY), 0, data, at + 8, 4);
-                Array.Copy(BitConverter.GetBytes(record.minZ), 0, data, at + 12, 4);
-                Array.Copy(BitConverter.GetBytes(record.maxX), 0, data, at + 16, 4);
-                Array.Copy(BitConverter.GetBytes(record.maxY), 0, data, at + 20, 4);
-                Array.Copy(BitConverter.GetBytes(record.maxZ), 0, data, at + 24, 4);
+                PlayerBurnBurstWireWrite(data, at, record.eventId);
+                PlayerBurnBurstWireWrite(data, at + 4, record.minX);
+                PlayerBurnBurstWireWrite(data, at + 8, record.minY);
+                PlayerBurnBurstWireWrite(data, at + 12, record.minZ);
+                PlayerBurnBurstWireWrite(data, at + 16, record.maxX);
+                PlayerBurnBurstWireWrite(data, at + 20, record.maxY);
+                PlayerBurnBurstWireWrite(data, at + 24, record.maxZ);
             }
             return data;
         }
