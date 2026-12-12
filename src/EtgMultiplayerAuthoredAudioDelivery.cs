@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace EtgMultiplayer
@@ -112,9 +113,9 @@ namespace EtgMultiplayer
             packet[59] = f.OwnerSlot;
             WriteUInt32(packet, 60, f.CreatedMs);
             WriteUInt32(packet, 64, (uint)(f.Guid.Length | (f.Name.Length << 16)));
-            Put(packet, 68, BitConverter.GetBytes(f.X));
-            Put(packet, 72, BitConverter.GetBytes(f.Y));
-            Put(packet, 76, BitConverter.GetBytes(f.Z));
+            WriteSingle(packet, 68, f.X);
+            WriteSingle(packet, 72, f.Y);
+            WriteSingle(packet, 76, f.Z);
             Text.GetBytes(f.Guid, 0, f.Guid.Length, packet, EventHeaderSize);
             Text.GetBytes(f.Name, 0, f.Name.Length, packet, EventHeaderSize + f.Guid.Length * 2);
             return packet;
@@ -131,8 +132,24 @@ namespace EtgMultiplayer
             WriteUInt32(packet, offset, (uint)value);
             WriteUInt32(packet, offset + 4, (uint)(value >> 32));
         }
-        private static void Put(byte[] packet, int offset, byte[] value)
-        { Buffer.BlockCopy(value, 0, packet, offset, value.Length); }
+        // Match BitConverter's native byte order. Encode owns the entire 80-byte event header.
+        [StructLayout(LayoutKind.Explicit)]
+        private struct FloatBytes
+        {
+            [FieldOffset(0)] public float Value;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+        }
+        private static void WriteSingle(byte[] packet, int offset, float value)
+        {
+            FloatBytes bytes = new FloatBytes { Value = value };
+            packet[offset] = bytes.B0;
+            packet[offset + 1] = bytes.B1;
+            packet[offset + 2] = bytes.B2;
+            packet[offset + 3] = bytes.B3;
+        }
 
         internal static bool TryRead(byte[] packet, byte revision, out Frame f)
         {

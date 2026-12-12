@@ -131,6 +131,12 @@
 
 新增 `tests/test_goop_float_alloc.ps1` 对照 `1bfbab38` 通过（字节等价、异常一致，4,096 轮采样）：实时/重放/结算 `ops=1` 由 `1,015,808→360,448 B`（-64.5%），`ops=7` 由 `6,029,312→1,441,792 B`（-76.1%），`ops=14` 由 `11,862,016→2,686,976 B`（-77.3%），`cell` 由 `360,448→229,376 B`（-36.4%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 原生音频投递帧坐标直写（#2315）
+
+基线 `2fd364f4`，C398/wire255 不变。`src/EtgMultiplayerAuthoredAudioDelivery.cs:3,116–118,135–152` 中 `Encode()` 将 X/Y/Z 坐标编码由 3 次 `BitConverter.GetBytes` 改为显式布局值类型 `FloatBytes` 按本机字节序直接写入 80 字节帧头的 68–79 字节，保留非有限值拒绝规则与 Open/Ack 提前返回路径。
+
+新增 `tests/test_authored_audio_delivery_alloc.ps1` 对照 `2fd364f4` 通过（六类帧逐字节等价、坐标边界校验与 4,096 轮采样）：Event/Position/End/Switch 各由 `950,272→557,056 B`（-41.4%，每帧少 96 B），Open/Ack 维持 `229,376 B`。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。
