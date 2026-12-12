@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
@@ -11,6 +12,31 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct GunSoulResetBytes
+        {
+            [FieldOffset(0)] public uint Word;
+            [FieldOffset(0)] public short Half;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Put16(byte[] packet, int at)
+            {
+                packet[at] = b0;
+                packet[at + 1] = b1;
+            }
+
+            public void Put32(byte[] packet, int at)
+            {
+                packet[at] = b0;
+                packet[at + 1] = b1;
+                packet[at + 2] = b2;
+                packet[at + 3] = b3;
+            }
+        }
+
         private static readonly FieldInfo GunSoulRoomReward = AccessTools.Field(typeof(RoomHandler), "m_hasGivenReward");
         private bool localGunSoulWaiting;
         private int localGunSoulCursedMaximum;
@@ -332,11 +358,11 @@ namespace EtgMultiplayer
         private void SendGunSoulAck(uint sequence, byte phase)
         {
             byte[] packet = new byte[12];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            new GunSoulResetBytes { Word = unchecked((uint)(Magic)) }.Put32(packet, 0);
             packet[4] = GunSoulResetWire.AckMessage;
             packet[5] = phase;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
+            new GunSoulResetBytes { Word = sequence }.Put32(packet, 8);
             SendWorldPacket(packet, manualPeer);
         }
 
@@ -394,12 +420,12 @@ namespace EtgMultiplayer
             RoomHandler room = plugin.observedGunSoulBonfire.transform.position.GetAbsoluteRoom();
             if (!plugin.IsClient) { plugin.networkGunSoulBonfire = room; return; }
             byte[] packet = new byte[16];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            new GunSoulResetBytes { Word = unchecked((uint)(Magic)) }.Put32(packet, 0);
             packet[4] = GunSoulResetWire.BonfireMessage;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(++plugin.localBonfireSequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes((short)room.area.basePosition.x), 0, packet, 12, 2);
-            Array.Copy(BitConverter.GetBytes((short)room.area.basePosition.y), 0, packet, 14, 2);
+            new GunSoulResetBytes { Word = ++plugin.localBonfireSequence }.Put32(packet, 8);
+            new GunSoulResetBytes { Half = (short)room.area.basePosition.x }.Put16(packet, 12);
+            new GunSoulResetBytes { Half = (short)room.area.basePosition.y }.Put16(packet, 14);
             plugin.pendingGunSoulBonfire = packet;
             plugin.gunSoulBonfireSendAt = 0f;
         }
@@ -417,11 +443,11 @@ namespace EtgMultiplayer
                 networkGunSoulBonfire = room;
             }
             byte[] ack = new byte[12];
-            Array.Copy(BitConverter.GetBytes(Magic), ack, 4);
+            new GunSoulResetBytes { Word = unchecked((uint)(Magic)) }.Put32(ack, 0);
             ack[4] = GunSoulResetWire.AckMessage;
             ack[5] = 4;
             ack[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(sequence), 0, ack, 8, 4);
+            new GunSoulResetBytes { Word = sequence }.Put32(ack, 8);
             SendWorldPacket(ack, peer);
         }
 

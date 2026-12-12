@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
@@ -11,6 +12,25 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct BigShotgunBytes
+        {
+            [FieldOffset(0)] public uint Word;
+            [FieldOffset(0)] public float Single;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Put32(byte[] packet, int at)
+            {
+                packet[at] = b0;
+                packet[at + 1] = b1;
+                packet[at + 2] = b2;
+                packet[at + 3] = b3;
+            }
+        }
+
         private const byte BigShotgunEnvironmentKind = 18;
         private static readonly MethodInfo BigShotgunCreateCopy = AccessTools.Method(typeof(BigShotgunController), "CreateEmptySprite");
         private static readonly MethodInfo BigShotgunSuck = AccessTools.Method(typeof(BigShotgunController), "HandleEnemySuck");
@@ -97,16 +117,16 @@ namespace EtgMultiplayer
             pendingBigShotgun.Add(transaction, new PendingBigShotgun { Enemy = id, Controller = controller, Copy = copy });
             bigShotgunClientTargets.Add(id);
             byte[] packet = new byte[EnvironmentPacketSize];
-            BitConverter.GetBytes(Magic).CopyTo(packet, 0);
+            new BigShotgunBytes { Word = unchecked((uint)(Magic)) }.Put32(packet, 0);
             packet[4] = MsgEnvironmentState; packet[5] = mySlot; packet[7] = ProtocolRevision;
-            BitConverter.GetBytes(id).CopyTo(packet, 8);
-            BitConverter.GetBytes(transaction).CopyTo(packet, 12);
-            BitConverter.GetBytes(owner.CenterPosition.x).CopyTo(packet, 16);
-            BitConverter.GetBytes(owner.CenterPosition.y).CopyTo(packet, 20);
+            new BigShotgunBytes { Word = unchecked((uint)(id)) }.Put32(packet, 8);
+            new BigShotgunBytes { Word = transaction }.Put32(packet, 12);
+            new BigShotgunBytes { Single = owner.CenterPosition.x }.Put32(packet, 16);
+            new BigShotgunBytes { Single = owner.CenterPosition.y }.Put32(packet, 20);
             packet[24] = EnvironmentTrapRequest; packet[25] = BigShotgunEnvironmentKind;
-            BitConverter.GetBytes(owner.CurrentRoom.area.basePosition.x).CopyTo(packet, 28);
-            BitConverter.GetBytes(owner.CurrentRoom.area.basePosition.y).CopyTo(packet, 32);
-            BitConverter.GetBytes(controller.SuckRadius).CopyTo(packet, 36);
+            new BigShotgunBytes { Word = unchecked((uint)(owner.CurrentRoom.area.basePosition.x)) }.Put32(packet, 28);
+            new BigShotgunBytes { Word = unchecked((uint)(owner.CurrentRoom.area.basePosition.y)) }.Put32(packet, 32);
+            new BigShotgunBytes { Single = controller.SuckRadius }.Put32(packet, 36);
             DispatchEnvironmentRequest(packet, id, transaction);
         }
 

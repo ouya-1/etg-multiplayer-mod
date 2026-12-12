@@ -50,9 +50,9 @@ namespace EtgMultiplayer
             byte[] packet = new byte[BirthSize];
             WriteHeader(packet, KindBirth, (byte)segmentCount, revision, sequence, instanceKey, companionKey,
                 ownerSlot);
-            BitConverter.GetBytes(itemId).CopyTo(packet, BirthItemOffset);
-            BitConverter.GetBytes(roomX).CopyTo(packet, BirthRoomXOffset);
-            BitConverter.GetBytes(roomY).CopyTo(packet, BirthRoomYOffset);
+            new PartBytes { Word = unchecked((uint)(itemId)) }.Put32(packet, BirthItemOffset);
+            new PartBytes { Word = unchecked((uint)(roomX)) }.Put32(packet, BirthRoomXOffset);
+            new PartBytes { Word = unchecked((uint)(roomY)) }.Put32(packet, BirthRoomYOffset);
             return packet;
         }
 
@@ -69,6 +69,7 @@ namespace EtgMultiplayer
         [StructLayout(LayoutKind.Explicit)]
         private struct PartBytes
         {
+            [FieldOffset(0)] public uint Word;
             [FieldOffset(0)] public ushort Sprite;
             [FieldOffset(0)] public float Single;
             [FieldOffset(0)] private byte b0;
@@ -118,14 +119,14 @@ namespace EtgMultiplayer
         private static void WriteHeader(byte[] packet, byte kind, byte count, byte revision, uint sequence,
             uint instanceKey, uint companionKey, byte ownerSlot)
         {
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            new PartBytes { Word = unchecked((uint)(WireProtocol.Magic)) }.Put32(packet, 0);
             packet[4] = kind == KindPose ? MsgBabyDragunPose : Message;
             packet[5] = kind;
             packet[6] = count;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(instanceKey), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(companionKey), 0, packet, 16, 4);
+            new PartBytes { Word = sequence }.Put32(packet, 8);
+            new PartBytes { Word = instanceKey }.Put32(packet, 12);
+            new PartBytes { Word = companionKey }.Put32(packet, 16);
             packet[20] = ownerSlot;
         }
 
