@@ -233,6 +233,42 @@
 
 新增 `tests/test_minecart_wire_alloc.ps1` 对照 `273e062c` 通过（10,890 组独立包，每类 50,000 次）：请求 `256→64`（-75.0%）、乘员/停泊空车 `224→64`（-71.4%）、旧模式空车 `160→64 B/包`（-60.0%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 神龛规则线编码直写（#2332）
+
+基线 `1639cf57`，C398/wire255 不变。`src/EtgMultiplayerShrineRules.cs:617–714` 改用显式布局值类型按原生字节序直写三类包（32/31/51 字节），`BitConverter.GetBytes` 17→0，保留独立缓冲区与全部玩法规则。
+
+新增 `tests/test_shrine_rules_wire_alloc.ps1` 对照 `1639cf57` 通过：Use `280→56`（-80.0%）、State `248→56`（-77.4%）、Chest `488→80 B/包`（-83.6%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 蛇怪死亡线编码直写（#2333）
+
+基线 `1639cf57`，C398/wire255 不变。`src/EtgMultiplayerBashelliskDeathWire.cs:241–345` 改用显式布局值类型按原生字节序直写，`BitConverter.GetBytes` 16→0，保留非有限浮点拒绝与分包独立语义。
+
+新增 `tests/test_bashellisk_death_wire_alloc.ps1` 对照 `1639cf57` 通过：14 条记录单包分配 `10,184→1,864 B`（-81.7%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 钻头房线编码直写（#2334）
+
+基线 `1639cf57`，C398/wire255 不变。`src/EtgMultiplayerDrillRoomWire.cs:69–124` 改用显式布局值类型按原生字节序直写 80/12 字节包，`BitConverter.GetBytes` 16→0。
+
+新增 `tests/test_drill_room_wire_alloc.ps1` 对照 `1639cf57` 通过：Build `592→144 B/包`（-75.7%）、Ack `104→40 B/包`（-61.5%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 挑战放置物线编码直写（#2335）
+
+基线 `1639cf57`，C398/wire255 不变。`src/EtgMultiplayerChallengePlaceableWire.cs:28–84` 改用显式布局值类型按原生字节序直写每条 60 字节载荷（末 6 字节留零），`BitConverter.GetBytes` 16→0。
+
+新增 `tests/test_challenge_placeable_wire_alloc.ps1` 对照 `1639cf57` 通过：0 条 `104→40`（-61.5%）、1 条 `608→96`（-84.2%）、19 条 `9,752→1,176 B/包`（-87.9%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 门领主场景线编码直写（#2336）
+
+基线 `1639cf57`，C398/wire255 不变。`src/EtgMultiplayerDoorLordSceneWire.cs:91–154` 改用显式布局值类型按原生字节序直写 64 字节包（写至 59、尾 4 字节清零），`BitConverter.GetBytes` 15→0。
+
+新增 `tests/test_door_lord_scene_wire_alloc.ps1` 对照 `1639cf57` 通过（100,000 次采样）：`568→88 B/包`（-84.5%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
+### 锻造锤线编码直写（#2337）
+
+基线 `1639cf57`，C398/wire255 不变。`src/EtgMultiplayerForgeHammerWire.cs:44–125` 改用显式布局值类型按原生字节序直写 `108+4n` 字节包，`BitConverter.GetBytes` 15→0，保留接收上限 64。
+
+新增 `tests/test_forge_hammer_wire_alloc.ps1` 对照 `1639cf57` 通过：0 弹 `1,144→136`（-88.1%）、1 弹 `1,176→136`（-88.4%）、64 弹 `3,448→392`（-88.6%）、255 弹 `10,320→1,152 B/包`（-88.8%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。
