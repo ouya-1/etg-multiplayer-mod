@@ -89,6 +89,12 @@
 
 `tests/test_player_shot_relay.ps1` 对照 `bc40264b` 两版各 40/40：预热后常态更新与重复结束保持 0 B；首次入队六档全降——20 条更新 0/1/2 收件人 12,536→11,736 B、13,496→12,696 B、14,456→13,656 B（均少 800 B）；240 条仅结束 0/1/2 收件人 96,760→87,160 B、108,280→98,680 B、119,800→110,200 B（均少 9,600 B，每条净省 40 B）。选批对照 `bc40264b` 两版各 173/173，1,795 条发送轨迹一致且检查次数不增（allocated=0）；世界包所有权 110/110；协议同步 9/9。全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。本专题至此收口（0 收件人早退会改变满队列准入与扫描序，拆冷字段/对象池复杂度收益比不佳）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 玩家弹命中音效 0xC9 编码去临时数组（#2307）
+
+基线 `1afbc7a7`，C398/wire255 不变。`src/EtgMultiplayerAuthoredAudioPlayerImpactWire.cs` 中 6 处 `BitConverter.GetBytes` 改用现有 `ProjectileWire.WriteUInt32`/`WriteSingle` 小端写入，保留 12 B 头、72 B 记录、槽位/代次/序号/token 校验补零及非有限坐标编码后由接收端拒绝的原语义，未触碰 `0xBF`。
+
+新增 `tests/test_player_impact_encode.ps1` 双命名空间对照 `1afbc7a7` 通过：1–15 条记录逐字节等价且交叉解码一致，`BitConverter.GetBytes` 临时数组分配次数由 `6→0`（1 条）至 `76→0`（15 条）。旧 `tests/test_cold_wire_2096.ps1` 因历史重复定义 `PacketSlice`（CS0101）编译失败，保留记录未改写。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。

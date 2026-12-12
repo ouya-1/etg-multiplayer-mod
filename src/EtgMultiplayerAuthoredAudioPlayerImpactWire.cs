@@ -95,7 +95,7 @@ namespace EtgMultiplayer
             if (records == null || start < 0 || count <= 0 || count > MaxRecords
                 || start > records.Length - count || ownerSlot > MaxOwnerSlot) return null;
             byte[] packet = new byte[HeaderSize + count * RecordSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = Message;
             packet[5] = ownerSlot;
             packet[6] = (byte)count;
@@ -112,15 +112,15 @@ namespace EtgMultiplayer
                 for (int n = 0; n < record.token.Length; n++)
                     if (!IsTokenChar(record.token[n])) return null;
                 int o = HeaderSize + i * RecordSize;
-                Array.Copy(BitConverter.GetBytes(record.shotId), 0, packet, o, 4);
+                ProjectileWire.WriteUInt32(packet, o, record.shotId);
                 packet[o + 4] = (byte)record.ordinal;
                 packet[o + 5] = (byte)(record.ordinal >> 8);
                 packet[o + 6] = (byte)record.token.Length;
                 packet[o + 7] = 0;
-                Array.Copy(BitConverter.GetBytes(record.sourceMillis), 0, packet, o + 8, 4);
-                Array.Copy(BitConverter.GetBytes(record.x), 0, packet, o + 12, 4);
-                Array.Copy(BitConverter.GetBytes(record.y), 0, packet, o + 16, 4);
-                Array.Copy(BitConverter.GetBytes(record.z), 0, packet, o + 20, 4);
+                ProjectileWire.WriteUInt32(packet, o + 8, record.sourceMillis);
+                ProjectileWire.WriteSingle(packet, o + 12, record.x);
+                ProjectileWire.WriteSingle(packet, o + 16, record.y);
+                ProjectileWire.WriteSingle(packet, o + 20, record.z);
                 for (int n = 0; n < record.token.Length; n++)
                     packet[o + TokenOffset + n] = (byte)record.token[n];
             }
