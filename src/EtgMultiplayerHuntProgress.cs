@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
@@ -7,6 +8,24 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct HuntProgressNative
+        {
+            [FieldOffset(0)] internal uint U;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            internal void Copy4(byte[] target, int at)
+            {
+                target[at + 0] = b0;
+                target[at + 1] = b1;
+                target[at + 2] = b2;
+                target[at + 3] = b3;
+            }
+        }
+
         private const byte MsgHuntProgress = 0xE5;
         private const byte MsgHuntProgressAck = 0xE6;
         private const float HuntProgressRetryInterval = 0.35f;
@@ -62,12 +81,12 @@ namespace EtgMultiplayer
                 Peer peer = connection.Value;
                 if (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout || !PeerSendable(connection.Key)) continue;
                 byte[] packet = new byte[kind == 0 ? 48 : 16];
-                Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+                new HuntProgressNative { U = Magic }.Copy4(packet, 0);
                 packet[4] = MsgHuntProgress;
                 packet[6] = kind;
                 packet[7] = ProtocolRevision;
-                Array.Copy(BitConverter.GetBytes(eventId), 0, packet, 8, 4);
-                Array.Copy(BitConverter.GetBytes(peer.originBinding), 0, packet, 12, 4);
+                new HuntProgressNative { U = eventId }.Copy4(packet, 8);
+                new HuntProgressNative { U = peer.originBinding }.Copy4(packet, 12);
                 if (kind == 0) Encoding.ASCII.GetBytes(enemyGuid, 0, 32, packet, 16);
                 recipients.Add(connection.Key, new HuntProgressRecipient {
                     binding = peer.originBinding,

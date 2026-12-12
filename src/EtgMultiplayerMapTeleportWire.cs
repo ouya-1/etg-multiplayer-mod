@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -12,6 +13,25 @@ namespace EtgMultiplayer
     // 传送执行仍是原生 `AttemptTeleportToRoom`（每进程只传本端玩家；主机自己的传送不经事务）。
     public static class MapTeleportWire
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct MapTeleportWireNative
+        {
+            [FieldOffset(0)] internal uint U;
+            [FieldOffset(0)] internal float F;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            internal void Copy4(byte[] target, int at)
+            {
+                target[at + 0] = b0;
+                target[at + 1] = b1;
+                target[at + 2] = b2;
+                target[at + 3] = b3;
+            }
+        }
+
         public const byte MsgMapTeleportRequest = 0xA2;
         public const byte MsgMapTeleportVerdict = 0xA3;
 
@@ -45,14 +65,14 @@ namespace EtgMultiplayer
         public static byte[] BuildRequest(byte slot, uint txn, float roomX, float roomY)
         {
             byte[] packet = new byte[RequestSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            new MapTeleportWireNative { U = WireProtocol.Magic }.Copy4(packet, 0);
             packet[4] = MsgMapTeleportRequest;
             packet[5] = slot;
             packet[6] = 0;                        // flags 保留 0
             packet[7] = WireProtocol.Revision;
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, RequestTxnOffset, 4);
-            Array.Copy(BitConverter.GetBytes(roomX), 0, packet, RequestRoomXOffset, 4);
-            Array.Copy(BitConverter.GetBytes(roomY), 0, packet, RequestRoomYOffset, 4);
+            new MapTeleportWireNative { U = txn }.Copy4(packet, RequestTxnOffset);
+            new MapTeleportWireNative { F = roomX }.Copy4(packet, RequestRoomXOffset);
+            new MapTeleportWireNative { F = roomY }.Copy4(packet, RequestRoomYOffset);
             return packet;
         }
 
@@ -94,12 +114,12 @@ namespace EtgMultiplayer
         public static byte[] BuildVerdict(uint txn, byte verdict, byte reason)
         {
             byte[] packet = new byte[VerdictSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            new MapTeleportWireNative { U = WireProtocol.Magic }.Copy4(packet, 0);
             packet[4] = MsgMapTeleportVerdict;
             packet[5] = 0;                        // 主机槽位恒 0
             packet[6] = verdict;
             packet[7] = WireProtocol.Revision;
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, VerdictTxnOffset, 4);
+            new MapTeleportWireNative { U = txn }.Copy4(packet, VerdictTxnOffset);
             packet[VerdictReasonOffset] = reason;
             return packet;
         }
