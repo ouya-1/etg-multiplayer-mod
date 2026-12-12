@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Net;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Text;
 using Dungeonator;
 using HarmonyLib;
@@ -1146,6 +1147,10 @@ namespace EtgMultiplayer
                 harmony.Patch(crushImpact,
                     prefix: new HarmonyMethod(hooks.GetMethod("CrushDoorImpactPrefix")));
 
+            harmony.Patch(AccessTools.Method(typeof(BasicBeamController), "FindBeamTarget"),
+                transpiler: new HarmonyMethod(hooks, "BeamTargetMinorTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(BasicBeamController), "HandleBeamFrame"),
+                transpiler: new HarmonyMethod(hooks, "BeamFrameMinorTranspiler"));
             MethodInfo minorContact = AccessTools.Method(typeof(MinorBreakable), "OnPreCollision",
                 new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider),
                     typeof(SpeculativeRigidbody), typeof(PixelCollider) });
@@ -2662,6 +2667,57 @@ namespace EtgMultiplayer
             // destroy scenery. Skip this contact before native Break sends a request.
             PhysicsEngine.SkipCollision = true;
             return false;
+        }
+
+        public static IEnumerable<CodeInstruction> BeamTargetMinorTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo directionalBreak = AccessTools.Method(typeof(MinorBreakable), "Break", new[] { typeof(Vector2) });
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (!instruction.Calls(directionalBreak))
+                {
+                    yield return instruction;
+                    continue;
+                }
+                yield return new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(instruction);
+                yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "BreakBeamTargetMinor"));
+            }
+        }
+
+        public static void BreakBeamTargetMinor(MinorBreakable minor, Vector2 direction, BasicBeamController beam)
+        {
+            if (!IsShadowBeam(beam)) minor.Break(direction);
+        }
+
+        public static IEnumerable<CodeInstruction> BeamFrameMinorTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            List<CodeInstruction> code = new List<CodeInstruction>(instructions);
+            MethodInfo toArray = AccessTools.Method(typeof(List<SpeculativeRigidbody>), "ToArray");
+            MethodInfo getMinor = AccessTools.PropertyGetter(typeof(BraveBehaviour), "minorBreakable");
+            MethodInfo directionalBreak = AccessTools.Method(typeof(MinorBreakable), "Break", new[] { typeof(Vector2) });
+            int queryArray = code.FindIndex(instruction => instruction.Calls(toArray));
+            int minorCheck = code.FindIndex(queryArray, instruction => instruction.Calls(getMinor));
+            int branch = code.FindIndex(minorCheck, instruction => instruction.opcode.FlowControl == FlowControl.Cond_Branch);
+            int breakCall = code.FindIndex(branch, instruction => instruction.Calls(directionalBreak));
+            code.InsertRange(branch + 1, new[] {
+                new CodeInstruction(OpCodes.Ldarg_0),
+                code[minorCheck - 1].Clone(),
+                code[queryArray - 1].Clone(),
+                new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "ShouldBreakBeamFrameMinor")),
+                new CodeInstruction(OpCodes.Brfalse, code[breakCall + 1].operand)
+            });
+            return code;
+        }
+
+        public static bool ShouldBreakBeamFrameMinor(BasicBeamController beam, SpeculativeRigidbody hit,
+            List<SpeculativeRigidbody> ignored)
+        {
+            bool shadow = IsShadowBeam(beam);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!shadow && (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.replayingEnvironment))
+                return true;
+            ignored.Add(hit);
+            return !shadow && hit.minorBreakable.OnlyBrokenByCode;
         }
 
         public static bool MinorBreakPrefix(MinorBreakable __instance)

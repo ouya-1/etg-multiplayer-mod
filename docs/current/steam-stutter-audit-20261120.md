@@ -21,6 +21,14 @@
 | `0x9E/0x9F` 中继去拷贝 | 已实现 | 当前内包为独立数组，保留主机按连接改写槽号。不要据此把 `0xBF` 跨帧收件、已消费记录和延后播放队列改为借用临时数组（`AuthoredAudioDelivery.cs:369,394`、`AuthoredAudioPlayback.cs:303`）。 |
 | `0x9E` 静默所有空表 | 先补乱序用例 | `Companions.cs:1435,1466,1494,1508` 在读条数前就推进状态与移除共用的序号。若已收 9、非空 10 迟到、空表 11 先到，原实现拒绝 10；省掉 11 且移除尚未到达时，10 仍可能恢复旧表现。反向也要核空表抢先使较早的移除被拒。先区分持续空闲与转空，覆盖换绑定、重入和移除乱序。`tests/HotWireWriterTests.cs:151` 当前用空表测包头，实施时改用非空样本并单测静默。 |
 
+### 光束命中小型可破坏物去重（#2298）
+
+基线 `5639255d`，C398/wire255 不变。仅在 `BasicBeamController.HandleBeamFrame` 已进入小型可破坏物分支时，把影子和非回放客机命中的刚体加入本次原生忽略列表，不改伤害列表或跨帧缓存。直线、骨骼和矩形查询沿用原参数。保留阻挡、反射、Goop 和后方目标处理。影子在内外两处均不调用 `Break`；真实客机保留 `FindBeamTarget` 首次调用，`OnlyBrokenByCode` 仍走外层原重载。普通主机、单机和回放路径不变。
+
+`tests/test_beam_minor_collision.ps1` 核对安装版 IL 3 项，Harmony 实际挂接替身行为 11 项通过。单障碍后有目标的客机夹具中，查询从 100 次降至 2 次，请求入口从 200 次降至 1 次；这是局部复现，不是实机包量或帧时。另经独立静核。全量 732 源编译 0 错 54 警告，Harmony 契约 381 组 0 错，751 个动态位置未解析。
+
+另跑旧 `tests/test_compat_beam_relay.ps1` 编译失败：抽取夹具缺 `coopPastDuelActive`、`Projectile.transform`，未改旧夹具，不算中继回归通过。专项和编译 scratch 已清理，保留轻量日志。未实机、未部署、未用 WINDOW，N/T 不适用；#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。
