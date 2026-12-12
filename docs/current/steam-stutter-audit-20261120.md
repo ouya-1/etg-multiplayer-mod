@@ -95,6 +95,12 @@
 
 新增 `tests/test_player_impact_encode.ps1` 双命名空间对照 `1afbc7a7` 通过：1–15 条记录逐字节等价且交叉解码一致，`BitConverter.GetBytes` 临时数组分配次数由 `6→0`（1 条）至 `76→0`（15 条）。旧 `tests/test_cold_wire_2096.ps1` 因历史重复定义 `PacketSlice`（CS0101）编译失败，保留记录未改写。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 战斗弹幕与光束三组 Wire 编码去临时数组（#2308）
+
+基线 `c163f968`，C398/wire255 不变。将 `EtgMultiplayerGhostShotWire.cs`（意图少 5、状态少 `3+7N`/32 条少 227、终止少 6）、`EtgMultiplayerMimicBeamWire.cs`（每分片少 13、24 分片少 312）与 `EtgMultiplayerProjectileDestroyAudioWire.cs`（每包少 5）中的 `BitConverter.GetBytes` 全部改用 `ProjectileWire` 小端直接写入，不改包长、偏移与解码逻辑；同步为 `tests/test_ghost_shot_delivery.ps1` 补齐 `ProjectileWire.cs` 编译依赖。
+
+新增 `tests/test_combat_wire_encode.ps1` 双版本对照 `c163f968` 通过（逐字节等价、交叉解码通过且 `GetBytes` 清零）；`tests/test_r2_batch3_shards_routing_diag.ps1` 54/54 通过；旧 `tests/test_ghost_shot_delivery.ps1` 因历史夹具缺少 `scratchGhostShotFrames`/`scratchGhostShotClear` 声明编译失败，保留记录未改写。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。
