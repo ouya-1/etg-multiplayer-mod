@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -9,6 +10,28 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NamesNative
+        {
+            [FieldOffset(0)] internal uint Word;
+            [FieldOffset(0)] internal byte B0;
+            [FieldOffset(1)] internal byte B1;
+            [FieldOffset(2)] internal byte B2;
+            [FieldOffset(3)] internal byte B3;
+        }
+
+        private static void NamesWrite32(byte[] packet, int offset, uint value)
+        {
+            if (packet == null) throw new ArgumentNullException("destinationArray");
+            if (offset < 0) throw new ArgumentOutOfRangeException("destinationIndex");
+            if (offset > packet.Length - 4) throw new ArgumentException();
+            NamesNative bytes = new NamesNative { Word = value };
+            packet[offset] = bytes.B0;
+            packet[offset + 1] = bytes.B1;
+            packet[offset + 2] = bytes.B2;
+            packet[offset + 3] = bytes.B3;
+        }
+
         // 0x82 player names:  [5] slot, [6] length, [7] ProtocolRevision,
         //                      [8..8+len) UTF-8 display name (len <= 24)
         private const byte MsgPlayerName = 0x82;
@@ -150,7 +173,7 @@ namespace EtgMultiplayer
             byte[] name = Encoding.UTF8.GetBytes(SanitizePlayerName(localPlayerName) ?? "");
             int length = Math.Min(name.Length, PlayerNameMaxBytes);
             byte[] packet = new byte[8 + length];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            NamesWrite32(packet, 0, unchecked((uint)Magic));
             packet[4] = MsgPlayerName;
             packet[5] = (byte)(IsClient ? mySlot : 0);
             packet[6] = (byte)length;

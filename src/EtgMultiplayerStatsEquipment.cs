@@ -1,10 +1,33 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct StatsEquipmentNative
+        {
+            [FieldOffset(0)] internal uint Word;
+            [FieldOffset(0)] internal byte B0;
+            [FieldOffset(1)] internal byte B1;
+            [FieldOffset(2)] internal byte B2;
+            [FieldOffset(3)] internal byte B3;
+        }
+
+        private static void StatsEquipmentWrite32(byte[] packet, int offset, uint value)
+        {
+            if (packet == null) throw new ArgumentNullException("destinationArray");
+            if (offset < 0) throw new ArgumentOutOfRangeException("destinationIndex");
+            if (offset > packet.Length - 4) throw new ArgumentException();
+            StatsEquipmentNative bytes = new StatsEquipmentNative { Word = value };
+            packet[offset] = bytes.B0;
+            packet[offset + 1] = bytes.B1;
+            packet[offset + 2] = bytes.B2;
+            packet[offset + 3] = bytes.B3;
+        }
+
         private const byte StatsEquipmentFlag = 128;
         private const int StatsEquipmentOffset = 48;
         private const int StatsEquipmentCapacity = 12 + StatsRecordSize - StatsEquipmentOffset;
@@ -63,14 +86,14 @@ namespace EtgMultiplayer
             for (int sent = 0; sent < Math.Min(StatsEquipmentPagesPerSend, pages); sent++)
             {
                 byte[] packet = new byte[12 + StatsRecordSize];
-                Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+                StatsEquipmentWrite32(packet, 0, unchecked((uint)Magic));
                 packet[4] = MsgRunStats;
                 packet[5] = StatsEquipmentFlag;
                 packet[6] = 1;
                 packet[7] = ProtocolRevision;
                 Array.Copy(stats.participantId.ToByteArray(), 0, packet, 12, 16);
                 Array.Copy(settlement.ToByteArray(), 0, packet, 28, 16);
-                Array.Copy(BitConverter.GetBytes(stats.slot), 0, packet, 44, 4);
+                StatsEquipmentWrite32(packet, 44, unchecked((uint)stats.slot));
                 VitalsEquipmentWire.Write(packet, StatsEquipmentOffset, wireText, revision, page,
                     StatsEquipmentCapacity);
                 send(packet);
@@ -83,8 +106,7 @@ namespace EtgMultiplayer
         private void WriteRunStatsNetworkRecord(byte[] packet, int offset, int slot, PlayerRunStats stats)
         {
             WriteRunStatsRecord(packet, offset, slot, stats, true);
-            Array.Copy(BitConverter.GetBytes(stats.equipmentRevision), 0, packet,
-                offset + StatsCardOffset + StatsCardItemsSize, 4);
+            StatsEquipmentWrite32(packet, offset + StatsCardOffset + StatsCardItemsSize, unchecked((uint)stats.equipmentRevision));
         }
 
         private static PlayerRunStats ReadRunStatsNetworkRecord(byte[] packet, int offset)
