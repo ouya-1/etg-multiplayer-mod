@@ -332,6 +332,8 @@ namespace EtgMultiplayer
             public bool applied;              // `appliedJammed` 已经作用到复制体上
             public bool appliedJammed;        // 作用上去的那个值（与 `jammed` 不同就要重放）
             public int appliedInstance;       // 作用时复制体的实例 id（换了对象要重放）
+            public int loggedInstance;        // 上次打印 JAMMED-REPLAY 时的实例 id（防止受击闪白重复刷屏）
+            public bool loggedJammed;         // 上次打印 JAMMED-REPLAY 时的 jammed 状态
             public uint revision;
             public bool boss;
             public bool forced;
@@ -944,13 +946,18 @@ namespace EtgMultiplayer
             mirror.appliedInstance = instance;
             jammedReplays++;
             // 每条重放一行（与主机那一条 `JAMMED:` 配对）：夹具因此能逐端比对"同一次生成的 Jam 位一致"
-            // （验收②），以及"客户端拿到的正是主机算出来的数值"。
-            LogBoth("JAMMED-REPLAY: key=" + id + " slot=" + mySlot + " jammed=" + (jammed ? 1 : 0)
-                + " boss=" + (mirror.boss ? 1 : 0) + " forced=" + (mirror.forced ? 1 : 0)
-                + " curseMean=" + mirror.curseMean.ToString("0.##", CultureInfo.InvariantCulture)
-                + " roll=" + mirror.roll.ToString("0.####", CultureInfo.InvariantCulture)
-                + " hp=" + mirror.healthBefore.ToString("0.##", CultureInfo.InvariantCulture)
-                + "->" + mirror.healthAfter.ToString("0.##", CultureInfo.InvariantCulture));
+            // （验收②），以及"客户端拿到的正是主机算出来的数值"。同一实例同状态只打一次，防止受击闪白刷屏。
+            if (mirror.loggedInstance != instance || mirror.loggedJammed != jammed)
+            {
+                mirror.loggedInstance = instance;
+                mirror.loggedJammed = jammed;
+                LogBoth("JAMMED-REPLAY: key=" + id + " slot=" + mySlot + " jammed=" + (jammed ? 1 : 0)
+                    + " boss=" + (mirror.boss ? 1 : 0) + " forced=" + (mirror.forced ? 1 : 0)
+                    + " curseMean=" + mirror.curseMean.ToString("0.##", CultureInfo.InvariantCulture)
+                    + " roll=" + mirror.roll.ToString("0.####", CultureInfo.InvariantCulture)
+                    + " hp=" + mirror.healthBefore.ToString("0.##", CultureInfo.InvariantCulture)
+                    + "->" + mirror.healthAfter.ToString("0.##", CultureInfo.InvariantCulture));
+            }
         }
 
         // 镜像敌人的 `healthHaver.bodySprites` 在客户端可能为空（同 `EtgMultiplayerEnemyStatus.cs:412`
