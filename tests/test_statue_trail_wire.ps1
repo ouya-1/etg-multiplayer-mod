@@ -3,7 +3,7 @@ if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project=Split-Path -Parent $PSScriptRoot
 $run=Join-Path $project ('build\statue-trail-wire-'+(Get-Date -Format yyyyMMdd-HHmmss-fff))
 $null=New-Item -ItemType Directory -Path $run
-$files=@('src\EtgMultiplayerStatueTrailWire.cs','src\EtgMultiplayerStatueTrailGeometry.cs',
+$files=@('src\EtgMultiplayerProjectileWire.cs','src\EtgMultiplayerStatueTrailWire.cs','src\EtgMultiplayerStatueTrailGeometry.cs',
     'src\EtgMultiplayerStatueEyeWire.cs','src\EtgMultiplayerBeholsterChargeWire.cs',
     'src\EtgMultiplayerProtocol.cs','src\EtgMultiplayerReliableStream.cs','tests\StatueTrailWireTests.cs') |
     ForEach-Object { Join-Path $project $_ }

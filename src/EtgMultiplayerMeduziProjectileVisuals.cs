@@ -93,13 +93,19 @@ namespace EtgMultiplayer
             float a, float b, float velocity, float radius, float start, float end, float age)
         {
             byte[] packet = new byte[MeduziPresentationWire.ProjectileSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
             packet[4] = MsgMeduziProjectileVisual; packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(++meduziSequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 12, 4);
+            ProjectileWire.WriteUInt32(packet, 8, ++meduziSequence);
+            ProjectileWire.WriteUInt32(packet, 12, id);
             packet[16] = kind; packet[17] = reset;
-            float[] values = { a, b, velocity, radius, start, end, age, 0f };
-            for (int i = 0; i < values.Length; i++) Array.Copy(BitConverter.GetBytes(values[i]), 0, packet, 20 + i * 4, 4);
+            ProjectileWire.WriteSingle(packet, 20, a);
+            ProjectileWire.WriteSingle(packet, 24, b);
+            ProjectileWire.WriteSingle(packet, 28, velocity);
+            ProjectileWire.WriteSingle(packet, 32, radius);
+            ProjectileWire.WriteSingle(packet, 36, start);
+            ProjectileWire.WriteSingle(packet, 40, end);
+            ProjectileWire.WriteSingle(packet, 44, age);
+            ProjectileWire.WriteSingle(packet, 48, 0f);
             meduziProjectileLatest[id] = packet;
             BroadcastWorldPacket(packet);
             LogBoth("meduzi projectile host id=" + id + " kind=" + kind + " reset=" + reset);

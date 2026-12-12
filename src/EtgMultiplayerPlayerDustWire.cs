@@ -25,17 +25,22 @@ namespace EtgMultiplayer
         internal static byte[] Build(PlayerDustEvent value, byte revision)
         {
             byte[] packet = new byte[Size];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
             packet[4] = Message;
             packet[5] = value.Slot;
             packet[6] = (byte)value.Kind;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(value.Sequence), 0, packet, 8, 4);
+            ProjectileWire.WriteUInt32(packet, 8, value.Sequence);
             packet[12] = value.Character;
             packet[13] = value.Flags;
-            float[] values = { value.X, value.Y, value.Z, value.Height, value.Red, value.Green, value.Blue, value.Alpha };
-            for (int index = 0; index < values.Length; index++)
-                Array.Copy(BitConverter.GetBytes(values[index]), 0, packet, 16 + index * 4, 4);
+            ProjectileWire.WriteSingle(packet, 16, value.X);
+            ProjectileWire.WriteSingle(packet, 20, value.Y);
+            ProjectileWire.WriteSingle(packet, 24, value.Z);
+            ProjectileWire.WriteSingle(packet, 28, value.Height);
+            ProjectileWire.WriteSingle(packet, 32, value.Red);
+            ProjectileWire.WriteSingle(packet, 36, value.Green);
+            ProjectileWire.WriteSingle(packet, 40, value.Blue);
+            ProjectileWire.WriteSingle(packet, 44, value.Alpha);
             return packet;
         }
 

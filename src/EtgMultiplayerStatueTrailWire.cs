@@ -201,11 +201,11 @@ namespace EtgMultiplayer
         private static byte[] NewChunk(Frame frame, byte revision, int index, int count)
         {
             byte[] packet = new byte[WireProtocol.MaxInnerPayload];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
             packet[4] = Message; packet[5] = Variant;
-            Array.Copy(BitConverter.GetBytes((ushort)frame.Trails.Length), 0, packet, 6, 2);
-            Array.Copy(BitConverter.GetBytes(frame.Sequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(frame.Enemy), 0, packet, 12, 2);
+            ProjectileWire.WriteUInt16(packet, 6, (ushort)frame.Trails.Length);
+            ProjectileWire.WriteUInt32(packet, 8, frame.Sequence);
+            ProjectileWire.WriteUInt16(packet, 12, frame.Enemy);
             packet[14] = frame.Level; packet[15] = (byte)(frame.Visible ? 1 : 0);
             packet[16] = (byte)index; packet[17] = (byte)count;
             packet[18] = revision; packet[19] = 0;
@@ -214,23 +214,23 @@ namespace EtgMultiplayer
 
         private static void WriteNode(byte[] packet, int at, TrailNode node)
         {
-            Array.Copy(BitConverter.GetBytes(node.Id), 0, packet, at, 4);
-            Array.Copy(BitConverter.GetBytes((uint)node.PointCount), 0, packet, at + 4, 4);
-            Array.Copy(BitConverter.GetBytes(node.MaterialIndex), 0, packet, at + 8, 4);
-            Array.Copy(BitConverter.GetBytes(node.Enabled ? 1u : 0u), 0, packet, at + 12, 4);
-            float[] values = { node.StartWidth, node.EndWidth, node.WidthMultiplier };
-            for (int n = 0; n < values.Length; n++)
-                Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, at + 16 + n * 4, 4);
-            Array.Copy(BitConverter.GetBytes(node.NumCornerVertices), 0, packet, at + 28, 4);
-            Array.Copy(BitConverter.GetBytes(node.NumCapVertices), 0, packet, at + 32, 4);
-            Array.Copy(BitConverter.GetBytes(node.Alignment), 0, packet, at + 36, 4);
-            Array.Copy(BitConverter.GetBytes(node.TextureMode), 0, packet, at + 40, 4);
+            ProjectileWire.WriteUInt32(packet, at, node.Id);
+            ProjectileWire.WriteUInt32(packet, at + 4, (uint)node.PointCount);
+            ProjectileWire.WriteUInt32(packet, at + 8, node.MaterialIndex);
+            ProjectileWire.WriteUInt32(packet, at + 12, node.Enabled ? 1u : 0u);
+            ProjectileWire.WriteSingle(packet, at + 16, node.StartWidth);
+            ProjectileWire.WriteSingle(packet, at + 20, node.EndWidth);
+            ProjectileWire.WriteSingle(packet, at + 24, node.WidthMultiplier);
+            ProjectileWire.WriteUInt32(packet, at + 28, node.NumCornerVertices);
+            ProjectileWire.WriteUInt32(packet, at + 32, node.NumCapVertices);
+            ProjectileWire.WriteUInt32(packet, at + 36, node.Alignment);
+            ProjectileWire.WriteUInt32(packet, at + 40, node.TextureMode);
             for (int p = 0; p < node.PointCount; p++)
             {
                 int pat = at + RecordSize + p * 12;
-                Array.Copy(BitConverter.GetBytes(node.WorldPoints[p * 3]), 0, packet, pat, 4);
-                Array.Copy(BitConverter.GetBytes(node.WorldPoints[p * 3 + 1]), 0, packet, pat + 4, 4);
-                Array.Copy(BitConverter.GetBytes(node.WorldPoints[p * 3 + 2]), 0, packet, pat + 8, 4);
+                ProjectileWire.WriteSingle(packet, pat, node.WorldPoints[p * 3]);
+                ProjectileWire.WriteSingle(packet, pat + 4, node.WorldPoints[p * 3 + 1]);
+                ProjectileWire.WriteSingle(packet, pat + 8, node.WorldPoints[p * 3 + 2]);
             }
         }
 
@@ -243,7 +243,7 @@ namespace EtgMultiplayer
             {
                 string name = materials[i];
                 byte[] utf8 = name == null ? new byte[0] : System.Text.Encoding.UTF8.GetBytes(name);
-                Array.Copy(BitConverter.GetBytes((ushort)utf8.Length), 0, packet, cursor, 2);
+                ProjectileWire.WriteUInt16(packet, cursor, (ushort)utf8.Length);
                 Array.Copy(utf8, 0, packet, cursor + 2, utf8.Length);
                 cursor += 2 + utf8.Length;
             }

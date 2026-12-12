@@ -101,6 +101,12 @@
 
 新增 `tests/test_combat_wire_encode.ps1` 双版本对照 `c163f968` 通过（逐字节等价、交叉解码通过且 `GetBytes` 清零）；`tests/test_r2_batch3_shards_routing_diag.ps1` 54/54 通过；旧 `tests/test_ghost_shot_delivery.ps1` 因历史夹具缺少 `scratchGhostShotFrames`/`scratchGhostShotClear` 声明编译失败，保留记录未改写。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 雕像轨迹、玩家尘土与美杜莎弹丸视觉 Wire 编码去临时数组（#2309）
+
+基线 `e44496f0`，C398/wire255 不变。将 `EtgMultiplayerStatueTrailWire.cs`（每分片少 4、每节点少 `12+3P`、每材质名长度少 1）、`EtgMultiplayerPlayerDustWire.cs`（每包少 11）与 `EtgMultiplayerMeduziProjectileVisuals.cs`（每包少 12）中的全部 `BitConverter.GetBytes` 改用 `ProjectileWire` 小端直写，不改包长、偏移与解码逻辑；同步为三份雕像测试脚本补齐 `EtgMultiplayerProjectileWire.cs` 编译依赖。
+
+新增 `tests/test_visual_wire_encode.ps1` 双版本对照 `e44496f0` 通过（覆盖雕像空帧/单分片/多分片/UTF-8 材质名、尘土与美杜莎 UV/Arc，逐字节等价、交叉解码通过且 `GetBytes` 清零）；`tests/test_statue_trail_wire.ps1` 56/56、`tests/test_statue_eye_wire.ps1` 13/13、协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。通用高频战斗路径 Wire 编码减分配至此阶段性收口（剩余 `ChallengeFriendlyFireWire` 与 `ActiveEffects.SendCorpseBlastFx` 属特定模式/道具场景，待实机频次证据）。本轮临时输出目录已清；未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。
