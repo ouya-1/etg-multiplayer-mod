@@ -179,6 +179,12 @@
 
 新增 `tests/test_baby_dragun_pose_alloc.ps1` 对照 `6f9e0926` 通过（1–21 部件逐字节一致、越界与非有限值通过，4,096 包采样）：1 部件由 `464→208 B/包`（-55.2%）、11 部件由 `3,344→528 B/包`（-84.2%）、21 部件由 `6,224→848 B/包`（-86.4%）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 金币宣告构包 BuildCoinAnnounce 直写（#2323）
+
+基线 `2b829084`，C398/wire255 不变。`src/EtgMultiplayerCurrency.cs:3288,3291–3293,3295–3298,3309` 中 `BuildCoinAnnounce` 改为 `StatsBytes.Put16/32/64` 按原生字节序直写 38 字节载荷加 8 字节命名空间，消除 9 个 `BitConverter.GetBytes` 临时数组，保留字段偏移、独立缓冲区与令牌回绕/回退逻辑。
+
+新增 `tests/test_coin_announce_alloc.ps1` 对照 `2b829084` 通过（逐字节等价、令牌回绕/回退、边界与独立缓冲全过）：由 `456→168 B/包`（-63.2%）；`tests/test_coin_packet_alloc.ps1` 通过。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。

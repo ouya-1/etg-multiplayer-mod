@@ -3285,17 +3285,17 @@ namespace EtgMultiplayer
         private byte[] BuildCoinAnnounce(AnnouncedCoin announced, CurrencyPickup coin)
         {
             byte[] packet = new byte[CoinAnnouncePacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new StatsBytes { U32 = Magic }.Put32(packet, 0);
             packet[4] = MsgCoinAnnounce;
             packet[5] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(announced.token), 0, packet, 6, 4);
-            Array.Copy(BitConverter.GetBytes(announced.pickupObjectId), 0, packet, 10, 2);
-            Array.Copy(BitConverter.GetBytes((ushort)announced.amount), 0, packet, 12, 2);
+            new StatsBytes { U32 = announced.token }.Put32(packet, 6);
+            new StatsBytes { U16 = announced.pickupObjectId }.Put16(packet, 10);
+            new StatsBytes { U16 = (ushort)announced.amount }.Put16(packet, 12);
             Vector2 at = coin.transform.position;
-            Array.Copy(BitConverter.GetBytes(at.x), 0, packet, 14, 4);
-            Array.Copy(BitConverter.GetBytes(at.y), 0, packet, 18, 4);
-            Array.Copy(BitConverter.GetBytes(announced.sourceEventId), 0, packet, 22, 8);
-            Array.Copy(BitConverter.GetBytes(announced.ordinal), 0, packet, 30, 4);
+            new StatsBytes { Single = at.x }.Put32(packet, 14);
+            new StatsBytes { Single = at.y }.Put32(packet, 18);
+            new StatsBytes { U64 = announced.sourceEventId }.Put64(packet, 22);
+            new StatsBytes { U32 = announced.ordinal }.Put32(packet, 30);
             uint minUnadopted = minUnadoptedCoinToken;
             if (!IsValidCoinToken(minUnadopted))
             {
@@ -3306,7 +3306,7 @@ namespace EtgMultiplayer
                 minUnadopted = IsValidCoinToken(nextCoinAnnounceToken) ? nextCoinAnnounceToken : announced.token;
             if (minUnadopted != announced.token && !IsCoinTokenBefore(minUnadopted, announced.token))
                 minUnadopted = announced.token;
-            Array.Copy(BitConverter.GetBytes(minUnadopted), 0, packet, 34, 4);
+            new StatsBytes { U32 = minUnadopted }.Put32(packet, 34);
             return StampCoinPacket(packet);
         }
 
