@@ -1287,16 +1287,16 @@ namespace EtgMultiplayer
         private byte[] BuildCoinResult(CoinClaimResult result)
         {
             byte[] packet = new byte[CoinResultPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new StatsBytes { U32 = Magic }.Put32(packet, 0);
             packet[4] = MsgCoinResult;
             packet[5] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(result.ClaimId), 0, packet, 6, 4);
-            Array.Copy(BitConverter.GetBytes(result.CoinId), 0, packet, 10, 4);
+            new StatsBytes { U32 = result.ClaimId }.Put32(packet, 6);
+            new StatsBytes { U32 = result.CoinId }.Put32(packet, 10);
             packet[14] = result.Outcome;
-            Array.Copy(BitConverter.GetBytes(result.ResultRevision), 0, packet, 15, 4);
-            Array.Copy(BitConverter.GetBytes((ushort)Mathf.Clamp((int)result.Amount, 0, 10000)), 0, packet, 19, 2);
-            Array.Copy(BitConverter.GetBytes(result.CommitSeq), 0, packet, 21, 8);
-            Array.Copy(BitConverter.GetBytes(result.CumulativeEarned), 0, packet, 29, 8);
+            new StatsBytes { U32 = result.ResultRevision }.Put32(packet, 15);
+            new StatsBytes { U16 = (ushort)Mathf.Clamp((int)result.Amount, 0, 10000) }.Put16(packet, 19);
+            new StatsBytes { U64 = result.CommitSeq }.Put64(packet, 21);
+            new StatsBytes { U64 = unchecked((ulong)result.CumulativeEarned) }.Put64(packet, 29);
             return StampCoinPacket(packet);
         }
 

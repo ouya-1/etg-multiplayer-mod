@@ -185,6 +185,12 @@
 
 新增 `tests/test_coin_announce_alloc.ps1` 对照 `2b829084` 通过（逐字节等价、令牌回绕/回退、边界与独立缓冲全过）：由 `456→168 B/包`（-63.2%）；`tests/test_coin_packet_alloc.ps1` 通过。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 金币结果构包 BuildCoinResult 直写（#2324）
+
+基线 `3aaa082c`，C398/wire255 不变。`src/EtgMultiplayerCurrency.cs:1290,1293–1294,1296–1299` 中 `BuildCoinResult` 改用 `StatsBytes` 按原生字节序直写 37 字节载荷加 8 字节命名空间，消除 7 个 `BitConverter.GetBytes` 临时数组，保留金额先转 `int` 再限幅、负累计值位模式与独立缓冲区语义。
+
+新增 `tests/test_coin_result_alloc.ps1` 对照 `3aaa082c` 通过（8 组边界逐字节等价、独立缓冲与 4,096 次采样）：由 `392→168 B/包`（-57.1%，每包少 224 B）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。
