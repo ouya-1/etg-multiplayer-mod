@@ -94,7 +94,7 @@ namespace EtgMultiplayer
             public float modelLastReanchorAt;
             public bool modelCorrectionVisual, modelCorrectionAngle, modelCorrectionPosition;
             public PlayerShotSendDecision sendDecision;
-            public LinkedListNode<PlayerShotProductionEntry> node;
+            public PlayerShotProductionEntry orderPrev, orderNext;
             // MaxPeers = 3；按加入顺序存放，同槽重获时原位替换。
             private PlayerShotProductionTarget target0, target1, target2;
             public int TargetCount { get; private set; }
@@ -136,8 +136,7 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<ulong, PlayerShotProductionEntry> playerShotProduction =
             new Dictionary<ulong, PlayerShotProductionEntry>();
-        private readonly LinkedList<PlayerShotProductionEntry> playerShotProductionOrder =
-            new LinkedList<PlayerShotProductionEntry>();
+        private PlayerShotProductionEntry playerShotProductionHead, playerShotProductionTail, playerShotProductionCursor;
         private readonly Queue<PlayerShotCaptureCandidate> playerShotCaptureCandidates =
             new Queue<PlayerShotCaptureCandidate>();
         private readonly HashSet<Projectile> queuedPlayerShotCaptures = new HashSet<Projectile>();
@@ -152,7 +151,6 @@ namespace EtgMultiplayer
         private readonly byte[] playerShotPackedBuffer = new byte[PlayerShotProductionBatchCapacity];
         private readonly PlayerShotProductionTarget[] playerShotAcceptedRecipients = new PlayerShotProductionTarget[MaxPeers];
         private PlayerShotProductionContext playerShotProductionContext, playerShotIdNamespace;
-        private LinkedListNode<PlayerShotProductionEntry> playerShotProductionCursor;
         private int playerShotRescanCursor, playerShotLocalReserved;
         private int playerShotCaptureRemaining = PlayerShotCaptureBudget;
         private float playerShotCaptureBudgetAt = float.NaN;
@@ -207,11 +205,10 @@ namespace EtgMultiplayer
         {
             playerShotProductionRetired += playerShotProduction.Count;
             playerShotProduction.Clear();
-            playerShotProductionOrder.Clear();
+            playerShotProductionHead = playerShotProductionTail = playerShotProductionCursor = null;
             playerShotCaptureCandidates.Clear();
             queuedPlayerShotCaptures.Clear();
             playerShotLocalReserved = 0;
-            playerShotProductionCursor = null;
             playerShotRescanCursor = 0;
             playerShotProductionContext = null;
             // ID exhaustion belongs to the wire namespace, not a render/session cleanup.
@@ -360,6 +357,15 @@ namespace EtgMultiplayer
             }
         }
 
+        private void AddPlayerShotProduction(PlayerShotProductionEntry entry)
+        {
+            playerShotProduction.Add(entry.key, entry);
+            entry.orderPrev = playerShotProductionTail;
+            if (playerShotProductionTail == null) playerShotProductionHead = entry;
+            else playerShotProductionTail.orderNext = entry;
+            playerShotProductionTail = entry;
+        }
+
         private bool RegisterPlayerShotProduction(PlayerShot shot, PlayerShotProductionContext context)
         {
             if (!PlayerShotProductionContextCurrent(context) || context != playerShotProductionContext
@@ -376,8 +382,7 @@ namespace EtgMultiplayer
                 modelPending = !PlayerShotModel.Legacy
             };
             CapturePlayerShotTargets(entry, null);
-            playerShotProduction.Add(entry.key, entry);
-            entry.node = playerShotProductionOrder.AddLast(entry);
+            AddPlayerShotProduction(entry);
             playerShotLocalReserved++;
             return true;
         }
@@ -407,16 +412,13 @@ namespace EtgMultiplayer
             PlayerShotProductionEntry current;
             if (!playerShotProduction.TryGetValue(entry.key, out current) || !ReferenceEquals(entry, current)) return;
             playerShotProduction.Remove(entry.key);
-            if (entry.node != null && entry.node.List == playerShotProductionOrder)
-            {
-                if (ReferenceEquals(playerShotProductionCursor, entry.node))
-                {
-                    playerShotProductionCursor = entry.node.Next ?? playerShotProductionOrder.First;
-                    if (ReferenceEquals(playerShotProductionCursor, entry.node)) playerShotProductionCursor = null;
-                }
-                playerShotProductionOrder.Remove(entry.node);
-                entry.node = null;
-            }
+            if (entry.orderPrev == null) playerShotProductionHead = entry.orderNext;
+            else entry.orderPrev.orderNext = entry.orderNext;
+            if (entry.orderNext == null) playerShotProductionTail = entry.orderPrev;
+            else entry.orderNext.orderPrev = entry.orderPrev;
+            if (playerShotProductionCursor == entry)
+                playerShotProductionCursor = entry.orderNext ?? playerShotProductionHead;
+            entry.orderPrev = entry.orderNext = null;
             if (entry.local != null)
             {
                 playerShotLocalReserved--;
@@ -506,8 +508,7 @@ namespace EtgMultiplayer
                         neutralShell = remote != null && remote.frame.kind == CompatShotShell.Kind
                     };
                     CapturePlayerShotTargets(entry, origin);
-                    playerShotProduction.Add(key, entry);
-                    entry.node = playerShotProductionOrder.AddLast(entry);
+                    AddPlayerShotProduction(entry);
                 }
                 if (entry.ended) continue;
                 if (ending)
@@ -1044,14 +1045,11 @@ namespace EtgMultiplayer
                 RescanPlayerShotCandidates();
                 if (!PlayerShotProductionContextCurrent(context)) return;
                 List<PlayerShotProductionEntry> window = playerShotWindowScratch;
-                int scans = Math.Min(PlayerShotProductionScanBudget, playerShotProductionOrder.Count);
-                for (int i = 0; i < scans; i++)
+                int scans = Math.Min(PlayerShotProductionScanBudget, playerShotProduction.Count);
+                for (int i = 0; i < scans && playerShotProductionHead != null; i++)
                 {
-                    if (playerShotProductionOrder.Count == 0) break;
-                    if (playerShotProductionCursor == null || playerShotProductionCursor.List != playerShotProductionOrder)
-                        playerShotProductionCursor = playerShotProductionOrder.First;
-                    PlayerShotProductionEntry entry = playerShotProductionCursor.Value;
-                    playerShotProductionCursor = playerShotProductionCursor.Next ?? playerShotProductionOrder.First;
+                    PlayerShotProductionEntry entry = playerShotProductionCursor ?? playerShotProductionHead;
+                    playerShotProductionCursor = entry.orderNext ?? playerShotProductionHead;
                     bool current = UpdatePlayerShotProductionEntry(entry);
                     if (!PlayerShotProductionContextCurrent(context)) return;
                     if (current) window.Add(entry);

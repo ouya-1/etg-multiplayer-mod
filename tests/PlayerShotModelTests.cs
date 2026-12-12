@@ -520,12 +520,6 @@ namespace EtgMultiplayer
         }
         private static bool CounterIncreased(EtgMultiplayerPlugin p, string name)
         { FieldInfo field = typeof(EtgMultiplayerPlugin).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic); return field != null && Convert.ToInt64(field.GetValue(p)) > 0; }
-        private static int PrivateCount(EtgMultiplayerPlugin p, string name)
-        {
-            FieldInfo field = typeof(EtgMultiplayerPlugin).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
-            object value = field == null ? null : field.GetValue(p);
-            return value == null ? 0 : (int)value.GetType().GetProperty("Count").GetValue(value, null);
-        }
         private static byte[] Terminal(byte[] frame, uint sequence)
         {
             byte[] packet = new byte[PlayerShotHeaderSize + 4];

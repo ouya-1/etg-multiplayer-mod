@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([string]$OutputDirectory, [string]$BaselineRevision = '6838317f')
+param([string]$OutputDirectory, [string]$BaselineRevision = 'bc40264b')
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $project 'src'
@@ -19,7 +19,8 @@ try {
         'EtgMultiplayerPlayerShotProduction.cs' = @('PlayerShotProductionCapacity','PlayerShotQueuedPoseLifetime',
             'PlayerShotProductionContext','CapturePlayerShotProductionContext','PlayerShotProductionContextCurrent',
             '?PlayerShotRoute','PlayerShotProductionTarget','PlayerShotProductionEntry','playerShotProduction',
-            'playerShotProductionOrder','playerShotProductionContext','playerShotAcceptedRecipients','playerShotProductionExpired',
+            '?playerShotProductionOrder','?playerShotProductionHead','?playerShotProductionTail','playerShotProductionCursor','playerShotLocalReserved',
+            '?AddPlayerShotProduction','RemovePlayerShotProduction','playerShotProductionContext','playerShotAcceptedRecipients','playerShotProductionExpired',
             'CapturePlayerShotTarget','CapturePlayerShotTargets','?PlayerShotPeerUnchanged','?AcceptedPlayerShotTarget',
             'PlayerShotTargetIdentityCurrent','PlayerShotProductionEntryCurrent',
             'SamePlayerShotTarget','EnqueuePlayerShotRelay','playerShotEndScratch','playerShotLocalScratch','BuildPlayerShotProductionBatch')
@@ -54,10 +55,7 @@ try {
         }
         if ($side -eq 'baseline') { $before = $sizes }
     }
-    foreach ($case in 'birth0','endOnly0') {
-        if (!$before.ContainsKey($case) -or !$sizes.ContainsKey($case) -or $sizes[$case] -gt $before[$case]) { throw "$case allocation increased" }
-    }
-    foreach ($case in 'birth1','endOnly1','birth2','endOnly2') {
+    foreach ($case in 'birth0','endOnly0','birth1','endOnly1','birth2','endOnly2') {
         if (!$before[$case] -or !$sizes.ContainsKey($case) -or $sizes[$case] -ge $before[$case]) { throw "$case allocation did not decrease" }
     }
 } finally {

@@ -31,7 +31,8 @@ namespace EtgMultiplayer
             public uint originBinding, connectionGeneration, highestPlayerShotId;
             public bool playerShotShell = true, recoveryRequired, transportRecoveryPending;
         }
-        class ShotFrame { public byte kind; public uint sequence; public float lastPacket; }
+        class Projectile { }
+        class ShotFrame { public byte kind; public uint sequence; public float lastPacket; public Projectile projectile { get { return null; } } }
         class PlayerShot
         {
             public ShotFrame frame = new ShotFrame();
@@ -88,11 +89,9 @@ namespace EtgMultiplayer
             playerShotOwners.Remove(slot);
             ClearEndedTeammateShotsForSlot(slot);
         }
-        void RemovePlayerShotProduction(PlayerShotProductionEntry entry)
-        {
-            playerShotProduction.Remove(entry.key);
-            playerShotProductionOrder.Remove(entry.node);
-        }
+        readonly Dictionary<Projectile, PlayerShot> localPlayerShots = new Dictionary<Projectile, PlayerShot>();
+        readonly Dictionary<uint, float> pendingPlayerShotEnds = new Dictionary<uint, float>();
+        readonly List<PlayerShot> pendingPlayerShotReplays = new List<PlayerShot>();
         byte[] BuildPlayerShotPacket(List<PlayerShot> shots, int start, int count, uint sample, bool shell, byte[] packet)
         { throw new NotSupportedException(); }
         byte[] BuildPlayerShotEndsPacket(List<uint> ends, PlayerShotOwnerLease lease, byte[] packet)
