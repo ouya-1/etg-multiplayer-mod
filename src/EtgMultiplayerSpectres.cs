@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
@@ -8,6 +9,32 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct SpectresBytes
+        {
+            [FieldOffset(0)] public uint U;
+            [FieldOffset(0)] public ushort H;
+            [FieldOffset(0)] public float F;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write4(byte[] buffer, int offset)
+            {
+                buffer[offset] = b0;
+                buffer[offset + 1] = b1;
+                buffer[offset + 2] = b2;
+                buffer[offset + 3] = b3;
+            }
+
+            public void Write2(byte[] buffer, int offset)
+            {
+                buffer[offset] = b0;
+                buffer[offset + 1] = b1;
+            }
+        }
+
         // Host-authoritative replay of the Spectre's native attack cycle
         // (SpectreTeleportBehavior).  The main body's position, animation and
         // visibility already arrive through the regular enemy snapshot; this
@@ -176,16 +203,16 @@ namespace EtgMultiplayer
         private void BroadcastSpectrePhase(int id, SpectrePhaseBroadcast entry)
         {
             byte[] pkt = new byte[PacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, pkt, 0, 4);
+            new SpectresBytes { U = Magic }.Write4(pkt, 0);
             pkt[4] = MsgSpectrePhase;
             pkt[5] = 0;
             pkt[6] = 0;
             pkt[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes((ushort)id), 0, pkt, 8, 2);
+            new SpectresBytes { H = (ushort)id }.Write2(pkt, 8);
             pkt[10] = entry.phase;
             pkt[11] = entry.count;
-            Array.Copy(BitConverter.GetBytes(entry.angle), 0, pkt, 12, 4);
-            Array.Copy(BitConverter.GetBytes(entry.revision), 0, pkt, 16, 4);
+            new SpectresBytes { F = entry.angle }.Write4(pkt, 12);
+            new SpectresBytes { U = entry.revision }.Write4(pkt, 16);
             BroadcastWorldPacket(pkt);
         }
 

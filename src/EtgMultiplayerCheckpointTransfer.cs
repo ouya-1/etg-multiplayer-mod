@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Net;
 using System.Security.Cryptography;
@@ -8,6 +9,25 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct CheckpointTransferBytes
+        {
+            [FieldOffset(0)] public uint U;
+            [FieldOffset(0)] public int I;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write4(byte[] buffer, int offset)
+            {
+                buffer[offset] = b0;
+                buffer[offset + 1] = b1;
+                buffer[offset + 2] = b2;
+                buffer[offset + 3] = b3;
+            }
+        }
+
         private const byte MsgCheckpoint = 0x0E;
         private const byte CheckpointPrepare = 1, CheckpointQuiet = 2, CheckpointCapture = 3,
             CheckpointUpload = 4, CheckpointReceipt = 5, CheckpointRelease = 6,
@@ -120,10 +140,10 @@ namespace EtgMultiplayer
             bool compressed = sender != null && sender.rawLength != 0;
             int header = compressed ? CheckpointDeflate.CompressedHeaderBytes : CheckpointHeaderSize;
             byte[] packet = new byte[header + count];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new CheckpointTransferBytes { U = Magic }.Write4(packet, 0);
             packet[4] = MsgCheckpoint; packet[5] = kind; packet[6] = slot; packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(epoch), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(floor), 0, packet, 12, 4);
+            new CheckpointTransferBytes { U = epoch }.Write4(packet, 8);
+            new CheckpointTransferBytes { I = floor }.Write4(packet, 12);
             Array.Copy(id.ToByteArray(), 0, packet, 16, 16);
             Array.Copy(host.ToByteArray(), 0, packet, 32, 16);
             Array.Copy(process.ToByteArray(), 0, packet, 48, 16);
@@ -131,10 +151,10 @@ namespace EtgMultiplayer
             if (sender != null)
             {
                 int size = sender.bytes.Length | (compressed ? int.MinValue : 0);
-                Array.Copy(BitConverter.GetBytes(size), 0, packet, 64, 4);
-                Array.Copy(BitConverter.GetBytes(offset), 0, packet, 68, 4);
+                new CheckpointTransferBytes { I = size }.Write4(packet, 64);
+                new CheckpointTransferBytes { I = offset }.Write4(packet, 68);
                 Array.Copy(sender.digest, 0, packet, 72, 32);
-                if (compressed) Array.Copy(BitConverter.GetBytes(sender.rawLength), 0, packet, CheckpointHeaderSize, 4);
+                if (compressed) new CheckpointTransferBytes { I = sender.rawLength }.Write4(packet, CheckpointHeaderSize);
                 Array.Copy(sender.bytes, offset, packet, header, count);
             }
             return packet;
