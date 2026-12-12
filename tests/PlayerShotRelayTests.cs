@@ -197,6 +197,40 @@ namespace EtgMultiplayer
                 && BitConverter.ToUInt32(local, 20) == 850 && BitConverter.ToUInt32(local, 16) == 40, "local sequence skips zero");
         }
 
+        static void SourceIdentityChanges()
+        {
+            var host = new EtgMultiplayerPlugin();
+            host.Receive(Packet(false, 1, 7, 1, 100));
+            var first = host.Entry(7);
+            host.source.connectionGeneration++;
+            host.Receive(Packet(false, 1, 7, 2, 200));
+            var next = host.Entry(7);
+            Check(next != first && !host.PlayerShotTargetIdentityCurrent(first.origin)
+                && host.PlayerShotProductionEntryCurrent(next), "new generation cannot inherit queued source identity");
+
+            var replacement = new EtgMultiplayerPlugin();
+            var previous = replacement.source;
+            replacement.source = new Peer { handle = previous.handle, assignedSlot = previous.assignedSlot,
+                participantId = previous.participantId, originBinding = previous.originBinding,
+                connectionGeneration = previous.connectionGeneration };
+            replacement.peers[previous.handle] = replacement.source;
+            replacement.remotePlayers[1] = replacement.source;
+            replacement.Receive(Packet(false, 1, 12, 1, 300));
+            Check(replacement.Entry(12).origin.peer == replacement.source
+                && replacement.playerShotAcceptedRecipients[0].peer == previous, "new peer does not rewrite the recipient roster");
+
+            var moved = new EtgMultiplayerPlugin();
+            moved.peers.Remove(moved.source.handle);
+            moved.source.handle = new PeerHandle();
+            moved.peers.Add(moved.source.handle, moved.source);
+            moved.Receive(Packet(false, 1, 17, 1, 400));
+            Check(moved.Entry(17).origin.handle == moved.source.handle, "endpoint change supersedes the accepted handle");
+            moved.playerShotAcceptedRecipients[0] = null;
+            moved.Receive(Packet(true, 1, 18, 2, 500));
+            Check(moved.Entry(18).ended && moved.playerShotAcceptedRecipients[0] == null,
+                "end-only relay without a recipient record does not enroll a target");
+        }
+
         static void EndAdmission()
         {
             var host = new EtgMultiplayerPlugin();
@@ -251,6 +285,7 @@ namespace EtgMultiplayer
         static void Main()
         {
             AdmissionAndLifetime();
+            SourceIdentityChanges();
             EndAdmission();
             Allocations();
             Console.WriteLine("SHOT_RELAY checks={0} failures=0", checks);

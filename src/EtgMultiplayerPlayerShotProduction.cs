@@ -281,14 +281,19 @@ namespace EtgMultiplayer
             };
         }
 
-        private bool PlayerShotTargetIdentityCurrent(PlayerShotProductionTarget target)
+        private static bool PlayerShotPeerUnchanged(PlayerShotProductionTarget target)
         {
-            Peer peer, identity;
             return target != null && !target.retired && target.peer != null
                 && target.peer.handle.Equals(target.handle) && target.peer.assignedSlot == target.slot
                 && target.peer.originBinding == target.binding
                 && target.peer.connectionGeneration == target.generation
-                && target.peer.participantId == target.participant
+                && target.peer.participantId == target.participant;
+        }
+
+        private bool PlayerShotTargetIdentityCurrent(PlayerShotProductionTarget target)
+        {
+            Peer peer, identity;
+            return PlayerShotPeerUnchanged(target)
                 && peers.TryGetValue(target.handle, out peer) && ReferenceEquals(peer, target.peer)
                 && (IsClient ? target.slot == 0 && target.handle.Equals(manualPeer)
                     && remotePlayers.TryGetValue(0, out identity) && ReferenceEquals(identity, target.identity)

@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([string]$OutputDirectory, [string]$BaselineRevision = 'c9966a9e')
+param([string]$OutputDirectory, [string]$BaselineRevision = 'fc7cb44b')
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $project 'src'
@@ -19,7 +19,7 @@ try {
         'EtgMultiplayerPlayerShotProduction.cs' = @('PlayerShotProductionCapacity','PlayerShotQueuedPoseLifetime',
             'PlayerShotProductionContext','PlayerShotProductionTarget','PlayerShotProductionEntry','playerShotProduction',
             'playerShotProductionOrder','playerShotProductionContext','playerShotAcceptedRecipients','playerShotProductionExpired',
-            'CapturePlayerShotTarget','CapturePlayerShotTargets','PlayerShotTargetIdentityCurrent','PlayerShotProductionEntryCurrent',
+            'CapturePlayerShotTarget','CapturePlayerShotTargets','?PlayerShotPeerUnchanged','PlayerShotTargetIdentityCurrent','PlayerShotProductionEntryCurrent',
             'SamePlayerShotTarget','EnqueuePlayerShotRelay','playerShotEndScratch','playerShotLocalScratch','BuildPlayerShotProductionBatch')
     }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'

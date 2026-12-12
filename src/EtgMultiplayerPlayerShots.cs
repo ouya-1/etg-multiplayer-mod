@@ -1333,7 +1333,9 @@ namespace EtgMultiplayer
             uint epoch = sessionEpoch, binding = peer.originBinding;
             int floor = hostFloorCounter;
             packet[5] = (byte)peer.assignedSlot;
-            PlayerShotProductionTarget sourceIdentity = CapturePlayerShotTarget(peer);
+            PlayerShotProductionTarget sourceIdentity = playerShotAcceptedRecipients[peer.assignedSlot - 1];
+            if (!PlayerShotPeerUnchanged(sourceIdentity) || !ReferenceEquals(sourceIdentity.peer, peer))
+                sourceIdentity = CapturePlayerShotTarget(peer);
             PlayerShotOwnerLease incomingOwner;
             if (!TryPlayerShotOwner(packet, out incomingOwner)
                 || !PlayerShotTargetIdentityCurrent(sourceIdentity)) return;
