@@ -155,6 +155,12 @@
 
 新增 `tests/test_coin_packet_alloc.ps1` 对照 `d9e128c5` 通过（1,260 组逐字节、边界与独立缓冲验证，每包 20,000 次采样）：Spawn `456→168 B/包`（-63.2%）、Claim `296→136 B/包`（-54.1%）、Grant `560→272 B/包`（-51.4%）、Adopt `264→136 B/包`（-48.5%）、Remove `216→120 B/包`（-44.4%）。旧 `tests/test_cross_session_coin_reset.ps1` 因历史夹具缺 `ResetPitSweepFloorState` 报 CS0103（基线已存在，保留记录未改写）。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 金币基线快照去双列表与直写（#2319）
+
+基线 `a2b333db`，C398/wire255 不变。`src/EtgMultiplayerCurrency.cs:2411–2472` 中金币基线快照构包移除两个筛选列表、逐字段 `BitConverter.GetBytes` 临时数组与二次封包复制，改用 `StatsBytes` 按原生字节序直写定宽包（`54 + 9T + 36C`），保留原筛选顺序、剩余时间处理与 namespace 语义；同步补齐 `tests/test_coin_baseline_pose.ps1:58–62` 切片依赖。
+
+新增 `tests/test_coin_baseline_alloc.ps1` 对照 `a2b333db` 通过（8 档逐字节等价、替换账本、重入与异常恢复均通过）：`0/0` 由 `512→152 B/包`（-70.3%）、`64/64` 由 `39,624→5,616 B/包`（-85.8%）、`512/512` 由 `313,048→43,696 B/包`（-86.0%）、`4096/0` 由 `828,032→201,833 B/包`（-75.6%）、`0/4096` 由 `1,671,912→148,592 B/包`（-91.1%）；`tests/test_coin_baseline_pose.ps1` 19/19 通过。协议同步 9/9，全量编译 0 错，Harmony 契约 381 组 0 错（751 个动态位置未解析）。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。
