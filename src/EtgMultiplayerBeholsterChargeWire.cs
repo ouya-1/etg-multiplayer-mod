@@ -5,6 +5,32 @@ namespace EtgMultiplayer
 {
     public static class BeholsterChargeWire
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct BeholsterChargeWireBits
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint U;
+            [System.Runtime.InteropServices.FieldOffset(0)] public float F;
+            [System.Runtime.InteropServices.FieldOffset(0)] public ushort S;
+            [System.Runtime.InteropServices.FieldOffset(0)] private byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] private byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] private byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] private byte b3;
+
+            public void Write4(byte[] data, int at)
+            {
+                data[at] = b0;
+                data[at + 1] = b1;
+                data[at + 2] = b2;
+                data[at + 3] = b3;
+            }
+
+            public void Write2(byte[] data, int at)
+            {
+                data[at] = b0;
+                data[at + 1] = b1;
+            }
+        }
+
         public const byte Message = 0xB2;
         public const byte Up = 1, Down = 2, MeduziMuzzle = 3, CannonEyeFlash = 4, CannonEyeLoop = 5, MimicIntro = 6;
         public const int HeaderSize = 16, RecordSize = 44, MaxSprites = 16, MaxOwners = 32;
@@ -50,21 +76,25 @@ namespace EtgMultiplayer
         {
             if (!ValidFrame(frame)) return null;
             byte[] data = new byte[HeaderSize + frame.Sprites.Length * RecordSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), data, 4);
+            new BeholsterChargeWireBits { U = WireProtocol.Magic }.Write4(data, 0);
             data[4] = Message; data[6] = (byte)frame.Sprites.Length; data[7] = revision;
-            Array.Copy(BitConverter.GetBytes(frame.Sequence), 0, data, 8, 4);
-            Array.Copy(BitConverter.GetBytes(frame.Enemy), 0, data, 12, 2);
+            new BeholsterChargeWireBits { U = frame.Sequence }.Write4(data, 8);
+            new BeholsterChargeWireBits { S = frame.Enemy }.Write2(data, 12);
             for (int i = 0; i < frame.Sprites.Length; i++)
             {
                 Sprite sprite = frame.Sprites[i];
                 int at = HeaderSize + i * RecordSize;
-                Array.Copy(BitConverter.GetBytes(sprite.Id), 0, data, at, 4);
-                Array.Copy(BitConverter.GetBytes(sprite.Collection), 0, data, at + 4, 4);
-                Array.Copy(BitConverter.GetBytes(sprite.Frame), 0, data, at + 8, 2);
+                new BeholsterChargeWireBits { U = sprite.Id }.Write4(data, at);
+                new BeholsterChargeWireBits { U = sprite.Collection }.Write4(data, at + 4);
+                new BeholsterChargeWireBits { S = sprite.Frame }.Write2(data, at + 8);
                 data[at + 10] = sprite.Kind; data[at + 11] = sprite.Flags;
-                float[] values = { sprite.X, sprite.Y, sprite.Z, sprite.Angle, sprite.ScaleX, sprite.ScaleY, sprite.Height };
-                for (int n = 0; n < values.Length; n++)
-                    Array.Copy(BitConverter.GetBytes(values[n]), 0, data, at + 12 + n * 4, 4);
+                new BeholsterChargeWireBits { F = sprite.X }.Write4(data, at + 12);
+                new BeholsterChargeWireBits { F = sprite.Y }.Write4(data, at + 16);
+                new BeholsterChargeWireBits { F = sprite.Z }.Write4(data, at + 20);
+                new BeholsterChargeWireBits { F = sprite.Angle }.Write4(data, at + 24);
+                new BeholsterChargeWireBits { F = sprite.ScaleX }.Write4(data, at + 28);
+                new BeholsterChargeWireBits { F = sprite.ScaleY }.Write4(data, at + 32);
+                new BeholsterChargeWireBits { F = sprite.Height }.Write4(data, at + 36);
                 data[at + 40] = sprite.R; data[at + 41] = sprite.G; data[at + 42] = sprite.B; data[at + 43] = sprite.A;
             }
             return data;

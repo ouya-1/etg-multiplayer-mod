@@ -588,12 +588,31 @@ namespace EtgMultiplayer
 
         // Stable hash of the pose-relevant payload fields, used to tell a real
         // same-sequence revision from an exact duplicate.
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct SessionWireBits
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint U;
+            [System.Runtime.InteropServices.FieldOffset(0)] public float F;
+            [System.Runtime.InteropServices.FieldOffset(0)] private byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] private byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] private byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] private byte b3;
+
+            public void Write4(byte[] data, int at)
+            {
+                data[at] = b0;
+                data[at + 1] = b1;
+                data[at + 2] = b2;
+                data[at + 3] = b3;
+            }
+        }
+
         private static uint PayloadHash(float x, float y, float z, byte flags, byte clip, byte frame, byte sprX)
         {
             uint hash = 2166136261u;
-            hash = (hash ^ (uint)BitConverter.ToInt32(BitConverter.GetBytes(x), 0)) * 16777619u;
-            hash = (hash ^ (uint)BitConverter.ToInt32(BitConverter.GetBytes(y), 0)) * 16777619u;
-            hash = (hash ^ (uint)BitConverter.ToInt32(BitConverter.GetBytes(z), 0)) * 16777619u;
+            hash = (hash ^ new SessionWireBits { F = x }.U) * 16777619u;
+            hash = (hash ^ new SessionWireBits { F = y }.U) * 16777619u;
+            hash = (hash ^ new SessionWireBits { F = z }.U) * 16777619u;
             hash = (hash ^ flags) * 16777619u;
             hash = (hash ^ clip) * 16777619u;
             hash = (hash ^ frame) * 16777619u;
@@ -966,8 +985,8 @@ namespace EtgMultiplayer
             // 0x07/compat383: [16] is the host's selected missing seat (0 = continue), [22..23] its floor.
             packet[16] = reconnectWait.Slot;
             ProjectileWire.WriteUInt16(packet, 22, (ushort)(sessionStarted ? hostFloorCounter : 0));
-            Array.Copy(BitConverter.GetBytes(rosterRevision), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(sessionStarted ? sessionEpoch : 0u), 0, packet, 12, 4);
+            new SessionWireBits { U = rosterRevision }.Write4(packet, 8);
+            new SessionWireBits { U = sessionStarted ? sessionEpoch : 0u }.Write4(packet, 12);
             Array.Copy(wireSessionId.ToByteArray(), 0, packet, 24, 16);
             BroadcastPacket(packet);
         }
