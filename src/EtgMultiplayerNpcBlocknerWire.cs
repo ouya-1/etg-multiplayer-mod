@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -17,20 +18,40 @@ namespace EtgMultiplayer
         internal const byte EnvironmentKind = 17;
         internal const byte Idle = 0, Approach = 1, Intro = 2, Combat = 3, Won = 4, Retry = 5;
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeWord
+        {
+            [FieldOffset(0)] internal uint Unsigned;
+            [FieldOffset(0)] internal int Signed;
+            [FieldOffset(0)] internal float Single;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            internal void CopyTo(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         internal static byte[] Write(NpcBlocknerFrame value, byte revision)
         {
             byte[] packet = new byte[40];
-            BitConverter.GetBytes(WireProtocol.Magic).CopyTo(packet, 0);
+            new NativeWord { Unsigned = WireProtocol.Magic }.CopyTo(packet, 0);
             packet[4] = 0x7D; packet[5] = value.Slot; packet[6] = value.Phase; packet[7] = revision;
-            BitConverter.GetBytes(value.Id).CopyTo(packet, 8);
-            BitConverter.GetBytes(value.Sequence).CopyTo(packet, 12);
-            BitConverter.GetBytes(value.X).CopyTo(packet, 16);
-            BitConverter.GetBytes(value.Y).CopyTo(packet, 20);
+            new NativeWord { Signed = value.Id }.CopyTo(packet, 8);
+            new NativeWord { Unsigned = value.Sequence }.CopyTo(packet, 12);
+            new NativeWord { Single = value.X }.CopyTo(packet, 16);
+            new NativeWord { Single = value.Y }.CopyTo(packet, 20);
             packet[24] = value.Request ? (byte)6 : (byte)5; packet[25] = EnvironmentKind;
             packet[26] = value.Rewarded ? (byte)1 : (byte)0;
-            BitConverter.GetBytes(value.Attempt).CopyTo(packet, 28);
-            BitConverter.GetBytes(value.Facing).CopyTo(packet, 32);
-            BitConverter.GetBytes(value.Enemy).CopyTo(packet, 36);
+            new NativeWord { Unsigned = value.Attempt }.CopyTo(packet, 28);
+            new NativeWord { Single = value.Facing }.CopyTo(packet, 32);
+            new NativeWord { Signed = value.Enemy }.CopyTo(packet, 36);
             return packet;
         }
 

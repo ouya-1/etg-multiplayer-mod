@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -23,30 +24,50 @@ namespace EtgMultiplayer
         public const byte SnapshotKind = 1;
         public const int Size = 20;
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeWord
+        {
+            [FieldOffset(0)] internal uint Unsigned;
+            [FieldOffset(0)] internal int Signed;
+            [FieldOffset(0)] internal float Single;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            internal void CopyTo(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         public static byte[] BuildAttempt(byte revision, byte slot, AdrenalineAttempt attempt)
         {
             byte[] packet = new byte[Size];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            new NativeWord { Unsigned = WireProtocol.Magic }.CopyTo(packet, 0);
             packet[4] = Message;
             packet[5] = slot;
             packet[6] = AttemptKind;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(attempt.RoomKey), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(attempt.Generation), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(attempt.Sequence), 0, packet, 16, 4);
+            new NativeWord { Signed = attempt.RoomKey }.CopyTo(packet, 8);
+            new NativeWord { Unsigned = attempt.Generation }.CopyTo(packet, 12);
+            new NativeWord { Unsigned = attempt.Sequence }.CopyTo(packet, 16);
             return packet;
         }
 
         public static byte[] BuildSnapshot(byte revision, AdrenalineSnapshot snapshot)
         {
             byte[] packet = new byte[Size];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            new NativeWord { Unsigned = WireProtocol.Magic }.CopyTo(packet, 0);
             packet[4] = Message;
             packet[6] = SnapshotKind;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(snapshot.Sequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(snapshot.RoomCount), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(snapshot.Multiplier), 0, packet, 16, 4);
+            new NativeWord { Unsigned = snapshot.Sequence }.CopyTo(packet, 8);
+            new NativeWord { Signed = snapshot.RoomCount }.CopyTo(packet, 12);
+            new NativeWord { Single = snapshot.Multiplier }.CopyTo(packet, 16);
             return packet;
         }
 

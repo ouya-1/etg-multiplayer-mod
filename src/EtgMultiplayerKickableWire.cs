@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -15,22 +16,42 @@ namespace EtgMultiplayer
         public const byte EnvironmentKind = 10, Rolling = 1, Broken = 2, Fusing = 4;
         public const int Size = 40;
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeWord
+        {
+            [FieldOffset(0)] internal uint Unsigned;
+            [FieldOffset(0)] internal int Signed;
+            [FieldOffset(0)] internal float Single;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            internal void CopyTo(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         public static byte[] Build(uint magic, byte revision, bool request, KickableEvent value)
         {
             byte[] packet = new byte[Size];
-            Array.Copy(BitConverter.GetBytes(magic), packet, 4);
+            new NativeWord { Unsigned = magic }.CopyTo(packet, 0);
             packet[4] = 0x7D;
             packet[6] = (byte)value.Slot;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(value.Id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(value.Sequence), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(value.X), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(value.Y), 0, packet, 20, 4);
+            new NativeWord { Signed = value.Id }.CopyTo(packet, 8);
+            new NativeWord { Unsigned = value.Sequence }.CopyTo(packet, 12);
+            new NativeWord { Single = value.X }.CopyTo(packet, 16);
+            new NativeWord { Single = value.Y }.CopyTo(packet, 20);
             packet[24] = request ? (byte)6 : (byte)5;
             packet[25] = EnvironmentKind;
             packet[26] = value.Flags;
-            Array.Copy(BitConverter.GetBytes(value.Z), 0, packet, 28, 4);
-            Array.Copy(BitConverter.GetBytes(value.Sprite), 0, packet, 32, 4);
+            new NativeWord { Single = value.Z }.CopyTo(packet, 28);
+            new NativeWord { Signed = value.Sprite }.CopyTo(packet, 32);
             return packet;
         }
 
