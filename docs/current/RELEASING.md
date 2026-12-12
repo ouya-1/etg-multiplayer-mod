@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-12 v0.398.0正式发行
+
+- 覆盖 `20261211-3` 4 人实机联机日志 **4 个 Batch 共 16 项修复（10 项玩家实机问题 + 6 项日志隐藏缺陷）**（Issue #2293/#2294/#2295/#2296）。兼容代升级至 **398 / wire255**（不再与 `v0.397.x` 互通），tag `v0.398.0` 固定 `fcd04dcb574d2d6405f482dd73e6aaadd70ead4a`。[发布说明（大白话版）](RELEASE-v0.398.0.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `7,442,432` B，SHA256 `0003ECCB19D4479C181DBE5DCD740EEF5945BF961D40FDF1C79FDCFD768F4DBA`）；`check_harmony_contracts`（381 组补丁 0 错 0 警告）、全部关键离线单测（含 4 批 93/93）与双端隔离真实 `EtG.exe`（Scene C）全链路实机回归全通；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=72` 上传 asset 188（`EtG-Multiplayer-v0.398.0.zip`，`3,209,256` B，SHA256 `E5EFF42EDACCE76AC17CDBF56046D35BCB9F13296FDF9977ACEF7EB713A141DE`）、asset 189（`EtG-Multiplayer-v0.398.0-full-20261212.zip`，`3,805,030` B，SHA256 `A9DAC0B14EE2FD01D996823F2206801C3D63455052DDF32FDD9B515D8AC2122D`）与 asset 190（`ouya_1-EtgMultiplayerMod-0.398.0.zip`，`3,320,890` B，SHA256 `DE9113188BB0948D71A87C29208FC8C65A851CE8CAD9F4B674DB0B9EB987F55C`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=479117033`，脱敏提交 `49a5d33a`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.398.0`（`is_active=true`）。
+
 ## 2026-12-11 v0.397.0正式发行
 
 - 覆盖 `20261210-1` 独立真实性复核终审 **3 个 Batch 共 11 项真实缺陷修复 + 1 项 `#02` MimicBeam 分出口诊断补证**（Issue #2287/#2289/#2291，PR #2288/#2290/#2292）。兼容代升级至 **397 / wire255**（不再与 `v0.396.x` 互通），tag `v0.397.0` 固定 `8ac1fb5b2b5b3f566a5cf6d64294289f8e117bbe`。[发布说明（大白话版）](RELEASE-v0.397.0.md)。
