@@ -5,6 +5,7 @@ using System.Collections.ObjectModel;
 using Dungeonator;
 using System.Net;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using HarmonyLib;
 using UnityEngine;
 
@@ -96,6 +97,28 @@ namespace EtgMultiplayer
         private const byte MsgActiveItemUsed = 0x5E;
         private const byte MsgDamageCredit = 0x5F;
         private const int ActiveItemUseDatagramSize = 28;
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct ActiveEffectWord
+        {
+            [FieldOffset(0)] public uint U32;
+            [FieldOffset(0)] public int I32;
+            [FieldOffset(0)] public float F32;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Put(byte[] packet, int offset)
+            {
+                if (offset < 0) throw new ArgumentOutOfRangeException("offset");
+                if (offset > packet.Length - 4) throw new ArgumentException("Short packet");
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
         private const int ActiveItemProfileOffset = 24;
         private const byte ActiveProfileStrike = 1;
         private const byte ActiveProfileGoopCircle = 2;
@@ -1756,15 +1779,20 @@ namespace EtgMultiplayer
             int wireId = ActiveItemWireId(pending.itemId);
             if (wireId < 0) return null;
             byte[] packet = new byte[ActiveItemUseDatagramSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            ActiveEffectWord word = new ActiveEffectWord { U32 = unchecked((uint)Magic) };
+            word.Put(packet, 0);
             packet[4] = MsgActiveItemUse;
             packet[5] = mySlot;
             packet[6] = 0;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(wireId), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(pending.ordinal), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(pending.point.x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(pending.point.y), 0, packet, 20, 4);
+            word.I32 = wireId;
+            word.Put(packet, 8);
+            word.U32 = pending.ordinal;
+            word.Put(packet, 12);
+            word.F32 = pending.point.x;
+            word.Put(packet, 16);
+            word.F32 = pending.point.y;
+            word.Put(packet, 20);
             packet[ActiveItemProfileOffset] = pending.profile;
             packet[ActiveItemRequestFlagsOffset] = pending.flags;
             lastActiveItemRequestPacket = packet;
@@ -3395,7 +3423,8 @@ namespace EtgMultiplayer
             int wireId = ActiveItemWireId(itemId);
             if (wireId < 0) return null;
             byte[] packet = new byte[ActiveItemUseDatagramSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            ActiveEffectWord word = new ActiveEffectWord { U32 = unchecked((uint)Magic) };
+            word.Put(packet, 0);
             packet[4] = MsgActiveItemUsed;
             packet[5] = result;
             packet[6] = reason;
@@ -3404,10 +3433,14 @@ namespace EtgMultiplayer
             // reserved byte: a receiver has to key its own once-per-activation application by
             // (initiator, ordinal) and two peers can both start their own ordinals at one.
             packet[25] = (byte)slot;
-            Array.Copy(BitConverter.GetBytes(wireId), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(ordinal), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(point.x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(point.y), 0, packet, 20, 4);
+            word.I32 = wireId;
+            word.Put(packet, 8);
+            word.U32 = ordinal;
+            word.Put(packet, 12);
+            word.F32 = point.x;
+            word.Put(packet, 16);
+            word.F32 = point.y;
+            word.Put(packet, 20);
             packet[ActiveItemProfileOffset] = profile;
             return packet;
         }
@@ -3476,13 +3509,17 @@ namespace EtgMultiplayer
             damageCreditNextSendAt = now + ActiveDamageCreditInterval;
             damageCreditSequence++;
             byte[] packet = new byte[ActiveItemUseDatagramSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            ActiveEffectWord word = new ActiveEffectWord { U32 = unchecked((uint)Magic) };
+            word.Put(packet, 0);
             packet[4] = MsgDamageCredit;
             packet[5] = damageCreditGeneration;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(damageCreditSequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(damageCreditLedgerTotal), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes((int)damageCreditLedgerEvents), 0, packet, 16, 4);
+            word.U32 = damageCreditSequence;
+            word.Put(packet, 8);
+            word.F32 = damageCreditLedgerTotal;
+            word.Put(packet, 12);
+            word.I32 = (int)damageCreditLedgerEvents;
+            word.Put(packet, 16);
             packet[25] = 0;
             activeItemDamageCreditSent++;
             activeItemDamageCreditEvents = damageCreditLedgerEvents;
