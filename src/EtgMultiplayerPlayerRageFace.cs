@@ -228,9 +228,7 @@ namespace EtgMultiplayer
                 return;
             }
             if (!applied) return;
-            byte[] wrapped = WrapPoseForOrigin(packet, (ushort)hostFloorCounter, connection.originBinding);
-            foreach (Peer recipient in peers.Values)
-                if (recipient != connection && recipient.assignedSlot > 0) SendTo(wrapped, recipient.handle);
+            RelayWrappedPoseForOrigin(packet, (ushort)hostFloorCounter, connection);
         }
 
         private bool ReceivePlayerRageFace(byte[] packet)

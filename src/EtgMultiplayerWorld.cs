@@ -705,6 +705,26 @@ namespace EtgMultiplayer
         {
             return EnvelopeCodec.Write(inner, WireProtocol.ScopeFloor, floor, sessionEpoch, wireSessionId, binding);
         }
+
+        // Only for synchronous sends: ITransport releases the caller's buffer on return.
+        // Retained packets (e.g. RageFace retries) must use WrapPoseForOrigin instead.
+        private SendResult SendWrappedPoseForOrigin(byte[] inner, ushort floor, uint binding, PeerHandle target)
+        {
+            byte[] wrapped = EnvelopeCodec.RentForSend(inner, WireProtocol.ScopeFloor, floor, sessionEpoch, wireSessionId, binding);
+            try { return SendTo(wrapped, target); }
+            finally { EnvelopeCodec.ReturnAfterSend(wrapped); }
+        }
+
+        private void RelayWrappedPoseForOrigin(byte[] inner, ushort floor, Peer connection)
+        {
+            byte[] wrapped = EnvelopeCodec.RentForSend(inner, WireProtocol.ScopeFloor, floor, sessionEpoch, wireSessionId, connection.originBinding);
+            try
+            {
+                foreach (Peer recipient in peers.Values)
+                    if (recipient != connection && recipient.assignedSlot > 0) SendTo(wrapped, recipient.handle);
+            }
+            finally { EnvelopeCodec.ReturnAfterSend(wrapped); }
+        }
         // E7 修复（2026-09-19）：返回**是否真的发出**。原来它是 `void`，于是"会话闸门挡掉"与"已发出"
         // 在调用点无法区分 —— 实测（弱网 `r1-20260920-024*`，主机 `dedx=sent0:ns9:res0`）死亡描述符的
         // 重播路径把被丢掉的包也算作已发送，重播预算被无效消耗，客户端因此一条都收不到。

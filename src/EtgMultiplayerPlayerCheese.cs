@@ -331,9 +331,7 @@ namespace EtgMultiplayer
         {
             PlayerCheeseWire.Frame frame = PlayerCheeseWire.ReadValidated(packet);
             if (frame.Slot != connection.assignedSlot || !AcceptPlayerCheese(frame)) return;
-            byte[] wrapped = WrapPoseForOrigin(packet, (ushort)hostFloorCounter, connection.originBinding);
-            foreach (Peer recipient in peers.Values)
-                if (recipient != connection && recipient.assignedSlot > 0) SendTo(wrapped, recipient.handle);
+            RelayWrappedPoseForOrigin(packet, (ushort)hostFloorCounter, connection);
         }
 
         private bool AcceptPlayerCheese(PlayerCheeseWire.Frame frame)
