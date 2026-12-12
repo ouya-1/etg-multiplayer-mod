@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -613,23 +614,67 @@ namespace EtgMultiplayer
             return (stateFlags & StateFlagRelayPending) != 0;
         }
 
+        // Match BitConverter's native byte order, including float payload bits.
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeWord
+        {
+            [FieldOffset(0)] public uint U32;
+            [FieldOffset(0)] public float F32;
+            [FieldOffset(0)] public ushort U16;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+
+            public void Store(byte[] packet, int offset)
+            {
+                packet[offset] = B0;
+                packet[offset + 1] = B1;
+                packet[offset + 2] = B2;
+                packet[offset + 3] = B3;
+            }
+        }
+
+        private static void WriteNative(byte[] packet, int offset, uint value)
+        {
+            new NativeWord { U32 = value }.Store(packet, offset);
+        }
+
+        private static void WriteNative(byte[] packet, int offset, float value)
+        {
+            new NativeWord { F32 = value }.Store(packet, offset);
+        }
+
+        private static void WriteNative(byte[] packet, int offset, ushort value)
+        {
+            NativeWord word = new NativeWord { U16 = value };
+            packet[offset] = word.B0;
+            packet[offset + 1] = word.B1;
+        }
+
         // ---- 组包 ----
         public static byte[] BuildUse(byte revision, byte senderSlot, int shrineId, uint txn, float x, float y,
             uint decision, byte flags, uint requesterBinding = 0)
         {
             byte[] packet = new byte[UseSize];
-            Array.Copy(BitConverter.GetBytes(WireMagic), packet, 4);
+            WriteUse(packet, revision, senderSlot, shrineId, txn, x, y, decision, flags, requesterBinding);
+            return packet;
+        }
+
+        private static void WriteUse(byte[] packet, byte revision, byte senderSlot, int shrineId, uint txn,
+            float x, float y, uint decision, byte flags, uint requesterBinding)
+        {
+            WriteNative(packet, 0, WireMagic);
             packet[4] = MsgUse;
             packet[5] = senderSlot;
             packet[UseFlagsOffset] = flags;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(shrineId), 0, packet, UseShrineIdOffset, 4);
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, UseTxnOffset, 4);
-            Array.Copy(BitConverter.GetBytes(x), 0, packet, UseXOffset, 4);
-            Array.Copy(BitConverter.GetBytes(y), 0, packet, UseYOffset, 4);
-            Array.Copy(BitConverter.GetBytes(decision), 0, packet, UseDecisionOffset, 4);
-            Array.Copy(BitConverter.GetBytes(requesterBinding), 0, packet, UseBindingOffset, 4);
-            return packet;
+            WriteNative(packet, UseShrineIdOffset, unchecked((uint)shrineId));
+            WriteNative(packet, UseTxnOffset, txn);
+            WriteNative(packet, UseXOffset, x);
+            WriteNative(packet, UseYOffset, y);
+            WriteNative(packet, UseDecisionOffset, decision);
+            WriteNative(packet, UseBindingOffset, requesterBinding);
         }
 
         public static byte[] BuildState(byte revision, byte senderSlot, int shrineId, ShrineVerdict verdict, uint txn,
@@ -637,19 +682,19 @@ namespace EtgMultiplayer
             uint donationCompletedRevision = 0)
         {
             byte[] packet = new byte[StateSize];
-            Array.Copy(BitConverter.GetBytes(WireMagic), packet, 4);
+            WriteNative(packet, 0, WireMagic);
             packet[4] = MsgState;
             packet[5] = senderSlot;
             packet[StateFlagsOffset] = flags;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(shrineId), 0, packet, StateShrineIdOffset, 4);
+            WriteNative(packet, StateShrineIdOffset, unchecked((uint)shrineId));
             packet[StateVerdictOffset] = (byte)verdict;
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, StateTxnOffset, 4);
+            WriteNative(packet, StateTxnOffset, txn);
             packet[StateRequesterOffset] = requesterSlot;
-            Array.Copy(BitConverter.GetBytes(requesterBinding), 0, packet, StateBindingOffset, 4);
+            WriteNative(packet, StateBindingOffset, requesterBinding);
             packet[StateDonationMaskOffset] = donationMask;
-            Array.Copy(BitConverter.GetBytes(donationRevision), 0, packet, StateDonationRevisionOffset, 4);
-            Array.Copy(BitConverter.GetBytes(donationCompletedRevision), 0, packet, StateDonationCompletedRevisionOffset, 4);
+            WriteNative(packet, StateDonationRevisionOffset, donationRevision);
+            WriteNative(packet, StateDonationCompletedRevisionOffset, donationCompletedRevision);
             return packet;
         }
 
@@ -657,16 +702,16 @@ namespace EtgMultiplayer
             float cellX, float cellY, ShrineOutcome outcome, uint requesterBinding, ShrineChestResult result)
         {
             byte[] packet = new byte[ChestResultSize];
-            Array.Copy(BuildUse(revision, requesterSlot, shrineId, txn, cellX, cellY,
-                UseOutcomeRelay | UseOutcomeHostDecided, (byte)outcome, requesterBinding), packet, UseSize);
+            WriteUse(packet, revision, requesterSlot, shrineId, txn, cellX, cellY,
+                UseOutcomeRelay | UseOutcomeHostDecided, (byte)outcome, requesterBinding);
             packet[32] = result.prefab;
             packet[33] = result.lootKind;
             packet[34] = result.chestType;
             packet[35] = result.identifier;
-            Array.Copy(BitConverter.GetBytes(result.flags), 0, packet, 36, 2);
-            Array.Copy(BitConverter.GetBytes(result.x), 0, packet, 38, 4);
-            Array.Copy(BitConverter.GetBytes(result.y), 0, packet, 42, 4);
-            Array.Copy(BitConverter.GetBytes(result.z), 0, packet, 46, 4);
+            WriteNative(packet, 36, result.flags);
+            WriteNative(packet, 38, result.x);
+            WriteNative(packet, 42, result.y);
+            WriteNative(packet, 46, result.z);
             packet[50] = result.stateFlags;
             return packet;
         }
