@@ -128,6 +128,16 @@ namespace EtgMultiplayer
                 harmony.Patch(placeNote, prefix: new HarmonyMethod(
                     typeof(EtgMultiplayerPlugin).GetMethod("MinigamePunchoutPlaceNotePrefix")));
             minigameHooksInstalled = true;
+            // Optional diagnostics must never break the native minigame hooks.
+            try
+            {
+                InstallPunchoutTraceHooks(harmony);
+                punchoutTraceHooksInstalled = true;
+            }
+            catch (Exception ex)
+            {
+                WriteFileLog("PUNCHOUT-LOCAL hooks unavailable: " + ex.Message, false);
+            }
         }
 
         public bool IsParallelPunchoutActive()
@@ -185,7 +195,21 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return;
-            if (plugin.parallelPunchoutMode || plugin.parallelPunchoutLocal != null) return;
+            if (plugin.parallelPunchoutMode || plugin.parallelPunchoutLocal != null)
+            {
+                LocalPunchoutTrace trace = plugin.localPunchoutTrace;
+                if (trace != null && trace.game != null && ReferenceEquals(__instance, trace.game.Player))
+                {
+                    trace.EnsureFrame();
+                    trace.polls++;
+                    if (__result && __args != null && __args.Length > 0 && __args[0] != null)
+                    {
+                        int index = Convert.ToInt32(__args[0]);
+                        if (index >= 0 && index < MinigameActionCount) trace.raw |= 1 << index;
+                    }
+                }
+                return;
+            }
             if (plugin.minigameAuthority.Kind != MinigameKind.Punchout) return;
             int action = __args != null && __args.Length > 0 ? Convert.ToInt32(__args[0]) : -1;
             if (action < 0 || action >= MinigameActionCount) return;
@@ -1238,7 +1262,11 @@ namespace EtgMultiplayer
                 parallelPunchoutState.ApplyReport(0, parallelPunchoutActiveSessionId, true, true,
                     MinigameOutcome.Aborted, 0, 0, 0, null);
             }
-            else SampleLocalParallelProgress(0, false, false, MinigameOutcome.None);
+            else
+            {
+                BeginLocalPunchoutTrace();
+                SampleLocalParallelProgress(0, false, false, MinigameOutcome.None);
+            }
             BroadcastParallelPunchoutStatus();
         }
 
@@ -1285,6 +1313,7 @@ namespace EtgMultiplayer
                     {
                         parallelPunchoutLocal = punchout;
                         punchout.Init();
+                        BeginLocalPunchoutTrace();
                         if (punchout.CoopCultist != null)
                             punchout.CoopCultist.gameObject.SetActive((flags & MinigameAuthorityWire.StartFlagCoopCultist) != 0);
                         SendClientParallelProgress(0, 100, 0);
@@ -1337,6 +1366,7 @@ namespace EtgMultiplayer
 
         private void ClearParallelPunchoutLocalInstance()
         {
+            EndLocalPunchoutTrace("clear");
             if (parallelPunchoutLocal == null) return;
             PunchoutController active = parallelPunchoutLocal;
             parallelPunchoutLocal = null;
@@ -1455,6 +1485,7 @@ namespace EtgMultiplayer
         {
             MinigameOutcome outcome = parallelPunchoutPendingOutcome == MinigameOutcome.None
                 ? MinigameOutcome.Aborted : parallelPunchoutPendingOutcome;
+            if (localPunchoutTrace != null) EndLocalPunchoutTrace(outcome.ToString());
             byte phase = instance.Opponent != null ? ClampPhase(instance.Opponent.Phase) : (byte)0;
             byte healthPct = instance.Player != null ? ClampHealthPct(instance.Player.Health) : (byte)0;
             byte keys = instance.Opponent != null
@@ -2011,6 +2042,7 @@ namespace EtgMultiplayer
 
         private void ClearParallelPunchoutRuntime(bool clearFloorTerminal)
         {
+            EndLocalPunchoutTrace("reset");
             parallelPunchoutState.Reset();
             parallelPunchoutLocal = null;
             parallelPunchoutPendingOutcome = MinigameOutcome.None;
