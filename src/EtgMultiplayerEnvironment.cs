@@ -5361,16 +5361,18 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private readonly List<uint> environmentAnsweredScratch = new List<uint>();
+
         private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0)
         {
-            List<uint> answered = null;
+            List<uint> answered = environmentAnsweredScratch;
+            answered.Clear();
             foreach (KeyValuePair<uint, ClientEnvironmentRequest> request in pendingEnvironmentRequests)
                 if (request.Value.id == id && !IsNpcPersonalVariantPacket(request.Value.packet)
                     && request.Value.packet[25] != BigShotgunEnvironmentKind
                     && !HasChestKeyEscrow(request.Key)
                     && (status == 0 || request.Value.packet[24] == status))
                 {
-                    if (answered == null) answered = new List<uint>();
                     answered.Add(request.Key);
                 }
             int clearedQueued = 0;
@@ -5386,11 +5388,10 @@ namespace EtgMultiplayer
                     clearedQueued++;
                 }
             }
-            if (answered != null)
-                for (int i = 0; i < answered.Count; i++) pendingEnvironmentRequests.Remove(answered[i]);
+            for (int i = 0; i < answered.Count; i++) pendingEnvironmentRequests.Remove(answered[i]);
             if (clearedQueued > 0)
                 EnvironmentLogThrottled("terminal-queue-cleared", "Environment terminal clear id=" + id
-                    + " queued=" + clearedQueued + " sent=" + (answered == null ? 0 : answered.Count));
+                    + " queued=" + clearedQueued + " sent=" + answered.Count);
         }
 
         // Pure decision seam for the retry loop, so the "a retry never extends

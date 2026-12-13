@@ -41,6 +41,7 @@ namespace EtgMultiplayer
             public byte level;
             public GameObject staging;         // inactive-until-posed parent (world-anchored)
             public GameObject resource;        // authored prefab the view was cloned from
+            public readonly HashSet<uint> usedIds = new HashSet<uint>();
             public readonly Dictionary<uint, LineRenderer> trails = new Dictionary<uint, LineRenderer>();
         }
 
@@ -90,11 +91,15 @@ namespace EtgMultiplayer
             TickStatueTrailHost(now, room);
         }
 
+        private readonly List<ushort> statueTrailPendingIds = new List<ushort>();
+
         private void TickStatueTrailClient(float now, RoomHandler room)
         {
             if (statueTrailPending.Count > 0)
             {
-                foreach (ushort id in new List<ushort>(statueTrailPending.Keys))
+                statueTrailPendingIds.Clear();
+                statueTrailPendingIds.AddRange(statueTrailPending.Keys);
+                foreach (ushort id in statueTrailPendingIds)
                     if (IsEnemyTombstoned(id) || !StatueTrailWire.Fresh(statueTrailPending[id].startedAt, now))
                         statueTrailPending.Remove(id);
             }
@@ -191,7 +196,7 @@ namespace EtgMultiplayer
         private StatueTrailWire.Frame BuildStatueTrailFrame(int id, StatueTrailOwner owner,
             StatueTrailResources.Node[] nodes, bool visible)
         {
-            List<StatueTrailWire.TrailNode> trails = new List<StatueTrailWire.TrailNode>();
+            StatueTrailWire.TrailNode[] trails = new StatueTrailWire.TrailNode[nodes == null ? 0 : nodes.Length];
             // Material names are de-duplicated into the packet's bounded table; each node
             // carries a 1-based index (0 == "no hint").  Only authored names ever travel;
             // no process-local id is shipped.
@@ -216,17 +221,17 @@ namespace EtgMultiplayer
                         }
                         materialIndex = (uint)(found + 1);
                     }
-                    trails.Add(new StatueTrailWire.TrailNode {
+                    trails[i] = new StatueTrailWire.TrailNode {
                         Id = node.Id, WorldPoints = node.WorldPoints, MaterialIndex = materialIndex,
                         Enabled = node.Enabled, StartWidth = node.StartWidth, EndWidth = node.EndWidth,
                         WidthMultiplier = node.WidthMultiplier, NumCornerVertices = node.NumCornerVertices,
                         NumCapVertices = node.NumCapVertices, Alignment = node.Alignment,
-                        TextureMode = node.TextureMode });
+                        TextureMode = node.TextureMode };
                 }
             }
             return new StatueTrailWire.Frame {
                 Level = owner.level, Enemy = (ushort)id, Sequence = statueTrailSequence,
-                Visible = visible && trails.Count > 0, Trails = trails.ToArray(),
+                Visible = visible && trails.Length > 0, Trails = trails,
                 Materials = materials.ToArray() };
         }
 
@@ -336,7 +341,8 @@ namespace EtgMultiplayer
                 AdmitStatueTrailResource(view, frame.Level);
             if (frame.Trails.Length != view.trails.Count)
                 throw new InvalidOperationException("Statue trail authored node count mismatch enemy=" + id);
-            HashSet<uint> used = new HashSet<uint>();
+            HashSet<uint> used = view.usedIds;
+            used.Clear();
             foreach (StatueTrailWire.TrailNode node in frame.Trails)
             {
                 LineRenderer line;
@@ -384,7 +390,7 @@ namespace EtgMultiplayer
                 // host disabled stays disabled on the client rather than being forced on.
                 line.enabled = node.Enabled;
             }
-            foreach (uint key in new List<uint>(view.trails.Keys))
+            foreach (uint key in view.trails.Keys)
                 if (!used.Contains(key)) view.trails[key].enabled = false;
             SetStatueTrailVisible(view, frame.Visible);
             view.sequence = frame.Sequence;
