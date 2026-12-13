@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-13 v0.401.0正式发行
+
+- 覆盖自 `v0.398.0` 以来合入的全部 **27 项实机体验修复、同步能力补齐与大规模团战 GC/带宽优化**（含 `#2359` 老鼠拳赛掉坑奖励/枪龙龙头镜头/休眠传送点、全 Boss 镜头焦点镜像、飞刀护盾与 539 号尸体弹幕、弱网音频 SACK、姿态/命中/残影批处理、直线光束 80B 模型、全仓 4 波封包零分配与 Wave F-1/F-2/F-3 主机热点 0 B 改造）。兼容代升级至 **401 / wire255**（不再与 `v0.398.x` 互通），tag `v0.401.0` 固定 `f1250307b8bcae5e040e2dff21e7edf661438b4c`。[发布说明（大白话版）](RELEASE-v0.401.0.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `7,557,632` B，SHA256 `FE12D7CD6CADD57CDD3744A04A0E88966BE11C4713427D42AB0DD4BBAC40E61F`）；`check_harmony_contracts`（390 组补丁 0 错 0 警告）、`test_protocol_revision_sync`（9/9）、`test_version_badge`（42/42）与全套专项离线回归均通过（`未部署、实机未验、未用 WINDOW，N/T 不适用`）；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=73` 上传 asset 191（`EtG-Multiplayer-v0.401.0.zip`，`3,262,032` B，SHA256 `BDDB83EA648110A7BB189693F1C71E72C3BB12C78AFCA034F89B7FE708255551`）、asset 192（`EtG-Multiplayer-v0.401.0-full-20261213.zip`，`3,857,806` B，SHA256 `25D8ECC769E47EC0D3C94678D06E4395BB3D07E4D666D1F50F7037EC83645987`）与 asset 193（`ouya_1-EtgMultiplayerMod-0.401.0.zip`，`3,393,932` B，SHA256 `8A12D124566BAB8E2692D157C56964D05BBA7A869202B9DEC1006AD71A3BD41D`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=480422280`，脱敏提交 `0f36bd14`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.401.0`（`is_active=true`）。
+
 ## 2026-12-12 v0.398.0正式发行
 
 - 覆盖 `20261211-3` 4 人实机联机日志 **4 个 Batch 共 16 项修复（10 项玩家实机问题 + 6 项日志隐藏缺陷）**（Issue #2293/#2294/#2295/#2296）。兼容代升级至 **398 / wire255**（不再与 `v0.397.x` 互通），tag `v0.398.0` 固定 `fcd04dcb574d2d6405f482dd73e6aaadd70ead4a`。[发布说明（大白话版）](RELEASE-v0.398.0.md)。
