@@ -229,7 +229,7 @@ namespace EtgMultiplayer
             wire.strength = 255;
             wire.remainingLife = QuantizeSeconds(cell.remainingLifespan);
             wire.fireTimer = QuantizeSeconds(cell.remainingFireTimer);
-            wire.electrifiedTime = QuantizeSeconds(cell.remainingElectrifiedTime);
+            wire.electrifiedTime = QuantizeSeconds(cell.remainingElectrifiedTime, cell.isElectrified);
             wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer);
             wire.selfIgnitionTimer = QuantizeSeconds(cell.remainingTimeTilSelfIgnition);
             wire.totalOnFireTime = cell.totalOnFireTime;
@@ -258,7 +258,7 @@ namespace EtgMultiplayer
             wire.strength = 255;
             wire.remainingLife = QuantizeSeconds(cell.remainingLifespan);
             wire.fireTimer = QuantizeSeconds(cell.remainingFireTimer);
-            wire.electrifiedTime = QuantizeSeconds(cell.remainingElectrifiedTime);
+            wire.electrifiedTime = QuantizeSeconds(cell.remainingElectrifiedTime, cell.isElectrified);
             wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer);
             wire.selfIgnitionTimer = QuantizeSeconds(cell.remainingTimeTilSelfIgnition);
             wire.totalOnFireTime = cell.totalOnFireTime;
@@ -269,12 +269,16 @@ namespace EtgMultiplayer
             return wire;
         }
 
-        private static ushort QuantizeSeconds(float seconds)
+        private static ushort QuantizeSeconds(float seconds, bool keepLiveTick = false)
         {
             if (seconds == float.MaxValue) return ushort.MaxValue;
-            if (seconds <= 0f) return 0;
+            if (!(seconds > 0f)) return 0;
             double ticks = (double)seconds * GoopWire.TicksPerSecond;
-            return ticks >= ushort.MaxValue ? ushort.MaxValue : (ushort)ticks;
+            // A positive charge shorter than one tick must still be visible
+            // on its own pin tick. One elapsed tick consumes it normally.
+            if (keepLiveTick && ticks < 1.0) return 1;
+            // 0xffff exclusively means eternity on all five countdowns.
+            return ticks >= ushort.MaxValue ? (ushort)(ushort.MaxValue - 1) : (ushort)ticks;
         }
 
         // Controlled rebuild: the native entry creates the occupancy (and with it the
@@ -311,8 +315,40 @@ namespace EtgMultiplayer
         // definition's full duration.  Restoring a running status therefore keeps the
         // intro marked as played; a cell that was *not* burning keeps it false so the
         // real intro still plays once.
-        private void GoopNativeWrite(DeadlyDeadlyGoopManager.GoopPositionData data, GoopNativeCell record, GoopDefinition def)
+        private void GoopNativeWrite(DeadlyDeadlyGoopManager.GoopPositionData data, GoopNativeCell record,
+            DeadlyDeadlyGoopManager manager, IntVector2 cell, bool authoritative)
         {
+            GoopDefinition def = manager.goopDefinition;
+            // The record is a value copy. Keep the original oil cap and state
+            // for host-tick comparisons, even when delivery crossed its fade.
+            float originalLife = record.remainingLifespan;
+            bool originallyLit = record.isOnFire;
+            if (authoritative && clientGoopBaselineId != 0u)
+            {
+                float elapsed = GoopBaselineElapsed();
+                record.remainingLifespan = GoopAgeCountdown(originalLife, elapsed);
+                record.remainingFireTimer = GoopAgeCountdown(record.remainingFireTimer, elapsed);
+                record.remainingElectrifiedTime = GoopAgeCountdown(record.remainingElectrifiedTime, elapsed);
+                record.remainingFreezeTimer = GoopAgeCountdown(record.remainingFreezeTimer, elapsed);
+                record.remainingTimeTilSelfIgnition = GoopAgeCountdown(record.remainingTimeTilSelfIgnition, elapsed);
+                // Apply only measured age: a cold receiver can legitimately
+                // install even the last few ticks of a charge.
+                record.isElectrified &= record.remainingElectrifiedTime > 0f;
+                record.isFrozen &= record.remainingFreezeTimer > 0f;
+                // FireTimer is VFX, not a burn deadline. A zero self-ignition
+                // timer is due on the next native update, unless terrain expired.
+                if (record.remainingLifespan <= 0f || record.remainingLifespan < SanitizeGoopFadePeriod(def))
+                {
+                    record.isOnFire = record.hasFireIntro = record.hasPlayedFireOutro = false;
+                    record.isElectrified = record.isFrozen = false;
+                    record.remainingFireTimer = record.remainingFreezeTimer = record.remainingElectrifiedTime = 0f;
+                    if (record.remainingLifespan <= 0f)
+                    {
+                        record.selfIgnites = false;
+                        record.remainingTimeTilSelfIgnition = 0f;
+                    }
+                }
+            }
             bool wasElectrified = data.IsElectrified;
             data.IsOnFire = record.isOnFire;
             data.IsElectrified = record.isElectrified;
@@ -345,7 +381,7 @@ namespace EtgMultiplayer
             if (IsFiniteGoopCell(data))
             {
                 float fade = SanitizeGoopFadePeriod(def);
-                if (data.IsOnFire && data.remainingLifespan <= fade)
+                if (data.IsOnFire && data.remainingLifespan < fade)
                 {
                     data.IsOnFire = false;
                     data.remainingFireTimer = 0f;
@@ -353,6 +389,19 @@ namespace EtgMultiplayer
                 else if (data.IsOnFire && data.remainingLifespan > fade + 1f)
                 {
                     data.HasPlayedFireOutro = false;
+                }
+                // Fade clears the fire bit, not an oil cell's finite expiry.
+                // Preserve the cap at snapshot time even for an unlit override.
+                if (authoritative && clientGoopBaselineId != 0u && (originallyLit || data.lifespanOverridden)
+                    && !def.usesLifespan && def.ignitionChangesLifetime)
+                {
+                    if (goopRestoredBurnId != clientGoopBaselineId)
+                    {
+                        goopRestoredBurns.Clear();
+                        goopRestoredBurnId = clientGoopBaselineId;
+                    }
+                    goopRestoredBurns[cell] = GoopTransformTiming.Burn.FromLife(manager, 0UL,
+                        clientGoopBaselineSnapshotTick, originalLife, originallyLit);
                 }
             }
         }
@@ -457,7 +506,7 @@ namespace EtgMultiplayer
                 {
                     DeadlyDeadlyGoopManager.GoopPositionData data;
                     if (map == null || !map.TryGetValue(pair.Key, out data) || data == null) continue;
-                    GoopNativeWrite(data, pair.Value, manager.goopDefinition);
+                    GoopNativeWrite(data, pair.Value, manager, pair.Key, authoritative);
                     SetFriendlyGoopCell(manager, pair.Key, pair.Value.friendlySource);
                     MarkGoopCellDirty(manager, pair.Key);
                     restored++;
@@ -535,10 +584,11 @@ namespace EtgMultiplayer
 
         // The four replay entries.  Each calls the *same* native method the host called, so the
         // receiver's state is produced by the original code rather than a second implementation.
-        internal bool GoopReplayCellAdd(DeadlyDeadlyGoopManager manager, IntVector2 cell, float fraction)
+        internal bool GoopReplayCellAdd(DeadlyDeadlyGoopManager manager, IntVector2 cell, float fraction,
+            bool suppressSplashes = false, int sourceId = GoopWire.SourceCauseNone)
         {
             if (!goopNativeAdapterReady || manager == null) return false;
-            manager.AddGoopedPosition(cell, fraction, false, -1, -1);
+            manager.AddGoopedPosition(cell, fraction, suppressSplashes, sourceId, GoopWire.SourceFrameCountCurrent);
             // Native SetDirty owns chunk plus neighbor invalidation. Do not scan or
             // rebuild the room's mesh here; loading is rejected before this replay.
             return true;
@@ -581,6 +631,14 @@ namespace EtgMultiplayer
 
         private void ClearGoopNativeCells(DeadlyDeadlyGoopManager manager)
         {
+            // A reset also retires clocks for cells already removed by local decay.
+            if (goopCellBurns.Count != 0)
+            {
+                var retired = new List<IntVector2>();
+                foreach (var pair in goopCellBurns)
+                    if (ReferenceEquals(pair.Value.manager, manager)) retired.Add(pair.Key);
+                foreach (var cell in retired) goopCellBurns.Remove(cell);
+            }
             var cells = GoopNativeCells(manager);
             if (cells == null || cells.Count == 0) return;
             List<IntVector2> keys = new List<IntVector2>(cells.Keys);
@@ -697,6 +755,149 @@ namespace EtgMultiplayer
             return false;
         }
 
+        // #255: capture only the cell about to be written. The separate Harmony state
+        // survives a native timer reset; a scan after a circle/line could not distinguish
+        // that reset from a short existing timer, or follow an electric flood past yield.
+        internal struct GoopTransformWrite
+        {
+            private GoopTransformTiming timing;
+            private DeadlyDeadlyGoopManager.GoopPositionData data;
+            private float priorLimit;
+            private Owners owners;
+
+            // Different effects can have different last writers at one coordinate.
+            // The native cell identity prevents a replacement inheriting old owners.
+            internal struct Owners
+            {
+                public DeadlyDeadlyGoopManager.GoopPositionData data;
+                public ulong freeze, charge;
+            }
+
+            public static bool FreezePrefix(DeadlyDeadlyGoopManager __instance, IntVector2 __0,
+                out GoopTransformWrite __state)
+            {
+                return Begin(__instance, __0, GoopWire.OpFreezeCircle, out __state);
+            }
+
+            public static bool IgnitePrefix(DeadlyDeadlyGoopManager __instance, IntVector2 __0,
+                out GoopTransformWrite __state)
+            {
+                return Begin(__instance, __0, GoopWire.OpIgniteCircle, out __state);
+            }
+
+            public static bool ElectrifyPrefix(DeadlyDeadlyGoopManager __instance, IntVector2 __0,
+                out GoopTransformWrite __state)
+            {
+                return Begin(__instance, __0, GoopWire.OpElectrifyCircle, out __state);
+            }
+
+            private static bool Begin(DeadlyDeadlyGoopManager manager, IntVector2 cell, byte kind,
+                out GoopTransformWrite state)
+            {
+                state = default(GoopTransformWrite);
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null) return true;
+                GoopTransformFlood flood = kind == GoopWire.OpElectrifyCircle ? plugin.goopTransformFlood : null;
+                // Gate the visit before the missing-timer fast path: an eternal
+                // operation has a lease but deliberately no countdown to clamp.
+                if (flood != null && !flood.IsCurrent(plugin)) return false;
+                GoopTransformTiming timing = flood == null ? plugin.goopTransformTiming : flood.timing;
+                if (timing.manager == null || timing.kind != kind || !ReferenceEquals(manager, timing.manager)) return true;
+                if (timing.generation != plugin.goopTransformGeneration || plugin.goopNativeInstalling) return false;
+                var map = GoopNativeCells(manager);
+                DeadlyDeadlyGoopManager.GoopPositionData data;
+                if (map == null || !map.TryGetValue(cell, out data) || data == null) return true;
+                if (flood != null)
+                {
+                    // Native tags the seed just before its first ElectrifyCell. A newer
+                    // iterator can take ownership of a queued neighbor while we yield.
+                    if (!flood.semaphore.HasValue) flood.semaphore = data.elecTriggerSemaphore;
+                    else if (flood.semaphore.Value != data.elecTriggerSemaphore) return false;
+                }
+                if (plugin.GoopHasNewerCellCreation(cell, timing.opId)) return false;
+                // Mirror native rejection: an already charged but frozen/fading neighbor
+                // must not have its timer changed by a call that wrote nothing.
+                if (kind == GoopWire.OpElectrifyCircle && (!manager.goopDefinition.CanBeElectrified
+                    || data.IsFrozen || data.remainingLifespan < manager.goopDefinition.fadePeriod)) return true;
+                state.priorLimit = float.MaxValue;
+                if (kind == GoopWire.OpIgniteCircle)
+                {
+                    GoopTransformTiming.Burn burn;
+                    if (plugin.goopCellBurns.TryGetValue(cell, out burn))
+                    {
+                        if (burn.burnOpId >= timing.opId) return false;
+                        // A snapshot can still show a longer life. Apply the owner's
+                        // cap at this ignition, then charge its replay and queue age.
+                        if (ReferenceEquals(burn.manager, manager))
+                            state.priorLimit = burn.LifeAt(timing.opTick) - timing.opAge;
+                    }
+                }
+                else
+                {
+                    if (!plugin.goopTransformOwners.TryGetValue(cell, out state.owners)
+                        || !ReferenceEquals(state.owners.data, data)) state.owners = new Owners { data = data };
+                    bool freeze = kind == GoopWire.OpFreezeCircle;
+                    ulong previous = freeze ? state.owners.freeze : state.owners.charge;
+                    if (previous > timing.opId) return false;
+                    // A distinct, newer replay owns a fresh native reset. Preserve a
+                    // shorter timer only for unknown provenance or a repeated visit.
+                    if (previous == timing.opId || (previous == 0 && timing.preserveUnknown))
+                    {
+                        if (freeze && data.IsFrozen) state.priorLimit = data.remainingFreezeTimer;
+                        if (!freeze && data.IsElectrified) state.priorLimit = data.remainingElectrifiedTime;
+                    }
+                }
+                state.timing = timing;
+                state.data = data;
+                return true;
+            }
+
+            public static void Postfix(IntVector2 __0, GoopTransformWrite __state)
+            {
+                if (__state.data == null) return;
+                GoopTransformTiming timing = __state.timing;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || timing.generation != plugin.goopTransformGeneration) return;
+                var data = __state.data;
+                float remaining = timing.Remaining();
+                if (__state.priorLimit < remaining) remaining = Math.Max(0f, __state.priorLimit);
+                if (timing.kind == GoopWire.OpFreezeCircle)
+                {
+                    if (!data.IsFrozen) return;
+                    __state.owners.freeze = timing.opId;
+                    plugin.goopTransformOwners[__0] = __state.owners;
+                    if (data.remainingFreezeTimer <= remaining) return;
+                    data.remainingFreezeTimer = remaining;
+                    if (remaining <= 0f) data.IsFrozen = false;
+                }
+                else if (timing.kind == GoopWire.OpElectrifyCircle)
+                {
+                    if (!data.IsElectrified) return;
+                    __state.owners.charge = timing.opId;
+                    plugin.goopTransformOwners[__0] = __state.owners;
+                    if (data.remainingElectrifiedTime <= remaining) return;
+                    data.remainingElectrifiedTime = remaining;
+                    if (remaining <= 0f)
+                    {
+                        data.IsElectrified = false;
+                        data.remainingElecTimer = 0f;
+                    }
+                }
+                else
+                {
+                    if (!data.IsOnFire || !data.lifespanOverridden) return;
+                    // Save native's original minimum before clamping to the
+                    // transport remainder, which may be zero on a delayed repair.
+                    timing.RememberBurn(plugin, __0, data.remainingLifespan);
+                    if (data.remainingLifespan <= remaining) return;
+                    data.remainingLifespan = remaining;
+                }
+                plugin.MarkGoopCellDirty(timing.manager, __0);
+                plugin.goopReplayAgedCells++;
+                if (!timing.counted) plugin.goopFloodPool.CountAged(plugin, timing.opId);
+            }
+        }
+
         // Membership, mirroring the comparisons the native entries make (per-cell grid distance for
         // the round shapes, the point box for rect, the point-to-segment distance for line).
         // A cell this datagram created and that lies inside one of its ops is that op's own cell.
@@ -724,7 +925,7 @@ namespace EtgMultiplayer
             float dy = (float)cell.y - op.ay / grid;
             float dist = Mathf.Sqrt(dx * dx + dy * dy);
             if (op.kind == GoopWire.OpRing) return dist >= op.bx / grid && dist <= op.by / grid;
-            return dist < op.bx / grid;
+            return op.kind == GoopWire.OpCircle && dist < op.bx / grid;
         }
 
         // The mechanical four-end comparison: per definition, how many cells this end really holds and
