@@ -507,7 +507,7 @@ namespace EtgMultiplayer
         private readonly HashSet<string> beginCaptureDiagReasons = new HashSet<string>();
         private void LogBeginCaptureReject(string reason, Projectile projectile)
         {
-            if (!IsClient || !beginCaptureDiagReasons.Add(reason)) return;
+            if (!verboseLogs || !IsClient || !beginCaptureDiagReasons.Add(reason)) return;
             LogBoth("SHOT-CAPTURE-REJECT reason=" + reason
                 + " owner=" + (projectile == null || projectile.Owner == null ? "-" : projectile.Owner.GetType().Name)
                 + " vitals=" + (LocalVitalsReady() ? 1 : 0)

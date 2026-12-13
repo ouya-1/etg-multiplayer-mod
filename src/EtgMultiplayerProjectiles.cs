@@ -496,10 +496,9 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(Gun), "BeginFiringBeam"), transpiler: observeShot);
             harmony.Patch(AccessTools.Method(typeof(Projectile), "OnDestroy"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "OnWatchedProjectileDestroying"));
-            harmony.Patch(typeof(Projectile).GetMethod("OnSpawned"),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkProjectileReused")));
-            harmony.Patch(typeof(Projectile).GetMethod("OnDespawned"),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkProjectileReused")));
+            var poolBoundary = new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NetworkProjectilePoolBoundary");
+            harmony.Patch(typeof(Projectile).GetMethod("OnSpawned"), prefix: poolBoundary);
+            harmony.Patch(typeof(Projectile).GetMethod("OnDespawned"), prefix: poolBoundary);
             // 矿车炮塔的朝向复述（0 协议）：挂在原生 `Update` **之后**，只改最终朝向，不碰计时/开火。
             MethodInfo turretUpdate = AccessTools.Method(typeof(CartTurretController), "Update");
             if (turretUpdate != null)
@@ -1176,6 +1175,45 @@ namespace EtgMultiplayer
             return Instance == null || !Instance.remoteProjectileIds.ContainsKey(__instance);
         }
 
+        // Keep the exact data object we changed: a native reset may replace baseData.
+        private struct ReplicaRangeOverride
+        {
+            public ProjectileData Data;
+            public float Range;
+        }
+
+        private readonly Dictionary<Projectile, ReplicaRangeOverride> replicaRangeOverrides =
+            new Dictionary<Projectile, ReplicaRangeOverride>();
+
+        private void ExtendReplicaRange(Projectile projectile)
+        {
+            if (!replicaRangeOverrides.ContainsKey(projectile))
+                replicaRangeOverrides.Add(projectile, new ReplicaRangeOverride {
+                    Data = projectile.baseData, Range = projectile.baseData.range
+                });
+            projectile.baseData.range = 10000f;
+        }
+
+        private void RestoreProjectileRange(Projectile projectile)
+        {
+            if (ReferenceEquals(projectile, null)) return;
+            if (playerShotRangeOverrides.Remove(projectile) && projectile != null)
+                projectile.SkipDistanceElapsedCheck = false;
+            ReplicaRangeOverride saved;
+            if (!replicaRangeOverrides.TryGetValue(projectile, out saved)) return;
+            replicaRangeOverrides.Remove(projectile);
+            saved.Data.range = saved.Range;
+        }
+
+        private static void NetworkProjectilePoolBoundary(Projectile __instance, MethodBase __originalMethod)
+        {
+            // Deferred replicas call OnSpawned after configuring the new borrow.
+            // Ordinary spawns also clean up an interrupted previous lifetime.
+            if (Instance != null && (Instance.spawningRemoteProjectileReplica == 0 || __originalMethod.Name == "OnDespawned"))
+                Instance.RestoreProjectileRange(__instance);
+            NetworkProjectileReused(__instance);
+        }
+
         public static void NetworkProjectileReused(Projectile __instance)
         {
             ForgetShadowProjectile(__instance);
@@ -1464,6 +1502,8 @@ namespace EtgMultiplayer
 
         private void OnNetworkProjectileDestroyed(Projectile projectile)
         {
+            // Player post-processing can uncap a shot before capture decides not to watch it.
+            RestoreProjectileRange(projectile);
             if (!watchedProjectiles.Remove(projectile)) return;
             if (cachedOnNetworkProjectileDestroyed != null)
                 projectile.OnDestruction -= cachedOnNetworkProjectileDestroyed;
@@ -2893,6 +2933,7 @@ namespace EtgMultiplayer
                 // (mapping and reflection projection), so retire that before native
                 // consumers see it and the new shot keeps its own initialization contract.
                 ForgetReusedProjectileIdentity(projectile, state.id);
+                RestoreProjectileRange(projectile);
                 CapturePooledVisualBaseline(projectile);
                 RememberBulletTemplate(state, prefab);
                 // Register before native initialization, so failure can retire the
@@ -2959,7 +3000,7 @@ namespace EtgMultiplayer
                 }
                 projectile.baseData.damage = state.damage;
                 projectile.damageTypes = state.damageTypes;
-                projectile.baseData.range = 10000f;
+                ExtendReplicaRange(projectile);
                 projectile.baseData.speed = nativeVelocity.magnitude;
                 projectile.collidesWithPlayer = (state.flags & 2) != 0;
                 if (corpse)
@@ -3085,6 +3126,7 @@ namespace EtgMultiplayer
             catch (Exception e)
             {
                 projectileCreationFailures++;
+                RestoreProjectileRange(state.projectile);
                 LogBoth("Remote projectile " + state.id + " initialisation failed; destroying the half-created object: "
                     + e.GetType().Name + " " + e.Message);
                 if (staged)
@@ -3503,6 +3545,7 @@ namespace EtgMultiplayer
             }
             DrawSmoothing.Clear(retired);
             StopRemoteProjectilePresentation(retired, tombstone, terminalEffects);
+            RestoreProjectileRange(retired);
             RestoreReusedComponentState(retired);
             if (retired != null && !TryReturnProjectileToPool(retired))
                 UnityEngine.Object.Destroy(retired.gameObject);
@@ -3695,6 +3738,8 @@ namespace EtgMultiplayer
             ClearMineFlayerTrailStreams();
             ClearMineFlayerTrailSender();
             ClearPlayerShotState();
+            foreach (ReplicaRangeOverride saved in replicaRangeOverrides.Values) saved.Data.range = saved.Range;
+            replicaRangeOverrides.Clear();
             pendingProjectileContacts.Clear();
             localProjectileContacts.Clear();
             if (cachedOnNetworkProjectileDestroyed != null)
@@ -4291,6 +4336,7 @@ namespace EtgMultiplayer
                 AbandonPreparedHideState(state.id, projectile);
                 RetireMeduziArc(state.id, projectile);
                 StopRemoteProjectilePresentation(projectile, false, 0);
+                RestoreProjectileRange(projectile);
                 if (projectile is ArcProjectile) projectile.OnDespawned();
                 RestoreReusedComponentState(projectile);
                 preparedProjectileIds.Remove(projectile);
