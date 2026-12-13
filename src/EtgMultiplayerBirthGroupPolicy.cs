@@ -45,13 +45,13 @@ namespace EtgMultiplayer
         }
 
         // 封口包=16B 普通 0x30 布局：[0..3]=magic、[4]=0x30、[5]=ProtocolRevision、[6]=0、
-        // [7]=0（#246 冻结保留位）、[8..11]=totalMembers、[12..15]=组键（批源时刻）。
+        // [7]=0（仅成员包置位）、[8..11]=totalMembers、[12..15]=组键（批源时刻）。
         // 旧端精确形状门（Projectiles.cs:1222-1227）通过后按 count=0 走空记录循环：无状态变更，
         // [12..15] 是合法 sourceMillis ⇒ 旧端 offset 只受合法样本影响（量化见 B18）。
         internal static int WriteSealPacket(byte[] packet, byte protocolRevision, uint groupKey, int totalMembers)
         {
             if (packet == null || packet.Length < SealPacketSize) return 0;
-            if (totalMembers < 1 || totalMembers > MaxGroupMembers) return 0;
+            if (groupKey == 0u || totalMembers < 1 || totalMembers > MaxGroupMembers) return 0;
             WriteU32(packet, 0, SealMagic);
             packet[4] = MessageTypeProjectile;
             packet[5] = protocolRevision;
@@ -76,6 +76,7 @@ namespace EtgMultiplayer
             uint total = ReadU32(packet, 8);
             if (total < 1u || total > (uint)MaxGroupMembers) return false;
             groupKey = ReadU32(packet, 12);
+            if (groupKey == 0u) return false;
             totalMembers = (int)total;
             return true;
         }
@@ -129,7 +130,8 @@ namespace EtgMultiplayer
             if (count == 0)
             {
                 uint key = captureMillis;
-                if (lastBatchKey != 0u && !BirthGroupPolicy.IsNewer(key, lastBatchKey)) key = lastBatchKey + 1u;
+                if (lastBatchKey != 0u && !BirthGroupPolicy.IsNewer(key, lastBatchKey)) key = unchecked(lastBatchKey + 1u);
+                if (key == 0u) key = 1u; // 0 始终表示未入组，包括时钟和单调键回绕。
                 batchKey = key;
                 lastBatchKey = key;
             }
@@ -208,7 +210,7 @@ namespace EtgMultiplayer
         {
             Passthrough = 0, // 旧发端/首封口前/OFF：立即普通创建，零等待
             Claim = 1,       // 命中已知未完成组（封口先到或成员先到）：持有等封口/等齐
-            Candidate = 2,   // sealSupported 且 key 新于 lastSealKey：建候选组，等封口 ≤deadline
+            Candidate = 2,   // 显式组片或已支持封口的新键：建候选组，等封口 ≤deadline
             Late = 3         // 已提交组的迟到成员/已释放：普通创建，不复活组
         }
 
@@ -437,7 +439,13 @@ namespace EtgMultiplayer
         // 首见 id：返回调用方动作。key 是包 sourceMillis（=发送端组键）。
         internal MemberAction NoteMember(uint key, uint id, float now)
         {
+            return NoteMember(key, id, now, false);
+        }
+
+        internal MemberAction NoteMember(uint key, uint id, float now, bool explicitBirth)
+        {
             if (!enabled) { OffModeMembers++; return MemberAction.Passthrough; }
+            if (key == 0u || id == 0u) return MemberAction.Passthrough;
 
             uint knownKey;
             if (memberGroup.TryGetValue(id, out knownKey))
@@ -450,7 +458,8 @@ namespace EtgMultiplayer
             Group group;
             if (groups.TryGetValue(key, out group))
             {
-                if (group.Done)
+                if (group.Done || (group.HasSeal && group.Received >= group.Total)
+                    || group.Received >= BirthGroupPolicy.MaxGroupMembers)
                 {
                     LateGroupMembers++;
                     return MemberAction.Late;
@@ -468,13 +477,13 @@ namespace EtgMultiplayer
                 LateGroupMembers++;
                 return MemberAction.Late;
             }
-            if (!sealSupported)
+            if (!explicitBirth && !sealSupported)
             {
                 RememberKey(recentPassthroughKeys, key);
                 PassthroughMembers++;
                 return MemberAction.Passthrough;
             }
-            if (!BirthGroupPolicy.IsNewer(key, lastSealKey))
+            if (lastSealKey != 0u && !BirthGroupPolicy.IsNewer(key, lastSealKey))
             {
                 UnmatchedSourceMembers++;
                 return MemberAction.Passthrough;
@@ -500,7 +509,12 @@ namespace EtgMultiplayer
         // 可靠移除先于首个快照到达：成员已收且终态失败，不占 pending 名额。
         internal void NoteTombstonedMember(uint key, uint id, float now)
         {
-            if (!enabled || key == 0u || memberGroup.ContainsKey(id)) return;
+            NoteTombstonedMember(key, id, now, false);
+        }
+
+        internal void NoteTombstonedMember(uint key, uint id, float now, bool explicitBirth)
+        {
+            if (!enabled || key == 0u || id == 0u || memberGroup.ContainsKey(id)) return;
 
             Group group;
             if (groups.TryGetValue(key, out group))
@@ -510,8 +524,8 @@ namespace EtgMultiplayer
             }
             else
             {
-                if (!sealSupported || ContainsKey(recentFinishedKeys, key)
-                    || !BirthGroupPolicy.IsNewer(key, lastSealKey)) return;
+                if ((!explicitBirth && !sealSupported) || ContainsKey(recentFinishedKeys, key)
+                    || (lastSealKey != 0u && !BirthGroupPolicy.IsNewer(key, lastSealKey))) return;
                 EnsureGroupCapacity();
                 group = new Group();
                 group.Key = key;
@@ -531,7 +545,7 @@ namespace EtgMultiplayer
         // 封口：totalMembers ∈ [1,512]；重复封口忽略；未打开的旧键拒绝；已 passthrough 键只记账不撤销。
         internal SealAction NoteSeal(uint key, int total, float now)
         {
-            if (!enabled) { SealsRejected++; return SealAction.RejectedTotal; }
+            if (!enabled || key == 0u) { SealsRejected++; return SealAction.RejectedTotal; }
 
             if (ContainsKey(recentPassthroughKeys, key))
             {

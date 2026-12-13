@@ -11,8 +11,7 @@ namespace EtgMultiplayer
         private const byte MsgProjectileSnapshot = 0x30;
         private const byte MsgProjectileRemove = 0x31;
         // #246（Revision 135）：0x30 头 12→16B，尾部追加 sourceMillis；[5]=ProtocolRevision、
-        // [7] 保留 0。记录 52B。精确长度/版本门在 HandleProjectileSnapshot 自防卫（不改
-        // Mod.cs/World.cs）。
+        // #2311 [7] bit0 只标记出生组片，此时 sourceMillis 为非零 BatchKey。记录 52B。
         private const int ProjectileHeaderSize = 16;
         private const int ProjectileSourceOffset = 12;
         private const int ProjectileRecordSize = 52;
@@ -157,7 +156,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<uint, NetworkProjectile> preparedProjectiles = new Dictionary<uint, NetworkProjectile>();
         private readonly Dictionary<Projectile, uint> preparedProjectileIds = new Dictionary<Projectile, uint>();
         private readonly Dictionary<uint, PreparedHideState> preparedHideStates = new Dictionary<uint, PreparedHideState>();
-        private readonly BirthGroupLedger birthGroupLedger = new BirthGroupLedger();
+        private readonly BirthGroupLedger birthGroupLedger = new BirthGroupLedger(!birthGroupOff);
         private readonly List<uint> scratchBirthGroupKeys = new List<uint>();
         private readonly List<uint> scratchBirthGroupMemberIds = new List<uint>();
         // #266 W2：Tick 取淘汰成员 id 的复用列表，避免每帧分配。
@@ -2185,7 +2184,7 @@ namespace EtgMultiplayer
             packet[4] = MsgProjectileSnapshot;
             packet[5] = ProtocolRevision;   // #246：版本字节（原来恒 0 的保留位）
             packet[6] = (byte)count;
-            packet[7] = 0;                  // #246：保留字节，收端校验 =0
+            packet[7] = 0x00; // 扫描、OFF、失败重发均复用组片缓冲，显式清标记。
             ProjectileWire.WriteUInt32(packet, 8, ++projectileSequence);
             ProjectileWire.WriteUInt32(packet, ProjectileSourceOffset, sourceMillis);
             for (int i = 0; i < count; i++)
@@ -2253,10 +2252,7 @@ namespace EtgMultiplayer
 
         private void HandleProjectileSnapshot(byte[] packet)
         {
-            // #246（Revision 135）：版本/精确长度门放 handler 自防卫（0 行 Mod.cs/World.cs）。
-            // 旧 12B 头、revision 不符、[7] 非 0、count>23（datagram 预算上限）或尾字节不精确都整包丢弃并计数。
-            if (packet == null || packet[6] > MaxProjectileSnapshotRecords || packet[5] != ProtocolRevision || packet[7] != 0
-                || packet.Length != ProjectileHeaderSize + packet[6] * ProjectileRecordSize)
+            if (packet == null || !ShotRecordLayout.IsCompleteProjectileAt(packet, 0, packet.Length))
             {
                 projectileSnapshotShapeRejected++;
                 return;
@@ -2269,6 +2265,7 @@ namespace EtgMultiplayer
                 HandleBirthGroupSeal(packet);
                 return;
             }
+            bool explicitBirth = packet[7] == ShotRecordLayout.BirthMemberPacket;
             ProfileEntityRecords(packet[6]);
             uint sequence = BitConverter.ToUInt32(packet, 8);
             // #246：16B 头的源采样时刻（本次采样 tick 共用）；经 host 常数 offset 映射到本地真实时间轴。
@@ -2295,13 +2292,13 @@ namespace EtgMultiplayer
             {
                 int offset = ProjectileHeaderSize + i * ProjectileRecordSize;
                 uint id = BitConverter.ToUInt32(packet, offset);
-                if (removedProjectileIds.Contains(id))
+                bool tombstoned = removedProjectileIds.Contains(id);
+                if (tombstoned)
                 {
                     projectileTombstoneSkips++;
-                    birthGroupLedger.NoteTombstonedMember(sourceMillis, id, Time.unscaledTime);
-                    continue;
+                    if (!explicitBirth) continue;
                 }
-                if (lateCreateProjectileIds.ContainsKey(id))
+                else if (lateCreateProjectileIds.ContainsKey(id))
                 {
                     // #70: the remove arrived before this create（短命弹：可靠 remove 追上了不可靠的
                     // 首个快照）. The marker is consumed only where the create really materializes (the
@@ -2335,6 +2332,11 @@ namespace EtgMultiplayer
                     || !IsFinite(velocity.y) || !IsFinite(damage) || !IsFinite(scale.x)
                     || !IsFinite(scale.y) || !IsFinite(stoppingTrailLifetime)
                     || stoppingTrailLifetime < 0f) continue;
+                if (tombstoned)
+                {
+                    birthGroupLedger.NoteTombstonedMember(sourceMillis, id, Time.unscaledTime, explicitBirth);
+                    continue;
+                }
                 NetworkProjectile previous;
                 bool existed = remoteProjectiles.TryGetValue(id, out previous)
                     || pendingProjectiles.TryGetValue(id, out previous)
@@ -2405,8 +2407,10 @@ namespace EtgMultiplayer
                 state.motion.Add(position.x, position.y, position.z, mappedTime, sequence, velocity.x, velocity.y);
                 if (!existed)
                 {
-                    // #248：首见 id 交给组账本决定"认领/候选/普通创建"；key=包 sourceMillis（=发送端组键）。
-                    BirthGroupLedger.MemberAction groupAction = birthGroupLedger.NoteMember(sourceMillis, id, Time.unscaledTime);
+                    // 普通首见不碰组账本（即使同毫秒）；后续更新不清除已有归属。
+                    BirthGroupLedger.MemberAction groupAction = explicitBirth
+                        ? birthGroupLedger.NoteMember(sourceMillis, id, Time.unscaledTime, explicitBirth)
+                        : BirthGroupLedger.MemberAction.Passthrough;
                     if (groupAction == BirthGroupLedger.MemberAction.Claim
                         || groupAction == BirthGroupLedger.MemberAction.Candidate)
                     {
@@ -3697,7 +3701,7 @@ namespace EtgMultiplayer
                     packet[4] = MsgProjectileSnapshot;
                     packet[5] = ProtocolRevision;
                     packet[6] = (byte)count;
-                    packet[7] = 0;
+                    packet[7] = ShotRecordLayout.BirthMemberPacket;
                     ProjectileWire.WriteUInt32(packet, 8, ++projectileSequence);
                     ProjectileWire.WriteUInt32(packet, ProjectileSourceOffset, batchKey);
                     for (int i = 0; i < count; i++)
@@ -4167,6 +4171,7 @@ namespace EtgMultiplayer
             birthBatchPlan.Reset();
             foreach (NetworkProjectile state in pendingProjectiles.Values) state.birthGroupKey = 0u;
             birthGroupLedger.Reset();
+            birthGroupLedger.SetEnabled(!birthGroupOff);
             birthGroupTraceHead = 0;
             birthGroupTraceCount = 0;
             birthGroupDiagAt = 0f;

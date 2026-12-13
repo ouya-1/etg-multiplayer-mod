@@ -17,15 +17,17 @@ $forward = Get-Fragment $projectiles '(?ms)^        private bool BroadcastProjec
 $broadcast = Get-Fragment $world '(?ms)^        private bool BroadcastWorldPacket\(byte\[\] packet\).*?^        \}\r?$'
 if (!$broadcast.Contains('gunSoulReset.worldPackets.Add((byte[])packet.Clone());')) { throw '#19 missing world queue copy' }
 $snapshot = Get-Fragment $projectiles '(?ms)^        private void HandleProjectileSnapshot\(byte\[\] packet\).*?^        \}\r?$'
-$skip = Get-Fragment $snapshot '(?ms)^                if \(removedProjectileIds\.Contains\(id\)\).*?^                \}\r?$'
-$member = Get-Fragment $snapshot 'BirthGroupLedger\.MemberAction groupAction = birthGroupLedger\.NoteMember\([^;]+\);'
+$skipPre = Get-Fragment $snapshot '(?ms)^                bool tombstoned = removedProjectileIds\.Contains\(id\);\r?\n                if \(tombstoned\).*?^                \}\r?$'
+$skipPost = Get-Fragment $snapshot '(?ms)^                if \(tombstoned\)\r?\n                \{\r?\n                    birthGroupLedger\.NoteTombstonedMember\([^;]+\);\r?\n                    continue;\r?\n                \}\r?$'
+$skip = $skipPre + "`n" + $skipPost
+$member = Get-Fragment $snapshot '(?ms)BirthGroupLedger\.MemberAction groupAction = explicitBirth[^;]+;'
 $seal = Get-Fragment $projectiles 'BirthGroupLedger\.SealAction action = birthGroupLedger\.NoteSeal\([^;]+\);'
 foreach ($call in @('float arrivedAt = SampleArrivalTime();', 'state.lastPacket = arrivedAt;',
     'projectileSourceOffset.Observe(sourceMillis, arrivedAt, sequence)',
     'projectileSourceOffset.Classify(sourceMillis, arrivedAt)',
     'mappedTime = projectileSourceOffset.Map(sourceMillis);',
-    'birthGroupLedger.NoteMember(sourceMillis, id, Time.unscaledTime);',
-    'birthGroupLedger.NoteTombstonedMember(sourceMillis, id, Time.unscaledTime);')) {
+    'birthGroupLedger.NoteMember(sourceMillis, id, Time.unscaledTime, explicitBirth)',
+    'birthGroupLedger.NoteTombstonedMember(sourceMillis, id, Time.unscaledTime, explicitBirth);')) {
     if (!$snapshot.Contains($call)) { throw "#31 snapshot clock mismatch: $call" }
 }
 if (!$seal.Contains('NoteSeal(groupKey, total, Time.unscaledTime)')) { throw '#31 seal clock' }
@@ -64,6 +66,7 @@ __FORWARD__
         private M lastAction;
         private void Receive(uint sourceMillis, uint id, float arrivedAt)
         {
+            bool explicitBirth = true;
             for (int i = 0; i < 1; i++)
             {
 __SKIP__
