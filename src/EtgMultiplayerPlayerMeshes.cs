@@ -56,12 +56,8 @@ namespace EtgMultiplayer
         // three-way load).  With atomic frames the send time is bounded by one tick
         // (50ms), and the budget bounds the *throughput* of new frames.
         private const int MeshSendBytesPerTick = 12 * 1024;
-        // R6-P09 calibration (measured): the three-way load asks for ~1000-1280
-        // frames/s (~800KB/s) when 128 meshes churn.  Atomic frames make every
-        // started frame commit inside one tick (no expiry), so the *throughput* is
-        // what has to be capped: 24 frames/tick is half the measured demand, which
-        // keeps the newest state ahead of the render without letting the channel
-        // spend the whole budget of the link.  Both caps are re-measured below.
+        // Soft throughput target, not a gate: short quads can share a tick with
+        // enough children to finish a rotation before expiry.
         private const int MeshSendFramesPerTick = 8;
         private long meshFramesStartedThisTick;
         private const int MaxQueuedMeshSendBytes = 4 * 1024 * 1024;
@@ -97,7 +93,7 @@ namespace EtgMultiplayer
         private long supersededMeshCompletions;
         // Plan 8.4 reporting: why an in-flight slot gave up its bytes.
         private long supersededMeshEvictions, meshConflictRejects, meshStaleCompletions;
-        private readonly Dictionary<MeshFilter, LocalPlayerMesh> localPlayerMeshes = new Dictionary<MeshFilter, LocalPlayerMesh>();
+        private readonly LocalPlayerMesh.Registry localPlayerMeshes = new LocalPlayerMesh.Registry();
         private readonly Dictionary<TrailController, PlayerTrailSource> localPlayerTrails = new Dictionary<TrailController, PlayerTrailSource>();
         private readonly Dictionary<ulong, PlayerMeshFrame> pendingPlayerMeshes = new Dictionary<ulong, PlayerMeshFrame>();
         private readonly Dictionary<ulong, RemotePlayerMesh> teammateMeshes = new Dictionary<ulong, RemotePlayerMesh>();
@@ -154,6 +150,20 @@ namespace EtgMultiplayer
             public int cachedGunId = -1;
             public bool isSubBeam;
             public bool reflected;
+
+            // Bind once but read the current flag on every send, even after pooling.
+            public static Func<BasicBeamController, bool> ChargeGetter()
+            {
+                FieldInfo field = AccessTools.Field(typeof(BasicBeamController), "usesChargeDelay");
+                if (field == null || field.IsStatic || field.FieldType != typeof(bool)) return null;
+                try
+                {
+                    var beam = System.Linq.Expressions.Expression.Parameter(typeof(BasicBeamController), "beam");
+                    return System.Linq.Expressions.Expression.Lambda<Func<BasicBeamController, bool>>(
+                        System.Linq.Expressions.Expression.Field(beam, field), beam).Compile();
+                }
+                catch (Exception) { return null; } // No dynamic code: use ordinary quads.
+            }
         }
 
         private struct PlayerMeshHeaderLite
@@ -318,6 +328,41 @@ namespace EtgMultiplayer
 
         private sealed class LocalPlayerMesh
         {
+            // Several filters can belong to one projectile. Count references rather than
+            // allocating a set for every borrow; unregister before recycling the mesh.
+            public sealed class Registry : Dictionary<MeshFilter, LocalPlayerMesh>
+            {
+                private readonly Dictionary<Projectile, int> owners = new Dictionary<Projectile, int>();
+
+                public bool HasOwner(Projectile projectile)
+                {
+                    return !ReferenceEquals(projectile, null) && owners.ContainsKey(projectile);
+                }
+
+                public void Register(MeshFilter filter, LocalPlayerMesh mesh)
+                {
+                    Add(filter, mesh);
+                    if (ReferenceEquals(mesh.projectile, null)) return;
+                    int count;
+                    owners.TryGetValue(mesh.projectile, out count);
+                    owners[mesh.projectile] = count + 1;
+                }
+
+                public void Unregister(MeshFilter filter, Projectile projectile)
+                {
+                    if (!Remove(filter) || ReferenceEquals(projectile, null)) return;
+                    int count = owners[projectile];
+                    if (count == 1) owners.Remove(projectile);
+                    else owners[projectile] = count - 1;
+                }
+
+                public void Reset()
+                {
+                    Clear();
+                    owners.Clear();
+                }
+            }
+
             public Projectile projectile;
             public tk2dBaseSprite sprite;
             public tk2dSpriteCollectionData collection;
@@ -1230,7 +1275,7 @@ namespace EtgMultiplayer
             captured.trackedBeam = tracked;
             captured.seenOnBeam = tracked != null;
             captured.isSubSprite = isSubSprite;
-            localPlayerMeshes[filter] = captured;
+            localPlayerMeshes.Register(filter, captured);
         }
 
         private static bool ReadLocalPlayerMesh(MeshFilter filter, LocalPlayerMesh local)
@@ -1456,8 +1501,7 @@ namespace EtgMultiplayer
 
         private static readonly FieldInfo StraightReflection =
             AccessTools.Field(typeof(BasicBeamController), "m_reflectedBeam");
-        private static readonly FieldInfo StraightCharge =
-            AccessTools.Field(typeof(BasicBeamController), "usesChargeDelay");
+        private static readonly Func<BasicBeamController, bool> StraightCharge = TrackedLocalBeam.ChargeGetter();
 
         private static bool IsEligibleStraightBeamModel(LocalPlayerMesh local)
         {
@@ -1468,8 +1512,7 @@ namespace EtgMultiplayer
             // Unknown API versions fail closed. Never invoke native simulation from this path.
             return beam != null && beam.GetType() == typeof(BasicBeamController)
                 && beam.boneType == BasicBeamController.BeamBoneType.Straight
-                && StraightCharge != null && StraightCharge.FieldType == typeof(bool)
-                && !(bool)StraightCharge.GetValue(beam)
+                && StraightCharge != null && !StraightCharge(beam)
                 && StraightReflection != null && StraightReflection.GetValue(beam) == null;
         }
 
@@ -2100,7 +2143,7 @@ namespace EtgMultiplayer
                 if (newest != 0u && unchecked((int)(h.sequence - newest)) < 0) return true;
                 if (pending == null && superseded == null && hasRendered
                     && unchecked((int)(h.sequence - rendered.frame.shot.sequence)) <= 0) return true;
-                if (pendingPlayerMeshes.Count >= 384 || (!hasRendered && teammateMeshes.Count >= 256)) return false;
+                if (pendingPlayerMeshes.Count >= 384 || (!hasRendered && teammateMeshes.Count >= CompatBeamMeshWire.MaxActiveBeams)) return false;
                 int frameBytes = h.total * PlayerMeshVertexBytes;
                 if (pendingPlayerMeshBytes + supersededPlayerMeshBytes + frameBytes > MaxPendingPlayerMeshBytes) return false;
 
@@ -2221,6 +2264,13 @@ namespace EtgMultiplayer
 
             if (remote == null)
             {
+                // A partial reserves reassembly bytes, not a rendered slot. Another
+                // ID may have taken the last slot; do not relay this completion.
+                if (teammateMeshes.Count >= CompatBeamMeshWire.MaxActiveBeams)
+                {
+                    ReturnPlayerMeshFrame(frame);
+                    return false;
+                }
                 remote = RentRemotePlayerMesh();
                 Projectile prefab = ResolvePlayerShotPrefab(frame.shot);
                 remote.isPersistentBeam = frame.part == 33 || (prefab != null && prefab.GetComponent<BeamController>() != null);
@@ -2407,7 +2457,7 @@ namespace EtgMultiplayer
                 local.queuedBytes = 0;
             }
             ReturnSendQueueBuffers(local);
-            localPlayerMeshes.Remove(filter);
+            localPlayerMeshes.Unregister(filter, local.projectile);
             if (local.trackedBeam != null && recycledBeamMeshes.Count < MaxLiveBeamChildren)
             {
                 local.projectile = null;
@@ -2429,7 +2479,7 @@ namespace EtgMultiplayer
             // pooled projectile that owns no registered local mesh still cannot keep a stale memo
             // (counter: PerfP2ReuseInvalidations in PerfP2Receipt).
             if (perfP2Patched) PerfP2ForgetTrailSprites(projectile);
-            if (localPlayerMeshes.Count == 0) return;
+            if (!localPlayerMeshes.HasOwner(projectile)) return;
             scratchMeshSnapshot.Clear();
             foreach (KeyValuePair<MeshFilter, LocalPlayerMesh> entry in localPlayerMeshes) scratchMeshSnapshot.Add(entry);
             foreach (KeyValuePair<MeshFilter, LocalPlayerMesh> pair in scratchMeshSnapshot)
@@ -2617,8 +2667,7 @@ namespace EtgMultiplayer
         // a frame that changed while an older one was still queued replaces it - the
         // newer state is what the receivers must end up with, and the abandoned chunks expire in their
         // 250ms reassembly window without ever completing a sequence.
-        private void ServiceLocalPlayerMesh(LocalPlayerMesh local, uint sequence, ref int budget,
-            int frameLimit = MeshSendFramesPerTick)
+        private void ServiceLocalPlayerMesh(LocalPlayerMesh local, uint sequence, ref int budget)
         {
             PlayerMeshFrame frame = local.frame;
             int vCount = frame.vertexCount > 0 ? frame.vertexCount : (frame.vertices != null ? frame.vertices.Length : 0);
@@ -2649,7 +2698,7 @@ namespace EtgMultiplayer
                     local.dirty = true;
                     local.dirtySince = Time.unscaledTime;
                 }
-                if (budget <= 0 || meshFramesStartedThisTick >= frameLimit)
+                if (budget <= 0)
                 {
                     meshBudgetDeferrals++;
                     return;
@@ -2698,7 +2747,7 @@ namespace EtgMultiplayer
                     local.sentChunks = 0;
                     local.queuedBytes = 0;
                     meshSupersededFrames++;
-                    ServiceLocalPlayerMesh(local, sequence, ref budget, frameLimit);
+                    ServiceLocalPlayerMesh(local, sequence, ref budget);
                     return;
                 }
             }
@@ -2758,7 +2807,9 @@ namespace EtgMultiplayer
             playerMeshTimer -= dt;
             if (playerMeshTimer <= 0f)
             {
-                playerMeshTimer = localPlayerMeshes.Count > 2 ? 0.12f : 0.08f;
+                float interval = localPlayerMeshes.Count > 2 ? 0.12f : 0.08f;
+                // Keep sub-frame overshoot, but never build up a backlog after a hitch.
+                playerMeshTimer = Mathf.Max(0f, playerMeshTimer + interval);
                 if (LocalVitalsReady()) DiscoverLocalPlayerMeshes();
                 uint sequence = ++playerMeshSequence;
                 if (sequence == 0) sequence = ++playerMeshSequence;
@@ -2782,49 +2833,50 @@ namespace EtgMultiplayer
                 {
                     meshBudgetStopwatch.Reset();
                     meshBudgetStopwatch.Start();
-                    int totalInspected = 0;
-                    if (t0Count > 0)
+                    // Size the child rotation against the nominal cadence, not the residual
+                    // timer. Charge actual encoded bytes and time, not a full chunk per quad.
+                    float window = Mathf.Min(PersistentBeamMeshStaleSeconds, CompatBeamMeshWire.ActiveStaleSeconds)
+                        - 2f * MeshExpirySweepIntervalSeconds;
+                    int turns = Math.Max(1, (int)(window / interval));
+                    int childTarget = Math.Max(MeshSendFramesPerTick - t0Count, (t1Count + turns - 1) / turns);
+                    int inspected0 = 0, inspected1 = 0, childStarts = 0;
+                    while (budget > 0)
                     {
-                        int start0 = meshTier0Cursor % t0Count;
-                        int inspected0 = 0;
-                        for (; inspected0 < t0Count && budget > 0 && meshFramesStartedThisTick < MeshSendFramesPerTick; inspected0++)
+                        bool primary = inspected0 < t0Count;
+                        bool child = inspected1 < t1Count && childStarts < childTarget;
+                        if (!primary && !child) break;
+                        if (inspected0 + inspected1 > 0 && meshBudgetStopwatch.Elapsed.TotalMilliseconds >= MeshSendHardBudgetMs)
+                            break;
+
+                        // Under pressure, give unsent or nearly due children precedence
+                        // over a more recently refreshed body. Keep both cursors moving.
+                        bool takeChild = !primary;
+                        if (primary && child)
                         {
-                            if (totalInspected > 0 && meshBudgetStopwatch.Elapsed.TotalMilliseconds >= MeshSendHardBudgetMs)
-                                break;
-                            KeyValuePair<MeshFilter, LocalPlayerMesh> pair = scratchTier0Meshes[(start0 + inspected0) % t0Count];
-                            totalInspected++;
-                            if (!ReadLocalPlayerMesh(pair.Key, pair.Value)) { ForgetLocalPlayerMesh(pair.Key); continue; }
-                            ApplyLocalMeshTopologyLod(pair.Value, localBeamRegistry.Count);
-                            ServiceLocalPlayerMesh(pair.Value, sequence, ref budget);
+                            LocalPlayerMesh body = scratchTier0Meshes[meshTier0Cursor % t0Count].Value;
+                            LocalPlayerMesh next = scratchTier1Meshes[meshTier1Cursor % t1Count].Value;
+                            takeChild = body.hasSignature && (!next.hasSignature
+                                || (next.lastFullSendAttemptAt < body.lastFullSendAttemptAt
+                                    && Time.unscaledTime - next.lastFullSendAttemptAt >= window - interval));
                         }
-                        meshTier0Cursor = start0 + inspected0;
-                    }
-                    if (t1Count > 0 && budget > 0 && meshFramesStartedThisTick < MeshSendFramesPerTick
-                        && (totalInspected == 0 || meshBudgetStopwatch.Elapsed.TotalMilliseconds < MeshSendHardBudgetMs))
-                    {
-                        // Fit one child rotation inside both leases, reserving two sweep intervals
-                        // for cadence jitter. At 120 ms, 60 children need 8 starts after 3 bodies.
-                        // Only children can borrow headroom; byte and CPU limits still apply.
-                        float window = Mathf.Min(PersistentBeamMeshStaleSeconds, CompatBeamMeshWire.ActiveStaleSeconds)
-                            - 2f * MeshExpirySweepIntervalSeconds;
-                        int turns = Math.Max(1, (int)(window / playerMeshTimer));
-                        int perTurn = (t1Count + turns - 1) / turns;
-                        const int chunkCapacity = MeshSendBytesPerTick / (PlayerMeshHeaderSize + PlayerMeshChunkVertices * PlayerMeshVertexSize);
-                        int childLimit = Math.Max(MeshSendFramesPerTick,
-                            Math.Min(chunkCapacity, (int)meshFramesStartedThisTick + perTurn));
-                        int start1 = meshTier1Cursor % t1Count;
-                        int inspected1 = 0;
-                        for (; inspected1 < t1Count && budget > 0 && meshFramesStartedThisTick < childLimit; inspected1++)
+                        KeyValuePair<MeshFilter, LocalPlayerMesh> pair;
+                        if (takeChild)
                         {
-                            if (totalInspected > 0 && meshBudgetStopwatch.Elapsed.TotalMilliseconds >= MeshSendHardBudgetMs)
-                                break;
-                            KeyValuePair<MeshFilter, LocalPlayerMesh> pair = scratchTier1Meshes[(start1 + inspected1) % t1Count];
-                            totalInspected++;
-                            if (!ReadLocalPlayerMesh(pair.Key, pair.Value)) { ForgetLocalPlayerMesh(pair.Key); continue; }
-                            ApplyLocalMeshTopologyLod(pair.Value, localBeamRegistry.Count);
-                            ServiceLocalPlayerMesh(pair.Value, sequence, ref budget, childLimit);
+                            pair = scratchTier1Meshes[meshTier1Cursor % t1Count];
+                            meshTier1Cursor = (meshTier1Cursor + 1) % t1Count;
+                            inspected1++;
                         }
-                        meshTier1Cursor = start1 + inspected1;
+                        else
+                        {
+                            pair = scratchTier0Meshes[meshTier0Cursor % t0Count];
+                            meshTier0Cursor = (meshTier0Cursor + 1) % t0Count;
+                            inspected0++;
+                        }
+                        if (!ReadLocalPlayerMesh(pair.Key, pair.Value)) { ForgetLocalPlayerMesh(pair.Key); continue; }
+                        ApplyLocalMeshTopologyLod(pair.Value, localBeamRegistry.Count);
+                        long before = meshFramesStartedThisTick;
+                        ServiceLocalPlayerMesh(pair.Value, sequence, ref budget);
+                        if (takeChild && meshFramesStartedThisTick != before) childStarts++;
                     }
                     meshBudgetStopwatch.Stop();
                     if (meshTickBytes > meshTickBytesMax) meshTickBytesMax = meshTickBytes;
@@ -2973,7 +3025,7 @@ namespace EtgMultiplayer
                 local.queuedBytes = 0;
                 local.hasSignature = false;
             }
-            localPlayerMeshes.Clear();
+            localPlayerMeshes.Reset();
             localBeamRegistry.Clear();
             recycledBeamMeshes.Clear();
             liveBeamSprites.Clear();
