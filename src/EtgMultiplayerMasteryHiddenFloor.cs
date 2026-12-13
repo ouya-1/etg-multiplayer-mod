@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using Dungeonator;
 using HarmonyLib;
 using HutongGames.PlayMaker;
@@ -209,8 +210,7 @@ namespace EtgMultiplayer
             AccessTools.Field(typeof(MicroCuccoController), "m_owner");
         private static readonly FieldInfo MicroCuccoTargetField =
             AccessTools.Field(typeof(MicroCuccoController), "m_target");
-        private static readonly FieldInfo KiPulseActivatedField =
-            AccessTools.Field(typeof(KiPulseItem), "m_activated");
+        private static readonly Func<KiPulseItem, int> KiPulseActivated = BuildKiPulseActivatedGetter();
         private static readonly MethodInfo KiPulseActivateMethod =
             AccessTools.Method(typeof(KiPulseItem), "Activate", Type.EmptyTypes);
         private static readonly FieldInfo OnKilledSynergyLastActiveTimeField =
@@ -484,6 +484,7 @@ namespace EtgMultiplayer
         private void InstallMasteryAndHiddenFloorHooks(Harmony harmony)
         {
             Type hooks = typeof(EtgMultiplayerPlugin);
+            TryInstallStartupHook("InstallActiveShieldBindingHooks", () => InstallActiveShieldBindingHooks(harmony));
             MethodInfo bossClear = AccessTools.Method(typeof(RoomHandler), "HandleBossClearReward");
             if (bossClear != null)
             {
@@ -12092,26 +12093,37 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private static Func<KiPulseItem, int> BuildKiPulseActivatedGetter()
+        {
+            try
+            {
+                FieldInfo field = AccessTools.Field(typeof(KiPulseItem), "m_activated");
+                if (field == null || field.IsStatic || field.FieldType != typeof(int)) return null;
+                DynamicMethod getter = new DynamicMethod("EtgmKiPulseActivated", typeof(int),
+                    new Type[] { typeof(KiPulseItem) }, typeof(KiPulseItem), true);
+                ILGenerator il = getter.GetILGenerator();
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld, field);
+                il.Emit(OpCodes.Ret);
+                return (Func<KiPulseItem, int>)getter.CreateDelegate(typeof(Func<KiPulseItem, int>));
+            }
+            catch (Exception) { return null; }
+        }
+
         private static void ClientKiPulseRollFramePostfix(KiPulseItem __instance, PlayerController __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || __instance == null || __0 == null) return;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null || __0 == null
+                || KiPulseActivateMethod == null || KiPulseActivated == null
+                || __0.CurrentRollState != PlayerController.DodgeRollState.InAir) return;
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            int activated = KiPulseActivatedField != null ? (int)KiPulseActivatedField.GetValue(__instance) : 1;
-            if (!MasteryHiddenFloorRules.ShouldCheckClientOwnerlessKiPulse(
-                plugin.IsClient,
-                plugin.sessionStarted,
-                primary != null && __0 == primary,
-                __instance.IsOnCooldown,
-                activated,
-                __0.CurrentRollState == PlayerController.DodgeRollState.InAir,
-                __instance.DetectionRadius))
-            {
-                return;
-            }
-            if (KiPulseActivateMethod == null) return;
-            Vector2 center = __0.CenterPosition;
+            if (primary == null || __0 != primary || __instance.IsOnCooldown) return;
             float radius = __instance.DetectionRadius;
+            if (!(radius > 0f)) return;
+            if (!MasteryHiddenFloorRules.ShouldCheckClientOwnerlessKiPulse(
+                plugin.IsClient, plugin.sessionStarted, __0 == primary, __instance.IsOnCooldown,
+                KiPulseActivated(__instance), __0.CurrentRollState == PlayerController.DodgeRollState.InAir, radius)) return;
+            Vector2 center = __0.CenterPosition;
             for (int i = 0; i < StaticReferenceManager.AllProjectiles.Count; i++)
             {
                 Projectile proj = StaticReferenceManager.AllProjectiles[i];

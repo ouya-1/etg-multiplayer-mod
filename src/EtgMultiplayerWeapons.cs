@@ -188,6 +188,50 @@ namespace EtgMultiplayer
             public bool firePending, fireShotSeen;
             public ushort fireGunId;
             public int emptyGuarded, staleDrops, segments, reloads;
+
+            // At most one timestamp per recent gun, scoped to this slot's owner.
+            // Never retain a mutable PlayerShot or its pooled frame.
+            internal struct Arrival
+            {
+                internal PlayerShotOwnerLease lease;
+                internal ushort gun;
+                internal float at;
+                internal bool counted;
+            }
+
+            internal readonly Arrival[] arrivals = new Arrival[8];
+            internal PlayerShotOwnerLease fireLease;
+            private int nextArrival;
+
+            internal bool MatchesFire(Arrival arrival)
+            {
+                PlayerShotOwnerLease lease = arrival.lease;
+                return lease != null && phase == PhaseFire && arrival.gun == fireGunId
+                    && fireGunId != NoRemoteGun && slot == lease.slot && ReferenceEquals(owner, lease.owner)
+                    && wireSession == lease.session && epoch == lease.epoch && originBinding == lease.binding
+                    && owner.remoteGunId == fireGunId && owner.remoteOperationId == operationId
+                    && arrival.at >= fireStartedAt - RemoteGunFireSampleWindow && arrival.at <= fireDeadline;
+            }
+
+            internal bool AlreadyCounted(Arrival arrival)
+            {
+                for (int i = 0; i < arrivals.Length; i++)
+                    if (arrivals[i].gun == arrival.gun && ReferenceEquals(arrivals[i].lease, arrival.lease)
+                        && arrivals[i].counted && arrivals[i].at >= arrival.at) return true;
+                return false;
+            }
+
+            internal void Remember(Arrival arrival)
+            {
+                for (int i = 0; i < arrivals.Length; i++)
+                {
+                    if (arrivals[i].lease == null || arrivals[i].gun != arrival.gun) continue;
+                    arrivals[i] = arrival;
+                    return;
+                }
+                arrivals[nextArrival] = arrival;
+                nextArrival = (nextArrival + 1) % arrivals.Length;
+            }
         }
 
         private sealed class GunVisualResource
@@ -1829,6 +1873,11 @@ namespace EtgMultiplayer
                 BeginRemoteGunOperation(peer, operation);
                 return;
             }
+            if (operation.segments == 0)
+            {
+                BeginRemoteGunOperation(peer, operation);
+                return;
+            }
             if (peer.remoteOperationId != operation.operationId)
             {
                 // The id is the shooter's operation-segment counter (wrap 0 -> 1, see
@@ -1889,6 +1938,16 @@ namespace EtgMultiplayer
                 operation.fireDeadline = operation.fireStartedAt + RemoteGunFireSampleWindow;
                 operation.fireCheckAt = operation.fireStartedAt;
                 operation.firePending = true;
+                operation.fireLease = null;
+                for (int i = 0; i < operation.arrivals.Length; i++)
+                {
+                    RemoteGunOperation.Arrival arrival = operation.arrivals[i];
+                    if (arrival.counted || !operation.MatchesFire(arrival) || !PlayerShotOwnerCurrent(arrival.lease)) continue;
+                    operation.arrivals[i].counted = true;
+                    operation.fireLease = arrival.lease;
+                    operation.fireShotSeen = true;
+                    break;
+                }
             }
         }
 
@@ -1911,44 +1970,73 @@ namespace EtgMultiplayer
             remoteGunEmptyGuardedSamples++;
         }
 
-        // A new 0x77 can be retired and pooled before even the next render sample.
-        // Record just one bit on the current segment, never a reference to the shot.
-        private void LatchRemoteGunShot(PlayerShot shot)
+        // A first 0x77 may precede its Fire footer and may already be pooled by
+        // the first render probe. Both ingestion and the live fallback use the
+        // same lease, shell, wire-to-local gun and segment checks.
+        private bool LatchRemoteGunShot(PlayerShot shot, RemoteGunOperation probe = null)
         {
-            RemoteGunOperation operation;
+            if (shot == null || shot.frame == null || shot.shell) return false;
             PlayerShotOwnerLease lease = shot.ownerLease;
-            if (!remoteGunOperations.TryGetValue(shot.frame.owner, out operation)
-                || !operation.firePending || operation.fireShotSeen || operation.phase != PhaseFire
-                || shot.firstSeen < operation.fireStartedAt || shot.firstSeen > operation.fireDeadline
-                || !PlayerShotOwnerCurrent(lease) || lease.slot != operation.slot
-                || !ReferenceEquals(lease.owner, operation.owner) || lease.session != operation.wireSession
-                || lease.epoch != operation.epoch || lease.binding != operation.originBinding
-                || lease.owner.remoteOperationId != operation.operationId
-                || lease.owner.remoteGunId != operation.fireGunId || operation.fireGunId == NoRemoteGun
-                || FromWireGunId(shot.frame.template) != operation.fireGunId) return;
-            operation.fireShotSeen = true;
+            int slot = shot.frame.owner;
+            // Filter unrelated and old live frames before resolving the owner
+            // or mapping a wire id, even with a full teammate shot table.
+            if (probe != null && (slot != probe.slot || shot.firstSeen > probe.fireDeadline
+                || shot.firstSeen < probe.fireStartedAt - RemoteGunFireSampleWindow)) return false;
+            if (lease == null || slot != lease.slot || slot < 0 || slot > MaxPeers
+                || lease.owner == null || !PlayerShotOwnerCurrent(lease)
+                || !ReferenceEquals(WeaponOwnerForSlot(slot), lease.owner)
+                || lease.session != wireSessionId || lease.epoch != sessionEpoch
+                || lease.binding == 0 || lease.binding != lease.owner.originBinding) return false;
+            ushort gun = FromWireGunId(shot.frame.template);
+            if (gun == NoRemoteGun) return false;
+            RemoteGunOperation operation = probe;
+            if (operation == null && (!remoteGunOperations.TryGetValue(slot, out operation)
+                || operation == null || !ReferenceEquals(operation.owner, lease.owner)
+                || operation.wireSession != lease.session || operation.epoch != lease.epoch
+                || operation.originBinding != lease.binding))
+            {
+                // No pose yet. Seed only the slot lease, never a synthetic phase.
+                operation = new RemoteGunOperation {
+                    slot = slot, owner = lease.owner, wireSession = lease.session,
+                    epoch = lease.epoch, originBinding = lease.binding
+                };
+                remoteGunOperations[slot] = operation;
+                remoteGunOperationResets++;
+            }
+            if (operation.segments != 0 && lease.owner.remoteOperationId != operation.operationId) return false;
+            RemoteGunOperation.Arrival arrival = new RemoteGunOperation.Arrival {
+                lease = lease, gun = gun, at = shot.firstSeen
+            };
+            if (probe != null)
+            {
+                if (!operation.MatchesFire(arrival) || operation.AlreadyCounted(arrival)) return false;
+                arrival.counted = true;
+            }
+            else if (operation.firePending && operation.MatchesFire(arrival))
+            {
+                operation.fireShotSeen = true;
+                operation.fireLease = lease;
+                arrival.counted = true;
+            }
+            operation.Remember(arrival);
+            return arrival.counted;
         }
 
-        // A shot the shooter's own game put on 0x77, first seen around this phase's window.  The
-        // slack on the lower edge covers the two channels arriving in either order; this is a
-        // diagnostic correlation, not an identity proof.
         private bool RemoteGunShotSeen(RemoteGunOperation operation)
         {
             if (operation.fireShotSeen)
             {
                 operation.fireShotSeen = false;
-                return true;
+                PlayerShotOwnerLease lease = operation.fireLease;
+                operation.fireLease = null;
+                // The next footer can already have changed the peer's operation
+                // when resolving this segment. Validate the lease, not the new id.
+                if (PlayerShotOwnerCurrent(lease)) return true;
             }
             try
             {
-                float from = operation.fireStartedAt - RemoteGunFireSampleWindow;
                 foreach (KeyValuePair<ulong, PlayerShot> pair in teammateShots)
-                {
-                    PlayerShot shot = pair.Value;
-                    if (shot == null || shot.frame == null) continue;
-                    if (shot.frame.owner != operation.slot) continue;
-                    if (shot.firstSeen >= from && shot.firstSeen <= operation.fireDeadline) return true;
-                }
+                    if (LatchRemoteGunShot(pair.Value, operation)) return true;
             }
             catch (Exception) { }
             return false;

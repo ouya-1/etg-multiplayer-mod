@@ -1,10 +1,14 @@
 $ErrorActionPreference='Stop'
 $a=Get-Content -Raw "$PSScriptRoot/../src/EtgMultiplayerEnvironment.cs"
 $b=Get-Content -Raw "$PSScriptRoot/../src/EtgMultiplayerStatueTrail.cs"
-# Fingerprint ordered packet allocations, scalar writes and byte assignments from pre-sweep source.
-$wire=(@($a -split "\r?\n"|%{$_.Trim()}|?{$_ -match '^(ProjectileWire\.Write|packet\[\d+\] = |byte\[\] packet = new byte)'}) -join "`n")
+# Keep the original packet-only fingerprint. Applied receipts now add three
+# scalar writes, so also pin the combined order, receipt headers and named offsets.
+$wire=(@($a -split "\r?\n"|%{$_.Trim()}|?{$_ -match '^(ProjectileWire\.Write\w+\(packet,|packet\[\d+\] = |byte\[\] packet = new byte)'}) -join "`n")
 $digest=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($wire)))
 if($digest -ne '5C8653B8F1E1EBC0E494B160B1697BC1C0978603F5E64D07CB25763B119CEE9B'){throw 'packet writes changed'}
+$all=(@($a -split "\r?\n"|%{$_.Trim()}|?{$_ -match '^(ProjectileWire\.Write|(?:packet|receipt)\[\w+\] = |byte\[\] (?:packet|receipt) = new byte)'}) -join "`n")
+$combined=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($all)))
+if($combined -ne '3660F7A8AF468EE26B1013DC07E3B3C58382D52B41B560806EDA7D003E61B4DD'){throw 'packet/receipt writes changed'}
 if(!$a.Contains('WriteUInt16(packet, 44, birth.flags)') -or !$a.Contains('WriteUInt32(packet, 21, unchecked((uint)resolvedId))')){throw 'offsets'}
 foreach($token in 'used.Clear();','foreach (uint key in view.trails.Keys)','statueTrailPendingIds.AddRange(statueTrailPending.Keys);','trails[i] = new StatueTrailWire.TrailNode','Trails = trails,'){
  if(!$b.Contains($token)){throw $token}

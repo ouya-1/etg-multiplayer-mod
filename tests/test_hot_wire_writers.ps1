@@ -24,6 +24,24 @@ try {
     $companions = Read-Product 'EtgMultiplayerCompanions.cs'
     $vitals = Read-Product 'EtgMultiplayerVitals.cs'
     $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'HotWireWriterTests.cs'))
+    # A pooled writer still owes the same packet-only cost on a cache miss.
+    # Drain one returned page per call to measure that path, then require the
+    # regular writer to send all measured samples at 0 B once the pool is warm.
+    if ($companions.Contains('LocalCompanion.RentStatePage(')) {
+        $old = 'Allocation("companion-state-header", fixture.SendCompanionState, packetOnly, legacy);'
+        if (!$fixture.Contains($old)) { throw 'Companion allocation probe not found' }
+        $fixture = $fixture.Replace($old, @'
+long sentBefore = fixture.companionStatesSent;
+            Allocation("companion-state-header", () => {
+                LocalCompanion.RentStatePage(CompanionsWire.StateHeader + CompanionsWire.RecordHeaderSize);
+                fixture.SendCompanionState();
+            }, packetOnly, legacy);
+            Check(fixture.companionStatesSent - sentBefore == Iterations + 256, "every cold state sent");
+            sentBefore = fixture.companionStatesSent;
+            Allocation("companion-state-pooled", fixture.SendCompanionState, 0, legacy);
+            Check(fixture.companionStatesSent - sentBefore == Iterations + 256, "every pooled state sent");
+'@)
+    }
     $members = @(
         Read-Part (Read-Product 'EtgMultiplayerMod.cs') '(?m)^        private const uint Magic[^;]+;'
         Read-Part (Read-Product 'EtgMultiplayerMod.cs') '(?m)^        private const int PacketSize[^;]+;'
@@ -33,6 +51,9 @@ try {
         }
         foreach ($name in 'MsgCompanionState','MsgCompanionEnds','CompanionKindHover','CompanionDefinitionResendSeconds') {
             Read-Part $companions "(?m)^        private const \w+ $name\b[^;]+;"
+        }
+        if ($companions.Contains('CanSkipCompanionState(')) {
+            Read-Part $companions '(?ms)^        private const float CompanionStationaryIntervalSeconds\b.*?(?=^        private void SendCompanionState\()'
         }
         foreach ($name in 'WriteQuantised','WriteVitalsCore','SendCompanionState','SendCompanionEnds') {
             $text = switch -Wildcard ($name) { 'WriteQuantised' { $weapons }; 'WriteVitals*' { $vitals }; default { $companions } }
