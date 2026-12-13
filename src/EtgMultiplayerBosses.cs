@@ -96,7 +96,33 @@ namespace EtgMultiplayer
         private bool bossSavedPreventMinimap;
         private float bossSavedZoomTarget = 1f;
         private float bossSavedZoomCurrent = 1f;
-        private string bossBarSignature = "";
+        // Pack both signed IDs without loss; no Unity references survive the frame.
+        private static long BossBarKey(int id, int instance)
+        {
+            return ((long)id << 32) | unchecked((uint)instance);
+        }
+
+        private static bool SameBossBars(List<long> current, List<long> previous)
+        {
+            if (current.Count != previous.Count) return false;
+            for (int i = 0; i < current.Count; i++)
+                if (current[i] != previous[i]) return false;
+            return true;
+        }
+
+        // Host gather caps frames at 12. The reset queue clones, and both
+        // coalescing and wrapping copy the inner bytes during broadcast.
+        private readonly byte[][] bossStatePackets = new byte[13][];
+        private byte[] GetBossStatePacket(int count)
+        {
+            byte[] packet = bossStatePackets[count];
+            if (packet == null)
+                bossStatePackets[count] = packet = new byte[12 + count * BossRecordSize];
+            packet[5] = 0; // Flags are ORed; every other byte is overwritten.
+            return packet;
+        }
+
+        private List<long> bossBarSignature = new List<long>(12);
         private readonly Dictionary<HealthHaver, GameUIBossHealthController> bossBarHealth = new Dictionary<HealthHaver, GameUIBossHealthController>();
         private RoomHandler bossBarRoom;
         private long bossPortraitsShown;
@@ -107,7 +133,7 @@ namespace EtgMultiplayer
         private long bossRxIntroInvalid;
         private int bossRxIntroInvalidLogged;
         private readonly List<HealthHaver> bossScratchVisible = new List<HealthHaver>();
-        private readonly StringBuilder bossScratchSignature = new StringBuilder();
+        private List<long> bossScratchSignature = new List<long>(12);
         private readonly HashSet<int> bossScratchExtant = new HashSet<int>();
         private readonly List<int> bossScratchIntroIds = new List<int>();
 
@@ -710,7 +736,7 @@ namespace EtgMultiplayer
 
         private bool SendHostBossState(List<BossFrame> frames, bool anyHostSpotlight)
         {
-            byte[] packet = new byte[12 + frames.Count * BossRecordSize];
+            byte[] packet = GetBossStatePacket(frames.Count);
             ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgBossState;
             // #91：主机这一拍是否处于原生手动镜头接管。暂停也会置 `ManualControl`
@@ -982,7 +1008,7 @@ namespace EtgMultiplayer
             // 外加末尾 `new List<int>(bossIntroSprites.Keys)` ⇒ 每帧 4 次托管分配（与有没有 Boss 无关）。
             // 改为复用本类的暂存容器，语义不变。
             List<HealthHaver> visible = bossScratchVisible; visible.Clear();
-            StringBuilder signature = bossScratchSignature; signature.Length = 0;
+            List<long> signature = bossScratchSignature; signature.Clear();
             BossFrame running = null;
             PortraitSlideSettings runningPortrait = null;
             // #317 E8：肖像相位不能再用 bit3 判 Gull（bit3 语义改后非 Gull 入场期也会置位）；
@@ -1102,10 +1128,10 @@ namespace EtgMultiplayer
                     if (health.GetMaxHealth() != frame.maximum) health.SetHealthMaximum(frame.maximum);
                     health.ForceSetCurrentHealth(frame.health);
                     visible.Add(health);
-                    signature.Append(frame.id).Append(':').Append(health.GetInstanceID()).Append(';');
+                    signature.Add(BossBarKey(frame.id, health.GetInstanceID()));
                 }
             ReportBossLoop(player, running, extant.Count);
-            UpdateClientBossBars(visible, player != null ? player.CurrentRoom : null, signature.ToString());
+            UpdateClientBossBars(visible, player != null ? player.CurrentRoom : null, signature);
             TickMeduziVisuals();
             if (bossIntroSprites.Count > 0)
             {
@@ -2201,12 +2227,12 @@ namespace EtgMultiplayer
             return "-";
         }
 
-        private void UpdateClientBossBars(List<HealthHaver> visible, RoomHandler room, string signature)
+        private void UpdateClientBossBars(List<HealthHaver> visible, RoomHandler room, List<long> signature)
         {
             if (visible.Count == 0 && bossBarHealth.Count == 0)
             {
                 bossBarRoom = room;
-                bossBarSignature = "";
+                bossBarSignature.Clear();
                 return;
             }
             if (!GameUIRoot.HasInstance || GameUIRoot.Instance == null) { LogBossBarDiag("no-uiroot", visible.Count); return; }
@@ -2222,7 +2248,7 @@ namespace EtgMultiplayer
                 if (!bossBarHealth.TryGetValue(health, out previous) || previous != BossController(health))
                     removalsOnly = false;
             }
-            if (removalsOnly && signature == bossBarSignature) return;
+            if (removalsOnly && SameBossBars(signature, bossBarSignature)) return;
             // Native deregistration preserves a dead member's empty segment until the encounter ends.
             if (removalsOnly && visible.Count > 0)
             {
@@ -2282,6 +2308,7 @@ namespace EtgMultiplayer
             bossBarHealth.Clear();
             foreach (HealthHaver health in visible) bossBarHealth[health] = BossController(health);
             bossBarRoom = room;
+            bossScratchSignature = bossBarSignature;
             bossBarSignature = signature;
             LogBossBarDiag(removalsOnly ? "prune" : "rebuild", visible.Count);
         }
@@ -2342,8 +2369,8 @@ namespace EtgMultiplayer
             bossIntroNoMaterialLogged.Clear();
             bossIntroFlagsSeen.Clear();
             clientBossIntroFrames = 0;
-            if (IsClient && bossBarSignature != "") ClearBossBars();
-            bossBarSignature = "";
+            if (IsClient && bossBarSignature.Count != 0) ClearBossBars();
+            bossBarSignature.Clear();
             bossBarHealth.Clear();
             bossBarRoom = null;
             bossFrames.Clear();
