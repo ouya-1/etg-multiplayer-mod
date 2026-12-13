@@ -24,6 +24,14 @@ namespace EtgMultiplayer
             public bool client, hosting;
             public PlayerController player;
             public PlayerShotProductionTarget hostTarget;
+            // pendingPlayerShotReplays 保留原有 List<PlayerShot>，按同一索引记录所属条目。
+            public readonly List<PlayerShotProductionEntry> replayEntries = new List<PlayerShotProductionEntry>();
+
+            public void ClearReplayEntries()
+            {
+                for (int i = 0; i < replayEntries.Count; i++) replayEntries[i].replayListIndex = -1;
+                replayEntries.Clear();
+            }
         }
 
         private sealed class PlayerShotRoute
@@ -95,6 +103,7 @@ namespace EtgMultiplayer
             public bool modelCorrectionVisual, modelCorrectionAngle, modelCorrectionPosition;
             public PlayerShotSendDecision sendDecision;
             public PlayerShotProductionEntry orderPrev, orderNext;
+            public int replayListIndex = -1;
             // MaxPeers = 3；按加入顺序存放，同槽重获时原位替换。
             private PlayerShotProductionTarget target0, target1, target2;
             public int TargetCount { get; private set; }
@@ -204,6 +213,8 @@ namespace EtgMultiplayer
         private void ClearPlayerShotProduction()
         {
             playerShotProductionRetired += playerShotProduction.Count;
+            if (playerShotProductionContext != null) playerShotProductionContext.ClearReplayEntries();
+            pendingPlayerShotReplays.Clear();
             playerShotProduction.Clear();
             playerShotProductionHead = playerShotProductionTail = playerShotProductionCursor = null;
             playerShotCaptureCandidates.Clear();
@@ -221,7 +232,6 @@ namespace EtgMultiplayer
             ClearPlayerShotProduction();
             localPlayerShots.Clear();
             pendingPlayerShotEnds.Clear();
-            pendingPlayerShotReplays.Clear();
             PlayerShotProductionContext context = CapturePlayerShotProductionContext();
             if (!PlayerShotProductionContextCurrent(context)) return false;
             if (playerShotIdNamespace != null && !SamePlayerShotIdNamespace(playerShotIdNamespace, context))
@@ -427,7 +437,24 @@ namespace EtgMultiplayer
                 if (!ReferenceEquals(projectile, null) && localPlayerShots.TryGetValue(projectile, out local)
                     && ReferenceEquals(local, entry.local)) localPlayerShots.Remove(projectile);
                 pendingPlayerShotEnds.Remove(entry.id);
-                pendingPlayerShotReplays.Remove(entry.local);
+                int index = entry.replayListIndex;
+                if (index >= 0)
+                {
+                    List<PlayerShotProductionEntry> replays = entry.context.replayEntries;
+                    int last = replays.Count - 1;
+                    // 租约切换可能已单独清空 PlayerShot 列表。
+                    bool hasShots = pendingPlayerShotReplays.Count != 0;
+                    if (index != last)
+                    {
+                        PlayerShotProductionEntry moved = replays[last];
+                        replays[index] = moved;
+                        moved.replayListIndex = index;
+                        if (hasShots) pendingPlayerShotReplays[index] = moved.local;
+                    }
+                    replays.RemoveAt(last);
+                    if (hasShots) pendingPlayerShotReplays.RemoveAt(last);
+                    entry.replayListIndex = -1;
+                }
             }
         }
 
@@ -470,6 +497,10 @@ namespace EtgMultiplayer
                 entry.GetTarget(i).nextFrameAt = endedAt;
             shot.replayUntil = entry.replayUntil;
             pendingPlayerShotEnds[shot.frame.id] = entry.replayUntil;
+            if (pendingPlayerShotReplays.Count == 0 && entry.context.replayEntries.Count != 0)
+                entry.context.ClearReplayEntries();
+            entry.replayListIndex = pendingPlayerShotReplays.Count;
+            entry.context.replayEntries.Add(entry);
             pendingPlayerShotReplays.Add(shot);
         }
 
@@ -748,26 +779,30 @@ namespace EtgMultiplayer
                 int firstIndex = -1;
                 PlayerShotProductionTarget recipient = null;
                 bool ending = false;
+                int bestTier = -1;
                 float earliest = float.PositiveInfinity;
                 float selectionTime = Time.unscaledTime;
                 for (int index = 0; index < window.Count; index++)
                 {
                     PlayerShotProductionEntry entry = window[index];
-                    if (ending && !entry.ended) continue;
+                    if (bestTier == 4 && !entry.ended) continue;
                     for (int targetIndex = 0; targetIndex < entry.TargetCount; targetIndex++)
                     {
                         PlayerShotProductionTarget target = entry.GetTarget(targetIndex);
                         bool targetEnding;
-                        if (!PlayerShotTargetDue(entry, target, selectionTime, out targetEnding) || (ending && !targetEnding)) continue;
+                        if (!PlayerShotTargetDue(entry, target, selectionTime, out targetEnding)) continue;
+                        // 首次结束(4) > 未尝试首帧(3) > 结束重发(2) > 阻塞重试首帧(1) > 姿态刷新(0)；同级按到期时间。
+                        int tier = targetEnding ? (target.endSent ? 2 : 4) : (target.birthSent ? 0 : (target.attemptedFrameVersion == 0 ? 3 : 1));
                         float due = targetEnding ? target.nextEndAt : target.nextFrameAt;
-                        if (targetEnding == ending && due >= earliest) continue;
+                        if (tier < bestTier || (tier == bestTier && due >= earliest)) continue;
                         if (!PlayerShotTargetCurrent(entry, target)) continue;
+                        bestTier = tier;
                         firstIndex = index;
                         recipient = target;
                         ending = targetEnding;
                         earliest = due;
                     }
-                    if (ending && earliest == 0f) break;
+                    if (bestTier == 4 && earliest == 0f) break;
                 }
                 if (firstIndex < 0) break;
                 PlayerShotProductionEntry first = window[firstIndex];
