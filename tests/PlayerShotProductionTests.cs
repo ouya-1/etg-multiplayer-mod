@@ -298,7 +298,18 @@ namespace EtgMultiplayer
         private SendResult sendResult = SendResult.Sent;
         private Func<PeerHandle, SendResult> sendResultForTarget;
         private Action onSend, onWatch;
+        private sealed class InjectedSendFailure : Exception { }
+        private Exception sendCallbackFailure;
+        private void CheckSendCallbacks()
+        {
+            if (sendCallbackFailure == null) return;
+            Exception failure = sendCallbackFailure;
+            sendCallbackFailure = null;
+            throw failure;
+        }
         private int watches, logs;
+        private bool nonRecordingSink;
+        private int nonRecordingPackets;
         private uint LocalOriginBinding() { return localBinding; }
         private bool LocalVitalsReady() { return vitalsReady; }
         private bool CanCreateEnemyDummies() { return true; }
@@ -323,12 +334,23 @@ namespace EtgMultiplayer
         { return new tk2dSprite { name = name, Collection = source.Collection }; }
         private SendResult TrySendTo(byte[] data, PeerHandle target)
         {
-            Transmission transmission = new Transmission { data = (byte[])data.Clone(), target = target,
-                result = sendResultForTarget == null ? sendResult : sendResultForTarget(target) };
-            attempts.Add(transmission);
-            if (onSend != null) onSend();
-            if (transmission.result == SendResult.Sent) sent.Add(transmission);
-            return transmission.result;
+            if (nonRecordingSink) { nonRecordingPackets++; return SendResult.Sent; }
+            try
+            {
+                Transmission transmission = new Transmission { data = (byte[])data.Clone(), target = target,
+                    result = sendResultForTarget == null ? sendResult : sendResultForTarget(target) };
+                attempts.Add(transmission);
+                if (onSend != null) onSend();
+                if (transmission.result == SendResult.Sent) sent.Add(transmission);
+                return transmission.result;
+            }
+            catch (InjectedSendFailure) { throw; }
+            catch (Exception error)
+            {
+                // The producer isolates transport exceptions. Preserve the first real fixture failure.
+                if (sendCallbackFailure == null) sendCallbackFailure = error;
+                throw;
+            }
         }
         private void SendTo(byte[] data, PeerHandle target) { TrySendTo(data, target); }
         private byte[] WrapWorldPacket(byte[] data)
@@ -401,7 +423,7 @@ namespace EtgMultiplayer
         private Projectile Capture(float x)
         { Projectile shot = Shot(x); CaptureLocalPlayerShot(shot); return shot; }
         private void Step(float dt = 0.051f)
-        { Time.unscaledTime += dt; TickPlayerShots(dt); }
+        { Time.unscaledTime += dt; TickPlayerShots(dt); CheckSendCallbacks(); }
         private static byte[] Inner(byte[] wrapped)
         {
 #if SHOT_LAYOUT_380
@@ -478,6 +500,182 @@ namespace EtgMultiplayer
             Require(p.sent.Count == 0, "Retired host metadata inherited already captured work.");
         }
 
+        private void AssertProductionBalance(bool drained)
+        {
+            var pool = productionPool;
+            Require(pool.freeProduction.Count + pool.productionReserved + playerShotProduction.Count + pool.detachedEntries
+                == PlayerShotProductionCapacity, "physical entry conservation");
+            Require(pool.freeLocalShots.Count + pool.reservedLocals + playerShotLocalReserved + pool.detachedLocals
+                == PlayerShotLocalCapacity, "physical local conservation");
+            if (playerShotProductionActive || playerShotCaptureActive) return;
+            Require(pool.productionReserved == 0 && pool.reservedLocals == 0 && pool.detachedEntries == 0
+                && pool.detachedLocals == 0 && playerShotWindowScratch.Count == 0 && playerShotBatchScratch.Count == 0
+                && playerShotEndScratch.Count == 0 && playerShotLocalScratch.Count == 0, "pins or scratch survived tick");
+            for (int i = 0; i < playerShotTargetScratch.Length; i++)
+                Require(playerShotTargetScratch[i].destination == null && playerShotTargetScratch[i].entry.entry == null,
+                    "send ticket held a reference");
+            for (int i = 0; i < playerShotPreviousBatchEntries.Length; i++)
+                Require(playerShotPreviousBatchEntries[i].entry == null, "fanout cache retained a ticket");
+            int live = 0, locals = 0;
+            PlayerShotProductionEntry prev = null;
+            for (var e = playerShotProductionHead; e != null; e = e.orderNext)
+            {
+                Require(++live <= playerShotProduction.Count && e.orderPrev == prev && e.pins == 0 && e.Ticket.Matches(this),
+                    "order/pin/dictionary mismatch");
+                if (e.local != null)
+                {
+                    locals++;
+                    Require(e.local.productionLease == e.lease && e.lease != 0, "pair lease mismatch");
+                }
+                prev = e;
+            }
+            Require(live == playerShotProduction.Count && prev == playerShotProductionTail && locals == playerShotLocalReserved,
+                "unreachable entry");
+            if (!drained) return;
+            Require(live == 0 && playerShotProductionCursor == null && localPlayerShots.Count == 0
+                && pendingPlayerShotEnds.Count == 0 && pendingPlayerShotReplays.Count == 0
+                && (playerShotProductionContext == null || playerShotProductionContext.replayEntries.Count == 0)
+                && queuedPlayerShotCaptures.Count == 0 && playerShotCaptureCandidates.Count == 0, "incomplete drain");
+            var seen = new HashSet<PlayerShotProductionEntry>();
+            var pairs = new HashSet<PlayerShot>();
+            foreach (var free in pool.freeProduction)
+                Require(seen.Add(free) && free.pins == 0 && free.life == PlayerShotProductionEntry.ProductionLife.Free
+                    && free.lease == 0 && free.local == null && free.TargetCount == 0 && !free.hasRecord, "duplicate or dirty return");
+            foreach (var pair in pool.freeLocalShots)
+                Require(pairs.Add(pair) && pair.productionLease == 0 && pair.frame.projectile == null && pair.ownerLease == null,
+                    "duplicate or dirty pair");
+        }
+
+        private static byte[] WavePacket(byte[] seed, uint id, int count, uint sequence, int floor, bool end, float x)
+        {
+            int stride = end ? 4 : PlayerShotRecordSize;
+            var packet = new byte[PlayerShotHeaderSize + count * stride];
+            Array.Copy(seed, packet, PlayerShotHeaderSize);
+            packet[4] = end ? MsgPlayerShotEnds : MsgPlayerShots;
+            packet[6] = (byte)count;
+            ProjectileWire.WriteUInt32(packet, 8, sequence);
+            ProjectileWire.WriteUInt32(packet, 12, (uint)floor);
+            ProjectileWire.WriteUInt32(packet, 20, SourceMillisNow());
+            for (int i = 0; i < count; i++)
+            {
+                int at = PlayerShotHeaderSize + i * stride;
+                if (!end)
+                {
+                    Array.Copy(seed, PlayerShotHeaderSize, packet, at, stride);
+                    ProjectileWire.WriteSingle(packet, at + 12, x);
+                }
+                ProjectileWire.WriteUInt32(packet, at, id + (uint)i);
+            }
+            return packet;
+        }
+
+        private static void PoolStress()
+        {
+            var seed = Packet(Client(1));
+            var p = Host();
+            int admitted = 0, cancelled = 0, failuresInjected = 0;
+            uint sequence = 10;
+            for (int wave = 0; wave < 100; wave++)
+            {
+                if (wave > 0 && wave % 10 == 0)
+                {
+                    p.ClearPlayerShotState();
+                    p.hostFloorCounter++;
+                    if (wave % 20 == 0) { p.sessionEpoch++; p.wireSessionId = Guid.NewGuid(); }
+                    var next = Member(3, 13);
+                    next.connectionGeneration = (uint)(wave + 1);
+                    p.peers[next.handle] = p.remotePlayers[3] = next;
+                }
+                Time.unscaledTime += 0.051f;
+                int priorWatches = p.watches;
+                var projectiles = new Projectile[50];
+                for (int i = 0; i < 50; i++) projectiles[i] = p.Capture(i + 1);
+                Require(p.watches - priorWatches == 50 && p.playerShotCaptureRemaining == PlayerShotCaptureBudget - 50,
+                    "capture interval exceeded");
+                uint firstId = (uint)(wave % 10 * 50 + 1);
+                for (int i = 0; i < 50; i += 20)
+                    Relay(p, WavePacket(seed, firstId + (uint)i, Math.Min(20, 50 - i), sequence++, p.hostFloorCounter, false, 2));
+                Require(p.playerShotProduction.Count == 100 && p.playerShotLocalReserved == 50, "partial wave admission");
+                admitted += 100;
+                int tick = 0;
+                bool injected = false, reset = false;
+                p.sendResultForTarget = delegate(PeerHandle h) {
+                    bool end = p.playerShotTargetScratch[0].ending;
+                    if (h.id == 103 && (end ? tick < 30 : tick < 2)) return SendResult.WouldBlock;
+                    return SendResult.Sent;
+                };
+                p.onSend = delegate {
+                    p.AssertProductionBalance(false);
+                    int prior = p.attempts.Count;
+                    p.TickPlayerShotProduction(0f);
+                    Require(prior == p.attempts.Count && p.playerShotWindowScratch.Count <= 256, "recursive send or oversized window");
+                    if (!injected && tick == 0 && wave % 5 == 0)
+                    {
+                        injected = true;
+                        failuresInjected++;
+                        throw new InjectedSendFailure();
+                    }
+                    if (tick == 6 && wave % 20 == 19 && !reset)
+                    {
+                        reset = true;
+                        cancelled += p.playerShotProduction.Count;
+                        p.ClearPlayerShotState();
+                        p.AssertProductionBalance(false);
+                    }
+                };
+                for (; tick < 75 && p.playerShotProduction.Count != 0; tick++)
+                {
+                    Time.unscaledTime += 0.051f;
+                    if (tick == 1)
+                    {
+                        foreach (var projectile in projectiles) projectile.sprite.transform.position = new Vector3(9f, 3, 4);
+                        for (int i = 0; i < 50; i += 20)
+                            Relay(p, WavePacket(seed, firstId + (uint)i, Math.Min(20, 50 - i), sequence++, p.hostFloorCounter, false, 9));
+                    }
+                    p.remotePlayers[2].transportRecoveryPending = tick == 4;
+                    if (tick == 5)
+                    {
+                        foreach (var projectile in projectiles) p.ForgetLocalPlayerShot(projectile);
+                        Relay(p, WavePacket(seed, firstId, 50, sequence++, p.hostFloorCounter, true, 0));
+                    }
+                    p.attempts.Clear();
+                    p.sent.Clear();
+                    int injectedBefore = failuresInjected;
+                    long failuresBefore = p.playerShotProductionSendFailures;
+                    p.TickPlayerShotProduction(0.051f);
+                    p.CheckSendCallbacks();
+                    Require(p.attempts.Count <= 12 && p.playerShotProductionSendFailures - failuresBefore == failuresInjected - injectedBefore,
+                        "datagram budget or unexpected transport failure");
+                    foreach (var transmission in p.attempts)
+                    {
+                        byte[] inner = Inner(transmission.data);
+                        bool end = inner[4] == MsgPlayerShotEnds;
+                        int count = inner[4] == MsgPlayerShots ? inner[6] & 127 : inner[6];
+                        Require(count > 0 && count <= (end ? 240 : 20) && transmission.target.id != 100 + inner[5]
+                            && BitConverter.ToInt32(inner, 12) == p.hostFloorCounter, "wrong recipient, generation or packet size");
+                        if (!end && tick >= 2 && transmission.target.id == 103)
+                            Require(BitConverter.ToSingle(inner, PlayerShotHeaderSize + 12) == 9f, "blocked pose was not replaced");
+                    }
+                    foreach (var e in p.playerShotProduction.Values)
+                        for (int i = 0; i < e.TargetCount; i++)
+                        {
+                            var d = e.GetTarget(i);
+                            if (d.slot != 3) continue;
+                            if (tick < 2) Require(!d.birthSent && d.sentVersion == 0, "blocked birth credited");
+                            if (tick < 30) Require(!d.endSent && d.firstEndAt == 0, "blocked first end started repeat window");
+                        }
+                    if (!reset && tick == 29) Require(p.playerShotProduction.Count == 100, "blocked ends expired");
+                    p.AssertProductionBalance(false);
+                }
+                p.onSend = null;
+                p.sendResultForTarget = null;
+                p.AssertProductionBalance(true);
+            }
+            Require(admitted == 10000 && failuresInjected == 20 && cancelled == 500, "stress coverage changed");
+            Console.WriteLine("POOL_STRESS admitted={0} cancelled={1} drained={2} freeEntries={3} freePairs={4}",
+                admitted, cancelled, admitted - cancelled, p.productionPool.freeProduction.Count, p.productionPool.freeLocalShots.Count);
+        }
+
         public static int Main()
         {
 #if PLAYER_SHOT_RECOVERY1077
@@ -547,6 +745,24 @@ namespace EtgMultiplayer
                 p.attempts.Clear(); p.Step();
                 Require(p.attempts.Count <= 12 && Frames(p.sent) >= 40, "Replays emitted one unbounded packet per shot.");
             });
+            Case("outbound-end-count-uses-all-eight-bits", delegate {
+                foreach (int expected in new int[] { 127, 128, 240 })
+                {
+                    var p = Client(1);
+                    for (int i = 0; i < expected; i++)
+                    {
+                        if (i == PlayerShotCaptureBudget) Time.unscaledTime += 0.051f;
+                        p.ForgetLocalPlayerShot(p.Capture(i + 1));
+                    }
+                    p.Step(PlayerShotReplayWindow + 0.051f);
+                    Require(p.sent.Count == 1 && p.playerShotEndsSent == expected, "Unexpected end batch fanout.");
+                    byte[] data = Inner(p.sent[0].data);
+                    Require(IsCompletePlayerShotPacket(data, true) && data[6] == expected
+                        && data.Length == PlayerShotHeaderSize + 4 * expected, "Invalid end count or length.");
+                    for (int i = 0; i < expected; i++)
+                        Require(BitConverter.ToUInt32(data, PlayerShotHeaderSize + i * 4) == i + 1u, "Wrong outbound end ID.");
+                }
+            });
             Case("blocked-terminal-survives-one-second", delegate {
                 EtgMultiplayerPlugin p = Client(1); Projectile shot = p.Capture(2); p.Step(); uint id = p.localPlayerShots[shot].frame.id;
                 p.sendResult = SendResult.WouldBlock; p.ForgetLocalPlayerShot(shot);
@@ -601,10 +817,28 @@ namespace EtgMultiplayer
                 p.attempts.Clear(); p.onSend = delegate { if (called) return; called = true; p.TickPlayerShots(1); };
                 p.Step(); Require(called && p.attempts.Count <= 12, "Recursive tick obtained a new send budget or corrupted shared scratch.");
             });
+            Case("callback-assertion-surfaces-after-tick", delegate {
+                var p = Client(1);
+                p.Capture(2);
+                p.onSend = delegate { Require(false, "intentional callback assertion"); };
+                bool surfaced = false;
+                try { p.Step(); }
+                catch (InvalidOperationException error)
+                {
+                    if (error.Message != "intentional callback assertion") throw;
+                    surfaced = true;
+                }
+                Require(surfaced && p.playerShotProductionSendFailures == 1 && !p.playerShotProductionActive,
+                    "Callback assertion was swallowed or escaped before cleanup.");
+            });
             Case("callback-send-exception-isolated", delegate {
-                EtgMultiplayerPlugin p = Client(1); p.Capture(2); p.onSend = delegate { throw new InvalidOperationException("fixture SDK failure"); };
-                p.Step(); p.onSend = null; p.sent.Clear(); p.Step();
-                Require(p.sent.Count > 0, "A transport exception stranded the producer.");
+                var p = Client(1);
+                p.Capture(2);
+                p.onSend = delegate { throw new InjectedSendFailure(); };
+                p.Step();
+                Require(p.playerShotProductionSendFailures == 1, "Expected exactly one injected SDK failure.");
+                p.onSend = null; p.sent.Clear(); p.Step();
+                Require(p.sent.Count > 0 && p.playerShotProductionSendFailures == 1, "A transport exception stranded the producer.");
             });
             Case("capture-client-host-admission", delegate {
                 EtgMultiplayerPlugin p = Client(1); p.peers.Remove(p.manualPeer); p.Capture(2); p.Step();
@@ -800,17 +1034,17 @@ namespace EtgMultiplayer
                 var last = p.playerShotProductionTail;
                 Require(first.id < middle.id && middle.id < last.id && middle.orderNext == last, "Capture order changed.");
                 p.playerShotProductionCursor = middle;
-                p.RemovePlayerShotProduction(middle);
+                p.RemovePlayerShotProduction(middle.Ticket);
                 Require(first.orderNext == last && last.orderPrev == first && p.playerShotProductionCursor == last
                     && middle.orderPrev == null && middle.orderNext == null, "Middle removal lost the next scan.");
-                p.RemovePlayerShotProduction(last);
+                p.RemovePlayerShotProduction(last.Ticket);
                 Require(p.playerShotProductionCursor == first && first.orderNext == null && p.playerShotProductionTail == first,
                     "Tail removal did not wrap.");
-                p.RemovePlayerShotProduction(first);
+                p.RemovePlayerShotProduction(first.Ticket);
                 Require(p.playerShotProductionHead == null && p.playerShotProductionTail == null && p.playerShotProductionCursor == null,
                     "Singleton removal left a stale cursor.");
                 p.Capture(4); p.Capture(5);
-                p.RemovePlayerShotProduction(p.playerShotProductionHead);
+                p.RemovePlayerShotProduction(p.playerShotProductionHead.Ticket);
                 Require(p.playerShotProductionHead == p.playerShotProductionTail && p.playerShotProductionHead.orderPrev == null,
                     "Head removal retained a predecessor.");
                 p.ClearPlayerShotProduction();
@@ -904,6 +1138,170 @@ namespace EtgMultiplayer
                 Require(called && p.localPlayerShots.Count == 1 && Ids(p.sent, MsgPlayerShots).Count == 1,
                     "Retired callback cleanup erased replacement work.");
             });
+            Case("pool-transaction-and-same-key-reuse", delegate {
+                var p = Host();
+                var bad = Shot(1);
+                bad.sprite.scale.x = float.PositiveInfinity;
+                p.CaptureLocalPlayerShot(bad);
+                p.AssertProductionBalance(true);
+                var shot = Shot(3);
+                p.onWatch = delegate { throw new InvalidOperationException("rollback"); };
+                p.CaptureLocalPlayerShot(shot);
+                p.AssertProductionBalance(true);
+                p.onWatch = delegate {
+                    p.onWatch = null;
+                    p.ClearPlayerShotState();
+                    p.CaptureLocalPlayerShot(shot);
+                    throw new InvalidOperationException("replacement must survive");
+                };
+                p.CaptureLocalPlayerShot(shot);
+                p.Step();
+                Require(p.localPlayerShots.ContainsKey(shot) && p.playerShotProduction.Count == 1, "recapture lost");
+                p.AssertProductionBalance(false);
+                p.ClearPlayerShotState();
+                p.hostFloorCounter++;
+                p.CaptureLocalPlayerShot(shot);
+                var entry = p.playerShotProductionHead;
+                var pair = entry.local;
+                var frame = pair.frame;
+                var old = entry.Ticket;
+                p.RemovePlayerShotProduction(old);
+                p.RemovePlayerShotProduction(old);
+                p.AssertProductionBalance(true);
+                p.hostFloorCounter++;
+                p.CaptureLocalPlayerShot(shot);
+                Require(p.playerShotProductionHead == entry && entry.local == pair && pair.frame == frame
+                    && entry.key == old.key && entry.lease > old.lease && !old.Matches(p), "floor reuse did not change lease");
+                p.RemovePlayerShotProduction(old);
+                Require(p.localPlayerShots[shot] == pair && p.playerShotProduction.Count == 1, "stale unlink removed replacement");
+                p.nextPlayerShotId = uint.MaxValue;
+                p.ClearPlayerShotState();
+                p.Capture(1);
+                Require(p.nextPlayerShotId == uint.MaxValue, "same namespace reclaimed exhausted ID");
+                p.AssertProductionBalance(true);
+            });
+            Case("pool-deferred-clear-replay-swap-and-pin", delegate {
+                var p = Host();
+                for (int i = 0; i < 132; i++) p.Capture(i + 1);
+                Require(p.playerShotCaptureCandidates.Count == 4, "candidate setup");
+                p.onWatch = delegate { p.onWatch = null; p.ClearPlayerShotState(); };
+                p.Step();
+                p.AssertProductionBalance(true);
+                Projectile a = p.Capture(1), b = p.Capture(2), c = p.Capture(3);
+                p.ForgetLocalPlayerShot(a);
+                p.ForgetLocalPlayerShot(b);
+                p.ForgetLocalPlayerShot(c);
+                var middle = p.playerShotProductionHead.orderNext;
+                var tail = p.playerShotProductionTail;
+                p.RemovePlayerShotProduction(middle.Ticket);
+                Require(tail.replayListIndex == 1 && p.pendingPlayerShotReplays[1] == tail.local
+                    && tail.context.replayEntries[1] == tail, "swap removal misaligned replays");
+                p.pendingPlayerShotReplays.Clear();
+                p.RemovePlayerShotProduction(tail.Ticket);
+                var first = p.playerShotProductionHead;
+                Require(first.replayListIndex == -1 && first.context.replayEntries.Count == 0, "separate list clear left stale index");
+                var held = first.Ticket;
+                first.pins++;
+                p.ClearPlayerShotProduction();
+                Require(p.productionPool.detachedEntries == 1 && p.productionPool.detachedLocals == 1
+                    && first.local != null && !held.Matches(p), "clear recycled a pinned pair");
+                p.productionPool.Unpin(held);
+                p.AssertProductionBalance(true);
+            });
+            Case("pool-floor-change-during-prefab-resolution", delegate {
+                var p = Host();
+                p.Capture(2);
+                var old = p.playerShotProductionHead.Ticket;
+                PickupObjectDatabase.onGet = delegate {
+                    PickupObjectDatabase.onGet = null;
+                    p.ClearPlayerShotState();
+                    p.hostFloorCounter++;
+                    p.Capture(3);
+                };
+                p.Step();
+                Require(!old.Matches(p) && p.playerShotProduction.Count == 1 && p.sent.Count == 0
+                    && p.playerShotProductionHead.modelPending, "lookup credited a new lease");
+                p.AssertProductionBalance(false);
+            });
+            Case("pool-capacity-and-blocked-end-drain", delegate {
+                var p = Host();
+                var seed = Packet(Client(1));
+                var projectiles = new Projectile[1024];
+                for (int i = 0; i < 1024; i++)
+                {
+                    if ((i & 127) == 0) Time.unscaledTime += 0.051f;
+                    projectiles[i] = p.Capture(2);
+                }
+                Require(p.localPlayerShots.Count == 1024 && p.productionPool.freeLocalShots.Count == 0, "local limit");
+                foreach (var projectile in projectiles) p.ForgetLocalPlayerShot(projectile);
+                long drops = p.playerShotProductionCapacityDrops;
+                p.Capture(1);
+                Require(p.playerShotProductionCapacityDrops == drops + 1, "terminal work did not reserve pair");
+                for (uint id = 1; id <= 3072; id += 240)
+                    Relay(p, WavePacket(seed, id, Math.Min(240, 3073 - (int)id), id, p.hostFloorCounter, true, 0));
+                Require(p.playerShotProduction.Count == 4096 && p.productionPool.freeProduction.Count == 0, "mixed capacity");
+                Relay(p, WavePacket(seed, 3073, 1, 3073, p.hostFloorCounter, true, 0));
+                Require(p.playerShotProductionCapacityDrops == drops + 2, "full admission stole a live entry");
+                p.sendResult = SendResult.WouldBlock;
+                for (int i = 0; i < 25; i++) p.Step();
+                Require(p.playerShotProduction.Count == 4096 && p.pendingPlayerShotEnds.Count == 1024,
+                    "unsent end expired before successful dispatch");
+                p.AssertProductionBalance(false);
+                p.sendResult = SendResult.Sent;
+                for (int i = 0; i < 80 && p.playerShotProduction.Count > 0; i++) p.Step();
+                p.AssertProductionBalance(true);
+            });
+            Case("pool-scan-tail-ttl-policy", delegate {
+                var p = Host();
+                var seed = Packet(Client(1));
+                for (uint id = 1; id <= 4095; id += 240)
+                    Relay(p, WavePacket(seed, id, Math.Min(240, 4096 - (int)id), id, p.hostFloorCounter, true, 0));
+                Relay(p, WavePacket(seed, 4096, 1, 4096, p.hostFloorCounter, false, 2));
+                var tail = p.playerShotProductionTail.Ticket;
+                Require(tail.entry.id == 4096 && !tail.entry.ended, "tail setup");
+                p.sendResult = SendResult.WouldBlock;
+                for (int tick = 0; tick < 15; tick++)
+                {
+                    Time.unscaledTime += .051f;
+                    p.TickPlayerShotProduction(.051f);
+                    Require(tail.Matches(p) && p.playerShotProductionCursor.id == (uint)((tick + 1) * 256 + 1), "scan budget");
+                }
+                Time.unscaledTime += .051f;
+                p.TickPlayerShotProduction(.051f);
+                Require(!tail.Matches(p) && p.playerShotProductionExpired == 1, "scan-tail TTL behavior changed");
+                p.ClearPlayerShotProduction();
+                p.AssertProductionBalance(true);
+            });
+            Case("pool-candidate-capture-and-retire-allocations", delegate {
+                var allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+                    typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
+                var p = Host();
+                p.nonRecordingSink = true;
+                var shot = Shot(2);
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    p.nonRecordingPackets = 0;
+                    int prior = p.watches;
+                    long before = allocated();
+                    for (int i = 0; i < 256; i++)
+                    {
+                        Time.unscaledTime += .051f;
+                        p.playerShotCaptureActive = true;
+                        try { p.CaptureLocalPlayerShot(shot); }
+                        finally { p.playerShotCaptureActive = false; }
+                        p.ProcessPlayerShotCaptureCandidates();
+                        p.ForgetLocalPlayerShot(shot);
+                        p.TickPlayerShotProduction(.051f);
+                        p.RemovePlayerShotProduction(p.playerShotProductionHead.Ticket);
+                    }
+                    long delta = allocated() - before;
+                    Require(p.watches - prior == 256 && p.nonRecordingPackets == 768, "capture/replay fanout count");
+                    p.AssertProductionBalance(true);
+                    Console.WriteLine("POOL_CAPTURE pass={0} allocated={1}", pass, delta);
+                    if (pass == 1) Require(delta == 0, "warmed candidate/local lifecycle allocated");
+                }
+            });
+            Case("pool-10000-delayed-production", PoolStress);
             RunPlayerShotProductionAuditTests();
             RunOwnerTransitionTests();
             RunWorldChannelTests();

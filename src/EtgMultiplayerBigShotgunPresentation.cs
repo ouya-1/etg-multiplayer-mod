@@ -38,7 +38,13 @@ namespace EtgMultiplayer
             internal uint Sequence;
             internal int Floor;
             internal byte[] Packet;
-            internal readonly List<PlayerShotProductionTarget> Targets = new List<PlayerShotProductionTarget>();
+            // Routes can be shared, but each visual owns its own delivery receipts.
+            internal readonly List<PlayerShotProductionEntry.Delivery> Targets = new List<PlayerShotProductionEntry.Delivery>();
+
+            internal void AddTarget(PlayerShotProductionTarget recipient)
+            {
+                Targets.Add(new PlayerShotProductionEntry.Delivery { destination = recipient, slot = recipient.slot });
+            }
         }
 
         private readonly Dictionary<Transform, LocalBigShotgunVisual> localBigShotgunVisuals =
@@ -47,9 +53,10 @@ namespace EtgMultiplayer
             new Dictionary<ulong, RemoteBigShotgunVisual>();
         private readonly Dictionary<ulong, BigShotgunVisualSend> bigShotgunVisualSends =
             new Dictionary<ulong, BigShotgunVisualSend>();
+        private readonly List<ulong> bigShotgunSendKeys = new List<ulong>();
+        private bool bigShotgunSending;
         private readonly List<Transform> retiredLocalBigShotgunVisuals = new List<Transform>();
         private readonly List<ulong> retiredRemoteBigShotgunVisuals = new List<ulong>();
-        private readonly List<ulong> retiredBigShotgunVisualSends = new List<ulong>();
         private uint nextBigShotgunVisualId;
         private long bigShotgunInvalidSpriteId;
 
@@ -79,6 +86,7 @@ namespace EtgMultiplayer
 
         private void TickBigShotgunPresentation()
         {
+            if (bigShotgunSending) return;
             bool localOwnerReady = (localBigShotgunVisuals.Count != 0 || bigShotgunVisualSends.Count != 0)
                 && PrepareLocalPlayerShotOwner();
             retiredLocalBigShotgunVisuals.Clear();
@@ -126,59 +134,96 @@ namespace EtgMultiplayer
                 }
             foreach (ulong key in retiredRemoteBigShotgunVisuals) remoteBigShotgunCopies.Remove(key);
             retiredRemoteBigShotgunVisuals.Clear();
-            retiredBigShotgunVisualSends.Clear();
-            foreach (KeyValuePair<ulong, BigShotgunVisualSend> pair in bigShotgunVisualSends)
+            FlushBigShotgunVisualSends(localOwnerReady);
+        }
+
+        private void FlushBigShotgunVisualSends(bool localOwnerReady)
+        {
+            if (bigShotgunSending || bigShotgunVisualSends.Count == 0) return;
+            bigShotgunSending = true;
+            try
             {
-                BigShotgunVisualSend pending = pair.Value;
-                if (pending.Local ? !localOwnerReady || !ReferenceEquals(pending.Owner, localPlayerShotOwner)
-                    : !PlayerShotOwnerCurrent(pending.Owner))
+                // Transport may queue another key, replace a send, or clear the entire session.
+                foreach (ulong key in bigShotgunVisualSends.Keys) bigShotgunSendKeys.Add(key);
+                foreach (ulong key in bigShotgunSendKeys)
                 {
-                    retiredBigShotgunVisualSends.Add(pair.Key);
-                    continue;
-                }
-                bool complete = true;
-                pending.Targets.RemoveAll(target => !PlayerShotTargetIdentityCurrent(target));
-                if (!pending.End && pending.Floor != (IsClient ? myFloor : hostFloorCounter))
-                {
-                    retiredBigShotgunVisualSends.Add(pair.Key);
-                    continue;
-                }
-                if (pending.Local)
-                {
-                    foreach (Peer peer in peers.Values)
+                    BigShotgunVisualSend pending;
+                    if (!bigShotgunVisualSends.TryGetValue(key, out pending)) continue;
+                    if ((pending.Local ? !localOwnerReady || !ReferenceEquals(pending.Owner, localPlayerShotOwner)
+                        : !PlayerShotOwnerCurrent(pending.Owner))
+                        || (!pending.End && pending.Floor != (IsClient ? myFloor : hostFloorCounter)))
                     {
-                        if (IsClient ? !peer.handle.Equals(manualPeer) : peer.assignedSlot <= 0) continue;
-                        if (pending.Targets.Exists(target => ReferenceEquals(target.peer, peer))) continue;
-                        PlayerShotProductionTarget recipient = CapturePlayerShotTarget(peer);
-                        if (PlayerShotTargetIdentityCurrent(recipient)) pending.Targets.Add(recipient);
+                        bigShotgunVisualSends.Remove(key);
+                        continue;
                     }
+                    DispatchBigShotgunVisual(key, pending);
                 }
-                else if (pending.Origin != null)
-                {
-                    foreach (Peer peer in peers.Values)
-                    {
-                        if (ReferenceEquals(peer, pending.Origin) || peer.assignedSlot <= 0) continue;
-                        if (pending.Targets.Exists(target => ReferenceEquals(target.peer, peer))) continue;
-                        PlayerShotProductionTarget recipient = CapturePlayerShotTarget(peer);
-                        if (PlayerShotTargetIdentityCurrent(recipient)) pending.Targets.Add(recipient);
-                    }
-                }
-                foreach (PlayerShotProductionTarget target in pending.Targets)
-                {
-                    if (!PlayerShotTargetIdentityCurrent(target) || target.sentVersion == pending.Sequence) continue;
-                    SendResult result = TrySendTo(pending.Packet, target.handle);
-                    if (result == SendResult.Sent || result == SendResult.BufferConsumed) target.sentVersion = pending.Sequence;
-                    else complete = false;
-                }
-                if ((pending.End || pending.Targets.Count == 0) && complete) retiredBigShotgunVisualSends.Add(pair.Key);
             }
-            foreach (ulong key in retiredBigShotgunVisualSends) bigShotgunVisualSends.Remove(key);
-            retiredBigShotgunVisualSends.Clear();
+            finally
+            {
+                bigShotgunSendKeys.Clear();
+                bigShotgunSending = false;
+            }
+        }
+
+        private bool BigShotgunSendCurrent(ulong key, BigShotgunVisualSend pending, byte[] packet, uint sequence)
+        {
+            BigShotgunVisualSend current;
+            return bigShotgunVisualSends.TryGetValue(key, out current) && ReferenceEquals(current, pending)
+                && ReferenceEquals(current.Packet, packet) && current.Sequence == sequence
+                && (current.Local ? ReferenceEquals(current.Owner, localPlayerShotOwner) : PlayerShotOwnerCurrent(current.Owner));
+        }
+
+        private void DispatchBigShotgunVisual(ulong key, BigShotgunVisualSend pending)
+        {
+            // Only this pre-dispatch phase changes target membership. Reentrant queueing
+            // replaces the payload, not the list beneath an outstanding send.
+            pending.Targets.RemoveAll(target => !PlayerShotTargetIdentityCurrent(target.destination));
+            if (pending.Local || pending.Origin != null)
+            {
+                foreach (Peer peer in peers.Values)
+                {
+                    if (pending.Local && IsClient)
+                    {
+                        if (!peer.handle.Equals(manualPeer)) continue;
+                    }
+                    else if (peer.assignedSlot <= 0 || ReferenceEquals(peer, pending.Origin)) continue;
+                    if (pending.Targets.Exists(target => ReferenceEquals(target.peer, peer))) continue;
+                    PlayerShotProductionTarget recipient = CapturePlayerShotTarget(peer);
+                    if (PlayerShotTargetIdentityCurrent(recipient)) pending.AddTarget(recipient);
+                }
+            }
+
+            byte[] packet = pending.Packet;
+            uint sequence = pending.Sequence;
+            bool ending = pending.End;
+            for (int i = 0; i < pending.Targets.Count; i++)
+            {
+                var delivery = pending.Targets[i];
+                var destination = delivery.destination;
+                if (delivery.sentVersion == sequence || !PlayerShotTargetIdentityCurrent(destination)) continue;
+                SendResult result = TrySendTo(packet, destination.handle);
+                if (!BigShotgunSendCurrent(key, pending, packet, sequence)) return;
+                if (i >= pending.Targets.Count || !ReferenceEquals(pending.Targets[i].destination, destination)) return;
+                if ((result == SendResult.Sent || result == SendResult.BufferConsumed)
+                    && PlayerShotTargetIdentityCurrent(destination))
+                {
+                    delivery.sentVersion = sequence;
+                    pending.Targets[i] = delivery;
+                }
+            }
+            if (!ending && pending.Targets.Count != 0) return;
+            // A later callback may also have invalidated an earlier destination.
+            foreach (var delivery in pending.Targets)
+                if (delivery.sentVersion != sequence || !PlayerShotTargetIdentityCurrent(delivery.destination)) return;
+            if (BigShotgunSendCurrent(key, pending, packet, sequence)) bigShotgunVisualSends.Remove(key);
         }
 
         private void QueueBigShotgunVisual(BigShotgunFrame frame, PlayerShotOwnerLease owner,
             bool local, Peer origin)
         {
+            byte[] packet = EnvelopeCodec.Write(BigShotgunWire.Build(frame, ProtocolRevision), WireProtocol.ScopeFloor,
+                (ushort)owner.floor, owner.epoch, owner.session, owner.binding);
             ulong key = PlayerShotKey(frame.Slot, frame.Id);
             BigShotgunVisualSend pending;
             if (!bigShotgunVisualSends.TryGetValue(key, out pending) || !ReferenceEquals(pending.Owner, owner))
@@ -189,9 +234,7 @@ namespace EtgMultiplayer
             pending.End = frame.End;
             pending.Sequence = frame.Sequence;
             pending.Floor = frame.Floor;
-            pending.Targets.RemoveAll(target => !PlayerShotTargetIdentityCurrent(target));
-            pending.Packet = EnvelopeCodec.Write(BigShotgunWire.Build(frame, ProtocolRevision), WireProtocol.ScopeFloor,
-                (ushort)owner.floor, owner.epoch, owner.session, owner.binding);
+            pending.Packet = packet;
         }
 
         private void HandleBigShotgunVisual(byte[] packet)
@@ -327,7 +370,6 @@ namespace EtgMultiplayer
             bigShotgunVisualSends.Clear();
             retiredLocalBigShotgunVisuals.Clear();
             retiredRemoteBigShotgunVisuals.Clear();
-            retiredBigShotgunVisualSends.Clear();
         }
     }
 }

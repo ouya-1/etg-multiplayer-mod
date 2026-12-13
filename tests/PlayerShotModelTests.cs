@@ -1057,6 +1057,113 @@ namespace EtgMultiplayer
                 Require(Math.Abs(PlayerShotModelNextInterval(nonModel, 130) - 0.05f) < 0.0001f, "ended shot interval must stay 50ms");
             });
 
+            Case("C6-production-pair-model-reset", delegate {
+                var p = Client(1);
+                var projectile = ModelShot(p, 3);
+                p.Step();
+                var entry = p.playerShotProductionHead;
+                var pair = entry.local;
+                var frame = pair.frame;
+                var ticket = entry.Ticket;
+                Require(entry.modelLinear && entry.modelHasSentSnapshot && entry.modelWarmupsLeft == PlayerShotModelWarmupCount,
+                    "initial sample was not anchored");
+                var lastSample = entry.sampleMillis;
+                ulong version = entry.version;
+                p.ForgetLocalPlayerShot(projectile);
+                Require(entry.ended && entry.version == version + 1 && entry.sampleMillis == lastSample
+                    && entry.replayUntil == Time.unscaledTime + PlayerShotReplayWindow && entry.GetTarget(0).nextFrameAt == Time.unscaledTime,
+                    "terminal revision, replay clock or presentation deadline");
+                entry.modelCorrectionVisual = entry.modelCorrectionAngle = entry.modelCorrectionPosition = true;
+                entry.modelPending = entry.modelAllowsBounceReanchor = entry.neutralShell = true;
+                entry.modelWarmupsLeft = entry.modelBounceReanchorCount = entry.modelSentColor = 8;
+                entry.modelLastReanchorAt = entry.modelSentScaleX = entry.modelSentScaleY = entry.modelSentHeight = 7;
+                entry.modelAnchorVx = entry.modelAnchorVy = entry.modelSentAngle = entry.modelLastSentAt = 6;
+                entry.modelSentFlags = 17;
+                entry.modelSentSpriteId = 21;
+                pair.shell = pair.neutralVisual = pair.modelEligible = pair.modelLinear = pair.visualPrimed = true;
+                pair.modelSamples = pair.modelBounceReanchors = pair.appliedColorKey = 4;
+                pair.height = pair.firstSeen = pair.modelLastReanchorTime = 7f;
+                pair.color = new Color32(11, 22, 33, 44);
+                pair.model.Seed(1, 2, 3, 4, 5, 6);
+                frame.sequence = frame.sourceMillis = 123;
+                frame.clockCalibration = frame.silenceFrame = 8;
+                frame.silence = frame.damage = frame.lastPacket = frame.createdAt = frame.receivedAt = 9f;
+                p.RemovePlayerShotProduction(ticket);
+                Require(entry.lease == 0 && entry.modelSentVersion == 0 && !entry.modelHasSentSnapshot && !entry.modelPending
+                    && !entry.modelLinear && !entry.model.valid && !entry.modelCorrectionVisual && !entry.modelCorrectionAngle
+                    && !entry.modelCorrectionPosition && !entry.modelAllowsBounceReanchor && !entry.neutralShell
+                    && entry.modelAnchorVx == 0 && entry.modelAnchorVy == 0 && entry.modelLastSentAt == 0
+                    && entry.modelSentAngle == 0 && entry.modelSentFlags == 0 && entry.modelSentSpriteId == 0
+                    && entry.modelSentScaleX == 0 && entry.modelSentScaleY == 0 && entry.modelSentHeight == 0 && entry.modelSentColor == 0
+                    && entry.modelWarmupsLeft == 0 && entry.modelBounceReanchorCount == 0 && entry.modelLastReanchorAt == 0
+                    && entry.replayListIndex == -1 && entry.TargetCount == 0 && entry.sendDecision == default(PlayerShotSendDecision),
+                    "model or delivery state survived return");
+                Require(pair.frame == frame && frame.id == 0 && frame.sequence == 0 && frame.sourceMillis == 0
+                    && frame.scale.x == 1 && frame.scale.y == 1 && frame.clockCalibration == 0 && frame.silenceFrame == -1
+                    && frame.silence == 0 && frame.damage == 0 && frame.lastPacket == 0 && frame.receivedAt == 0 && frame.createdAt == 0
+                    && frame.flags == 0 && frame.template == 0 && frame.spriteId == 0 && frame.projectile == null
+                    && pair.productionLease == 0 && pair.ownerLease == null && !pair.shell && !pair.neutralVisual && !pair.visualPrimed
+                    && pair.mesh == null && pair.visual == null && pair.height == 0 && pair.color.a == 0 && pair.replayUntil == 0
+                    && pair.modelSamples == 0 && !pair.model.valid && pair.modelBounceReanchors == 0 && pair.appliedColorKey == 0,
+                    "nonvisual pair retained state");
+                p.Capture(4);
+                Require(entry == p.playerShotProductionHead && entry.local == pair && pair.frame == frame
+                    && entry.lease > ticket.lease && entry.modelPending && !entry.GetTarget(0).birthSent, "first sample inherited model");
+                p.Step();
+                Require(!entry.modelPending && !entry.modelLinear && !entry.modelHasSentSnapshot, "zero-speed pair retained model");
+                p.RemovePlayerShotProduction(entry.Ticket);
+                ModelShot(p, 6);
+                p.Step();
+                Require(entry.modelLinear && entry.modelHasSentSnapshot && entry.modelWarmupsLeft == PlayerShotModelWarmupCount
+                    && entry.modelSentVersion == entry.version && p.playerShotModelCreated == 2, "nonmodel to model reused stale snapshot");
+            });
+            Case("C6-model-send-reentry-no-stale-credit", delegate {
+                var p = Host();
+                ModelShot(p, 3);
+                var old = p.playerShotProductionHead.Ticket;
+                int pinned = 0;
+                p.onSend = delegate {
+                    p.onSend = null;
+                    p.ClearPlayerShotState();
+                    pinned = p.productionPool.detachedEntries;
+                    p.hostFloorCounter++;
+                    ModelShot(p, 5);
+                };
+                p.Step();
+                var current = p.playerShotProductionHead;
+                Require(pinned == 1 && old.entry.pins == 0 && current != old.entry && current.modelPending
+                    && !current.modelHasSentSnapshot && current.GetTarget(0).sentVersion == 0 && p.playerShotModelFramesSent == 0
+                    && p.playerShotModelCreated == 0 && p.playerShotModelBytesSent == 0 && p.playerShotFramesSent == 1,
+                    "physical send credited a stale model or replacement");
+                p.Step();
+                Require(current.modelHasSentSnapshot && p.playerShotModelCreated == 1 && p.playerShotModelBytesSent > 0,
+                    "fresh first sample not credited");
+            });
+            Case("C6-terminal-between-packed-recipients", delegate {
+                var p = Host();
+                var one = ModelShot(p, 1);
+                ModelShot(p, 2);
+                var e = p.playerShotProductionHead;
+                uint id = e.id;
+                p.onSend = delegate { p.onSend = null; p.ForgetLocalPlayerShot(one); };
+                p.Step();
+                bool fresh = false;
+                for (int i = 1; i < p.sent.Count; i++)
+                {
+                    byte[] inner = Inner(p.sent[i].data);
+                    if (inner[4] != MsgPlayerShots) continue;
+                    for (int j = 0; j < (inner[6] & 127); j++)
+                    {
+                        int at = PlayerShotHeaderSize + j * PlayerShotRecordSize;
+                        if (BitConverter.ToUInt32(inner, at) != id) continue;
+                        Require((inner[at + 9] & PlayerShotTerminalReplay) != 0, "pre-terminal bytes reused after callback");
+                        fresh = true;
+                    }
+                }
+                Require(fresh && !e.modelHasSentSnapshot && p.playerShotModelCreated == 1,
+                    "terminal model inherited first dispatch credit");
+            });
+
             Case("C6-teammate-shot-pool-and-dirty-gating", delegate {
                 EtgMultiplayerPlugin sender = Client(1);
                 EtgMultiplayerPlugin receiver = Client(2);
