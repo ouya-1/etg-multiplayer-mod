@@ -38,6 +38,7 @@ namespace EtgMultiplayer
         }
 
         private readonly Dictionary<uint, GhostShot> ghostShots = new Dictionary<uint, GhostShot>();
+        private readonly Dictionary<uint, uint> clientEndedGhostShotSeq = new Dictionary<uint, uint>();
         private readonly Dictionary<SpeculativeRigidbody, GhostShot> ghostShotBodies = new Dictionary<SpeculativeRigidbody, GhostShot>();
         private readonly Dictionary<int, GhostShotEmitter> ghostShotEmitters = new Dictionary<int, GhostShotEmitter>();
         private readonly List<GhostShot> scratchGhostShots = new List<GhostShot>();
@@ -92,13 +93,13 @@ namespace EtgMultiplayer
                 }
                 shot.sprite.UpdateZDepth();
             }
+            scratchGhostShots.Clear();
             PlayerController player = manager.PrimaryPlayer;
+            BraveInput input;
             if (player != null && localDowned && player.IsGhost && player.AcceptingNonMotionInput && LocalVitalsReady()
                 && !manager.IsPaused && !CheckpointLocalBlocked && Time.timeScale > 0f
-                && !BackgroundInputGuardActive())
+                && !BackgroundInputGuardActive() && TryGetBraveInput(player, out input))
             {
-                BraveInput input;
-                if (!TryGetBraveInput(player, out input)) return;
                 if (input.GetButtonUp(GungeonActions.GungeonActionType.Shoot))
                     input.ConsumeButtonUp(GungeonActions.GungeonActionType.Shoot);
                 if (player.SuppressThisClick)
@@ -108,7 +109,7 @@ namespace EtgMultiplayer
                     if (input.ActiveActions != null && !input.ActiveActions.ShootAction.IsPressed)
                         player.SuppressThisClick = false;
                 }
-                else if (ghostShotTime >= nextLocalGhostShotAt
+                else if (localVitals.deaths > 0 && ghostShotTime >= nextLocalGhostShotAt
                     && (input.GetButtonDown(GungeonActions.GungeonActionType.Shoot)
                         || input.GetButton(GungeonActions.GungeonActionType.Shoot)))
                 {
@@ -300,6 +301,7 @@ namespace EtgMultiplayer
         {
             uint sequence = BitConverter.ToUInt32(packet, 8);
             if (sequence != receivedGhostShotSequence && !SourceTickCodec.IsNewer(sequence, receivedGhostShotSequence)) return;
+            if (sequence != receivedGhostShotSequence) clientEndedGhostShotSeq.Clear();
             receivedGhostShotSequence = sequence;
             int count = BitConverter.ToUInt16(packet, 6);
             for (int index = 0; index < count; index++)
@@ -308,6 +310,9 @@ namespace EtgMultiplayer
                 GhostShot shot;
                 if (!ghostShots.TryGetValue(frame.Id, out shot))
                 {
+                    uint endedSeq;
+                    if (clientEndedGhostShotSeq.TryGetValue(frame.Id, out endedSeq)
+                        && !SourceTickCodec.IsNewer(sequence, endedSeq)) continue;
                     CoopLife life;
                     if (!coopLives.TryGetValue(frame.Slot, out life) || !life.downed || life.deaths != frame.Episode) continue;
                     shot = new GhostShot { frame = frame, identity = life.identity, floor = myFloor };
@@ -326,7 +331,12 @@ namespace EtgMultiplayer
         {
             GhostShotTerminal terminal = GhostShotWire.ReadEnd(packet);
             if (SourceTickCodec.IsNewer(terminal.SampleSequence, receivedGhostShotSequence))
+            {
+                clientEndedGhostShotSeq.Clear();
                 receivedGhostShotSequence = terminal.SampleSequence;
+            }
+            if (IsClient && terminal.SampleSequence == receivedGhostShotSequence)
+                clientEndedGhostShotSeq[terminal.Id] = terminal.SampleSequence;
             GhostShot shot;
             if (!ghostShots.TryGetValue(terminal.Id, out shot)) return;
             shot.frame.X = terminal.X;
@@ -349,6 +359,7 @@ namespace EtgMultiplayer
             }
             UnityEngine.Object.Destroy(shot.material);
             ghostShots.Remove(shot.frame.Id);
+            if (IsClient) clientEndedGhostShotSeq[shot.frame.Id] = receivedGhostShotSequence;
             if (hosting && !IsClient && sessionStarted)
                 BroadcastWorldPacket(GhostShotWire.BuildEnd(ProtocolRevision, new GhostShotTerminal {
                     SampleSequence = ++ghostShotSampleSequence, Id = shot.frame.Id, Outcome = outcome,
@@ -365,10 +376,15 @@ namespace EtgMultiplayer
             for (int i = 0; i < scratchGhostShotClear.Count; i++)
                 if (slot < 0 || scratchGhostShotClear[i].frame.Slot == slot) EndGhostShot(scratchGhostShotClear[i], GhostShotWire.Cleared);
             scratchGhostShotClear.Clear();
-            if (slot < 0) ghostShotEmitters.Clear();
+            if (slot < 0)
+            {
+                ghostShotEmitters.Clear();
+                scratchGhostShots.Clear();
+                clientEndedGhostShotSeq.Clear();
+            }
             else ghostShotEmitters.Remove(slot);
-            nextLocalGhostShotAt = 0f;
-            ghostShotSendTimer = 0f;
+            if (slot < 0 || slot == (IsClient ? mySlot : 0)) nextLocalGhostShotAt = 0f;
+            if (slot < 0 || ghostShots.Count == 0) ghostShotSendTimer = 0f;
         }
     }
 }
