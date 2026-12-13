@@ -16,7 +16,16 @@ namespace EtgMultiplayer
         private static readonly FieldInfo PlayerReflectsField =
             AccessTools.Field(typeof(AgunimReflectProjectile), "m_playerReflects");
 
-        private static readonly Dictionary<int, uint> CachedConfigHashes = new Dictionary<int, uint>(16);
+        // Unity can recycle instance IDs. A hit must belong to this exact component,
+        // without keeping retired components alive for the lifetime of the cache.
+        private struct ConfigHashEntry
+        {
+            internal WeakReference Component;
+            internal uint Hash;
+        }
+
+        private static readonly Dictionary<int, ConfigHashEntry> CachedConfigHashes =
+            new Dictionary<int, ConfigHashEntry>(16);
 
         internal static bool SuppressPredictedFeedback;
         internal static bool SuppressPredictedAudio;
@@ -97,10 +106,11 @@ namespace EtgMultiplayer
         {
             hash = 0u;
             int instanceId = component.GetInstanceID();
-            uint cached;
-            if (CachedConfigHashes.TryGetValue(instanceId, out cached))
+            ConfigHashEntry cached;
+            if (CachedConfigHashes.TryGetValue(instanceId, out cached)
+                && ReferenceEquals(cached.Component.Target, component))
             {
-                hash = cached;
+                hash = cached.Hash;
                 return true;
             }
             if (component.NumBounces == null) return false;
@@ -114,7 +124,9 @@ namespace EtgMultiplayer
             if (!HashFloatArray(ref h, component.BossReflectFriction)) return false;
             hash = h == 0u ? 1u : h;
             if (CachedConfigHashes.Count >= 64) CachedConfigHashes.Clear();
-            CachedConfigHashes[instanceId] = hash;
+            CachedConfigHashes[instanceId] = new ConfigHashEntry {
+                Component = new WeakReference(component), Hash = hash
+            };
             return true;
         }
 
