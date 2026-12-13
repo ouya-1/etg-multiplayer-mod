@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-14 v0.402.0正式发行
+
+- 覆盖自 `v0.401.0` 以来合入的全部 **11 项实机联机核心修复与大规模团战流畅度/内存优化**（`WD-G1` / `WF-4` / `WF-5` / `WF-6` 及 `#2360`～`#2366`）。兼容代升级至 **402 / wire255**（不再与 `v0.401.x` 互通），tag `v0.402.0` 固定 `31a7f1480056b11518e70306712b75b04555be59`。[发布说明（大白话版）](RELEASE-v0.402.0.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `7,613,440` B，SHA256 `9F8222DBE9CA6B364F49E0327CE8CA70B49213A04B53FA99AEE9EB04614DCB13`）；`check_harmony_contracts`（390 组补丁 / 17,205 成员引用 0 错 0 警告）、`test_protocol_revision_sync`（9/9）、`test_version_badge`（42/42）与全套专项离线回归均通过（`未部署、实机未验、未用 WINDOW，N/T 不适用`）；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=74` 上传 asset 194（`EtG-Multiplayer-v0.402.0.zip`，`3,291,204` B，SHA256 `DAC143766B45EACA56A693714AC63FCCBC55B56E318FB803BD73F156EA222788`）、asset 195（`EtG-Multiplayer-v0.402.0-full-20261214.zip`，`3,886,978` B，SHA256 `EAC3EEB5C68AD9BA94170AC9EC540E95F5E00747193D46D6D095335613803DB2`）与 asset 196（`ouya_1-EtgMultiplayerMod-0.402.0.zip`，`3,403,833` B，SHA256 `A840E465A6832A37C2A09EF967B6555F2D2A5A6BDD4023526DBBAD6A16413351`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=480595156`，脱敏提交 `ccb7dc92`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.402.0`（`is_active=true`）。
+
 ## 2026-12-13 v0.401.0正式发行
 
 - 覆盖自 `v0.398.0` 以来合入的全部 **27 项实机体验修复、同步能力补齐与大规模团战 GC/带宽优化**（含 `#2359` 老鼠拳赛掉坑奖励/枪龙龙头镜头/休眠传送点、全 Boss 镜头焦点镜像、飞刀护盾与 539 号尸体弹幕、弱网音频 SACK、姿态/命中/残影批处理、直线光束 80B 模型、全仓 4 波封包零分配与 Wave F-1/F-2/F-3 主机热点 0 B 改造）。兼容代升级至 **401 / wire255**（不再与 `v0.398.x` 互通），tag `v0.401.0` 固定 `f1250307b8bcae5e040e2dff21e7edf661438b4c`。[发布说明（大白话版）](RELEASE-v0.401.0.md)。
