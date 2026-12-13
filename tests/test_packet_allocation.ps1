@@ -57,7 +57,7 @@ try {
             'playerStateSendSeq', 'playerStateSourceTick', 'poseTx')
         Read-Members 'EtgMultiplayerWeapons.cs' 'EtgMultiplayerPlugin' @('WeaponSecondaryBlockSize', 'WeaponFooterSize')
         Read-Members 'EtgMultiplayerHollowPresentation.cs' 'EtgMultiplayerPlugin' @('DeathPresentationSize')
-        Read-Members 'EtgMultiplayerSession.cs' 'EtgMultiplayerPlugin' @('PayloadHash')
+        Read-Members 'EtgMultiplayerSession.cs' 'EtgMultiplayerPlugin' @('SessionWireBits', 'PayloadHash')
     )
     $modRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
         [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerMod.cs'))).GetRoot()

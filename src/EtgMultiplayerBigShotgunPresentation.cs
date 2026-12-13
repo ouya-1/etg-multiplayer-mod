@@ -23,7 +23,7 @@ namespace EtgMultiplayer
             internal PlayerShotProductionTarget Origin;
             internal uint Sequence;
             internal int Floor;
-            internal bool End;
+            internal float LastReceivedAt;
             internal GameObject Root;
             internal tk2dSprite Sprite;
             internal Material Palette;
@@ -51,6 +51,12 @@ namespace EtgMultiplayer
             new Dictionary<Transform, LocalBigShotgunVisual>();
         private readonly Dictionary<ulong, RemoteBigShotgunVisual> remoteBigShotgunCopies =
             new Dictionary<ulong, RemoteBigShotgunVisual>();
+        private const float BigShotgunSilenceSeconds = 0.75f;
+        private const int BigShotgunTombstoneLimit = 512;
+        private readonly Dictionary<ulong, PlayerShotOwnerLease> bigShotgunTombstones =
+            new Dictionary<ulong, PlayerShotOwnerLease>();
+        private readonly Queue<KeyValuePair<ulong, PlayerShotOwnerLease>> bigShotgunTombstoneOrder =
+            new Queue<KeyValuePair<ulong, PlayerShotOwnerLease>>();
         private readonly Dictionary<ulong, BigShotgunVisualSend> bigShotgunVisualSends =
             new Dictionary<ulong, BigShotgunVisualSend>();
         private readonly List<ulong> bigShotgunSendKeys = new List<ulong>();
@@ -125,16 +131,48 @@ namespace EtgMultiplayer
             }
             foreach (Transform copy in retiredLocalBigShotgunVisuals) localBigShotgunVisuals.Remove(copy);
             retiredLocalBigShotgunVisuals.Clear();
-            retiredRemoteBigShotgunVisuals.Clear();
-            foreach (KeyValuePair<ulong, RemoteBigShotgunVisual> pair in remoteBigShotgunCopies)
-                if (!PlayerShotOwnerCurrent(pair.Value.Owner))
-                {
-                    DestroyBigShotgunVisual(pair.Value);
-                    retiredRemoteBigShotgunVisuals.Add(pair.Key);
-                }
-            foreach (ulong key in retiredRemoteBigShotgunVisuals) remoteBigShotgunCopies.Remove(key);
-            retiredRemoteBigShotgunVisuals.Clear();
+            ExpireRemoteBigShotgunCopies(Time.unscaledTime);
             FlushBigShotgunVisualSends(localOwnerReady);
+        }
+
+        private void ExpireRemoteBigShotgunCopies(float now)
+        {
+            foreach (KeyValuePair<ulong, RemoteBigShotgunVisual> pair in remoteBigShotgunCopies)
+                if (!PlayerShotOwnerCurrent(pair.Value.Owner)
+                    || now - pair.Value.LastReceivedAt > BigShotgunSilenceSeconds)
+                    retiredRemoteBigShotgunVisuals.Add(pair.Key);
+            foreach (ulong key in retiredRemoteBigShotgunVisuals)
+            {
+                RemoteBigShotgunVisual remote = remoteBigShotgunCopies[key];
+                RetireBigShotgunCopy(key, remote, remote.Owner);
+            }
+            retiredRemoteBigShotgunVisuals.Clear();
+        }
+
+        private void RetireBigShotgunCopy(ulong key, RemoteBigShotgunVisual remote, PlayerShotOwnerLease owner,
+            bool rememberEnd = true)
+        {
+            if (remote != null)
+            {
+                DestroyBigShotgunVisual(remote);
+                remoteBigShotgunCopies.Remove(key);
+            }
+            // A relay must not keep retrying the last live pose after its copy expired.
+            BigShotgunVisualSend pending;
+            if (bigShotgunVisualSends.TryGetValue(key, out pending) && !pending.Local
+                && ReferenceEquals(pending.Owner, owner)) bigShotgunVisualSends.Remove(key);
+            if (!rememberEnd) return;
+
+            // End-before-birth and silence both retire the id for this owner lease only.
+            if (bigShotgunTombstoneOrder.Count == BigShotgunTombstoneLimit)
+            {
+                var oldest = bigShotgunTombstoneOrder.Dequeue();
+                PlayerShotOwnerLease current;
+                if (bigShotgunTombstones.TryGetValue(oldest.Key, out current) && ReferenceEquals(current, oldest.Value))
+                    bigShotgunTombstones.Remove(oldest.Key);
+            }
+            bigShotgunTombstones[key] = owner;
+            bigShotgunTombstoneOrder.Enqueue(new KeyValuePair<ulong, PlayerShotOwnerLease>(key, owner));
         }
 
         private void FlushBigShotgunVisualSends(bool localOwnerReady)
@@ -268,31 +306,36 @@ namespace EtgMultiplayer
             PlayerShotProductionTarget origin)
         {
             ulong key = PlayerShotKey(frame.Slot, frame.Id);
+            PlayerShotOwnerLease ended;
+            if (bigShotgunTombstones.TryGetValue(key, out ended) && ReferenceEquals(ended, lease)) return false;
+            float now = Time.unscaledTime;
             RemoteBigShotgunVisual remote;
-            if (remoteBigShotgunCopies.TryGetValue(key, out remote)
-                && (!ReferenceEquals(remote.Owner, lease) || !ReferenceEquals(remote.Origin.peer, origin.peer)
-                    || remote.Floor != frame.Floor))
+            if (remoteBigShotgunCopies.TryGetValue(key, out remote))
             {
-                DestroyBigShotgunVisual(remote);
-                remoteBigShotgunCopies.Remove(key);
-                remote = null;
-                BigShotgunVisualSend pending;
-                if (bigShotgunVisualSends.TryGetValue(key, out pending) && ReferenceEquals(pending.Owner, lease))
-                    bigShotgunVisualSends.Remove(key);
+                if (!ReferenceEquals(remote.Owner, lease) || !ReferenceEquals(remote.Origin.peer, origin.peer)
+                    || remote.Floor != frame.Floor)
+                {
+                    // A replacement route is not a terminal packet for the incoming lease.
+                    RetireBigShotgunCopy(key, remote, remote.Owner, false);
+                    remote = null;
+                }
+                else if (now - remote.LastReceivedAt > BigShotgunSilenceSeconds)
+                {
+                    // Receive can run before the expiry tick. Do not refresh a silent copy.
+                    RetireBigShotgunCopy(key, remote, lease);
+                    return false;
+                }
+                else if (unchecked((int)(frame.Sequence - remote.Sequence)) <= 0) return false;
             }
-            if (remote != null && (remote.End || unchecked((int)(frame.Sequence - remote.Sequence)) <= 0)) return false;
+            if (frame.End)
+            {
+                RetireBigShotgunCopy(key, remote, lease);
+                return true;
+            }
             if (remote == null)
             {
                 remote = new RemoteBigShotgunVisual { Owner = lease, Origin = origin, Enemy = frame.Enemy.ToString("N") };
                 remoteBigShotgunCopies.Add(key, remote);
-            }
-            if (frame.End)
-            {
-                remote.Sequence = frame.Sequence;
-                remote.Floor = frame.Floor;
-                remote.End = true;
-                DestroyBigShotgunVisual(remote);
-                return true;
             }
             if (remote.Root == null)
             {
@@ -345,6 +388,7 @@ namespace EtgMultiplayer
             remote.Sprite.transform.localPosition = new Vector3(frame.OffsetX, frame.OffsetY, frame.OffsetZ);
             remote.Sprite.HeightOffGround = frame.Height;
             remote.Sprite.gameObject.layer = frame.Layer;
+            remote.LastReceivedAt = now;
             return true;
         }
 
@@ -367,6 +411,8 @@ namespace EtgMultiplayer
             localBigShotgunVisuals.Clear();
             foreach (RemoteBigShotgunVisual remote in remoteBigShotgunCopies.Values) DestroyBigShotgunVisual(remote);
             remoteBigShotgunCopies.Clear();
+            bigShotgunTombstones.Clear();
+            bigShotgunTombstoneOrder.Clear();
             bigShotgunVisualSends.Clear();
             retiredLocalBigShotgunVisuals.Clear();
             retiredRemoteBigShotgunVisuals.Clear();
