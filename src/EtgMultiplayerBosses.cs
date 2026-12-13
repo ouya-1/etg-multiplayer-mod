@@ -942,7 +942,11 @@ namespace EtgMultiplayer
         {
             bool gateOpen = sessionStarted && CanCreateEnemyDummies();
             // The intro rescue debounce must not extend a combat focus into a load.
-            if (!gateOpen || !IsClient) ClearDragunHeadFocus();
+            if (!gateOpen || !IsClient)
+            {
+                ClearDragunHeadFocus();
+                clientBossFocus.Clear();
+            }
             if (!gateOpen)
             {
                 // 解除必须先于早退：`BeginClientBossIntro` 注册了 0 倍时间缩放
@@ -1007,7 +1011,7 @@ namespace EtgMultiplayer
                 return;
             }
             GameManager gm = GameManager.Instance;
-            if (gm == null) { ClearDragunHeadFocus(); return; }
+            if (gm == null) { ClearDragunHeadFocus(); clientBossFocus.Clear(); return; }
             PlayerController player = gm.PrimaryPlayer;
             // 性能（v4 F.233）：客户端每帧都走这里；原来每帧 new 一个 List/StringBuilder/HashSet，
             // 外加末尾 `new List<int>(bossIntroSprites.Keys)` ⇒ 每帧 4 次托管分配（与有没有 Boss 无关）。
@@ -1183,6 +1187,7 @@ namespace EtgMultiplayer
                 PumpGullIntroVoices();
             }
             TickBossCombatViewLease(gm);
+            TickClientBossFocus(gm);
             TickClientDragunSpotlight(gm);
         }
 
@@ -2340,6 +2345,7 @@ namespace EtgMultiplayer
         private void ClearBossState()
         {
             ClearDragunHeadFocus();
+            clientBossFocus.Clear();
             ClearSilentBossIntros();
             ClearHostBossState();
             ResetTerminalCoordination();
@@ -2445,6 +2451,159 @@ namespace EtgMultiplayer
             foreach (BossFrame candidate in bossFrames.Values)
                 if (candidate.room == room.area.basePosition && (candidate.flags & 2) != 0) return true;
             return false;
+        }
+
+        // The client skips GenericIntroDoer.TriggerSequence. Keep just the native
+        // combat anchors; the existing camera leases still own zoom and tracking.
+        // One set per exact camera/room, including shared points in multi-boss rooms.
+        private sealed class ClientBossFocusSet
+        {
+            private sealed class Entry
+            {
+                public GameObject point;
+                public GenericIntroDoer offsetOwner; // Only room offsets are ours to destroy.
+                public bool wanted;
+            }
+
+            private readonly List<Entry> entries = new List<Entry>(3);
+            private CameraController camera;
+            private RoomHandler room;
+            private bool checkedRoomIntro;
+            private GenericIntroDoer roomIntro;
+
+            public void Begin(CameraController owner, RoomHandler current)
+            {
+                if (!ReferenceEquals(camera, owner) || room != current) Clear();
+                camera = owner;
+                room = current;
+                foreach (Entry entry in entries) entry.wanted = false;
+            }
+
+            public void Keep(GameObject point)
+            {
+                if (point == null) return;
+                foreach (Entry entry in entries)
+                    if (entry.point == point) { entry.wanted = true; return; }
+                camera.AddFocusPoint(point);
+                entries.Add(new Entry { point = point, wanted = true });
+            }
+
+            public void KeepGeneric(GenericIntroDoer intro)
+            {
+                // Room-owned intros can serve several replicas. Resolve once per room,
+                // not once per actor per tick; never run the native intro.
+                if (intro == null && room.hierarchyParent != null)
+                {
+                    if (!checkedRoomIntro)
+                    {
+                        roomIntro = FindRoomBossPresentationIntro(room);
+                        checkedRoomIntro = true;
+                    }
+                    intro = roomIntro;
+                }
+                if (intro == null) return;
+                Keep(intro.cameraFocus);
+                if (intro.roomPositionCameraFocus == Vector2.zero) return;
+
+                // GenericIntroDoer.ModifyCamera uses world XY, z=0, then parents.
+                Vector3 position = room.area.basePosition.ToVector2() + intro.roomPositionCameraFocus;
+                foreach (Entry entry in entries)
+                    if (entry.offsetOwner == intro && entry.point != null)
+                    {
+                        entry.point.transform.position = position;
+                        entry.wanted = true;
+                        return;
+                    }
+                GameObject proxy = new GameObject("EtgmBossRoomFocus");
+                proxy.transform.position = position;
+                if (room.hierarchyParent != null) proxy.transform.parent = room.hierarchyParent;
+                camera.AddFocusPoint(proxy);
+                entries.Add(new Entry { point = proxy, offsetOwner = intro, wanted = true });
+            }
+
+            public void Prune(bool all)
+            {
+                for (int i = entries.Count - 1; i >= 0; i--)
+                {
+                    Entry entry = entries[i];
+                    if (!all && entry.wanted) continue;
+                    // Remove the managed list entry even for Unity's destroyed-object null.
+                    camera.RemoveFocusPoint(entry.point);
+                    if (!ReferenceEquals(entry.offsetOwner, null) && entry.point != null)
+                        UnityEngine.Object.Destroy(entry.point);
+                    entries.RemoveAt(i);
+                }
+            }
+
+            public void Clear()
+            {
+                Prune(true);
+                camera = null;
+                room = null;
+                checkedRoomIntro = false;
+                roomIntro = null;
+            }
+        }
+
+        private readonly ClientBossFocusSet clientBossFocus = new ClientBossFocusSet();
+
+        private bool CanUseClientBossFocus(GameManager gm, RoomHandler room)
+        {
+            float age = Time.unscaledTime - bossReceivedAt;
+            if (!IsClient || !sessionStarted || mySlot <= 0 || sinceLastRx >= PeerTimeout || applicationQuitting
+                || gm == null || gm.IsLoadingLevel || gm.IsPaused || GameManager.IsReturningToBreach
+                || room == null || room.area == null || bossFrames.Count == 0 || age < 0f || age > 3f
+                || gm.MainCameraController == null || gm.MainCameraController.ManualControl
+                || bossHostManualCamera || bossCameraLeaseApplied || clientBossIntro || GameManager.IsBossIntro
+                || bossDeathView != null || settlementPending || settlementFinalized
+                || minigameAuthority.IsActive || IsParallelPunchoutActive() || IsSequentialPastTransitionLocked()
+                || CoopPastDuelOwnsCamera() || !CanCreateEnemyDummies()) return false;
+
+            // Unlike the Dragun lease, PastScene and RatMech can own live combat.
+            if (pastSceneActive) return !clientMechCameraApplied && CanFocusPastSceneBoss();
+            if (clientMechCameraApplied) return CanFocusRatMech(room);
+            // A remote player can wake a boss without changing the host's zoom/lock.
+            return activeZoomLeases == 0 || activeZoomLeases == ZoomLeaseBossCombat;
+        }
+
+        private void TickClientBossFocus(GameManager gm)
+        {
+            RoomHandler room = gm != null && gm.PrimaryPlayer != null ? gm.PrimaryPlayer.CurrentRoom : null;
+            if (!CanUseClientBossFocus(gm, room)) { clientBossFocus.Clear(); return; }
+
+            clientBossFocus.Begin(gm.MainCameraController, room);
+            foreach (BossFrame frame in bossFrames.Values)
+            {
+                // Bit 1 is the active health bar (including remote combat); bit 0 is intro.
+                // Replica ParentRoom can be null, so use the verified frame's room and floor.
+                EnemyState state;
+                if (frame.room != room.area.basePosition || (frame.flags & 3) != 2 || frame.health <= 0f
+                    || IsEnemyTombstoned(frame.id) || bossChildrenRetirements.ContainsKey(frame.id)
+                    || !enemyStates.TryGetValue(frame.id, out state) || state.floor != myFloor
+                    || state.clientTerminal || state.deathObserved) continue;
+                AIActor actor = state.actor;
+                if (actor == null || !actor.gameObject.activeInHierarchy || actor.healthHaver == null
+                    || actor.healthHaver.IsDead || (actor.ParentRoom != null && actor.ParentRoom != room)) continue;
+
+                // Already owned by child-pose replay or TickClientBossArenaPlay.
+                if (actor.GetComponent<DraGunController>() != null || actor.GetComponent<DraGunIntroDoer>() != null
+                    || actor.GetComponent<AdvancedDraGunIntroDoer>() != null || actor.GetComponent<AgunimIntroDoer>() != null)
+                    continue;
+
+                MetalGearRatIntroDoer mech = actor.GetComponent<MetalGearRatIntroDoer>();
+                if (mech != null)
+                {
+                    if (!clientMechCameraApplied) continue; // Never revive it under the ordinary combat lease.
+                    // MoveBehavior animates "camera point", but only the serialized
+                    // head is registered by ModifyCamera. Do not guess or move a child.
+                    clientBossFocus.Keep(mech.head);
+                }
+                else if (clientMechCameraApplied) continue;
+                MegalichIntroDoer lich = actor.GetComponent<MegalichIntroDoer>();
+                if (lich != null) clientBossFocus.Keep(lich.head);
+                clientBossFocus.KeepGeneric(actor.GetComponent<GenericIntroDoer>());
+            }
+            clientBossFocus.Prune(false);
         }
 
         // #2359 F2: the client freezes the gameplay head. Only an accepted child

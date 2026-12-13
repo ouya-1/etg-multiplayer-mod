@@ -2185,6 +2185,16 @@ namespace EtgMultiplayer
             tunnel.enabled = frame.Visible;
         }
 
+        private bool CanFocusPastSceneBoss()
+        {
+            // The view packet can be newer than the manual/input flags applied in LateUpdate.
+            return pastSceneViewAcquired && activeZoomLeases == ZoomLeasePastScene && !pastSceneLocked
+                && (pastSceneViewFlags & PastSceneWire.ViewFlags.Ark) == 0 && pastSceneViewFrame != null
+                && Time.unscaledTime >= pastSceneLastViewAt && Time.unscaledTime - pastSceneLastViewAt <= 5f
+                && pastSceneViewFrame.Values[10] == 0f && pastSceneViewFrame.Values[11] == 0f
+                && pastSceneViewFrame.Values[24] == 0f;
+        }
+
         private void ApplyPastSceneView()
         {
             if (CoopPastDuelOwnsCamera()) return;
@@ -2556,6 +2566,9 @@ namespace EtgMultiplayer
 
         private void ClearPastScene()
         {
+            // DropConnection and ResetCurrentClientForReconnect both pass here,
+            // even outside a past and after the main camera has gone away.
+            clientBossFocus.Clear();
             bool preserveOpaqueSeqPast = IsClient
                 && seqPastOverlayPhase == SeqPastOverlayPhase.Opaque
                 && !settlementPending && !settlementFinalized && sessionStarted;
