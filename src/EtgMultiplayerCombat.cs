@@ -450,6 +450,7 @@ namespace EtgMultiplayer
             public string[] devolverTargets;
             public FreezeHitAction[] freezeActions;
             public int damageTypes;
+            public bool glitter;
             public DamageCategory category;
             public PeerHandle source;
             public Peer connection;
@@ -568,6 +569,68 @@ namespace EtgMultiplayer
             public bool explicitCause;
         }
 
+        // ShaderProjModifier.Start registers OnHitEnemy, invoked after damage in
+        // Projectile.OnRigidbodyCollision. Scope the earlier hit to its exact target;
+        // a target's sticky HasBeenGlittered is not evidence about a later shot.
+        private static class GlitterProjectileHit
+        {
+            [ThreadStatic] private static HealthHaver target;
+
+            public static void Prefix(Projectile __instance, SpeculativeRigidbody __0, out HealthHaver __state)
+            {
+                __state = target;
+                target = null;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || plugin.mySlot <= 0
+                    || __instance == null || __0 == null || __0.aiActor == null || __instance.OnHitEnemy == null
+                    || plugin.LocalCombatOwnerSlot(__instance.Owner) != 0 || plugin.PlayerShotTrackedByWorld(__instance)) return;
+                // Only a live, registered hit callback counts. BlackBullet is a damage
+                // category, not glitter. OnDeath-only shaders do not run for replica hits.
+                if (__instance.GetComponent<ShaderProjModifier>() == null) return;
+                foreach (Delegate callback in __instance.OnHitEnemy.GetInvocationList())
+                {
+                    ShaderProjModifier shader = callback.Target as ShaderProjModifier;
+                    if (shader == null || !shader.IsGlitter || shader.OnDeath) continue;
+                    if (shader.ColorAttribute && !shader.GlobalSparksRepeat && __0.gameActor != null
+                        && __0.gameActor.HasSourcedOverrideColor(shader.ShaderProperty)) continue;
+                    target = __0.healthHaver;
+                    break;
+                }
+            }
+
+            public static bool Matches(HealthHaver health) { return target != null && target == health; }
+            public static void Finalizer(HealthHaver __state) { target = __state; }
+        }
+
+        // Byte 6 has two booleans and a packed kind (including knife/sword);
+        // Freeze and Devolver replace the kind. Both copy the +28 effect word.
+        // Native CoreDamageTypes uses bits 0..7. Never pass the wire bit to Unity.
+        private const int EnemyHitGlitter = 0x40000000;
+
+        private static uint EncodeEnemyHitEffects(CoreDamageTypes types, bool glitter)
+        {
+            return unchecked((uint)(((int)types & ~EnemyHitGlitter) | (glitter ? EnemyHitGlitter : 0)));
+        }
+
+        private static bool TryReadEnemyHitEffects(byte[] packet, int assignedSlot, float damage,
+            out int damageTypes, out bool glitter)
+        {
+            int effects = BitConverter.ToInt32(packet, 28);
+            damageTypes = effects & ~EnemyHitGlitter;
+            glitter = (effects & EnemyHitGlitter) != 0;
+            if (!glitter) return true;
+            int kind = packet[6] & 0xFC;
+            return assignedSlot > 0 && packet[5] == assignedSlot && damage > 0f
+                && (packet[7] == (byte)DamageCategory.Normal || packet[7] == (byte)DamageCategory.BlackBullet)
+                && ((kind == 0 && packet.Length == 32) || kind == EnemyHitFreeze || kind == EnemyHitDevolver);
+        }
+
+        private static void ApplyRemoteGlitter(AIActor actor, bool glitter)
+        {
+            // AIActor's boss death handler can run synchronously inside ApplyDamage.
+            if (glitter && actor != null) actor.HasBeenGlittered = true;
+        }
+
         private void InstallCombatHooks(Harmony harmony)
         {
             MethodInfo applyDamage = typeof(HealthHaver).GetMethod("ApplyDamage", new Type[] {
@@ -578,6 +641,9 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkDamagePostfix")));
             LogBoth("HealthHaver damage authority hooks applied.");
             InstallPunchoutStarHooks(harmony);
+            harmony.Patch(AccessTools.Method(typeof(Projectile), "HandleDamage"),
+                prefix: new HarmonyMethod(typeof(GlitterProjectileHit), "Prefix"),
+                finalizer: new HarmonyMethod(typeof(GlitterProjectileHit), "Finalizer"));
             InstallRollDamageHooks(harmony);
             InstallDevolverHooks(harmony);
             InstallWolfHitHooks(harmony);
@@ -695,7 +761,8 @@ namespace EtgMultiplayer
                         && health.IsBoss && GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null)
                         damage *= GameManager.Instance.PrimaryPlayer.stats.GetStatValue(PlayerStats.StatType.DamageToBosses);
                     QueueEnemyHit(id, enemy, damage, direction, damageTypes, category, ignoreFrames, collider, ignoreCaps,
-                        nativePlayerDamageFlags, swordForce);
+                        nativePlayerDamageFlags, swordForce, nativePlayerDamageFlags == 0
+                            && (source == "primaryplayer" || source == "Player ID 0") && GlitterProjectileHit.Matches(health));
                 }
                 return false;
             }
@@ -792,7 +859,7 @@ namespace EtgMultiplayer
 
         private void QueueEnemyHit(int id, EnemyState enemy, float damage, Vector2 direction,
             CoreDamageTypes damageTypes, DamageCategory category, bool ignoreFrames, PixelCollider collider, bool ignoreCaps,
-            byte nativePlayerDamageFlags, float swordForce = 0f)
+            byte nativePlayerDamageFlags, float swordForce = 0f, bool glitter = false)
         {
             if (pendingEnemyHits.Count >= 512 || !IsFinite(damage) || damage < 0f
                 || (damage == 0f && nativePlayerDamageFlags != EnemyHitDevolver && nativePlayerDamageFlags != EnemyHitFreeze
@@ -818,7 +885,7 @@ namespace EtgMultiplayer
             WriteCombatSingle(packet, 16, damage);
             WriteCombatSingle(packet, 20, direction.x);
             WriteCombatSingle(packet, 24, direction.y);
-            WriteCombatUInt32(packet, 28, (uint)(int)damageTypes);
+            WriteCombatUInt32(packet, 28, EncodeEnemyHitEffects(damageTypes, glitter));
             if (carriesForce) WriteCombatSingle(packet, 32, swordForce);
             PendingEnemyHit pending = new PendingEnemyHit();
             // 会话没开就不排队：裸包对端不认，排了也只是每 0.15 秒发一次注定被丢的包。
@@ -1093,6 +1160,9 @@ namespace EtgMultiplayer
                 || !IsFinite(direction.x) || !IsFinite(direction.y)
                 || !IsFinite(swordForce)
                 || (uint)category > (uint)DamageCategory.Unstoppable) return;
+            int damageTypes;
+            bool glitter;
+            if (!TryReadEnemyHitEffects(packet, connection.assignedSlot, damage, out damageTypes, out glitter)) return;
             HitHistory history;
             if (!hitHistories.TryGetValue(connection, out history))
             {
@@ -1167,7 +1237,8 @@ namespace EtgMultiplayer
                     deferred.swordForce = swordForce;
                     deferred.devolverTargets = devolverTargets;
                     deferred.freezeActions = freezeActions;
-                    deferred.damageTypes = BitConverter.ToInt32(packet, 28);
+                    deferred.damageTypes = damageTypes;
+                    deferred.glitter = glitter;
                     deferred.category = category;
                     deferred.source = source;
                     deferred.connection = connection;
@@ -1194,12 +1265,13 @@ namespace EtgMultiplayer
                 long inlineApplyStart = profileClock.ElapsedTicks;
                 try
                 {
+                    ApplyRemoteGlitter(enemy.actor, glitter);
                     if (damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze && !nativeNativeRoomDamage)) ApplyRemoteEnemyDamage(health, damage, nativeInstantSingle ? Vector2.zero : direction, nativeBlueGuonOrbital ? string.Empty
                         : nativePlayerExplosion ? StringTableManager.GetEnemiesString("#EXPLOSION")
                             : nativePlayerChainLightning ? "Chain Lightning"
                                 : nativePlayerInstantEffect || nativeBlackHoleNova ? "projectile"
                                 : nativePlayerKnife ? "Knife Shield" : "etgm-player-" + connection.assignedSlot,
-                        (CoreDamageTypes)BitConverter.ToInt32(packet, 28), category,
+                        (CoreDamageTypes)damageTypes, category,
                         (packet[6] & 1) != 0, collider, (packet[6] & 2) != 0, packet[6]);
                     if (nativePlayerSword && enemy.actor.knockbackDoer)
                         enemy.actor.knockbackDoer.ApplyKnockback(direction, swordForce);
@@ -1329,6 +1401,7 @@ namespace EtgMultiplayer
                     long deferredApplyStart = profileClock.ElapsedTicks;
                     try
                     {
+                        ApplyRemoteGlitter(enemy.actor, hit.glitter);
                         if (hit.damage > 0f || (hit.devolverTargets == null && hit.freezeActions == null)) ApplyRemoteEnemyDamage(health, hit.damage, nativeInstantSingle ? Vector2.zero : hit.direction,
                             nativeBlueGuonOrbital ? string.Empty
                                 : nativePlayerExplosion ? StringTableManager.GetEnemiesString("#EXPLOSION")
