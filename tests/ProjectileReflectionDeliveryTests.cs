@@ -624,7 +624,7 @@ internal static class ProjectileReflectionDeliveryTests
             FieldInfo compatibility = typeof(WireProtocol).GetField("CompatibilityRevision",
                 BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
             Require(compatibility != null, "WireProtocol.CompatibilityRevision field is missing.");
-            Require(Convert.ToInt32(compatibility.GetValue(null)) == 401, "Compatibility revision drifted.");
+            Require(Convert.ToInt32(compatibility.GetValue(null)) == 402, "Compatibility revision drifted.");
         });
         Check("message-lease-lookup-is-never-an-executable-request", delegate {
             foreach (ProjectileReflectionMessageKind kind in new[] {

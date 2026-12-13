@@ -17,7 +17,7 @@ foreach ($token in 'private const int MinigameActionCount = 7;', 'EndLocalPuncho
     if (!$auth.Contains($token)) { throw "Missing integration: $token" }
 }
 if ([regex]::Matches($auth,'BeginLocalPunchoutTrace\(\);').Count -ne 2) { throw 'Host/client entry' }
-if (!$wire.Contains('const byte Revision = 255;') -or !$wire.Contains('const int CompatibilityRevision = 401;')) {
+if (!$wire.Contains('const byte Revision = 255;') -or !$wire.Contains('const int CompatibilityRevision = 402;')) {
     throw 'Unexpected protocol'
 }
 $start = $auth.IndexOf('public static void MinigamePunchoutInputPostfix(')
@@ -218,7 +218,7 @@ namespace EtgMultiplayer {
             EndLocalPunchoutTrace("reset");
             Expect("reason=reset");
             Check(localPunchoutTrace == null, "floor reset");
-            return "PASS #2366 C# 5: input/timing, skipped-frame replacement, >50ms, bounds, cleanup, protocol 255/401; "
+            return "PASS #2366 C# 5: input/timing, skipped-frame replacement, >50ms, bounds, cleanup, protocol 255/402; "
                 + "4800 quiet stub ticks (reused args, no details, summaries or logging): 0 current-thread managed bytes allocated";
         }
     }

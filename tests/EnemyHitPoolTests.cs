@@ -223,7 +223,7 @@ public sealed class EnemyHitPoolTests
 
     void Wire() {
         Reset();
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 401, "revision");
+        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 402, "revision");
         PixelCollider collider = new PixelCollider();
         enemy.actor.specRigidbody.PixelColliders.Add(new PixelCollider());
         enemy.actor.specRigidbody.PixelColliders.Add(collider);

@@ -14,7 +14,7 @@ function Slice($source,$start,$stop) {
 }
 $mod = Read-Unit Mod
 $wire = Read-Unit Protocol
-if ($wire -notmatch '\bbyte Revision = 255;' -or $wire -notmatch '\bint CompatibilityRevision = 401;') {
+if ($wire -notmatch '\bbyte Revision = 255;' -or $wire -notmatch '\bint CompatibilityRevision = 402;') {
     throw 'Unexpected wire version'
 }
 $cs = @(
