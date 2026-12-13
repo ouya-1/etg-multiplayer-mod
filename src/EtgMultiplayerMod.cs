@@ -8701,6 +8701,7 @@ namespace EtgMultiplayer
             else if (type == MsgSellControl) { if (IsClient) HandleSellControl(data, from); }
             else if (type == RatTheftVisualWire.Message) { if (IsClient) HandleRatTheftVisual(data); }
             else if (type == MsgGoopOps) { if (IsClient) HandleGoopOps(data); }
+            else if (type == MsgGoopRequest) { if (IsClient) HandleGoopWatermark(data); }
             else if (type == MsgGoopDefinitions) { if (IsClient) HandleGoopDefinitions(data); }
             else if (type == MsgGoopBaselineBegin) { if (IsClient) HandleGoopBaselineBegin(data); }
             else if (type == MsgGoopChunk)
@@ -9971,6 +9972,7 @@ namespace EtgMultiplayer
             ClearManualPeer();
             PastSceneVisual.ClearShaderCache();
             wireSessionId = Guid.Empty;
+            ResetGoopWireSession();
             ResetIdentityAnnouncements();
             hosting = false;
             sessionStarted = false;

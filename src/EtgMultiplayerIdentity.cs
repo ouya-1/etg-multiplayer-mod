@@ -97,6 +97,7 @@ namespace EtgMultiplayer
         // one it is told about.  Either way the value only moves forward.
         private void BeginWireSession()
         {
+            ResetGoopWireSession();
             wireSessionId = DeriveGuid("etgm-wire-session|" + participantId.ToString("N") + "|"
                 + boundPort.ToString() + "|" + (++wireSessionHolders).ToString()
                 + "|" + DateTime.UtcNow.Ticks.ToString());
@@ -120,6 +121,8 @@ namespace EtgMultiplayer
         private bool AcceptWireSession(Guid candidate)
         {
             if (candidate == Guid.Empty || candidate.Equals(wireSessionId)) return false;
+            if (wireSessionId != Guid.Empty) ClearGoopState();
+            ResetGoopWireSession();
             wireSessionId = candidate;
             originBindings.Clear();
             localIncarnationId = Guid.Empty;

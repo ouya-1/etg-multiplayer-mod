@@ -165,16 +165,6 @@ namespace EtgMultiplayer
             return false;
         }
 
-        // Snapshot of the active stream peers in ascending order, so the drain loop is stable and
-        // can walk it while transfers come and go.
-        internal List<int> StreamPeers()
-        {
-            List<int> peers = new List<int>(byStreamPeer.Count);
-            foreach (KeyValuePair<int, Transfer> entry in byStreamPeer) peers.Add(entry.Key);
-            peers.Sort();
-            return peers;
-        }
-
         // Opens one transfer for `streamPeer` on an already-cut snapshot.  Returns false when the
         // caller must retry later; the reason is visible in the counters.
         internal bool TryOpen(PeerHandle handle, int streamPeer, uint transferId, int floorEpoch,
@@ -411,11 +401,11 @@ namespace EtgMultiplayer
 
         internal void AbandonPeer(PeerHandle handle)
         {
-            List<int> peers = StreamPeers();
-            for (int i = 0; i < peers.Count; i++)
+            for (int slot = 0; slot < FrameWorkGovernor.WorkStreamPeers; slot++)
             {
-                Transfer transfer = byStreamPeer[peers[i]];
-                if (transfer.handle.Equals(handle)) Release(transfer, true);
+                Transfer transfer;
+                if (byStreamPeer.TryGetValue(slot, out transfer) && transfer.handle.Equals(handle))
+                    Release(transfer, true);
             }
         }
 
@@ -431,19 +421,17 @@ namespace EtgMultiplayer
         internal void AbandonAll()
         {
             if (byStreamPeer.Count == 0) return;
-            List<int> peers = StreamPeers();
-            for (int i = 0; i < peers.Count; i++) Abandon(peers[i]);
+            for (int slot = 0; slot < FrameWorkGovernor.WorkStreamPeers; slot++) Abandon(slot);
         }
 
         // Neither a lost Applied receipt nor a connection that never recovers may retain
         // snapshot storage indefinitely.
         internal void Expire(double nowSeconds)
         {
-            List<int> peers = StreamPeers();
-            for (int i = 0; i < peers.Count; i++)
+            for (int slot = 0; slot < FrameWorkGovernor.WorkStreamPeers; slot++)
             {
                 Transfer transfer;
-                if (!byStreamPeer.TryGetValue(peers[i], out transfer)) continue;
+                if (!byStreamPeer.TryGetValue(slot, out transfer)) continue;
                 if (!transfer.suspended && !transfer.Finished) continue;
                 if (nowSeconds - transfer.lastProgressSeconds <= UnconfirmedRetireSeconds) continue;
                 Release(transfer, false);
