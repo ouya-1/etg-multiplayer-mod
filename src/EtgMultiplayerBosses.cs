@@ -87,6 +87,9 @@ namespace EtgMultiplayer
         private bool hostBossPitTilesBlocked;
         private IntVector2 hostBossPitTilesRoom;
         private bool bossCombatViewLeaseApplied;
+        private GameObject dragunClientHeadFocus;
+        private CameraController dragunClientHeadCamera;
+        private int dragunClientHeadId = -1;
         private float bossCombatViewSavedZoom = 1f;
         private float bossCombatViewAppliedZoom = 1f;
         private bool bossCombatViewSavedLockToRoom;
@@ -938,6 +941,8 @@ namespace EtgMultiplayer
         private void TickBossSync(float dt)
         {
             bool gateOpen = sessionStarted && CanCreateEnemyDummies();
+            // The intro rescue debounce must not extend a combat focus into a load.
+            if (!gateOpen || !IsClient) ClearDragunHeadFocus();
             if (!gateOpen)
             {
                 // 解除必须先于早退：`BeginClientBossIntro` 注册了 0 倍时间缩放
@@ -1002,7 +1007,7 @@ namespace EtgMultiplayer
                 return;
             }
             GameManager gm = GameManager.Instance;
-            if (gm == null) return;
+            if (gm == null) { ClearDragunHeadFocus(); return; }
             PlayerController player = gm.PrimaryPlayer;
             // 性能（v4 F.233）：客户端每帧都走这里；原来每帧 new 一个 List/StringBuilder/HashSet，
             // 外加末尾 `new List<int>(bossIntroSprites.Keys)` ⇒ 每帧 4 次托管分配（与有没有 Boss 无关）。
@@ -2334,6 +2339,7 @@ namespace EtgMultiplayer
 
         private void ClearBossState()
         {
+            ClearDragunHeadFocus();
             ClearSilentBossIntros();
             ClearHostBossState();
             ResetTerminalCoordination();
@@ -2441,9 +2447,66 @@ namespace EtgMultiplayer
             return false;
         }
 
+        // #2359 F2: the client freezes the gameplay head. Only an accepted child
+        // pose may drive this display-only point, never the name or a roar dummy.
+        private bool CanFocusDragunHead(GameManager gm, int id)
+        {
+            if (!IsClient || !sessionStarted || !bossCombatViewLeaseApplied || activeZoomLeases != ZoomLeaseBossCombat
+                || gm == null || gm.IsLoadingLevel || gm.IsPaused || GameManager.IsReturningToBreach
+                || GameManager.IsBossIntro || clientBossIntro || bossDeathView != null || pastSceneActive
+                || minigameAuthority.IsActive || IsParallelPunchoutActive() || clientMechCameraApplied
+                || bossHostManualCamera || bossCameraLeaseApplied || gm.MainCameraController == null
+                || gm.MainCameraController.ManualControl || !CanCreateEnemyDummies()) return false;
+
+            RoomHandler room = gm.PrimaryPlayer != null ? gm.PrimaryPlayer.CurrentRoom : null;
+            BossFrame frame;
+            BossChildrenFrame pose;
+            EnemyState state;
+            float now = Time.unscaledTime;
+            return room != null && room.area != null && now >= bossReceivedAt && now - bossReceivedAt <= 3f
+                && bossFrames.TryGetValue(id, out frame) && frame.room == room.area.basePosition
+                && (frame.flags & 1) == 0 && frame.health > 0f
+                && !bossChildrenRetirements.ContainsKey(id) && !IsEnemyTombstoned(id)
+                && enemyStates.TryGetValue(id, out state) && !state.clientTerminal && state.actor != null
+                && state.actor.gameObject.activeInHierarchy && state.actor.healthHaver != null && !state.actor.healthHaver.IsDead
+                && bossChildrenFrames.TryGetValue(id, out pose) && pose.packet != null
+                && now >= pose.receivedAt && now - pose.receivedAt <= 3f;
+        }
+
+        private bool UpdateDragunHeadFocus(int id, Vector3 position)
+        {
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (!CanFocusDragunHead(gm, id)) return false;
+            CameraController camera = gm.MainCameraController;
+            if (dragunClientHeadId != id || dragunClientHeadCamera != camera || dragunClientHeadFocus == null)
+            {
+                ClearDragunHeadFocus();
+                dragunClientHeadId = id;
+                dragunClientHeadCamera = camera;
+                dragunClientHeadFocus = new GameObject("EtgmDragunHeadFocus");
+                dragunClientHeadFocus.transform.position = position;
+                camera.AddFocusPoint(dragunClientHeadFocus);
+            }
+            else dragunClientHeadFocus.transform.position = position;
+            return true;
+        }
+
+        private void ClearDragunHeadFocus()
+        {
+            if (dragunClientHeadId < 0) return;
+            // MainCameraController may have changed or gone away. Remove exactly
+            // our managed list entry, even if Unity already invalidated the proxy.
+            if (!ReferenceEquals(dragunClientHeadCamera, null) && !ReferenceEquals(dragunClientHeadFocus, null))
+                dragunClientHeadCamera.RemoveFocusPoint(dragunClientHeadFocus);
+            if (dragunClientHeadFocus != null) UnityEngine.Object.Destroy(dragunClientHeadFocus);
+            dragunClientHeadFocus = null;
+            dragunClientHeadCamera = null;
+            dragunClientHeadId = -1;
+        }
+
         private void TickBossCombatViewLease(GameManager gm)
         {
-            if (gm == null || gm.MainCameraController == null) return;
+            if (gm == null || gm.MainCameraController == null) { ClearDragunHeadFocus(); return; }
             CameraController camera = gm.MainCameraController;
             RoomHandler room = gm.PrimaryPlayer != null ? gm.PrimaryPlayer.CurrentRoom : null;
             BossFrame frame = null;
@@ -2489,9 +2552,10 @@ namespace EtgMultiplayer
                 bool wantFuseBomb = bossHostLockToRoom;
                 camera.PreventFuseBombAimOffset = wantFuseBomb;
                 bossCombatViewAppliedFuseBomb = wantFuseBomb;
+                if (dragunClientHeadId >= 0 && (dragunClientHeadCamera != camera
+                    || !CanFocusDragunHead(gm, dragunClientHeadId))) ClearDragunHeadFocus();
                 return;
             }
-            if (!bossCombatViewLeaseApplied) return;
             ReleaseBossCombatViewLease(gm, otherOwnerActive);
         }
 
@@ -2518,6 +2582,7 @@ namespace EtgMultiplayer
 
         private void ReleaseBossCombatViewLease(GameManager gm, bool yieldedToOtherOwner)
         {
+            ClearDragunHeadFocus();
             if (!bossCombatViewLeaseApplied) return;
             bossCombatViewLeaseApplied = false;
             CameraController camera = (gm != null) ? gm.MainCameraController : null;

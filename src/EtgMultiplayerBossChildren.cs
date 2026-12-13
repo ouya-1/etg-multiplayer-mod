@@ -54,6 +54,7 @@ namespace EtgMultiplayer
         private sealed class BossChildren
         {
             public AIActor actor;
+            public BossChildView dragunHead;
             public BossChildSample[] sentSamples;
             public Color sentColor;
             public byte[][] sendChunks;
@@ -70,6 +71,7 @@ namespace EtgMultiplayer
         private sealed class BossChildrenFrame
         {
             public byte[] packet;
+            public AIActor dragunHeadActor;
             public uint sequence;
             public float receivedAt;
             public readonly BossChildrenWire.Assembler assembler = new BossChildrenWire.Assembler();
@@ -156,6 +158,7 @@ namespace EtgMultiplayer
 
         private bool RetainBossChildrenForDeath(int id, AIActor actor, bool replica)
         {
+            if (replica && id == dragunClientHeadId) ClearDragunHeadFocus();
             if (!HasStreamedBossDeath(actor)) return false;
             if (bossChildrenRetirements.ContainsKey(id)) return true;
             if (bossChildrenRetirements.Count >= 32 || !GetBossChildren(id, actor).valid) return false;
@@ -384,6 +387,8 @@ namespace EtgMultiplayer
             DragunCracktonMap crackMap = actor.GetComponent<DragunCracktonMap>();
             if (crackMap != null && crackMap.crackSprites != null)
                 foreach (Texture texture in crackMap.crackSprites) AddBossCrackTexture(children, texture);
+            DraGunController dragun = actor.GetComponent<DraGunController>();
+            Transform head = dragun != null && dragun.head != null ? dragun.head.transform : null;
             Transform roarDummy = actor.GetComponent<AdvancedDraGunDeathController>() != null
                 ? actor.transform.Find("RoarDummy") : null;
             foreach (tk2dBaseSprite source in BossChildSources(actor))
@@ -398,9 +403,12 @@ namespace EtgMultiplayer
                 int ordinal = Array.IndexOf(siblings, source);
                 uint key = BossChildrenWire.Key(path + "#" + ordinal);
                 if (children.parts.ContainsKey(key)) { children.valid = false; continue; }
-                children.parts.Add(key, new BossChildView { path = path, key = key, source = source,
+                BossChildView view = new BossChildView { path = path, key = key, source = source,
                     outlines = SpriteOutlineManager.GetOutlineSprites(source),
-                    roarDummy = roarDummy != null && source.transform == roarDummy });
+                    roarDummy = roarDummy != null && source.transform == roarDummy };
+                children.parts.Add(key, view);
+                if (head != null && source.transform == head && !view.roarDummy && children.dragunHead == null)
+                    children.dragunHead = view;
                 AddBossChildCollection(children, source.Collection);
                 Material material = source.renderer.sharedMaterial;
                 if (material != null && material.HasProperty("_CracksTex"))
@@ -807,6 +815,7 @@ namespace EtgMultiplayer
             }
             if (retiring && !retirement.lifetime.AcceptFrame(Time.unscaledTime, BraveTime.ScaledTimeSinceStartup, complete[6] != 0)) return;
             frame.packet = complete; frame.sequence = BitConverter.ToUInt32(complete, 8);
+            frame.dragunHeadActor = null;
             frame.receivedAt = Time.unscaledTime;
         }
 
@@ -822,9 +831,26 @@ namespace EtgMultiplayer
                 if (child != null && child.IsOutlineSprite) child.renderer.enabled = shown;
         }
 
+        private bool ReplayDragunHeadFocus(int id, BossChildren children, BossChildrenFrame frame, int at, Vector3 position)
+        {
+            // GetBossChildren keeps the last packet when replacing a replica. Do
+            // not rebase a pose consumed by the old actor onto the new actor.
+            if (ReferenceEquals(frame.dragunHeadActor, null)) frame.dragunHeadActor = children.actor;
+            if (frame.dragunHeadActor != children.actor || children.dragunHead.source == null) return false;
+            // Hidden parts need not carry a collection. A zeroed missing-source
+            // record isn't a sampled head, even though it passes the sprite skip.
+            uint key = BitConverter.ToUInt32(frame.packet, at + 4);
+            tk2dSpriteCollectionData collection;
+            return key != 0 && children.collections.TryGetValue(key, out collection) && collection != null
+                && collection.spriteDefinitions != null
+                && BitConverter.ToUInt16(frame.packet, at + 8) < collection.spriteDefinitions.Length
+                && UpdateDragunHeadFocus(id, position);
+        }
+
         private void TickBossChildren()
         {
-            if (!IsClient) return;
+            if (!IsClient) { ClearDragunHeadFocus(); return; }
+            bool headFocused = false;
             foreach (KeyValuePair<int, BossChildrenFrame> entry in bossChildrenFrames)
             {
                 AIActor actor;
@@ -854,9 +880,16 @@ namespace EtgMultiplayer
                     continue;
                 }
                 at = BossChildrenWire.HeaderSize;
+                Vector3 actorPosition = actor.transform.position;
                 for (int i = 0; i < packet[6]; i++)
                 {
                     BossChildView part = children.parts[BitConverter.ToUInt32(packet, at)];
+                    // Heart transition hides the sprite, not the sampled head offset.
+                    Vector3 position = actorPosition + new Vector3(
+                        BitConverter.ToSingle(packet, at + 12), BitConverter.ToSingle(packet, at + 16),
+                        BitConverter.ToSingle(packet, at + 20));
+                    if (part == children.dragunHead && !headFocused)
+                        headFocused = ReplayDragunHeadFocus(entry.Key, children, entry.Value, at, position);
                     bool shown = (packet[at + 10] & 1) != 0 && actor.gameObject.activeInHierarchy;
                     // Flatten visibility onto pure sprites. Never activate a native dummy's parents,
                     // run an animator, or alter a child transform used by gameplay hitboxes.
@@ -907,9 +940,6 @@ namespace EtgMultiplayer
                         BitConverter.ToUInt16(packet, at + 8));
                     ApplyMeduziCrawlMaterial(part);
                     ApplyBossChildJammedMaterial(actor, part);
-                    Vector3 position = actor.transform.position + new Vector3(
-                        BitConverter.ToSingle(packet, at + 12), BitConverter.ToSingle(packet, at + 16),
-                        BitConverter.ToSingle(packet, at + 20));
                     sprite.transform.position = position;
                     sprite.transform.rotation = Quaternion.Euler(0f, 0f, BitConverter.ToSingle(packet, at + 24));
                     sprite.transform.localScale = new Vector3(BitConverter.ToSingle(packet, at + 28),
@@ -934,6 +964,7 @@ namespace EtgMultiplayer
                     at = next;
                 }
             }
+            if (!headFocused) ClearDragunHeadFocus();
             PruneBossChildren();
         }
 
@@ -967,6 +998,7 @@ namespace EtgMultiplayer
 
         private void DropBossChildren(int id, bool dropFrame)
         {
+            if (id == dragunClientHeadId) ClearDragunHeadFocus();
             BossChildrenRetirement retirement;
             if (bossChildrenRetirements.TryGetValue(id, out retirement))
             {
@@ -1020,6 +1052,7 @@ namespace EtgMultiplayer
 
         private void ClearBossChildren()
         {
+            ClearDragunHeadFocus();
             foreach (int id in new List<int>(bossChildren.Keys)) DropBossChildren(id, true);
             foreach (int id in new List<int>(bossChildrenRetirements.Keys)) DropBossChildren(id, true);
             bossChildrenFrames.Clear();
