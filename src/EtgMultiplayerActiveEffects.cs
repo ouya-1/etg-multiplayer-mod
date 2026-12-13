@@ -218,7 +218,7 @@ namespace EtgMultiplayer
         private const int ActiveItemRetryQuota = 8;
         private const int ActiveItemResendQuota = 8;
         private int activeItemRetryCursor, activeItemResendCursor;
-        private int activeItemResendsLeft = ActiveItemResendQuota;
+        private readonly ActiveItemAnswer.ResendBudget activeItemResendsLeft = new ActiveItemAnswer.ResendBudget();
         private readonly List<KeyValuePair<uint, ActiveItemAnswer>> activeItemResendScratch =
             new List<KeyValuePair<uint, ActiveItemAnswer>>(ActiveItemAnswerCapacityPerSlot * 4);
         private HealPlayerItem activeItemReservedHeal;
@@ -504,6 +504,58 @@ namespace EtgMultiplayer
             public bool unknownAcked;
             public float nextResendAt;
             public int resumeAtPeer;
+
+            // One bounded ledger for the whole host. Key by answer object, not ordinal:
+            // different owners and world generations can both have an ordinal 1.
+            public sealed class ResendBudget
+            {
+                private readonly ActiveItemAnswer[] answers = new ActiveItemAnswer[ActiveItemResendQuota];
+                private readonly int[] slots = new int[ActiveItemResendQuota];
+                private int used;
+                private int? updateFrame;
+                private float standaloneTime = float.NaN;
+
+                private void Reset()
+                {
+                    if (used != 0) Array.Clear(answers, 0, used);
+                    used = 0;
+                }
+
+                public void BeginFrame()
+                {
+                    if (updateFrame == Time.frameCount) return;
+                    updateFrame = Time.frameCount;
+                    Reset();
+                }
+
+                public bool HasRoom
+                {
+                    get
+                    {
+                        // Standalone simulations have no Update. Once the frame driver
+                        // is active only BeginFrame can refill, even across world resets.
+                        if (!updateFrame.HasValue && standaloneTime != Time.unscaledTime)
+                        {
+                            standaloneTime = Time.unscaledTime;
+                            Reset();
+                        }
+                        return used < ActiveItemResendQuota;
+                    }
+                }
+
+                public enum Charge { Spent, Duplicate, Full }
+
+                public Charge Spend(ActiveItemAnswer answer, int slot)
+                {
+                    bool room = HasRoom;
+                    for (int i = 0; i < used; i++)
+                        if (ReferenceEquals(answers[i], answer) && slots[i] == slot) return Charge.Duplicate;
+                    if (!room) return Charge.Full;
+                    answers[used] = answer;
+                    slots[used++] = slot;
+                    return Charge.Spent;
+                }
+            }
         }
         // Every world/session generation has its own records: a record from the floor or session that
         // produced it can never name a destination of the current one.
@@ -685,12 +737,11 @@ namespace EtgMultiplayer
         // before the next answer, so the last recipient cannot starve at low frame rates.
         private void ResendUnconfirmedActiveItemAnswers(float now)
         {
-            activeItemResendsLeft = ActiveItemResendQuota;
             activeItemResendScratch.Clear();
             foreach (Dictionary<uint, ActiveItemAnswer> table in activeItemAnswers.Values)
                 foreach (KeyValuePair<uint, ActiveItemAnswer> pair in table)
                     activeItemResendScratch.Add(pair);
-            for (int left = activeItemResendScratch.Count; left > 0 && activeItemResendsLeft > 0; left--)
+            for (int left = activeItemResendScratch.Count; left > 0 && activeItemResendsLeft.HasRoom; left--)
             {
                 if (activeItemResendCursor >= activeItemResendScratch.Count) activeItemResendCursor = 0;
                 KeyValuePair<uint, ActiveItemAnswer> pair = activeItemResendScratch[activeItemResendCursor];
@@ -748,12 +799,15 @@ namespace EtgMultiplayer
                 if ((entry.unknown || ownerOnly) && peer.assignedSlot != entry.ownerSlot) continue;
                 if (retry)
                 {
-                    if (activeItemResendsLeft == 0)
+                    // Charge before transport, including WouldBlock. A direct replay must
+                    // not suppress other consumers when the scheduled sweep reaches it.
+                    ActiveItemAnswer.ResendBudget.Charge charge = activeItemResendsLeft.Spend(entry, peer.assignedSlot);
+                    if (charge == ActiveItemAnswer.ResendBudget.Charge.Duplicate) continue;
+                    if (charge == ActiveItemAnswer.ResendBudget.Charge.Full)
                     {
                         if (!ownerOnly) entry.resumeAtPeer = index - 1;
                         return false;
                     }
-                    activeItemResendsLeft--; // A refused transport attempt also spends quota.
                 }
                 SendResult sent = TrySendWorldPacketToPeer(entry.packet, pair.Key);
                 if (sent == SendResult.Sent || sent == SendResult.BufferConsumed) continue;
@@ -979,6 +1033,16 @@ namespace EtgMultiplayer
             public float retryInterval = ActiveItemRetryInterval;
             public float deadline;
             public bool waitingForOrdinal;
+            public bool overtaken;
+            // Lease-end controls reuse an existing ordinal and never advance retirement.
+            public bool IsActivation
+            {
+                get
+                {
+                    return !(profile == ActiveProfileShield && flags == ActiveItemRequestFlagsShieldEnded)
+                        && !(profile == ActiveProfileCheeseWheel && flags == ActiveItemRequestFlagsCheeseEnded);
+                }
+            }
             // Set when the authority answered that it had not admitted the activation yet.  A deferral is
             // backpressure, not an outcome: the item was already consumed natively on this machine, so the
             // request keeps retrying until a real outcome (or the session ends) instead of expiring with
@@ -1870,24 +1934,36 @@ namespace EtgMultiplayer
             bool firstSend = pending.attempts == 0 && !pending.deferred;
             bool blocked = recoveryRuntimeEnabled
                 && ((firstSend && ClientRecoveryBlocked) || pending.ordinal > DurableActiveItemOrdinal());
-            if (!blocked && firstSend && !pending.waitingForOrdinal)
+            // Check both immediate submissions and first sends released from the durable
+            // queue. Ordinary fast attempts can still drain in order; a Deferred or
+            // exhausted activation, however, must stay inside the host's 64-bit window.
+            bool waitingForWindow = false;
+            if (!blocked && firstSend && pending.IsActivation)
             {
                 foreach (PendingActiveItemRequest earlier in activeItemPending)
                 {
                     if (ReferenceEquals(earlier, pending)) break;
-                    if (!earlier.waitingForOrdinal || earlier.ordinal > pending.ordinal) continue;
-                    blocked = true;
-                    break;
+                    if (!earlier.IsActivation || earlier.ordinal >= pending.ordinal) continue;
+                    bool unresolved = earlier.deferred || earlier.overtaken
+                        || earlier.attempts >= ActiveItemMaxAttempts || Time.unscaledTime >= earlier.deadline;
+                    if (earlier.waitingForOrdinal || (unresolved && pending.ordinal - earlier.ordinal >= 64u))
+                    {
+                        waitingForWindow = true;
+                        break;
+                    }
                 }
             }
-            if (blocked)
+            if (blocked || waitingForWindow)
             {
                 if (firstSend && !pending.waitingForOrdinal)
                 {
                     pending.waitingForOrdinal = true;
-                    LogBoth("Active-item request waiting for recovery or a durable ordinal reservation: ordinal " + pending.ordinal);
+                    LogBoth((waitingForWindow ? "Active-item request waiting for an earlier ordinal: ordinal "
+                        : "Active-item request waiting for recovery or a durable ordinal reservation: ordinal ") + pending.ordinal);
                 }
-                pending.nextAttemptAt = Time.unscaledTime + ActiveItemAnswerResendInterval;
+                // Recheck only the head on tick. A real outcome may have opened the
+                // window immediately; durable reservation polling stays rate limited.
+                pending.nextAttemptAt = Time.unscaledTime + (blocked ? ActiveItemAnswerResendInterval : 0f);
                 return;
             }
             if (pending.waitingForOrdinal)
@@ -3926,13 +4002,16 @@ namespace EtgMultiplayer
                 }
                 if (oldOwnResult) return;
                 int lastOwnPending = packet[25] != (byte)mySlot ? -1 : activeItemPending.Count - 1;
+                bool matchedNewer = false;
                 for (int i = lastOwnPending; i >= 0; i--)
                 {
                     PendingActiveItemRequest pending = activeItemPending[i];
+                    if (!pending.IsActivation) continue;
+                    // Even if Deferred itself was lost, a matched response to a later
+                    // submission exposes older holes. Do not change their retry cadence.
+                    if (matchedNewer && pending.ordinal < ordinal) pending.overtaken = true;
                     if (pending.itemId != itemId || pending.ordinal != ordinal || pending.profile != profile) continue;
-                    if ((pending.profile == ActiveProfileShield && pending.flags == ActiveItemRequestFlagsShieldEnded)
-                        || (pending.profile == ActiveProfileCheeseWheel && pending.flags == ActiveItemRequestFlagsCheeseEnded))
-                        continue;
+                    matchedNewer = true;
                     // The result contract: `Deferred` is not an outcome - the authority has not admitted
                     // the activation yet - so the pending stays and keeps retrying (the authority answers
                     // again once the record has room).  `Indeterminate` is terminal: the authority cannot
@@ -4310,7 +4389,6 @@ namespace EtgMultiplayer
             PendingActiveUseBatch.armed.Clear();
             activeItemReservedHeal = null;
             activeItemRetryCursor = activeItemResendCursor = 0;
-            activeItemResendsLeft = ActiveItemResendQuota;
             activeItemResendScratch.Clear();
             activeItemPending.Clear();
             activeItemWatermarks.Clear();
