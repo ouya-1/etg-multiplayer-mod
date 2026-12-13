@@ -76,6 +76,8 @@ namespace EtgMultiplayer
             public float replayOnSnapshotAt;
             public int snapshotReplayCycles;
             public bool terminalTrigger;
+            public bool terminalApplied;
+            public uint publishedAudience;
             public DraGunRoomPlaceable waitingDragunBridge;
             public float dragunBridgeDiscoveryAt;
             public byte chestCarrySlot;
@@ -757,6 +759,7 @@ namespace EtgMultiplayer
                         BitConverter.ToSingle(packet, 28));
                 else if (status == EnvironmentAlive) done = true;
                 else done = TryReplayEnvironmentState(packet);
+                if (done) ConfirmEnvironmentApplied(packet);
                 // Still not resolvable: park it again unless it is a plain
                 // "alive" state, which needs no replay at all.
                 if (!done)
@@ -2796,6 +2799,123 @@ namespace EtgMultiplayer
             plugin.PublishBreakable(__instance, EnvironmentObject, true, 0f);
         }
 
+        // 0x85 only flows host -> client (request transactions). Use the existing
+        // 40-byte 0x7D return path with kind zero and a reserved status: C399
+        // hosts ignore it before transaction admission. Never infer ACKs from order.
+        private const byte EnvironmentAppliedReceipt = 254;
+        private sealed class EnvironmentReceipts
+        {
+            public Peer owner;
+            public uint binding;
+            public Guid attempt;
+            public bool recovering, active;
+            public readonly Dictionary<int, long> applied = new Dictionary<int, long>();
+        }
+
+        private readonly EnvironmentReceipts[] terminalPeers = new EnvironmentReceipts[MaxPeers + 1];
+        private uint terminalAudience;
+
+        private static long TerminalStamp(byte kind, byte status, uint revision)
+        {
+            return ((long)revision << 16) | ((long)kind << 8) | status;
+        }
+
+        private static bool IsReceiptTerminal(byte kind, byte status)
+        {
+            // Only irreversible outcomes with an application result. Triggered traps
+            // can also be repeatable; only the host knows which are terminal.
+            return (status == EnvironmentBroken && (kind == EnvironmentMinor || kind == EnvironmentMajor
+                    || kind == EnvironmentObject || kind == EnvironmentColumn || kind == EnvironmentPedestal
+                    || kind == EnvironmentChest))
+                || (kind == EnvironmentChest && (status == EnvironmentOpened || status == EnvironmentChestMimicTransformed
+                    || status == EnvironmentChestFuseExploded))
+                || (kind == EnvironmentTrap && status == EnvironmentTriggered);
+        }
+
+        private static bool IsReceiptTerminal(EnvironmentState state)
+        {
+            return IsReceiptTerminal(state.kind, state.lastStatus)
+                && (state.kind != EnvironmentTrap || state.terminalTrigger);
+        }
+
+        private void RefreshTerminalPeers()
+        {
+            for (int i = 1; i < terminalPeers.Length; i++)
+                if (terminalPeers[i] != null) terminalPeers[i].active = false;
+            foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+            {
+                Peer peer = pair.Value;
+                int slot = peer.assignedSlot;
+                if (slot <= 0 || slot > MaxPeers || peer.lastRx >= PeerTimeout || !PeerSendable(pair.Key)) continue;
+                EnvironmentReceipts entry = terminalPeers[slot];
+                bool recovering = peer.recoveryRequired || peer.hostResumeRequired;
+                if (entry == null || entry.owner != peer || entry.binding != peer.originBinding
+                    || entry.attempt != peer.admissionAttempt || entry.recovering != recovering)
+                {
+                    terminalPeers[slot] = entry = new EnvironmentReceipts { owner = peer, binding = peer.originBinding,
+                        attempt = peer.admissionAttempt, recovering = recovering };
+                    terminalAudience++;
+                }
+                entry.active = true;
+            }
+            for (int i = 1; i < terminalPeers.Length; i++)
+                if (terminalPeers[i] != null && !terminalPeers[i].active) terminalPeers[i] = null;
+        }
+
+        private bool AllTerminalPeersApplied(EnvironmentState state)
+        {
+            long stamp = TerminalStamp(state.kind, state.lastStatus, state.revision);
+            bool any = false;
+            for (int i = 1; i < terminalPeers.Length; i++)
+            {
+                EnvironmentReceipts entry = terminalPeers[i];
+                if (entry == null) continue;
+                long confirmed;
+                if (entry.recovering || !entry.applied.TryGetValue(state.id, out confirmed) || confirmed != stamp)
+                    return false;
+                any = true;
+            }
+            return any;
+        }
+
+        private void HandleTerminalReceipt(byte[] packet, Peer connection)
+        {
+            int slot = connection.assignedSlot;
+            if (slot <= 0 || slot > MaxPeers || packet[5] != slot) return;
+            EnvironmentReceipts entry = terminalPeers[slot];
+            if (entry == null || entry.owner != connection || entry.binding != connection.originBinding
+                || entry.attempt != connection.admissionAttempt || entry.recovering) return;
+            EnvironmentState state;
+            int id = BitConverter.ToInt32(packet, 8);
+            if (!environmentStates.TryGetValue(id, out state) || !IsReceiptTerminal(state)
+                || state.revision != BitConverter.ToUInt32(packet, 12)
+                || state.kind != packet[26] || state.lastStatus != packet[27]) return;
+            entry.applied[id] = TerminalStamp(state.kind, state.lastStatus, state.revision);
+        }
+
+        private void ConfirmEnvironmentApplied(byte[] packet)
+        {
+            if (!IsClient || !IsReceiptTerminal(packet[25], packet[24])) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(BitConverter.ToInt32(packet, 8), out state)
+                || state.revision != BitConverter.ToUInt32(packet, 12)
+                || state.kind != packet[25] || state.lastStatus != packet[24]) return;
+            state.terminalApplied = true;
+            if (!HasManualPeer || mySlot == 0 || ClientRecoveryEnvironmentHeld()) return;
+            byte[] receipt = new byte[EnvironmentPacketSize];
+            ProjectileWire.WriteUInt32(receipt, 0, Magic);
+            receipt[4] = MsgEnvironmentState;
+            receipt[5] = mySlot;
+            receipt[7] = ProtocolRevision;
+            ProjectileWire.WriteUInt32(receipt, 8, unchecked((uint)state.id));
+            ProjectileWire.WriteUInt32(receipt, 12, state.revision);
+            receipt[24] = EnvironmentAppliedReceipt;
+            receipt[26] = state.kind;
+            receipt[27] = state.lastStatus;
+            SendWorldPacket(receipt, manualPeer);
+        }
+
+
         // Host side: validate a client's environment damage/break/chest request
         // inside the receive pump and queue it.  The native work (a Break() with
         // VFX and debris, measured 5-8ms) runs in ApplyEnvironmentRequest from
@@ -2810,6 +2930,11 @@ namespace EtgMultiplayer
             }
             if (packet == null || packet.Length < EnvironmentPacketSize || packet[7] != ProtocolRevision
                 || packet.Length != EnvironmentPacketSize && packet[25] != RatTrapdoorWire.EnvironmentKind) return;
+            if (packet.Length == EnvironmentPacketSize && packet[25] == 0 && packet[24] == EnvironmentAppliedReceipt)
+            {
+                HandleTerminalReceipt(packet, connection);
+                return;
+            }
             if (packet[25] == RatMazeWire.EnvironmentKind)
             {
                 HandleRatMazeInput(packet, connection);
@@ -2949,6 +3074,8 @@ namespace EtgMultiplayer
         // Drops a departing connection's queued environment requests.
         private void DiscardHostEnvironmentQueue(Peer connection)
         {
+            for (int i = 1; i < terminalPeers.Length; i++)
+                if (terminalPeers[i] != null && terminalPeers[i].owner == connection) terminalPeers[i] = null;
             cursePotReportLedgers.Remove(connection);
             for (int i = pendingHostEnvironmentRequests.Count - 1; i >= 0; i--)
             {
@@ -5459,6 +5586,7 @@ namespace EtgMultiplayer
                     ? TrySpawnFoldingTable(environmentStates[pending.Key])
                     : packet[24] == EnvironmentBroken && TryReplayEnvironmentState(packet);
                 if (done) pendingEnvironmentStates.Remove(pending.Key);
+                if (done) ConfirmEnvironmentApplied(packet);
             }
             pendingEnvironmentScratch.Clear();
         }
@@ -5905,6 +6033,7 @@ namespace EtgMultiplayer
             else BroadcastWorldPacket(packet);
             state.lastStatus = status;
             state.lastPublished = Time.unscaledTime;
+            state.publishedAudience = terminalAudience;
         }
 
         private byte[] BuildEnvironmentStatePacket(EnvironmentState state, byte status, byte direction = 0)
@@ -6111,6 +6240,9 @@ namespace EtgMultiplayer
                 }
                 if (unchecked((int)(revision - old.revision)) <= 0)
                 {
+                    // Retry a lost receipt, never a failed or deferred native application.
+                    if (old.terminalApplied && revision == old.revision && status == old.lastStatus)
+                        ConfirmEnvironmentApplied(packet);
                     if (revision == old.revision && status == old.lastStatus && old.replayOnSnapshotAt > 0f
                         && Time.unscaledTime >= old.replayOnSnapshotAt)
                     {
@@ -6205,19 +6337,19 @@ namespace EtgMultiplayer
             if (status == EnvironmentOpened && kind == EnvironmentChest)
             {
                 if (!TryReplayChestOpen(id, position)) DeferEnvironmentReplay(id, packet);
-                else pendingEnvironmentStates.Remove(id);
+                else { pendingEnvironmentStates.Remove(id); ConfirmEnvironmentApplied(packet); }
                 return;
             }
             if (kind == EnvironmentChest && IsChestFuseStatus(status))
             {
                 if (!TryReplayChestFuse(id, position, status)) DeferEnvironmentReplay(id, packet);
-                else pendingEnvironmentStates.Remove(id);
+                else { pendingEnvironmentStates.Remove(id); ConfirmEnvironmentApplied(packet); }
                 return;
             }
             if (status == EnvironmentTriggered && kind == EnvironmentTrap)
             {
                 if (!TryReplayEnvironmentState(packet)) DeferEnvironmentReplay(id, packet);
-                else pendingEnvironmentStates.Remove(id);
+                else { pendingEnvironmentStates.Remove(id); ConfirmEnvironmentApplied(packet); }
                 return;
             }
             if (status == EnvironmentAlive && kind == EnvironmentMajor)
@@ -6227,6 +6359,7 @@ namespace EtgMultiplayer
                 return;
             }
             if (!TryReplayEnvironmentState(packet, indexed, indexedOnly: true)) DeferEnvironmentReplay(id, packet);
+            else ConfirmEnvironmentApplied(packet);
         }
 
         private bool TryReplayEnvironmentState(byte[] packet, Component target = null, bool indexedOnly = false)
@@ -7238,6 +7371,7 @@ namespace EtgMultiplayer
             // single lost datagram would otherwise leave a pot unbroken or a
             // chest closed on one client forever, so republish until every
             // client has converged (receivers dedupe by revision).
+            RefreshTerminalPeers();
             if (environmentBroadcastCursor >= environmentBroadcastScratch.Count
                 || environmentBroadcastScratch.Count != environmentStates.Count)
             {
@@ -7261,6 +7395,8 @@ namespace EtgMultiplayer
                     else state.lastStatus = EnvironmentOpened;
                     continue;
                 }
+                bool terminal = IsReceiptTerminal(state);
+                if (terminal && AllTerminalPeersApplied(state)) continue;
                 bool activeFuseRepublish = state.lastStatus == EnvironmentChestFuseLit
                     || (state.lastStatus == EnvironmentChestFuseKilled && Time.unscaledTime < state.fuseKillRepublishUntil);
                 float interval = activeFuseRepublish || Time.unscaledTime < state.convergenceUntil ? 0.75f : 5f;
@@ -7271,7 +7407,8 @@ namespace EtgMultiplayer
                         || activeFuseRepublish
                         || (state.terminalTrigger && state.lastStatus == EnvironmentTriggered)
                         || (state.kind == EnvironmentTrap && state.lastStatus == EnvironmentTriggered && state.switchDirection != 0))
-                    && Time.unscaledTime - state.lastPublished > interval)
+                    && ((terminal && state.publishedAudience != terminalAudience)
+                        || Time.unscaledTime - state.lastPublished > interval))
                     PublishEnvironmentState(state, state.lastStatus, state.switchDirection);
             }
         }
@@ -7407,6 +7544,8 @@ namespace EtgMultiplayer
                 environmentKindWarm[i] = false;
                 environmentKindNextRebuildAt[i] = 0f;
             }
+            Array.Clear(terminalPeers, 0, terminalPeers.Length);
+            terminalAudience = 0;
             environmentStates.Clear();
             pendingEnvironmentStates.Clear();
             ClearTrapLookupCaches();
