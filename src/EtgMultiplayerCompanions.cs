@@ -385,6 +385,32 @@ namespace EtgMultiplayer
         // ── 持有端（本机玩家）的状态 ────────────────────────────────────────
         private sealed class LocalCompanion
         {
+            // Unity sender scratch: two lazy slots per exact size, plus the last completed
+            // page so consecutive captures stay distinct. Never cache an in-flight page.
+            [ThreadStatic] private static byte[][] statePages;
+            [ThreadStatic] private static byte[] lastPage;
+
+            public static byte[] RentStatePage(int size)
+            {
+                if (statePages == null) statePages = new byte[(CompanionsWire.MaxStateBytes + 1) * 2][];
+                int slot = size * 2;
+                byte[] page = statePages[slot];
+                statePages[slot] = statePages[slot + 1];
+                statePages[slot + 1] = null;
+                return page ?? new byte[size];
+            }
+
+            public static void ReturnStatePage(byte[] page)
+            {
+                if (lastPage != null)
+                {
+                    int slot = lastPage.Length * 2;
+                    if (statePages[slot] != null) slot++;
+                    statePages[slot] = lastPage;
+                }
+                lastPage = page;
+            }
+
             public uint key;
             public byte kind;
             public UnityEngine.Object target;   // AIActor 或 PlayerOrbital
@@ -1473,7 +1499,8 @@ namespace EtgMultiplayer
                     size += recordSize;
                     end++;
                 }
-                byte[] packet = new byte[size];
+                byte[] packet = LocalCompanion.RentStatePage(size);
+                packet[20] = packet[21] = 0; // Reserved; no longer zeroed by allocation.
                 ProjectileWire.WriteUInt32(packet, 0, Magic);
                 packet[4] = MsgCompanionState;
                 packet[5] = IsClient ? mySlot : (byte)0;
@@ -1497,8 +1524,13 @@ namespace EtgMultiplayer
                         entry.position.x, entry.position.y);
                     companionEntriesSent++;
                 }
-                if (IsClient) SendWorldPacket(packet, manualPeer);
-                else BroadcastWorldPacket(packet);
+                // Both paths copy into an envelope, coalescer slot or reset clone.
+                try
+                {
+                    if (IsClient) SendWorldPacket(packet, manualPeer);
+                    else BroadcastWorldPacket(packet);
+                }
+                finally { LocalCompanion.ReturnStatePage(packet); }
                 companionStatesSent++;
                 first = end;
             } while (first < companionPublishable.Count);

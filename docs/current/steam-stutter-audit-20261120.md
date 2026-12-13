@@ -436,6 +436,18 @@
 
 协议同步 9/9、同伴空闲 30/30、5 组专项测试全通过、全量编译 0 错、Harmony 契约 381 组 0 错。`dots/dot` 独立复核 R3/R4/R5 PASS；R1 检出的预制体解析重入已补齐并重验；R2 核实 `0x7D` 回执经 `MsgWorldEnvelope` 楼层/纪元/绑定门与 `admissionAttempt/recovering` 保护。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 弹幕优化衍生第 5 波：热路径 O(1) 索引、去字符串签名与定长发包复用（#2358）
+
+基线 `92c52a02`，C399/wire255 不变。承接第 4 波全仓 733 文件深审清单，6 路并发落地 6 组互斥热路径优化：
+- G1（弹幕归属 O(1) 索引）：`EtgMultiplayerProjectiles.cs` 复用 `enemyStatesByActor` 反向索引替代线性扫描（`2295–2317` 保持不动）；`tests/test_plan_w5_g1_projectile_owner_index.ps1` 通过（万次查询探测 `405,000 → 10,000`，回退比较 `0`）。
+- G2（战斗 `HealthHaver` 索引与批包复用）：`EtgMultiplayerCombat.cs` 建立 `HealthHaver → EnemyState` O(1) 索引并复用有界定长外发命中/ACK 批包缓冲（重传包仍独立持有）；`tests/test_plan_w5_g2_combat_healthhaver_pool.ps1` 通过（名册遍历 `505,000 → 0`，批包缓冲分配 `440,000 → 0 B`）。
+- G3（音效归属 O(1) 索引）：`EtgMultiplayerAuthoredAudioCapture.cs` 复用 `enemyStatesByActor` 与名册计数校验；`tests/test_plan_w5_g3_audio_actor_index.ps1` 通过（查询 `800,000 → 10,000`，回退比较 `0`）。
+- G4（Boss 去字符串签名与缓冲缓存）：`EtgMultiplayerBosses.cs` 以零字符串有序 `(bossId, HealthHaver)` 比较替代拼接签名并缓存定长 `MsgBossState` 缓冲；`tests/test_plan_w5_g4_boss_signature_alloc.ps1` 通过（签名分配 `720,000 → 0 B`，状态包分配 `3,520,312 → 0 B`）。
+- G5（环境收敛去重待发/到期队列）：`EtgMultiplayerEnvironment.cs` 以去重 `pending` 队列与 `EnvironmentDue` 调度替代稳态全量快照重建，并补齐 `environmentSweepResetGen` 防止发布期间重入切层重置越界；`tests/test_plan_w5_g5_env_due_queue.ps1`（`100,000 → 0` 空闲访问）与 `tests/test_plan_w4_g2_env_terminal_ack.ps1`（`2,400 → 40`，-98.33%）全通过。
+- G6（同伴 `0x9E` 编码缓冲复用）：`EtgMultiplayerCompanions{,Wire}.cs` 引入有界线程局部定长缓冲复用；`tests/test_plan_w5_g6_companion_wire_pool.ps1`（`4,532,000 → 0 B`，82 页字节完全一致）与 `tests/test_companion_idle.ps1`（30/30）全通过。
+
+协议同步 9/9、6 组 W5 专项 + 回归全通过、全量编译 0 错、Harmony 契约 381 组 0 错。`dots/dot` 6 路独立复核 R2/R3/R4/R6 PASS；R1 核实全仓 `enemyStatesByActor` 写入仅经 `EtgMultiplayerWorld.cs` 封装；R5 核实 `tablePushScratch.Clear()` 已在 `ClearEnvironmentState` 执行，并补齐 `environmentSweepResetGen` 重入重置保护后重验全过。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。

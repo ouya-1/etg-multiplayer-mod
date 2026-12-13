@@ -191,6 +191,12 @@ namespace EtgMultiplayer
         public static int WriteRecord(byte[] data, int at, uint key, byte flags, byte kind, int clip, int frame,
             int angle, byte[] definition, int definitionLength, float worldX = 0f, float worldY = 0f)
         {
+            return EncodeInto(data, at, key, flags, kind, clip, frame, angle, definition, definitionLength, worldX, worldY);
+        }
+
+        private static int EncodeInto(byte[] data, int at, uint key, byte flags, byte kind, int clip, int frame,
+            int angle, byte[] definition, int definitionLength, float worldX, float worldY)
+        {
             ProjectileWire.WriteUInt32(data, at, key);
             data[at + 4] = flags;
             data[at + 5] = kind;
@@ -202,6 +208,8 @@ namespace EtgMultiplayer
             ProjectileWire.WriteSingle(data, at + 14, worldY);
             if (definitionLength > 0 && definition != null)
                 Array.Copy(definition, 0, data, at + RecordHeaderSize, definitionLength);
+            else if (definitionLength > 0)
+                Array.Clear(data, at + RecordHeaderSize, definitionLength);
             return at + RecordHeaderSize + definitionLength;
         }
 
