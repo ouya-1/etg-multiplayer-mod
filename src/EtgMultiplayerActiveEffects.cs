@@ -215,6 +215,13 @@ namespace EtgMultiplayer
         // The wait between slow re-sends of one unconfirmed answer while the record is under pressure:
         // a recovery state machine, not a fast retry.
         private const float ActiveItemAnswerResendInterval = 1f;
+        private const int ActiveItemRetryQuota = 8;
+        private const int ActiveItemResendQuota = 8;
+        private int activeItemRetryCursor, activeItemResendCursor;
+        private int activeItemResendsLeft = ActiveItemResendQuota;
+        private readonly List<KeyValuePair<uint, ActiveItemAnswer>> activeItemResendScratch =
+            new List<KeyValuePair<uint, ActiveItemAnswer>>(ActiveItemAnswerCapacityPerSlot * 4);
+        private HealPlayerItem activeItemReservedHeal;
         // The owner's own cooldown is the real limit; this only bounds a client that reports uses
         // faster than any native cooldown could allow.
         private const float ActiveItemMinInterval = 0.2f;
@@ -301,10 +308,10 @@ namespace EtgMultiplayer
         private readonly List<SummonedEntity> summonedEntities = new List<SummonedEntity>();
         private long activeItemSummonAccepted, activeItemSummonRefused, activeItemSummonGone;
         private long activeItemCorpseBlastAccepted, activeItemCorpseBlastExploded;
-        private readonly List<GameObject> corpseBlastScratch = new List<GameObject>();
-        private readonly List<Vector2> corpseBlastPoints = new List<Vector2>();
-        private readonly List<byte> corpseBlastFlags = new List<byte>();
-        private readonly List<Vector2> corpseBlastDirections = new List<Vector2>();
+        private readonly List<GameObject> corpseBlastScratch = new List<GameObject>(120);
+        private readonly List<Vector2> corpseBlastPoints = new List<Vector2>(120);
+        private readonly List<byte> corpseBlastFlags = new List<byte>(120);
+        private readonly List<Vector2> corpseBlastDirections = new List<Vector2>(120);
         private long corpseBlastSynergyBullets, corpseBlastSynergyShields;
         // 两个前置在**权威端**自己那份模板上就可能缺（`ShieldForCrisisStoneSynergy` 是道具预制体上的
         // 序列化字段、`AIBulletBank` 是组件）：缺了就不是"跑了没效果"，而是"这条分支在这个构建里
@@ -493,6 +500,7 @@ namespace EtgMultiplayer
             public bool escapeWorldPending;
             public bool unknownAcked;
             public float nextResendAt;
+            public int resumeAtPeer;
         }
         // Every world/session generation has its own records: a record from the floor or session that
         // produced it can never name a destination of the current one.
@@ -547,6 +555,7 @@ namespace EtgMultiplayer
         private void ClearLocalActiveItemBinding(int oldSlot, int newSlot, bool wireChanged, bool resetOrdinal = false)
         {
             activeItemPending.Clear();
+            activeItemRetryCursor = 0;
             activeItemAckPackets.Clear();
             activeItemAckOrder.Clear();
             lastActiveItemRequestPacket = null;
@@ -634,8 +643,7 @@ namespace EtgMultiplayer
             if (table.Count < ActiveItemAnswerCapacityPerSlot) return true;
             // Only a result some consumer has actually confirmed may be reclaimed.  The oldest ordinal is
             // the oldest result: ordinals only ever grow for one connection, and a slot that changed
-            // hands starts a table of its own, so the smallest ordinal present is the right victim.  The
-            // order queue is only a hint and is allowed to hold stale keys.
+            // hands starts a table of its own, so the smallest ordinal present is the right victim.
             uint victim = 0;
             bool found = false;
             foreach (KeyValuePair<uint, ActiveItemAnswer> pair in table)
@@ -647,29 +655,50 @@ namespace EtgMultiplayer
             }
             if (!found) return false;
             table.Remove(victim);
+            PruneActiveItemAnswerOrder(incarnation, table);
             activeItemAnswerEvicted++;
             LogBoth("Active-item answer record reclaimed: ordinal " + victim
                 + " was confirmed by its initiator");
             return true;
         }
 
-        // Under pressure the authority re-sends the outcomes nobody has confirmed yet, on a slow cadence
-        // and per consumer: an answer the transport refused (`WouldBlock`) or one that simply never
-        // arrived always has a next attempt, so nothing has to be dropped to make room.  An
-        // `Indeterminate` outcome is re-sent too - it is the terminal receipt that lets its record be
-        // released instead of filling the table forever.
-        private void ResendUnconfirmedActiveItemAnswers(Dictionary<uint, ActiveItemAnswer> table, float now)
+        // A confirmed victim need not be at the head: keep unresolved older ordinals in order.
+        private void PruneActiveItemAnswerOrder(Guid incarnation, Dictionary<uint, ActiveItemAnswer> table)
         {
-            foreach (KeyValuePair<uint, ActiveItemAnswer> pair in table)
+            Queue<uint> order;
+            if (!activeItemAnswerOrder.TryGetValue(incarnation, out order)) return;
+            for (int left = order.Count; left > 0; left--)
             {
-                ActiveItemAnswer entry = pair.Value;
-                if (entry.confirmed || entry.packet == null) continue;
-                if (now < entry.nextResendAt) continue;
-                entry.nextResendAt = now + ActiveItemAnswerResendInterval;
-                activeItemAnswerResends++;
-                SendActiveItemAnswerToConsumers(entry, pair.Key);
-                LogBoth("Active-item unconfirmed answer re-sent under pressure: ordinal " + pair.Key);
+                uint ordinal = order.Dequeue();
+                if (table.ContainsKey(ordinal)) order.Enqueue(ordinal);
             }
+        }
+
+        // One fair sweep for the entire host, never one quota per owner or per incoming request.
+        // Keep stable positions even when some answers are not due. A partial fan-out resumes
+        // before the next answer, so the last recipient cannot starve at low frame rates.
+        private void ResendUnconfirmedActiveItemAnswers(float now)
+        {
+            activeItemResendsLeft = ActiveItemResendQuota;
+            activeItemResendScratch.Clear();
+            foreach (Dictionary<uint, ActiveItemAnswer> table in activeItemAnswers.Values)
+                foreach (KeyValuePair<uint, ActiveItemAnswer> pair in table)
+                    activeItemResendScratch.Add(pair);
+            for (int left = activeItemResendScratch.Count; left > 0 && activeItemResendsLeft > 0; left--)
+            {
+                if (activeItemResendCursor >= activeItemResendScratch.Count) activeItemResendCursor = 0;
+                KeyValuePair<uint, ActiveItemAnswer> pair = activeItemResendScratch[activeItemResendCursor];
+                ActiveItemAnswer entry = pair.Value;
+                if (!entry.confirmed && entry.packet != null && now >= entry.nextResendAt)
+                {
+                    if (!SendActiveItemAnswerToConsumers(entry, pair.Key, true)) break;
+                    entry.nextResendAt = now + ActiveItemAnswerResendInterval;
+                    activeItemAnswerResends++;
+                    LogBoth("Active-item unconfirmed answer re-sent: ordinal " + pair.Key);
+                }
+                activeItemResendCursor++;
+            }
+            activeItemResendScratch.Clear();
         }
 
         private bool TryPeerBySlot(int slot, out Peer peer)
@@ -686,10 +715,14 @@ namespace EtgMultiplayer
         // One recorded outcome is delivered to every consumer that has not confirmed it yet.  A per-peer
         // send is what makes a refused delivery recoverable: the refusal is counted, the record stays
         // alive, and the slow re-send comes back to exactly the consumers that are still missing it.
-        private void SendActiveItemAnswerToConsumers(ActiveItemAnswer entry, uint ordinal)
+        private bool SendActiveItemAnswerToConsumers(ActiveItemAnswer entry, uint ordinal,
+            bool retry = false, bool ownerOnly = false)
         {
+            int resume = retry && !ownerOnly ? entry.resumeAtPeer : 0;
+            int index = 0;
             foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
             {
+                if (index++ < resume) continue;
                 Peer peer = pair.Value;
                 if (peer == null || peer.assignedSlot <= 0) continue;
                 if (!entry.consumers.Contains(peer.assignedSlot)) continue;
@@ -705,14 +738,25 @@ namespace EtgMultiplayer
                         + peer.assignedSlot + ": a different process holds that seat now");
                     continue;
                 }
-                // An unknown outcome has no shared half: only its initiator is told about it.
-                if (entry.unknown && peer.assignedSlot != entry.ownerSlot) continue;
+                // A direct duplicate is answered only to its owner. Other consumers recover on tick.
+                if ((entry.unknown || ownerOnly) && peer.assignedSlot != entry.ownerSlot) continue;
+                if (retry)
+                {
+                    if (activeItemResendsLeft == 0)
+                    {
+                        if (!ownerOnly) entry.resumeAtPeer = index - 1;
+                        return false;
+                    }
+                    activeItemResendsLeft--; // A refused transport attempt also spends quota.
+                }
                 SendResult sent = TrySendWorldPacketToPeer(entry.packet, pair.Key);
                 if (sent == SendResult.Sent || sent == SendResult.BufferConsumed) continue;
                 activeItemAnswerWouldBlock++;
                 LogBoth("Active-item answer for ordinal " + ordinal + " was refused by the transport for slot "
                     + peer.assignedSlot + " (" + sent + "); the record is kept and re-sent");
             }
+            if (!ownerOnly) entry.resumeAtPeer = 0;
+            return true;
         }
 
         // A profile whose meaning includes a local half on processes other than the initiator.  The
@@ -778,8 +822,9 @@ namespace EtgMultiplayer
             bool unknown)
         {
             Dictionary<uint, ActiveItemAnswer> table = ActiveItemAnswerTable(slot, incarnation);
-            if (table.ContainsKey(ordinal)) return;
+            if (table.ContainsKey(ordinal) || table.Count >= ActiveItemAnswerCapacityPerSlot) return;
             ActiveItemAnswer answer = new ActiveItemAnswer();
+            answer.nextResendAt = Time.unscaledTime + ActiveItemAnswerResendInterval;
             answer.unknown = unknown;
             answer.result = result;
             answer.reason = reason;
@@ -819,7 +864,7 @@ namespace EtgMultiplayer
                 Peer peer = pair.Value;
                 if (peer == null || peer.assignedSlot <= 0) continue;
                 if (peer.assignedSlot != slot
-                    && (result != ActiveItemResultExecuted || !ActiveProfileHasSharedHalf(profile))) continue;
+                    && (unknown || result != ActiveItemResultExecuted || !ActiveProfileHasSharedHalf(profile))) continue;
                 answer.consumers.Add(peer.assignedSlot);
                 answer.consumerIncarnations[peer.assignedSlot] = peer.incarnationId;
             }
@@ -839,7 +884,7 @@ namespace EtgMultiplayer
             Queue<uint> order;
             if (!activeItemAnswerOrder.TryGetValue(incarnation, out order))
             {
-                order = new Queue<uint>();
+                order = new Queue<uint>(ActiveItemAnswerCapacityPerSlot);
                 activeItemAnswerOrder[incarnation] = order;
             }
             order.Enqueue(ordinal);
@@ -862,14 +907,14 @@ namespace EtgMultiplayer
         private void AnswerActiveItemDeferred(Peer connection, int itemId, uint ordinal, byte profile,
             Vector2 requestPoint)
         {
-            SendActiveItemUsed(connection.assignedSlot, itemId, ordinal, profile, requestPoint,
+            SendActiveItemUsed(connection, itemId, ordinal, profile, requestPoint,
                 ActiveItemResultRejected, ActiveItemReasonDeferred);
         }
 
         private void AnswerActiveItemIndeterminate(Peer connection, int itemId, uint ordinal, byte profile,
             Vector2 requestPoint)
         {
-            SendActiveItemUsed(connection.assignedSlot, itemId, ordinal, profile, requestPoint,
+            SendActiveItemUsed(connection, itemId, ordinal, profile, requestPoint,
                 ActiveItemResultRejected, ActiveItemReasonIndeterminate);
         }
 
@@ -891,6 +936,7 @@ namespace EtgMultiplayer
             // request keeps retrying until a real outcome (or the session ends) instead of expiring with
             // its visible effect lost.
             public bool deferred;
+            public int lastDeferredAttempt = -1;
             public bool replacedLocalEffect;
             public PendingActiveUseBatch useBatch;
         }
@@ -1224,9 +1270,15 @@ namespace EtgMultiplayer
             if (ordinal != 0) plugin.activeItemLocalShields[__instance] = ordinal;
         }
 
-        // Profile 6: the heal's own "every player" rule.  The prefix reports and lets the original run:
-        // the user's own body is healed by the native code in this process, and every *other* body is
-        // healed by its own process when the host's answer arrives, each exactly once per activation.
+        // Reserve before PlayerItem.Use can spend a charge. Only this synchronous use may
+        // take the host slot until its heal runs or the finalizer releases the reservation.
+        private bool HostHealHasRoom(HealPlayerItem heal, Guid incarnation)
+        {
+            return activeItemUseOrdinal < uint.MaxValue && ActiveItemWireId(heal.PickupObjectId) >= 0
+                && EnsureActiveItemAnswerRoom(incarnation, ActiveItemAnswerTable(0, incarnation));
+        }
+
+        // Profile 6: the owner heals natively, each other process applies the shared result once.
         public static bool ActiveItemHealPrefix(HealPlayerItem __instance, PlayerController user)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -1242,7 +1294,9 @@ namespace EtgMultiplayer
                 && plugin.IsManagedActiveProfile(__instance, ActiveProfileHeal))
             {
                 Guid incarnation = plugin.EnsureLocalIncarnation();
-                plugin.EnsureActiveItemAnswerRoom(incarnation, plugin.ActiveItemAnswerTable(0, incarnation));
+                if ((plugin.activeItemReservedHeal != null && !ReferenceEquals(plugin.activeItemReservedHeal, __instance))
+                    || !plugin.HostHealHasRoom(__instance, incarnation)) return false;
+                plugin.activeItemReservedHeal = null;
                 plugin.AnswerActiveItemUse(0, incarnation, __instance.PickupObjectId,
                     ++plugin.activeItemUseOrdinal, ActiveProfileHeal, 0, user.CenterPosition,
                     user.CenterPosition, ActiveItemResultExecuted, ActiveItemReasonNone);
@@ -1641,16 +1695,20 @@ namespace EtgMultiplayer
         private bool ApplyHealOnThisProcess(HealPlayerItem heal, int initiatorSlot, uint ordinal)
         {
             ulong key = ActiveItemHealKey(initiatorSlot, ordinal);
-            // This key records a *finished* local application; it is never a claim of intent.  It is
-            // added below, after the body really took the item's own effect, so a call that returns
-            // false (the item cannot be resolved here, or this process's body is not ready) leaves the
-            // result unproven and a retry still has to apply it.
+            // Dead and ghost bodies have a final outcome for this activation. A body or
+            // health component that has not loaded yet is still retryable, not proof of death.
             if (activeItemHealAppliedKeys.Contains(key)) return true;
             if (heal == null) return false;
             float amount = heal.healingAmount;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController local = gm != null ? gm.PrimaryPlayer : null;
-            if (local == null || local.healthHaver == null || !local.healthHaver.IsAlive) return false;
+            if (local == null) return false;
+            if (local.IsGhost || (local.healthHaver != null && local.healthHaver.IsDead))
+            {
+                MarkActiveItemHealApplied(initiatorSlot, ordinal);
+                return true;
+            }
+            if (local.healthHaver == null || !local.healthHaver.IsAlive) return false;
             if (!(amount > 0f))
             {
                 // Nothing to add is the item's own data saying "already whole": that is a completed
@@ -1879,18 +1937,13 @@ namespace EtgMultiplayer
 
         private void TickActiveItemRequests(float dt)
         {
-            // The authority's recovery half runs on the same per-frame tick: every recorded outcome that
-            // nobody has confirmed yet is re-sent on its own one-second cadence, so a refused delivery or
-            // a lost confirmation is recovered even when no new activation ever arrives.  The pressure
-            // path is only one shortcut into this same state machine, never the only one.
+            // Only the host tick drives scheduled recovery; admission pressure cannot refill its quota.
             if (!IsClient)
             {
                 if (activeItemPending.Count > 0) activeItemPending.Clear();
                 if (hosting)
                 {
-                    float hostNow = Time.unscaledTime;
-                    foreach (Dictionary<uint, ActiveItemAnswer> table in activeItemAnswers.Values)
-                        ResendUnconfirmedActiveItemAnswers(table, hostNow);
+                    ResendUnconfirmedActiveItemAnswers(Time.unscaledTime);
                     // A consumer whose slot provably changed hands has retired its requirement; the record
                     // is re-evaluated here so it can be reclaimed without waiting for another receipt.
                     foreach (Dictionary<uint, ActiveItemAnswer> table in activeItemAnswers.Values)
@@ -1937,16 +1990,32 @@ namespace EtgMultiplayer
                         + " (kept pending; the native consumption already happened)");
                     continue;
                 }
-                if (now >= pending.nextAttemptAt) SendActiveItemRequest(pending);
+            }
+            // Walk from the last stopping point, not always the newest eight entries. Preserve
+            // one place for durable-ordinal waiters, whose first sends must stay in order.
+            int budget = ActiveItemRetryQuota;
+            int reserved = hasOrdinalWaiters ? 1 : 0;
+            for (int left = activeItemPending.Count; left > 0 && budget > reserved && activeItemPending.Count > 0; left--)
+            {
+                // Keep the existing reverse retry order, resuming where this tick's quota ran out.
+                if (activeItemRetryCursor <= 0 || activeItemRetryCursor > activeItemPending.Count)
+                    activeItemRetryCursor = activeItemPending.Count;
+                PendingActiveItemRequest pending = activeItemPending[--activeItemRetryCursor];
+                if (!pending.waitingForOrdinal && now >= pending.nextAttemptAt)
+                {
+                    SendActiveItemRequest(pending);
+                    budget--;
+                }
             }
             if (!hasOrdinalWaiters) return;
-            for (int index = 0; index < activeItemPending.Count;)
+            for (int index = 0; index < activeItemPending.Count && budget > 0;)
             {
                 PendingActiveItemRequest pending = activeItemPending[index];
                 if (pending.waitingForOrdinal)
                 {
                     if (now < pending.nextAttemptAt) break;
                     SendActiveItemRequest(pending);
+                    budget--;
                     if (pending.waitingForOrdinal) break;
                 }
                 if (index < activeItemPending.Count && ReferenceEquals(activeItemPending[index], pending)) index++;
@@ -2118,6 +2187,7 @@ namespace EtgMultiplayer
             {
                 // A record of a previous world generation is not a record of this one.
                 answers.Remove(ordinal);
+                PruneActiveItemAnswerOrder(connection.incarnationId, answers);
                 recorded = null;
             }
             if (recorded != null)
@@ -2132,7 +2202,7 @@ namespace EtgMultiplayer
                         + connection.assignedSlot;
                     LogBoth("Active-item retransmission of ordinal " + ordinal + " on slot "
                         + connection.assignedSlot + " is answered as indeterminate");
-                    SendActiveItemAnswerToConsumers(recorded, ordinal);
+                    SendActiveItemAnswerToConsumers(recorded, ordinal, true, true);
                     return;
                 }
                 if (recorded.itemId != itemId || recorded.profile != profile
@@ -2156,7 +2226,7 @@ namespace EtgMultiplayer
                 activeItemUseLastReplay = "ordinal=" + ordinal + " slot=" + connection.assignedSlot
                     + " result=" + recorded.result + " reason=" + recorded.reason
                     + " item=" + recorded.itemId + " profile=" + recorded.profile;
-                SendActiveItemAnswerToConsumers(recorded, ordinal);
+                SendActiveItemAnswerToConsumers(recorded, ordinal, true, true);
                 LogBoth("Active-item retransmission replayed from the recorded answer: "
                     + activeItemUseLastReplay);
                 return;
@@ -2173,13 +2243,6 @@ namespace EtgMultiplayer
                     + " it is neither executed nor answered as executed");
                 return;
             }
-            if (!IsFinite(point.x) || !IsFinite(point.y))
-            {
-                activeItemUseInvalid++;
-                RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonRange,
-                    "point is not finite");
-                return;
-            }
             // Admission: the answer slot is reserved before any part of the activation is resolved (the
             // escape pick consumes randomness) or executed.  A record full of unconfirmed results defers
             // the activation instead of running an effect whose result could not be stood behind, and the
@@ -2191,8 +2254,14 @@ namespace EtgMultiplayer
                     + connection.assignedSlot;
                 LogBoth("Active-item activation deferred: the answer record of slot "
                     + connection.assignedSlot + " is full of unconfirmed results");
-                ResendUnconfirmedActiveItemAnswers(answers, Time.unscaledTime);
                 AnswerActiveItemDeferred(connection, itemId, ordinal, profile, point);
+                return;
+            }
+            if (!IsFinite(point.x) || !IsFinite(point.y))
+            {
+                activeItemUseInvalid++;
+                RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonRange,
+                    "point is not finite");
                 return;
             }
             // The item has to exist in this build and really have the capability this profile is
@@ -2492,6 +2561,27 @@ namespace EtgMultiplayer
                 flags, requestPoint, requestPoint, ActiveItemResultRejected, reason);
         }
 
+        // Compact the registry before any effect callback can append new corpses. Survivors
+        // and selected targets both retain their original order; the only trim is at the tail.
+        private void CollectCorpseBlastTargets(List<GameObject> corpses, RoomHandler room)
+        {
+            corpseBlastScratch.Clear();
+            int keep = 0;
+            for (int i = 0; i < corpses.Count; i++)
+            {
+                GameObject corpse = corpses[i];
+                if (corpse != null && corpse.GetComponent<tk2dBaseSprite>() != null
+                    && corpse.transform.position.GetAbsoluteRoom() == room)
+                {
+                    corpseBlastScratch.Add(corpse);
+                    continue;
+                }
+                if (i != keep) corpses[keep] = corpse;
+                keep++;
+            }
+            if (keep < corpses.Count) corpses.RemoveRange(keep, corpses.Count - keep);
+        }
+
         // 主机侧：把原生 `DoEffect` 的循环照做到**自己那份**注册表上（房间由发起者的复制位置解析），
         // 并且比原生多一步——把尸体从 `AllCorpses` 里摘掉再销毁。原生只 `Destroy`，注册表里会
         // 留一个已销毁条目（§11.71 记过这是原生行为）；这里由我们控制这条路径，摘干净之后
@@ -2503,16 +2593,7 @@ namespace EtgMultiplayer
             RoomHandler room = gm != null && gm.Dungeon != null && gm.Dungeon.data != null
                 ? gm.Dungeon.data.GetAbsoluteRoomFromPosition(origin.ToIntVector2()) : null;
             if (room == null || blast == null || blast.CorpseExplosionData == null) return 0;
-            List<GameObject> corpses = StaticReferenceManager.AllCorpses;
-            corpseBlastScratch.Clear();
-            for (int i = 0; i < corpses.Count; i++)
-            {
-                GameObject corpse = corpses[i];
-                if (corpse == null) continue;
-                if (corpse.GetComponent<tk2dBaseSprite>() == null) continue;
-                if (corpse.transform.position.GetAbsoluteRoom() != room) continue;
-                corpseBlastScratch.Add(corpse);
-            }
+            CollectCorpseBlastTargets(StaticReferenceManager.AllCorpses, room);
             int exploded = corpseBlastScratch.Count;
             // 三个列表是**一份**逐点记录，必须一起清：只清位置而留下上一炸的 flags/direction，
             // 下一次发送就会按同一个下标读到**上一次**的协同标志（实测 `r1-20260918-005840-611`：
@@ -2584,7 +2665,6 @@ namespace EtgMultiplayer
                 corpseBlastDirections.Add(bulletDirection);
                 try { Exploder.Explode((Vector3)center, blast.CorpseExplosionData, Vector2.zero, null, true); }
                 catch (Exception error) { LogBoth("Corpse blast explosion failed: " + error.Message); }
-                try { corpses.Remove(corpse); } catch (Exception) { }
                 try { SpawnManager.Despawn(corpse); } catch (Exception) { UnityEngine.Object.Destroy(corpse); }
             }
             activeItemCorpseBlastExploded += exploded;
@@ -3408,11 +3488,18 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private void SendActiveItemUsed(int slot, int itemId, uint ordinal, byte profile, Vector2 point,
+        private void SendActiveItemUsed(Peer recipient, int itemId, uint ordinal, byte profile, Vector2 point,
             byte result, byte reason)
         {
-            byte[] packet = BuildActiveItemUsedPacket(slot, itemId, ordinal, profile, point, result, reason);
-            if (packet != null) BroadcastWorldPacket(packet);
+            byte[] packet = BuildActiveItemUsedPacket(recipient.assignedSlot, itemId, ordinal, profile,
+                point, result, reason);
+            if (packet == null) return;
+            foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+            {
+                if (!ReferenceEquals(pair.Value, recipient)) continue;
+                TrySendWorldPacketToPeer(packet, pair.Key);
+                return;
+            }
         }
 
         // One activation answer as bytes.  Recorded answers are replayed from these very bytes, so a
@@ -3429,7 +3516,7 @@ namespace EtgMultiplayer
             packet[5] = result;
             packet[6] = reason;
             packet[7] = ProtocolRevision;
-            // The answer is broadcast to every peer, so it names the activation's owner in the first
+            // A shared result names the activation's owner in the first
             // reserved byte: a receiver has to key its own once-per-activation application by
             // (initiator, ordinal) and two peers can both start their own ordinals at one.
             packet[25] = (byte)slot;
@@ -3669,10 +3756,8 @@ namespace EtgMultiplayer
                     if (context.LocalEntered && context.OriginalChestPosition == new Vector2(x, y)) entered = true;
                 if (!entered && !oldOwnResult) return;
             }
-            // The owner stops retransmitting the moment its own use is answered, whichever way it
-            // was answered.
-            // The answer is broadcast to every peer, so it may only retire *this* process's pending
-            // request when it names this process as the activation's owner: byte 25 is the slot the
+            // Shared answers reach other peers, but only the named owner may retire a pending
+            // request: byte 25 is the slot the
             // authority wrote from its own view of the requesting connection.  Without that check a
             // foreign activation that happens to carry the same item and the same ordinal - and two
             // peers really do both start at one - retired a request that had never been answered, so
@@ -3722,14 +3807,14 @@ namespace EtgMultiplayer
                     }
                 }
                 if (oldOwnResult) return;
-                for (int i = activeItemPending.Count - 1; i >= 0; i--)
+                int lastOwnPending = packet[25] != (byte)mySlot ? -1 : activeItemPending.Count - 1;
+                for (int i = lastOwnPending; i >= 0; i--)
                 {
                     PendingActiveItemRequest pending = activeItemPending[i];
                     if (pending.itemId != itemId || pending.ordinal != ordinal) continue;
                     if ((pending.profile == ActiveProfileShield && pending.flags == ActiveItemRequestFlagsShieldEnded)
                         || (pending.profile == ActiveProfileCheeseWheel && pending.flags == ActiveItemRequestFlagsCheeseEnded))
                         continue;
-                    if (packet[25] != (byte)mySlot) continue;
                     // The result contract: `Deferred` is not an outcome - the authority has not admitted
                     // the activation yet - so the pending stays and keeps retrying (the authority answers
                     // again once the record has room).  `Indeterminate` is terminal: the authority cannot
@@ -3737,16 +3822,17 @@ namespace EtgMultiplayer
                     // request is never replayed.
                     if (packet[5] == ActiveItemResultRejected && packet[6] == ActiveItemReasonDeferred)
                     {
-                        // A deferral is backpressure, not an outcome: the activation was consumed natively
-                        // and must not be lost just because the answer record was busy for longer than the
-                        // ordinary abandon window.  The bounded retry restarts instead of expiring.
-                        pending.attempts = 0;
-                        pending.retryInterval = ActiveItemRetryInterval;
-                        pending.nextAttemptAt = Time.unscaledTime + pending.retryInterval;
-                        pending.deadline = Time.unscaledTime + ActiveItemGiveUpSeconds;
-                        // A deferred request is never abandoned by the ordinary budget: only a real
-                        // outcome may end it, because the native consumption already happened here.
+                        // A repeated deferral of the same attempt neither restores the fast
+                        // budget nor postpones that retry forever. Stagger consecutive ordinals.
                         pending.deferred = true;
+                        if (pending.lastDeferredAttempt != pending.attempts)
+                        {
+                            pending.lastDeferredAttempt = pending.attempts;
+                            float slow = ActiveItemAnswerResendInterval + (pending.ordinal & 7u) * 0.0625f;
+                            pending.retryInterval = Math.Max(pending.retryInterval, slow);
+                            pending.nextAttemptAt = Math.Max(pending.nextAttemptAt,
+                                Time.unscaledTime + pending.retryInterval);
+                        }
                         activeItemUseDeferredAnswers++;
                         LogBoth("Active-item request deferred by the authority (kept pending) profile="
                             + pending.profile + " item=" + itemId + " ordinal=" + ordinal);
@@ -4007,9 +4093,20 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return true;
-            if (!plugin.IsClient || __instance == null || __0 == null) return true;
+            if (__instance == null || __0 == null) return true;
             if (!GameManager.HasInstance || GameManager.Instance == null || __0 != GameManager.Instance.PrimaryPlayer)
                 return true;
+            if (!plugin.IsClient)
+            {
+                HealPlayerItem heal = __instance as HealPlayerItem;
+                if (!plugin.hosting || heal == null || heal.PickupObjectId == 412
+                    || !plugin.IsManagedActiveProfile(heal, ActiveProfileHeal)) return true;
+                if (heal.IsCurrentlyActive || heal.IsOnCooldown || !heal.CanBeUsed(__0)) return true;
+                if (plugin.activeItemReservedHeal != null
+                    || !plugin.HostHealHasRoom(heal, plugin.EnsureLocalIncarnation())) return false;
+                plugin.activeItemReservedHeal = heal;
+                return true;
+            }
             if (__instance.IsCurrentlyActive || __instance.IsOnCooldown || !__instance.CanBeUsed(__0))
                 return true;
             if (!plugin.IsAnyManagedActiveItem(__instance)) return true;
@@ -4043,6 +4140,8 @@ namespace EtgMultiplayer
         public static Exception ActiveItemUseFinalizer(PlayerItem __instance, Exception __exception)
         {
             EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && ReferenceEquals(plugin.activeItemReservedHeal, __instance))
+                plugin.activeItemReservedHeal = null;
             if (plugin != null && plugin.activeItemUseInFlightBatch != null
                 && ReferenceEquals(plugin.activeItemUseInFlightBatch.itemRef, __instance))
             {
@@ -4093,6 +4192,10 @@ namespace EtgMultiplayer
         private void ClearActiveItemState()
         {
             activeItemUseInFlightBatch = null;
+            activeItemReservedHeal = null;
+            activeItemRetryCursor = activeItemResendCursor = 0;
+            activeItemResendsLeft = ActiveItemResendQuota;
+            activeItemResendScratch.Clear();
             activeItemPending.Clear();
             activeItemWatermarks.Clear();
             activeItemRetiredBits.Clear();
