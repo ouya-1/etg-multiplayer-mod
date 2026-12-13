@@ -184,7 +184,7 @@ namespace EtgMultiplayer
             public byte flags;
             public float ingestedAt;
             public float reloadStartedAt, reloadDuration, reloadEndedAt;
-            public float fireStartedAt, fireDeadline;
+            public float fireStartedAt, fireDeadline, fireCheckAt;
             public bool firePending;
             public int emptyGuarded, staleDrops, segments, reloads;
         }
@@ -597,7 +597,7 @@ namespace EtgMultiplayer
         }
 
         // One charge level currently playing for this slot: the clone that owns its objects.
-        private sealed class RemoteChargeLevel
+        private struct RemoteChargeLevel
         {
             public int level;
             public VFXPool clone;
@@ -612,11 +612,12 @@ namespace EtgMultiplayer
             public ushort operationId;
             public float elapsed;
             public int level = -1;
+            public bool active, anchorReady;
             public GameObject anchor;
             public bool lastMirrored;
             public bool unresolvedCounted;
             public Vector2 anchorOffset;
-            public readonly List<RemoteChargeLevel> levels = new List<RemoteChargeLevel>();
+            public readonly List<RemoteChargeLevel> levels = new List<RemoteChargeLevel>(4);
         }
 
         // ---- send side -------------------------------------------------------------------
@@ -1770,10 +1771,11 @@ namespace EtgMultiplayer
                         catch (Exception error)
                         {
                             remoteReloadCancelSkips++;
-                            RemoteReloadLog("reload cancel slot=" + reloadSlot
-                                + " op=" + peer.remoteOperationId + " gun=" + peer.remoteGunId
-                                + " cancel=" + remoteReloadCancelSkips + " cause=exception "
-                                + error.Message);
+                            if (TakeRemoteReloadLog())
+                                LogBoth("[casing] reload cancel slot=" + reloadSlot
+                                    + " op=" + peer.remoteOperationId + " gun=" + peer.remoteGunId
+                                    + " cancel=" + remoteReloadCancelSkips + " cause=exception "
+                                    + error.Message);
                         }
                     }
                 }
@@ -1881,7 +1883,8 @@ namespace EtgMultiplayer
                 // HandleOutOfAmmo before m_isCurrentlyFiring is set (decompiled Gun.cs:2868-2878),
                 // so this segment is where the receiver-side inconsistency diagnostic lives.
                 operation.fireStartedAt = Time.unscaledTime;
-                operation.fireDeadline = Time.unscaledTime + RemoteGunFireSampleWindow;
+                operation.fireDeadline = operation.fireStartedAt + RemoteGunFireSampleWindow;
+                operation.fireCheckAt = operation.fireStartedAt;
                 operation.firePending = true;
             }
         }
@@ -1952,14 +1955,23 @@ namespace EtgMultiplayer
         private float remoteReloadLogAt;
         private long remoteReloadShells, remoteReloadClips, remoteReloadCancelSkips, remoteReloadNoConfig;
 
-        private void RemoteReloadLog(string message)
+        // Reserve before concatenating any fields, including the coroutine's context.
+        private bool TakeRemoteReloadLog()
         {
-            if (!verboseLogs || remoteReloadLogs >= RemoteReloadLogLimit) return;
+            if (!verboseLogs || remoteReloadLogs >= RemoteReloadLogLimit) return false;
             float now = Time.unscaledTime;
-            if (now - remoteReloadLogAt < RemoteReloadLogSeconds) return;
+            if (now - remoteReloadLogAt < RemoteReloadLogSeconds) return false;
             remoteReloadLogAt = now;
             remoteReloadLogs++;
-            LogBoth("[casing] " + message);
+            return true;
+        }
+
+        private static string RemoteReloadContext(int slot, ushort operation, ushort gunId,
+            int shellCount, int shellFrame, int clipCount, int clipFrame)
+        {
+            return " slot=" + slot + " op=" + operation + " gun=" + gunId
+                + " nS=" + shellCount + " frameS=" + shellFrame
+                + " nC=" + clipCount + " frameC=" + clipFrame;
         }
 
         // Momus #4: the same reload phase can carry a second operation (an interrupt that
@@ -2003,10 +2015,11 @@ namespace EtgMultiplayer
                 // zero) land here: their configured reload ejects nothing, and that is N/A
                 // with config, not a missing effect.
                 remoteReloadNoConfig++;
-                RemoteReloadLog("reload slot=" + slot + " op=" + operation + " gun=" + gunId
-                    + " nS=" + shellCount + " frameS=" + shellFrame
-                    + " nC=" + clipCount + " frameC=" + clipFrame
-                    + " wantS=0 wantC=0 cause=no-config");
+                if (TakeRemoteReloadLog())
+                    LogBoth("[casing] reload slot=" + slot + " op=" + operation + " gun=" + gunId
+                        + " nS=" + shellCount + " frameS=" + shellFrame
+                        + " nC=" + clipCount + " frameC=" + clipFrame
+                        + " wantS=0 wantC=0 cause=no-config");
                 return;
             }
             bool fpsFallback;
@@ -2022,12 +2035,13 @@ namespace EtgMultiplayer
             float sampleHalf = 0.5f / Mathf.Max(cfgSendRateHz.Value, 1f);
             float shellDelay = wantShell ? Mathf.Max(0f, shellFrame / fps - sampleHalf) : 0f;
             float clipDelay = wantClip ? Mathf.Max(0f, clipFrame / fps - sampleHalf) : 0f;
-            RemoteReloadLog("reload slot=" + slot + " op=" + operation + " gun=" + gunId
-                + " nS=" + shellCount + " frameS=" + shellFrame
-                + " nC=" + clipCount + " frameC=" + clipFrame
-                + " wantS=" + (wantShell ? "1" : "0") + " wantC=" + (wantClip ? "1" : "0")
-                + " fps=" + fps + " delayS=" + shellDelay + " delayC=" + clipDelay
-                + " fpsFallback=" + (fpsFallback ? "true" : "false"));
+            if (TakeRemoteReloadLog())
+                LogBoth("[casing] reload slot=" + slot + " op=" + operation + " gun=" + gunId
+                    + " nS=" + shellCount + " frameS=" + shellFrame
+                    + " nC=" + clipCount + " frameC=" + clipFrame
+                    + " wantS=" + (wantShell ? "1" : "0") + " wantC=" + (wantClip ? "1" : "0")
+                    + " fps=" + fps + " delayS=" + shellDelay + " delayC=" + clipDelay
+                    + " fpsFallback=" + (fpsFallback ? "true" : "false"));
             StartCoroutine(RemoteReloadCasingRoutine(slot, peer, gunId, operation,
                 shellPrefab, wantShell ? shellCount : 0, shellFrame, shellDelay,
                 clipPrefab, wantClip ? clipCount : 0, clipFrame, clipDelay, secondary));
@@ -2039,9 +2053,6 @@ namespace EtgMultiplayer
         {
             bool shellDone = shellPrefab == null || shellCount <= 0;
             bool clipDone = clipPrefab == null || clipCount <= 0;
-            string config = " slot=" + slot + " op=" + operation + " gun=" + gunId
-                + " nS=" + shellCount + " frameS=" + shellFrame
-                + " nC=" + clipCount + " frameC=" + clipFrame;
             string shellMount = "none", clipMount = "none";
             bool shellFallback = false, clipFallback = false;
             float elapsed = 0f;
@@ -2054,8 +2065,11 @@ namespace EtgMultiplayer
                 if (!RemoteReloadRoutineCurrent(slot, peer, gunId, operation, secondary))
                 {
                     remoteReloadCancelSkips++;
-                    RemoteReloadLog("reload cancel" + config + " cancel=" + remoteReloadCancelSkips
-                        + " phase=" + (secondary ? secSample.phase : peer.remotePhase));
+                    if (TakeRemoteReloadLog())
+                        LogBoth("[casing] reload cancel"
+                            + RemoteReloadContext(slot, operation, gunId, shellCount, shellFrame, clipCount, clipFrame)
+                            + " cancel=" + remoteReloadCancelSkips
+                            + " phase=" + (secondary ? secSample.phase : peer.remotePhase));
                     yield break;
                 }
                 float aimAngle = (secondary ? secSample.angle : peer.remoteGunAngle) * 360f / 65535f;
@@ -2066,8 +2080,11 @@ namespace EtgMultiplayer
                             out position, out shellMount, out shellFallback))
                     {
                         remoteReloadCancelSkips++;
-                        RemoteReloadLog("reload cancel" + config + " cancel=" + remoteReloadCancelSkips
-                            + " cause=no-mount");
+                        if (TakeRemoteReloadLog())
+                            LogBoth("[casing] reload cancel"
+                                + RemoteReloadContext(slot, operation, gunId, shellCount, shellFrame, clipCount, clipFrame)
+                                + " cancel=" + remoteReloadCancelSkips
+                                + " cause=no-mount");
                         yield break;
                     }
                     for (int i = 0; i < shellCount; i++) SpawnRemoteShellCasing(shellPrefab, position, aimAngle);
@@ -2081,8 +2098,11 @@ namespace EtgMultiplayer
                             out position, out clipMount, out clipFallback))
                     {
                         remoteReloadCancelSkips++;
-                        RemoteReloadLog("reload cancel" + config + " cancel=" + remoteReloadCancelSkips
-                            + " cause=no-mount");
+                        if (TakeRemoteReloadLog())
+                            LogBoth("[casing] reload cancel"
+                                + RemoteReloadContext(slot, operation, gunId, shellCount, shellFrame, clipCount, clipFrame)
+                                + " cancel=" + remoteReloadCancelSkips
+                                + " cause=no-mount");
                         yield break;
                     }
                     for (int i = 0; i < clipCount; i++) SpawnRemoteReloadClip(clipPrefab, position, aimAngle);
@@ -2090,10 +2110,13 @@ namespace EtgMultiplayer
                     clipDone = true;
                 }
             }
-            RemoteReloadLog("reload spawn" + config + " shells=" + remoteReloadShells
-                + " clips=" + remoteReloadClips + " mountS=" + shellMount
-                + " fallbackS=" + (shellFallback ? "true" : "false")
-                + " mountC=" + clipMount + " fallbackC=" + (clipFallback ? "true" : "false"));
+            if (TakeRemoteReloadLog())
+                LogBoth("[casing] reload spawn"
+                    + RemoteReloadContext(slot, operation, gunId, shellCount, shellFrame, clipCount, clipFrame)
+                    + " shells=" + remoteReloadShells
+                    + " clips=" + remoteReloadClips + " mountS=" + shellMount
+                    + " fallbackS=" + (shellFallback ? "true" : "false")
+                    + " mountC=" + clipMount + " fallbackC=" + (clipFallback ? "true" : "false"));
         }
 
         // Native SpawnClipAtPosition: position.WithZ(-0.05f), then DebrisObject.Trigger
@@ -2148,10 +2171,15 @@ namespace EtgMultiplayer
                 return;
             }
             if (!operation.firePending) return;
-            // A shot that appeared and died before the deadline is still evidence: resolve the
-            // window as soon as one is seen, so a fast projectile is not counted as an empty fire.
-            if (Time.unscaledTime >= operation.fireDeadline) ResolveRemoteGunFire(operation);
-            else if (RemoteGunShotSeen(operation.slot, operation.fireStartedAt)) operation.firePending = false;
+            // Diagnostic only: probe immediately, then at most twice more before the
+            // mandatory final scan on deadline/phase change, regardless of render rate.
+            float now = Time.unscaledTime;
+            if (now >= operation.fireDeadline) ResolveRemoteGunFire(operation);
+            else if (now >= operation.fireCheckAt)
+            {
+                operation.fireCheckAt = now + 0.1f;
+                if (RemoteGunShotSeen(operation.slot, operation.fireStartedAt)) operation.firePending = false;
+            }
         }
 
         // Called from the ghost drive with the body the receiver already interpolates, so the guns
@@ -2658,18 +2686,18 @@ namespace EtgMultiplayer
                     return;
                 }
                 RemoteChargeState state;
-                bool known = remoteChargeStates.TryGetValue(slot, out state) && state != null;
-                if (!known || state.gunId != peer.remoteGunId
+                if (!remoteChargeStates.TryGetValue(slot, out state) || state == null)
+                {
+                    state = new RemoteChargeState { slot = slot };
+                    remoteChargeStates[slot] = state;
+                }
+                if (!state.active || state.gunId != peer.remoteGunId
                     || state.operationId != peer.remoteOperationId)
                 {
-                    // A new operation id is a new charge: retire the previous state first, so its
-                    // effects cannot outlive their operation even when the phase edge between the
-                    // two charges was lost between packets.
-                    if (known) RetireRemoteCharge(slot, "operation-changed");
-                    state = new RemoteChargeState {
-                        slot = slot, gunId = peer.remoteGunId, operationId = peer.remoteOperationId
-                    };
-                    remoteChargeStates[slot] = state;
+                    if (state.active) RetireRemoteCharge(slot, "operation-changed");
+                    state.gunId = peer.remoteGunId;
+                    state.operationId = peer.remoteOperationId;
+                    state.active = true;
                     remoteChargeStarts++;
                 }
                 else
@@ -2759,7 +2787,7 @@ namespace EtgMultiplayer
             for (int i = state.levels.Count - 1; i >= 0; i--)
             {
                 RemoteChargeLevel playback = state.levels[i];
-                if (playback == null || playback.level != level) continue;
+                if (playback.level != level) continue;
                 state.levels.RemoveAt(i);
                 if (playback.clone == null) continue;
                 try { playback.clone.DestroyAll(); } catch (Exception) { }
@@ -2769,20 +2797,35 @@ namespace EtgMultiplayer
         private void RetireRemoteCharge(int slot, string reason)
         {
             RemoteChargeState state;
-            if (!remoteChargeStates.TryGetValue(slot, out state) || state == null) return;
-            remoteChargeStates.Remove(slot);
+            if (!remoteChargeStates.TryGetValue(slot, out state) || state == null || !state.active) return;
+            state.active = false;
             remoteChargeRetires++;
             remoteChargeLastRetire = reason;
             for (int i = 0; i < state.levels.Count; i++)
             {
                 RemoteChargeLevel playback = state.levels[i];
-                if (playback == null || playback.clone == null) continue;
+                if (playback.clone == null) continue;
                 // The clone belongs to this slot alone: DestroyAll only despawns objects this slot
                 // spawned; the template pool (and other slots' clones) is never touched.
                 try { playback.clone.DestroyAll(); } catch (Exception) { }
             }
             state.levels.Clear();
-            if (state.anchor != null)
+            state.level = -1;
+            state.elapsed = 0f;
+            state.gunId = state.operationId = 0;
+            state.unresolvedCounted = state.anchorReady = state.lastMirrored = false;
+            state.anchorOffset = Vector2.zero;
+            if (state.anchor != null && state.anchor.activeSelf) state.anchor.SetActive(false);
+        }
+
+        // Only the visual lease owns the reusable anchor. Never carry it to another body.
+        private void ReleaseRemoteCharge(int slot, string reason)
+        {
+            RemoteChargeState state;
+            if (!remoteChargeStates.TryGetValue(slot, out state)) return;
+            RetireRemoteCharge(slot, reason);
+            remoteChargeStates.Remove(slot);
+            if (state != null && state.anchor != null)
             {
                 try { UnityEngine.Object.Destroy(state.anchor); } catch (Exception) { }
                 state.anchor = null;
@@ -2795,7 +2838,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, RemoteChargeState> kv in remoteChargeStates)
                 scratchChargeSlots.Add(kv.Key);
             for (int i = 0; i < scratchChargeSlots.Count; i++)
-                RetireRemoteCharge(scratchChargeSlots[i], reason);
+                ReleaseRemoteCharge(scratchChargeSlots[i], reason);
         }
 
         // The module selection the fixture and PlayerShots use for a runtime gun
@@ -2856,13 +2899,15 @@ namespace EtgMultiplayer
             RemoteWeaponDescriptor descriptor, float angle, bool mirrored)
         {
             if (state == null || go == null) return null;
-            if (state.anchor != null)
+            GameObject anchor = state.anchor;
+            if (state.anchorReady && anchor != null && anchor.transform.parent == go.transform)
             {
                 if (state.lastMirrored != mirrored) FlipRemoteChargeAnchor(state, mirrored);
-                return state.anchor.transform;
+                return anchor.transform;
             }
-            GameObject anchor = new GameObject("EtgmRemoteChargeAnchor_" + state.slot);
-            anchor.transform.parent = go.transform;
+            // Recompute the local offset on every start, even if the mirror bit is unchanged.
+            if (anchor == null) state.anchor = anchor = new GameObject("EtgmRemoteChargeAnchor_" + state.slot);
+            if (anchor.transform.parent != go.transform) anchor.transform.parent = go.transform;
             anchor.transform.localRotation = Quaternion.identity;
             anchor.transform.localScale = Vector3.one;
             Vector2 local = Vector2.zero;
@@ -2881,7 +2926,8 @@ namespace EtgMultiplayer
                 }
             }
             anchor.transform.localPosition = new Vector3(local.x, local.y, 0f);
-            state.anchor = anchor;
+            if (!anchor.activeSelf) anchor.SetActive(true);
+            state.anchorReady = true;
             state.lastMirrored = mirrored;
             state.anchorOffset = local;
             remoteChargeLastAnchorOffset = local;
@@ -2975,7 +3021,7 @@ namespace EtgMultiplayer
             if (remoteGunOperations.Remove(slot)) remoteGunOperationResets++;
             // Lane #221: the charge VFX state belongs to that same lease; this one funnel retires
             // it even when the visual record itself is already gone.
-            RetireRemoteCharge(slot, reason);
+            ReleaseRemoteCharge(slot, reason);
             RetireRemoteGunPresentation(slot, reason);
             RemoteGunVisual visual;
             if (!remoteGunVisuals.TryGetValue(slot, out visual)) return;
@@ -3408,7 +3454,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, RemoteChargeState> kv in remoteChargeStates)
                 if (!remoteGunVisuals.ContainsKey(kv.Key)) scratchChargeSlots.Add(kv.Key);
             for (int i = 0; i < scratchChargeSlots.Count; i++)
-                RetireRemoteCharge(scratchChargeSlots[i], "body-gone");
+                ReleaseRemoteCharge(scratchChargeSlots[i], "body-gone");
             PruneRemoteGunOperations();
         }
 
@@ -3985,7 +4031,7 @@ namespace EtgMultiplayer
             try
             {
                 EtgMultiplayerPlugin plugin = Instance;
-                if (plugin == null || !plugin.sessionStarted || __instance == null || gunVfxSpawnScope != null) return;
+                if (plugin == null || !plugin.sessionStarted || __instance == null || gunVfxSpawnScope.pool != null) return;
                 if (!GameManager.HasInstance) return;
                 GameManager gm = GameManager.Instance;
                 PlayerController player = gm != null ? gm.PrimaryPlayer : null;
@@ -4292,7 +4338,9 @@ namespace EtgMultiplayer
             public Transform barrelAnchor;
         }
 
-        private sealed class GunVfxSpawnScope
+        // Every replay validates its pool before entry. A null pool denotes the default,
+        // inactive value; saving/restoring the struct also preserves nested replays.
+        private struct GunVfxSpawnScope
         {
             public int slot;
             public VFXPool pool;
@@ -4311,7 +4359,7 @@ namespace EtgMultiplayer
         private static void CaptureGunVfxSpawned(GameObject prefab, GameObject __result)
         {
             GunVfxSpawnScope scope = gunVfxSpawnScope;
-            if (scope == null || prefab == null || __result == null) return;
+            if (scope.pool == null || prefab == null || __result == null) return;
             if (!GunVfxPoolHasPrefab(scope.pool, prefab)) return;
             try
             {
@@ -4496,9 +4544,10 @@ namespace EtgMultiplayer
                     catch (Exception error)
                     {
                         remoteReloadCancelSkips++;
-                        RemoteReloadLog("reload cancel slot=" + slot + " op=" + sample.operationId
-                            + " gun=" + visual.gunId + " cancel=" + remoteReloadCancelSkips
-                            + " cause=exception " + error.Message);
+                        if (TakeRemoteReloadLog())
+                            LogBoth("[casing] reload cancel slot=" + slot + " op=" + sample.operationId
+                                + " gun=" + visual.gunId + " cancel=" + remoteReloadCancelSkips
+                                + " cause=exception " + error.Message);
                     }
                 }
             }
