@@ -29,6 +29,9 @@ namespace EtgMultiplayer
         private bool enemyScopeRosterObserved;
         private readonly Dictionary<RoomHandler, GameObject> reconciledTeleportIcons = new Dictionary<RoomHandler, GameObject>();
         private float nextTeleporterReconcileLogAt;
+        // Revealing a room can reenter the receiver. Reuse one offset table per active depth.
+        private readonly List<Dictionary<int, int>> roomPageOffsets = new List<Dictionary<int, int>>();
+        private int roomPageDepth;
         private sealed class ClientRoomClearWitness
         {
             public bool seenEnemyCount, sawTerminal;
@@ -76,7 +79,6 @@ namespace EtgMultiplayer
         private readonly List<RoomHandler> scratchRoomList = new List<RoomHandler>();
         private readonly List<int> scratchRoomSlots = new List<int>();
         private readonly Dictionary<int, byte[]> roomStateSendBuffers = new Dictionary<int, byte[]>();
-        private readonly Dictionary<int, NetworkRoom> roomStateIncoming = new Dictionary<int, NetworkRoom>();
         private uint roomStateSequence;
         private bool publishingNetworkRoom;
         private float roomStateTimer;
@@ -861,54 +863,65 @@ namespace EtgMultiplayer
 
         private void HandleRoomState(byte[] packet)
         {
+            if (packet == null || packet.Length < 12 || packet[6] > 128
+                || packet.Length != 12 + packet[6] * RoomRecordSize) return;
             uint sequence = BitConverter.ToUInt32(packet, 8);
             if (sequence == 0) return;
-            Dictionary<int, NetworkRoom> incoming = roomStateIncoming;
-            incoming.Clear();
-            for (int i = 0; i < packet[6]; i++)
+
+            if (roomPageDepth == roomPageOffsets.Count)
+                roomPageOffsets.Add(new Dictionary<int, int>(128));
+            Dictionary<int, int> incoming = roomPageOffsets[roomPageDepth++];
+            try
             {
-                int offset = 12 + i * RoomRecordSize;
-                NetworkRoom room = new NetworkRoom();
-                room.origin = new IntVector2(BitConverter.ToInt16(packet, offset), BitConverter.ToInt16(packet, offset + 2));
-                room.flags = packet[offset + 4];
-                room.remoteDoorRevision = packet[offset + 5];
-                room.enemies = BitConverter.ToUInt16(packet, offset + 6);
-                room.sequence = sequence;
-                int key = NetworkRoomKey(room.origin);
-                if (room.origin.x < 0 || room.origin.y < 0 || (room.flags & ~63) != 0 || incoming.ContainsKey(key))
+                // Validate every record before exposing any changes. Last valid record wins.
+                for (int i = 0; i < packet[6]; i++)
                 {
-                    incoming.Clear();
+                    int offset = 12 + i * RoomRecordSize;
+                    IntVector2 origin = new IntVector2(BitConverter.ToInt16(packet, offset),
+                        BitConverter.ToInt16(packet, offset + 2));
+                    if (origin.x < 0 || origin.y < 0 || (packet[offset + 4] & ~63) != 0) return;
+                    incoming[NetworkRoomKey(origin)] = offset;
+                }
+                if (!IsClient)
+                {
+                    if (Minimap.Instance == null) return;
+                    List<RoomHandler> rooms = GameManager.Instance.Dungeon.data.rooms;
+                    for (int i = 0; i < rooms.Count && incoming.Count != 0; i++)
+                    {
+                        RoomHandler room = rooms[i];
+                        int offset;
+                        if (incoming.TryGetValue(NetworkRoomKey(room.area.basePosition), out offset))
+                            ReconcileRoomMapTeleport(room, packet[offset + 4]);
+                    }
                     return;
                 }
-                incoming[key] = room;
-            }
-            if (!IsClient)
-            {
-                if (Minimap.Instance != null)
+
+                if (latestClientRoomSequence == 0 || unchecked((int)(sequence - latestClientRoomSequence)) > 0)
+                    latestClientRoomSequence = sequence;
+                foreach (KeyValuePair<int, int> pair in incoming)
                 {
-                    foreach (RoomHandler room in GameManager.Instance.Dungeon.data.rooms)
-                    {
-                        NetworkRoom state;
-                        if (incoming.TryGetValue(NetworkRoomKey(room.area.basePosition), out state))
-                            ReconcileRoomMapTeleport(room, state.flags);
-                    }
+                    NetworkRoom previous;
+                    if (networkRooms.TryGetValue(pair.Key, out previous)
+                        && unchecked((int)(sequence - previous.sequence)) <= 0) continue;
+
+                    // Admission retains the previous edge baseline and music checks identity.
+                    // Publish a distinct snapshot only for an accepted key, never mutate the old one.
+                    int offset = pair.Value;
+                    NetworkRoom state = new NetworkRoom();
+                    state.origin = new IntVector2(BitConverter.ToInt16(packet, offset), BitConverter.ToInt16(packet, offset + 2));
+                    state.flags = packet[offset + 4];
+                    state.remoteDoorRevision = packet[offset + 5];
+                    state.enemies = BitConverter.ToUInt16(packet, offset + 6);
+                    state.sequence = sequence;
+                    networkRooms[pair.Key] = state;
+                    if (state.enemies > 0) GetClientRoomClearWitness(pair.Key).seenEnemyCount = true;
                 }
+            }
+            finally
+            {
                 incoming.Clear();
-                return;
+                roomPageDepth--;
             }
-            if (latestClientRoomSequence == 0 || unchecked((int)(sequence - latestClientRoomSequence)) > 0)
-                latestClientRoomSequence = sequence;
-            foreach (KeyValuePair<int, NetworkRoom> pair in incoming)
-            {
-                NetworkRoom previous;
-                if (!networkRooms.TryGetValue(pair.Key, out previous)
-                    || unchecked((int)(sequence - previous.sequence)) > 0)
-                {
-                    networkRooms[pair.Key] = pair.Value;
-                    if (pair.Value.enemies > 0) GetClientRoomClearWitness(pair.Key).seenEnemyCount = true;
-                }
-            }
-            incoming.Clear();
         }
 
         private ClientRoomClearWitness GetClientRoomClearWitness(int key)
@@ -1275,7 +1288,8 @@ namespace EtgMultiplayer
             pendingClientRoomEntry = null;
             lastClientDoorState = null;
             networkRooms.Clear();
-            roomStateIncoming.Clear();
+            // A synchronous reset invalidates even outer map passes. Their finally blocks own depth.
+            foreach (Dictionary<int, int> offsets in roomPageOffsets) offsets.Clear();
             roomStateSendBuffers.Clear();
             remoteEntryDoorRevisions.Clear();
             publishedRoomSignatures.Clear();
