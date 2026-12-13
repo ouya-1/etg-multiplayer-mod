@@ -537,6 +537,7 @@ namespace EtgMultiplayer
             public readonly PlayoutHistory playoutHistory = new PlayoutHistory();
             public byte clipFlags, presClipFlags;
             public byte presClip, presFrame;
+            public float ghostFrameNudgeAt = -99f;
             public bool presFlip;
             public float presSprX;
             public bool presGunPlayed;
@@ -6878,6 +6879,7 @@ namespace EtgMultiplayer
                         go = MakeGhost(p);
                         if (go != null)
                         {
+                            p.ghostFrameNudgeAt = -99f;
                             ghosts[kv.Key] = go;
                             ghostIdentity[kv.Key] = p.charIdentity;
                             if (wantShip) ghostShips.Add(kv.Key); else ghostShips.Remove(kv.Key);
@@ -7581,7 +7583,7 @@ namespace EtgMultiplayer
 
                 // replay the exact clip AND phase the remote player is on (same
                 // character asset => identical clip ordering), plus facing flip.
-                // re-sync whenever the clip changes or drift exceeds 2 frames.
+                // Restart on clip changes; nudge drift over 3 frames at most once per peer per cooldown.
                 // 2026-10-27：读 pres*（播放缓冲在渲染时刻取出的那一条），与身体位置同一时刻。
                 tk2dSpriteAnimationClip[] clips = anim.Library.clips;
                 tk2dSpriteAnimationClip poseClip = p.presClip < clips.Length ? clips[p.presClip] : null;
@@ -7624,12 +7626,12 @@ namespace EtgMultiplayer
                         : 0.001f; // non-zero forces the time warp even on frame 0
                     anim.Play(c, startTime, 0f);
                 }
-                else if (drifted && Time.unscaledTime - ghostFrameNudgeAt >= GhostFrameNudgeSeconds)
+                else if (drifted && Time.unscaledTime - p.ghostFrameNudgeAt >= GhostFrameNudgeSeconds)
                 {
                     tk2dSpriteAnimationClip c = poseClip;
                     // 空帧表的 clip 不能 `SetFrame`（`Clamp(x, 0, -1)` 会把 -1 递进去）。
                     if (c == null || c.frames == null || c.frames.Length == 0) return;
-                    ghostFrameNudgeAt = Time.unscaledTime;
+                    p.ghostFrameNudgeAt = Time.unscaledTime;
                     ghostFrameNudges++;
                     anim.SetFrame(Mathf.Clamp((int)p.presFrame, 0, c.frames.Length - 1), false);
                 }
@@ -7656,14 +7658,13 @@ namespace EtgMultiplayer
         private static readonly int RemoteSpecialFlagsId = Shader.PropertyToID("_SpecialFlags");
         private long remoteOverrideColorApplied, remoteOverrideColorMissing, remoteOverrideColorChanges;
         private long remoteFlatColorApplied, remoteFlatColorMissing, remoteFlatColorChanges;
-        // 幽灵动画相位纠正的**限流**与计数（见 `DriveGhostAnimation`）：抖动下"漂移就重启 clip"
-        // 会把动画打成频闪，改成"只挪播放头 + 0.2s 最多一次"。计数写进 `pres=` 诊断行，用来证明
-        // 修复前后纠正次数的量级变化。
-        private float ghostFrameNudgeAt = -99f;
         // #619：飞船形态的持续读数（每 5 秒一次），用来回答「播的是哪一帧、
         // 材质上实际挂着哪张调色板、这具 sprite 到底可不可见」。
         private float ghostShipLogAt = -99f;
         private float ghostPokeLogAt = -99f;
+        // 幽灵动画相位纠正的**限流**与计数（见 `DriveGhostAnimation`）：抖动下"漂移就重启 clip"
+        // 会把动画打成频闪，改成"只挪播放头 + 每个幽灵 0.2s 最多一次"。计数写进 `pres=` 诊断行，用来证明
+        // 修复前后纠正次数的量级变化。
         private const float GhostFrameNudgeSeconds = 0.2f;
         private long ghostFrameNudges, ghostFrameWouldRestart;
 
