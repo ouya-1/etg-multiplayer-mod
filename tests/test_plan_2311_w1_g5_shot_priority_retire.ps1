@@ -57,8 +57,10 @@ public class Shot2311G5
         for (int i = 0; i < 3; i++) routes[i] = new PlayerShotRoute(new Peer { assignedSlot = i + 1 }, null);
         for (int i = 0; i < 4; i++) owners[i] = new PlayerShotOwnerLease();
     }
+    readonly PlayerShotProductionEntry[] playerShotPreviousBatchEntries = new PlayerShotProductionEntry[240];
     bool PlayerShotProductionEntryCurrent(PlayerShotProductionEntry entry) { return entry.owner != null; }
     bool PlayerShotTargetIdentityCurrent(PlayerShotProductionTarget target) { return !target.retired; }
+    void PruneStalePlayerShotRecipients() { }
     static void Check(bool ok, string label) { if (!ok) throw new Exception(label); }
 '@
 $code += "`n" + (Span 'private const int PlayerShotSendBudget' 'private sealed class PlayerShotCaptureCandidate')
