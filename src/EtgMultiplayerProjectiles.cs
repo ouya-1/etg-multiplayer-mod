@@ -1180,16 +1180,17 @@ namespace EtgMultiplayer
         {
             public ProjectileData Data;
             public float Range;
+            public bool PendingSpawn;
         }
 
         private readonly Dictionary<Projectile, ReplicaRangeOverride> replicaRangeOverrides =
             new Dictionary<Projectile, ReplicaRangeOverride>();
 
-        private void ExtendReplicaRange(Projectile projectile)
+        private void ExtendReplicaRange(Projectile projectile, bool pendingSpawn = true)
         {
             if (!replicaRangeOverrides.ContainsKey(projectile))
                 replicaRangeOverrides.Add(projectile, new ReplicaRangeOverride {
-                    Data = projectile.baseData, Range = projectile.baseData.range
+                    Data = projectile.baseData, Range = projectile.baseData.range, PendingSpawn = pendingSpawn
                 });
             projectile.baseData.range = 10000f;
         }
@@ -1207,10 +1208,17 @@ namespace EtgMultiplayer
 
         private static void NetworkProjectilePoolBoundary(Projectile __instance, MethodBase __originalMethod)
         {
-            // Deferred replicas call OnSpawned after configuring the new borrow.
-            // Ordinary spawns also clean up an interrupted previous lifetime.
-            if (Instance != null && (Instance.spawningRemoteProjectileReplica == 0 || __originalMethod.Name == "OnDespawned"))
-                Instance.RestoreProjectileRange(__instance);
+            // Consume only this borrow's manual OnSpawned, before native Start can re-enter
+            // the pool. Despawns and other objects in the same spawn scope are real boundaries.
+            ReplicaRangeOverride saved;
+            if (Instance != null && Instance.spawningRemoteProjectileReplica > 0 && __originalMethod.Name == "OnSpawned"
+                && Instance.replicaRangeOverrides.TryGetValue(__instance, out saved) && saved.PendingSpawn)
+            {
+                saved.PendingSpawn = false;
+                Instance.replicaRangeOverrides[__instance] = saved;
+                return;
+            }
+            if (Instance != null) Instance.RestoreProjectileRange(__instance);
             NetworkProjectileReused(__instance);
         }
 
@@ -2231,7 +2239,7 @@ namespace EtgMultiplayer
                         if (legacyReplicaClock) state.clock.Align(Time.unscaledTime - sampleDelay);
                         else state.clock.Advance(Time.unscaledTime - sampleDelay,
                             nativeDelta > 0f ? Time.unscaledDeltaTime : 0f, Time.frameCount);
-                        sampleMode = state.clock.SampleTarget(state.motion, RemoteProjectileExtrapolationLimit,
+                        sampleMode = state.clock.SampleTarget(ref state.motion, RemoteProjectileExtrapolationLimit,
                             state.velocity.x, state.velocity.y, out x, out y, out z);
                         SourceClockCountMode(sampleMode);
                         SourceClockTraceRecord(0, state.owner, state.id, state.sourceMillis, state.lastPacket,
@@ -2887,7 +2895,7 @@ namespace EtgMultiplayer
                 if (!SourceClock.Legacy && state.motion.Count > 0)
                 {
                     state.clock.Align(SourceClock.InitialDisplayTime(replicaPresentationTime, Time.unscaledTime));
-                    state.clock.SampleTarget(state.motion, RemoteProjectileExtrapolationLimit,
+                    state.clock.SampleTarget(ref state.motion, RemoteProjectileExtrapolationLimit,
                         state.velocity.x, state.velocity.y, out spawnX, out spawnY, out spawnZ);
                     spawnPosition = new Vector3(spawnX, spawnY, spawnZ);
                 }
@@ -2934,6 +2942,9 @@ namespace EtgMultiplayer
                 // consumers see it and the new shot keeps its own initialization contract.
                 ForgetReusedProjectileIdentity(projectile, state.id);
                 RestoreProjectileRange(projectile);
+                // Raw instantiation skipped the pool prefix. Retire the old borrow before
+                // installing the new identity and destruction watcher, not inside Start.
+                if (deferredReplicaInit) NetworkProjectileReused(projectile);
                 CapturePooledVisualBaseline(projectile);
                 RememberBulletTemplate(state, prefab);
                 // Register before native initialization, so failure can retire the
@@ -3000,7 +3011,7 @@ namespace EtgMultiplayer
                 }
                 projectile.baseData.damage = state.damage;
                 projectile.damageTypes = state.damageTypes;
-                ExtendReplicaRange(projectile);
+                if (!deferredReplicaInit) ExtendReplicaRange(projectile, pendingSpawn: false);
                 projectile.baseData.speed = nativeVelocity.magnitude;
                 projectile.collidesWithPlayer = (state.flags & 2) != 0;
                 if (corpse)
@@ -3023,6 +3034,7 @@ namespace EtgMultiplayer
                     spawningRemoteProjectileReplica++;
                     try
                     {
+                        ExtendReplicaRange(projectile);
                         projectile.OnSpawned();
                     }
                     finally
@@ -4182,7 +4194,7 @@ namespace EtgMultiplayer
             state.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay,
                 BraveTime.DeltaTime > 0f ? Time.unscaledDeltaTime : 0f, Time.frameCount);
             float x, y, z;
-            state.clock.SampleTarget(state.motion, RemoteProjectileExtrapolationLimit,
+            state.clock.SampleTarget(ref state.motion, RemoteProjectileExtrapolationLimit,
                 state.velocity.x, state.velocity.y, out x, out y, out z);
             Vector2 initialVelocity = InitialRemoteProjectileVelocity(state, new Vector3(x, y, z));
             state.clientSmoothVel = initialVelocity;

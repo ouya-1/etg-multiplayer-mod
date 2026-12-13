@@ -425,7 +425,8 @@ namespace EtgMultiplayer
             // 而 setter 的 postfix 手里正好有 `__instance` 与设进去的 `GameActor`。
             harmony.Patch(AccessTools.PropertySetter(typeof(Projectile), "Owner"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerShipBulletOwnerSet")));
-            LogBoth("ship projectile capture hooked=" + (AccessTools.PropertySetter(typeof(Projectile), "Owner") != null ? 1 : 0));
+            if (verboseLogs)
+                LogBoth("ship projectile capture hooked=" + (AccessTools.PropertySetter(typeof(Projectile), "Owner") != null ? 1 : 0));
             LogBoth("Teammate projectile visuals use native sprite assets without projectile or damage components.");
         }
 
@@ -471,7 +472,10 @@ namespace EtgMultiplayer
                 }
                 finally { plugin.productionPool.Unpin(ticket); }
             }
-            catch (Exception error) { plugin.ShotDropLog("owner-change", error.Message); }
+            catch (Exception error)
+            {
+                if (plugin.TakeShotDropLog()) plugin.WriteShotDropLog("owner-change", error.Message);
+            }
         }
 
         // 用户 2026-09-23 现场要求：**四人联机里角色弹幕要能"超距"**（不能出屏幕就消失）。
@@ -493,7 +497,7 @@ namespace EtgMultiplayer
             {
                 Instance.UncapPlayerShotRange(p);
                 playerShotRangeUncapped++;
-                if (playerShotRangeUncapped == 1 && Instance != null)
+                if (playerShotRangeUncapped == 1 && Instance.verboseLogs)
                     Instance.LogBoth("player projectile range cap disabled (SkipDistanceElapsedCheck) - bullets now end only on contact");
             }
             if (Instance != null) Instance.CaptureLocalPlayerShot(p);
@@ -707,7 +711,10 @@ namespace EtgMultiplayer
             PlayerShotProductionContext context;
             if (!BeginPlayerShotCapture(projectile, out context)) return;
             try { CapturePlayerShotNative(projectile, context); }
-            catch (Exception error) { ShotDropLog("production-capture", error.Message); }
+            catch (Exception error)
+            {
+                if (TakeShotDropLog()) WriteShotDropLog("production-capture", error.Message);
+            }
             finally { playerShotCaptureActive = false; }
         }
 
@@ -1259,6 +1266,13 @@ namespace EtgMultiplayer
             if (slot > MaxPeers || !PlayerShotOwnerCurrent(shot.ownerLease)) return;
             ushort gunId = FromWireGunId(shot.frame.template);
             RemoteCasingTrigger trigger = CaptureCasingTrigger(shot.ownerLease, gunId);
+            // An unmatched late shot has no hand. The default index would cancel the
+            // primary's pending casing and move its volley window.
+            if (!trigger.Active || gunId == NoRemoteGun)
+            {
+                remoteCasingRetiredSkips++;
+                return;
+            }
             int hand = trigger.Index;
             RemoteCasingTrigger previous = casingTriggers[hand];
             Vector3 position = shot.frame.position;
@@ -1682,7 +1696,7 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    mode = shot.clock.SampleTarget(shot.motion, SourceSampleClock.ExtrapolationLimit,
+                    mode = shot.clock.SampleTarget(ref shot.motion, SourceSampleClock.ExtrapolationLimit,
                         shot.frame.velocity.x, shot.frame.velocity.y, out x, out y, out z);
                 }
                 SourceClockCountMode(mode);
@@ -1893,18 +1907,17 @@ namespace EtgMultiplayer
         private void TeammateTrailZoneSkip(PlayerShot shot, string cause, string detail)
         {
             teammateTrailZonesSkipped++;
-            // P2-1：no-modifier 是常态（绝大多数枪无 trail），不能每发一条耗尽 60 行预算；
-            // 以计数为主，只首条 + 每 10 条内最多抽 1 条日志；skip 行不参与 C5 spawn↔zone 1:1。
-            if (teammateTrailZonesSkipped != 1 && teammateTrailZonesSkipped % 10 != 0) return;
-            if (TakeTeammateTrailZoneLog())
+            if (TakeTeammateTrailZoneLog(skip: true))
                 LogBoth("[trailzone] skip id=" + (shot == null || shot.frame == null ? 0u : shot.frame.id)
                     + " cause=" + cause + (String.IsNullOrEmpty(detail) ? "" : " detail=" + detail)
                     + " skipped=" + teammateTrailZonesSkipped + " failed=" + teammateTrailZonesFailed);
         }
 
-        private bool TakeTeammateTrailZoneLog()
+        private bool TakeTeammateTrailZoneLog(bool skip = false)
         {
             if (!verboseLogs) return false;
+            // Most shots have no modifier. Sample skips before spending the shared line budget.
+            if (skip && teammateTrailZonesSkipped != 1 && teammateTrailZonesSkipped % 10 != 0) return false;
             if (teammateTrailZoneLogs >= TeammateTrailZoneLogLimit)
             {
                 if (!teammateTrailZoneLogTruncated)
