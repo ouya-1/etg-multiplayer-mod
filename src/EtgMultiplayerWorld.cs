@@ -44,6 +44,7 @@ namespace EtgMultiplayer
                 || innerType == 0x77    // MsgPlayerShots
                 || innerType == 0x10    // MsgEnemySnap
                 || innerType == 0x31    // MsgProjectileRemove
+                || innerType == 0x86    // MsgGoopBaselineApplied/Refused: decoded synchronously, never retained
                 || innerType == MsgVitalsReport || innerType == MsgVitalsSnapshot
                 || innerType == MsgBossState || innerType == MsgRoomState || innerType == MsgSpectrePhase
                 || innerType == MsgRunStats || innerType == EnemyHealthWire.Message
@@ -1102,8 +1103,10 @@ namespace EtgMultiplayer
                     ViewportGateRejected("host peer lookup", "hosting=" + hosting + " known=" + peers.ContainsKey(source));
                 return false;
             }
-            if (opcode == MsgActiveItemUse && (connection.originBinding == 0u
-                || currentEnvelopeBinding != connection.originBinding)) return false;
+            // A cached Goop cut can be offered again to the very same handle and slot.
+            // Both Applied and Refused must name the current recipient before touching credit.
+            if ((opcode == MsgActiveItemUse || opcode == MsgGoopBaselineApplied)
+                && (currentEnvelopeBinding == 0u || currentEnvelopeBinding != connection.originBinding)) return false;
             connection.lastRx = 0f;
             return true;
         }

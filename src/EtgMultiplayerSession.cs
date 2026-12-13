@@ -56,6 +56,38 @@ namespace EtgMultiplayer
             return type == MsgPlayerState || type == MsgHeartbeat || type == MsgIdentity;
         }
 
+        private Guid assignedAdmissionAttempt;
+        private readonly HashSet<Guid> retiredAssignmentWires = new HashSet<Guid>();
+
+        // C402 SlotAssign has no attempt echo. Pin the wire once per local Hello
+        // attempt. Within it OriginBindingTable only advances; it never wraps.
+        private bool TryAdmitSlotAssignment(byte[] data)
+        {
+            if (admissionAttemptId == Guid.Empty || ReadParticipantId(data, 8) != participantId) return false;
+            Guid session = ReadParticipantId(data, 24);
+            uint binding = BitConverter.ToUInt32(data, 40);
+            bool sameAttempt = assignedAdmissionAttempt == admissionAttemptId;
+            if (session == wireSessionId)
+            {
+                if (binding < localOriginBinding || (binding == localOriginBinding
+                    && (!sameAttempt || (mySlot != 0 && mySlot != data[5])))) return false;
+            }
+            else if (sameAttempt || retiredAssignmentWires.Contains(session)) return false;
+            if (LocalContentFingerprint() == 0u || !CompatCatalogHello.Matches(data,
+                TeamEntryWire.AssignmentSize, pickupWireMap.CatalogStamp, pickupWireMap.LayoutStamp)) return false;
+
+            // A second reconnect must not reopen an already superseded host wire
+            // just because its assignment gets here before the new response.
+            if (session != wireSessionId && wireSessionId != Guid.Empty) retiredAssignmentWires.Add(wireSessionId);
+            assignedAdmissionAttempt = admissionAttemptId;
+            if (session != wireSessionId || binding != localOriginBinding)
+            {
+                RetireBigShotgunRequests();
+                ClearPendingGoopBaselineRefusal();
+            }
+            return true;
+        }
+
         private void HandlePacket(byte[] data, PeerHandle from)
         {
             HandlePacketRange(data, 0, data == null ? 0 : data.Length, from, true);
@@ -142,8 +174,7 @@ namespace EtgMultiplayer
                     if (type == WireProtocol.MsgPlayerPoseBatch) { poseDropClientNotHost++; envelopeOriginRejects++; }
                     return;
                 }
-                if (type == MsgSlotAssign && (LocalContentFingerprint() == 0u || !CompatCatalogHello.Matches(data,
-                    TeamEntryWire.AssignmentSize, pickupWireMap.CatalogStamp, pickupWireMap.LayoutStamp))) return;
+                if (type == MsgSlotAssign && !TryAdmitSlotAssignment(data)) return;
                 if (type == MsgIdentity)
                 {
                     HandleIdentityAnnouncement(data, from);
@@ -261,9 +292,6 @@ namespace EtgMultiplayer
                 }
                 if (type == MsgSlotAssign)
                 {
-                    if (data[5] == 0 || data[5] > MaxPeers) return;
-                    Guid assignedIdentity = ReadParticipantId(data, 8);
-                    if (assignedIdentity != Guid.Empty && assignedIdentity != participantId) return;
                     connection.checkpointDeflate = data[45] != 0;
                     connection.playerShotShell = data[46] != 0;
                     connection.stablePoof = data[47] != 0;
@@ -1292,6 +1320,7 @@ namespace EtgMultiplayer
 
         private void ClearPeerState()
         {
+            retiredAssignmentWires.Clear();
             stateCoalescer.Clear();
             ClearDeferredDatagrams();
             ClearSuperhotClock();
