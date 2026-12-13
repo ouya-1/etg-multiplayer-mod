@@ -240,6 +240,7 @@ namespace EtgMultiplayer
         {
             public uint id;
             public Projectile projectile;
+            public uint replicaGeneration; // Local borrow identity; intentionally survives ResetForPool.
             public int owner;
             public bool destroyAudioPosted;
             public byte kind;
@@ -2791,6 +2792,28 @@ namespace EtgMultiplayer
             Environment.GetEnvironmentVariable("ETGM_REPLICA_VISUAL_ONLY") == "1";
         private static bool auditLogged;
 
+        // Both the native object and the network state can be reissued inside Start.
+        // A pool boundary also removes the watch/range without necessarily firing OnDestruction.
+        private bool ReplicaBorrowCurrent(NetworkProjectile state, uint id, uint generation, Projectile projectile, bool staged)
+        {
+            if (state.replicaGeneration != generation || state.id != id || !ReferenceEquals(state.projectile, projectile))
+                return false;
+            var states = staged ? preparedProjectiles : remoteProjectiles;
+            var ids = staged ? preparedProjectileIds : remoteProjectileIds;
+            NetworkProjectile current;
+            uint mapped;
+            if (!states.TryGetValue(id, out current) || !ReferenceEquals(current, state)) return false;
+            bool paired = ids.TryGetValue(projectile, out mapped) && mapped == id;
+            if (paired && projectile != null && watchedProjectiles.Contains(projectile)
+                && replicaRangeOverrides.ContainsKey(projectile)) return true;
+
+            // Unlink only this stale pair. Never destroy, restart or reset the next borrow.
+            states.Remove(id);
+            if (paired) ids.Remove(projectile);
+            state.projectile = null;
+            return false;
+        }
+
         private bool CreateRemoteProjectile(NetworkProjectile state)
         {
             return CreateRemoteProjectileCore(state, false);
@@ -2886,6 +2909,8 @@ namespace EtgMultiplayer
             if (fromTerminalCache || !liveOwner) deadOwnerBulletSpawns++;
             workGovernor.Enter(FrameWorkGovernor.PhaseCreate, createStarted);
             GameObject go = null;
+            uint spawnId = state.id, generation = 0;
+            Projectile borrowed = null;
             try
             {
                 if (remoteProjectiles.ContainsKey(state.id)) DestroyRemoteProjectile(state.id, false);
@@ -3023,6 +3048,8 @@ namespace EtgMultiplayer
                 projectile.collidesWithEnemies = false;
                 projectile.collidesWithProjectiles = false;
                 WatchProjectile(projectile);
+                borrowed = projectile;
+                generation = unchecked(++state.replicaGeneration);
                 if (deferredReplicaInit)
                 {
                     // #323 deferred-init replicas: seed the subclass state that Start cannot
@@ -3041,15 +3068,18 @@ namespace EtgMultiplayer
                     {
                         spawningRemoteProjectileReplica--;
                     }
-                    // `Projectile.OnSpawned` only calls Start while `enabled` is true
-                    // (decompiled/Projectile.cs:2869).  The pre-#323 path always started a
-                    // replica explicitly, so keep that fallback for a prefab shipped disabled
-                    // instead of leaving such a replica uninitialised.
-                    if (!projectile.enabled) projectile.Start();
                 }
                 else
                 {
                     projectile.Start();
+                }
+                if (!ReplicaBorrowCurrent(state, spawnId, generation, projectile, staged)) return false;
+                // OnSpawned skips Start for a disabled prefab (Projectile.cs:2869).
+                // A disabled object may instead have retired inside the callback.
+                if (deferredReplicaInit && !projectile.enabled)
+                {
+                    projectile.Start();
+                    if (!ReplicaBorrowCurrent(state, spawnId, generation, projectile, staged)) return false;
                 }
                 if (auditNoReplicaProjectile) projectile.enabled = false;
                 if (auditNoReplicaRender)
@@ -3087,13 +3117,14 @@ namespace EtgMultiplayer
                     for (int index = 0; index < scratchProjectileBehaviours.Count; index++)
                         if (scratchProjectileBehaviours[index] is tk2dSpriteAnimator) scratchProjectileBehaviours[index].enabled = false;
                 scratchProjectileBehaviours.Clear();
+                if (!ReplicaBorrowCurrent(state, spawnId, generation, projectile, staged)) return false;
                 if (!staged) StartRemoteProjectilePresentation(projectile);
                 if (staged)
                 {
                     // P2 pin：上面的 g179 组件禁用/跟踪块照常执行（tracked 列表留退役恢复）；
                     // 这里只做 F4 额外隐藏（renderer/collider/物理/projectile.enabled），跳过正常启用段。
                     ApplyPreparedHide(state, projectile, go);
-                    return true;
+                    return ReplicaBorrowCurrent(state, spawnId, generation, projectile, true);
                 }
                 int replicaIgnoreMask = CollisionMask.LayerToMask(
                     CollisionLayer.HighObstacle, CollisionLayer.LowObstacle, CollisionLayer.EnemyCollider, CollisionLayer.EnemyHitBox);
@@ -3101,6 +3132,7 @@ namespace EtgMultiplayer
                     replicaIgnoreMask |= CollisionMask.LayerToMask(CollisionLayer.PlayerHitBox);
                 AddTrackedCollisionLayerIgnoreOverride(projectile, replicaIgnoreMask);
                 projectile.UpdateCollisionMask();
+                if (!ReplicaBorrowCurrent(state, spawnId, generation, projectile, false)) return false;
                 projectile.specRigidbody.enabled = true;
                 projectile.specRigidbody.CollideWithTileMap = false;
                 projectile.specRigidbody.Reinitialize();
@@ -3138,6 +3170,8 @@ namespace EtgMultiplayer
             catch (Exception e)
             {
                 projectileCreationFailures++;
+                if (!ReferenceEquals(borrowed, null)
+                    && !ReplicaBorrowCurrent(state, spawnId, generation, borrowed, staged)) return false;
                 RestoreProjectileRange(state.projectile);
                 LogBoth("Remote projectile " + state.id + " initialisation failed; destroying the half-created object: "
                     + e.GetType().Name + " " + e.Message);
