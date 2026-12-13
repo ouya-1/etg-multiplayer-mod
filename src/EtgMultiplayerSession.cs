@@ -384,7 +384,7 @@ namespace EtgMultiplayer
                     ApplyRemotePlayerPacket(data, data[5], from);
                     return;
                 }
-                HandleWorldPacket(data, from);
+                DispatchClientWorldPacket(data, from);
                 return;
             }
 
@@ -1313,7 +1313,7 @@ namespace EtgMultiplayer
             ClearRemoteTargets();
             peers.Clear();
             participants.Clear();
-            pendingEnemyHits.Clear();
+            ClearPendingEnemyHits();
             hitHistories.Clear();
             ClearGhosts();
             ClearRemotePlayers();
@@ -1408,7 +1408,7 @@ namespace EtgMultiplayer
                 ClearBossMusicState();
                 ClearTreadnaughtPresentation();
                 mySlot = 0;
-                pendingEnemyHits.Clear();
+                ClearPendingEnemyHits();
                 hasRosterRevision = false;
                 link = LinkState.Connecting;
                 linkError = "Host timed out; reconnecting.";

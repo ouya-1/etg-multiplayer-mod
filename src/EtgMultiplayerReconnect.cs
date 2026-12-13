@@ -1328,7 +1328,7 @@ namespace EtgMultiplayer
             ClearBossMusicState();
             ClearTreadnaughtPresentation();
             mySlot = 0;
-            pendingEnemyHits.Clear();
+            ClearPendingEnemyHits();
             hasRosterRevision = false;
             sinceLastRx = PeerTimeout;
             helloTimer = 0f;

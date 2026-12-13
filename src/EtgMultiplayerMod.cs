@@ -6777,7 +6777,7 @@ namespace EtgMultiplayer
             // 也是每个新 `Dungeon` 实例的字段，见 `decompiled/DungeonAutoLoader.cs:7-10`）。
             ResetLordOfTheJammedState("floor or session reset");
             enemyRecoveryTimer = 0f;
-            pendingEnemyHits.Clear();
+            ClearPendingEnemyHits();
             nextEnemyId = 0;
             currentRoomSealed = false;
             // Coins are floor-scoped world state: leaving a floor, restarting
@@ -10549,7 +10549,7 @@ namespace EtgMultiplayer
                 Buffer.BlockCopy(data, slice.Offset, sub, 0, slice.Length);
                 if (!validated && !IsCompletePacket(sub)) continue;
                 long childStart = profileChildren ? profileClock.ElapsedTicks : 0L;
-                if (clientReceiving) HandleWorldPacket(sub, source);
+                if (clientReceiving) DispatchClientWorldPacket(sub, source);
                 else HandleClientWorldPacket(sub, source);
                 if (profileChildren) ProfileCoalescedChild(slice.Opcode, profileClock.ElapsedTicks - childStart);
             }

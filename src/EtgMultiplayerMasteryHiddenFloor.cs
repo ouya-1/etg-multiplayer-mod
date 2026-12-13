@@ -5548,7 +5548,7 @@ namespace EtgMultiplayer
             float remaining = BitConverter.ToSingle(data, 16);
             int id = BitConverter.ToUInt16(data, 20);
             PendingEnemyHit pending;
-            bool hasPending = __instance.pendingEnemyHits.TryGetValue(sequence, out pending);
+            bool hasPending = __instance.TryGetAckHit(sequence, out pending);
             if (hasPending && pending.confirmedCallbacksObserved) return;
             if (!MasteryHiddenFloorRules.ShouldDispatchClientConfirmedHitCallbacks(
                 __instance.IsClient, __instance.sessionStarted, hasPending,

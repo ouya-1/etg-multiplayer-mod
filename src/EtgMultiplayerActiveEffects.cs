@@ -4491,7 +4491,7 @@ namespace EtgMultiplayer
                 if (data == null || data.Length < 22 || data[4] != MsgEnemyHitAck) return;
                 uint sequence = BitConverter.ToUInt32(data, 8);
                 PendingEnemyHit pending;
-                if (!pendingEnemyHits.TryGetValue(sequence, out pending)) return;
+                if (!TryGetAckHit(sequence, out pending)) return;
                 if ((pending.packet[WorldEnvelopeSize + 6] & 0xFC) == EnemyHitNativePlayerLifeOrbBurst) return;
                 if (pending.lifeOrbObserved) { lifeOrbConfirmDedup++; return; }
                 pending.lifeOrbObserved = true;

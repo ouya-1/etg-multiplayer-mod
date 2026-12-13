@@ -129,24 +129,25 @@ namespace EtgMultiplayer
             actor.ApplyEffect(effect, partial, sourceProjectile);
         }
 
-        private bool HoldWolfHit(int id, byte[] packet, PendingEnemyHit pending)
+        private bool ShouldHoldWolfHit(int kind)
         {
-            if (wolfHitScope == null || (packet[6] & 0xFC) != EnemyHitWolf) return false;
-            wolfHitScope.hits.Add(new DevolverHit { id = id, packet = packet, pending = pending });
+            return wolfHitScope != null && kind == EnemyHitWolf;
+        }
+
+        private bool HoldWolfHit(int id, byte[] packet, HitTicket ticket)
+        {
+            if (!ShouldHoldWolfHit(packet[6] & 0xFC)) return false;
+            wolfHitScope.hits.Add(new DevolverHit { id = id, packet = packet, ticket = ticket });
             return true;
         }
 
         private static void WolfHitFinalizer(object __state)
         {
             WolfHitScope scope = __state as WolfHitScope;
-            if (scope == null) return;
             EtgMultiplayerPlugin plugin = Instance;
+            if (scope == null || plugin == null) return;
             plugin.wolfHitScope = scope.previous;
-            foreach (DevolverHit hit in scope.hits)
-            {
-                if (hit.effects != null) hit.pending.packet = plugin.WrapWorldPacket(BuildFreezeHitPacket(hit, EnemyHitWolf));
-                plugin.SendTo(hit.pending.packet, plugin.manualPeer);
-            }
+            plugin.FinishHeldHits(scope.hits, EnemyHitWolf);
         }
 
         private static AIActorDebuffEffect ResolveWolfDebuff(Guid companionGuid)

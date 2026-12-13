@@ -17,7 +17,7 @@ namespace EtgMultiplayer
         {
             public int id;
             public byte[] packet;
-            public PendingEnemyHit pending;
+            public HitTicket ticket;
             public List<Guid> targets;
             public List<FreezeHitAction> effects;
         }
@@ -105,31 +105,71 @@ namespace EtgMultiplayer
         public static void DevolverScopeFinalizer(object __state)
         {
             DevolverScope scope = __state as DevolverScope;
-            if (scope == null) return;
             EtgMultiplayerPlugin plugin = Instance;
+            if (scope == null || plugin == null) return;
             plugin.devolverScope = scope.previous;
-            foreach (DevolverHit hit in scope.hits)
-            {
-                if (hit.effects != null) hit.pending.packet = plugin.WrapWorldPacket(BuildFreezeHitPacket(hit));
-                else if (hit.targets != null)
-                {
-                    byte[] packet = new byte[32 + 16 * hit.targets.Count];
-                    Array.Copy(hit.packet, packet, 32);
-                    packet[6] = (byte)((packet[6] & 3) | EnemyHitDevolver);
-                    for (int index = 0; index < hit.targets.Count; index++)
-                        Array.Copy(hit.targets[index].ToByteArray(), 0, packet, 32 + index * 16, 16);
-                    hit.pending.packet = plugin.WrapWorldPacket(packet);
-                }
-                plugin.SendTo(hit.pending.packet, plugin.manualPeer);
-            }
+            plugin.FinishHeldHits(scope.hits, EnemyHitFreeze);
         }
 
-        private bool HoldDevolverHit(int id, byte[] packet, PendingEnemyHit pending)
+        private bool ShouldHoldDevolverHit(int kind)
         {
-            int kind = packet[6] & 0xFC;
-            if (devolverScope == null || (kind != 0 && kind != EnemyHitDevolver && kind != EnemyHitFreeze)) return false;
-            devolverScope.hits.Add(new DevolverHit { id = id, packet = packet, pending = pending });
+            return devolverScope != null && (kind == 0 || kind == EnemyHitDevolver || kind == EnemyHitFreeze);
+        }
+
+        private bool HoldDevolverHit(int id, byte[] packet, HitTicket ticket)
+        {
+            if (!ShouldHoldDevolverHit(packet[6] & 0xFC)) return false;
+            devolverScope.hits.Add(new DevolverHit { id = id, packet = packet, ticket = ticket });
             return true;
+        }
+
+        // Variable-size effects never borrow ordinary slot storage. Keep a ticket
+        // even for a kind-zero capture which ends without any extension.
+        private void FinishHeldHits(List<DevolverHit> hits, byte effectKind)
+        {
+            try
+            {
+                foreach (DevolverHit hit in hits)
+                {
+                    PendingEnemyHit owner;
+                    if (!IsCurrentHit(hit.ticket, out owner) || !owner.held || owner.poolIndex >= 0
+                        || !ActiveHit(owner)) continue;
+                    byte[] inner = null;
+                    if (hit.effects != null)
+                    {
+                        if (hit.effects.Count == 0 || hit.effects.Count > (WireProtocol.MaxInnerPayload - 32) / 20
+                            || (effectKind != EnemyHitFreeze && hit.effects.Count != 1)
+                            || (effectKind == EnemyHitWolf && hit.effects[0].kind != 8)
+                            || (effectKind == EnemyHitNativePlayerExplosion && hit.effects[0].kind != 1)) continue;
+                        inner = BuildFreezeHitPacket(hit, effectKind);
+                    }
+                    else if (hit.targets != null)
+                    {
+                        if (hit.targets.Count == 0 || hit.targets.Count > (WireProtocol.MaxInnerPayload - 32) / 16) continue;
+                        inner = new byte[32 + 16 * hit.targets.Count];
+                        Array.Copy(hit.packet, inner, 32);
+                        inner[6] = (byte)((inner[6] & 3) | EnemyHitDevolver);
+                        for (int index = 0; index < hit.targets.Count; index++)
+                            Array.Copy(hit.targets[index].ToByteArray(), 0, inner, 32 + index * 16, 16);
+                    }
+                    byte[] wrapped = inner == null ? null : WrapWorldPacket(inner);
+                    if (!IsCurrentHit(hit.ticket, out owner) || !owner.held || !ActiveHit(owner)
+                        || (inner != null && wrapped == null)) continue;
+                    if (wrapped != null) owner.packet = wrapped;
+                    owner.held = false;
+                    DispatchInitialHit(hit.ticket, false);
+                }
+            }
+            finally
+            {
+                // Includes failed wraps and unprepared siblings after an exception.
+                // Once finalized, a throwing transport must leave the retry live.
+                foreach (DevolverHit hit in hits)
+                {
+                    PendingEnemyHit owner;
+                    if (IsCurrentHit(hit.ticket, out owner) && owner.held) RetireIfCurrent(hit.ticket);
+                }
+            }
         }
 
         public static IEnumerable<CodeInstruction> DevolverTranspiler(IEnumerable<CodeInstruction> instructions, MethodBase original)

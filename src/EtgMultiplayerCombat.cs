@@ -83,8 +83,8 @@ namespace EtgMultiplayer
         // 历史里保留多少条**已经不在场上**的记录。它和 4 个座位无关：一局里来过又走掉的
         // 参与者比座位多，>4 是正常情形，只是要有个上限免得包无限长。
         private const int StatsMaxHistoryRecords = 8;
-        private readonly Dictionary<uint, PendingEnemyHit> pendingEnemyHits = new Dictionary<uint, PendingEnemyHit>();
-                private long pendingEnemyHitsDroppedNoSession;
+        private readonly Dictionary<uint, PendingEnemyHit> pendingEnemyHits = new Dictionary<uint, PendingEnemyHit>(HitCapacity);
+        private long pendingEnemyHitsDroppedNoSession;
         // 主机侧命中请求的可见账（收到多少、因为什么没落地）。见 `HandleEnemyHit` 里的注释。
         private long hostHitRequestsReceived, hostHitNoSuchEnemy, hostHitWrongFloor, hostHitActorGone;
         private string hostHitUnexplainedLast = "none";
@@ -602,8 +602,24 @@ namespace EtgMultiplayer
             public float receivedAt;
         }
 
+        private const int HitCapacity = 512;
+        private const int MaxHitAckRecords = 64;
+        private const int MaxHitAckDepth = 32;
+
+        // Main-thread ownership. A slot owns both sizes permanently; its selected
+        // packet is never lent to transport or an effect serializer.
         private sealed class PendingEnemyHit
         {
+            public readonly int poolIndex;
+            public readonly byte[] payload32, payload36, envelope68, envelope72;
+            public uint sequence, origin;
+            public ulong lease, generation;
+            public bool live, held, punchoutObserved;
+            public int initialIndex = -1;
+            public PendingEnemyHit previousRetry, nextRetry;
+            public Guid session;
+            public PeerHandle peer;
+            public byte slot;
             public byte[] packet;
             public uint epoch;
             public int floor;
@@ -614,6 +630,167 @@ namespace EtgMultiplayer
             // Nested callbacks can evict this sequence from both ACK rings before removal.
             public bool lifeOrbObserved;
             public bool confirmedCallbacksObserved;
+
+            public PendingEnemyHit(int index)
+            {
+                poolIndex = index;
+                if (index < 0) return;
+                payload32 = new byte[32];
+                payload36 = new byte[36];
+                envelope68 = new byte[68];
+                envelope72 = new byte[72];
+            }
+        }
+
+        private sealed class HitSlotPool
+        {
+            public readonly PendingEnemyHit[] slots = new PendingEnemyHit[HitCapacity];
+            public readonly int[] free = new int[HitCapacity];
+            public int count = HitCapacity;
+
+            public HitSlotPool()
+            {
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    free[i] = i;
+                    slots[i] = new PendingEnemyHit(i);
+                }
+            }
+        }
+
+        private struct HitTicket
+        {
+            public readonly uint sequence;
+            public readonly ulong generation, lease;
+            public readonly PendingEnemyHit owner;
+
+            // A missing key at dispatch stays missing even if a prefix enqueues it.
+            public HitTicket(uint missing)
+            {
+                sequence = missing;
+                owner = null;
+                generation = lease = 0;
+            }
+
+            public HitTicket(PendingEnemyHit hit)
+            {
+                sequence = hit.sequence;
+                generation = hit.generation;
+                lease = hit.lease;
+                owner = hit;
+            }
+        }
+
+        private readonly HitSlotPool hitPool = new HitSlotPool();
+        private ulong hitLease, hitGeneration;
+        private readonly List<HitTicket> initialHitOrder = new List<HitTicket>(HitCapacity);
+        private readonly List<HitTicket> hitDiscard = new List<HitTicket>(HitCapacity);
+        private HitTicket currentHitAck;
+        private PendingEnemyHit firstRetry, lastRetry;
+
+        // Dictionary buckets can be reused in the reverse of admission order.
+        // Keep retry grouping stable when successive slots are freed and reused.
+        private void PublishHit(PendingEnemyHit hit)
+        {
+            pendingEnemyHits.Add(hit.sequence, hit);
+            hit.previousRetry = lastRetry;
+            if (lastRetry == null) firstRetry = hit;
+            else lastRetry.nextRetry = hit;
+            lastRetry = hit;
+            hit.live = true;
+        }
+
+        private PendingEnemyHit ReserveHit(uint sequence, bool held)
+        {
+            PendingEnemyHit hit = held ? new PendingEnemyHit(-1) : hitPool.slots[hitPool.free[--hitPool.count]];
+            hit.sequence = sequence;
+            hit.lease = unchecked(++hitLease);
+            hit.generation = hitGeneration;
+            hit.held = held;
+            return hit;
+        }
+
+        private void ReturnHit(PendingEnemyHit hit)
+        {
+            hit.previousRetry = hit.nextRetry = null;
+            hit.packet = null;
+            hit.punchoutController = null;
+            hit.lifeOrbObserved = hit.confirmedCallbacksObserved = hit.punchoutObserved = false;
+            hit.nextSend = hit.retryInterval = hit.expires = 0f;
+            hit.sequence = hit.epoch = hit.origin = 0;
+            hit.floor = hit.slot = 0;
+            hit.generation = hit.lease = 0;
+            hit.peer = default(PeerHandle);
+            hit.session = Guid.Empty;
+            hit.live = hit.held = false;
+            hit.initialIndex = -1;
+            if (hit.poolIndex >= 0) hitPool.free[hitPool.count++] = hit.poolIndex;
+        }
+
+        private bool IsCurrentHit(HitTicket ticket, out PendingEnemyHit hit)
+        {
+            return pendingEnemyHits.TryGetValue(ticket.sequence, out hit)
+                && object.ReferenceEquals(hit, ticket.owner) && hit.live
+                && hit.sequence == ticket.sequence && hit.generation == ticket.generation && hit.lease == ticket.lease;
+        }
+
+        private bool HitSessionMatches(PendingEnemyHit hit)
+        {
+            return hit.generation == hitGeneration && IsClient && IsWorldSessionEnvelopeReady()
+                && hit.epoch == sessionEpoch && hit.floor == myFloor && hit.session == wireSessionId
+                && hit.slot == mySlot && hit.peer.Equals(manualPeer) && hit.origin == LocalOriginBinding();
+        }
+
+        private HitTicket CaptureHitAck(uint sequence)
+        {
+            PendingEnemyHit hit;
+            return pendingEnemyHits.TryGetValue(sequence, out hit) && hit.live
+                ? new HitTicket(hit) : new HitTicket(sequence);
+        }
+
+        private bool TryGetAckHit(uint sequence, out PendingEnemyHit hit)
+        {
+            if (sequence == currentHitAck.sequence && IsCurrentHit(currentHitAck, out hit) && HitSessionMatches(hit))
+                return true;
+            hit = null;
+            return false;
+        }
+
+        private void RetireIfCurrent(HitTicket ticket)
+        {
+            PendingEnemyHit hit;
+            if (!IsCurrentHit(ticket, out hit)) return;
+            pendingEnemyHits.Remove(ticket.sequence);
+            hit.live = false;
+            if (hit.previousRetry == null) firstRetry = hit.nextRetry;
+            else hit.previousRetry.nextRetry = hit.nextRetry;
+            if (hit.nextRetry == null) lastRetry = hit.previousRetry;
+            else hit.nextRetry.previousRetry = hit.previousRetry;
+            // A pre-flush ACK must also release its order slot. Preserve FIFO.
+            int index = hit.initialIndex;
+            if (index >= 0)
+            {
+                initialHitOrder.RemoveAt(index);
+                for (int i = index; i < initialHitOrder.Count; ++i)
+                    initialHitOrder[i].owner.initialIndex = i;
+            }
+            ReturnHit(hit);
+        }
+
+        private void ClearPendingEnemyHits()
+        {
+            unchecked { ++hitGeneration; }
+            // Never clear the active dispatch snapshot, ACK frame or send guard.
+            // Its stale tickets cannot match a replacement, even after sequence reset.
+            hitDiscard.Clear();
+            foreach (PendingEnemyHit hit in pendingEnemyHits.Values)
+            {
+                hit.initialIndex = -1;
+                hitDiscard.Add(new HitTicket(hit));
+            }
+            initialHitOrder.Clear();
+            for (int i = 0; i < hitDiscard.Count; i++) RetireIfCurrent(hitDiscard[i]);
+            hitDiscard.Clear();
         }
 
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
@@ -1014,53 +1191,73 @@ namespace EtgMultiplayer
             CoreDamageTypes damageTypes, DamageCategory category, bool ignoreFrames, PixelCollider collider, bool ignoreCaps,
             byte nativePlayerDamageFlags, float swordForce = 0f, bool glitter = false)
         {
-            if (pendingEnemyHits.Count >= 512 || !IsFinite(damage) || damage < 0f
+            if (pendingEnemyHits.Count >= HitCapacity || !IsFinite(damage) || damage < 0f
                 || (damage == 0f && nativePlayerDamageFlags != EnemyHitDevolver && nativePlayerDamageFlags != EnemyHitFreeze
                     && nativePlayerDamageFlags != EnemyHitNativePlayerExplosion && nativePlayerDamageFlags != EnemyHitWolf
                     && nativePlayerDamageFlags != EnemyHitNativeBlueGuon && nativePlayerDamageFlags != 0x3C)
                 || !IsFinite(direction.x) || !IsFinite(direction.y)) return;
-            uint sequence = ++nextHitSequence;
-            if (sequence == 0) sequence = ++nextHitSequence;
             bool nativePlayerSword = (nativePlayerDamageFlags & EnemyHitNativePlayerSword) != 0;
             bool carriesForce = nativePlayerSword || nativePlayerDamageFlags == 0x3C;
-            byte[] packet = new byte[carriesForce ? 36 : 32];
-            WriteCombatUInt32(packet, 0, Magic);
-            packet[4] = MsgEnemyHit;
-            packet[5] = mySlot;
-            packet[6] = (byte)((ignoreFrames ? 1 : 0) | (ignoreCaps ? 2 : 0)
-                | nativePlayerDamageFlags);
-            packet[7] = (byte)category;
-            WriteCombatUInt16(packet, 8, (ushort)id);
             int colliderIndex = collider != null && enemy.actor.specRigidbody != null
                 ? enemy.actor.specRigidbody.PixelColliders.IndexOf(collider) : -1;
-            WriteCombatUInt16(packet, 10, colliderIndex < 0 ? ushort.MaxValue : (ushort)colliderIndex);
-            WriteCombatUInt32(packet, 12, sequence);
-            WriteCombatSingle(packet, 16, damage);
-            WriteCombatSingle(packet, 20, direction.x);
-            WriteCombatSingle(packet, 24, direction.y);
             damageTypes = (CoreDamageTypes)((int)damageTypes & ~EnemyHitCorpse);
             if (nativePlayerDamageFlags == 0 && enemy.actor != null && CorpseHit.Matches(enemy.actor.healthHaver))
                 damageTypes = (CoreDamageTypes)((int)damageTypes | EnemyHitCorpse);
-            WriteCombatUInt32(packet, 28, EncodeEnemyHitEffects(damageTypes, glitter));
-            if (carriesForce) WriteCombatSingle(packet, 32, swordForce);
-            PendingEnemyHit pending = new PendingEnemyHit();
-            // 会话没开就不排队：裸包对端不认，排了也只是每 0.15 秒发一次注定被丢的包。
-            pending.packet = WrapWorldPacket(packet);
-            if (pending.packet == null) { pendingEnemyHitsDroppedNoSession++; return; }
-            pending.epoch = sessionEpoch;
-            pending.floor = myFloor;
-            pending.retryInterval = 0.15f;
-            pending.nextSend = Time.unscaledTime + 0.15f;
-            pending.expires = Time.unscaledTime + 4f;
-            pending.punchoutController = nativePlayerDamageFlags == 0 ? punchoutDamageController : null;
-            pendingEnemyHits[sequence] = pending;
-            if (!HoldPlayerExplosionHit(id, packet, pending) && !HoldWolfHit(id, packet, pending)
-                && !HoldDevolverHit(id, packet, pending))
+            int kind = nativePlayerDamageFlags & 0xFC;
+            bool held = ShouldHoldPlayerExplosionHit(kind) || ShouldHoldWolfHit(kind) || ShouldHoldDevolverHit(kind);
+            uint sequence;
+            do { sequence = unchecked(++nextHitSequence); }
+            while (sequence == 0 || pendingEnemyHits.ContainsKey(sequence));
+
+            PendingEnemyHit pending = ReserveHit(sequence, held);
+            HitTicket ticket = new HitTicket(pending);
+            bool published = false;
+            try
             {
-                if (HitBatchEnabled()) initialHitOrder.Add(sequence);
-                else SendTo(pending.packet, manualPeer);
+                byte[] packet = held ? new byte[carriesForce ? 36 : 32]
+                    : (carriesForce ? pending.payload36 : pending.payload32);
+                WriteCombatUInt32(packet, 0, Magic);
+                packet[4] = MsgEnemyHit;
+                packet[5] = mySlot;
+                packet[6] = (byte)((ignoreFrames ? 1 : 0) | (ignoreCaps ? 2 : 0)
+                    | nativePlayerDamageFlags);
+                packet[7] = (byte)category;
+                WriteCombatUInt16(packet, 8, (ushort)id);
+                WriteCombatUInt16(packet, 10, colliderIndex < 0 ? ushort.MaxValue : (ushort)colliderIndex);
+                WriteCombatUInt32(packet, 12, sequence);
+                WriteCombatSingle(packet, 16, damage);
+                WriteCombatSingle(packet, 20, direction.x);
+                WriteCombatSingle(packet, 24, direction.y);
+                WriteCombatUInt32(packet, 28, EncodeEnemyHitEffects(damageTypes, glitter));
+                if (carriesForce) WriteCombatSingle(packet, 32, swordForce);
+                if (held) pending.packet = WrapWorldPacket(packet);
+                else
+                {
+                    byte[] destination = carriesForce ? pending.envelope72 : pending.envelope68;
+                    if (TryWrapWorldPacketInto(packet, destination)) pending.packet = destination;
+                }
+                if (pending.packet == null) { pendingEnemyHitsDroppedNoSession++; return; }
+                pending.session = wireSessionId;
+                pending.origin = LocalOriginBinding();
+                pending.peer = manualPeer;
+                pending.slot = mySlot;
+                pending.epoch = sessionEpoch;
+                pending.floor = myFloor;
+                pending.retryInterval = 0.15f;
+                pending.nextSend = Time.unscaledTime + 0.15f;
+                pending.expires = Time.unscaledTime + 4f;
+                pending.punchoutController = nativePlayerDamageFlags == 0 ? punchoutDamageController : null;
+                if (held && !HoldPlayerExplosionHit(id, packet, ticket) && !HoldWolfHit(id, packet, ticket)
+                    && !HoldDevolverHit(id, packet, ticket)) return;
+                PublishHit(pending);
+                published = true;
+            }
+            finally
+            {
+                if (!published) ReturnHit(pending);
             }
             enemyHitsReported++;
+            if (!held) DispatchInitialHit(ticket, HitBatchEnabled());
         }
 
         // IsCompletePacket is static. Keep record scratch local to each validation thread.
@@ -1113,9 +1310,18 @@ namespace EtgMultiplayer
 
         private static bool ValidateEnemyHitBatchAckPacket(byte[] data)
         {
-            if (!ValidHitHeader(data, WireProtocol.MsgEnemyHitBatchAck, 64)
-                || data[5] != 0 || data.Length != 8 + 14 * data[6]) return false;
-            for (int p = 8; p < data.Length; p += 14)
+            return data != null && ValidateEnemyHitBatchAckRange(data, 0, data.Length);
+        }
+
+        private static bool ValidateEnemyHitBatchAckRange(byte[] data, int offset, int length)
+        {
+            if (data == null || offset < 0 || length < 8 || length > WireProtocol.MaxInnerPayload
+                || offset > data.Length - length || BitConverter.ToUInt32(data, offset) != Magic
+                || data[offset + 4] != WireProtocol.MsgEnemyHitBatchAck || data[offset + 5] != 0
+                || data[offset + 7] != ProtocolRevision) return false;
+            int count = data[offset + 6];
+            if (count == 0 || count > MaxHitAckRecords || length != 8 + 14 * count) return false;
+            for (int p = offset + 8; p < offset + length; p += 14)
                 if (BitConverter.ToUInt32(data, p) == 0 || !IsFinite(BitConverter.ToSingle(data, p + 4))
                     || !IsFinite(BitConverter.ToSingle(data, p + 8))) return false;
             return true;
@@ -1123,34 +1329,45 @@ namespace EtgMultiplayer
 
         private readonly byte[] hitAckScratch = new byte[24];
         private readonly List<byte[]> nestedHitAckScratch = new List<byte[]>();
-        private int hitAckScratchDepth = 0;
+        private int hitAckScratchDepth;
+        private readonly List<HitTicket[]> hitAckOwners = new List<HitTicket[]>();
+        private byte[] currentHitAckBatch;
+
+        // Each observer may re-enter or scribble on the synthetic single ACK.
+        private static void ReadHitAckRecord(byte[] data, int offset, byte[] scratch)
+        {
+            WriteCombatUInt32(scratch, 0, Magic);
+            WriteCombatUInt32(scratch, 4, MsgEnemyHitAck);
+            Buffer.BlockCopy(data, offset, scratch, 8, 14);
+            scratch[22] = scratch[23] = 0;
+        }
+
         private void HandleEnemyHitBatchAck(byte[] data)
         {
-            if (!ValidateEnemyHitBatchAckPacket(data)) return;
-            // Both observation and the HandleEnemyHitAck prefix can dispatch another batch.
-            int depth = hitAckScratchDepth++;
-            try
+            // Never look up a new owner here: world prefixes have already run.
+            if (hitAckScratchDepth == 0 || !object.ReferenceEquals(data, currentHitAckBatch)
+                || !ValidateEnemyHitBatchAckPacket(data)) return;
+            int depth = hitAckScratchDepth - 1;
+            HitTicket[] owners = hitAckOwners[depth];
+            byte[] scratch = depth == 0 ? hitAckScratch : nestedHitAckScratch[depth - 1];
+            int count = data[6];
+            for (int i = 0; i < count; i++)
             {
-                byte[] scratch = hitAckScratch;
-                if (depth > 0)
+                int offset = 8 + 14 * i;
+                if (owners[i].sequence != BitConverter.ToUInt32(data, offset)) continue;
+                HitTicket previous = currentHitAck;
+                currentHitAck = owners[i];
+                try
                 {
-                    if (nestedHitAckScratch.Count < depth) nestedHitAckScratch.Add(new byte[24]);
-                    scratch = nestedHitAckScratch[depth - 1];
-                }
-                WriteCombatUInt32(scratch, 0, Magic);
-                scratch[4] = MsgEnemyHitAck;
-                for (int p = 8; p < data.Length; p += 14)
-                {
-                    Buffer.BlockCopy(data, p, scratch, 8, 14);
+                    ReadHitAckRecord(data, offset, scratch);
                     ObserveLifeOrbAck(scratch);
-                    // Restore the record if an observer modified it directly.
-                    WriteCombatUInt32(scratch, 0, Magic);
-                    scratch[4] = MsgEnemyHitAck;
-                    Buffer.BlockCopy(data, p, scratch, 8, 14);
+                    ReadHitAckRecord(data, offset, scratch);
+                    ObservePunchoutAck(scratch);
+                    ReadHitAckRecord(data, offset, scratch);
                     HandleEnemyHitAck(scratch);
                 }
+                finally { currentHitAck = previous; }
             }
-            finally { hitAckScratchDepth--; }
         }
 
         // Only outgoing aggregates: both serializers overwrite every byte. Retry packets stay owned.
@@ -1174,52 +1391,94 @@ namespace EtgMultiplayer
             return IsWorldPayload(WireProtocol.MsgEnemyHitBatch) && IsWorldPayload(WireProtocol.MsgEnemyHitBatchAck);
         }
 
-        private readonly List<byte[]> queuedHitPackets = new List<byte[]>(32);
+        private readonly List<HitTicket> queuedHitTickets = new List<HitTicket>(HitCapacity);
+        private readonly byte[] hitSend68 = new byte[68], hitSend72 = new byte[72];
+        private bool dispatchingHits;
+
+        private bool ActiveHit(PendingEnemyHit hit)
+        {
+            return HitSessionMatches(hit) && (settlementPending || Time.unscaledTime < hit.expires);
+        }
+
+        private bool TrySendableHit(HitTicket ticket, out PendingEnemyHit hit)
+        {
+            if (!IsCurrentHit(ticket, out hit) || hit.held) return false;
+            if (ActiveHit(hit)) return true;
+            RetireIfCurrent(ticket);
+            return false;
+        }
+
+        private void DispatchInitialHit(HitTicket ticket, bool allowBatch)
+        {
+            PendingEnemyHit hit;
+            if (!TrySendableHit(ticket, out hit)) return;
+            if (allowBatch || dispatchingHits)
+            {
+                hit.initialIndex = initialHitOrder.Count;
+                initialHitOrder.Add(ticket);
+                return;
+            }
+            dispatchingHits = true;
+            try { SendHitSingle(ticket); }
+            finally { dispatchingHits = false; }
+        }
+
+        // Called only under dispatchingHits. SendTo may ACK and re-rent all
+        // 512 slots before it finishes reading the datagram. Held packets are
+        // independently owned and never reused, including after retirement.
+        private void SendHitSingle(HitTicket ticket)
+        {
+            PendingEnemyHit hit;
+            if (!TrySendableHit(ticket, out hit)) return;
+            byte[] packet = hit.packet;
+            if (hit.poolIndex >= 0)
+            {
+                byte[] scratch = packet.Length == 68 ? hitSend68 : hitSend72;
+                Buffer.BlockCopy(packet, 0, scratch, 0, packet.Length);
+                packet = scratch;
+            }
+            SendTo(packet, manualPeer);
+        }
+
         private void FlushQueuedEnemyHitBatch()
         {
-            try
+            int start = 0;
+            while (start < queuedHitTickets.Count)
             {
-                int start = 0;
-                while (start < queuedHitPackets.Count)
+                int end = start, length = 8;
+                while (end < queuedHitTickets.Count && end - start < 32)
                 {
-                    int end = start, length = 8;
-                    while (end < queuedHitPackets.Count && end - start < 32)
-                    {
-                        byte[] wrapped = queuedHitPackets[end];
-                        int n = wrapped.Length - WorldEnvelopeSize;
-                        if ((n != 32 && n != 36 && n != 52) || length + n + 1 > WireProtocol.MaxInnerPayload
-                            || wrapped[WorldEnvelopeSize + 5] != mySlot) break;
-                        length += 1 + n;
-                        end++;
-                    }
-                    if (end - start < 2 || !HitBatchEnabled())
-                    {
-                        SendTo(queuedHitPackets[start++], manualPeer);
-                        continue;
-                    }
-                    byte[] data = NewHitBatch(WireProtocol.MsgEnemyHitBatch, mySlot, end - start, length);
+                    PendingEnemyHit hit;
+                    if (!TrySendableHit(queuedHitTickets[end], out hit)) break;
+                    int n = hit.packet.Length - WorldEnvelopeSize;
+                    if ((n != 32 && n != 36 && n != 52) || length + n + 1 > WireProtocol.MaxInnerPayload
+                        || hit.packet[WorldEnvelopeSize + 5] != mySlot) break;
+                    length += 1 + n;
+                    end++;
+                }
+                if (end - start < 2 || !HitBatchEnabled())
+                {
+                    SendHitSingle(queuedHitTickets[start++]);
+                    continue;
+                }
+                // No callbacks between resolution and the independent copy.
+                byte[] data = NewHitBatch(WireProtocol.MsgEnemyHitBatch, mySlot, end - start, length);
+                try
+                {
                     int p = 8;
                     for (int i = start; i < end; i++)
                     {
-                        byte[] wrapped = queuedHitPackets[i];
+                        byte[] wrapped = queuedHitTickets[i].owner.packet;
                         int n = wrapped.Length - WorldEnvelopeSize;
                         data[p++] = (byte)n;
                         Buffer.BlockCopy(wrapped, WorldEnvelopeSize, data, p, n);
                         p += n;
                     }
-                    try
-                    {
-                        if (ValidateEnemyHitBatchPacket(data)) SendWorldPacket(data, manualPeer);
-                        else for (int i = start; i < end; i++) SendTo(queuedHitPackets[i], manualPeer);
-                    }
-                    // SendWorldPacket copies into the envelope or coalescer before returning.
-                    finally { hitBatchBuffers[length] = data; }
-                    start = end;
+                    if (ValidateEnemyHitBatchPacket(data)) SendWorldPacket(data, manualPeer);
+                    else for (int i = start; i < end; i++) SendHitSingle(queuedHitTickets[i]);
                 }
-            }
-            finally
-            {
-                queuedHitPackets.Clear();
+                finally { hitBatchBuffers[length] = data; }
+                start = end;
             }
         }
 
@@ -1287,20 +1546,64 @@ namespace EtgMultiplayer
             finally { FlushHitReplies(); }
         }
 
-        private readonly List<uint> initialHitOrder = new List<uint>();
         private void FlushInitialHits()
         {
-            for (int i = 0; i < initialHitOrder.Count; i++)
+            if (dispatchingHits || initialHitOrder.Count == 0) return;
+            dispatchingHits = true;
+            try
             {
-                PendingEnemyHit pending;
-                if (!pendingEnemyHits.TryGetValue(initialHitOrder[i], out pending)
-                    || !sessionStarted || pending.epoch != sessionEpoch || pending.floor != myFloor
-                    || (!settlementPending && Time.unscaledTime >= pending.expires)) continue;
-                queuedHitPackets.Add(pending.packet);
-                pending.nextSend = Time.unscaledTime + pending.retryInterval;
+                // Detach before the first callback; recursive producers use next pass.
+                for (int i = 0; i < initialHitOrder.Count; i++)
+                {
+                    HitTicket ticket = initialHitOrder[i];
+                    PendingEnemyHit hit;
+                    if (!IsCurrentHit(ticket, out hit)) continue;
+                    hit.initialIndex = -1;
+                    hit.nextSend = Time.unscaledTime + hit.retryInterval;
+                    queuedHitTickets.Add(ticket);
+                }
+                initialHitOrder.Clear();
+                FlushQueuedEnemyHitBatch();
             }
-            initialHitOrder.Clear();
-            FlushQueuedEnemyHitBatch();
+            finally
+            {
+                queuedHitTickets.Clear();
+                dispatchingHits = false;
+            }
+        }
+
+        private void TickPendingEnemyHits()
+        {
+            if (dispatchingHits) return;
+            FlushInitialHits();
+            if (pendingEnemyHits.Count == 0) return;
+            dispatchingHits = true;
+            try
+            {
+                const int MaxEnemyHitResendsPerFrame = 32;
+                for (PendingEnemyHit hit = firstRetry; hit != null; hit = hit.nextRetry)
+                {
+                    if (!ActiveHit(hit))
+                    {
+                        hitDiscard.Add(new HitTicket(hit));
+                        continue;
+                    }
+                    if (hit.held || hit.initialIndex >= 0 || queuedHitTickets.Count >= MaxEnemyHitResendsPerFrame
+                        || Time.unscaledTime < hit.nextSend) continue;
+                    queuedHitTickets.Add(new HitTicket(hit));
+                    float interval = hit.retryInterval > 0f ? hit.retryInterval * 2f : 0.30f;
+                    hit.retryInterval = interval > 1f ? 1f : interval;
+                    hit.nextSend = Time.unscaledTime + hit.retryInterval;
+                }
+                for (int i = 0; i < hitDiscard.Count; ++i) RetireIfCurrent(hitDiscard[i]);
+                hitDiscard.Clear();
+                FlushQueuedEnemyHitBatch();
+            }
+            finally
+            {
+                queuedHitTickets.Clear();
+                dispatchingHits = false;
+            }
         }
 
         private string RemoteHitSource(int slot)
@@ -1671,7 +1974,7 @@ namespace EtgMultiplayer
         // instead of a fixture-side dictionary removal.
         private void HandleEnemyHitAck(byte[] data)
         {
-            pendingEnemyHits.Remove(BitConverter.ToUInt32(data, 8));
+            RetireIfCurrent(currentHitAck);
         }
 
         private void TickCombat(float dt)
@@ -1679,39 +1982,7 @@ namespace EtgMultiplayer
             // The backlog keeps its own share so it still makes progress while a
             // burst keeps consuming the inline allowance.
             if (!IsClient) DrainDeferredHostHits(HostHitsPerFrameDrain);
-            if (IsClient)
-            {
-                if (initialHitOrder.Count > 0) FlushInitialHits();
-                if (pendingEnemyHits.Count > 0)
-                {
-                    const int MaxEnemyHitResendsPerFrame = 32;
-                    int sentThisFrame = 0;
-                    List<uint> discard = null;
-                    foreach (KeyValuePair<uint, PendingEnemyHit> entry in pendingEnemyHits)
-                    {
-                        PendingEnemyHit pending = entry.Value;
-                        if (!sessionStarted || pending.epoch != sessionEpoch || pending.floor != myFloor
-                            || (!settlementPending && Time.unscaledTime >= pending.expires))
-                        {
-                            if (discard == null) discard = new List<uint>();
-                            discard.Add(entry.Key);
-                            continue;
-                        }
-                        if (sentThisFrame < MaxEnemyHitResendsPerFrame && Time.unscaledTime >= pending.nextSend)
-                        {
-                            queuedHitPackets.Add(pending.packet);
-                            sentThisFrame++;
-                            float nextInterval = pending.retryInterval > 0f ? pending.retryInterval * 2f : 0.30f;
-                            if (nextInterval > 1.0f) nextInterval = 1.0f;
-                            pending.retryInterval = nextInterval;
-                            pending.nextSend = Time.unscaledTime + nextInterval;
-                        }
-                    }
-                    if (sentThisFrame > 0) FlushQueuedEnemyHitBatch();
-                    if (discard != null)
-                        foreach (uint sequence in discard) pendingEnemyHits.Remove(sequence);
-                }
-            }
+            if (IsClient) TickPendingEnemyHits();
             else if (hosting && sessionStarted && !settlementFinalized)
             {
                 statsTimer -= dt;
@@ -2659,9 +2930,7 @@ namespace EtgMultiplayer
                 peer.hasClover = peer.hasChestFriendship = peer.hasBankBag = false;
                 peer.cloverSequence = 0;
             }
-            initialHitOrder.Clear();
-            queuedHitPackets.Clear();
-            pendingEnemyHits.Clear();
+            ClearPendingEnemyHits();
             hitHistories.Clear();
             // Review P1-02: the deferred host-hit queues are part of the combat
             // session and must not survive a floor change, reconnect or a new

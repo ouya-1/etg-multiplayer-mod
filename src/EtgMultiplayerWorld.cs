@@ -51,6 +51,7 @@ namespace EtgMultiplayer
                 || innerType == MsgCorpseKick || innerType == MsgCorpseBlastFx
                 || innerType == MsgSuperhotReport || innerType == MsgSuperhotState
                 || innerType == MsgEnemyHitAck || innerType == MsgPlayerShotEnds
+                || innerType == WireProtocol.MsgEnemyHitBatchAck
                 || innerType == MsgPlayerViewport || innerType == MsgEnvironmentState
                 || innerType == MsgEnemyStatus || innerType == EnemyFormWire.Message
                 || innerType == EnemyVfxWire.Message || innerType == EnemySubPartsWire.Message
@@ -686,6 +687,8 @@ namespace EtgMultiplayer
             int innerOffset = envelope.InnerOffset, innerLength = envelope.InnerLength;
             if (ShotRecordLayout.IsPackedAt(data, innerOffset, innerLength, innerType))
                 return ShotRecordLayout.IsCompleteAt(data, innerOffset, innerLength, innerType);
+            if (innerType == WireProtocol.MsgEnemyHitBatchAck)
+                return ValidateEnemyHitBatchAckRange(data, innerOffset, innerLength);
             bool valid;
             return TryValidatePacketRange(data, innerOffset, innerLength, out valid) && valid;
         }
@@ -711,6 +714,8 @@ namespace EtgMultiplayer
             int innerLength = envelope.InnerLength;
             if (ShotRecordLayout.IsPackedAt(data, innerOffset, innerLength, innerType))
                 return ShotRecordLayout.IsCompleteAt(data, innerOffset, innerLength, innerType);
+            if (innerType == WireProtocol.MsgEnemyHitBatchAck)
+                return ValidateEnemyHitBatchAckRange(data, innerOffset, innerLength);
             if (innerType == StateFrameCoalesceWire.Message && slices != null)
                 return StateFrameCoalesceWire.TryUnpackSlices(data, innerOffset, innerLength, slices, out batchCount);
             bool valid;
@@ -729,6 +734,20 @@ namespace EtgMultiplayer
             EnsureWireSession();
             return EnvelopeCodec.Write(inner, scope, floor, sessionEpoch, wireSessionId, LocalOriginBinding());
         }
+        private bool TryWrapWorldPacketInto(byte[] inner, byte[] destination)
+        {
+            if (!IsWorldSessionEnvelopeReady()) return false;
+            if (inner == null || destination == null || object.ReferenceEquals(inner, destination)
+                || inner.Length > WireProtocol.MaxInnerPayload
+                || destination.Length != WireProtocol.EnvelopeSize + inner.Length)
+                throw new ArgumentException("Invalid exact-size world buffer");
+            byte scope = WireProtocol.ScopeOf(inner.Length > 4 ? inner[4] : (byte)0);
+            if (scope != WireProtocol.ScopeRun && scope != WireProtocol.ScopeFloor) scope = WireProtocol.ScopeFloor;
+            EnvelopeCodec.WriteInto(destination, inner, scope, CurrentWorldFloor(),
+                sessionEpoch, wireSessionId, LocalOriginBinding());
+            return true;
+        }
+
         private byte[] WrapWorldPacket(byte[] inner, bool synchronous = false)
         {
             // 没开会话时**不能裸发**：裸包在 `HandleWorldEnvelope` 那一关一定被拒
@@ -995,8 +1014,73 @@ namespace EtgMultiplayer
                 }
                 else inner = CopyPacket(packet, innerOffset, envelope.InnerLength);
             }
-            if (IsClient) HandleWorldPacket(inner, source);
+            if (IsClient) DispatchClientWorldPacket(inner, source);
             else HandleClientWorldPacket(inner, source);
+        }
+
+        // HandleWorldPacket itself has Harmony prefixes. Capture before entering
+        // any of them, even when no owner exists. Lease the receive buffer across
+        // the entire prefix/body stack, including nested, unrelated receives.
+        private readonly List<byte[]> nestedHitReceive = new List<byte[]>();
+        private int hitReceiveDepth;
+
+        private void DispatchClientWorldPacket(byte[] data, PeerHandle from)
+        {
+            bool batch = data.Length >= 5 && data[4] == WireProtocol.MsgEnemyHitBatchAck;
+            if (!batch && (data.Length < 12 || data[4] != MsgEnemyHitAck))
+            {
+                HandleWorldPacket(data, from);
+                return;
+            }
+            // At the recursion limit defer to the reliable retry, never alias a live frame.
+            if (hitReceiveDepth >= MaxHitAckDepth || (batch && !ValidateEnemyHitBatchAckPacket(data))) return;
+            int count = batch ? data[6] : 0;
+            int n = data.Length;
+            bool borrowed = n < envelopeBorrowBuffers.Length && object.ReferenceEquals(envelopeBorrowBuffers[n], data);
+            // Keep a spare per depth and batch size. Alternating counts must not evict
+            // each other's buffers during nested receives. Slot zero is the single ACK.
+            int slot = hitReceiveDepth * (MaxHitAckRecords + 1) + count;
+            if (borrowed)
+            {
+                while (nestedHitReceive.Count <= slot) nestedHitReceive.Add(null);
+                byte[] other = nestedHitReceive[slot];
+                envelopeBorrowBuffers[n] = other != null && other.Length == n ? other : null;
+            }
+            HitTicket previous = currentHitAck;
+            byte[] previousBatch = currentHitAckBatch;
+            HitTicket[] owners = null;
+            int depth = hitAckScratchDepth;
+            ++hitReceiveDepth;
+            try
+            {
+                currentHitAckBatch = batch ? data : null;
+                if (batch)
+                {
+                    currentHitAck = default(HitTicket);
+                    if (hitAckOwners.Count == depth) hitAckOwners.Add(new HitTicket[MaxHitAckRecords]);
+                    if (nestedHitAckScratch.Count < depth) nestedHitAckScratch.Add(new byte[24]);
+                    owners = hitAckOwners[depth];
+                    // Capture missing keys too, before the very first world prefix.
+                    for (int i = 0; i < count; i++)
+                        owners[i] = CaptureHitAck(BitConverter.ToUInt32(data, 8 + 14 * i));
+                    ++hitAckScratchDepth;
+                }
+                else currentHitAck = CaptureHitAck(BitConverter.ToUInt32(data, 8));
+                HandleWorldPacket(data, from);
+            }
+            finally
+            {
+                currentHitAck = previous;
+                currentHitAckBatch = previousBatch;
+                hitAckScratchDepth = depth;
+                if (owners != null) Array.Clear(owners, 0, count);
+                --hitReceiveDepth;
+                if (borrowed)
+                {
+                    nestedHitReceive[slot] = envelopeBorrowBuffers[n];
+                    envelopeBorrowBuffers[n] = data;
+                }
+            }
         }
 
         private bool TryGetClientWorldSender(PeerHandle source, byte opcode, out Peer connection)
