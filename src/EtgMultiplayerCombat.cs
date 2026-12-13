@@ -743,6 +743,16 @@ namespace EtgMultiplayer
 
         private bool TryFindEnemy(HealthHaver health, out int id, out EnemyState enemy)
         {
+            AIActor actor = health == null ? null : health.aiActor;
+            if (actor != null && TryGetEnemyStateByActor(actor, out enemy)
+                && enemy.actor != null && enemy.actor.healthHaver == health
+                && (!sessionStarted || enemy.floor == (IsClient ? myFloor : hostFloorCounter)))
+            {
+                id = enemy.wireId;
+                return true;
+            }
+
+            // Multipart health or a stale actor link can still match another roster entry.
             foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
                 if (pair.Value.actor != null && pair.Value.actor.healthHaver == health
                     && (!sessionStarted || pair.Value.floor == (IsClient ? myFloor : hostFloorCounter)))
@@ -901,9 +911,13 @@ namespace EtgMultiplayer
             }
         }
 
-        private static byte[] NewHitBatch(byte type, byte slot, int count, int length)
+        // Only outgoing aggregates: both serializers overwrite every byte. Retry packets stay owned.
+        private readonly byte[][] hitBatchBuffers = new byte[WireProtocol.MaxInnerPayload + 1][];
+        private byte[] NewHitBatch(byte type, byte slot, int count, int length)
         {
-            byte[] data = new byte[length];
+            byte[] data = hitBatchBuffers[length];
+            hitBatchBuffers[length] = null;
+            if (data == null) data = new byte[length];
             WriteCombatUInt32(data, 0, Magic);
             data[4] = type;
             data[5] = slot;
@@ -951,8 +965,13 @@ namespace EtgMultiplayer
                         Buffer.BlockCopy(wrapped, WorldEnvelopeSize, data, p, n);
                         p += n;
                     }
-                    if (ValidateEnemyHitBatchPacket(data)) SendWorldPacket(data, manualPeer);
-                    else for (int i = start; i < end; i++) SendTo(queuedHitPackets[i], manualPeer);
+                    try
+                    {
+                        if (ValidateEnemyHitBatchPacket(data)) SendWorldPacket(data, manualPeer);
+                        else for (int i = start; i < end; i++) SendTo(queuedHitPackets[i], manualPeer);
+                    }
+                    // SendWorldPacket copies into the envelope or coalescer before returning.
+                    finally { hitBatchBuffers[length] = data; }
                     start = end;
                 }
             }
@@ -1002,7 +1021,8 @@ namespace EtgMultiplayer
                         p += 14;
                         hitReplies.RemoveAt(i);
                     }
-                    SendWorldPacket(data, first.source);
+                    try { SendWorldPacket(data, first.source); }
+                    finally { hitBatchBuffers[data.Length] = data; }
                 }
             }
             finally { hitReplies.Clear(); }

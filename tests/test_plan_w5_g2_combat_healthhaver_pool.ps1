@@ -1,0 +1,115 @@
+$ErrorActionPreference='Stop'
+$c=Get-Content (Join-Path $PSScriptRoot '../src/EtgMultiplayerCombat.cs') -Raw
+$w=Get-Content (Join-Path $PSScriptRoot '../src/EtgMultiplayerWorld.cs') -Raw
+function Slice($s,$first,$last) {
+    $a=$s.IndexOf($first)
+    if($a -lt 0){throw "Missing $first"}
+    $b=$s.IndexOf($last,$a)
+    if($b -lt 0){throw "Missing $last"}
+    $s.Substring($a,$b-$a)
+}
+if(!$c.Contains('pending.packet = WrapWorldPacket(packet);')){throw 'Retry ownership changed'}
+$find=Slice $c 'private bool TryFindEnemy(' 'private void ConfigureEnemyHitCollider'
+$scan=Slice $find 'foreach (KeyValuePair<int, EnemyState>' 'id = -1;'
+$findCounted=$find.Replace('if (pair.Value.actor != null','if (++visits > 0 && pair.Value.actor != null')
+$scanCounted=$scan.Replace('if (pair.Value.actor != null','if (++visits > 0 && pair.Value.actor != null')
+$codec=Slice $c '[System.ThreadStatic] private static byte[] hit32' 'private void HandleEnemyHitBatch(byte[]'
+$code=@"
+using System;
+using System.Collections.Generic;
+public class CombatPoolTest {
+ class AIActor { public HealthHaver healthHaver; }
+ class HealthHaver { public AIActor aiActor; }
+ class EnemyState {
+    public ushort wireId;
+    public int floor=3;
+    public AIActor actor;
+ }
+ Dictionary<int,EnemyState> enemyStates=new Dictionary<int,EnemyState>();
+ bool sessionStarted=true, IsClient=true;
+ int myFloor=3, hostFloorCounter=4, visits;
+$(Slice $w 'private sealed class EnemyActorIdentity' 'private readonly Dictionary<int, byte[]> enemyDefinitionsById')
+$(Slice $w 'private void UnindexEnemyActor' 'private bool RemoveEnemyState')
+$(Slice $w 'private bool TryGetEnemyStateByActor' 'private void BuryEnemyId')
+$findCounted
+ bool Old(HealthHaver health,out int id,out EnemyState enemy) {
+    $scanCounted
+    id=-1; enemy=null; return false;
+ }
+ static void Check(bool pass) { if(!pass)throw new Exception("combat parity or allocation failure"); }
+ void Compare(HealthHaver h) {
+    int a,b; EnemyState x,y;
+    Check(Old(h,out a,out x)==TryFindEnemy(h,out b,out y) && a==b && x==y);
+ }
+ class WireProtocol { public const int MaxInnerPayload=1164; public const byte MsgEnemyHitBatch=57, MsgEnemyHitBatchAck=58; }
+ class Peer {}
+ struct PeerHandle {}
+ enum DamageCategory { Unstoppable=4 }
+ const int MaxPeers=3, WorldEnvelopeSize=36;
+ const byte mySlot=1, ProtocolRevision=255, MsgEnemyHit=32, MsgEnemyHitAck=33, EnemyHitNativePlayerSword=128,
+ EnemyHitInstantSingle=60, EnemyHitDevolver=40, EnemyHitFreeze=44, EnemyHitWolf=48, EnemyHitNativePlayerExplosion=4, EnemyHitNativeBlueGuon=52;
+ const uint Magic=123;
+ PeerHandle manualPeer=new PeerHandle();
+ static bool IsWorldPayload(byte type){return true;}
+ static void WriteCombatUInt32(byte[] a,int i,uint n){for(int k=0;k<4;k++)a[i+k]=(byte)(n>>(8*k));}
+ static bool IsFinite(float x){return !float.IsNaN(x)&&!float.IsInfinity(x);}
+ static bool IsCompletePacket(byte[] h){return BitConverter.ToUInt32(h,0)==Magic;}
+ void HandleEnemyHitAck(byte[] a){throw new Exception();}
+ void SendTo(byte[] d,PeerHandle h){throw new Exception();}
+$codec
+ byte[] retry=new byte[68], reply=new byte[24], snapshot=new byte[272];
+ Peer peer=new Peer();
+ int sends;
+ void SendWorldPacket(byte[] d,PeerHandle h){
+    bool hit=(sends++%2)==0;
+    Check(d.Length==(hit?272:120) && d[4]==(hit?57:58) && d[6]==8);
+    Check(d!=retry && d!=reply && hitBatchBuffers[d.Length]==null);
+    Buffer.BlockCopy(d,0,snapshot,0,d.Length);
+    for(int i=0;i<8;i++)Check(snapshot[hit?9+i*33+12:8+i*14]==(hit?retry[48]:reply[8]));
+ }
+ void Burst(byte seq){
+    retry[48]=reply[8]=seq;
+    collectingHitReplies=true;
+    for(int i=0;i<8;i++){queuedHitPackets.Add(retry);ReplyToEnemyHit(reply,manualPeer,peer);}
+    FlushQueuedEnemyHitBatch(); FlushHitReplies();
+    Check(retry[48]==seq && retry[40]==32 && reply[8]==seq);
+ }
+ public void Run(){
+    for(int i=1;i<=100;i++){
+        AIActor actor=new AIActor();
+        actor.healthHaver=new HealthHaver{aiActor=actor};
+        BindEnemyState(i,new EnemyState{actor=actor});
+    }
+    EnemyState st=enemyStates[100];
+    HealthHaver h=st.actor.healthHaver;
+    h.aiActor=null; Compare(h);
+    h.aiActor=enemyStates[1].actor; Compare(h);
+    h.aiActor=st.actor; IsClient=false; Compare(h);
+    sessionStarted=false; Compare(h); sessionStarted=true; IsClient=true;
+    AIActor replacement=new AIActor();
+    replacement.healthHaver=new HealthHaver{aiActor=replacement};
+    RebindEnemyActor(st,replacement); Compare(h); Compare(replacement.healthHaver); Compare(null);
+    int id; EnemyState found;
+    visits=0;
+    for(int i=0;i<10000;i++)Check(Old(enemyStates[i%100+1].actor.healthHaver,out id,out found)&&id==i%100+1);
+    int before=visits; visits=0;
+    for(int i=0;i<10000;i++)Check(TryFindEnemy(enemyStates[i%100+1].actor.healthHaver,out id,out found)&&id==i%100+1);
+    Check(before==505000 && visits==0);
+    Console.WriteLine("PASS 10000 lookups: roster visits "+before+" -> "+visits+"; null, mismatch, floor, rebind parity");
+    WriteCombatUInt32(retry,36,Magic); retry[40]=32; retry[41]=1; retry[54]=128; retry[55]=63;
+    Burst(1);
+    // Cold slots reproduce the former two new byte[length] allocations per burst.
+    long start=GC.GetAllocatedBytesForCurrentThread();
+    for(int i=0;i<1000;i++){hitBatchBuffers[272]=hitBatchBuffers[120]=null; Burst((byte)(1+i%255));}
+    long cold=GC.GetAllocatedBytesForCurrentThread()-start;
+    byte[] hits=hitBatchBuffers[272], acks=hitBatchBuffers[120];
+    start=GC.GetAllocatedBytesForCurrentThread();
+    for(int i=0;i<1000;i++)Burst((byte)(1+i%255));
+    long warm=GC.GetAllocatedBytesForCurrentThread()-start;
+    Check(cold>=392000 && warm==0 && sends==4002 && hits==hitBatchBuffers[272] && acks==hitBatchBuffers[120]);
+    Console.WriteLine("PASS 1000 hit + 1000 ACK batches (8 each), simulated synchronous copy: "+cold+" -> "+warm+" B; retry ownership OK");
+ }
+}
+"@
+Add-Type -TypeDefinition $code
+[CombatPoolTest]::new().Run()
