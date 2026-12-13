@@ -423,13 +423,9 @@ namespace EtgMultiplayer
             return true;
         }
 
-        internal static bool TryDecodeChunkVertices(byte[] packet, int count,
+        internal static void DecodeValidatedChunkVertices(byte[] packet, int count,
             CompatBeamVertex[] destination, int destStart)
         {
-            if (destination == null || destStart < 0 || count <= 0
-                || destStart > destination.Length - count)
-                return false;
-            if (!ValidateChunkVertices(packet, count)) return false;
             for (int i = 0; i < count; i++)
             {
                 int offset = CompatBeamMeshWire.HeaderSize + i * CompatBeamMeshWire.VertexSize;
@@ -444,7 +440,6 @@ namespace EtgMultiplayer
                 destination[index].B = packet[offset + 12];
                 destination[index].A = packet[offset + 13];
             }
-            return true;
         }
 
         internal static bool SameChunkPayload(CompatBeamVertex[] stored, int start, byte[] packet, int count)
@@ -608,6 +603,8 @@ namespace EtgMultiplayer
                 v[i].V = ReadUInt16(b, corner < 2 ? 66 : 70) / 65535f;
                 v[i].R = b[75]; v[i].G = b[76]; v[i].B = b[77]; v[i].A = b[78];
                 if (!ValidateVertex(ref v[i])) return false;
+                v[i].X = QuantizeOffset(v[i].X) / 64f;
+                v[i].Y = QuantizeOffset(v[i].Y) / 64f;
             }
             return seen == 15;
         }
@@ -800,8 +797,17 @@ namespace EtgMultiplayer
                 FramesRejected++;
                 return false;
             }
-            if (!CompatBeamMeshCodec.ValidateChunkVertices(packet, header.Count))
+            return IngestDecodedHeader(packet, ref header, null, now, out ownerSlot, out beamId, out committed);
+        }
+
+        internal bool IngestDecodedHeader(byte[] packet, ref CompatBeamMeshHeader header,
+            CompatBeamVertex[] straightQuad, float now, out int ownerSlot, out uint beamId, out bool committed)
+        {
+            committed = false;
+            if (straightQuad == null && !CompatBeamMeshCodec.ValidateChunkVertices(packet, header.Count))
             {
+                ownerSlot = 0;
+                beamId = 0;
                 FramesRejected++;
                 return false;
             }
@@ -882,7 +888,7 @@ namespace EtgMultiplayer
                     }
                     if (pSlot != null) ReleasePendingSlot(key, false);
                     if (sSlot != null) ReleasePendingSlot(key, true);
-                    CommitDirectSingleChunk(key, existingActive, ref header, packet, count, now);
+                    CommitDirectSingleChunk(key, existingActive, ref header, packet, straightQuad, count, now);
                     committed = true;
                     return true;
                 }
@@ -965,12 +971,7 @@ namespace EtgMultiplayer
                 return false;
             }
 
-            if (!CompatBeamMeshCodec.TryDecodeChunkVertices(packet, count, stored.Vertices, start))
-            {
-                ReleasePendingSlot(key, inSuperseded);
-                FramesRejected++;
-                return false;
-            }
+            CompatBeamMeshCodec.DecodeValidatedChunkVertices(packet, count, stored.Vertices, start);
 
             stored.ReceivedMask |= chunkBit;
             stored.ReceivedCount++;
@@ -1036,7 +1037,7 @@ namespace EtgMultiplayer
         }
 
         private void CommitDirectSingleChunk(ulong key, ActiveBeam target, ref CompatBeamMeshHeader header,
-            byte[] packet, int count, float now)
+            byte[] packet, CompatBeamVertex[] straightQuad, int count, float now)
         {
             if (target == null)
             {
@@ -1048,7 +1049,8 @@ namespace EtgMultiplayer
                 if (target.Frame.Vertices != null) ReturnVertices(target.Frame.Vertices);
                 target.Frame.Vertices = RentVertices(count);
             }
-            CompatBeamMeshCodec.TryDecodeChunkVertices(packet, count, target.Frame.Vertices, 0);
+            if (straightQuad != null) Array.Copy(straightQuad, target.Frame.Vertices, count);
+            else CompatBeamMeshCodec.DecodeValidatedChunkVertices(packet, count, target.Frame.Vertices, 0);
             target.Frame.Header = header;
             target.Frame.VertexCount = count;
             target.LastPacket = now;
