@@ -17,6 +17,15 @@ namespace EtgMultiplayer
         internal const int MaxGroups = 16;
         internal const int CommitWindowPerFrame = 128;
         internal const float SealDeadline = 0.25f;
+        internal const float PreparationDeadline = 0.50f;
+
+        // Admit the entire ready set before enabling anything. One large group
+        // can own an empty frame, never share its exception with another group.
+        internal static bool CanCommitWholeGroup(int used, int ready)
+        {
+            if (used < 0 || used > MaxGroupMembers || ready < 0 || ready > MaxGroupMembers) return false;
+            return ready == 0 || used == 0 || ready <= CommitWindowPerFrame - used;
+        }
         internal const string OffEnvironmentVariable = "ETGM_BIRTH_GROUP_OFF";
 
         // OFF 开关只认逐字 "1"（与现有 env 开关语义一致）。纯函数便于离线断言。
@@ -45,13 +54,13 @@ namespace EtgMultiplayer
         }
 
         // 封口包=16B 普通 0x30 布局：[0..3]=magic、[4]=0x30、[5]=ProtocolRevision、[6]=0、
-        // [7]=0（#246 冻结保留位）、[8..11]=totalMembers、[12..15]=组键（批源时刻）。
+        // [7]=0（仅成员包置位）、[8..11]=totalMembers、[12..15]=组键（批源时刻）。
         // 旧端精确形状门（Projectiles.cs:1222-1227）通过后按 count=0 走空记录循环：无状态变更，
         // [12..15] 是合法 sourceMillis ⇒ 旧端 offset 只受合法样本影响（量化见 B18）。
         internal static int WriteSealPacket(byte[] packet, byte protocolRevision, uint groupKey, int totalMembers)
         {
             if (packet == null || packet.Length < SealPacketSize) return 0;
-            if (totalMembers < 1 || totalMembers > MaxGroupMembers) return 0;
+            if (groupKey == 0u || totalMembers < 1 || totalMembers > MaxGroupMembers) return 0;
             WriteU32(packet, 0, SealMagic);
             packet[4] = MessageTypeProjectile;
             packet[5] = protocolRevision;
@@ -76,6 +85,7 @@ namespace EtgMultiplayer
             uint total = ReadU32(packet, 8);
             if (total < 1u || total > (uint)MaxGroupMembers) return false;
             groupKey = ReadU32(packet, 12);
+            if (groupKey == 0u) return false;
             totalMembers = (int)total;
             return true;
         }
@@ -129,7 +139,8 @@ namespace EtgMultiplayer
             if (count == 0)
             {
                 uint key = captureMillis;
-                if (lastBatchKey != 0u && !BirthGroupPolicy.IsNewer(key, lastBatchKey)) key = lastBatchKey + 1u;
+                if (lastBatchKey != 0u && !BirthGroupPolicy.IsNewer(key, lastBatchKey)) key = unchecked(lastBatchKey + 1u);
+                if (key == 0u) key = 1u; // 0 始终表示未入组，包括时钟和单调键回绕。
                 batchKey = key;
                 lastBatchKey = key;
             }
@@ -208,7 +219,7 @@ namespace EtgMultiplayer
         {
             Passthrough = 0, // 旧发端/首封口前/OFF：立即普通创建，零等待
             Claim = 1,       // 命中已知未完成组（封口先到或成员先到）：持有等封口/等齐
-            Candidate = 2,   // sealSupported 且 key 新于 lastSealKey：建候选组，等封口 ≤deadline
+            Candidate = 2,   // 显式组片或已支持封口的新键：建候选组，等封口 ≤deadline
             Late = 3         // 已提交组的迟到成员/已释放：普通创建，不复活组
         }
 
@@ -236,14 +247,19 @@ namespace EtgMultiplayer
             WaitOlder = 9
         }
 
+        private enum MemberStage : byte { Pending, Prepared, Failed, Released, Committed }
+
         private sealed class Group
         {
+            internal readonly Dictionary<uint, MemberStage> MemberStages = new Dictionary<uint, MemberStage>();
             internal uint Key;
             internal int Total;
             internal bool HasSeal;
             internal bool Done;
+            internal bool Frozen;
             internal float OpenedAt;
-            internal float SealAt;
+            internal float CollectedAt;
+            internal bool Split;
             internal int Received;
             internal int Prepared;
             internal int Failed;
@@ -260,7 +276,9 @@ namespace EtgMultiplayer
         private readonly List<uint> openOrder = new List<uint>();
         private readonly List<uint> recentPassthroughKeys = new List<uint>();
         private readonly List<uint> recentFinishedKeys = new List<uint>();
-        // #266 W2：淘汰组的成员 id 必须在删除组对象前取出并交还产品，否则成员永远无人释放。
+        // Only pending IDs detach. Keep prepared groups in the ledger until
+        // whole-group admission so terminal transitions and split accounting still work.
+        private readonly List<uint> evictedOrder = new List<uint>();
         private readonly List<uint> evictedMemberIds = new List<uint>();
         private bool enabled = true;
         private bool sealSupported;
@@ -276,7 +294,7 @@ namespace EtgMultiplayer
         internal bool SealSupported { get { return sealSupported; } }
         internal uint LastSealKey { get { return lastSealKey; } }
         internal int HeldInPendingCount { get { return heldInPending; } }
-        internal int OpenGroupCount { get { return groups.Count; } }
+        internal int OpenGroupCount { get { return openOrder.Count; } }
 
         // ---- 计数（产品 [diag]/native 证据用；与 missing 分账，禁止合并）----
         internal int SealsAccepted { get; private set; }
@@ -355,6 +373,7 @@ namespace EtgMultiplayer
             groups.Clear();
             memberGroup.Clear();
             openOrder.Clear();
+            evictedOrder.Clear();
             evictedMemberIds.Clear();
             heldInPending = 0;
             pendingEvictionKey = 0u;
@@ -373,28 +392,50 @@ namespace EtgMultiplayer
             return false;
         }
 
-        // 打开新组前维持组数上限：最老组强制出组，成员 id 记入 evictedMemberIds，由 Tick 的淘汰成员交还逻辑处理。
-        private void EnsureGroupCapacity()
+        // Bound both backlogs even if a burst arrives before another tick.
+        // If full, bypass the incoming group rather than lose a hidden ready set.
+        private bool EnsureGroupCapacity(uint incomingKey)
         {
-            while (groups.Count >= BirthGroupPolicy.MaxGroups && openOrder.Count > 0)
+            if (openOrder.Count < BirthGroupPolicy.MaxGroups) return true;
+            uint oldestKey = openOrder[0];
+            Group oldest = groups[oldestKey];
+            int pending = oldest.Received - oldest.Prepared - oldest.Failed - oldest.Released - oldest.Committed;
+            if ((oldest.Prepared > 0 && evictedOrder.Count >= BirthGroupPolicy.MaxGroups)
+                || evictedMemberIds.Count + pending > BirthGroupPolicy.MaxGroups * BirthGroupPolicy.MaxGroupMembers)
             {
-                uint oldestKey = openOrder[0];
-                openOrder.RemoveAt(0);
-                Group oldest;
-                if (!groups.TryGetValue(oldestKey, out oldest)) continue;
-                groups.Remove(oldestKey);
-                for (int i = 0; i < oldest.MemberIds.Count; i++)
-                {
-                    memberGroup.Remove(oldest.MemberIds[i]);
-                    evictedMemberIds.Add(oldest.MemberIds[i]);
-                }
-                int held = oldest.Received - oldest.Prepared - oldest.Failed - oldest.Released;
-                if (held > 0) heldInPending -= held;
-                if (heldInPending < 0) heldInPending = 0;
-                OverflowEvictedGroups++;
-                OverflowEvictedMembers += oldest.Received;
-                pendingEvictionKey = oldestKey;
+                RememberKey(recentFinishedKeys, incomingKey);
+                return false;
             }
+
+            openOrder.RemoveAt(0);
+            oldest.Frozen = true;
+            for (int i = 0; i < oldest.MemberIds.Count; i++)
+            {
+                uint id = oldest.MemberIds[i];
+                if (oldest.MemberStages[id] == MemberStage.Pending)
+                {
+                    oldest.MemberStages[id] = MemberStage.Released;
+                    oldest.Released++;
+                    evictedMemberIds.Add(id);
+                    heldInPending--;
+                }
+                if (oldest.Prepared == 0) memberGroup.Remove(id);
+            }
+            if (oldest.Prepared > 0) evictedOrder.Add(oldestKey);
+            else
+            {
+                groups.Remove(oldestKey);
+                RememberKey(recentFinishedKeys, oldestKey);
+            }
+            OverflowEvictedGroups++;
+            OverflowEvictedMembers += oldest.Received;
+            pendingEvictionKey = oldestKey;
+            return true;
+        }
+
+        internal void CopyEvictedGroupKeys(List<uint> destination)
+        {
+            destination.AddRange(evictedOrder);
         }
 
         internal uint TakeEvictedGroupKey()
@@ -404,7 +445,7 @@ namespace EtgMultiplayer
             return key;
         }
 
-        // #266 W2：产品在 Tick 里取淘汰成员 id，对已 prepared 的立即 commit、未 prepared 的释放回普通 pending。
+        // Detached pending IDs only. Never use the flat list for presentation.
         internal void CopyEvictedMemberIds(List<uint> destination)
         {
             for (int i = 0; i < evictedMemberIds.Count; i++) destination.Add(evictedMemberIds[i]);
@@ -415,7 +456,7 @@ namespace EtgMultiplayer
             evictedMemberIds.Clear();
         }
 
-        // #266 W2：按每帧提交预算处理后移除已处理前缀；剩余留到下一帧，避免淘汰组集中 commit 尖峰。
+        // Legacy pending-list operations; neither can dequeue a prepared group.
         internal void DropEvictedMemberIds(int count)
         {
             if (count <= 0) return;
@@ -423,8 +464,6 @@ namespace EtgMultiplayer
             evictedMemberIds.RemoveRange(0, count);
         }
 
-        // #266 RF-F3a-4：两遍 drain 后把“剩余未提交 prepared ids”整体写回（Clear + AddRange），
-        // 避免按前缀 Drop 在顺序交错时删错。
         internal void ReplaceEvictedMemberIds(List<uint> source)
         {
             evictedMemberIds.Clear();
@@ -434,49 +473,65 @@ namespace EtgMultiplayer
         // 首见 id：返回调用方动作。key 是包 sourceMillis（=发送端组键）。
         internal MemberAction NoteMember(uint key, uint id, float now)
         {
+            return NoteMember(key, id, now, false);
+        }
+
+        internal MemberAction NoteMember(uint key, uint id, float now, bool explicitBirth)
+        {
             if (!enabled) { OffModeMembers++; return MemberAction.Passthrough; }
+            if (key == 0u || id == 0u) return MemberAction.Passthrough;
 
             uint knownKey;
             if (memberGroup.TryGetValue(id, out knownKey))
             {
                 Group known;
                 if (!groups.TryGetValue(knownKey, out known)) return MemberAction.Late;
-                return known.Done ? MemberAction.Late : MemberAction.Claim;
+                return !known.Done && knownKey == key && !FreezeIfExpired(known, now) && IsPending(key, id)
+                    ? MemberAction.Claim : MemberAction.Late;
             }
 
             Group group;
             if (groups.TryGetValue(key, out group))
             {
-                if (group.Done)
+                if (group.Done || FreezeIfExpired(group, now) || (group.HasSeal && group.Received >= group.Total)
+                    || group.Received >= BirthGroupPolicy.MaxGroupMembers)
                 {
                     LateGroupMembers++;
                     return MemberAction.Late;
                 }
                 group.MemberIds.Add(id);
+                group.MemberStages.Add(id, MemberStage.Pending);
                 group.Received++;
+                if (group.HasSeal && group.Received == group.Total) group.CollectedAt = now;
                 memberGroup[id] = key;
                 heldInPending++;
                 return MemberAction.Claim;
             }
 
-            if (!sealSupported)
+            if (ContainsKey(recentFinishedKeys, key))
+            {
+                LateGroupMembers++;
+                return MemberAction.Late;
+            }
+            if (!explicitBirth && !sealSupported)
             {
                 RememberKey(recentPassthroughKeys, key);
                 PassthroughMembers++;
                 return MemberAction.Passthrough;
             }
-            if (!BirthGroupPolicy.IsNewer(key, lastSealKey))
+            if (lastSealKey != 0u && !BirthGroupPolicy.IsNewer(key, lastSealKey))
             {
                 UnmatchedSourceMembers++;
                 return MemberAction.Passthrough;
             }
 
-            EnsureGroupCapacity();
+            if (!EnsureGroupCapacity(key)) { PassthroughMembers++; return MemberAction.Passthrough; }
             Group created = new Group();
             created.Key = key;
             created.Total = 0;
             created.OpenedAt = now;
             created.MemberIds.Add(id);
+            created.MemberStages.Add(id, MemberStage.Pending);
             created.Received = 1;
             groups[key] = created;
             memberGroup[id] = key;
@@ -487,10 +542,47 @@ namespace EtgMultiplayer
             return MemberAction.Candidate;
         }
 
-        // 封口：totalMembers ∈ [1,512]；重复封口忽略；旧键拒绝；已 passthrough 键只记账不撤销。
+        // 可靠移除先于首个快照到达：成员已收且终态失败，不占 pending 名额。
+        internal void NoteTombstonedMember(uint key, uint id, float now)
+        {
+            NoteTombstonedMember(key, id, now, false);
+        }
+
+        internal void NoteTombstonedMember(uint key, uint id, float now, bool explicitBirth)
+        {
+            if (!enabled || key == 0u || id == 0u || memberGroup.ContainsKey(id)) return;
+
+            Group group;
+            if (groups.TryGetValue(key, out group))
+            {
+                if (group.Done || FreezeIfExpired(group, now) || (group.HasSeal && group.Received >= group.Total)
+                    || group.Received >= BirthGroupPolicy.MaxGroupMembers) return;
+            }
+            else
+            {
+                if ((!explicitBirth && !sealSupported) || ContainsKey(recentFinishedKeys, key)
+                    || (lastSealKey != 0u && !BirthGroupPolicy.IsNewer(key, lastSealKey))) return;
+                if (!EnsureGroupCapacity(key)) return;
+                group = new Group();
+                group.Key = key;
+                group.OpenedAt = now;
+                groups[key] = group;
+                openOrder.Add(key);
+                GroupsOpened++;
+                CandidateGroupsOpened++;
+            }
+            group.MemberIds.Add(id);
+            group.MemberStages[id] = MemberStage.Failed;
+            group.Received++;
+            if (group.HasSeal && group.Received == group.Total) group.CollectedAt = now;
+            group.Failed++;
+            memberGroup[id] = key;
+        }
+
+        // 封口：totalMembers ∈ [1,512]；重复封口忽略；未打开的旧键拒绝；已 passthrough 键只记账不撤销。
         internal SealAction NoteSeal(uint key, int total, float now)
         {
-            if (!enabled) { SealsRejected++; return SealAction.RejectedTotal; }
+            if (!enabled || key == 0u) { SealsRejected++; return SealAction.RejectedTotal; }
 
             if (ContainsKey(recentPassthroughKeys, key))
             {
@@ -513,7 +605,8 @@ namespace EtgMultiplayer
             Group group;
             bool hasGroup = groups.TryGetValue(key, out group);
             if (hasGroup && group.HasSeal) { DuplicateSeals++; return SealAction.DuplicateIgnored; }
-            if (lastSealKey != 0u && !BirthGroupPolicy.IsNewer(key, lastSealKey))
+            if (hasGroup && FreezeIfExpired(group, now)) { LateSeals++; return SealAction.LateIgnored; }
+            if (!hasGroup && lastSealKey != 0u && !BirthGroupPolicy.IsNewer(key, lastSealKey))
             {
                 SealsRejected++;
                 return SealAction.RejectedStale;
@@ -527,25 +620,41 @@ namespace EtgMultiplayer
                 }
                 group.HasSeal = true;
                 group.Total = total;
-                group.SealAt = now;
+                if (group.Received == total) group.CollectedAt = now;
             }
             else
             {
-                EnsureGroupCapacity();
+                if (!EnsureGroupCapacity(key)) { LateSeals++; return SealAction.LateIgnored; }
                 Group created = new Group();
                 created.Key = key;
                 created.Total = total;
                 created.HasSeal = true;
                 created.OpenedAt = now;
-                created.SealAt = now;
                 groups[key] = created;
                 openOrder.Add(key);
                 GroupsOpened++;
             }
-            lastSealKey = key;
+            if (lastSealKey == 0u || BirthGroupPolicy.IsNewer(key, lastSealKey)) lastSealKey = key;
             sealSupported = true;
             SealsAccepted++;
             return SealAction.Accepted;
+        }
+
+        // Start once, on the last member or the seal, whichever arrives last.
+        // Neither retries nor out-of-order holds can refresh this deadline.
+        private static bool DeadlineReached(Group group, float now)
+        {
+            if (group.HasSeal && group.Received == group.Total)
+                return now - group.CollectedAt + 0.0001f >= BirthGroupPolicy.PreparationDeadline;
+            return now - group.OpenedAt + 0.0001f >= BirthGroupPolicy.SealDeadline;
+        }
+
+        // Check on ingress too: a late final packet can precede the next tick.
+        // Once expired, no member, tombstone or seal may restart collection.
+        private static bool FreezeIfExpired(Group group, float now)
+        {
+            if (!group.Frozen && DeadlineReached(group, now)) group.Frozen = true;
+            return group.Frozen;
         }
 
         // 组决策（每帧对每个打开组调用；调用方按返回值 prepare/commit）。
@@ -555,8 +664,7 @@ namespace EtgMultiplayer
             if (!groups.TryGetValue(key, out group)) return GroupDecision.Absent;
             if (group.Done) return GroupDecision.Absent;
 
-            float age = now - group.OpenedAt;
-            if (age < 0f) age = 0f;
+            bool expired = FreezeIfExpired(group, now);
 
             // 跨批顺序（B20）：较旧组尚未定案且未到 deadline 时，较新组 hold（不无限：至旧组 deadline）。
             foreach (KeyValuePair<uint, Group> entry in groups)
@@ -565,7 +673,7 @@ namespace EtgMultiplayer
                 if (older.Done || ReferenceEquals(older, group)) continue;
                 if (!BirthGroupPolicy.IsNewer(group.Key, older.Key)) continue;
                 float olderAge = now - older.OpenedAt;
-                if (olderAge < BirthGroupPolicy.SealDeadline)
+                if (!expired && olderAge < BirthGroupPolicy.SealDeadline)
                 {
                     ReorderedHolds++;
                     return GroupDecision.WaitOlder;
@@ -575,73 +683,110 @@ namespace EtgMultiplayer
             int settled = group.Prepared + group.Failed + group.Released;
             if (!group.HasSeal)
             {
-                if (age + 0.0001f >= BirthGroupPolicy.SealDeadline) return GroupDecision.CommitUnsealed;
+                if (expired) return GroupDecision.CommitUnsealed;
                 return GroupDecision.WaitSeal;
             }
             if (group.Received >= group.Total)
             {
-                if (settled + group.Committed < group.Received) return GroupDecision.ContinuePrepare;
+                if (settled + group.Committed < group.Received)
+                    return expired ? GroupDecision.CommitPartial : GroupDecision.ContinuePrepare;
                 return GroupDecision.CommitSameFrame;
             }
-            if (age + 0.0001f >= BirthGroupPolicy.SealDeadline) return GroupDecision.CommitPartial;
+            if (expired) return GroupDecision.CommitPartial;
             return GroupDecision.WaitMissing;
+        }
+
+        internal bool IsPending(uint key, uint id)
+        {
+            Group group;
+            MemberStage stage;
+            return groups.TryGetValue(key, out group) && !group.Done
+                && group.MemberStages.TryGetValue(id, out stage) && stage == MemberStage.Pending;
+        }
+
+        // 只允许离开 Pending/Prepared 一次；终态不可逆，重复通知不再改变成员计数。
+        private bool Transition(uint key, uint id, MemberStage next, out Group group)
+        {
+            MemberStage stage;
+            if (!groups.TryGetValue(key, out group) || group.Done
+                || !group.MemberStages.TryGetValue(id, out stage)) return false;
+            if (stage == MemberStage.Pending)
+            {
+                if (next == MemberStage.Committed) return false;
+                heldInPending--;
+            }
+            else if (stage == MemberStage.Prepared)
+            {
+                if (next == MemberStage.Prepared) return false;
+                group.Prepared--;
+            }
+            else return false;
+
+            group.MemberStages[id] = next;
+            if (next == MemberStage.Prepared) group.Prepared++;
+            else if (next == MemberStage.Failed) group.Failed++;
+            else if (next == MemberStage.Released) group.Released++;
+            else group.Committed++;
+            return true;
         }
 
         internal void NotePrepared(uint key, uint id, float now)
         {
             Group group;
-            if (!groups.TryGetValue(key, out group) || group.Done) return;
-            group.Prepared++;
-            if (heldInPending > 0) heldInPending--;
+            Transition(key, id, MemberStage.Prepared, out group);
+        }
+
+        internal bool IsMemberPrepared(uint key, uint id)
+        {
+            Group group;
+            MemberStage stage;
+            return groups.TryGetValue(key, out group) && !group.Done
+                && group.MemberStages.TryGetValue(id, out stage) && stage == MemberStage.Prepared;
         }
 
         internal void NotePrepareFailed(uint key, uint id, float now)
         {
             Group group;
-            if (!groups.TryGetValue(key, out group) || group.Done) return;
-            group.Failed++;
-            PrepareFailed++;
+            if (Transition(key, id, MemberStage.Failed, out group)) PrepareFailed++;
         }
 
         internal void NoteCommitTombstoned(uint key, uint id, float now)
         {
             Group group;
-            if (!groups.TryGetValue(key, out group) || group.Done) return;
-            group.Failed++;
-            CommitTombstoned++;
+            if (Transition(key, id, MemberStage.Failed, out group)) CommitTombstoned++;
         }
 
         // 已收未 prepare 成员到 deadline/溢出时释放回普通 pending（不重复生成，不计 missing）。
         internal void NoteReleased(uint key, uint id, float now)
         {
             Group group;
-            if (!groups.TryGetValue(key, out group) || group.Done) { ReleaseDuplicates++; return; }
-            group.Released++;
-            if (heldInPending > 0) heldInPending--;
-            ReleasedAfterDeadline++;
+            if (Transition(key, id, MemberStage.Released, out group))
+            {
+                ReleasedAfterDeadline++;
+                if (DeadlineReached(group, now)) UnpreparedAtDeadline++;
+            }
+            else ReleaseDuplicates++;
         }
 
         internal void NoteTemplateDeferred(uint key, uint id, float now)
         {
             Group group;
-            if (!groups.TryGetValue(key, out group) || group.Done) { ReleaseDuplicates++; return; }
-            group.Released++;
-            if (heldInPending > 0) heldInPending--;
-            TemplateDeferred++;
+            if (Transition(key, id, MemberStage.Released, out group)) TemplateDeferred++;
+            else ReleaseDuplicates++;
         }
 
         internal void NoteCommitted(uint key, uint id, float now)
         {
             Group group;
-            if (!groups.TryGetValue(key, out group) || group.Done) return;
-            if (group.Committed > 0 && now - group.LastCommitAt > 0.0005f)
+            if (!Transition(key, id, MemberStage.Committed, out group)) return;
+            // TickBirthGroups supplies a single unscaled timestamp for the frame.
+            // Count only members presented AFTER the first frame, not ordinal > 128.
+            if (group.Committed > 1 && now != group.LastCommitAt)
             {
-                // 同一组跨帧提交：有界分帧（B11），不虚称同帧。
+                group.Split = true;
                 SplitFrames++;
             }
-            // 超过单帧提交窗口 128 的成员计入 splitMembers（首窗口 128 不算拆分）。
-            if (group.Committed >= BirthGroupPolicy.CommitWindowPerFrame) SplitMembers++;
-            group.Committed++;
+            if (group.Split) SplitMembers++;
             group.LastCommitAt = now;
             CommittedMembers++;
         }
@@ -655,6 +800,8 @@ namespace EtgMultiplayer
             group.Done = true;
             groups.Remove(key);
             openOrder.Remove(key);
+            evictedOrder.Remove(key);
+            for (int i = 0; i < group.MemberIds.Count; i++) memberGroup.Remove(group.MemberIds[i]);
             if (!group.HasSeal)
             {
                 if (!group.UnsealedCounted) { group.UnsealedCounted = true; UnsealedGroups++; }
@@ -669,7 +816,11 @@ namespace EtgMultiplayer
                 }
             }
             int unprepared = group.Received - group.Prepared - group.Failed - group.Released - group.Committed;
-            if (unprepared > 0) UnpreparedAtDeadline += unprepared;
+            if (unprepared > 0)
+            {
+                UnpreparedAtDeadline += unprepared;
+                heldInPending -= unprepared;
+            }
             CommittedGroups++;
             // 较旧组仍未定案却先完成较新组：有界乱序提交计数（B20）。
             foreach (KeyValuePair<uint, Group> entry in groups)
@@ -689,7 +840,7 @@ namespace EtgMultiplayer
             unpreparedCount = 0;
             Group group;
             if (!groups.TryGetValue(key, out group)) return false;
-            if (now - group.OpenedAt + 0.0001f < BirthGroupPolicy.SealDeadline) return false;
+            if (!DeadlineReached(group, now)) return false;
             unpreparedCount = group.Received - group.Prepared - group.Failed - group.Released - group.Committed;
             return unpreparedCount > 0;
         }
@@ -714,8 +865,7 @@ namespace EtgMultiplayer
         {
             Group group;
             if (!groups.TryGetValue(key, out group)) return 0;
-            int outstanding = group.Prepared - group.Committed - group.Failed;
-            return outstanding > 0 ? outstanding : 0;
+            return group.Prepared;
         }
 
         // 组成员是否已收齐（有封口且 received>=total）。

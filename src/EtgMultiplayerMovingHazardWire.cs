@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 
 namespace EtgMultiplayer
@@ -7,6 +8,16 @@ namespace EtgMultiplayer
     // MovingPlatform (PathMover-driven), and SpinningTrapController. Pure C#, no UnityEngine.
     public static class MovingHazardWire
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct WireBits
+        {
+            [FieldOffset(0)] public float Single;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+        }
+
         public const byte Message = 0x7F;
         public const byte KindPathingTrap = 1;
         public const byte KindMovingPlatform = 2;
@@ -153,7 +164,11 @@ namespace EtgMultiplayer
 
         private static void WriteSingle(byte[] data, int offset, float value)
         {
-            Array.Copy(BitConverter.GetBytes(value), 0, data, offset, 4);
+            WireBits bits = new WireBits { Single = value };
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+            data[offset + 2] = bits.B2;
+            data[offset + 3] = bits.B3;
         }
     }
 }

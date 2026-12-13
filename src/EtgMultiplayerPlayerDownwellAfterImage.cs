@@ -25,6 +25,10 @@ namespace EtgMultiplayer
         private static readonly PropertyInfo downwellNodeValueProp = downwellListFirstProp != null ? downwellListFirstProp.PropertyType.GetProperty("Value") : null;
         private readonly List<object> downwellDestroyedScratch = new List<object>(8);
 
+        private readonly List<PlayerDownwellAfterImageWire.Frame> downwellDue = new List<PlayerDownwellAfterImageWire.Frame>(8);
+        private readonly List<DownwellShadow> downwellDueShadows = new List<DownwellShadow>(8);
+        private readonly List<PlayerDownwellAfterImageWire.Frame> downwellIncoming = new List<PlayerDownwellAfterImageWire.Frame>(8);
+
         private sealed class DownwellSource
         {
             internal uint Instance;
@@ -189,6 +193,8 @@ namespace EtgMultiplayer
             }
             if (!sessionStarted || !LocalVitalsReady()) return;
             downwellDestroyedScratch.Clear();
+            downwellDue.Clear();
+            downwellDueShadows.Clear();
             foreach (var pair in source.Shadows)
             {
                 DownwellShadow shadow = pair.Value;
@@ -210,6 +216,36 @@ namespace EtgMultiplayer
                 bool activeDue = nativeFrame && controllerAlive && shadow.Active && now >= shadow.NextStateSendAt;
                 if (lifecycle || activeDue || now >= shadow.NextRestatement)
                     SendPlayerDownwellAfterImage(source, shadow, flags, lifecycle);
+            }
+            try
+            {
+                for (int start = 0; start < downwellDue.Count; )
+                {
+                    int count;
+                    byte[] packet = PlayerDownwellAfterImageWire.EncodeBatch(downwellDue, start, ProtocolRevision, out count);
+                    if (packet != null)
+                    {
+                        if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
+                        float sentAt = Time.unscaledTime;
+                        for (int i = start; i < start + count; i++)
+                        {
+                            DownwellShadow sentShadow = downwellDueShadows[i];
+                            PlayerDownwellAfterImageWire.Frame sentFrame = downwellDue[i];
+                            sentShadow.Last = sentFrame;
+                            sentShadow.Sent = true;
+                            sentShadow.SentFlags = sentFrame.Flags;
+                            sentShadow.SentGeneration = sentFrame.Generation;
+                            sentShadow.NextRestatement = sentAt + GameplayHeartbeatInterval;
+                            sentShadow.NextStateSendAt = sentAt + DownwellStateSendInterval;
+                        }
+                    }
+                    start += count;
+                }
+            }
+            finally
+            {
+                downwellDue.Clear();
+                downwellDueShadows.Clear();
             }
             for (int i = 0; i < downwellDestroyedScratch.Count; i++)
                 source.Shadows.Remove(downwellDestroyedScratch[i]);
@@ -288,16 +324,24 @@ namespace EtgMultiplayer
             frame.Slot = IsClient ? mySlot : (byte)0;
             frame.Sequence = ++downwellSequence;
             frame.SourceTick = unchecked((uint)Environment.TickCount);
-            byte[] packet = PlayerDownwellAfterImageWire.Encode(frame, ProtocolRevision, lifecycle);
-            if (packet == null) return;
-            if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
-            shadow.Last = frame;
-            shadow.Sent = true;
-            shadow.SentFlags = frame.Flags;
-            shadow.SentGeneration = frame.Generation;
-            float sentAt = Time.unscaledTime;
-            shadow.NextRestatement = sentAt + GameplayHeartbeatInterval;
-            shadow.NextStateSendAt = lifecycle ? 0f : (sentAt + DownwellStateSendInterval);
+            if (lifecycle)
+            {
+                byte[] packet = PlayerDownwellAfterImageWire.Encode(frame, ProtocolRevision, true);
+                if (packet == null) return;
+                if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
+                shadow.Last = frame;
+                shadow.Sent = true;
+                shadow.SentFlags = frame.Flags;
+                shadow.SentGeneration = frame.Generation;
+                float sentAt = Time.unscaledTime;
+                shadow.NextRestatement = sentAt + GameplayHeartbeatInterval;
+                shadow.NextStateSendAt = 0f;
+            }
+            else
+            {
+                downwellDue.Add(frame);
+                downwellDueShadows.Add(shadow);
+            }
         }
 
         private void TickPlayerDownwellAfterImage()
@@ -377,16 +421,26 @@ namespace EtgMultiplayer
 
         private void HandlePlayerDownwellAfterImageUplink(byte[] packet, Peer connection)
         {
-            if (packet[5] != connection.assignedSlot || currentEnvelopeBinding != connection.originBinding) return;
-            ReceivePlayerDownwellAfterImage(packet);
-            byte[] wrapped = WrapPoseForOrigin(packet, (ushort)hostFloorCounter, connection.originBinding);
-            foreach (Peer recipient in peers.Values)
-                if (recipient != connection && recipient.assignedSlot > 0) SendTo(wrapped, recipient.handle);
+            if (!PlayerDownwellAfterImageWire.Valid(packet, ProtocolRevision)
+                || packet[5] != connection.assignedSlot || currentEnvelopeBinding != connection.originBinding) return;
+            ApplyPlayerDownwellPacket(packet);
+            RelayWrappedPoseForOrigin(packet, (ushort)hostFloorCounter, connection);
         }
 
         private void ReceivePlayerDownwellAfterImage(byte[] packet)
         {
-            PlayerDownwellAfterImageWire.Frame frame = PlayerDownwellAfterImageWire.ReadValidated(packet);
+            if (PlayerDownwellAfterImageWire.Valid(packet, ProtocolRevision)) ApplyPlayerDownwellPacket(packet);
+        }
+
+        private void ApplyPlayerDownwellPacket(byte[] packet)
+        {
+            PlayerDownwellAfterImageWire.ReadValidated(packet, downwellIncoming);
+            for (int i = 0; i < downwellIncoming.Count; i++) ApplyPlayerDownwellFrame(downwellIncoming[i]);
+            downwellIncoming.Clear();
+        }
+
+        private void ApplyPlayerDownwellFrame(PlayerDownwellAfterImageWire.Frame frame)
+        {
             Peer owner = PlayerShotPeer(frame.Slot);
             if (frame.Slot == (IsClient ? mySlot : 0) || owner == null || owner.originBinding != currentEnvelopeBinding) return;
             ulong key = ((ulong)frame.Slot << 32) | frame.Instance;

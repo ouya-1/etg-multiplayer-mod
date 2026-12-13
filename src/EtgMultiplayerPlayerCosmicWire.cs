@@ -1,10 +1,29 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace EtgMultiplayer
 {
     internal static class PlayerCosmicWire
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct PlayerCosmicWireNative32
+        {
+            [FieldOffset(0)] public uint Value;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void CopyTo(byte[] target, int offset)
+            {
+                target[offset] = b0;
+                target[offset + 1] = b1;
+                target[offset + 2] = b2;
+                target[offset + 3] = b3;
+            }
+        }
+
         internal const byte Message = 0x27;
         internal const byte CanonicalRoot = 1, CanonicalBinding = 2;
         internal const string EeveeShader = "Brave/PlayerShaderEevee";
@@ -23,12 +42,12 @@ namespace EtgMultiplayer
             byte[] shader = Encoding.UTF8.GetBytes(frame.Shader);
             if (shader.Length > byte.MaxValue) return null;
             byte[] packet = new byte[HeaderSize + shader.Length];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            new PlayerCosmicWireNative32 { Value = WireProtocol.Magic }.CopyTo(packet, 0);
             packet[4] = Message;
             packet[5] = frame.Slot;
             packet[6] = revision;
             packet[7] = frame.Flags;
-            Array.Copy(BitConverter.GetBytes(frame.Sequence), 0, packet, 8, 4);
+            new PlayerCosmicWireNative32 { Value = frame.Sequence }.CopyTo(packet, 8);
             packet[12] = (byte)shader.Length;
             Array.Copy(shader, 0, packet, HeaderSize, shader.Length);
             return packet;

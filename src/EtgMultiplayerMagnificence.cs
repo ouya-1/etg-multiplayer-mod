@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using Dungeonator;
 using HarmonyLib;
@@ -404,21 +405,40 @@ namespace EtgMultiplayer
         // ------------------------------------------------------------------
         // 主机 → 客户端：权威状态
         // ------------------------------------------------------------------
+        [StructLayout(LayoutKind.Explicit)]
+        private struct MagnificenceWord
+        {
+            [FieldOffset(0)] public uint Bits;
+            [FieldOffset(0)] public float Value;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         private byte[] BuildMagnificenceStatePacket()
         {
             byte[] packet = new byte[MagnificenceStateSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new MagnificenceWord { Bits = unchecked((uint)Magic) }.Write(packet, 0);
             packet[4] = MsgMagnificenceState;
             packet[5] = magnificenceRunEpoch;
             packet[6] = MagnificenceStateAuthoritative;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(magnificenceRevision), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(magnificenceItem), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(magnificenceGenerated), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes((uint)Mathf.Max(0, magnificenceFloor)), 0, packet, 20, 4);
+            new MagnificenceWord { Bits = magnificenceRevision }.Write(packet, 8);
+            new MagnificenceWord { Value = magnificenceItem }.Write(packet, 12);
+            new MagnificenceWord { Value = magnificenceGenerated }.Write(packet, 16);
+            new MagnificenceWord { Bits = (uint)Mathf.Max(0, magnificenceFloor) }.Write(packet, 20);
             for (int slot = 0; slot < MagnificenceSlots; slot++)
-                Array.Copy(BitConverter.GetBytes(magnificenceAcceptedSum[slot]), 0, packet, 24 + slot * 4, 4);
-            Array.Copy(BitConverter.GetBytes((uint)magnificencePickupsApplied), 0, packet, 40, 4);
+                new MagnificenceWord { Value = magnificenceAcceptedSum[slot] }.Write(packet, 24 + slot * 4);
+            new MagnificenceWord { Bits = (uint)magnificencePickupsApplied }.Write(packet, 40);
             return packet;
         }
 
@@ -481,15 +501,15 @@ namespace EtgMultiplayer
         private byte[] BuildMagnificenceReportPacket()
         {
             byte[] packet = new byte[MagnificencePickupSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new MagnificenceWord { Bits = unchecked((uint)Magic) }.Write(packet, 0);
             packet[4] = MsgMagnificencePickup;
             packet[5] = magnificenceAdoptedEpoch;
             packet[6] = magnificenceLocalLedger;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(magnificenceLocalSum), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(magnificenceLocalSeq), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes((uint)Mathf.Max(0, myFloor)), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(magnificenceLocalLastPickupId), 0, packet, 20, 4);
+            new MagnificenceWord { Value = magnificenceLocalSum }.Write(packet, 8);
+            new MagnificenceWord { Bits = magnificenceLocalSeq }.Write(packet, 12);
+            new MagnificenceWord { Bits = (uint)Mathf.Max(0, myFloor) }.Write(packet, 16);
+            new MagnificenceWord { Bits = unchecked((uint)magnificenceLocalLastPickupId) }.Write(packet, 20);
             return packet;
         }
 

@@ -10,6 +10,7 @@ $srcs = @(
   'src\EtgMultiplayerProtocol.cs',
   'src\EtgMultiplayerReliableStream.cs',
   'src\EtgMultiplayerBossChildrenWire.cs',
+  'src\EtgMultiplayerProjectileWire.cs',
   'src\EtgMultiplayerStatueTrailWire.cs',
   'src\EtgMultiplayerStatueTrailGeometry.cs',
   'src\EtgMultiplayerStatueTrailResources.cs'

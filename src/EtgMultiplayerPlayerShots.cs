@@ -166,7 +166,7 @@ namespace EtgMultiplayer
             new List<KeyValuePair<Projectile, PlayerShot>>();
         private readonly List<KeyValuePair<uint, float>> scratchShotEnds =
             new List<KeyValuePair<uint, float>>();
-        private readonly List<uint> scratchShotEndIds = new List<uint>();
+        private readonly bool[] playerShotRelayNewEnds = new bool[240];
         private readonly List<KeyValuePair<ulong, PlayerShot>> scratchTeammateShotSnapshot =
             new List<KeyValuePair<ulong, PlayerShot>>();
         private readonly List<Collider> scratchTeammateShotColliders = new List<Collider>();
@@ -1332,24 +1332,21 @@ namespace EtgMultiplayer
             Guid session = wireSessionId;
             uint epoch = sessionEpoch, binding = peer.originBinding;
             int floor = hostFloorCounter;
-            byte[] canonical = (byte[])packet.Clone();
-            canonical[5] = (byte)peer.assignedSlot;
-            PlayerShotProductionTarget sourceIdentity = CapturePlayerShotTarget(peer);
+            packet[5] = (byte)peer.assignedSlot;
+            PlayerShotProductionTarget sourceIdentity = AcceptedPlayerShotTarget(peer) ?? CapturePlayerShotTarget(peer);
             PlayerShotOwnerLease incomingOwner;
-            if (!TryPlayerShotOwner(canonical, out incomingOwner)
+            if (!TryPlayerShotOwner(packet, out incomingOwner)
                 || !PlayerShotTargetIdentityCurrent(sourceIdentity)) return;
-            HashSet<uint> newEnds = null;
             if (ending)
             {
-                newEnds = new HashSet<uint>();
-                for (int i = 0; i < canonical[6]; i++)
+                for (int index = 0; index < packet[6]; index++)
                 {
-                    uint id = BitConverter.ToUInt32(canonical, PlayerShotHeaderSize + i * 4);
-                    if (!IsTeammateShotEnded(peer.assignedSlot, id)) newEnds.Add(id);
+                    uint id = BitConverter.ToUInt32(packet, PlayerShotHeaderSize + index * 4);
+                    playerShotRelayNewEnds[index] = !IsTeammateShotEnded(peer.assignedSlot, id);
                 }
+                if (!HandlePlayerShotEnds(packet)) return;
             }
-            if (ending) { if (!HandlePlayerShotEnds(canonical)) return; }
-            else if (!HandlePlayerShots(canonical)) return;
+            else if (!HandlePlayerShots(packet)) return;
             Peer current;
             PlayerShotOwnerLease lease;
             if (!sessionStarted || session != wireSessionId || epoch != sessionEpoch || floor != hostFloorCounter
@@ -1358,10 +1355,10 @@ namespace EtgMultiplayer
                 || !PlayerShotTargetIdentityCurrent(sourceIdentity)
                 || !playerShotOwners.TryGetValue(peer.assignedSlot, out lease)
                 || !ReferenceEquals(incomingOwner, lease) || !PlayerShotOwnerCurrent(lease)) return;
-            for (int i = 0; i < canonical[6]; i++)
+            for (int index = 0; index < packet[6]; index++)
                 peer.highestPlayerShotId = Math.Max(peer.highestPlayerShotId,
-                    BitConverter.ToUInt32(canonical, PlayerShotHeaderSize + i * (ending ? 4 : PlayerShotRecordSize)));
-            EnqueuePlayerShotRelay(canonical, lease, peer, ending, newEnds);
+                    BitConverter.ToUInt32(packet, PlayerShotHeaderSize + index * (ending ? 4 : PlayerShotRecordSize)));
+            EnqueuePlayerShotRelay(packet, lease, sourceIdentity, ending);
         }
 
         private void ForgetLocalPlayerShot(Projectile projectile, bool captureFinalPosition = true)
@@ -1804,7 +1801,46 @@ namespace EtgMultiplayer
             internal bool velocityChanged;
         }
 
+        internal struct ShotSendReasons
+        {
+            internal long first, velocity, sprite, drift, other, keepalive, warmup, full;
+        }
+        internal static ShotSendReasons shotSendReasons;
+        // The sender checks appearance and immediately decides on the game thread.
+        private static bool shotSpriteOnly;
+        internal static void ResetShotSendReasons()
+        {
+            shotSendReasons = new ShotSendReasons();
+            shotSpriteOnly = false;
+        }
+
         private static PlayerShotSendDecision DecidePlayerShotSend(PlayerShotSendState state)
+        {
+            bool sprite = shotSpriteOnly;
+            shotSpriteOnly = false;
+            PlayerShotSendDecision decision = ClassifyShotDecision(state);
+            if (decision == PlayerShotSendDecision.Correction)
+            {
+                if (state.angleChanged) shotSendReasons.velocity++;
+                else if (state.deviationOverThreshold) shotSendReasons.drift++;
+                else if (sprite) shotSendReasons.sprite++;
+                else shotSendReasons.other++;
+            }
+            else if (decision == PlayerShotSendDecision.Keepalive) shotSendReasons.keepalive++;
+            else if (decision == PlayerShotSendDecision.Warmup)
+            {
+                if (state.birthSent) shotSendReasons.warmup++;
+                else shotSendReasons.first++;
+            }
+            else if (decision == PlayerShotSendDecision.Full)
+            {
+                if (state.velocityChanged) shotSendReasons.velocity++;
+                else shotSendReasons.full++;
+            }
+            return decision;
+        }
+
+        private static PlayerShotSendDecision ClassifyShotDecision(PlayerShotSendState state)
         {
             // ended/replay 恒 Full（RF-4：决策只在 local!=null && !ended 分支计算）。
             if (state.ended || !state.modelLive || state.velocityChanged) return PlayerShotSendDecision.Full;
@@ -1825,6 +1861,14 @@ namespace EtgMultiplayer
 
         // 速度变化退模阈值：max(1.0, 1%|v|)。
         private static bool PlayerShotVelocityChanged(float vx, float vy, float anchorVx, float anchorVy)
+        {
+            // Sender exits before DecidePlayerShotSend on velocity changes.
+            bool changed = ShotVelocityDeltaExceeded(vx, vy, anchorVx, anchorVy);
+            if (changed) shotSendReasons.velocity++;
+            return changed;
+        }
+
+        private static bool ShotVelocityDeltaExceeded(float vx, float vy, float anchorVx, float anchorVy)
         {
             float dx = vx - anchorVx, dy = vy - anchorVy;
             float change = (float)Math.Sqrt((double)(dx * dx + dy * dy));
@@ -1847,8 +1891,10 @@ namespace EtgMultiplayer
             float height, int color, ushort sentSpriteId, byte sentFlags, float sentScaleX, float sentScaleY,
             float sentHeight, int sentColor)
         {
-            return spriteId != sentSpriteId || flags != sentFlags || scaleX != sentScaleX
+            bool other = flags != sentFlags || scaleX != sentScaleX
                 || scaleY != sentScaleY || height != sentHeight || color != sentColor;
+            shotSpriteOnly = !other && spriteId != sentSpriteId;
+            return other || shotSpriteOnly;
         }
 
         private static int PlayerShotModelColorKey(Color32 color)
@@ -2019,7 +2065,7 @@ namespace EtgMultiplayer
                 shot.modelSamples = 1;
                 return;
             }
-            if (PlayerShotVelocityChanged(vx, vy, shot.model.vx, shot.model.vy))
+            if (ShotVelocityDeltaExceeded(vx, vy, shot.model.vx, shot.model.vy))
             {
                 // 孤立的速度突变（例如撞墙反弹）在有界次数/间隔内按新速度重锚，不永久退模；
                 // 连续拐弯或耗尽次数再单向退回 120ms 路径。

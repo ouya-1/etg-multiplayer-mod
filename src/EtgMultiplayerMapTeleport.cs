@@ -13,11 +13,11 @@ namespace EtgMultiplayer
     //   客户端 `MinimapUIController.AttemptTeleport` 的 prefix 拦下原方法：
     //     1) 原生三门逐条复查（`PreventAllTeleports` / 对话栏 / `CompletelyPreventLeaving`）——
     //        被拦下的原方法体不会自己跑它们；
-    //     2) 目标非空；**本端已访问断言** `RoomHandler.RevealedOnMap`（裁定核心；拒绝计数可见）；
+    //     2) 本端已揭示、传送点已启用；目的房与玩家均通过原生门禁；
     //     3) 上行 `MsgMapTeleportRequest`（0xA2，带目标房基准格坐标与 txn，0.5s 有界重发）；
     //     4) 收到 `MsgMapTeleportVerdict`（0xA3，txn 匹配）放行 ⇒ 原生 `AttemptTeleportToRoom`
-    //        对本进程全部玩家执行（4P 拓扑 = 每进程 1 人）；拒绝/超时 ⇒ 不传送（fail closed）。
-    //   主机 链路校验"目标格在本层房间表里解析得出同一房间"后回 verdict；主机自己的传送不走事务
+    //        对本进程全部玩家执行，异步确认到达后才算成功；拒绝/超时 ⇒ 不传送。
+    //   主机 校验本层房间基准格与权威战斗/封门状态后回 verdict；主机自己的传送不走事务
     //        （权威、本地执行，原生照跑）；无会话时 prefix 全程放行原生（单机行为零变化）。
     //   （遗留 1 的另一半"传送到已访问房间" = 上面第 2 步的授权语义本身，同一入口完成。）
     public partial class EtgMultiplayerPlugin
@@ -36,10 +36,21 @@ namespace EtgMultiplayer
         private float mapTeleportPendingNextAt;
         private int mapTeleportPendingAttempts;
 
+        // A granted transaction owns the same floor/room/txn until arrival or cancellation.
+        private const float MapTeleportArrivalWindow = 4f;
+        private struct MapTeleportTraveller
+        {
+            public PlayerController player;
+            public bool sameRoom, sawInputLock, couldReturn;
+        }
+        private MapTeleportTraveller[] mapTeleportArrival;
+        private float mapTeleportArrivalUntil;
+
         // 只读诊断计数（有界；进 diag 行）。
         private long mapTeleportRequestsSent, mapTeleportRequestRetries;
         private long mapTeleportGranted, mapTeleportRejected, mapTeleportTimeouts;
         private long mapTeleportExecuted, mapTeleportVisitedRefused, mapTeleportStaleVerdicts;
+        private long mapTeleportBlocked, mapTeleportCancelled;
 
         // ---------------------------------------------------------------- 挂点
 
@@ -90,23 +101,6 @@ namespace EtgMultiplayer
             // 无会话 / 主机：本地语义与原生一致（主机是权威，自己传自己；单机零变化）。
             if (plugin == null || !plugin.sessionStarted) return true;
             if (!plugin.IsClient) return true;
-            if (plugin.link != LinkState.Connected || plugin.mySlot == 0
-                || plugin.ClientRecoveryBlocked || plugin.gunSoulReset != null || plugin.gunSoulWorldRecovering)
-                return false;
-
-            // 授权语义（裁定原文"只允许跳到已访问房间"）：本端迷雾状态只有本端知道，
-            // `RevealedOnMap` 是原生"已在地图上揭示"标志（`Minimap.RevealMinimapRoomInternal` 写入）。
-            if (!target.RevealedOnMap)
-            {
-                plugin.mapTeleportVisitedRefused++;
-                return false;
-            }
-            if (!target.TeleportersActive && (GameManager.Instance == null || !GameManager.Instance.InTutorial))
-            {
-                plugin.LogBoth("Map teleport refused: revealed room has no active teleporter: " + target.GetRoomName());
-                plugin.mapTeleportVisitedRefused++;
-                return false;
-            }
             plugin.RequestMapTeleport(target);
             return false;
         }
@@ -122,7 +116,15 @@ namespace EtgMultiplayer
 
         private void RequestMapTeleport(RoomHandler target)
         {
-            if (target == null) return;
+            PlayerController[] players;
+            if (mapTeleportArrival != null) return;
+            if (!CanDispatchMapTeleport(target, out players))
+            {
+                if (target != null && (!target.RevealedOnMap || !target.TeleportersActive))
+                    mapTeleportVisitedRefused++;
+                else mapTeleportBlocked++;
+                return;
+            }
             uint txn = ++mapTeleportTxnCounter;
             if (txn == 0u) txn = ++mapTeleportTxnCounter;   // 0 保留不用
             mapTeleportPendingTxn = txn;
@@ -137,9 +139,7 @@ namespace EtgMultiplayer
         {
             RoomHandler room = mapTeleportPendingRoom;
             if (room == null || mapTeleportPendingTxn == 0u || !HasManualPeer) return;
-            // 目标房的基准格坐标。用 `area.basePosition`（`decompiled/Minimap.cs:1040` 证实的
-            // `room.area.basePosition` 口径 = 绝对格，与主机侧 `GetAbsoluteRoomFromPosition`
-            // 反查同一坐标系；`RoomHandler` 类不在 dump 里，不赌它有 `absolutePosition` 属性）。
+            // Both ends identify a room by its exact base cell on the current floor.
             IntVector2 basePos = room.area.basePosition;
             byte[] packet = MapTeleportWire.BuildRequest(mySlot, mapTeleportPendingTxn,
                 basePos.x, basePos.y);
@@ -155,24 +155,34 @@ namespace EtgMultiplayer
         // 每帧推进（与 `TickChestCarry` 同段挂接）：有界重发，超时放弃（fail closed）。
         private void TickMapTeleport(float dt)
         {
-            if (!IsClient || mapTeleportPendingTxn == 0u || mapTeleportPendingRoom == null) return;
-            if (mapTeleportPendingFloor != myFloor)
+            if (mapTeleportPendingTxn == 0u) return;
+            if (mapTeleportPendingFloor != myFloor || !IsClient || !sessionStarted || mapTeleportPendingRoom == null)
             {
                 ResetMapTeleportPending();
                 return;
             }
+            float now = Time.unscaledTime;
+            if (mapTeleportArrival != null)
+            {
+                ObserveMapTeleportArrival(now);
+                return;
+            }
+            // The final send owns its entire interval, just like the first five.
+            if (now < mapTeleportPendingNextAt) return;
             if (mapTeleportPendingAttempts >= MapTeleportMaxAttempts)
             {
-                // 没等到 verdict：不传送（授权是 fail closed 的；诊断可见，不留悬空 pending）。
                 mapTeleportTimeouts++;
                 ResetMapTeleportPending();
                 return;
             }
-            if (Time.unscaledTime >= mapTeleportPendingNextAt) SendMapTeleportRequest();
+            SendMapTeleportRequest();
         }
 
         private void ResetMapTeleportPending()
         {
+            if (mapTeleportArrival != null) mapTeleportCancelled++;
+            mapTeleportArrival = null;
+            mapTeleportArrivalUntil = 0f;
             mapTeleportPendingTxn = 0u;
             mapTeleportPendingRoom = null;
             mapTeleportPendingFloor = 0;
@@ -192,58 +202,160 @@ namespace EtgMultiplayer
                 mapTeleportRejected++;   // 形状坏包与正常拒绝共用计数出口（都有界）
                 return;
             }
-            if (txn != mapTeleportPendingTxn || mapTeleportPendingRoom == null || mapTeleportPendingFloor != myFloor)
+            // Packets can be handled before the tick on the deadline frame.
+            if (mapTeleportPendingFloor != myFloor) ResetMapTeleportPending();
+            else if (mapTeleportArrival == null && mapTeleportPendingAttempts >= MapTeleportMaxAttempts
+                && Time.unscaledTime >= mapTeleportPendingNextAt)
             {
-                if (mapTeleportPendingRoom != null && mapTeleportPendingFloor != myFloor)
-                    ResetMapTeleportPending();
-                // 迟到/错位的 verdict（pending 已超时放弃、切层失效或被新请求顶掉）：不执行任何动作。
+                mapTeleportTimeouts++;
+                ResetMapTeleportPending();
+            }
+            if (txn != mapTeleportPendingTxn || mapTeleportPendingRoom == null || mapTeleportArrival != null)
+            {
+                // Late, superseded or duplicate verdict: never dispatch twice.
                 mapTeleportStaleVerdicts++;
                 return;
             }
-            RoomHandler target = mapTeleportPendingRoom;
-            ResetMapTeleportPending();
             if (verdict != MapTeleportWire.VerdictGrant)
             {
                 mapTeleportRejected++;
+                ResetMapTeleportPending();
                 return;
             }
             mapTeleportGranted++;
-            ExecuteMapTeleport(target);
+            ExecuteMapTeleport(mapTeleportPendingRoom);
         }
 
-        // 放行后的原生执行（照原方法体：对本进程全部玩家传送；4P 拓扑 = 每进程 1 人）。
+        private bool MapTeleportClientReady(GameManager manager, RoomHandler target)
+        {
+            return sessionStarted && IsClient && link == LinkState.Connected && mySlot != 0
+                && !ClientRecoveryBlocked && gunSoulReset == null && !gunSoulWorldRecovering
+                && manager != null && !manager.IsLoadingLevel && !clientBossIntro && !localDowned
+                && target != null && manager.Dungeon != null && manager.Dungeon.data != null
+                && manager.Dungeon.data.rooms != null && manager.Dungeon.data.rooms.Contains(target);
+        }
+
+        // Use exactly the same client checks at selection and immediately before dispatch.
+        // Preflight everyone before moving anyone; native room methods own special-door rules.
+        private bool CanDispatchMapTeleport(RoomHandler target, out PlayerController[] players)
+        {
+            players = null;
+            GameManager manager = GameManager.Instance;
+            if (!MapTeleportClientReady(manager, target) || !MapTeleportRoomOpen(target)
+                || !target.RevealedOnMap || target.IsSecretRoom
+                || Minimap.Instance == null || Minimap.Instance.PreventAllTeleports
+                || (GameUIRoot.Instance != null && GameUIRoot.Instance.DisplayingConversationBar)
+                || LocalCartKey() != 0) return false;
+
+            players = manager.AllPlayers;
+            if (players == null || players.Length == 0) return false;
+            bool tutorialTarget = manager.InTutorial && string.Equals(target.GetRoomName(),
+                "Tutorial_Room_0065_teleporter", StringComparison.OrdinalIgnoreCase);
+            bool allInTarget = true;
+            try
+            {
+                for (int i = 0; i < players.Length; i++)
+                {
+                    PlayerController player = players[i];
+                    if (player == null || player.IsInMinecart || player.IsInCombat
+                        || player.CurrentRoom == null || player.CurrentRoom.CompletelyPreventLeaving) return false;
+                    bool sameRoom = player.CurrentRoom == target;
+                    if (!sameRoom) allInTarget = false;
+                    if (!(player.CurrentRoom.CanTeleportFromRoom() && target.CanTeleportToRoom())
+                        && !(tutorialTarget && sameRoom)) return false;
+                }
+                return HasActiveMapTeleporter(target, tutorialTarget && allInTarget);
+            }
+            catch (Exception error)
+            {
+                LogBoth("Map teleport check failed: " + error.Message);
+                return false;
+            }
+        }
+
         private void ExecuteMapTeleport(RoomHandler target)
         {
-            GameManager manager = GameManager.Instance;
-            if (target == null || manager == null) return;
-            if (manager.IsLoadingLevel || clientBossIntro || localDowned) return;
-            if (sessionStarted && IsClient && (link != LinkState.Connected || mySlot == 0
-                || ClientRecoveryBlocked || gunSoulReset != null || gunSoulWorldRecovering))
-                return;
-            if (Minimap.Instance != null && Minimap.Instance.PreventAllTeleports) return;
-            if (GameUIRoot.Instance != null && GameUIRoot.Instance.DisplayingConversationBar) return;
-            if (!target.TeleportersActive && !manager.InTutorial)
+            PlayerController[] players;
+            if (!CanDispatchMapTeleport(target, out players))
             {
-                LogBoth("Map teleport cancelled: target teleporter no longer active: " + target.GetRoomName());
+                mapTeleportBlocked++;
+                ResetMapTeleportPending();
+                return;
+            }
+
+            MapTeleportTraveller[] travellers = new MapTeleportTraveller[players.Length];
+            mapTeleportArrival = travellers;
+            mapTeleportArrivalUntil = Time.unscaledTime + MapTeleportArrivalWindow;
+            try
+            {
+                for (int i = 0; i < players.Length; i++)
+                {
+                    PlayerController player = players[i];
+                    travellers[i].player = player;
+                    travellers[i].sameRoom = player.CurrentRoom == target;
+                    travellers[i].couldReturn = player.CanReturnTeleport;
+                    bool hadInput = player.CurrentInputState != PlayerInputState.NoInput;
+                    player.AttemptTeleportToRoom(target);
+                    if (mapTeleportArrival != travellers) return; // e.g. a synchronous floor reset
+                    travellers[i].sawInputLock = hadInput && player.CurrentInputState == PlayerInputState.NoInput;
+                }
+            }
+            catch (Exception error)
+            {
+                if (mapTeleportArrival == travellers) ResetMapTeleportPending();
+                LogBoth("Map teleport cancelled: " + error.Message);
+            }
+        }
+
+        private void ObserveMapTeleportArrival(float now)
+        {
+            GameManager manager = GameManager.Instance;
+            if (now >= mapTeleportArrivalUntil || !MapTeleportClientReady(manager, mapTeleportPendingRoom))
+            {
+                ResetMapTeleportPending();
                 return;
             }
             PlayerController[] players = manager.AllPlayers;
-            if (players == null) return;
+            if (players == null || players.Length != mapTeleportArrival.Length)
+            {
+                ResetMapTeleportPending();
+                return;
+            }
             for (int i = 0; i < players.Length; i++)
             {
-                PlayerController player = players[i];
-                if (player != null && player.CurrentRoom != null && player.CurrentRoom.CompletelyPreventLeaving)
+                MapTeleportTraveller traveller = mapTeleportArrival[i];
+                PlayerController player = traveller.player;
+                if (player == null || players[i] != player)
+                {
+                    ResetMapTeleportPending();
                     return;
+                }
+                if (player.CurrentRoom != mapTeleportPendingRoom) return;
+                // Don't credit walking into the target after a silent refusal. HandleTeleport
+                // takes input synchronously and enables return teleport at completion.
+                if (!traveller.sawInputLock && (traveller.couldReturn || !player.CanReturnTeleport)) return;
+                // For a same-room jump there is no room transition, so wait for completion.
+                if (traveller.sameRoom && (!player.CanReturnTeleport
+                    || player.CurrentInputState == PlayerInputState.NoInput)) return;
             }
-            for (int i = 0; i < players.Length; i++)
-            {
-                PlayerController player = players[i];
-                if (player != null) player.AttemptTeleportToRoom(target);
-            }
+            mapTeleportArrival = null;
             mapTeleportExecuted++;
+            ResetMapTeleportPending();
         }
 
         // ---------------------------------------------------------------- 主机：校验并回 verdict
+
+        private bool CanGrantMapTeleport(RoomHandler room)
+        {
+            // The native exit query checks ordinary doors without imposing the host's
+            // TeleportersActive / fog on the requester. The client still checks both ends.
+            try { return MapTeleportRoomOpen(room) && room.CanTeleportFromRoom(); }
+            catch (Exception error)
+            {
+                LogBoth("Map teleport room check failed: " + error.Message);
+                return false;
+            }
+        }
 
         // `HandleClientWorldPacket` 的 0xA2 分支：参数与该链上其它分支同型（`Peer connection`，
         // 回包走 `connection.handle`）；房间校验与"谁请求的"无关 —— 传送执行在请求端本地。
@@ -262,15 +374,23 @@ namespace EtgMultiplayer
             byte verdict = MapTeleportWire.VerdictReject;
             byte reason = MapTeleportWire.ReasonMalformed;
             GameManager gm = GameManager.Instance;
-            // 主机侧目标校验：目标格必须在**本层**房间表里解析得出房间（同层存在性 = 主机能验的
-            // 全部；"该端是否已访问"是发起端的本地事实，主机不知迷雾）。
-            if (gm != null && gm.Dungeon != null && gm.Dungeon.data != null
+            // GetAbsoluteRoomFromPosition may return the *nearest* room, including for
+            // off-map cells. Match the exact origin in this floor's room table instead.
+            if (sessionStarted && !IsClient && gm != null && !gm.IsLoadingLevel
+                && gm.Dungeon != null && gm.Dungeon.data != null && gm.Dungeon.data.rooms != null
                 && roomX == Math.Floor(roomX) && roomY == Math.Floor(roomY)
                 && roomX >= -100000f && roomX <= 100000f && roomY >= -100000f && roomY <= 100000f)
             {
-                IntVector2 cell = new IntVector2((int)roomX, (int)roomY);
-                RoomHandler resolved = gm.Dungeon.data.GetAbsoluteRoomFromPosition(cell);
-                if (resolved != null)
+                RoomHandler resolved = null;
+                foreach (RoomHandler room in gm.Dungeon.data.rooms)
+                {
+                    if (room == null || room.area == null) continue;
+                    IntVector2 origin = room.area.basePosition;
+                    if (origin.x != (int)roomX || origin.y != (int)roomY) continue;
+                    if (resolved != null) { resolved = null; break; }
+                    resolved = room;
+                }
+                if (CanGrantMapTeleport(resolved))
                 {
                     verdict = MapTeleportWire.VerdictGrant;
                     reason = MapTeleportWire.ReasonNone;
@@ -296,7 +416,9 @@ namespace EtgMultiplayer
                 .Append(mapTeleportExecuted).Append('/').Append(mapTeleportGranted)
                 .Append('/').Append(mapTeleportRejected).Append('/').Append(mapTeleportTimeouts)
                 .Append('/').Append(mapTeleportVisitedRefused).Append('/').Append(mapTeleportStaleVerdicts)
-                .Append('/').Append(mapTeleportRequestsSent).Append('/').Append(mapTeleportRequestRetries);
+                .Append('/').Append(mapTeleportRequestsSent).Append('/').Append(mapTeleportRequestRetries)
+                .Append(" maptpBlocked=").Append(mapTeleportBlocked)
+                .Append(" maptpCancelled=").Append(mapTeleportCancelled);
             return mapTeleportDiagScratch.ToString();
         }
 

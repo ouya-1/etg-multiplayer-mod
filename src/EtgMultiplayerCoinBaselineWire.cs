@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 
 namespace EtgMultiplayer
@@ -6,6 +7,39 @@ namespace EtgMultiplayer
     // The logical income/coin snapshot is assembled before any wallet or replica mutation.
     internal static class CoinBaselineWire
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct CoinBaselineWireNative
+        {
+            [FieldOffset(0)] internal uint U;
+            [FieldOffset(0)] internal int I;
+            [FieldOffset(0)] internal ulong L;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+            [FieldOffset(4)] private byte b4;
+            [FieldOffset(5)] private byte b5;
+            [FieldOffset(6)] private byte b6;
+            [FieldOffset(7)] private byte b7;
+
+            internal void Copy4(byte[] target, int at)
+            {
+                target[at + 0] = b0;
+                target[at + 1] = b1;
+                target[at + 2] = b2;
+                target[at + 3] = b3;
+            }
+
+            internal void Copy8(byte[] target, int at)
+            {
+                Copy4(target, at);
+                target[at + 4] = b4;
+                target[at + 5] = b5;
+                target[at + 6] = b6;
+                target[at + 7] = b7;
+            }
+        }
+
         internal const int Header = 64, Chunk = 1024;
         internal const int MaxBytes = 54 + 4096 * 9 + 1024 * 36;
         internal const byte Message = 0x4B;
@@ -31,13 +65,13 @@ namespace EtgMultiplayer
                 if (index < 0 || index >= Count) throw new ArgumentOutOfRangeException("index");
                 int offset = index * Chunk, count = Math.Min(Chunk, bytes.Length - offset);
                 byte[] packet = new byte[Header + count];
-                Buffer.BlockCopy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+                new CoinBaselineWireNative { U = WireProtocol.Magic }.Copy4(packet, 0);
                 packet[4] = Message; packet[5] = WireProtocol.Revision;
-                Buffer.BlockCopy(BitConverter.GetBytes(sequence), 0, packet, 8, 8);
-                Buffer.BlockCopy(BitConverter.GetBytes(bytes.Length), 0, packet, 16, 4);
-                Buffer.BlockCopy(BitConverter.GetBytes(offset), 0, packet, 20, 4);
-                Buffer.BlockCopy(BitConverter.GetBytes(floor), 0, packet, 24, 4);
-                Buffer.BlockCopy(BitConverter.GetBytes(frontier), 0, packet, 28, 4);
+                new CoinBaselineWireNative { L = sequence }.Copy8(packet, 8);
+                new CoinBaselineWireNative { I = bytes.Length }.Copy4(packet, 16);
+                new CoinBaselineWireNative { I = offset }.Copy4(packet, 20);
+                new CoinBaselineWireNative { I = floor }.Copy4(packet, 24);
+                new CoinBaselineWireNative { U = frontier }.Copy4(packet, 28);
                 Buffer.BlockCopy(digest, 0, packet, 32, 32);
                 Buffer.BlockCopy(bytes, offset, packet, Header, count);
                 return packet;

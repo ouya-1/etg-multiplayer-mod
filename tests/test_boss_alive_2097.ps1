@@ -64,7 +64,7 @@ if ($Baseline) {
     $members += Members $boss @('hostBossCandidates','hostBossFrames','BossStateClearRepeats','hostBossStateClearRemaining','HasLiveBosses',
         'TrackHostBossCandidate','TrackHostBossState','RemoveHostBossCandidate','ClearHostBossState',
         'BroadcastBossState','SendHostBossState','TickHostBossSync','HandleBossState','BossIntroFieldsValid',
-        'RecordBossIntroFlags','bossIntroFlagsSeen','bossFrames','bossReceivedAt',
+        'RecordBossIntroFlags','bossIntroFlagsSeen','bossFrames','incomingBossFrames','bossReceivedAt',
         'bossRxAccepted','bossRxInvalidLogged','bossRxIntroInvalid','bossRxIntroInvalidLogged',
         'bossHostManualCamera','bossHostLockToRoom','bossHostPitTilesBlocked','bossHostSpotlight','bossHostBlankLimited',
         'HasActiveBossHealthBarInRoom','UpdateClientBossBars','ClearBossBars','bossBarRoom','bossBarHealth','bossBarSignature',

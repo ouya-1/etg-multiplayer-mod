@@ -617,15 +617,21 @@ namespace EtgMultiplayer
             // FNV-1a 32 over the commit identity: it is what a duplicate announce
             // is compared against, so it must cover every field of the mint.
             uint hash = 2166136261u;
-            byte[] branchBytes = branch.ToByteArray();
-            for (int i = 0; i < branchBytes.Length; i++) { hash ^= branchBytes[i]; hash *= 16777619u; }
-            byte[] numbers = new byte[8 + 8 + 4 + 8 + 4];
-            Array.Copy(BitConverter.GetBytes(commitSeq), 0, numbers, 0, 8);
-            Array.Copy(BitConverter.GetBytes(cumulative), 0, numbers, 8, 8);
-            Array.Copy(BitConverter.GetBytes(coinId), 0, numbers, 16, 4);
-            Array.Copy(BitConverter.GetBytes(sourceEventId), 0, numbers, 20, 8);
-            Array.Copy(BitConverter.GetBytes(ordinal), 0, numbers, 28, 4);
-            for (int i = 0; i < numbers.Length; i++) { hash ^= numbers[i]; hash *= 16777619u; }
+            // Reuse the consumed Guid array for two native-endian blocks (as in BitConverter).
+            byte[] block = branch.ToByteArray();
+            unchecked
+            {
+                for (int i = 0; i < block.Length; i++) hash = (hash ^ block[i]) * 16777619u;
+
+                new StatsBytes { U64 = commitSeq }.Put64(block, 0);
+                new StatsBytes { U64 = (ulong)cumulative }.Put64(block, 8);
+                for (int i = 0; i < block.Length; i++) hash = (hash ^ block[i]) * 16777619u;
+
+                new StatsBytes { U32 = coinId }.Put32(block, 0);
+                new StatsBytes { U64 = sourceEventId }.Put64(block, 4);
+                new StatsBytes { U32 = ordinal }.Put32(block, 12);
+                for (int i = 0; i < block.Length; i++) hash = (hash ^ block[i]) * 16777619u;
+            }
             return hash == 0u ? 1u : hash;
         }
 
@@ -1287,16 +1293,16 @@ namespace EtgMultiplayer
         private byte[] BuildCoinResult(CoinClaimResult result)
         {
             byte[] packet = new byte[CoinResultPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new StatsBytes { U32 = Magic }.Put32(packet, 0);
             packet[4] = MsgCoinResult;
             packet[5] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(result.ClaimId), 0, packet, 6, 4);
-            Array.Copy(BitConverter.GetBytes(result.CoinId), 0, packet, 10, 4);
+            new StatsBytes { U32 = result.ClaimId }.Put32(packet, 6);
+            new StatsBytes { U32 = result.CoinId }.Put32(packet, 10);
             packet[14] = result.Outcome;
-            Array.Copy(BitConverter.GetBytes(result.ResultRevision), 0, packet, 15, 4);
-            Array.Copy(BitConverter.GetBytes((ushort)Mathf.Clamp((int)result.Amount, 0, 10000)), 0, packet, 19, 2);
-            Array.Copy(BitConverter.GetBytes(result.CommitSeq), 0, packet, 21, 8);
-            Array.Copy(BitConverter.GetBytes(result.CumulativeEarned), 0, packet, 29, 8);
+            new StatsBytes { U32 = result.ResultRevision }.Put32(packet, 15);
+            new StatsBytes { U16 = (ushort)Mathf.Clamp((int)result.Amount, 0, 10000) }.Put16(packet, 19);
+            new StatsBytes { U64 = result.CommitSeq }.Put64(packet, 21);
+            new StatsBytes { U64 = unchecked((ulong)result.CumulativeEarned) }.Put64(packet, 29);
             return StampCoinPacket(packet);
         }
 
@@ -1822,14 +1828,14 @@ namespace EtgMultiplayer
             if (!IsClient || mySlot <= 0 || !sessionStarted) return;
             WalletApplication wallet = LocalWallet();
             byte[] packet = new byte[CoinGrantAckPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new StatsBytes { U32 = Magic }.Put32(packet, 0);
             packet[4] = MsgCoinGrantAck;
             packet[5] = ProtocolRevision;
             Array.Copy(IncomeBranch().ToByteArray(), 0, packet, 6, 16);
-            Array.Copy(BitConverter.GetBytes(commitSeq), 0, packet, 22, 8);
-            Array.Copy(BitConverter.GetBytes(wallet.DurableAppliedCommit), 0, packet, 30, 8);
-            Array.Copy(BitConverter.GetBytes(wallet.DurableAppliedEarned), 0, packet, 38, 8);
-            Array.Copy(BitConverter.GetBytes(wallet.WalletRevision), 0, packet, 46, 4);
+            new StatsBytes { U64 = commitSeq }.Put64(packet, 22);
+            new StatsBytes { U64 = wallet.DurableAppliedCommit }.Put64(packet, 30);
+            new StatsBytes { U64 = unchecked((ulong)wallet.DurableAppliedEarned) }.Put64(packet, 38);
+            new StatsBytes { U32 = wallet.WalletRevision }.Put32(packet, 46);
             packet[50] = state;
             incomeAcksSent++;
             SendRunPacket(StampCoinPacket(packet), manualPeer);
@@ -1950,10 +1956,10 @@ namespace EtgMultiplayer
         {
             byte[] payload = new byte[16 + 8 + 8 + 4 + 4];
             Array.Copy(wallet.BranchId.ToByteArray(), 0, payload, 0, 16);
-            Array.Copy(BitConverter.GetBytes(commitSeq), 0, payload, 16, 8);
-            Array.Copy(BitConverter.GetBytes(cumulative), 0, payload, 24, 8);
-            Array.Copy(BitConverter.GetBytes(wallet.WalletRevision), 0, payload, 32, 4);
-            Array.Copy(BitConverter.GetBytes((uint)participantId.GetHashCode()), 0, payload, 36, 4);
+            new StatsBytes { U64 = commitSeq }.Put64(payload, 16);
+            new StatsBytes { U64 = unchecked((ulong)cumulative) }.Put64(payload, 24);
+            new StatsBytes { U32 = wallet.WalletRevision }.Put32(payload, 32);
+            new StatsBytes { U32 = (uint)participantId.GetHashCode() }.Put32(payload, 36);
             writingIncomePayload = payload;
             return recoveryFileWriter.Enqueue(IncomeJournalPath(), RecoveryKindIncome, payload);
         }
@@ -2290,8 +2296,8 @@ namespace EtgMultiplayer
             byte[] bytes = new byte[16];
             Array.Copy(branch.ToByteArray(), 0, bytes, 0, 16);
             byte[] numbers = new byte[16];
-            Array.Copy(BitConverter.GetBytes(commitSeq), 0, numbers, 0, 8);
-            Array.Copy(BitConverter.GetBytes(cumulative), 0, numbers, 8, 8);
+            new StatsBytes { U64 = commitSeq }.Put64(numbers, 0);
+            new StatsBytes { U64 = unchecked((ulong)cumulative) }.Put64(numbers, 8);
             for (int i = 0; i < 16; i++) bytes[i] ^= numbers[i];
             bytes[0] ^= 0x52; bytes[1] ^= 0x33; // "R3"
             return new Guid(bytes);
@@ -2408,55 +2414,54 @@ namespace EtgMultiplayer
         private byte[] BuildCoinBaseline(CoinTerminalLedger replacement = null, ulong generation = 0)
         {
             CoinTerminalLedger ledger = replacement ?? coinTerminals;
-            List<KeyValuePair<uint, CoinTerminalLedger.Record>> terminals =
-                new List<KeyValuePair<uint, CoinTerminalLedger.Record>>();
-            foreach (KeyValuePair<uint, CoinTerminalLedger.Record> record in ledger.SnapshotRecords())
-            {
-                if (record.Value.State == CoinTerminalState.Grounded) continue;
-                terminals.Add(record);
-            }
-            List<WorldCoin> coins = new List<WorldCoin>();
-            foreach (KeyValuePair<uint, WorldCoin> pair in worldCoins)
-            {
-                if (pair.Value.phase != CoinPhaseGrounded) continue;
-                coins.Add(pair.Value);
-            }
-            int size = 42 + 2 + terminals.Count * CoinBaselineTerminalSize + 2
-                + coins.Count * CoinBaselineCoinSize;
+            // Keep the ledger's ordered snapshot; count and write without staging filtered lists.
+            var records = ledger.SnapshotRecords();
+            int terminalCount = 0;
+            foreach (var record in records)
+                if (record.Value.State != CoinTerminalState.Grounded) terminalCount++;
+            int coinCount = 0;
+            foreach (var pair in worldCoins)
+                if (pair.Value.phase == CoinPhaseGrounded) coinCount++;
+
+            // Include the StampCoinPacket namespace suffix in the sole output buffer.
+            int size = 42 + 2 + terminalCount * CoinBaselineTerminalSize + 2
+                + coinCount * CoinBaselineCoinSize + 8;
             byte[] packet = new byte[size];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new StatsBytes { U32 = Magic }.Put32(packet, 0);
             packet[4] = MsgCoinBaseline;
             packet[5] = ProtocolRevision;
             Array.Copy(IncomeBranch().ToByteArray(), 0, packet, 6, 16);
-            Array.Copy(BitConverter.GetBytes(incomeLedger.CommitSeq), 0, packet, 22, 8);
-            Array.Copy(BitConverter.GetBytes(incomeLedger.TotalCommitted), 0, packet, 30, 8);
-            Array.Copy(BitConverter.GetBytes(ledger.CutRevision), 0, packet, 38, 4);
+            new StatsBytes { U64 = incomeLedger.CommitSeq }.Put64(packet, 22);
+            new StatsBytes { U64 = unchecked((ulong)incomeLedger.TotalCommitted) }.Put64(packet, 30);
+            new StatsBytes { U32 = ledger.CutRevision }.Put32(packet, 38);
             int offset = 42;
-            Array.Copy(BitConverter.GetBytes((ushort)terminals.Count), 0, packet, offset, 2);
+            new StatsBytes { U16 = (ushort)terminalCount }.Put16(packet, offset);
             offset += 2;
-            for (int i = 0; i < terminals.Count; i++)
+            foreach (var record in records)
             {
-                Array.Copy(BitConverter.GetBytes(terminals[i].Key), 0, packet, offset, 4);
-                Array.Copy(BitConverter.GetBytes(terminals[i].Value.Revision), 0, packet, offset + 4, 4);
-                packet[offset + 8] = terminals[i].Value.State;
+                if (record.Value.State == CoinTerminalState.Grounded) continue;
+                new StatsBytes { U32 = record.Key }.Put32(packet, offset);
+                new StatsBytes { U32 = record.Value.Revision }.Put32(packet, offset + 4);
+                packet[offset + 8] = record.Value.State;
                 offset += CoinBaselineTerminalSize;
             }
-            Array.Copy(BitConverter.GetBytes((ushort)coins.Count), 0, packet, offset, 2);
+            new StatsBytes { U16 = (ushort)coinCount }.Put16(packet, offset);
             offset += 2;
-            for (int i = 0; i < coins.Count; i++)
+            foreach (var pair in worldCoins)
             {
-                WorldCoin coin = coins[i];
-                Array.Copy(BitConverter.GetBytes(coin.coinId), 0, packet, offset, 4);
-                Array.Copy(BitConverter.GetBytes(coin.pickupObjectId), 0, packet, offset + 4, 2);
-                Array.Copy(BitConverter.GetBytes((ushort)coin.amount), 0, packet, offset + 6, 2);
+                WorldCoin coin = pair.Value;
+                if (coin.phase != CoinPhaseGrounded) continue;
+                new StatsBytes { U32 = coin.coinId }.Put32(packet, offset);
+                new StatsBytes { U16 = coin.pickupObjectId }.Put16(packet, offset + 4);
+                new StatsBytes { U16 = (ushort)coin.amount }.Put16(packet, offset + 6);
                 Vector2 pose = CoinWirePose(coin);
-                Array.Copy(BitConverter.GetBytes(pose.x), 0, packet, offset + 8, 4);
-                Array.Copy(BitConverter.GetBytes(pose.y), 0, packet, offset + 12, 4);
-                Array.Copy(BitConverter.GetBytes(replacement == null ? coin.revision : ledger.RevisionOf(coin.coinId)),
-                    0, packet, offset + 16, 4);
-                Array.Copy(BitConverter.GetBytes(coin.sourceEventId), 0, packet, offset + 20, 8);
-                Array.Copy(BitConverter.GetBytes(coin.ordinal), 0, packet, offset + 28, 4);
-                Array.Copy(BitConverter.GetBytes((ushort)coin.floor), 0, packet, offset + 32, 2);
+                new StatsBytes { Single = pose.x }.Put32(packet, offset + 8);
+                new StatsBytes { Single = pose.y }.Put32(packet, offset + 12);
+                uint revision = replacement == null ? coin.revision : ledger.RevisionOf(coin.coinId);
+                new StatsBytes { U32 = revision }.Put32(packet, offset + 16);
+                new StatsBytes { U64 = coin.sourceEventId }.Put64(packet, offset + 20);
+                new StatsBytes { U32 = coin.ordinal }.Put32(packet, offset + 28);
+                new StatsBytes { U16 = (ushort)coin.floor }.Put16(packet, offset + 32);
                 ushort remainCs = 0;
                 if (coin.personalOwnerSlot >= 0 && coin.personalLifespan > 0f)
                 {
@@ -2466,10 +2471,11 @@ namespace EtgMultiplayer
                     if (cs > 60000) cs = 60000;
                     remainCs = (ushort)cs;
                 }
-                Array.Copy(BitConverter.GetBytes(remainCs), 0, packet, offset + 34, 2);
+                new StatsBytes { U16 = remainCs }.Put16(packet, offset + 34);
                 offset += CoinBaselineCoinSize;
             }
-            return StampCoinPacket(packet, generation);
+            new StatsBytes { U64 = generation == 0 ? coinNamespace : generation }.Put64(packet, offset);
+            return packet;
         }
 
         private void SendIncomeBaseline(Peer peer, string reason)
@@ -3285,17 +3291,17 @@ namespace EtgMultiplayer
         private byte[] BuildCoinAnnounce(AnnouncedCoin announced, CurrencyPickup coin)
         {
             byte[] packet = new byte[CoinAnnouncePacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new StatsBytes { U32 = Magic }.Put32(packet, 0);
             packet[4] = MsgCoinAnnounce;
             packet[5] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(announced.token), 0, packet, 6, 4);
-            Array.Copy(BitConverter.GetBytes(announced.pickupObjectId), 0, packet, 10, 2);
-            Array.Copy(BitConverter.GetBytes((ushort)announced.amount), 0, packet, 12, 2);
+            new StatsBytes { U32 = announced.token }.Put32(packet, 6);
+            new StatsBytes { U16 = announced.pickupObjectId }.Put16(packet, 10);
+            new StatsBytes { U16 = (ushort)announced.amount }.Put16(packet, 12);
             Vector2 at = coin.transform.position;
-            Array.Copy(BitConverter.GetBytes(at.x), 0, packet, 14, 4);
-            Array.Copy(BitConverter.GetBytes(at.y), 0, packet, 18, 4);
-            Array.Copy(BitConverter.GetBytes(announced.sourceEventId), 0, packet, 22, 8);
-            Array.Copy(BitConverter.GetBytes(announced.ordinal), 0, packet, 30, 4);
+            new StatsBytes { Single = at.x }.Put32(packet, 14);
+            new StatsBytes { Single = at.y }.Put32(packet, 18);
+            new StatsBytes { U64 = announced.sourceEventId }.Put64(packet, 22);
+            new StatsBytes { U32 = announced.ordinal }.Put32(packet, 30);
             uint minUnadopted = minUnadoptedCoinToken;
             if (!IsValidCoinToken(minUnadopted))
             {
@@ -3306,7 +3312,7 @@ namespace EtgMultiplayer
                 minUnadopted = IsValidCoinToken(nextCoinAnnounceToken) ? nextCoinAnnounceToken : announced.token;
             if (minUnadopted != announced.token && !IsCoinTokenBefore(minUnadopted, announced.token))
                 minUnadopted = announced.token;
-            Array.Copy(BitConverter.GetBytes(minUnadopted), 0, packet, 34, 4);
+            new StatsBytes { U32 = minUnadopted }.Put32(packet, 34);
             return StampCoinPacket(packet);
         }
 
@@ -3352,19 +3358,19 @@ namespace EtgMultiplayer
         private byte[] BuildCoinLedger(IncomeCommit commit)
         {
             byte[] packet = new byte[CoinLedgerPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new StatsBytes { U32 = Magic }.Put32(packet, 0);
             packet[4] = MsgCoinLedger;
             packet[5] = ProtocolRevision;
             Array.Copy(commit.BranchId.ToByteArray(), 0, packet, 6, 16);
-            Array.Copy(BitConverter.GetBytes(commit.CommitSeq), 0, packet, 22, 8);
-            Array.Copy(BitConverter.GetBytes(commit.CumulativeEarned), 0, packet, 30, 8);
-            Array.Copy(BitConverter.GetBytes(commit.ContentHash), 0, packet, 38, 4);
-            Array.Copy(BitConverter.GetBytes(commit.CoinId), 0, packet, 42, 4);
-            Array.Copy(BitConverter.GetBytes((ushort)0), 0, packet, 46, 2);
+            new StatsBytes { U64 = commit.CommitSeq }.Put64(packet, 22);
+            new StatsBytes { U64 = unchecked((ulong)commit.CumulativeEarned) }.Put64(packet, 30);
+            new StatsBytes { U32 = commit.ContentHash }.Put32(packet, 38);
+            new StatsBytes { U32 = commit.CoinId }.Put32(packet, 42);
+            new StatsBytes { U16 = (ushort)0 }.Put16(packet, 46);
             packet[48] = commit.CollectorSlot;
-            Array.Copy(BitConverter.GetBytes(commit.SourceEventId), 0, packet, 49, 8);
-            Array.Copy(BitConverter.GetBytes(commit.Ordinal), 0, packet, 57, 4);
-            Array.Copy(BitConverter.GetBytes(commit.TerminalRevision), 0, packet, 61, 4);
+            new StatsBytes { U64 = commit.SourceEventId }.Put64(packet, 49);
+            new StatsBytes { U32 = commit.Ordinal }.Put32(packet, 57);
+            new StatsBytes { U32 = commit.TerminalRevision }.Put32(packet, 61);
             return StampCoinPacket(packet);
         }
 
@@ -3388,76 +3394,76 @@ namespace EtgMultiplayer
         private byte[] BuildCoinSpawn(WorldCoin coin)
         {
             byte[] packet = new byte[CoinSpawnPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new StatsBytes { U32 = Magic }.Put32(packet, 0);
             packet[4] = MsgCoinSpawn;
             packet[5] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(coin.coinId), 0, packet, 6, 4);
-            Array.Copy(BitConverter.GetBytes(coin.pickupObjectId), 0, packet, 10, 2);
-            Array.Copy(BitConverter.GetBytes((ushort)coin.amount), 0, packet, 12, 2);
+            new StatsBytes { U32 = coin.coinId }.Put32(packet, 6);
+            new StatsBytes { U16 = coin.pickupObjectId }.Put16(packet, 10);
+            new StatsBytes { U16 = (ushort)coin.amount }.Put16(packet, 12);
             Vector2 pose = CoinWirePose(coin);
-            Array.Copy(BitConverter.GetBytes(pose.x), 0, packet, 14, 4);
-            Array.Copy(BitConverter.GetBytes(pose.y), 0, packet, 18, 4);
-            Array.Copy(BitConverter.GetBytes(coin.revision), 0, packet, 22, 4);
-            Array.Copy(BitConverter.GetBytes(coin.sourceEventId), 0, packet, 26, 8);
-            Array.Copy(BitConverter.GetBytes(coin.ordinal), 0, packet, 34, 4);
+            new StatsBytes { Single = pose.x }.Put32(packet, 14);
+            new StatsBytes { Single = pose.y }.Put32(packet, 18);
+            new StatsBytes { U32 = coin.revision }.Put32(packet, 22);
+            new StatsBytes { U64 = coin.sourceEventId }.Put64(packet, 26);
+            new StatsBytes { U32 = coin.ordinal }.Put32(packet, 34);
             return StampCoinPacket(packet);
         }
 
         private byte[] BuildCoinClaim(uint coinId, uint claimId, Vector2 at)
         {
             byte[] packet = new byte[CoinClaimPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new StatsBytes { U32 = Magic }.Put32(packet, 0);
             packet[4] = MsgCoinClaim;
             packet[5] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(coinId), 0, packet, 6, 4);
-            Array.Copy(BitConverter.GetBytes(claimId), 0, packet, 10, 4);
-            Array.Copy(BitConverter.GetBytes(at.x), 0, packet, 14, 4);
-            Array.Copy(BitConverter.GetBytes(at.y), 0, packet, 18, 4);
+            new StatsBytes { U32 = coinId }.Put32(packet, 6);
+            new StatsBytes { U32 = claimId }.Put32(packet, 10);
+            new StatsBytes { Single = at.x }.Put32(packet, 14);
+            new StatsBytes { Single = at.y }.Put32(packet, 18);
             return StampCoinPacket(packet);
         }
 
         private byte[] BuildCoinGrant(IncomeCommit commit, int amount)
         {
             byte[] packet = new byte[CoinGrantPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new StatsBytes { U32 = Magic }.Put32(packet, 0);
             packet[4] = MsgCoinGrant;
             packet[5] = ProtocolRevision;
             Array.Copy(commit.BranchId.ToByteArray(), 0, packet, 6, 16);
-            Array.Copy(BitConverter.GetBytes(commit.CommitSeq), 0, packet, 22, 8);
-            Array.Copy(BitConverter.GetBytes(commit.CumulativeEarned), 0, packet, 30, 8);
-            Array.Copy(BitConverter.GetBytes(commit.CoinId), 0, packet, 38, 4);
-            Array.Copy(BitConverter.GetBytes(commit.ContentHash), 0, packet, 42, 4);
+            new StatsBytes { U64 = commit.CommitSeq }.Put64(packet, 22);
+            new StatsBytes { U64 = unchecked((ulong)commit.CumulativeEarned) }.Put64(packet, 30);
+            new StatsBytes { U32 = commit.CoinId }.Put32(packet, 38);
+            new StatsBytes { U32 = commit.ContentHash }.Put32(packet, 42);
             // The amount is display/diagnostic only: the receiver credits
             // `cumulativeEarned - appliedEarned`, never this number.
-            Array.Copy(BitConverter.GetBytes((ushort)Mathf.Clamp(amount, 0, 10000)), 0, packet, 46, 2);
+            new StatsBytes { U16 = (ushort)Mathf.Clamp(amount, 0, 10000) }.Put16(packet, 46);
             packet[48] = commit.CollectorSlot;
-            Array.Copy(BitConverter.GetBytes(commit.SourceEventId), 0, packet, 49, 8);
-            Array.Copy(BitConverter.GetBytes(commit.Ordinal), 0, packet, 57, 4);
-            Array.Copy(BitConverter.GetBytes(commit.TerminalRevision), 0, packet, 61, 4);
+            new StatsBytes { U64 = commit.SourceEventId }.Put64(packet, 49);
+            new StatsBytes { U32 = commit.Ordinal }.Put32(packet, 57);
+            new StatsBytes { U32 = commit.TerminalRevision }.Put32(packet, 61);
             return StampCoinPacket(packet);
         }
 
         private byte[] BuildCoinAdopt(uint token, uint coinId, uint revision)
         {
             byte[] packet = new byte[CoinAdoptPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new StatsBytes { U32 = Magic }.Put32(packet, 0);
             packet[4] = MsgCoinAdopt;
             packet[5] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(token), 0, packet, 6, 4);
-            Array.Copy(BitConverter.GetBytes(coinId), 0, packet, 10, 4);
-            Array.Copy(BitConverter.GetBytes(revision), 0, packet, 14, 4);
+            new StatsBytes { U32 = token }.Put32(packet, 6);
+            new StatsBytes { U32 = coinId }.Put32(packet, 10);
+            new StatsBytes { U32 = revision }.Put32(packet, 14);
             return StampCoinPacket(packet);
         }
 
         private byte[] BuildCoinRemove(uint coinId, uint revision, byte terminalState)
         {
             byte[] packet = new byte[CoinRemovePacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new StatsBytes { U32 = Magic }.Put32(packet, 0);
             packet[4] = MsgCoinRemove;
             packet[5] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(coinId), 0, packet, 6, 4);
+            new StatsBytes { U32 = coinId }.Put32(packet, 6);
             packet[10] = terminalState;
-            Array.Copy(BitConverter.GetBytes(revision), 0, packet, 11, 4);
+            new StatsBytes { U32 = revision }.Put32(packet, 11);
             return StampCoinPacket(packet);
         }
 
@@ -3664,9 +3670,7 @@ namespace EtgMultiplayer
             // The baseline is asked for until it is installed: a grant that
             // arrives before it is held, and holding forever would be a silent
             // stall.
-            if (IsClient && !incomeBaselineInstalled && mySlot > 0
-                && now >= coinBaselineRequestAt)
-                RequestIncomeBaseline("retry");
+            TickCoinBaselineRecovery(now);
 
             if (hosting && hostDeferredPersonalCurrency > 0)
             {
@@ -4099,7 +4103,12 @@ namespace EtgMultiplayer
                 foreach (CoinFlight flight in coinFlights) RetireCoinView(flight.coin);
                 coinFlights.Clear();
             }
-            else WorldCoinReset();
+            else
+            {
+                WorldCoinReset();
+                pendingCoinSnapshot = null;
+                coinBaselineRequestAt = 0f;
+            }
             coinRemoveResends.Clear();
             coinBaselineDeliveries.Clear();
             clientClaims.Clear();

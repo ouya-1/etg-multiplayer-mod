@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using Dungeonator;
 using HarmonyLib;
@@ -71,48 +72,71 @@ namespace EtgMultiplayer
             internal float CenterY;
         }
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [FieldOffset(0)] internal uint UInt32;
+            [FieldOffset(0)] internal int Int32;
+            [FieldOffset(0)] internal ushort UInt16;
+            [FieldOffset(0)] internal float Single;
+            [FieldOffset(0)] internal byte B0;
+            [FieldOffset(1)] internal byte B1;
+            [FieldOffset(2)] internal byte B2;
+            [FieldOffset(3)] internal byte B3;
+
+            internal void Write4(byte[] packet, int offset)
+            {
+                packet[offset] = B0;
+                packet[offset + 1] = B1;
+                packet[offset + 2] = B2;
+                packet[offset + 3] = B3;
+            }
+        }
+
         internal static byte[] Build(uint magic, byte revision, Event value)
         {
             byte[] goop = Encoding.UTF8.GetBytes(value.Source.FireGoop ?? string.Empty);
             byte[] packet = new byte[Size + goop.Length];
-            Array.Copy(BitConverter.GetBytes(magic), packet, 4);
+            new NativeBytes { UInt32 = magic }.Write4(packet, 0);
             packet[4] = Message;
             packet[5] = value.OwnerSlot;
             packet[6] = value.Kind;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(value.Room), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(value.Generation), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(value.ShotId), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(value.Damage), 0, packet, 20, 4);
+            new NativeBytes { Int32 = value.Room }.Write4(packet, 8);
+            new NativeBytes { UInt32 = value.Generation }.Write4(packet, 12);
+            new NativeBytes { UInt32 = value.ShotId }.Write4(packet, 16);
+            new NativeBytes { Single = value.Damage }.Write4(packet, 20);
             packet[24] = value.VictimSlot;
             packet[25] = value.Flags;
             packet[26] = value.DamageTypes;
-            Array.Copy(BitConverter.GetBytes(value.HitIndex), 0, packet, 27, 4);
+            new NativeBytes { UInt32 = value.HitIndex }.Write4(packet, 27);
             packet[31] = value.Source.Effects;
-            Array.Copy(BitConverter.GetBytes(value.Source.Template), 0, packet, 32, 2);
+            NativeBytes template = new NativeBytes { UInt16 = value.Source.Template };
+            packet[32] = template.B0;
+            packet[33] = template.B1;
             packet[34] = value.Source.Module;
             packet[35] = value.Source.Variant;
             packet[36] = value.Source.Kind;
             packet[37] = value.Source.FireSource;
             packet[38] = value.Source.Flip;
             packet[39] = (byte)goop.Length;
-            Array.Copy(BitConverter.GetBytes(value.Source.Force), 0, packet, 40, 4);
-            Array.Copy(BitConverter.GetBytes(value.Source.VelocityX), 0, packet, 44, 4);
-            Array.Copy(BitConverter.GetBytes(value.Source.VelocityY), 0, packet, 48, 4);
-            Array.Copy(BitConverter.GetBytes(value.Source.KnockbackX), 0, packet, 52, 4);
-            Array.Copy(BitConverter.GetBytes(value.Source.KnockbackY), 0, packet, 56, 4);
-            Array.Copy(BitConverter.GetBytes(value.Source.Angle), 0, packet, 60, 4);
-            Array.Copy(BitConverter.GetBytes(value.Source.SpeedChance), 0, packet, 64, 4);
-            Array.Copy(BitConverter.GetBytes(value.Source.FireChance), 0, packet, 68, 4);
-            Array.Copy(BitConverter.GetBytes(value.ContactX), 0, packet, 72, 4);
-            Array.Copy(BitConverter.GetBytes(value.ContactY), 0, packet, 76, 4);
-            Array.Copy(BitConverter.GetBytes(value.ShotX), 0, packet, 80, 4);
-            Array.Copy(BitConverter.GetBytes(value.ShotY), 0, packet, 84, 4);
-            Array.Copy(BitConverter.GetBytes(value.ShotZ), 0, packet, 88, 4);
-            Array.Copy(BitConverter.GetBytes(value.Source.MotionX), 0, packet, 92, 4);
-            Array.Copy(BitConverter.GetBytes(value.Source.MotionY), 0, packet, 96, 4);
-            Array.Copy(BitConverter.GetBytes(value.CenterX), 0, packet, 100, 4);
-            Array.Copy(BitConverter.GetBytes(value.CenterY), 0, packet, 104, 4);
+            new NativeBytes { Single = value.Source.Force }.Write4(packet, 40);
+            new NativeBytes { Single = value.Source.VelocityX }.Write4(packet, 44);
+            new NativeBytes { Single = value.Source.VelocityY }.Write4(packet, 48);
+            new NativeBytes { Single = value.Source.KnockbackX }.Write4(packet, 52);
+            new NativeBytes { Single = value.Source.KnockbackY }.Write4(packet, 56);
+            new NativeBytes { Single = value.Source.Angle }.Write4(packet, 60);
+            new NativeBytes { Single = value.Source.SpeedChance }.Write4(packet, 64);
+            new NativeBytes { Single = value.Source.FireChance }.Write4(packet, 68);
+            new NativeBytes { Single = value.ContactX }.Write4(packet, 72);
+            new NativeBytes { Single = value.ContactY }.Write4(packet, 76);
+            new NativeBytes { Single = value.ShotX }.Write4(packet, 80);
+            new NativeBytes { Single = value.ShotY }.Write4(packet, 84);
+            new NativeBytes { Single = value.ShotZ }.Write4(packet, 88);
+            new NativeBytes { Single = value.Source.MotionX }.Write4(packet, 92);
+            new NativeBytes { Single = value.Source.MotionY }.Write4(packet, 96);
+            new NativeBytes { Single = value.CenterX }.Write4(packet, 100);
+            new NativeBytes { Single = value.CenterY }.Write4(packet, 104);
             Array.Copy(goop, 0, packet, Size, goop.Length);
             return packet;
         }

@@ -34,6 +34,10 @@ $members = [ordered]@{
     EtgMultiplayerCoinBaselineTransfer = @('CoinBaselineDelivery','coinBaselineDeliveries','coinBaselineReceiver','coinBaselineSequence','ResetCoinBaselineTransfers','coinSnapshotApplying','coinSnapshotRevisionBoundary')
 }
 
+if ((Read-Product 'EtgMultiplayerCurrency').Contains('new StatsBytes')) {
+    $members['EtgMultiplayerCombat'] = @('StatsBytes')
+}
+
 $extracted = foreach ($file in $members.Keys) {
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Product $file)).GetRoot()
     $plugin = $root.Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }

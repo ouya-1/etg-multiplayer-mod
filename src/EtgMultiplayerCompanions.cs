@@ -254,45 +254,71 @@ namespace EtgMultiplayer
             return false;
         }
 
+        // 主线程暂存，只借用组件到本次查找结束。比对时必须同时保留实例与模板的顺序。
+        private readonly List<OrbitalSynergyProcessor> companionLiveProcessors = new List<OrbitalSynergyProcessor>();
+        private readonly List<OrbitalSynergyProcessor> companionTemplateProcessors = new List<OrbitalSynergyProcessor>();
+        private readonly Dictionary<int, string> companionProcessorVariants = new Dictionary<int, string>();
+
+        private string CompanionProcessorVariant(int index)
+        {
+            string label;
+            if (!companionProcessorVariants.TryGetValue(index, out label))
+            {
+                label = CompanionVariantProcessorPrefix + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                companionProcessorVariants.Add(index, label);
+            }
+            return label;
+        }
+
         // 命中的是**哪一个** `OrbitalSynergyProcessor`：同一件物品可以挂多个、各带不同 `OrbitalPrefab`
         // （`decompiled/OrbitalSynergyProcessor.cs:11`）。只回物品 id 的话接收端只能"挑第一个非空的"
         // 来还原 —— 多 processor 时那一具真实可见的环绕体会被重建成**另一个预制体**，也就是把
-        // 错误实例同步了出去。索引取自 `GetComponents<OrbitalSynergyProcessor>()` 的顺序，与接收端
+        // 错误实例同步了出去。索引取自 `GetComponents(list)` 的顺序，与接收端
         // 读数据库模板时的顺序同源（持有端实例是模板的克隆，组件顺序随预制体）⇒ 两端指同一个槽。
-        private static bool TryResolveProcessorOwner(PickupObject owner, GameObject go, out int itemId,
+        private bool TryResolveProcessorOwner(PickupObject owner, GameObject go, out int itemId,
             out string variant)
         {
             itemId = 0;
             variant = "";
             if (owner == null || owner.PickupObjectId <= 0 || companionOrbitalProcessorField == null) return false;
-            OrbitalSynergyProcessor[] processors = owner.GetComponents<OrbitalSynergyProcessor>();
-            if (processors == null) return false;
-            for (int i = 0; i < processors.Length; i++)
+            List<OrbitalSynergyProcessor> processors = companionLiveProcessors;
+            try
             {
-                OrbitalSynergyProcessor processor = processors[i];
-                if (processor == null) continue;
-                if (companionOrbitalProcessorField.GetValue(processor) as GameObject != go) continue;
-                // 命中槽自己必须有 `OrbitalPrefab`：原生 `CreateOrbital` 在它为 null 时改走
-                // `OrbitalFollowerPrefab`（`decompiled/OrbitalSynergyProcessor.cs:39-48`），
-                // 那条链产出的是 `PlayerOrbitalFollower`，不进 `player.orbitals`。真在这里
-                // 命中一个没有 `OrbitalPrefab` 的槽，说明命中的不是同一个对象 —— 拒绝，不猜。
-                if (processor.OrbitalPrefab == null) return false;
-                int id = owner.PickupObjectId;
-                // 先把 id 落进 `out`：调用方靠它区分"认不出创建者"（itemId == 0）与"认得出、
-                // 但身份不可上线"（itemId != 0）。两种拒绝的排查方向完全不同，不能混成一个数。
-                itemId = id;
-                // 同源证明：**持有端实例**的 processor 槽必须与**数据库模板**逐槽一致。
-                // 本函数给出的索引是**实例**上的顺序位，接收端却是拿模板去数的；运行时增删、
-                // 重排、换 prefab 会让两端的"第 i 个"指向不同创建点，那时这个索引是个**假身份**。
-                // 证明不了就拒绝上线，不画错。
-                if (!CompanionProcessorSlotsMatch(processors, id)) return false;
-                string extended = CompanionVariantProcessorPrefix + i;
-                if (extended.Length > CompanionsWire.OrbitalVariantMax) return false;
-                if (!CompanionDecideVariant(processor.OrbitalPrefab.gameObject,
-                        CompanionLegacyTemplatePrefab(id, CompanionKindOrbital), extended, out variant)) return false;
-                return true;
+                owner.GetComponents(processors);
+                for (int i = 0; i < processors.Count; i++)
+                {
+                    OrbitalSynergyProcessor processor = processors[i];
+                    if (processor == null) continue;
+                    if (companionOrbitalProcessorField.GetValue(processor) as GameObject != go) continue;
+                    // 命中槽自己必须有 `OrbitalPrefab`：原生 `CreateOrbital` 在它为 null 时改走
+                    // `OrbitalFollowerPrefab`（`decompiled/OrbitalSynergyProcessor.cs:39-48`），
+                    // 那条链产出的是 `PlayerOrbitalFollower`，不进 `player.orbitals`。真在这里
+                    // 命中一个没有 `OrbitalPrefab` 的槽，说明命中的不是同一个对象 —— 拒绝，不猜。
+                    if (processor.OrbitalPrefab == null) return false;
+                    int id = owner.PickupObjectId;
+                    // 先把 id 落进 `out`：调用方靠它区分"认不出创建者"（itemId == 0）与"认得出、
+                    // 但身份不可上线"（itemId != 0）。两种拒绝的排查方向完全不同，不能混成一个数。
+                    itemId = id;
+                    // 同源证明：**持有端实例**的 processor 槽必须与**数据库模板**逐槽一致。
+                    // 本函数给出的索引是**实例**上的顺序位，接收端却是拿模板去数的；运行时增删、
+                    // 重排、换 prefab 会让两端的"第 i 个"指向不同创建点，那时这个索引是个**假身份**。
+                    // 证明不了就拒绝上线，不画错。
+                    PickupObject template = CompanionOrbitalTemplate(id);
+                    if (template == null) return false;
+                    template.GetComponents(companionTemplateProcessors);
+                    if (!CompanionProcessorSlotsMatch(processors, companionTemplateProcessors)) return false;
+                    string extended = CompanionProcessorVariant(i);
+                    if (extended.Length > CompanionsWire.OrbitalVariantMax) return false;
+                    GameObject legacy = CompanionLegacyTemplatePrefab(template, CompanionKindOrbital, companionTemplateProcessors);
+                    return CompanionDecideVariant(processor.OrbitalPrefab.gameObject, legacy, extended, out variant);
+                }
+                return false;
             }
-            return false;
+            finally
+            {
+                processors.Clear();
+                companionTemplateProcessors.Clear();
+            }
         }
 
         // ── 身份能否上线：**唯一一处**打包决策 ────────────────────────────
@@ -319,30 +345,37 @@ namespace EtgMultiplayer
             return true;
         }
 
-        // 接收端在**旧 4 字节定义**（variant == ""）下走的那条路，在本机的数据库模板上复算一遍。
-        // 必须与 `TryResolveCompanionPrefab` 的 `variant.Length == 0` 分支逐字对应：
-        // 模板是 `PlayerOrbitalItem` 就用它自己的预制体，否则取**第一个非空** `OrbitalPrefab`
-        // （`CompanionProcessorPrefab(itemId, -1)`）。发送端复算不出同一具，就没有资格只发物品 id。
-        private static GameObject CompanionLegacyTemplatePrefab(int itemId, byte kind)
+        private static PickupObject CompanionOrbitalTemplate(int itemId)
         {
             if (itemId <= 0) return null;
-            PlayerOrbitalItem item = null;
-            try { item = PickupObjectDatabase.GetById(itemId) as PlayerOrbitalItem; } catch (Exception) { }
+            try { return PickupObjectDatabase.GetById(itemId) as PickupObject; }
+            catch (Exception) { return null; }
+        }
+
+        private GameObject CompanionLegacyTemplatePrefab(int itemId, byte kind)
+        {
+            return CompanionLegacyTemplatePrefab(CompanionOrbitalTemplate(itemId), kind, null);
+        }
+
+        // 旧格式：物品本体优先，即使本体没有预制体也不回落。否则按模板顺序取第一个非空槽。
+        // 持有端已逐槽验证时，直接用刚才的模板列表，避免重复查库/读组件。
+        private GameObject CompanionLegacyTemplatePrefab(PickupObject template, byte kind,
+            List<OrbitalSynergyProcessor> verifiedSlots)
+        {
+            PlayerOrbitalItem item = template as PlayerOrbitalItem;
             if (item != null) return CompanionItemPrefab(item, kind);
-            return CompanionProcessorPrefab(itemId, -1);
+            if (verifiedSlots != null) return CompanionProcessorSlotPrefab(verifiedSlots, -1);
+            return CompanionProcessorPrefab(template, -1);
         }
 
         // 持有端实例与数据库模板的 processor 槽**同源证明**：数量一致，且逐槽两个 prefab
         // 引用都相等。克隆自同一预制体时这些引用指向同一批资源对象；运行时增删/重排/换
         // prefab 会让它不成立 —— 那时索引不构成精确身份，必须拒绝而不是画错。
-        private static bool CompanionProcessorSlotsMatch(OrbitalSynergyProcessor[] instanceProcessors, int itemId)
+        private static bool CompanionProcessorSlotsMatch(List<OrbitalSynergyProcessor> instanceProcessors,
+            List<OrbitalSynergyProcessor> templateProcessors)
         {
-            PickupObject template = null;
-            try { template = PickupObjectDatabase.GetById(itemId) as PickupObject; } catch (Exception) { }
-            if (template == null) return false;
-            OrbitalSynergyProcessor[] templateProcessors = template.GetComponents<OrbitalSynergyProcessor>();
-            if (templateProcessors == null || templateProcessors.Length != instanceProcessors.Length) return false;
-            for (int i = 0; i < instanceProcessors.Length; i++)
+            if (templateProcessors.Count != instanceProcessors.Count) return false;
+            for (int i = 0; i < instanceProcessors.Count; i++)
             {
                 OrbitalSynergyProcessor a = instanceProcessors[i];
                 OrbitalSynergyProcessor b = templateProcessors[i];
@@ -362,7 +395,7 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<int, CompanionCursor> companionCursors = new Dictionary<int, CompanionCursor>();
 
-        // 一拍全量表的节拍。条目≤20，稳态每条18字节，定义补发按包预算拆分；
+        // 一拍全量表的节拍。条目上限见 MaxRecords，按兼容条数和字节预算拆分；
         // 变化（新增/消失）时立即补发，所以"拿到同伴"是当拍可见的。
         private const float CompanionStateInterval = 0.12f;
         // 身份定义在条目出现后的这段时间里随每一拍重发（丢掉一拍不至于让对端永远认不出它）。
@@ -385,9 +418,40 @@ namespace EtgMultiplayer
         // ── 持有端（本机玩家）的状态 ────────────────────────────────────────
         private sealed class LocalCompanion
         {
+            // Compatibility 400 still admits peers that reject entire 0x9E/0x9F pages
+            // above 20. Keep the sender interoperable until admission excludes those builds.
+            public const int CompatiblePageRecords = 20;
+
+            // Unity sender scratch: two lazy slots per exact size, plus the last completed
+            // page so consecutive captures stay distinct. Never cache an in-flight page.
+            [ThreadStatic] private static byte[][] statePages;
+            [ThreadStatic] private static byte[] lastPage;
+
+            public static byte[] RentStatePage(int size)
+            {
+                if (statePages == null) statePages = new byte[(CompanionsWire.MaxStateBytes + 1) * 2][];
+                int slot = size * 2;
+                byte[] page = statePages[slot];
+                statePages[slot] = statePages[slot + 1];
+                statePages[slot + 1] = null;
+                return page ?? new byte[size];
+            }
+
+            public static void ReturnStatePage(byte[] page)
+            {
+                if (lastPage != null)
+                {
+                    int slot = lastPage.Length * 2;
+                    if (statePages[slot] != null) slot++;
+                    statePages[slot] = lastPage;
+                }
+                lastPage = page;
+            }
+
             public uint key;
             public byte kind;
-            public UnityEngine.Object target;   // AIActor 或 PlayerOrbital
+            public UnityEngine.Object target;
+            public int knifeSlot = -1;   // AIActor 或 PlayerOrbital
             public string guid = "";
             public int itemId;
             public long stamp;
@@ -424,6 +488,7 @@ namespace EtgMultiplayer
         private uint nextCompanionKey;
         private uint companionSequence;
         private float companionStateTimer;
+        private bool companionEmptyFollowup;
         private float companionNextDefinitionAt;
         private float companionDiagnosticTimer;
         private int companionFloor = -1;
@@ -470,6 +535,7 @@ namespace EtgMultiplayer
             public bool flip;
             public bool luteBuff;
             public GameObject luteVfx;
+            public Material knifeMaterial;
             public Vector2 orbitalCenterOffset;
             public bool visible = true;
             public float lastStateAt;
@@ -673,6 +739,7 @@ namespace EtgMultiplayer
             // kind=4：悬浮召唤枪。实例不在 orbitals 里（OVERHEAD）也没有可读创建者，
             // 身份来自创建入口登记表；兜底扫描只补漏钩子的实例。
             RefreshCompanionHoverRegistrations(player, stamp);
+            RefreshKnifeShields(player, stamp);
 
             // 这一拍没被标到的条目 = 在持有端已经不存在（死亡/丢弃/换同伴/换层重建）。
             for (int i = companionLocalLive.Count - 1; i >= 0; i--)
@@ -688,8 +755,52 @@ namespace EtgMultiplayer
                 companionStateTimer = 0f;   // 变化当拍就发，不等节拍
         }
 
-        private void MarkLocalCompanion(UnityEngine.Object target, byte kind, string guid, int itemId, long stamp,
-            byte hoverCreatorKind = CompanionsWire.HoverCreatorKindWeapon, byte hoverCreatorIndex = 0)
+        // Item 65 uses an ordinary orbital definition. k + light/flip bits +
+        // a prefab atlas selector (0 = prefab sprite, n = default clip frame n-1).
+        // Clip/frame are the low/high bytes of the currently displayed sprite ID.
+        private const int KnifeShieldPickup = 65;
+
+        private void RefreshKnifeShields(PlayerController player, long stamp)
+        {
+            PruneKnifeShields(null);
+            foreach (OwnedKnifeShield shield in knifeShields)
+            {
+                if (shield.owner != player) continue;
+                for (int slot = 0; slot < shield.blades.Length; ++slot)
+                {
+                    SpeculativeRigidbody body = shield.blades[slot];
+                    if (body == null || body.sprite == null) continue;
+                    tk2dBaseSprite sprite = body.sprite;
+                    if (sprite.Collection == null || sprite.spriteId < 0 || sprite.spriteId > 65535) continue;
+                    int atlas = 0;
+                    if (sprite.Collection != shield.collection)
+                    {
+                        if (shield.clip == null || shield.clip.frames == null) continue;
+                        tk2dSpriteAnimationFrame[] frames = shield.clip.frames;
+                        for (int f = 0; f < frames.Length && f < 94; ++f)
+                            if (frames[f] != null && frames[f].spriteCollection == sprite.Collection)
+                            { atlas = f + 1; break; }
+                        if (atlas == 0) continue;
+                    }
+                    LocalCompanion entry = MarkLocalCompanion(shield.effect, CompanionKindOrbital,
+                        "k00", KnifeShieldPickup, stamp, knifeSlot: slot);
+                    if (entry == null || entry.definitionUnresolved) continue;
+                    entry.definition[5] = (byte)('0' + (shield.light ? 1 : 0) + (sprite.FlipY ? 2 : 0));
+                    entry.definition[6] = (byte)(32 + atlas);
+                    entry.position = sprite.transform.position;
+                    entry.clip = (byte)(sprite.spriteId & 255);
+                    entry.frame = (byte)(sprite.spriteId >> 8);
+                    entry.angle = CompanionsWire.AngleToByte(sprite.transform.eulerAngles.z);
+                    entry.flags = 0;
+                    if (sprite.FlipX) entry.flags |= CompanionsWire.FlagFlip;
+                    if (sprite.renderer != null && sprite.renderer.enabled && sprite.gameObject.activeInHierarchy)
+                        entry.flags |= CompanionsWire.FlagVisible;
+                }
+            }
+        }
+
+        private LocalCompanion MarkLocalCompanion(UnityEngine.Object target, byte kind, string guid, int itemId, long stamp,
+            byte hoverCreatorKind = CompanionsWire.HoverCreatorKindWeapon, byte hoverCreatorIndex = 0, int knifeSlot = -1)
         {
             for (int i = 0; i < companionLocalLive.Count; i++)
             {
@@ -702,14 +813,15 @@ namespace EtgMultiplayer
                 // 目标枪 id 已由 itemId 参与比较；创建点不同 ⇒ 不是同一具，交给本轮末尾的 retire 处理。
                 if (kind == CompanionKindHover && (existing.hoverCreatorKind != hoverCreatorKind
                     || existing.hoverCreatorIndex != hoverCreatorIndex)) continue;
+                if (existing.knifeSlot != knifeSlot) continue;
                 existing.stamp = stamp;
-                ReadLocalCompanionState(existing, kind);
-                return;
+                if (knifeSlot < 0) ReadLocalCompanionState(existing, kind);
+                return existing;
             }
             if (companionLocalLive.Count >= CompanionsWire.MaxRecords)
             {
                 companionEntryOverflow++;
-                return;
+                return null;
             }
             LocalCompanion entry;
             if (companionLocalPool.Count > 0)
@@ -722,6 +834,7 @@ namespace EtgMultiplayer
             entry.key = AllocateCompanionKey();
             entry.kind = kind;
             entry.target = target;
+            entry.knifeSlot = knifeSlot;
             entry.guid = guid != null ? guid : "";
             entry.itemId = itemId;
             // kind=4：itemId 就是目标枪 id；创建点由登记表给，PrepareCompanionDefinition 依赖它。
@@ -735,10 +848,11 @@ namespace EtgMultiplayer
             entry.angle = 0;
             entry.flags = CompanionsWire.FlagVisible;
             PrepareCompanionDefinition(entry);
-            ReadLocalCompanionState(entry, kind);
+            if (knifeSlot < 0) ReadLocalCompanionState(entry, kind);
             companionLastEvent = "spawn owner=" + CompanionOwnerSlot() + " key=" + entry.key
                 + " kind=" + CompanionKindName(kind) + " id=" + CompanionIdentity(entry);
             LogCompanionEntry(entry, true);
+            return entry;
         }
 
         private uint AllocateCompanionKey()
@@ -875,6 +989,8 @@ namespace EtgMultiplayer
 
         private void ReleaseLocalCompanions(string reason)
         {
+            companionSnapshotCount = -1;
+            companionNextDefinitionAt = 0f;
             if (companionLocalLive.Count == 0) return;
             for (int i = 0; i < companionLocalLive.Count; i++)
             {
@@ -1098,6 +1214,7 @@ namespace EtgMultiplayer
 
         private void ClearCompanionHoverRegistrations()
         {
+            knifeShields.Clear();
             companionHovers.Clear();
             companionHoverScanAt = 0f;
         }
@@ -1226,16 +1343,20 @@ namespace EtgMultiplayer
         // ═══════════════════════════════════════════════════════════════════
         private void SendCompanionChannel(float dt, bool localReady)
         {
-            if (companionRemovedKeys.Count > 0)
+            if (!localReady)
             {
-                if (localReady) SendCompanionEnds();
                 companionRemovedKeys.Clear();
+                return;
             }
-            if (!localReady) return;
+            bool removing = companionRemovedKeys.Count != 0;
             companionStateTimer -= dt;
-            if (companionStateTimer > 0f) return;
+            if (companionStateTimer > 0f && !removing) return;
             companionStateTimer = CompanionStateInterval;
+            bool endingLast = removing && !companionLocalLive.Exists(entry => !entry.definitionUnresolved);
+            if (removing && !endingLast) SendCompanionEnds();
             SendCompanionState();
+            if (endingLast) SendCompanionEnds();
+            companionRemovedKeys.Clear();
         }
 
         // 身份定义的字节：kind=2 是 LE int32 物品 id；kind=1 是 ASCII guid（截到 `ActorGuidMax`）。
@@ -1317,11 +1438,121 @@ namespace EtgMultiplayer
             return true;
         }
 
+        // Three normal ticks (0.36s); leave headroom for float timestamp rounding.
+        private const float CompanionStationaryIntervalSeconds = 0.35f;
+        private float companionLastSentAt;
+        private int companionSnapshotCount = -1;
+        private int companionSnapshotOwner;
+        private uint companionSnapshotFloor;
+        private uint companionSnapshotBinding;
+        private readonly LocalCompanion[] companionSnapshot = CreateCompanionSnapshot();
+
+        private static LocalCompanion[] CreateCompanionSnapshot()
+        {
+            int capacity = Math.Max(CompanionsWire.ActorGuidMax,
+                Math.Max(4 + CompanionsWire.OrbitalVariantMax, CompanionsWire.HoverPoseLength));
+            LocalCompanion[] entries = new LocalCompanion[CompanionsWire.MaxRecords];
+            for (int i = 0; i < entries.Length; i++)
+                entries[i] = new LocalCompanion { definition = new byte[capacity] };
+            return entries;
+        }
+
+        private bool CanSkipCompanionState(float sampledAt, int owner, uint floor, uint binding)
+        {
+            if (companionRemovedKeys.Count != 0 || companionSnapshotCount != companionPublishable.Count
+                || companionSnapshotCount < 0 || companionSnapshotCount > companionSnapshot.Length
+                || companionSnapshotOwner != owner || companionSnapshotFloor != floor
+                || companionSnapshotBinding != binding
+                || float.IsNaN(sampledAt) || float.IsNaN(companionLastSentAt)
+                || !(sampledAt >= companionLastSentAt)
+                || !(sampledAt - companionLastSentAt < CompanionStationaryIntervalSeconds)) return false;
+            for (int i = 0; i < companionSnapshotCount; i++)
+            {
+                LocalCompanion entry = companionPublishable[i];
+                LocalCompanion prior = companionSnapshot[i];
+                if (sampledAt - entry.spawnedAt < CompanionDefinitionResendSeconds
+                    || entry.key != prior.key
+                    || entry.kind != prior.kind
+                    || entry.guid != prior.guid
+                    || entry.itemId != prior.itemId
+                    || entry.clip != prior.clip
+                    || entry.frame != prior.frame
+                    || entry.angle != prior.angle
+                    || entry.flags != prior.flags
+                    || entry.position.x != prior.position.x
+                    || entry.position.y != prior.position.y
+                    || entry.hoverTargetGunId != prior.hoverTargetGunId
+                    || entry.hoverSpriteId != prior.hoverSpriteId
+                    || entry.hoverAim != prior.hoverAim
+                    || entry.hoverRelX != prior.hoverRelX
+                    || entry.hoverRelY != prior.hoverRelY
+                    || entry.hoverFlipY != prior.hoverFlipY
+                    || entry.hoverVisible != prior.hoverVisible
+                    || entry.hoverCreatorIndex != prior.hoverCreatorIndex
+                    || entry.hoverCreatorKind != prior.hoverCreatorKind
+                    || entry.definitionLength != prior.definitionLength) return false;
+                if (entry.definitionLength > 0 && (entry.definition == null || entry.definitionLength > prior.definition.Length))
+                    return false;
+                for (int j = 0; j < entry.definitionLength; j++)
+                    if (entry.definition[j] != prior.definition[j]) return false;
+            }
+            return true;
+        }
+
+        private void RememberCompanionState(float sampledAt, int owner, uint floor, uint binding)
+        {
+            int count = companionPublishable.Count;
+            if (count > companionSnapshot.Length || float.IsNaN(sampledAt))
+            {
+                companionSnapshotCount = -1;
+                return;
+            }
+            companionSnapshotCount = count;
+            companionSnapshotOwner = owner;
+            companionSnapshotFloor = floor;
+            companionSnapshotBinding = binding;
+            companionLastSentAt = sampledAt;
+            for (int i = 0; i < count; i++)
+            {
+                LocalCompanion entry = companionPublishable[i];
+                LocalCompanion prior = companionSnapshot[i];
+                prior.key = entry.key;
+                prior.kind = entry.kind;
+                prior.guid = entry.guid;
+                prior.itemId = entry.itemId;
+                prior.clip = entry.clip;
+                prior.frame = entry.frame;
+                prior.angle = entry.angle;
+                prior.flags = entry.flags;
+                prior.position.x = entry.position.x;
+                prior.position.y = entry.position.y;
+                prior.hoverTargetGunId = entry.hoverTargetGunId;
+                prior.hoverSpriteId = entry.hoverSpriteId;
+                prior.hoverAim = entry.hoverAim;
+                prior.hoverRelX = entry.hoverRelX;
+                prior.hoverRelY = entry.hoverRelY;
+                prior.hoverFlipY = entry.hoverFlipY;
+                prior.hoverVisible = entry.hoverVisible;
+                prior.hoverCreatorIndex = entry.hoverCreatorIndex;
+                prior.hoverCreatorKind = entry.hoverCreatorKind;
+                prior.definitionLength = entry.definitionLength;
+                // Hover pose bytes are rewritten in place, not immutable identity data.
+                if (entry.definitionLength > 0 && entry.definition != null && entry.definitionLength <= prior.definition.Length)
+                    Array.Copy(entry.definition, prior.definition, entry.definitionLength);
+                else if (entry.definitionLength > 0)
+                {
+                    companionSnapshotCount = -1;
+                    return;
+                }
+            }
+        }
+
         private void SendCompanionState()
         {
             // 只发**身份可上线**的条目。不可上线的条目（`definitionUnresolved`）在这条链上
             // 唯一正确的处置就是不发：退回旧形式 = 让对端去猜一个预制体，扩展开关没开 = 让
             // 旧端整包丢状态。两者都比"这一具暂时不可见"更坏，且后者还会连累同包的其他同伴。
+            bool wasEmpty = companionPublishable.Count == 0;
             companionPublishable.Clear();
             for (int i = 0; i < companionLocalLive.Count; i++)
             {
@@ -1330,41 +1561,49 @@ namespace EtgMultiplayer
                 if (companionPublishable.Count >= CompanionsWire.MaxRecords) { companionEntryOverflow++; break; }
                 companionPublishable.Add(candidate);
             }
+            bool empty = companionPublishable.Count == 0;
+            if (wasEmpty && empty && !companionEmptyFollowup) return;
+            companionEmptyFollowup = !wasEmpty && empty && companionRemovedKeys.Count == 0;
             float sampledAt = Time.unscaledTime;
             uint sourceTick = unchecked((uint)Environment.TickCount);
-            bool refreshDefinitions = sampledAt >= companionNextDefinitionAt;
+            bool refreshDefinitions = wasEmpty || sampledAt >= companionNextDefinitionAt;
+            int owner = IsClient ? mySlot : 0;
+            uint floor = unchecked((uint)(IsClient ? myFloor : hostFloorCounter));
+            uint binding = LocalOriginBinding();
+            if (!empty && !refreshDefinitions && CanSkipCompanionState(sampledAt, owner, floor, binding)) return;
             int first = 0;
             do
             {
                 int end = first;
                 int size = CompanionsWire.StateHeader;
-                while (end < companionPublishable.Count)
+                while (end < companionPublishable.Count && end - first < LocalCompanion.CompatiblePageRecords)
                 {
                     LocalCompanion entry = companionPublishable[end];
                     bool wantDefinition = entry.definitionLength > 0
-                        && (entry.kind == CompanionKindHover || refreshDefinitions
+                        && (entry.kind == CompanionKindHover || entry.knifeSlot >= 0 || refreshDefinitions
                             || sampledAt - entry.spawnedAt < CompanionDefinitionResendSeconds);
                     int recordSize = CompanionsWire.RecordHeaderSize + (wantDefinition ? entry.definitionLength : 0);
                     if (size + recordSize > CompanionsWire.MaxStateBytes) break;
                     size += recordSize;
                     end++;
                 }
-                byte[] packet = new byte[size];
+                byte[] packet = LocalCompanion.RentStatePage(size);
+                packet[20] = packet[21] = 0; // Reserved; no longer zeroed by allocation.
                 ProjectileWire.WriteUInt32(packet, 0, Magic);
                 packet[4] = MsgCompanionState;
                 packet[5] = IsClient ? mySlot : (byte)0;
                 packet[6] = (byte)(end - first);
                 packet[7] = ProtocolRevision;
                 ProjectileWire.WriteUInt32(packet, 8, ++companionSequence);
-                ProjectileWire.WriteUInt32(packet, 12, unchecked((uint)(IsClient ? myFloor : hostFloorCounter)));
-                ProjectileWire.WriteUInt32(packet, 16, LocalOriginBinding());
+                ProjectileWire.WriteUInt32(packet, 12, floor);
+                ProjectileWire.WriteUInt32(packet, 16, binding);
                 ProjectileWire.WriteUInt32(packet, 22, sourceTick);
                 int at = CompanionsWire.StateHeader;
                 for (int index = first; index < end; index++)
                 {
                     LocalCompanion entry = companionPublishable[index];
                     bool wantDefinition = entry.definitionLength > 0
-                        && (entry.kind == CompanionKindHover || refreshDefinitions
+                        && (entry.kind == CompanionKindHover || entry.knifeSlot >= 0 || refreshDefinitions
                             || sampledAt - entry.spawnedAt < CompanionDefinitionResendSeconds);
                     byte flags = entry.flags;
                     if (wantDefinition) flags |= CompanionsWire.FlagDefinition;
@@ -1373,32 +1612,41 @@ namespace EtgMultiplayer
                         entry.position.x, entry.position.y);
                     companionEntriesSent++;
                 }
-                if (IsClient) SendWorldPacket(packet, manualPeer);
-                else BroadcastWorldPacket(packet);
+                // Both paths copy into an envelope, coalescer slot or reset clone.
+                try
+                {
+                    if (IsClient) SendWorldPacket(packet, manualPeer);
+                    else BroadcastWorldPacket(packet);
+                }
+                finally { LocalCompanion.ReturnStatePage(packet); }
                 companionStatesSent++;
                 first = end;
             } while (first < companionPublishable.Count);
+            RememberCompanionState(sampledAt, owner, floor, binding);
             if (refreshDefinitions) companionNextDefinitionAt = sampledAt + CompanionDefinitionResendSeconds;
         }
 
         private void SendCompanionEnds()
         {
-            int count = Math.Min(companionRemovedKeys.Count, CompanionsWire.MaxRecords);
-            if (count <= 0) return;
-            byte[] packet = new byte[CompanionsWire.EndsHeader + count * 4];
-            ProjectileWire.WriteUInt32(packet, 0, Magic);
-            packet[4] = MsgCompanionEnds;
-            packet[5] = IsClient ? mySlot : (byte)0;
-            packet[6] = (byte)count;
-            packet[7] = ProtocolRevision;
-            ProjectileWire.WriteUInt32(packet, 8, ++companionSequence);
-            ProjectileWire.WriteUInt32(packet, 12, unchecked((uint)(IsClient ? myFloor : hostFloorCounter)));
-            ProjectileWire.WriteUInt32(packet, 16, LocalOriginBinding());
-            for (int i = 0; i < count; i++)
-                ProjectileWire.WriteUInt32(packet, CompanionsWire.EndsHeader + i * 4, companionRemovedKeys[i]);
-            if (IsClient) SendWorldPacket(packet, manualPeer);
-            else BroadcastWorldPacket(packet);
-            companionEndsSent++;
+            int total = Math.Min(companionRemovedKeys.Count, CompanionsWire.MaxRecords);
+            for (int first = 0; first < total; first += LocalCompanion.CompatiblePageRecords)
+            {
+                int count = Math.Min(total - first, LocalCompanion.CompatiblePageRecords);
+                byte[] packet = new byte[CompanionsWire.EndsHeader + count * 4];
+                ProjectileWire.WriteUInt32(packet, 0, Magic);
+                packet[4] = MsgCompanionEnds;
+                packet[5] = IsClient ? mySlot : (byte)0;
+                packet[6] = (byte)count;
+                packet[7] = ProtocolRevision;
+                ProjectileWire.WriteUInt32(packet, 8, ++companionSequence);
+                ProjectileWire.WriteUInt32(packet, 12, unchecked((uint)(IsClient ? myFloor : hostFloorCounter)));
+                ProjectileWire.WriteUInt32(packet, 16, LocalOriginBinding());
+                for (int i = 0; i < count; i++)
+                    ProjectileWire.WriteUInt32(packet, CompanionsWire.EndsHeader + i * 4, companionRemovedKeys[first + i]);
+                if (IsClient) SendWorldPacket(packet, manualPeer);
+                else BroadcastWorldPacket(packet);
+                companionEndsSent++;
+            }
         }
 
         // ═══════════════════════════════════════════════════════════════════
@@ -1414,13 +1662,12 @@ namespace EtgMultiplayer
                 : !CompanionsWire.IsStateShape(packet, ProtocolRevision)) return;
             if (BitConverter.ToUInt32(packet, 16) != peer.originBinding
                 || BitConverter.ToInt32(packet, 12) != hostFloorCounter) return;
-            byte[] canonical = (byte[])packet.Clone();
-            canonical[5] = (byte)peer.assignedSlot;
-            if (ending) HandleCompanionEnds(canonical);
-            else HandleCompanionState(canonical);
+            packet[5] = (byte)peer.assignedSlot;
+            if (ending) HandleCompanionEnds(packet);
+            else HandleCompanionState(packet);
             companionRelayed++;
             foreach (Peer recipient in peers.Values)
-                if (recipient != peer && recipient.assignedSlot > 0) SendWorldPacket(canonical, recipient.handle);
+                if (recipient != peer && recipient.assignedSlot > 0) SendWorldPacket(packet, recipient.handle);
         }
 
         private void HandleCompanionState(byte[] data)
@@ -1614,7 +1861,8 @@ namespace EtgMultiplayer
             {
                 proxy.nextBuildAt = Time.unscaledTime + 1f;
                 GameObject prefab;
-                if (TryResolveCompanionPrefab(kind, proxy.guid, proxy.itemId, proxy.variant, out prefab)) BuildCompanionProxy(proxy, prefab);
+                if (IsKnifeProxy(proxy)) BuildKnifeProxy(proxy, clip | (frame << 8));
+                else if (TryResolveCompanionPrefab(kind, proxy.guid, proxy.itemId, proxy.variant, out prefab)) BuildCompanionProxy(proxy, prefab);
                 else companionDefinitionPending++;
             }
             proxy.wireClip = (byte)clip;
@@ -1697,6 +1945,61 @@ namespace EtgMultiplayer
                 BuildCompanionHoverProxy(proxy);
             }
             proxy.lastStateAt = Time.unscaledTime;
+        }
+
+        private static bool IsKnifeProxy(CompanionProxy proxy)
+        {
+            return proxy.kind == CompanionKindOrbital && proxy.itemId == KnifeShieldPickup
+                && proxy.variant.Length == 3 && proxy.variant[0] == 'k'
+                && proxy.variant[1] >= '0' && proxy.variant[1] <= '3';
+        }
+
+        private void BuildKnifeProxy(CompanionProxy proxy, int spriteId)
+        {
+            KnifeShieldItem item = PickupObjectDatabase.GetById(KnifeShieldPickup) as KnifeShieldItem;
+            if (item == null || item.knifePrefab == null) return;
+            GameObject prefab = item.knifePrefab;
+            tk2dBaseSprite source = prefab.GetComponent<tk2dBaseSprite>();
+            tk2dSpriteCollectionData collection = source != null ? source.Collection : null;
+            int index = proxy.variant[2] - 33;
+            if (index >= 0)
+            {
+                tk2dSpriteAnimator animator = prefab.GetComponent<tk2dSpriteAnimator>();
+                tk2dSpriteAnimationClip clip = animator != null ? animator.DefaultClip : null;
+                if (clip == null || clip.frames == null || index >= clip.frames.Length || clip.frames[index] == null) return;
+                collection = clip.frames[index].spriteCollection;
+            }
+            if (collection == null || collection.spriteDefinitions == null || spriteId >= collection.spriteDefinitions.Length) return;
+            GameObject go = new GameObject("EtgmKnife_" + proxy.slot + "_" + proxy.key);
+            proxy.go = go;
+            try
+            {
+                tk2dSprite sprite = go.AddComponent<tk2dSprite>();
+                sprite.SetSprite(collection, spriteId);
+                sprite.HeightOffGround = 1.5f; // KnifeShieldEffect.Initialize
+                if (((proxy.variant[1] - '0') & 1) != 0)
+                {
+                    Shader shader = Shader.Find("Brave/LitTk2dCustomFalloffTintableTiltedCutoutEmissive");
+                    if (shader != null)
+                    {
+                        sprite.usesOverrideMaterial = true;
+                        Material material = sprite.GetComponent<MeshRenderer>().material;
+                        proxy.knifeMaterial = material;
+                        material.shader = shader;
+                        material.SetColor("_OverrideColor", new Color(20f / 51f, 0.8235294f, 0.47058824f));
+                        material.SetFloat("_EmissivePower", 130f);
+                    }
+                }
+                proxy.sprite = sprite;
+                proxy.renderers = go.GetComponentsInChildren<Renderer>(true);
+                SetCompanionProxyVisible(proxy, proxy.visible);
+                companionSpawned++;
+            }
+            catch (Exception)
+            {
+                DestroyCompanionProxy(null, proxy.key, proxy, "knife sprite unavailable");
+                proxy.nextBuildAt = Time.unscaledTime + 1f;
+            }
         }
 
         private void BuildCompanionHoverProxy(CompanionProxy proxy)
@@ -1851,20 +2154,15 @@ namespace EtgMultiplayer
                     LogCompanionVariantRejected(identity);
                     return false;
                 }
-                PlayerOrbitalItem item = null;
-                if (variant.Length == 0 || itemOwned)
-                {
-                    try { item = PickupObjectDatabase.GetById(itemId) as PlayerOrbitalItem; } catch (Exception) { }
-                }
                 if (itemOwned)
                     // 语义是"本体"，就只有本体；物品不是 `PlayerOrbitalItem` ⇒ 无预制体。
                     // 这里**不回落**到 processor：那件物品同时挂着 processor 时正好就是错的那种。
-                    prefab = CompanionItemPrefab(item, kind);
+                    prefab = CompanionItemPrefab(CompanionOrbitalTemplate(itemId) as PlayerOrbitalItem, kind);
                 else if (variant.Length == 0)
-                    prefab = item != null ? CompanionItemPrefab(item, kind) : CompanionProcessorPrefab(itemId, -1);
+                    prefab = CompanionLegacyTemplatePrefab(itemId, kind);
                 else
                     // 精确槽位：只认持有端实际命中的那一个 `OrbitalSynergyProcessor`。
-                    prefab = CompanionProcessorPrefab(itemId, processorIndex);
+                    prefab = CompanionProcessorPrefab(CompanionOrbitalTemplate(itemId), processorIndex);
             }
             if (prefab == null)
             {
@@ -1890,25 +2188,31 @@ namespace EtgMultiplayer
                 + " (refused instead of silently picking another prefab)");
         }
 
-        private static GameObject CompanionProcessorPrefab(int itemId, int index)
+        private GameObject CompanionProcessorPrefab(PickupObject owner, int index)
         {
-            PickupObject owner = null;
-            try { owner = PickupObjectDatabase.GetById(itemId) as PickupObject; } catch (Exception) { }
             if (owner == null) return null;
-            OrbitalSynergyProcessor[] processors = owner.GetComponents<OrbitalSynergyProcessor>();
-            if (processors == null) return null;
+            try
+            {
+                owner.GetComponents(companionTemplateProcessors);
+                return CompanionProcessorSlotPrefab(companionTemplateProcessors, index);
+            }
+            finally { companionTemplateProcessors.Clear(); }
+        }
+
+        private static GameObject CompanionProcessorSlotPrefab(List<OrbitalSynergyProcessor> processors, int index)
+        {
             if (index >= 0)
             {
                 // 精确槽位：**只认这一个** processor。槽位不存在、或它没有 `OrbitalPrefab`
                 // （原生 `CreateOrbital` 那种情况会走 `OrbitalFollowerPrefab`，产出的不是
                 // `PlayerOrbital`，根本不会出现在持有端的 `orbitals` 里）⇒ 不还原。
                 // 这里绝不能回落到"挑一个非空的"：那会把创建点换成另一具可见对象。
-                if (index >= processors.Length) return null;
+                if (index >= processors.Count) return null;
                 OrbitalSynergyProcessor exact = processors[index];
                 return exact != null && exact.OrbitalPrefab != null ? exact.OrbitalPrefab.gameObject : null;
             }
             // index < 0 = 旧语义回退（对端是旧发送端，只带了物品 id）。
-            for (int i = 0; i < processors.Length; i++)
+            for (int i = 0; i < processors.Count; i++)
                 if (processors[i] != null && processors[i].OrbitalPrefab != null)
                     return processors[i].OrbitalPrefab.gameObject;
             return null;
@@ -2044,20 +2348,32 @@ namespace EtgMultiplayer
             {
                 proxy.babyHeadSprite = baby.HeadAnimator != null ? baby.HeadAnimator.sprite : null;
                 proxy.babyHeadAnimator = baby.HeadAnimator != null ? baby.HeadAnimator.spriteAnimator : null;
-                if (baby.Segments != null && baby.Segments.Count > 0)
+                if (baby.Segments != null)
                 {
-                    proxy.babySegments = baby.Segments.ToArray();
-                    proxy.babySegmentDistances = new float[proxy.babySegments.Length];
+                    if (proxy.babySegments == null || proxy.babySegments.Length != baby.Segments.Count)
+                        proxy.babySegments = new Transform[baby.Segments.Count];
+                    baby.Segments.CopyTo(proxy.babySegments, 0);
+                    if (proxy.babySegmentDistances == null || proxy.babySegmentDistances.Length != baby.Segments.Count)
+                        proxy.babySegmentDistances = new float[baby.Segments.Count];
                     Vector2 prev = go.transform.position.XY();
                     for (int i = 0; i < proxy.babySegments.Length; i++)
                     {
                         Transform seg = proxy.babySegments[i];
-                        if (seg == null) continue;
+                        if (seg == null)
+                        {
+                            proxy.babySegmentDistances[i] = 0f;
+                            continue;
+                        }
                         Vector2 cur = seg.position.XY();
                         float dist = Vector2.Distance(prev, cur);
                         proxy.babySegmentDistances[i] = dist > 0.05f ? dist : 0.35f;
                         prev = cur;
                     }
+                }
+                else
+                {
+                    proxy.babySegments = null;
+                    proxy.babySegmentDistances = null;
                 }
             }
             if (proxy.kind == CompanionKindActor)
@@ -2126,6 +2442,8 @@ namespace EtgMultiplayer
         {
             if (proxy == null) return;
             // 已提升成原生幼龙：对象归 Boss 生命周期，这里只退表项，不从同伴通道销毁它。
+            if (proxy.knifeMaterial != null) UnityEngine.Object.Destroy(proxy.knifeMaterial);
+            proxy.knifeMaterial = null;
             if (proxy.go != null && proxy.babyAnimations == null)
             {
                 UnityEngine.Object.Destroy(proxy.go);
@@ -2149,6 +2467,9 @@ namespace EtgMultiplayer
         {
             ClearCompanionPetting();
             companionCursors.Clear();
+            companionLiveProcessors.Clear();
+            companionTemplateProcessors.Clear();
+            companionProcessorVariants.Clear();
             companionPrefabs.Clear();
             companionPrefabMissing.Clear();
             if (companionProxies.Count == 0) return;
@@ -2278,7 +2599,7 @@ namespace EtgMultiplayer
                 if (proxy.positionHistory.Sample(Math.Min(proxy.positionClock.RenderTime(Time.unscaledTime),
                     proxy.latestPositionTime), out positionX, out positionY, out state, out extrapolated))
                     proxy.pos = new Vector2(positionX, positionY);
-                if (orbital && proxy.shouldRotate)
+                if (orbital && !IsKnifeProxy(proxy) && proxy.shouldRotate)
                 {
                     float targetPhase = CompanionsWire.AngleFromByte(proxy.wireAngle) - proxy.orbitSampleTime * proxy.orbitSpeed;
                     if (!proxy.orbitPhaseSet)
@@ -2292,6 +2613,24 @@ namespace EtgMultiplayer
                     proxy.go.transform.localRotation = Quaternion.Euler(0f, 0f,
                         proxy.orbitPhase + BraveTime.ScaledTimeSinceStartup * proxy.orbitSpeed);
                 }
+            }
+            if (IsKnifeProxy(proxy))
+            {
+                tk2dBaseSprite blade = proxy.sprite;
+                int id = proxy.wireClip | (proxy.wireFrame << 8);
+                if (blade == null || blade.Collection == null || blade.Collection.spriteDefinitions == null
+                    || id >= blade.Collection.spriteDefinitions.Length)
+                {
+                    DestroyCompanionProxy(null, proxy.key, proxy, "invalid knife sprite");
+                    return;
+                }
+                if (blade.spriteId != id) blade.SetSprite(id);
+                blade.FlipX = proxy.flip;
+                blade.FlipY = proxy.variant[1] >= '2';
+                proxy.go.transform.position = new Vector3(proxy.pos.x, proxy.pos.y, 0f);
+                proxy.go.transform.rotation = Quaternion.Euler(0f, 0f, CompanionsWire.AngleFromByte(proxy.wireAngle));
+                blade.UpdateZDepth();
+                return;
             }
             AdvanceCompanionFrame(proxy, dt);
             ApplyCompanionFrame(proxy);

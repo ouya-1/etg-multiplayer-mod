@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Text;
 
@@ -117,11 +118,34 @@ namespace EtgMultiplayer
             return IsFinite(value) && value >= -MaxAbsValue && value <= MaxAbsValue;
         }
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct StatsWireBits
+        {
+            [FieldOffset(0)] public uint UINT;
+            [FieldOffset(0)] public float FLOAT;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+        }
+        private static void WriteStats(byte[] data, int at, uint value)
+        {
+            var bits = new StatsWireBits { UINT = value };
+            data[at] = bits.B0; data[at + 1] = bits.B1;
+            data[at + 2] = bits.B2; data[at + 3] = bits.B3;
+        }
+        private static void WriteStats(byte[] data, int at, float value)
+        {
+            var bits = new StatsWireBits { FLOAT = value };
+            data[at] = bits.B0; data[at + 1] = bits.B1;
+            data[at + 2] = bits.B2; data[at + 3] = bits.B3;
+        }
+
         // 单个槽位的上报包。`values` 按 `StatIndexAt(0..20)` 的顺序给出；短表按 0 补齐。
         public static byte[] Build(uint magic, int slot, float[] values, byte revision)
         {
             byte[] packet = new byte[PacketSize];
-            Array.Copy(BitConverter.GetBytes(magic), 0, packet, 0, 4);
+            WriteStats(packet, 0, magic);
             packet[4] = MsgPlayerStats;
             packet[5] = (byte)slot;
             packet[6] = CountValue;
@@ -131,7 +155,7 @@ namespace EtgMultiplayer
                 int off = HeaderSize + i * 5;
                 packet[off] = indices[i];
                 float value = values != null && i < values.Length ? Sanitize(values[i]) : 0f;
-                Array.Copy(BitConverter.GetBytes(value), 0, packet, off + 1, 4);
+                WriteStats(packet, off + 1, value);
             }
             return packet;
         }
@@ -196,12 +220,12 @@ namespace EtgMultiplayer
             if (count < 0) count = 0;
             if (count > MaxSnapshotRecords) count = MaxSnapshotRecords;
             byte[] packet = new byte[SnapshotHeaderSize + count * SnapshotRecordSize];
-            Array.Copy(BitConverter.GetBytes(magic), 0, packet, 0, 4);
+            WriteStats(packet, 0, magic);
             packet[4] = MsgPlayerStatsSnapshot;
             packet[5] = 0;
             packet[6] = (byte)count;
             packet[7] = protocolRevision;
-            Array.Copy(BitConverter.GetBytes(revision), 0, packet, 8, 4);
+            WriteStats(packet, 8, revision);
             for (int r = 0; r < count; r++)
             {
                 int off = SnapshotHeaderSize + r * SnapshotRecordSize;
@@ -216,7 +240,7 @@ namespace EtgMultiplayer
                     int at = off + 4 + i * 5;
                     packet[at] = indices[i];
                     float value = row != null && i < row.Length ? Sanitize(row[i]) : 0f;
-                    Array.Copy(BitConverter.GetBytes(value), 0, packet, at + 1, 4);
+                    WriteStats(packet, at + 1, value);
                 }
             }
             return packet;

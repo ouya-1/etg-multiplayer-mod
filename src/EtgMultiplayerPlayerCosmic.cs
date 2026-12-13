@@ -16,12 +16,12 @@ namespace EtgMultiplayer
         }
 
         private readonly Dictionary<int, PlayerCosmicView> playerCosmicViews = new Dictionary<int, PlayerCosmicView>();
-        private Texture playerCosmicTexture;
+        private Texture2D playerCosmicTexture;
         private PlayerCosmicWire.Frame playerCosmicLast;
         private uint playerCosmicSequence;
         private float playerCosmicNextSend;
 
-        private Texture ResolvePlayerCosmicTexture()
+        private Texture2D ResolvePlayerCosmicTexture()
         {
             if (playerCosmicTexture == null)
             {
@@ -37,10 +37,18 @@ namespace EtgMultiplayer
             PlayerCosmicWire.Frame frame = new PlayerCosmicWire.Frame();
             if (player == null || !player.IsTemporaryEeveeForUnlock || player.sprite == null
                 || player.sprite.renderer == null) return frame;
-            Texture canonical = ResolvePlayerCosmicTexture();
-            if (canonical == null || player.portalEeveeTex != canonical) return frame;
-            frame.Flags = PlayerCosmicWire.CanonicalRoot;
+            Texture2D canonical = ResolvePlayerCosmicTexture();
+            if (canonical == null) return frame;
+            if (player.portalEeveeTex != null && player.portalEeveeTex != canonical) return frame;
             Material material = player.sprite.renderer.material;
+            // The portal prefab may not have been ready during recovery, or a temporary shader
+            // override may have cleared before _EeveeTex was bound. Bind idempotently once ready.
+            if (player.portalEeveeTex == null)
+                player.portalEeveeTex = canonical;
+            if (material != null && material.shader != null && material.shader.name == PlayerCosmicWire.EeveeShader
+                && material.HasProperty("_EeveeTex") && material.GetTexture("_EeveeTex") == null)
+                material.SetTexture("_EeveeTex", canonical);
+            frame.Flags = PlayerCosmicWire.CanonicalRoot;
             if (material != null)
             {
                 if (material.shader != null) frame.Shader = material.shader.name;
@@ -71,9 +79,7 @@ namespace EtgMultiplayer
         {
             if (packet[5] != connection.assignedSlot || currentEnvelopeBinding != connection.originBinding) return;
             ReceivePlayerCosmic(packet);
-            byte[] wrapped = WrapPoseForOrigin(packet, (ushort)hostFloorCounter, connection.originBinding);
-            foreach (Peer recipient in peers.Values)
-                if (recipient != connection && recipient.assignedSlot > 0) SendTo(wrapped, recipient.handle);
+            RelayWrappedPoseForOrigin(packet, (ushort)hostFloorCounter, connection);
         }
 
         private void ReceivePlayerCosmic(byte[] packet)

@@ -70,7 +70,7 @@ try {
     $null = $generated.Append("using System;`nusing System.Collections.Generic;`n")
     $null = $generated.Append("namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
     foreach ($name in @("PlayerShotHeaderSize", "PlayerShotSourceOffset", "PlayerShotOwnerLease",
-        "localPlayerShotOwner", "BuildPlayerShotHeader", "IsCompletePlayerShotPacket")) {
+        "localPlayerShotOwner", "BuildPlayerShotHeader", "WritePlayerShotHeader", "IsCompletePlayerShotPacket")) {
         Append-Member "src/EtgMultiplayerPlayerShotLease.cs" $name $generated
     }
     foreach ($name in @("PlayerShotRecordSize", "playerShotSequence")) {

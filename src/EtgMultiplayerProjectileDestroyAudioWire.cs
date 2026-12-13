@@ -11,14 +11,14 @@ namespace EtgMultiplayer
         internal static byte[] Build(uint projectileId, float positionX, float positionY, float positionZ, byte revision)
         {
             byte[] packet = new byte[Size];
-            Buffer.BlockCopy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
             packet[4] = Message;
             packet[6] = 1;
             packet[7] = revision;
-            Buffer.BlockCopy(BitConverter.GetBytes(projectileId), 0, packet, 8, 4);
-            Buffer.BlockCopy(BitConverter.GetBytes(positionX), 0, packet, 12, 4);
-            Buffer.BlockCopy(BitConverter.GetBytes(positionY), 0, packet, 16, 4);
-            Buffer.BlockCopy(BitConverter.GetBytes(positionZ), 0, packet, 20, 4);
+            ProjectileWire.WriteUInt32(packet, 8, projectileId);
+            ProjectileWire.WriteSingle(packet, 12, positionX);
+            ProjectileWire.WriteSingle(packet, 16, positionY);
+            ProjectileWire.WriteSingle(packet, 20, positionZ);
             return packet;
         }
 

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Net;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Text;
 using Dungeonator;
 using HarmonyLib;
@@ -95,6 +96,7 @@ namespace EtgMultiplayer
         private bool? godModeOverride;
         private uint nextHitSequence;
         private int applyingHitSlot = -1;
+        private readonly string[] hitSourceBySlot = new string[MaxPeers + 1];
         // Attribution-only channel for native effects that must not lift the
         // settlement damage gate (Big Shotgun erasure).
         private int applyingEffectAttributionSlot = -1;
@@ -201,6 +203,146 @@ namespace EtgMultiplayer
             { __state = EnterNativeCombatOwner(__instance.CurrentOwner, false); }
 
             private static void Finalizer(NativeCombatOwner __state) { nativeCombatOwner = __state; }
+        }
+
+        // 539: the true branch Instantiates directly (no bank or SpawnManager) and
+        // only then assigns the dead actor's sprite. Observe exactly that instance,
+        // never an arbitrary ownerless projectile found by a scene scan.
+        private static class CorpseConversion
+        {
+            internal static bool Prefix(KilledEnemiesBecomeProjectileModifier __instance,
+                SpeculativeRigidbody __1, bool __2)
+            {
+                return !__2 || !__instance.CompletelyBecomeProjectile || __1 == null || __1.sprite == null
+                    || Instance == null || !Instance.sessionStarted || !Instance.IsClient;
+            }
+
+            internal static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+            {
+                FieldInfo rotate = AccessTools.Field(typeof(Projectile), "shouldRotate");
+                if (rotate == null) throw new MissingFieldException("Projectile.shouldRotate");
+                List<CodeInstruction> code = new List<CodeInstruction>(instructions);
+                int stores = 0, index = -1;
+                for (int i = 0; i < code.Count; i++)
+                {
+                    CodeInstruction instruction = code[i];
+                    if (instruction.opcode == OpCodes.Stfld && rotate.Equals(instruction.operand))
+                    { stores++; index = i; }
+                }
+                if (stores != 1) throw new InvalidOperationException("Expected one corpse shouldRotate store, found " + stores);
+                MethodInfo finish = AccessTools.Method(typeof(CorpseConversion), "Finish");
+                if (finish == null) throw new MissingMethodException("CorpseConversion.Finish");
+
+                // Native stack: [converted projectile, true], after SetSprite.
+                // Keep labels on the replacement and never rewrite a partial match.
+                code[index].opcode = OpCodes.Ldarg_2;
+                code[index].operand = null;
+                code.Insert(index + 1, new CodeInstruction(OpCodes.Call, finish));
+                return code;
+            }
+
+            internal static void Finish(Projectile shot, bool rotate, SpeculativeRigidbody victim)
+            {
+                shot.shouldRotate = rotate;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin != null && plugin.hosting && !plugin.IsClient && plugin.sessionStarted)
+                    plugin.CaptureCorpseProjectile(shot, victim);
+            }
+        }
+
+        private static KilledEnemiesBecomeProjectileModifier FullStarModifier()
+        {
+            Gun gun = PickupObjectDatabase.GetById(PunchoutGunId) as Gun;
+            PunchoutGunController controller = gun != null ? gun.GetComponent<PunchoutGunController>() : null;
+            Projectile full = controller != null ? controller.OverrideProjectile : null;
+            KilledEnemiesBecomeProjectileModifier modifier = full != null
+                ? full.GetComponent<KilledEnemiesBecomeProjectileModifier>() : null;
+            return modifier != null && modifier.CompletelyBecomeProjectile && modifier.BaseProjectile != null
+                ? modifier : null;
+        }
+
+        // A remote hit arrives as damage, not as a simulating source projectile.
+        // Only relay an installed native conversion callback on the exact victim.
+        private static class CorpseHit
+        {
+            [ThreadStatic] private static HealthHaver target;
+
+            internal static void Prefix(Projectile __instance, SpeculativeRigidbody __0, out HealthHaver __state)
+            {
+                __state = target;
+                target = null;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null
+                    || __0 == null || __0.aiActor == null || __0.sprite == null || __instance.OnHitEnemy == null
+                    || plugin.LocalCombatOwnerSlot(__instance.Owner) != 0 || plugin.PlayerShotTrackedByWorld(__instance)) return;
+                KilledEnemiesBecomeProjectileModifier modifier = __instance.GetComponent<KilledEnemiesBecomeProjectileModifier>();
+                if (modifier == null || !modifier.CompletelyBecomeProjectile || modifier.BaseProjectile == null) return;
+                foreach (Delegate callback in __instance.OnHitEnemy.GetInvocationList())
+                    if (callback.Target == (object)modifier && callback.Method.Name == "HandleHitEnemy")
+                    { target = __0.healthHaver; break; }
+            }
+
+            internal static bool Matches(HealthHaver health) { return target != null && target == health; }
+            internal static void Finalizer(HealthHaver __state) { target = __state; }
+        }
+
+        // Mirror just the true native branch for an accepted remote lethal hit.
+        // No client-supplied prefab, sprite, damage or owner for the second shot.
+        private void ConvertRemoteCorpse(HealthHaver health, float before, Vector2 direction)
+        {
+            try
+            {
+                if (!hosting || IsClient || !sessionStarted || before <= 0f || health == null || !health.IsDead
+                    || health.IsBoss || health.aiActor == null || !health.aiActor.IsNormalEnemy) return;
+                AIActor actor = health.aiActor;
+                SpeculativeRigidbody victim = actor.specRigidbody;
+                if (victim == null || victim.sprite == null) return;
+                tk2dSpriteCollectionData collection = victim.sprite.Collection;
+                int spriteId = victim.sprite.spriteId;
+                if (spriteId < 0 || spriteId > ushort.MaxValue || !HasValidCorpseSpriteFrame(collection, spriteId)
+                    || CorpseCollectionKey(collection) == 0) return;
+                KilledEnemiesBecomeProjectileModifier modifier = FullStarModifier();
+                if (modifier == null || modifier.BaseProjectile == null || modifier.BaseProjectile.gameObject == null) return;
+                Vector3 position = actor.transform.position;
+                GameObject clone = UnityEngine.Object.Instantiate(modifier.BaseProjectile.gameObject,
+                    position, Quaternion.Euler(0f, 0f, direction.ToAngle()));
+                if (clone == null) return;
+                Projectile shot = null;
+                try
+                {
+                    shot = clone.GetComponent<Projectile>();
+                    if (shot == null || shot.sprite == null) return;
+                    shot.sprite.SetSprite(collection, spriteId);
+                    shot.shouldRotate = true;
+                    if (shot.sprite.Collection != collection || shot.sprite.spriteId != spriteId
+                        || !CaptureCorpseProjectile(shot, victim)) return;
+
+                    // Erasure destroys the whole actor, including ExplodeOnDeath.
+                    // Commit only after the new shot has a live network identity.
+                    bool wasEnabled = victim.enabled;
+                    bool wasStealthDeath = actor.StealthDeath;
+                    try
+                    {
+                        victim.enabled = false;
+                        actor.EraseFromExistence();
+                    }
+                    catch
+                    {
+                        if (actor != null) actor.StealthDeath = wasStealthDeath;
+                        if (victim != null) victim.enabled = wasEnabled;
+                        throw;
+                    }
+                    clone = null;
+                }
+                finally
+                {
+                    if (clone != null) DiscardCorpseProjectile(clone, shot);
+                }
+            }
+            catch (Exception ex)
+            {
+                LogBoth("ConvertRemoteCorpse failed: " + ex.Message);
+            }
         }
 
         private static class PinballCombatOwnerPatch
@@ -450,6 +592,8 @@ namespace EtgMultiplayer
             public string[] devolverTargets;
             public FreezeHitAction[] freezeActions;
             public int damageTypes;
+            public bool glitter;
+            public bool corpse;
             public DamageCategory category;
             public PeerHandle source;
             public Peer connection;
@@ -467,6 +611,9 @@ namespace EtgMultiplayer
             public float retryInterval;
             public float expires;
             public PunchoutGunController punchoutController;
+            // Nested callbacks can evict this sequence from both ACK rings before removal.
+            public bool lifeOrbObserved;
+            public bool confirmedCallbacksObserved;
         }
 
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
@@ -568,6 +715,69 @@ namespace EtgMultiplayer
             public bool explicitCause;
         }
 
+        // ShaderProjModifier.Start registers OnHitEnemy, invoked after damage in
+        // Projectile.OnRigidbodyCollision. Scope the earlier hit to its exact target;
+        // a target's sticky HasBeenGlittered is not evidence about a later shot.
+        private static class GlitterProjectileHit
+        {
+            [ThreadStatic] private static HealthHaver target;
+
+            public static void Prefix(Projectile __instance, SpeculativeRigidbody __0, out HealthHaver __state)
+            {
+                __state = target;
+                target = null;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || plugin.mySlot <= 0
+                    || __instance == null || __0 == null || __0.aiActor == null || __instance.OnHitEnemy == null
+                    || plugin.LocalCombatOwnerSlot(__instance.Owner) != 0 || plugin.PlayerShotTrackedByWorld(__instance)) return;
+                // Only a live, registered hit callback counts. BlackBullet is a damage
+                // category, not glitter. OnDeath-only shaders do not run for replica hits.
+                if (__instance.GetComponent<ShaderProjModifier>() == null) return;
+                foreach (Delegate callback in __instance.OnHitEnemy.GetInvocationList())
+                {
+                    ShaderProjModifier shader = callback.Target as ShaderProjModifier;
+                    if (shader == null || !shader.IsGlitter || shader.OnDeath) continue;
+                    if (shader.ColorAttribute && !shader.GlobalSparksRepeat && __0.gameActor != null
+                        && __0.gameActor.HasSourcedOverrideColor(shader.ShaderProperty)) continue;
+                    target = __0.healthHaver;
+                    break;
+                }
+            }
+
+            public static bool Matches(HealthHaver health) { return target != null && target == health; }
+            public static void Finalizer(HealthHaver __state) { target = __state; }
+        }
+
+        // Byte 6 has two booleans and a packed kind (including knife/sword);
+        // Freeze and Devolver replace the kind. Both copy the +28 effect word.
+        // Native CoreDamageTypes uses bits 0..7. Never pass the wire bit to Unity.
+        private const int EnemyHitGlitter = 0x40000000;
+        private const int EnemyHitCorpse = 0x20000000;
+
+        private static uint EncodeEnemyHitEffects(CoreDamageTypes types, bool glitter)
+        {
+            return unchecked((uint)(((int)types & ~EnemyHitGlitter) | (glitter ? EnemyHitGlitter : 0)));
+        }
+
+        private static bool TryReadEnemyHitEffects(byte[] packet, int assignedSlot, float damage,
+            out int damageTypes, out bool glitter)
+        {
+            int effects = BitConverter.ToInt32(packet, 28);
+            damageTypes = effects & ~(EnemyHitGlitter | EnemyHitCorpse);
+            glitter = (effects & EnemyHitGlitter) != 0;
+            if (!glitter && (effects & EnemyHitCorpse) == 0) return true;
+            int kind = packet[6] & 0xFC;
+            return assignedSlot > 0 && packet[5] == assignedSlot && damage > 0f
+                && (packet[7] == (byte)DamageCategory.Normal || packet[7] == (byte)DamageCategory.BlackBullet)
+                && ((kind == 0 && packet.Length == 32) || kind == EnemyHitFreeze || kind == EnemyHitDevolver);
+        }
+
+        private static void ApplyRemoteGlitter(AIActor actor, bool glitter)
+        {
+            // AIActor's boss death handler can run synchronously inside ApplyDamage.
+            if (glitter && actor != null) actor.HasBeenGlittered = true;
+        }
+
         private void InstallCombatHooks(Harmony harmony)
         {
             MethodInfo applyDamage = typeof(HealthHaver).GetMethod("ApplyDamage", new Type[] {
@@ -578,6 +788,15 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkDamagePostfix")));
             LogBoth("HealthHaver damage authority hooks applied.");
             InstallPunchoutStarHooks(harmony);
+            harmony.Patch(AccessTools.Method(typeof(KilledEnemiesBecomeProjectileModifier), "HandleHitEnemy"),
+                prefix: new HarmonyMethod(typeof(CorpseConversion), "Prefix"),
+                transpiler: new HarmonyMethod(typeof(CorpseConversion), "Transpiler"));
+            harmony.Patch(AccessTools.Method(typeof(Projectile), "HandleDamage"),
+                prefix: new HarmonyMethod(typeof(CorpseHit), "Prefix"),
+                finalizer: new HarmonyMethod(typeof(CorpseHit), "Finalizer"));
+            harmony.Patch(AccessTools.Method(typeof(Projectile), "HandleDamage"),
+                prefix: new HarmonyMethod(typeof(GlitterProjectileHit), "Prefix"),
+                finalizer: new HarmonyMethod(typeof(GlitterProjectileHit), "Finalizer"));
             InstallRollDamageHooks(harmony);
             InstallDevolverHooks(harmony);
             InstallWolfHitHooks(harmony);
@@ -695,7 +914,8 @@ namespace EtgMultiplayer
                         && health.IsBoss && GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null)
                         damage *= GameManager.Instance.PrimaryPlayer.stats.GetStatValue(PlayerStats.StatType.DamageToBosses);
                     QueueEnemyHit(id, enemy, damage, direction, damageTypes, category, ignoreFrames, collider, ignoreCaps,
-                        nativePlayerDamageFlags, swordForce);
+                        nativePlayerDamageFlags, swordForce, nativePlayerDamageFlags == 0
+                            && (source == "primaryplayer" || source == "Player ID 0") && GlitterProjectileHit.Matches(health));
                 }
                 return false;
             }
@@ -743,6 +963,16 @@ namespace EtgMultiplayer
 
         private bool TryFindEnemy(HealthHaver health, out int id, out EnemyState enemy)
         {
+            AIActor actor = health == null ? null : health.aiActor;
+            if (actor != null && TryGetEnemyStateByActor(actor, out enemy)
+                && enemy.actor != null && enemy.actor.healthHaver == health
+                && (!sessionStarted || enemy.floor == (IsClient ? myFloor : hostFloorCounter)))
+            {
+                id = enemy.wireId;
+                return true;
+            }
+
+            // Multipart health or a stale actor link can still match another roster entry.
             foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
                 if (pair.Value.actor != null && pair.Value.actor.healthHaver == health
                     && (!sessionStarted || pair.Value.floor == (IsClient ? myFloor : hostFloorCounter)))
@@ -782,7 +1012,7 @@ namespace EtgMultiplayer
 
         private void QueueEnemyHit(int id, EnemyState enemy, float damage, Vector2 direction,
             CoreDamageTypes damageTypes, DamageCategory category, bool ignoreFrames, PixelCollider collider, bool ignoreCaps,
-            byte nativePlayerDamageFlags, float swordForce = 0f)
+            byte nativePlayerDamageFlags, float swordForce = 0f, bool glitter = false)
         {
             if (pendingEnemyHits.Count >= 512 || !IsFinite(damage) || damage < 0f
                 || (damage == 0f && nativePlayerDamageFlags != EnemyHitDevolver && nativePlayerDamageFlags != EnemyHitFreeze
@@ -808,7 +1038,10 @@ namespace EtgMultiplayer
             WriteCombatSingle(packet, 16, damage);
             WriteCombatSingle(packet, 20, direction.x);
             WriteCombatSingle(packet, 24, direction.y);
-            WriteCombatUInt32(packet, 28, (uint)(int)damageTypes);
+            damageTypes = (CoreDamageTypes)((int)damageTypes & ~EnemyHitCorpse);
+            if (nativePlayerDamageFlags == 0 && enemy.actor != null && CorpseHit.Matches(enemy.actor.healthHaver))
+                damageTypes = (CoreDamageTypes)((int)damageTypes | EnemyHitCorpse);
+            WriteCombatUInt32(packet, 28, EncodeEnemyHitEffects(damageTypes, glitter));
             if (carriesForce) WriteCombatSingle(packet, 32, swordForce);
             PendingEnemyHit pending = new PendingEnemyHit();
             // 会话没开就不排队：裸包对端不认，排了也只是每 0.15 秒发一次注定被丢的包。
@@ -823,8 +1056,259 @@ namespace EtgMultiplayer
             pendingEnemyHits[sequence] = pending;
             if (!HoldPlayerExplosionHit(id, packet, pending) && !HoldWolfHit(id, packet, pending)
                 && !HoldDevolverHit(id, packet, pending))
-                SendTo(pending.packet, manualPeer);
+            {
+                if (HitBatchEnabled()) initialHitOrder.Add(sequence);
+                else SendTo(pending.packet, manualPeer);
+            }
             enemyHitsReported++;
+        }
+
+        // IsCompletePacket is static. Keep record scratch local to each validation thread.
+        [System.ThreadStatic] private static byte[] hit32, hit36, hit52;
+        private static byte[] ReadBatchHit(byte[] data, int offset, int size)
+        {
+            byte[] hit;
+            if (size == 32) hit = hit32 ?? (hit32 = new byte[32]);
+            else if (size == 36) hit = hit36 ?? (hit36 = new byte[36]);
+            else hit = hit52 ?? (hit52 = new byte[52]);
+            Buffer.BlockCopy(data, offset, hit, 0, size);
+            return hit;
+        }
+
+        private static bool ValidHitHeader(byte[] data, byte type, int limit)
+        {
+            return data != null && data.Length >= 8 && data.Length <= WireProtocol.MaxInnerPayload
+                && BitConverter.ToUInt32(data, 0) == Magic && data[4] == type
+                && data[6] > 0 && data[6] <= limit && data[7] == ProtocolRevision;
+        }
+
+        private static bool ValidateEnemyHitBatchPacket(byte[] data)
+        {
+            if (!ValidHitHeader(data, WireProtocol.MsgEnemyHitBatch, 32)
+                || data[5] == 0 || data[5] > MaxPeers) return false;
+            int p = 8;
+            for (int i = 0; i < data[6]; i++)
+            {
+                if (p >= data.Length) return false;
+                int n = data[p++];
+                if ((n != 32 && n != 36 && n != 52) || p + n > data.Length) return false;
+                byte[] hit = ReadBatchHit(data, p, n);
+                if (hit[4] != MsgEnemyHit || hit[5] != data[5] || !IsCompletePacket(hit)
+                    || hit[7] > (int)DamageCategory.Unstoppable || BitConverter.ToUInt32(hit, 12) == 0
+                    || !IsFinite(BitConverter.ToSingle(hit, 20)) || !IsFinite(BitConverter.ToSingle(hit, 24))) return false;
+                int flags = hit[6] & 0xFC;
+                bool force = (flags & EnemyHitNativePlayerSword) != 0 || flags == EnemyHitInstantSingle;
+                bool extended = flags == EnemyHitDevolver || flags == EnemyHitFreeze
+                    || flags == EnemyHitWolf || flags == EnemyHitNativePlayerExplosion;
+                if (force ? n != 36 || !IsFinite(BitConverter.ToSingle(hit, 32)) : !extended && n != 32) return false;
+                float damage = BitConverter.ToSingle(hit, 16);
+                if (!IsFinite(damage) || damage < 0f || damage > 1000000f
+                    || (damage == 0f && flags != EnemyHitDevolver && flags != EnemyHitFreeze
+                        && flags != EnemyHitWolf && flags != EnemyHitNativeBlueGuon && flags != EnemyHitInstantSingle
+                        && !(flags == EnemyHitNativePlayerExplosion && n == 52))) return false;
+                p += n;
+            }
+            return p == data.Length;
+        }
+
+        private static bool ValidateEnemyHitBatchAckPacket(byte[] data)
+        {
+            if (!ValidHitHeader(data, WireProtocol.MsgEnemyHitBatchAck, 64)
+                || data[5] != 0 || data.Length != 8 + 14 * data[6]) return false;
+            for (int p = 8; p < data.Length; p += 14)
+                if (BitConverter.ToUInt32(data, p) == 0 || !IsFinite(BitConverter.ToSingle(data, p + 4))
+                    || !IsFinite(BitConverter.ToSingle(data, p + 8))) return false;
+            return true;
+        }
+
+        private readonly byte[] hitAckScratch = new byte[24];
+        private readonly List<byte[]> nestedHitAckScratch = new List<byte[]>();
+        private int hitAckScratchDepth = 0;
+        private void HandleEnemyHitBatchAck(byte[] data)
+        {
+            if (!ValidateEnemyHitBatchAckPacket(data)) return;
+            // Both observation and the HandleEnemyHitAck prefix can dispatch another batch.
+            int depth = hitAckScratchDepth++;
+            try
+            {
+                byte[] scratch = hitAckScratch;
+                if (depth > 0)
+                {
+                    if (nestedHitAckScratch.Count < depth) nestedHitAckScratch.Add(new byte[24]);
+                    scratch = nestedHitAckScratch[depth - 1];
+                }
+                WriteCombatUInt32(scratch, 0, Magic);
+                scratch[4] = MsgEnemyHitAck;
+                for (int p = 8; p < data.Length; p += 14)
+                {
+                    Buffer.BlockCopy(data, p, scratch, 8, 14);
+                    ObserveLifeOrbAck(scratch);
+                    // Restore the record if an observer modified it directly.
+                    WriteCombatUInt32(scratch, 0, Magic);
+                    scratch[4] = MsgEnemyHitAck;
+                    Buffer.BlockCopy(data, p, scratch, 8, 14);
+                    HandleEnemyHitAck(scratch);
+                }
+            }
+            finally { hitAckScratchDepth--; }
+        }
+
+        // Only outgoing aggregates: both serializers overwrite every byte. Retry packets stay owned.
+        private readonly byte[][] hitBatchBuffers = new byte[WireProtocol.MaxInnerPayload + 1][];
+        private byte[] NewHitBatch(byte type, byte slot, int count, int length)
+        {
+            byte[] data = hitBatchBuffers[length];
+            hitBatchBuffers[length] = null;
+            if (data == null) data = new byte[length];
+            WriteCombatUInt32(data, 0, Magic);
+            data[4] = type;
+            data[5] = slot;
+            data[6] = (byte)count;
+            data[7] = ProtocolRevision;
+            return data;
+        }
+
+        // Never replace reliable singles if the world-envelope whitelist lacks either opcode.
+        private static bool HitBatchEnabled()
+        {
+            return IsWorldPayload(WireProtocol.MsgEnemyHitBatch) && IsWorldPayload(WireProtocol.MsgEnemyHitBatchAck);
+        }
+
+        private readonly List<byte[]> queuedHitPackets = new List<byte[]>(32);
+        private void FlushQueuedEnemyHitBatch()
+        {
+            try
+            {
+                int start = 0;
+                while (start < queuedHitPackets.Count)
+                {
+                    int end = start, length = 8;
+                    while (end < queuedHitPackets.Count && end - start < 32)
+                    {
+                        byte[] wrapped = queuedHitPackets[end];
+                        int n = wrapped.Length - WorldEnvelopeSize;
+                        if ((n != 32 && n != 36 && n != 52) || length + n + 1 > WireProtocol.MaxInnerPayload
+                            || wrapped[WorldEnvelopeSize + 5] != mySlot) break;
+                        length += 1 + n;
+                        end++;
+                    }
+                    if (end - start < 2 || !HitBatchEnabled())
+                    {
+                        SendTo(queuedHitPackets[start++], manualPeer);
+                        continue;
+                    }
+                    byte[] data = NewHitBatch(WireProtocol.MsgEnemyHitBatch, mySlot, end - start, length);
+                    int p = 8;
+                    for (int i = start; i < end; i++)
+                    {
+                        byte[] wrapped = queuedHitPackets[i];
+                        int n = wrapped.Length - WorldEnvelopeSize;
+                        data[p++] = (byte)n;
+                        Buffer.BlockCopy(wrapped, WorldEnvelopeSize, data, p, n);
+                        p += n;
+                    }
+                    try
+                    {
+                        if (ValidateEnemyHitBatchPacket(data)) SendWorldPacket(data, manualPeer);
+                        else for (int i = start; i < end; i++) SendTo(queuedHitPackets[i], manualPeer);
+                    }
+                    // SendWorldPacket copies into the envelope or coalescer before returning.
+                    finally { hitBatchBuffers[length] = data; }
+                    start = end;
+                }
+            }
+            finally
+            {
+                queuedHitPackets.Clear();
+            }
+        }
+
+        private struct CollectedHitAck
+        {
+            public Peer peer;
+            public PeerHandle source;
+            public byte[] bytes;
+        }
+        private readonly List<CollectedHitAck> hitReplies = new List<CollectedHitAck>(32);
+        private bool collectingHitReplies;
+        private void ReplyToEnemyHit(byte[] ack, PeerHandle source, Peer peer)
+        {
+            if (!collectingHitReplies || peer == null) SendWorldPacket(ack, source);
+            else hitReplies.Add(new CollectedHitAck { peer = peer, source = source, bytes = ack });
+        }
+
+        private void FlushHitReplies()
+        {
+            collectingHitReplies = false;
+            try
+            {
+                while (hitReplies.Count > 0)
+                {
+                    CollectedHitAck first = hitReplies[0];
+                    int count = 0;
+                    for (int i = 0; i < hitReplies.Count; i++)
+                        if (hitReplies[i].peer == first.peer) count++;
+                    if (count == 1 || count > 64 || !HitBatchEnabled())
+                    {
+                        hitReplies.RemoveAt(0);
+                        SendWorldPacket(first.bytes, first.source);
+                        continue;
+                    }
+                    byte[] data = NewHitBatch(WireProtocol.MsgEnemyHitBatchAck, 0, count, 8 + 14 * count);
+                    int p = 8;
+                    for (int i = 0; i < hitReplies.Count; )
+                    {
+                        if (hitReplies[i].peer != first.peer) { i++; continue; }
+                        Buffer.BlockCopy(hitReplies[i].bytes, 8, data, p, 14);
+                        p += 14;
+                        hitReplies.RemoveAt(i);
+                    }
+                    try { SendWorldPacket(data, first.source); }
+                    finally { hitBatchBuffers[data.Length] = data; }
+                }
+            }
+            finally { hitReplies.Clear(); }
+        }
+
+        private void HandleEnemyHitBatch(byte[] packet, PeerHandle source, Peer connection)
+        {
+            if (connection == null || !ValidateEnemyHitBatchPacket(packet) || packet[5] != connection.assignedSlot) return;
+            collectingHitReplies = true;
+            try
+            {
+                int p = 8;
+                for (int i = 0; i < packet[6]; i++)
+                {
+                    int n = packet[p++];
+                    HandleEnemyHit(ReadBatchHit(packet, p, n), source, connection);
+                    p += n;
+                }
+            }
+            finally { FlushHitReplies(); }
+        }
+
+        private readonly List<uint> initialHitOrder = new List<uint>();
+        private void FlushInitialHits()
+        {
+            for (int i = 0; i < initialHitOrder.Count; i++)
+            {
+                PendingEnemyHit pending;
+                if (!pendingEnemyHits.TryGetValue(initialHitOrder[i], out pending)
+                    || !sessionStarted || pending.epoch != sessionEpoch || pending.floor != myFloor
+                    || (!settlementPending && Time.unscaledTime >= pending.expires)) continue;
+                queuedHitPackets.Add(pending.packet);
+                pending.nextSend = Time.unscaledTime + pending.retryInterval;
+            }
+            initialHitOrder.Clear();
+            FlushQueuedEnemyHitBatch();
+        }
+
+        private string RemoteHitSource(int slot)
+        {
+            if (slot < 0 || slot >= hitSourceBySlot.Length) return "etgm-player-" + slot;
+            string source = hitSourceBySlot[slot];
+            if (source == null) hitSourceBySlot[slot] = source = "etgm-player-" + slot;
+            return source;
         }
 
         private void HandleEnemyHit(byte[] packet, PeerHandle source, Peer connection)
@@ -859,6 +1343,10 @@ namespace EtgMultiplayer
                 || !IsFinite(direction.x) || !IsFinite(direction.y)
                 || !IsFinite(swordForce)
                 || (uint)category > (uint)DamageCategory.Unstoppable) return;
+            int damageTypes;
+            bool glitter;
+            if (!TryReadEnemyHitEffects(packet, connection.assignedSlot, damage, out damageTypes, out glitter)) return;
+            bool corpse = (BitConverter.ToInt32(packet, 28) & EnemyHitCorpse) != 0;
             HitHistory history;
             if (!hitHistories.TryGetValue(connection, out history))
             {
@@ -868,7 +1356,7 @@ namespace EtgMultiplayer
             byte[] oldAck;
             if (history.acknowledgements.TryGetValue(sequence, out oldAck))
             {
-                SendWorldPacket(oldAck, source);
+                ReplyToEnemyHit(oldAck, source, connection);
                 return;
             }
             int age = history.hasHighest ? unchecked((int)(history.highest - sequence)) : -1;
@@ -878,7 +1366,7 @@ namespace EtgMultiplayer
                 // flight: stay silent so the client keeps retrying until the
                 // deferred application produces its real acknowledgement.
                 if (history.queued.Contains(sequence)) return;
-                SendWorldPacket(BuildHitAck(sequence, id, 0f, 0f), source);
+                ReplyToEnemyHit(BuildHitAck(sequence, id, 0f, 0f), source, connection);
                 return;
             }
             float applied = 0f;
@@ -933,7 +1421,9 @@ namespace EtgMultiplayer
                     deferred.swordForce = swordForce;
                     deferred.devolverTargets = devolverTargets;
                     deferred.freezeActions = freezeActions;
-                    deferred.damageTypes = BitConverter.ToInt32(packet, 28);
+                    deferred.damageTypes = damageTypes;
+                    deferred.glitter = glitter;
+                    deferred.corpse = corpse;
                     deferred.category = category;
                     deferred.source = source;
                     deferred.connection = connection;
@@ -960,12 +1450,13 @@ namespace EtgMultiplayer
                 long inlineApplyStart = profileClock.ElapsedTicks;
                 try
                 {
+                    ApplyRemoteGlitter(enemy.actor, glitter);
                     if (damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze && !nativeNativeRoomDamage)) ApplyRemoteEnemyDamage(health, damage, nativeInstantSingle ? Vector2.zero : direction, nativeBlueGuonOrbital ? string.Empty
                         : nativePlayerExplosion ? StringTableManager.GetEnemiesString("#EXPLOSION")
                             : nativePlayerChainLightning ? "Chain Lightning"
                                 : nativePlayerInstantEffect || nativeBlackHoleNova ? "projectile"
-                                : nativePlayerKnife ? "Knife Shield" : "etgm-player-" + connection.assignedSlot,
-                        (CoreDamageTypes)BitConverter.ToInt32(packet, 28), category,
+                                : nativePlayerKnife ? "Knife Shield" : RemoteHitSource(connection.assignedSlot),
+                        (CoreDamageTypes)damageTypes, category,
                         (packet[6] & 1) != 0, collider, (packet[6] & 2) != 0, packet[6]);
                     if (nativePlayerSword && enemy.actor.knockbackDoer)
                         enemy.actor.knockbackDoer.ApplyKnockback(direction, swordForce);
@@ -977,6 +1468,7 @@ namespace EtgMultiplayer
                 postHitHealth = remaining;
                 applied = Mathf.Max(0f, before - remaining);
                 if (applied > 0f) enemyHitsApplied++;
+                if (corpse && applied > 0f) ConvertRemoteCorpse(health, before, direction);
                 ApplyRemoteDevolver(enemy.actor, devolverTargets, connection.assignedSlot);
                 if (!nativePlayerExplosion || !enemy.actor.IsGone)
                     ApplyRemoteFreezeHits(enemy.actor, freezeActions, connection.assignedSlot);
@@ -992,7 +1484,7 @@ namespace EtgMultiplayer
                 history.acknowledgements[sequence] = appliedAck;
                 history.order.Enqueue(sequence);
                 while (history.order.Count > 2048) history.acknowledgements.Remove(history.order.Dequeue());
-                SendWorldPacket(appliedAck, source);
+                ReplyToEnemyHit(appliedAck, source, connection);
                 // P1-1: the index/query half is the whole handler minus the native call.
                 double inlineTotalMs = ProfileSeconds(profileClock.ElapsedTicks - combatHitStart) * 1000.0;
                 double inlineIndexMs = inlineTotalMs - inlineApplyMs;
@@ -1032,7 +1524,7 @@ namespace EtgMultiplayer
             history.acknowledgements[sequence] = ack;
             history.order.Enqueue(sequence);
             while (history.order.Count > 2048) history.acknowledgements.Remove(history.order.Dequeue());
-            SendWorldPacket(ack, source);
+            ReplyToEnemyHit(ack, source, connection);
         }
 
         // Drains queued hit applications under the same per-frame allowance, so a
@@ -1040,6 +1532,14 @@ namespace EtgMultiplayer
         // queueing, so every deferred request is applied exactly once.  The
         // rotation takes one hit per connection per pass (plan 7.1).
         private void DrainDeferredHostHits(int budget)
+        {
+            if (deferredHostHitCount == 0) return;
+            collectingHitReplies = true;
+            try { DrainHitRecords(budget); }
+            finally { FlushHitReplies(); }
+        }
+
+        private void DrainHitRecords(int budget)
         {
             while (budget > 0 && deferredHostHitCount > 0)
             {
@@ -1087,13 +1587,14 @@ namespace EtgMultiplayer
                     long deferredApplyStart = profileClock.ElapsedTicks;
                     try
                     {
+                        ApplyRemoteGlitter(enemy.actor, hit.glitter);
                         if (hit.damage > 0f || (hit.devolverTargets == null && hit.freezeActions == null)) ApplyRemoteEnemyDamage(health, hit.damage, nativeInstantSingle ? Vector2.zero : hit.direction,
                             nativeBlueGuonOrbital ? string.Empty
                                 : nativePlayerExplosion ? StringTableManager.GetEnemiesString("#EXPLOSION")
                                     : nativePlayerChainLightning ? "Chain Lightning"
                                         : nativePlayerInstantEffect || nativeBlackHoleNova ? "projectile"
                                         : nativePlayerKnife ? "Knife Shield"
-                                        : "etgm-player-" + (hit.connection != null ? hit.connection.assignedSlot : -1),
+                                        : RemoteHitSource(hit.connection != null ? hit.connection.assignedSlot : -1),
                             (CoreDamageTypes)hit.damageTypes, hit.category,
                             (hit.flags & 1) != 0, collider, (hit.flags & 2) != 0, hit.flags);
                         if ((hit.flags & EnemyHitNativePlayerSword) != 0 && enemy.actor.knockbackDoer)
@@ -1107,6 +1608,7 @@ namespace EtgMultiplayer
                     remaining = health.GetCurrentHealth();
                     applied = Mathf.Max(0f, before - remaining);
                     if (applied > 0f) enemyHitsApplied++;
+                    if (hit.corpse && applied > 0f) ConvertRemoteCorpse(health, before, hit.direction);
                     ApplyRemoteDevolver(enemy.actor, hit.devolverTargets,
                         hit.connection != null ? hit.connection.assignedSlot : -1);
                     if (!nativePlayerExplosion || !enemy.actor.IsGone)
@@ -1124,7 +1626,7 @@ namespace EtgMultiplayer
                     history.order.Enqueue(hit.sequence);
                     while (history.order.Count > 2048) history.acknowledgements.Remove(history.order.Dequeue());
                 }
-                SendWorldPacket(ack, hit.source);
+                ReplyToEnemyHit(ack, hit.source, hit.connection);
                 // ApplyDamage is the expensive part of a hit request and it runs
                 // here, outside the pump: its wall time joins the receive
                 // distribution and the transaction's own queue latency.
@@ -1179,6 +1681,7 @@ namespace EtgMultiplayer
             if (!IsClient) DrainDeferredHostHits(HostHitsPerFrameDrain);
             if (IsClient)
             {
+                if (initialHitOrder.Count > 0) FlushInitialHits();
                 if (pendingEnemyHits.Count > 0)
                 {
                     const int MaxEnemyHitResendsPerFrame = 32;
@@ -1196,7 +1699,7 @@ namespace EtgMultiplayer
                         }
                         if (sentThisFrame < MaxEnemyHitResendsPerFrame && Time.unscaledTime >= pending.nextSend)
                         {
-                            SendTo(pending.packet, manualPeer);
+                            queuedHitPackets.Add(pending.packet);
                             sentThisFrame++;
                             float nextInterval = pending.retryInterval > 0f ? pending.retryInterval * 2f : 0.30f;
                             if (nextInterval > 1.0f) nextInterval = 1.0f;
@@ -1204,6 +1707,7 @@ namespace EtgMultiplayer
                             pending.nextSend = Time.unscaledTime + nextInterval;
                         }
                     }
+                    if (sentThisFrame > 0) FlushQueuedEnemyHitBatch();
                     if (discard != null)
                         foreach (uint sequence in discard) pendingEnemyHits.Remove(sequence);
                 }
@@ -1669,7 +2173,7 @@ namespace EtgMultiplayer
             {
                 int count = Math.Min(StatsMaxRecordsPerPacket, records.Count - start);
                 byte[] packet = new byte[12 + count * StatsRecordSize];
-                Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+                new StatsBytes { U32 = Magic }.Put32(packet, 0);
                 packet[4] = MsgRunStats;
                 packet[5] = full ? StatsFlagFull : (byte)0;
                 packet[6] = (byte)count;
@@ -1677,7 +2181,7 @@ namespace EtgMultiplayer
                 // 这一版网关加上检查之后，少了它每一份快照都会被静默拒收（实测
                 // `r1-20260918-032523-038`：三个客户端 `slots=0 received=0`，四端账本全空）。
                 packet[7] = ProtocolRevision;
-                Array.Copy(BitConverter.GetBytes(statsRevision), 0, packet, 8, 4);
+                new StatsBytes { U32 = statsRevision }.Put32(packet, 8);
                 for (int i = 0; i < count; i++)
                 {
                     PlayerRunStats record = records[start + i];
@@ -1825,14 +2329,66 @@ namespace EtgMultiplayer
             }
         }
 
-        // 一条记录 56 字节：slot、character、标志位、保留一字节、记录自己的版本、四个累计值，
+        // Native byte order, like BitConverter and the corresponding stats readers.
+        // The caller owns the complete header or has checked the whole record.
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct StatsBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public ushort U16;
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint U32;
+            [System.Runtime.InteropServices.FieldOffset(0)] public int I32;
+            [System.Runtime.InteropServices.FieldOffset(0)] public float Single;
+            [System.Runtime.InteropServices.FieldOffset(0)] public ulong U64;
+            [System.Runtime.InteropServices.FieldOffset(0)] public double Double;
+            [System.Runtime.InteropServices.FieldOffset(0)] private byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] private byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] private byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] private byte b3;
+            [System.Runtime.InteropServices.FieldOffset(4)] private byte b4;
+            [System.Runtime.InteropServices.FieldOffset(5)] private byte b5;
+            [System.Runtime.InteropServices.FieldOffset(6)] private byte b6;
+            [System.Runtime.InteropServices.FieldOffset(7)] private byte b7;
+
+            public void Put16(byte[] dst, int at)
+            {
+                dst[at] = b0;
+                dst[at + 1] = b1;
+            }
+
+            public void Put32(byte[] dst, int at)
+            {
+                Put16(dst, at);
+                dst[at + 2] = b2;
+                dst[at + 3] = b3;
+            }
+
+            public void Put64(byte[] dst, int at)
+            {
+                Put32(dst, at);
+                dst[at + 4] = b4;
+                dst[at + 5] = b5;
+                dst[at + 6] = b6;
+                dst[at + 7] = b7;
+            }
+        }
+
+        // Sequential Guid matches ToByteArray on little-endian Mono only.
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct StatsIdentityBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public Guid Value;
+            [System.Runtime.InteropServices.FieldOffset(0)] public StatsBytes First;
+            [System.Runtime.InteropServices.FieldOffset(8)] public StatsBytes Last;
+        }
+
+        // 固定头 56 字节：slot、character、标志位、保留一字节、记录自己的版本、四个累计值，
         // 16 字节**参与者身份**（R12 计划 14.3.2），末尾 4 字节**参战时长**（R11 计划 14.3.7）。
         // 容量**在这里**判：这条记录有好几个入口（快照、结算、checkpoint 编码），定宽缓冲漏改一次
         // 就是一次"编译通过、T06-01 也通过、只有 lifecycle 才炸"的静默回归（§11.90 实测两处）。
         private void WriteRunStatsRecord(byte[] packet, int offset, int slot, PlayerRunStats stats, bool network = false,
             string recoveryText = null, Func<int, int> recoveryCardId = null)
         {
-            if (packet == null || offset < 0 || offset + StatsRecordSize > packet.Length)
+            if (packet == null || offset < 0 || offset > packet.Length - StatsRecordSize)
                 throw new ArgumentException("run stats record does not fit: length="
                     + (packet == null ? -1 : packet.Length) + " offset=" + offset);
             if (stats == null) throw new ArgumentNullException("stats");
@@ -1841,15 +2397,20 @@ namespace EtgMultiplayer
             packet[offset + 2] = (byte)((stats.departed ? StatsFlagDeparted : 0)
                 | (stats.retired ? StatsFlagRetired : 0));
             packet[offset + 3] = 0;
-            Array.Copy(BitConverter.GetBytes(stats.revision), 0, packet, offset + 4, 4);
-            Array.Copy(BitConverter.GetBytes(stats.damageDealt), 0, packet, offset + 8, 8);
-            Array.Copy(BitConverter.GetBytes(stats.kills), 0, packet, offset + 16, 4);
-            Array.Copy(BitConverter.GetBytes(stats.damageTaken), 0, packet, offset + 20, 8);
-            Array.Copy(BitConverter.GetBytes(stats.deaths), 0, packet, offset + 28, 4);
-            Array.Copy(BitConverter.GetBytes(stats.revives), 0, packet, offset + 32, 4);
-            Array.Copy(stats.participantId.ToByteArray(), 0, packet, offset + StatsIdentityOffset, 16);
-            Array.Copy(BitConverter.GetBytes(stats.participation), 0, packet,
-                offset + StatsParticipationOffset, 4);
+            new StatsBytes { U32 = stats.revision }.Put32(packet, offset + 4);
+            new StatsBytes { Double = stats.damageDealt }.Put64(packet, offset + 8);
+            new StatsBytes { I32 = stats.kills }.Put32(packet, offset + 16);
+            new StatsBytes { Double = stats.damageTaken }.Put64(packet, offset + 20);
+            new StatsBytes { I32 = stats.deaths }.Put32(packet, offset + 28);
+            new StatsBytes { I32 = stats.revives }.Put32(packet, offset + 32);
+            if (BitConverter.IsLittleEndian)
+            {
+                StatsIdentityBytes id = new StatsIdentityBytes { Value = stats.participantId };
+                id.First.Put64(packet, offset + StatsIdentityOffset);
+                id.Last.Put64(packet, offset + StatsIdentityOffset + 8);
+            }
+            else Array.Copy(stats.participantId.ToByteArray(), 0, packet, offset + StatsIdentityOffset, 16);
+            new StatsBytes { Single = stats.participation }.Put32(packet, offset + StatsParticipationOffset);
             // 按房间的份额：最多 `StatsMaxShares` 项，按伤害降序取前几项（一个房间里打得最多的
             // 那几间才是账；超出的部分并进"其它"这一项，绝不静默丢掉）。
             // 份额区从"参战时长之后"开始，且起点+整块必须仍在**这一条记录**之内——第一次实跑把
@@ -1871,7 +2432,7 @@ namespace EtgMultiplayer
                 int id = i < stats.cardItems.Count ? stats.cardItems[i] : 0;
                 if (id != 0 && recoveryCardId != null) id = recoveryCardId(id);
                 else if (network && id != 0) id = Math.Max(0, CompatEquipmentRefs.MapId(map, id, true));
-                Array.Copy(BitConverter.GetBytes((ushort)(id & 0xFFFF)), 0, packet, offset + i * 2, 2);
+                new StatsBytes { U16 = (ushort)(id & 0xFFFF) }.Put16(packet, offset + i * 2);
             }
             string items = wireText ?? (network ? "" : stats.cardItemsText) ?? "";
             int length = items.Length < StatsCardItemsTextBytes ? items.Length
@@ -1895,6 +2456,12 @@ namespace EtgMultiplayer
         {
             for (int i = 0; i < capacity; i++) packet[offset + i] = 0;
             if (string.IsNullOrEmpty(text)) return;
+            if (Encoding.UTF8.GetByteCount(text) < capacity)
+            {
+                Encoding.UTF8.GetBytes(text, 0, text.Length, packet, offset);
+                return;
+            }
+            // Preserve the original byte cut even in the middle of a UTF-8 sequence.
             byte[] bytes = Encoding.UTF8.GetBytes(text);
             Array.Copy(bytes, 0, packet, offset, Math.Min(bytes.Length, capacity - 1));
         }
@@ -1916,7 +2483,7 @@ namespace EtgMultiplayer
             statsShareScratch.Clear();
             for (int i = 0; i < stats.rooms.Count; i++)
                 if (stats.rooms[i] != null) statsShareScratch.Add(stats.rooms[i]);
-            statsShareScratch.Sort(StatsShareCompare);
+            statsShareScratch.Sort(StatsShareOrder);
             bool hasOverflow = statsShareScratch.Count > StatsMaxShares;
             for (int i = 0; i < statsShareScratch.Count; i++)
             {
@@ -1931,38 +2498,30 @@ namespace EtgMultiplayer
                     continue;
                 }
                 int at = offset + written * StatsShareSize;
-                Array.Copy(BitConverter.GetBytes(share.wireRoom ?? RoomShareHash(share.room)), 0, packet, at, 8);
-                Array.Copy(BitConverter.GetBytes((float)share.damage), 0, packet, at + 8, 4);
-                Array.Copy(BitConverter.GetBytes(share.kills), 0, packet, at + 12, 4);
-                Array.Copy(BitConverter.GetBytes(share.bosses), 0, packet, at + 16, 4);
-                Array.Copy(BitConverter.GetBytes((float)share.bossDamage), 0, packet, at + 20, 4);
+                new StatsBytes { U64 = share.wireRoom ?? RoomShareHash(share.room) }.Put64(packet, at);
+                new StatsBytes { Single = (float)share.damage }.Put32(packet, at + 8);
+                new StatsBytes { I32 = share.kills }.Put32(packet, at + 12);
+                new StatsBytes { I32 = share.bosses }.Put32(packet, at + 16);
+                new StatsBytes { Single = (float)share.bossDamage }.Put32(packet, at + 20);
                 written++;
             }
             if (otherKills > 0 || otherBosses > 0 || other > 0f)
             {
                 int at = offset + written * StatsShareSize;
                 // 0 = "其它房间"这一格（一个真实的房间名哈希不会是 0，因为名字非空）。
-                Array.Copy(BitConverter.GetBytes(0ul), 0, packet, at, 8);
-                Array.Copy(BitConverter.GetBytes((float)other), 0, packet, at + 8, 4);
-                Array.Copy(BitConverter.GetBytes(otherKills), 0, packet, at + 12, 4);
-                Array.Copy(BitConverter.GetBytes(otherBosses), 0, packet, at + 16, 4);
-                Array.Copy(BitConverter.GetBytes((float)otherBossDamage), 0, packet, at + 20, 4);
+                new StatsBytes { U64 = 0ul }.Put64(packet, at);
+                new StatsBytes { Single = (float)other }.Put32(packet, at + 8);
+                new StatsBytes { I32 = otherKills }.Put32(packet, at + 12);
+                new StatsBytes { I32 = otherBosses }.Put32(packet, at + 16);
+                new StatsBytes { Single = (float)otherBossDamage }.Put32(packet, at + 20);
                 written++;
             }
-            for (int i = written; i < StatsMaxShares; i++)
-            {
-                int at = offset + i * StatsShareSize;
-                // 空位必须整格清零：只把哈希写成 0、伤害/击杀还留着上一次的字节，读回来就是
-                // 一格"身份为空但数字不为空"的假账。
-                Array.Copy(BitConverter.GetBytes(0ul), 0, packet, at, 8);
-                Array.Copy(BitConverter.GetBytes(0f), 0, packet, at + 8, 4);
-                Array.Copy(BitConverter.GetBytes(0), 0, packet, at + 12, 4);
-                Array.Copy(BitConverter.GetBytes(0), 0, packet, at + 16, 4);
-                Array.Copy(BitConverter.GetBytes(0), 0, packet, at + 20, 4);
-            }
+            if (written < StatsMaxShares)
+                Array.Clear(packet, offset + written * StatsShareSize, (StatsMaxShares - written) * StatsShareSize);
         }
 
         private readonly List<RoomLedgerShare> statsShareScratch = new List<RoomLedgerShare>();
+        private static readonly Comparison<RoomLedgerShare> StatsShareOrder = StatsShareCompare;
         private static int StatsShareCompare(RoomLedgerShare a, RoomLedgerShare b)
         {
             return b.damage.CompareTo(a.damage);
@@ -2100,6 +2659,8 @@ namespace EtgMultiplayer
                 peer.hasClover = peer.hasChestFriendship = peer.hasBankBag = false;
                 peer.cloverSequence = 0;
             }
+            initialHitOrder.Clear();
+            queuedHitPackets.Clear();
             pendingEnemyHits.Clear();
             hitHistories.Clear();
             // Review P1-02: the deferred host-hit queues are part of the combat

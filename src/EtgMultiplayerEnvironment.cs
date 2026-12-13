@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Net;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Text;
 using Dungeonator;
 using HarmonyLib;
@@ -61,20 +62,49 @@ namespace EtgMultiplayer
         private sealed class EnvironmentState
         {
             public int id;
-            public byte kind;
-            public uint revision;
+            public EnvironmentLedger ledger;
+            private byte _kind;
+            public byte kind
+            {
+                get { return _kind; }
+                set { if (_kind != value) { _kind = value; if (ledger != null) ledger.Wake(this); } }
+            }
+            private uint _revision;
+            public uint revision
+            {
+                get { return _revision; }
+                set { if (_revision != value) { _revision = value; if (ledger != null) ledger.Wake(this); } }
+            }
+            private byte _lastStatus;
+            public byte lastStatus
+            {
+                get { return _lastStatus; }
+                set { if (_lastStatus != value) { _lastStatus = value; if (ledger != null) ledger.Wake(this); } }
+            }
+            private bool _terminalTrigger;
+            public bool terminalTrigger
+            {
+                get { return _terminalTrigger; }
+                set { if (_terminalTrigger != value) { _terminalTrigger = value; if (ledger != null) ledger.Wake(this); } }
+            }
+            private bool _destroyed;
+            public bool destroyed
+            {
+                get { return _destroyed; }
+                set { if (_destroyed != value) { _destroyed = value; if (ledger != null) ledger.Wake(this); } }
+            }
+
             public Vector2 position;
             public float hitPoints;
             public int tableSourceWire;
             public FlippableCover tablePrefab;
-            public bool destroyed;
-            public byte lastStatus;
             public float lastPublished;
             public float convergenceUntil;
             public uint convergenceRevision;
             public float replayOnSnapshotAt;
             public int snapshotReplayCycles;
-            public bool terminalTrigger;
+            public bool terminalApplied;
+            public uint publishedAudience;
             public DraGunRoomPlaceable waitingDragunBridge;
             public float dragunBridgeDiscoveryAt;
             public byte chestCarrySlot;
@@ -97,18 +127,108 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, byte> tablePushAuthors = new Dictionary<int, byte>();
         private readonly Dictionary<int, uint> tablePendingPushRevisions = new Dictionary<int, uint>();
         private readonly Dictionary<int, float> tableFlipSentAt = new Dictionary<int, float>();
-        private readonly Dictionary<int, EnvironmentState> environmentStates = new Dictionary<int, EnvironmentState>();
+        private readonly EnvironmentLedger environmentStates = new EnvironmentLedger();
+
+        // Track writes from all partial classes, including same-key replacements.
+        // The ledger only grows until floor clear; stale queued instances are detached.
+        private sealed class EnvironmentLedger : Dictionary<int, EnvironmentState>
+        {
+            public readonly Queue<EnvironmentState> pending = new Queue<EnvironmentState>();
+            private readonly HashSet<EnvironmentState> queued = new HashSet<EnvironmentState>();
+            public readonly EnvironmentDue due = new EnvironmentDue();
+
+            public new EnvironmentState this[int id]
+            {
+                get { return base[id]; }
+                set
+                {
+                    EnvironmentState old;
+                    if (TryGetValue(id, out old)) old.ledger = null;
+                    base[id] = value;
+                    value.ledger = this;
+                    Wake(value);
+                }
+            }
+
+            public new void Add(int id, EnvironmentState value)
+            {
+                base.Add(id, value);
+                value.ledger = this;
+                Wake(value);
+            }
+
+            public void Wake(EnvironmentState state)
+            {
+                Retain(state);
+                due.Wake();
+            }
+
+            public void Retain(EnvironmentState state)
+            {
+                if (queued.Add(state)) pending.Enqueue(state);
+            }
+
+            public EnvironmentState Take()
+            {
+                EnvironmentState state = pending.Dequeue();
+                queued.Remove(state);
+                return state;
+            }
+
+            public void Replay()
+            {
+                foreach (EnvironmentState state in Values) Retain(state);
+                due.Wake();
+            }
+
+            public new void Clear()
+            {
+                foreach (EnvironmentState state in Values) state.ledger = null;
+                base.Clear();
+                queued.Clear();
+                pending.Clear();
+                due.Wake();
+            }
+        }
+
+        // Sleep only after a complete bounded sweep. A mutation invalidates
+        // the deadline without rewinding the round-robin order.
+        private sealed class EnvironmentDue
+        {
+            private int remaining;
+            private float next;
+            public void Wake() { remaining = 0; next = 0f; }
+            public void Schedule(float at) { if (at < next) next = at; }
+            public int Budget(int count, int limit, float now)
+            {
+                if (remaining == 0)
+                {
+                    if (now < next) return 0;
+                    next = float.PositiveInfinity;
+                    remaining = count;
+                }
+                int n = Math.Min(limit, remaining);
+                remaining -= n;
+                return n;
+            }
+        }
+
+        private readonly EnvironmentDue flipDue = new EnvironmentDue();
+        private uint scannedAudience;
+        private int scannedPeerCount;
+        private bool tablePushDirty;
+        private int environmentSweepResetGen;
         private readonly Dictionary<int, byte[]> pendingEnvironmentStates = new Dictionary<int, byte[]>();
         private readonly Dictionary<int, byte[]> pendingTableFlips = new Dictionary<int, byte[]>();
         private readonly Dictionary<int, float> pendingTableFlipRetryAt = new Dictionary<int, float>();
         private readonly List<KeyValuePair<int, byte[]>> pendingEnvironmentScratch = new List<KeyValuePair<int, byte[]>>();
         private readonly List<KeyValuePair<int, byte[]>> pendingTableFlipScratch = new List<KeyValuePair<int, byte[]>>();
         private int pendingEnvironmentCursor, pendingTableFlipCursor;
-        private readonly List<EnvironmentState> environmentBroadcastScratch = new List<EnvironmentState>();
+
         private readonly List<KeyValuePair<int, Vector2>> environmentFlipBroadcastScratch = new List<KeyValuePair<int, Vector2>>();
         private readonly Dictionary<int, float> environmentFlipConvergenceUntil = new Dictionary<int, float>();
         private readonly Dictionary<int, uint> environmentFlipConvergenceRevision = new Dictionary<int, uint>();
-        private int environmentBroadcastCursor, environmentFlipBroadcastCursor, environmentPushCursor;
+        private int environmentFlipBroadcastCursor, environmentPushCursor;
         // Client-side pending requests are keyed by transaction, not by object:
         // two legitimate attacks on the same object are two transactions, and
         // the host's precise ACK names the one it answered.
@@ -756,6 +876,7 @@ namespace EtgMultiplayer
                         BitConverter.ToSingle(packet, 28));
                 else if (status == EnvironmentAlive) done = true;
                 else done = TryReplayEnvironmentState(packet);
+                if (done) ConfirmEnvironmentApplied(packet);
                 // Still not resolvable: park it again unless it is a plain
                 // "alive" state, which needs no replay at all.
                 if (!done)
@@ -1146,6 +1267,10 @@ namespace EtgMultiplayer
                 harmony.Patch(crushImpact,
                     prefix: new HarmonyMethod(hooks.GetMethod("CrushDoorImpactPrefix")));
 
+            harmony.Patch(AccessTools.Method(typeof(BasicBeamController), "FindBeamTarget"),
+                transpiler: new HarmonyMethod(hooks, "BeamTargetMinorTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(BasicBeamController), "HandleBeamFrame"),
+                transpiler: new HarmonyMethod(hooks, "BeamFrameMinorTranspiler"));
             MethodInfo minorContact = AccessTools.Method(typeof(MinorBreakable), "OnPreCollision",
                 new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider),
                     typeof(SpeculativeRigidbody), typeof(PixelCollider) });
@@ -2528,16 +2653,18 @@ namespace EtgMultiplayer
             tableDirections[id] = direction;
             Vector2 position = TableWorldPosition(cover);
             tableFlipPositions[id] = position;
+            tablePushDirty = true;
+            flipDue.Wake();
             tablePushAuthors[id] = pushingSlot;
             tableFlipSentAt[id] = Time.unscaledTime;
             byte[] packet = new byte[TableFlipPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgTableFlip;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(revision), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
+            ProjectileWire.WriteUInt32(packet, 8, unchecked((uint)id));
+            ProjectileWire.WriteUInt32(packet, 12, revision);
+            ProjectileWire.WriteSingle(packet, 16, position.x);
+            ProjectileWire.WriteSingle(packet, 20, position.y);
             packet[24] = direction;
             packet[25] = cover.IsFlipped ? (byte)1 : (byte)0;
             packet[26] = pushingSlot;
@@ -2583,6 +2710,8 @@ namespace EtgMultiplayer
             tableRevisions[id] = revision;
             tableDirections[id] = direction;
             tableFlipPositions[id] = position;
+            tablePushDirty = true;
+            flipDue.Wake();
             if (needsReplay)
             {
                 byte[] retained;
@@ -2664,6 +2793,57 @@ namespace EtgMultiplayer
             return false;
         }
 
+        public static IEnumerable<CodeInstruction> BeamTargetMinorTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo directionalBreak = AccessTools.Method(typeof(MinorBreakable), "Break", new[] { typeof(Vector2) });
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (!instruction.Calls(directionalBreak))
+                {
+                    yield return instruction;
+                    continue;
+                }
+                yield return new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(instruction);
+                yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "BreakBeamTargetMinor"));
+            }
+        }
+
+        public static void BreakBeamTargetMinor(MinorBreakable minor, Vector2 direction, BasicBeamController beam)
+        {
+            if (!IsShadowBeam(beam)) minor.Break(direction);
+        }
+
+        public static IEnumerable<CodeInstruction> BeamFrameMinorTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            List<CodeInstruction> code = new List<CodeInstruction>(instructions);
+            MethodInfo toArray = AccessTools.Method(typeof(List<SpeculativeRigidbody>), "ToArray");
+            MethodInfo getMinor = AccessTools.PropertyGetter(typeof(BraveBehaviour), "minorBreakable");
+            MethodInfo directionalBreak = AccessTools.Method(typeof(MinorBreakable), "Break", new[] { typeof(Vector2) });
+            int queryArray = code.FindIndex(instruction => instruction.Calls(toArray));
+            int minorCheck = code.FindIndex(queryArray, instruction => instruction.Calls(getMinor));
+            int branch = code.FindIndex(minorCheck, instruction => instruction.opcode.FlowControl == FlowControl.Cond_Branch);
+            int breakCall = code.FindIndex(branch, instruction => instruction.Calls(directionalBreak));
+            code.InsertRange(branch + 1, new[] {
+                new CodeInstruction(OpCodes.Ldarg_0),
+                code[minorCheck - 1].Clone(),
+                code[queryArray - 1].Clone(),
+                new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "ShouldBreakBeamFrameMinor")),
+                new CodeInstruction(OpCodes.Brfalse, code[breakCall + 1].operand)
+            });
+            return code;
+        }
+
+        public static bool ShouldBreakBeamFrameMinor(BasicBeamController beam, SpeculativeRigidbody hit,
+            List<SpeculativeRigidbody> ignored)
+        {
+            bool shadow = IsShadowBeam(beam);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!shadow && (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.replayingEnvironment))
+                return true;
+            ignored.Add(hit);
+            return !shadow && hit.minorBreakable.OnlyBrokenByCode;
+        }
+
         public static bool MinorBreakPrefix(MinorBreakable __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -2740,6 +2920,123 @@ namespace EtgMultiplayer
             plugin.PublishBreakable(__instance, EnvironmentObject, true, 0f);
         }
 
+        // 0x85 only flows host -> client (request transactions). Use the existing
+        // 40-byte 0x7D return path with kind zero and a reserved status: C399
+        // hosts ignore it before transaction admission. Never infer ACKs from order.
+        private const byte EnvironmentAppliedReceipt = 254;
+        private sealed class EnvironmentReceipts
+        {
+            public Peer owner;
+            public uint binding;
+            public Guid attempt;
+            public bool recovering, active;
+            public readonly Dictionary<int, long> applied = new Dictionary<int, long>();
+        }
+
+        private readonly EnvironmentReceipts[] terminalPeers = new EnvironmentReceipts[MaxPeers + 1];
+        private uint terminalAudience;
+
+        private static long TerminalStamp(byte kind, byte status, uint revision)
+        {
+            return ((long)revision << 16) | ((long)kind << 8) | status;
+        }
+
+        private static bool IsReceiptTerminal(byte kind, byte status)
+        {
+            // Only irreversible outcomes with an application result. Triggered traps
+            // can also be repeatable; only the host knows which are terminal.
+            return (status == EnvironmentBroken && (kind == EnvironmentMinor || kind == EnvironmentMajor
+                    || kind == EnvironmentObject || kind == EnvironmentColumn || kind == EnvironmentPedestal
+                    || kind == EnvironmentChest))
+                || (kind == EnvironmentChest && (status == EnvironmentOpened || status == EnvironmentChestMimicTransformed
+                    || status == EnvironmentChestFuseExploded))
+                || (kind == EnvironmentTrap && status == EnvironmentTriggered);
+        }
+
+        private static bool IsReceiptTerminal(EnvironmentState state)
+        {
+            return IsReceiptTerminal(state.kind, state.lastStatus)
+                && (state.kind != EnvironmentTrap || state.terminalTrigger);
+        }
+
+        private void RefreshTerminalPeers()
+        {
+            for (int i = 1; i < terminalPeers.Length; i++)
+                if (terminalPeers[i] != null) terminalPeers[i].active = false;
+            foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+            {
+                Peer peer = pair.Value;
+                int slot = peer.assignedSlot;
+                if (slot <= 0 || slot > MaxPeers || peer.lastRx >= PeerTimeout || !PeerSendable(pair.Key)) continue;
+                EnvironmentReceipts entry = terminalPeers[slot];
+                bool recovering = peer.recoveryRequired || peer.hostResumeRequired;
+                if (entry == null || entry.owner != peer || entry.binding != peer.originBinding
+                    || entry.attempt != peer.admissionAttempt || entry.recovering != recovering)
+                {
+                    terminalPeers[slot] = entry = new EnvironmentReceipts { owner = peer, binding = peer.originBinding,
+                        attempt = peer.admissionAttempt, recovering = recovering };
+                    terminalAudience++;
+                }
+                entry.active = true;
+            }
+            for (int i = 1; i < terminalPeers.Length; i++)
+                if (terminalPeers[i] != null && !terminalPeers[i].active) terminalPeers[i] = null;
+        }
+
+        private bool AllTerminalPeersApplied(EnvironmentState state)
+        {
+            long stamp = TerminalStamp(state.kind, state.lastStatus, state.revision);
+            bool any = false;
+            for (int i = 1; i < terminalPeers.Length; i++)
+            {
+                EnvironmentReceipts entry = terminalPeers[i];
+                if (entry == null) continue;
+                long confirmed;
+                if (entry.recovering || !entry.applied.TryGetValue(state.id, out confirmed) || confirmed != stamp)
+                    return false;
+                any = true;
+            }
+            return any;
+        }
+
+        private void HandleTerminalReceipt(byte[] packet, Peer connection)
+        {
+            int slot = connection.assignedSlot;
+            if (slot <= 0 || slot > MaxPeers || packet[5] != slot) return;
+            EnvironmentReceipts entry = terminalPeers[slot];
+            if (entry == null || entry.owner != connection || entry.binding != connection.originBinding
+                || entry.attempt != connection.admissionAttempt || entry.recovering) return;
+            EnvironmentState state;
+            int id = BitConverter.ToInt32(packet, 8);
+            if (!environmentStates.TryGetValue(id, out state) || !IsReceiptTerminal(state)
+                || state.revision != BitConverter.ToUInt32(packet, 12)
+                || state.kind != packet[26] || state.lastStatus != packet[27]) return;
+            entry.applied[id] = TerminalStamp(state.kind, state.lastStatus, state.revision);
+        }
+
+        private void ConfirmEnvironmentApplied(byte[] packet)
+        {
+            if (!IsClient || !IsReceiptTerminal(packet[25], packet[24])) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(BitConverter.ToInt32(packet, 8), out state)
+                || state.revision != BitConverter.ToUInt32(packet, 12)
+                || state.kind != packet[25] || state.lastStatus != packet[24]) return;
+            state.terminalApplied = true;
+            if (!HasManualPeer || mySlot == 0 || ClientRecoveryEnvironmentHeld()) return;
+            byte[] receipt = new byte[EnvironmentPacketSize];
+            ProjectileWire.WriteUInt32(receipt, 0, Magic);
+            receipt[4] = MsgEnvironmentState;
+            receipt[5] = mySlot;
+            receipt[7] = ProtocolRevision;
+            ProjectileWire.WriteUInt32(receipt, 8, unchecked((uint)state.id));
+            ProjectileWire.WriteUInt32(receipt, 12, state.revision);
+            receipt[24] = EnvironmentAppliedReceipt;
+            receipt[26] = state.kind;
+            receipt[27] = state.lastStatus;
+            SendWorldPacket(receipt, manualPeer);
+        }
+
+
         // Host side: validate a client's environment damage/break/chest request
         // inside the receive pump and queue it.  The native work (a Break() with
         // VFX and debris, measured 5-8ms) runs in ApplyEnvironmentRequest from
@@ -2754,6 +3051,11 @@ namespace EtgMultiplayer
             }
             if (packet == null || packet.Length < EnvironmentPacketSize || packet[7] != ProtocolRevision
                 || packet.Length != EnvironmentPacketSize && packet[25] != RatTrapdoorWire.EnvironmentKind) return;
+            if (packet.Length == EnvironmentPacketSize && packet[25] == 0 && packet[24] == EnvironmentAppliedReceipt)
+            {
+                HandleTerminalReceipt(packet, connection);
+                return;
+            }
             if (packet[25] == RatMazeWire.EnvironmentKind)
             {
                 HandleRatMazeInput(packet, connection);
@@ -2893,6 +3195,8 @@ namespace EtgMultiplayer
         // Drops a departing connection's queued environment requests.
         private void DiscardHostEnvironmentQueue(Peer connection)
         {
+            for (int i = 1; i < terminalPeers.Length; i++)
+                if (terminalPeers[i] != null && terminalPeers[i].owner == connection) terminalPeers[i] = null;
             cursePotReportLedgers.Remove(connection);
             for (int i = pendingHostEnvironmentRequests.Count - 1; i >= 0; i--)
             {
@@ -2940,15 +3244,15 @@ namespace EtgMultiplayer
                 request.trapAck = status;
             }
             byte[] packet = new byte[EnvironmentPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgEnvironmentAck;
             packet[6] = status;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(applied), 0, packet, 16, 4);
+            ProjectileWire.WriteUInt32(packet, 8, txn);
+            ProjectileWire.WriteUInt32(packet, 12, unchecked((uint)id));
+            ProjectileWire.WriteSingle(packet, 16, applied);
             packet[20] = rejectReason;
-            Array.Copy(BitConverter.GetBytes(resolvedId), 0, packet, 21, 4);
+            ProjectileWire.WriteUInt32(packet, 21, unchecked((uint)resolvedId));
             SendWorldPacket(packet, source);
             environmentAcksSent++;
         }
@@ -5025,14 +5329,14 @@ namespace EtgMultiplayer
         private byte[] BuildEnvironmentTrapRequestPacket(int id, Vector2 position, uint txn, byte direction = 0)
         {
             byte[] packet = new byte[EnvironmentPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgEnvironmentState;
             packet[5] = mySlot;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
+            ProjectileWire.WriteUInt32(packet, 8, unchecked((uint)id));
+            ProjectileWire.WriteUInt32(packet, 12, txn);
+            ProjectileWire.WriteSingle(packet, 16, position.x);
+            ProjectileWire.WriteSingle(packet, 20, position.y);
             packet[24] = EnvironmentTrapRequest;
             packet[25] = EnvironmentTrap;
             if (direction != 0) packet[EnvironmentFlipDirectionOffset] = direction;
@@ -5058,14 +5362,14 @@ namespace EtgMultiplayer
         private byte[] BuildEnvironmentFlipRequestPacket(int id, byte direction, Vector2 position, uint txn, bool playerMicroBlank = false)
         {
             byte[] packet = new byte[EnvironmentPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgEnvironmentState;
             packet[5] = mySlot;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
+            ProjectileWire.WriteUInt32(packet, 8, unchecked((uint)id));
+            ProjectileWire.WriteUInt32(packet, 12, txn);
+            ProjectileWire.WriteSingle(packet, 16, position.x);
+            ProjectileWire.WriteSingle(packet, 20, position.y);
             packet[24] = EnvironmentFlipRequest;
             packet[25] = EnvironmentTableSpawn;
             packet[EnvironmentFlipDirectionOffset] = direction;
@@ -5174,23 +5478,23 @@ namespace EtgMultiplayer
             bool forceDamageOverride = false)
         {
             byte[] packet = new byte[EnvironmentPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgEnvironmentState;
             packet[5] = mySlot;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
+            ProjectileWire.WriteUInt32(packet, 8, unchecked((uint)id));
+            ProjectileWire.WriteUInt32(packet, 12, txn);
+            ProjectileWire.WriteSingle(packet, 16, position.x);
+            ProjectileWire.WriteSingle(packet, 20, position.y);
             packet[24] = EnvironmentDamaged;
             packet[25] = kind;
             if (kind == EnvironmentMajor)
             {
                 packet[27] = (byte)((isSourceEnemy ? 1 : 0) | (isExplosion ? 2 : 0) | (forceDamageOverride ? 4 : 0));
-                BitConverter.GetBytes(sourceDirection.x).CopyTo(packet, 32);
-                BitConverter.GetBytes(sourceDirection.y).CopyTo(packet, 36);
+                ProjectileWire.WriteSingle(packet, 32, sourceDirection.x);
+                ProjectileWire.WriteSingle(packet, 36, sourceDirection.y);
             }
-            Array.Copy(BitConverter.GetBytes(damage), 0, packet, 28, 4);
+            ProjectileWire.WriteSingle(packet, 28, damage);
             return packet;
         }
 
@@ -5305,16 +5609,18 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private readonly List<uint> environmentAnsweredScratch = new List<uint>();
+
         private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0)
         {
-            List<uint> answered = null;
+            List<uint> answered = environmentAnsweredScratch;
+            answered.Clear();
             foreach (KeyValuePair<uint, ClientEnvironmentRequest> request in pendingEnvironmentRequests)
                 if (request.Value.id == id && !IsNpcPersonalVariantPacket(request.Value.packet)
                     && request.Value.packet[25] != BigShotgunEnvironmentKind
                     && !HasChestKeyEscrow(request.Key)
                     && (status == 0 || request.Value.packet[24] == status))
                 {
-                    if (answered == null) answered = new List<uint>();
                     answered.Add(request.Key);
                 }
             int clearedQueued = 0;
@@ -5330,11 +5636,10 @@ namespace EtgMultiplayer
                     clearedQueued++;
                 }
             }
-            if (answered != null)
-                for (int i = 0; i < answered.Count; i++) pendingEnvironmentRequests.Remove(answered[i]);
+            for (int i = 0; i < answered.Count; i++) pendingEnvironmentRequests.Remove(answered[i]);
             if (clearedQueued > 0)
                 EnvironmentLogThrottled("terminal-queue-cleared", "Environment terminal clear id=" + id
-                    + " queued=" + clearedQueued + " sent=" + (answered == null ? 0 : answered.Count));
+                    + " queued=" + clearedQueued + " sent=" + answered.Count);
         }
 
         // Pure decision seam for the retry loop, so the "a retry never extends
@@ -5402,6 +5707,7 @@ namespace EtgMultiplayer
                     ? TrySpawnFoldingTable(environmentStates[pending.Key])
                     : packet[24] == EnvironmentBroken && TryReplayEnvironmentState(packet);
                 if (done) pendingEnvironmentStates.Remove(pending.Key);
+                if (done) ConfirmEnvironmentApplied(packet);
             }
             pendingEnvironmentScratch.Clear();
         }
@@ -5630,13 +5936,20 @@ namespace EtgMultiplayer
             ProbeEnvironmentDestructibles();
         }
 
+        private void RefreshPushScratch()
+        {
+            if (!tablePushDirty) return;
+            tablePushScratch.Clear();
+            tablePushScratch.AddRange(tableFlipPositions);
+            tablePushDirty = false;
+        }
+
         private void TickHostTablePush(float dt)
         {
             hostTablePushTimer -= dt;
             if (hostTablePushTimer > 0f) return;
             hostTablePushTimer = TablePushReportInterval;
-            tablePushScratch.Clear();
-            tablePushScratch.AddRange(tableFlipPositions);
+            RefreshPushScratch();
             foreach (KeyValuePair<int, Vector2> flip in tablePushScratch)
             {
                 FlippableCover table = FindTable(flip.Key, flip.Value, EnvironmentSourceDrain);
@@ -5656,8 +5969,7 @@ namespace EtgMultiplayer
             PlayerController player = gm != null ? gm.PrimaryPlayer : null;
             if (player == null || player.healthHaver == null || player.healthHaver.IsDead) return;
             Vector2 playerPosition = player.CenterPosition;
-            tablePushScratch.Clear();
-            tablePushScratch.AddRange(tableFlipPositions);
+            RefreshPushScratch();
             foreach (KeyValuePair<int, Vector2> flip in tablePushScratch)
             {
                 byte direction;
@@ -5681,14 +5993,14 @@ namespace EtgMultiplayer
         {
             if (!HasManualPeer) return;
             byte[] packet = new byte[TableFlipPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgTableFlip;
             packet[6] = 1;  // push report, not an authoritative flip
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(revision), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
+            ProjectileWire.WriteUInt32(packet, 8, unchecked((uint)id));
+            ProjectileWire.WriteUInt32(packet, 12, revision);
+            ProjectileWire.WriteSingle(packet, 16, position.x);
+            ProjectileWire.WriteSingle(packet, 20, position.y);
             packet[24] = direction;
             packet[25] = 1;
             tablePendingPushRevisions[id] = revision;
@@ -5848,39 +6160,40 @@ namespace EtgMultiplayer
             else BroadcastWorldPacket(packet);
             state.lastStatus = status;
             state.lastPublished = Time.unscaledTime;
+            state.publishedAudience = terminalAudience;
         }
 
         private byte[] BuildEnvironmentStatePacket(EnvironmentState state, byte status, byte direction = 0)
         {
             ShrineChestResult birth = state.bossRewardChest;
             byte[] packet = new byte[birth == null ? EnvironmentPacketSize : BossRewardChestPacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgEnvironmentState;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(state.id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(state.revision), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(state.position.x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(state.position.y), 0, packet, 20, 4);
+            ProjectileWire.WriteUInt32(packet, 8, unchecked((uint)state.id));
+            ProjectileWire.WriteUInt32(packet, 12, state.revision);
+            ProjectileWire.WriteSingle(packet, 16, state.position.x);
+            ProjectileWire.WriteSingle(packet, 20, state.position.y);
             packet[24] = status;
             packet[25] = state.kind;
             packet[27] = (byte)((state.coopChest ? 1 : 0) | (state.chestRevival ? 2 : 0) | (state.truthChest ? 4 : 0)
                 | (birth != null ? 8 : 0));
-            Array.Copy(BitConverter.GetBytes(state.hitPoints), 0, packet, 28, 4);
+            ProjectileWire.WriteSingle(packet, 28, state.hitPoints);
             if (direction != 0) packet[EnvironmentFlipDirectionOffset] = direction;
             if (state.kind == EnvironmentChest && status == EnvironmentChestCarried)
             {
                 packet[EnvironmentFlipDirectionOffset] = state.chestCarrySlot;
-                Array.Copy(BitConverter.GetBytes(state.chestCarryToken), 0, packet, 32, 4);
+                ProjectileWire.WriteUInt32(packet, 32, state.chestCarryToken);
             }
             // Table births use @32 for their stable pickup source, never the environment ID at @8.
             else if (state.kind == EnvironmentTableSpawn && status == EnvironmentSpawned)
-                BitConverter.GetBytes(state.tableSourceWire).CopyTo(packet, 32);
+                ProjectileWire.WriteUInt32(packet, 32, unchecked((uint)state.tableSourceWire));
             if (birth != null)
             {
                 packet[40] = birth.prefab; packet[41] = birth.lootKind;
                 packet[42] = birth.chestType; packet[43] = birth.identifier;
-                BitConverter.GetBytes(birth.flags).CopyTo(packet, 44);
-                BitConverter.GetBytes(birth.z).CopyTo(packet, 46);
+                ProjectileWire.WriteUInt16(packet, 44, birth.flags);
+                ProjectileWire.WriteSingle(packet, 46, birth.z);
             }
             return packet;
         }
@@ -6054,6 +6367,9 @@ namespace EtgMultiplayer
                 }
                 if (unchecked((int)(revision - old.revision)) <= 0)
                 {
+                    // Retry a lost receipt, never a failed or deferred native application.
+                    if (old.terminalApplied && revision == old.revision && status == old.lastStatus)
+                        ConfirmEnvironmentApplied(packet);
                     if (revision == old.revision && status == old.lastStatus && old.replayOnSnapshotAt > 0f
                         && Time.unscaledTime >= old.replayOnSnapshotAt)
                     {
@@ -6148,19 +6464,19 @@ namespace EtgMultiplayer
             if (status == EnvironmentOpened && kind == EnvironmentChest)
             {
                 if (!TryReplayChestOpen(id, position)) DeferEnvironmentReplay(id, packet);
-                else pendingEnvironmentStates.Remove(id);
+                else { pendingEnvironmentStates.Remove(id); ConfirmEnvironmentApplied(packet); }
                 return;
             }
             if (kind == EnvironmentChest && IsChestFuseStatus(status))
             {
                 if (!TryReplayChestFuse(id, position, status)) DeferEnvironmentReplay(id, packet);
-                else pendingEnvironmentStates.Remove(id);
+                else { pendingEnvironmentStates.Remove(id); ConfirmEnvironmentApplied(packet); }
                 return;
             }
             if (status == EnvironmentTriggered && kind == EnvironmentTrap)
             {
                 if (!TryReplayEnvironmentState(packet)) DeferEnvironmentReplay(id, packet);
-                else pendingEnvironmentStates.Remove(id);
+                else { pendingEnvironmentStates.Remove(id); ConfirmEnvironmentApplied(packet); }
                 return;
             }
             if (status == EnvironmentAlive && kind == EnvironmentMajor)
@@ -6170,6 +6486,7 @@ namespace EtgMultiplayer
                 return;
             }
             if (!TryReplayEnvironmentState(packet, indexed, indexedOnly: true)) DeferEnvironmentReplay(id, packet);
+            else ConfirmEnvironmentApplied(packet);
         }
 
         private bool TryReplayEnvironmentState(byte[] packet, Component target = null, bool indexedOnly = false)
@@ -7106,8 +7423,7 @@ namespace EtgMultiplayer
             // Flipped tables stay pushable (native CanBePushed physics).
             // A player pushing one moves it only locally: republish the new
             // authoritative pose with a bumped revision until convergence.
-            tablePushScratch.Clear();
-            foreach (KeyValuePair<int, Vector2> flip in tableFlipPositions) tablePushScratch.Add(flip);
+            RefreshPushScratch();
             int hostProcessed = Math.Min(EnvironmentStatesPerTick, tablePushScratch.Count);
             while (hostProcessed-- > 0)
             {
@@ -7119,6 +7435,8 @@ namespace EtgMultiplayer
                 if (((Vector2)now - flip.Value).sqrMagnitude > 0.03f)
                 {
                     tableFlipPositions[flip.Key] = now;
+                    tablePushDirty = true;
+                    flipDue.Wake();
                     uint bumped = tableRevisions[flip.Key] + 1u;
                     if (bumped == 0) bumped = 1;
                     tableRevisions[flip.Key] = bumped;
@@ -7127,24 +7445,33 @@ namespace EtgMultiplayer
                     LogBoth("Pushed table id=" + flip.Key + " moved to " + now.ToString("0.0"));
                 }
             }
-            tablePushScratch.Clear();
             RepublishCustomChestVisuals();
         }
 
         private void TickEnvironmentConvergence()
         {
-            if (environmentFlipBroadcastCursor >= environmentFlipBroadcastScratch.Count
-                || environmentFlipBroadcastScratch.Count != tableFlipPositions.Count)
+            RefreshTerminalPeers();
+            int peerCount = 0;
+            for (int i = 1; i < terminalPeers.Length; i++)
+                if (terminalPeers[i] != null) peerCount++;
+            if (scannedAudience != terminalAudience || scannedPeerCount != peerCount)
+            {
+                scannedAudience = terminalAudience;
+                scannedPeerCount = peerCount;
+                environmentStates.Replay();
+                flipDue.Wake();
+            }
+            // Keys are append-only until reset. Always fetch the live pose below.
+            if (environmentFlipBroadcastScratch.Count != tableFlipPositions.Count)
             {
                 environmentFlipBroadcastScratch.Clear();
                 foreach (KeyValuePair<int, Vector2> flip in tableFlipPositions) environmentFlipBroadcastScratch.Add(flip);
-                if (environmentFlipBroadcastCursor >= environmentFlipBroadcastScratch.Count) environmentFlipBroadcastCursor = 0;
             }
-            // Flips are lossy-UDP critical state, exactly like destroyed
-            // objects: republish until every client has converged.
-            int flipBudget = Math.Min(2, environmentFlipBroadcastScratch.Count - environmentFlipBroadcastCursor);
-            while (flipBudget-- > 0)
+            int flipSweepGen = environmentSweepResetGen;
+            int flipBudget = flipDue.Budget(environmentFlipBroadcastScratch.Count, 2, Time.unscaledTime);
+            while (flipBudget-- > 0 && flipSweepGen == environmentSweepResetGen && environmentFlipBroadcastScratch.Count > 0)
             {
+                if (environmentFlipBroadcastCursor >= environmentFlipBroadcastScratch.Count) environmentFlipBroadcastCursor = 0;
                 KeyValuePair<int, Vector2> flip = environmentFlipBroadcastScratch[environmentFlipBroadcastCursor++];
                 uint revision;
                 byte direction;
@@ -7158,18 +7485,24 @@ namespace EtgMultiplayer
                 }
                 float sent;
                 float interval = Time.unscaledTime < environmentFlipConvergenceUntil[flip.Key] ? 0.75f : 5f;
-                if (!tableFlipSentAt.TryGetValue(flip.Key, out sent) || Time.unscaledTime - sent <= interval) continue;
+                if (!tableFlipSentAt.TryGetValue(flip.Key, out sent)) continue;
+                if (Time.unscaledTime - sent <= interval)
+                {
+                    flipDue.Schedule(sent + interval);
+                    continue;
+                }
+                flipDue.Schedule(Time.unscaledTime + interval);
                 Vector2 position;
                 if (!tableFlipPositions.TryGetValue(flip.Key, out position)) continue;
                 tableFlipSentAt[flip.Key] = Time.unscaledTime;
                 byte[] packet = new byte[TableFlipPacketSize];
-                Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+                ProjectileWire.WriteUInt32(packet, 0, Magic);
                 packet[4] = MsgTableFlip;
                 packet[7] = ProtocolRevision;
-                Array.Copy(BitConverter.GetBytes(flip.Key), 0, packet, 8, 4);
-                Array.Copy(BitConverter.GetBytes(revision), 0, packet, 12, 4);
-                Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 16, 4);
-                Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
+                ProjectileWire.WriteUInt32(packet, 8, unchecked((uint)flip.Key));
+                ProjectileWire.WriteUInt32(packet, 12, revision);
+                ProjectileWire.WriteSingle(packet, 16, position.x);
+                ProjectileWire.WriteSingle(packet, 20, position.y);
                 packet[24] = direction;
                 packet[25] = 1;
                 byte pushingSlot;
@@ -7181,18 +7514,21 @@ namespace EtgMultiplayer
             // single lost datagram would otherwise leave a pot unbroken or a
             // chest closed on one client forever, so republish until every
             // client has converged (receivers dedupe by revision).
-            if (environmentBroadcastCursor >= environmentBroadcastScratch.Count
-                || environmentBroadcastScratch.Count != environmentStates.Count)
+            EnvironmentDue due = environmentStates.due;
+            int stateSweepGen = environmentSweepResetGen;
+            int stateBudget = due.Budget(environmentStates.pending.Count, EnvironmentStatesPerTick - 2, Time.unscaledTime);
+            while (stateBudget-- > 0 && stateSweepGen == environmentSweepResetGen && environmentStates.pending.Count > 0)
             {
-                environmentBroadcastScratch.Clear();
-                foreach (EnvironmentState state in environmentStates.Values) environmentBroadcastScratch.Add(state);
-                if (environmentBroadcastCursor >= environmentBroadcastScratch.Count) environmentBroadcastCursor = 0;
-            }
-            int stateBudget = Math.Min(EnvironmentStatesPerTick - 2, environmentBroadcastScratch.Count - environmentBroadcastCursor);
-            while (stateBudget-- > 0)
-            {
-                EnvironmentState state = environmentBroadcastScratch[environmentBroadcastCursor++];
-                if (state.kind == EnvironmentMinor && state.destroyed && HasCapturedKickableBreak(state.id)) continue;
+                EnvironmentState state = environmentStates.Take();
+                if (state.ledger != environmentStates) continue;
+                bool terminal = IsReceiptTerminal(state);
+                if (terminal && AllTerminalPeersApplied(state)) continue;
+                environmentStates.Retain(state);
+                if (state.kind == EnvironmentMinor && state.destroyed && HasCapturedKickableBreak(state.id))
+                {
+                    due.Schedule(0f);
+                    continue;
+                }
                 if (state.convergenceRevision != state.revision)
                 {
                     state.convergenceRevision = state.revision;
@@ -7214,8 +7550,11 @@ namespace EtgMultiplayer
                         || activeFuseRepublish
                         || (state.terminalTrigger && state.lastStatus == EnvironmentTriggered)
                         || (state.kind == EnvironmentTrap && state.lastStatus == EnvironmentTriggered && state.switchDirection != 0))
-                    && Time.unscaledTime - state.lastPublished > interval)
+                    && ((terminal && state.publishedAudience != terminalAudience)
+                        || Time.unscaledTime - state.lastPublished > interval))
                     PublishEnvironmentState(state, state.lastStatus, state.switchDirection);
+                // A lit fuse also depends on mutable Unity state, so poll it.
+                due.Schedule(state.lastStatus == EnvironmentChestFuseLit ? 0f : state.lastPublished + interval);
             }
         }
 
@@ -7294,11 +7633,15 @@ namespace EtgMultiplayer
             pendingEnvironmentScratch.Clear();
             pendingTableFlipScratch.Clear();
             pendingEnvironmentCursor = pendingTableFlipCursor = 0;
-            environmentBroadcastScratch.Clear();
+            flipDue.Wake();
+            scannedAudience = 0;
+            scannedPeerCount = 0;
+            tablePushDirty = false;
+            environmentSweepResetGen++;
             environmentFlipBroadcastScratch.Clear();
             environmentFlipConvergenceUntil.Clear();
             environmentFlipConvergenceRevision.Clear();
-            environmentBroadcastCursor = environmentFlipBroadcastCursor = environmentPushCursor = 0;
+            environmentFlipBroadcastCursor = environmentPushCursor = 0;
             environmentIdsDumped = false;
             environmentKindsRebuiltMask = 0;
             environmentIdsDumpScratch.Clear();
@@ -7350,6 +7693,8 @@ namespace EtgMultiplayer
                 environmentKindWarm[i] = false;
                 environmentKindNextRebuildAt[i] = 0f;
             }
+            Array.Clear(terminalPeers, 0, terminalPeers.Length);
+            terminalAudience = 0;
             environmentStates.Clear();
             pendingEnvironmentStates.Clear();
             ClearTrapLookupCaches();

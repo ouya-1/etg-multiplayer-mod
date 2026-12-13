@@ -53,7 +53,20 @@ namespace EtgMultiplayer
         public readonly ProjectileReflectionParticipant PreviousHolder;
         public readonly uint ReleasedStateHash, ResultHash;
         public readonly byte State;
+        private static readonly byte[] Empty = new byte[0];
         private readonly byte[] invocation, stateBytes;
+        internal int PayloadSize { get { return invocation.Length + stateBytes.Length; } }
+
+        // Keep the private arrays inside this class and copy straight into the owned packet.
+        internal void WritePayload(byte[] packet, int offset)
+        {
+            packet[offset++] = (byte)invocation.Length;
+            packet[offset++] = (byte)(invocation.Length >> 8);
+            packet[offset++] = (byte)stateBytes.Length;
+            packet[offset++] = (byte)(stateBytes.Length >> 8);
+            Buffer.BlockCopy(invocation, 0, packet, offset, invocation.Length);
+            Buffer.BlockCopy(stateBytes, 0, packet, offset + invocation.Length, stateBytes.Length);
+        }
         public byte[] Invocation { get { return (byte[])invocation.Clone(); } }
         public byte[] StateBytes { get { return (byte[])stateBytes.Clone(); } }
 
@@ -68,7 +81,7 @@ namespace EtgMultiplayer
             ResultHash = resultHash;
             State = state;
             this.invocation = (byte[])invocation.Clone();
-            this.stateBytes = stateBytes == null ? new byte[0] : (byte[])stateBytes.Clone();
+            this.stateBytes = stateBytes == null || stateBytes.Length == 0 ? Empty : (byte[])stateBytes.Clone();
         }
 
         internal ProjectileReflectionMessage(ProjectileReflectionReplicaState snapshot)
@@ -77,7 +90,7 @@ namespace EtgMultiplayer
             Snapshot = snapshot;
             State = TxnState.Executed;
             ResultHash = snapshot.StateHash;
-            invocation = new byte[0];
+            invocation = Empty;
             stateBytes = snapshot.StateBytes;
         }
 
@@ -86,8 +99,8 @@ namespace EtgMultiplayer
         {
             Kind = kind;
             Lookup = lookup;
-            invocation = new byte[0];
-            stateBytes = new byte[0];
+            invocation = Empty;
+            stateBytes = Empty;
         }
 
         public ProjectileReflectionGrant Grant()
@@ -210,9 +223,10 @@ namespace EtgMultiplayer
             if (message == null) return null;
             if (message.Kind == ProjectileReflectionMessageKind.Snapshot) return EncodeSnapshot(message.Snapshot);
             if (message.Lookup != null) return EncodeLeaseLookup(message);
-            byte[] invocation = message.Invocation, state = message.StateBytes;
+
             ProjectileReflectionRequest request = message.Request;
-            using (MemoryStream stream = new MemoryStream(HeaderSize + invocation.Length + state.Length))
+            byte[] encoded = new byte[HeaderSize + message.PayloadSize];
+            using (MemoryStream stream = new MemoryStream(encoded))
             using (BinaryWriter writer = new BinaryWriter(stream))
             {
                 writer.Write(Format);
@@ -233,11 +247,8 @@ namespace EtgMultiplayer
                 ProjectileReflectionDeliveryWire.WriteParticipant(writer, message.PreviousHolder);
                 writer.Write(message.ReleasedStateHash);
                 writer.Write(message.ResultHash);
-                writer.Write((ushort)invocation.Length);
-                writer.Write((ushort)state.Length);
-                writer.Write(invocation);
-                writer.Write(state);
-                return stream.ToArray();
+                message.WritePayload(encoded, (int)stream.Position);
+                return encoded;
             }
         }
 
@@ -276,7 +287,8 @@ namespace EtgMultiplayer
         {
             ProjectileReflectionLeaseLookup lookup = message.Lookup;
             bool available = lookup.Status == ProjectileReflectionLeaseStatus.Available;
-            using (MemoryStream stream = new MemoryStream(available ? LeaseReplySize : LeaseQuerySize))
+            byte[] encoded = new byte[available ? LeaseReplySize : LeaseQuerySize];
+            using (MemoryStream stream = new MemoryStream(encoded))
             using (BinaryWriter writer = new BinaryWriter(stream))
             {
                 writer.Write(Format);
@@ -296,7 +308,7 @@ namespace EtgMultiplayer
                     writer.Write(lease.Version);
                     ProjectileReflectionDeliveryWire.WriteParticipant(writer, lookup.Holder);
                 }
-                return stream.ToArray();
+                return encoded;
             }
         }
 
@@ -369,7 +381,8 @@ namespace EtgMultiplayer
         {
             if (snapshot == null) return null;
             byte[] bytes = snapshot.StateBytes;
-            using (MemoryStream stream = new MemoryStream(SnapshotHeaderSize + bytes.Length))
+            byte[] encoded = new byte[SnapshotHeaderSize + bytes.Length];
+            using (MemoryStream stream = new MemoryStream(encoded))
             using (BinaryWriter writer = new BinaryWriter(stream))
             {
                 writer.Write(Format);
@@ -388,7 +401,7 @@ namespace EtgMultiplayer
                 writer.Write(snapshot.StateHash);
                 writer.Write((ushort)bytes.Length);
                 writer.Write(bytes);
-                return stream.ToArray();
+                return encoded;
             }
         }
 

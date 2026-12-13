@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -13,20 +14,40 @@ namespace EtgMultiplayer
 
     internal static class DemonFaceWaterWire
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [FieldOffset(0)] internal uint U32;
+            [FieldOffset(0)] internal int I32;
+            [FieldOffset(0)] internal float F32;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            internal void Write4(byte[] data, int offset)
+            {
+                data[offset] = b0;
+                data[offset + 1] = b1;
+                data[offset + 2] = b2;
+                data[offset + 3] = b3;
+            }
+        }
+
         internal const byte EnvironmentKind = 15;
         internal const int Size = 40;
 
         internal static byte[] Build(DemonFaceWaterEvent value, byte revision)
         {
             byte[] packet = new byte[Size];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            new NativeBytes { U32 = WireProtocol.Magic }.Write4(packet, 0);
             packet[4] = 0x7D;
             packet[5] = value.Slot;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(value.Id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(value.Sequence), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(value.X), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(value.Y), 0, packet, 20, 4);
+            new NativeBytes { I32 = value.Id }.Write4(packet, 8);
+            new NativeBytes { U32 = value.Sequence }.Write4(packet, 12);
+            new NativeBytes { F32 = value.X }.Write4(packet, 16);
+            new NativeBytes { F32 = value.Y }.Write4(packet, 20);
             packet[24] = value.Request ? (byte)6 : (byte)5;
             packet[25] = EnvironmentKind;
             return packet;

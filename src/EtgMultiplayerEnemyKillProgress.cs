@@ -9,6 +9,23 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct EnemyKillProgressBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint U;
+            [System.Runtime.InteropServices.FieldOffset(0)] public int I;
+            [System.Runtime.InteropServices.FieldOffset(0)] private byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] private byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] private byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] private byte b3;
+
+            public void Write(byte[] target, int offset)
+            {
+                target[offset] = b0; target[offset + 1] = b1;
+                target[offset + 2] = b2; target[offset + 3] = b3;
+            }
+        }
+
         private const byte MsgEnemyKillProgress = 0xE7;
         private const byte MsgEnemyKillProgressAck = 0xE8;
         private const float EnemyKillProgressRetryInterval = 0.35f;
@@ -74,12 +91,12 @@ namespace EtgMultiplayer
                 Peer peer = connection.Value;
                 if (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout || !plugin.PeerSendable(connection.Key)) continue;
                 byte[] packet = new byte[20];
-                Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+                new EnemyKillProgressBytes { U = Magic }.Write(packet, 0);
                 packet[4] = MsgEnemyKillProgress;
                 packet[7] = ProtocolRevision;
-                Array.Copy(BitConverter.GetBytes(eventId), 0, packet, 8, 4);
-                Array.Copy(BitConverter.GetBytes(peer.originBinding), 0, packet, 12, 4);
-                Array.Copy(BitConverter.GetBytes((int)stat), 0, packet, 16, 4);
+                new EnemyKillProgressBytes { U = eventId }.Write(packet, 8);
+                new EnemyKillProgressBytes { U = peer.originBinding }.Write(packet, 12);
+                new EnemyKillProgressBytes { I = (int)stat }.Write(packet, 16);
                 recipients.Add(connection.Key, new EnemyKillProgressRecipient {
                     binding = peer.originBinding,
                     packet = packet,

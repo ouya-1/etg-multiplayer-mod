@@ -25,6 +25,29 @@ namespace EtgMultiplayer
     // names, and an over-limit name is logged by the sender instead of vanishing quietly.
     public static class BossMusicWire
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct BossMusicWireBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint U;
+            [System.Runtime.InteropServices.FieldOffset(0)] public int I;
+            [System.Runtime.InteropServices.FieldOffset(0)] public ushort S;
+            [System.Runtime.InteropServices.FieldOffset(0)] private byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] private byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] private byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] private byte b3;
+
+            public void Write(byte[] target, int offset)
+            {
+                target[offset] = b0; target[offset + 1] = b1;
+                target[offset + 2] = b2; target[offset + 3] = b3;
+            }
+
+            public void Write16(byte[] target, int offset)
+            {
+                target[offset] = b0; target[offset + 1] = b1;
+            }
+        }
+
         public const byte Message = 0xCF;
         public const int Size = 90;
         public const int NameBytes = 64;
@@ -76,21 +99,21 @@ namespace EtgMultiplayer
             string name, byte revision, bool victory = false, bool dragunTwo = false)
         {
             byte[] packet = new byte[Size];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            new BossMusicWireBytes { U = WireProtocol.Magic }.Write(packet, 0);
             packet[4] = Message;
             packet[5] = state;
             packet[6] = (byte)((state == Stopped && victory ? FlagVictory : 0)
                 | (state == Playing && dragunTwo ? FlagDragunTwo : 0));
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(ownerId), 0, packet, 12, 2);
-            Array.Copy(BitConverter.GetBytes(roomX), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(roomY), 0, packet, 20, 4);
+            new BossMusicWireBytes { U = sequence }.Write(packet, 8);
+            new BossMusicWireBytes { S = ownerId }.Write16(packet, 12);
+            new BossMusicWireBytes { I = roomX }.Write(packet, 16);
+            new BossMusicWireBytes { I = roomY }.Write(packet, 20);
             if (state == Playing && !string.IsNullOrEmpty(name))
             {
                 byte[] bytes = Text.GetBytes(name);
                 if (bytes.Length > NameBytes) return null;
-                Array.Copy(BitConverter.GetBytes((ushort)bytes.Length), 0, packet, 24, 2);
+                new BossMusicWireBytes { S = (ushort)bytes.Length }.Write16(packet, 24);
                 Array.Copy(bytes, 0, packet, 26, bytes.Length);
             }
             return packet;

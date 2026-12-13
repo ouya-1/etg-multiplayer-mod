@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Net;
 using System.Reflection;
@@ -53,6 +54,51 @@ namespace EtgMultiplayer
     //     on the host, instead of only on the reviving client's own screen.
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct BlankWireBits
+        {
+            [FieldOffset(0)] public uint UINT;
+            [FieldOffset(0)] public int INT;
+            [FieldOffset(0)] public float FLOAT;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+        }
+
+        private static void WriteBlankBits(byte[] data, int offset, uint value)
+        {
+            BlankWireBits bits = new BlankWireBits { UINT = value };
+            if (data == null) throw new ArgumentNullException("destinationArray");
+            if (offset < 0) throw new ArgumentOutOfRangeException("destinationIndex");
+            if (offset > data.Length - 4) throw new ArgumentException();
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+            data[offset + 2] = bits.B2;
+            data[offset + 3] = bits.B3;
+        }
+
+        private static void WriteBlankBits(byte[] data, int offset, int value)
+        {
+            BlankWireBits bits = new BlankWireBits { INT = value };
+            if (data == null) throw new ArgumentNullException("destinationArray");
+            if (offset < 0) throw new ArgumentOutOfRangeException("destinationIndex");
+            if (offset > data.Length - 4) throw new ArgumentException();
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+            data[offset + 2] = bits.B2;
+            data[offset + 3] = bits.B3;
+        }
+
+        private static void WriteBlankBits(byte[] data, int offset, float value)
+        {
+            BlankWireBits bits = new BlankWireBits { FLOAT = value };
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+            data[offset + 2] = bits.B2;
+            data[offset + 3] = bits.B3;
+        }
+
         private const byte MsgBlankUsed = 0x80;
         private const byte MsgBlankAck = 0x84;
         // Minimum layout retains the original four ID slots; longer requests carry the full count.
@@ -984,12 +1030,12 @@ namespace EtgMultiplayer
                 blankAckReserveRefusals++;
             }
             byte[] packet = new byte[BlankAckDatagramSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            WriteBlankBits(packet, 0, Magic);
             packet[4] = MsgBlankAck;
             packet[5] = slot;
             packet[6] = status;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, 8, 4);
+            WriteBlankBits(packet, 8, txn);
             packet[12] = reason;
             long started = profileClock.ElapsedTicks;
             SendWorldPacket(packet, target);
@@ -1109,7 +1155,7 @@ namespace EtgMultiplayer
             bool reflectsBullets = false)
         {
             byte[] packet = new byte[Math.Max(BlankDatagramSize, BlankCapabilityIdsOffset + capabilityCount * 4)];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            WriteBlankBits(packet, 0, Magic);
             packet[4] = MsgBlankUsed;
             packet[5] = IsClient ? mySlot : (byte)0;
             byte flags = 0;
@@ -1120,11 +1166,11 @@ namespace EtgMultiplayer
             if (reflectsBullets) flags |= BlankFlagReflectsBullets;
             packet[6] = flags;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(center.x), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(center.y), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(radius), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(timeAtMaxRadius), 0, packet, 20, 4);
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, 24, 4);
+            WriteBlankBits(packet, 8, center.x);
+            WriteBlankBits(packet, 12, center.y);
+            WriteBlankBits(packet, 16, radius);
+            WriteBlankBits(packet, 20, timeAtMaxRadius);
+            WriteBlankBits(packet, 24, txn);
             return packet;
         }
 
@@ -1133,13 +1179,13 @@ namespace EtgMultiplayer
         // receiver never applies gameplay from it - the host already did that authoritatively.
         private void WriteBlankCapability(byte[] packet, uint revision, int[] ids)
         {
-            Array.Copy(BitConverter.GetBytes(revision), 0, packet, BlankCapabilityRevisionOffset, 4);
+            WriteBlankBits(packet, BlankCapabilityRevisionOffset, revision);
             int count = ids == null ? 0 : Mathf.Min(ids.Length, BlankCapabilitySlots);
             packet[BlankCapabilityCountOffset] = (byte)count;
             // Revision identifies the sender's inventory snapshot. Map the item references,
             // not the revision, slot or transaction. An unregistered item grants no modifier.
             for (int i = 0; i < count; i++)
-                Array.Copy(BitConverter.GetBytes(pickupWireMap.ToWirePickupId(ids[i])), 0, packet, BlankCapabilityIdsOffset + i * 4, 4);
+                WriteBlankBits(packet, BlankCapabilityIdsOffset + i * 4, pickupWireMap.ToWirePickupId(ids[i]));
         }
 
         // Reads the capability block a request carries.  Returns null when the sender named nothing,

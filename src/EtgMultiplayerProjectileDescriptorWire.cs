@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace EtgMultiplayer
@@ -16,6 +17,31 @@ namespace EtgMultiplayer
     // resolution path.
     public static class ProjectileDescriptorWire
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [FieldOffset(0)] internal uint U32;
+            [FieldOffset(0)] internal ushort U16;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            internal void Write2(byte[] data, int offset)
+            {
+                data[offset] = b0;
+                data[offset + 1] = b1;
+            }
+
+            internal void Write4(byte[] data, int offset)
+            {
+                data[offset] = b0;
+                data[offset + 1] = b1;
+                data[offset + 2] = b2;
+                data[offset + 3] = b3;
+            }
+        }
+
         // R5 (plan 8.2.1): the terminal answer carries the *negotiated* descriptor
         // id and the catalog fingerprint it belongs to - never an asset path, a
         // type name or a raw guid.  A receiver that does not know the id (or holds
@@ -40,12 +66,12 @@ namespace EtgMultiplayer
         {
             if (catalogId == 0) return null;
             byte[] packet = new byte[TerminalDefinitionSize];
-            Array.Copy(BitConverter.GetBytes(magic), 0, packet, 0, 4);
+            new NativeBytes { U32 = magic }.Write4(packet, 0);
             packet[4] = MsgEnemyTerminalDefinition;
             packet[5] = revision;
-            Array.Copy(BitConverter.GetBytes(owner), 0, packet, 6, 2);
-            Array.Copy(BitConverter.GetBytes(catalogId), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(fingerprint), 0, packet, 12, 4);
+            new NativeBytes { U16 = owner }.Write2(packet, 6);
+            new NativeBytes { U32 = catalogId }.Write4(packet, 8);
+            new NativeBytes { U32 = fingerprint }.Write4(packet, 12);
             return packet;
         }
 

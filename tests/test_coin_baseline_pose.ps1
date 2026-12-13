@@ -55,6 +55,11 @@ foreach ($marker in @('CoinWirePoseDeadZone =', 'CoinWirePoseDeadZoneSq =', 'Coi
 if ($body.Contains('int coinCount, CurrencyPickup[] templates)')) {
     $pieces.Add('private bool ApplyLiveCoinBaseline(byte[] row, int at, int count) { return ApplyLiveCoinBaseline(row, at, count, new[] { new CurrencyPickup() }); }')
 }
+if ($pieces -match 'new StatsBytes') {
+    $combat = Get-Content -Raw (Join-Path $project 'src/EtgMultiplayerCombat.cs')
+    $pieces.Add((Get-Block $combat '// Native byte order, like BitConverter'))
+    $pieces.Add('private ulong coinNamespace = 1;')
+}
 $pieces.Add('} }')
 $text = $pieces -join ([string][char]13 + [string][char]10)
 $extracted = Join-Path $run 'CoinBaselinePoseProduct.cs'

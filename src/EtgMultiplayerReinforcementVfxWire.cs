@@ -27,12 +27,20 @@ namespace EtgMultiplayer
 
         public static byte[] Encode(Snapshot snapshot, int start, byte revision)
         {
-            int count = Math.Min(MaxRecords, snapshot.Records.Length - start);
+            return Encode(snapshot, snapshot.Records.Length, start, revision);
+        }
+
+        public static byte[] Encode(Snapshot snapshot, int recordCount, int start, byte revision)
+        {
+            if (recordCount < 0 || recordCount > snapshot.Records.Length)
+                throw new ArgumentOutOfRangeException("recordCount");
+            if (start < 0 || start > recordCount) throw new ArgumentOutOfRangeException("start");
+            int count = Math.Min(MaxRecords, recordCount - start);
             byte[] data = new byte[HeaderSize + count * RecordSize];
             ProjectileWire.WriteUInt32(data, 0, WireProtocol.Magic);
             data[4] = Message; data[5] = (byte)count; data[7] = revision;
             ProjectileWire.WriteUInt32(data, 8, snapshot.Sequence);
-            ProjectileWire.WriteUInt16(data, 12, (ushort)snapshot.Records.Length);
+            ProjectileWire.WriteUInt16(data, 12, (ushort)recordCount);
             ProjectileWire.WriteUInt16(data, 14, (ushort)start);
             ProjectileWire.WriteUInt32(data, 16, snapshot.HostMs);
             ProjectileWire.WriteSingle(data, 20, snapshot.ScaledTime);

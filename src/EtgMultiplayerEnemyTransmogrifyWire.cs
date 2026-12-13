@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Text;
 
@@ -47,6 +48,32 @@ namespace EtgMultiplayer
         public const string ChickenPrefabName = "Chicken";
         public const string StockPoof = "VFX_Item_Spawn_Poof";
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct WireWord
+        {
+            [FieldOffset(0)] public ushort Short;
+            [FieldOffset(0)] public uint UInt;
+            [FieldOffset(0)] public float Float;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write16(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+            }
+
+            public void Write(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         public static byte[] Build(ushort entityId, ushort newEntityId, bool hasNewEntityId,
             string newGuid, float posX, float posY, string vfxName, bool isChicken,
             uint sequence, byte revision)
@@ -73,16 +100,16 @@ namespace EtgMultiplayer
             if (hasNewEntityId) flags |= FlagHasNewEntityId;
 
             byte[] packet = new byte[total];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            new WireWord { UInt = unchecked((uint)WireProtocol.Magic) }.Write(packet, 0);
             packet[4] = Message;
             packet[FlagsOffset] = flags;
             packet[GuidLengthOffset] = (byte)guidBytes.Length;
             packet[RevisionOffset] = revision;
-            Array.Copy(BitConverter.GetBytes(entityId), 0, packet, EntityIdOffset, 2);
-            Array.Copy(BitConverter.GetBytes(newEntityId), 0, packet, NewEntityIdOffset, 2);
-            Array.Copy(BitConverter.GetBytes(posX), 0, packet, PosXOffset, 4);
-            Array.Copy(BitConverter.GetBytes(posY), 0, packet, PosYOffset, 4);
-            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, SequenceOffset, 4);
+            new WireWord { Short = entityId }.Write16(packet, EntityIdOffset);
+            new WireWord { Short = newEntityId }.Write16(packet, NewEntityIdOffset);
+            new WireWord { Float = posX }.Write(packet, PosXOffset);
+            new WireWord { Float = posY }.Write(packet, PosYOffset);
+            new WireWord { UInt = sequence }.Write(packet, SequenceOffset);
             packet[VfxLengthOffset] = (byte)vfxLen;
             Array.Copy(guidBytes, 0, packet, HeaderSize, guidBytes.Length);
             if (vfxLen > 0) Array.Copy(vfxBytes, 0, packet, HeaderSize + guidBytes.Length, vfxLen);

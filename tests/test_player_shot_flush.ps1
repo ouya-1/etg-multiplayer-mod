@@ -1,0 +1,72 @@
+#requires -Version 7.0
+param([string]$OutputDirectory, [string]$BaselineRevision = 'bc40264b')
+$ErrorActionPreference = 'Stop'
+$project = Split-Path -Parent $PSScriptRoot
+$source = Join-Path $project 'src'
+. (Join-Path $PSScriptRoot 'steam-evidence/OfflineFixture.ps1')
+$run = New-OfflineFixture $OutputDirectory 'etgm-shot-flush-'
+try {
+    $members = @{
+        'EtgMultiplayerPlayerShotProduction.cs' = @('PlayerShotProductionScanBudget','PlayerShotSendBudget',
+            'PlayerShotProductionBatchCapacity','PlayerShotQueuedPoseLifetime','PlayerShotEndRepeatWindow',
+            'PlayerShotProductionContext','?PlayerShotRoute','PlayerShotProductionTarget','PlayerShotProductionEntry',
+            'playerShotBatchScratch','playerShotTargetScratch','playerShotEndScratch','playerShotLocalScratch',
+            'playerShotVersionScratch','playerShotBatchBuffer','playerShotPreviousBatchBuffer','playerShotPackedBuffer',
+            'playerShotProductionWouldBlock','?PlayerShotTargetCurrent','PlayerShotTargetDue','SamePlayerShotTarget','BuildPlayerShotProductionBatch',
+            'FlushPlayerShotProduction','PlayerShotModelNextInterval')
+        'EtgMultiplayerPlayerShots.cs' = @('MsgPlayerShots','MsgPlayerShotEnds','PlayerShotRecordSize',
+            'PlayerShotTerminalReplay','PlayerShotSendDecision','PlayerShotModelKeepaliveSeconds','PlayerShotModelWarmupSeconds',
+            'PlayerShotHighDensityHighThreshold','PlayerShotHighDensityHighInterval','PlayerShotHighDensityMidThreshold',
+            'PlayerShotHighDensityMidInterval','PlayerShotNonModelInterval','playerShotFramesSent','playerShotReplayFramesSent',
+            'playerShotModelEncodeTicks')
+        'EtgMultiplayerPlayerShotLease.cs' = @('PlayerShotHeaderSize','PlayerShotOwnerLease','PlayerShotSourceOffset','?WritePlayerShotHeader')
+        'EtgMultiplayerProjectiles.cs' = @('ProjectileSnapshotInterval')
+    }
+    $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    foreach ($side in 'baseline','candidate') {
+        $root = $source
+        if ($side -eq 'baseline') {
+            if (!$BaselineRevision) { continue }
+            $root = $run.Scratch
+            foreach ($name in $members.Keys) {
+                $lines = git -C $project show "${BaselineRevision}:src/$name"
+                if ($LASTEXITCODE) { throw "Baseline missing $name" }
+                [IO.File]::WriteAllLines((Join-Path $root $name), $lines)
+            }
+        }
+        $slice = Join-Path $run.Scratch "$side.cs"
+        & (Join-Path $project 'tools/extract_product_members.ps1') -Source $root -Out $slice -Members $members
+        $exe = Join-Path $run.Scratch "$side.exe"
+        $layout = if (Select-String -LiteralPath $slice -SimpleMatch 'void WritePlayerShotHeader(' -Quiet) { 'SCALAR_RELAY' } else { 'ARRAY_RELAY' }
+        if (Select-String -LiteralPath $slice -SimpleMatch 'class PlayerShotRoute' -Quiet) { $layout += ',SHARED_ROUTE' }
+        if (Select-String -LiteralPath $slice -SimpleMatch 'int TargetCount {' -Quiet) { $layout += ',INLINE_TARGETS' }
+        $compile = Invoke-OfflineFixtureProcess $run $compiler @('/nologo','/langversion:5','/utf8output','/optimize+',"/define:$layout",
+            '/nowarn:0649,0414,0169',"/out:$exe",$slice,(Join-Path $source 'EtgMultiplayerProjectileWire.cs'),
+            (Join-Path $PSScriptRoot 'PlayerShotFlushTests.cs')) "$side-compile"
+        if ($compile.ExitCode) { throw $compile.Text }
+        $test = Invoke-OfflineFixtureProcess $run $exe @() $side
+        $test.Text -split '\r?\n' | Where-Object { $_ -and $_ -notlike 'TRACE *' } | Select-Object -Last 12
+        if ($test.ExitCode) { throw "$side player shot flush failed" }
+        $trace = @($test.Text -split '\r?\n' | Where-Object { $_ -like 'TRACE *' })
+        $dense = [regex]::Matches($test.Text, 'DENSE ending=(\w+) attempts=(\d+) entryChecks=(\d+) identityChecks=(\d+)')
+        if (!$trace.Count -or $dense.Count -ne 2) { throw "$side missing TRACE or DENSE results" }
+        if ($side -eq 'baseline') { $original = $trace; $before = $dense }
+        elseif ($BaselineRevision) {
+            if ($trace.Count -ne $original.Count) { throw 'Different transmission counts' }
+            for ($index = 0; $index -lt $trace.Count; $index++) {
+                if ($original[$index] -cne $trace[$index]) { throw "Order/outcome mismatch: $($original[$index]) vs $($trace[$index])" }
+            }
+            "Transmission traces match: $($trace.Count) attempts"
+            foreach ($index in 0,1) {
+                if ($dense[$index].Groups[1].Value -cne $before[$index].Groups[1].Value -or
+                    $dense[$index].Groups[2].Value -ne $before[$index].Groups[2].Value) { throw 'Different dense send cases' }
+                if ([int]$dense[$index].Groups[3].Value -gt [int]$before[$index].Groups[3].Value -or
+                    [int]$dense[$index].Groups[4].Value -gt [int]$before[$index].Groups[4].Value) {
+                    throw "Dense window checks increased (ending=$($dense[$index].Groups[1].Value))"
+                }
+            }
+        }
+    }
+} finally {
+    Remove-OfflineFixtureScratch $run
+}

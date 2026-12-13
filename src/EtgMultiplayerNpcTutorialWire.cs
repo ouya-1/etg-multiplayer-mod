@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -10,20 +11,39 @@ namespace EtgMultiplayer
 
     internal static class NpcTutorialWire
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NpcTutorialWireNative
+        {
+            [FieldOffset(0)] internal uint U;
+            [FieldOffset(0)] internal int I;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            internal void Copy4(byte[] target, int at)
+            {
+                target[at + 0] = b0;
+                target[at + 1] = b1;
+                target[at + 2] = b2;
+                target[at + 3] = b3;
+            }
+        }
+
         internal const byte Message = 0x6D;
         internal const int Size = 20;
 
         internal static byte[] Write(NpcTutorialKill value, byte revision)
         {
             byte[] packet = new byte[Size];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            new NpcTutorialWireNative { U = WireProtocol.Magic }.Copy4(packet, 0);
             packet[4] = Message;
             packet[5] = 0;
             packet[6] = 0;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(value.Sequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(value.RoomX), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(value.RoomY), 0, packet, 16, 4);
+            new NpcTutorialWireNative { U = value.Sequence }.Copy4(packet, 8);
+            new NpcTutorialWireNative { I = value.RoomX }.Copy4(packet, 12);
+            new NpcTutorialWireNative { I = value.RoomY }.Copy4(packet, 16);
             return packet;
         }
 

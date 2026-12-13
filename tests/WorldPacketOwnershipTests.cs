@@ -137,7 +137,7 @@ public static class WorldPacketOwnershipTests
             FieldInfo field = plugin.GetField(name, Members);
             field.SetValue(instance, Array.CreateInstance(field.FieldType.GetElementType(), name == "coalescedUnpackScratch" ? 64 : 1201));
         }
-        foreach (string name in new[] { "peers", "pendingLobbyRemovals", "coopLives", "recoveryReadiness", "pendingHostEnvironmentRequests", "environmentStates",
+        foreach (string name in new[] { "peers", "participants", "playerVitals", "pendingLobbyRemovals", "coopLives", "recoveryReadiness", "pendingHostEnvironmentRequests", "environmentStates",
             "pendingEnvironmentReplays", "pendingEnvironmentReplayAttempts", "pendingEnvironmentReplayFirstAt", "pendingEnvironmentReplayAt",
             "pendingEnvironmentReplayEpoch", "pendingEnvironmentReplayFloor", "pendingEnvironmentReplayDeferredAt" })
         {
@@ -149,7 +149,9 @@ public static class WorldPacketOwnershipTests
         object peer = Activator.CreateInstance(plugin.GetNestedType("Peer", Members), true);
         Set(peer, "handle", peerHandle);
         Set(peer, "assignedSlot", 1);
+        Set(peer, "participantId", Guid.NewGuid());
         ((IDictionary)Read(instance, "peers")).Add(peerHandle, peer);
+        ((IDictionary)Read(instance, "participants")).Add(Read(peer, "participantId"), peer);
         return instance;
     }
 
@@ -332,6 +334,9 @@ public static class WorldPacketOwnershipTests
         object frame = Activator.CreateInstance(plan.GetType().GetField("frame").FieldType, true);
         Set(frame, "phase", (byte)2);
         Set(frame, "sequence", 1u);
+        Set(frame, "selected", (byte)1);
+        Set(frame, "members", (byte)(1 << 1));
+        Set(frame, "participant", Read(((IDictionary)Read(instance, "peers"))[peerHandle], "participantId"));
         Set(plan, "frame", frame);
         Set(plan, "worldStarted", true);
         Set(instance, "gunSoulReset", plan);
@@ -342,6 +347,14 @@ public static class WorldPacketOwnershipTests
         Check((bool)Call(instance, "BroadcastWorldPacket", scratch), "GunSoul admits second sample");
         Array.Clear(scratch, 0, scratch.Length);
         Check(Snapshots.Count == 0, "GunSoul defers send");
+        Call(instance, "TickGunSoulReset");
+        Check(Snapshots.Count == 1 && Snapshots[0][4] == 0xF0 && Snapshots[0][5] == 2
+            && ((IList)Read(plan, "worldPackets")).Count == 2, "GunSoul waits for the remote phase 2 receipt");
+        ClearObservations();
+        byte[] ack = Packet(0xF1, 12);
+        ack[5] = 2;
+        Put(ack, 8, 1);
+        Call(instance, "HandleGunSoulAck", ack, 1);
         Call(instance, "TickGunSoulReset");
         Check(Snapshots.Count >= 2 && Snapshots[0].SequenceEqual(first) && Snapshots[1].SequenceEqual(second),
             "GunSoul phase 3 sends both original sequences in order");

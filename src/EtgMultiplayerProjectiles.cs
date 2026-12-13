@@ -11,8 +11,7 @@ namespace EtgMultiplayer
         private const byte MsgProjectileSnapshot = 0x30;
         private const byte MsgProjectileRemove = 0x31;
         // #246（Revision 135）：0x30 头 12→16B，尾部追加 sourceMillis；[5]=ProtocolRevision、
-        // [7] 保留 0。记录 52B。精确长度/版本门在 HandleProjectileSnapshot 自防卫（不改
-        // Mod.cs/World.cs）。
+        // #2311 [7] bit0 只标记出生组片，此时 sourceMillis 为非零 BatchKey。记录 52B。
         private const int ProjectileHeaderSize = 16;
         private const int ProjectileSourceOffset = 12;
         private const int ProjectileRecordSize = 52;
@@ -46,7 +45,7 @@ namespace EtgMultiplayer
         //     客户端解析时**先走敌人那条路、失败才走陷阱索引**，所以真有敌人拿到 65535 也不会被误判；
         //   * `template`/`module`/`variant` 三个位段拼成 **32 位内容指纹**，指代"哪一颗 prefab"
         //     （两端从同一份 prefab 资源算哈希 ⇒ 同值；不占用新的包体字节，也不动 `Revision`）。
-        private const int TrapOwnerFamily = 0xFFFF;
+        private const int TrapOwnerFamily = 0xFFFF, CorpseProjectileKind = 5;
         // 客户端解析陷阱弹丸的内容指纹索引（本场景里 `aiActor == null && gameActor == null` 的 bank）。
         private const int TrapBulletTemplateCapacity = 64;
         private const float TrapBulletIndexCooldownSeconds = 1f;
@@ -152,18 +151,18 @@ namespace EtgMultiplayer
             Environment.GetEnvironmentVariable("ETGM_BIRTH_GROUP_DIAG") == "1";
         private const int BirthGroupTraceCapacity = 4096;
         private readonly BirthBatchPlan birthBatchPlan = new BirthBatchPlan();
+        private readonly BirthBatchMember[] birthSlots = new BirthBatchMember[BirthGroupPolicy.MaxGroupMembers];
         private readonly List<BirthBatchMember> birthBatchMembers = new List<BirthBatchMember>();
         private readonly List<BirthBatchMember> scratchBirthBatchMembers = new List<BirthBatchMember>();
         private readonly Dictionary<uint, NetworkProjectile> preparedProjectiles = new Dictionary<uint, NetworkProjectile>();
         private readonly Dictionary<Projectile, uint> preparedProjectileIds = new Dictionary<Projectile, uint>();
         private readonly Dictionary<uint, PreparedHideState> preparedHideStates = new Dictionary<uint, PreparedHideState>();
-        private readonly BirthGroupLedger birthGroupLedger = new BirthGroupLedger();
+        private readonly BirthGroupLedger birthGroupLedger = new BirthGroupLedger(!birthGroupOff);
         private readonly List<uint> scratchBirthGroupKeys = new List<uint>();
         private readonly List<uint> scratchBirthGroupMemberIds = new List<uint>();
         // #266 W2：Tick 取淘汰成员 id 的复用列表，避免每帧分配。
         private readonly List<uint> scratchEvictedMemberIds = new List<uint>();
-        private readonly List<uint> scratchEvictedPreparedIds = new List<uint>();
-        private readonly List<uint> scratchEvictedRemainingIds = new List<uint>();
+
         private readonly List<NetworkProjectile> scratchBirthGroupStates = new List<NetworkProjectile>();
         private readonly byte[] birthGroupSealScratch = new byte[BirthGroupPolicy.SealPacketSize];
         private readonly BirthGroupTraceRow[] birthGroupTraceRows = new BirthGroupTraceRow[BirthGroupTraceCapacity];
@@ -180,18 +179,20 @@ namespace EtgMultiplayer
         private long birthGroupSealsReceived, birthGroupSealsRejected, birthGroupSealLateIgnored;
         private long birthGroupPrepareFailures, birthGroupPrepareSpreadFrames;
         private long birthGroupOrphanPreparedMissingProjectiles, birthGroupOrphanPreparedNullStates;
-        private long birthGroupCommitSplitMembers, birthGroupCommitSplitFrames;
+        private long birthGroupCommitSplitMembers { get { return birthGroupLedger.SplitMembers; } }
+        private long birthGroupCommitSplitFrames { get { return birthGroupLedger.SplitFrames; } }
         private long birthGroupCommitTombstoned;
         private double birthGroupCommitEnableTotalMs, birthGroupCommitEnableMaxMs;
         private long birthGroupCommitFrames;
 
+        // WD-G2：槽位跨批/跨楼层复用，只保留值和快照字节，不持有 Projectile 或 NetworkProjectile 引用。
         private sealed class BirthBatchMember
         {
             public uint id;
             public int ordinal;
             public int captureFrame;
             public uint captureMillis;
-            public byte[] record;
+            public readonly byte[] record = new byte[ProjectileRecordSize];
         }
 
         // F4/P2：只记录"本端为准备期隐藏而关掉的项"的 was-enabled 值；与
@@ -235,7 +236,7 @@ namespace EtgMultiplayer
             public bool Active { get { return Phase != ClientReflectionPredictionPhase.Idle; } }
         }
 
-        private sealed class NetworkProjectile
+        private sealed partial class NetworkProjectile
         {
             public uint id;
             public Projectile projectile;
@@ -382,7 +383,7 @@ namespace EtgMultiplayer
                 hostAnchorTime = hostLastReadTime = hostAnchorAngle = hostAnchorStoppingTrail = 0f;
                 hostKeepaliveAt = hostResumeAt = 0f;
                 hostAnchorFlags = 0;
-                hostAnchorSpriteId = 0;
+                hostAnchorSpriteId = 0; hostLoopAnchor = clientLoopClip = null; loopAnimElapsed = 0f;
                 clientSmoothVel = Vector2.zero;
                 clientSnapped = false;
                 clientPendingSampleTime = 0f;
@@ -1198,11 +1199,11 @@ namespace EtgMultiplayer
 
         private bool TryFindEnemyActor(AIActor actor, out int id)
         {
-            foreach (KeyValuePair<int, EnemyState> entry in enemyStates)
-                if (entry.Value.actor == actor && (!sessionStarted || entry.Value.floor == hostFloorCounter))
-                { id = entry.Key; return true; }
-            id = -1;
-            return false;
+            EnemyState state, current;
+            if (TryGetEnemyStateByActor(actor, out state) && state != null && state.actor == actor
+                && (!sessionStarted || state.floor == hostFloorCounter) && enemyStatesByActor.Count == enemyStates.Count
+                && enemyStates.TryGetValue(state.wireId, out current) && object.ReferenceEquals(current, state))
+            { id = state.wireId; return true; } else return ScanProjectileOwner(actor, out id);
         }
 
         private void ObserveEnemyShooter(AIActor actor)
@@ -1212,6 +1213,121 @@ namespace EtgMultiplayer
             Action<Projectile> observer = delegate(Projectile projectile) { CaptureEnemyProjectile(projectile); };
             shooter.PostProcessProjectile += observer;
             projectileShooterHooks[shooter] = observer;
+        }
+
+        // Kind 5 has no native owner. The owner field is only a victim resource
+        // hint; the descriptor carries the actual atlas fingerprint, not gun 539.
+        private static uint CorpseCollectionKey(tk2dSpriteCollectionData collection)
+        {
+            if (collection == null) return 0;
+            string key = collection.spriteCollectionGUID;
+            if (string.IsNullOrEmpty(key)) key = collection.spriteCollectionName;
+            if (string.IsNullOrEmpty(key)) key = collection.name;
+            if (string.IsNullOrEmpty(key)) return 0;
+            unchecked
+            {
+                uint hash = 2166136261u;
+                for (int i = 0; i < key.Length; i++) hash = (hash ^ key[i]) * 16777619u;
+                return hash == 0 ? 1u : hash;
+            }
+        }
+
+        private bool CaptureCorpseProjectile(Projectile shot, SpeculativeRigidbody victim)
+        {
+            if (shot == null || shot.Owner != null || shot.Shooter != null || shot.sprite == null
+                || hostProjectileIds.ContainsKey(shot)) return false;
+            int spriteId = shot.sprite.spriteId;
+            if (spriteId < 0 || spriteId > ushort.MaxValue) return false;
+            uint key = CorpseCollectionKey(shot.sprite.Collection);
+            if (key == 0) return false;
+            int hint;
+            if (victim == null || victim.aiActor == null || !TryFindEnemyActor(victim.aiActor, out hint))
+                hint = TrapOwnerFamily;
+            RegisterHostProjectile(shot, hint, CorpseProjectileKind,
+                (ushort)key, (byte)(key >> 16), (byte)(key >> 24));
+            uint id;
+            NetworkProjectile state;
+            return hostProjectileIds.TryGetValue(shot, out id) && hostProjectiles.TryGetValue(id, out state)
+                && state.projectile == shot && state.kind == CorpseProjectileKind
+                && TrapBulletHash(state) == key && state.spriteId == spriteId;
+        }
+
+        private void DiscardCorpseProjectile(GameObject clone, Projectile shot)
+        {
+            try
+            {
+                if (shot == null) return;
+                OnNetworkProjectileDestroyed(shot);
+                // Registration can throw after indexing, before WatchProjectile.
+                uint id;
+                if (hostProjectileIds.TryGetValue(shot, out id)) RemoveHostProjectile(id);
+            }
+            finally { UnityEngine.Object.Destroy(clone); }
+        }
+
+        private static bool HasValidCorpseSpriteFrame(tk2dSpriteCollectionData atlas, int id)
+        {
+            if (atlas == null || id < 0) return false;
+            tk2dSpriteCollectionData inst = atlas.inst;
+            if (inst == null || inst.spriteDefinitions == null || id >= inst.spriteDefinitions.Length) return false;
+            tk2dSpriteDefinition def = inst.spriteDefinitions[id];
+            // tk2dSpriteDefinition.Valid reads name.Length without a null check.
+            return def != null && !string.IsNullOrEmpty(def.name) && def.Valid;
+        }
+
+        private static bool MatchesCorpseSprite(tk2dSpriteCollectionData atlas, uint key, ushort id)
+        {
+            if (atlas == null || key == 0 || CorpseCollectionKey(atlas) != key) return false;
+            // A missing platform asset can throw from inst.Init(). Keep looking
+            // for another matching collection or let the normal pending pass retry.
+            try { return HasValidCorpseSpriteFrame(atlas, id); }
+            catch (Exception) { return false; }
+        }
+
+        private readonly Dictionary<uint, List<tk2dSpriteCollectionData>> corpseCollections =
+            new Dictionary<uint, List<tk2dSpriteCollectionData>>();
+        private float nextCorpseCollectionScan;
+
+        private tk2dSpriteCollectionData CachedCorpseCollection(uint key, ushort spriteId)
+        {
+            List<tk2dSpriteCollectionData> candidates;
+            if (!corpseCollections.TryGetValue(key, out candidates)) return null;
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                tk2dSpriteCollectionData atlas = candidates[i];
+                if (!MatchesCorpseSprite(atlas, key, spriteId)) continue;
+                // Try the working instance first next time, ahead of any throwing duplicates.
+                if (i != 0) { candidates[i] = candidates[0]; candidates[0] = atlas; }
+                return atlas;
+            }
+            return null;
+        }
+
+        private tk2dSpriteCollectionData ResolveCorpseCollection(NetworkProjectile state, EnemyState hint)
+        {
+            uint key = TrapBulletHash(state);
+            tk2dSpriteCollectionData atlas = CachedCorpseCollection(key, state.spriteId);
+            if (atlas != null) return atlas;
+            AIActor actor = hint != null ? hint.actor : null;
+            if (actor == null && !IsTrapOwner(state.owner)) actor = ResolveEnemyTemplate(state.owner);
+            if (actor != null && actor.sprite != null && MatchesCorpseSprite(actor.sprite.Collection, key, state.spriteId))
+                return actor.sprite.Collection;
+            // A death frame may use a different atlas than the default actor.
+            // Throttle the fallback across pending retries, not once per projectile.
+            if (Time.unscaledTime < nextCorpseCollectionScan) return null;
+            nextCorpseCollectionScan = Time.unscaledTime + 0.25f;
+            foreach (tk2dSpriteCollectionData candidate in Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>())
+            {
+                // Same-GUID platform collections can differ by frame or throw from inst.
+                // Keep alternatives without initializing every unrelated atlas during a scan.
+                uint hash = CorpseCollectionKey(candidate);
+                if (hash == 0) continue;
+                List<tk2dSpriteCollectionData> candidates;
+                if (!corpseCollections.TryGetValue(hash, out candidates))
+                    corpseCollections[hash] = candidates = new List<tk2dSpriteCollectionData>(1);
+                if (!candidates.Contains(candidate)) candidates.Add(candidate);
+            }
+            return CachedCorpseCollection(key, state.spriteId);
         }
 
         private void CaptureEnemyProjectile(Projectile projectile)
@@ -1596,6 +1712,14 @@ namespace EtgMultiplayer
             return HostProjectileBaseMinInterval;
         }
 
+        // Positive decisions on the game thread, not per-peer deliveries.
+        internal struct EnemySendReasons
+        {
+            internal long first, velocity, sprite, drift, other, keepalive, confirm, tier0;
+        }
+        internal static EnemySendReasons enemySendReasons;
+        internal static void ResetEnemySendReasons() { enemySendReasons = new EnemySendReasons(); }
+
         private static bool HostProjectileNeedsSend(NetworkProjectile state, float now, int activeHostProjectileCount = 0)
         {
             float gameDelta = BraveTime.DeltaTime;
@@ -1608,7 +1732,9 @@ namespace EtgMultiplayer
                 state.hostAnchorTime += now - state.hostLastReadTime;
                 state.hostLastReadPos = (Vector2)state.position;
                 state.hostLastReadTime = now;
-                return now >= state.hostKeepaliveAt;
+                if (!(now >= state.hostKeepaliveAt)) return false;
+                enemySendReasons.keepalive++;
+                return true;
             }
             state.hostLastReadPos = (Vector2)state.position;
             state.hostLastReadTime = now;
@@ -1618,6 +1744,8 @@ namespace EtgMultiplayer
                 state.hostPaused = false;
                 state.hostResumeAt = 0f;
                 state.hostConfirmSend = state.hostSendCount == 1;
+                if (state.hostConfirmSend) enemySendReasons.velocity++;
+                else enemySendReasons.first++;
                 return true;
             }
             if (state.hostPaused)
@@ -1627,6 +1755,7 @@ namespace EtgMultiplayer
                 if (now < state.hostResumeAt) return false;
                 state.hostPaused = false;
                 state.hostResumeAt = 0f;
+                enemySendReasons.keepalive++;
                 return true;
             }
             // #13: Tier-0 high-interaction reflectable projectiles (e.g. Agunim ball / sword-reflectable)
@@ -1636,10 +1765,12 @@ namespace EtgMultiplayer
             {
                 if (velocityChanged)
                 {
+                    enemySendReasons.velocity++;
                     state.hostConfirmSend = true;
                     return true;
                 }
                 if (now - state.hostAnchorTime < 0.016f) return false;
+                enemySendReasons.tier0++;
                 return true;
             }
             // 按活跃敌弹海密度自适应纠偏上限（<=60 弹 30Hz / 61~140 弹 20Hz / >140 弹 15Hz），
@@ -1648,21 +1779,33 @@ namespace EtgMultiplayer
             if (now - state.hostAnchorTime < minInterval) return false;
             if (velocityChanged)
             {
+                enemySendReasons.velocity++;
                 state.hostConfirmSend = true;
                 return true;
             }
-            if (state.flags != state.hostAnchorFlags || state.spriteId != state.hostAnchorSpriteId
+            if (state.flags != state.hostAnchorFlags
                 || (state.scale - state.hostAnchorScale).sqrMagnitude > 0.0001f
-                || Mathf.Abs(state.stoppingTrailLifetime - state.hostAnchorStoppingTrail) > 0.01f) return true;
-            if (Mathf.Abs(Mathf.DeltaAngle(state.angle, state.hostAnchorAngle)) > 2.0f) return true;
+                || Mathf.Abs(state.stoppingTrailLifetime - state.hostAnchorStoppingTrail) > 0.01f) { enemySendReasons.other++; return true; }
+            if (Mathf.Abs(Mathf.DeltaAngle(state.angle, state.hostAnchorAngle)) > 2.0f) { enemySendReasons.velocity++; return true; }
             Vector2 predicted = state.hostAnchorPos + state.hostAnchorVel * (now - state.hostAnchorTime);
-            if (((Vector2)state.position - predicted).sqrMagnitude > HostProjectileDriftUnits * HostProjectileDriftUnits)
+            bool drift = ((Vector2)state.position - predicted).sqrMagnitude > HostProjectileDriftUnits * HostProjectileDriftUnits;
+            // Sprite changes bypass the drift confirmation mutation even if both changed.
+            if (LoopSpriteDirty(state, drift, now))
             {
+                if (drift) enemySendReasons.drift++;
+                else enemySendReasons.sprite++;
+                return true;
+            }
+            if (drift)
+            {
+                enemySendReasons.drift++;
                 state.hostConfirmSend = true;
                 return true;
             }
-            if (state.hostConfirmSend) { state.hostConfirmSend = false; return true; }
-            return now >= state.hostKeepaliveAt;
+            if (state.hostConfirmSend) { state.hostConfirmSend = false; enemySendReasons.confirm++; return true; }
+            if (!(now >= state.hostKeepaliveAt)) return false;
+            enemySendReasons.keepalive++;
+            return true;
         }
 
         private static void MarkHostProjectileSent(NetworkProjectile state, float now)
@@ -1683,7 +1826,7 @@ namespace EtgMultiplayer
             state.hostAnchorStoppingTrail = state.stoppingTrailLifetime;
             state.hostAnchorScale = state.scale;
             state.hostAnchorFlags = state.flags;
-            state.hostAnchorSpriteId = state.spriteId;
+            state.hostAnchorSpriteId = state.spriteId; state.hostLoopAnchor = HostLoop(state);
         }
 
         private void ReadHostProjectile(NetworkProjectile state)
@@ -1960,6 +2103,10 @@ namespace EtgMultiplayer
                     bool templateResolved = ResolveProjectilePrefab(state, owner) != null;
                     if (!templateResolved && owner != null && owner.actor != null)
                         templateResolved = ResolveProjectilePrefab(state, null) != null;
+                    // The prefab alone cannot spawn a corpse. Keep missing frames on
+                    // the same first-sighting deadline and capacity as missing prefabs.
+                    if (templateResolved && state.kind == CorpseProjectileKind)
+                        templateResolved = ResolveCorpseCollection(state, owner) != null;
                     PendingProjectilePolicy.Decision decision = PendingProjectilePolicy.Decide(templateResolved,
                         Time.unscaledTime - state.receivedAt, nonGroupPending);
                     if (decision == PendingProjectilePolicy.Decision.DropTemplateMissing)
@@ -2004,7 +2151,7 @@ namespace EtgMultiplayer
                     if (state.projectile == null || (state.motion.Count < 1 && silence > PendingProjectileExpirySeconds)
                         || silence > RemoteProjectileExpirySeconds)
                     { expired.Add(state.id); continue; }
-                    ApplyProjectileVisual(state);
+                    ApplyProjectileVisual(state, nativeDelta);
                     Projectile projectile = state.projectile;
                     TickRemoteProjectilePresentation(projectile, nativeDelta);
                     if (projectile == null || !remoteProjectiles.TryGetValue(state.id, out current)
@@ -2158,7 +2305,7 @@ namespace EtgMultiplayer
             packet[4] = MsgProjectileSnapshot;
             packet[5] = ProtocolRevision;   // #246：版本字节（原来恒 0 的保留位）
             packet[6] = (byte)count;
-            packet[7] = 0;                  // #246：保留字节，收端校验 =0
+            packet[7] = 0x00; // 扫描、OFF、失败重发均复用组片缓冲，显式清标记。
             ProjectileWire.WriteUInt32(packet, 8, ++projectileSequence);
             ProjectileWire.WriteUInt32(packet, ProjectileSourceOffset, sourceMillis);
             for (int i = 0; i < count; i++)
@@ -2182,8 +2329,6 @@ namespace EtgMultiplayer
 
         private bool BroadcastProjectilePacket(byte[] packet)
         {
-            if (!IsClient && gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3)
-                packet = (byte[])packet.Clone();
             return BroadcastWorldPacket(packet);
         }
 
@@ -2228,10 +2373,7 @@ namespace EtgMultiplayer
 
         private void HandleProjectileSnapshot(byte[] packet)
         {
-            // #246（Revision 135）：版本/精确长度门放 handler 自防卫（0 行 Mod.cs/World.cs）。
-            // 旧 12B 头、revision 不符、[7] 非 0、count>23（datagram 预算上限）或尾字节不精确都整包丢弃并计数。
-            if (packet == null || packet[6] > MaxProjectileSnapshotRecords || packet[5] != ProtocolRevision || packet[7] != 0
-                || packet.Length != ProjectileHeaderSize + packet[6] * ProjectileRecordSize)
+            if (packet == null || !ShotRecordLayout.IsCompleteProjectileAt(packet, 0, packet.Length))
             {
                 projectileSnapshotShapeRejected++;
                 return;
@@ -2244,6 +2386,7 @@ namespace EtgMultiplayer
                 HandleBirthGroupSeal(packet);
                 return;
             }
+            bool explicitBirth = packet[7] == ShotRecordLayout.BirthMemberPacket;
             ProfileEntityRecords(packet[6]);
             uint sequence = BitConverter.ToUInt32(packet, 8);
             // #246：16B 头的源采样时刻（本次采样 tick 共用）；经 host 常数 offset 映射到本地真实时间轴。
@@ -2270,12 +2413,13 @@ namespace EtgMultiplayer
             {
                 int offset = ProjectileHeaderSize + i * ProjectileRecordSize;
                 uint id = BitConverter.ToUInt32(packet, offset);
-                if (removedProjectileIds.Contains(id))
+                bool tombstoned = removedProjectileIds.Contains(id);
+                if (tombstoned)
                 {
                     projectileTombstoneSkips++;
-                    continue;
+                    if (!explicitBirth) continue;
                 }
-                if (lateCreateProjectileIds.ContainsKey(id))
+                else if (lateCreateProjectileIds.ContainsKey(id))
                 {
                     // #70: the remove arrived before this create（短命弹：可靠 remove 追上了不可靠的
                     // 首个快照）. The marker is consumed only where the create really materializes (the
@@ -2303,17 +2447,27 @@ namespace EtgMultiplayer
                 Vector2 scale = new Vector2(BitConverter.ToSingle(packet, offset + 40),
                     BitConverter.ToSingle(packet, offset + 44));
                 float stoppingTrailLifetime = BitConverter.ToSingle(packet, offset + 48);
-                if (id == 0 || (kind > 3 && !(IsTrapOwner(owner) && kind == RoomChallengeProjectileKind))
+                if (id == 0 || (kind > 3 && !(IsTrapOwner(owner) && kind == RoomChallengeProjectileKind)
+                        && kind != CorpseProjectileKind)
+                    || (kind == CorpseProjectileKind && template == 0 && module == 0 && variant == 0)
                     || damage < 0f
                     || !IsFinite(position.x) || !IsFinite(position.y) || !IsFinite(velocity.x)
                     || !IsFinite(velocity.y) || !IsFinite(damage) || !IsFinite(scale.x)
                     || !IsFinite(scale.y) || !IsFinite(stoppingTrailLifetime)
                     || stoppingTrailLifetime < 0f) continue;
+                if (tombstoned)
+                {
+                    birthGroupLedger.NoteTombstonedMember(sourceMillis, id, Time.unscaledTime, explicitBirth);
+                    continue;
+                }
                 NetworkProjectile previous;
                 bool existed = remoteProjectiles.TryGetValue(id, out previous)
                     || pendingProjectiles.TryGetValue(id, out previous)
                     || preparedProjectiles.TryGetValue(id, out previous);
                 if (existed && !IsProjectileSampleNewer(sequence, previous.sequence)) continue;
+                if (existed && (previous.kind == CorpseProjectileKind || kind == CorpseProjectileKind)
+                    && (previous.kind != kind || previous.template != template || previous.module != module
+                        || previous.variant != variant || previous.owner != owner)) continue;
                 NetworkProjectile state = existed ? previous : (IsClient ? RentClientNetworkProjectile() : new NetworkProjectile());
                 if (!existed)
                 {
@@ -2361,7 +2515,7 @@ namespace EtgMultiplayer
                 state.velocity = velocity;
                 state.damage = damage;
                 state.damageTypes = damageTypes;
-                state.spriteId = spriteId;
+                AcceptLoopSnapshot(state, spriteId);
                 state.angle = angle;
                 state.scale = scale;
                 state.stoppingTrailLifetime = stoppingTrailLifetime;
@@ -2379,8 +2533,10 @@ namespace EtgMultiplayer
                 state.motion.Add(position.x, position.y, position.z, mappedTime, sequence, velocity.x, velocity.y);
                 if (!existed)
                 {
-                    // #248：首见 id 交给组账本决定"认领/候选/普通创建"；key=包 sourceMillis（=发送端组键）。
-                    BirthGroupLedger.MemberAction groupAction = birthGroupLedger.NoteMember(sourceMillis, id, arrivedAt);
+                    // 普通首见不碰组账本（即使同毫秒）；后续更新不清除已有归属。
+                    BirthGroupLedger.MemberAction groupAction = explicitBirth
+                        ? birthGroupLedger.NoteMember(sourceMillis, id, Time.unscaledTime, explicitBirth)
+                        : BirthGroupLedger.MemberAction.Passthrough;
                     if (groupAction == BirthGroupLedger.MemberAction.Claim
                         || groupAction == BirthGroupLedger.MemberAction.Candidate)
                     {
@@ -2424,6 +2580,17 @@ namespace EtgMultiplayer
         // template descriptor has not arrived yet.
         private long pendingProjectileTemplateRetries, pendingProjectileTemplateDrops, pendingProjectileOverflowDrops;
 
+        // A shared actor collapses multiple IDs into one index entry. On count mismatch
+        // or an invalid hit, preserve first-match order and Unity null equality.
+        private bool ScanProjectileOwner(AIActor actor, out int id)
+        {
+            foreach (KeyValuePair<int, EnemyState> entry in enemyStates)
+                if (entry.Value.actor == actor && (!sessionStarted || entry.Value.floor == hostFloorCounter))
+                { id = entry.Key; return true; }
+            id = -1;
+            return false;
+        }
+
         // The guid that names a kind-0 resource: the live/terminal state first,
         // then the owner association index (cheap repeat lookups).
         private string ResourceGuidFor(int ownerId)
@@ -2437,7 +2604,8 @@ namespace EtgMultiplayer
 
         private bool ResolveResourceKey(NetworkProjectile state, out ProjectileResourceKey key)
         {
-            if (IsTrapOwner(state.owner) && (state.kind == RoomChallengeProjectileKind || state.kind == ForgeHammerProjectileKind))
+            if (state.kind == CorpseProjectileKind
+                || (IsTrapOwner(state.owner) && (state.kind == RoomChallengeProjectileKind || state.kind == ForgeHammerProjectileKind)))
             { key = default(ProjectileResourceKey); return false; }
             string guid = null;
             if (state.kind == 0) guid = ResourceGuidFor(state.owner);
@@ -2470,6 +2638,11 @@ namespace EtgMultiplayer
 
         private Projectile ResolveProjectilePrefab(NetworkProjectile state, EnemyState owner)
         {
+            if (state.kind == CorpseProjectileKind)
+            {
+                KilledEnemiesBecomeProjectileModifier modifier = FullStarModifier();
+                return modifier != null ? modifier.BaseProjectile : null;
+            }
             if (IsTrapOwner(state.owner) && state.kind == RoomChallengeProjectileKind)
                 return ResolveRoomChallengeProjectile(state);
             if (IsTrapOwner(state.owner) && state.kind == ForgeHammerProjectileKind)
@@ -2616,6 +2789,19 @@ namespace EtgMultiplayer
             // can name a template.
             EnemyState owner;
             bool liveOwner = enemyStates.TryGetValue(state.owner, out owner) && owner.actor != null;
+            bool corpse = state.kind == CorpseProjectileKind;
+            tk2dSpriteCollectionData corpseAtlas = null;
+            if (corpse)
+            {
+                liveOwner = false;
+                corpseAtlas = ResolveCorpseCollection(state, owner);
+                if (corpseAtlas == null)
+                {
+                    if (!IsTrapOwner(state.owner) && ResourceGuidFor(state.owner) == null) missingEnemyIds.Add(state.owner);
+                    if (staged) ReleaseBirthGroupMember(state, true);
+                    return false;
+                }
+            }
             Projectile prefab = null;
             bool fromTerminalCache = false;
             if (liveOwner) prefab = ResolveProjectilePrefab(state, owner);
@@ -2637,6 +2823,7 @@ namespace EtgMultiplayer
                     // 陷阱家族的 owner 不是敌人 id（见 `TrapOwnerFamily`）：没有实体描述符可要。
                     if (IsTrapOwner(state.owner)) trapBulletIndexMisses++;
                     else missingEnemyIds.Add(state.owner);
+                    if (staged) ReleaseBirthGroupMember(state, true);
                     return false;
                 }
                 fromTerminalCache = true;
@@ -2685,7 +2872,7 @@ namespace EtgMultiplayer
                 // `AIBulletBank`: raw Instantiate + a manual `OnSpawned` after the owner is
                 // set (decompiled/AIBulletBank.cs:327-333,341-352).  Replicas follow the
                 // same contract; plain Projectile keeps the #25 pool borrow unchanged.
-                bool deferredReplicaInit = PrefabNeedsDeferredReplicaInit(prefab);
+                bool deferredReplicaInit = corpse || PrefabNeedsDeferredReplicaInit(prefab);
                 spawningRemoteProjectileReplica++;
                 try
                 {
@@ -2737,7 +2924,7 @@ namespace EtgMultiplayer
                     remoteProjectileIds[projectile] = state.id;
                     RememberClientReflectionProjection(projectile, state.id);
                 }
-                if (IsTrapOwner(state.owner) && state.kind != RoomChallengeProjectileKind && state.kind != ForgeHammerProjectileKind)
+                if (!corpse && IsTrapOwner(state.owner) && state.kind != RoomChallengeProjectileKind && state.kind != ForgeHammerProjectileKind)
                 {
                     // 陷阱家族复制体都计入 materialize 计数（[env-vis trap] 的 hostShots/replicaTotal
                     // 关系式保持成立）；但只有 bank 类（炮塔/LotJ/四柱）才更新炮塔 authority 窗口：
@@ -2775,7 +2962,12 @@ namespace EtgMultiplayer
                 projectile.baseData.range = 10000f;
                 projectile.baseData.speed = nativeVelocity.magnitude;
                 projectile.collidesWithPlayer = (state.flags & 2) != 0;
-                ApplyBelloProjectileOwner(state);
+                if (corpse)
+                {
+                    projectile.sprite.SetSprite(corpseAtlas, state.spriteId);
+                    projectile.shouldRotate = true;
+                }
+                else ApplyBelloProjectileOwner(state);
                 projectile.collidesWithEnemies = false;
                 projectile.collidesWithProjectiles = false;
                 WatchProjectile(projectile);
@@ -2992,7 +3184,149 @@ namespace EtgMultiplayer
                 new Vector2(spawnPosition.x + aim.x * 10f, spawnPosition.y + aim.y * 10f);
         }
 
-        private void ApplyProjectileVisual(NetworkProjectile state)
+        // Loop visuals: catalog clips are immutable for one floor.
+        private sealed partial class NetworkProjectile
+        {
+            public tk2dSpriteAnimationClip hostLoopAnchor, clientLoopClip;
+            public float loopAnimElapsed;
+        }
+
+        private sealed class LoopFrames
+        {
+            public tk2dSpriteCollectionData collection;
+            public readonly Dictionary<int, int> indices = new Dictionary<int, int>();
+        }
+
+        internal static long hostLoopAnimSuppressedResends;
+        private static readonly Dictionary<tk2dSpriteAnimationClip, LoopFrames> loopCache =
+            new Dictionary<tk2dSpriteAnimationClip, LoopFrames>();
+
+        private static bool EqualLoopCollider(tk2dSpriteDefinition a, tk2dSpriteDefinition b)
+        {
+            if (a.colliderType != b.colliderType ||
+                a.colliderSmoothSphereCollisions != b.colliderSmoothSphereCollisions) return false;
+            var x = a.colliderVertices;
+            var y = b.colliderVertices;
+            if (x == null || y == null) return x == y;
+            if (x.Length != y.Length) return false;
+            for (int i = 0; i < x.Length; ++i)
+                if (!((x[i] - y[i]).sqrMagnitude <= 1e-8f)) return false;
+            return true;
+        }
+
+        private static LoopFrames ClassifyLoop(tk2dSpriteAnimationClip clip)
+        {
+            if (clip == null || clip.wrapMode != tk2dSpriteAnimationClip.WrapMode.Loop ||
+                !(clip.fps > 0f) || float.IsInfinity(clip.fps) ||
+                clip.frames == null || clip.frames.Length < 2) return null;
+            LoopFrames result = new LoopFrames();
+            tk2dSpriteDefinition first = null;
+            for (int i = 0; i < clip.frames.Length; ++i)
+            {
+                var f = clip.frames[i];
+                if (f == null || f.triggerEvent || !string.IsNullOrEmpty(f.eventAudio) ||
+                    !string.IsNullOrEmpty(f.eventVfx) || f.spriteCollection == null) return null;
+                if (i == 0) result.collection = f.spriteCollection;
+                if (result.collection != f.spriteCollection) return null;
+                var defs = result.collection.spriteDefinitions;
+                if (defs == null || f.spriteId < 0 || f.spriteId >= defs.Length ||
+                    f.spriteId > ushort.MaxValue || defs[f.spriteId] == null) return null;
+                if (i == 0) first = defs[f.spriteId];
+                // Require invariant colliders even for bodies that rotate their colliders.
+                else if (!EqualLoopCollider(first, defs[f.spriteId])) return null;
+                // Require unique spriteId per frame so every authoritative spriteId maps to an unambiguous phase index.
+                if (result.indices.ContainsKey(f.spriteId)) return null;
+                result.indices.Add(f.spriteId, i);
+            }
+            return result;
+        }
+
+        private static tk2dSpriteAnimationClip FindLoop(Projectile p, int id, bool host, out int index)
+        {
+            index = 0;
+            if (p == null || p.sprite == null || p.sprite.Collection == null || p.spriteAnimator == null) return null;
+            var animator = p.spriteAnimator;
+            if (animator.Library == null || animator.DefaultClipId < 0 ||
+                animator.Library.clips == null || animator.DefaultClipId >= animator.Library.clips.Length) return null;
+            var defaultClip = animator.Library.clips[animator.DefaultClipId];
+            if (defaultClip == null) return null;
+            if (host && (!animator.enabled || !animator.Playing || animator.CurrentClip != defaultClip || p.sprite.spriteId != id)) return null;
+            var clip = defaultClip;
+            LoopFrames frames;
+            if (!loopCache.TryGetValue(clip, out frames))
+            {
+                if (loopCache.Count >= 512) return null;
+                frames = ClassifyLoop(clip);
+                loopCache.Add(clip, frames);
+            }
+            if (frames == null || frames.collection != p.sprite.Collection ||
+                !frames.indices.TryGetValue(id, out index) ||
+                p.GetComponent("ChallengeFriendlyFire") != null || p.GetComponent("CoopPastDuel") != null) return null;
+            return clip;
+        }
+
+        private static tk2dSpriteAnimationClip HostLoop(NetworkProjectile state)
+        {
+            int index;
+            return FindLoop(state.projectile, state.spriteId, true, out index);
+        }
+
+        private static bool LoopSpriteDirty(NetworkProjectile state, bool drift, float now)
+        {
+            var clip = HostLoop(state);
+            if (clip != state.hostLoopAnchor) return true;
+            if (state.spriteId == state.hostAnchorSpriteId) return false;
+            if (clip == null || drift || !loopCache[clip].indices.ContainsKey(state.hostAnchorSpriteId)) return true;
+            if (!state.hostConfirmSend && now < state.hostKeepaliveAt) ++hostLoopAnimSuppressedResends;
+            return false;
+        }
+
+        private static void AcceptLoopSnapshot(NetworkProjectile state, ushort spriteId)
+        {
+            var p = state.projectile;
+            // Pending records need the requested frame for atlas resolution. For
+            // live replicas validate before changing either the anchor or tk2d.
+            if (state.kind == CorpseProjectileKind && p != null
+                && (p.sprite == null || !MatchesCorpseSprite(p.sprite.Collection, TrapBulletHash(state), spriteId))) return;
+            state.loopAnimElapsed = 0f;
+            if (state.spriteId != spriteId) state.clientLoopClip = null;
+            state.spriteId = spriteId;
+            if (p != null && p.sprite != null && p.sprite.Collection != null)
+            {
+                if (state.kind == CorpseProjectileKind)
+                    p.sprite.spriteId = spriteId;
+                else if (p.sprite.Collection.spriteDefinitions != null && spriteId < p.sprite.Collection.spriteDefinitions.Length)
+                    p.sprite.spriteId = spriteId;
+            }
+        }
+
+        private static void ApplyLoopSprite(NetworkProjectile state, float dt)
+        {
+            var p = state.projectile;
+            if (state.kind == CorpseProjectileKind)
+            {
+                if (p != null && p.sprite != null && p.sprite.spriteId != state.spriteId
+                    && MatchesCorpseSprite(p.sprite.Collection, TrapBulletHash(state), state.spriteId))
+                    p.sprite.spriteId = state.spriteId;
+                return;
+            }
+            int anchor;
+            var clip = FindLoop(p, state.spriteId, false, out anchor);
+            int id = state.spriteId;
+            if (clip == null || clip != state.clientLoopClip) state.loopAnimElapsed = 0f;
+            state.clientLoopClip = clip;
+            if (clip != null)
+            {
+                if (dt > 0f) state.loopAnimElapsed += dt;
+                int idx = (anchor + (int)(state.loopAnimElapsed * clip.fps)) % clip.frames.Length;
+                id = clip.frames[idx].spriteId;
+            }
+            if (p.sprite.Collection.spriteDefinitions != null && id < p.sprite.Collection.spriteDefinitions.Length &&
+                p.sprite.spriteId != id) p.sprite.spriteId = id;
+        }
+        // End loop visuals.
+
+        private void ApplyProjectileVisual(NetworkProjectile state, float loopDelta = 0f)
         {
             Projectile projectile = state.projectile;
             if (projectile == null) return;
@@ -3066,8 +3400,8 @@ namespace EtgMultiplayer
                 projectile.transform.rotation = Quaternion.Euler(0f, 0f, visualAngle);
                 state.appliedAngle = visualAngle;
             }
-            if (state.spriteId < projectile.sprite.Collection.spriteDefinitions.Length
-                && projectile.sprite.spriteId != state.spriteId) projectile.sprite.spriteId = state.spriteId;
+            ApplyLoopSprite(state, loopDelta);
+
             if (!primed || state.appliedScale.x != state.scale.x || state.appliedScale.y != state.scale.y)
             {
                 projectile.sprite.scale = new Vector3(state.scale.x, state.scale.y, 1f);
@@ -3351,6 +3685,8 @@ namespace EtgMultiplayer
 
         private void ClearProjectileState()
         {
+            corpseCollections.Clear();
+            nextCorpseCollectionScan = 0f;
             ClearProjectileDestroyAudio();
             ClearRemoteProjectilePresentation();
             ClearMineFlayerTrailCaptures();
@@ -3380,11 +3716,14 @@ namespace EtgMultiplayer
             remoteProjectileIds.Clear();
             unresolvedEnemyProjectiles.Clear();
             ClearMeduziProjectileVisuals();
+            loopCache.Clear(); hostLoopAnimSuppressedResends = 0;
             hostProjectiles.Clear();
             hostProjectileIds.Clear();
             retiredHostProjectileStates.Clear();
             hostProjectileStatePool.Clear();
             enemyScriptOwners.Clear();
+            enemyTemplateCache.Clear();
+            ClearEnemyResourcePrefabCache();
             meduziBankCaptureLogs.Clear();
             pendingProjectiles.Clear();
             clientProjectileStatePool.Clear();
@@ -3483,12 +3822,13 @@ namespace EtgMultiplayer
                 FlushBirthGroupBatch(false);
             }
             if (!birthBatchPlan.TryAdd(state.id, captureMillis, true)) return;
-            BirthBatchMember member = new BirthBatchMember();
+            int ordinal = birthBatchMembers.Count;
+            BirthBatchMember member = birthSlots[ordinal];
+            if (member == null) birthSlots[ordinal] = member = new BirthBatchMember();
             member.id = state.id;
-            member.ordinal = birthBatchMembers.Count;
+            member.ordinal = ordinal;
             member.captureFrame = Time.frameCount;
             member.captureMillis = captureMillis;
-            member.record = new byte[ProjectileRecordSize];
             WriteProjectileRecord(member.record, 0, state);
             birthBatchMembers.Add(member);
             state.birthBatchPending = true;
@@ -3529,7 +3869,7 @@ namespace EtgMultiplayer
                     packet[4] = MsgProjectileSnapshot;
                     packet[5] = ProtocolRevision;
                     packet[6] = (byte)count;
-                    packet[7] = 0;
+                    packet[7] = ShotRecordLayout.BirthMemberPacket;
                     ProjectileWire.WriteUInt32(packet, 8, ++projectileSequence);
                     ProjectileWire.WriteUInt32(packet, ProjectileSourceOffset, batchKey);
                     for (int i = 0; i < count; i++)
@@ -3605,66 +3945,27 @@ namespace EtgMultiplayer
         private void TickBirthGroups()
         {
             float now = Time.unscaledTime;
-            // #266 W2/RF-F3a-4：两遍 drain。第一遍释放全部非 prepared 成员（清 key、不占预算），
-            // 消除积压期“pending 成员仍带 key 但 held 已扣”的 nonGroupPending 偏高窗口；
-            // 第二遍按 CommitWindowPerFrame 提交 prepared，未提交的 id 写回账本下一帧继续。
+            int frameCommitted = 0;
+            // Pending members return immediately, even when admission is full.
             scratchEvictedMemberIds.Clear();
             birthGroupLedger.CopyEvictedMemberIds(scratchEvictedMemberIds);
-            if (scratchEvictedMemberIds.Count > 0)
+            birthGroupLedger.ClearEvictedMemberIds();
+            for (int i = 0; i < scratchEvictedMemberIds.Count; i++)
             {
-                scratchEvictedPreparedIds.Clear();
-                for (int i = 0; i < scratchEvictedMemberIds.Count; i++)
-                {
-                    uint evictedId = scratchEvictedMemberIds[i];
-                    NetworkProjectile state;
-                    if (preparedProjectiles.TryGetValue(evictedId, out state))
-                    {
-                        scratchEvictedPreparedIds.Add(evictedId);
-                        continue;
-                    }
-                    if (pendingProjectiles.TryGetValue(evictedId, out state) && state != null && state.birthGroupKey != 0u)
-                        state.birthGroupKey = 0u;
-                }
-                int committed = 0;
-                int consumed = 0;
-                for (int i = 0; i < scratchEvictedPreparedIds.Count; i++)
-                {
-                    if (committed >= BirthGroupPolicy.CommitWindowPerFrame) break;
-                    uint evictedId = scratchEvictedPreparedIds[i];
-                    NetworkProjectile state;
-                    if (!preparedProjectiles.TryGetValue(evictedId, out state))
-                    {
-                        consumed++;
-                        continue;
-                    }
-                    if (state == null)
-                    {
-                        // 病态防御：prepared 表值为 null（当前路径不可达），计数后跳过，避免静默永隐藏。
-                        birthGroupOrphanPreparedNullStates++;
-                        consumed++;
-                        continue;
-                    }
-                    if (state.projectile == null)
-                    {
-                        // 病态防御：不让此 id 永久隐藏；还回隐藏项并按 Prepared 失败结案。
-                        birthGroupOrphanPreparedMissingProjectiles++;
-                        AbandonPreparedProjectile(state, false);
-                        birthGroupLedger.NotePrepareFailed(state.birthGroupKey, evictedId, now);
-                        consumed++;
-                        continue;
-                    }
-                    CommitPreparedGroupMember(state, now);
-                    committed++;
-                    consumed++;
-                }
-                if (consumed < scratchEvictedPreparedIds.Count)
-                {
-                    scratchEvictedRemainingIds.Clear();
-                    for (int i = consumed; i < scratchEvictedPreparedIds.Count; i++)
-                        scratchEvictedRemainingIds.Add(scratchEvictedPreparedIds[i]);
-                    birthGroupLedger.ReplaceEvictedMemberIds(scratchEvictedRemainingIds);
-                }
-                else birthGroupLedger.ClearEvictedMemberIds();
+                uint id = scratchEvictedMemberIds[i];
+                NetworkProjectile state;
+                if (pendingProjectiles.TryGetValue(id, out state) && state != null
+                    && state.birthGroupKey != 0u && !birthGroupLedger.IsPending(state.birthGroupKey, id))
+                    state.birthGroupKey = 0u;
+            }
+            // Eviction closes collection, not the group accounting. Drain FIFO
+            // ahead of open groups, sharing their exact admission and frame budget.
+            scratchBirthGroupKeys.Clear();
+            birthGroupLedger.CopyEvictedGroupKeys(scratchBirthGroupKeys);
+            for (int i = 0; i < scratchBirthGroupKeys.Count; i++)
+            {
+                if (frameCommitted >= BirthGroupPolicy.CommitWindowPerFrame) break;
+                CommitBirthGroupMembers(scratchBirthGroupKeys[i], now, true, ref frameCommitted);
             }
             scratchBirthGroupKeys.Clear();
             birthGroupLedger.CopyOpenGroupKeys(scratchBirthGroupKeys);
@@ -3685,10 +3986,10 @@ namespace EtgMultiplayer
                         && decision != BirthGroupLedger.GroupDecision.CommitUnsealed) continue;
                 }
                 if (decision == BirthGroupLedger.GroupDecision.CommitSameFrame)
-                    CommitBirthGroupMembers(key, now, false);
+                    CommitBirthGroupMembers(key, now, false, ref frameCommitted);
                 else if (decision == BirthGroupLedger.GroupDecision.CommitPartial
                     || decision == BirthGroupLedger.GroupDecision.CommitUnsealed)
-                    CommitBirthGroupMembers(key, now, true);
+                    CommitBirthGroupMembers(key, now, true, ref frameCommitted);
             }
         }
 
@@ -3700,12 +4001,13 @@ namespace EtgMultiplayer
             for (int i = 0; i < scratchBirthGroupMemberIds.Count; i++)
             {
                 uint id = scratchBirthGroupMemberIds[i];
-                if (preparedProjectiles.ContainsKey(id)) continue;
+                if (!birthGroupLedger.IsPending(key, id) || preparedProjectiles.ContainsKey(id)) continue;
                 NetworkProjectile state;
-                if (!pendingProjectiles.TryGetValue(id, out state)) continue;
+                if (!pendingProjectiles.TryGetValue(id, out state) || state == null || state.birthGroupKey != key) continue;
                 if (state.projectile != null) continue;
                 if (removedProjectileIds.Contains(id))
                 {
+                    birthGroupLedger.NoteCommitTombstoned(key, id, now);
                     pendingProjectiles.Remove(id);
                     ReturnClientNetworkProjectile(state);
                     continue;
@@ -3717,9 +4019,9 @@ namespace EtgMultiplayer
                     birthGroupPrepareSpreadFrames++;
                     break;
                 }
-                else
+                else if (state.birthGroupKey == key)
                 {
-                    // 模板/创建失败：释放回普通 pending（不重复生成，组后续按 missing 统计）。
+                    // 模板缺失已单独释放；其他创建失败退回普通 pending。
                     ReleaseBirthGroupMember(state, false);
                 }
             }
@@ -3733,7 +4035,7 @@ namespace EtgMultiplayer
             bool ok = CreateRemoteProjectileCore(state, true);
             if (!ok)
             {
-                if (birthGroupLastCreateDeferred) return false;
+                if (birthGroupLastCreateDeferred || state.birthGroupKey == 0u) return false;
                 birthGroupPrepareFailures++;
                 return false;
             }
@@ -3760,28 +4062,55 @@ namespace EtgMultiplayer
             else birthGroupLedger.NoteReleased(key, state.id, Time.unscaledTime);
         }
 
-        private void CommitBirthGroupMembers(uint key, float now, bool releaseUnprepared)
+        private void CommitBirthGroupMembers(uint key, float now, bool releaseUnprepared, ref int frameCommitted)
         {
+            if (!releaseUnprepared && !birthGroupLedger.GroupReceivedComplete(key)) return;
+            int ready = birthGroupLedger.GroupPreparedOutstanding(key);
+            bool admitted = BirthGroupPolicy.CanCommitWholeGroup(frameCommitted, ready);
+            // Leave a deferred group hidden and intact. Reserve the rest of this
+            // frame so smaller groups cannot continually jump ahead. Deadline
+            // releases still happen now, even if presentation must wait.
+            if (!admitted)
+            {
+                if (frameCommitted < BirthGroupPolicy.CommitWindowPerFrame)
+                    frameCommitted = BirthGroupPolicy.CommitWindowPerFrame;
+                if (!releaseUnprepared) return;
+            }
+            else frameCommitted += ready; // Charge attempts, including tombstones.
             scratchBirthGroupMemberIds.Clear();
             birthGroupLedger.CopyGroupMemberIds(key, scratchBirthGroupMemberIds);
-            int committed = 0;
             for (int i = 0; i < scratchBirthGroupMemberIds.Count; i++)
             {
                 uint id = scratchBirthGroupMemberIds[i];
                 NetworkProjectile state;
-                if (preparedProjectiles.TryGetValue(id, out state))
+                if (preparedProjectiles.TryGetValue(id, out state) && state == null)
                 {
-                    if (committed >= BirthGroupPolicy.CommitWindowPerFrame) continue;
-                    if (CommitPreparedGroupMember(state, now)) committed++;
+                    birthGroupOrphanPreparedNullStates++;
+                    preparedProjectiles.Remove(id);
+                }
+                if (state != null && state.birthGroupKey == key)
+                {
+                    if (!admitted) continue;
+                    if (state.projectile == null)
+                    {
+                        birthGroupOrphanPreparedMissingProjectiles++;
+                        birthGroupLedger.NotePrepareFailed(key, id, now);
+                        AbandonPreparedProjectile(state, false);
+                    }
+                    else CommitPreparedGroupMember(state, now);
                     continue;
                 }
-                if (releaseUnprepared && pendingProjectiles.TryGetValue(id, out state))
+                // 正常结束和超时结束都要清掉残留 pending 的组键，释放不占提交预算。
+                if (pendingProjectiles.TryGetValue(id, out state) && state != null && state.birthGroupKey == key)
+                {
                     ReleaseBirthGroupMember(state, false);
+                    continue;
+                }
+                // 账本标为 Prepared 但本地已无对应对象时按失败核销，避免 GroupPreparedOutstanding 卡正。
+                if (birthGroupLedger.IsMemberPrepared(key, id))
+                    birthGroupLedger.NotePrepareFailed(key, id, now);
             }
-            bool finish;
-            if (birthGroupLedger.GroupReceivedComplete(key)) finish = birthGroupLedger.GroupPreparedOutstanding(key) <= 0;
-            else finish = releaseUnprepared && birthGroupLedger.GroupPreparedOutstanding(key) <= 0;
-            if (finish) birthGroupLedger.NoteGroupFinished(key);
+            if (birthGroupLedger.GroupPreparedOutstanding(key) == 0) birthGroupLedger.NoteGroupFinished(key);
         }
 
 
@@ -3789,12 +4118,13 @@ namespace EtgMultiplayer
         {
             if (state == null || state.projectile == null) return false;
             uint id = state.id;
+            uint committedKey = state.birthGroupKey;
             double started = BirthGroupNowMs();
             if (removedProjectileIds.Contains(id))
             {
                 birthGroupCommitTombstoned++;
-                AbandonPreparedProjectile(state, true);
                 birthGroupLedger.NoteCommitTombstoned(state.birthGroupKey, id, now);
+                AbandonPreparedProjectile(state, true);
                 return false;
             }
             Projectile projectile = state.projectile;
@@ -3848,7 +4178,7 @@ namespace EtgMultiplayer
             StartRemoteProjectilePresentation(projectile);
             if (state.receivedAt > 0f) PerfDangerSpawn((now - state.receivedAt) * 1000.0);
             PerfRemoteProjectileSpawn();
-            BirthGroupTraceRecord(BirthGroupTraceRow.StageCommit, id, 0u, 0, 0, 0);
+            BirthGroupTraceRecord(BirthGroupTraceRow.StageCommit, id, committedKey, 0, 0, 0);
             double enableMs = BirthGroupNowMs() - started;
             birthGroupCommitFrames++;
             birthGroupCommitEnableTotalMs += enableMs;
@@ -3995,6 +4325,7 @@ namespace EtgMultiplayer
             birthBatchPlan.Reset();
             foreach (NetworkProjectile state in pendingProjectiles.Values) state.birthGroupKey = 0u;
             birthGroupLedger.Reset();
+            birthGroupLedger.SetEnabled(!birthGroupOff);
             birthGroupTraceHead = 0;
             birthGroupTraceCount = 0;
             birthGroupDiagAt = 0f;
@@ -4002,7 +4333,6 @@ namespace EtgMultiplayer
             birthGroupLastCreateDeferred = false;
             birthGroupSealsReceived = birthGroupSealsRejected = birthGroupSealLateIgnored = 0;
             birthGroupPrepareFailures = birthGroupPrepareSpreadFrames = 0;
-            birthGroupCommitSplitMembers = birthGroupCommitSplitFrames = 0;
             birthGroupCommitTombstoned = 0;
             birthGroupCommitEnableTotalMs = birthGroupCommitEnableMaxMs = 0.0;
             birthGroupCommitFrames = 0;
@@ -4029,7 +4359,8 @@ namespace EtgMultiplayer
                 + " prepareFail/" + birthGroupPrepareFailures + " tombstone/" + birthGroupCommitTombstoned
                 + " overflowGroups/" + birthGroupLedger.OverflowEvictedGroups + " overflowMembers/" + birthGroupLedger.OverflowEvictedMembers
                 + " missing/" + birthGroupLedger.MissingMembers + " unsealed/" + birthGroupLedger.UnsealedGroups
-                + " split/" + birthGroupLedger.SplitMembers + "/" + birthGroupLedger.SplitFrames
+                + " unprepared/" + birthGroupLedger.UnpreparedAtDeadline
+                + " split/" + birthGroupCommitSplitMembers + "/" + birthGroupCommitSplitFrames
                 + " held/" + birthGroupLedger.HeldInPendingCount + " prepared/" + preparedProjectiles.Count
                 + " commitMs/" + birthGroupCommitEnableMaxMs.ToString("0.00"));
         }
@@ -4055,8 +4386,9 @@ namespace EtgMultiplayer
                 + ";unsealed=" + inst.birthGroupLedger.UnsealedGroups
                 + ";prepareFail=" + inst.birthGroupPrepareFailures
                 + ";tombstone=" + inst.birthGroupCommitTombstoned
-                + ";splitMembers=" + inst.birthGroupLedger.SplitMembers
-                + ";splitFrames=" + inst.birthGroupLedger.SplitFrames
+                + ";unprepared=" + inst.birthGroupLedger.UnpreparedAtDeadline
+                + ";splitMembers=" + inst.birthGroupCommitSplitMembers
+                + ";splitFrames=" + inst.birthGroupCommitSplitFrames
                 + ";prepared=" + inst.preparedProjectiles.Count
                 + ";held=" + inst.birthGroupLedger.HeldInPendingCount
                 + ";commitMaxMs=" + inst.birthGroupCommitEnableMaxMs.ToString("0.00");

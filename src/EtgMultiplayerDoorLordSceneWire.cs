@@ -88,28 +88,70 @@ namespace EtgMultiplayer
             return true;
         }
 
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public ushort Short;
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint Unsigned;
+            [System.Runtime.InteropServices.FieldOffset(0)] public int Signed;
+            [System.Runtime.InteropServices.FieldOffset(0)] public float Single;
+            [System.Runtime.InteropServices.FieldOffset(0)] public byte B0;
+            [System.Runtime.InteropServices.FieldOffset(1)] public byte B1;
+            [System.Runtime.InteropServices.FieldOffset(2)] public byte B2;
+            [System.Runtime.InteropServices.FieldOffset(3)] public byte B3;
+
+            public void Write2(byte[] data, int offset)
+            {
+                data[offset] = B0;
+                data[offset + 1] = B1;
+            }
+
+            public void Write4(byte[] data, int offset)
+            {
+                Write2(data, offset);
+                data[offset + 2] = B2;
+                data[offset + 3] = B3;
+            }
+        }
+
         public static byte[] Build(byte revision, Frame frame)
         {
             byte[] data = new byte[PacketSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, data, 0, 4);
+            NativeBytes value = new NativeBytes();
+            value.Unsigned = WireProtocol.Magic;
+            value.Write4(data, 0);
             data[4] = Message;
             data[5] = frame.kind;
             data[6] = frame.flags;
             data[7] = revision;
-            Array.Copy(BitConverter.GetBytes((ushort)frame.enemy), 0, data, 8, 2);
-            Array.Copy(BitConverter.GetBytes(frame.ordinal), 0, data, 10, 2);
-            Array.Copy(BitConverter.GetBytes(frame.sequence), 0, data, 12, 4);
-            Array.Copy(BitConverter.GetBytes(frame.doorX), 0, data, 16, 4);
-            Array.Copy(BitConverter.GetBytes(frame.doorY), 0, data, 20, 4);
-            Array.Copy(BitConverter.GetBytes(frame.doorZ), 0, data, 24, 4);
-            Array.Copy(BitConverter.GetBytes(frame.blockerX), 0, data, 28, 4);
-            Array.Copy(BitConverter.GetBytes(frame.blockerY), 0, data, 32, 4);
-            Array.Copy(BitConverter.GetBytes(frame.blockerZ), 0, data, 36, 4);
-            Array.Copy(BitConverter.GetBytes(frame.eyeTime), 0, data, 40, 4);
-            Array.Copy(BitConverter.GetBytes(frame.eyeClip), 0, data, 44, 4);
-            Array.Copy(BitConverter.GetBytes(frame.blockerVariant), 0, data, 48, 4);
-            Array.Copy(BitConverter.GetBytes(frame.roomX), 0, data, 52, 4);
-            Array.Copy(BitConverter.GetBytes(frame.roomY), 0, data, 56, 4);
+            value.Short = (ushort)frame.enemy;
+            value.Write2(data, 8);
+            value.Short = frame.ordinal;
+            value.Write2(data, 10);
+            value.Unsigned = frame.sequence;
+            value.Write4(data, 12);
+            value.Single = frame.doorX;
+            value.Write4(data, 16);
+            value.Single = frame.doorY;
+            value.Write4(data, 20);
+            value.Single = frame.doorZ;
+            value.Write4(data, 24);
+            value.Single = frame.blockerX;
+            value.Write4(data, 28);
+            value.Single = frame.blockerY;
+            value.Write4(data, 32);
+            value.Single = frame.blockerZ;
+            value.Write4(data, 36);
+            value.Single = frame.eyeTime;
+            value.Write4(data, 40);
+            value.Signed = frame.eyeClip;
+            value.Write4(data, 44);
+            value.Signed = frame.blockerVariant;
+            value.Write4(data, 48);
+            value.Signed = frame.roomX;
+            value.Write4(data, 52);
+            value.Signed = frame.roomY;
+            value.Write4(data, 56);
             return data;
         }
 

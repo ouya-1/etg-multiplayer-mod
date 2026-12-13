@@ -719,14 +719,19 @@ namespace EtgMultiplayer
         // RecoveryInventory CRS1 tail: compatibility 393 appends optional ratKeys & spiceCount tail (0x31535243) to RecoveryInventory for full reconnect/continuation parity; wire byte 255 unchanged.
         // v0.396.0: #20261210 Batch 1-3 backwards-compatible extensions (PastSceneWire Kind=20 SortingLayer/SortingOrder, 0x7D Req[6]/Ack[20..24], ActiveProfileCheeseWheel=14, 0x8D[26..31], 0x4B[34..35]); wire byte 255 unchanged.
         // v0.398.0: #20261211-3 Batch 4 separates Gun Muncher per-player rewards and switches Cultist Past duel hits to victim-authoritative reporting; wire byte 255 unchanged.
-        public const int CompatibilityRevision = 398;
+        // v0.399.0: #377 Wave 3 protocol upgrades: MsgPlayerPoseBatch (0x0A), MsgEnemyHitBatch (0x39) + MsgEnemyHitBatchAck (0x3A), 0xC8 Downwell same-source batching, and 0x79 StraightBeamKind=4; wire byte 255 unchanged.
+        // v0.400.0: #2311 #23 0x30 [7] bit 0 marks birth members; wire byte 255 unchanged.
+        public const int CompatibilityRevision = 401;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
         public const uint Magic = 0x4D475445; // "ETGM" LE
         public const ushort ReservedMustBeZero = 0;
+        public const byte MsgPlayerPoseBatch = 0x0A;
         public const byte MsgWorldEnvelope = 0x0F;
         public const byte MsgEnemyTransmogrify = 0x1F;
+        public const byte MsgEnemyHitBatch = 0x39;
+        public const byte MsgEnemyHitBatchAck = 0x3A;
         public const int OffsetMagic = 0;
         public const int OffsetEnvelopeType = 4;
         public const int OffsetScope = 5;
@@ -1063,6 +1068,28 @@ namespace EtgMultiplayer
     internal static class ShotRecordLayout
     {
         private const int Inner = WireProtocol.EnvelopeSize;
+        internal const byte BirthMemberPacket = 0x01;
+
+        // A sample time can be zero, a group key cannot.
+        private static bool ValidProjectileHeader(byte[] packet, int offset, int count)
+        {
+            if (packet[offset + 4] != 0x30 || packet[offset + 5] != WireProtocol.Revision) return false;
+            byte flags = packet[offset + 7];
+            if (count != 0)
+                return flags == 0 || (flags == BirthMemberPacket && BitConverter.ToUInt32(packet, offset + 12) != 0);
+            uint total = BitConverter.ToUInt32(packet, offset + 8);
+            return flags == 0 && total >= 1 && total <= 512 && BitConverter.ToUInt32(packet, offset + 12) != 0;
+        }
+
+        // Raw or already expanded. Packed counts are legal only via IsCompleteAt in a world envelope.
+        internal static bool IsCompleteProjectileAt(byte[] packet, int offset, int length)
+        {
+            if (packet == null || length < 16 || offset < 0 || offset > packet.Length - length
+                || BitConverter.ToUInt32(packet, offset) != WireProtocol.Magic) return false;
+            int count = packet[offset + 6];
+            return count <= 22 && length == 16 + count * 52 && ValidProjectileHeader(packet, offset, count);
+        }
+
         internal static bool IsPacked(byte[] packet, byte type)
         {
             return IsPackedAt(packet, Inner, packet.Length - Inner, type);
@@ -1093,7 +1120,7 @@ namespace EtgMultiplayer
                     || BitConverter.ToUInt32(packet, offset + 8) == 0 || BitConverter.ToInt32(packet, offset + 12) < 0
                     || BitConverter.ToUInt32(packet, offset + 16) == 0) return false;
             }
-            else if (packet[offset + 5] != WireProtocol.Revision || packet[offset + 7] != 0) return false;
+            else if ((packet[offset + 6] & 0x80) == 0 || !ValidProjectileHeader(packet, offset, count)) return false;
             int mask = BitConverter.ToUInt16(packet, offset + maskAt), stride = 0;
             if (mask >= 0x1fff) return false; // reserved bits, or larger than raw
             for (; mask != 0; mask &= mask - 1) stride += 4;

@@ -64,6 +64,7 @@ namespace EtgMultiplayer
             explosionSends.Add(new ExplosionSend { frame = frame, next = Time.unscaledTime + 0.10f,
                 expires = Time.unscaledTime + 0.75f, createdGameTime = BraveTime.ScaledTimeSinceStartup });
         }
+        private List<uint> explosionViewIdsScratch;
         private void TickEnemyExplosionVisuals()
         {
             float now = Time.unscaledTime;
@@ -103,29 +104,41 @@ namespace EtgMultiplayer
             if (explosionViews.Count == 0) return;
             PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             Dungeonator.RoomHandler room = player == null ? null : player.CurrentRoom;
-            foreach (uint id in new List<uint>(explosionViews.Keys))
+            // Detach while sound/destruction callbacks run: a nested tick needs its own snapshot.
+            List<uint> ids = explosionViewIdsScratch ?? new List<uint>(explosionViews.Count);
+            explosionViewIdsScratch = null;
+            try
             {
-                ExplosionView view = explosionViews[id];
-                // The 0xB5 blast is already accepted and unique for this Sequence. Play its
-                // default sound once even if the visual view is retired later in this same
-                // sweep; the sound is fire-and-forget and independent of the view lifetime.
-                // Host never enters here: pending is only set by the client presentation path.
-                if (view.soundPending)
+                ids.AddRange(explosionViews.Keys);
+                foreach (uint id in ids)
                 {
-                    view.soundPending = false;
-                    view.soundFrame = Time.frameCount;
-                    // Outer catch is defensive only; the helper owns skip/error/perf counters.
-                    try { PresentNativeExplosionDefaultSound(view); }
-                    catch (Exception error)
+                    ExplosionView view = explosionViews[id];
+                    // The 0xB5 blast is already accepted and unique for this Sequence. Play its
+                    // default sound once even if the visual view is retired later in this same
+                    // sweep; the sound is fire-and-forget and independent of the view lifetime.
+                    // Host never enters here: pending is only set by the client presentation path.
+                    if (view.soundPending)
                     {
-                        explosionSoundErrors++;
-                        if (explosionSoundErrors <= 8) LogBoth("native explosion default sound failed: " + error);
+                        view.soundPending = false;
+                        view.soundFrame = Time.frameCount;
+                        // Outer catch is defensive only; the helper owns skip/error/perf counters.
+                        try { PresentNativeExplosionDefaultSound(view); }
+                        catch (Exception error)
+                        {
+                            explosionSoundErrors++;
+                            if (explosionSoundErrors <= 8) LogBoth("native explosion default sound failed: " + error);
+                        }
                     }
+                    if (!IsClient || !sessionStarted || !CanCreateEnemyDummies() || view.go == null
+                        || BraveTime.ScaledTimeSinceStartup >= view.expires
+                        || room == null || room.area.basePosition.x != view.roomX || room.area.basePosition.y != view.roomY)
+                        DestroyExplosionView(id);
                 }
-                if (!IsClient || !sessionStarted || !CanCreateEnemyDummies() || view.go == null
-                    || BraveTime.ScaledTimeSinceStartup >= view.expires
-                    || room == null || room.area.basePosition.x != view.roomX || room.area.basePosition.y != view.roomY)
-                    DestroyExplosionView(id);
+            }
+            finally
+            {
+                ids.Clear();
+                explosionViewIdsScratch = ids;
             }
         }
         private void PresentNativeExplosionDefaultSound(ExplosionView view)

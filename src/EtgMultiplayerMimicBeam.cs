@@ -283,7 +283,6 @@ namespace EtgMultiplayer
                 host.hasSignature = false;
                 host.lastSentAt = Time.unscaledTime;
                 EmitCease(beamId, host);
-                mimicBeamCeases++;
                 return;
             }
 
@@ -306,33 +305,98 @@ namespace EtgMultiplayer
                 && host.sigX == origin.x && host.sigY == origin.y
                 && host.sigZ == origin.z && Time.unscaledTime - host.lastSentAt < MimicBeamWire.SampleInterval)
                 return;
-            MimicBeamWire.Frame frame = BuildFrame(beamId, beam, filter, renderer, mesh);
-            host.observedVertices = mesh.vertexCount;
-            if (frame == null)
+            MimicBeamSendScratch scratch = RentMimicBeamScratch();
+            try
             {
-                host.captureStatus = "geometry-rejected";
-                mimicBeamGeometryRejected++;
-                return;
+                MimicBeamWire.Frame frame = BuildFrame(beamId, beam, filter, renderer, mesh, scratch);
+                if (scratch.epoch != mimicBeamScratchEpoch) return;
+                host.observedVertices = mesh.vertexCount;
+                if (frame == null)
+                {
+                    host.captureStatus = "geometry-rejected";
+                    mimicBeamGeometryRejected++;
+                    return;
+                }
+                host.captureStatus = "visible";
+                frame.Sequence = NextMimicBeamSequence();
+                host.sequence = frame.Sequence;
+                host.hasSignature = true;
+                host.sigVertexCount = frame.Vertices.Length; host.sigLayer = frame.Layer;
+                host.sigDamaging = beamDamaging;
+                host.sigX = frame.X; host.sigY = frame.Y; host.sigZ = frame.Z;
+                host.lastSentAt = Time.unscaledTime;
+                bool wasVisible = host.visible;
+                host.visible = true;
+                if (!wasVisible) mimicBeamBegins++;
+                SendMimicBeamFrame(frame, scratch);
             }
-            host.captureStatus = "visible";
-            frame.Sequence = NextMimicBeamSequence();
-            host.sequence = frame.Sequence;
-            host.hasSignature = true;
-            host.sigVertexCount = frame.Vertices.Length; host.sigLayer = frame.Layer;
-            host.sigDamaging = beamDamaging;
-            host.sigX = frame.X; host.sigY = frame.Y; host.sigZ = frame.Z;
-            host.lastSentAt = Time.unscaledTime;
-            bool wasVisible = host.visible;
-            host.visible = true;
-            if (!wasVisible) mimicBeamBegins++;
-            SendMimicBeamFrame(frame);
+            finally { scratch.Release(); }
         }
 
-        private readonly List<Vector3> mimicBeamVertexScratch = new List<Vector3>(64);
-        private readonly List<Vector3> mimicBeamNormalScratch = new List<Vector3>(64);
-        private readonly List<Vector2> mimicBeamUvScratch = new List<Vector2>(64);
-        private readonly List<Color32> mimicBeamColorScratch = new List<Color32>(64);
-        private readonly List<int> mimicBeamTriangleScratch = new List<int>(96);
+        // Unity callbacks can nest while capturing or broadcasting. Lease the whole
+        // sample, not just the current packet. Keep two leases; deeper calls get a
+        // private, non-retained fallback rather than aliasing an in-flight sample.
+        private readonly MimicBeamSendScratch[] mimicBeamSendSlots = new MimicBeamSendScratch[2];
+        private uint mimicBeamScratchEpoch;
+
+        private sealed class MimicBeamSendScratch
+        {
+            public bool busy;
+            public uint epoch;
+            public readonly MimicBeamWire.Frame visible = new MimicBeamWire.Frame();
+            // Keep cease defaults isolated from visible renderer/geometry state.
+            public readonly MimicBeamWire.Frame cease = new MimicBeamWire.Frame();
+            public readonly List<Vector3> vertices = new List<Vector3>(64);
+            public readonly List<Vector3> normals = new List<Vector3>(64);
+            public readonly List<Vector2> uv = new List<Vector2>(64);
+            public readonly List<Color32> colors = new List<Color32>(64);
+            public readonly List<int> triangles = new List<int>(96);
+            public readonly MimicBeamWire.ExactBuffers<MimicBeamVertex> outVertices =
+                new MimicBeamWire.ExactBuffers<MimicBeamVertex>(4);
+            public readonly MimicBeamWire.ExactBuffers<ushort> outIndices =
+                new MimicBeamWire.ExactBuffers<ushort>(4);
+            public readonly MimicBeamWire.ExactBuffers<byte> packets =
+                new MimicBeamWire.ExactBuffers<byte>(8);
+
+            private static void ResetList<T>(List<T> list, int limit)
+            {
+                list.Clear();
+                // Do not retain an oversized mesh if Unity returned invalid data.
+                if (list.Capacity > 2 * limit) list.Capacity = 0;
+            }
+
+            public void Release()
+            {
+                visible.SortingLayerName = null;
+                ResetList(vertices, MimicBeamWire.MaxVertices);
+                ResetList(normals, MimicBeamWire.MaxVertices);
+                ResetList(uv, MimicBeamWire.MaxVertices);
+                ResetList(colors, MimicBeamWire.MaxVertices);
+                ResetList(triangles, MimicBeamWire.MaxIndices);
+                busy = false;
+            }
+        }
+
+        private MimicBeamSendScratch RentMimicBeamScratch()
+        {
+            for (int i = 0; i < mimicBeamSendSlots.Length; i++)
+            {
+                MimicBeamSendScratch scratch = mimicBeamSendSlots[i];
+                if (scratch == null) mimicBeamSendSlots[i] = scratch = new MimicBeamSendScratch();
+                if (scratch.busy) continue;
+                scratch.busy = true;
+                scratch.epoch = mimicBeamScratchEpoch;
+                return scratch;
+            }
+            return new MimicBeamSendScratch { busy = true, epoch = mimicBeamScratchEpoch };
+        }
+
+        private void ClearMimicBeamScratch()
+        {
+            // Active leases finish privately. Stop their old fragments crossing the reset.
+            mimicBeamScratchEpoch++;
+            Array.Clear(mimicBeamSendSlots, 0, mimicBeamSendSlots.Length);
+        }
 
         internal const byte MimicBeamRejReasonNone = 0;
         internal const byte MimicBeamRejReasonVertexCount = 1;
@@ -461,22 +525,18 @@ namespace EtgMultiplayer
         }
 
         private MimicBeamWire.Frame BuildFrame(int id, Component beam, MeshFilter filter,
-            MeshRenderer renderer, Mesh mesh)
+            MeshRenderer renderer, Mesh mesh, MimicBeamSendScratch scratch)
         {
             Transform pivot = filter != null ? filter.transform : beam.transform;
             Vector3 origin = pivot.position;
             BasicBeamController basic = beam as BasicBeamController;
             bool isDamaging = basic != null && basic.State == BasicBeamController.BeamState.Firing && basic.HitsPlayers;
-            mimicBeamVertexScratch.Clear();
-            mimicBeamUvScratch.Clear();
-            mimicBeamColorScratch.Clear();
-            mimicBeamTriangleScratch.Clear();
-            mesh.GetVertices(mimicBeamVertexScratch);
-            mesh.GetUVs(0, mimicBeamUvScratch);
-            mesh.GetColors(mimicBeamColorScratch);
-            mesh.GetTriangles(mimicBeamTriangleScratch, 0);
-            int count = mimicBeamVertexScratch.Count;
-            int triangleCount = mimicBeamTriangleScratch.Count;
+            mesh.GetVertices(scratch.vertices);
+            mesh.GetUVs(0, scratch.uv);
+            mesh.GetColors(scratch.colors);
+            mesh.GetTriangles(scratch.triangles, 0);
+            int count = scratch.vertices.Count;
+            int triangleCount = scratch.triangles.Count;
             if (count < 4 || count > MimicBeamWire.MaxVertices || count % 4 != 0)
             {
                 RecordMimicBeamBuildRejection(MimicBeamRejReasonVertexCount, isDamaging);
@@ -489,12 +549,12 @@ namespace EtgMultiplayer
                 return null;
             }
 
-            MimicBeamWire.Frame frame = new MimicBeamWire.Frame();
+            MimicBeamWire.Frame frame = scratch.visible;
+            frame.Sequence = 0;
             frame.EnemyId = (ushort)id;
             frame.EmitterSlot = (byte)(id >> 16);
             frame.Flags = MimicBeamWire.Visible;
             if (isDamaging) frame.Flags |= MimicBeamWire.Damaging;
-            frame.Collection = 0;
             frame.Collection = MimicBeamCollectionId(beam);
             if (frame.Collection == 0)
             {
@@ -505,37 +565,33 @@ namespace EtgMultiplayer
             frame.X = origin.x; frame.Y = origin.y; frame.Z = origin.z;
             frame.ScaleX = frame.ScaleY = frame.ScaleZ = 1f;
             frame.Layer = renderer != null ? (byte)renderer.gameObject.layer : (byte)0;
-            if (renderer != null)
-            {
-                frame.SortingLayerName = renderer.sortingLayerName;
-                frame.SortingOrder = renderer.sortingOrder;
-            }
+            frame.SortingLayerName = renderer != null ? renderer.sortingLayerName : null;
+            frame.SortingOrder = renderer != null ? renderer.sortingOrder : 0;
             tk2dBaseSprite sprite = beam.GetComponent<tk2dBaseSprite>();
             frame.SpriteId = sprite != null ? (ushort)sprite.spriteId : (ushort)0;
             frame.ColorR = 255; frame.ColorG = 255; frame.ColorB = 255; frame.ColorA = 255;
 
             float radius = 0f;
-            mimicBeamNormalScratch.Clear();
-            mesh.GetNormals(mimicBeamNormalScratch);
+            mesh.GetNormals(scratch.normals);
             Matrix4x4 normalMatrix = pivot.localToWorldMatrix.inverse.transpose;
-            MimicBeamVertex[] outVertices = new MimicBeamVertex[count];
-            bool hasNormals = mimicBeamNormalScratch.Count == count;
-            bool hasUv = mimicBeamUvScratch.Count == count;
-            bool hasColors = mimicBeamColorScratch.Count == count;
+            MimicBeamVertex[] outVertices = scratch.outVertices.Get(count);
+            bool hasNormals = scratch.normals.Count == count;
+            bool hasUv = scratch.uv.Count == count;
+            bool hasColors = scratch.colors.Count == count;
             for (int i = 0; i < count; i++)
             {
-                Vector3 p = pivot.TransformPoint(mimicBeamVertexScratch[i]) - origin;
+                Vector3 p = pivot.TransformPoint(scratch.vertices[i]) - origin;
                 MimicBeamVertex v = new MimicBeamVertex();
                 v.X = p.x; v.Y = p.y; v.Z = p.z;
                 if (hasNormals)
                 {
-                    Vector3 normal = normalMatrix.MultiplyVector(mimicBeamNormalScratch[i]).normalized;
+                    Vector3 normal = normalMatrix.MultiplyVector(scratch.normals[i]).normalized;
                     v.NX = normal.x; v.NY = normal.y; v.NZ = normal.z;
                 }
                 if (hasUv)
                 {
-                    float u = mimicBeamUvScratch[i].x;
-                    float vv = mimicBeamUvScratch[i].y;
+                    float u = scratch.uv[i].x;
+                    float vv = scratch.uv[i].y;
                     // Clamp tiny floating-point epsilon overshoot (e.g. -1e-6 or 1.00001 from tk2d/beam UVs)
                     // while preserving strict rejection for NaN/Infinity or corrupted/tiled UVs.
                     if (u >= -0.001f && u <= 1.001f) u = Mathf.Clamp01(u);
@@ -545,7 +601,7 @@ namespace EtgMultiplayer
                 }
                 if (hasColors)
                 {
-                    Color32 c = mimicBeamColorScratch[i];
+                    Color32 c = scratch.colors[i];
                     v.R = c.r; v.G = c.g; v.B = c.b; v.A = c.a;
                 }
                 else { v.R = 255; v.G = 255; v.B = 255; v.A = 255; }
@@ -556,10 +612,10 @@ namespace EtgMultiplayer
                 outVertices[i] = v;
             }
             frame.Radius = radius;
-            ushort[] outIndices = new ushort[triangleCount];
+            ushort[] outIndices = scratch.outIndices.Get(triangleCount);
             for (int i = 0; i < triangleCount; i++)
             {
-                int index = mimicBeamTriangleScratch[i];
+                int index = scratch.triangles[i];
                 if (index < 0 || index >= count)
                 {
                     RecordMimicBeamBuildRejection(MimicBeamRejReasonIndexRange, isDamaging);
@@ -604,13 +660,19 @@ namespace EtgMultiplayer
 
         private void EmitCease(int id, HostMimicBeam host)
         {
-            MimicBeamWire.Frame frame = new MimicBeamWire.Frame();
-            frame.EnemyId = (ushort)id;
-            frame.EmitterSlot = (byte)(id >> 16);
-            frame.Flags = 0;
-            frame.Sequence = NextMimicBeamSequence();
-            host.sequence = frame.Sequence;
-            SendMimicBeamFrame(frame);
+            MimicBeamSendScratch scratch = RentMimicBeamScratch();
+            try
+            {
+                MimicBeamWire.Frame frame = scratch.cease;
+                frame.EnemyId = (ushort)id;
+                frame.EmitterSlot = (byte)(id >> 16);
+                frame.Flags = 0;
+                frame.Sequence = NextMimicBeamSequence();
+                host.sequence = frame.Sequence;
+                SendMimicBeamFrame(frame, scratch);
+                if (scratch.epoch == mimicBeamScratchEpoch) mimicBeamCeases++;
+            }
+            finally { scratch.Release(); }
         }
 
         private uint NextMimicBeamSequence()
@@ -620,17 +682,22 @@ namespace EtgMultiplayer
             return mimicBeamSequence;
         }
 
-        private void SendMimicBeamFrame(MimicBeamWire.Frame frame)
+        private void SendMimicBeamFrame(MimicBeamWire.Frame frame, MimicBeamSendScratch scratch)
         {
-            int chunks = MimicBeamWire.FragmentCount(frame);
+            // BuildFrame already checked the visible geometry before stamping sequence.
+            int chunks = frame.IsVisible ? MimicBeamWire.FragmentCountValidated(frame)
+                : MimicBeamWire.FragmentCount(frame);
             if (chunks < 1) { mimicBeamRejected++; return; }
             int sent = 0;
             for (int chunk = 0; chunk < chunks; chunk++)
             {
-                byte[] packet = MimicBeamWire.Encode(frame, ProtocolRevision, chunk);
+                byte[] packet = MimicBeamWire.EncodeInto(frame, ProtocolRevision, chunk, chunks, scratch.packets);
                 if (packet == null || packet.Length > WireProtocol.MaxInnerPayload) continue;
-                if (!SendMimicBeamPacket(packet)) continue;
-                sent++;
+                // Broadcast clones reset packets, copies into the coalescer, or copies
+                // into a separate envelope. Reuse only after every peer has returned.
+                bool accepted = SendMimicBeamPacket(packet);
+                if (scratch.epoch != mimicBeamScratchEpoch) return;
+                if (accepted) sent++;
             }
             if (sent == chunks)
             {
@@ -1300,6 +1367,7 @@ namespace EtgMultiplayer
 
         private void ClearMimicBeams()
         {
+            ClearMimicBeamScratch();
             foreach (MimicBeamView view in mimicBeamViews.Values)
             {
                 if (view.renderer != null) view.renderer.enabled = false;

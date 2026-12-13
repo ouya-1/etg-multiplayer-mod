@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 
 namespace EtgMultiplayer
@@ -7,6 +8,33 @@ namespace EtgMultiplayer
     // channel contains visual observations, never an instruction to run Exploder.
     public static class EnemyExplosionWire
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct EnemyExplosionWireBytes
+        {
+            [FieldOffset(0)] public uint U;
+            [FieldOffset(0)] public int I;
+            [FieldOffset(0)] public ushort H;
+            [FieldOffset(0)] public float F;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write4(byte[] buffer, int offset)
+            {
+                buffer[offset] = b0;
+                buffer[offset + 1] = b1;
+                buffer[offset + 2] = b2;
+                buffer[offset + 3] = b3;
+            }
+
+            public void Write2(byte[] buffer, int offset)
+            {
+                buffer[offset] = b0;
+                buffer[offset + 1] = b1;
+            }
+        }
+
         public const byte Message = 0xB5;
         public const byte Pulse = 0, Blast = 1, ChainBlast = 2, Warning = 3, End = 4, MechDeath = 5;
         public const int Size = 100, Window = 2048;
@@ -57,17 +85,17 @@ namespace EtgMultiplayer
         public static byte[] Encode(Frame f, byte revision)
         {
             if (!ValidFrame(f)) return null;
-            byte[] b=new byte[Size]; Array.Copy(BitConverter.GetBytes(WireProtocol.Magic),b,4);
+            byte[] b=new byte[Size]; new EnemyExplosionWireBytes { U = WireProtocol.Magic }.Write4(b, 0);
             b[4]=Message; b[7]=revision;
             Put(b,8,f.Sequence); Put(b,12,f.Target); Array.Copy(f.Enemy.ToByteArray(),0,b,16,16);
-            Array.Copy(BitConverter.GetBytes(f.Component),0,b,32,2); b[34]=f.Kind;b[35]=f.DefaultEffect?(byte)1:(byte)0;
-            Array.Copy(BitConverter.GetBytes(f.RoomX),0,b,36,4);Array.Copy(BitConverter.GetBytes(f.RoomY),0,b,40,4);
+            new EnemyExplosionWireBytes { H = f.Component }.Write2(b, 32); b[34]=f.Kind;b[35]=f.DefaultEffect?(byte)1:(byte)0;
+            new EnemyExplosionWireBytes { I = f.RoomX }.Write4(b, 36);new EnemyExplosionWireBytes { I = f.RoomY }.Write4(b, 40);
             float[] v={f.X,f.Y,f.Z,f.Angle,f.NormalX,f.NormalY,f.Fps,f.Height,f.ScaleX,f.ScaleY,f.ScaleZ};
-            for(int i=0;i<v.Length;i++)Array.Copy(BitConverter.GetBytes(v[i]),0,b,44+i*4,4);
+            for(int i=0;i<v.Length;i++)new EnemyExplosionWireBytes { F = v[i] }.Write4(b, 44+i*4);
             Put(b,88,f.CreatedMs);Put(b,92,f.SentMs);
-            Array.Copy(BitConverter.GetBytes(f.PhaseSeconds),0,b,96,4);return b;
+            new EnemyExplosionWireBytes { F = f.PhaseSeconds }.Write4(b, 96);return b;
         }
-        private static void Put(byte[] b,int at,uint v){Array.Copy(BitConverter.GetBytes(v),0,b,at,4);}
+        private static void Put(byte[] b,int at,uint v){new EnemyExplosionWireBytes { U = v }.Write4(b, at);}
         public static bool TryRead(byte[] b,byte revision,out Frame f)
         {
             f=null;

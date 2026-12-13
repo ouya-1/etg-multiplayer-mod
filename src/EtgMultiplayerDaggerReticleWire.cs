@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 
 namespace EtgMultiplayer
@@ -7,6 +8,43 @@ namespace EtgMultiplayer
     // authenticated session/floor envelope. Missing lines end in the same frame.
     public static class DaggerReticleWire
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct DaggerWireBits
+        {
+            [FieldOffset(0)] public uint UINT;
+            [FieldOffset(0)] public ushort USHORT;
+            [FieldOffset(0)] public float FLOAT;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+        }
+
+        private static void WriteDaggerBits(byte[] data, int offset, uint value)
+        {
+            DaggerWireBits bits = new DaggerWireBits { UINT = value };
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+            data[offset + 2] = bits.B2;
+            data[offset + 3] = bits.B3;
+        }
+
+        private static void WriteDaggerBits(byte[] data, int offset, ushort value)
+        {
+            DaggerWireBits bits = new DaggerWireBits { USHORT = value };
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+        }
+
+        private static void WriteDaggerBits(byte[] data, int offset, float value)
+        {
+            DaggerWireBits bits = new DaggerWireBits { FLOAT = value };
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+            data[offset + 2] = bits.B2;
+            data[offset + 3] = bits.B3;
+        }
+
         public const byte Message = 0xB1;
         public const byte Rat = 1, Knife = 2;
         public const int HeaderSize = 16, RecordSize = 52, MaxLines = 20, MaxOwners = 128;
@@ -52,22 +90,22 @@ namespace EtgMultiplayer
         {
             if (!ValidFrame(frame)) return null;
             byte[] data = new byte[HeaderSize + frame.Lines.Length * RecordSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), data, 4);
+            WriteDaggerBits(data, 0, WireProtocol.Magic);
             data[4] = Message; data[6] = (byte)frame.Lines.Length; data[7] = revision;
-            Array.Copy(BitConverter.GetBytes(frame.Sequence), 0, data, 8, 4);
-            Array.Copy(BitConverter.GetBytes(frame.Enemy), 0, data, 12, 2);
+            WriteDaggerBits(data, 8, frame.Sequence);
+            WriteDaggerBits(data, 12, frame.Enemy);
             for (int i = 0; i < frame.Lines.Length; i++)
             {
                 Line line = frame.Lines[i];
                 int at = HeaderSize + i * RecordSize;
-                Array.Copy(BitConverter.GetBytes(line.Id), 0, data, at, 4);
-                Array.Copy(BitConverter.GetBytes(line.Collection), 0, data, at + 4, 4);
-                Array.Copy(BitConverter.GetBytes(line.Sprite), 0, data, at + 8, 2);
+                WriteDaggerBits(data, at, line.Id);
+                WriteDaggerBits(data, at + 4, line.Collection);
+                WriteDaggerBits(data, at + 8, line.Sprite);
                 data[at + 10] = line.Kind; data[at + 11] = line.Flags;
                 float[] values = { line.X, line.Y, line.Z, line.Angle, line.ScaleX,
                     line.ScaleY, line.Height, line.Length, line.Width };
                 for (int n = 0; n < values.Length; n++)
-                    Array.Copy(BitConverter.GetBytes(values[n]), 0, data, at + 12 + n * 4, 4);
+                    WriteDaggerBits(data, at + 12 + n * 4, values[n]);
                 data[at + 48] = line.R; data[at + 49] = line.G; data[at + 50] = line.B; data[at + 51] = line.A;
             }
             return data;

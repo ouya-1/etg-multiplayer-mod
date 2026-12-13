@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Net;
 using System.Text;
@@ -117,6 +118,35 @@ namespace EtgMultiplayer
         // chain spends a whole clip before its corpse, so a grace inside that window reads as a late
         // animation, not as a body that refuses to die.
         private const float CorpseGraceSeconds = 1.5f;
+        [StructLayout(LayoutKind.Explicit)]
+        private struct WorldWireBits
+        {
+            [FieldOffset(0)] public ushort USHORT;
+            [FieldOffset(0)] public uint UINT;
+            [FieldOffset(0)] public float FLOAT;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+        }
+        private static void WriteWorld(byte[] data, int at, ushort value)
+        {
+            var bits = new WorldWireBits { USHORT = value };
+            data[at] = bits.B0; data[at + 1] = bits.B1;
+        }
+        private static void WriteWorld(byte[] data, int at, uint value)
+        {
+            var bits = new WorldWireBits { UINT = value };
+            data[at] = bits.B0; data[at + 1] = bits.B1;
+            data[at + 2] = bits.B2; data[at + 3] = bits.B3;
+        }
+        private static void WriteWorld(byte[] data, int at, float value)
+        {
+            var bits = new WorldWireBits { FLOAT = value };
+            data[at] = bits.B0; data[at + 1] = bits.B1;
+            data[at + 2] = bits.B2; data[at + 3] = bits.B3;
+        }
+
         private sealed class PendingCorpseGrace
         {
             public EnemyState state;
@@ -234,8 +264,68 @@ namespace EtgMultiplayer
             if (removedEnemyIds.ContainsKey(id)) return true;
             return exactDeadEnemyIds.Contains(id);
         }
+        // Managed identity remains stable even when Unity's destroyed wrappers compare equal to null.
+        private sealed class EnemyActorIdentity : IEqualityComparer<AIActor>
+        {
+            public bool Equals(AIActor x, AIActor y) { return object.ReferenceEquals(x, y); }
+            public int GetHashCode(AIActor actor) { return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(actor); }
+        }
+
+        private readonly Dictionary<AIActor, EnemyState> enemyStatesByActor =
+            new Dictionary<AIActor, EnemyState>(new EnemyActorIdentity());
+        private readonly Dictionary<int, byte[]> enemyDefinitionsById = new Dictionary<int, byte[]>();
+
+        private void UnindexEnemyActor(EnemyState st)
+        {
+            EnemyState owner;
+            if (!object.ReferenceEquals(st.actor, null) && enemyStatesByActor.TryGetValue(st.actor, out owner)
+                && object.ReferenceEquals(owner, st)) enemyStatesByActor.Remove(st.actor);
+        }
+
+        private void BindEnemyState(int id, EnemyState st)
+        {
+            EnemyState old;
+            if (enemyStates.TryGetValue(id, out old)) UnindexEnemyActor(old);
+            st.wireId = (ushort)id;
+            enemyStates[id] = st;
+            if (st.actor != null) enemyStatesByActor[st.actor] = st;
+        }
+
+        private void RebindEnemyActor(EnemyState st, AIActor newActor)
+        {
+            UnindexEnemyActor(st);
+            st.actor = newActor;
+            if (newActor != null) enemyStatesByActor[newActor] = st;
+        }
+
+        private bool RemoveEnemyState(int id)
+        {
+            EnemyState st;
+            if (!enemyStates.TryGetValue(id, out st)) return false;
+            UnindexEnemyActor(st);
+            return enemyStates.Remove(id);
+        }
+
+        private void ClearEnemyStates()
+        {
+            enemyStatesByActor.Clear();
+            enemyStates.Clear();
+        }
+
+        private bool TryGetEnemyStateByActor(AIActor actor, out EnemyState state)
+        {
+            state = null;
+            if (actor == null)
+            {
+                if (!object.ReferenceEquals(actor, null)) enemyStatesByActor.Remove(actor);
+                return false;
+            }
+            return enemyStatesByActor.TryGetValue(actor, out state);
+        }
+
         private void BuryEnemyId(int id)
         {
+            enemyDefinitionsById.Remove(id);
             exactDeadEnemyIds.Add(id);
             removedEnemyIds[id] = Time.unscaledTime;
             if (removedEnemyIds.Count <= MaxEnemyTombstones) return;
@@ -249,6 +339,22 @@ namespace EtgMultiplayer
         }
         // Expiry is the normal path; the caps are a backstop so a hostile or broken
         // peer cannot make these dictionaries grow without bound.
+        private void TrimPendingEnemySpawns()
+        {
+            while (pendingEnemySpawns.Count > MaxPendingEnemySpawns)
+            {
+                int oldest = 0;
+                float oldestAt = float.MaxValue;
+                foreach (KeyValuePair<int, float> pair in pendingEnemySpawnAt)
+                    if (pair.Value < oldestAt) { oldestAt = pair.Value; oldest = pair.Key; }
+                pendingEnemySpawns.Remove(oldest);
+                NoteClientRoomClearTerminal(oldest, true);
+                pendingToadieEvents.Remove(oldest);
+                pendingEnemySpawnAt.Remove(oldest);
+                enemySpawnEvictions++;
+            }
+        }
+
         private void MaintainEnemyCaches()
         {
             float now = Time.unscaledTime;
@@ -290,18 +396,7 @@ namespace EtgMultiplayer
                 pendingEnemyPoses.Remove(oldest);
                 enemyPoseExpiries++;
             }
-            while (pendingEnemySpawns.Count > MaxPendingEnemySpawns)
-            {
-                int oldest = 0;
-                float oldestAt = float.MaxValue;
-                foreach (KeyValuePair<int, float> pair in pendingEnemySpawnAt)
-                    if (pair.Value < oldestAt) { oldestAt = pair.Value; oldest = pair.Key; }
-                pendingEnemySpawns.Remove(oldest);
-                NoteClientRoomClearTerminal(oldest, true);
-                pendingToadieEvents.Remove(oldest);
-                pendingEnemySpawnAt.Remove(oldest);
-                enemySpawnEvictions++;
-            }
+            TrimPendingEnemySpawns();
             if (missingEnemyIds.Count > MaxMissingEnemyIds) { missingEnemyIds.Clear(); enemyMissingClears++; }
             long cacheEventTotal = enemyPoseExpiries + enemyPoseRejects + enemySpawnEvictions + enemyTombstoneEvictions + enemyMissingClears;
             if (cacheEventTotal > lastEnemyCacheLogTotal
@@ -354,6 +449,8 @@ namespace EtgMultiplayer
                 // W-1：死亡流水位回报（client→host，floor；加法型，Revision 65 批次）。
                 || type == DeathStreamWire.MsgDeathAck
                 || type == MsgRoomSeal || type == MsgEnemyRequest || type == MsgEnemyHit
+                || type == WireProtocol.MsgEnemyHitBatch || type == WireProtocol.MsgEnemyHitBatchAck
+                || type == WireProtocol.MsgPlayerPoseBatch
                 || type == ProjectileDescriptorWire.MsgEnemyTerminalDefinition
                 || type == ProjectileDescriptorCatalog.MsgTemplateCatalog
                 || type == ProjectileDescriptorCatalog.MsgTemplateCatalogRequest
@@ -674,6 +771,26 @@ namespace EtgMultiplayer
         private byte[] WrapPoseForOrigin(byte[] inner, ushort floor, uint binding)
         {
             return EnvelopeCodec.Write(inner, WireProtocol.ScopeFloor, floor, sessionEpoch, wireSessionId, binding);
+        }
+
+        // Only for synchronous sends: ITransport releases the caller's buffer on return.
+        // Retained packets (e.g. RageFace retries) must use WrapPoseForOrigin instead.
+        private SendResult SendWrappedPoseForOrigin(byte[] inner, ushort floor, uint binding, PeerHandle target)
+        {
+            byte[] wrapped = EnvelopeCodec.RentForSend(inner, WireProtocol.ScopeFloor, floor, sessionEpoch, wireSessionId, binding);
+            try { return SendTo(wrapped, target); }
+            finally { EnvelopeCodec.ReturnAfterSend(wrapped); }
+        }
+
+        private void RelayWrappedPoseForOrigin(byte[] inner, ushort floor, Peer connection)
+        {
+            byte[] wrapped = EnvelopeCodec.RentForSend(inner, WireProtocol.ScopeFloor, floor, sessionEpoch, wireSessionId, connection.originBinding);
+            try
+            {
+                foreach (Peer recipient in peers.Values)
+                    if (recipient != connection && recipient.assignedSlot > 0) SendTo(wrapped, recipient.handle);
+            }
+            finally { EnvelopeCodec.ReturnAfterSend(wrapped); }
         }
         // E7 修复（2026-09-19）：返回**是否真的发出**。原来它是 `void`，于是"会话闸门挡掉"与"已发出"
         // 在调用点无法区分 —— 实测（弱网 `r1-20260920-024*`，主机 `dedx=sent0:ns9:res0`）死亡描述符的
@@ -1015,6 +1132,7 @@ namespace EtgMultiplayer
             else if (packet[4] == ProjectileDescriptorCatalog.MsgTemplateCatalogRequest)
                 HandleTemplateCatalogRequest(packet, connection);
             else if (packet[4] == MsgEnemyHit) HandleEnemyHit(packet, source, connection);
+            else if (packet[4] == WireProtocol.MsgEnemyHitBatch) HandleEnemyHitBatch(packet, source, connection);
             else if (packet[4] == GripMasterBanishWire.Message)
             {
                 GripMasterBanishEvent message;
@@ -1152,17 +1270,17 @@ namespace EtgMultiplayer
                 realBody = entryPrefab is AIActorDummy;
             }
             byte[] packet = new byte[26 + length];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            WriteWorld(packet, 0, Magic);
             packet[4] = MsgEnemySpawn;
-            Array.Copy(BitConverter.GetBytes((ushort)id), 0, packet, 6, 2);
+            WriteWorld(packet, 6, (ushort)id);
             packet[8] = (byte)length;
             Array.Copy(name, 0, packet, 9, length);
             int tail = 9 + length;
-            Array.Copy(BitConverter.GetBytes(position.x), 0, packet, tail, 4);
-            Array.Copy(BitConverter.GetBytes(position.y), 0, packet, tail + 4, 4);
-            Array.Copy(BitConverter.GetBytes(position.z), 0, packet, tail + 8, 4);
+            WriteWorld(packet, tail, position.x);
+            WriteWorld(packet, tail + 4, position.y);
+            WriteWorld(packet, tail + 8, position.z);
             packet[tail + 12] = realBody ? (byte)1 : (byte)0;
-            Array.Copy(BitConverter.GetBytes(state.sampleSeq), 0, packet, tail + 13, 4);
+            WriteWorld(packet, tail + 13, state.sampleSeq);
             return packet;
         }
 
@@ -1190,7 +1308,7 @@ namespace EtgMultiplayer
             ids.Clear();
             foreach (int id in missingEnemyIds)
             {
-                if (pendingEnemySpawns.ContainsKey(id)) continue;
+                if (pendingEnemySpawns.ContainsKey(id) || enemyDefinitionsById.ContainsKey(id)) continue;
                 // R5 (plan 8.2.3): a tombstoned entity can still own a late
                 // projectile.  Without a terminal descriptor its template can
                 // never resolve, so ask for the descriptor even though the
@@ -1232,12 +1350,12 @@ namespace EtgMultiplayer
             }
             if (ids.Count == 0) return;
             byte[] packet = new byte[8 + ids.Count * 2];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            WriteWorld(packet, 0, Magic);
             packet[4] = MsgEnemyRequest;
             packet[5] = mySlot;
             packet[6] = (byte)ids.Count;
             for (int i = 0; i < ids.Count; i++)
-                Array.Copy(BitConverter.GetBytes((ushort)ids[i]), 0, packet, 8 + i * 2, 2);
+                WriteWorld(packet, 8 + i * 2, (ushort)ids[i]);
             SendWorldPacket(packet, manualPeer);
             enemyRecoveryRequestsSent++;
             enemyRecoveryIdsSent += ids.Count;
@@ -1252,13 +1370,13 @@ namespace EtgMultiplayer
             ICollection<int> displacerImageIds = null)
         {
             byte[] removal = new byte[8 + 3 * count];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, removal, 0, 4);
+            WriteWorld(removal, 0, Magic);
             removal[4] = MsgEnemyRemove;
             removal[6] = (byte)count;
             for (int i = 0; i < count; i++)
             {
                 int id = ids[start + i];
-                Array.Copy(BitConverter.GetBytes((ushort)id), 0, removal, 8 + 3 * i, 2);
+                WriteWorld(removal, 8 + 3 * i, (ushort)id);
                 if (silentRetiredEnemyIds.Contains(id))
                 {
                     removal[8 + 3 * i + 2] = CompanionAdmission.DeathFlagsSilentRetire;
@@ -1341,6 +1459,7 @@ namespace EtgMultiplayer
                     continue;
                 }
                 EnemyState state;
+                enemyDefinitionsById.Remove(id);
                 if (!graced && enemyStates.TryGetValue(id, out state)) ApplyEnemyTerminal(state, terminalStarted);
                 if (pendingDeathDescriptors.Count >= MaxPendingDeathDescriptors)
                     DropOldestDeathDescriptor();

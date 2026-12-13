@@ -435,8 +435,10 @@ namespace EtgMultiplayer
             sprite.renderer.sortingOrder = source.renderer.sortingOrder;
             if (source.usesOverrideMaterial)
             {
-                sprite.usesOverrideMaterial = true;
-                sprite.renderer.sharedMaterial = source.renderer.sharedMaterial;
+                bool temporaryOverride;
+                Material baseline = ScopedPresentationTint.BaselineForCopy(source.renderer, out temporaryOverride);
+                sprite.usesOverrideMaterial = !temporaryOverride;
+                sprite.renderer.sharedMaterial = baseline;
             }
         }
 

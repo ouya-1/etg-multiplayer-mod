@@ -42,7 +42,31 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, DaggerOwner> daggerOwners = new Dictionary<int, DaggerOwner>();
         private readonly Dictionary<int, DaggerView> daggerViews = new Dictionary<int, DaggerView>();
         private readonly DaggerReticleWire.Replay daggerReplay = new DaggerReticleWire.Replay();
-        private readonly List<int> daggerExpired = new List<int>();
+        // Detach scratch across callbacks so nested calls get independent collections.
+        private sealed class DaggerSamples
+        {
+            public readonly List<DaggerReticleWire.Line> Items = new List<DaggerReticleWire.Line>();
+            private readonly Dictionary<int, DaggerReticleWire.Line[]> arrays = new Dictionary<int, DaggerReticleWire.Line[]>();
+
+            public DaggerReticleWire.Line[] Snapshot()
+            {
+                int count = Items.Count;
+                int key = count;
+                DaggerReticleWire.Line[] buffer;
+                if (!arrays.TryGetValue(key, out buffer))
+                {
+                    buffer = new DaggerReticleWire.Line[count];
+                    if (count <= DaggerReticleWire.MaxLines) arrays.Add(key, buffer);
+                }
+                Items.CopyTo(buffer);
+                return buffer;
+            }
+        }
+
+        private DaggerSamples daggerSamples = new DaggerSamples();
+        private HashSet<uint> daggerUsed;
+        private List<uint> daggerKeys;
+        private List<int> daggerIds;
         private uint daggerSequence;
         private float daggerTimer;
         private int daggerObservationErrors, daggerResourceErrors, daggerBegins;
@@ -152,32 +176,43 @@ namespace EtgMultiplayer
                 || state.floor != hostFloorCounter) return;
             float now = Time.unscaledTime;
             if (!edge && now - owner.sentAt < DaggerReticleWire.SampleInterval) return;
-            List<DaggerReticleWire.Line> lines = new List<DaggerReticleWire.Line>();
-            bool alive = owner.actor != null && owner.actor.healthHaver != null
-                && !owner.actor.healthHaver.IsDead && !owner.actor.IsGone;
-            foreach (DaggerSource source in owner.sources)
+            var samples = daggerSamples ?? new DaggerSamples();
+            var lines = samples.Items;
+            lines.Clear();
+            daggerSamples = null;
+            try
             {
-                tk2dSlicedSprite sprite = source.sprite;
-                if (!alive || sprite == null || !sprite.gameObject.activeInHierarchy || sprite.renderer == null
-                    || !sprite.renderer.enabled || sprite.Collection == null || sprite.spriteId < 0
-                    || sprite.spriteId > ushort.MaxValue) continue;
-                Vector3 pos = sprite.transform.position, scale = sprite.transform.lossyScale;
-                Color32 color = sprite.color;
-                lines.Add(new DaggerReticleWire.Line { Id = source.id, Kind = source.kind,
-                    Collection = BossChildrenWire.Key(sprite.Collection.name), Sprite = (ushort)sprite.spriteId,
-                    Flags = (byte)((sprite.FlipX ? 1 : 0) | (sprite.FlipY ? 2 : 0) | (sprite.IsPerpendicular ? 4 : 0)),
-                    X = pos.x, Y = pos.y, Z = pos.z, Angle = sprite.transform.eulerAngles.z,
-                    ScaleX = scale.x, ScaleY = scale.y, Height = sprite.HeightOffGround,
-                    Length = sprite.dimensions.x, Width = sprite.dimensions.y,
-                    R = color.r, G = color.g, B = color.b, A = color.a });
+                bool alive = owner.actor != null && owner.actor.healthHaver != null
+                    && !owner.actor.healthHaver.IsDead && !owner.actor.IsGone;
+                foreach (DaggerSource source in owner.sources)
+                {
+                    tk2dSlicedSprite sprite = source.sprite;
+                    if (!alive || sprite == null || !sprite.gameObject.activeInHierarchy || sprite.renderer == null
+                        || !sprite.renderer.enabled || sprite.Collection == null || sprite.spriteId < 0
+                        || sprite.spriteId > ushort.MaxValue) continue;
+                    Vector3 pos = sprite.transform.position, scale = sprite.transform.lossyScale;
+                    Color32 color = sprite.color;
+                    lines.Add(new DaggerReticleWire.Line { Id = source.id, Kind = source.kind,
+                        Collection = BossChildrenWire.Key(sprite.Collection.name), Sprite = (ushort)sprite.spriteId,
+                        Flags = (byte)((sprite.FlipX ? 1 : 0) | (sprite.FlipY ? 2 : 0) | (sprite.IsPerpendicular ? 4 : 0)),
+                        X = pos.x, Y = pos.y, Z = pos.z, Angle = sprite.transform.eulerAngles.z,
+                        ScaleX = scale.x, ScaleY = scale.y, Height = sprite.HeightOffGround,
+                        Length = sprite.dimensions.x, Width = sprite.dimensions.y,
+                        R = color.r, G = color.g, B = color.b, A = color.a });
+                }
+                owner.sources.RemoveAll(delegate(DaggerSource s) { return s.sprite == null || !s.sprite.gameObject.activeInHierarchy; });
+                if (lines.Count != 0) owner.visibleAt = now;
+                if (!edge && lines.Count == 0 && now - owner.visibleAt > DaggerReticleWire.EndReplayFor) return;
+                if (++daggerSequence == 0) daggerSequence++;
+                byte[] packet = DaggerReticleWire.Encode(new DaggerReticleWire.Frame {
+                    Enemy = (ushort)id, Sequence = daggerSequence, Lines = samples.Snapshot() }, ProtocolRevision);
+                if (packet != null && BroadcastWorldPacket(packet)) owner.sentAt = now;
             }
-            owner.sources.RemoveAll(delegate(DaggerSource s) { return s.sprite == null || !s.sprite.gameObject.activeInHierarchy; });
-            if (lines.Count != 0) owner.visibleAt = now;
-            if (!edge && lines.Count == 0 && now - owner.visibleAt > DaggerReticleWire.EndReplayFor) return;
-            if (++daggerSequence == 0) daggerSequence++;
-            byte[] packet = DaggerReticleWire.Encode(new DaggerReticleWire.Frame {
-                Enemy = (ushort)id, Sequence = daggerSequence, Lines = lines.ToArray() }, ProtocolRevision);
-            if (packet != null && BroadcastWorldPacket(packet)) owner.sentAt = now;
+            finally
+            {
+                lines.Clear();
+                daggerSamples = samples;
+            }
         }
         private void HandleDaggerReticles(byte[] packet)
         {
@@ -244,51 +279,65 @@ namespace EtgMultiplayer
                     return false;
                 }
             }
-            HashSet<uint> used = new HashSet<uint>();
-            foreach (DaggerReticleWire.Line line in frame.Lines)
+            HashSet<uint> used = daggerUsed ?? new HashSet<uint>();
+            List<uint> keys = daggerKeys ?? new List<uint>();
+            daggerUsed = null;
+            daggerKeys = null;
+            try
             {
-                used.Add(line.Id);
-                DaggerTemplate template = GetDaggerTemplate(view, line.Kind);
-                tk2dSlicedSprite sprite;
-                if (!view.sprites.TryGetValue(line.Id, out sprite) || sprite == null)
+                foreach (DaggerReticleWire.Line line in frame.Lines)
                 {
-                    GameObject go = new GameObject("EtgmDaggerReticle_" + id + "_" + line.Id);
-                    go.layer = template.source.gameObject.layer;
-                    sprite = go.AddComponent<tk2dSlicedSprite>();
-                    sprite.renderer.enabled = false;
-                    sprite.CreateBoxCollider = false;
+                    used.Add(line.Id);
+                    DaggerTemplate template = GetDaggerTemplate(view, line.Kind);
+                    tk2dSlicedSprite sprite;
+                    if (!view.sprites.TryGetValue(line.Id, out sprite) || sprite == null)
+                    {
+                        GameObject go = new GameObject("EtgmDaggerReticle_" + id + "_" + line.Id);
+                        go.layer = template.source.gameObject.layer;
+                        sprite = go.AddComponent<tk2dSlicedSprite>();
+                        sprite.renderer.enabled = false;
+                        sprite.CreateBoxCollider = false;
+                        sprite.SetSprite(template.collections[line.Collection], line.Sprite);
+                        sprite.anchor = template.source.anchor;
+                        sprite.anchorOffset = template.source.anchorOffset;
+                        sprite.BorderOnly = template.source.BorderOnly;
+                        sprite.TileStretchedSprites = template.source.TileStretchedSprites;
+                        sprite.borderTop = template.source.borderTop; sprite.borderBottom = template.source.borderBottom;
+                        sprite.borderLeft = template.source.borderLeft; sprite.borderRight = template.source.borderRight;
+                        sprite.borderCornerBottom = template.source.borderCornerBottom;
+                        sprite.usesOverrideMaterial = template.source.usesOverrideMaterial;
+                        if (sprite.usesOverrideMaterial) sprite.renderer.sharedMaterial = template.source.renderer.sharedMaterial;
+                        sprite.ignoresTiltworldDepth = true;
+                        view.sprites[line.Id] = sprite;
+                    }
                     sprite.SetSprite(template.collections[line.Collection], line.Sprite);
-                    sprite.anchor = template.source.anchor;
-                    sprite.anchorOffset = template.source.anchorOffset;
-                    sprite.BorderOnly = template.source.BorderOnly;
-                    sprite.TileStretchedSprites = template.source.TileStretchedSprites;
-                    sprite.borderTop = template.source.borderTop; sprite.borderBottom = template.source.borderBottom;
-                    sprite.borderLeft = template.source.borderLeft; sprite.borderRight = template.source.borderRight;
-                    sprite.borderCornerBottom = template.source.borderCornerBottom;
-                    sprite.usesOverrideMaterial = template.source.usesOverrideMaterial;
-                    if (sprite.usesOverrideMaterial) sprite.renderer.sharedMaterial = template.source.renderer.sharedMaterial;
-                    sprite.ignoresTiltworldDepth = true;
-                    view.sprites[line.Id] = sprite;
+                    sprite.transform.position = new Vector3(line.X, line.Y, line.Z);
+                    sprite.transform.rotation = Quaternion.Euler(0f, 0f, line.Angle);
+                    sprite.transform.localScale = new Vector3(line.ScaleX, line.ScaleY, 1f);
+                    sprite.dimensions = new Vector2(line.Length, line.Width);
+                    sprite.HeightOffGround = line.Height;
+                    sprite.FlipX = (line.Flags & 1) != 0; sprite.FlipY = (line.Flags & 2) != 0;
+                    ReplaySpriteMesh.For(view.meshes, line.Id).Apply(sprite, (line.Flags & 4) != 0);
+                    sprite.color = new Color32(line.R, line.G, line.B, line.A);
+                    sprite.UpdateZDepthAttached(line.Z + line.Height, line.Y, sprite.IsPerpendicular);
+                    sprite.renderer.enabled = true;
                 }
-                sprite.SetSprite(template.collections[line.Collection], line.Sprite);
-                sprite.transform.position = new Vector3(line.X, line.Y, line.Z);
-                sprite.transform.rotation = Quaternion.Euler(0f, 0f, line.Angle);
-                sprite.transform.localScale = new Vector3(line.ScaleX, line.ScaleY, 1f);
-                sprite.dimensions = new Vector2(line.Length, line.Width);
-                sprite.HeightOffGround = line.Height;
-                sprite.FlipX = (line.Flags & 1) != 0; sprite.FlipY = (line.Flags & 2) != 0;
-                ReplaySpriteMesh.For(view.meshes, line.Id).Apply(sprite, (line.Flags & 4) != 0);
-                sprite.color = new Color32(line.R, line.G, line.B, line.A);
-                sprite.UpdateZDepthAttached(line.Z + line.Height, line.Y, sprite.IsPerpendicular);
-                sprite.renderer.enabled = true;
+                keys.AddRange(view.sprites.Keys);
+                foreach (uint line in keys)
+                    if (!used.Contains(line))
+                    {
+                        DestroyDaggerSprite(view.sprites[line]); view.sprites.Remove(line); view.meshes.Remove(line);
+                    }
+                view.sequence = frame.Sequence;
+                return true;
             }
-            foreach (uint line in new List<uint>(view.sprites.Keys))
-                if (!used.Contains(line))
-                {
-                    DestroyDaggerSprite(view.sprites[line]); view.sprites.Remove(line); view.meshes.Remove(line);
-                }
-            view.sequence = frame.Sequence;
-            return true;
+            finally
+            {
+                used.Clear();
+                daggerUsed = used;
+                keys.Clear();
+                daggerKeys = keys;
+            }
         }
         private static void DestroyDaggerSprite(tk2dSlicedSprite sprite)
         {
@@ -325,13 +374,22 @@ namespace EtgMultiplayer
                 daggerTimer += dt;
                 if (daggerTimer < DaggerReticleWire.SampleInterval) return;
                 daggerTimer = 0f;
-                daggerExpired.Clear();
-                foreach (KeyValuePair<int, DaggerOwner> pair in daggerOwners)
+                List<int> ids = daggerIds ?? new List<int>();
+                daggerIds = null;
+                try
                 {
-                    if (!enemyStates.ContainsKey(pair.Key)) daggerExpired.Add(pair.Key);
-                    else SampleDaggerOwner(pair.Key, pair.Value, false);
+                    foreach (KeyValuePair<int, DaggerOwner> pair in daggerOwners)
+                    {
+                        if (!enemyStates.ContainsKey(pair.Key)) ids.Add(pair.Key);
+                        else SampleDaggerOwner(pair.Key, pair.Value, false);
+                    }
+                    foreach (int id in ids) DropDaggerReticles(id);
                 }
-                foreach (int id in daggerExpired) DropDaggerReticles(id);
+                finally
+                {
+                    ids.Clear();
+                    daggerIds = ids;
+                }
                 return;
             }
             foreach (KeyValuePair<ushort, DaggerReticleWire.Replay.Entry> pair in daggerReplay.Entries)
@@ -353,8 +411,19 @@ namespace EtgMultiplayer
         }
         private void ClearDaggerReticles()
         {
-            foreach (int id in new List<int>(daggerViews.Keys)) DestroyDaggerView(id);
-            daggerOwners.Clear(); daggerReplay.Clear(); daggerExpired.Clear();
+            List<int> ids = daggerIds ?? new List<int>();
+            daggerIds = null;
+            try
+            {
+                ids.AddRange(daggerViews.Keys);
+                foreach (int id in ids) DestroyDaggerView(id);
+            }
+            finally
+            {
+                ids.Clear();
+                daggerIds = ids;
+            }
+            daggerOwners.Clear(); daggerReplay.Clear();
             daggerSequence = 0; daggerTimer = 0f;
         }
     }

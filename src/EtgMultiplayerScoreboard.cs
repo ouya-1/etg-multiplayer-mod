@@ -716,23 +716,79 @@ namespace EtgMultiplayer
                 + " queued=" + queuedBacklog);
         }
 
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct SettlementBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint Word;
+            [System.Runtime.InteropServices.FieldOffset(0)] public float Seconds;
+            [System.Runtime.InteropServices.FieldOffset(0)] public long Wide;
+            [System.Runtime.InteropServices.FieldOffset(0)] private byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] private byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] private byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] private byte b3;
+            [System.Runtime.InteropServices.FieldOffset(4)] private byte b4;
+            [System.Runtime.InteropServices.FieldOffset(5)] private byte b5;
+            [System.Runtime.InteropServices.FieldOffset(6)] private byte b6;
+            [System.Runtime.InteropServices.FieldOffset(7)] private byte b7;
+
+            public void CopyTo(byte[] packet, int offset, int size)
+            {
+                if (offset < 0) throw new ArgumentOutOfRangeException("offset");
+                if (offset > packet.Length - size) throw new ArgumentException("packet");
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+                if (size == 4) return;
+                packet[offset + 4] = b4;
+                packet[offset + 5] = b5;
+                packet[offset + 6] = b6;
+                packet[offset + 7] = b7;
+            }
+        }
+
+        private static void WriteSettlementValue(byte[] packet, int offset, uint value)
+        {
+            SettlementBytes bytes = new SettlementBytes();
+            bytes.Word = value;
+            bytes.CopyTo(packet, offset, 4);
+        }
+
+        private static void WriteSettlementValue(byte[] packet, int offset, int value)
+        {
+            SettlementBytes bytes = new SettlementBytes();
+            bytes.Word = unchecked((uint)value);
+            bytes.CopyTo(packet, offset, 4);
+        }
+
+        private static void WriteSettlementValue(byte[] packet, int offset, float value)
+        {
+            SettlementBytes bytes = new SettlementBytes();
+            bytes.Seconds = value;
+            bytes.CopyTo(packet, offset, 4);
+        }
+
+        private static void WriteSettlementValue(byte[] packet, int offset, long value)
+        {
+            SettlementBytes bytes = new SettlementBytes();
+            bytes.Wide = value;
+            bytes.CopyTo(packet, offset, 8);
+        }
+
         private byte[] BuildSettlementPacket()
         {
             byte[] packet = new byte[SettlementHeaderSize + 4 * SettlementRecordSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            WriteSettlementValue(packet, 0, Magic);
             packet[4] = MsgSettlement;
             packet[6] = 4;
             packet[7] = settlementReason;
-            Array.Copy(BitConverter.GetBytes(settlementRevision), 0, packet, 8, 4);
+            WriteSettlementValue(packet, 8, settlementRevision);
             packet[12] = settlementConnectedMask;
             packet[SettlementProtocolOffset] = ProtocolRevision;
             packet[SettlementIntegrityOffset] = settlementIntegrity;
-            Array.Copy(BitConverter.GetBytes(settlementFreezeTick), 0, packet,
-                SettlementFreezeTickOffset, 4);
-            Array.Copy(BitConverter.GetBytes(settlementCommitCut), 0, packet,
-                SettlementCommitCutOffset, 8);
-            Array.Copy(BitConverter.GetBytes(settlementMembershipRevision), 0, packet,
-                SettlementMembershipOffset, 4);
+            WriteSettlementValue(packet, SettlementFreezeTickOffset, settlementFreezeTick);
+            WriteSettlementValue(packet, SettlementCommitCutOffset, settlementCommitCut);
+            WriteSettlementValue(packet, SettlementMembershipOffset, settlementMembershipRevision);
             Array.Copy(settlementId.ToByteArray(), 0, packet, SettlementIdOffset, 16);
             Array.Copy(settlementBranch.ToByteArray(), 0, packet, SettlementBranchOffset, 16);
             // 未落地事务的**数量**也要上线：只标一位"不完整"，客户端那一侧就只能显示
@@ -740,13 +796,11 @@ namespace EtgMultiplayer
             uint backlog = settlementIncompleteBacklog < 0L ? 0u
                 : settlementIncompleteBacklog > uint.MaxValue ? uint.MaxValue
                 : (uint)settlementIncompleteBacklog;
-            Array.Copy(BitConverter.GetBytes(backlog), 0, packet, SettlementBacklogOffset, 4);
+            WriteSettlementValue(packet, SettlementBacklogOffset, backlog);
             packet[SettlementUnconfirmedOffset] = settlementUnconfirmedSlots;
             packet[SettlementMissingOffset] = settlementMissingSlots;
-            Array.Copy(BitConverter.GetBytes(settlementBossesKilled), 0, packet,
-                SettlementBossesOffset, 8);
-            Array.Copy(BitConverter.GetBytes(settlementDurationSeconds), 0, packet,
-                SettlementDurationOffset, 4);
+            WriteSettlementValue(packet, SettlementBossesOffset, settlementBossesKilled);
+            WriteSettlementValue(packet, SettlementDurationOffset, settlementDurationSeconds);
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 int offset = SettlementHeaderSize + slot * SettlementRecordSize;
@@ -759,8 +813,7 @@ namespace EtgMultiplayer
                 Array.Copy(record.participantId.ToByteArray(), 0, packet,
                     offset + SettlementIdentityOffset, 16);
             }
-            Array.Copy(BitConverter.GetBytes(SettlementChecksum(packet)), 0, packet,
-                SettlementChecksumOffset, 4);
+            WriteSettlementValue(packet, SettlementChecksumOffset, SettlementChecksum(packet));
             return packet;
         }
 
@@ -901,12 +954,12 @@ namespace EtgMultiplayer
             // [7] 是协议号（网关按它判版本）：`BuildPacket` 的第 5 个参数才是 [7]，这里显式写，
             // 免得又出现"网关要它、发送端没写"的静默丢包（§11.89 刚在快照上踩过一次）。
             ack[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(settlementRevision), 0, ack, 8, 4);
+            WriteSettlementValue(ack, 8, settlementRevision);
             // ACK 带回这一端**自己算出来的**校验和：主机据此判"它手里的冻结表和我的一样"。
-            Array.Copy(BitConverter.GetBytes(settlementChecksum), 0, ack, 12, 4);
+            WriteSettlementValue(ack, 12, settlementChecksum);
             // R12（计划 14.3.3）：ACK 是"某参与者确认**这一个**结算实例"，所以还要回带
             // settlementId/branch/cut——不然一条迟到的旧 ACK 会被算成对新结算的确认。
-            Array.Copy(BitConverter.GetBytes(settlementCommitCut), 0, ack, SettlementAckCutOffset, 8);
+            WriteSettlementValue(ack, SettlementAckCutOffset, settlementCommitCut);
             Array.Copy(settlementId.ToByteArray(), 0, ack, SettlementAckIdOffset, 16);
             Array.Copy(settlementBranch.ToByteArray(), 0, ack, SettlementAckBranchOffset, 16);
             SendRunPacket(ack, manualPeer);
@@ -1094,7 +1147,7 @@ namespace EtgMultiplayer
                 {
                     finalReadySendTimer = 0.15f;
                     byte[] ready = BuildPacket(MsgFinalStatsReady, mySlot, Vector3.zero);
-                    Array.Copy(BitConverter.GetBytes(localVitals.sequence), 0, ready, 8, 4);
+                    WriteSettlementValue(ready, 8, localVitals.sequence);
                     SendRunPacket(ready, manualPeer);
                 }
                 return;

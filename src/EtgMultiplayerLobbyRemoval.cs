@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -6,6 +7,28 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct LobbyRemovalNative
+        {
+            [FieldOffset(0)] internal uint Word;
+            [FieldOffset(0)] internal byte B0;
+            [FieldOffset(1)] internal byte B1;
+            [FieldOffset(2)] internal byte B2;
+            [FieldOffset(3)] internal byte B3;
+        }
+
+        private static void LobbyRemovalWrite32(byte[] packet, int offset, uint value)
+        {
+            if (packet == null) throw new ArgumentNullException("destinationArray");
+            if (offset < 0) throw new ArgumentOutOfRangeException("destinationIndex");
+            if (offset > packet.Length - 4) throw new ArgumentException();
+            LobbyRemovalNative bytes = new LobbyRemovalNative { Word = value };
+            packet[offset] = bytes.B0;
+            packet[offset + 1] = bytes.B1;
+            packet[offset + 2] = bytes.B2;
+            packet[offset + 3] = bytes.B3;
+        }
+
         private const byte RejectReasonRemoved = 5;
         private Guid admissionAttemptId;
         private sealed class PendingLobbyRemoval
@@ -25,7 +48,7 @@ namespace EtgMultiplayer
             WritePacketHeader(packet, rejection ? MsgReject : MsgLobbyKick, 0, Vector3.zero,
                 rejection ? RejectReasonRemoved : (byte)0, 0, 0);
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(lobbyEpoch), 0, packet, 8, 4);
+            LobbyRemovalWrite32(packet, 8, unchecked((uint)lobbyEpoch));
             packet[12] = (byte)slot;
             Array.Copy(attempt.ToByteArray(), 0, packet, 24, 16);
             return packet;

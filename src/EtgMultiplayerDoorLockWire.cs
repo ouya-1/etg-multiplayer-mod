@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -37,6 +38,24 @@ namespace EtgMultiplayer
     // 是为了**不去扩展**共享的环境枚举空间（那正是本批决定不升版的部分）。
     internal static class DoorLockWire
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct WireBits
+        {
+            [FieldOffset(0)] public uint UInt32;
+            [FieldOffset(0)] public float Single;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+        }
+        private static void Write32(byte[] data, int offset, WireBits bits)
+        {
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+            data[offset + 2] = bits.B2;
+            data[offset + 3] = bits.B3;
+        }
+
         public const byte MsgDoorLockRequest = 0xA0;
         public const byte MsgDoorLockState = 0xA1;
         public const int RequestSize = 32;
@@ -134,15 +153,15 @@ namespace EtgMultiplayer
             byte lockMode)
         {
             byte[] packet = new byte[RequestSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            Write32(packet, 0, new WireBits { UInt32 = WireProtocol.Magic });
             packet[4] = MsgDoorLockRequest;
             packet[SlotOffset] = slot;
             packet[RequestDoorClassOffset] = doorClass;
             packet[RevisionOffset] = WireProtocol.Revision;
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, TxnOffset, 4);
-            Array.Copy(BitConverter.GetBytes(doorId), 0, packet, DoorIdOffset, 4);
-            Array.Copy(BitConverter.GetBytes(x), 0, packet, XYOffset, 4);
-            Array.Copy(BitConverter.GetBytes(y), 0, packet, XYOffset + 4, 4);
+            Write32(packet, TxnOffset, new WireBits { UInt32 = txn });
+            Write32(packet, DoorIdOffset, new WireBits { UInt32 = unchecked((uint)doorId) });
+            Write32(packet, XYOffset, new WireBits { Single = x });
+            Write32(packet, XYOffset + 4, new WireBits { Single = y });
             packet[RequestLockModeOffset] = lockMode;
             return packet;
         }
@@ -208,15 +227,15 @@ namespace EtgMultiplayer
             byte unlockedBy, byte lockMode, byte doorRevision, byte flags)
         {
             byte[] packet = new byte[StateSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            Write32(packet, 0, new WireBits { UInt32 = WireProtocol.Magic });
             packet[4] = MsgDoorLockState;
             packet[StateDoorClassOffset] = doorClass;
             packet[StateOffset] = state;
             packet[RevisionOffset] = WireProtocol.Revision;
-            Array.Copy(BitConverter.GetBytes(doorId), 0, packet, DoorIdOffset, 4);
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, TxnOffset, 4);
-            Array.Copy(BitConverter.GetBytes(x), 0, packet, XYOffset, 4);
-            Array.Copy(BitConverter.GetBytes(y), 0, packet, XYOffset + 4, 4);
+            Write32(packet, DoorIdOffset, new WireBits { UInt32 = unchecked((uint)doorId) });
+            Write32(packet, TxnOffset, new WireBits { UInt32 = txn });
+            Write32(packet, XYOffset, new WireBits { Single = x });
+            Write32(packet, XYOffset + 4, new WireBits { Single = y });
             packet[StateUnlockedByOffset] = unlockedBy;
             packet[StateLockModeOffset] = lockMode;
             packet[StateDoorRevisionOffset] = doorRevision;

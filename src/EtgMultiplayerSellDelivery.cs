@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -42,12 +43,39 @@ namespace EtgMultiplayer
                 && (phase == 1f || phase == 2f || phase == 3f);
         }
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct SellDeliveryWord
+        {
+            [FieldOffset(0)] public ushort Short;
+            [FieldOffset(0)] public int Int;
+            [FieldOffset(0)] public uint UInt;
+            [FieldOffset(0)] public float Float;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write16(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+            }
+
+            public void Write(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         private void SendSellControlAck(byte kind, int id, uint revision)
         {
             byte[] packet = BuildPickupControl(MsgSellControl, id);
             packet[6] = kind;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(revision), 0, packet, 12, 4);
+            new SellDeliveryWord { UInt = revision }.Write(packet, 12);
             SendWorldPacket(packet, manualPeer);
         }
 
@@ -137,7 +165,7 @@ namespace EtgMultiplayer
             {
                 packet = (byte[])packet.Clone();
                 packet[23] = 1;
-                Array.Copy(BitConverter.GetBytes((ushort)hostFloorCounter), 0, packet, 5, 2);
+                new SellDeliveryWord { Short = (ushort)hostFloorCounter }.Write16(packet, 5);
             }
             SendRunPacket(packet, peer.handle);
         }
@@ -153,17 +181,17 @@ namespace EtgMultiplayer
                 sellPitDeliveries.Add(state.id, delivery);
             }
             byte[] packet = new byte[40];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new SellDeliveryWord { UInt = unchecked((uint)Magic) }.Write(packet, 0);
             packet[4] = MsgSellControl;
             packet[6] = SellPitStage;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(state.id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(state.revision), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(state.position.x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(state.position.y), 0, packet, 20, 4);
+            new SellDeliveryWord { Int = state.id }.Write(packet, 8);
+            new SellDeliveryWord { UInt = state.revision }.Write(packet, 12);
+            new SellDeliveryWord { Float = state.position.x }.Write(packet, 16);
+            new SellDeliveryWord { Float = state.position.y }.Write(packet, 20);
             packet[24] = EnvironmentTriggered;
             packet[25] = EnvironmentSellPit;
-            Array.Copy(BitConverter.GetBytes(state.hitPoints), 0, packet, 28, 4);
+            new SellDeliveryWord { Float = state.hitPoints }.Write(packet, 28);
             delivery.stages.Add(packet);
             delivery.nextSend = 0f;
         }

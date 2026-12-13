@@ -47,19 +47,19 @@ namespace EtgMultiplayer
 
         private static void WriteHeader(byte[] data, byte message, byte revision, ushort count)
         {
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, data, 0, 4);
+            ProjectileWire.WriteUInt32(data, 0, WireProtocol.Magic);
             data[4] = message;
             data[5] = revision;
-            Array.Copy(BitConverter.GetBytes(count), 0, data, 6, 2);
+            ProjectileWire.WriteUInt16(data, 6, count);
         }
 
         public static byte[] BuildIntent(byte revision, GhostShotIntent intent)
         {
             byte[] data = new byte[IntentSize];
             WriteHeader(data, MsgGhostShotIntent, revision, 0);
-            Array.Copy(BitConverter.GetBytes(intent.Episode), 0, data, 8, 4);
-            Array.Copy(BitConverter.GetBytes(intent.RequestSequence), 0, data, 12, 4);
-            Array.Copy(BitConverter.GetBytes(intent.Angle), 0, data, 16, 4);
+            ProjectileWire.WriteUInt32(data, 8, unchecked((uint)intent.Episode));
+            ProjectileWire.WriteUInt32(data, 12, intent.RequestSequence);
+            ProjectileWire.WriteSingle(data, 16, intent.Angle);
             return data;
         }
 
@@ -76,19 +76,19 @@ namespace EtgMultiplayer
         {
             byte[] data = new byte[StateHeaderSize + StateRecordSize * frames.Count];
             WriteHeader(data, MsgGhostShotState, revision, (ushort)frames.Count);
-            Array.Copy(BitConverter.GetBytes(sampleSequence), 0, data, 8, 4);
+            ProjectileWire.WriteUInt32(data, 8, sampleSequence);
             for (int frameAt = 0; frameAt < frames.Count; frameAt++)
             {
                 GhostShotFrame frame = frames[frameAt];
                 int at = StateHeaderSize + StateRecordSize * frameAt;
-                Array.Copy(BitConverter.GetBytes(frame.Id), 0, data, at, 4);
+                ProjectileWire.WriteUInt32(data, at, frame.Id);
                 data[at + 4] = (byte)frame.Slot;
-                Array.Copy(BitConverter.GetBytes(frame.Episode), 0, data, at + 8, 4);
-                Array.Copy(BitConverter.GetBytes(frame.RequestSequence), 0, data, at + 12, 4);
-                Array.Copy(BitConverter.GetBytes(frame.X), 0, data, at + 16, 4);
-                Array.Copy(BitConverter.GetBytes(frame.Y), 0, data, at + 20, 4);
-                Array.Copy(BitConverter.GetBytes(frame.Angle), 0, data, at + 24, 4);
-                Array.Copy(BitConverter.GetBytes(frame.Age), 0, data, at + 28, 4);
+                ProjectileWire.WriteUInt32(data, at + 8, unchecked((uint)frame.Episode));
+                ProjectileWire.WriteUInt32(data, at + 12, frame.RequestSequence);
+                ProjectileWire.WriteSingle(data, at + 16, frame.X);
+                ProjectileWire.WriteSingle(data, at + 20, frame.Y);
+                ProjectileWire.WriteSingle(data, at + 24, frame.Angle);
+                ProjectileWire.WriteSingle(data, at + 28, frame.Age);
             }
             return data;
         }
@@ -112,12 +112,12 @@ namespace EtgMultiplayer
         {
             byte[] data = new byte[EndSize];
             WriteHeader(data, MsgGhostShotEnd, revision, 0);
-            Array.Copy(BitConverter.GetBytes(terminal.SampleSequence), 0, data, 8, 4);
-            Array.Copy(BitConverter.GetBytes(terminal.Id), 0, data, 12, 4);
+            ProjectileWire.WriteUInt32(data, 8, terminal.SampleSequence);
+            ProjectileWire.WriteUInt32(data, 12, terminal.Id);
             data[16] = terminal.Outcome;
             data[17] = (byte)terminal.Slot;
-            Array.Copy(BitConverter.GetBytes(terminal.X), 0, data, 20, 4);
-            Array.Copy(BitConverter.GetBytes(terminal.Y), 0, data, 24, 4);
+            ProjectileWire.WriteSingle(data, 20, terminal.X);
+            ProjectileWire.WriteSingle(data, 24, terminal.Y);
             return data;
         }
 

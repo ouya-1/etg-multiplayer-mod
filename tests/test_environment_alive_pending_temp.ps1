@@ -201,6 +201,7 @@ try {
         $generated.Add($executable)
         $compileArgs = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5',
             ('-r:' + $system), ('-r:' + $core), ('-out:' + $executable)) + $inputPaths
+        if ($mode -eq 'candidate') { $compileArgs += Join-Path $root 'src/EtgMultiplayerProjectileWire.cs' }
         $compile = Invoke-OwnedChild $compiler $compileArgs (Join-Path $output ($mode + '-compile'))
         $case['compileExit'] = $compile.exitCode
         if ($compile.timedOut -or $compile.exitCode -ne 0) { $case['result'] = 'failed'; continue }

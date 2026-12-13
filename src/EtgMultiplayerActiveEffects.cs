@@ -5,6 +5,7 @@ using System.Collections.ObjectModel;
 using Dungeonator;
 using System.Net;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using HarmonyLib;
 using UnityEngine;
 
@@ -96,6 +97,28 @@ namespace EtgMultiplayer
         private const byte MsgActiveItemUsed = 0x5E;
         private const byte MsgDamageCredit = 0x5F;
         private const int ActiveItemUseDatagramSize = 28;
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct ActiveEffectWord
+        {
+            [FieldOffset(0)] public uint U32;
+            [FieldOffset(0)] public int I32;
+            [FieldOffset(0)] public float F32;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Put(byte[] packet, int offset)
+            {
+                if (offset < 0) throw new ArgumentOutOfRangeException("offset");
+                if (offset > packet.Length - 4) throw new ArgumentException("Short packet");
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
         private const int ActiveItemProfileOffset = 24;
         private const byte ActiveProfileStrike = 1;
         private const byte ActiveProfileGoopCircle = 2;
@@ -1756,15 +1779,20 @@ namespace EtgMultiplayer
             int wireId = ActiveItemWireId(pending.itemId);
             if (wireId < 0) return null;
             byte[] packet = new byte[ActiveItemUseDatagramSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            ActiveEffectWord word = new ActiveEffectWord { U32 = unchecked((uint)Magic) };
+            word.Put(packet, 0);
             packet[4] = MsgActiveItemUse;
             packet[5] = mySlot;
             packet[6] = 0;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(wireId), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(pending.ordinal), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(pending.point.x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(pending.point.y), 0, packet, 20, 4);
+            word.I32 = wireId;
+            word.Put(packet, 8);
+            word.U32 = pending.ordinal;
+            word.Put(packet, 12);
+            word.F32 = pending.point.x;
+            word.Put(packet, 16);
+            word.F32 = pending.point.y;
+            word.Put(packet, 20);
             packet[ActiveItemProfileOffset] = pending.profile;
             packet[ActiveItemRequestFlagsOffset] = pending.flags;
             lastActiveItemRequestPacket = packet;
@@ -2633,23 +2661,27 @@ namespace EtgMultiplayer
             {
                 int count = Math.Min(CorpseBlastFxMaxPoints, corpseBlastPoints.Count - start);
                 byte[] packet = new byte[CorpseBlastFxHeader + count * CorpseBlastFxPointSize];
-                Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+                StatsBytes bits = new StatsBytes { U32 = WireProtocol.Magic };
+                bits.Put32(packet, 0);
                 packet[4] = MsgCorpseBlastFx;
                 packet[6] = (byte)count;
                 packet[7] = ProtocolRevision;
-                Array.Copy(BitConverter.GetBytes(wireId), 0, packet, 8, 4);
+                bits.I32 = wireId;
+                bits.Put32(packet, 8);
                 for (int i = 0; i < count; i++)
                 {
                     Vector2 point = corpseBlastPoints[start + i];
                     int at = CorpseBlastFxHeader + i * CorpseBlastFxPointSize;
-                    Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(point.x)), 0, packet, at, 2);
-                    Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(point.y)), 0, packet, at + 2, 2);
+                    bits.U16 = unchecked((ushort)QuantiseCorpsePosition(point.x));
+                    bits.Put16(packet, at);
+                    bits.U16 = unchecked((ushort)QuantiseCorpsePosition(point.y));
+                    bits.Put16(packet, at + 2);
                     Vector2 direction = start + i < corpseBlastDirections.Count
                         ? corpseBlastDirections[start + i] : Vector2.zero;
-                    Array.Copy(BitConverter.GetBytes(QuantiseCorpseDirection(direction.x)), 0,
-                        packet, at + 4, 2);
-                    Array.Copy(BitConverter.GetBytes(QuantiseCorpseDirection(direction.y)), 0,
-                        packet, at + 6, 2);
+                    bits.U16 = unchecked((ushort)QuantiseCorpseDirection(direction.x));
+                    bits.Put16(packet, at + 4);
+                    bits.U16 = unchecked((ushort)QuantiseCorpseDirection(direction.y));
+                    bits.Put16(packet, at + 6);
                     packet[at + 8] = start + i < corpseBlastFlags.Count
                         ? corpseBlastFlags[start + i] : (byte)0;
                     packet[at + 9] = 0;
@@ -3391,7 +3423,8 @@ namespace EtgMultiplayer
             int wireId = ActiveItemWireId(itemId);
             if (wireId < 0) return null;
             byte[] packet = new byte[ActiveItemUseDatagramSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            ActiveEffectWord word = new ActiveEffectWord { U32 = unchecked((uint)Magic) };
+            word.Put(packet, 0);
             packet[4] = MsgActiveItemUsed;
             packet[5] = result;
             packet[6] = reason;
@@ -3400,10 +3433,14 @@ namespace EtgMultiplayer
             // reserved byte: a receiver has to key its own once-per-activation application by
             // (initiator, ordinal) and two peers can both start their own ordinals at one.
             packet[25] = (byte)slot;
-            Array.Copy(BitConverter.GetBytes(wireId), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(ordinal), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(point.x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(point.y), 0, packet, 20, 4);
+            word.I32 = wireId;
+            word.Put(packet, 8);
+            word.U32 = ordinal;
+            word.Put(packet, 12);
+            word.F32 = point.x;
+            word.Put(packet, 16);
+            word.F32 = point.y;
+            word.Put(packet, 20);
             packet[ActiveItemProfileOffset] = profile;
             return packet;
         }
@@ -3472,13 +3509,17 @@ namespace EtgMultiplayer
             damageCreditNextSendAt = now + ActiveDamageCreditInterval;
             damageCreditSequence++;
             byte[] packet = new byte[ActiveItemUseDatagramSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            ActiveEffectWord word = new ActiveEffectWord { U32 = unchecked((uint)Magic) };
+            word.Put(packet, 0);
             packet[4] = MsgDamageCredit;
             packet[5] = damageCreditGeneration;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(damageCreditSequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(damageCreditLedgerTotal), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes((int)damageCreditLedgerEvents), 0, packet, 16, 4);
+            word.U32 = damageCreditSequence;
+            word.Put(packet, 8);
+            word.F32 = damageCreditLedgerTotal;
+            word.Put(packet, 12);
+            word.I32 = (int)damageCreditLedgerEvents;
+            word.Put(packet, 16);
             packet[25] = 0;
             activeItemDamageCreditSent++;
             activeItemDamageCreditEvents = damageCreditLedgerEvents;
@@ -4051,8 +4092,6 @@ namespace EtgMultiplayer
 
         private void ClearActiveItemState()
         {
-            Array.Clear(lifeOrbAckRing, 0, lifeOrbAckRing.Length);
-            lifeOrbAckCursor = 0;
             activeItemUseInFlightBatch = null;
             activeItemPending.Clear();
             activeItemWatermarks.Clear();
@@ -4369,6 +4408,7 @@ namespace EtgMultiplayer
         private long lifeOrbHookLogs;
         private readonly uint[] lifeOrbAckRing = new uint[64];
         private int lifeOrbAckCursor;
+        private uint lifeOrbAckEpoch = 0;
         private static MethodInfo lifeOrbDealtHandler;
         private static bool lifeOrbDealtHandlerResolved;
 
@@ -4431,27 +4471,33 @@ namespace EtgMultiplayer
             catch (Exception) { }
         }
 
-        // Read confirmed damage before the dispatcher removes its pending request. The pending
-        // retry packet contains the world envelope followed by the original hit payload: burst
-        // flag 0x10 suppresses Life Orb accumulation for both fatal and nonfatal acknowledgements.
-        // Other hits retain the CurrentGun consumer. Fatal still derives from positive applied damage
-        // and nonpositive remaining health; the ACK carries no separate fatal bit.
         public static bool LifeOrbHitAckPrefix(byte[] data, PeerHandle from)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null) return true;
+            if (plugin != null) plugin.ObserveLifeOrbAck(data);
+            return true;
+        }
+
+        // Read confirmed damage before the dispatcher removes its pending request. The pending
+        // retry packet contains the world envelope followed by the original hit payload. Only the
+        // burst kind (0x10 after masking off the low two flags) suppresses Life Orb accumulation.
+        // Other hits retain the CurrentGun consumer. Fatal still derives from positive applied damage
+        // and nonpositive remaining health; the ACK carries no separate fatal bit.
+        private void ObserveLifeOrbAck(byte[] data)
+        {
             try
             {
-                if (!plugin.sessionStarted || !plugin.IsClient) return true;
-                if (data == null || data.Length < 22 || data[4] != MsgEnemyHitAck) return true;
+                if (!sessionStarted || !IsClient) return;
+                if (data == null || data.Length < 22 || data[4] != MsgEnemyHitAck) return;
                 uint sequence = BitConverter.ToUInt32(data, 8);
                 PendingEnemyHit pending;
-                if (!plugin.pendingEnemyHits.TryGetValue(sequence, out pending)) return true;
-                if ((pending.packet[WorldEnvelopeSize + 6] & EnemyHitNativePlayerLifeOrbBurst) != 0) return true;
-                plugin.ConfirmLifeOrbHit(data);
+                if (!pendingEnemyHits.TryGetValue(sequence, out pending)) return;
+                if ((pending.packet[WorldEnvelopeSize + 6] & 0xFC) == EnemyHitNativePlayerLifeOrbBurst) return;
+                if (pending.lifeOrbObserved) { lifeOrbConfirmDedup++; return; }
+                pending.lifeOrbObserved = true;
+                ConfirmLifeOrbHit(data);
             }
             catch (Exception) { }
-            return true;
         }
 
         // The confirmed-hit half of A2a.  Layout is BuildHitAck (Combat.cs:783-791): sequence u32@8,
@@ -4465,6 +4511,7 @@ namespace EtgMultiplayer
             float remaining = BitConverter.ToSingle(data, 16);
             int id = BitConverter.ToUInt16(data, 20);
             if (!(applied > 0f) || !IsFinite(applied) || !IsFinite(remaining)) return;
+            // Claim the sequence before the modifier can synchronously dispatch another batch.
             if (LifeOrbAckSeen(sequence)) { lifeOrbConfirmDedup++; return; }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController local = gm != null ? gm.PrimaryPlayer : null;
@@ -4519,11 +4566,12 @@ namespace EtgMultiplayer
 
         private bool LifeOrbAckSeen(uint sequence)
         {
-            if (sequence == 1 && lifeOrbAckCursor > 0
-                && lifeOrbAckRing[(lifeOrbAckCursor + lifeOrbAckRing.Length - 1) % lifeOrbAckRing.Length] != 1)
+            // Hits are numbered per session. ACK 1 can arrive late, even inside ACK 2's callback.
+            if (lifeOrbAckEpoch != sessionEpoch)
             {
                 Array.Clear(lifeOrbAckRing, 0, lifeOrbAckRing.Length);
                 lifeOrbAckCursor = 0;
+                lifeOrbAckEpoch = sessionEpoch;
             }
             for (int i = 0; i < lifeOrbAckRing.Length; i++)
                 if (lifeOrbAckRing[i] == sequence) return true;

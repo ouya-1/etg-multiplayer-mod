@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace EtgMultiplayer
@@ -46,19 +47,19 @@ namespace EtgMultiplayer
             if (utf8.Length > MaxTextBytes) return null;
             int length = PayloadFixed + utf8.Length;
             byte[] packet = new byte[HeaderSize + length];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            Put(packet, 0, WireProtocol.Magic);
             packet[4] = Message;
             packet[5] = frame.Flags;
             packet[6] = (byte)(length >> 8);
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(frame.Sequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(frame.Enemy), 0, packet, 12, 2);
+            Put(packet, 8, frame.Sequence);
+            Put(packet, 12, frame.Enemy);
             packet[14] = (byte)(length & 0xFF);
             packet[15] = 0;
-            Array.Copy(BitConverter.GetBytes(frame.X), 0, packet, HeaderSize, 4);
-            Array.Copy(BitConverter.GetBytes(frame.Y), 0, packet, HeaderSize + 4, 4);
-            Array.Copy(BitConverter.GetBytes(frame.Z), 0, packet, HeaderSize + 8, 4);
-            Array.Copy(BitConverter.GetBytes(frame.Seconds), 0, packet, HeaderSize + 12, 4);
+            Put(packet, HeaderSize, frame.X);
+            Put(packet, HeaderSize + 4, frame.Y);
+            Put(packet, HeaderSize + 8, frame.Z);
+            Put(packet, HeaderSize + 12, frame.Seconds);
             Array.Copy(utf8, 0, packet, HeaderSize + PayloadFixed, utf8.Length);
             return Valid(packet, revision) ? packet : null;
         }
@@ -102,6 +103,40 @@ namespace EtgMultiplayer
                     ? Encoding.UTF8.GetString(packet, HeaderSize + PayloadFixed, textLength) : ""
             };
             return true;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeWord
+        {
+            [FieldOffset(0)] public uint U32;
+            [FieldOffset(0)] public ushort U16;
+            [FieldOffset(0)] public float F32;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+        }
+
+        private static void Put(byte[] packet, int offset, uint value)
+        {
+            NativeWord word = new NativeWord { U32 = value };
+            packet[offset] = word.B0;
+            packet[offset + 1] = word.B1;
+            packet[offset + 2] = word.B2;
+            packet[offset + 3] = word.B3;
+        }
+
+        private static void Put(byte[] packet, int offset, float value)
+        {
+            NativeWord word = new NativeWord { F32 = value };
+            Put(packet, offset, word.U32);
+        }
+
+        private static void Put(byte[] packet, int offset, ushort value)
+        {
+            NativeWord word = new NativeWord { U16 = value };
+            packet[offset] = word.B0;
+            packet[offset + 1] = word.B1;
         }
     }
 }

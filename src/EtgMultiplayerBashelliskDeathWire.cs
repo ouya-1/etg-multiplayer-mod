@@ -238,6 +238,37 @@ namespace EtgMultiplayer
             return true;
         }
 
+        // Unlike material descriptors, these fields use native byte order.
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeBits
+        {
+            [FieldOffset(0)] public ushort U16;
+            [FieldOffset(0)] public uint U32;
+            [FieldOffset(0)] public float F;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+        }
+
+        private static void Put16(byte[] data, int at, ushort value)
+        {
+            NativeBits bits = new NativeBits { U16 = value };
+            data[at] = bits.B0; data[at + 1] = bits.B1;
+        }
+
+        private static void Put32(byte[] data, int at, uint value)
+        { PutWord(data, at, new NativeBits { U32 = value }); }
+
+        private static void PutFloat(byte[] data, int at, float value)
+        { PutWord(data, at, new NativeBits { F = value }); }
+
+        private static void PutWord(byte[] data, int at, NativeBits bits)
+        {
+            data[at] = bits.B0; data[at + 1] = bits.B1;
+            data[at + 2] = bits.B2; data[at + 3] = bits.B3;
+        }
+
         public static byte[][] Encode(Frame frame, byte revision)
         {
             bool materials;
@@ -250,24 +281,24 @@ namespace EtgMultiplayer
             {
                 int count = Math.Min(capacity, frame.Parts.Length - c * capacity);
                 byte[] packet = new byte[HeaderSize + count * stride];
-                Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+                Put32(packet, 0, unchecked((uint)WireProtocol.Magic));
                 packet[4] = Message; packet[5] = frame.Ended ? End : (byte)0;
-                Array.Copy(BitConverter.GetBytes((ushort)frame.Parts.Length), 0, packet, 6, 2);
-                Array.Copy(BitConverter.GetBytes(frame.Sequence), 0, packet, 8, 4);
-                Array.Copy(BitConverter.GetBytes(frame.Enemy), 0, packet, 12, 2);
+                Put16(packet, 6, (ushort)frame.Parts.Length);
+                Put32(packet, 8, frame.Sequence);
+                Put16(packet, 12, frame.Enemy);
                 packet[14] = (byte)c; packet[15] = (byte)chunks;
-                Array.Copy(BitConverter.GetBytes((ushort)count), 0, packet, 16, 2);
+                Put16(packet, 16, (ushort)count);
                 packet[18] = revision;
                 packet[19] = materials ? MaterialFormat : (byte)0;
                 for (int i = 0; i < count; i++)
                 {
                     Part p = frame.Parts[c * capacity + i];
                     int at = HeaderSize + i * stride;
-                    Array.Copy(BitConverter.GetBytes(p.Id), 0, packet, at, 2);
+                    Put16(packet, at, p.Id);
                     packet[at + 2] = p.Flags;
                     packet[at + 3] = p.Kind;
-                    Array.Copy(BitConverter.GetBytes(p.Sprite), 0, packet, at + 4, 2);
-                    Array.Copy(BitConverter.GetBytes(p.Collection), 0, packet, at + 8, 4);
+                    Put16(packet, at + 4, p.Sprite);
+                    Put32(packet, at + 8, p.Collection);
                     if (p.Material != null)
                     {
                         packet[at + 6] = 1;
@@ -278,34 +309,40 @@ namespace EtgMultiplayer
                     // disambiguates, so the same bytes are never read as both. The
                     // seed is written raw (uint) so no legal seed is lost to float
                     // NaN/Infinity bit patterns.
-                    float[] pose = { p.X, p.Y, p.Z, p.Angle, p.ScaleX, p.ScaleY,
-                        p.Kind == KindParticle ? p.Age : p.SpriteScaleX,
-                        p.Kind == KindParticle ? 0f : p.SpriteScaleY, p.Height };
-                    for (int n = 0; n < pose.Length; n++)
-                        Array.Copy(BitConverter.GetBytes(pose[n]), 0, packet, at + 12 + n * 4, 4);
+                    PutFloat(packet, at + 12, p.X);
+                    PutFloat(packet, at + 16, p.Y);
+                    PutFloat(packet, at + 20, p.Z);
+                    PutFloat(packet, at + 24, p.Angle);
+                    PutFloat(packet, at + 28, p.ScaleX);
+                    PutFloat(packet, at + 32, p.ScaleY);
+                    PutFloat(packet, at + 36, p.Kind == KindParticle ? p.Age : p.SpriteScaleX);
                     if (p.Kind == KindParticle)
-                        Array.Copy(BitConverter.GetBytes(p.Seed), 0, packet, at + 40, 4);
+                        Put32(packet, at + 40, p.Seed);
+                    else
+                        PutFloat(packet, at + 40, p.SpriteScaleY);
+                    PutFloat(packet, at + 44, p.Height);
                     packet[at + 48] = p.R; packet[at + 49] = p.G;
                     packet[at + 50] = p.B; packet[at + 51] = p.A;
                     if (p.Kind == KindParticle)
                     {
-                        Array.Copy(BitConverter.GetBytes(p.AngleX), 0, packet, at + 52, 4);
-                        Array.Copy(BitConverter.GetBytes(p.AngleY), 0, packet, at + 56, 4);
-                        Array.Copy(BitConverter.GetBytes(p.ScaleZ), 0, packet, at + 60, 4);
+                        PutFloat(packet, at + 52, p.AngleX);
+                        PutFloat(packet, at + 56, p.AngleY);
+                        PutFloat(packet, at + 60, p.ScaleZ);
                     }
                     if (p.HasPresentation && p.Kind != KindParticle)
                     {
                         packet[at + 52] = 1;
-                        Array.Copy(BitConverter.GetBytes(p.SortingLayer), 0, packet, at + 56, 4);
-                        Array.Copy(BitConverter.GetBytes(p.SortingOrder), 0, packet, at + 60, 2);
+                        Put32(packet, at + 56, unchecked((uint)p.SortingLayer));
+                        Put16(packet, at + 60, unchecked((ushort)p.SortingOrder));
                         packet[at + 62] = p.IgnoreTilt ? (byte)1 : (byte)0;
                         packet[at + 53] = p.Layer;
                     }
                     if (p.Kind == KindClippedSprite)
                     {
-                        float[] clip = { p.ClipLeft, p.ClipBottom, p.ClipRight, p.ClipTop };
-                        for (int n = 0; n < clip.Length; n++)
-                            Array.Copy(BitConverter.GetBytes(clip[n]), 0, packet, at + 64 + n * 4, 4);
+                        PutFloat(packet, at + 64, p.ClipLeft);
+                        PutFloat(packet, at + 68, p.ClipBottom);
+                        PutFloat(packet, at + 72, p.ClipRight);
+                        PutFloat(packet, at + 76, p.ClipTop);
                     }
                 }
                 result[c] = packet;

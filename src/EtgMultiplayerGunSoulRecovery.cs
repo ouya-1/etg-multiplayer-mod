@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -11,6 +12,31 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct GunSoulRecoveryBytes
+        {
+            [FieldOffset(0)] public uint U;
+            [FieldOffset(0)] public short S;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write4(byte[] buffer, int offset)
+            {
+                buffer[offset] = b0;
+                buffer[offset + 1] = b1;
+                buffer[offset + 2] = b2;
+                buffer[offset + 3] = b3;
+            }
+
+            public void Write2(byte[] buffer, int offset)
+            {
+                buffer[offset] = b0;
+                buffer[offset + 1] = b1;
+            }
+        }
+
         private static readonly FieldInfo GunSoulPilePickedUp = AccessTools.Field(typeof(PileOfDarkSoulsPickup), "m_pickedUp");
         private static readonly FieldInfo GunSoulBonfiredRooms = AccessTools.Field(typeof(ExtraLifeItem), "s_bonfiredRooms");
         private int nextGunSoulPileRecoveryId;
@@ -530,11 +556,11 @@ namespace EtgMultiplayer
                 if (saved.bonfirePending)
                 {
                     byte[] packet = new byte[16];
-                    Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+                    new GunSoulRecoveryBytes { U = Magic }.Write4(packet, 0);
                     packet[4] = GunSoulResetWire.BonfireMessage; packet[7] = ProtocolRevision;
-                    Array.Copy(BitConverter.GetBytes(saved.bonfireSequence), 0, packet, 8, 4);
-                    Array.Copy(BitConverter.GetBytes((short)saved.pendingBonfireRoom.x), 0, packet, 12, 2);
-                    Array.Copy(BitConverter.GetBytes((short)saved.pendingBonfireRoom.y), 0, packet, 14, 2);
+                    new GunSoulRecoveryBytes { U = saved.bonfireSequence }.Write4(packet, 8);
+                    new GunSoulRecoveryBytes { S = (short)saved.pendingBonfireRoom.x }.Write2(packet, 12);
+                    new GunSoulRecoveryBytes { S = (short)saved.pendingBonfireRoom.y }.Write2(packet, 14);
                     pendingGunSoulBonfire = packet;
                     gunSoulBonfireSendAt = 0f;
                 }

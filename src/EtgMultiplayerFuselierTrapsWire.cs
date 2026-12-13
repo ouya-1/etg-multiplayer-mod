@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -41,16 +42,16 @@ namespace EtgMultiplayer
         {
             if (!ValidRecord(record)) return null;
             byte[] data = new byte[PacketSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, data, 0, 4);
+            Put(data, 0, WireProtocol.Magic);
             data[4] = Message;
             data[5] = record.kind;
             data[6] = revision;
-            Array.Copy(BitConverter.GetBytes(record.enemy), 0, data, 8, 2);
-            Array.Copy(BitConverter.GetBytes(record.ordinal), 0, data, 10, 2);
-            Array.Copy(BitConverter.GetBytes(record.sequence), 0, data, 12, 4);
-            Array.Copy(BitConverter.GetBytes(record.positionX), 0, data, 16, 4);
-            Array.Copy(BitConverter.GetBytes(record.positionY), 0, data, 20, 4);
-            Array.Copy(BitConverter.GetBytes(record.positionZ), 0, data, 24, 4);
+            Put(data, 8, record.enemy);
+            Put(data, 10, record.ordinal);
+            Put(data, 12, record.sequence);
+            Put(data, 16, record.positionX);
+            Put(data, 20, record.positionY);
+            Put(data, 24, record.positionZ);
             return data;
         }
 
@@ -92,6 +93,40 @@ namespace EtgMultiplayer
         private static bool Finite(float value)
         {
             return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeWord
+        {
+            [FieldOffset(0)] public uint U32;
+            [FieldOffset(0)] public ushort U16;
+            [FieldOffset(0)] public float F32;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+        }
+
+        private static void Put(byte[] packet, int offset, uint value)
+        {
+            NativeWord word = new NativeWord { U32 = value };
+            packet[offset] = word.B0;
+            packet[offset + 1] = word.B1;
+            packet[offset + 2] = word.B2;
+            packet[offset + 3] = word.B3;
+        }
+
+        private static void Put(byte[] packet, int offset, float value)
+        {
+            NativeWord word = new NativeWord { F32 = value };
+            Put(packet, offset, word.U32);
+        }
+
+        private static void Put(byte[] packet, int offset, ushort value)
+        {
+            NativeWord word = new NativeWord { U16 = value };
+            packet[offset] = word.B0;
+            packet[offset + 1] = word.B1;
         }
     }
 }

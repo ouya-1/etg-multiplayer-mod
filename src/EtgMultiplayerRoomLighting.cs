@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -9,6 +10,27 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct RoomLightingNative
+        {
+            [FieldOffset(0)] public uint Value;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write32(byte[] packet, int offset)
+            {
+                if (packet == null) throw new ArgumentNullException("destinationArray");
+                if (packet.Length - offset < 4) throw new ArgumentException("Destination array was not long enough.");
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+
+        }
+
         private sealed class RoomLightingObservation
         {
             public byte[] Packet;
@@ -38,7 +60,7 @@ namespace EtgMultiplayer
                 if (observation.Packet == null) continue;
                 byte[] packet = (byte[])observation.Packet.Clone();
                 if (++roomLightingSequence == 0) roomLightingSequence++;
-                Array.Copy(BitConverter.GetBytes(roomLightingSequence), 0, packet, 8, 4);
+                new RoomLightingNative { Value = roomLightingSequence }.Write32(packet, 8);
                 if (RoomLightingWire.Valid(packet, ProtocolRevision)) BroadcastWorldPacket(packet);
                 if (observation.TerminalRepeats > 0 && --observation.TerminalRepeats == 0)
                     roomLightingFinished.Add(entry.Key);

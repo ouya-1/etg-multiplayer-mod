@@ -6,6 +6,16 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static void ReplicaPartsWrite32(byte[] packet, int offset, uint value)
+        {
+            FloatBytesUnion bytes = default(FloatBytesUnion);
+            bytes.bits = value;
+            packet[offset] = bytes.b0;
+            packet[offset + 1] = bytes.b1;
+            packet[offset + 2] = bytes.b2;
+            packet[offset + 3] = bytes.b3;
+        }
+
         private sealed class ReplicaBodyPart
         {
             public ReplaySpriteMesh mesh = new ReplaySpriteMesh();
@@ -25,6 +35,7 @@ namespace EtgMultiplayer
         private struct FloatBytesUnion
         {
             [System.Runtime.InteropServices.FieldOffset(0)] public float value;
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint bits;
             [System.Runtime.InteropServices.FieldOffset(0)] public byte b0;
             [System.Runtime.InteropServices.FieldOffset(1)] public byte b1;
             [System.Runtime.InteropServices.FieldOffset(2)] public byte b2;
@@ -160,7 +171,7 @@ namespace EtgMultiplayer
                     if (segment != null && segment != head && segment.sprite != null) parts.Add(segment);
                 if (parts.Count > BossPartsWire.MaxParts) continue;
                 byte[] packet = new byte[BossPartsWire.HeaderSize + parts.Count * BossPartsWire.RecordSize];
-                Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+                ReplicaPartsWrite32(packet, 0, unchecked((uint)Magic));
                 packet[4] = BossPartsWire.MsgBossParts;
                 packet[6] = (byte)parts.Count;
                 packet[7] = ProtocolRevision;

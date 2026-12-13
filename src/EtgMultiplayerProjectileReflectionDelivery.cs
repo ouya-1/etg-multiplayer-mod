@@ -130,7 +130,8 @@ namespace EtgMultiplayer
                 || (kind == Data && (length == 0 || length > MaximumPayload
                     || ProjectileReflectionObservationCodec.Hash(payload) != hash))
                 || (kind == Ack && length != 0)) return null;
-            using (MemoryStream stream = new MemoryStream(HeaderSize + length))
+            byte[] encoded = new byte[HeaderSize + length];
+            using (MemoryStream stream = new MemoryStream(encoded))
             using (BinaryWriter writer = new BinaryWriter(stream))
             {
                 writer.Write(PacketKind);
@@ -148,7 +149,7 @@ namespace EtgMultiplayer
                 writer.Write(hash);
                 writer.Write((ushort)length);
                 if (length != 0) writer.Write(payload);
-                return stream.ToArray();
+                return encoded;
             }
         }
 

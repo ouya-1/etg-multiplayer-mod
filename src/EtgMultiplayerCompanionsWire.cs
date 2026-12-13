@@ -44,8 +44,10 @@ namespace EtgMultiplayer
         // [9] definition length, [10..13] worldX, [14..17] worldY, [18..] definition.
         public const int RecordHeaderSize = 18;
         public const int MaxStateBytes = 1164;
+        // Logical owner limit and maximum accepted count, independent of the byte budget.
+        // 32 short orbital definitions fit (26 + 32 * 22 = 730); long GUIDs need pages.
+        public const int MaxRecords = 32;
         // 实测 `AIActor.EnemyGuid` 是 32 位十六进制文本，40 是留了余量的硬上限。
-        public const int MaxRecords = 20;
         public const int ActorGuidMax = 40;
         // 环绕体身份的**变体标记**最大长度（ASCII，跟在 4 字节物品 id 之后）。
         // 原生有两条以上创建链会产出 `SourceItem == null` 的合法环绕体
@@ -191,17 +193,25 @@ namespace EtgMultiplayer
         public static int WriteRecord(byte[] data, int at, uint key, byte flags, byte kind, int clip, int frame,
             int angle, byte[] definition, int definitionLength, float worldX = 0f, float worldY = 0f)
         {
-            BitConverter.GetBytes(unchecked((int)key)).CopyTo(data, at);
+            return EncodeInto(data, at, key, flags, kind, clip, frame, angle, definition, definitionLength, worldX, worldY);
+        }
+
+        private static int EncodeInto(byte[] data, int at, uint key, byte flags, byte kind, int clip, int frame,
+            int angle, byte[] definition, int definitionLength, float worldX, float worldY)
+        {
+            ProjectileWire.WriteUInt32(data, at, key);
             data[at + 4] = flags;
             data[at + 5] = kind;
             data[at + 6] = (byte)clip;
             data[at + 7] = (byte)frame;
             data[at + 8] = (byte)angle;
             data[at + 9] = (byte)definitionLength;
-            BitConverter.GetBytes(worldX).CopyTo(data, at + 10);
-            BitConverter.GetBytes(worldY).CopyTo(data, at + 14);
+            ProjectileWire.WriteSingle(data, at + 10, worldX);
+            ProjectileWire.WriteSingle(data, at + 14, worldY);
             if (definitionLength > 0 && definition != null)
                 Array.Copy(definition, 0, data, at + RecordHeaderSize, definitionLength);
+            else if (definitionLength > 0)
+                Array.Clear(data, at + RecordHeaderSize, definitionLength);
             return at + RecordHeaderSize + definitionLength;
         }
 

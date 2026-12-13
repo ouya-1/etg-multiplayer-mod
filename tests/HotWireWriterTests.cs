@@ -37,6 +37,7 @@ namespace EtgMultiplayer
         private int myFloor = -91, hostFloorCounter = 47;
         private uint companionSequence = 0xF1020303u;
         private long companionEntryOverflow, companionEntriesSent, companionStatesSent, companionEndsSent;
+        private bool companionEmptyFollowup;
         private float companionNextDefinitionAt;
         private object manualPeer;
         private byte[] lastPacket;
@@ -147,21 +148,30 @@ namespace EtgMultiplayer
             Same(expected, core, "vitals core preserves float and double bit patterns at nonzero offset");
             Allocation("vitals-core", () => WriteVitalsCore(core, 3, 3, vitals), 0, legacy);
 
+            fixture.companionLocalLive.Add(new LocalCompanion { key = 0xFE000007u, kind = CompanionsWire.KindActor,
+                position = new Vector2(-21.75f, 8.125f) });
             uint before = unchecked((uint)Environment.TickCount);
             fixture.SendCompanionState();
             uint after = unchecked((uint)Environment.TickCount);
-            expected = new byte[] { 0x45, 0x54, 0x47, 0x4D, 0x9E, 3, 0, ProtocolRevision,
+            expected = new byte[] { 0x45, 0x54, 0x47, 0x4D, 0x9E, 3, 1, ProtocolRevision,
                 4, 3, 2, 0xF1, 0xA5, 0xFF, 0xFF, 0xFF, 0xD0, 0xC0, 0xB0, 0xA0, 0, 0, 0, 0, 0, 0 };
             uint tick = BitConverter.ToUInt32(fixture.lastPacket, 22);
             Check(unchecked(tick - before) <= unchecked(after - before), "companion sourceTick stored as LE uint32");
             BitConverter.GetBytes(tick).CopyTo(expected, 22);
-            Same(expected, fixture.lastPacket, "companion client state header");
+            byte[] header = new byte[CompanionsWire.StateHeader];
+            Array.Copy(fixture.lastPacket, header, header.Length);
+            Same(expected, header, "companion client state header");
+            Check(fixture.lastPacket.Length == CompanionsWire.StateHeader + CompanionsWire.RecordHeaderSize
+                && BitConverter.ToUInt32(fixture.lastPacket, CompanionsWire.StateHeader) == 0xFE000007u
+                && BitConverter.ToSingle(fixture.lastPacket, CompanionsWire.StateHeader + 10) == -21.75f
+                && BitConverter.ToSingle(fixture.lastPacket, CompanionsWire.StateHeader + 14) == 8.125f,
+                "live companion unsigned key and world position");
             fixture.IsClient = false;
             fixture.SendCompanionEnds();
             expected = new byte[] { 0x45, 0x54, 0x47, 0x4D, 0x9F, 0, 2, ProtocolRevision,
                 5, 3, 2, 0xF1, 0x2F, 0, 0, 0, 0xD0, 0xC0, 0xB0, 0xA0, 0x98, 0xBA, 0xDC, 0xFE, 0x67, 0x45, 0x23, 0x80 };
             Same(expected, fixture.lastPacket, "companion host ends header and high keys");
-            long packetOnly = Measure(() => fixture.lastPacket = new byte[26]);
+            long packetOnly = Measure(() => fixture.lastPacket = new byte[CompanionsWire.StateHeader + CompanionsWire.RecordHeaderSize]);
             Check(packetOnly > 0, "packet-only allocation positive control");
             Allocation("companion-state-header", fixture.SendCompanionState, packetOnly, legacy);
             packetOnly = Measure(() => fixture.lastPacket = new byte[28]);

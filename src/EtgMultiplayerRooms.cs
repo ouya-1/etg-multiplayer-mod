@@ -27,7 +27,11 @@ namespace EtgMultiplayer
         // trust an empty roster once ObserveNetworkRooms has produced one.  Before the
         // first observation - or while that path is not running - the trim fails open.
         private bool enemyScopeRosterObserved;
-        private readonly HashSet<RoomHandler> revealedMapRooms = new HashSet<RoomHandler>();
+        private readonly Dictionary<RoomHandler, GameObject> reconciledTeleportIcons = new Dictionary<RoomHandler, GameObject>();
+        private float nextTeleporterReconcileLogAt;
+        // Revealing a room can reenter the receiver. Reuse one offset table per active depth.
+        private readonly List<Dictionary<int, int>> roomPageOffsets = new List<Dictionary<int, int>>();
+        private int roomPageDepth;
         private sealed class ClientRoomClearWitness
         {
             public bool seenEnemyCount, sawTerminal;
@@ -75,8 +79,8 @@ namespace EtgMultiplayer
         private readonly List<RoomHandler> scratchRoomList = new List<RoomHandler>();
         private readonly List<int> scratchRoomSlots = new List<int>();
         private readonly Dictionary<int, byte[]> roomStateSendBuffers = new Dictionary<int, byte[]>();
-        private readonly Dictionary<int, NetworkRoom> roomStateIncoming = new Dictionary<int, NetworkRoom>();
         private uint roomStateSequence;
+        private bool publishingNetworkRoom;
         private float roomStateTimer;
         private float roomObservationTimer;
         private bool applyingNetworkRoom;
@@ -778,14 +782,16 @@ namespace EtgMultiplayer
         }
 
         private byte[] BuildRoomStatePacket(List<RoomHandler> rooms, int start, int count, uint sequence,
-            bool reuseBuffer = false)
+            bool reuseBuffer = false, RoomHandler first = null, RoomHandler second = null)
         {
             int length = 12 + count * RoomRecordSize;
+            // Keep hook sends separate from a one-room snapshot tail during reentry.
+            int bufferKey = rooms == null ? -length : length;
             byte[] packet;
             if (!reuseBuffer || (!IsClient && gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3))
                 packet = new byte[length];
-            else if (!roomStateSendBuffers.TryGetValue(length, out packet))
-                roomStateSendBuffers[length] = packet = new byte[length];
+            else if (!roomStateSendBuffers.TryGetValue(bufferKey, out packet))
+                roomStateSendBuffers[bufferKey] = packet = new byte[length];
             ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgRoomState;
             packet[5] = 0;
@@ -794,7 +800,7 @@ namespace EtgMultiplayer
             ProjectileWire.WriteUInt32(packet, 8, sequence);
             for (int i = 0; i < count; i++)
             {
-                RoomHandler room = rooms[start + i];
+                RoomHandler room = rooms != null ? rooms[start + i] : (i == 0 ? first : second);
                 int offset = 12 + i * RoomRecordSize;
                 ProjectileWire.WriteUInt16(packet, offset, unchecked((ushort)room.area.basePosition.x));
                 ProjectileWire.WriteUInt16(packet, offset + 2, unchecked((ushort)room.area.basePosition.y));
@@ -838,71 +844,84 @@ namespace EtgMultiplayer
         private void PublishNetworkRoom(RoomHandler room)
         {
             if (IsClient || !hosting || !sessionStarted || room == null || !CanCreateEnemyDummies()) return;
-            byte[] packet = BuildRoomStatePacket(new List<RoomHandler> { room }, 0, 1, roomStateSequence + 1, true);
-            int key = NetworkRoomKey(room.area.basePosition);
-            int signature = BitConverter.ToInt32(packet, 16); // flags, logical door revision, live RoomClear count
-            int previous;
-            // Only hook publications are deduped; periodic floor snapshots still repair loss.
-            if (publishedRoomSignatures.TryGetValue(key, out previous) && previous == signature) return;
-            publishedRoomSignatures[key] = signature;
-            roomStateSequence++;
-            BroadcastWorldPacket(packet);
+            bool nested = publishingNetworkRoom;
+            publishingNetworkRoom = true;
+            try
+            {
+                byte[] packet = BuildRoomStatePacket(null, 0, 1, roomStateSequence + 1, !nested, room);
+                int key = NetworkRoomKey(room.area.basePosition);
+                int signature = BitConverter.ToInt32(packet, 16); // flags, logical door revision, live RoomClear count
+                int previous;
+                // Only hook publications are deduped; periodic floor snapshots still repair loss.
+                if (publishedRoomSignatures.TryGetValue(key, out previous) && previous == signature) return;
+                publishedRoomSignatures[key] = signature;
+                roomStateSequence++;
+                BroadcastWorldPacket(packet);
+            }
+            finally { publishingNetworkRoom = nested; }
         }
 
         private void HandleRoomState(byte[] packet)
         {
+            if (packet == null || packet.Length < 12 || packet[6] > 128
+                || packet.Length != 12 + packet[6] * RoomRecordSize) return;
             uint sequence = BitConverter.ToUInt32(packet, 8);
             if (sequence == 0) return;
-            Dictionary<int, NetworkRoom> incoming = roomStateIncoming;
-            incoming.Clear();
-            for (int i = 0; i < packet[6]; i++)
+
+            if (roomPageDepth == roomPageOffsets.Count)
+                roomPageOffsets.Add(new Dictionary<int, int>(128));
+            Dictionary<int, int> incoming = roomPageOffsets[roomPageDepth++];
+            try
             {
-                int offset = 12 + i * RoomRecordSize;
-                NetworkRoom room = new NetworkRoom();
-                room.origin = new IntVector2(BitConverter.ToInt16(packet, offset), BitConverter.ToInt16(packet, offset + 2));
-                room.flags = packet[offset + 4];
-                room.remoteDoorRevision = packet[offset + 5];
-                room.enemies = BitConverter.ToUInt16(packet, offset + 6);
-                room.sequence = sequence;
-                int key = NetworkRoomKey(room.origin);
-                if (room.origin.x < 0 || room.origin.y < 0 || (room.flags & ~63) != 0 || incoming.ContainsKey(key))
+                // Validate every record before exposing any changes. Last valid record wins.
+                for (int i = 0; i < packet[6]; i++)
                 {
-                    incoming.Clear();
+                    int offset = 12 + i * RoomRecordSize;
+                    IntVector2 origin = new IntVector2(BitConverter.ToInt16(packet, offset),
+                        BitConverter.ToInt16(packet, offset + 2));
+                    if (origin.x < 0 || origin.y < 0 || (packet[offset + 4] & ~63) != 0) return;
+                    incoming[NetworkRoomKey(origin)] = offset;
+                }
+                if (!IsClient)
+                {
+                    if (Minimap.Instance == null) return;
+                    List<RoomHandler> rooms = GameManager.Instance.Dungeon.data.rooms;
+                    for (int i = 0; i < rooms.Count && incoming.Count != 0; i++)
+                    {
+                        RoomHandler room = rooms[i];
+                        int offset;
+                        if (incoming.TryGetValue(NetworkRoomKey(room.area.basePosition), out offset))
+                            ReconcileRoomMapTeleport(room, packet[offset + 4]);
+                    }
                     return;
                 }
-                incoming[key] = room;
-            }
-            if (!IsClient)
-            {
-                if (Minimap.Instance != null)
+
+                if (latestClientRoomSequence == 0 || unchecked((int)(sequence - latestClientRoomSequence)) > 0)
+                    latestClientRoomSequence = sequence;
+                foreach (KeyValuePair<int, int> pair in incoming)
                 {
-                    foreach (RoomHandler room in GameManager.Instance.Dungeon.data.rooms)
-                    {
-                        NetworkRoom state;
-                        if (incoming.TryGetValue(NetworkRoomKey(room.area.basePosition), out state)
-                            && (state.flags & 32) != 0 && !room.RevealedOnMap)
-                        {
-                            try { Minimap.Instance.RevealMinimapRoom(room, true, true, false); }
-                            catch (Exception e) { LogBoth("Host remote minimap reveal failed: " + e.Message); }
-                        }
-                    }
+                    NetworkRoom previous;
+                    if (networkRooms.TryGetValue(pair.Key, out previous)
+                        && unchecked((int)(sequence - previous.sequence)) <= 0) continue;
+
+                    // Admission retains the previous edge baseline and music checks identity.
+                    // Publish a distinct snapshot only for an accepted key, never mutate the old one.
+                    int offset = pair.Value;
+                    NetworkRoom state = new NetworkRoom();
+                    state.origin = new IntVector2(BitConverter.ToInt16(packet, offset), BitConverter.ToInt16(packet, offset + 2));
+                    state.flags = packet[offset + 4];
+                    state.remoteDoorRevision = packet[offset + 5];
+                    state.enemies = BitConverter.ToUInt16(packet, offset + 6);
+                    state.sequence = sequence;
+                    networkRooms[pair.Key] = state;
+                    if (state.enemies > 0) GetClientRoomClearWitness(pair.Key).seenEnemyCount = true;
                 }
+            }
+            finally
+            {
                 incoming.Clear();
-                return;
+                roomPageDepth--;
             }
-            if (latestClientRoomSequence == 0 || unchecked((int)(sequence - latestClientRoomSequence)) > 0)
-                latestClientRoomSequence = sequence;
-            foreach (KeyValuePair<int, NetworkRoom> pair in incoming)
-            {
-                NetworkRoom previous;
-                if (!networkRooms.TryGetValue(pair.Key, out previous)
-                    || unchecked((int)(sequence - previous.sequence)) > 0)
-                {
-                    networkRooms[pair.Key] = pair.Value;
-                    if (pair.Value.enemies > 0) GetClientRoomClearWitness(pair.Key).seenEnemyCount = true;
-                }
-            }
-            incoming.Clear();
         }
 
         private ClientRoomClearWitness GetClientRoomClearWitness(int key)
@@ -1124,6 +1143,13 @@ namespace EtgMultiplayer
                 {
                     roomStateTimer = 0.35f;
                     List<RoomHandler> rooms = GameManager.Instance.Dungeon.data.rooms;
+                    // Also retry dormant host pads when no new client reveal is received.
+                    Minimap map = Minimap.Instance;
+                    if (map != null)
+                    {
+                        for (int i = 0; i < map.roomsContainingTeleporters.Count; i++)
+                            ReconcileRoomMapTeleport(map.roomsContainingTeleporters[i], 0);
+                    }
                     uint sequence = ++roomStateSequence;
                     for (int i = 0; i < rooms.Count; i += 128)
                         BroadcastWorldPacket(BuildRoomStatePacket(rooms, i, Math.Min(128, rooms.Count - i), sequence, true));
@@ -1159,7 +1185,7 @@ namespace EtgMultiplayer
                 {
                     NetworkRoom state;
                     if (!networkRooms.TryGetValue(NetworkRoomKey(room.area.basePosition), out state)) continue;
-                    if ((state.flags & 16) != 0 && !IsPermanentSecretRoom(room)) ghostExploredRooms.Add(room);
+                    ReconcileRoomMapTeleport(room, state.flags);
                     // Room sealing is a local-player interaction.  The host's
                     // sealed bit is useful as a remote combat summary, but it
                     // must never lock this process's player out of the room.
@@ -1167,15 +1193,6 @@ namespace EtgMultiplayer
                     // the host's sealed bit alone must never lock us outside.
                     // Keep remote sealed rooms awake for enemy/state work.
                     if ((state.flags & 1) != 0) awakeNetworkRooms.Add(room);
-                    // A room any party member has entered is visible on the
-                    // host: share the minimap reveal so a teammate's progress
-                    // lights up our map too (#5/#6).
-                    if ((state.flags & 34) != 0 && !revealedMapRooms.Contains(room) && Minimap.Instance != null)
-                    {
-                        revealedMapRooms.Add(room);
-                        try { Minimap.Instance.RevealMinimapRoom(room, true, true, false); }
-                        catch (Exception e) { LogBoth("Remote minimap reveal failed: " + e.Message); }
-                    }
                     if (room != gm.PrimaryPlayer.CurrentRoom && room.IsSealed)
                     {
                         // Only the room the local client currently occupies may remain sealed.
@@ -1271,7 +1288,8 @@ namespace EtgMultiplayer
             pendingClientRoomEntry = null;
             lastClientDoorState = null;
             networkRooms.Clear();
-            roomStateIncoming.Clear();
+            // A synchronous reset invalidates even outer map passes. Their finally blocks own depth.
+            foreach (Dictionary<int, int> offsets in roomPageOffsets) offsets.Clear();
             roomStateSendBuffers.Clear();
             remoteEntryDoorRevisions.Clear();
             publishedRoomSignatures.Clear();
@@ -1279,7 +1297,8 @@ namespace EtgMultiplayer
             activatedPlayerRooms.Clear();
             occupiedNetworkRooms.Clear();
             awakeNetworkRooms.Clear();
-            revealedMapRooms.Clear();
+            reconciledTeleportIcons.Clear();
+            nextTeleporterReconcileLogAt = 0f;
             admittedCombatRooms.Clear();
             deferredRoomEngagement.Clear();
             finishedRoomEngagement.Clear();
@@ -1292,6 +1311,24 @@ namespace EtgMultiplayer
             roomStateTimer = roomObservationTimer = 0f;
         }
 
+        // Only the host confirms party exploration. The host uses its own occupancy
+        // history, not a client's echo of bit 16. Neither empty nor unsealed implies seen.
+        private void ReconcileRoomMapTeleport(RoomHandler room, byte flags)
+        {
+            if (!sessionStarted || room == null || room.area == null) return;
+            if (IsClient && (flags & 16) != 0 && !IsPermanentSecretRoom(room))
+                ghostExploredRooms.Add(room);
+            if (!room.RevealedOnMap && !room.IsSecretRoom
+                && ((flags & (2 | 32)) != 0 || ghostExploredRooms.Contains(room))
+                && Minimap.Instance != null && room.OverrideTilemap == null)
+            {
+                try { Minimap.Instance.RevealMinimapRoom(room, true, true, false); }
+                catch (Exception e) { LogBoth("Remote minimap reveal failed: " + e.Message); }
+            }
+            // This must not be inside the one-time reveal: clear and registration may arrive later.
+            if (room.RevealedOnMap) ReconcileMapTeleporter(room, null);
+        }
+
         internal bool IsNetworkRoomSealedOrOccupied(RoomHandler room)
         {
             if (!IsClient || room == null) return false;
@@ -1301,13 +1338,18 @@ namespace EtgMultiplayer
                 true, true, (state.flags & 1) != 0, state.enemies);
         }
 
+        private bool MapTeleportRoomOpen(RoomHandler room)
+        {
+            return room != null && room.area != null && !room.IsSealed
+                && !room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)
+                && !IsNetworkRoomSealedOrOccupied(room);
+        }
+
         internal bool IsNetworkRoomAuthoritativelyCleared(RoomHandler room)
         {
-            if (room == null || room.area == null) return false;
-            if (!IsClient) return !room.IsSealed && !room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
-            NetworkRoom state;
-            if (!networkRooms.TryGetValue(NetworkRoomKey(room.area.basePosition), out state)) return false;
-            return (state.flags & 1) == 0 && state.enemies == 0;
+            // On replicas, absence of a known blocker is not proof that a dormant pad is safe.
+            return MapTeleportRoomOpen(room) && (!IsClient
+                || networkRooms.ContainsKey(NetworkRoomKey(room.area.basePosition)));
         }
     }
 }

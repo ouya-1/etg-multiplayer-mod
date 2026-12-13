@@ -59,24 +59,36 @@ namespace EtgMultiplayer
         private static PlayerVitals CopyRecoveryVitals(PlayerVitals source)
         {
             if (source == null) return null;
+            VitalsEquipmentWire.Page page = source.equipmentPage;
             return new PlayerVitals {
                 sequence = source.sequence, flags = source.flags, health = source.health,
                 maximum = source.maximum, armor = source.armor, damageTaken = source.damageTaken,
                 armorLost = source.armorLost, deaths = source.deaths, hitboxOffset = source.hitboxOffset,
-                hitboxSize = source.hitboxSize, equipText = source.equipText, curse = source.curse,
-                statusBits = source.statusBits, lastPacket = source.lastPacket };
+                hitboxSize = source.hitboxSize, equipText = source.equipText,
+                equipmentRevision = source.equipmentRevision, equipmentComplete = source.equipmentComplete,
+                equipmentPage = page == null ? null : new VitalsEquipmentWire.Page {
+                    revision = page.revision, length = page.length, index = page.index,
+                    text = page.text, width = page.width },
+                curse = source.curse, statusBits = source.statusBits, lastPacket = source.lastPacket };
         }
 
         private static bool RecoveryVitalsSame(PlayerVitals left, PlayerVitals right)
         {
             if (left == null || right == null) return ReferenceEquals(left, right);
+            VitalsEquipmentWire.Page leftPage = left.equipmentPage, rightPage = right.equipmentPage;
+            bool samePage = leftPage == null ? rightPage == null : rightPage != null
+                && leftPage.revision == rightPage.revision && leftPage.length == rightPage.length
+                && leftPage.index == rightPage.index && leftPage.text == rightPage.text
+                && leftPage.width == rightPage.width;
             return left.sequence == right.sequence && left.flags == right.flags
                 && left.health.Equals(right.health) && left.maximum.Equals(right.maximum)
                 && left.armor.Equals(right.armor) && left.damageTaken.Equals(right.damageTaken)
                 && left.armorLost.Equals(right.armorLost) && left.deaths == right.deaths
                 && left.hitboxOffset.Equals(right.hitboxOffset) && left.hitboxSize.Equals(right.hitboxSize)
-                && left.equipText == right.equipText && left.curse == right.curse
-                && left.statusBits == right.statusBits && left.lastPacket.Equals(right.lastPacket);
+                && left.equipText == right.equipText && left.equipmentRevision == right.equipmentRevision
+                && samePage && left.equipmentComplete == right.equipmentComplete
+                && left.curse == right.curse && left.statusBits == right.statusBits
+                && left.lastPacket.Equals(right.lastPacket);
         }
 
         private static RecoveryEscrowSnapshot CaptureRecoveryEscrow(PendingDrop drop)

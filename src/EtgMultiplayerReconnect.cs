@@ -10,6 +10,39 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct ReconnectBits
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint vuint;
+            [System.Runtime.InteropServices.FieldOffset(0)] public int vint;
+            [System.Runtime.InteropServices.FieldOffset(0)] public byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] public byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] public byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] public byte b3;
+
+            public void Copy4(byte[] buffer, int offset)
+            {
+                buffer[offset] = b0;
+                buffer[offset + 1] = b1;
+                buffer[offset + 2] = b2;
+                buffer[offset + 3] = b3;
+            }
+        }
+
+        private static void ReconnectWrite(byte[] buffer, int offset, uint value)
+        {
+            ReconnectBits bits = new ReconnectBits();
+            bits.vuint = value;
+            bits.Copy4(buffer, offset);
+        }
+
+        private static void ReconnectWrite(byte[] buffer, int offset, int value)
+        {
+            ReconnectBits bits = new ReconnectBits();
+            bits.vint = value;
+            bits.Copy4(buffer, offset);
+        }
+
         private const byte MsgRecoveryHandshake = 0x0D;
         // 124 字节的定长包：头 32 + 命中序号 32、投掷序号 36、vitals 核心记录 40..95、
         // 救援序号 96、子弹序号 100、外观序号 104。**vitals 区只放核心 56 字节**
@@ -1138,10 +1171,10 @@ namespace EtgMultiplayer
         private static byte[] BuildRecoveryHandshake(byte kind, byte slot, uint epoch, int floor, Guid process)
         {
             byte[] packet = new byte[RecoveryHandshakeSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            ReconnectWrite(packet, 0, Magic);
             packet[4] = MsgRecoveryHandshake; packet[5] = slot; packet[6] = kind; packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(epoch), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(floor), 0, packet, 12, 4);
+            ReconnectWrite(packet, 8, epoch);
+            ReconnectWrite(packet, 12, floor);
             Array.Copy(process.ToByteArray(), 0, packet, 16, 16);
             if (kind == 1)
                 Array.Copy(Guid.NewGuid().ToByteArray(), 0, packet, RecoveryHandshakeNonceOffset, 16);
@@ -1223,13 +1256,13 @@ namespace EtgMultiplayer
             Array.Copy(packet, RecoveryHandshakeNonceOffset, ack, RecoveryHandshakeNonceOffset, 16);
             HitHistory history;
             if (hitHistories.TryGetValue(peer, out history) && history.hasHighest)
-                Array.Copy(BitConverter.GetBytes(history.highest), 0, ack, 32, 4);
-            Array.Copy(BitConverter.GetBytes(Math.Max(1, peer.lastDropOperation + 1)), 0, ack, 36, 4);
+                ReconnectWrite(ack, 32, history.highest);
+            ReconnectWrite(ack, 36, Math.Max(1, peer.lastDropOperation + 1));
             uint rescue;
             if (rescueSequences.TryGetValue(peer.assignedSlot, out rescue))
-                Array.Copy(BitConverter.GetBytes(rescue), 0, ack, 96, 4);
-            Array.Copy(BitConverter.GetBytes(peer.highestPlayerShotId), 0, ack, 100, 4);
-            Array.Copy(BitConverter.GetBytes(peer.highestPlayerMeshId), 0, ack, 104, 4);
+                ReconnectWrite(ack, 96, rescue);
+            ReconnectWrite(ack, 100, peer.highestPlayerShotId);
+            ReconnectWrite(ack, 104, peer.highestPlayerMeshId);
             PlayerVitals vitals;
             if (playerVitals.TryGetValue(peer.assignedSlot, out vitals))
                 WriteVitalsCoreRecord(ack, RecoveryHandshakeVitalsOffset, peer.assignedSlot, vitals);

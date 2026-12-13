@@ -14,6 +14,43 @@ namespace EtgMultiplayer
     // 就是这两个 Build/Validate 函数，不需要真机）。
     public static class LordOfTheJammedRules
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public ushort UshortValue;
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint UintValue;
+            [System.Runtime.InteropServices.FieldOffset(0)] public float FloatValue;
+            [System.Runtime.InteropServices.FieldOffset(0)] public byte B0;
+            [System.Runtime.InteropServices.FieldOffset(1)] public byte B1;
+            [System.Runtime.InteropServices.FieldOffset(2)] public byte B2;
+            [System.Runtime.InteropServices.FieldOffset(3)] public byte B3;
+        }
+
+        private static void WriteNative(byte[] data, int offset, ushort value)
+        {
+            NativeBytes bits = new NativeBytes { UshortValue = value };
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+        }
+
+        private static void WriteNative(byte[] data, int offset, uint value)
+        {
+            NativeBytes bits = new NativeBytes { UintValue = value };
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+            data[offset + 2] = bits.B2;
+            data[offset + 3] = bits.B3;
+        }
+
+        private static void WriteNative(byte[] data, int offset, float value)
+        {
+            NativeBytes bits = new NativeBytes { FloatValue = value };
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+            data[offset + 2] = bits.B2;
+            data[offset + 3] = bits.B3;
+        }
+
         // 0x92/0x93 是**同版追加**（不动 `WireProtocol.Revision`，与 0x8C/0x8D 矿车、0x8E/0x8F
         // Magnificence、0x90/0x91 Jammed 同例）：旧端不认识这两个类型，`IsCompletePacket` 的
         // `default: return false` 与 `IsWorldPayload` 的白名单两处都会静默丢掉它们。
@@ -50,14 +87,14 @@ namespace EtgMultiplayer
         public static byte[] BuildPulsePacket(byte epoch, uint seq, int localCurse, int floor)
         {
             byte[] packet = new byte[PulseSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            WriteNative(packet, 0, WireProtocol.Magic);
             packet[4] = MsgPulse;
             packet[5] = epoch;
             packet[6] = localCurse <= 0 ? (byte)0 : (localCurse >= 255 ? (byte)255 : (byte)localCurse);
             packet[7] = WireProtocol.Revision;
-            Array.Copy(BitConverter.GetBytes(seq), 0, packet, 8, 4);
+            WriteNative(packet, 8, seq);
             ushort wireFloor = floor <= 0 ? (ushort)0 : (floor >= 65535 ? (ushort)65535 : (ushort)floor);
-            Array.Copy(BitConverter.GetBytes(wireFloor), 0, packet, 12, 2);
+            WriteNative(packet, 12, wireFloor);
             packet[14] = 0;
             packet[15] = 0;
             return packet;
@@ -67,20 +104,20 @@ namespace EtgMultiplayer
             int floor, uint decisions)
         {
             byte[] packet = new byte[StateSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            WriteNative(packet, 0, WireProtocol.Magic);
             packet[4] = MsgState;
             packet[5] = epoch;
             byte flags = FlagAuthoritative;
             if (present) flags |= FlagPresent;
             packet[6] = flags;
             packet[7] = WireProtocol.Revision;
-            Array.Copy(BitConverter.GetBytes(revision), 0, packet, 8, 4);
+            WriteNative(packet, 8, revision);
             ushort wireFloor = floor <= 0 ? (ushort)0 : (floor >= 65535 ? (ushort)65535 : (ushort)floor);
-            Array.Copy(BitConverter.GetBytes(wireFloor), 0, packet, 12, 2);
+            WriteNative(packet, 12, wireFloor);
             packet[14] = 0;
             packet[15] = 0;
-            Array.Copy(BitConverter.GetBytes(curseMean < 0f ? 0f : curseMean), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(decisions), 0, packet, 20, 4);
+            WriteNative(packet, 16, curseMean < 0f ? 0f : curseMean);
+            WriteNative(packet, 20, decisions);
             return packet;
         }
 

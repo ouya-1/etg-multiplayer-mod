@@ -15,6 +15,68 @@ namespace EtgMultiplayer
         {
             harmony.Patch(AccessTools.Method(typeof(KnifeShieldEffect), "HandleCollision"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "KnifeDamageTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(KnifeShieldEffect), "Initialize"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "KnifeShieldInitialized"));
+            harmony.Patch(AccessTools.Method(typeof(KnifeShieldEffect), "OnDestroy"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "KnifeShieldDestroyed"));
+            harmony.Patch(AccessTools.Method(typeof(KnifeShieldEffect), "DestroyKnife"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "KnifeBladeDestroyed"));
+        }
+
+        // The item releases a thrown shield, but the original array continues to be
+        // updated in place by tile hits, collisions, DestroyKnife and range expiry.
+        private sealed class OwnedKnifeShield
+        {
+            public KnifeShieldEffect effect;
+            public PlayerController owner;
+            public SpeculativeRigidbody[] blades;
+            public bool light;
+            public tk2dSpriteCollectionData collection;
+            public tk2dSpriteAnimationClip clip;
+        }
+
+        private readonly List<OwnedKnifeShield> knifeShields = new List<OwnedKnifeShield>();
+
+        private static void KnifeShieldInitialized(KnifeShieldEffect __instance, PlayerController __0,
+            GameObject __1, SpeculativeRigidbody[] ___m_knives, bool ___m_lightknife)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null || __0 == null
+                || !GameManager.HasInstance || GameManager.Instance.PrimaryPlayer != __0
+                || __1 == null || ___m_knives == null) return;
+            plugin.PruneKnifeShields(__instance);
+            tk2dBaseSprite sprite = __1.GetComponent<tk2dBaseSprite>();
+            tk2dSpriteAnimator animator = __1.GetComponent<tk2dSpriteAnimator>();
+            plugin.knifeShields.Add(new OwnedKnifeShield {
+                effect = __instance, owner = __0, blades = ___m_knives, light = ___m_lightknife,
+                collection = sprite != null ? sprite.Collection : null,
+                clip = animator != null ? animator.DefaultClip : null
+            });
+        }
+
+        private static void KnifeShieldDestroyed(KnifeShieldEffect __instance)
+        {
+            if (Instance != null) Instance.PruneKnifeShields(__instance);
+        }
+
+        private static void KnifeBladeDestroyed()
+        {
+            if (Instance != null) Instance.PruneKnifeShields(null);
+        }
+
+        private void PruneKnifeShields(KnifeShieldEffect removed)
+        {
+            for (int i = knifeShields.Count - 1; i >= 0; --i)
+            {
+                OwnedKnifeShield shield = knifeShields[i];
+                if (shield.effect != null && shield.effect != removed && shield.owner != null)
+                {
+                    int slot = 0;
+                    while (slot < shield.blades.Length && shield.blades[slot] == null) ++slot;
+                    if (slot < shield.blades.Length) continue;
+                }
+                knifeShields.RemoveAt(i);
+            }
         }
 
         public static IEnumerable<CodeInstruction> KnifeDamageTranspiler(IEnumerable<CodeInstruction> original)

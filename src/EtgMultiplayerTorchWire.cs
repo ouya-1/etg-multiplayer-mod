@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -18,22 +19,42 @@ namespace EtgMultiplayer
         internal const int Size = 40;
         internal const int BeamHitFlag = 1 << 30;
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct WireWord
+        {
+            [FieldOffset(0)] public int Int;
+            [FieldOffset(0)] public uint UInt;
+            [FieldOffset(0)] public float Float;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         internal static byte[] Build(TorchEvent value, byte revision)
         {
             byte[] packet = new byte[Size];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            new WireWord { UInt = unchecked((uint)WireProtocol.Magic) }.Write(packet, 0);
             packet[4] = 0x7D;
             packet[5] = value.Slot;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(value.Id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(value.Revision), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(value.X), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(value.Y), 0, packet, 20, 4);
+            new WireWord { Int = value.Id }.Write(packet, 8);
+            new WireWord { UInt = value.Revision }.Write(packet, 12);
+            new WireWord { Float = value.X }.Write(packet, 16);
+            new WireWord { Float = value.Y }.Write(packet, 20);
             packet[24] = value.Request ? HitRequest : value.Lit ? Lit : Doused;
             packet[25] = EnvironmentKind;
-            Array.Copy(BitConverter.GetBytes(value.DamageTypes), 0, packet, 26, 4);
-            Array.Copy(BitConverter.GetBytes(value.VelocityX), 0, packet, 30, 4);
-            Array.Copy(BitConverter.GetBytes(value.VelocityY), 0, packet, 34, 4);
+            new WireWord { Int = value.DamageTypes }.Write(packet, 26);
+            new WireWord { Float = value.VelocityX }.Write(packet, 30);
+            new WireWord { Float = value.VelocityY }.Write(packet, 34);
             return packet;
         }
 

@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
@@ -208,6 +209,26 @@ namespace EtgMultiplayer
         internal const int Header = 40;
         internal const int MaxKeyBytes = CompatCustomChestVisualCatalog.MaxKeyBytes;
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct CustomChestBytes
+        {
+            [FieldOffset(0)] internal uint U;
+            [FieldOffset(0)] internal int I;
+            [FieldOffset(0)] internal float F;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            internal void Write4(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         internal static byte[] Build(int chestId, uint revision, float x, float y, bool isOpen,
             string key, byte protocolRevision)
         {
@@ -215,15 +236,15 @@ namespace EtgMultiplayer
                 || !CompatCustomChestVisualCatalog.IsValidKey(key)) return null;
             int keyLen = key.Length;
             byte[] packet = new byte[Header + keyLen];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            new CustomChestBytes { U = WireProtocol.Magic }.Write4(packet, 0);
             packet[4] = 0x7D;
             packet[5] = 0;
             packet[6] = 0;
             packet[7] = protocolRevision;
-            Array.Copy(BitConverter.GetBytes(chestId), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(revision), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(y), 0, packet, 20, 4);
+            new CustomChestBytes { I = chestId }.Write4(packet, 8);
+            new CustomChestBytes { U = revision }.Write4(packet, 12);
+            new CustomChestBytes { F = x }.Write4(packet, 16);
+            new CustomChestBytes { F = y }.Write4(packet, 20);
             packet[24] = StatusVisual;
             packet[25] = EnvironmentKind;
             packet[26] = (byte)keyLen;

@@ -555,6 +555,13 @@ namespace EtgMultiplayer
             if (ready) clientRatBossRoomAppliedSequence = clientRatBossRoomReceivedSequence;
         }
 
+        private bool CanFocusRatMech(RoomHandler room)
+        {
+            return activeZoomLeases == ZoomLeaseRatMech && room == clientMechRoom && !clientMechDestroyedApplied
+                && (clientRatBossRoomFlags & RatBossRoomWire.FlagMechCameraActive) != 0
+                && (clientRatBossRoomFlags & RatBossRoomWire.FlagMechDestroyed) == 0;
+        }
+
         private bool ShouldHoldClientMechCamera()
         {
             if (!IsClient || !sessionStarted || applicationQuitting || !EnvironmentSceneReady()) return false;
@@ -597,6 +604,7 @@ namespace EtgMultiplayer
         {
             if (!clientMechCameraApplied) return;
             clientMechCameraApplied = false;
+            clientBossFocus.Clear();
             if (applicationQuitting) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             bool canRestore = gm != null && !gm.IsLoadingLevel && gm.MainCameraController != null && !clientBossIntro

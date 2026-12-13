@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
@@ -262,19 +263,38 @@ namespace EtgMultiplayer
             }
         }
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct GenAuthorityPacketBytes
+        {
+            [FieldOffset(0)] internal uint U;
+            [FieldOffset(0)] internal int I;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            internal void Write4(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         private byte[] BuildGenAuthorityPacket(int offset)
         {
             int count = Math.Min(GenAuthorityChunkBytes, hostGenAuthorityBytes.Length - offset);
             byte[] packet = new byte[GenAuthorityHeaderSize + count];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new GenAuthorityPacketBytes { U = Magic }.Write4(packet, 0);
             packet[4] = MsgGenAuthority;
             packet[5] = 0;
             packet[6] = 0;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(hostGenAuthorityFloor), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(hostGenAuthorityEpoch), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(hostGenAuthorityBytes.Length), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(offset), 0, packet, 20, 4);
+            new GenAuthorityPacketBytes { I = hostGenAuthorityFloor }.Write4(packet, 8);
+            new GenAuthorityPacketBytes { U = hostGenAuthorityEpoch }.Write4(packet, 12);
+            new GenAuthorityPacketBytes { I = hostGenAuthorityBytes.Length }.Write4(packet, 16);
+            new GenAuthorityPacketBytes { I = offset }.Write4(packet, 20);
             Array.Copy(hostGenAuthorityDigest, 0, packet, 24, 32);
             Array.Copy(hostGenAuthorityBytes, offset, packet, GenAuthorityHeaderSize, count);
             return packet;

@@ -34,16 +34,8 @@ namespace EtgMultiplayer
 
         // Only the known 52-byte producers call this. The high count bit is an envelope-only
         // encoding tag. First record is absolute, followed by a 13-bit mask and packed columns.
-        internal const int MinPackRecords = 4;
-        internal static byte[] PackRecords(byte[] full, int header)
-        {
-            int mask;
-            int length = GetPackedRecordsLength(full, header, out mask);
-            if (length == 0) return full;
-            byte[] packed = new byte[length];
-            PackRecordsInto(full, header, mask, packed);
-            return packed;
-        }
+        // Producers own the scratch storage: size first, then PackRecordsInto before sending.
+        internal const int MinPackRecords = 2;
 
         internal static int GetPackedRecordsLength(byte[] full, int header, out int mask)
         {
@@ -60,7 +52,8 @@ namespace EtgMultiplayer
                     if (BitConverter.ToInt32(full, at) != value)
                     { mask |= 1 << column; stride += 4; break; }
             }
-            return stride == 52 ? 0 : header + 52 + 2 + (count - 1) * stride;
+            int packedLength = header + 52 + 2 + (count - 1) * stride;
+            return packedLength < fullLength ? packedLength : 0;
         }
 
         internal static void PackRecordsInto(byte[] full, int header, int mask, byte[] packed, int packedLength = 0)

@@ -542,7 +542,11 @@ namespace EtgMultiplayer
                         statToBoost = modifier.statToBoost, modifyType = modifier.modifyType, amount = modifier.amount,
                         isMeatBunBuff = modifier.isMeatBunBuff });
                 player.CharacterUsesRandomGuns = (inventory.flags & 2) != 0;
-                player.IsTemporaryEeveeForUnlock = (inventory.flags & 32) != 0;
+                // The native setter binds _EeveeTex immediately, so restore its input first.
+                bool temporaryEevee = (inventory.flags & 32) != 0;
+                if (temporaryEevee && player.portalEeveeTex == null)
+                    player.portalEeveeTex = ResolvePlayerCosmicTexture();
+                player.IsTemporaryEeveeForUnlock = temporaryEevee;
                 ChallengeManager.ChallengeModeType = (ChallengeModeType)inventory.challenge;
                 for (int i = 0; i < inventory.passives.Count; i++)
                     if (!MountRecoveryItem(createdPassives[i], inventory.passives[i], player)) createdPassives[i] = null;

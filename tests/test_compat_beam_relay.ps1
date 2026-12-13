@@ -100,6 +100,7 @@ if (-not $isBaseline) {
 
 $members = @(
     Get-Members 'EtgMultiplayerIdentity.cs' @('pickupWireMap')
+    if (-not $isBaseline) { Get-Members 'EtgMultiplayerCoopPastDuel.cs' @('coopPastDuelActive') }
     Get-Members 'EtgMultiplayerWeapons.cs' ($(if ($isBaseline) { @('NoRemoteGun','ToWireGunId','FromWireGunId','ResolveWireGun','PhaseFire','PhaseCharge','PhaseSlash','PhaseThrownOut','RemoteSecondarySample','RemoteWeaponDescriptor') } else { @('NoRemoteGun','ToWireGunId','FromWireGunId','ResolveWireGun','PhaseIdle','PhaseFire','PhaseCharge','PhaseSlash','PhaseThrownOut','RemoteSecondarySample','RemoteWeaponDescriptor','ShadowShotBit','ShadowShotPulse','primaryShot') }))
     Get-Members 'EtgMultiplayerShadowPlayer.cs' @(
         'ShadowPlayerGunsEnabled','shadowPlayerSet','shadowProjectiles','shadowBeams',

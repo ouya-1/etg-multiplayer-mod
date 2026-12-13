@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -65,41 +66,62 @@ namespace EtgMultiplayer
         public const int Size = 80;
         public const int AcknowledgementSize = 12;
 
+        // Overlay bytes in native memory order, matching BitConverter on either endian.
+        [StructLayout(LayoutKind.Explicit)]
+        private struct Word
+        {
+            [FieldOffset(0)] public uint Unsigned;
+            [FieldOffset(0)] public int Signed;
+            [FieldOffset(0)] public float Single;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         public static byte[] BuildAcknowledgement(uint sequence, byte revision)
         {
             byte[] packet = new byte[AcknowledgementSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            new Word { Unsigned = WireProtocol.Magic }.Write(packet, 0);
             packet[4] = Message;
             packet[5] = (byte)DrillRoomOperation.Acknowledgement;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
+            new Word { Unsigned = sequence }.Write(packet, 8);
             return packet;
         }
 
         public static byte[] Build(DrillRoomEvent value, byte revision)
         {
             byte[] packet = new byte[Size];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            new Word { Unsigned = WireProtocol.Magic }.Write(packet, 0);
             packet[4] = Message;
             packet[5] = (byte)value.Operation;
             packet[6] = (byte)value.ChestFlags;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(value.Sequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(value.SourceX), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(value.SourceY), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(value.TargetX), 0, packet, 20, 4);
-            Array.Copy(BitConverter.GetBytes(value.TargetY), 0, packet, 24, 4);
-            Array.Copy(BitConverter.GetBytes(value.Width), 0, packet, 28, 4);
-            Array.Copy(BitConverter.GetBytes(value.Height), 0, packet, 32, 4);
-            Array.Copy(BitConverter.GetBytes(value.ChestId), 0, packet, 36, 4);
-            Array.Copy(BitConverter.GetBytes(value.ChestX), 0, packet, 40, 4);
-            Array.Copy(BitConverter.GetBytes(value.ChestY), 0, packet, 44, 4);
-            Array.Copy(BitConverter.GetBytes(value.ChestZ), 0, packet, 48, 4);
+            new Word { Unsigned = value.Sequence }.Write(packet, 8);
+            new Word { Signed = value.SourceX }.Write(packet, 12);
+            new Word { Signed = value.SourceY }.Write(packet, 16);
+            new Word { Signed = value.TargetX }.Write(packet, 20);
+            new Word { Signed = value.TargetY }.Write(packet, 24);
+            new Word { Signed = value.Width }.Write(packet, 28);
+            new Word { Signed = value.Height }.Write(packet, 32);
+            new Word { Signed = value.ChestId }.Write(packet, 36);
+            new Word { Single = value.ChestX }.Write(packet, 40);
+            new Word { Single = value.ChestY }.Write(packet, 44);
+            new Word { Single = value.ChestZ }.Write(packet, 48);
             packet[52] = value.Slot;
             packet[53] = (byte)value.ParticipantState;
             Array.Copy(value.Participant.ToByteArray(), 0, packet, 56, 16);
-            Array.Copy(BitConverter.GetBytes(value.PlayerX), 0, packet, 72, 4);
-            Array.Copy(BitConverter.GetBytes(value.PlayerY), 0, packet, 76, 4);
+            new Word { Single = value.PlayerX }.Write(packet, 72);
+            new Word { Single = value.PlayerY }.Write(packet, 76);
             return packet;
         }
 

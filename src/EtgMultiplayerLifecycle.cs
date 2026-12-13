@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Net;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.InteropServices;
 using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
@@ -1412,9 +1413,9 @@ namespace EtgMultiplayer
             localRescueTarget = target;
             int death = target >= 0 ? GetCoopLife(target).deaths : 0;
             byte[] pulse = BuildPacket(MsgRescuePulse, mySlot, Vector3.zero);
-            Array.Copy(BitConverter.GetBytes(++localRescueSequence), 0, pulse, 8, 4);
+            LifecycleWord.Write(pulse, 8, ++localRescueSequence);
             pulse[12] = target >= 0 ? (byte)target : (byte)255;
-            Array.Copy(BitConverter.GetBytes(death), 0, pulse, 16, 4);
+            LifecycleWord.Write(pulse, 16, death);
             if (IsClient) SendWorldPacket(pulse, manualPeer);
             else AcceptRescuePulse(0, pulse);
         }
@@ -1458,18 +1459,44 @@ namespace EtgMultiplayer
         private void CancelRescueChannel(int rescuer, byte reason)
         {
             RescueChannel channel;
-            if (rescueChannels.TryGetValue(rescuer, out channel) && channel.progress > 0f)
+            if (!rescueChannels.TryGetValue(rescuer, out channel)) return;
+            rescueChannels.Remove(rescuer);
+            PublishRescueCancellation(rescuer, channel, reason);
+        }
+
+        private struct RescueCancellation
+        {
+            public int rescuer;
+            public RescueChannel channel;
+            public byte reason;
+        }
+
+        private readonly List<RescueCancellation> rescueCancellations = new List<RescueCancellation>();
+
+        private void PublishRescueCancellation(int rescuer, RescueChannel channel, byte reason)
+        {
+            CoopLife target = GetCoopLife(channel.target);
+            if (channel.progress <= 0f && target.phase != LifePhaseReviving) return;
+            if (!target.downed || !LifeIsDown(target.phase) || target.deaths != channel.death) return;
+            // A withdrawal can also arrive between ticks. Keep the best surviving channel visible.
+            target.progress = 0f;
+            target.rescuer = -1;
+            foreach (KeyValuePair<int, RescueChannel> pair in rescueChannels)
             {
-                CoopLife target = GetCoopLife(channel.target);
-                if (target.downed && LifeIsDown(target.phase) && target.deaths == channel.death)
+                RescueChannel other = pair.Value;
+                if (other.target != channel.target || other.death != channel.death) continue;
+                if (target.rescuer < 0 || other.progress > target.progress
+                    || (other.progress == target.progress && pair.Key < target.rescuer))
                 {
-                    SetLifePhase(target, LifePhaseCancelled, reason);
-                    coopLifeSendTimer = 0f;
-                    LogBoth("Rescue CANCELLED target=" + channel.target + " death=" + channel.death
-                        + " rescuer=" + rescuer + " reason=" + reason);
+                    target.progress = other.progress;
+                    target.rescuer = pair.Key;
                 }
             }
-            rescueChannels.Remove(rescuer);
+            if (target.rescuer >= 0 || target.phase == LifePhaseCancelled) return;
+            SetLifePhase(target, LifePhaseCancelled, reason);
+            coopLifeSendTimer = 0f;
+            LogBoth("Rescue CANCELLED target=" + channel.target + " death=" + channel.death
+                + " rescuer=" + rescuer + " reason=" + reason);
         }
 
         // **按状态判的全灭放行**（用户 2026-09-18："四人全部倒地时，应该结束游戏"）。
@@ -1523,55 +1550,75 @@ namespace EtgMultiplayer
         {
             foreach (CoopLife life in coopLives.Values) { life.progress = 0f; life.rescuer = -1; }
             if (rescueChannels.Count == 0) return;
-            foreach (KeyValuePair<int, RescueChannel> pair in new List<KeyValuePair<int, RescueChannel>>(rescueChannels))
+            // Validate the entire tick before publishing any phase. Slot order also breaks ties
+            // between cancellation reasons without copying the dictionary on every frame.
+            rescueCancellations.Clear();
+            for (int rescuer = 0; rescuer <= MaxPeers; rescuer++)
             {
-                RescueChannel channel = pair.Value;
+                RescueChannel channel;
+                if (!rescueChannels.TryGetValue(rescuer, out channel)) continue;
                 CoopLife target = GetCoopLife(channel.target);
                 Vector2 here;
                 Vector2 there = Vector2.zero;
-                bool placed = TryCoopPosition(pair.Key, out here) && TryCoopAnchor(channel.target, out there);
+                bool placed = TryCoopPosition(rescuer, out here) && TryCoopAnchor(channel.target, out there);
                 bool valid = !settlementPending && !settlementFinalized && !GameManager.Instance.IsPaused
-                    && target.downed && channel.death == target.deaths && !IsCoopDown(pair.Key)
+                    && target.downed && channel.death == target.deaths && !IsCoopDown(rescuer)
                     && Time.unscaledTime - channel.lastPulse <= RescuePulseTimeout
                     && placed && RescueInRange(here, there, RescueRadius)
                     && (here - channel.anchor).sqrMagnitude <= 0.25f * 0.25f
-                    && GetRunStats(pair.Key).damageTaken == channel.damageAtStart;
-                if (!valid)
+                    && GetRunStats(rescuer).damageTaken == channel.damageAtStart;
+                if (valid) continue;
+                rescueChannels.Remove(rescuer);
+                if (channel.progress <= 0f && target.phase != LifePhaseReviving) continue;
+                bool lost = !placed || IsCoopDown(rescuer)
+                    || Time.unscaledTime - channel.lastPulse > RescuePulseTimeout;
+                byte reason = lost ? LifeReasonRescuerLost
+                    : GetRunStats(rescuer).damageTaken != channel.damageAtStart
+                        ? LifeReasonRescuerDamaged : LifeReasonRescuerMoved;
+                rescueCancellations.Add(new RescueCancellation { rescuer = rescuer, channel = channel, reason = reason });
+            }
+
+            // Advance survivors independently. Only the best channel can commit a given death.
+            float step = Mathf.Min(Mathf.Max(0f, dt), 0.1f);
+            for (int rescuer = 0; rescuer <= MaxPeers; rescuer++)
+            {
+                RescueChannel channel;
+                if (!rescueChannels.TryGetValue(rescuer, out channel)) continue;
+                CoopLife target = GetCoopLife(channel.target);
+                channel.progress += step;
+                if (target.rescuer < 0 || channel.progress > target.progress
+                    || (channel.progress == target.progress && rescuer < target.rescuer))
                 {
-                    // R10.1: an interrupted rescue is a real transition, not a silent reset.  The
-                    // ends are told why the channel died (moved / damaged / lost), and the phase
-                    // becomes Cancelled while the player is still down, so a cancelled rescue can be
-                    // told apart from one that never started.
-                    bool lost = !placed || IsCoopDown(pair.Key)
-                        || Time.unscaledTime - channel.lastPulse > RescuePulseTimeout;
-                    byte reason = lost ? LifeReasonRescuerLost
-                        : GetRunStats(pair.Key).damageTaken != channel.damageAtStart
-                            ? LifeReasonRescuerDamaged : LifeReasonRescuerMoved;
-                    CancelRescueChannel(pair.Key, reason);
-                    continue;
-                }
-                channel.progress += Mathf.Min(Mathf.Max(0f, dt), 0.1f);
-                if (channel.progress >= RescueDuration)
-                {
-                    CommitCoopRevival(channel.target, channel.death, pair.Key, hostFloorCounter);
-                    rescueChannels.Remove(pair.Key);
-                }
-                else
-                {
-                    // Several rescuers may hold a channel on the same target; the progress is the
-                    // best of them, never their sum, so two rescuers cannot stack into a fast rescue.
-                    if (channel.progress > target.progress)
-                    {
-                        target.progress = channel.progress;
-                        target.rescuer = pair.Key;
-                    }
-                    if (target.phase != LifePhaseReviving && LifeIsDown(target.phase))
-                    {
-                        SetLifePhase(target, LifePhaseReviving, LifeReasonProgress);
-                        coopLifeSendTimer = 0f;
-                    }
+                    target.progress = channel.progress;
+                    target.rescuer = rescuer;
                 }
             }
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                CoopLife target;
+                if (!coopLives.TryGetValue(slot, out target) || target.rescuer < 0) continue;
+                if (target.progress >= RescueDuration)
+                {
+                    int death = target.deaths;
+                    if (!CommitCoopRevival(slot, death, target.rescuer, hostFloorCounter)) continue;
+                    for (int rescuer = 0; rescuer <= MaxPeers; rescuer++)
+                    {
+                        RescueChannel channel;
+                        if (rescueChannels.TryGetValue(rescuer, out channel)
+                            && channel.target == slot && channel.death == death) rescueChannels.Remove(rescuer);
+                    }
+                }
+                else if (target.phase != LifePhaseReviving && LifeIsDown(target.phase))
+                {
+                    SetLifePhase(target, LifePhaseReviving, LifeReasonProgress);
+                    coopLifeSendTimer = 0f;
+                }
+            }
+
+            // A revived target or a death with any surviving channel cannot be cancelled.
+            foreach (RescueCancellation cancelled in rescueCancellations)
+                PublishRescueCancellation(cancelled.rescuer, cancelled.channel, cancelled.reason);
+            rescueCancellations.Clear();
         }
 
         private bool CommitCoopRevival(int slot, int death, int rescuer, int floor,
@@ -1602,17 +1649,61 @@ namespace EtgMultiplayer
             return true;
         }
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct LifecycleWord
+        {
+            [FieldOffset(0)] public int Signed;
+            [FieldOffset(0)] public uint Unsigned;
+            [FieldOffset(0)] public float Single;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+
+            private void CopyTo(byte[] buffer, int offset)
+            {
+                if (buffer == null) throw new ArgumentNullException("destinationArray");
+                if (offset < 0) throw new ArgumentOutOfRangeException("destinationIndex");
+                if (offset > buffer.Length - 4) throw new ArgumentException("Destination array is too short.");
+                buffer[offset] = B0;
+                buffer[offset + 1] = B1;
+                buffer[offset + 2] = B2;
+                buffer[offset + 3] = B3;
+            }
+
+            public static void Write(byte[] buffer, int offset, int value)
+            {
+                LifecycleWord word = new LifecycleWord();
+                word.Signed = value;
+                word.CopyTo(buffer, offset);
+            }
+
+            public static void Write(byte[] buffer, int offset, uint value)
+            {
+                LifecycleWord word = new LifecycleWord();
+                word.Unsigned = value;
+                word.CopyTo(buffer, offset);
+            }
+
+            public static void Write(byte[] buffer, int offset, float value)
+            {
+                LifecycleWord word = new LifecycleWord();
+                word.Single = value;
+                word.CopyTo(buffer, offset);
+            }
+        }
+
         private byte[] BuildCoopLifePacket()
         {
             UpdateCoopChestMode();
             byte[] packet = new byte[16 + 4 * CoopLifeRecordSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            LifecycleWord.Write(packet, 0, Magic);
             packet[4] = MsgCoopLife;
             packet[5] = coopChestMode ? (byte)1 : (byte)0;
             packet[6] = 4;
             packet[7] = settlementFinalized ? (byte)2 : settlementPending ? (byte)1 : (byte)0;
-            Array.Copy(BitConverter.GetBytes(++coopLifeRevision), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(hostFloorCounter), 0, packet, 12, 4);
+            LifecycleWord.Write(packet, 8, ++coopLifeRevision);
+            LifecycleWord.Write(packet, 12, hostFloorCounter);
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 CoopLife life = GetCoopLife(slot);
@@ -1634,27 +1725,31 @@ namespace EtgMultiplayer
                 packet[offset + 1] = life.phase;
                 packet[offset + 2] = life.rescuer < 0 ? (byte)255 : (byte)life.rescuer;
                 packet[offset + 3] = life.reason;
-                Array.Copy(BitConverter.GetBytes(life.deaths), 0, packet, offset + 4, 4);
-                Array.Copy(BitConverter.GetBytes(life.revivedDeaths), 0, packet, offset + 8, 4);
-                Array.Copy(BitConverter.GetBytes(life.episodeTicks), 0, packet, offset + 12, 4);
+                LifecycleWord.Write(packet, offset + 4, life.deaths);
+                LifecycleWord.Write(packet, offset + 8, life.revivedDeaths);
+                LifecycleWord.Write(packet, offset + 12, life.episodeTicks);
                 Array.Copy(life.identity.ToByteArray(), 0, packet, offset + 16, 16);
-                Array.Copy(BitConverter.GetBytes(life.lifeRevision), 0, packet, offset + 32, 4);
-                Array.Copy(BitConverter.GetBytes(life.reviveFloor), 0, packet, offset + 36, 4);
-                Array.Copy(BitConverter.GetBytes(life.anchor.x), 0, packet, offset + 40, 4);
-                Array.Copy(BitConverter.GetBytes(life.anchor.y), 0, packet, offset + 44, 4);
+                LifecycleWord.Write(packet, offset + 32, life.lifeRevision);
+                LifecycleWord.Write(packet, offset + 36, life.reviveFloor);
+                LifecycleWord.Write(packet, offset + 40, life.anchor.x);
+                LifecycleWord.Write(packet, offset + 44, life.anchor.y);
                 packet[offset + 48] = life.profile;
                 packet[offset + 49] = life.downed ? (byte)1 : (byte)0;
                 packet[offset + 50] = life.phase == LifePhaseAlive ? (byte)0 : (byte)1;
                 packet[offset + 51] = (byte)life.revival;
-                Array.Copy(BitConverter.GetBytes(life.progress), 0, packet, offset + 52, 4);
-                Array.Copy(BitConverter.GetBytes(life.ghostSpeed), 0, packet, offset + 56, 4);
+                LifecycleWord.Write(packet, offset + 52, life.progress);
+                LifecycleWord.Write(packet, offset + 56, life.ghostSpeed);
             }
             return packet;
         }
 
         private void BroadcastCoopLife()
         {
-            if (hosting && !IsClient && sessionStarted) BroadcastRunPacket(BuildCoopLifePacket());
+            if (hosting && !IsClient && sessionStarted)
+            {
+                BroadcastRunPacket(BuildCoopLifePacket());
+                coopLifeSendTimer = 0.1f;
+            }
         }
 
         private void HandleCoopLife(byte[] packet)

@@ -101,7 +101,7 @@ namespace EtgMultiplayer
                     valid = PlayerStatsWire.ValidateRange(data, offset, length, opcode, ProtocolRevision);
                     return true;
                 case MsgProjectileSnapshot:
-                    valid = length >= 12 && count <= 24 && length >= 12 + count * ProjectileRecordSize;
+                    valid = ShotRecordLayout.IsCompleteProjectileAt(data, offset, length);
                     return true;
                 case MsgPlayerShots:
                 case MsgPlayerShotEnds:

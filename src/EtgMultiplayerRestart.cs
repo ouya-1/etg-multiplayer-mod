@@ -6,6 +6,28 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct RestartBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint bits;
+            [System.Runtime.InteropServices.FieldOffset(0)] public byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] public byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] public byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] public byte b3;
+        }
+
+        private static void RestartWrite32(byte[] packet, int offset, uint value)
+        {
+            if (packet == null) throw new ArgumentNullException("destinationArray");
+            if (offset > packet.Length - 4) throw new ArgumentException();
+            RestartBytes bytes = default(RestartBytes);
+            bytes.bits = value;
+            packet[offset] = bytes.b0;
+            packet[offset + 1] = bytes.b1;
+            packet[offset + 2] = bytes.b2;
+            packet[offset + 3] = bytes.b3;
+        }
+
         // A coordinated restart returns the whole party to the Breach (the
         // multiplayer lobby foyer) instead of dumping everyone straight into
         // a new first floor: the run is torn down, the network session stays
@@ -61,7 +83,7 @@ namespace EtgMultiplayer
                 LogBoth("Host requested a coordinated return to the foyer.");
                 byte[] packet = BuildPacket(MsgRestartFoyer, 0, Vector3.zero);
                 if (NormalLichParadoxReached)
-                    Array.Copy(BitConverter.GetBytes(sessionEpoch), 0, packet, 8, 4);
+                    RestartWrite32(packet, 8, sessionEpoch);
                 // A per-restart sequence lets clients discard the redundant
                 // retransmits below instead of replaying the reload.
                 packet[6] = ++foyerRestartSequence;

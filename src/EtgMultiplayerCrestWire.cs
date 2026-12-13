@@ -11,6 +11,26 @@ namespace EtgMultiplayer
 
     public static class CrestDoorWire
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct CrestWireBits
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint U;
+            [System.Runtime.InteropServices.FieldOffset(0)] public float F;
+            [System.Runtime.InteropServices.FieldOffset(0)] public int I;
+            [System.Runtime.InteropServices.FieldOffset(0)] private byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] private byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] private byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] private byte b3;
+
+            public void Write4(byte[] data, int at)
+            {
+                data[at] = b0;
+                data[at + 1] = b1;
+                data[at + 2] = b2;
+                data[at + 3] = b3;
+            }
+        }
+
         public const byte EnvironmentKind = 11;
         public const int Size = 40;
         // Client -> host only.  [24] is the request status and [26] is the
@@ -22,13 +42,13 @@ namespace EtgMultiplayer
         public static byte[] Build(uint magic, byte revision, CrestDoorEvent value)
         {
             byte[] packet = new byte[Size];
-            Array.Copy(BitConverter.GetBytes(magic), packet, 4);
+            new CrestWireBits { U = magic }.Write4(packet, 0);
             packet[4] = 0x7D;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(value.Id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(value.Sequence), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(value.X), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(value.Y), 0, packet, 20, 4);
+            new CrestWireBits { I = value.Id }.Write4(packet, 8);
+            new CrestWireBits { U = value.Sequence }.Write4(packet, 12);
+            new CrestWireBits { F = value.X }.Write4(packet, 16);
+            new CrestWireBits { F = value.Y }.Write4(packet, 20);
             packet[24] = 5;
             packet[25] = EnvironmentKind;
             packet[26] = 1;
@@ -60,14 +80,14 @@ namespace EtgMultiplayer
             int id, uint txn, float x, float y)
         {
             byte[] packet = new byte[Size];
-            Array.Copy(BitConverter.GetBytes(magic), packet, 4);
+            new CrestWireBits { U = magic }.Write4(packet, 0);
             packet[4] = 0x7D;
             packet[5] = slot;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(txn), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(x), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(y), 0, packet, 20, 4);
+            new CrestWireBits { I = id }.Write4(packet, 8);
+            new CrestWireBits { U = txn }.Write4(packet, 12);
+            new CrestWireBits { F = x }.Write4(packet, 16);
+            new CrestWireBits { F = y }.Write4(packet, 20);
             packet[24] = RequestStatus;
             packet[25] = EnvironmentKind;
             packet[26] = slot;

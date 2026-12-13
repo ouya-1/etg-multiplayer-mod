@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -51,6 +52,33 @@ namespace EtgMultiplayer
     // 查不到别人的协同。其余位保留 0（读侧掩码，不因脏位整包拒绝）。
     internal static class ChestCarryWire
     {
+        // Overlapping fields expose native byte order, including float payload bits.
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [FieldOffset(0)] public uint U32;
+            [FieldOffset(0)] public int I32;
+            [FieldOffset(0)] public float F32;
+            [FieldOffset(0)] public ushort U16;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write16(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+            }
+
+            public void Write32(byte[] packet, int offset)
+            {
+                Write16(packet, offset);
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         public const byte MsgChestCarry = 0x9B;
         public const byte MsgChestCarryAck = 0x9C;
         public const byte MsgChestCarryRemove = 0x9D;
@@ -296,12 +324,12 @@ namespace EtgMultiplayer
         {
             if (records == null || records.Count < 1 || records.Count > CarryMaxCount) return null;
             byte[] packet = new byte[CarryHeaderSize + CarryRecordSize * records.Count];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            new NativeBytes { U32 = unchecked((uint)WireProtocol.Magic) }.Write32(packet, 0);
             packet[4] = MsgChestCarry;
             packet[SlotOffset] = slot;
             packet[CarryCountOffset] = (byte)records.Count;
             packet[RevisionOffset] = WireProtocol.Revision;
-            Array.Copy(BitConverter.GetBytes(token), 0, packet, TokenOffset, 4);
+            new NativeBytes { U32 = token }.Write32(packet, TokenOffset);
             for (int i = 0; i < records.Count; i++)
             {
                 Record record = records[i];
@@ -309,10 +337,10 @@ namespace EtgMultiplayer
                 packet[at + RecordQualityOffset] = unchecked((byte)record.quality);
                 packet[at + RecordFlagsOffset] = (byte)(record.flags & FlagMask);
                 packet[at + RecordPadOffset] = (byte)(record.pad & PadMask);
-                Array.Copy(BitConverter.GetBytes(record.x), 0, packet, at + RecordXYOffset, 4);
-                Array.Copy(BitConverter.GetBytes(record.y), 0, packet, at + RecordXYOffset + 4, 4);
-                Array.Copy(BitConverter.GetBytes(record.sourceId), 0, packet, at + RecordSourceIdOffset, 4);
-                Array.Copy(BitConverter.GetBytes(record.sourceFloor), 0, packet, at + RecordSourceFloorOffset, 4);
+                new NativeBytes { F32 = record.x }.Write32(packet, at + RecordXYOffset);
+                new NativeBytes { F32 = record.y }.Write32(packet, at + RecordXYOffset + 4);
+                new NativeBytes { I32 = record.sourceId }.Write32(packet, at + RecordSourceIdOffset);
+                new NativeBytes { I32 = record.sourceFloor }.Write32(packet, at + RecordSourceFloorOffset);
             }
             return packet;
         }
@@ -377,10 +405,10 @@ namespace EtgMultiplayer
         {
             int count = records == null ? 0 : records.Count;
             byte[] packet = new byte[AckSize + AckRecordSize * count];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            new NativeBytes { U32 = unchecked((uint)WireProtocol.Magic) }.Write32(packet, 0);
             packet[4] = MsgChestCarryAck;
             packet[RevisionOffset] = WireProtocol.Revision;
-            Array.Copy(BitConverter.GetBytes(token), 0, packet, TokenOffset, 4);
+            new NativeBytes { U32 = token }.Write32(packet, TokenOffset);
             packet[AckStatusOffset] = status;
             packet[AckReasonOffset] = reason;
             packet[CarryCountOffset] = (byte)count;
@@ -451,24 +479,24 @@ namespace EtgMultiplayer
         {
             if (entries == null || entries.Count < 1 || entries.Count > RemoveMaxCount) return null;
             byte[] packet = new byte[RemoveHeaderSize + RemoveRecordSize * entries.Count];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            new NativeBytes { U32 = unchecked((uint)WireProtocol.Magic) }.Write32(packet, 0);
             packet[4] = MsgChestCarryRemove;
             packet[SlotOffset] = ownerSlot;
             packet[RemoveCountOffset] = (byte)entries.Count;
             packet[RevisionOffset] = WireProtocol.Revision;
-            Array.Copy(BitConverter.GetBytes(token), 0, packet, TokenOffset, 4);
+            new NativeBytes { U32 = token }.Write32(packet, TokenOffset);
             for (int i = 0; i < entries.Count; i++)
             {
                 RemoveRecord entry = entries[i];
                 int at = RemoveRecordOffset + RemoveRecordSize * i;
-                Array.Copy(BitConverter.GetBytes(entry.ordinal), 0, packet, at + RemoveRecordOrdinalOffset, 2);
-                Array.Copy(BitConverter.GetBytes(entry.x), 0, packet, at + RemoveRecordXYOffset, 4);
-                Array.Copy(BitConverter.GetBytes(entry.y), 0, packet, at + RemoveRecordXYOffset + 4, 4);
+                new NativeBytes { U16 = entry.ordinal }.Write16(packet, at + RemoveRecordOrdinalOffset);
+                new NativeBytes { F32 = entry.x }.Write32(packet, at + RemoveRecordXYOffset);
+                new NativeBytes { F32 = entry.y }.Write32(packet, at + RemoveRecordXYOffset + 4);
                 packet[at + RemoveRecordQualityOffset] = unchecked((byte)entry.quality);
                 packet[at + RemoveRecordFlagsOffset] = (byte)(entry.flags & FlagMask);
                 packet[at + RemoveRecordPadOffset] = (byte)(entry.pad & PadMask);
                 packet[at + RemoveRecordReservedOffset] = 0;
-                Array.Copy(BitConverter.GetBytes(entry.floor), 0, packet, at + RemoveRecordFloorOffset, 4);
+                new NativeBytes { I32 = entry.floor }.Write32(packet, at + RemoveRecordFloorOffset);
             }
             return packet;
         }

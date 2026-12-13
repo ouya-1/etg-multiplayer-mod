@@ -69,7 +69,36 @@ namespace EtgMultiplayer
         private object scope;
         private Material baseline, unclamped, originalFrameMaterial;
         private tk2dBaseSprite sprite;
-        private bool restoreMode, replaced;
+        private bool restoreMode;
+
+        // A late view must never borrow a flash copy: Release destroys it. A renderer
+        // already switched by tk2d or the phantom pass owns its new material instead.
+        internal static Material BaselineForCopy(Renderer renderer, out bool temporaryOverride)
+        {
+            temporaryOverride = false;
+            Material current = renderer.sharedMaterial;
+            ScopedPresentationTint tint = renderer.GetComponent<ScopedPresentationTint>();
+            if (tint == null || tint.owner != renderer || tint.unclamped == null || current != tint.unclamped)
+                return current;
+            temporaryOverride = tint.restoreMode;
+            if (temporaryOverride && tint.originalFrameMaterial == tint.baseline && tint.sprite != null)
+            {
+                tk2dSpriteDefinition frame = tint.sprite.CurrentSprite;
+                if (frame != null && frame.materialInst != null) return frame.materialInst;
+            }
+            return tint.baseline;
+        }
+
+        internal static Material BaselineForCopy(Renderer renderer)
+        {
+            bool temporaryOverride;
+            return BaselineForCopy(renderer, out temporaryOverride);
+        }
+
+        internal bool IsCurrent(object key)
+        {
+            return ReferenceEquals(scope, key) && owner != null && OwnsMaterial();
+        }
 
         private static class SpriteMaterialRefresh
         {
@@ -87,11 +116,11 @@ namespace EtgMultiplayer
             tint.Release();
             tint.owner = renderer;
             tint.scope = scope;
+            tint.sprite = flashSprite;
             tint.baseline = renderer.sharedMaterial;
             renderer.GetPropertyBlock(tint.previousColors);
             if (flashSprite != null && tint.baseline.IsKeywordEnabled("BRIGHTNESS_CLAMP_ON"))
             {
-                tint.sprite = flashSprite;
                 tint.restoreMode = !flashSprite.usesOverrideMaterial;
                 tk2dSpriteDefinition definition = flashSprite.CurrentSprite;
                 tint.originalFrameMaterial = definition != null ? definition.materialInst : null;
@@ -107,14 +136,9 @@ namespace EtgMultiplayer
         internal void Paint(object key, Color color)
         {
             if (!ReferenceEquals(scope, key) || owner == null) return;
-            if (!OwnsMaterial())
-            {
-                if (unclamped != null) UnityEngine.Object.Destroy(unclamped);
-                unclamped = null;
-                baseline = owner.sharedMaterial;
-                replaced = true;
-                if (baseline == null || !baseline.HasProperty("_OverrideColor")) { Release(); return; }
-            }
+            // A child can be repainted before its next registration pass. Rebind
+            // through Begin so a new clamped material gets its own temporary copy.
+            if (!OwnsMaterial() && Begin(owner, key, sprite) == null) { Release(); return; }
             owner.GetPropertyBlock(colors);
             colors.SetColor("_OverrideColor", color);
             owner.SetPropertyBlock(colors);
@@ -159,8 +183,6 @@ namespace EtgMultiplayer
             sprite = null;
             restoreMode = false;
             previousColors.Clear();
-            if (replaced) result = null;
-            replaced = false;
             if (refreshSprite != null) SpriteMaterialRefresh.Update(refreshSprite);
             return result;
         }
@@ -763,8 +785,17 @@ namespace EtgMultiplayer
         {
             if (sprite == null || sprite.renderer == null) return false;
             Renderer renderer = sprite.renderer;
-            foreach (EnemyFlashSurface existing in flash.surfaces)
-                if (existing.renderer == renderer) return false;
+            for (int i = 0; i < flash.surfaces.Count; i++)
+            {
+                EnemyFlashSurface existing = flash.surfaces[i];
+                if (existing.renderer != renderer) continue;
+                if (existing.tint != null && existing.tint.IsCurrent(flash)) return false;
+                // The renderer survived a material swap. Retire only the old lease;
+                // Release never writes its baseline over an external replacement.
+                if (existing.tint != null) existing.tint.End(flash);
+                flash.surfaces.RemoveAt(i);
+                break;
+            }
             ScopedPresentationTint tint = ScopedPresentationTint.Begin(renderer, flash, outline ? null : sprite);
             if (tint == null) return false;
             Color source = outline ? renderer.sharedMaterial.GetColor("_OverrideColor") : actor.CurrentOverrideColor;

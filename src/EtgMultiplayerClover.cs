@@ -1,10 +1,29 @@
 using System;
+using System.Runtime.InteropServices;
 using HarmonyLib;
 
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct CloverNative32
+        {
+            [FieldOffset(0)] public uint Value;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void CopyTo(byte[] target, int offset)
+            {
+                target[offset] = b0;
+                target[offset + 1] = b1;
+                target[offset + 2] = b2;
+                target[offset + 3] = b3;
+            }
+        }
+
         private const byte MsgCloverReport = 0x5C;
         private const byte CloverHoldingFlag = 1;
         private const byte ChestFriendshipHoldingFlag = 2;
@@ -49,12 +68,12 @@ namespace EtgMultiplayer
                 }
             if (++cloverReportSequence == 0) cloverReportSequence++;
             byte[] packet = new byte[12];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new CloverNative32 { Value = Magic }.CopyTo(packet, 0);
             packet[4] = MsgCloverReport;
             packet[5] = mySlot;
             packet[6] = held;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(cloverReportSequence), 0, packet, 8, 4);
+            new CloverNative32 { Value = cloverReportSequence }.CopyTo(packet, 8);
             SendWorldPacket(packet, manualPeer);
             cloverReportTimer = 0.5f;
         }

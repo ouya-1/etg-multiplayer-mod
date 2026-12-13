@@ -252,9 +252,8 @@ namespace EtgMultiplayer
                     }
                     if (TransportReady && PeerSendable(target))
                     {
-                        byte[] packet = WrapPoseForOrigin(pending.packet,
-                            (ushort)(IsClient ? myFloor : hostFloorCounter), pending.binding);
-                        SendResult result = TrySendTo(packet, target);
+                        SendResult result = SendWrappedPoseForOrigin(pending.packet,
+                            (ushort)(IsClient ? myFloor : hostFloorCounter), pending.binding, target);
                         if (result == SendResult.Sent || result == SendResult.BufferConsumed)
                         {
                             playerBurnBurstSent++;

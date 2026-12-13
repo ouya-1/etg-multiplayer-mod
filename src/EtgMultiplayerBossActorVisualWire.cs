@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -18,20 +19,46 @@ namespace EtgMultiplayer
         public const byte FaceOut = 2;
         public const int Size = 24;
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [FieldOffset(0)] public float F32;
+            [FieldOffset(0)] public uint U32;
+            [FieldOffset(0)] public ushort U16;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write2(byte[] data, int offset)
+            {
+                data[offset] = b0;
+                data[offset + 1] = b1;
+            }
+
+            public void Write4(byte[] data, int offset)
+            {
+                data[offset] = b0;
+                data[offset + 1] = b1;
+                data[offset + 2] = b2;
+                data[offset + 3] = b3;
+            }
+        }
+
         public static byte[] Build(byte kind, bool active, ushort id, uint sequence, byte revision,
             byte facePhase = FaceNone, float faceElapsed = 0f, float faceClipTime = 0f)
         {
             byte[] data = new byte[Size];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, data, 0, 4);
+            new NativeBytes { U32 = WireProtocol.Magic }.Write4(data, 0);
             data[4] = Message;
             data[5] = kind;
             data[6] = active ? Active : (byte)0;
             data[7] = revision;
-            Array.Copy(BitConverter.GetBytes(id), 0, data, 8, 2);
-            Array.Copy(BitConverter.GetBytes(sequence), 0, data, 10, 4);
+            new NativeBytes { U16 = id }.Write2(data, 8);
+            new NativeBytes { U32 = sequence }.Write4(data, 10);
             data[14] = facePhase;
-            Array.Copy(BitConverter.GetBytes(faceElapsed), 0, data, 16, 4);
-            Array.Copy(BitConverter.GetBytes(faceClipTime), 0, data, 20, 4);
+            new NativeBytes { F32 = faceElapsed }.Write4(data, 16);
+            new NativeBytes { F32 = faceClipTime }.Write4(data, 20);
             return data;
         }
 

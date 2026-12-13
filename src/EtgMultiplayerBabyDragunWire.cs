@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -49,9 +50,9 @@ namespace EtgMultiplayer
             byte[] packet = new byte[BirthSize];
             WriteHeader(packet, KindBirth, (byte)segmentCount, revision, sequence, instanceKey, companionKey,
                 ownerSlot);
-            BitConverter.GetBytes(itemId).CopyTo(packet, BirthItemOffset);
-            BitConverter.GetBytes(roomX).CopyTo(packet, BirthRoomXOffset);
-            BitConverter.GetBytes(roomY).CopyTo(packet, BirthRoomYOffset);
+            new PartBytes { Word = unchecked((uint)(itemId)) }.Put32(packet, BirthItemOffset);
+            new PartBytes { Word = unchecked((uint)(roomX)) }.Put32(packet, BirthRoomXOffset);
+            new PartBytes { Word = unchecked((uint)(roomY)) }.Put32(packet, BirthRoomYOffset);
             return packet;
         }
 
@@ -62,6 +63,32 @@ namespace EtgMultiplayer
             byte[] packet = new byte[HeaderSize];
             WriteHeader(packet, KindTerminal, 0, revision, sequence, instanceKey, companionKey, ownerSlot);
             return packet;
+        }
+
+        // Match BitConverter's native byte order without an array per field.
+        [StructLayout(LayoutKind.Explicit)]
+        private struct PartBytes
+        {
+            [FieldOffset(0)] public uint Word;
+            [FieldOffset(0)] public ushort Sprite;
+            [FieldOffset(0)] public float Single;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Put16(byte[] packet, int at)
+            {
+                packet[at] = b0;
+                packet[at + 1] = b1;
+            }
+
+            public void Put32(byte[] packet, int at)
+            {
+                Put16(packet, at);
+                packet[at + 2] = b2;
+                packet[at + 3] = b3;
+            }
         }
 
         public static byte[] BuildPose(uint sequence, uint instanceKey, uint companionKey,
@@ -77,14 +104,14 @@ namespace EtgMultiplayer
                 int at = HeaderSize + partIndex * PartSize;
                 packet[at + PartIndexOffset] = part.Index;
                 packet[at + PartFlagsOffset] = part.Flags;
-                BitConverter.GetBytes(part.SpriteId).CopyTo(packet, at + PartSpriteOffset);
-                BitConverter.GetBytes(part.X).CopyTo(packet, at + PartXOffset);
-                BitConverter.GetBytes(part.Y).CopyTo(packet, at + PartYOffset);
-                BitConverter.GetBytes(part.Z).CopyTo(packet, at + PartZOffset);
-                BitConverter.GetBytes(part.Angle).CopyTo(packet, at + PartAngleOffset);
-                BitConverter.GetBytes(part.ScaleX).CopyTo(packet, at + PartScaleXOffset);
-                BitConverter.GetBytes(part.ScaleY).CopyTo(packet, at + PartScaleYOffset);
-                BitConverter.GetBytes(part.HeightOffGround).CopyTo(packet, at + PartHeightOffset);
+                new PartBytes { Sprite = part.SpriteId }.Put16(packet, at + PartSpriteOffset);
+                new PartBytes { Single = part.X }.Put32(packet, at + PartXOffset);
+                new PartBytes { Single = part.Y }.Put32(packet, at + PartYOffset);
+                new PartBytes { Single = part.Z }.Put32(packet, at + PartZOffset);
+                new PartBytes { Single = part.Angle }.Put32(packet, at + PartAngleOffset);
+                new PartBytes { Single = part.ScaleX }.Put32(packet, at + PartScaleXOffset);
+                new PartBytes { Single = part.ScaleY }.Put32(packet, at + PartScaleYOffset);
+                new PartBytes { Single = part.HeightOffGround }.Put32(packet, at + PartHeightOffset);
             }
             return packet;
         }
@@ -92,14 +119,14 @@ namespace EtgMultiplayer
         private static void WriteHeader(byte[] packet, byte kind, byte count, byte revision, uint sequence,
             uint instanceKey, uint companionKey, byte ownerSlot)
         {
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            new PartBytes { Word = unchecked((uint)(WireProtocol.Magic)) }.Put32(packet, 0);
             packet[4] = kind == KindPose ? MsgBabyDragunPose : Message;
             packet[5] = kind;
             packet[6] = count;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(instanceKey), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(companionKey), 0, packet, 16, 4);
+            new PartBytes { Word = sequence }.Put32(packet, 8);
+            new PartBytes { Word = instanceKey }.Put32(packet, 12);
+            new PartBytes { Word = companionKey }.Put32(packet, 16);
             packet[20] = ownerSlot;
         }
 

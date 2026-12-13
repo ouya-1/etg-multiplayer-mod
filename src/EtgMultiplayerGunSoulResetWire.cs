@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -37,45 +38,73 @@ namespace EtgMultiplayer
             public readonly List<Step> steps = new List<Step>();
         }
 
+        // Overlay each scalar at byte zero to preserve the host's native byte order.
+        [StructLayout(LayoutKind.Explicit)]
+        private struct Native
+        {
+            [FieldOffset(0)] public short I16;
+            [FieldOffset(0)] public ushort U16;
+            [FieldOffset(0)] public int I32;
+            [FieldOffset(0)] public uint U32;
+            [FieldOffset(0)] public float F32;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write16(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+            }
+
+            public void Write32(byte[] packet, int offset)
+            {
+                Write16(packet, offset);
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         internal static byte[] Encode(Frame frame, byte revision)
         {
             byte[] packet = new byte[HeaderSize + frame.steps.Count * StepSize];
-            Array.Copy(BitConverter.GetBytes(0x4D475445), packet, 4);
+            new Native { I32 = 0x4D475445 }.Write32(packet, 0);
             packet[4] = Message;
             packet[5] = frame.phase;
             packet[6] = frame.selected;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(frame.sequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(frame.targetX), 0, packet, 12, 2);
-            Array.Copy(BitConverter.GetBytes(frame.targetY), 0, packet, 14, 2);
-            Array.Copy(BitConverter.GetBytes(frame.cellX), 0, packet, 16, 2);
-            Array.Copy(BitConverter.GetBytes(frame.cellY), 0, packet, 18, 2);
-            Array.Copy(BitConverter.GetBytes(frame.part), 0, packet, 20, 2);
-            Array.Copy(BitConverter.GetBytes(frame.parts), 0, packet, 22, 2);
-            Array.Copy(BitConverter.GetBytes((ushort)frame.steps.Count), 0, packet, 24, 2);
+            new Native { U32 = frame.sequence }.Write32(packet, 8);
+            new Native { I16 = frame.targetX }.Write16(packet, 12);
+            new Native { I16 = frame.targetY }.Write16(packet, 14);
+            new Native { I16 = frame.cellX }.Write16(packet, 16);
+            new Native { I16 = frame.cellY }.Write16(packet, 18);
+            new Native { U16 = frame.part }.Write16(packet, 20);
+            new Native { U16 = frame.parts }.Write16(packet, 22);
+            new Native { U16 = (ushort)frame.steps.Count }.Write16(packet, 24);
             packet[26] = frame.members;
             packet[27] = frame.mode;
-            Array.Copy(BitConverter.GetBytes(frame.history), 0, packet, 28, 4);
+            new Native { U32 = frame.history }.Write32(packet, 28);
             Array.Copy(frame.participant.ToByteArray(), 0, packet, 32, 16);
-            Array.Copy(BitConverter.GetBytes(frame.deaths), 0, packet, 48, 4);
-            Array.Copy(BitConverter.GetBytes(frame.topologyCut), 0, packet, 52, 4);
+            new Native { I32 = frame.deaths }.Write32(packet, 48);
+            new Native { U32 = frame.topologyCut }.Write32(packet, 52);
             for (int index = 0; index < frame.steps.Count; index++)
             {
                 Step step = frame.steps[index];
                 int offset = HeaderSize + index * StepSize;
-                Array.Copy(BitConverter.GetBytes(step.x), 0, packet, offset, 2);
-                Array.Copy(BitConverter.GetBytes(step.y), 0, packet, offset + 2, 2);
+                new Native { I16 = step.x }.Write16(packet, offset);
+                new Native { I16 = step.y }.Write16(packet, offset + 2);
                 packet[offset + 4] = step.kind;
                 packet[offset + 5] = step.kind == 1 ? (byte)((step.reset ? 1 : 0) | (step.rewarded ? 2 : 0)) : step.spawnKind;
-                Array.Copy(BitConverter.GetBytes(step.layer), 0, packet, offset + 6, 2);
-                Array.Copy(BitConverter.GetBytes(step.objectIndex), 0, packet, offset + 8, 2);
-                Array.Copy(BitConverter.GetBytes(step.variant), 0, packet, offset + 10, 2);
-                Array.Copy(BitConverter.GetBytes(step.locationX), 0, packet, offset + 12, 2);
-                Array.Copy(BitConverter.GetBytes(step.locationY), 0, packet, offset + 14, 2);
-                Array.Copy(BitConverter.GetBytes(step.positionX), 0, packet, offset + 16, 4);
-                Array.Copy(BitConverter.GetBytes(step.positionY), 0, packet, offset + 20, 4);
-                Array.Copy(BitConverter.GetBytes(step.positionZ), 0, packet, offset + 24, 4);
-                Array.Copy(BitConverter.GetBytes(step.objectId), 0, packet, offset + 28, 4);
+                new Native { I16 = step.layer }.Write16(packet, offset + 6);
+                new Native { U16 = step.objectIndex }.Write16(packet, offset + 8);
+                new Native { I16 = step.variant }.Write16(packet, offset + 10);
+                new Native { I16 = step.locationX }.Write16(packet, offset + 12);
+                new Native { I16 = step.locationY }.Write16(packet, offset + 14);
+                new Native { F32 = step.positionX }.Write32(packet, offset + 16);
+                new Native { F32 = step.positionY }.Write32(packet, offset + 20);
+                new Native { F32 = step.positionZ }.Write32(packet, offset + 24);
+                new Native { U32 = step.objectId }.Write32(packet, offset + 28);
             }
             return packet;
         }

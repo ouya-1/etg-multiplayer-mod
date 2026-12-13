@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -24,32 +25,61 @@ namespace EtgMultiplayer
 
     internal static class NpcDoctorWire
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [FieldOffset(0)] internal uint Sequence;
+            [FieldOffset(0)] internal int Sprite;
+            [FieldOffset(0)] internal float Value;
+            [FieldOffset(0)] internal ushort Idle;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            internal void Write2(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+            }
+
+            internal void Write4(byte[] packet, int offset)
+            {
+                Write2(packet, offset);
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         internal const byte Message = 0x6B;
         internal const int Header = 24, VisualSize = 29, Size = Header + 5 * VisualSize;
 
         internal static byte[] Write(NpcDoctorFrame frame, byte revision, bool replay = false)
         {
             byte[] packet = new byte[Size];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            NativeBytes bytes = new NativeBytes();
+            bytes.Sequence = unchecked((uint)WireProtocol.Magic); bytes.Write4(packet, 0);
             packet[4] = Message; packet[5] = frame.Slot;
             packet[6] = (byte)((byte)frame.Phase | (replay ? 4 : 0)); packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(frame.Sequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(frame.X), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(frame.Y), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(frame.GreetIdle), 0, packet, 20, 2);
-            Array.Copy(BitConverter.GetBytes(frame.SmashIdle), 0, packet, 22, 2);
+            bytes.Sequence = frame.Sequence; bytes.Write4(packet, 8);
+            bytes.Value = frame.X; bytes.Write4(packet, 12);
+            bytes.Value = frame.Y; bytes.Write4(packet, 16);
+            bytes.Idle = frame.GreetIdle; bytes.Write2(packet, 20);
+            bytes.Idle = frame.SmashIdle; bytes.Write2(packet, 22);
             for (int index = 0; index < frame.Visuals.Length; index++)
             {
                 NpcDoctorVisual visual = frame.Visuals[index];
                 int offset = Header + index * VisualSize;
-                Array.Copy(BitConverter.GetBytes(visual.Sprite), 0, packet, offset, 4);
+                // Match Array.Copy's destination check for excess visuals.
+                if (offset > packet.Length - 4) throw new ArgumentException("Destination array was not long enough.", "destinationArray");
+                bytes.Sprite = visual.Sprite; bytes.Write4(packet, offset);
                 packet[offset + 4] = visual.Flags;
-                Array.Copy(BitConverter.GetBytes(visual.X), 0, packet, offset + 5, 4);
-                Array.Copy(BitConverter.GetBytes(visual.Y), 0, packet, offset + 9, 4);
-                Array.Copy(BitConverter.GetBytes(visual.Z), 0, packet, offset + 13, 4);
-                Array.Copy(BitConverter.GetBytes(visual.Height), 0, packet, offset + 17, 4);
-                Array.Copy(BitConverter.GetBytes(visual.ScaleX), 0, packet, offset + 21, 4);
-                Array.Copy(BitConverter.GetBytes(visual.ScaleY), 0, packet, offset + 25, 4);
+                bytes.Value = visual.X; bytes.Write4(packet, offset + 5);
+                bytes.Value = visual.Y; bytes.Write4(packet, offset + 9);
+                bytes.Value = visual.Z; bytes.Write4(packet, offset + 13);
+                bytes.Value = visual.Height; bytes.Write4(packet, offset + 17);
+                bytes.Value = visual.ScaleX; bytes.Write4(packet, offset + 21);
+                bytes.Value = visual.ScaleY; bytes.Write4(packet, offset + 25);
             }
             return packet;
         }

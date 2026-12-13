@@ -250,7 +250,7 @@ namespace EtgMultiplayer
                     swappedActor.sprite.depthUsesTrimmedBounds = true;
                 swappedActor.IsTransmogrified = true;
                 existing.replica = swapped.GetComponent<NetworkEnemyReplica>();
-                existing.actor = swappedActor;
+                RebindEnemyActor(existing, swappedActor);
                 existing.guid = newGuid;
                 existing.bodyHeight = swappedActor.sprite != null ? swappedActor.sprite.HeightOffGround : 0f;
                 ConfigureEnemyHitCollider(existing);
@@ -296,7 +296,7 @@ namespace EtgMultiplayer
             st.prev = st.net = position;
             st.createdAt = Time.unscaledTime;
             st.visible = true;
-            enemyStates[newEntityId] = st;
+            BindEnemyState(newEntityId, st);
             missingEnemyIds.Remove(newEntityId);
             ApplyPendingEnemyStatus(newEntityId, st.actor);
             ApplyPendingEnemyHealth(newEntityId, st.actor);
@@ -321,7 +321,7 @@ namespace EtgMultiplayer
             bool hadState = enemyStates.TryGetValue(oldId, out st);
             string spawnGuid = hadState && st != null ? st.guid : null;
             byte[] deferred;
-            if (string.IsNullOrEmpty(spawnGuid) && pendingEnemySpawns.TryGetValue(oldId, out deferred))
+            if (string.IsNullOrEmpty(spawnGuid) && (enemyDefinitionsById.TryGetValue(oldId, out deferred) || pendingEnemySpawns.TryGetValue(oldId, out deferred)))
                 spawnGuid = EnemyGuidFromSpawnPacket(deferred);
             RememberDeadEnemyGuid(oldId, spawnGuid);
             pendingEnemySpawns.Remove(oldId);

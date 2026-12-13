@@ -637,7 +637,7 @@ namespace EtgMultiplayer
                     drop.pickup.transform.position, participantId, mySlot);
                 if (request == null) return;
                 nextDropId++;
-                Array.Copy(BitConverter.GetBytes((ushort)drop.floor), 0, request, 5, 2);
+                PickupWireBytes.Write(request, 5, (ushort)drop.floor);
                 pending.packet = WrapRunPacket(request);
                 pendingDrops[id] = pending;
                 DetachPickupInteraction(drop.pickup);
@@ -702,6 +702,53 @@ namespace EtgMultiplayer
             }
         }
 
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct PickupWireBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] private int number;
+            [System.Runtime.InteropServices.FieldOffset(0)] private float coordinate;
+            [System.Runtime.InteropServices.FieldOffset(0)] private ushort small;
+            [System.Runtime.InteropServices.FieldOffset(0)] private byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] private byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] private byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] private byte b3;
+
+            private void CopyTo(byte[] packet, int offset, int size)
+            {
+                if (packet == null) throw new ArgumentNullException("packet");
+                if (offset < 0) throw new ArgumentOutOfRangeException("offset");
+                if (offset > packet.Length - size) throw new ArgumentException("Packet too short");
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                if (size == 4)
+                {
+                    packet[offset + 2] = b2;
+                    packet[offset + 3] = b3;
+                }
+            }
+
+            public static void Write(byte[] packet, int offset, int value)
+            {
+                PickupWireBytes bytes = new PickupWireBytes();
+                bytes.number = value;
+                bytes.CopyTo(packet, offset, 4);
+            }
+
+            public static void Write(byte[] packet, int offset, float value)
+            {
+                PickupWireBytes bytes = new PickupWireBytes();
+                bytes.coordinate = value;
+                bytes.CopyTo(packet, offset, 4);
+            }
+
+            public static void Write(byte[] packet, int offset, ushort value)
+            {
+                PickupWireBytes bytes = new PickupWireBytes();
+                bytes.small = value;
+                bytes.CopyTo(packet, offset, 2);
+            }
+        }
+
         private static byte[] BuildPickupMessage(byte type, int id, PickupState state, Vector2 position,
             Guid winner, byte slot)
         {
@@ -712,13 +759,13 @@ namespace EtgMultiplayer
             int length = encoded.Length + (external ? sizeof(ulong) : 0);
             if (length > MaxPickupStateBytes) return null;
             byte[] packet = new byte[PickupHeaderSize + length];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            PickupWireBytes.Write(packet, 0, unchecked((int)Magic));
             packet[4] = type;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes((ushort)length), 0, packet, 20, 2);
+            PickupWireBytes.Write(packet, 8, id);
+            PickupWireBytes.Write(packet, 12, position.x);
+            PickupWireBytes.Write(packet, 16, position.y);
+            PickupWireBytes.Write(packet, 20, (ushort)length);
             packet[22] = slot;
             Array.Copy(winner.ToByteArray(), 0, packet, 24, 16);
             Array.Copy(encoded, 0, packet, PickupHeaderSize, encoded.Length);
@@ -764,7 +811,7 @@ namespace EtgMultiplayer
         private static byte[] BuildPickupControl(byte type, int id)
         {
             byte[] packet = BuildPacket(type, 0, Vector3.zero);
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
+            PickupWireBytes.Write(packet, 8, id);
             return packet;
         }
 
@@ -880,8 +927,8 @@ namespace EtgMultiplayer
             if (entry.pickup is NPCCellKeyItem)
             {
                 Vector2 position = entry.pickup.transform.position;
-                Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 12, 4);
-                Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 16, 4);
+                PickupWireBytes.Write(packet, 12, position.x);
+                PickupWireBytes.Write(packet, 16, position.y);
             }
             SendWorldPacket(packet, manualPeer);
         }
@@ -1729,7 +1776,7 @@ namespace EtgMultiplayer
         private void SendPickupDropReceipt(int operation, int netId, PeerHandle source)
         {
             byte[] receipt = BuildPickupControl(MsgPickupDropAck, operation);
-            Array.Copy(BitConverter.GetBytes(netId), 0, receipt, 12, 4);
+            PickupWireBytes.Write(receipt, 12, netId);
             SendRunPacket(receipt, source);
         }
 
@@ -1809,7 +1856,7 @@ namespace EtgMultiplayer
         {
             if (netId <= 0 || operation <= 0) return;
             byte[] packet = BuildPickupControl(MsgPickupRetract, netId);
-            Array.Copy(BitConverter.GetBytes(operation), 0, packet, 12, 4);
+            PickupWireBytes.Write(packet, 12, operation);
             dropRetractsSent++;
             SendRunPacket(packet, manualPeer);
         }

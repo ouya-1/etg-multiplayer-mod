@@ -5,6 +5,23 @@ namespace EtgMultiplayer
     // Display-only snapshot. The caller must authenticate the floor envelope first.
     public static class RoomLightingWire
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct RoomLightingWireBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint U;
+            [System.Runtime.InteropServices.FieldOffset(0)] public int I;
+            [System.Runtime.InteropServices.FieldOffset(0)] private byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] private byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] private byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] private byte b3;
+
+            public void Write(byte[] target, int offset)
+            {
+                target[offset] = b0; target[offset + 1] = b1;
+                target[offset + 2] = b2; target[offset + 3] = b3;
+            }
+        }
+
         public const byte Message = 0xB8;
         public const int Size = 52;
         public const byte Active = 1, Dark = 2, PlayerLight = 4;
@@ -42,11 +59,11 @@ namespace EtgMultiplayer
         {
             if (values == null || values.Length != 8) return null;
             byte[] data = new byte[Size];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), data, 4);
+            new RoomLightingWireBytes { U = WireProtocol.Magic }.Write(data, 0);
             data[4] = Message; data[5] = flags; data[7] = revision;
-            Array.Copy(BitConverter.GetBytes(sequence), 0, data, 8, 4);
-            Array.Copy(BitConverter.GetBytes(roomX), 0, data, 12, 4);
-            Array.Copy(BitConverter.GetBytes(roomY), 0, data, 16, 4);
+            new RoomLightingWireBytes { U = sequence }.Write(data, 8);
+            new RoomLightingWireBytes { I = roomX }.Write(data, 12);
+            new RoomLightingWireBytes { I = roomY }.Write(data, 16);
             Buffer.BlockCopy(values, 0, data, 20, values.Length * sizeof(float));
             return Valid(data, revision) ? data : null;
         }

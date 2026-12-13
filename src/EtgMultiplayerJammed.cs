@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
@@ -14,6 +15,31 @@ namespace EtgMultiplayer
     // `WireProtocol`/`GoopWire` 的既有做法同一个理由：**被测试的字节就是发布的字节**）。
     public static class JammedRules
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct WireBits
+        {
+            [FieldOffset(0)] public uint UInt32;
+            [FieldOffset(0)] public ushort UInt16;
+            [FieldOffset(0)] public float Single;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+        }
+        private static void Write32(byte[] data, int offset, WireBits bits)
+        {
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+            data[offset + 2] = bits.B2;
+            data[offset + 3] = bits.B3;
+        }
+        private static void Write16(byte[] data, int offset, ushort value)
+        {
+            WireBits bits = new WireBits { UInt16 = value };
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+        }
+
         public const byte MsgAssign = 0x90;      // host -> all（楼层作用域）
         public const byte MsgState = 0x91;       // host -> all（楼层作用域）
 
@@ -88,7 +114,7 @@ namespace EtgMultiplayer
             float healthBefore, float healthAfter)
         {
             byte[] packet = new byte[AssignSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            Write32(packet, 0, new WireBits { UInt32 = WireProtocol.Magic });
             packet[4] = MsgAssign;
             packet[5] = epoch;
             byte flags = 0;
@@ -97,13 +123,13 @@ namespace EtgMultiplayer
             if (forced) flags |= FlagForced;
             packet[6] = flags;
             packet[7] = WireProtocol.Revision;
-            Array.Copy(BitConverter.GetBytes((ushort)id), 0, packet, 8, 2);
-            Array.Copy(BitConverter.GetBytes(revision), 0, packet, 10, 4);
-            Array.Copy(BitConverter.GetBytes(floor), 0, packet, 14, 2);
-            Array.Copy(BitConverter.GetBytes(curseMean), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(roll), 0, packet, 20, 4);
-            Array.Copy(BitConverter.GetBytes(healthAfter), 0, packet, 24, 4);
-            Array.Copy(BitConverter.GetBytes(healthBefore), 0, packet, 28, 4);
+            Write16(packet, 8, (ushort)id);
+            Write32(packet, 10, new WireBits { UInt32 = revision });
+            Write16(packet, 14, floor);
+            Write32(packet, 16, new WireBits { Single = curseMean });
+            Write32(packet, 20, new WireBits { Single = roll });
+            Write32(packet, 24, new WireBits { Single = healthAfter });
+            Write32(packet, 28, new WireBits { Single = healthBefore });
             return packet;
         }
 
@@ -111,12 +137,12 @@ namespace EtgMultiplayer
             System.Collections.Generic.IList<byte> flagsList, int chunk, int chunkCount, int start, int count)
         {
             byte[] packet = new byte[StateHeader + count * StateRecordSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            Write32(packet, 0, new WireBits { UInt32 = WireProtocol.Magic });
             packet[4] = MsgState;
             packet[5] = epoch;
             packet[6] = (byte)count;
             packet[7] = WireProtocol.Revision;
-            Array.Copy(BitConverter.GetBytes(revision), 0, packet, 8, 4);
+            Write32(packet, 8, new WireBits { UInt32 = revision });
             packet[12] = (byte)chunk;
             packet[13] = (byte)chunkCount;
             for (int i = 0; i < count; i++)
@@ -124,7 +150,7 @@ namespace EtgMultiplayer
                 byte flags = FlagJammed;
                 if (flagsList != null && start + i < flagsList.Count) flags = flagsList[start + i];
                 int offset = StateHeader + i * StateRecordSize;
-                Array.Copy(BitConverter.GetBytes((ushort)ids[start + i]), 0, packet, offset, 2);
+                Write16(packet, offset, (ushort)ids[start + i]);
                 packet[offset + 2] = flags;
                 packet[offset + 3] = 0;
             }

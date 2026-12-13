@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -9,6 +10,24 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct BossFlagProgressBytes
+        {
+            [FieldOffset(0)] public uint Word;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Put32(byte[] packet, int at)
+            {
+                packet[at] = b0;
+                packet[at + 1] = b1;
+                packet[at + 2] = b2;
+                packet[at + 3] = b3;
+            }
+        }
+
         private const byte MsgBossFlagProgress = 0xE9;
         private const byte MsgBossFlagProgressAck = 0xEA;
         private const byte NormalLichParadoxProgress = 11;
@@ -282,13 +301,13 @@ namespace EtgMultiplayer
                 Peer peer = connection.Value;
                 if (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout || !PeerSendable(connection.Key)) continue;
                 byte[] packet = new byte[20];
-                Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+                new BossFlagProgressBytes { Word = unchecked((uint)(Magic)) }.Put32(packet, 0);
                 packet[4] = MsgBossFlagProgress;
                 packet[5] = kind;
                 packet[7] = ProtocolRevision;
-                Array.Copy(BitConverter.GetBytes(eventId), 0, packet, 8, 4);
-                Array.Copy(BitConverter.GetBytes(peer.originBinding), 0, packet, 12, 4);
-                Array.Copy(BitConverter.GetBytes(flag), 0, packet, 16, 4);
+                new BossFlagProgressBytes { Word = eventId }.Put32(packet, 8);
+                new BossFlagProgressBytes { Word = peer.originBinding }.Put32(packet, 12);
+                new BossFlagProgressBytes { Word = unchecked((uint)(flag)) }.Put32(packet, 16);
                 recipients.Add(connection.Key, new BossFlagProgressRecipient {
                     binding = peer.originBinding,
                     packet = packet,
@@ -325,13 +344,13 @@ namespace EtgMultiplayer
             if (targetPeer == null || targetPeer.originBinding == 0u) return;
             uint eventId = ++bossFlagProgressEvent;
             byte[] packet = new byte[20];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            new BossFlagProgressBytes { Word = unchecked((uint)(Magic)) }.Put32(packet, 0);
             packet[4] = MsgBossFlagProgress;
             packet[5] = CoopPastCultistRewardProgress;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(eventId), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(targetPeer.originBinding), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(grantAltCostume ? 1 : 0), 0, packet, 16, 4);
+            new BossFlagProgressBytes { Word = eventId }.Put32(packet, 8);
+            new BossFlagProgressBytes { Word = targetPeer.originBinding }.Put32(packet, 12);
+            new BossFlagProgressBytes { Word = unchecked((uint)(grantAltCostume ? 1 : 0)) }.Put32(packet, 16);
             Dictionary<PeerHandle, BossFlagProgressRecipient> recipients =
                 new Dictionary<PeerHandle, BossFlagProgressRecipient>();
             recipients.Add(targetHandle, new BossFlagProgressRecipient

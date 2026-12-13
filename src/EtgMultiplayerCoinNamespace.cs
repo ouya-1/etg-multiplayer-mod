@@ -5,6 +5,34 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct CoinNamespaceBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public ulong bits;
+            [System.Runtime.InteropServices.FieldOffset(0)] public byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] public byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] public byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] public byte b3;
+            [System.Runtime.InteropServices.FieldOffset(4)] public byte b4;
+            [System.Runtime.InteropServices.FieldOffset(5)] public byte b5;
+            [System.Runtime.InteropServices.FieldOffset(6)] public byte b6;
+            [System.Runtime.InteropServices.FieldOffset(7)] public byte b7;
+        }
+
+        private static void CoinNamespaceWrite64(byte[] packet, int offset, ulong value)
+        {
+            CoinNamespaceBytes bytes = default(CoinNamespaceBytes);
+            bytes.bits = value;
+            packet[offset] = bytes.b0;
+            packet[offset + 1] = bytes.b1;
+            packet[offset + 2] = bytes.b2;
+            packet[offset + 3] = bytes.b3;
+            packet[offset + 4] = bytes.b4;
+            packet[offset + 5] = bytes.b5;
+            packet[offset + 6] = bytes.b6;
+            packet[offset + 7] = bytes.b7;
+        }
+
         private ulong coinNamespace = 1;
         private ulong installingCoinNamespace;
         private bool replacingCoinNamespace;
@@ -13,8 +41,7 @@ namespace EtgMultiplayer
         {
             byte[] packet = new byte[payload.Length + 8];
             Buffer.BlockCopy(payload, 0, packet, 0, payload.Length);
-            Buffer.BlockCopy(BitConverter.GetBytes(generation == 0 ? coinNamespace : generation),
-                0, packet, payload.Length, 8);
+            CoinNamespaceWrite64(packet, payload.Length, generation == 0 ? coinNamespace : generation);
             return packet;
         }
 

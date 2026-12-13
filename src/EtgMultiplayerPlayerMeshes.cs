@@ -110,6 +110,8 @@ namespace EtgMultiplayer
         private readonly List<tk2dBaseSprite> playerMeshSpriteScratch = new List<tk2dBaseSprite>();
         private readonly CompatBeamVertex[] genericBeamEncodeScratch =
             new CompatBeamVertex[CompatBeamMeshWire.ChunkVertices];
+        private readonly CompatBeamVertex[] straightQuad = new CompatBeamVertex[4];
+        private readonly byte[] straightExpanded = new byte[CompatBeamMeshCodec.PacketLength(4)];
         private CompatBeamMeshReceiver genericBeamReceiver;
         private uint nextPlayerMeshId, playerMeshSequence;
         private float playerMeshTimer;
@@ -133,6 +135,7 @@ namespace EtgMultiplayer
             public bool gunIdResolved;
             public int cachedGunId = -1;
             public bool isSubBeam;
+            public bool reflected;
         }
 
         private struct PlayerMeshHeaderLite
@@ -303,6 +306,7 @@ namespace EtgMultiplayer
             public PlayerMeshFrame frame;
             public bool isBeam;
             public bool isSubSprite;
+            public TrackedLocalBeam trackedBeam;
             public Vector3 lastSentOrigin;
             // R6-P08: the wire signature of the last fully committed frame, and the
             // queue of packets for the frame being committed right now.
@@ -755,6 +759,9 @@ namespace EtgMultiplayer
             if (mod == null || __result == null) return;
             mod.InheritDerivedBeamSource(__instance, __result, false);
             mod.RegisterLocalBeamImmediate(__result, false);
+            TrackedLocalBeam entry;
+            if (mod.localBeamRegistry.TryGetValue(__result, out entry)) entry.reflected = true;
+            if (__instance != null && mod.localBeamRegistry.TryGetValue(__instance, out entry)) entry.reflected = true;
         }
 
         public static void OnFreeFireBeamPostfix(BeamController __result)
@@ -835,6 +842,8 @@ namespace EtgMultiplayer
         private static bool IsCompletePlayerMeshSlice(PacketSlice packet)
         {
             if (packet.Length < PlayerMeshHeaderSize || packet[7] != ProtocolRevision) return false;
+            if (packet[20] == CompatBeamMeshWire.StraightBeamKind)
+                return packet.Length == CompatBeamMeshWire.StraightBytes && packet[6] == 1;
             int count = packet[6], total = packet.ReadUInt16(26), start = packet.ReadUInt16(28);
             return count > 0 && count <= PlayerMeshChunkVertices && count % 4 == 0
                 && total > 0 && total <= MaxPlayerMeshVertices && total % 4 == 0
@@ -1182,6 +1191,7 @@ namespace EtgMultiplayer
                 collection = sprite.Collection,
                 frame = frame,
                 isBeam = isBeam || part == 33 || useGenericBeam,
+                trackedBeam = tracked,
                 isSubSprite = isSubSprite
             };
         }
@@ -1399,7 +1409,26 @@ namespace EtgMultiplayer
             }
         }
 
-        private byte[] BuildPlayerMeshPacket(PlayerMeshFrame frame, int start, int count)
+        private static readonly FieldInfo StraightReflection =
+            AccessTools.Field(typeof(BasicBeamController), "m_reflectedBeam");
+        private static readonly FieldInfo StraightCharge =
+            AccessTools.Field(typeof(BasicBeamController), "usesChargeDelay");
+
+        private static bool IsEligibleStraightBeamModel(LocalPlayerMesh local)
+        {
+            TrackedLocalBeam tracked = local.trackedBeam;
+            if (local.frame.vertexCount != 4 || local.isSubSprite || tracked == null
+                || tracked.isSubBeam || tracked.reflected || tracked.bodySprite != local.sprite) return false;
+            BasicBeamController beam = tracked.beam as BasicBeamController;
+            // Unknown API versions fail closed. Never invoke native simulation from this path.
+            return beam != null && beam.GetType() == typeof(BasicBeamController)
+                && beam.boneType == BasicBeamController.BeamBoneType.Straight
+                && StraightCharge != null && StraightCharge.FieldType == typeof(bool)
+                && !(bool)StraightCharge.GetValue(beam)
+                && StraightReflection != null && StraightReflection.GetValue(beam) == null;
+        }
+
+        private byte[] BuildPlayerMeshPacket(PlayerMeshFrame frame, int start, int count, LocalPlayerMesh local)
         {
             int totalVerts = frame.vertexCount > 0 ? frame.vertexCount : frame.vertices.Length;
             if (frame.shot.kind == CompatBeamMeshWire.GenericBeamKind)
@@ -1441,6 +1470,13 @@ namespace EtgMultiplayer
                     genericBeamEncodeScratch[i].G = c.g;
                     genericBeamEncodeScratch[i].B = c.b;
                     genericBeamEncodeScratch[i].A = c.a;
+                }
+                if (start == 0 && count == 4 && totalVerts == 4 && IsEligibleStraightBeamModel(local))
+                {
+                    byte[] compact = RentPacketBuffer(CompatBeamMeshWire.StraightBytes);
+                    if (CompatBeamMeshCodec.TryEncodeStraightBeam(Magic, ProtocolRevision, header,
+                        genericBeamEncodeScratch, MaxPeers, compact)) return compact;
+                    ReturnPacketBuffer(compact);
                 }
                 int genericLen = CompatBeamMeshCodec.PacketLength(count);
                 byte[] genericPacket = RentPacketBuffer(genericLen);
@@ -1940,6 +1976,18 @@ namespace EtgMultiplayer
         {
             lease = null;
             byte packetKind;
+            if (CompatBeamMeshCodec.TryPeekPacketKind(packet, out packetKind)
+                && packetKind == CompatBeamMeshWire.StraightBeamKind)
+            {
+                CompatBeamMeshHeader decoded;
+                int written;
+                // Scratch never escapes: the generic receiver copies into its own pooled frame.
+                if (!CompatBeamMeshCodec.TryDecodeStraightBeam(packet, Magic, ProtocolRevision,
+                    MaxPeers, IsClient ? mySlot : 0, pickupWireMap, straightQuad, out decoded)
+                    || !CompatBeamMeshCodec.TryEncodeChunkSlice(Magic, ProtocolRevision, decoded,
+                        straightQuad, 0, 4, 0, 4, MaxPeers, straightExpanded, out written)) return false;
+                return HandleGenericBeamMesh(straightExpanded, out lease);
+            }
             if (CompatBeamMeshCodec.TryPeekPacketKind(packet, out packetKind)
                 && packetKind == CompatBeamMeshWire.GenericBeamKind)
                 return HandleGenericBeamMesh(packet, out lease);
@@ -2559,7 +2607,7 @@ namespace EtgMultiplayer
                 for (int start = 0; start < vCount; start += PlayerMeshChunkVertices)
                 {
                     byte[] packet = BuildPlayerMeshPacket(frame, start,
-                        Math.Min(PlayerMeshChunkVertices, vCount - start));
+                        Math.Min(PlayerMeshChunkVertices, vCount - start), local);
                     if (packet == null)
                     {
                         ReturnSendQueueBuffers(local);

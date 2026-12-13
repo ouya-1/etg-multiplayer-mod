@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -40,39 +41,88 @@ namespace EtgMultiplayer
         internal const byte Visible = 1, ObjectActive = 2, Playing = 4;
         internal const ushort NoClip = ushort.MaxValue;
 
+        // Overlay each scalar with its bytes in native memory order.
+        [StructLayout(LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [FieldOffset(0)] internal ushort Short;
+            [FieldOffset(0)] internal int Signed;
+            [FieldOffset(0)] internal uint Unsigned;
+            [FieldOffset(0)] internal float Single;
+            [FieldOffset(0)] internal byte B0;
+            [FieldOffset(1)] internal byte B1;
+            [FieldOffset(2)] internal byte B2;
+            [FieldOffset(3)] internal byte B3;
+
+            internal void WriteFour(byte[] packet, int offset)
+            {
+                packet[offset] = B0;
+                packet[offset + 1] = B1;
+                packet[offset + 2] = B2;
+                packet[offset + 3] = B3;
+            }
+        }
+
+        private static void Write(byte[] packet, int offset, ushort value)
+        {
+            NativeBytes bytes = new NativeBytes { Short = value };
+            packet[offset] = bytes.B0;
+            packet[offset + 1] = bytes.B1;
+        }
+
+        private static void Write(byte[] packet, int offset, int value)
+        {
+            NativeBytes bytes = new NativeBytes { Signed = value };
+            bytes.WriteFour(packet, offset);
+        }
+
+        private static void Write(byte[] packet, int offset, uint value)
+        {
+            NativeBytes bytes = new NativeBytes { Unsigned = value };
+            bytes.WriteFour(packet, offset);
+        }
+
+        private static void Write(byte[] packet, int offset, float value)
+        {
+            NativeBytes bytes = new NativeBytes { Single = value };
+            bytes.WriteFour(packet, offset);
+        }
+
         internal static byte[] Encode(ForgeHammerFrame frame, byte revision)
         {
             byte[] packet = new byte[Size + frame.Projectiles.Length * 4];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            Write(packet, 0, WireProtocol.Magic);
             packet[4] = Message;
             packet[5] = (byte)frame.Phase;
             packet[6] = frame.Flags;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(frame.RoomX), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(frame.RoomY), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(frame.PlacedX), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(frame.PlacedY), 0, packet, 20, 4);
-            Array.Copy(BitConverter.GetBytes(frame.Sequence), 0, packet, 24, 4);
-            Array.Copy(BitConverter.GetBytes(frame.SourceMillis), 0, packet, 28, 4);
-            Array.Copy(BitConverter.GetBytes(frame.Impact), 0, packet, 32, 4);
+            Write(packet, 8, frame.RoomX);
+            Write(packet, 12, frame.RoomY);
+            Write(packet, 16, frame.PlacedX);
+            Write(packet, 20, frame.PlacedY);
+            Write(packet, 24, frame.Sequence);
+            Write(packet, 28, frame.SourceMillis);
+            Write(packet, 32, frame.Impact);
             packet[36] = frame.TargetSlot;
             packet[37] = (byte)frame.Projectiles.Length;
-            Array.Copy(BitConverter.GetBytes(frame.HammerId), 0, packet, 38, 2);
-            float[] positions = { frame.PositionX, frame.PositionY, frame.PositionZ, frame.TargetX, frame.TargetY };
-            for (int index = 0; index < positions.Length; index++)
-                Array.Copy(BitConverter.GetBytes(positions[index]), 0, packet, 40 + index * 4, 4);
+            Write(packet, 38, frame.HammerId);
+            Write(packet, 40, frame.PositionX);
+            Write(packet, 44, frame.PositionY);
+            Write(packet, 48, frame.PositionZ);
+            Write(packet, 52, frame.TargetX);
+            Write(packet, 56, frame.TargetY);
             for (int index = 0; index < frame.Animations.Length; index++)
             {
                 ForgeHammerAnimation animation = frame.Animations[index];
                 int offset = 60 + index * 12;
-                Array.Copy(BitConverter.GetBytes(animation.Clip), 0, packet, offset, 2);
-                Array.Copy(BitConverter.GetBytes(animation.Frame), 0, packet, offset + 2, 2);
-                Array.Copy(BitConverter.GetBytes(animation.Sprite), 0, packet, offset + 4, 2);
+                Write(packet, offset, animation.Clip);
+                Write(packet, offset + 2, animation.Frame);
+                Write(packet, offset + 4, animation.Sprite);
                 packet[offset + 6] = animation.Flags;
-                Array.Copy(BitConverter.GetBytes(animation.Height), 0, packet, offset + 8, 4);
+                Write(packet, offset + 8, animation.Height);
             }
             for (int index = 0; index < frame.Projectiles.Length; index++)
-                Array.Copy(BitConverter.GetBytes(frame.Projectiles[index]), 0, packet, Size + index * 4, 4);
+                Write(packet, Size + index * 4, frame.Projectiles[index]);
             return packet;
         }
 

@@ -520,12 +520,6 @@ namespace EtgMultiplayer
         }
         private static bool CounterIncreased(EtgMultiplayerPlugin p, string name)
         { FieldInfo field = typeof(EtgMultiplayerPlugin).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic); return field != null && Convert.ToInt64(field.GetValue(p)) > 0; }
-        private static int PrivateCount(EtgMultiplayerPlugin p, string name)
-        {
-            FieldInfo field = typeof(EtgMultiplayerPlugin).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
-            object value = field == null ? null : field.GetValue(p);
-            return value == null ? 0 : (int)value.GetType().GetProperty("Count").GetValue(value, null);
-        }
         private static byte[] Terminal(byte[] frame, uint sequence)
         {
             byte[] packet = new byte[PlayerShotHeaderSize + 4];
@@ -618,13 +612,13 @@ namespace EtgMultiplayer
                 var ids = new uint[6];
                 for (int index = 0; index < ids.Length; index++)
                 {
+                    host.peers[legacy].recoveryRequired = index == 4;
+                    host.peers[modern].recoveryRequired = index == 5;
                     PlayerShot shot = host.localPlayerShots[ModelShot(host, index + 1)];
                     shot.shell = true;
                     ids[index] = shot.frame.id;
-                    PlayerShotProductionEntry entry = host.playerShotProduction[PlayerShotKey(0, shot.frame.id)];
-                    if (index == 4) entry.targets.RemoveAll(delegate(PlayerShotProductionTarget target) { return target.handle.Equals(legacy); });
-                    if (index == 5) entry.targets.RemoveAll(delegate(PlayerShotProductionTarget target) { return target.handle.Equals(modern); });
                 }
+                host.peers[modern].recoveryRequired = false;
                 var leased = new List<byte[]>();
                 host.sendPacket = delegate(byte[] data, PeerHandle peer) { leased.Add(data); return SendResult.Sent; };
                 host.Step();

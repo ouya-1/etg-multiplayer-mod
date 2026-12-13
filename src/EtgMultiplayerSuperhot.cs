@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -8,6 +9,29 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct SuperhotNative
+        {
+            [FieldOffset(0)] public uint Value;
+            [FieldOffset(0)] public float Single;
+            [FieldOffset(0)] public int Signed;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write32(byte[] packet, int offset)
+            {
+                if (packet == null) throw new ArgumentNullException("destinationArray");
+                if (packet.Length - offset < 4) throw new ArgumentException("Destination array was not long enough.");
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+
+        }
+
         private const byte MsgSuperhotReport = 0xFE;
         private const byte MsgSuperhotState = 0xD9;
         private const byte SuperhotCadenceMarker = 1;
@@ -118,11 +142,11 @@ namespace EtgMultiplayer
                 IsClient ? mySlot : (byte)0, Vector3.zero,
                 (IsClient ? local.rolling : active) ? (byte)1 : (byte)0, ProtocolRevision,
                 (ushort)(IsClient ? myFloor : hostFloorCounter));
-            Array.Copy(BitConverter.GetBytes(superhotSendSequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(IsClient ? local.movementRatio : superhotMultiplier), 0, packet, 12, 4);
+            new SuperhotNative { Value = superhotSendSequence }.Write32(packet, 8);
+            new SuperhotNative { Single = IsClient ? local.movementRatio : superhotMultiplier }.Write32(packet, 12);
             if (IsClient)
             {
-                Array.Copy(BitConverter.GetBytes(local.watchCount), 0, packet, 16, 4);
+                new SuperhotNative { Signed = local.watchCount }.Write32(packet, 16);
                 SendWorldPacket(packet, manualPeer);
             }
             else

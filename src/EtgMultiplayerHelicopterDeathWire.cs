@@ -5,6 +5,53 @@ namespace EtgMultiplayer
 {
     public static class HelicopterDeathWire
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct NativeBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public ushort UshortValue;
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint UintValue;
+            [System.Runtime.InteropServices.FieldOffset(0)] public float FloatValue;
+            [System.Runtime.InteropServices.FieldOffset(0)] public int IntValue;
+            [System.Runtime.InteropServices.FieldOffset(0)] public byte B0;
+            [System.Runtime.InteropServices.FieldOffset(1)] public byte B1;
+            [System.Runtime.InteropServices.FieldOffset(2)] public byte B2;
+            [System.Runtime.InteropServices.FieldOffset(3)] public byte B3;
+        }
+
+        private static void WriteNative(byte[] data, int offset, ushort value)
+        {
+            NativeBytes bits = new NativeBytes { UshortValue = value };
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+        }
+
+        private static void WriteNative(byte[] data, int offset, uint value)
+        {
+            NativeBytes bits = new NativeBytes { UintValue = value };
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+            data[offset + 2] = bits.B2;
+            data[offset + 3] = bits.B3;
+        }
+
+        private static void WriteNative(byte[] data, int offset, float value)
+        {
+            NativeBytes bits = new NativeBytes { FloatValue = value };
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+            data[offset + 2] = bits.B2;
+            data[offset + 3] = bits.B3;
+        }
+
+        private static void WriteNative(byte[] data, int offset, int value)
+        {
+            NativeBytes bits = new NativeBytes { IntValue = value };
+            data[offset] = bits.B0;
+            data[offset + 1] = bits.B1;
+            data[offset + 2] = bits.B2;
+            data[offset + 3] = bits.B3;
+        }
+
         public const byte Message = 0xF7;
         public const int HeaderSize = 56;
         public const int RecordSize = 64;
@@ -53,16 +100,16 @@ namespace EtgMultiplayer
             }
             if (size > WireProtocol.MaxInnerPayload) return null;
             byte[] data = new byte[size];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), data, 4);
+            WriteNative(data, 0, WireProtocol.Magic);
             data[4] = Message;
             data[5] = revision;
             data[6] = (byte)frame.Records.Length;
             data[7] = frame.Flags;
-            Array.Copy(BitConverter.GetBytes(frame.Enemy), 0, data, 8, 2);
+            WriteNative(data, 8, frame.Enemy);
             data[10] = (byte)(frame.Visible ? 1 : 0);
             data[11] = frame.Flags;
-            Array.Copy(BitConverter.GetBytes(frame.Sequence), 0, data, 12, 4);
-            Array.Copy(BitConverter.GetBytes(frame.StartedMs), 0, data, 16, 4);
+            WriteNative(data, 12, frame.Sequence);
+            WriteNative(data, 16, frame.StartedMs);
             WriteFloat(data, 20, frame.X);
             WriteFloat(data, 24, frame.Y);
             WriteFloat(data, 28, frame.Z);
@@ -78,8 +125,8 @@ namespace EtgMultiplayer
                 data[at + 1] = record.channel;
                 data[at + 2] = (byte)(record.visible ? 1 : 0);
                 data[at + 3] = (byte)clips[index].Length;
-                Array.Copy(BitConverter.GetBytes(record.source), 0, data, at + 4, 2);
-                Array.Copy(BitConverter.GetBytes(record.sequence), 0, data, at + 8, 4);
+                WriteNative(data, at + 4, record.source);
+                WriteNative(data, at + 8, record.sequence);
                 WriteFloat(data, at + 12, record.x);
                 WriteFloat(data, at + 16, record.y);
                 WriteFloat(data, at + 20, record.z);
@@ -88,7 +135,7 @@ namespace EtgMultiplayer
                 WriteFloat(data, at + 32, record.scaleY);
                 WriteFloat(data, at + 36, record.height);
                 WriteFloat(data, at + 40, record.age);
-                Array.Copy(BitConverter.GetBytes(record.frame), 0, data, at + 44, 4);
+                WriteNative(data, at + 44, record.frame);
                 WriteFloat(data, at + 48, record.directionX);
                 WriteFloat(data, at + 52, record.directionY);
                 Array.Copy(clips[index], 0, data, at + RecordSize, clips[index].Length);
@@ -198,7 +245,7 @@ namespace EtgMultiplayer
 
         private static void WriteFloat(byte[] data, int at, float value)
         {
-            Array.Copy(BitConverter.GetBytes(value), 0, data, at, 4);
+            WriteNative(data, at, value);
         }
 
     }

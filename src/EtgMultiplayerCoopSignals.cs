@@ -80,10 +80,15 @@ namespace EtgMultiplayer
 
         private void RelayCoopSignal(byte[] packet, uint authorBinding)
         {
-            byte[] wrapped = WrapPoseForOrigin(packet, (ushort)hostFloorCounter, authorBinding);
-            foreach (Peer recipient in peers.Values)
-                if (recipient.assignedSlot != packet[5] && CoopSignalPeerOnFloor(recipient))
-                    SendTo(wrapped, recipient.handle);
+            byte[] wrapped = EnvelopeCodec.RentForSend(packet, WireProtocol.ScopeFloor, (ushort)hostFloorCounter,
+                sessionEpoch, wireSessionId, authorBinding);
+            try
+            {
+                foreach (Peer recipient in peers.Values)
+                    if (recipient.assignedSlot != packet[5] && CoopSignalPeerOnFloor(recipient))
+                        SendTo(wrapped, recipient.handle);
+            }
+            finally { EnvelopeCodec.ReturnAfterSend(wrapped); }
         }
     }
 }

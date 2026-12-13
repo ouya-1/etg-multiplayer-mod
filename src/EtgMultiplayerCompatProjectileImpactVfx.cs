@@ -742,11 +742,24 @@ namespace EtgMultiplayer
                 RotationDeg = rotationDeg
             };
 
-            byte[] packet = CompatProjectileImpactVfxWire.Build(ref ev, ProtocolRevision);
-            if (packet == null) return;
+            SendImpactVfxNow(ref ev);
+        }
 
-            if (IsClient) SendWorldPacket(packet, manualPeer);
-            else BroadcastWorldPacket(packet);
+        private byte[] impactVfxScratch = new byte[CompatProjectileImpactVfxWire.PacketSize];
+
+        private void SendImpactVfxNow(ref CompatProjectileImpactVfxEvent ev)
+        {
+            // World sends copy the inner bytes, including coalescing and reset retries.
+            // Take the scratch out of circulation until synchronous fan-out finishes.
+            byte[] packet = impactVfxScratch ?? new byte[CompatProjectileImpactVfxWire.PacketSize];
+            impactVfxScratch = null;
+            try
+            {
+                if (!CompatProjectileImpactVfxWire.TryWrite(packet, 0, ref ev, ProtocolRevision)) return;
+                if (IsClient) SendWorldPacket(packet, manualPeer);
+                else BroadcastWorldPacket(packet);
+            }
+            finally { impactVfxScratch = packet; }
         }
 
         private void HandleCompatProjectileImpactVfxUplink(byte[] packet, Peer connection)
@@ -755,12 +768,7 @@ namespace EtgMultiplayer
             if (packet[5] != connection.assignedSlot || currentEnvelopeBinding != connection.originBinding) return;
             if (!ReceiveCompatProjectileImpactVfx(packet)) return;
 
-            byte[] wrapped = WrapPoseForOrigin(packet, (ushort)hostFloorCounter, connection.originBinding);
-            foreach (Peer recipient in peers.Values)
-            {
-                if (recipient != connection && recipient.assignedSlot > 0)
-                    SendTo(wrapped, recipient.handle);
-            }
+            RelayWrappedPoseForOrigin(packet, (ushort)hostFloorCounter, connection);
         }
 
         private bool ReceiveCompatProjectileImpactVfx(byte[] packet)

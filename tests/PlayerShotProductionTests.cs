@@ -441,12 +441,6 @@ namespace EtgMultiplayer
         }
         private static bool CounterIncreased(EtgMultiplayerPlugin p, string name)
         { FieldInfo field = typeof(EtgMultiplayerPlugin).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic); return field != null && Convert.ToInt64(field.GetValue(p)) > 0; }
-        private static int PrivateCount(EtgMultiplayerPlugin p, string name)
-        {
-            FieldInfo field = typeof(EtgMultiplayerPlugin).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
-            object value = field == null ? null : field.GetValue(p);
-            return value == null ? 0 : (int)value.GetType().GetProperty("Count").GetValue(value, null);
-        }
         private static byte[] Terminal(byte[] frame, uint sequence)
         {
             byte[] packet = new byte[PlayerShotHeaderSize + 4];
@@ -798,10 +792,36 @@ namespace EtgMultiplayer
                 p.Capture(2); p.onWatch = null; p.Capture(3); p.Step();
                 Require(p.localPlayerShots.Count == 1 && Ids(p.sent, MsgPlayerShots).Count == 1, "A native hook failure stranded or sent partial capture state.");
             });
+            Case("production-order-unlink-and-wrap", delegate {
+                EtgMultiplayerPlugin p = Client(1);
+                p.Capture(1); p.Capture(2); p.Capture(3);
+                var first = p.playerShotProductionHead;
+                var middle = first.orderNext;
+                var last = p.playerShotProductionTail;
+                Require(first.id < middle.id && middle.id < last.id && middle.orderNext == last, "Capture order changed.");
+                p.playerShotProductionCursor = middle;
+                p.RemovePlayerShotProduction(middle);
+                Require(first.orderNext == last && last.orderPrev == first && p.playerShotProductionCursor == last
+                    && middle.orderPrev == null && middle.orderNext == null, "Middle removal lost the next scan.");
+                p.RemovePlayerShotProduction(last);
+                Require(p.playerShotProductionCursor == first && first.orderNext == null && p.playerShotProductionTail == first,
+                    "Tail removal did not wrap.");
+                p.RemovePlayerShotProduction(first);
+                Require(p.playerShotProductionHead == null && p.playerShotProductionTail == null && p.playerShotProductionCursor == null,
+                    "Singleton removal left a stale cursor.");
+                p.Capture(4); p.Capture(5);
+                p.RemovePlayerShotProduction(p.playerShotProductionHead);
+                Require(p.playerShotProductionHead == p.playerShotProductionTail && p.playerShotProductionHead.orderPrev == null,
+                    "Head removal retained a predecessor.");
+                p.ClearPlayerShotProduction();
+                Require(p.playerShotProductionHead == null && p.playerShotProductionTail == null && p.playerShotProduction.Count == 0,
+                    "Clear retained production order.");
+            });
             Case("retired-order-storage-is-bounded", delegate {
                 EtgMultiplayerPlugin p = Client(1); p.onWatch = delegate { throw new InvalidOperationException("fixture watch failure"); };
                 for (int i = 0; i < 4300; i++) { Time.unscaledTime += 0.06f; p.Capture(i); }
-                Require(PrivateCount(p, "playerShotProductionOrder") <= 4096 && p.localPlayerShots.Count == 0,
+                Require(p.playerShotProduction.Count == 0 && p.localPlayerShots.Count == 0
+                    && p.playerShotProductionHead == null && p.playerShotProductionTail == null && p.playerShotProductionCursor == null,
                     "Detached native captures accumulated unbounded scheduler storage.");
             });
             Case("local-capture-recovery-barrier", delegate {
@@ -816,10 +836,16 @@ namespace EtgMultiplayer
                 if (production != null)
                     foreach (DictionaryEntry pair in (IDictionary)production.GetValue(p))
                     {
-                        IEnumerable targets = (IEnumerable)pair.Value.GetType().GetField("targets").GetValue(pair.Value);
-                        foreach (object target in targets)
+                        Type type = pair.Value.GetType();
+                        FieldInfo field = type.GetField("targets");
+                        IList list = field == null ? null : (IList)field.GetValue(pair.Value);
+                        int count = list != null ? list.Count : (int)type.GetProperty("TargetCount").GetValue(pair.Value, null);
+                        for (int i = 0; i < count; i++)
+                        {
+                            object target = list != null ? list[i] : type.GetMethod("GetTarget").Invoke(pair.Value, new object[] { i });
                             Require(!(bool)target.GetType().GetField("birthSent").GetValue(target),
                                 "Recovery-retired work accepted an SDK completion into its old target receipt.");
+                        }
                     }
             });
             Case("target-handle-fence", delegate {

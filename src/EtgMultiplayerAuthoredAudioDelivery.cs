@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace EtgMultiplayer
 {
     internal static class AuthoredAudioDeliveryWire
     {
+        internal const int SackSize = 40;
+        private const byte OpenSack = 1; // Open byte 9, bit 0; all other reserved bits stay zero.
         internal const byte Message = 0xBF, AckMessage = 0xC0;
         internal const byte Open = 0, Event = 1, Ack = 2, Position = 3, End = 4, Switch = 5;
         internal const int HeaderSize = 32, EventHeaderSize = 80, StringLimit = 256;
@@ -14,6 +17,8 @@ namespace EtgMultiplayer
         internal struct Frame
         {
             internal byte Kind, Site, OwnerSlot;
+            internal bool SackOffered, Cumulative;
+            internal ulong Sack;
             internal ulong Stream, Sequence, CaptureSequence, OwnerLease, EmitterLease;
             internal ushort OwnerId;
             internal uint CreatedMs;
@@ -92,15 +97,19 @@ namespace EtgMultiplayer
         internal static byte[] Encode(Frame f, byte revision)
         {
             if (f.Stream == 0 || f.Kind > Switch || f.Sequence == ulong.MaxValue
-                || (f.Kind == Open && f.Sequence != 0)
+                || (f.Kind == Open && f.Sequence != 0) || (f.SackOffered && f.Kind != Open)
                 || (IsDelivery(f.Kind) && (f.Sequence == 0 || !ValidEvent(f)))) return null;
-            byte[] packet = new byte[IsDelivery(f.Kind) ? EventHeaderSize + (f.Guid.Length + f.Name.Length) * 2 : HeaderSize];
+            if (f.Cumulative && (f.Kind != Ack || !ValidMask(f.Sequence, f.Sack))) return null;
+            byte[] packet = new byte[IsDelivery(f.Kind) ? EventHeaderSize + (f.Guid.Length + f.Name.Length) * 2
+                : f.Cumulative ? SackSize : HeaderSize];
             WriteUInt32(packet, 0, WireProtocol.Magic);
             packet[4] = f.Kind == Ack ? AckMessage : Message;
             packet[7] = revision;
             packet[8] = f.Kind;
+            if (f.SackOffered) packet[9] = OpenSack;
             WriteUInt64(packet, 16, f.Stream);
             WriteUInt64(packet, 24, f.Sequence);
+            if (f.Cumulative) WriteUInt64(packet, HeaderSize, f.Sack);
             if (!IsDelivery(f.Kind)) return packet;
             WriteUInt64(packet, 32, f.CaptureSequence);
             WriteUInt64(packet, 40, f.OwnerLease);
@@ -112,9 +121,9 @@ namespace EtgMultiplayer
             packet[59] = f.OwnerSlot;
             WriteUInt32(packet, 60, f.CreatedMs);
             WriteUInt32(packet, 64, (uint)(f.Guid.Length | (f.Name.Length << 16)));
-            Put(packet, 68, BitConverter.GetBytes(f.X));
-            Put(packet, 72, BitConverter.GetBytes(f.Y));
-            Put(packet, 76, BitConverter.GetBytes(f.Z));
+            WriteSingle(packet, 68, f.X);
+            WriteSingle(packet, 72, f.Y);
+            WriteSingle(packet, 76, f.Z);
             Text.GetBytes(f.Guid, 0, f.Guid.Length, packet, EventHeaderSize);
             Text.GetBytes(f.Name, 0, f.Name.Length, packet, EventHeaderSize + f.Guid.Length * 2);
             return packet;
@@ -131,31 +140,64 @@ namespace EtgMultiplayer
             WriteUInt32(packet, offset, (uint)value);
             WriteUInt32(packet, offset + 4, (uint)(value >> 32));
         }
-        private static void Put(byte[] packet, int offset, byte[] value)
-        { Buffer.BlockCopy(value, 0, packet, offset, value.Length); }
+        // Match BitConverter's native byte order. Encode owns the entire 80-byte event header.
+        [StructLayout(LayoutKind.Explicit)]
+        private struct FloatBytes
+        {
+            [FieldOffset(0)] public float Value;
+            [FieldOffset(0)] public byte B0;
+            [FieldOffset(1)] public byte B1;
+            [FieldOffset(2)] public byte B2;
+            [FieldOffset(3)] public byte B3;
+        }
+        private static void WriteSingle(byte[] packet, int offset, float value)
+        {
+            FloatBytes bytes = new FloatBytes { Value = value };
+            packet[offset] = bytes.B0;
+            packet[offset + 1] = bytes.B1;
+            packet[offset + 2] = bytes.B2;
+            packet[offset + 3] = bytes.B3;
+        }
 
         internal static bool TryRead(byte[] packet, byte revision, out Frame f)
         {
-            return TryRead(packet, 0, packet == null ? 0 : packet.Length, revision, true, out f);
+            return TryRead(packet, revision, false, out f);
+        }
+        internal static bool TryRead(byte[] packet, byte revision, bool cumulative, out Frame f)
+        {
+            return TryRead(packet, 0, packet == null ? 0 : packet.Length, revision, true, cumulative, out f);
         }
         internal static bool TryInspect(byte[] packet, byte revision, out Frame f)
         {
-            return TryRead(packet, 0, packet == null ? 0 : packet.Length, revision, false, out f);
+            return TryRead(packet, 0, packet == null ? 0 : packet.Length, revision, false, false, out f);
         }
 
-        private static bool TryRead(byte[] packet, int offset, int length, byte revision, bool materialize, out Frame f)
+        private static bool ValidMask(ulong watermark, ulong mask)
+        {
+            ulong remaining = ulong.MaxValue - 1 - watermark;
+            return remaining >= 64 || (mask >> (int)remaining) == 0;
+        }
+        private static bool TryRead(byte[] packet, int offset, int length, byte revision, bool materialize, bool cumulative, out Frame f)
         {
             f = default(Frame);
             if (packet == null || offset < 0 || length < HeaderSize || length > WireProtocol.MaxInnerPayload
                 || offset > packet.Length - length
                 || BitConverter.ToUInt32(packet, offset) != WireProtocol.Magic || packet[offset + 7] != revision
                 || packet[offset + 5] != 0 || packet[offset + 6] != 0) return false;
-            for (int index = 9; index < 16; index++) if (packet[offset + index] != 0) return false;
             f.Kind = packet[offset + 8];
+            f.SackOffered = f.Kind == Open && packet[offset + 9] == OpenSack;
+            if (!f.SackOffered && packet[offset + 9] != 0) return false;
+            for (int index = 10; index < 16; index++) if (packet[offset + index] != 0) return false;
             f.Stream = BitConverter.ToUInt64(packet, offset + 16);
             f.Sequence = BitConverter.ToUInt64(packet, offset + 24);
             if (f.Stream == 0 || f.Sequence == ulong.MaxValue || f.Kind > Switch
                 || packet[offset + 4] != (f.Kind == Ack ? AckMessage : Message)) return false;
+            if (f.Kind == Ack && cumulative && length == SackSize)
+            {
+                f.Cumulative = true;
+                f.Sack = BitConverter.ToUInt64(packet, offset + HeaderSize);
+                return ValidMask(f.Sequence, f.Sack);
+            }
             if (!IsDelivery(f.Kind))
                 return length == HeaderSize && (f.Kind != Open || f.Sequence == 0);
             if (f.Sequence == 0 || length < EventHeaderSize) return false;
@@ -186,7 +228,11 @@ namespace EtgMultiplayer
         internal static bool Validate(byte[] packet, byte revision)
         { return Validate(packet, 0, packet == null ? 0 : packet.Length, revision); }
         internal static bool Validate(byte[] packet, int offset, int length, byte revision)
-        { Frame ignored; return TryRead(packet, offset, length, revision, false, out ignored); }
+        {
+            // Envelope validation is structural. Only the stream sender can authorize a 40 B ACK.
+            Frame ignored;
+            return TryRead(packet, offset, length, revision, false, true, out ignored);
+        }
         internal static bool Equal(byte[] a, byte[] b)
         {
             if (a.Length != b.Length) return false;
@@ -208,6 +254,7 @@ namespace EtgMultiplayer
         }
         private readonly SortedDictionary<ulong, Pending> pending = new SortedDictionary<ulong, Pending>();
         private readonly Pending open;
+        private readonly bool sackEnabled;
         private Pending sending;
         private ulong nextSequence = 1;
         private bool opened;
@@ -226,12 +273,13 @@ namespace EtgMultiplayer
         }
         internal ulong NextSequence { get { return nextSequence; } }
 
-        internal AuthoredAudioDeliverySender(ulong stream, byte revision)
+        internal AuthoredAudioDeliverySender(ulong stream, byte revision, bool sackEnabled = false)
         {
             if (stream == 0) throw new ArgumentOutOfRangeException("stream");
             Stream = stream; Revision = revision;
+            this.sackEnabled = sackEnabled;
             open = new Pending { Packet = AuthoredAudioDeliveryWire.Encode(new AuthoredAudioDeliveryWire.Frame {
-                Kind = AuthoredAudioDeliveryWire.Open, Stream = stream }, revision) };
+                Kind = AuthoredAudioDeliveryWire.Open, Stream = stream, SackOffered = sackEnabled }, revision) };
         }
         internal bool Enqueue(byte[] packet)
         {
@@ -291,6 +339,32 @@ namespace EtgMultiplayer
                 if (p.Sent) Acknowledge(Stream, sequence);
             }
         }
+        // Snapshot keys before retirement; preserve the existing in-flight send guard.
+        private readonly ulong[] acknowledged = new ulong[Capacity];
+        internal bool ReceiveAck(byte[] packet)
+        {
+            AuthoredAudioDeliveryWire.Frame f;
+            if (!AuthoredAudioDeliveryWire.TryRead(packet, Revision, sackEnabled, out f)
+                || f.Kind != AuthoredAudioDeliveryWire.Ack || f.Stream != Stream) return false;
+            if (!f.Cumulative) return Acknowledge(f.Stream, f.Sequence);
+            if (!opened) return f.Sequence == 0 && f.Sack == 0 && Acknowledge(Stream, 0);
+            if (f.Sequence >= nextSequence) return false;
+            ulong available = nextSequence - 1 - f.Sequence;
+            if (available < 64 && (f.Sack >> (int)available) != 0) return false;
+            int count = 0;
+            foreach (KeyValuePair<ulong, Pending> pair in pending)
+            {
+                if (pair.Key > f.Sequence)
+                {
+                    ulong bit = pair.Key - f.Sequence - 1;
+                    if (bit >= 64 || (f.Sack & (1UL << (int)bit)) == 0) continue;
+                }
+                if (!pair.Value.Sent && !object.ReferenceEquals(pair.Value, sending)) return false;
+                acknowledged[count++] = pair.Key;
+            }
+            for (int i = 0; i < count; i++) Acknowledge(Stream, acknowledged[i]);
+            return true;
+        }
         internal bool Acknowledge(ulong stream, ulong sequence)
         {
             if (stream != Stream) return false;
@@ -313,6 +387,25 @@ namespace EtgMultiplayer
         private readonly Dictionary<ulong, bool> ackedThisFrame = new Dictionary<ulong, bool>();
         private int ackFrame;
         private ulong stream, nextSequence = 1;
+        private ulong sack;
+        private bool peerSackOffered, cumulative, ackPending, hasAttempt;
+        private int lastAttemptFrame;
+
+        internal bool TryTakeAck(int frame, byte revision, out byte[] ack)
+        {
+            ack = null;
+            if (!cumulative || !ackPending || (hasAttempt && lastAttemptFrame == frame)) return false;
+            ack = AuthoredAudioDeliveryWire.Encode(new AuthoredAudioDeliveryWire.Frame {
+                Kind = AuthoredAudioDeliveryWire.Ack, Stream = stream, Sequence = nextSequence - 1,
+                Cumulative = true, Sack = sack }, revision);
+            if (ack == null) return false;
+            hasAttempt = true; lastAttemptFrame = frame; ackPending = false;
+            return true;
+        }
+        internal void RetryAck(ulong expectedStream)
+        {
+            if (stream == expectedStream && cumulative) ackPending = true;
+        }
         public int Count { get { return packets.Count; } }
         public int RetiredCount { get { return retired.Count; } }
         internal ulong Stream { get { return stream; } }
@@ -325,8 +418,16 @@ namespace EtgMultiplayer
             ack = BuildAck(sequence, revision);
             return true;
         }
+        internal bool TryTakeSingleAck(int frame, ulong sequence, byte revision, out byte[] ack)
+        {
+            ack = null;
+            if (cumulative || stream == 0 || !TryMarkAck(frame, sequence)) return false;
+            ack = BuildAck(sequence, revision);
+            return ack != null;
+        }
         internal byte[] BuildAck(ulong sequence, byte revision)
         {
+            if (cumulative) return null;
             return AuthoredAudioDeliveryWire.Encode(new AuthoredAudioDeliveryWire.Frame {
                 Kind = AuthoredAudioDeliveryWire.Ack, Stream = stream, Sequence = sequence }, revision);
         }
@@ -343,15 +444,32 @@ namespace EtgMultiplayer
         }
         internal bool ReceiveSequence(byte[] packet, byte revision, out ulong sequence)
         {
+            return ReceiveCore(packet, revision, false, false, out sequence);
+        }
+        // Exclusive arrays only: a new packet stays immutable through the retired duplicate window.
+        internal bool ReceiveOwnedSequence(byte[] packet, byte revision, out ulong sequence)
+        {
+            return ReceiveCore(packet, revision, true, false, out sequence);
+        }
+        internal bool ReceiveNegotiated(byte[] packet, byte revision, bool enabled, out ulong sequence)
+        {
+            return ReceiveCore(packet, revision, true, enabled, out sequence);
+        }
+        private bool ReceiveCore(byte[] packet, byte revision, bool owned, bool enabled, out ulong sequence)
+        {
             sequence = 0;
             AuthoredAudioDeliveryWire.Frame f;
             if (!AuthoredAudioDeliveryWire.TryInspect(packet, revision, out f) || f.Kind == AuthoredAudioDeliveryWire.Ack) return false;
             if (f.Kind == AuthoredAudioDeliveryWire.Open)
             {
-                if (f.Stream < stream) return false;
+                // Retransmissions must repeat the original offer and cannot renegotiate in place.
+                if (f.Stream < stream || (f.Stream == stream && f.SackOffered != peerSackOffered)) return false;
                 if (f.Stream != stream)
                 {
                     packets.Clear(); retired.Clear(); ackedThisFrame.Clear(); stream = f.Stream; nextSequence = 1;
+                    peerSackOffered = f.SackOffered;
+                    cumulative = enabled && peerSackOffered;
+                    sack = 0; ackPending = false;
                     NeedsBaseline = true;
                 }
             }
@@ -365,11 +483,18 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    if (f.Sequence != nextSequence || packets.Count >= Capacity) return false;
-                    packets.Add(f.Sequence, (byte[])packet.Clone()); nextSequence++;
+                    // Share storage with the playback queue, reserving one slot for
+                    // the missing head so a full reorder window cannot deadlock.
+                    if (f.Sequence < nextSequence || packets.Count >= Capacity) return false;
+                    ulong distance = f.Sequence - nextSequence;
+                    if (distance != 0 && (!cumulative || distance >= 64 || packets.Count >= Capacity - 1)) return false;
+                    packets.Add(f.Sequence, owned ? packet : (byte[])packet.Clone());
+                    sack |= 1UL << (int)distance;
+                    while ((sack & 1UL) != 0) { sack >>= 1; nextSequence++; }
                 }
             }
             sequence = f.Sequence;
+            if (cumulative) ackPending = true;
             return true;
         }
         internal bool TryPeek(out byte[] packet)
@@ -382,7 +507,11 @@ namespace EtgMultiplayer
         {
             packet = null;
             if (packets.Count == 0) return false;
-            foreach (byte[] value in packets.Values) { packet = value; return true; }
+            foreach (KeyValuePair<ulong, byte[]> pair in packets)
+            {
+                if (pair.Key >= nextSequence) return false;
+                packet = pair.Value; return true;
+            }
             return false;
         }
         internal bool Retire(ulong expectedStream, ulong sequence)
@@ -390,7 +519,7 @@ namespace EtgMultiplayer
             if (expectedStream != stream) return false;
             ulong first = 0;
             foreach (ulong key in packets.Keys) { first = key; break; }
-            if (first == 0 || first != sequence) return false;
+            if (first == 0 || first != sequence || first >= nextSequence) return false;
             retired.Add(first, packets[first]);
             packets.Remove(first);
             if (retired.Count > AuthoredAudioDeliverySender.Capacity)
@@ -404,6 +533,7 @@ namespace EtgMultiplayer
         internal void Clear()
         {
             packets.Clear(); retired.Clear(); ackedThisFrame.Clear(); stream = 0; nextSequence = 1; NeedsBaseline = true;
+            sack = 0; peerSackOffered = cumulative = ackPending = hasAttempt = false;
         }
     }
 }

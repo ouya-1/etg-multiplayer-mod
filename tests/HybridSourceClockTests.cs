@@ -78,13 +78,15 @@ namespace EtgMultiplayer
         private sealed class PlayerShot { }
         private sealed class PlayerShotProductionEntry
         {
-            public byte[] header, record;
-            public uint id, sampleMillis;
+            public byte[] record;
+            public uint id, sampleMillis, relaySequence, endSequence, endSampleMillis;
             public PlayerShot local;
             public PlayerShotOwnerLease owner;
         }
-        private byte[] BuildPlayerShotEndsPacket(List<uint> ends, PlayerShotOwnerLease expected) { return null; }
-        private byte[] BuildPlayerShotPacket(List<PlayerShot> shots, int start, int count, uint sourceMillis, bool acceptsShell) { return null; }
+        private readonly List<uint> playerShotEndScratch = new List<uint>();
+        private readonly List<PlayerShot> playerShotLocalScratch = new List<PlayerShot>();
+        private byte[] BuildPlayerShotEndsPacket(List<uint> ends, PlayerShotOwnerLease expected, byte[] packet) { return null; }
+        private byte[] BuildPlayerShotPacket(List<PlayerShot> shots, int start, int count, uint sourceMillis, bool acceptsShell, byte[] packet) { return null; }
 
         // 产品 BuildPlayerShotHeader 只调用本引导填写 localPlayerShotOwner（真实实现依赖 Peer/会话链）。
         private bool PrepareLocalPlayerShotOwner()
@@ -210,22 +212,20 @@ namespace EtgMultiplayer
             // 且产品没有独立可抽取的 freshness helper → 本 smoke 不覆盖，result.uncovered 明确列 F4。
             Case("F5", delegate
             {
-                // 0x77 中继批：源包头 24B 经 BuildPlayerShotProductionBatch relay 分支（local=null）
-                // 原样拷贝，只重写 [4] type / [6] count —— 逐字节比对必须一致集合。
                 byte[] source = Host.BuildPlayerShotHeader(MsgPlayerShots, 1, PlayerShotRecordSize, 777u);
                 for (int i = 0; i < PlayerShotRecordSize; i++) source[PlayerShotHeaderSize + i] = (byte)(i * 7 + 1);
                 PlayerShotProductionEntry entry = new PlayerShotProductionEntry
                 {
-                    header = new byte[PlayerShotHeaderSize],
+                    relaySequence = BitConverter.ToUInt32(source, 8),
+                    sampleMillis = BitConverter.ToUInt32(source, PlayerShotSourceOffset),
                     record = new byte[PlayerShotRecordSize],
                     id = 9u,
                     local = null,
                     owner = Host.localPlayerShotOwner
                 };
-                Array.Copy(source, 0, entry.header, 0, PlayerShotHeaderSize);
                 Array.Copy(source, PlayerShotHeaderSize, entry.record, 0, PlayerShotRecordSize);
                 List<PlayerShotProductionEntry> entries = new List<PlayerShotProductionEntry> { entry };
-                byte[] relayed = Host.BuildPlayerShotProductionBatch(entries, false, true);
+                byte[] relayed = Host.BuildPlayerShotProductionBatch(entries, false, true, new byte[source.Length]);
                 if (relayed == null || relayed.Length != PlayerShotHeaderSize + PlayerShotRecordSize) return false;
                 bool mustEqual = relayed[4] == MsgPlayerShots && relayed[6] == 1
                     && BitConverter.ToUInt32(relayed, 0) == BitConverter.ToUInt32(source, 0)
@@ -237,7 +237,7 @@ namespace EtgMultiplayer
                 for (int i = 0; i < PlayerShotRecordSize; i++)
                     if (relayed[PlayerShotHeaderSize + i] != source[PlayerShotHeaderSize + i]) mustEqual = false;
                 // 重复 flush 不重打：同一 entry 再构一次，头时间字段/记录仍逐字节一致。
-                byte[] again = Host.BuildPlayerShotProductionBatch(entries, false, true);
+                byte[] again = Host.BuildPlayerShotProductionBatch(entries, false, true, new byte[source.Length]);
                 bool stable = again != null && again.Length == relayed.Length;
                 if (stable) for (int i = 0; i < relayed.Length; i++) if (again[i] != relayed[i]) stable = false;
                 return mustEqual && stable;

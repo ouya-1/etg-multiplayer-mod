@@ -211,8 +211,8 @@ namespace EtgMultiplayer
             }
             Peer peer = FindPeerBySlot(target);
             if (peer != null && peer.originBinding == binding)
-                SendTo(WrapPoseForOrigin(packet, (ushort)hostFloorCounter,
-                    ownerReply ? frame.OwnerBinding : frame.PetterBinding), peer.handle);
+                SendWrappedPoseForOrigin(packet, (ushort)hostFloorCounter,
+                    ownerReply ? frame.OwnerBinding : frame.PetterBinding, peer.handle);
         }
 
         private void HandleCompanionPet(byte[] packet)

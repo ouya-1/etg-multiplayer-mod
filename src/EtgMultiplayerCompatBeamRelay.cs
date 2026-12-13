@@ -73,6 +73,8 @@ namespace EtgMultiplayer
         public const byte MsgPlayerMesh = 0x79;
         public const byte MsgPlayerMeshEnds = 0x7A;
         public const byte GenericBeamKind = 3;
+        public const byte StraightBeamKind = 4;
+        public const int StraightBytes = 80;
         public const ushort NoGunWireId = 0xFFFF;
 
         public const int HeaderSize = 64;
@@ -503,6 +505,111 @@ namespace EtgMultiplayer
             if (q > CompatBeamMeshWire.MaxQuantizedVertexAbs) q = CompatBeamMeshWire.MaxQuantizedVertexAbs;
             else if (q < -CompatBeamMeshWire.MaxQuantizedVertexAbs) q = -CompatBeamMeshWire.MaxQuantizedVertexAbs;
             return (short)q;
+        }
+
+        // UV endpoints are normalized u16s. Tail: layer, sorting order, uniform
+        // vertex color and four packed corner indices preserving the original winding.
+        internal static bool TryEncodeStraightBeam(uint magic, byte revision, CompatBeamMeshHeader h,
+            CompatBeamVertex[] v, int peers, byte[] b)
+        {
+            if (b == null || b.Length != CompatBeamMeshWire.StraightBytes || v == null || v.Length < 4
+                || !ValidateHeaderFields(ref h, 4, peers) || h.BlackBullet != 0 || h.EmissiveColorPower != 0)
+                return false;
+            CompatBeamVertex a = v[0];
+            int end = -1, side = -1;
+            for (int i = 0; i < 4; i++)
+            {
+                CompatBeamVertex p = v[i];
+                if (!ValidateVertex(ref p) || p.R != a.R || p.G != a.G || p.B != a.B || p.A != a.A)
+                    return false;
+                if (p.V == a.V && p.U != a.U) end = i;
+                if (p.U == a.U && p.V != a.V) side = i;
+            }
+            if (end < 0 || side < 0) return false;
+            float dx = v[end].X - a.X, dy = v[end].Y - a.Y;
+            float len = (float)Math.Sqrt(dx * dx + dy * dy);
+            if (len < 0.001f) return false;
+            dx /= len; dy /= len;
+            float width = dx * (v[side].Y - a.Y) - dy * (v[side].X - a.X);
+            bool flip = width < 0;
+            width = Math.Abs(width);
+            if (width < 0.001f) return false;
+            float ox = (a.X + v[side].X) * .5f, oy = (a.Y + v[side].Y) * .5f;
+            float bottom = flip ? v[side].V : a.V, top = flip ? a.V : v[side].V;
+            int order = 0, seen = 0;
+            for (int i = 0; i < 4; i++)
+            {
+                CompatBeamVertex p = v[i];
+                if ((p.U != a.U && p.U != v[end].U) || (p.V != bottom && p.V != top)) return false;
+                int corner = (p.U == a.U ? 0 : 1) | (p.V == bottom ? 0 : 2);
+                seen |= 1 << corner;
+                order |= corner << (2 * i);
+                float along = (corner & 1) == 0 ? 0 : len;
+                float across = (corner < 2 ? -.5f : .5f) * width;
+                float ex = p.X - (ox + dx * along - dy * across);
+                float ey = p.Y - (oy + dy * along + dx * across);
+                float ez = p.Z - a.Z;
+                if (ex * ex + ey * ey + ez * ez > .000001f) return false;
+            }
+            h.PosX += ox; h.PosY += oy; h.PosZ += a.Z;
+            if (seen != 15 || !ValidateHeaderFields(ref h, 4, peers)
+                || Math.Abs(dx * len) + Math.Abs(dy * width * .5f) >= 510.99f
+                || Math.Abs(dy * len) + Math.Abs(dx * width * .5f) >= 510.99f) return false;
+            WriteUInt32(b, 0, magic);
+            b[4] = CompatBeamMeshWire.MsgPlayerMesh; b[5] = h.Slot; b[6] = 1; b[7] = revision;
+            WriteUInt32(b, 8, h.Id); WriteUInt32(b, 12, h.Sequence);
+            WriteUInt16(b, 16, h.WireGunId); b[18] = b[19] = 0;
+            b[20] = CompatBeamMeshWire.StraightBeamKind; b[21] = 0; b[22] = h.Flags; b[23] = h.Shader;
+            WriteUInt16(b, 24, h.SpriteId); WriteUInt16(b, 26, h.Pattern);
+            WriteSingle(b, 28, h.PosX); WriteSingle(b, 32, h.PosY); WriteSingle(b, 36, h.PosZ);
+            WriteSingle(b, 40, dx); WriteSingle(b, 44, dy);
+            WriteSingle(b, 48, len); WriteSingle(b, 52, width); WriteSingle(b, 56, h.Emission);
+            b[60] = h.TintR; b[61] = h.TintG; b[62] = h.TintB; b[63] = h.TintA;
+            WriteUInt16(b, 64, QuantizeUv(a.U)); WriteUInt16(b, 66, QuantizeUv(bottom));
+            WriteUInt16(b, 68, QuantizeUv(v[end].U)); WriteUInt16(b, 70, QuantizeUv(top));
+            b[72] = h.Layer; WriteInt16(b, 73, h.SortingOrder);
+            b[75] = a.R; b[76] = a.G; b[77] = a.B; b[78] = a.A; b[79] = (byte)order;
+            return true;
+        }
+
+        internal static bool TryDecodeStraightBeam(byte[] b, uint magic, byte revision, int peers,
+            int localSlot, CompatPickupWireMap map, CompatBeamVertex[] v, out CompatBeamMeshHeader h)
+        {
+            h = default(CompatBeamMeshHeader);
+            if (b == null || b.Length != CompatBeamMeshWire.StraightBytes || v == null || v.Length < 4
+                || ReadUInt32(b, 0) != magic || b[4] != CompatBeamMeshWire.MsgPlayerMesh
+                || b[5] == localSlot || b[6] != 1 || b[7] != revision || b[18] != 0 || b[19] != 0
+                || b[20] != CompatBeamMeshWire.StraightBeamKind || b[21] != 0) return false;
+            // Normalize to generic identity for sequence and lifetime checks across fallback transitions.
+            h.Kind = CompatBeamMeshWire.GenericBeamKind; h.Count = 4; h.TotalVertices = 4;
+            h.Slot = b[5]; h.Revision = revision; h.Id = ReadUInt32(b, 8); h.Sequence = ReadUInt32(b, 12);
+            h.WireGunId = ReadUInt16(b, 16); h.Flags = b[22]; h.Shader = b[23];
+            h.SpriteId = ReadUInt16(b, 24); h.Pattern = ReadUInt16(b, 26);
+            h.PosX = ReadSingle(b, 28); h.PosY = ReadSingle(b, 32); h.PosZ = ReadSingle(b, 36);
+            h.Emission = ReadSingle(b, 56);
+            h.TintR = b[60]; h.TintG = b[61]; h.TintB = b[62]; h.TintA = b[63];
+            h.Layer = b[72]; h.SortingOrder = ReadInt16(b, 73);
+            float dx = ReadSingle(b, 40), dy = ReadSingle(b, 44);
+            float len = ReadSingle(b, 48), width = ReadSingle(b, 52);
+            if (!ValidateHeaderFields(ref h, 4, peers) || !CompatBeamRelayPolicy.IsValidReceivedWireGunId(map, h.WireGunId)
+                || !IsFinite(dx) || !IsFinite(dy) || Math.Abs(dx * dx + dy * dy - 1f) > .0001f
+                || !IsFinite(len) || !IsFinite(width) || len <= 0 || width <= 0) return false;
+            int seen = 0;
+            for (int i = 0; i < 4; i++)
+            {
+                int corner = (b[79] >> (2 * i)) & 3;
+                seen |= 1 << corner;
+                float along = (corner & 1) == 0 ? 0 : len;
+                float across = (corner < 2 ? -.5f : .5f) * width;
+                v[i].X = dx * along - dy * across;
+                v[i].Y = dy * along + dx * across;
+                v[i].Z = 0;
+                v[i].U = ReadUInt16(b, (corner & 1) == 0 ? 64 : 68) / 65535f;
+                v[i].V = ReadUInt16(b, corner < 2 ? 66 : 70) / 65535f;
+                v[i].R = b[75]; v[i].G = b[76]; v[i].B = b[77]; v[i].A = b[78];
+                if (!ValidateVertex(ref v[i])) return false;
+            }
+            return seen == 15;
         }
 
         private static ushort QuantizeUv(float value)

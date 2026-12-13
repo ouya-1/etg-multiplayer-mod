@@ -4,6 +4,35 @@ namespace EtgMultiplayer
 {
     public static class LichCosmicWire
     {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct CosmicBytes
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public uint bits;
+            [System.Runtime.InteropServices.FieldOffset(0)] public ushort small;
+            [System.Runtime.InteropServices.FieldOffset(0)] public byte b0;
+            [System.Runtime.InteropServices.FieldOffset(1)] public byte b1;
+            [System.Runtime.InteropServices.FieldOffset(2)] public byte b2;
+            [System.Runtime.InteropServices.FieldOffset(3)] public byte b3;
+        }
+
+        private static void CosmicWrite32(byte[] packet, int offset, uint value)
+        {
+            CosmicBytes bytes = default(CosmicBytes);
+            bytes.bits = value;
+            packet[offset] = bytes.b0;
+            packet[offset + 1] = bytes.b1;
+            packet[offset + 2] = bytes.b2;
+            packet[offset + 3] = bytes.b3;
+        }
+
+        private static void CosmicWrite16(byte[] packet, int offset, ushort value)
+        {
+            CosmicBytes bytes = default(CosmicBytes);
+            bytes.small = value;
+            packet[offset] = bytes.b0;
+            packet[offset + 1] = bytes.b1;
+        }
+
         public const byte MsgLichCosmic = 0xFC;
         public const byte Message = MsgLichCosmic;
         public const int HeaderSize = 8;
@@ -16,14 +45,14 @@ namespace EtgMultiplayer
             byte[] shaderBytes = Text(shader);
             byte[] textureBytes = Text(texture);
             byte[] data = new byte[HeaderSize + FixedRecordBytes + shaderBytes.Length + textureBytes.Length];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, data, 0, 4);
+            CosmicWrite32(data, 0, unchecked((uint)WireProtocol.Magic));
             data[4] = Message;
             data[6] = 1;
             data[7] = revision;
             int at = HeaderSize;
-            Array.Copy(BitConverter.GetBytes(id), 0, data, at, 2);
+            CosmicWrite16(data, at, id);
             data[at + 2] = active ? (byte)1 : (byte)0;
-            Array.Copy(BitConverter.GetBytes(sequence), 0, data, at + 3, 4);
+            CosmicWrite32(data, at + 3, sequence);
             data[at + 7] = (byte)shaderBytes.Length;
             data[at + 8] = (byte)textureBytes.Length;
             data[at + 9] = keywordMask;

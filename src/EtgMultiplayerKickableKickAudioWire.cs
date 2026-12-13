@@ -28,11 +28,30 @@
 //   记录 16B：kickId u32@0（被踢桶的 wire id，非 0）| eventSeq u32@4（发送端单调，收端去重）
 //             | requesterSlot u8@8（0..3；0 = 主机自己踢）| reserved[3]@9 必须全 0
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
     public static class KickableKickAudioWire
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct KickableKickAudioWireBits
+        {
+            [FieldOffset(0)] public uint Word;
+            [FieldOffset(0)] private byte b0;
+            [FieldOffset(1)] private byte b1;
+            [FieldOffset(2)] private byte b2;
+            [FieldOffset(3)] private byte b3;
+
+            public void Write(byte[] packet, int offset)
+            {
+                packet[offset] = b0;
+                packet[offset + 1] = b1;
+                packet[offset + 2] = b2;
+                packet[offset + 3] = b3;
+            }
+        }
+
         public const byte Message = 0xDA;
         public const int HeaderSize = 8;
         public const int RecordSize = 16;
@@ -58,7 +77,7 @@ namespace EtgMultiplayer
             if (records == null || count <= 0 || count > MaxRecords || start < 0
                 || start > records.Length - count || ownerSlot > MaxOwnerSlot) return null;
             byte[] data = new byte[HeaderSize + RecordSize * count];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, data, 0, 4);
+            new KickableKickAudioWireBits { Word = WireProtocol.Magic }.Write(data, 0);
             data[4] = Message;
             data[5] = (byte)count;
             data[6] = ownerSlot;
@@ -68,8 +87,8 @@ namespace EtgMultiplayer
                 Record record = records[start + i];
                 if (!ValidRecord(record)) return null;
                 int at = HeaderSize + i * RecordSize;
-                Array.Copy(BitConverter.GetBytes(record.kickId), 0, data, at, 4);
-                Array.Copy(BitConverter.GetBytes(record.eventSeq), 0, data, at + 4, 4);
+                new KickableKickAudioWireBits { Word = record.kickId }.Write(data, at);
+                new KickableKickAudioWireBits { Word = record.eventSeq }.Write(data, at + 4);
                 data[at + 8] = record.requesterSlot;
                 data[at + 9] = 0;
                 data[at + 10] = 0;

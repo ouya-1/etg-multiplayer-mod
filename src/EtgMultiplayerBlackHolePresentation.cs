@@ -114,14 +114,12 @@ namespace EtgMultiplayer
                 {
                     Peer target = PlayerShotPeer(report.OwnerSlot);
                     if (target != null && target.originBinding == report.OwnerBinding)
-                        SendTo(WrapPoseForOrigin(packet, (ushort)hostFloorCounter, connection.originBinding), target.handle);
+                        SendWrappedPoseForOrigin(packet, (ushort)hostFloorCounter, connection.originBinding, target.handle);
                 }
                 return;
             }
             if (!ReceiveBlackHole(packet)) return;
-            byte[] wrapped = WrapPoseForOrigin(packet, (ushort)hostFloorCounter, connection.originBinding);
-            foreach (Peer recipient in peers.Values)
-                if (recipient != connection && recipient.assignedSlot > 0) SendTo(wrapped, recipient.handle);
+            RelayWrappedPoseForOrigin(packet, (ushort)hostFloorCounter, connection);
         }
 
         private bool ReceiveBlackHole(byte[] packet)

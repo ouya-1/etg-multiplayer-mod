@@ -8,11 +8,11 @@ namespace UnityEngine
     public class Material : Object { }
     public class Transform { public Vector3 position; }
     public struct Vector3 { public float x, y, z; public Vector3(float x, float y, float z) { this.x=x; this.y=y; this.z=z; } }
-    public struct Vector2 { public float x, y; public Vector2(float x, float y) { this.x=x; this.y=y; } public static Vector2 zero { get { return new Vector2(); } } }
+    public partial struct Vector2 { public float x, y; public Vector2(float x, float y) { this.x=x; this.y=y; } public static Vector2 zero { get { return new Vector2(); } } }
 }
 public class SpeculativeRigidbody { public UnityEngine.Vector2 Velocity; public bool enabled = true; }
 public class tk2dBaseSprite { public void UpdateZDepth() { } }
-public class GameManager { public static GameManager Instance = new GameManager(); public bool IsLoadingLevel, IsPaused; }
+public partial class GameManager { public static GameManager Instance = new GameManager(); public bool IsLoadingLevel, IsPaused; }
 public static class Time { public static float timeScale = 1; }
 
 namespace EtgMultiplayer
@@ -26,8 +26,15 @@ namespace EtgMultiplayer
         private readonly Dictionary<uint, GhostShot> ghostShots = new Dictionary<uint, GhostShot>();
         private readonly Dictionary<SpeculativeRigidbody, GhostShot> ghostShotBodies = new Dictionary<SpeculativeRigidbody, GhostShot>();
         private readonly Dictionary<int, GhostShotEmitter> ghostShotEmitters = new Dictionary<int, GhostShotEmitter>();
+        private readonly Dictionary<uint, uint> clientEndedGhostShotSeq = new Dictionary<uint, uint>();
+        private readonly Dictionary<int, uint> clientSlotClearedSeq = new Dictionary<int, uint>();
+        private readonly List<GhostShot> scratchGhostShots = new List<GhostShot>();
+        private readonly List<GhostShotFrame> scratchGhostShotFrames = new List<GhostShotFrame>();
+        private readonly List<GhostShot> scratchGhostShotClear = new List<GhostShot>();
         private readonly List<byte[]> sentPackets = new List<byte[]>();
+        private int mySlot;
         private uint nextGhostShotId, ghostShotSampleSequence, receivedGhostShotSequence;
+        private bool receivedGhostShotSequenceKnown;
         private float nextLocalGhostShotAt, ghostShotSendTimer;
         private long ghostShotHits, ghostShotBlocked;
         private int hostFloorCounter = 3, myFloor = 3, visualCreates, physicalCreates;
@@ -51,7 +58,7 @@ namespace EtgMultiplayer
         }
         private static EtgMultiplayerPlugin Peer(bool client, Guid identity, int slot)
         {
-            var peer = new EtgMultiplayerPlugin { IsClient = client, hosting = !client };
+            var peer = new EtgMultiplayerPlugin { IsClient = client, hosting = !client, mySlot = client ? slot : 0 };
             peer.coopLives[slot] = new CoopLife { identity = identity };
             return peer;
         }

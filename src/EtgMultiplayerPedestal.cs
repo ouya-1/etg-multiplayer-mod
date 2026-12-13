@@ -15,6 +15,7 @@ namespace EtgMultiplayer
         private bool configuringPedestalView;
         private float pedestalViewAt;
         private int pedestalViewCursor;
+        private List<NetPickup> pedestalViewScratch;
         // #319：场景销毁阶段 parent-room 读失效的次数（见 PedestalViewParentRoom）。
         // 每次 ClearPedestalViews 入口归零，只统计「自最近一次 pedestal 清扫以来」。
         private int pedestalRetireRoomMissing;
@@ -383,17 +384,28 @@ namespace EtgMultiplayer
             if (Time.unscaledTime < pedestalViewAt || !CanCreateEnemyDummies() || ClientRecoveryBlocked) return;
             pedestalViewAt = Time.unscaledTime + 0.35f;
             if (netPickupsById.Count == 0) return;
-            List<NetPickup> entries = new List<NetPickup>(netPickupsById.Values);
-            int budget = 2, start = pedestalViewCursor % entries.Count;
-            for (int i = 0; i < entries.Count; i++)
+            // EnsurePedestalView 可能改变集合；保留本轮快照，重入时另取列表。
+            List<NetPickup> entries = pedestalViewScratch ?? new List<NetPickup>(netPickupsById.Count);
+            pedestalViewScratch = null;
+            try
             {
-                int index = (start + i) % entries.Count;
-                NetPickup entry = entries[index];
-                pedestalViewCursor = (index + 1) % entries.Count;
-                if (entry.pedestalVariant == 0 || entry.pedestal != null || entry.claimed
-                    || (entry.owner != Guid.Empty && entry.owner != participantId)) continue;
-                EnsurePedestalView(entry);
-                if (--budget == 0) break;
+                entries.AddRange(netPickupsById.Values);
+                int budget = 2, start = pedestalViewCursor % entries.Count;
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    int index = (start + i) % entries.Count;
+                    NetPickup entry = entries[index];
+                    pedestalViewCursor = (index + 1) % entries.Count;
+                    if (entry.pedestalVariant == 0 || entry.pedestal != null || entry.claimed
+                        || (entry.owner != Guid.Empty && entry.owner != participantId)) continue;
+                    EnsurePedestalView(entry);
+                    if (--budget == 0) break;
+                }
+            }
+            finally
+            {
+                entries.Clear();
+                pedestalViewScratch = entries;
             }
         }
 

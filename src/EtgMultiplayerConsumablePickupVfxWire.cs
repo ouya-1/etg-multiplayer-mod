@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -19,19 +20,52 @@ namespace EtgMultiplayer
 
     internal static class ConsumablePickupVfxWire
     {
+        [StructLayout(LayoutKind.Explicit)]
+        private struct ConsumablePickupVfxWireNative
+        {
+            [FieldOffset(0)] internal uint Word;
+            [FieldOffset(0)] internal ushort Half;
+            [FieldOffset(0)] internal byte B0;
+            [FieldOffset(1)] internal byte B1;
+            [FieldOffset(2)] internal byte B2;
+            [FieldOffset(3)] internal byte B3;
+        }
+
+        private static void ConsumablePickupVfxWireWrite32(byte[] packet, int offset, uint value)
+        {
+            if (packet == null) throw new ArgumentNullException("destinationArray");
+            if (offset < 0) throw new ArgumentOutOfRangeException("destinationIndex");
+            if (offset > packet.Length - 4) throw new ArgumentException();
+            ConsumablePickupVfxWireNative bytes = new ConsumablePickupVfxWireNative { Word = value };
+            packet[offset] = bytes.B0;
+            packet[offset + 1] = bytes.B1;
+            packet[offset + 2] = bytes.B2;
+            packet[offset + 3] = bytes.B3;
+        }
+
+        private static void ConsumablePickupVfxWireWrite16(byte[] packet, int offset, ushort value)
+        {
+            if (packet == null) throw new ArgumentNullException("destinationArray");
+            if (offset < 0) throw new ArgumentOutOfRangeException("destinationIndex");
+            if (offset > packet.Length - 2) throw new ArgumentException();
+            ConsumablePickupVfxWireNative bytes = new ConsumablePickupVfxWireNative { Half = value };
+            packet[offset] = bytes.B0;
+            packet[offset + 1] = bytes.B1;
+        }
+
         internal const byte Message = 0x1E;
         internal const int Size = 14;
 
         internal static byte[] Build(ConsumablePickupVfxEvent value, byte revision)
         {
             byte[] packet = new byte[Size];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            ConsumablePickupVfxWireWrite32(packet, 0, unchecked((uint)WireProtocol.Magic));
             packet[4] = Message;
             packet[5] = value.Slot;
             packet[6] = (byte)value.Kind;
             packet[7] = revision;
-            Array.Copy(BitConverter.GetBytes(value.Sequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(value.PickupId), 0, packet, 12, 2);
+            ConsumablePickupVfxWireWrite32(packet, 8, unchecked((uint)value.Sequence));
+            ConsumablePickupVfxWireWrite16(packet, 12, value.PickupId);
             return packet;
         }
 

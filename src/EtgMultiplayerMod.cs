@@ -147,7 +147,7 @@ namespace EtgMultiplayer
         // 0.392.13 = #2244（PR #2245 彻底关闭联机复活宝箱，队友倒地后统一由长按救援、击杀 Boss 复活与切层复活承担，不再把普通宝箱变成复活宝箱），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件与 test_version_badge 验证。
         // 0.392.14 = 三轮静态+实机对抗审查确认的 25 项深层缺陷修复（11 项 P1 + 14 项 P2：闪烁消弹/吊灯机关/主机幽灵态切层门控/未握手包静默丢弃/Steam 主机离房与重连守卫/拾取回退清理/复活协程恢复/钻头房断连释放/诅咒版本单调递增/英雄献祭暂停守卫/迷你锁与原版锁同步/老鼠光束多目标与怪物穿墙视线/盾徽传送幽灵拦截/影分身与幽灵清理/高频热路径零分配与缓存加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线套件与隔离实机 EtG.exe 12/12 PASS 验证。
         // 0.392.15 = #2246（PR #2247 恢复房主权威资源鼠偷取、资源鼠戒指团队每层 1 次换货与客机动画/纸条同步）+ #2248（PR #2249 客机同步累加被老鼠偷取次数以支持前 5 张老鼠纸条解锁）+ #2250（PR #2251 修复客机嘲讽纸条预制体提取导致纸条不落地），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线线协议与版本徽章单测、以及双端隔离实机验证（S1+S2+S3 100% PASS）。
-        public const string PluginVersion = "0.398.0";
+        public const string PluginVersion = "0.401.0";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -537,6 +537,7 @@ namespace EtgMultiplayer
             public readonly PlayoutHistory playoutHistory = new PlayoutHistory();
             public byte clipFlags, presClipFlags;
             public byte presClip, presFrame;
+            public float ghostFrameNudgeAt = -99f;
             public bool presFlip;
             public float presSprX;
             public bool presGunPlayed;
@@ -3175,10 +3176,8 @@ namespace EtgMultiplayer
         // the removal path use, so the erase record and the descriptor meet on one key.
         private int EnemyIdForActor(AIActor actor)
         {
-            if (actor == null) return -1;
-            foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
-                if (kv.Value != null && ReferenceEquals(kv.Value.actor, actor)) return kv.Key;
-            return -1;
+            EnemyState state;
+            return TryGetEnemyStateByActor(actor, out state) ? (int)state.wireId : -1;
         }
 
         private void PruneErasedActors()
@@ -3382,16 +3381,17 @@ namespace EtgMultiplayer
                 if (string.IsNullOrEmpty(guid)) return;
                 // #93：金化换体先 Spawn 高级体再 Destroy 旧体（decompiled/DraGunController.cs:506,510），旧体不是战死。
                 if (IsAdvancedDragunActor(actor)) MarkReplacedDragunBodiesSilentRetired(actor);
-                foreach (KeyValuePair<int, EnemyState> existing in enemyStates)
-                    if (existing.Value.actor == actor && existing.Value.floor == hostFloorCounter)
-                    {
-                        TrackHostBossCandidate(existing.Key, existing.Value);
-                        RegisterMimicBeamOwner(existing.Key, existing.Value);
-                        RegisterChargeCandidate(existing.Key, existing.Value);
-                        RegisterEnemyLaserCandidate(existing.Key, existing.Value);
-                        BroadcastWorldPacket(BuildEnemyDefinition(existing.Key, existing.Value));
-                        return;
-                    }
+                EnemyState existing;
+                if (TryGetEnemyStateByActor(actor, out existing) && existing.floor == hostFloorCounter)
+                {
+                    int existingId = existing.wireId;
+                    TrackHostBossCandidate(existingId, existing);
+                    RegisterMimicBeamOwner(existingId, existing);
+                    RegisterChargeCandidate(existingId, existing);
+                    RegisterEnemyLaserCandidate(existingId, existing);
+                    BroadcastWorldPacket(BuildEnemyDefinition(existingId, existing));
+                    return;
+                }
 
                 EnemyState st = new EnemyState();
                 st.actor = actor;
@@ -3413,7 +3413,7 @@ namespace EtgMultiplayer
                 }
                 int id = wireId;
                 st.wireId = wireId;
-                enemyStates[id] = st;
+                BindEnemyState(id, st);
                 TrackHostEnemyChild(id, st);
                 TrackHostBossCandidate(id, st);
                 RegisterMimicBeamOwner(id, st);
@@ -3456,6 +3456,23 @@ namespace EtgMultiplayer
                 if (pendingEnemySpawnAt.Remove(id)) NoteClientRoomClearTerminal(id, true);
                 return;
             }
+            byte[] previous;
+            if (enemyDefinitionsById.TryGetValue(id, out previous))
+            {
+                uint sequence;
+                if (TryReadEnemyDefinitionSampleSequence(previous, 9 + previous[8], out sequence)
+                    && (!haveSpawnSampleSequence || !IsEnemySampleNewer(spawnSampleSequence, sequence)))
+                {
+                    data = previous;
+                    positionOffset = 9 + data[8];
+                    haveSpawnSampleSequence = true;
+                    spawnSampleSequence = sequence;
+                }
+                else if (pendingToadieEvents.ContainsKey(id)
+                    && EnemyGuidFromSpawnPacket(previous) != EnemyGuidFromSpawnPacket(data)) pendingToadieEvents.Remove(id);
+            }
+            if (!pendingDeathDescriptors.ContainsKey(id)) enemyDefinitionsById[id] = data;
+            missingEnemyIds.Remove(id);
             EnemyState existing;
             if (enemyStates.TryGetValue(id, out existing) && existing.actor != null)
             {
@@ -3470,22 +3487,23 @@ namespace EtgMultiplayer
                 }
                 return;
             }
-            byte[] queuedDefinition;
-            if (pendingEnemySpawns.TryGetValue(id, out queuedDefinition))
-            {
-                uint queuedSequence;
-                if (TryReadEnemyDefinitionSampleSequence(queuedDefinition, 9 + queuedDefinition[8], out queuedSequence)
-                    && (!haveSpawnSampleSequence || !IsEnemySampleNewer(spawnSampleSequence, queuedSequence)))
-                {
-                    RegisterRoomEnemyArrival(id, queuedDefinition, 9 + queuedDefinition[8]);
-                    return;
-                }
-                // Position refreshes keep this birth's events; a different prefab does not own them.
-                if (pendingToadieEvents.ContainsKey(id)
-                    && EnemyGuidFromSpawnPacket(queuedDefinition) != EnemyGuidFromSpawnPacket(data)) pendingToadieEvents.Remove(id);
-            }
+            QueueEnemyDefinition(id, data);
+        }
+
+        private void QueueEnemyDefinition(int id, byte[] data)
+        {
             if (pendingEnemySpawns.Set(id, data)) pendingEnemySpawnAt[id] = Time.unscaledTime;
-            RegisterRoomEnemyArrival(id, data, positionOffset);
+            TrimPendingEnemySpawns();
+            RegisterRoomEnemyArrival(id, data, 9 + data[8]);
+        }
+
+        private bool EnsureEnemySpawnQueued(int id)
+        {
+            if (pendingEnemySpawns.ContainsKey(id)) return true;
+            byte[] data;
+            if (!enemyDefinitionsById.TryGetValue(id, out data)) return false;
+            QueueEnemyDefinition(id, data);
+            return true;
         }
 
         private void RegisterRoomEnemyArrival(int id, byte[] data, int positionOffset)
@@ -3514,14 +3532,10 @@ namespace EtgMultiplayer
             if (pendingClientRoomClearTerminals.Count == 0 && pendingEnemySpawns.Count == 0) return;
             if (!CanCreateEnemyDummies()) return;
             if (pendingClientRoomClearTerminals.Count != 0) DrainPendingClientRoomClearTerminals();
-            while (pendingEnemySpawns.TryPeek(out spawn) && IsEnemyTombstoned(spawn.Key))
-            {
-                pendingEnemySpawns.Remove(spawn.Key);
-                pendingEnemySpawnAt.Remove(spawn.Key);
-                pendingToadieEvents.Remove(spawn.Key);
-                NoteClientRoomClearTerminal(spawn.Key, true);
-            }
-            if (pendingEnemySpawns.Count == 0) return;
+            // Resolve before spending the single create token. Rotate blocked templates
+            // without renewing their TTL; never probe the same entry twice per pass.
+            AIActor prefab;
+            if (!TryPeekReadyEnemySpawn(out spawn, out prefab)) return;
             if (!workGovernor.TryConsumeCreate(FrameWorkGovernor.CreateClassEnemy))
             {
                 workGovernor.NoteCreateDeferred(FrameWorkGovernor.CreateClassEnemy);
@@ -3537,7 +3551,7 @@ namespace EtgMultiplayer
                 if (pendingToadieEvents.TryGetValue(id, out toadieEvents)) pendingToadieEvents.Remove(id);
                 pendingEnemySpawns.Remove(id);
                 pendingEnemySpawnAt.Remove(id);
-                materialized = MaterializeEnemySpawn(id, spawn.Value, spawnReceivedAt, toadieEvents);
+                materialized = MaterializeEnemySpawn(id, spawn.Value, spawnReceivedAt, toadieEvents, prefab);
             }
             finally
             {
@@ -3547,7 +3561,36 @@ namespace EtgMultiplayer
             }
         }
 
-        private bool MaterializeEnemySpawn(int id, byte[] data, float spawnReceivedAt, List<BulletKingToadieWire.Record> toadieEvents)
+        private bool TryPeekReadyEnemySpawn(out KeyValuePair<int, byte[]> spawn, out AIActor prefab)
+        {
+            spawn = default(KeyValuePair<int, byte[]>);
+            prefab = null;
+            int probes = Math.Min(16, pendingEnemySpawns.Count);
+            while (probes-- > 0 && pendingEnemySpawns.TryPeek(out spawn))
+            {
+                if (IsEnemyTombstoned(spawn.Key))
+                {
+                    pendingEnemySpawns.Remove(spawn.Key);
+                    pendingEnemySpawnAt.Remove(spawn.Key);
+                    pendingToadieEvents.Remove(spawn.Key);
+                    NoteClientRoomClearTerminal(spawn.Key, true);
+                    continue;
+                }
+                try { prefab = ResolveEnemyResourcePrefab(EnemyGuidFromSpawnPacket(spawn.Value)); }
+                catch { prefab = null; }
+                byte[] currentPacket;
+                if (IsEnemyTombstoned(spawn.Key)
+                    || !pendingEnemySpawns.TryGetValue(spawn.Key, out currentPacket)
+                    || !ReferenceEquals(currentPacket, spawn.Value))
+                    continue;
+                if (prefab != null) return true;
+                pendingEnemySpawns.Remove(spawn.Key);
+                pendingEnemySpawns.Set(spawn.Key, spawn.Value);
+            }
+            return false;
+        }
+
+        private bool MaterializeEnemySpawn(int id, byte[] data, float spawnReceivedAt, List<BulletKingToadieWire.Record> toadieEvents, AIActor prefab)
         {
             int guidLen = data[8];
             string guid = System.Text.Encoding.ASCII.GetString(data, 9, guidLen);
@@ -3559,13 +3602,7 @@ namespace EtgMultiplayer
             bool haveSpawnSampleSequence = TryReadEnemyDefinitionSampleSequence(data, positionOffset,
                 out spawnSampleSequence);
 
-            AIActor prefab = null;
-            try { prefab = ResolveEnemyResourcePrefab(guid); } catch { }
-            if (prefab == null)
-            {
-                LogBoth("SPAWN: unknown guid '" + guid + "'");
-                return false;
-            }
+
             // Preserve the dummy/body flag for existing database identities. Native four-pillar
             // children instead resolve to their own templates through EnemyResourceIdentity.
             bool hostRealBody = data.Length >= 22 + guidLen && (data[21 + guidLen] & 1) != 0;
@@ -3723,7 +3760,7 @@ namespace EtgMultiplayer
                 st.history.Add(spawnPosition.x, spawnPosition.y, st.positionReceivedAt,
                     st.hasPositionSeq ? st.positionSeq : 0);
             }
-            enemyStates[id] = st;
+            BindEnemyState(id, st);
             if (pendingDeathDescriptors.ContainsKey(id))
             {
                 st.replica.wireId = st.wireId;
@@ -4820,7 +4857,7 @@ namespace EtgMultiplayer
                 EnemyState pruned;
                 if (enemyStates.TryGetValue(prunedId, out pruned) && pruned != null && pruned.displacerImage)
                     scratchDisplacerImageIds.Add(prunedId);
-                if (enemyStates.Remove(prunedId)) hostDeadReplicaPruned++;
+                if (RemoveEnemyState(prunedId)) hostDeadReplicaPruned++;
                 if (!removeIds.Contains(prunedId)) removeIds.Add(prunedId);
                 BuryEnemyId(prunedId);
             }
@@ -4834,7 +4871,7 @@ namespace EtgMultiplayer
                 EnemyState removed;
                 if (enemyStates.TryGetValue(removeIds[i], out removed) && !string.IsNullOrEmpty(removed.guid))
                     RememberDeadEnemyGuid(removeIds[i], removed.guid);
-                enemyStates.Remove(removeIds[i]);
+                RemoveEnemyState(removeIds[i]);
                 hostEnemyChildAnimCandidates.Remove(removeIds[i]);
                 RemoveHostBossCandidate(removeIds[i]);
             }
@@ -5515,7 +5552,7 @@ namespace EtgMultiplayer
                         if (existed) ProfileMergedSample();
                         pendingEnemyPoses[s.id] = pose;
                     }
-                    if (!pendingEnemySpawns.ContainsKey(s.id))
+                    if (!EnsureEnemySpawnQueued(s.id))
                     {
                         missing++;
                         missingEnemyIds.Add(s.id);
@@ -5599,7 +5636,7 @@ namespace EtgMultiplayer
                 // never from the (now dead) actor.
                 string spawnGuid = hadState ? st.guid : null;
                 byte[] deferred = null;
-                if (string.IsNullOrEmpty(spawnGuid) && pendingEnemySpawns.TryGetValue(id, out deferred))
+                if (string.IsNullOrEmpty(spawnGuid) && (enemyDefinitionsById.TryGetValue(id, out deferred) || pendingEnemySpawns.TryGetValue(id, out deferred)))
                     spawnGuid = EnemyGuidFromSpawnPacket(deferred);
                 if (!hadState && deferred != null && (flags & CompanionAdmission.DeathFlagsSilentRetire) == 0)
                     QueuePendingClientRoomClearTerminal(id, deferred, spawnGuid);
@@ -5736,7 +5773,7 @@ namespace EtgMultiplayer
                     if (!streamedDeath && !HasCorpseGrace(id))
                         ScheduleReplicaDiscard(st);
                     DropClientSpecialEnemyReplica(id);
-                    enemyStates.Remove(id);
+                    RemoveEnemyState(id);
                 }
             }
         }
@@ -5763,7 +5800,7 @@ namespace EtgMultiplayer
                 DropReplicaBodyParts(id);
             }
             DropClientSpecialEnemyReplica(id);
-            if (hadState && enemyStates.Remove(id)) companionReplicaRetiredClient++;
+            if (hadState && RemoveEnemyState(id)) companionReplicaRetiredClient++;
         }
 
         // The spawn packet's guid field, read without decoding the rest: the deferred
@@ -5922,7 +5959,7 @@ namespace EtgMultiplayer
             {
                 DropReplicaBodyParts(gone[i]);
                 DropClientSpecialEnemyReplica(gone[i]);
-                enemyStates.Remove(gone[i]);
+                RemoveEnemyState(gone[i]);
             }
         }
 
@@ -6680,7 +6717,8 @@ namespace EtgMultiplayer
             }
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates) kv.Value.history.Clear();
             DropAllReplicaBodyParts();
-            enemyStates.Clear();
+            ClearEnemyStates();
+            enemyDefinitionsById.Clear();
             ClearReplicaStackViews();
             erasedEntities.Clear();
             // #370：终局捕获候选是楼层/会话作用域的暂存，不是历史。它只在扫描取走之前替一条已经
@@ -6841,6 +6879,7 @@ namespace EtgMultiplayer
                         go = MakeGhost(p);
                         if (go != null)
                         {
+                            p.ghostFrameNudgeAt = -99f;
                             ghosts[kv.Key] = go;
                             ghostIdentity[kv.Key] = p.charIdentity;
                             if (wantShip) ghostShips.Add(kv.Key); else ghostShips.Remove(kv.Key);
@@ -7544,7 +7583,7 @@ namespace EtgMultiplayer
 
                 // replay the exact clip AND phase the remote player is on (same
                 // character asset => identical clip ordering), plus facing flip.
-                // re-sync whenever the clip changes or drift exceeds 2 frames.
+                // Restart on clip changes; nudge drift over 3 frames at most once per peer per cooldown.
                 // 2026-10-27：读 pres*（播放缓冲在渲染时刻取出的那一条），与身体位置同一时刻。
                 tk2dSpriteAnimationClip[] clips = anim.Library.clips;
                 tk2dSpriteAnimationClip poseClip = p.presClip < clips.Length ? clips[p.presClip] : null;
@@ -7587,12 +7626,12 @@ namespace EtgMultiplayer
                         : 0.001f; // non-zero forces the time warp even on frame 0
                     anim.Play(c, startTime, 0f);
                 }
-                else if (drifted && Time.unscaledTime - ghostFrameNudgeAt >= GhostFrameNudgeSeconds)
+                else if (drifted && Time.unscaledTime - p.ghostFrameNudgeAt >= GhostFrameNudgeSeconds)
                 {
                     tk2dSpriteAnimationClip c = poseClip;
                     // 空帧表的 clip 不能 `SetFrame`（`Clamp(x, 0, -1)` 会把 -1 递进去）。
                     if (c == null || c.frames == null || c.frames.Length == 0) return;
-                    ghostFrameNudgeAt = Time.unscaledTime;
+                    p.ghostFrameNudgeAt = Time.unscaledTime;
                     ghostFrameNudges++;
                     anim.SetFrame(Mathf.Clamp((int)p.presFrame, 0, c.frames.Length - 1), false);
                 }
@@ -7619,14 +7658,13 @@ namespace EtgMultiplayer
         private static readonly int RemoteSpecialFlagsId = Shader.PropertyToID("_SpecialFlags");
         private long remoteOverrideColorApplied, remoteOverrideColorMissing, remoteOverrideColorChanges;
         private long remoteFlatColorApplied, remoteFlatColorMissing, remoteFlatColorChanges;
-        // 幽灵动画相位纠正的**限流**与计数（见 `DriveGhostAnimation`）：抖动下"漂移就重启 clip"
-        // 会把动画打成频闪，改成"只挪播放头 + 0.2s 最多一次"。计数写进 `pres=` 诊断行，用来证明
-        // 修复前后纠正次数的量级变化。
-        private float ghostFrameNudgeAt = -99f;
         // #619：飞船形态的持续读数（每 5 秒一次），用来回答「播的是哪一帧、
         // 材质上实际挂着哪张调色板、这具 sprite 到底可不可见」。
         private float ghostShipLogAt = -99f;
         private float ghostPokeLogAt = -99f;
+        // 幽灵动画相位纠正的**限流**与计数（见 `DriveGhostAnimation`）：抖动下"漂移就重启 clip"
+        // 会把动画打成频闪，改成"只挪播放头 + 每个幽灵 0.2s 最多一次"。计数写进 `pres=` 诊断行，用来证明
+        // 修复前后纠正次数的量级变化。
         private const float GhostFrameNudgeSeconds = 0.2f;
         private long ghostFrameNudges, ghostFrameWouldRestart;
 
@@ -8614,6 +8652,14 @@ namespace EtgMultiplayer
             {
                 HandleEnemyHitAck(data);
             }
+            else if (type == WireProtocol.MsgEnemyHitBatchAck)
+            {
+                HandleEnemyHitBatchAck(data);
+            }
+            else if (type == WireProtocol.MsgPlayerPoseBatch)
+            {
+                HandlePlayerPoseBatch(data, from);
+            }
             else if (type == MsgRunStats)
             {
                 runStatsDispatchReached++;
@@ -8925,6 +8971,12 @@ namespace EtgMultiplayer
                     // different pose layout is refused instead of being misread.
                     return data.Length == PlayerStatePacketSize && WeaponFooterValid(data)
                         && RoomFootprintWire.ValidPacket(data);
+                case WireProtocol.MsgPlayerPoseBatch:
+                    return ValidatePlayerPoseBatchPacket(data);
+                case WireProtocol.MsgEnemyHitBatch:
+                    return ValidateEnemyHitBatchPacket(data);
+                case WireProtocol.MsgEnemyHitBatchAck:
+                    return ValidateEnemyHitBatchAckPacket(data);
                 case MsgIdentity:
                     return IsCompleteIdentityPacket(data);
                 case MsgHeartbeat:
@@ -8992,7 +9044,7 @@ namespace EtgMultiplayer
                         && data[7] == ProtocolRevision
                         && data.Length == 12 + data[6] * StatsRecordSize;
                 case MsgProjectileSnapshot:
-                    return data.Length >= 12 && data[6] <= 24 && data.Length >= 12 + data[6] * ProjectileRecordSize;
+                    return ShotRecordLayout.IsCompleteProjectileAt(data, 0, data.Length);
                 case MsgProjectileRemove:
                     return IsCompleteProjectileRemoveRange(data, 0, data.Length);
                 case MsgPlayerShots:
