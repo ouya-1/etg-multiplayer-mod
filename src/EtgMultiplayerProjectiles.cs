@@ -161,8 +161,7 @@ namespace EtgMultiplayer
         private readonly List<uint> scratchBirthGroupMemberIds = new List<uint>();
         // #266 W2：Tick 取淘汰成员 id 的复用列表，避免每帧分配。
         private readonly List<uint> scratchEvictedMemberIds = new List<uint>();
-        private readonly List<uint> scratchEvictedPreparedIds = new List<uint>();
-        private readonly List<uint> scratchEvictedRemainingIds = new List<uint>();
+
         private readonly List<NetworkProjectile> scratchBirthGroupStates = new List<NetworkProjectile>();
         private readonly byte[] birthGroupSealScratch = new byte[BirthGroupPolicy.SealPacketSize];
         private readonly BirthGroupTraceRow[] birthGroupTraceRows = new BirthGroupTraceRow[BirthGroupTraceCapacity];
@@ -179,7 +178,8 @@ namespace EtgMultiplayer
         private long birthGroupSealsReceived, birthGroupSealsRejected, birthGroupSealLateIgnored;
         private long birthGroupPrepareFailures, birthGroupPrepareSpreadFrames;
         private long birthGroupOrphanPreparedMissingProjectiles, birthGroupOrphanPreparedNullStates;
-        private long birthGroupCommitSplitMembers, birthGroupCommitSplitFrames;
+        private long birthGroupCommitSplitMembers { get { return birthGroupLedger.SplitMembers; } }
+        private long birthGroupCommitSplitFrames { get { return birthGroupLedger.SplitFrames; } }
         private long birthGroupCommitTombstoned;
         private double birthGroupCommitEnableTotalMs, birthGroupCommitEnableMaxMs;
         private long birthGroupCommitFrames;
@@ -3778,64 +3778,26 @@ namespace EtgMultiplayer
         {
             float now = Time.unscaledTime;
             int frameCommitted = 0;
-            // #266 W2/RF-F3a-4：两遍 drain。第一遍释放全部非 prepared 成员（清 key、不占预算），
-            // 消除积压期“pending 成员仍带 key 但 held 已扣”的 nonGroupPending 偏高窗口；
-            // 第二遍按 CommitWindowPerFrame 提交 prepared，未提交的 id 写回账本下一帧继续。
+            // Pending members return immediately, even when admission is full.
             scratchEvictedMemberIds.Clear();
             birthGroupLedger.CopyEvictedMemberIds(scratchEvictedMemberIds);
-            if (scratchEvictedMemberIds.Count > 0)
+            birthGroupLedger.ClearEvictedMemberIds();
+            for (int i = 0; i < scratchEvictedMemberIds.Count; i++)
             {
-                scratchEvictedPreparedIds.Clear();
-                for (int i = 0; i < scratchEvictedMemberIds.Count; i++)
-                {
-                    uint evictedId = scratchEvictedMemberIds[i];
-                    NetworkProjectile state;
-                    if (preparedProjectiles.TryGetValue(evictedId, out state))
-                    {
-                        scratchEvictedPreparedIds.Add(evictedId);
-                        continue;
-                    }
-                    if (pendingProjectiles.TryGetValue(evictedId, out state) && state != null && state.birthGroupKey != 0u)
-                        state.birthGroupKey = 0u;
-                }
-                int consumed = 0;
-                for (int i = 0; i < scratchEvictedPreparedIds.Count; i++)
-                {
-                    if (frameCommitted >= BirthGroupPolicy.CommitWindowPerFrame) break;
-                    uint evictedId = scratchEvictedPreparedIds[i];
-                    NetworkProjectile state;
-                    if (!preparedProjectiles.TryGetValue(evictedId, out state))
-                    {
-                        consumed++;
-                        continue;
-                    }
-                    if (state == null)
-                    {
-                        // 病态防御：prepared 表值为 null（当前路径不可达），计数后跳过，避免静默永隐藏。
-                        birthGroupOrphanPreparedNullStates++;
-                        consumed++;
-                        continue;
-                    }
-                    if (state.projectile == null)
-                    {
-                        // 病态防御：不让此 id 永久隐藏；还回隐藏项并按 Prepared 失败结案。
-                        birthGroupOrphanPreparedMissingProjectiles++;
-                        birthGroupLedger.NotePrepareFailed(state.birthGroupKey, evictedId, now);
-                        AbandonPreparedProjectile(state, false);
-                        consumed++;
-                        continue;
-                    }
-                    if (CommitPreparedGroupMember(state, now)) frameCommitted++;
-                    consumed++;
-                }
-                if (consumed < scratchEvictedPreparedIds.Count)
-                {
-                    scratchEvictedRemainingIds.Clear();
-                    for (int i = consumed; i < scratchEvictedPreparedIds.Count; i++)
-                        scratchEvictedRemainingIds.Add(scratchEvictedPreparedIds[i]);
-                    birthGroupLedger.ReplaceEvictedMemberIds(scratchEvictedRemainingIds);
-                }
-                else birthGroupLedger.ClearEvictedMemberIds();
+                uint id = scratchEvictedMemberIds[i];
+                NetworkProjectile state;
+                if (pendingProjectiles.TryGetValue(id, out state) && state != null
+                    && state.birthGroupKey != 0u && !birthGroupLedger.IsPending(state.birthGroupKey, id))
+                    state.birthGroupKey = 0u;
+            }
+            // Eviction closes collection, not the group accounting. Drain FIFO
+            // ahead of open groups, sharing their exact admission and frame budget.
+            scratchBirthGroupKeys.Clear();
+            birthGroupLedger.CopyEvictedGroupKeys(scratchBirthGroupKeys);
+            for (int i = 0; i < scratchBirthGroupKeys.Count; i++)
+            {
+                if (frameCommitted >= BirthGroupPolicy.CommitWindowPerFrame) break;
+                CommitBirthGroupMembers(scratchBirthGroupKeys[i], now, true, ref frameCommitted);
             }
             scratchBirthGroupKeys.Clear();
             birthGroupLedger.CopyOpenGroupKeys(scratchBirthGroupKeys);
@@ -3935,16 +3897,39 @@ namespace EtgMultiplayer
         private void CommitBirthGroupMembers(uint key, float now, bool releaseUnprepared, ref int frameCommitted)
         {
             if (!releaseUnprepared && !birthGroupLedger.GroupReceivedComplete(key)) return;
+            int ready = birthGroupLedger.GroupPreparedOutstanding(key);
+            bool admitted = BirthGroupPolicy.CanCommitWholeGroup(frameCommitted, ready);
+            // Leave a deferred group hidden and intact. Reserve the rest of this
+            // frame so smaller groups cannot continually jump ahead. Deadline
+            // releases still happen now, even if presentation must wait.
+            if (!admitted)
+            {
+                if (frameCommitted < BirthGroupPolicy.CommitWindowPerFrame)
+                    frameCommitted = BirthGroupPolicy.CommitWindowPerFrame;
+                if (!releaseUnprepared) return;
+            }
+            else frameCommitted += ready; // Charge attempts, including tombstones.
             scratchBirthGroupMemberIds.Clear();
             birthGroupLedger.CopyGroupMemberIds(key, scratchBirthGroupMemberIds);
             for (int i = 0; i < scratchBirthGroupMemberIds.Count; i++)
             {
                 uint id = scratchBirthGroupMemberIds[i];
                 NetworkProjectile state;
-                if (preparedProjectiles.TryGetValue(id, out state) && state != null && state.birthGroupKey == key)
+                if (preparedProjectiles.TryGetValue(id, out state) && state == null)
                 {
-                    if (frameCommitted >= BirthGroupPolicy.CommitWindowPerFrame) continue;
-                    if (CommitPreparedGroupMember(state, now)) frameCommitted++;
+                    birthGroupOrphanPreparedNullStates++;
+                    preparedProjectiles.Remove(id);
+                }
+                if (state != null && state.birthGroupKey == key)
+                {
+                    if (!admitted) continue;
+                    if (state.projectile == null)
+                    {
+                        birthGroupOrphanPreparedMissingProjectiles++;
+                        birthGroupLedger.NotePrepareFailed(key, id, now);
+                        AbandonPreparedProjectile(state, false);
+                    }
+                    else CommitPreparedGroupMember(state, now);
                     continue;
                 }
                 // 正常结束和超时结束都要清掉残留 pending 的组键，释放不占提交预算。
@@ -3965,6 +3950,7 @@ namespace EtgMultiplayer
         {
             if (state == null || state.projectile == null) return false;
             uint id = state.id;
+            uint committedKey = state.birthGroupKey;
             double started = BirthGroupNowMs();
             if (removedProjectileIds.Contains(id))
             {
@@ -4024,7 +4010,7 @@ namespace EtgMultiplayer
             StartRemoteProjectilePresentation(projectile);
             if (state.receivedAt > 0f) PerfDangerSpawn((now - state.receivedAt) * 1000.0);
             PerfRemoteProjectileSpawn();
-            BirthGroupTraceRecord(BirthGroupTraceRow.StageCommit, id, 0u, 0, 0, 0);
+            BirthGroupTraceRecord(BirthGroupTraceRow.StageCommit, id, committedKey, 0, 0, 0);
             double enableMs = BirthGroupNowMs() - started;
             birthGroupCommitFrames++;
             birthGroupCommitEnableTotalMs += enableMs;
@@ -4179,7 +4165,6 @@ namespace EtgMultiplayer
             birthGroupLastCreateDeferred = false;
             birthGroupSealsReceived = birthGroupSealsRejected = birthGroupSealLateIgnored = 0;
             birthGroupPrepareFailures = birthGroupPrepareSpreadFrames = 0;
-            birthGroupCommitSplitMembers = birthGroupCommitSplitFrames = 0;
             birthGroupCommitTombstoned = 0;
             birthGroupCommitEnableTotalMs = birthGroupCommitEnableMaxMs = 0.0;
             birthGroupCommitFrames = 0;
@@ -4206,7 +4191,8 @@ namespace EtgMultiplayer
                 + " prepareFail/" + birthGroupPrepareFailures + " tombstone/" + birthGroupCommitTombstoned
                 + " overflowGroups/" + birthGroupLedger.OverflowEvictedGroups + " overflowMembers/" + birthGroupLedger.OverflowEvictedMembers
                 + " missing/" + birthGroupLedger.MissingMembers + " unsealed/" + birthGroupLedger.UnsealedGroups
-                + " split/" + birthGroupLedger.SplitMembers + "/" + birthGroupLedger.SplitFrames
+                + " unprepared/" + birthGroupLedger.UnpreparedAtDeadline
+                + " split/" + birthGroupCommitSplitMembers + "/" + birthGroupCommitSplitFrames
                 + " held/" + birthGroupLedger.HeldInPendingCount + " prepared/" + preparedProjectiles.Count
                 + " commitMs/" + birthGroupCommitEnableMaxMs.ToString("0.00"));
         }
@@ -4232,8 +4218,9 @@ namespace EtgMultiplayer
                 + ";unsealed=" + inst.birthGroupLedger.UnsealedGroups
                 + ";prepareFail=" + inst.birthGroupPrepareFailures
                 + ";tombstone=" + inst.birthGroupCommitTombstoned
-                + ";splitMembers=" + inst.birthGroupLedger.SplitMembers
-                + ";splitFrames=" + inst.birthGroupLedger.SplitFrames
+                + ";unprepared=" + inst.birthGroupLedger.UnpreparedAtDeadline
+                + ";splitMembers=" + inst.birthGroupCommitSplitMembers
+                + ";splitFrames=" + inst.birthGroupCommitSplitFrames
                 + ";prepared=" + inst.preparedProjectiles.Count
                 + ";held=" + inst.birthGroupLedger.HeldInPendingCount
                 + ";commitMaxMs=" + inst.birthGroupCommitEnableMaxMs.ToString("0.00");
