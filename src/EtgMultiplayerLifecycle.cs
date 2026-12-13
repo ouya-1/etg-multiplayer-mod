@@ -1745,7 +1745,11 @@ namespace EtgMultiplayer
 
         private void BroadcastCoopLife()
         {
-            if (hosting && !IsClient && sessionStarted) BroadcastRunPacket(BuildCoopLifePacket());
+            if (hosting && !IsClient && sessionStarted)
+            {
+                BroadcastRunPacket(BuildCoopLifePacket());
+                coopLifeSendTimer = 0.1f;
+            }
         }
 
         private void HandleCoopLife(byte[] packet)
