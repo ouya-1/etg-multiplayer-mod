@@ -148,6 +148,7 @@ namespace EtgMultiplayer
         {
             public uint sessionEpoch;
             public uint ordinal;
+            public uint endedThrough; // One tombstone per slot, including ends that beat their starts.
             public float expiresAt;
         }
 
@@ -505,6 +506,12 @@ namespace EtgMultiplayer
             public float nextResendAt;
             public int resumeAtPeer;
 
+            public struct Delivery
+            {
+                public int attempts, sent;
+                public bool complete; // False when the next consumer must wait for another frame.
+            }
+
             // One bounded ledger for the whole host. Key by answer object, not ordinal:
             // different owners and world generations can both have an ordinal 1.
             public sealed class ResendBudget
@@ -545,12 +552,13 @@ namespace EtgMultiplayer
 
                 public enum Charge { Spent, Duplicate, Full }
 
-                public Charge Spend(ActiveItemAnswer answer, int slot)
+                public Charge Spend(ActiveItemAnswer answer, int slot, bool ownerOnly)
                 {
                     bool room = HasRoom;
                     for (int i = 0; i < used; i++)
                         if (ReferenceEquals(answers[i], answer) && slots[i] == slot) return Charge.Duplicate;
-                    if (!room) return Charge.Full;
+                    // Receive runs before the sweep. Leave it a turn even under continuous retries.
+                    if (!room || (ownerOnly && used == ActiveItemResendQuota - 1)) return Charge.Full;
                     answers[used] = answer;
                     slots[used++] = slot;
                     return Charge.Spent;
@@ -750,10 +758,14 @@ namespace EtgMultiplayer
                 ActiveItemAnswer entry = pair.Value;
                 if (!entry.confirmed && entry.packet != null && now >= entry.nextResendAt)
                 {
-                    if (!SendActiveItemAnswerToConsumers(entry, pair.Key, true)) break;
+                    ActiveItemAnswer.Delivery delivery = SendActiveItemAnswerToConsumers(entry, pair.Key, true);
+                    if (delivery.sent != 0)
+                    {
+                        activeItemAnswerResends += delivery.sent;
+                        LogBoth("Active-item unconfirmed answer re-sent: ordinal " + pair.Key);
+                    }
+                    if (!delivery.complete) break;
                     entry.nextResendAt = now + ActiveItemAnswerResendInterval;
-                    activeItemAnswerResends++;
-                    LogBoth("Active-item unconfirmed answer re-sent: ordinal " + pair.Key);
                 }
                 activeItemResendCursor++;
             }
@@ -774,9 +786,10 @@ namespace EtgMultiplayer
         // One recorded outcome is delivered to every consumer that has not confirmed it yet.  A per-peer
         // send is what makes a refused delivery recoverable: the refusal is counted, the record stays
         // alive, and the slow re-send comes back to exactly the consumers that are still missing it.
-        private bool SendActiveItemAnswerToConsumers(ActiveItemAnswer entry, uint ordinal,
+        private ActiveItemAnswer.Delivery SendActiveItemAnswerToConsumers(ActiveItemAnswer entry, uint ordinal,
             bool retry = false, bool ownerOnly = false)
         {
+            ActiveItemAnswer.Delivery delivery = new ActiveItemAnswer.Delivery();
             int resume = retry && !ownerOnly ? entry.resumeAtPeer : 0;
             int index = 0;
             foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
@@ -793,7 +806,7 @@ namespace EtgMultiplayer
                     && peer.incarnationId != boundConsumer)
                 {
                     activeItemAnswerStaleIdentity++;
-                    LogBoth("Active-item answer for ordinal " + ordinal + " is not delivered to slot "
+                    if (!retry) LogBoth("Active-item answer for ordinal " + ordinal + " is not delivered to slot "
                         + peer.assignedSlot + ": a different process holds that seat now");
                     continue;
                 }
@@ -803,22 +816,49 @@ namespace EtgMultiplayer
                 {
                     // Charge before transport, including WouldBlock. A direct replay must
                     // not suppress other consumers when the scheduled sweep reaches it.
-                    ActiveItemAnswer.ResendBudget.Charge charge = activeItemResendsLeft.Spend(entry, peer.assignedSlot);
+                    ActiveItemAnswer.ResendBudget.Charge charge = activeItemResendsLeft.Spend(entry, peer.assignedSlot, ownerOnly);
                     if (charge == ActiveItemAnswer.ResendBudget.Charge.Duplicate) continue;
                     if (charge == ActiveItemAnswer.ResendBudget.Charge.Full)
                     {
                         if (!ownerOnly) entry.resumeAtPeer = index - 1;
-                        return false;
+                        return delivery;
                     }
                 }
+                delivery.attempts++;
                 SendResult sent = TrySendWorldPacketToPeer(entry.packet, pair.Key);
-                if (sent == SendResult.Sent || sent == SendResult.BufferConsumed) continue;
+                if (sent == SendResult.Sent || sent == SendResult.BufferConsumed)
+                {
+                    delivery.sent++;
+                    continue;
+                }
                 activeItemAnswerWouldBlock++;
                 LogBoth("Active-item answer for ordinal " + ordinal + " was refused by the transport for slot "
                     + peer.assignedSlot + " (" + sent + "); the record is kept and re-sent");
             }
             if (!ownerOnly) entry.resumeAtPeer = 0;
-            return true;
+            delivery.complete = true;
+            if (ownerOnly && delivery.sent != 0)
+            {
+                if (entry.unknown)
+                {
+                    activeItemUseUnprovenReplay++;
+                    activeItemUseIndeterminate++;
+                    activeItemUseLastReplay = "indeterminate ordinal=" + ordinal + " slot=" + entry.ownerSlot;
+                    LogBoth("Active-item retransmission of ordinal " + ordinal + " on slot "
+                        + entry.ownerSlot + " is answered as indeterminate");
+                }
+                else
+                {
+                    activeItemUseDuplicates++;
+                    activeItemUseReplays++;
+                    activeItemUseLastReplay = "ordinal=" + ordinal + " slot=" + entry.ownerSlot
+                        + " result=" + entry.result + " reason=" + entry.reason
+                        + " item=" + entry.itemId + " profile=" + entry.profile;
+                    LogBoth("Active-item retransmission replayed from the recorded answer: "
+                        + activeItemUseLastReplay);
+                }
+            }
+            return delivery;
         }
 
         // A profile whose meaning includes a local half on processes other than the initiator.  The
@@ -1035,6 +1075,7 @@ namespace EtgMultiplayer
             public float retryInterval = ActiveItemRetryInterval;
             public float deadline;
             public bool waitingForOrdinal;
+            public bool releasedFromQueue;
             public bool overtaken;
             public float retireUnprovenAt;
             // Lease-end controls reuse an existing ordinal and never advance retirement.
@@ -1937,9 +1978,9 @@ namespace EtgMultiplayer
             bool firstSend = pending.attempts == 0 && !pending.deferred;
             bool blocked = recoveryRuntimeEnabled
                 && ((firstSend && ClientRecoveryBlocked) || pending.ordinal > DurableActiveItemOrdinal());
-            // Check both immediate submissions and first sends released from the durable
-            // queue. Ordinary fast attempts can still drain in order; a Deferred or
-            // exhausted activation, however, must stay inside the host's 64-bit window.
+            // Queued releases must stay within 63 of every pending activation, even
+            // before its first retry. Remember released requests so a fresh submission
+            // just after the queue drains cannot push one out of the window either.
             bool waitingForWindow = false;
             if (!blocked && firstSend && pending.IsActivation)
             {
@@ -1947,8 +1988,9 @@ namespace EtgMultiplayer
                 {
                     if (ReferenceEquals(earlier, pending)) break;
                     if (!earlier.IsActivation || earlier.ordinal >= pending.ordinal) continue;
-                    // Owner-only grants cannot be reconstructed from a late answer alone.
-                    bool unresolved = earlier.onExecuted != null || earlier.deferred || earlier.overtaken
+                    // Retain the fast-burst grace only for two immediate submissions.
+                    bool unresolved = pending.waitingForOrdinal || earlier.releasedFromQueue
+                        || earlier.onExecuted != null || earlier.deferred || earlier.overtaken
                         || earlier.attempts >= ActiveItemMaxAttempts || Time.unscaledTime >= earlier.deadline;
                     if (earlier.waitingForOrdinal || (unresolved && pending.ordinal - earlier.ordinal >= 64u))
                     {
@@ -1973,6 +2015,7 @@ namespace EtgMultiplayer
             if (pending.waitingForOrdinal)
             {
                 pending.waitingForOrdinal = false;
+                pending.releasedFromQueue = true;
                 pending.deadline = Time.unscaledTime + ActiveItemGiveUpSeconds;
             }
             pending.attempts++;
@@ -2410,23 +2453,10 @@ namespace EtgMultiplayer
             }
             if (recorded != null)
             {
-                if (recorded.unknown)
-                {
-                    // The authority cannot stand behind what happened: it says so, terminally, instead of
-                    // staying silent about a result it can neither produce nor replay.
-                    activeItemUseUnprovenReplay++;
-                    activeItemUseIndeterminate++;
-                    activeItemUseLastReplay = "indeterminate ordinal=" + ordinal + " slot="
-                        + connection.assignedSlot;
-                    LogBoth("Active-item retransmission of ordinal " + ordinal + " on slot "
-                        + connection.assignedSlot + " is answered as indeterminate");
-                    SendActiveItemAnswerToConsumers(recorded, ordinal, true, true);
-                    return;
-                }
-                if (recorded.itemId != itemId || recorded.profile != profile
+                if (!recorded.unknown && (recorded.itemId != itemId || recorded.profile != profile
                     || recorded.flags != requestFlags
                     || (profile == ActiveProfileGoopLine && recorded.packet[27] != detail)
-                    || recorded.requestPoint.x != point.x || recorded.requestPoint.y != point.y)
+                    || recorded.requestPoint.x != point.x || recorded.requestPoint.y != point.y))
                 {
                     // The same ordinal with a different activation is a contradiction, not a
                     // retransmission: answering it with the recorded result would hand the initiator a
@@ -2440,14 +2470,7 @@ namespace EtgMultiplayer
                     AnswerActiveItemDeferred(connection, itemId, ordinal, profile, point);
                     return;
                 }
-                activeItemUseDuplicates++;
-                activeItemUseReplays++;
-                activeItemUseLastReplay = "ordinal=" + ordinal + " slot=" + connection.assignedSlot
-                    + " result=" + recorded.result + " reason=" + recorded.reason
-                    + " item=" + recorded.itemId + " profile=" + recorded.profile;
                 SendActiveItemAnswerToConsumers(recorded, ordinal, true, true);
-                LogBoth("Active-item retransmission replayed from the recorded answer: "
-                    + activeItemUseLastReplay);
                 return;
             }
             uint watermark;
@@ -2490,6 +2513,15 @@ namespace EtgMultiplayer
                 activeItemUseRejected++;
                 RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonProfile,
                     "item does not provide profile " + profile + " in this build", detail);
+                return;
+            }
+            CheeseWheelLease lease;
+            if (profile == ActiveProfileCheeseWheel && cheeseWheelLeases.TryGetValue(connection.assignedSlot, out lease)
+                && lease.sessionEpoch == sessionEpoch && (ordinal <= lease.endedThrough || ordinal <= lease.ordinal))
+            {
+                activeItemUseRejected++;
+                RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonBusy,
+                    "cheese wheel already ended or superseded");
                 return;
             }
             // The reported point has to be a place this item could really reach from where its user
@@ -3162,7 +3194,7 @@ namespace EtgMultiplayer
                 CheeseWheelItem cw = (CheeseWheelItem)item;
                 float leaseSeconds = (cw.duration > 1f ? cw.duration : 1f) + CheeseWheelLeaseSlackSeconds;
                 CheeseWheelLease lease;
-                if (!cheeseWheelLeases.TryGetValue(slot, out lease) || ordinal >= lease.ordinal || lease.sessionEpoch != sessionEpoch)
+                if (!cheeseWheelLeases.TryGetValue(slot, out lease) || lease.sessionEpoch != sessionEpoch)
                 {
                     lease = new CheeseWheelLease();
                     cheeseWheelLeases[slot] = lease;
@@ -4424,6 +4456,7 @@ namespace EtgMultiplayer
             activeItemPending.Clear();
             activeItemWatermarks.Clear();
             activeItemRetiredBits.Clear();
+            cheeseWheelLeases.Clear();
             // Answers do not survive the floor/session they described: a replayed answer from a
             // previous generation would name a destination that no longer exists.
             activeItemAnswers.Clear();
@@ -4575,10 +4608,13 @@ namespace EtgMultiplayer
             if (profile != ActiveProfileCheeseWheel || flags != ActiveItemRequestFlagsCheeseEnded) return false;
             if (!IsManagedActiveProfile(item, profile)) { activeItemUseInvalid++; return true; }
             CheeseWheelLease lease;
-            if (cheeseWheelLeases.TryGetValue(slot, out lease) && lease.sessionEpoch == sessionEpoch && lease.ordinal <= ordinal)
+            if (!cheeseWheelLeases.TryGetValue(slot, out lease) || lease.sessionEpoch != sessionEpoch)
             {
-                lease.expiresAt = 0f;
+                lease = new CheeseWheelLease { sessionEpoch = sessionEpoch };
+                cheeseWheelLeases[slot] = lease;
             }
+            lease.endedThrough = Math.Max(lease.endedThrough, ordinal);
+            if (lease.ordinal <= lease.endedThrough) lease.expiresAt = 0f;
             byte[] answer = BuildActiveItemUsedPacket(slot, item.PickupObjectId, ordinal, profile, point,
                 ActiveItemResultExecuted, ActiveItemReasonNone);
             if (answer == null) return true;
@@ -4624,7 +4660,7 @@ namespace EtgMultiplayer
             CheeseWheelLease lease;
             return cheeseWheelLeases.TryGetValue(slot, out lease)
                 && lease != null
-                && lease.sessionEpoch == sessionEpoch
+                && lease.sessionEpoch == sessionEpoch && lease.ordinal > lease.endedThrough
                 && Time.unscaledTime <= lease.expiresAt;
         }
 
