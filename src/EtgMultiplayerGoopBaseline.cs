@@ -419,7 +419,9 @@ namespace EtgMultiplayer
         private Dictionary<long, List<GoopCellRecord>> goopCutChunkCells;
         private Dictionary<long, List<IntVector2>> goopCutChunkPositions;
         private int goopCutTotalCells;
-        private List<long> goopCutOrder;
+        private SortedDictionary<ulong, long> goopCutOrder;
+        private SortedDictionary<ulong, long>.Enumerator goopCutCursor;
+        private float[] goopCutFade;
         private int goopCutOrderIndex;
         private List<GoopChunkHash> goopCutHashes;
         private List<byte[]> goopCutDatagrams;
@@ -771,10 +773,18 @@ namespace EtgMultiplayer
 
         private void NoteGoopChargeTransfer(Peer peer, uint baselineId, List<byte[]> datagrams)
         {
-            if (peer.assignedSlot <= 0 || peer.assignedSlot >= goopChargeRepairs.Length) return;
-            GoopChargeRepair repair = GoopChargeRepairFor(peer.assignedSlot);
+            int slot = peer.assignedSlot;
+            if (slot <= 0 || slot >= goopChargeRepairs.Length) return;
+            ulong opCut = GoopWire.ReadUInt64(datagrams[0], 28);
+            GoopLiveCoverage state = goopLiveCoverage[slot];
+            if (state.peer != peer || state.incarnation != peer.incarnationId)
+                state = new GoopLiveCoverage { peer = peer, incarnation = peer.incarnationId };
+            state.offered = baselineId;
+            state.offeredCut = opCut;
+            goopLiveCoverage[slot] = state;
+            GoopChargeRepair repair = GoopChargeRepairFor(slot);
             // The Begin on a reserve may be older than the missing seed.
-            if (repair != null && peer == repair.peer && GoopWire.ReadUInt64(datagrams[0], 28) >= repair.through)
+            if (repair != null && peer == repair.peer && opCut >= repair.through)
                 repair.offered = baselineId;
         }
 
@@ -1014,6 +1024,8 @@ namespace EtgMultiplayer
             goopCutDecodedCells = 0;
             goopCutEncodedBytes = 0;
             goopCutOrder = null;
+            goopCutCursor = default(SortedDictionary<ulong, long>.Enumerator);
+            goopCutFade = new float[managerCount];
             goopCutOrderIndex = 0;
             goopCutHashes = new List<GoopChunkHash>();
             goopCutDatagrams = new List<byte[]>();
@@ -1156,6 +1168,7 @@ namespace EtgMultiplayer
 
         private bool GoopBaselineCutPrepareStep()
         {
+            if (goopCutOrder != null) return GroupGoopCutSlice();
             if (GoopTransferFloor != goopCutFloor || GoopDefinitionTableFingerprint() != goopCutDefFingerprint)
             {
                 AbandonGoopBaselineCut("managers-changed");
@@ -1198,6 +1211,8 @@ namespace EtgMultiplayer
                     return true;
                 }
                 DeadlyDeadlyGoopManager manager = goopCutManagers[i];
+                if (goopCutManagerCells[i].Count != 0)
+                    goopCutFade[i] = SanitizeGoopFadePeriod(manager.goopDefinition);
                 ulong revision;
                 if (manager != null && goopCutManagerRevision.TryGetValue(manager, out revision)
                     && revision != goopCutManagerWmStart[i])
@@ -1222,15 +1237,26 @@ namespace EtgMultiplayer
             goopCutOpCut = nextGoopOpId - 1UL;
             goopCutSnapshotTick = goopHostTick;
             goopCutCollecting = false;
-            for (int i = 0; i < goopCutManagers.Count; i++)
+            goopCutManagerIndex = goopCutManagerKeyIndex = 0;
+            goopCutOrder = new SortedDictionary<ulong, long>();
+            return GroupGoopCutSlice();
+        }
+
+        // Prepare shares the tick's 2/3 ms gate. Sample owners and fade values
+        // were pinned above; later frames only traverse immutable staging data.
+        private bool GroupGoopCutSlice()
+        {
+            int budget = 128;
+            while (goopCutManagerIndex < goopCutManagers.Count && budget > 0)
             {
+                int i = goopCutManagerIndex;
                 List<GoopCutSample> cells = goopCutManagerCells[i];
-                if (cells.Count == 0) continue;
-                float fade = SanitizeGoopFadePeriod(goopCutManagers[i].goopDefinition);
                 List<IntVector2> positions = goopCutManagerPositions[i];
                 List<long> keys = goopCutManagerChunkKeys[i];
-                for (int c = 0; c < cells.Count; c++)
+                while (goopCutManagerKeyIndex < cells.Count && budget > 0)
                 {
+                    int c = goopCutManagerKeyIndex++;
+                    budget--;
                     long key = keys[c];
                     List<GoopCellRecord> chunkCells;
                     if (!goopCutChunkCells.TryGetValue(key, out chunkCells))
@@ -1245,8 +1271,11 @@ namespace EtgMultiplayer
                         chunkState.chunkX = chunkX;
                         chunkState.chunkY = chunkY;
                         goopCutChunks[key] = chunkState;
+                        // Invert only the room bits: room descending, biased
+                        // x then y ascending. No final whole-map key sort.
+                        goopCutOrder.Add(unchecked((ulong)key) ^ (ulong.MaxValue << 42), key);
                     }
-                    GoopCellRecord pinned = cells[c].At(goopCutSnapshotTick, fade);
+                    GoopCellRecord pinned = cells[c].At(goopCutSnapshotTick, goopCutFade[i]);
                     if (pinned.remainingLife != ushort.MaxValue || pinned.electrifiedTime != 0
                         || pinned.freezeTimer != 0 || pinned.fireTimer != 0
                         || (pinned.stateFlags & GoopCellFlags.SelfIgnites) != 0)
@@ -1254,17 +1283,14 @@ namespace EtgMultiplayer
                     chunkCells.Add(pinned);
                     goopCutChunkPositions[key].Add(positions[c]);
                 }
+                if (goopCutManagerKeyIndex == cells.Count)
+                {
+                    goopCutManagerIndex++;
+                    goopCutManagerKeyIndex = 0;
+                }
             }
-            goopCutOrder = new List<long>(goopCutChunks.Keys);
-            goopCutOrder.Sort(delegate(long a, long b)
-            {
-                GoopBaselineChunk ca = goopCutChunks[a], cb = goopCutChunks[b];
-                int compare = cb.roomId.CompareTo(ca.roomId);
-                if (compare != 0) return compare;
-                compare = ca.chunkX.CompareTo(cb.chunkX);
-                if (compare != 0) return compare;
-                return ca.chunkY.CompareTo(cb.chunkY);
-            });
+            if (goopCutManagerIndex < goopCutManagers.Count) return true;
+            goopCutCursor = goopCutOrder.GetEnumerator();
             goopCutStage = GoopCutStageEncode;
             return true;
         }
@@ -1298,7 +1324,9 @@ namespace EtgMultiplayer
                 goopCutStage = GoopCutStageFinalize;
                 return true;
             }
-            long key = goopCutOrder[goopCutOrderIndex++];
+            goopCutCursor.MoveNext();
+            long key = goopCutCursor.Current.Value;
+            goopCutOrderIndex++;
             GoopBaselineChunk chunk = goopCutChunks[key];
             List<GoopCellRecord> cells = goopCutChunkCells[key];
             List<IntVector2> positions = goopCutChunkPositions[key];
@@ -1519,6 +1547,8 @@ namespace EtgMultiplayer
             goopCutChunkCells = null;
             goopCutChunkPositions = null;
             goopCutOrder = null;
+            goopCutCursor = default(SortedDictionary<ulong, long>.Enumerator);
+            goopCutFade = null;
             goopCutHashes = null;
             goopCutDatagrams = null;
             goopCutManagerRevision.Clear();
@@ -1530,7 +1560,7 @@ namespace EtgMultiplayer
         private void NoteGoopUnjournaledMutation(DeadlyDeadlyGoopManager manager)
         {
             NoteGoopCutManagerMutation(manager);
-            if (goopCutStage == GoopCutStageEncode || goopCutStage == GoopCutStageFinalize)
+            if (goopCutStage != GoopCutStageIdle && !goopCutCollecting)
                 goopCutChangedAfterPin = true;
             // Do not reoffer a stale reserve, even on the same scaled tick.
             goopBaselineLastAt = float.NegativeInfinity;
@@ -2019,17 +2049,12 @@ namespace EtgMultiplayer
             // A receiver that never confirms (its BaselineApplied was lost, or it left) must not hold
             // a peer's window forever: the retire window is the same 30s the reserve cache uses.
             tracker.Expire(now);
-            List<int> streamPeers = tracker.StreamPeers();
-            if (streamPeers.Count == 0)
+            // Slots are fixed (including the fallback stream 0). A ready bit is
+            // removed for this frame on stall, suspension or completion.
+            int ready = 0;
+            const int slots = FrameWorkGovernor.WorkStreamPeers;
+            for (int streamPeer = 0; streamPeer < slots; streamPeer++)
             {
-                goopBaselineOutboxBytes = 0L;
-                return;
-            }
-            // Register every stream before spending the shared budget. Round-robin starts
-            // after the last serviced slot, including when the frame budget runs out.
-            for (int i = 0; i < streamPeers.Count; i++)
-            {
-                int streamPeer = streamPeers[i];
                 BaselineTransferTracker.Transfer transfer;
                 BaselineTransferTracker.Verdict verdict = tracker.Peek(streamPeer, out transfer);
                 if (transfer != null && transfer.floorEpoch != GoopTransferFloor)
@@ -2039,34 +2064,34 @@ namespace EtgMultiplayer
                     workGovernor.ClearStreamWaiting(FrameWorkGovernor.WorkClassBaseline, streamPeer);
                 }
                 else if (verdict == BaselineTransferTracker.Verdict.Send)
+                {
+                    ready |= 1 << streamPeer;
                     workGovernor.NoteStreamWaiting(FrameWorkGovernor.WorkClassBaseline, streamPeer, now * 1000.0);
-                else
+                }
+                else if (transfer != null)
                     workGovernor.ClearStreamWaiting(FrameWorkGovernor.WorkClassBaseline, streamPeer);
             }
-            int index = streamPeers.FindIndex(delegate(int slot) { return slot >= goopBaselineNextStream; });
-            if (index < 0) index = 0;
-            HashSet<int> stopped = new HashSet<int>();
             int budget = 8;
-            int visits = 0;
-            while (budget > 0 && stopped.Count < streamPeers.Count && visits < streamPeers.Count * 8)
+            int index = goopBaselineNextStream;
+            while (budget > 0 && ready != 0)
             {
-                int streamPeer = streamPeers[index];
-                index = (index + 1) % streamPeers.Count;
-                visits++;
-                if (stopped.Contains(streamPeer)) continue;
-                goopBaselineNextStream = streamPeer + 1;
+                int streamPeer = index;
+                index = (index + 1) % slots;
+                int bit = 1 << streamPeer;
+                if ((ready & bit) == 0) continue;
+                goopBaselineNextStream = index;
                 BaselineTransferTracker.Transfer transfer;
                 BaselineTransferTracker.Verdict verdict = tracker.Peek(streamPeer, out transfer);
                 if (verdict != BaselineTransferTracker.Verdict.Send)
                 {
                     // Idle / Suspended / Complete: no fragment is ready for this peer.
                     workGovernor.ClearStreamWaiting(FrameWorkGovernor.WorkClassBaseline, streamPeer);
-                    stopped.Add(streamPeer);
+                    ready &= ~bit;
                     continue;
                 }
                 if (!tracker.PrepareCurrent(streamPeer, now))
                 {
-                    stopped.Add(streamPeer);
+                    ready &= ~bit;
                     goopBaselineOutboxDeferred++;
                     continue;
                 }
@@ -2079,7 +2104,7 @@ namespace EtgMultiplayer
                     workGovernor.NoteStreamDeferred(FrameWorkGovernor.WorkClassBaseline, streamPeer,
                         (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
                     goopBaselineOutboxDeferred++;
-                    stopped.Add(streamPeer);
+                    ready &= ~bit;
                     continue;
                 }
                 long started = profileClock.ElapsedTicks;
@@ -2098,19 +2123,19 @@ namespace EtgMultiplayer
                     // Keep the current fragment and do not busy-retry this peer in this frame.
                     tracker.NoteWouldBlock(streamPeer);
                     goopBaselineOutboxDeferred++;
-                    stopped.Add(streamPeer);
+                    ready &= ~bit;
                     continue;
                 }
                 if (result == SendResult.NotConnected)
                 {
                     tracker.NoteNotConnected(streamPeer);
                     goopBaselineTransfersSuspended++;
-                    stopped.Add(streamPeer);
+                    ready &= ~bit;
                     continue;
                 }
                 tracker.NoteFailed(streamPeer);
                 goopBaselineOutboxDropped++;
-                stopped.Add(streamPeer);
+                ready &= ~bit;
             }
             if (tracker.ActiveCount == 0) goopBaselineOutboxDrains++;
             goopBaselineOutboxBytes = tracker.TotalRemainingBytes;
@@ -2168,10 +2193,10 @@ namespace EtgMultiplayer
             // R1 (plan N5 ①): a duplicate Begin of a block that is already committing is
             // ignored; a same-id Begin for a refused install is still processed (the
             // "repeated answer" path S3-01 exercised) and clears the refusal latch.
-            if (baselineId == clientGoopBaselineId
-                && clientGoopBaselinePhase == GoopBaselinePhaseCommitting) return;
-            if (baselineId == clientGoopBaselineId && clientGoopBaselineParts.Count > 0
-                && clientGoopBaselinePhase != GoopBaselinePhaseInstalling) return;
+            // An identical Begin is not progress, even before the first part
+            // or on an empty cut. Only a replacement may reset the watchdog.
+            if (baselineId == clientGoopBaselineId && clientGoopBaselinePhase != GoopBaselinePhaseInstalling)
+                return;
             if (baselineId == clientGoopBaselineId
                 && clientGoopBaselinePhase == GoopBaselinePhaseInstalling
                 && goopBaselineInstallStallLogged == 0) return;
@@ -2260,7 +2285,6 @@ namespace EtgMultiplayer
                     baselineId = clientGoopBaselineId,
                     payload = packet
                 });
-                goopBaselineProgressAt = Time.unscaledTime;
                 return;
             }
             ProcessGoopChunkNow(packet);
@@ -2300,7 +2324,6 @@ namespace EtgMultiplayer
                     double elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - startTicks) * ticksToMs;
                     if (elapsedMs >= budgetMs) break;
                 }
-                if (drained > 0) goopBaselineProgressAt = Time.unscaledTime;
                 if (goopChunkInboundQueue.Count == 0 && pendingGoopBaselineEndPacket != null)
                 {
                     byte[] endPacket = pendingGoopBaselineEndPacket;
@@ -3726,6 +3749,10 @@ namespace EtgMultiplayer
                         int slot = reporter.assignedSlot;
                         if (slot > 0 && slot < goopChargeRepairs.Length)
                         {
+                            GoopLiveCoverage state = goopLiveCoverage[slot];
+                            if (state.peer == reporter && state.incarnation == reporter.incarnationId
+                                && state.offered == baselineId)
+                                goopLiveCoverage[slot].confirmed = Math.Max(state.confirmed, state.offeredCut);
                             GoopChargeRepair repair = GoopChargeRepairFor(slot);
                             if (repair != null && repair.peer == reporter && repair.offered == baselineId)
                                 goopChargeRepairs[slot] = null;

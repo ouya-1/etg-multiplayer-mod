@@ -21,7 +21,7 @@ namespace EtgMultiplayer
     public static class GoopWire
     {
         public const byte MsgGoopOps = 0x48;            // host -> clients (floor)
-        public const byte MsgGoopRequest = 0x49;        // client -> host (floor)
+        public const byte MsgGoopRequest = 0x49;        // floor: client request / host replay watermark
         public const byte MsgGoopDefinitions = 0x4C;    // host -> clients (floor)
         public const byte MsgGoopBaselineBegin = 0x4D;  // host -> clients (floor)
         public const byte MsgGoopChunk = 0x4E;          // host -> clients (floor)
@@ -538,9 +538,20 @@ namespace EtgMultiplayer
 
         public static byte[] BuildOps(List<GoopOpWire> ops, uint sequence, uint hostTick, bool replay, byte revision)
         {
+            return BuildOps(ops, sequence, hostTick, replay, revision, null);
+        }
+
+        internal static byte[] BuildOps(List<GoopOpWire> ops, uint sequence, uint hostTick, bool replay,
+            byte revision, byte[][] liveBuffers)
+        {
             if (ops == null || ops.Count == 0 || ops.Count > MaxOpsPerMessage)
                 throw new ArgumentOutOfRangeException("ops");
-            byte[] packet = new byte[OpsHeaderSize + ops.Count * OpRecordSize];
+            byte[] packet = liveBuffers == null ? null : liveBuffers[ops.Count];
+            if (packet == null)
+            {
+                packet = new byte[OpsHeaderSize + ops.Count * OpRecordSize];
+                if (liveBuffers != null) liveBuffers[ops.Count] = packet;
+            }
             WriteMagic(packet);
             packet[4] = MsgGoopOps;
             packet[5] = revision;
