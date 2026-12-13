@@ -49,7 +49,6 @@ namespace EtgMultiplayer
         // Reusable sweep scratch buffers (0-GC hot path).
         private readonly List<NetPickup> scratchSweepPickups = new List<NetPickup>(64);
         private readonly List<WorldCoin> scratchSweepCoins = new List<WorldCoin>(64);
-        private readonly List<int> scratchPunchoutRewardIds = new List<int>(16);
         private readonly HashSet<int> localClaimedPickupNetIds = new HashSet<int>();
         private readonly StringBuilder sweepTextBuilder = new StringBuilder(160);
         private readonly DeferredRewardLedger pitSweepCarryoverLedger = new DeferredRewardLedger(64);
@@ -435,47 +434,36 @@ namespace EtgMultiplayer
             floorSweepSilentDepth++;
             try
             {
-                // 1) Atomically harvest pending parallel punchout rewards for this floor.
-                scratchPunchoutRewardIds.Clear();
-                int punchoutKeys = FlushPendingParallelPunchoutLedgerForPitSweep(floorGen, scratchPunchoutRewardIds);
+                // 1) A floor change acquires or carries rewards, never redrops them in the old room.
                 GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
                 PlayerController hostPlayer = gm != null ? gm.PrimaryPlayer : null;
-                if (punchoutKeys > 0 && hostPlayer != null)
+                FlushPendingParallelPunchoutLedgerForPitSweep(floorGen, delegate(int slot, int pickupId)
                 {
-                    PickupObject ratKeyPrefab = PickupObjectDatabase.GetById(727);
-                    for (int k = 0; k < punchoutKeys; k++)
+                    PickupObject prefab = null;
+                    PickupState state = null;
+                    bool acquired = false;
+                    try
                     {
-                        if (ratKeyPrefab != null && TryAcquireSharedPickup(CapturePickupState(ratKeyPrefab), null, hostPlayer))
-                        {
-                            sweptHost++;
-                            punchoutFlushed++;
-                            RecordHostSweepReportItem(ratKeyPrefab);
-                        }
+                        prefab = PickupObjectDatabase.GetById(pickupId);
+                        string failReason;
+                        bool key = slot < MinigameAuthorityWire.MaxParallelKeys;
+                        acquired = TryCapturePickupStateForSweep(prefab, out state, out failReason)
+                            && hostPlayer != null && (key || (sweptHost + sweptRemote < PitSweepImmediateQuota
+                            && CanHostAcceptSweptPickup(hostPlayer, prefab, state)))
+                            && TryAcquireSharedPickup(state, null, hostPlayer);
+                        if (acquired) RecordHostSweepReportItem(prefab);
                     }
-                }
-                for (int i = 0; i < scratchPunchoutRewardIds.Count; i++)
-                {
-                    int itemId = scratchPunchoutRewardIds[i];
-                    PickupObject prefab = PickupObjectDatabase.GetById(itemId);
-                    if (prefab == null) continue;
-                    PickupState state;
-                    string failReason;
-                    if (!TryCapturePickupStateForSweep(prefab, out state, out failReason)) { skipped++; continue; }
-                    if (sweptHost + sweptRemote < PitSweepImmediateQuota && hostPlayer != null
-                        && CanHostAcceptSweptPickup(hostPlayer, prefab, state))
+                    catch (Exception ex)
                     {
-                        if (TryAcquireSharedPickup(state, null, hostPlayer))
-                        {
-                            sweptHost++;
-                            punchoutFlushed++;
-                            RecordHostSweepReportItem(prefab);
-                            continue;
-                        }
+                        LogBoth("PIT-SWEEP-PUNCHOUT item=" + pickupId + " error=" + ex.Message);
                     }
-                    EnqueuePitSweepCarryover(floorGen, state, prefab, participantId);
-                    carryover++;
+                    // This sweep runs once. Transfer even uncaptured slots by ID before floor cleanup.
+                    if (acquired) sweptHost++;
+                    else if (EnqueuePitSweepCarryover(floorGen, state, prefab, participantId, pickupId)) carryover++;
+                    else { skipped++; return false; }
                     punchoutFlushed++;
-                }
+                    return true;
+                });
 
                 // 2) Route grounded floor coins through authoritative currency ledgers.
                 scratchSweepCoins.Clear();
@@ -579,12 +567,65 @@ namespace EtgMultiplayer
                 pitSweepInProgress = false;
                 scratchSweepPickups.Clear();
                 scratchSweepCoins.Clear();
-                scratchPunchoutRewardIds.Clear();
             }
             LogBoth("FLOOR-PIT-SWEEP floor=" + floorGen + " target=" + targetScene
                 + " sweptHost=" + sweptHost + " sweptRemote=" + sweptRemote
                 + " carryover=" + carryover + " coins=" + coinsSwept
                 + " punchoutFlushed=" + punchoutFlushed + " skipped=" + skipped);
+        }
+
+        // Keep the destination for ledger retries: the original mech room is no longer reachable.
+        private sealed class RatCollapseDrops
+        {
+            public Vector2 center;
+            public int flushed;
+            public int skipped;
+        }
+
+        private static Vector2 RatCollapseDropPosition(Vector2 center, int index)
+        {
+            float angle = index * 0.85f;
+            float radius = index == 0 ? 0f : 0.75f + 0.18f * (index % 4);
+            return center + new Vector2(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius);
+        }
+
+        private bool TryRedropRatPunchoutEntry(DeferredRewardEntry entry, RatCollapseDrops drops)
+        {
+            floorSweepSilentDepth++;
+            try
+            {
+                return TryDeliverParallelPunchoutSlots(entry, delegate(int slot, int pickupId)
+                {
+                    Vector2 targetPos = RatCollapseDropPosition(drops.center, drops.flushed);
+                    if (!TryRedropRatPunchoutPickup(pickupId, targetPos)) { drops.skipped++; return false; }
+                    drops.flushed++;
+                    return true;
+                });
+            }
+            finally { floorSweepSilentDepth--; }
+        }
+
+        private bool TryRedropRatPunchoutPickup(int pickupId, Vector2 targetPos)
+        {
+            NetPickup spawned = null;
+            try
+            {
+                PickupObject prefab = PickupObjectDatabase.GetById(pickupId);
+                if (prefab == null) return false;
+                PickupState state = CapturePickupState(prefab);
+                if (state != null)
+                    spawned = CreateOwnedSharedPickup(nextPickupNetId++, state.CopyForAcquisition(), targetPos, Guid.Empty);
+                if (spawned == null)
+                    return prefab.gameObject != null
+                        && LootEngine.SpawnItem(prefab.gameObject, targetPos, Vector2.zero, 0f, false, true, false) != null;
+                PublishPickupDefinition(spawned);
+                return true;
+            }
+            catch (Exception)
+            {
+                // CreateOwnedSharedPickup already tracked the pickup if only publication threw.
+                return spawned != null;
+            }
         }
 
         // 老鼠 Boss 房同层地面塌陷（1→2 阶段、2→3 阶段）未捡掉落重投到下层房间地面。
@@ -607,40 +648,19 @@ namespace EtgMultiplayer
             int skipped = 0;
 
             scratchSweepPickups.Clear();
-            scratchPunchoutRewardIds.Clear();
             floorSweepSilentDepth++;
             try
             {
-                if (phaseTag == "rat-phase2-to-3")
+                if (phaseTag == "rat-phase2-to-3" && parallelPunchoutRewardLedger.PendingCount > 0)
                 {
-                    int pendingRewards = FlushPendingParallelPunchoutLedgerForPitSweep(hostFloorCounter, scratchPunchoutRewardIds);
-                    for (int i = 0; i < pendingRewards && i < scratchPunchoutRewardIds.Count; i++)
+                    RatCollapseDrops drops = new RatCollapseDrops { center = dropPos };
+                    parallelPunchoutRewardLedger.ForEachPending(hostFloorCounter, delegate(DeferredRewardEntry entry)
                     {
-                        PickupObject prefab = PickupObjectDatabase.GetById(scratchPunchoutRewardIds[i]);
-                        if (prefab == null) { skipped++; continue; }
-                        int idx = relocated + punchoutFlushed;
-                        float angle = idx * 0.85f;
-                        float radius = idx == 0 ? 0f : 0.75f + 0.18f * (idx % 4);
-                        Vector2 targetPos = dropPos + new Vector2(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius);
-                        try
-                        {
-                            PickupState state = CapturePickupState(prefab);
-                            NetPickup spawned = state != null
-                                ? CreateOwnedSharedPickup(nextPickupNetId++, state.CopyForAcquisition(), targetPos, Guid.Empty)
-                                : null;
-                            if (spawned != null)
-                            {
-                                PublishPickupDefinition(spawned);
-                                punchoutFlushed++;
-                            }
-                            else
-                            {
-                                LootEngine.SpawnItem(prefab.gameObject, targetPos, Vector2.zero, 0f, false, true, false);
-                                punchoutFlushed++;
-                            }
-                        }
-                        catch (Exception) { skipped++; }
-                    }
+                        if (TryRedropRatPunchoutEntry(entry, drops)) parallelPunchoutRewardLedger.MarkSpawned(entry);
+                        else entry.context = drops;
+                    });
+                    punchoutFlushed = drops.flushed;
+                    skipped += drops.skipped;
                 }
 
                 foreach (KeyValuePair<int, NetPickup> kv in netPickupsById)
@@ -661,10 +681,7 @@ namespace EtgMultiplayer
                     if (entry == null || entry.claimed || entry.pickup == null || entry.state == null) continue;
                     PickupState redropState = entry.state.CopyForAcquisition();
                     Guid redropOwner = entry.owner;
-                    int idx = relocated + punchoutFlushed;
-                    float angle = idx * 0.85f;
-                    float radius = idx == 0 ? 0f : 0.75f + 0.18f * (idx % 4);
-                    Vector2 targetPos = dropPos + new Vector2(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius);
+                    Vector2 targetPos = RatCollapseDropPosition(dropPos, relocated + punchoutFlushed);
                     try
                     {
                         CommitHostPickup(entry, 255);
@@ -686,7 +703,6 @@ namespace EtgMultiplayer
             {
                 if (floorSweepSilentDepth > 0) floorSweepSilentDepth--;
                 scratchSweepPickups.Clear();
-                scratchPunchoutRewardIds.Clear();
             }
 
             if (relocated > 0 || punchoutFlushed > 0 || skipped > 0)
@@ -1008,24 +1024,26 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private void EnqueuePitSweepCarryover(int sourceFloor, PickupState state, PickupObject pickup, Guid targetGuid)
+        private bool EnqueuePitSweepCarryover(int sourceFloor, PickupState state, PickupObject pickup, Guid targetGuid, int pickupId = -1)
         {
-            if (state == null || targetGuid == Guid.Empty) return;
+            if (pickupId < 0 && state != null) pickupId = state.pickupId;
+            if (pickupId < 0 || targetGuid == Guid.Empty) return false;
             PitSweepCarryoverPayload payload = new PitSweepCarryoverPayload
             {
-                state = state.CopyForAcquisition(),
-                pickupId = state.pickupId,
-                displayName = pickup != null ? pickup.EncounterNameOrDisplayName : ("#" + state.pickupId)
+                state = state != null ? state.CopyForAcquisition() : null,
+                pickupId = pickupId,
+                displayName = pickup != null && state != null ? pickup.EncounterNameOrDisplayName : ("#" + pickupId)
             };
             DeferredRewardEntry entry = pitSweepCarryoverLedger.Enqueue(
                 sourceFloor, DeferredRewardSourceKind.PitSweepCarryover,
-                state.pickupId, (uint)nextPickupNetId++, 0, null, Time.unscaledTime, payload, null);
+                pickupId, (uint)nextPickupNetId++, 0, null, Time.unscaledTime, payload, null);
             if (entry != null)
             {
                 entry.allowCrossFloorCarryover = true;
                 entry.targetParticipantId = targetGuid;
                 entry.maxCarryoverFloor = sourceFloor + PitSweepCarryoverMaxFloors;
             }
+            return entry != null;
         }
 
         private void TickPitGuard()
@@ -1056,9 +1074,14 @@ namespace EtgMultiplayer
         {
             if (pitSweepCarryoverDeliveredThisFrame >= PitSweepDeferredPerFrame) return false;
             PitSweepCarryoverPayload payload = entry.context as PitSweepCarryoverPayload;
-            if (payload == null || payload.state == null) return true;
+            if (payload == null) return false;
             PickupObject prefab = PickupObjectDatabase.GetById(payload.pickupId);
-            if (prefab == null) return true;
+            if (prefab == null) return false;
+            if (payload.state == null)
+            {
+                string failReason;
+                if (!TryCapturePickupStateForSweep(prefab, out payload.state, out failReason)) return false;
+            }
             GameManager gm = pitSweepCarryoverGm;
             if (entry.targetParticipantId == participantId)
             {

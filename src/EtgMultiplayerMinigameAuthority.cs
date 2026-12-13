@@ -1629,34 +1629,44 @@ namespace EtgMultiplayer
         {
             if (entry == null) return true;
             if (entry.floorGeneration != hostFloorCounter) return false;
+            RatCollapseDrops collapse = entry.context as RatCollapseDrops;
+            if (collapse != null) return TryRedropRatPunchoutEntry(entry, collapse);
             return SpawnParallelPunchoutLootEntry(entry);
         }
 
-        internal int FlushPendingParallelPunchoutLedgerForPitSweep(int floorGen, List<int> rewardIdsOut)
+        // All delivery paths use the original slots, not a compacted list of pending IDs.
+        // A failed handoff leaves just that bit available for the next ledger tick or floor sweep.
+        private static bool TryDeliverParallelPunchoutSlots(DeferredRewardEntry entry, Func<int, int, bool> tryHandoff)
         {
-            if (parallelPunchoutRewardLedger == null || parallelPunchoutRewardLedger.PendingCount == 0) return 0;
-            int totalKeys = 0;
+            bool complete = true;
+            int keyCount = Math.Min((int)entry.teamKeys, MinigameAuthorityWire.MaxParallelKeys);
+            for (int k = 0; k < keyCount; k++)
+            {
+                uint bit = 1u << k;
+                if ((entry.deliveredMask & bit) != 0u) continue;
+                if (tryHandoff(k, GlobalItemIds.RatKey)) entry.deliveredMask |= bit;
+                else complete = false;
+            }
+            int[] rewards = entry.rewardList;
+            int rewardCount = rewards == null ? 0 : Math.Min(rewards.Length, MinigameAuthorityWire.MaxParallelRewards);
+            for (int i = 0; i < rewardCount; i++)
+            {
+                int slot = MinigameAuthorityWire.MaxParallelKeys + i;
+                uint bit = 1u << slot;
+                if (rewards[i] < 0 || (entry.deliveredMask & bit) != 0u) continue;
+                if (tryHandoff(slot, rewards[i])) entry.deliveredMask |= bit;
+                else complete = false;
+            }
+            return complete;
+        }
+
+        private void FlushPendingParallelPunchoutLedgerForPitSweep(int floorGen, Func<int, int, bool> tryHandoff)
+        {
             parallelPunchoutRewardLedger.ForEachPending(floorGen, delegate(DeferredRewardEntry entry)
             {
-                if (entry == null) return;
-                if (entry.teamKeys > 0 && (entry.deliveredMask & 1u) == 0u)
-                {
-                    totalKeys += entry.teamKeys;
-                    entry.deliveredMask |= 1u;
-                }
-                if (entry.rewardList != null && rewardIdsOut != null)
-                {
-                    for (int i = 0; i < entry.rewardList.Length; i++)
-                    {
-                        uint bit = 1u << (i + 1);
-                        if ((entry.deliveredMask & bit) != 0u) continue;
-                        if (entry.rewardList[i] >= 0) rewardIdsOut.Add(entry.rewardList[i]);
-                        entry.deliveredMask |= bit;
-                    }
-                }
-                parallelPunchoutRewardLedger.MarkSpawned(entry);
+                if (TryDeliverParallelPunchoutSlots(entry, tryHandoff))
+                    parallelPunchoutRewardLedger.MarkSpawned(entry);
             });
-            return totalKeys;
         }
 
         private void SettleHostParallelPunchout()
@@ -1682,7 +1692,7 @@ namespace EtgMultiplayer
                 + " winner=" + terminal.WinnerSlot + " keys=" + terminal.TeamKeys
                 + " winMask=" + terminal.WinMask + " rewards="
                 + (terminal.Rewards == null ? 0 : terminal.Rewards.Length));
-            int keyCount = Math.Min((int)terminal.TeamKeys, 6);
+            int keyCount = Math.Min((int)terminal.TeamKeys, MinigameAuthorityWire.MaxParallelKeys);
             int rewardCount = terminal.Rewards == null ? 0 : Math.Min(terminal.Rewards.Length, MinigameAuthorityWire.MaxParallelRewards);
             if (keyCount == 0 && rewardCount == 0) return;
             if (parallelPunchoutLogDelegate == null)
@@ -1719,7 +1729,8 @@ namespace EtgMultiplayer
         }
 
         private const float ParallelPunchoutLootRetrySeconds = DeferredRewardLedger.FastRetrySeconds;
-        private readonly Vector2[] parallelPunchoutLootPositions = new Vector2[14];
+        private readonly Vector2[] parallelPunchoutLootPositions =
+            new Vector2[MinigameAuthorityWire.MaxParallelKeys + MinigameAuthorityWire.MaxParallelRewards];
         private readonly DeferredRewardLedger parallelPunchoutRewardLedger = new DeferredRewardLedger();
         private RoomHandler parallelPunchoutLastWakeRoom;
         private Func<DeferredRewardEntry, bool> parallelPunchoutDeliverDelegate;
@@ -1799,7 +1810,7 @@ namespace EtgMultiplayer
 
         private bool SpawnParallelPunchoutLootEntry(DeferredRewardEntry entry)
         {
-            int keyCount = Math.Min((int)entry.teamKeys, 6);
+            int keyCount = Math.Min((int)entry.teamKeys, MinigameAuthorityWire.MaxParallelKeys);
             int[] rewards = entry.rewardList;
             int rewardCount = rewards == null ? 0 : Math.Min(rewards.Length, MinigameAuthorityWire.MaxParallelRewards);
             if (keyCount == 0 && rewardCount == 0) return true;
@@ -1820,53 +1831,27 @@ namespace EtgMultiplayer
             }
             for (int index = 0; index < rewardCount; index++)
             {
-                if ((entry.deliveredMask & (1u << (6 + index))) != 0u) continue;
+                int slot = MinigameAuthorityWire.MaxParallelKeys + index;
+                if (rewards[index] < 0 || (entry.deliveredMask & (1u << slot)) != 0u) continue;
                 int sideCount = (rewardCount + (index % 2 == 0 ? 1 : 0)) / 2;
                 double spread = sideCount <= 1 ? 0.0 : -Math.PI / 6.0 + (index / 2) * (Math.PI / 3.0) / (sideCount - 1);
                 double angle = (index % 2 == 0 ? 0.0 : Math.PI) + spread;
                 Vector2 requested = (Vector2)basePos + new Vector2(22.25f + 11f * (float)Math.Cos(angle),
                     14.5f + 11f * (float)Math.Sin(angle));
                 if (!ResolveParallelPunchoutDrop(targetRoom, requested, fallbackPos,
-                    out parallelPunchoutLootPositions[6 + index], ref fallbackCount)) return false;
+                    out parallelPunchoutLootPositions[slot], ref fallbackCount)) return false;
             }
             if (fallbackCount > 0)
             {
                 LogBoth("PARALLEL-PUNCHOUT-LOOT-FALLBACK: " + fallbackCount
                     + " drop(s) fell back to room center/player feet at (" + fallbackPos.x + "," + fallbackPos.y + ")");
             }
-            if (keyCount > 0)
+            return TryDeliverParallelPunchoutSlots(entry, delegate(int slot, int pickupId)
             {
-                PickupObject keyObj = PickupObjectDatabase.GetById(GlobalItemIds.RatKey);
-                GameObject keyPrefab = keyObj == null ? null : keyObj.gameObject;
-                if (keyPrefab != null)
-                {
-                    for (int index = 0; index < keyCount; index++)
-                    {
-                        uint bit = 1u << index;
-                        if ((entry.deliveredMask & bit) != 0u) continue;
-                        LootEngine.SpawnItem(keyPrefab, parallelPunchoutLootPositions[index], Vector2.zero, 0f);
-                        entry.deliveredMask |= bit;
-                    }
-                }
-            }
-            if (rewards != null && rewardCount > 0)
-            {
-                for (int index = 0; index < rewardCount; index++)
-                {
-                    uint bit = 1u << (6 + index);
-                    if ((entry.deliveredMask & bit) != 0u) continue;
-                    PickupObject rewardObj = PickupObjectDatabase.GetById(rewards[index]);
-                    GameObject rewardPrefab = rewardObj == null ? null : rewardObj.gameObject;
-                    if (rewardPrefab == null)
-                    {
-                        entry.deliveredMask |= bit;
-                        continue;
-                    }
-                    LootEngine.SpawnItem(rewardPrefab, parallelPunchoutLootPositions[6 + index], Vector2.zero, 0f);
-                    entry.deliveredMask |= bit;
-                }
-            }
-            return true;
+                PickupObject prefab = PickupObjectDatabase.GetById(pickupId);
+                return prefab != null && prefab.gameObject != null
+                    && LootEngine.SpawnItem(prefab.gameObject, parallelPunchoutLootPositions[slot], Vector2.zero, 0f) != null;
+            });
         }
 
         private void ApplyParallelPunchoutTeamOutcome(ParallelPunchoutTerminal terminal)
