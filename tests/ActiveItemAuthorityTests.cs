@@ -1480,15 +1480,26 @@ public static class ActiveItemAuthorityTest
         waiting.TestSubmit(item, 6, new Vector2(1f, 1f));
         Check("ordinal-published-before-tick-cannot-leapfrog-waiters", waiting.TestSentRequests == 0);
         waiting.TestTickRequests(1f, 8.5f);
-        bool ascending = waiting.TestSentRequests == 71;
-        for (int index = 0; ascending && index < 71; index++)
-            ascending = BitConverter.ToUInt32(waiting.TestSentRequestPacket(index), 12) == (uint)(index + 1);
-        Check("ordinal-first-sends-release-increasing-even-beyond-host-retirement-window", ascending);
+        // The runner drains nine quota ticks at each timestamp. Ordinal 65 would
+        // retire the still-unanswered #1, so only #1..64 may consume attempts.
+        bool ascending = waiting.TestSentRequests == 64 && waiting.TestPendingCount == 71;
+        for (int index = 0; ascending && index < 64; index++)
+            ascending = BitConverter.ToUInt32(waiting.TestSentRequestPacket(index), 12) == (uint)(index + 1)
+                && waiting.TestPendingAttempts(index) == 1;
+        for (int index = 64; ascending && index < 71; index++)
+            ascending = waiting.TestPendingAttempts(index) == 0;
+        Check("ordinal-first-sends-release-increasing-within-host-retirement-window", ascending);
         waiting.TestTickRequests(0.16f, 8.66f);
-        bool descending = waiting.TestSentRequests == 142;
-        for (int index = 0; descending && index < 71; index++)
-            descending = SameBytes(waiting.TestSentRequestPacket(70 - index), waiting.TestSentRequestPacket(71 + index));
+        bool descending = waiting.TestSentRequests == 128;
+        for (int index = 0; descending && index < 64; index++)
+            descending = SameBytes(waiting.TestSentRequestPacket(63 - index), waiting.TestSentRequestPacket(64 + index))
+                && waiting.TestPendingAttempts(index) == 2;
         Check("ordinal-release-starts-normal-fast-budget-and-retries-in-reverse", descending);
+        waiting.TestReceiveWithoutAdvancing(waiting.TestBuildAnswer(2, 447, 1, 6, new Vector2(1f, 1f), 0, 4));
+        waiting.TestTickRequests(0f, 8.66f);
+        Check("ordinal-settling-one-opens-only-65", waiting.TestSentRequests == 129
+            && BitConverter.ToUInt32(waiting.TestSentRequestPacket(128), 12) == 65
+            && waiting.TestHasPending(2) && waiting.TestPendingAttempts(64) == 0);
 
         var disabled = NewClient(2);
         disabled.TestSetOrdinalReservation(false, 0u);
