@@ -384,6 +384,8 @@ namespace EtgMultiplayer
                 // W-1：死亡流水位回报（client→host，floor；加法型，Revision 65 批次）。
                 || type == DeathStreamWire.MsgDeathAck
                 || type == MsgRoomSeal || type == MsgEnemyRequest || type == MsgEnemyHit
+                || type == WireProtocol.MsgEnemyHitBatch || type == WireProtocol.MsgEnemyHitBatchAck
+                || type == WireProtocol.MsgPlayerPoseBatch
                 || type == ProjectileDescriptorWire.MsgEnemyTerminalDefinition
                 || type == ProjectileDescriptorCatalog.MsgTemplateCatalog
                 || type == ProjectileDescriptorCatalog.MsgTemplateCatalogRequest
@@ -1065,6 +1067,7 @@ namespace EtgMultiplayer
             else if (packet[4] == ProjectileDescriptorCatalog.MsgTemplateCatalogRequest)
                 HandleTemplateCatalogRequest(packet, connection);
             else if (packet[4] == MsgEnemyHit) HandleEnemyHit(packet, source, connection);
+            else if (packet[4] == WireProtocol.MsgEnemyHitBatch) HandleEnemyHitBatch(packet, source, connection);
             else if (packet[4] == GripMasterBanishWire.Message)
             {
                 GripMasterBanishEvent message;

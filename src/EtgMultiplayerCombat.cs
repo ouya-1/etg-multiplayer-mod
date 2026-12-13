@@ -823,8 +823,222 @@ namespace EtgMultiplayer
             pendingEnemyHits[sequence] = pending;
             if (!HoldPlayerExplosionHit(id, packet, pending) && !HoldWolfHit(id, packet, pending)
                 && !HoldDevolverHit(id, packet, pending))
-                SendTo(pending.packet, manualPeer);
+            {
+                if (HitBatchEnabled()) initialHitOrder.Add(sequence);
+                else SendTo(pending.packet, manualPeer);
+            }
             enemyHitsReported++;
+        }
+
+        // IsCompletePacket is static. Keep record scratch local to each validation thread.
+        [System.ThreadStatic] private static byte[] hit32, hit36, hit52;
+        private static byte[] ReadBatchHit(byte[] data, int offset, int size)
+        {
+            byte[] hit;
+            if (size == 32) hit = hit32 ?? (hit32 = new byte[32]);
+            else if (size == 36) hit = hit36 ?? (hit36 = new byte[36]);
+            else hit = hit52 ?? (hit52 = new byte[52]);
+            Buffer.BlockCopy(data, offset, hit, 0, size);
+            return hit;
+        }
+
+        private static bool ValidHitHeader(byte[] data, byte type, int limit)
+        {
+            return data != null && data.Length >= 8 && data.Length <= WireProtocol.MaxInnerPayload
+                && BitConverter.ToUInt32(data, 0) == Magic && data[4] == type
+                && data[6] > 0 && data[6] <= limit && data[7] == ProtocolRevision;
+        }
+
+        private static bool ValidateEnemyHitBatchPacket(byte[] data)
+        {
+            if (!ValidHitHeader(data, WireProtocol.MsgEnemyHitBatch, 32)
+                || data[5] == 0 || data[5] > MaxPeers) return false;
+            int p = 8;
+            for (int i = 0; i < data[6]; i++)
+            {
+                if (p >= data.Length) return false;
+                int n = data[p++];
+                if ((n != 32 && n != 36 && n != 52) || p + n > data.Length) return false;
+                byte[] hit = ReadBatchHit(data, p, n);
+                if (hit[4] != MsgEnemyHit || hit[5] != data[5] || !IsCompletePacket(hit)
+                    || hit[7] > (int)DamageCategory.Unstoppable || BitConverter.ToUInt32(hit, 12) == 0
+                    || !IsFinite(BitConverter.ToSingle(hit, 20)) || !IsFinite(BitConverter.ToSingle(hit, 24))) return false;
+                int flags = hit[6] & 0xFC;
+                bool force = (flags & EnemyHitNativePlayerSword) != 0 || flags == EnemyHitInstantSingle;
+                bool extended = flags == EnemyHitDevolver || flags == EnemyHitFreeze
+                    || flags == EnemyHitWolf || flags == EnemyHitNativePlayerExplosion;
+                if (force ? n != 36 || !IsFinite(BitConverter.ToSingle(hit, 32)) : !extended && n != 32) return false;
+                float damage = BitConverter.ToSingle(hit, 16);
+                if (!IsFinite(damage) || damage < 0f || damage > 1000000f
+                    || (damage == 0f && flags != EnemyHitDevolver && flags != EnemyHitFreeze
+                        && flags != EnemyHitWolf && flags != EnemyHitNativeBlueGuon && flags != EnemyHitInstantSingle
+                        && !(flags == EnemyHitNativePlayerExplosion && n == 52))) return false;
+                p += n;
+            }
+            return p == data.Length;
+        }
+
+        private static bool ValidateEnemyHitBatchAckPacket(byte[] data)
+        {
+            if (!ValidHitHeader(data, WireProtocol.MsgEnemyHitBatchAck, 64)
+                || data[5] != 0 || data.Length != 8 + 14 * data[6]) return false;
+            for (int p = 8; p < data.Length; p += 14)
+                if (BitConverter.ToUInt32(data, p) == 0 || !IsFinite(BitConverter.ToSingle(data, p + 4))
+                    || !IsFinite(BitConverter.ToSingle(data, p + 8))) return false;
+            return true;
+        }
+
+        private readonly byte[] hitAckScratch = new byte[24];
+        private void HandleEnemyHitBatchAck(byte[] data)
+        {
+            if (!ValidateEnemyHitBatchAckPacket(data)) return;
+            WriteCombatUInt32(hitAckScratch, 0, Magic);
+            hitAckScratch[4] = MsgEnemyHitAck;
+            for (int p = 8; p < data.Length; p += 14)
+            {
+                Buffer.BlockCopy(data, p, hitAckScratch, 8, 14);
+                HandleEnemyHitAck(hitAckScratch);
+            }
+        }
+
+        private static byte[] NewHitBatch(byte type, byte slot, int count, int length)
+        {
+            byte[] data = new byte[length];
+            WriteCombatUInt32(data, 0, Magic);
+            data[4] = type;
+            data[5] = slot;
+            data[6] = (byte)count;
+            data[7] = ProtocolRevision;
+            return data;
+        }
+
+        // Never replace reliable singles if the world-envelope whitelist lacks either opcode.
+        private static bool HitBatchEnabled()
+        {
+            return IsWorldPayload(WireProtocol.MsgEnemyHitBatch) && IsWorldPayload(WireProtocol.MsgEnemyHitBatchAck);
+        }
+
+        private readonly List<byte[]> queuedHitPackets = new List<byte[]>(32);
+        private void FlushQueuedEnemyHitBatch()
+        {
+            try
+            {
+                int start = 0;
+                while (start < queuedHitPackets.Count)
+                {
+                    int end = start, length = 8;
+                    while (end < queuedHitPackets.Count && end - start < 32)
+                    {
+                        byte[] wrapped = queuedHitPackets[end];
+                        int n = wrapped.Length - WorldEnvelopeSize;
+                        if ((n != 32 && n != 36 && n != 52) || length + n + 1 > WireProtocol.MaxInnerPayload
+                            || wrapped[WorldEnvelopeSize + 5] != mySlot) break;
+                        length += 1 + n;
+                        end++;
+                    }
+                    if (end - start < 2 || !HitBatchEnabled())
+                    {
+                        SendTo(queuedHitPackets[start++], manualPeer);
+                        continue;
+                    }
+                    byte[] data = NewHitBatch(WireProtocol.MsgEnemyHitBatch, mySlot, end - start, length);
+                    int p = 8;
+                    for (int i = start; i < end; i++)
+                    {
+                        byte[] wrapped = queuedHitPackets[i];
+                        int n = wrapped.Length - WorldEnvelopeSize;
+                        data[p++] = (byte)n;
+                        Buffer.BlockCopy(wrapped, WorldEnvelopeSize, data, p, n);
+                        p += n;
+                    }
+                    if (ValidateEnemyHitBatchPacket(data)) SendWorldPacket(data, manualPeer);
+                    else for (int i = start; i < end; i++) SendTo(queuedHitPackets[i], manualPeer);
+                    start = end;
+                }
+            }
+            finally
+            {
+                queuedHitPackets.Clear();
+            }
+        }
+
+        private struct CollectedHitAck
+        {
+            public Peer peer;
+            public PeerHandle source;
+            public byte[] bytes;
+        }
+        private readonly List<CollectedHitAck> hitReplies = new List<CollectedHitAck>(32);
+        private bool collectingHitReplies;
+        private void ReplyToEnemyHit(byte[] ack, PeerHandle source, Peer peer)
+        {
+            if (!collectingHitReplies || peer == null) SendWorldPacket(ack, source);
+            else hitReplies.Add(new CollectedHitAck { peer = peer, source = source, bytes = ack });
+        }
+
+        private void FlushHitReplies()
+        {
+            collectingHitReplies = false;
+            try
+            {
+                while (hitReplies.Count > 0)
+                {
+                    CollectedHitAck first = hitReplies[0];
+                    int count = 0;
+                    for (int i = 0; i < hitReplies.Count; i++)
+                        if (hitReplies[i].peer == first.peer) count++;
+                    if (count == 1 || count > 64 || !HitBatchEnabled())
+                    {
+                        hitReplies.RemoveAt(0);
+                        SendWorldPacket(first.bytes, first.source);
+                        continue;
+                    }
+                    byte[] data = NewHitBatch(WireProtocol.MsgEnemyHitBatchAck, 0, count, 8 + 14 * count);
+                    int p = 8;
+                    for (int i = 0; i < hitReplies.Count; )
+                    {
+                        if (hitReplies[i].peer != first.peer) { i++; continue; }
+                        Buffer.BlockCopy(hitReplies[i].bytes, 8, data, p, 14);
+                        p += 14;
+                        hitReplies.RemoveAt(i);
+                    }
+                    SendWorldPacket(data, first.source);
+                }
+            }
+            finally { hitReplies.Clear(); }
+        }
+
+        private void HandleEnemyHitBatch(byte[] packet, PeerHandle source, Peer connection)
+        {
+            if (connection == null || !ValidateEnemyHitBatchPacket(packet) || packet[5] != connection.assignedSlot) return;
+            collectingHitReplies = true;
+            try
+            {
+                int p = 8;
+                for (int i = 0; i < packet[6]; i++)
+                {
+                    int n = packet[p++];
+                    HandleEnemyHit(ReadBatchHit(packet, p, n), source, connection);
+                    p += n;
+                }
+            }
+            finally { FlushHitReplies(); }
+        }
+
+        private readonly List<uint> initialHitOrder = new List<uint>();
+        private void FlushInitialHits()
+        {
+            for (int i = 0; i < initialHitOrder.Count; i++)
+            {
+                PendingEnemyHit pending;
+                if (!pendingEnemyHits.TryGetValue(initialHitOrder[i], out pending)
+                    || !sessionStarted || pending.epoch != sessionEpoch || pending.floor != myFloor
+                    || (!settlementPending && Time.unscaledTime >= pending.expires)) continue;
+                queuedHitPackets.Add(pending.packet);
+                pending.nextSend = Time.unscaledTime + pending.retryInterval;
+            }
+            initialHitOrder.Clear();
+            FlushQueuedEnemyHitBatch();
         }
 
         private void HandleEnemyHit(byte[] packet, PeerHandle source, Peer connection)
@@ -868,7 +1082,7 @@ namespace EtgMultiplayer
             byte[] oldAck;
             if (history.acknowledgements.TryGetValue(sequence, out oldAck))
             {
-                SendWorldPacket(oldAck, source);
+                ReplyToEnemyHit(oldAck, source, connection);
                 return;
             }
             int age = history.hasHighest ? unchecked((int)(history.highest - sequence)) : -1;
@@ -878,7 +1092,7 @@ namespace EtgMultiplayer
                 // flight: stay silent so the client keeps retrying until the
                 // deferred application produces its real acknowledgement.
                 if (history.queued.Contains(sequence)) return;
-                SendWorldPacket(BuildHitAck(sequence, id, 0f, 0f), source);
+                ReplyToEnemyHit(BuildHitAck(sequence, id, 0f, 0f), source, connection);
                 return;
             }
             float applied = 0f;
@@ -992,7 +1206,7 @@ namespace EtgMultiplayer
                 history.acknowledgements[sequence] = appliedAck;
                 history.order.Enqueue(sequence);
                 while (history.order.Count > 2048) history.acknowledgements.Remove(history.order.Dequeue());
-                SendWorldPacket(appliedAck, source);
+                ReplyToEnemyHit(appliedAck, source, connection);
                 // P1-1: the index/query half is the whole handler minus the native call.
                 double inlineTotalMs = ProfileSeconds(profileClock.ElapsedTicks - combatHitStart) * 1000.0;
                 double inlineIndexMs = inlineTotalMs - inlineApplyMs;
@@ -1032,7 +1246,7 @@ namespace EtgMultiplayer
             history.acknowledgements[sequence] = ack;
             history.order.Enqueue(sequence);
             while (history.order.Count > 2048) history.acknowledgements.Remove(history.order.Dequeue());
-            SendWorldPacket(ack, source);
+            ReplyToEnemyHit(ack, source, connection);
         }
 
         // Drains queued hit applications under the same per-frame allowance, so a
@@ -1040,6 +1254,14 @@ namespace EtgMultiplayer
         // queueing, so every deferred request is applied exactly once.  The
         // rotation takes one hit per connection per pass (plan 7.1).
         private void DrainDeferredHostHits(int budget)
+        {
+            if (deferredHostHitCount == 0) return;
+            collectingHitReplies = true;
+            try { DrainHitRecords(budget); }
+            finally { FlushHitReplies(); }
+        }
+
+        private void DrainHitRecords(int budget)
         {
             while (budget > 0 && deferredHostHitCount > 0)
             {
@@ -1124,7 +1346,7 @@ namespace EtgMultiplayer
                     history.order.Enqueue(hit.sequence);
                     while (history.order.Count > 2048) history.acknowledgements.Remove(history.order.Dequeue());
                 }
-                SendWorldPacket(ack, hit.source);
+                ReplyToEnemyHit(ack, hit.source, hit.connection);
                 // ApplyDamage is the expensive part of a hit request and it runs
                 // here, outside the pump: its wall time joins the receive
                 // distribution and the transaction's own queue latency.
@@ -1179,6 +1401,7 @@ namespace EtgMultiplayer
             if (!IsClient) DrainDeferredHostHits(HostHitsPerFrameDrain);
             if (IsClient)
             {
+                if (initialHitOrder.Count > 0) FlushInitialHits();
                 if (pendingEnemyHits.Count > 0)
                 {
                     const int MaxEnemyHitResendsPerFrame = 32;
@@ -1196,7 +1419,7 @@ namespace EtgMultiplayer
                         }
                         if (sentThisFrame < MaxEnemyHitResendsPerFrame && Time.unscaledTime >= pending.nextSend)
                         {
-                            SendTo(pending.packet, manualPeer);
+                            queuedHitPackets.Add(pending.packet);
                             sentThisFrame++;
                             float nextInterval = pending.retryInterval > 0f ? pending.retryInterval * 2f : 0.30f;
                             if (nextInterval > 1.0f) nextInterval = 1.0f;
@@ -1204,6 +1427,7 @@ namespace EtgMultiplayer
                             pending.nextSend = Time.unscaledTime + nextInterval;
                         }
                     }
+                    if (sentThisFrame > 0) FlushQueuedEnemyHitBatch();
                     if (discard != null)
                         foreach (uint sequence in discard) pendingEnemyHits.Remove(sequence);
                 }
@@ -2155,6 +2379,8 @@ namespace EtgMultiplayer
                 peer.hasClover = peer.hasChestFriendship = peer.hasBankBag = false;
                 peer.cloverSequence = 0;
             }
+            initialHitOrder.Clear();
+            queuedHitPackets.Clear();
             pendingEnemyHits.Clear();
             hitHistories.Clear();
             // Review P1-02: the deferred host-hit queues are part of the combat

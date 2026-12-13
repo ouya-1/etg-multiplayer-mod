@@ -719,14 +719,18 @@ namespace EtgMultiplayer
         // RecoveryInventory CRS1 tail: compatibility 393 appends optional ratKeys & spiceCount tail (0x31535243) to RecoveryInventory for full reconnect/continuation parity; wire byte 255 unchanged.
         // v0.396.0: #20261210 Batch 1-3 backwards-compatible extensions (PastSceneWire Kind=20 SortingLayer/SortingOrder, 0x7D Req[6]/Ack[20..24], ActiveProfileCheeseWheel=14, 0x8D[26..31], 0x4B[34..35]); wire byte 255 unchanged.
         // v0.398.0: #20261211-3 Batch 4 separates Gun Muncher per-player rewards and switches Cultist Past duel hits to victim-authoritative reporting; wire byte 255 unchanged.
-        public const int CompatibilityRevision = 398;
+        // v0.399.0: #377 Wave 3 protocol upgrades: MsgPlayerPoseBatch (0x0A), MsgEnemyHitBatch (0x39) + MsgEnemyHitBatchAck (0x3A), 0xC8 Downwell same-source batching, and 0x79 StraightBeamKind=4; wire byte 255 unchanged.
+        public const int CompatibilityRevision = 399;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
         public const uint Magic = 0x4D475445; // "ETGM" LE
         public const ushort ReservedMustBeZero = 0;
+        public const byte MsgPlayerPoseBatch = 0x0A;
         public const byte MsgWorldEnvelope = 0x0F;
         public const byte MsgEnemyTransmogrify = 0x1F;
+        public const byte MsgEnemyHitBatch = 0x39;
+        public const byte MsgEnemyHitBatchAck = 0x3A;
         public const int OffsetMagic = 0;
         public const int OffsetEnvelopeType = 4;
         public const int OffsetScope = 5;

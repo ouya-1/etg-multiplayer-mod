@@ -233,6 +233,7 @@ namespace EtgMultiplayer
             Row(0xF2, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "GunSoulBonfire"),
             // State / UnreliableNoDelay（§9.3 第 6、7 行）。
             Row(0x01, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerState"),   // MsgPlayerState
+            Row(0x0A, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerPoseBatch"),
             // Control / UnreliableNoDelay（§9.3 第 5 行）：下次新心跳覆盖旧的。
             Row(0x02, ChannelId.Control, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgHeartbeat"), // MsgHeartbeat
             // Control / ReliableNoNagle：准入、参与者确认、会话/楼层屏障（§9.3 第 1~4 行）。
@@ -283,6 +284,8 @@ namespace EtgMultiplayer
             Row(0x34, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgVitalsReport"),   // MsgVitalsReport
             Row(0x35, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgVitalsSnapshot"),   // MsgVitalsSnapshot
             Row(0x38, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgRatTheftVisual"), // MsgRatTheftVisual (#2246)
+            Row(0x39, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyHitBatch"),
+            Row(0x3A, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyHitBatchAck"),
             Row(0x40, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCoinSpawn"),     // MsgCoinSpawn
             Row(0x41, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCoinClaim"),     // MsgCoinClaim
             Row(0x42, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCoinGrant"),     // MsgCoinGrant
