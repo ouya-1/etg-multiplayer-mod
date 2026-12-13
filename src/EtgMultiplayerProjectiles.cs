@@ -1230,17 +1230,37 @@ namespace EtgMultiplayer
             }
         }
 
-        private void CaptureCorpseProjectile(Projectile shot, SpeculativeRigidbody victim)
+        private bool CaptureCorpseProjectile(Projectile shot, SpeculativeRigidbody victim)
         {
             if (shot == null || shot.Owner != null || shot.Shooter != null || shot.sprite == null
-                || shot.sprite.spriteId < 0 || shot.sprite.spriteId > ushort.MaxValue) return;
+                || hostProjectileIds.ContainsKey(shot)) return false;
+            int spriteId = shot.sprite.spriteId;
+            if (spriteId < 0 || spriteId > ushort.MaxValue) return false;
             uint key = CorpseCollectionKey(shot.sprite.Collection);
-            if (key == 0) return;
+            if (key == 0) return false;
             int hint;
             if (victim == null || victim.aiActor == null || !TryFindEnemyActor(victim.aiActor, out hint))
                 hint = TrapOwnerFamily;
             RegisterHostProjectile(shot, hint, CorpseProjectileKind,
                 (ushort)key, (byte)(key >> 16), (byte)(key >> 24));
+            uint id;
+            NetworkProjectile state;
+            return hostProjectileIds.TryGetValue(shot, out id) && hostProjectiles.TryGetValue(id, out state)
+                && state.projectile == shot && state.kind == CorpseProjectileKind
+                && TrapBulletHash(state) == key && state.spriteId == spriteId;
+        }
+
+        private void DiscardCorpseProjectile(GameObject clone, Projectile shot)
+        {
+            try
+            {
+                if (shot == null) return;
+                OnNetworkProjectileDestroyed(shot);
+                // Registration can throw after indexing, before WatchProjectile.
+                uint id;
+                if (hostProjectileIds.TryGetValue(shot, out id)) RemoveHostProjectile(id);
+            }
+            finally { UnityEngine.Object.Destroy(clone); }
         }
 
         private static bool HasValidCorpseSpriteFrame(tk2dSpriteCollectionData atlas, int id)
@@ -1256,18 +1276,36 @@ namespace EtgMultiplayer
         private static bool MatchesCorpseSprite(tk2dSpriteCollectionData atlas, uint key, ushort id)
         {
             if (atlas == null || key == 0 || CorpseCollectionKey(atlas) != key) return false;
-            return HasValidCorpseSpriteFrame(atlas, id);
+            // A missing platform asset can throw from inst.Init(). Keep looking
+            // for another matching collection or let the normal pending pass retry.
+            try { return HasValidCorpseSpriteFrame(atlas, id); }
+            catch (Exception) { return false; }
         }
 
-        private readonly Dictionary<uint, tk2dSpriteCollectionData> corpseCollections =
-            new Dictionary<uint, tk2dSpriteCollectionData>();
+        private readonly Dictionary<uint, List<tk2dSpriteCollectionData>> corpseCollections =
+            new Dictionary<uint, List<tk2dSpriteCollectionData>>();
         private float nextCorpseCollectionScan;
+
+        private tk2dSpriteCollectionData CachedCorpseCollection(uint key, ushort spriteId)
+        {
+            List<tk2dSpriteCollectionData> candidates;
+            if (!corpseCollections.TryGetValue(key, out candidates)) return null;
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                tk2dSpriteCollectionData atlas = candidates[i];
+                if (!MatchesCorpseSprite(atlas, key, spriteId)) continue;
+                // Try the working instance first next time, ahead of any throwing duplicates.
+                if (i != 0) { candidates[i] = candidates[0]; candidates[0] = atlas; }
+                return atlas;
+            }
+            return null;
+        }
 
         private tk2dSpriteCollectionData ResolveCorpseCollection(NetworkProjectile state, EnemyState hint)
         {
             uint key = TrapBulletHash(state);
-            tk2dSpriteCollectionData atlas;
-            if (corpseCollections.TryGetValue(key, out atlas) && MatchesCorpseSprite(atlas, key, state.spriteId)) return atlas;
+            tk2dSpriteCollectionData atlas = CachedCorpseCollection(key, state.spriteId);
+            if (atlas != null) return atlas;
             AIActor actor = hint != null ? hint.actor : null;
             if (actor == null && !IsTrapOwner(state.owner)) actor = ResolveEnemyTemplate(state.owner);
             if (actor != null && actor.sprite != null && MatchesCorpseSprite(actor.sprite.Collection, key, state.spriteId))
@@ -1278,12 +1316,16 @@ namespace EtgMultiplayer
             nextCorpseCollectionScan = Time.unscaledTime + 0.25f;
             foreach (tk2dSpriteCollectionData candidate in Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>())
             {
-                if (candidate == null || candidate.spriteDefinitions == null) continue;
+                // Same-GUID platform collections can differ by frame or throw from inst.
+                // Keep alternatives without initializing every unrelated atlas during a scan.
                 uint hash = CorpseCollectionKey(candidate);
-                if (hash != 0) corpseCollections[hash] = candidate;
+                if (hash == 0) continue;
+                List<tk2dSpriteCollectionData> candidates;
+                if (!corpseCollections.TryGetValue(hash, out candidates))
+                    corpseCollections[hash] = candidates = new List<tk2dSpriteCollectionData>(1);
+                if (!candidates.Contains(candidate)) candidates.Add(candidate);
             }
-            return corpseCollections.TryGetValue(key, out atlas) && MatchesCorpseSprite(atlas, key, state.spriteId)
-                ? atlas : null;
+            return CachedCorpseCollection(key, state.spriteId);
         }
 
         private void CaptureEnemyProjectile(Projectile projectile)

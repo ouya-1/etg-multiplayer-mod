@@ -219,18 +219,25 @@ namespace EtgMultiplayer
             internal static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
             {
                 FieldInfo rotate = AccessTools.Field(typeof(Projectile), "shouldRotate");
-                foreach (CodeInstruction instruction in instructions)
+                if (rotate == null) throw new MissingFieldException("Projectile.shouldRotate");
+                List<CodeInstruction> code = new List<CodeInstruction>(instructions);
+                int stores = 0, index = -1;
+                for (int i = 0; i < code.Count; i++)
                 {
-                    // Native stack: [converted projectile, true], after SetSprite.
+                    CodeInstruction instruction = code[i];
                     if (instruction.opcode == OpCodes.Stfld && rotate.Equals(instruction.operand))
-                    {
-                        instruction.opcode = OpCodes.Ldarg_2;
-                        instruction.operand = null;
-                        yield return instruction;
-                        yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(CorpseConversion), "Finish"));
-                    }
-                    else yield return instruction;
+                    { stores++; index = i; }
                 }
+                if (stores != 1) throw new InvalidOperationException("Expected one corpse shouldRotate store, found " + stores);
+                MethodInfo finish = AccessTools.Method(typeof(CorpseConversion), "Finish");
+                if (finish == null) throw new MissingMethodException("CorpseConversion.Finish");
+
+                // Native stack: [converted projectile, true], after SetSprite.
+                // Keep labels on the replacement and never rewrite a partial match.
+                code[index].opcode = OpCodes.Ldarg_2;
+                code[index].operand = null;
+                code.Insert(index + 1, new CodeInstruction(OpCodes.Call, finish));
+                return code;
             }
 
             internal static void Finish(Projectile shot, bool rotate, SpeculativeRigidbody victim)
@@ -282,28 +289,54 @@ namespace EtgMultiplayer
         // No client-supplied prefab, sprite, damage or owner for the second shot.
         private void ConvertRemoteCorpse(HealthHaver health, float before, Vector2 direction)
         {
-            if (!hosting || IsClient || !sessionStarted || before <= 0f || health == null || !health.IsDead
-                || health.IsBoss || health.aiActor == null || !health.aiActor.IsNormalEnemy) return;
-            AIActor actor = health.aiActor;
-            SpeculativeRigidbody victim = actor.specRigidbody;
-            if (victim == null || victim.sprite == null) return;
-            tk2dSpriteCollectionData collection = victim.sprite.Collection;
-            int spriteId = victim.sprite.spriteId;
-            if (spriteId < 0 || spriteId > ushort.MaxValue || !HasValidCorpseSpriteFrame(collection, spriteId)) return;
-            KilledEnemiesBecomeProjectileModifier modifier = FullStarModifier();
-            if (modifier == null || modifier.BaseProjectile == null) return;
             try
             {
-                ExplodeOnDeath explode = actor.GetComponent<ExplodeOnDeath>();
-                if (explode != null) UnityEngine.Object.Destroy(explode);
-                victim.enabled = false;
-                actor.EraseFromExistence();
-                GameObject go = UnityEngine.Object.Instantiate(modifier.BaseProjectile.gameObject,
-                    actor.transform.position, Quaternion.Euler(0f, 0f, direction.ToAngle()));
-                Projectile shot = go != null ? go.GetComponent<Projectile>() : null;
-                if (shot == null || shot.sprite == null) return;
-                shot.sprite.SetSprite(collection, spriteId);
-                CorpseConversion.Finish(shot, true, victim);
+                if (!hosting || IsClient || !sessionStarted || before <= 0f || health == null || !health.IsDead
+                    || health.IsBoss || health.aiActor == null || !health.aiActor.IsNormalEnemy) return;
+                AIActor actor = health.aiActor;
+                SpeculativeRigidbody victim = actor.specRigidbody;
+                if (victim == null || victim.sprite == null) return;
+                tk2dSpriteCollectionData collection = victim.sprite.Collection;
+                int spriteId = victim.sprite.spriteId;
+                if (spriteId < 0 || spriteId > ushort.MaxValue || !HasValidCorpseSpriteFrame(collection, spriteId)
+                    || CorpseCollectionKey(collection) == 0) return;
+                KilledEnemiesBecomeProjectileModifier modifier = FullStarModifier();
+                if (modifier == null || modifier.BaseProjectile == null || modifier.BaseProjectile.gameObject == null) return;
+                Vector3 position = actor.transform.position;
+                GameObject clone = UnityEngine.Object.Instantiate(modifier.BaseProjectile.gameObject,
+                    position, Quaternion.Euler(0f, 0f, direction.ToAngle()));
+                if (clone == null) return;
+                Projectile shot = null;
+                try
+                {
+                    shot = clone.GetComponent<Projectile>();
+                    if (shot == null || shot.sprite == null) return;
+                    shot.sprite.SetSprite(collection, spriteId);
+                    shot.shouldRotate = true;
+                    if (shot.sprite.Collection != collection || shot.sprite.spriteId != spriteId
+                        || !CaptureCorpseProjectile(shot, victim)) return;
+
+                    // Erasure destroys the whole actor, including ExplodeOnDeath.
+                    // Commit only after the new shot has a live network identity.
+                    bool wasEnabled = victim.enabled;
+                    bool wasStealthDeath = actor.StealthDeath;
+                    try
+                    {
+                        victim.enabled = false;
+                        actor.EraseFromExistence();
+                    }
+                    catch
+                    {
+                        if (actor != null) actor.StealthDeath = wasStealthDeath;
+                        if (victim != null) victim.enabled = wasEnabled;
+                        throw;
+                    }
+                    clone = null;
+                }
+                finally
+                {
+                    if (clone != null) DiscardCorpseProjectile(clone, shot);
+                }
             }
             catch (Exception ex)
             {
