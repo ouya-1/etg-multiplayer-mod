@@ -294,7 +294,6 @@ namespace EtgMultiplayer
         private static TableFlipItem cachedTableStunPrefab;
         private static TableFlipItem cachedTableHeatPrefab;
         private static StunEnemiesInRoomItem cachedChaffGrenadePrefab;
-        private static DamageEnemiesInRadiusItem cachedBracketKeyPrefab;
         private static RadialCharmItem cachedRadialCharmPrefab;
         private static ShrinkEnemiesInRoomItem cachedShrinkEnemiesPrefab;
         private static WingsItem cachedCatThronePrefab;
@@ -1055,10 +1054,12 @@ namespace EtgMultiplayer
             }
             MethodInfo bracketKeyEffect = AccessTools.Method(typeof(DamageEnemiesInRadiusItem), "DoEffect",
                 new Type[] { typeof(PlayerController) });
-            if (bracketKeyEffect != null)
+            MethodInfo bracketKeyAffect = AccessTools.Method(typeof(DamageEnemiesInRadiusItem), "AffectEnemy");
+            if (bracketKeyEffect != null && bracketKeyAffect != null)
             {
-                harmony.Patch(bracketKeyEffect, prefix: new HarmonyMethod(hooks, "ClientItemAuthorityPrefix"),
-                    postfix: new HarmonyMethod(hooks, "ClientBracketKeyDoEffectPostfix"));
+                harmony.Patch(bracketKeyAffect, prefix: new HarmonyMethod(hooks, "BracketKeyDamagePrefix"));
+                harmony.Patch(bracketKeyEffect, prefix: new HarmonyMethod(hooks, "ClientBracketKeyDoEffectPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientBracketKeyDoEffectFinalizer"));
             }
             MethodInfo radialCharmEffect = AccessTools.Method(typeof(AffectEnemiesInRadiusItem), "DoEffect",
                 new Type[] { typeof(PlayerController) });
@@ -3029,49 +3030,107 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null || MasteryTeleporterRoomField == null)
                 return;
-            plugin.ReconcileMapTeleporter(MasteryTeleporterRoomField.GetValue(__instance) as RoomHandler, __instance);
+            // The updating controller can be the old fallback, not the hierarchy's current pad.
+            plugin.ReconcileMapTeleporter(MasteryTeleporterRoomField.GetValue(__instance) as RoomHandler);
         }
 
-        // Match PlayerController's pad lookup, including inactive children. Only called for
-        // registered icons: the native fallback searches the scene, not just this hierarchy.
-        private static TeleporterController ResolveMapTeleporter(RoomHandler room)
+        private int mapPadLookups, mapPadSceneScans;
+        private long mapPadLookupTicks;
+
+        private const float MapPadMissRetrySeconds = 0.5f;
+
+        // A pad can be discovered long before activation or the icon refresh can finish.
+        // A managed null is a timed miss; a destroyed Unity object invalidates immediately.
+        private sealed class MapPadBinding
         {
+            public TeleporterController pad;
+            public Transform parent, hierarchy;
+            public int childCount;
+            public float retryAt;
+            public GameObject refreshedIcon;
+        }
+
+        private readonly Dictionary<RoomHandler, MapPadBinding> mapPadBindings =
+            new Dictionary<RoomHandler, MapPadBinding>();
+
+        private static int MapPadChildCount(RoomHandler room)
+        {
+            return room.hierarchyParent == null ? -1 : room.hierarchyParent.childCount;
+        }
+
+        private MapPadBinding CachedMapPad(RoomHandler room)
+        {
+            MapPadBinding binding;
+            if (!mapPadBindings.TryGetValue(room, out binding)
+                || room.hierarchyParent != binding.hierarchy || MapPadChildCount(room) != binding.childCount)
+                return null;
+            if (ReferenceEquals(binding.pad, null))
+                return Time.unscaledTime < binding.retryAt ? binding : null;
+            if (binding.pad == null || binding.pad.transform.parent != binding.parent
+                || MasteryTeleporterRoomField.GetValue(binding.pad) != room) return null;
+            return binding;
+        }
+
+        private MapPadBinding DiscoverMapPad(RoomHandler room)
+        {
+            bool profile = profileEnabled;
+            long started = profile ? profileClock.ElapsedTicks : 0L;
+            if (profile) mapPadLookups++;
             TeleporterController pad = room.hierarchyParent == null ? null
                 : room.hierarchyParent.GetComponentInChildren<TeleporterController>(true);
             if (pad == null)
             {
+                if (profile) mapPadSceneScans++;
                 List<TeleporterController> pads = room.GetComponentsInRoom<TeleporterController>();
                 if (pads != null && pads.Count > 0) pad = pads[0];
             }
-            return pad != null && MasteryTeleporterRoomField != null
-                && MasteryTeleporterRoomField.GetValue(pad) == room ? pad : null;
+            if (profile) mapPadLookupTicks += profileClock.ElapsedTicks - started;
+            if (pad == null || MasteryTeleporterRoomField == null
+                || MasteryTeleporterRoomField.GetValue(pad) != room) pad = null;
+
+            Transform parent = pad == null ? null : pad.transform.parent;
+            MapPadBinding binding;
+            if (!mapPadBindings.TryGetValue(room, out binding)
+                || !ReferenceEquals(binding.pad, pad) || binding.parent != parent)
+            {
+                binding = new MapPadBinding { pad = pad, parent = parent };
+                mapPadBindings[room] = binding;
+            }
+            binding.hierarchy = room.hierarchyParent;
+            binding.childCount = MapPadChildCount(room);
+            if (pad == null) binding.retryAt = Time.unscaledTime + MapPadMissRetrySeconds;
+            return binding;
         }
 
         // A visible room alone returns TeleportersActive even with no registered/active pad.
-        private static bool HasActiveMapTeleporter(RoomHandler room, bool tutorial)
+        private bool HasActiveMapTeleporter(RoomHandler room, bool tutorial)
         {
             Minimap map = Minimap.Instance;
             GameObject icon;
             if (map == null || !map.RoomToTeleportMap.TryGetValue(room, out icon) || icon == null
                 || MasteryTeleporterActivatedField == null) return false;
-            TeleporterController pad = ResolveMapTeleporter(room);
+            // Always revalidate selection and dispatch. A nested or count-neutral attachment
+            // can escape the cheap hierarchy stamp; publish it for the next eligible repair.
+            TeleporterController pad = DiscoverMapPad(room).pad;
             return pad != null && (tutorial || (room.TeleportersActive
                 && (bool)MasteryTeleporterActivatedField.GetValue(pad)));
         }
 
-        private readonly Dictionary<RoomHandler, TeleporterController> reconciledTeleportPads =
-            new Dictionary<RoomHandler, TeleporterController>();
-
         // Dormant pads never run Update. Reconcile the icon independently of the activation
         // animation; a late registration can install an inactive icon after the reveal.
-        private void ReconcileMapTeleporter(RoomHandler room, TeleporterController pad)
+        private void ReconcileMapTeleporter(RoomHandler room)
         {
             if (!sessionStarted || room == null || !room.RevealedOnMap || room.IsSecretRoom
                 || MasteryTeleporterActivatedField == null || MasteryTeleporterActivateMethod == null
                 || MasteryMinimapUpdateTeleporterIconMethod == null) return;
             Minimap map = Minimap.Instance;
-            GameObject icon, ready;
+            GameObject icon;
             if (map == null || !map.RoomToTeleportMap.TryGetValue(room, out icon) || icon == null) return;
+
+            MapPadBinding binding = CachedMapPad(room);
+            if (binding != null && (binding.pad == null || (binding.refreshedIcon == icon
+                && room.forceTeleportersActive && icon.activeSelf
+                && (bool)MasteryTeleporterActivatedField.GetValue(binding.pad)))) return;
 
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.IsLoadingLevel || gm.Dungeon == null || gm.Dungeon.data == null
@@ -3083,20 +3142,12 @@ namespace EtgMultiplayer
                     if (locals[i] != null && locals[i].IsInCombat) return;
             try
             {
-                // Unlike the Update postfix, a room pass has no controller. Resolve it even
-                // for an unchanged icon: the previous pad may still be alive but detached.
-                if (pad == null) pad = ResolveMapTeleporter(room);
-                if (pad == null) return; // Not placed yet; the next room pass retries.
-                TeleporterController readyPad;
-                bool active = (bool)MasteryTeleporterActivatedField.GetValue(pad);
-                if (active && room.forceTeleportersActive && icon.activeSelf
-                    && reconciledTeleportIcons.TryGetValue(room, out ready) && ready == icon
-                    && reconciledTeleportPads.TryGetValue(room, out readyPad)
-                    && readyPad != null && readyPad == pad) return;
-
-                // Do not let a deferred icon refresh look complete after reactivation.
-                reconciledTeleportPads.Remove(room);
-                if (!active)
+                if (binding == null) binding = DiscoverMapPad(room);
+                TeleporterController pad = binding.pad;
+                if (pad == null) return;
+                // Even an already visible icon needs its pending refresh after a UI block.
+                binding.refreshedIcon = null;
+                if (!(bool)MasteryTeleporterActivatedField.GetValue(pad))
                 {
                     MasteryTeleporterActivateMethod.Invoke(pad, null);
                     if (!(bool)MasteryTeleporterActivatedField.GetValue(pad)) return;
@@ -3107,8 +3158,7 @@ namespace EtgMultiplayer
                     && GameUIRoot.Instance.DisplayingConversationBar)) return;
                 if (!icon.activeSelf) icon.SetActive(true);
                 MasteryMinimapUpdateTeleporterIconMethod.Invoke(map, new object[] { room });
-                reconciledTeleportIcons[room] = icon;
-                reconciledTeleportPads[room] = pad;
+                binding.refreshedIcon = icon;
             }
             catch (Exception error)
             {
@@ -3257,7 +3307,6 @@ namespace EtgMultiplayer
 
         private void ClearMasteryAndHiddenFloorState()
         {
-            reconciledTeleportPads.Clear();
             sleepingGunslingCacheDungeon = null;
             sleepingGunslingCache = null;
             sleepingGunslingNextEmptyScanAt = 0f;
@@ -5548,7 +5597,7 @@ namespace EtgMultiplayer
             float remaining = BitConverter.ToSingle(data, 16);
             int id = BitConverter.ToUInt16(data, 20);
             PendingEnemyHit pending;
-            bool hasPending = __instance.pendingEnemyHits.TryGetValue(sequence, out pending);
+            bool hasPending = __instance.TryGetAckHit(sequence, out pending);
             if (hasPending && pending.confirmedCallbacksObserved) return;
             if (!MasteryHiddenFloorRules.ShouldDispatchClientConfirmedHitCallbacks(
                 __instance.IsClient, __instance.sessionStarted, hasPending,
@@ -6842,34 +6891,6 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private static DamageEnemiesInRadiusItem ResolveBracketKeyPrefab()
-        {
-            if (cachedBracketKeyPrefab != null) return cachedBracketKeyPrefab;
-            PickupObjectDatabase db = PickupObjectDatabase.Instance;
-            if (db != null && db.Objects != null)
-            {
-                for (int i = 0; i < db.Objects.Count; i++)
-                {
-                    DamageEnemiesInRadiusItem item = db.Objects[i] as DamageEnemiesInRadiusItem;
-                    if (item != null)
-                    {
-                        cachedBracketKeyPrefab = item;
-                        return cachedBracketKeyPrefab;
-                    }
-                }
-            }
-            DamageEnemiesInRadiusItem[] loaded = Resources.FindObjectsOfTypeAll<DamageEnemiesInRadiusItem>();
-            for (int i = 0; i < loaded.Length; i++)
-            {
-                if (loaded[i] != null)
-                {
-                    cachedBracketKeyPrefab = loaded[i];
-                    return cachedBracketKeyPrefab;
-                }
-            }
-            return null;
-        }
-
         private static RadialCharmItem ResolveRadialCharmPrefab()
         {
             if (cachedRadialCharmPrefab != null) return cachedRadialCharmPrefab;
@@ -7099,16 +7120,34 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private static void ClientBracketKeyDoEffectPostfix(DamageEnemiesInRadiusItem __instance, PlayerController __0)
+        private static bool BracketKeyDamagePrefix(DamageEnemiesInRadiusItem __instance)
         {
+            return __instance.PickupObjectId != MasteryHiddenFloorRules.BracketKeyPickupId || ClientItemAuthorityPrefix();
+        }
+
+        private static bool ClientBracketKeyDoEffectPrefix(DamageEnemiesInRadiusItem __instance, PlayerController __0,
+            ref bool? __state)
+        {
+            if (BracketKeyDamagePrefix(__instance)) return true;
+            if (__0 == null || !GameManager.HasInstance || __0 != GameManager.Instance.PrimaryPlayer
+                || __0.CurrentRoom == null) return false;
             EtgMultiplayerPlugin plugin = Instance;
-            if (__instance == null || plugin == null) return;
-            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            bool hasRoom = __0 != null && __0 == primary && __0.CurrentRoom != null;
-            if (MasteryHiddenFloorRules.ShouldSendClientBracketKeyRequest(plugin.IsClient, plugin.sessionStarted, hasRoom))
-            {
-                plugin.SendEnvironmentTrapRequest(__0.transform, BracketKeyTrapAction);
-            }
+            Vector2 center = __0.CenterPosition;
+            bool sent = plugin.SendCustomEnvironmentTrapRequest(EnvironmentId(EnvironmentTrap, __0.transform),
+                center, BracketKeyTrapAction);
+            plugin.LogBoth("BRACKET-KEY request slot=" + plugin.mySlot + " center=" + center
+                + (sent ? " txn=" + plugin.environmentRequestCounter : " not queued"));
+            __state = __instance.PreventsReinforcements;
+            __instance.PreventsReinforcements = false;
+            clientProjectileRoomTargetsDepth++;
+            return true;
+        }
+
+        private static void ClientBracketKeyDoEffectFinalizer(DamageEnemiesInRadiusItem __instance, bool? __state)
+        {
+            if (!__state.HasValue) return;
+            clientProjectileRoomTargetsDepth--;
+            __instance.PreventsReinforcements = __state.Value;
         }
 
         private static bool ApplyBracketKeyTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
@@ -7124,47 +7163,77 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
                 || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || !IsFinite(position.x) || !IsFinite(position.y)
+                || !IsFinite(remote.netPos.x) || !IsFinite(remote.netPos.y)
+                || ((Vector2)remote.netPos - position).sqrMagnitude > 64f
                 || gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
             {
+                __instance.LogBoth("BRACKET-KEY rejected slot=" + slot + " txn=" + txn + " invalid user or center=" + position);
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            DamageEnemiesInRadiusItem prefab = ResolveBracketKeyPrefab();
-            RoomHandler room = RemoteRoomAt(remote, gm.Dungeon);
-            if (room != null && prefab != null)
+            // The synced position bounds the request; only the actual cast center selects the room and targets.
+            IntVector2 cell = position.ToIntVector2(VectorConversions.Floor);
+            RoomHandler room = gm.Dungeon.data.CheckInBoundsAndValid(cell.x, cell.y)
+                ? gm.Dungeon.data.GetAbsoluteRoomFromPosition(cell) : null;
+            DamageEnemiesInRadiusItem prefab = PickupObjectDatabase.HasInstance
+                ? PickupObjectDatabase.GetById(MasteryHiddenFloorRules.BracketKeyPickupId) as DamageEnemiesInRadiusItem : null;
+            bool missingItem = prefab == null || prefab.PickupObjectId != MasteryHiddenFloorRules.BracketKeyPickupId;
+            if (room == null || room.area == null || missingItem)
             {
-                bool isBossRoom = room.area != null && room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS;
-                if (MasteryHiddenFloorRules.ShouldClearReinforcementsForBracketKey(prefab.PreventsReinforcements, isBossRoom))
+                __instance.LogBoth("BRACKET-KEY rejected slot=" + slot + " txn=" + txn
+                    + (missingItem ? " missing item 439" : " missing room at " + position));
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            bool isBossRoom = room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS;
+            int clearedLayers = 0;
+            if (MasteryHiddenFloorRules.ShouldClearReinforcementsForBracketKey(prefab.PreventsReinforcements, isBossRoom))
+            {
+                // A clear attempt alone is not evidence of an effect. The game may replace the list.
+                var layers = GunSoulReinforcements == null ? null
+                    : GunSoulReinforcements.GetValue(room) as List<PrototypeRoomObjectLayer>;
+                int beforeClear = layers == null ? 0 : layers.Count;
+                room.ClearReinforcementLayers();
+                if (beforeClear > 0)
                 {
-                    room.ClearReinforcementLayers();
+                    var remaining = GunSoulReinforcements.GetValue(room) as List<PrototypeRoomObjectLayer>;
+                    clearedLayers = Math.Max(0, beforeClear - (remaining == null ? 0 : remaining.Count));
                 }
-                List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
-                if (enemies != null)
+                else if (GunSoulReinforcements == null)
                 {
-                    Vector2 origin = remote.netPos;
-                    for (int i = enemies.Count - 1; i >= 0; i--)
+                    __instance.LogBoth("BRACKET-KEY txn=" + txn + " cannot verify reinforcement clear");
+                }
+            }
+            List<AIActor> enemies = new List<AIActor>();
+            room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All, ref enemies);
+            int damaged = 0;
+            int prevSlot = __instance.applyingEffectAttributionSlot;
+            __instance.applyingEffectAttributionSlot = slot;
+            try
+            {
+                for (int i = 0; enemies != null && i < enemies.Count; i++)
+                {
+                    AIActor actor = enemies[i];
+                    if (actor == null || !actor.IsNormalEnemy) continue;
+                    HealthHaver health = actor.healthHaver;
+                    if (health == null || health.IsDead) continue;
+                    Vector2 target = actor.CenterPosition;
+                    if (!(Vector2.Distance(position, target) <= prefab.EffectRadius)) continue;
+                    float before = health.GetCurrentHealth() + health.Armor;
+                    health.ApplyDamage(prefab.Damage, Vector2.zero, string.Empty);
+                    if (health.GetCurrentHealth() + health.Armor < before) damaged++;
+                    if (prefab.OnTargetEffectVFX != null)
                     {
-                        AIActor actor = enemies[i];
-                        if (actor == null || !actor.IsNormalEnemy || actor.healthHaver == null) continue;
-                        if (Vector2.Distance(origin, actor.CenterPosition) > prefab.EffectRadius) continue;
-                        int prevSlot = __instance.applyingEffectAttributionSlot;
-                        __instance.applyingEffectAttributionSlot = slot;
-                        try
-                        {
-                            actor.healthHaver.ApplyDamage(prefab.Damage, Vector2.zero, string.Empty);
-                        }
-                        finally
-                        {
-                            __instance.applyingEffectAttributionSlot = prevSlot;
-                        }
-                        if (prefab.OnTargetEffectVFX != null)
-                        {
-                            SpawnManager.SpawnVFX(prefab.OnTargetEffectVFX, actor.CenterPosition, Quaternion.identity, false);
-                        }
+                        SpawnManager.SpawnVFX(prefab.OnTargetEffectVFX, target, Quaternion.identity, false);
                     }
                 }
             }
-            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            finally { __instance.applyingEffectAttributionSlot = prevSlot; }
+            byte answer = damaged > 0 || clearedLayers > 0 ? EnvironmentAckApplied : EnvironmentAckUnknown;
+            __instance.SendEnvironmentAck(source, answer, txn, id, 0f);
+            __instance.LogBoth("BRACKET-KEY slot=" + slot + " txn=" + txn + " center=" + position
+                + " boss=" + isBossRoom + " damaged=" + damaged + " clearedLayers=" + clearedLayers + " ack=" + answer);
             return false;
         }
 

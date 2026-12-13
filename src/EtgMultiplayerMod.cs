@@ -147,7 +147,7 @@ namespace EtgMultiplayer
         // 0.392.13 = #2244（PR #2245 彻底关闭联机复活宝箱，队友倒地后统一由长按救援、击杀 Boss 复活与切层复活承担，不再把普通宝箱变成复活宝箱），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件与 test_version_badge 验证。
         // 0.392.14 = 三轮静态+实机对抗审查确认的 25 项深层缺陷修复（11 项 P1 + 14 项 P2：闪烁消弹/吊灯机关/主机幽灵态切层门控/未握手包静默丢弃/Steam 主机离房与重连守卫/拾取回退清理/复活协程恢复/钻头房断连释放/诅咒版本单调递增/英雄献祭暂停守卫/迷你锁与原版锁同步/老鼠光束多目标与怪物穿墙视线/盾徽传送幽灵拦截/影分身与幽灵清理/高频热路径零分配与缓存加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线套件与隔离实机 EtG.exe 12/12 PASS 验证。
         // 0.392.15 = #2246（PR #2247 恢复房主权威资源鼠偷取、资源鼠戒指团队每层 1 次换货与客机动画/纸条同步）+ #2248（PR #2249 客机同步累加被老鼠偷取次数以支持前 5 张老鼠纸条解锁）+ #2250（PR #2251 修复客机嘲讽纸条预制体提取导致纸条不落地），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线线协议与版本徽章单测、以及双端隔离实机验证（S1+S2+S3 100% PASS）。
-        public const string PluginVersion = "0.401.0";
+        public const string PluginVersion = "0.402.0";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -6777,7 +6777,7 @@ namespace EtgMultiplayer
             // 也是每个新 `Dungeon` 实例的字段，见 `decompiled/DungeonAutoLoader.cs:7-10`）。
             ResetLordOfTheJammedState("floor or session reset");
             enemyRecoveryTimer = 0f;
-            pendingEnemyHits.Clear();
+            ClearPendingEnemyHits();
             nextEnemyId = 0;
             currentRoomSealed = false;
             // Coins are floor-scoped world state: leaving a floor, restarting
@@ -7895,7 +7895,7 @@ namespace EtgMultiplayer
         // ---------- transport ----------
 
         // Per-frame budget for the receive pump.  Datagrams keep queueing in
-        // the 256KB OS buffer while this budget is exhausted; the next frame
+        // the 4 MiB UDP receive buffer while this budget is exhausted; the next frame
         // continues where this one stopped.  Without the cap, a combat burst
         // (hundreds of datagrams per second) would monopolize the main
         // thread - measured as 97% of frame time on a real session's host.
@@ -7912,6 +7912,20 @@ namespace EtgMultiplayer
         // weak-network run measured 4.25ms, at 3.5ms a busy-machine gameplay run
         // measured 4.50ms, so the cap now leaves a full millisecond.
         private const float ReceiveHardSeconds = 0.003f;
+
+        // #2363: at 13 fps a fixed 3 ms pump gets only 39 ms per second.
+        // After a saturated pump, let a slow UDP client spend at most 15% of
+        // the last frame (9 ms ceiling) catching up. Never bank time across
+        // frames or extend the deadline mid-pump. Keep the 1 ms control tail.
+        // Do not discard state by opcode: batches may cover disjoint entities
+        // and even projectile snapshots can include births and group seals.
+        private bool udpClientReceiveLimited;
+        private static double UdpCatchUpSeconds(float frameSeconds)
+        {
+            if (!(frameSeconds > 0.020f)) return 0.0;
+            return Math.Min(0.009, frameSeconds * 0.15) - ReceiveHardSeconds;
+        }
+
         // Bounded backlog for deferred bulk work.  When it is full we stop
         // reading and let the OS socket buffer hold the rest, instead of
         // growing our own queue without limit.
@@ -7978,6 +7992,7 @@ namespace EtgMultiplayer
             while (deferredDatagrams.Count != 0) deferredDatagrams.Dequeue().Packet.Release();
             deferredQueueBytes = 0;
             receivePreferDeferred = false;
+            udpClientReceiveLimited = false;
         }
 
         // R05（细则 §6.2）：换绑/摘连接时把**属于旧对端**的暂存包一起丢掉。否则重连之后旧连接
@@ -8203,8 +8218,12 @@ namespace EtgMultiplayer
             ILanDrainReceive lanDrainOwner = null;
             bool lanDrained = false;
             double start = ProfileSeconds(pumpStartTicks);
-            double softDeadline = start + ReceiveSoftSeconds;
-            double hardDeadline = start + ReceiveHardSeconds;
+            bool udpClient = activeTransportKind == TransportKind.Udp && IsClient;
+            double catchUp = udpClient && udpClientReceiveLimited
+                ? UdpCatchUpSeconds(Time.unscaledDeltaTime) : 0.0;
+            udpClientReceiveLimited = false;
+            double softDeadline = start + ReceiveSoftSeconds + catchUp;
+            double hardDeadline = start + ReceiveHardSeconds + catchUp;
             ReceivedPacket received = null;
             try
             {
@@ -8503,6 +8522,10 @@ namespace EtgMultiplayer
                     }
                     processed++;
                 }
+                // Empty disarms catch-up. A time/count stop without reaching
+                // Empty arms only the next pump; PendingBytes stays diagnostic.
+                udpClientReceiveLimited = udpClient && activeTransport == udpTransport
+                    && !nativeUnavailable && processed > 0;
             }
             catch (SocketException) { }
             catch (ObjectDisposedException) { }
@@ -10549,7 +10572,7 @@ namespace EtgMultiplayer
                 Buffer.BlockCopy(data, slice.Offset, sub, 0, slice.Length);
                 if (!validated && !IsCompletePacket(sub)) continue;
                 long childStart = profileChildren ? profileClock.ElapsedTicks : 0L;
-                if (clientReceiving) HandleWorldPacket(sub, source);
+                if (clientReceiving) DispatchClientWorldPacket(sub, source);
                 else HandleClientWorldPacket(sub, source);
                 if (profileChildren) ProfileCoalescedChild(slice.Opcode, profileClock.ElapsedTicks - childStart);
             }

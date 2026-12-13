@@ -16,6 +16,43 @@ internal static class ProjectileReflectionDeliveryTests
     private static readonly ProjectileReflectionLease Lease = new ProjectileReflectionLease(
         Session, Branch, Host.Incarnation, 7, 91, 1);
 
+    // In-memory only. A delivery ACK frees a sequence slot, not a pending
+    // business lookup. A hole at the oldest sequence keeps the window closed.
+    private static void LeaseQueryAckHole()
+    {
+        ProjectileReflectionDeliveryRoute route = Route(Client, Host);
+        var sender = new ProjectileReflectionMessageDelivery(route);
+        var receiver = new ProjectileReflectionMessageDelivery(route.Reverse());
+        byte[] oldestAck = null;
+        ulong sequence;
+        for (uint id = 1; id <= ProjectileReflectionDeliveryChannel.Window; id++)
+            Require(sender.TryEnqueue(ProjectileReflectionMessageCodec.CreateLeaseQuery(id, id), out sequence)
+                && sequence == id, "Lookup admission order.");
+        Require(sender.Flush(0, delegate(byte[] packet) {
+            byte[] ack, duplicate, ignored;
+            Require(receiver.Receive(packet, Client, out ack) && ack != null, "Lookup storage.");
+            Require(receiver.Receive(packet, Client, out duplicate) && duplicate != null, "Duplicate query ACK.");
+            if (oldestAck == null) oldestAck = ack;
+            else Require(sender.Receive(duplicate, Host, out ignored), "Reentrant ACK.");
+            return true;
+        }, 16) == 16 && sender.OutboxCount == 1 && receiver.InboxCount == 16, "Window or duplicate storage.");
+        ProjectileReflectionMessage extra = ProjectileReflectionMessageCodec.CreateLeaseQuery(17, 17);
+        Require(!sender.TryEnqueue(extra, out sequence) && sequence == 0, "Oldest hole was bypassed.");
+        for (uint id = 1; id <= 16; id++)
+        {
+            ProjectileReflectionMessage query;
+            Require(receiver.TryPeek(out sequence, out query) && query.Lookup.ProjectileId == id
+                && query.Lookup.Nonce == id && query.Request == null && query.Grant() == null
+                && receiver.Consume(sequence), "Duplicate or executable lookup.");
+        }
+        byte[] none;
+        Require(sender.Receive(oldestAck, Host, out none) && sender.TryEnqueue(extra, out sequence)
+            && sequence == 17, "Closing the oldest gap did not release the window.");
+        ProjectileReflectionMessage reply = ProjectileReflectionMessageCodec.CreateLeaseReply(extra.Lookup,
+            ProjectileReflectionLeaseStatus.Busy, default(ProjectileReflectionLease), default(ProjectileReflectionParticipant));
+        Require(reply.Request == null && reply.Grant() == null, "Lease reply granted execution.");
+    }
+
     private static ProjectileReflectionParticipant Person(byte slot)
     {
         return new ProjectileReflectionParticipant(slot,
@@ -580,6 +617,14 @@ internal static class ProjectileReflectionDeliveryTests
                 && !ProjectileReflectionMessageCodec.ValidRoute(snapshot, Route(Client, Host))
                 && !ProjectileReflectionMessageCodec.ValidRoute(snapshot, Route(Old, Client)),
                 "Replica publication escaped its authority-only route.");
+        });
+        Check("message-lease-ack-hole-in-memory", LeaseQueryAckHole);
+        Check("message-lease-wire-revisions", delegate {
+            Require(WireProtocol.Revision == 255, "Wire revision drifted.");
+            FieldInfo compatibility = typeof(WireProtocol).GetField("CompatibilityRevision",
+                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            Require(compatibility != null, "WireProtocol.CompatibilityRevision field is missing.");
+            Require(Convert.ToInt32(compatibility.GetValue(null)) == 402, "Compatibility revision drifted.");
         });
         Check("message-lease-lookup-is-never-an-executable-request", delegate {
             foreach (ProjectileReflectionMessageKind kind in new[] {

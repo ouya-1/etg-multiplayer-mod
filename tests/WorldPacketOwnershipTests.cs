@@ -21,6 +21,7 @@ public static class WorldPacketOwnershipTests
     private static object peerHandle;
     private static byte revision;
     private static bool throwOnSend;
+    private static Action<byte[]> duringReceive;
     private static int checks;
 
     private static void Check(bool passed, string label)
@@ -33,6 +34,7 @@ public static class WorldPacketOwnershipTests
     {
         References.Add(packet);
         Snapshots.Add((byte[])packet.Clone());
+        if (duringReceive != null) duringReceive(packet);
         return packet[4] != 0x7D;
     }
 
@@ -139,11 +141,18 @@ public static class WorldPacketOwnershipTests
         }
         foreach (string name in new[] { "peers", "participants", "playerVitals", "pendingLobbyRemovals", "coopLives", "recoveryReadiness", "pendingHostEnvironmentRequests", "environmentStates",
             "pendingEnvironmentReplays", "pendingEnvironmentReplayAttempts", "pendingEnvironmentReplayFirstAt", "pendingEnvironmentReplayAt",
-            "pendingEnvironmentReplayEpoch", "pendingEnvironmentReplayFloor", "pendingEnvironmentReplayDeferredAt" })
+            "pendingEnvironmentReplayEpoch", "pendingEnvironmentReplayFloor", "pendingEnvironmentReplayDeferredAt",
+            "pendingEnemyHits", "nestedHitReceive", "hitDiscard", "initialHitOrder", "queuedHitTickets",
+            "hitAckOwners", "nestedHitAckScratch" })
         {
             FieldInfo field = plugin.GetField(name, Members);
             field.SetValue(instance, Activator.CreateInstance(field.FieldType));
         }
+        Set(instance, "hitPool", Activator.CreateInstance(plugin.GetNestedType("HitSlotPool", Members), true));
+        Set(instance, "hitSend68", new byte[68]);
+        Set(instance, "hitSend72", new byte[72]);
+        Set(instance, "hitAckScratch", new byte[24]);
+        Set(instance, "hitBatchBuffers", new byte[1165][]);
         object readiness = Read(instance, "recoveryReadiness");
         Set(readiness, "stage", product.GetType("EtgMultiplayer.RecoveryStage").GetField("Ready").GetRawConstantValue());
         object peer = Activator.CreateInstance(plugin.GetNestedType("Peer", Members), true);
@@ -251,6 +260,43 @@ public static class WorldPacketOwnershipTests
         Check(Snapshots.Count == 2 && Snapshots[0].SequenceEqual(first) && Snapshots[1].SequenceEqual(second), label + " delivery/order");
         Check(ReferenceEquals(References[0], References[1]) == reuse, label + " buffer identity");
         Check(References[0].SequenceEqual(reuse ? second : first), label + " destructive overwrite");
+    }
+
+    private static void AckOwnership()
+    {
+        object client = NewReceiver(true);
+        byte[] first = Frame(0x21, 51), second = Frame(0x21, 52);
+        ClearObservations();
+        duringReceive = delegate(byte[] active) {
+            duringReceive = null;
+            Receive(client, second);
+            Receive(client, Frame(0x8B, 53)); // Unrelated 24-byte borrowed payload.
+            Check(active.SequenceEqual(first), "nested input overwrote active ACK");
+        };
+        try { Receive(client, first); }
+        finally { duringReceive = null; }
+        Check(References.Count == 3 && References[0] != References[1] && References[0] != References[2],
+            "nested receive borrowed outer ACK");
+        duringReceive = delegate(byte[] active) { throw new IOException("receive failure"); };
+        try { Receive(client, first); throw new InvalidOperationException("missing ACK callback fault"); }
+        catch (TargetInvocationException ex) { Check(ex.InnerException is IOException, "wrong receive fault"); }
+        finally { duringReceive = null; }
+        Receive(client, second);
+        Check(References.Count == 5 && References[3] == References[0] && References[4] == References[0]
+            && (int)Read(client, "hitReceiveDepth") == 0, "sequential receive lease not restored");
+
+        foreach (int size in new[] { 32, 36 })
+        {
+            byte[] payload = Packet(0x20, size);
+            byte[] destination = Enumerable.Repeat((byte)0xD9, size + EnvelopeSize).ToArray();
+            Check((bool)Call(client, "TryWrapWorldPacketInto", payload, destination), "exact wrap");
+            byte[] expected = (byte[])Call(client, "WrapWorldPacket", payload, false);
+            Check(expected.SequenceEqual(destination), "retained and owning wrap differ");
+            Set(client, "sessionStarted", false);
+            Check(!(bool)Call(client, "TryWrapWorldPacketInto", payload, destination)
+                && expected.SequenceEqual(destination), "closed session wrote to retained destination");
+            Set(client, "sessionStarted", true);
+        }
     }
 
     private static void ReceivePaths()
@@ -382,6 +428,7 @@ public static class WorldPacketOwnershipTests
         peerHandle = Activator.CreateInstance(product.GetType("EtgMultiplayer.PeerHandle", true));
         Set(peerHandle, "id", 1);
         ReceivePaths();
+        AckOwnership();
         foreach (bool coalesced in new[] { false, true })
         {
             EnvironmentRetention(false, false, coalesced);

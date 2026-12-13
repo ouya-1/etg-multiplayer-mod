@@ -14,14 +14,16 @@ if ($remove -match '\b(?:for|foreach|while)\s*\(|(?:pendingPlayerShotReplays|rep
 $code = @'
 using System;
 using System.Collections.Generic;
+using EtgMultiplayerPlugin = Shot2311G5;
 public class Shot2311G5
 {
     class PlayerController { }
-    class PlayerShotOwnerLease { }
+    class PlayerShotOwnerLease { public object lifetime; }
     class Projectile { }
-    class Frame { public Projectile projectile; }
+    class NetworkProjectile { public Projectile projectile; public uint id; }
     class PlayerShot {
-        public Frame frame = new Frame();
+        public NetworkProjectile frame;
+        public ulong productionLease;
         public static int scans;
         public override bool Equals(object value) { scans++; return ReferenceEquals(this, value); }
         public override int GetHashCode() { return base.GetHashCode(); }
@@ -38,7 +40,10 @@ public class Shot2311G5
     }
     static class Time { public static float unscaledTime = 10f; }
     const byte PlayerShotTerminalReplay = 16;
-    const int PlayerShotHeaderSize = 24, PlayerShotRecordSize = 48;
+    const int MaxPeers = 3, PlayerShotHeaderSize = 24, PlayerShotRecordSize = 52;
+    readonly object playerShotLifetime = new object();
+    PlayerShotOwnerLease localPlayerShotOwner;
+    readonly PlayerShotProductionTarget[] fallbackTargets = new PlayerShotProductionTarget[MaxPeers + 1];
     readonly Dictionary<Projectile, PlayerShot> localPlayerShots = new Dictionary<Projectile, PlayerShot>();
     readonly Dictionary<uint, float> pendingPlayerShotEnds = new Dictionary<uint, float>();
     readonly List<PlayerShot> pendingPlayerShotReplays = new List<PlayerShot>();
@@ -49,22 +54,28 @@ public class Shot2311G5
     PlayerShotProductionEntry playerShotProductionHead, playerShotProductionTail, playerShotProductionCursor;
     int playerShotLocalReserved, playerShotRescanCursor;
     long playerShotProductionRetired;
-    readonly List<PlayerShotProductionEntry> window = new List<PlayerShotProductionEntry>();
+    readonly List<PlayerShotProductionEntry.EntryTicket> window = new List<PlayerShotProductionEntry.EntryTicket>();
     readonly PlayerShotRoute[] routes = new PlayerShotRoute[3];
     readonly PlayerShotOwnerLease[] owners = new PlayerShotOwnerLease[4];
     readonly List<string> trace = new List<string>();
     Shot2311G5() {
         for (int i = 0; i < 3; i++) routes[i] = new PlayerShotRoute(new Peer { assignedSlot = i + 1 }, null);
-        for (int i = 0; i < 4; i++) owners[i] = new PlayerShotOwnerLease();
+        for (int i = 0; i < 4; i++) owners[i] = new PlayerShotOwnerLease { lifetime = playerShotLifetime };
+        localPlayerShotOwner = owners[0];
     }
-    readonly PlayerShotProductionEntry[] playerShotPreviousBatchEntries = new PlayerShotProductionEntry[240];
-    bool PlayerShotProductionEntryCurrent(PlayerShotProductionEntry entry) { return entry.owner != null; }
-    bool PlayerShotTargetIdentityCurrent(PlayerShotProductionTarget target) { return !target.retired; }
+    static void ResetTeammateShot(PlayerShot shot, PlayerShotOwnerLease lease, int calibration, bool local) {
+        shot.productionLease = 0;
+        shot.frame.projectile = null;
+    }
+    bool PlayerShotProductionContextCurrent(PlayerShotProductionContext context) { return context == playerShotProductionContext; }
+    bool PlayerShotOwnerCurrent(PlayerShotOwnerLease owner) { return owner != null && owner.lifetime == playerShotLifetime; }
+    bool PlayerShotProductionEntryCurrent(PlayerShotProductionEntry entry) { return entry.Ticket.Matches(this) && PlayerShotOwnerCurrent(entry.owner); }
+    bool PlayerShotTargetIdentityCurrent(PlayerShotProductionTarget target) { return target != null; }
     void PruneStalePlayerShotRecipients() { }
     static void Check(bool ok, string label) { if (!ok) throw new Exception(label); }
 '@
-$code += "`n" + (Span 'private const int PlayerShotSendBudget' 'private sealed class PlayerShotCaptureCandidate')
-$code += (Member 'private void AddPlayerShotProduction(') + $remove + (Member 'private void ClearPlayerShotProduction(')
+$code += "`n" + (Span 'private const int PlayerShotProductionCapacity' 'private struct PlayerShotCaptureCandidate')
+$code += (Member 'private bool AddPlayerShotProduction(') + $remove + (Member 'private void ClearPlayerShotProduction(')
 $code += Span 'private bool PlayerShotTargetCurrent(' 'private byte[] BuildPlayerShotProductionBatch('
 $code += @'
     void Replay(PlayerShotProductionEntry entry) {
@@ -72,19 +83,20 @@ $code += @'
         entry.ended = true;
         entry.replayUntil = Time.unscaledTime + .2f;
 '@
-$code += "`n" + (Span 'pendingPlayerShotEnds[shot.frame.id] = entry.replayUntil;' 'private void EnqueuePlayerShotRelay(').Replace('shot.frame.id','entry.id')
+$code += "`n" + (Span 'pendingPlayerShotEnds[shot.frame.id] = entry.replayUntil;' 'private void EnqueuePlayerShotRelay(')
 $code += @'
     void Flush() {
         List<PlayerShotProductionEntry> batch = new List<PlayerShotProductionEntry>();
-        List<PlayerShotProductionTarget> targets = new List<PlayerShotProductionTarget>();
-        uint[] versions = new uint[240];
+        var sendTickets = new PlayerShotProductionEntry.SendTicket[240];
 '@
 $code += "`n" + (Span 'for (int pass = 0; pass < PlayerShotSendBudget; pass++)' 'long encodeStart = PlayerShotModel.Diag')
 $code += @'
             Check(batch.Count > 0 && batch.Count <= (ending ? 240 : 20), "batch bounds");
             trace.Add((ending ? "E" : "F") + first.id);
             for (int i = 0; i < batch.Count; i++) {
-                var t = targets[i];
+                var sent = sendTickets[i];
+                Check(sent.Installed(this), "stale delivery");
+                var t = batch[i].GetTarget(sent.index);
                 if (ending) {
                     if (!t.endSent) t.firstEndAt = Time.unscaledTime;
                     t.endSent = true;
@@ -92,21 +104,31 @@ $code += @'
                 } else {
                     Check(batch[i].sampleMillis == first.sampleMillis, "mixed sample");
                     t.birthSent = true;
-                    t.sentVersion = versions[i];
+                    t.sentVersion = t.attemptedFrameVersion = sent.version;
                     t.nextFrameAt = Time.unscaledTime + .05f;
                 }
+                batch[i].SetTarget(sent.index, t);
             }
         }
     }
     PlayerShotProductionEntry Make(uint id, int source, uint sample, int recipients) {
-        var e = new PlayerShotProductionEntry { id = id, key = id, slot = source, context = playerShotProductionContext,
-            owner = owners[source], local = source == 0 ? new PlayerShot() : null, sampleMillis = sample,
-            version = 1, observedAt = Time.unscaledTime, relaySequence = sample, record = source == 0 ? null : new byte[48] };
+        var e = productionPool.Reserve(id, source == 0);
+        Check(e != null, "reserve");
+        e.id = id; e.slot = source; e.context = playerShotProductionContext;
+        e.owner = owners[source]; e.sampleMillis = sample;
+        e.version = 1; e.observedAt = Time.unscaledTime; e.relaySequence = sample;
+        if (source == 0) {
+            e.local.frame.id = id;
+            e.local.frame.projectile = new Projectile();
+        } else {
+            e.origin = new PlayerShotProductionTarget(routes[source - 1]);
+            e.hasRecord = true;
+        }
         for (int i = 0; i < 3 && e.TargetCount < recipients; i++)
-            if (i + 1 != source) e.AddTarget(new PlayerShotProductionTarget(routes[i]));
-        if (e.local != null) playerShotLocalReserved++;
-        window.Add(e);
-        AddPlayerShotProduction(e);
+            if (i + 1 != source) Check(e.AddTarget(new PlayerShotProductionTarget(routes[i])), "add recipient");
+        Check(AddPlayerShotProduction(e), "publish");
+        window.Add(e.Ticket);
+        productionPool.Unpin(e.Ticket);
         return e;
     }
     void OldEnds() {
@@ -117,6 +139,7 @@ $code += @'
                 var t = e.GetTarget(j);
                 t.birthSent = t.endSent = true;
                 t.firstEndAt = 9.9f;
+                e.SetTarget(j, t);
             }
         }
     }
@@ -139,7 +162,7 @@ $code += @'
         }
         int missed = 0;
         for (int i = 4; i < 104; i++) {
-            var e = host.window[i];
+            var e = host.window[i].entry;
             Check(Time.unscaledTime < e.replayUntil && e.TargetCount == 3, "window");
             for (int j = 0; j < 3; j++) if (!e.GetTarget(j).birthSent) missed++;
         }
@@ -147,19 +170,24 @@ $code += @'
         Time.unscaledTime = 10f;
         var p = new Shot2311G5();
         var refresh = p.Make(1, 0, 1, 1);
-        refresh.GetTarget(0).birthSent = true;
+        var t = refresh.GetTarget(0);
+        t.birthSent = true; refresh.SetTarget(0, t);
         var retry = p.Make(2, 0, 2, 1);
-        retry.ended = retry.GetTarget(0).endSent = true;
-        retry.GetTarget(0).firstEndAt = 9.9f;
+        t = retry.GetTarget(0);
+        retry.ended = t.endSent = true;
+        t.firstEndAt = 9.9f; retry.SetTarget(0, t);
         var late = p.Make(3, 0, 3, 1);
-        late.GetTarget(0).nextFrameAt = 9f;
+        t = late.GetTarget(0);
+        t.nextFrameAt = 9f; late.SetTarget(0, t);
         var relay = p.Make(4, 1, 4, 1);
         relay.ended = true;
         relay.record[9] = PlayerShotTerminalReplay;
-        relay.GetTarget(0).nextFrameAt = 8f;
+        t = relay.GetTarget(0);
+        t.nextFrameAt = 8f; relay.SetTarget(0, t);
         var first = p.Make(5, 2, 5, 1);
         first.ended = true;
-        first.GetTarget(0).nextEndAt = 9f;
+        t = first.GetTarget(0);
+        t.nextEndAt = 9f; first.SetTarget(0, t);
         p.Flush();
         Check(string.Join(",", p.trace.ToArray()) == "E5,F4,E4,F3,E2,F1", "tier, deadline or relay end ordering");
     }
@@ -173,22 +201,27 @@ $code += @'
         }
         PlayerShot.scans = 0;
         for (int i = 255; i >= 0; i--) {
-            var e = p.window[i];
-            p.RemovePlayerShotProduction(e);
-            Check(e.replayListIndex == -1 && p.pendingPlayerShotReplays.Count == i && e.context.replayEntries.Count == i, "reverse retirement");
+            var ticket = p.window[i];
+            p.RemovePlayerShotProduction(ticket);
+            Check(ticket.entry.replayListIndex == -1 && p.pendingPlayerShotReplays.Count == i
+                && p.playerShotProductionContext.replayEntries.Count == i && !ticket.Matches(p), "reverse retirement");
         }
         Check(PlayerShot.scans == 0 && p.playerShotProduction.Count == 0, "linear lookup or stale entry");
         var a = p.Make(301, 0, 1, 0);
         var b = p.Make(302, 0, 1, 0);
         var c = p.Make(303, 0, 1, 0);
         p.Replay(a); p.Replay(b); p.Replay(c);
-        p.RemovePlayerShotProduction(b);
+        p.RemovePlayerShotProduction(b.Ticket);
         Check(c.replayListIndex == 1 && ReferenceEquals(p.pendingPlayerShotReplays[1], c.local), "swap");
-        p.RemovePlayerShotProduction(c);
-        p.RemovePlayerShotProduction(c);
+        var moved = c.Ticket;
+        p.RemovePlayerShotProduction(moved);
+        p.RemovePlayerShotProduction(moved);
         Check(p.pendingPlayerShotReplays.Count == 1 && a.replayListIndex == 0, "moved entry retirement");
+        var context = a.context;
         p.ClearPlayerShotProduction();
-        Check(a.replayListIndex == -1 && a.context.replayEntries.Count == 0 && p.pendingPlayerShotReplays.Count == 0, "clear");
+        Check(a.replayListIndex == -1 && context.replayEntries.Count == 0 && p.pendingPlayerShotReplays.Count == 0
+            && p.playerShotProduction.Count == 0 && p.productionPool.freeLocalShots.Count == PlayerShotLocalCapacity
+            && p.productionPool.freeProduction.Count == PlayerShotProductionCapacity, "clear");
     }
     public static void Run() { Priority(); Retire(); }
 }

@@ -10,6 +10,8 @@ $session = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerSession.
 $mod = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerMod.cs')
 $wire = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerProtocol.cs')
 $burst = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerPlayerLifeOrbBurst.cs')
+$world = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerWorld.cs')
+$punch = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerPunchoutStars.cs')
 
 function Extract($text, $name, [switch]$field) {
     # Class members start at eight spaces. Fail on a missing or ambiguous extraction.
@@ -26,9 +28,15 @@ function Extract($text, $name, [switch]$field) {
 $members = @(
     foreach ($name in 'Magic','MaxPeers') { Extract $mod $name -field }
     foreach ($name in 'MsgEnemyHitAck','pendingEnemyHits','hitAckScratch','nestedHitAckScratch',
-                      'hitAckScratchDepth','hitSourceBySlot') {
+                      'hitAckScratchDepth','hitAckOwners','currentHitAckBatch','hitSourceBySlot') {
         Extract $combat $name -field
     }
+    $a = $combat.IndexOf('        private const int HitCapacity =')
+    $b = $combat.IndexOf('        [System.Runtime.InteropServices.StructLayout', $a)
+    if ($a -lt 0 -or $b -le $a) { throw 'Missing hit ownership implementation' }
+    $combat.Substring($a, $b - $a)
+    foreach ($name in 'nestedHitReceive','hitReceiveDepth','envelopeBorrowBuffers') { Extract $world $name -field }
+    foreach ($name in 'DispatchClientWorldPacket','BorrowEnvelopeInnerBuffer','IsWorldSessionEnvelopeReady') { Extract $world $name }
     Extract $burst EnemyHitNativePlayerLifeOrbBurst -field
     Extract $session sessionEpoch -field
     foreach ($name in 'lifeOrbAckRing','lifeOrbAckCursor','lifeOrbAckEpoch') {
@@ -37,10 +45,18 @@ $members = @(
     foreach ($name in 'clientHitCallbackAckRing','clientHitCallbackAckCursor','clientHitCallbackAckEpoch') {
         Extract $mastery $name -field
     }
+    foreach ($name in 'PunchoutGunId','PunchoutAckRingSize','punchoutHooked','punchoutAckDelivered',
+             'punchoutAckMissed','punchoutAckDedup','punchoutAckNotFatal','punchoutAckUnavailable','punchoutAckErrors',
+             'punchoutAckRingSeq','punchoutAckRingEpoch','punchoutAckRingCursor','punchoutHandleEnemyHit',
+             'punchoutDeliver','PunchoutLogLimit','PunchoutLogSeconds','punchoutLogAt','punchoutLogCount') {
+        Extract $punch $name -field
+    }
+    foreach ($name in 'PunchoutHitAckPrefix','ObservePunchoutAck','BindPunchoutHandler','ConfirmPunchoutHit',
+             'PunchoutAckSeen','PunchoutLog') { Extract $punch $name }
     Extract $mastery ClientHitCallbackAckSeen
     Extract $mastery ClientConfirmedHitCallbacksPrefix
     foreach ($name in 'ValidHitHeader','ValidateEnemyHitBatchAckPacket','WriteCombatUInt32',
-                      'HandleEnemyHitBatchAck','RemoteHitSource') {
+                      'ValidateEnemyHitBatchAckRange','ReadHitAckRecord','HandleEnemyHitBatchAck','RemoteHitSource') {
         Extract $combat $name
     }
     # Wrap the real removal body so a simulated Harmony prefix runs before it.
@@ -82,10 +98,23 @@ $constants
     static EtgMultiplayerPlugin Instance;
     bool sessionStarted = true, IsClient = true;
     public struct PeerHandle { }
-    class PendingEnemyHit {
-        public byte[] packet;
-        public bool lifeOrbObserved, confirmedCallbacksObserved;
+    class SpeculativeRigidbody { }
+    static class GameUIRoot { public static bool HasInstance = true; }
+    class Projectile { }
+    static class Time { public const float unscaledTime = 0; }
+    class PunchoutGunController {
+        public Action onStar;
+        public int stars;
+        public void HandleEnemyHit(Projectile projectile, SpeculativeRigidbody body, bool fatal) {
+            ++stars;
+            if (onStar != null) onStar();
+        }
     }
+    PeerHandle manualPeer = new PeerHandle();
+    const int myFloor = 1;
+    const byte mySlot = 1;
+    Guid wireSessionId = Guid.NewGuid();
+    uint LocalOriginBinding() { return 7; }
     const int LifeOrbGunId = 1;
     class GameManager {
         public static bool HasInstance = true;
@@ -101,6 +130,7 @@ $callbackRules
         PlayerGunGameThresholdField = null, PlayerOnKilledEnemyField = null, PlayerOnKilledEnemyContextField = null;
     class PlayerController {
         public Gun CurrentGun = new Gun();
+        public object inventory = new object();
         public bool IsGhost = false, CharacterUsesRandomGuns = false;
         public int KillsThisRun = 0;
         public void ChangeToRandomGun() { }
@@ -118,7 +148,10 @@ $callbackRules
         public T GetComponent<T>() where T : new() { return new T(); }
     }
     class HealthHaver { }
-    class Actor { public HealthHaver healthHaver = new HealthHaver(); }
+    class Actor {
+        public HealthHaver healthHaver = new HealthHaver();
+        public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
+    }
     class EnemyState { public Actor actor = new Actor(); }
     Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
     int lifeOrbConfirmDedup, lifeOrbConfirmDelivered, lifeOrbConfirmMissed;
@@ -158,9 +191,14 @@ $members
         HandleEnemyHitAckBody(data);
     }
     void Pend(uint seq, byte flags = 1) {
-        byte[] packet = new byte[WorldEnvelopeSize + 32];
-        packet[WorldEnvelopeSize + 6] = flags;
-        pendingEnemyHits.Add(seq, new PendingEnemyHit { packet = packet });
+        if (sessionEpoch == 0) sessionEpoch = 1;
+        PendingEnemyHit hit = ReserveHit(seq, false);
+        hit.packet = hit.envelope68;
+        hit.packet[WorldEnvelopeSize + 6] = flags;
+        hit.epoch = sessionEpoch; hit.session = wireSessionId;
+        hit.origin = LocalOriginBinding(); hit.slot = mySlot; hit.peer = manualPeer;
+        hit.floor = myFloor;
+        PublishHit(hit);
     }
     static byte[] Ack(uint seq, float applied, float remaining) {
         byte[] a = new byte[24];
@@ -183,16 +221,173 @@ $members
             Buffer.BlockCopy(acks[i], 8, b, 8 + i * 14, 14);
         return b;
     }
+    void Receive(byte[] a) {
+        byte[] input = BorrowEnvelopeInnerBuffer(a.Length);
+        Buffer.BlockCopy(a, 0, input, 0, input.Length);
+        DispatchClientWorldPacket(input, manualPeer);
+    }
     void Dispatch(bool batched, params byte[][] acks) {
         Instance = this;
-        if (batched) {
-            byte[] b = Batch(acks);
-            Check(LifeOrbHitAckPrefix(b, new PeerHandle()), "blocked batch");
-            HandleEnemyHitBatchAck(b);
-        } else foreach (byte[] a in acks) {
-            Check(LifeOrbHitAckPrefix(a, new PeerHandle()), "blocked single");
-            HandleEnemyHitAck(a);
+        if (batched) Receive(Batch(acks));
+        else foreach (byte[] a in acks) Receive(a);
+    }
+    Action<byte[]> worldPrefix;
+    void HandleWorldPacket(byte[] a, PeerHandle from) {
+        if (worldPrefix != null) worldPrefix(a);
+        Check(LifeOrbHitAckPrefix(a, from), "blocked Life Orb");
+        Check(PunchoutHitAckPrefix(a, from), "blocked Punchout");
+        if (a[4] == WireProtocol.MsgEnemyHitBatchAck) HandleEnemyHitBatchAck(a);
+        else HandleEnemyHitAck(a);
+    }
+
+    void EnablePunchout() {
+        punchoutHooked = 1;
+        punchoutHandleEnemyHit = typeof(PunchoutGunController).GetMethod("HandleEnemyHit");
+        BindPunchoutHandler();
+        Check(punchoutDeliver != null, "Punchout open delegate");
+    }
+    void PunchoutParity(bool batch) {
+        EnablePunchout();
+        PunchoutGunController controller = new PunchoutGunController();
+        Pend(1); Pend(2); Pend(3);
+        foreach (PendingEnemyHit hit in pendingEnemyHits.Values) hit.punchoutController = controller;
+        bool marked = false;
+        controller.onStar = delegate {
+            PendingEnemyHit hit;
+            marked = TryGetAckHit(2, out hit) && hit.punchoutObserved && hit.lifeOrbObserved
+                && !hit.confirmedCallbacksObserved && hit.punchoutController == controller;
+            if (batch) WriteCombatUInt32(hitAckScratch, 8, Sentinel);
+        };
+        overwriteScratch = batch;
+        byte[] fatal = Ack(2, 3, 0);
+        Dispatch(batch, Ack(1, 1, 4), fatal, Ack(3, 0, 0), fatal);
+        Dispatch(!batch, fatal);
+        Check(marked && controller.stars == 1 && punchoutAckDelivered == 1 && punchoutAckErrors == 0
+            && punchoutAckNotFatal == 2 && punchoutAckDedup == 0 && generalHits.Count == 2
+            && generalHits[1] == 3 && pendingEnemyHits.Count == 0 && hitPool.count == HitCapacity,
+            "Punchout fatal timing, single/batch parity, scratch or duplicate");
+    }
+    void WorldPrefixRepublish() {
+        EnablePunchout();
+        PunchoutGunController old = new PunchoutGunController(), fresh = new PunchoutGunController();
+        Pend(1); Pend(2);
+        pendingEnemyHits[1].punchoutController = pendingEnemyHits[2].punchoutController = old;
+        bool entered = false;
+        worldPrefix = delegate(byte[] a) {
+            worldPrefix = null;
+            entered = hitAckScratchDepth == 1 && currentHitAckBatch == a
+                && hitAckOwners[0][0].owner == pendingEnemyHits[1]
+                && hitAckOwners[0][1].owner == pendingEnemyHits[2]
+                && hitAckOwners[0][2].sequence == 3 && hitAckOwners[0][2].owner == null;
+            ClearPendingEnemyHits(); ++sessionEpoch;
+            Pend(1); Pend(2); Pend(3);
+            foreach (PendingEnemyHit hit in pendingEnemyHits.Values) hit.punchoutController = fresh;
+        };
+        Dispatch(true, Ack(1, 1, 0), Ack(2, 2, 0), Ack(3, 3, 0));
+        Check(entered && pendingEnemyHits.Count == 3 && deliveries.Count == 0 && generalHits.Count == 0
+            && old.stars == 0 && fresh.stars == 0 && hitPool.count == HitCapacity - 3,
+            "old batch credited or retired world-prefix replacements");
+        foreach (PendingEnemyHit hit in pendingEnemyHits.Values)
+            Check(!hit.lifeOrbObserved && !hit.confirmedCallbacksObserved && !hit.punchoutObserved,
+                "world prefix replacement marked by stale ticket");
+        Dispatch(true, Ack(1, 10, 0), Ack(2, 20, 0), Ack(3, 30, 0));
+        Check(deliveries.Count == 3 && generalHits.Count == 3 && fresh.stars == 3
+            && pendingEnemyHits.Count == 0 && hitPool.count == HitCapacity, "fresh ACKs did not deliver");
+    }
+    void ThrowingWorldPrefix() {
+        Pend(1); Pend(2); Pend(3); Pend(4);
+        InvalidOperationException fault = new InvalidOperationException("world prefix");
+        byte[] outer = null;
+        worldPrefix = delegate(byte[] a) {
+            worldPrefix = null; outer = a;
+            Dispatch(true, Ack(3, 3, 0), Ack(4, 4, 0));
+            Check(currentHitAckBatch == a && BitConverter.ToUInt32(a, 8) == 1
+                && hitAckScratchDepth == 1 && hitReceiveDepth == 1, "world prefix lost outer frame");
+            throw fault;
+        };
+        bool threw = false;
+        try { Dispatch(true, Ack(1, 1, 0), Ack(2, 2, 0)); }
+        catch (InvalidOperationException ex) { threw = ex == fault; }
+        Check(threw && hitReceiveDepth == 0 && hitAckScratchDepth == 0 && currentHitAckBatch == null
+            && currentHitAck.owner == null && BorrowEnvelopeInnerBuffer(36) == outer
+            && pendingEnemyHits.Count == 2 && pendingEnemyHits.ContainsKey(1) && pendingEnemyHits.ContainsKey(2),
+            "world prefix fault leaked ownership");
+        foreach (HitTicket[] frame in hitAckOwners) foreach (HitTicket t in frame)
+            Check(t.owner == null && t.sequence == 0, "retained ACK ticket");
+        Dispatch(true, Ack(1, 1, 0), Ack(2, 2, 0));
+        Check(deliveries.Count == 4 && generalHits.Count == 4 && hitPool.count == HitCapacity,
+            "retry after throwing world prefix");
+    }
+    void PunchoutReentry(bool batch, int stage) {
+        EnablePunchout();
+        PunchoutGunController original = new PunchoutGunController(), replacement = new PunchoutGunController();
+        Pend(1); pendingEnemyHits[1].punchoutController = original;
+        bool entered = false;
+        Action replace = delegate {
+            ClearPendingEnemyHits(); ++sessionEpoch;
+            Pend(1); pendingEnemyHits[1].punchoutController = replacement;
+            entered = true;
+        };
+        if (stage == 0) onOrbDamage = delegate(float damage) { onOrbDamage = null; replace(); };
+        if (stage == 1) original.onStar = replace;
+        if (stage == 2) original.onStar = delegate {
+            original.onStar = null;
+            for (uint n = 2; n <= 66; ++n) {
+                Pend(n); Dispatch(false, Ack(n, 1, 0));
+            }
+            Dispatch(false, Ack(1, 1, 0));
+            entered = true;
+        };
+        Dispatch(batch, Ack(1, 1, 0));
+        Check(entered && punchoutAckErrors == 0 && original.stars == (stage == 0 ? 0 : 1)
+            && replacement.stars == 0, "Punchout reentry or stale controller");
+        if (stage == 2) {
+            Check(pendingEnemyHits.Count == 0 && punchoutAckDedup == 1, "Punchout ring eviction");
+        } else {
+            Check(pendingEnemyHits.Count == 1 && generalHits.Count == 0, "replacement observed by later prefix");
+            Dispatch(batch, Ack(1, 2, 0));
+            Check(pendingEnemyHits.Count == 0 && replacement.stars == 1, "replacement star lost");
         }
+        Check(hitPool.count == HitCapacity, "Punchout lease");
+    }
+
+    void CrossDispatch(bool outerBatch, bool innerBatch, bool fromOrb) {
+        Pend(1); Pend(2);
+        bool nested = false, stable = false;
+        Action<float> callback = delegate(float damage) {
+            if (nested) return;
+            nested = true;
+            Dispatch(innerBatch, Ack(2, 2, 4), Ack(1, 1, 4));
+            stable = pendingEnemyHits.Count == 0;
+        };
+        if (fromOrb) onOrbDamage = callback; else onGeneralDamage = callback;
+        Dispatch(outerBatch, Ack(1, 1, 4));
+        Check(nested && stable && deliveries.Count == 2 && generalHits.Count == 2
+            && hitReceiveDepth == 0 && hitAckScratchDepth == 0 && hitPool.count == HitCapacity,
+            "single/batch overlap or leaked lease");
+    }
+    void Republish(bool batch, int stage) {
+        Pend(1); Pend(2);
+        bool reset = false;
+        Action<float> replace = delegate(float damage) {
+            if (reset) return;
+            ClearPendingEnemyHits();
+            ++sessionEpoch;
+            Pend(1); Pend(2); Pend(3);
+            reset = true;
+        };
+        if (stage == 0) onOrbDamage = replace;
+        if (stage == 1) onGeneralDamage = replace;
+        if (stage == 2) ackPrefix = delegate(byte[] data) { replace(1); };
+        if (batch) Dispatch(true, Ack(1, 1, 5), Ack(2, 2, 5), Ack(3, 3, 5));
+        else Dispatch(false, Ack(1, 1, 5));
+        Check(reset && pendingEnemyHits.Count == 3 && hitPool.count == HitCapacity - 3
+            && deliveries.Count == 1 && generalHits.Count == (stage == 0 ? 0 : 1), "stale frame after republish");
+        foreach (PendingEnemyHit hit in pendingEnemyHits.Values)
+            Check(!hit.lifeOrbObserved && !hit.confirmedCallbacksObserved, "replacement observed by old prefix");
+        Dispatch(batch, Ack(1, 10, 5), Ack(2, 20, 5), Ack(3, 30, 5));
+        Check(deliveries.Count == 4 && pendingEnemyHits.Count == 0 && hitPool.count == HitCapacity,
+            "replacement did not dispatch");
     }
     void Parity(int count, bool batched) {
         enemyStates[257] = new EnemyState(); // The fatal target may already be gone.
@@ -376,7 +571,7 @@ $members
     }
     void Reject(byte[] bad) {
         Check(!ValidateEnemyHitBatchAckPacket(bad), "bad batch passed validation");
-        HandleEnemyHitBatchAck(bad);
+        DispatchClientWorldPacket(bad, manualPeer);
         Check(deliveries.Count == 0 && lifeOrbAckCursor == 0 && pendingEnemyHits.Count == 2,
             "partial observation/removal on bad batch");
     }
@@ -444,7 +639,14 @@ $members
         new EtgMultiplayerPlugin().EvictedInFlightReplay();
         new EtgMultiplayerPlugin().NestedBatch();
         new EtgMultiplayerPlugin().ThrowingPrefix();
+        new EtgMultiplayerPlugin().WorldPrefixRepublish();
+        new EtgMultiplayerPlugin().ThrowingWorldPrefix();
         foreach (bool batch in new bool[] { false, true }) {
+            new EtgMultiplayerPlugin().PunchoutParity(batch);
+            for (int stage = 0; stage < 3; stage++) new EtgMultiplayerPlugin().PunchoutReentry(batch, stage);
+            for (int stage = 0; stage < 3; stage++) new EtgMultiplayerPlugin().Republish(batch, stage);
+            foreach (bool inner in new bool[] { false, true })
+                foreach (bool orb in new bool[] { false, true }) new EtgMultiplayerPlugin().CrossDispatch(batch, inner, orb);
             new EtgMultiplayerPlugin().EpochChange(batch);
             new EtgMultiplayerPlugin().HitKinds(batch);
             new EtgMultiplayerPlugin().Parity(2, batch);
@@ -452,7 +654,7 @@ $members
             new EtgMultiplayerPlugin().Suppression(batch);
         }
         new EtgMultiplayerPlugin().Invalid();
-        Console.WriteLine("PASS WE-G1: singles and 2/64-record batches, overlapping Life Orb/general callbacks, 64-entry ring eviction, depth 2, throw/reuse, epochs, 0x10-0x13 bursts, fatal/nonfatal, replay, malformed");
+        Console.WriteLine("PASS WE-G1: pre-Harmony batch tickets, fatal Punchout singles/batches, nested depth 3, Life Orb/general, ring eviction, reset/republish, throw/reuse, epochs, bursts, replay, malformed");
         new EtgMultiplayerPlugin().Labels();
     }
 }

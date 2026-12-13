@@ -175,6 +175,10 @@ namespace EtgMultiplayer
             // TickCoinAttract so a departed peer cannot leave the coin frozen forever.
             public int attractSlot = -1;
             public float attractSince;
+            // Local-only recovery; never serialized or used to authorize a claim.
+            public float remoteAttractUntil;
+            public bool remoteAttractReleased;
+            public float poseRepairUntil;
             public uint revision;
             public ulong sourceEventId;
             public uint ordinal;
@@ -1054,6 +1058,13 @@ namespace EtgMultiplayer
             foreach (CoinClaimTransaction pending in clientClaims.Values)
                 if (pending.CoinId == txn.CoinId) return;
             float retryAt = Time.unscaledTime + CoinRejectedTouchRetrySeconds;
+            // Rejected does not promise a correction. Pause only for the touch
+            // cooldown, and never snap to a cached pose on the result alone.
+            if (txn.State == CoinClaimTransaction.Rejected && !coin.isMeta && coin.personalOwnerSlot < 0)
+            {
+                coin.attractSlot = -1;
+                coin.poseRepairUntil = retryAt;
+            }
             // #239 R2: the refusal that ends a starved coin's transaction must not
             // shorten its slow cadence back to the ordinary touch cooldown.
             if (retryAt > coin.claimRetryAt) coin.claimRetryAt = retryAt;
@@ -1178,6 +1189,11 @@ namespace EtgMultiplayer
             {
                 coinCollectRejects++;
                 if (coin != null) coin.claimRejects++;
+                // #2361: a remote replica can have moved rooms since the last
+                // spawn refresh. Repair its position, never relax the range gate.
+                bool repairPose = valid && !withinRange && claimerFloor == coin.floor
+                    && !coin.isMeta && coin.personalOwnerSlot < 0 && !IsCoopDown(slot)
+                    && coin.phase == CoinPhaseGrounded && coin.pickup != null;
                 // The rejection is recorded too: a duplicate of the same claim
                 // gets the same answer instead of a second look.
                 RecordAndSendClaimAnswer(new CoinClaimResult {
@@ -1187,6 +1203,12 @@ namespace EtgMultiplayer
                         : gone ? CoinClaimOutcome.RejectedGone : CoinClaimOutcome.Rejected,
                     ResultRevision = terminal ? terminalRevision : 0u,
                     Amount = coin != null ? coin.amount : 0 }, connection.handle);
+                if (repairPose)
+                {
+                    ReleaseHostCoinAttract(coin, Time.unscaledTime);
+                    if (coinTerminals.IssueGroundedPose(coin.coinId, ref coin.revision))
+                        SendWorldPacket(BuildCoinSpawn(coin), connection.handle);
+                }
                 // #239 R1/R2 diagnostics: `live` is the pose the check used, `reg` the
                 // registered entry pose (the old source of the check), `poseAge` the age
                 // of the authoritative player sample (- = no sample), and `attempts` how
@@ -2325,31 +2347,40 @@ namespace EtgMultiplayer
                 }
                 keep.Add(coinId);
                 uint revision = BitConverter.ToUInt32(packet, at + 16);
-                // An existing visible copy is not proof that its ledger admission
-                // succeeded. Retry admission before reusing or creating the copy.
-                if (!coinTerminals.MarkGrounded(coinId, revision))
+                // Baselines are sequenced against each other. For an equal
+                // revision the snapshot follows the spawn, but a newer spawn
+                // may already have arrived while this snapshot was in flight.
+                bool keepPose = !replacingCoinNamespace && existing != null && existing.revision > revision;
+                if (keepPose) revision = existing.revision;
+                bool suppressMeta = MetaCoinRules.ShouldSuppressClientMetaReplica(localCollectedMetaCoins.Contains(coinId));
+                // Native meta pickup removes the display, not its grounded row.
+                // Keep its newer pose clock, but still validate and admit the row.
+                if (suppressMeta && !replacingCoinNamespace && revision != 0u)
+                    revision = Math.Max(revision, coinTerminals.RevisionOf(coinId));
+                if (!coinTerminals.InstallGroundedPose(coinId, revision))
                 {
                     coinTerminalCapacityHolds++;
                     complete = false;
                     RequestIncomeBaseline("live-coin-ledger");
                     continue;
                 }
-                if (MetaCoinRules.ShouldSuppressClientMetaReplica(localCollectedMetaCoins.Contains(coinId)))
+                if (suppressMeta)
                 {
                     if (existing != null) DestroyCoinReplica(coinId);
                     continue;
                 }
                 if (existing != null)
                 {
-                    if (replacingCoinNamespace) existing.revision = revision;
+                    existing.revision = revision;
                     if (existing.phase == CoinPhaseGrounded && existing.pickup != null)
                     {
                         // #382: 基线也带主机当前落点，但重播只在入世后 20s 内进行。
                         // 基线装在窗口之后（后加入/恢复/命名空间轮换）时，客机手里
                         // 是一个还在入世点的旧副本，不跟位就永远错着。沿用与重播
                         // 同一套守卫，权威状态与终态不动。
-                        FollowCoinWirePose(existing, new Vector2(BitConverter.ToSingle(packet, at + 8),
-                            BitConverter.ToSingle(packet, at + 12)));
+                        if (!keepPose)
+                            FollowCoinWirePose(existing, new Vector2(BitConverter.ToSingle(packet, at + 8),
+                                BitConverter.ToSingle(packet, at + 12)));
                         continue;
                     }
                     if (existing.phase != CoinPhaseGrounded || existing.pickup != null) continue;
@@ -2359,7 +2390,7 @@ namespace EtgMultiplayer
                 coin.coinId = coinId;
                 coin.pickupObjectId = BitConverter.ToUInt16(packet, at + 4);
                 coin.amount = BitConverter.ToUInt16(packet, at + 6);
-                coin.position = new Vector2(BitConverter.ToSingle(packet, at + 8),
+                coin.position = keepPose ? existing.position : new Vector2(BitConverter.ToSingle(packet, at + 8),
                     BitConverter.ToSingle(packet, at + 12));
                 coin.revision = revision;
                 coin.sourceEventId = BitConverter.ToUInt64(packet, at + 20);
@@ -2500,7 +2531,8 @@ namespace EtgMultiplayer
             uint ordinal = BitConverter.ToUInt32(packet, 34);
             // Explicit baseline survivors can predate the cut; incremental
             // spawns cannot recreate coins whose terminal records were compacted.
-            if (coinId == 0u || revision == 0u || revision <= coinTerminals.CutRevision)
+            if (coinId == 0u || revision == 0u || revision <= coinTerminals.CutRevision
+                || !IsFinite(position.x) || !IsFinite(position.y))
             {
                 coinTerminalStaleRejects++;
                 return;
@@ -2521,7 +2553,17 @@ namespace EtgMultiplayer
                 // 重播带的是主机币弹开后的当前落点（`CoinWirePose`）。这里跟随最新位姿，
                 // 否则客机永远停在入世点：实测 3 枚在主机散开 1.5-3.1 单位、客机三枚重叠，
                 // 而 claim 用主机真实位置校验（半径 4），偏差再大就"看得见却捡不到"。
-                if (known.pickupObjectId == pickupObjectId) FollowCoinWirePose(known, position);
+                if (known.phase != CoinPhaseGrounded || known.floor != myFloor
+                    || known.pickupObjectId != pickupObjectId || known.amount != amount
+                    || known.sourceEventId != sourceEventId || known.ordinal != ordinal
+                    || revision <= known.revision || known.revision != coinTerminals.RevisionOf(coinId)
+                    || !coinTerminals.InstallGroundedPose(coinId, revision))
+                {
+                    coinTerminalStaleRejects++;
+                    return;
+                }
+                known.revision = revision;
+                FollowCoinWirePose(known, position);
                 return;
             }
             CurrencyPickup template = CoinPickupFromWire(pickupObjectId);
@@ -2544,7 +2586,7 @@ namespace EtgMultiplayer
                 coin.personalElapsed = 0f;
                 coin.personalExpiresAt = coin.spawnedAt + coin.personalLifespan;
             }
-            if (!coinTerminals.MarkGrounded(coinId, revision))
+            if (!coinTerminals.InstallGroundedPose(coinId, revision))
             {
                 // Capacity: the terminal memory refuses the record, so this
                 // replica must not exist either - the client asks for a baseline
@@ -4045,7 +4087,7 @@ namespace EtgMultiplayer
             foreach (WorldCoin coin in worldCoins.Values)
             {
                 if (coin.phase != CoinPhaseGrounded || coinTerminals.IsTerminal(coin.coinId)) continue;
-                if (now - coin.spawnedAt > CoinSpawnResendWindowSeconds) continue;
+                if (now - coin.spawnedAt > CoinSpawnResendWindowSeconds && now >= coin.poseRepairUntil) continue;
                 if (!MetaCoinRules.ShouldAllowHostSpawnResend(
                     coin.isMeta, !ReferenceEquals(coin.pickup, null) && coin.pickup != null)) continue;
                 coinSpawnResendIds.Add(coin.coinId);
@@ -4059,9 +4101,11 @@ namespace EtgMultiplayer
             for (int index = 0; index < budget; index++)
             {
                 uint id = coinSpawnResendIds[(cursor + index) % count];
-                BroadcastWorldPacket(BuildCoinSpawn(worldCoins[id]));
-                coinSpawnResends++;
                 coinSpawnResendAfter = id;
+                WorldCoin coin = worldCoins[id];
+                if (!coinTerminals.IssueGroundedPose(id, ref coin.revision)) continue;
+                BroadcastWorldPacket(BuildCoinSpawn(coin));
+                coinSpawnResends++;
             }
         }
 

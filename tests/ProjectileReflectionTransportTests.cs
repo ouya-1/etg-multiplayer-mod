@@ -56,9 +56,32 @@ namespace EtgMultiplayer
         private Action<ProjectileReflectionMessageDelivery, Dictionary<uint, ulong>> snapshotPublisher;
         private sealed class PendingReflectionLeaseQuery { }
         private Func<ProjectileReflectionMessage, bool> leaseLookup;
-        private int leaseQueryTicks;
+        private int leaseQueryTicks, leaseQueryBinds, leaseQueryDrops;
+        private ReflectionTransportPeer discoveryOwner;
+        private ProjectileReflectionMessageDelivery discoveryChannel;
+        // Keep discovery isolated here, but observe its exact lifetime boundary.
+        partial void ReleaseLeaseChannel(ReflectionTransportPeer peer, ProjectileReflectionMessageDelivery channel)
+        {
+            if (discoveryOwner == null || !ReferenceEquals(discoveryOwner, peer)
+                || !ReferenceEquals(discoveryChannel, channel)) return;
+            discoveryOwner = null;
+            discoveryChannel = null;
+            leaseQueryDrops++;
+        }
         private void QueueProjectileReflectionLeaseQueries(ReflectionTransportPeer peer, float now)
-        { if (IsClient) leaseQueryTicks++; }
+        {
+            if (!IsClient || !ReflectionTransportPeerCurrent(peer) || !peer.ready || peer.delivery == null
+                || peer.delivery.Closed) return;
+            if (discoveryOwner == null)
+            {
+                discoveryOwner = peer;
+                discoveryChannel = peer.delivery;
+                leaseQueryBinds++;
+            }
+            Require(ReferenceEquals(discoveryOwner, peer) && ReferenceEquals(discoveryChannel, peer.delivery),
+                "Stale discovery owner survived stream replacement.");
+            leaseQueryTicks++;
+        }
         private bool HandleProjectileReflectionLeaseLookup(ReflectionTransportPeer peer,
             ProjectileReflectionMessage message)
         {
@@ -496,7 +519,8 @@ namespace EtgMultiplayer
                 int queryTicks = p.C.leaseQueryTicks;
                 p.C.Tick(0.3f);
                 Require(completedInside && handled == 8 && link.delivery.InboxCount == 8
-                    && p.sent.Count - sent == 8 && p.C.leaseQueryTicks - queryTicks == 1,
+                    && p.sent.Count - sent == 8 && p.C.leaseQueryTicks - queryTicks == 1
+                    && p.C.leaseQueryBinds == 1 && p.C.leaseQueryDrops == 0,
                     "Nested grants reset a shared budget, repeated maintenance, or could not progress.");
                 p.Pump(); sent = p.sent.Count;
                 p.C.Tick(0.4f);
@@ -880,6 +904,59 @@ namespace EtgMultiplayer
                     Require(calls == 1 && pair.Peek(!fromHost) == null, "Tick failed to consume lookup once.");
                 });
             }
+            Check("transport-discovery-equal-and-newer-offer", delegate {
+                Pair p = new Pair(); p.Start(); p.C.Tick(0.1f); p.H.Tick(0.1f);
+                ReflectionTransportPeer peer = p.C.reflectionTransportPeers[p.Host];
+                ProjectileReflectionMessageDelivery old = peer.delivery;
+                peer.nextLeaseQuery = 91; peer.lastLeaseQuery = 0.1f; peer.leaseQueryCursor = 7;
+                peer.leaseQueries[91] = new PendingReflectionLeaseQuery();
+                p.Receive(p.C, p.sent[1].inner, 11, p.Host);
+                p.C.Tick(0.11f);
+                Require(p.H.leaseQueryBinds == 0 && p.C.leaseQueryBinds == 1 && p.C.leaseQueryDrops == 0
+                    && peer.leaseQueryCursor == 7 && peer.leaseQueries.Count == 1, "Equal offer reseeded discovery.");
+                ProjectileReflectionDeliveryRoute r = p.Route;
+                ProjectileReflectionDeliveryRoute next = new ProjectileReflectionDeliveryRoute(
+                    r.WireSession, r.Branch, r.AuthorityIncarnation, r.Floor, Guid.NewGuid(), r.Local, r.Remote);
+                p.Receive(p.C, ProjectileReflectionTransportWire.EncodeOffer(ProjectileReflectionTransportWire.Offer,
+                    peer.clientGeneration, peer.challenge, peer.hostGeneration + 1, next), 11, p.Host);
+                Require(old.Closed && p.C.leaseQueryDrops == 1 && p.C.discoveryOwner == null
+                    && peer.leaseQueries.Count == 0 && peer.leaseQueryCursor == 0
+                    && peer.nextLeaseQuery == 91 && peer.lastLeaseQuery == 0.1f, "Replacement lost the nonce or pulse.");
+                p.C.Tick(0.12f);
+                p.C.ReleaseLeaseChannel(peer, old);
+                Require(p.C.leaseQueryBinds == 2 && p.C.discoveryChannel == peer.delivery,
+                    "Late old-channel invalidation cleared the successor.");
+            });
+            foreach (string gate in new[] { "identity", "floor", "session", "lifetime", "recovery" })
+            {
+                Check("transport-discovery-invalidate-" + gate, delegate {
+                    Pair p = new Pair(); p.Start(); p.C.Tick(0.1f);
+                    ReflectionTransportPeer old = p.C.discoveryOwner;
+                    if (gate == "identity") p.C.remotePlayers[0] = new Peer();
+                    else if (gate == "floor") p.C.myFloor++;
+                    else if (gate == "session") p.C.sessionStarted = false;
+                    else if (gate == "lifetime") p.C.projectileReflectionLifetime = new object();
+                    else p.C.ClientRecoveryBlocked = true;
+                    // Do not route new floor packets through this floor-7 fixture.
+                    if (gate == "floor") p.C.In(delegate { p.C.EnsureProjectileReflectionTransport(); });
+                    else p.C.Tick(0.2f);
+                    Require(old.closed && p.C.leaseQueryDrops == 1 && p.C.discoveryOwner == null,
+                        "Expired scope retained discovery state.");
+                });
+            }
+            Check("transport-discovery-reentrant-immediate-flush-and-reconnect", delegate {
+                Pair p = new Pair(); p.Start(); p.C.Tick(0.1f);
+                ReflectionTransportPeer old = p.C.discoveryOwner;
+                Require(p.Queue(false, p.Message(ProjectileReflectionMessageKind.LeaseQuery, 0)), "No lookup.");
+                p.onSend = delegate { p.C.ClearProjectileReflectionTransport(); };
+                p.C.In(delegate { p.C.FlushReflectionTransportBatch(p.Host, 4); });
+                Require(old.closed && p.C.discoveryOwner == null && p.C.leaseQueryDrops == 1,
+                    "Immediate flush retained a retired discovery index.");
+                p.onSend = null; p.pending.Clear();
+                p.C.Tick(0.2f); p.Pump(); p.C.Tick(0.3f);
+                Require(p.C.leaseQueryBinds == 2 && p.C.discoveryOwner != old
+                    && p.C.discoveryOwner.nextLeaseQuery == 0, "Reconnect inherited discovery state.");
+            });
             Check("transport-lease-query-generator-needs-ready-stream", delegate {
                 Pair pair = new Pair();
                 pair.C.Tick(0);

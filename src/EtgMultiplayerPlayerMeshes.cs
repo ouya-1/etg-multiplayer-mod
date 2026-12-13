@@ -111,7 +111,6 @@ namespace EtgMultiplayer
         private readonly CompatBeamVertex[] genericBeamEncodeScratch =
             new CompatBeamVertex[CompatBeamMeshWire.ChunkVertices];
         private readonly CompatBeamVertex[] straightQuad = new CompatBeamVertex[4];
-        private readonly byte[] straightExpanded = new byte[CompatBeamMeshCodec.PacketLength(4)];
         private CompatBeamMeshReceiver genericBeamReceiver;
         private uint nextPlayerMeshId, playerMeshSequence;
         private float playerMeshTimer;
@@ -1108,7 +1107,8 @@ namespace EtgMultiplayer
             if (sprite == null || !sprite.gameObject.activeInHierarchy || sprite.Collection == null
                 || sprite.renderer == null || !sprite.renderer.enabled) return;
             MeshFilter filter = sprite.GetComponent<MeshFilter>();
-            if (filter == null || filter.sharedMesh == null || filter.sharedMesh.vertexCount == 0) return;
+            Mesh mesh = filter != null ? filter.sharedMesh : null;
+            if (mesh == null || mesh.vertexCount == 0) return;
             LocalPlayerMesh previous;
             if (localPlayerMeshes.TryGetValue(filter, out previous))
             {
@@ -1117,8 +1117,8 @@ namespace EtgMultiplayer
             }
             ushort pattern;
             int activeVertices;
-            if (filter.sharedMesh.vertexCount % 4 != 0 || filter.sharedMesh.subMeshCount != 1
-                || !ReadQuadPattern(filter.sharedMesh, out pattern, out activeVertices)
+            if (mesh.vertexCount % 4 != 0 || mesh.subMeshCount != 1
+                || !ReadQuadPattern(mesh, out pattern, out activeVertices)
                 || activeVertices > MaxPlayerMeshVertices || localPlayerMeshes.Count >= 128) return;
             tk2dBaseSprite bodySprite = projectile != null ? PlayerShotSprite(projectile) : null;
             if (description == null && (tracked == null || !tracked.resolvedOnce) && bodySprite != null && bodySprite.Collection != null)
@@ -1199,7 +1199,9 @@ namespace EtgMultiplayer
         private static bool ReadLocalPlayerMesh(MeshFilter filter, LocalPlayerMesh local)
         {
             tk2dBaseSprite sprite = local.sprite;
-            if (filter == null || sprite == null || !filter.gameObject.activeInHierarchy || !sprite.renderer.enabled) return false;
+            if (filter == null || sprite == null || !filter.gameObject.activeInHierarchy) return false;
+            var meshRenderer = sprite.renderer;
+            if (!meshRenderer.enabled) return false;
             Mesh mesh = filter.sharedMesh;
             if (mesh == null || mesh.vertexCount <= 0
                 || mesh.vertexCount % 4 != 0 || mesh.subMeshCount != 1) return false;
@@ -1218,14 +1220,18 @@ namespace EtgMultiplayer
                 frame.uv = new Vector2[capacity];
                 frame.colors = new Color32[capacity];
             }
-            playerMeshVertices.CopyTo(0, frame.vertices, 0, activeVertices);
             playerMeshUvs.CopyTo(0, frame.uv, 0, activeVertices);
             if (playerMeshColors.Count >= activeVertices) playerMeshColors.CopyTo(0, frame.colors, 0, activeVertices);
-            else for (int index = 0; index < activeVertices; index++) frame.colors[index] = sprite.color;
-            frame.shot.position = filter.transform.position;
+            else
+            {
+                Color32 fallbackColor = sprite.color;
+                for (int index = 0; index < activeVertices; index++) frame.colors[index] = fallbackColor;
+            }
+            Transform meshTransform = filter.transform;
+            frame.shot.position = meshTransform.position;
             for (int i = 0; i < activeVertices; i++)
             {
-                Vector3 vertex = filter.transform.TransformPoint(frame.vertices[i]) - frame.shot.position;
+                Vector3 vertex = meshTransform.TransformPoint(playerMeshVertices[i]) - frame.shot.position;
                 if (!IsFinite(vertex.x) || !IsFinite(vertex.y) || !IsFinite(vertex.z)
                     || Mathf.Abs(vertex.x) >= 511f || Mathf.Abs(vertex.y) >= 511f || Mathf.Abs(vertex.z) >= 511f
                     || !IsFinite(frame.uv[i].x) || !IsFinite(frame.uv[i].y)
@@ -1233,13 +1239,15 @@ namespace EtgMultiplayer
                 frame.vertices[i] = vertex;
             }
             frame.shot.spriteId = (ushort)sprite.spriteId;
-            frame.flags = (byte)(1 | (sprite.renderer.sortingLayerName == "Player" ? 2 : 0));
-            frame.order = sprite.renderer.sortingOrder;
+            frame.flags = (byte)(1 | (meshRenderer.sortingLayerName == "Player" ? 2 : 0));
+            frame.order = meshRenderer.sortingOrder;
             frame.layer = (byte)sprite.gameObject.layer;
-            Material material = sprite.renderer.sharedMaterial;
-            if (material == null || material.shader == null) return false;
-            frame.shader = material.shader.name == "tk2d/CutoutVertexColorTintableTilted" ? (byte)1
-                : material.shader.name == "Brave/LitTk2dCustomFalloffTintableTiltedCutoutEmissive" ? (byte)2 : (byte)0;
+            Material material = meshRenderer.sharedMaterial;
+            Shader shader = material != null ? material.shader : null;
+            if (shader == null) return false;
+            string shaderName = shader.name;
+            frame.shader = shaderName == "tk2d/CutoutVertexColorTintableTilted" ? (byte)1
+                : shaderName == "Brave/LitTk2dCustomFalloffTintableTiltedCutoutEmissive" ? (byte)2 : (byte)0;
             frame.emission = material.HasProperty("_EmissivePower") ? material.GetFloat("_EmissivePower") : 0f;
             // Batch 2 (#10): unconditionally read _BlackBullet and _EmissiveColorPower for all 0x79 meshes.
             frame.blackBullet = material.HasProperty("_BlackBullet") ? material.GetFloat("_BlackBullet") : 0f;
@@ -1950,12 +1958,18 @@ namespace EtgMultiplayer
             return genericBeamReceiver;
         }
 
-        private bool HandleGenericBeamMesh(byte[] packet, out PlayerShotOwnerLease lease)
+        private bool HandleGenericBeamMesh(byte[] packet, byte kind, out PlayerShotOwnerLease lease)
         {
             lease = null;
             CompatBeamMeshHeader header;
             int localSlot = IsClient ? mySlot : 0;
-            if (!CompatBeamMeshCodec.TryDecodeHeader(packet, packet.Length, Magic, ProtocolRevision,
+            CompatBeamVertex[] quad = kind == CompatBeamMeshWire.StraightBeamKind ? straightQuad : null;
+            if (quad != null)
+            {
+                if (!CompatBeamMeshCodec.TryDecodeStraightBeam(packet, Magic, ProtocolRevision,
+                    MaxPeers, localSlot, pickupWireMap, quad, out header)) return false;
+            }
+            else if (!CompatBeamMeshCodec.TryDecodeHeader(packet, packet.Length, Magic, ProtocolRevision,
                 MaxPeers, localSlot, pickupWireMap, out header))
                 return false;
             if (!TryPlayerShotOwner(header.Slot, IsClient ? myFloor : hostFloorCounter,
@@ -1964,8 +1978,7 @@ namespace EtgMultiplayer
             int ownerSlot;
             uint beamId;
             bool committed;
-            if (!EnsureGenericBeamReceiver().IngestPacket(packet, packet.Length, Magic, ProtocolRevision,
-                MaxPeers, localSlot, pickupWireMap, SampleArrivalTime(),
+            if (!EnsureGenericBeamReceiver().IngestDecodedHeader(packet, ref header, quad, SampleArrivalTime(),
                 out ownerSlot, out beamId, out committed))
                 return false;
             if (committed) playerMeshFramesReceived++;
@@ -1977,20 +1990,8 @@ namespace EtgMultiplayer
             lease = null;
             byte packetKind;
             if (CompatBeamMeshCodec.TryPeekPacketKind(packet, out packetKind)
-                && packetKind == CompatBeamMeshWire.StraightBeamKind)
-            {
-                CompatBeamMeshHeader decoded;
-                int written;
-                // Scratch never escapes: the generic receiver copies into its own pooled frame.
-                if (!CompatBeamMeshCodec.TryDecodeStraightBeam(packet, Magic, ProtocolRevision,
-                    MaxPeers, IsClient ? mySlot : 0, pickupWireMap, straightQuad, out decoded)
-                    || !CompatBeamMeshCodec.TryEncodeChunkSlice(Magic, ProtocolRevision, decoded,
-                        straightQuad, 0, 4, 0, 4, MaxPeers, straightExpanded, out written)) return false;
-                return HandleGenericBeamMesh(straightExpanded, out lease);
-            }
-            if (CompatBeamMeshCodec.TryPeekPacketKind(packet, out packetKind)
-                && packetKind == CompatBeamMeshWire.GenericBeamKind)
-                return HandleGenericBeamMesh(packet, out lease);
+                && (packetKind == CompatBeamMeshWire.StraightBeamKind || packetKind == CompatBeamMeshWire.GenericBeamKind))
+                return HandleGenericBeamMesh(packet, packetKind, out lease);
             if (!IsCompletePlayerMesh(packet)) return false;
             int slot = packet[5], count = packet[6], start = BitConverter.ToUInt16(packet, 28);
             if (slot > MaxPeers || slot == (IsClient ? mySlot : 0)) return false;

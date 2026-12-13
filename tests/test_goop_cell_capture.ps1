@@ -1,6 +1,7 @@
-param([switch]$ExpectCurrentFailure, [string]$SourceDirectory = '', [string]$OutputDirectory = '', [switch]$CaptureOnly)
+param([switch]$ExpectCurrentFailure, [string]$SourceDirectory = '', [string]$OutputDirectory = '',
+    [switch]$CaptureOnly, [string]$NativeTransformSource = '')
 # #254 per-cell goop capture suite: wire kinds 11-14, the four native capture hooks and their
-# suppression matrix, the Eternal/journal invariant, the receiver's replay entries and the
+# suppression matrix, the lifetime/journal invariant, the receiver's replay entries and the
 # definition-free force-clear apply path.
 #
 # The product members under test are extracted verbatim from src/EtgMultiplayerGoop.cs by
@@ -8,8 +9,8 @@ param([switch]$ExpectCurrentFailure, [string]$SourceDirectory = '', [string]$Out
 # suite validates the shipping bytes rather than a copied validator.  The native entries are
 # stand-ins that invoke the product prefix/postfix pair exactly as the Harmony patches do.
 #
-# This file was delivered un-run: the offline csc invocation is expected to be executed by the
-# compile slot (tests are not built or executed by the implementer).
+# The #255 entry point supplies the selected native bodies to exercise real transform
+# writes, including per-semaphore coroutine resumes, against this same apply path.
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path $PSScriptRoot -Parent
@@ -34,9 +35,14 @@ $adapterSource = Join-Path $source 'EtgMultiplayerGoopNativeAdapter.cs'
 $memberSelection = @{
     'EtgMultiplayerGoop.cs' = @(
         'GoopPublishAllowed', 'GoopRecord', 'GoopAppend', 'GoopRecordCell',
-        'GoopCellAuthorityHost', 'GoopCellCaptureGate',
+        'GoopCellAuthorityHost', 'GoopCellCaptureGate', 'GoopPlayerStepAllowed', 'GoopApplyPlayerStep',
         'GoopPrimitivePrefix', 'GoopPrimitiveExit', 'GoopTransformPrefix', 'GoopTransformExit',
-        'GoopTransformCirclePrefix', 'goopPrimitiveChanged', 'GoopCellRefreshKey', 'goopCellRefreshSentAt',
+        'GoopTransformCirclePrefix', 'goopPrimitiveChanged', 'GoopPrimitiveBurnOutcome', 'goopPrimitiveBurnEvidence',
+        'GoopOp', 'goopGlobalClearWatermark', 'goopSuspendedHostFloods', 'goopPublishingFlood', 'GoopObserveHostFlood',
+        'goopFloodPool', 'ResetGoopFloods',
+        'GoopHostRequestSlots',
+        'goopProactiveCutPending', 'goopProactiveCutAt', 'goopProactiveCutFloor',
+        'GoopCellRefreshKey', 'goopCellRefreshSentAt',
         'goopCellRefreshExpiry', 'GoopCellRefreshCooldownSeconds', 'ShouldThrottleGoopCellRefresh',
         'GoopCirclePostfix', 'GoopRingPostfix', 'GoopLinePostfix', 'GoopRectPostfix',
         'GoopRemoveCirclePostfix', 'GoopTransformPostfix', 'GoopTransformLinePostfix', 'GoopTransformKind',
@@ -44,10 +50,24 @@ $memberSelection = @{
         'goopTimedRectScope',
         'GoopRemovePositionPrefix', 'GoopRemovePositionPostfix',
         'GoopForceClearPrefix', 'GoopForceClearPostfix', 'GoopIgniteCellPrefix', 'GoopIgniteCellPostfix',
-        'ApplyGoopOp', 'IsGoopOpApplied', 'MarkGoopOpApplied', 'GoopAgeReplayedOp')
+        'ApplyGoopOp', 'IsGoopOpApplied', 'MarkGoopOpApplied', 'GoopAgeReplayedOp',
+        'IsGoopTransformKind', 'IsGoopIgniteKind', 'GoopTransformLifespanSeconds', 'GoopAgeTransformOp',
+        'GoopTickClock', 'goopClock', 'goopHostTick',
+        'GoopTransformTiming', 'GoopTransformFlood', 'goopTransformTiming', 'goopTransformFlood',
+        'goopTransformGeneration', 'goopTransformTimerHooksReady', 'GoopRecursiveElectrifyPostfix',
+        'GoopFreezeCellPrefix', 'GoopFreezeCellPostfix', 'GoopMinimumLiveTicks', 'RemainingTicks',
+        'BuildGoopOps', 'goopOpWireScratch', 'SanitizeGoopFadePeriod', 'IsFiniteGoopCell')
+    'EtgMultiplayerGoopBaseline.cs' = @('QueueGoopProactiveCutOffer', 'GoopChargeRepair', 'goopChargeRepairs',
+        'GoopChargeRepairFor', 'QueueGoopChargeRepair')
+}
+if (!$NativeTransformSource) {
+    # The transform fixture already extracts these phases for the full installer.
+    $memberSelection['EtgMultiplayerGoopBaseline.cs'] += 'clientGoopBaselinePhase', 'GoopBaselinePhaseIdle',
+        'GoopBaselinePhaseCommitting', 'GoopBaselinePhaseInstalling'
 }
 if (Test-Path -LiteralPath (Join-Path $source 'EtgMultiplayerGoopCausality.cs')) {
-    $memberSelection['EtgMultiplayerGoopCausality.cs'] = @('goopApplyingOpId', 'goopApplyingCreation')
+    $memberSelection['EtgMultiplayerGoopCausality.cs'] = @('goopApplyingOpId', 'goopApplyingCreation',
+        'GoopCellCreation', 'goopCellCreations', 'GoopHasNewerCellCreation')
 }
 $observedAdd = [IO.File]::ReadAllText($productSource).Contains('struct GoopAddObservation')
 $typed = [IO.File]::ReadAllText($adapterSource).Contains('goopNativeAdapterReady')
@@ -57,7 +77,16 @@ if ($observedAdd) {
     $memberSelection['EtgMultiplayerGoopNativeAdapter.cs'] = @('GoopNativeAddRefresh')
     if ($typed) { $memberSelection['EtgMultiplayerGoopNativeAdapter.cs'] += 'GoopReadAddRefresh' }
 }
-& $extractor -Source $source -Out $members -Usings @('System.Reflection') -Members $memberSelection
+$memberSelection['EtgMultiplayerGoopNativeAdapter.cs'] += 'GoopTransformWrite', 'GoopNativeCells',
+    'GoopNativeLightCell', 'GoopNativeTryReadLight', 'goopNativeReads', 'GoopReplayCellAdd',
+    'GoopReplayCellIgnite', 'GoopNativeCellState', 'GoopNativeCellExists', 'MarkGoopCellDirty'
+if ($NativeTransformSource) {
+    # The receiver drains via the shipping batch adapter (all overloads).
+    $memberSelection['EtgMultiplayerGoopNativeAdapter.cs'] += 'GoopNativeRestoreBatch', 'GoopNativeChunkKey',
+        'GoopNativeCollectCells', 'GoopNativeRemoveCell', 'goopNativeSweepRemoves', 'goopNativeBlockCells',
+        'goopNativeInstalls', 'goopNativeInstallMsPeak', 'goopNativeInstallMsTotal'
+}
+& $extractor -Source $source -Out $members -Usings @('System.Reflection', 'System.Collections') -Members $memberSelection
 if ($typed) {
     $projection = [IO.File]::ReadAllText($members).Replace('private static bool GoopReadAddRefresh(', 'private static bool ReadFixtureGoopRefresh(')
     [IO.File]::WriteAllText($members, $projection)
@@ -65,7 +94,17 @@ if ($typed) {
 $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/optimize+', '/target:exe',
     "/out:$exe",
     "-r:$framework/System.dll", "-r:$framework/System.Core.dll",
-    $wire, $members, $fixture, (Join-Path $PSScriptRoot 'fixtures/GoopObservedAddFixture.cs'))
+    $wire, $members, $fixture, (Join-Path $source 'EtgMultiplayerScopedNativeIterator.cs'),
+    (Join-Path $PSScriptRoot 'fixtures/GoopObservedAddFixture.cs'))
+if ($NativeTransformSource) {
+    $native = Join-Path $out 'NativeTransforms.cs'
+    [IO.File]::WriteAllText($native, $NativeTransformSource)
+    $arguments += '/define:GOOP_TRANSFORM_TIMERS', $native
+    # Use the same offline credit ledger as the recovery suite. No sockets or Unity.
+    foreach ($component in 'Protocol', 'ReliableStream', 'Transport', 'TransportPolicy', 'WorkScheduler', 'BaselineTransfer') {
+        $arguments += Join-Path $source "EtgMultiplayer$component.cs"
+    }
+}
 if ($observedAdd) { $arguments += '/define:GOOP_OBSERVED_ADD' }
 if ($typed) { $arguments += '/define:GOOP_TYPED_ADAPTER' }
 if ([IO.File]::ReadAllText($productSource).Contains('goopCellAddFrame')) {
@@ -77,6 +116,7 @@ $compile | Set-Content -LiteralPath (Join-Path $out 'compile.log') -Encoding utf
 if ($compileExit -ne 0) { $compile | Write-Output; throw "COMPILATION_FAILED: exit=$compileExit" }
 $runArguments = @($productSource, $adapterSource)
 if ($CaptureOnly) { $runArguments += '--capture-only' }
+if ($NativeTransformSource) { $runArguments += '--transform-only' }
 $runLines = @(& $exe @runArguments 2>&1)
 $runExit = $LASTEXITCODE
 $runLines | Set-Content -LiteralPath (Join-Path $out 'run.log') -Encoding utf8

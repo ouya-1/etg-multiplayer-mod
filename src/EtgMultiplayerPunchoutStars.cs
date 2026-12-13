@@ -12,7 +12,7 @@ namespace EtgMultiplayer
         // #231 (Boxing Glove): the client suppresses local enemy damage in
         // BeforeEnemyDamage, so the local Projectile.OnHitEnemy never sees the fatal
         // hit and the native PunchoutGunController never records a star.  The host
-        // already reports the authoritative result over 0x21 MsgEnemyHitAck.  This
+        // reports the authoritative result in single or batched hit ACKs. This
         // file rebuilds only that fatal context on this machine, once per accepted
         // ack, by invoking the native private HandleEnemyHit.  Zero wire change:
         // no opcode/footer/descriptor/Revision is touched.  The native controller
@@ -36,6 +36,7 @@ namespace EtgMultiplayer
         private int punchoutLogCount;
         private float punchoutLogAt;
         private MethodInfo punchoutHandleEnemyHit;
+        private Action<PunchoutGunController, Projectile, SpeculativeRigidbody, bool> punchoutDeliver;
         private PunchoutGunController punchoutDamageController;
 
         private void InstallPunchoutStarHooks(Harmony harmony)
@@ -56,6 +57,7 @@ namespace EtgMultiplayer
                         + "; confirmed fatal hits are not rebuilt on this build.");
                     return;
                 }
+                BindPunchoutHandler();
                 harmony.Patch(worldPacket, prefix: new HarmonyMethod(
                     typeof(EtgMultiplayerPlugin).GetMethod("PunchoutHitAckPrefix")));
                 harmony.Patch(AccessTools.Method(typeof(Projectile), "HandleDamage"),
@@ -63,7 +65,7 @@ namespace EtgMultiplayer
                 harmony.Patch(AccessTools.Method(typeof(PunchoutGunController), "RemoveAllStars"),
                     postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PunchoutStarsClearedPostfix"));
                 punchoutHooked = 1;
-                LogBoth("Punchout star hooks installed (0x21 confirmed-hit ack -> native star).");
+                LogBoth("Punchout star hooks installed (single/batched confirmed hit -> native star).");
             }
             catch (Exception error)
             {
@@ -140,28 +142,42 @@ namespace EtgMultiplayer
             finally { plugin.punchoutDamageController = previous; }
         }
 
-        // Runs before the dispatcher removes the pending entry.  Never rethrows: a
-        // receive-pump prefix must not be able to break packet handling.
+        // Single ACKs enter through Harmony only. Batches invoke the same observer
+        // on each reconstructed record, while its captured ticket is still live.
         public static bool PunchoutHitAckPrefix(byte[] data, PeerHandle from)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            try
-            {
-                if (plugin == null || !plugin.sessionStarted || !plugin.IsClient) return true;
-                if (data == null || data.Length < 22 || data[4] != MsgEnemyHitAck) return true;
-                if (plugin.punchoutHooked == 0) return true;
-                uint sequence = BitConverter.ToUInt32(data, 8);
-                if (!plugin.pendingEnemyHits.ContainsKey(sequence)) return true;
-                plugin.ConfirmPunchoutHit(data);
-            }
-            catch (Exception)
-            {
-                if (plugin != null) plugin.punchoutAckErrors++;
-            }
+            if (plugin != null) plugin.ObservePunchoutAck(data);
             return true;
         }
 
-        private void ConfirmPunchoutHit(byte[] data)
+        private void ObservePunchoutAck(byte[] data)
+        {
+            try
+            {
+                if (!sessionStarted || !IsClient || punchoutHooked == 0) return;
+                if (data == null || data.Length < 22 || data[4] != MsgEnemyHitAck) return;
+                uint sequence = BitConverter.ToUInt32(data, 8);
+                PendingEnemyHit pending;
+                if (TryGetAckHit(sequence, out pending)) ConfirmPunchoutHit(data, sequence, pending);
+            }
+            catch (Exception) { punchoutAckErrors++; }
+        }
+
+        // Bind once, not one object[] and boxed boolean per confirmed fatal hit.
+        // Older runtimes may not allow an open delegate to a private method.
+        private void BindPunchoutHandler()
+        {
+            try
+            {
+                punchoutDeliver = (Action<PunchoutGunController, Projectile, SpeculativeRigidbody, bool>)
+                    Delegate.CreateDelegate(typeof(Action<PunchoutGunController, Projectile, SpeculativeRigidbody, bool>),
+                        punchoutHandleEnemyHit);
+            }
+            catch (Exception) { punchoutDeliver = null; }
+        }
+
+        private void ConfirmPunchoutHit(byte[] data, uint sequence, PendingEnemyHit pending)
         {
             float applied = BitConverter.ToSingle(data, 12);
             float remaining = BitConverter.ToSingle(data, 16);
@@ -171,12 +187,13 @@ namespace EtgMultiplayer
                 punchoutAckNotFatal++;
                 return;
             }
-            uint sequence = BitConverter.ToUInt32(data, 8);
-            if (PunchoutAckSeen(sequence))
+            if (pending.punchoutObserved || PunchoutAckSeen(sequence))
             {
                 punchoutAckDedup++;
                 return;
             }
+            pending.punchoutObserved = true;
+            PunchoutGunController controller = pending.punchoutController;
             GameManager gameManager = GameManager.Instance;
             PlayerController player = gameManager != null ? gameManager.PrimaryPlayer : null;
             if (player == null || player.inventory == null || punchoutHandleEnemyHit == null
@@ -185,13 +202,6 @@ namespace EtgMultiplayer
                 punchoutAckUnavailable++;
                 return;
             }
-            PendingEnemyHit pending;
-            if (!pendingEnemyHits.TryGetValue(sequence, out pending) || pending == null)
-            {
-                punchoutAckMissed++;
-                return;
-            }
-            PunchoutGunController controller = pending.punchoutController;
             if (controller == null)
             {
                 punchoutAckMissed++;
@@ -212,16 +222,15 @@ namespace EtgMultiplayer
             }
             try
             {
-                punchoutHandleEnemyHit.Invoke(controller, new object[] { null, targetBody, true });
+                if (punchoutDeliver != null) punchoutDeliver(controller, null, targetBody, true);
+                else punchoutHandleEnemyHit.Invoke(controller, new object[] { null, targetBody, true });
                 punchoutAckDelivered++;
-                PunchoutLog("PUNCHOUT-STAR seq=" + sequence + " applied=" + applied
-                    + " remaining=" + remaining + " gun=" + PunchoutGunId
-                    + " target=" + (targetBody != null ? targetId.ToString() : "none"));
+                PunchoutLog(sequence, applied, remaining, targetId, targetBody != null, null);
             }
             catch (Exception error)
             {
                 punchoutAckErrors++;
-                PunchoutLog("PUNCHOUT-STAR-INVOKE-FAIL seq=" + sequence + " " + error.GetType().Name);
+                PunchoutLog(sequence, applied, remaining, targetId, false, error);
             }
         }
 
@@ -242,7 +251,8 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private void PunchoutLog(string message)
+        private void PunchoutLog(uint sequence, float applied, float remaining, ushort targetId,
+            bool hasTarget, Exception error)
         {
             try
             {
@@ -251,6 +261,11 @@ namespace EtgMultiplayer
                 if (punchoutLogCount > 0 && now - punchoutLogAt < PunchoutLogSeconds) return;
                 punchoutLogAt = now;
                 punchoutLogCount++;
+                string message = error == null
+                    ? "PUNCHOUT-STAR seq=" + sequence + " applied=" + applied
+                        + " remaining=" + remaining + " gun=" + PunchoutGunId
+                        + " target=" + (hasTarget ? targetId.ToString() : "none")
+                    : "PUNCHOUT-STAR-INVOKE-FAIL seq=" + sequence + " " + error.GetType().Name;
                 LogBoth(message + (punchoutLogCount == PunchoutLogLimit
                     ? " (punchout log cap reached)" : string.Empty));
             }

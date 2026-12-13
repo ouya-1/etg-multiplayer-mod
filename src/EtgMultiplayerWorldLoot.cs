@@ -44,6 +44,11 @@ namespace EtgMultiplayer
             public byte pedestalVariant;
             public float pedestalPlacementRetryAt;
             public RainbowLootGroup rainbowGroup;
+            public LootData ratChestLoot;
+            public Chest ratChestSource;
+            public Dictionary<Guid, PickupState> ratRewards;
+            public Dictionary<Guid, float> ratRollRetryAt;
+            public bool creatingCopy;
             public readonly HashSet<Guid> materializedOwners = new HashSet<Guid>();
         }
 
@@ -1329,6 +1334,92 @@ namespace EtgMultiplayer
             }
         }
 
+        // Chest.Open and the grounded-drop callback can be many frames apart.
+        // Link by the actual chest and spawned object, never by proximity or item ID alone.
+        private readonly Dictionary<Chest, int> pendingRatChests = new Dictionary<Chest, int>();
+        private readonly Dictionary<PickupObject, PersonalLootTemplate> ratChestDrops = new Dictionary<PickupObject, PersonalLootTemplate>();
+
+        private void TrackRatChestDrop(Chest chest, List<DebrisObject> spawned)
+        {
+            int pieceId;
+            if (chest == null || spawned == null || !pendingRatChests.TryGetValue(chest, out pieceId)) return;
+            foreach (DebrisObject debris in spawned)
+            {
+                PickupObject pickup = debris == null ? null : debris.GetComponentInChildren<PickupObject>();
+                if (pickup == null || pickup.PickupObjectId != pieceId) continue;
+                pendingRatChests.Remove(chest);
+                // Keep Rat provenance even if the chest's loot data isn't available yet.
+                PersonalLootTemplate drop = new PersonalLootTemplate { ratChestLoot = chest.lootTable };
+                if (drop.ratChestLoot == null) drop.ratChestSource = chest;
+                ratChestDrops[pickup] = drop;
+                return;
+            }
+        }
+
+        private PickupState RatChestRewardForOwner(PersonalLootTemplate template, int slot, Guid owner)
+        {
+            PickupState reward;
+            if (template.ratRewards.TryGetValue(owner, out reward)) return reward;
+            float retryAt;
+            bool retry = template.ratRollRetryAt.TryGetValue(owner, out retryAt);
+            if (retry && Time.unscaledTime < retryAt) return null;
+
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController primary = gm == null ? null : gm.PrimaryPlayer;
+            if (!retry)
+            {
+                // Shadows do not contain authoritative inventories. Don't treat
+                // a missing host player as evidence that the host lacks the piece.
+                if (slot == 0 && primary == null) return null;
+                HashSet<int> owned = new HashSet<int>();
+                if (slot == 0) CollectLocalPlayerOwnedIds(primary, owned);
+                else CollectPersonalSlotOwnedIds(slot, owned);
+                if (!owned.Contains(template.state.pickupId))
+                {
+                    template.ratRewards[owner] = template.state;
+                    return template.state;
+                }
+            }
+
+            // Backfill runs every frame. Remember the confirmed duplicate by
+            // beneficiary even if equipment reports change before a retry.
+            template.ratRollRetryAt[owner] = Time.unscaledTime + 1f;
+            try
+            {
+                if (primary == null) return null;
+                RewardManager rewards = gm.RewardManager;
+                if (rewards == null) return null;
+                if (template.ratChestLoot == null && template.ratChestSource != null)
+                {
+                    template.ratChestLoot = template.ratChestSource.lootTable;
+                    if (template.ratChestLoot != null) template.ratChestSource = null;
+                }
+                if (template.ratChestLoot == null) return null;
+                bool guns = UnityEngine.Random.value < 0.5f;
+                // PrimaryPlayer is only the native roll context, not the beneficiary.
+                // Passing the table explicitly leaves the original chest untouched.
+                for (int i = 0; i < 2; i++, guns = !guns)
+                {
+                    GenericLootTable table = guns ? rewards.GunsLootTable : rewards.ItemsLootTable;
+                    if (table == null) continue;
+                    GameObject item = template.ratChestLoot.GetItemForPlayer(primary, table,
+                        new List<GameObject>(), 0, false, null, null);
+                    PickupObject candidate = item != null ? item.GetComponent<PickupObject>() : null;
+                    if (candidate == null || candidate.PickupObjectId == template.state.pickupId) continue;
+                    PickupState replacement = CapturePickupState(candidate);
+                    if (replacement == null || replacement.kind == 4) continue;
+                    template.ratRewards[owner] = replacement; // Stable if pickup creation later fails.
+                    template.ratRollRetryAt.Remove(owner);
+                    return replacement;
+                }
+            }
+            catch (Exception e)
+            {
+                if (!retry) LogBoth("Rat chest duplicate roll deferred: " + e.Message);
+            }
+            return null;
+        }
+
         private void RegisterPersonalWorldLoot(PickupObject original, PickupState state, bool bossReward,
             RainbowLootGroup rainbowGroup = null)
         {
@@ -1344,25 +1435,69 @@ namespace EtgMultiplayer
                     + " authored for slots: " + ParticipantSlots());
             // P2-5: remember the template so a later-registering participant can still be given
             // its personal copy (the host is the only author of personal copies).
-            PersonalLootTemplate template = new PersonalLootTemplate();
+            PersonalLootTemplate template;
+            if (ratChestDrops.TryGetValue(original, out template))
+            {
+                if (rainbowGroup == null)
+                {
+                    template.ratRewards = new Dictionary<Guid, PickupState>();
+                    template.ratRollRetryAt = new Dictionary<Guid, float>();
+                }
+            }
+            else template = new PersonalLootTemplate();
             template.state = state;
             template.original = original;
             template.token = token;
             template.position = position;
             template.bossReward = bossReward;
             template.rainbowGroup = rainbowGroup;
-            personalLootTemplates.Add(template);
-            while (personalLootTemplates.Count > PersonalLootTemplateCapacity)
-            {
-                personalLootTemplates.RemoveAt(0);
-                personalLootTemplateDrops++;
-            }
+            // If every slot is pinned, keep this grounded Rat drop in its existing
+            // provenance entry. Backfill admits it when a slot becomes evictable.
+            if (!TryRememberPersonalLootTemplate(template) && template.ratRewards != null) return;
+            ratChestDrops.Remove(original);
             for (int slot = 0; slot <= MaxPeers; slot++)
                 MaterializePersonalLoot(template, slot);
         }
 
+        private bool HasPendingRatReward(PersonalLootTemplate template)
+        {
+            if (template.ratRewards == null) return false;
+            // Retain a failed roll or a cached but uncreated reward even across disconnects.
+            if (template.ratRollRetryAt.Count != 0 || template.ratRewards.Count > template.materializedOwners.Count)
+                return true;
+            // Capacity or missing host context can defer even the first ownership decision.
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                Guid owner = ParticipantForSlot(slot);
+                if (owner != Guid.Empty && !template.materializedOwners.Contains(owner)) return true;
+            }
+            return false;
+        }
+
+        private bool TryRememberPersonalLootTemplate(PersonalLootTemplate template)
+        {
+            if (personalLootTemplates.Count >= PersonalLootTemplateCapacity)
+            {
+                int oldest = 0;
+                while (oldest < personalLootTemplates.Count && HasPendingRatReward(personalLootTemplates[oldest]))
+                    oldest++;
+                if (oldest == personalLootTemplates.Count)
+                {
+                    // Ordinary loot still materializes for current owners without late-join history.
+                    if (template.ratRewards == null) personalLootTemplateDrops++;
+                    return false;
+                }
+                personalLootTemplates.RemoveAt(oldest);
+                personalLootTemplateDrops++;
+            }
+            personalLootTemplates.Add(template);
+            return true;
+        }
+
         private bool IsPendingPersonalLoot(PickupObject pickup)
         {
+            PersonalLootTemplate waiting;
+            if (ratChestDrops.TryGetValue(pickup, out waiting) && waiting.ratRewards != null) return true;
             foreach (PersonalLootTemplate template in personalLootTemplates)
                 if (template.original == pickup && !template.materializedOwners.Contains(participantId)) return true;
             return false;
@@ -1370,7 +1505,7 @@ namespace EtgMultiplayer
 
         private void MaterializePersonalLoot(PersonalLootTemplate template, int slot)
         {
-            if (template == null || slot < 0 || slot > MaxPeers) return;
+            if (template == null || template.creatingCopy || slot < 0 || slot > MaxPeers) return;
             Guid owner = ParticipantForSlot(slot);
             if (owner == Guid.Empty || template.materializedOwners.Contains(owner)) return;
             if (template.rainbowGroup != null && template.rainbowGroup.selectedOwners.Contains(owner))
@@ -1380,10 +1515,16 @@ namespace EtgMultiplayer
                 return;
             }
             if (!HasHostPickupCapacity()) return;
-            template.materializedOwners.Add(owner);
+            PickupState ratReward = null;
+            if (template.ratRewards != null)
+            {
+                ratReward = RatChestRewardForOwner(template, slot, owner);
+                if (ratReward == null) return; // Pending, not an ordinary exact-copy reward.
+            }
             PickupState state = template.state;
             if (template.pedestalVariant != 0)
             {
+                template.materializedOwners.Add(owner);
                 Vector2 position = template.position;
                 if (slot != 0 && Time.unscaledTime < template.pedestalPlacementRetryAt)
                 {
@@ -1405,21 +1546,31 @@ namespace EtgMultiplayer
                 if (copy == null) { template.materializedOwners.Remove(owner); return; }
                 PublishPickupDefinition(copy);
             }
-            else if (slot == 0)
+            else if (slot == 0 && (ratReward == null || ratReward == state))
             {
                 // Slot 0 is the host itself: its copy is the live host pickup.  A late join is
                 // never slot 0, so the original can be gone by the time a backfill runs - guard.
+                template.materializedOwners.Add(owner);
                 if (template.original != null)
                     RegisterOwnedHostPickup(state.pickupId, template.original, owner, template.rainbowGroup);
             }
             else
             {
-                PickupState personal = template.rainbowGroup != null
-                    ? state : RollPersonalRewardState(state, slot, template.token);
+                PickupState personal = ratReward ?? (template.rainbowGroup != null
+                    ? state : RollPersonalRewardState(state, slot, template.token));
                 personal = personal.CopyForAcquisition();
                 int id = nextPickupNetId++;
-                NetPickup copy = CreateOwnedSharedPickup(id, personal, template.position, owner);
-                if (copy == null) { template.materializedOwners.Remove(owner); return; }
+                // Native creation can re-enter pickup hooks or throw. Keep the original
+                // blocked and the cached roll pending until a tracked copy exists.
+                NetPickup copy;
+                template.creatingCopy = true;
+                try { copy = CreateOwnedSharedPickup(id, personal, template.position, owner); }
+                finally { template.creatingCopy = false; }
+                if (copy == null) return;
+                template.materializedOwners.Add(owner);
+                // Only retire the live host duplicate after its new pickup exists.
+                // The template still holds the exact set piece for peers and late joins.
+                if (slot == 0) DestroyGroundPickup(template.original, "rat-chest-duplicate");
                 copy.rainbowGroup = template.rainbowGroup;
                 if (personal.pickupId != state.pickupId)
                     LogBoth("Personal world reward rolled slot=" + slot + " from=" + state.pickupId
@@ -1435,7 +1586,15 @@ namespace EtgMultiplayer
         // no un-materialized registered slot is a no-op.
         private void BackfillPersonalLootForLateJoins()
         {
-            if (IsClient || !sessionStarted || personalLootTemplates.Count == 0) return;
+            if (IsClient || !sessionStarted) return;
+            if (ratChestDrops.Count != 0)
+            {
+                PersonalLootTemplate waiting = null;
+                foreach (PersonalLootTemplate drop in ratChestDrops.Values)
+                    if (drop.ratRewards != null) { waiting = drop; break; }
+                if (waiting != null && TryRememberPersonalLootTemplate(waiting))
+                    ratChestDrops.Remove(waiting.original);
+            }
             for (int t = 0; t < personalLootTemplates.Count; t++)
             {
                 PersonalLootTemplate template = personalLootTemplates[t];
@@ -1444,7 +1603,7 @@ namespace EtgMultiplayer
                     Guid owner = ParticipantForSlot(slot);
                     if (owner == Guid.Empty || template.materializedOwners.Contains(owner)) continue;
                     MaterializePersonalLoot(template, slot);
-                    personalLootBackfilled++;
+                    if (template.materializedOwners.Contains(owner)) personalLootBackfilled++;
                 }
             }
         }
@@ -1483,12 +1642,7 @@ namespace EtgMultiplayer
             PersonalLootTemplate template = new PersonalLootTemplate { state = state, token = token,
                 position = position, bossReward = true,
                 pedestal = __instance, pedestalVariant = variant };
-            plugin.personalLootTemplates.Add(template);
-            while (plugin.personalLootTemplates.Count > PersonalLootTemplateCapacity)
-            {
-                plugin.personalLootTemplates.RemoveAt(0);
-                plugin.personalLootTemplateDrops++;
-            }
+            plugin.TryRememberPersonalLootTemplate(template);
             for (int slot = 0; slot <= MaxPeers; slot++) plugin.MaterializePersonalLoot(template, slot);
             plugin.LogBoth("Boss pedestal distributed id=" + state.pickupId + " at " + position);
         }
@@ -1726,6 +1880,8 @@ namespace EtgMultiplayer
             clientSecretRoomSweepTimer = 0f;
             convertedBossPedestals.Clear();
             personalRewardRolls.Clear();
+            pendingRatChests.Clear();
+            ratChestDrops.Clear();
             personalLootSequence = 0;
             // P2-5: the templates describe loot authored on the floor that just ended; a new
             // floor authors its own.

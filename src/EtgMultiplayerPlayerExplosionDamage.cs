@@ -218,13 +218,18 @@ namespace EtgMultiplayer
                 ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps);
         }
 
-        private bool HoldPlayerExplosionHit(int id, byte[] packet, PendingEnemyHit pending)
+        private bool ShouldHoldPlayerExplosionHit(int kind)
         {
             PlayerExplosionSource source = activePlayerExplosionSource;
-            if ((packet[6] & 0xFC) != EnemyHitNativePlayerExplosion || source == null || !source.capturesFreeze)
-                return false;
+            return kind == EnemyHitNativePlayerExplosion && source != null && source.capturesFreeze;
+        }
+
+        private bool HoldPlayerExplosionHit(int id, byte[] packet, HitTicket ticket)
+        {
+            if (!ShouldHoldPlayerExplosionHit(packet[6] & 0xFC)) return false;
+            PlayerExplosionSource source = activePlayerExplosionSource;
             if (source.hits == null) source.hits = new List<DevolverHit>();
-            source.hits.Add(new DevolverHit { id = id, packet = packet, pending = pending });
+            source.hits.Add(new DevolverHit { id = id, packet = packet, ticket = ticket });
             return true;
         }
 
@@ -236,15 +241,7 @@ namespace EtgMultiplayer
             source.hits = null;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return __exception;
-            try
-            {
-                foreach (DevolverHit hit in hits)
-                {
-                    if (hit.effects != null)
-                        hit.pending.packet = plugin.WrapWorldPacket(BuildFreezeHitPacket(hit, EnemyHitNativePlayerExplosion));
-                    plugin.SendTo(hit.pending.packet, plugin.manualPeer);
-                }
-            }
+            try { plugin.FinishHeldHits(hits, EnemyHitNativePlayerExplosion); }
             catch (Exception) { if (__exception == null) throw; }
             return __exception;
         }

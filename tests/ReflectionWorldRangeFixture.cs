@@ -16,5 +16,11 @@ namespace EtgMultiplayer
 
         private void DispatchStateCoalescedBatch(byte[] packet, PeerHandle source, bool client, int count)
         { throw new InvalidOperationException("Coalesced packet dispatch is outside this fixture."); }
+
+        private void DispatchClientWorldPacket(byte[] packet, PeerHandle source)
+        { HandleWorldPacket(packet, source); }
+
+        private static bool ValidateEnemyHitBatchAckRange(byte[] data, int offset, int length)
+        { throw new InvalidOperationException("Enemy hit batch ACK validation is outside this fixture."); }
     }
 }

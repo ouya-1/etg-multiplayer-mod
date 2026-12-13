@@ -17,6 +17,7 @@ namespace EtgMultiplayer
     {
         private const float CoinAttractSwitchMargin = 4f;
         private const float CoinAttractDwellSeconds = 0.45f;
+        private const float CoinAttractHostLeaseSeconds = 2.5f;
         private const float CoinAttractCloseLockDistSq = 3.24f; // 1.8u^2
         private const float CoinAttractPoseFreshSeconds = 0.35f;
         private const int CoinAttractMaxCandidates = 3;
@@ -148,6 +149,16 @@ namespace EtgMultiplayer
             catch (Exception) { return null; }
         }
 
+        // A remote avatar cannot itself trigger native collection on the host.
+        // Once this coin times out or desyncs, let the native mover finish it.
+        // Do not let the nearest-slot picker immediately reacquire the same target.
+        private static void ReleaseHostCoinAttract(WorldCoin coin, float now)
+        {
+            coin.attractSlot = -1;
+            coin.remoteAttractReleased = true;
+            coin.poseRepairUntil = now + CoinSpawnResendWindowSeconds;
+        }
+
         internal static void CoinAttractPostfix(PickupMover __instance)
         {
             EtgMultiplayerPlugin plugin = null;
@@ -164,6 +175,21 @@ namespace EtgMultiplayer
                 if (!plugin.worldCoins.TryGetValue(coinId, out coin)) return;
                 if (!PersonalCoinRules.ShouldAttractToRemote(coin.isMeta, coin.personalOwnerSlot)) return;
                 if (coin.phase != CoinPhaseGrounded || coin.pickup == null) return;
+                float now = Time.unscaledTime;
+                if (plugin.hosting)
+                {
+                    if (coin.remoteAttractReleased) return;
+                    if (coin.remoteAttractUntil > 0f && now >= coin.remoteAttractUntil)
+                    {
+                        ReleaseHostCoinAttract(coin, now);
+                        return;
+                    }
+                }
+                else if (now < coin.poseRepairUntil)
+                {
+                    __instance.specRigidbody.Velocity = Vector2.zero;
+                    return;
+                }
                 Vector2 nativeVelocity = __instance.specRigidbody.Velocity;
                 // 原生本帧没在动（房未清/未落地/玩家不可用）⇒ 不新增任何战斗中行为。
                 if (nativeVelocity.sqrMagnitude < 0.01f) return;
@@ -174,7 +200,6 @@ namespace EtgMultiplayer
                 PlayerController local = gm.PrimaryPlayer;
                 bool hasLocal = !plugin.IsCoopDown(localSlot);
                 Vector2 localPos = hasLocal ? local.CenterPosition : Vector2.zero;
-                float now = Time.unscaledTime;
                 int frame = Time.frameCount;
                 if (plugin.coinAttractSnapshotFrame != frame || plugin.coinAttractSnapshotFloor != coin.floor)
                 {
@@ -242,6 +267,9 @@ namespace EtgMultiplayer
                 }
                 Peer target;
                 if (!plugin.remotePlayers.TryGetValue(chosen, out target) || target == null) { coin.attractSlot = -1; return; }
+                // One deadline across target switches, close locks and cross-room freezes.
+                if (plugin.hosting && coin.remoteAttractUntil == 0f)
+                    coin.remoteAttractUntil = now + CoinAttractHostLeaseSeconds;
                 RoomHandler coinRoom = CoinAttractRoomAt(coinPos);
                 RoomHandler remoteRoom = target.remoteOccupiedRoom;
                 if (remoteRoom == null) remoteRoom = CoinAttractRoomAt(target.netPos);
@@ -260,7 +288,11 @@ namespace EtgMultiplayer
                     return;
                 }
                 Vector2 direction = (Vector2)target.netPos - coinPos;
-                if (direction.sqrMagnitude < 0.0001f) return;
+                if (direction.sqrMagnitude < 0.0001f)
+                {
+                    __instance.specRigidbody.Velocity = Vector2.zero;
+                    return;
+                }
                 if (coin.attractSlot != chosen)
                 {
                     coin.attractSlot = chosen;

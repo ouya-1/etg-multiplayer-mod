@@ -27,7 +27,6 @@ namespace EtgMultiplayer
         // trust an empty roster once ObserveNetworkRooms has produced one.  Before the
         // first observation - or while that path is not running - the trim fails open.
         private bool enemyScopeRosterObserved;
-        private readonly Dictionary<RoomHandler, GameObject> reconciledTeleportIcons = new Dictionary<RoomHandler, GameObject>();
         private float nextTeleporterReconcileLogAt;
         // Revealing a room can reenter the receiver. Reuse one offset table per active depth.
         private readonly List<Dictionary<int, int>> roomPageOffsets = new List<Dictionary<int, int>>();
@@ -1297,7 +1296,7 @@ namespace EtgMultiplayer
             activatedPlayerRooms.Clear();
             occupiedNetworkRooms.Clear();
             awakeNetworkRooms.Clear();
-            reconciledTeleportIcons.Clear();
+            mapPadBindings.Clear(); // Flush ready, deferred and negative discoveries together.
             nextTeleporterReconcileLogAt = 0f;
             admittedCombatRooms.Clear();
             deferredRoomEngagement.Clear();
@@ -1326,7 +1325,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Remote minimap reveal failed: " + e.Message); }
             }
             // This must not be inside the one-time reveal: clear and registration may arrive later.
-            if (room.RevealedOnMap) ReconcileMapTeleporter(room, null);
+            if (room.RevealedOnMap) ReconcileMapTeleporter(room);
         }
 
         internal bool IsNetworkRoomSealedOrOccupied(RoomHandler room)

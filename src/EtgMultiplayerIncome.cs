@@ -766,6 +766,37 @@ namespace EtgMultiplayer
                 nextRevision = revision == uint.MaxValue ? 0u : revision + 1u;
         }
 
+        // A resend samples a new pose, not a new coin. Use the existing
+        // namespace clock so cuts, poses and the final terminal stay ordered.
+        internal bool IssueGroundedPose(uint coinId, ref uint revision)
+        {
+            Record record;
+            if (coinId == 0u || !records.TryGetValue(coinId, out record)
+                || record.State != CoinTerminalState.Grounded || record.Revision != revision) return false;
+            AdvanceRevision(CutRevision);
+            if (!CanAllocateRevision()) return false;
+            revision = nextRevision;
+            AdvanceRevision(revision);
+            record.Revision = revision;
+            records[coinId] = record;
+            return true;
+        }
+
+        // Only a live row can move forward. Admission of an unknown coin
+        // still goes through MarkGrounded's normal capacity check.
+        internal bool InstallGroundedPose(uint coinId, uint revision)
+        {
+            if (coinId == 0u || revision == 0u) return false;
+            Record record;
+            if (!records.TryGetValue(coinId, out record)) return MarkGrounded(coinId, revision);
+            if (record.State != CoinTerminalState.Grounded || revision < record.Revision) return false;
+            if (revision == record.Revision) return true;
+            record.Revision = revision;
+            records[coinId] = record;
+            AdvanceRevision(revision);
+            return true;
+        }
+
         public bool MarkGrounded(uint coinId, uint revision)
         {
             Record record;

@@ -1110,13 +1110,7 @@ namespace EtgMultiplayer
             return isClient && sessionActive && !hasExitRoom && !hasLichEnemy && hasBossRoom;
         }
 
-        public static bool ShouldSendClientBracketKeyRequest(
-            bool isClient,
-            bool sessionActive,
-            bool hasLocalRoom)
-        {
-            return isClient && sessionActive && hasLocalRoom;
-        }
+        public const int BracketKeyPickupId = 439;
 
         public static bool IsBracketKeyTrapRequest(
             bool isAuthoritativeHost,
