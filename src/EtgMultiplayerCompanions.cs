@@ -362,7 +362,7 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<int, CompanionCursor> companionCursors = new Dictionary<int, CompanionCursor>();
 
-        // 一拍全量表的节拍。条目≤20，稳态每条18字节，定义补发按包预算拆分；
+        // 一拍全量表的节拍。条目上限见 MaxRecords，按兼容条数和字节预算拆分；
         // 变化（新增/消失）时立即补发，所以"拿到同伴"是当拍可见的。
         private const float CompanionStateInterval = 0.12f;
         // 身份定义在条目出现后的这段时间里随每一拍重发（丢掉一拍不至于让对端永远认不出它）。
@@ -385,6 +385,10 @@ namespace EtgMultiplayer
         // ── 持有端（本机玩家）的状态 ────────────────────────────────────────
         private sealed class LocalCompanion
         {
+            // Compatibility 400 still admits peers that reject entire 0x9E/0x9F pages
+            // above 20. Keep the sender interoperable until admission excludes those builds.
+            public const int CompatiblePageRecords = 20;
+
             // Unity sender scratch: two lazy slots per exact size, plus the last completed
             // page so consecutive captures stay distinct. Never cache an in-flight page.
             [ThreadStatic] private static byte[][] statePages;
@@ -1488,7 +1492,7 @@ namespace EtgMultiplayer
             {
                 int end = first;
                 int size = CompanionsWire.StateHeader;
-                while (end < companionPublishable.Count)
+                while (end < companionPublishable.Count && end - first < LocalCompanion.CompatiblePageRecords)
                 {
                     LocalCompanion entry = companionPublishable[end];
                     bool wantDefinition = entry.definitionLength > 0
@@ -1540,22 +1544,25 @@ namespace EtgMultiplayer
 
         private void SendCompanionEnds()
         {
-            int count = Math.Min(companionRemovedKeys.Count, CompanionsWire.MaxRecords);
-            if (count <= 0) return;
-            byte[] packet = new byte[CompanionsWire.EndsHeader + count * 4];
-            ProjectileWire.WriteUInt32(packet, 0, Magic);
-            packet[4] = MsgCompanionEnds;
-            packet[5] = IsClient ? mySlot : (byte)0;
-            packet[6] = (byte)count;
-            packet[7] = ProtocolRevision;
-            ProjectileWire.WriteUInt32(packet, 8, ++companionSequence);
-            ProjectileWire.WriteUInt32(packet, 12, unchecked((uint)(IsClient ? myFloor : hostFloorCounter)));
-            ProjectileWire.WriteUInt32(packet, 16, LocalOriginBinding());
-            for (int i = 0; i < count; i++)
-                ProjectileWire.WriteUInt32(packet, CompanionsWire.EndsHeader + i * 4, companionRemovedKeys[i]);
-            if (IsClient) SendWorldPacket(packet, manualPeer);
-            else BroadcastWorldPacket(packet);
-            companionEndsSent++;
+            int total = Math.Min(companionRemovedKeys.Count, CompanionsWire.MaxRecords);
+            for (int first = 0; first < total; first += LocalCompanion.CompatiblePageRecords)
+            {
+                int count = Math.Min(total - first, LocalCompanion.CompatiblePageRecords);
+                byte[] packet = new byte[CompanionsWire.EndsHeader + count * 4];
+                ProjectileWire.WriteUInt32(packet, 0, Magic);
+                packet[4] = MsgCompanionEnds;
+                packet[5] = IsClient ? mySlot : (byte)0;
+                packet[6] = (byte)count;
+                packet[7] = ProtocolRevision;
+                ProjectileWire.WriteUInt32(packet, 8, ++companionSequence);
+                ProjectileWire.WriteUInt32(packet, 12, unchecked((uint)(IsClient ? myFloor : hostFloorCounter)));
+                ProjectileWire.WriteUInt32(packet, 16, LocalOriginBinding());
+                for (int i = 0; i < count; i++)
+                    ProjectileWire.WriteUInt32(packet, CompanionsWire.EndsHeader + i * 4, companionRemovedKeys[first + i]);
+                if (IsClient) SendWorldPacket(packet, manualPeer);
+                else BroadcastWorldPacket(packet);
+                companionEndsSent++;
+            }
         }
 
         // ═══════════════════════════════════════════════════════════════════

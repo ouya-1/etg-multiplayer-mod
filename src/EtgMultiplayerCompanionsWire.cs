@@ -44,8 +44,10 @@ namespace EtgMultiplayer
         // [9] definition length, [10..13] worldX, [14..17] worldY, [18..] definition.
         public const int RecordHeaderSize = 18;
         public const int MaxStateBytes = 1164;
+        // Logical owner limit and maximum accepted count, independent of the byte budget.
+        // 32 short orbital definitions fit (26 + 32 * 22 = 730); long GUIDs need pages.
+        public const int MaxRecords = 32;
         // 实测 `AIActor.EnemyGuid` 是 32 位十六进制文本，40 是留了余量的硬上限。
-        public const int MaxRecords = 20;
         public const int ActorGuidMax = 40;
         // 环绕体身份的**变体标记**最大长度（ASCII，跟在 4 字节物品 id 之后）。
         // 原生有两条以上创建链会产出 `SourceItem == null` 的合法环绕体
