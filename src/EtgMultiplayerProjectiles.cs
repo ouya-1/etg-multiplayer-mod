@@ -235,7 +235,7 @@ namespace EtgMultiplayer
             public bool Active { get { return Phase != ClientReflectionPredictionPhase.Idle; } }
         }
 
-        private sealed class NetworkProjectile
+        private sealed partial class NetworkProjectile
         {
             public uint id;
             public Projectile projectile;
@@ -382,7 +382,7 @@ namespace EtgMultiplayer
                 hostAnchorTime = hostLastReadTime = hostAnchorAngle = hostAnchorStoppingTrail = 0f;
                 hostKeepaliveAt = hostResumeAt = 0f;
                 hostAnchorFlags = 0;
-                hostAnchorSpriteId = 0;
+                hostAnchorSpriteId = 0; hostLoopAnchor = clientLoopClip = null; loopAnimElapsed = 0f;
                 clientSmoothVel = Vector2.zero;
                 clientSnapped = false;
                 clientPendingSampleTime = 0f;
@@ -1674,7 +1674,7 @@ namespace EtgMultiplayer
             Vector2 predicted = state.hostAnchorPos + state.hostAnchorVel * (now - state.hostAnchorTime);
             bool drift = ((Vector2)state.position - predicted).sqrMagnitude > HostProjectileDriftUnits * HostProjectileDriftUnits;
             // Sprite changes bypass the drift confirmation mutation even if both changed.
-            if (state.spriteId != state.hostAnchorSpriteId)
+            if (LoopSpriteDirty(state, drift, now))
             {
                 if (drift) enemySendReasons.drift++;
                 else enemySendReasons.sprite++;
@@ -1710,7 +1710,7 @@ namespace EtgMultiplayer
             state.hostAnchorStoppingTrail = state.stoppingTrailLifetime;
             state.hostAnchorScale = state.scale;
             state.hostAnchorFlags = state.flags;
-            state.hostAnchorSpriteId = state.spriteId;
+            state.hostAnchorSpriteId = state.spriteId; state.hostLoopAnchor = HostLoop(state);
         }
 
         private void ReadHostProjectile(NetworkProjectile state)
@@ -2031,7 +2031,7 @@ namespace EtgMultiplayer
                     if (state.projectile == null || (state.motion.Count < 1 && silence > PendingProjectileExpirySeconds)
                         || silence > RemoteProjectileExpirySeconds)
                     { expired.Add(state.id); continue; }
-                    ApplyProjectileVisual(state);
+                    ApplyProjectileVisual(state, nativeDelta);
                     Projectile projectile = state.projectile;
                     TickRemoteProjectilePresentation(projectile, nativeDelta);
                     if (projectile == null || !remoteProjectiles.TryGetValue(state.id, out current)
@@ -2388,7 +2388,7 @@ namespace EtgMultiplayer
                 state.velocity = velocity;
                 state.damage = damage;
                 state.damageTypes = damageTypes;
-                state.spriteId = spriteId;
+                AcceptLoopSnapshot(state, spriteId);
                 state.angle = angle;
                 state.scale = scale;
                 state.stoppingTrailLifetime = stoppingTrailLifetime;
@@ -3019,7 +3019,134 @@ namespace EtgMultiplayer
                 new Vector2(spawnPosition.x + aim.x * 10f, spawnPosition.y + aim.y * 10f);
         }
 
-        private void ApplyProjectileVisual(NetworkProjectile state)
+        // Loop visuals: catalog clips are immutable for one floor.
+        private sealed partial class NetworkProjectile
+        {
+            public tk2dSpriteAnimationClip hostLoopAnchor, clientLoopClip;
+            public float loopAnimElapsed;
+        }
+
+        private sealed class LoopFrames
+        {
+            public tk2dSpriteCollectionData collection;
+            public readonly Dictionary<int, int> indices = new Dictionary<int, int>();
+        }
+
+        internal static long hostLoopAnimSuppressedResends;
+        private static readonly Dictionary<tk2dSpriteAnimationClip, LoopFrames> loopCache =
+            new Dictionary<tk2dSpriteAnimationClip, LoopFrames>();
+
+        private static bool EqualLoopCollider(tk2dSpriteDefinition a, tk2dSpriteDefinition b)
+        {
+            if (a.colliderType != b.colliderType ||
+                a.colliderSmoothSphereCollisions != b.colliderSmoothSphereCollisions) return false;
+            var x = a.colliderVertices;
+            var y = b.colliderVertices;
+            if (x == null || y == null) return x == y;
+            if (x.Length != y.Length) return false;
+            for (int i = 0; i < x.Length; ++i)
+                if (!((x[i] - y[i]).sqrMagnitude <= 1e-8f)) return false;
+            return true;
+        }
+
+        private static LoopFrames ClassifyLoop(tk2dSpriteAnimationClip clip)
+        {
+            if (clip == null || clip.wrapMode != tk2dSpriteAnimationClip.WrapMode.Loop ||
+                !(clip.fps > 0f) || float.IsInfinity(clip.fps) ||
+                clip.frames == null || clip.frames.Length < 2) return null;
+            LoopFrames result = new LoopFrames();
+            tk2dSpriteDefinition first = null;
+            for (int i = 0; i < clip.frames.Length; ++i)
+            {
+                var f = clip.frames[i];
+                if (f == null || f.triggerEvent || !string.IsNullOrEmpty(f.eventAudio) ||
+                    !string.IsNullOrEmpty(f.eventVfx) || f.spriteCollection == null) return null;
+                if (i == 0) result.collection = f.spriteCollection;
+                if (result.collection != f.spriteCollection) return null;
+                var defs = result.collection.spriteDefinitions;
+                if (defs == null || f.spriteId < 0 || f.spriteId >= defs.Length ||
+                    f.spriteId > ushort.MaxValue || defs[f.spriteId] == null) return null;
+                if (i == 0) first = defs[f.spriteId];
+                // Require invariant colliders even for bodies that rotate their colliders.
+                else if (!EqualLoopCollider(first, defs[f.spriteId])) return null;
+                // Require unique spriteId per frame so every authoritative spriteId maps to an unambiguous phase index.
+                if (result.indices.ContainsKey(f.spriteId)) return null;
+                result.indices.Add(f.spriteId, i);
+            }
+            return result;
+        }
+
+        private static tk2dSpriteAnimationClip FindLoop(Projectile p, int id, bool host, out int index)
+        {
+            index = 0;
+            if (p == null || p.sprite == null || p.sprite.Collection == null || p.spriteAnimator == null) return null;
+            var animator = p.spriteAnimator;
+            if (animator.Library == null || animator.DefaultClipId < 0 ||
+                animator.Library.clips == null || animator.DefaultClipId >= animator.Library.clips.Length) return null;
+            var defaultClip = animator.Library.clips[animator.DefaultClipId];
+            if (defaultClip == null) return null;
+            if (host && (!animator.enabled || !animator.Playing || animator.CurrentClip != defaultClip || p.sprite.spriteId != id)) return null;
+            var clip = defaultClip;
+            LoopFrames frames;
+            if (!loopCache.TryGetValue(clip, out frames))
+            {
+                if (loopCache.Count >= 512) return null;
+                frames = ClassifyLoop(clip);
+                loopCache.Add(clip, frames);
+            }
+            if (frames == null || frames.collection != p.sprite.Collection ||
+                !frames.indices.TryGetValue(id, out index) ||
+                p.GetComponent("ChallengeFriendlyFire") != null || p.GetComponent("CoopPastDuel") != null) return null;
+            return clip;
+        }
+
+        private static tk2dSpriteAnimationClip HostLoop(NetworkProjectile state)
+        {
+            int index;
+            return FindLoop(state.projectile, state.spriteId, true, out index);
+        }
+
+        private static bool LoopSpriteDirty(NetworkProjectile state, bool drift, float now)
+        {
+            var clip = HostLoop(state);
+            if (clip != state.hostLoopAnchor) return true;
+            if (state.spriteId == state.hostAnchorSpriteId) return false;
+            if (clip == null || drift || !loopCache[clip].indices.ContainsKey(state.hostAnchorSpriteId)) return true;
+            if (!state.hostConfirmSend && now < state.hostKeepaliveAt) ++hostLoopAnimSuppressedResends;
+            return false;
+        }
+
+        private static void AcceptLoopSnapshot(NetworkProjectile state, ushort spriteId)
+        {
+            state.loopAnimElapsed = 0f;
+            if (state.spriteId != spriteId) state.clientLoopClip = null;
+            state.spriteId = spriteId;
+            var p = state.projectile;
+            if (p != null && p.sprite != null && p.sprite.Collection != null &&
+                p.sprite.Collection.spriteDefinitions != null && spriteId < p.sprite.Collection.spriteDefinitions.Length)
+                p.sprite.spriteId = spriteId;
+        }
+
+        private static void ApplyLoopSprite(NetworkProjectile state, float dt)
+        {
+            var p = state.projectile;
+            int anchor;
+            var clip = FindLoop(p, state.spriteId, false, out anchor);
+            int id = state.spriteId;
+            if (clip == null || clip != state.clientLoopClip) state.loopAnimElapsed = 0f;
+            state.clientLoopClip = clip;
+            if (clip != null)
+            {
+                if (dt > 0f) state.loopAnimElapsed += dt;
+                int idx = (anchor + (int)(state.loopAnimElapsed * clip.fps)) % clip.frames.Length;
+                id = clip.frames[idx].spriteId;
+            }
+            if (p.sprite.Collection.spriteDefinitions != null && id < p.sprite.Collection.spriteDefinitions.Length &&
+                p.sprite.spriteId != id) p.sprite.spriteId = id;
+        }
+        // End loop visuals.
+
+        private void ApplyProjectileVisual(NetworkProjectile state, float loopDelta = 0f)
         {
             Projectile projectile = state.projectile;
             if (projectile == null) return;
@@ -3093,8 +3220,8 @@ namespace EtgMultiplayer
                 projectile.transform.rotation = Quaternion.Euler(0f, 0f, visualAngle);
                 state.appliedAngle = visualAngle;
             }
-            if (state.spriteId < projectile.sprite.Collection.spriteDefinitions.Length
-                && projectile.sprite.spriteId != state.spriteId) projectile.sprite.spriteId = state.spriteId;
+            ApplyLoopSprite(state, loopDelta);
+
             if (!primed || state.appliedScale.x != state.scale.x || state.appliedScale.y != state.scale.y)
             {
                 projectile.sprite.scale = new Vector3(state.scale.x, state.scale.y, 1f);
@@ -3407,6 +3534,7 @@ namespace EtgMultiplayer
             remoteProjectileIds.Clear();
             unresolvedEnemyProjectiles.Clear();
             ClearMeduziProjectileVisuals();
+            loopCache.Clear(); hostLoopAnimSuppressedResends = 0;
             hostProjectiles.Clear();
             hostProjectileIds.Clear();
             retiredHostProjectileStates.Clear();
