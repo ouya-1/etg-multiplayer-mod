@@ -1596,6 +1596,14 @@ namespace EtgMultiplayer
             return HostProjectileBaseMinInterval;
         }
 
+        // Positive decisions on the game thread, not per-peer deliveries.
+        internal struct EnemySendReasons
+        {
+            internal long first, velocity, sprite, drift, other, keepalive, confirm, tier0;
+        }
+        internal static EnemySendReasons enemySendReasons;
+        internal static void ResetEnemySendReasons() { enemySendReasons = new EnemySendReasons(); }
+
         private static bool HostProjectileNeedsSend(NetworkProjectile state, float now, int activeHostProjectileCount = 0)
         {
             float gameDelta = BraveTime.DeltaTime;
@@ -1608,7 +1616,9 @@ namespace EtgMultiplayer
                 state.hostAnchorTime += now - state.hostLastReadTime;
                 state.hostLastReadPos = (Vector2)state.position;
                 state.hostLastReadTime = now;
-                return now >= state.hostKeepaliveAt;
+                if (!(now >= state.hostKeepaliveAt)) return false;
+                enemySendReasons.keepalive++;
+                return true;
             }
             state.hostLastReadPos = (Vector2)state.position;
             state.hostLastReadTime = now;
@@ -1618,6 +1628,8 @@ namespace EtgMultiplayer
                 state.hostPaused = false;
                 state.hostResumeAt = 0f;
                 state.hostConfirmSend = state.hostSendCount == 1;
+                if (state.hostConfirmSend) enemySendReasons.velocity++;
+                else enemySendReasons.first++;
                 return true;
             }
             if (state.hostPaused)
@@ -1627,6 +1639,7 @@ namespace EtgMultiplayer
                 if (now < state.hostResumeAt) return false;
                 state.hostPaused = false;
                 state.hostResumeAt = 0f;
+                enemySendReasons.keepalive++;
                 return true;
             }
             // #13: Tier-0 high-interaction reflectable projectiles (e.g. Agunim ball / sword-reflectable)
@@ -1636,10 +1649,12 @@ namespace EtgMultiplayer
             {
                 if (velocityChanged)
                 {
+                    enemySendReasons.velocity++;
                     state.hostConfirmSend = true;
                     return true;
                 }
                 if (now - state.hostAnchorTime < 0.016f) return false;
+                enemySendReasons.tier0++;
                 return true;
             }
             // 按活跃敌弹海密度自适应纠偏上限（<=60 弹 30Hz / 61~140 弹 20Hz / >140 弹 15Hz），
@@ -1648,21 +1663,33 @@ namespace EtgMultiplayer
             if (now - state.hostAnchorTime < minInterval) return false;
             if (velocityChanged)
             {
+                enemySendReasons.velocity++;
                 state.hostConfirmSend = true;
                 return true;
             }
-            if (state.flags != state.hostAnchorFlags || state.spriteId != state.hostAnchorSpriteId
+            if (state.flags != state.hostAnchorFlags
                 || (state.scale - state.hostAnchorScale).sqrMagnitude > 0.0001f
-                || Mathf.Abs(state.stoppingTrailLifetime - state.hostAnchorStoppingTrail) > 0.01f) return true;
-            if (Mathf.Abs(Mathf.DeltaAngle(state.angle, state.hostAnchorAngle)) > 2.0f) return true;
+                || Mathf.Abs(state.stoppingTrailLifetime - state.hostAnchorStoppingTrail) > 0.01f) { enemySendReasons.other++; return true; }
+            if (Mathf.Abs(Mathf.DeltaAngle(state.angle, state.hostAnchorAngle)) > 2.0f) { enemySendReasons.velocity++; return true; }
             Vector2 predicted = state.hostAnchorPos + state.hostAnchorVel * (now - state.hostAnchorTime);
-            if (((Vector2)state.position - predicted).sqrMagnitude > HostProjectileDriftUnits * HostProjectileDriftUnits)
+            bool drift = ((Vector2)state.position - predicted).sqrMagnitude > HostProjectileDriftUnits * HostProjectileDriftUnits;
+            // Sprite changes bypass the drift confirmation mutation even if both changed.
+            if (state.spriteId != state.hostAnchorSpriteId)
             {
+                if (drift) enemySendReasons.drift++;
+                else enemySendReasons.sprite++;
+                return true;
+            }
+            if (drift)
+            {
+                enemySendReasons.drift++;
                 state.hostConfirmSend = true;
                 return true;
             }
-            if (state.hostConfirmSend) { state.hostConfirmSend = false; return true; }
-            return now >= state.hostKeepaliveAt;
+            if (state.hostConfirmSend) { state.hostConfirmSend = false; enemySendReasons.confirm++; return true; }
+            if (!(now >= state.hostKeepaliveAt)) return false;
+            enemySendReasons.keepalive++;
+            return true;
         }
 
         private static void MarkHostProjectileSent(NetworkProjectile state, float now)
