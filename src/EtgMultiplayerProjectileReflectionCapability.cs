@@ -18,17 +18,18 @@ namespace EtgMultiplayer
             reflectionLeasePrefetchFrame = frame;
             if (runtimeObservedReflector)
             {
-                reflectionLeasePrefetch = true;
+                SetReflectionLeasePrefetch(true);
                 return;
             }
             GameManager manager = GameManager.Instance;
             PlayerController player = manager == null ? null : manager.PrimaryPlayer;
-            reflectionLeasePrefetch = player != null && PlayerCanReflectProjectiles(player);
-            if (!reflectionLeasePrefetch && player != null && manager.CurrentGameType == GameManager.GameType.COOP_2_PLAYER)
+            bool desired = player != null && PlayerCanReflectProjectiles(player);
+            if (!desired && player != null && manager.CurrentGameType == GameManager.GameType.COOP_2_PLAYER)
             {
                 PlayerController partner = manager.GetOtherPlayer(player);
-                reflectionLeasePrefetch = partner != null && PlayerCanReflectProjectiles(partner);
+                desired = partner != null && PlayerCanReflectProjectiles(partner);
             }
+            SetReflectionLeasePrefetch(desired);
         }
 
         private static bool PlayerCanReflectProjectiles(PlayerController player)

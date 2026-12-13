@@ -71,6 +71,9 @@ namespace EtgMultiplayer
             return true;
         }
 
+        partial void LeaseSnapshotChanged(NetworkProjectile state, ProjectileReflectionMessageDelivery channel);
+        partial void LeaseReplicaMaterialized(NetworkProjectile state);
+
         // False requires bounded retention until its world metadata arrives, not an application ACK.
         private bool ApplyProjectileReflectionSnapshot(ProjectileReflectionReplicaState snapshot,
             ProjectileReflectionDeliveryRoute route, ProjectileReflectionMessageDelivery channel = null)
@@ -126,6 +129,8 @@ namespace EtgMultiplayer
                     state.reflectionLeaseAttemptAt = Time.unscaledTime;
                 }
             }
+            // Even a non-host snapshot may supersede a previously usable lease.
+            LeaseSnapshotChanged(state, channel);
             // #13: Only abort optimistic prediction if host lease advanced past it and is NOT our own in-flight grant.
             if (state.reflectionPrediction.Active
                 && snapshot.Lease.Version > state.reflectionPrediction.ExpectedLeaseVersion
@@ -196,6 +201,7 @@ namespace EtgMultiplayer
                 }
                 return;
             }
+            LeaseReplicaMaterialized(state);
             SpeculativeRigidbody body = projectile.specRigidbody;
             bool projectileEnabled = projectile.enabled, bodyEnabled = body.enabled;
             state.reflectionAppliedTo = projectile;

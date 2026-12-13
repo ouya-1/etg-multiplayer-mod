@@ -86,11 +86,14 @@ namespace EtgMultiplayer
         private Dictionary<PeerHandle, ReflectionTransportTickBudget> reflectionTransportTickBudgets;
         private long reflectionTransportRejected, reflectionTransportRetired;
 
+        partial void ReleaseLeaseChannel(ReflectionTransportPeer peer, ProjectileReflectionMessageDelivery channel);
+
         private void CloseReflectionTransportPeer(ReflectionTransportPeer peer)
         {
             if (peer == null || peer.closed) return;
             peer.closed = true;
             peer.ready = false;
+            ReleaseLeaseChannel(peer, peer.delivery);
             if (peer.delivery != null) peer.delivery.Close();
             peer.publishedReflections.Clear();
             peer.leaseQueries.Clear();
@@ -374,6 +377,7 @@ namespace EtgMultiplayer
                 {
                     if (reflectionTransportNextHost >= ulong.MaxValue - 1)
                     { reflectionTransportRejected++; return; }
+                    ReleaseLeaseChannel(peer, peer.delivery);
                     if (peer.delivery != null) peer.delivery.Close();
                     peer.publishedReflections.Clear();
                     peer.leaseQueries.Clear();
@@ -405,6 +409,7 @@ namespace EtgMultiplayer
                 { reflectionTransportRejected++; return; }
                 if (frame.HostGeneration != peer.hostGeneration)
                 {
+                    ReleaseLeaseChannel(peer, peer.delivery);
                     if (peer.delivery != null) peer.delivery.Close();
                     peer.publishedReflections.Clear();
                     peer.leaseQueries.Clear();

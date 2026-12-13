@@ -104,7 +104,11 @@ namespace EtgMultiplayer
             public EtgMultiplayerPlugin plugin;
             public Projectile projectile;
             public NativeReflectionQuarantine quarantine;
-            public bool failed;
+            public object leaseNode;
+            public NetworkProjectile leaseWorld;
+            public ProjectileReflectionLeaseLookup previousLease;
+            public uint leaseId;
+            public bool failed, remoteReplica;
         }
 
         private readonly Dictionary<Projectile, HostProjectileReflection> hostProjectileReflections =
@@ -656,6 +660,11 @@ namespace EtgMultiplayer
             return true;
         }
 
+        partial void CaptureLeaseBirth(NativeReflectionSpawn spawn);
+        partial void InvalidateLeaseBirth(Projectile projectile, NativeReflectionSpawn birth);
+        partial void MarkLeaseTopologyDirty(uint id, Projectile projectile);
+        partial void ReleaseLeaseLifetime(object lifetime);
+
         public static void ProjectileReflectionSpawnPrefix(Projectile __instance, bool __runOriginal,
             ref object __state)
         {
@@ -667,6 +676,7 @@ namespace EtgMultiplayer
                 __state = new NativeReflectionSpawn {
                     plugin = Instance, projectile = __instance, quarantine = quarantine
                 };
+                Instance.CaptureLeaseBirth((NativeReflectionSpawn)__state);
                 // OnSpawned initializes its body only while Projectile.enabled is true.
                 if (quarantine.projectileEnabled) __instance.enabled = true;
                 return;
@@ -678,6 +688,7 @@ namespace EtgMultiplayer
                 __state = new NativeReflectionSpawn {
                     plugin = Instance, projectile = __instance, quarantine = null
                 };
+            if (__state != null) Instance.CaptureLeaseBirth((NativeReflectionSpawn)__state);
         }
 
         public static Exception ProjectileReflectionSpawnObserveFinalizer(Exception __exception,
@@ -702,13 +713,19 @@ namespace EtgMultiplayer
                 // Only a birth whose body completed clears the memory. A failed
                 // or skipped spawn keeps the object refused.
                 if (!spawn.failed && __exception == null && __runOriginal)
+                {
                     spawn.plugin.ForgetClientReflectionBirth(spawn.projectile);
+                    spawn.plugin.InvalidateLeaseBirth(spawn.projectile, spawn);
+                }
                 return __exception;
             }
             if (!spawn.failed && __exception == null && __runOriginal
                 && ReferenceEquals(spawn.quarantine,
                     spawn.plugin.FindNativeReflectionQuarantine(spawn.projectile)))
+            {
                 spawn.plugin.nativeReflectionQuarantines.Remove(spawn.quarantine);
+                spawn.plugin.InvalidateLeaseBirth(spawn.projectile, spawn);
+            }
             else spawn.plugin.NativeReflectionQuarantined(spawn.projectile);
             return __exception;
         }
@@ -1125,6 +1142,7 @@ namespace EtgMultiplayer
                     projectile = new WeakReference(entry.projectile),
                     projectileEnabled = entry.projectileEnabled
                 });
+            InvalidateLeaseBirth(entry.projectile, null);
             StopNativeReflectionObject(entry.projectile);
         }
 
@@ -1250,6 +1268,7 @@ namespace EtgMultiplayer
         private void RememberClientReflectionProjections()
         {
             if (!IsClient) return;
+            MarkLeaseTopologyDirty(0u, null);
             foreach (KeyValuePair<Projectile, uint> entry in remoteProjectileIds)
             {
                 if (entry.Key == null) continue;
@@ -1269,8 +1288,9 @@ namespace EtgMultiplayer
         // a bare table teardown.
         private void RememberClientReflectionProjection(Projectile projectile, uint id)
         {
-            if (!IsClient || projectile == null || id == 0u) return;
-            clientReflectionSeenProjects[projectile] = id;
+            if (!IsClient || id == 0u) return;
+            if (projectile != null) clientReflectionSeenProjects[projectile] = id;
+            MarkLeaseTopologyDirty(id, projectile);
         }
 
         private void ForgetClientReflectionBirth(Projectile p)
@@ -2920,6 +2940,7 @@ namespace EtgMultiplayer
             }
             hostProjectileReflections.Clear();
             nativeReflectionCaller = null;
+            ReleaseLeaseLifetime(projectileReflectionLifetime);
             projectileReflectionLifetime = new object();
         }
     }
