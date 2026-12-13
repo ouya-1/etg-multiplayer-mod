@@ -463,6 +463,11 @@ namespace EtgMultiplayer
                 return MemberAction.Claim;
             }
 
+            if (ContainsKey(recentFinishedKeys, key))
+            {
+                LateGroupMembers++;
+                return MemberAction.Late;
+            }
             if (!sealSupported)
             {
                 RememberKey(recentPassthroughKeys, key);
@@ -492,7 +497,38 @@ namespace EtgMultiplayer
             return MemberAction.Candidate;
         }
 
-        // 封口：totalMembers ∈ [1,512]；重复封口忽略；旧键拒绝；已 passthrough 键只记账不撤销。
+        // 可靠移除先于首个快照到达：成员已收且终态失败，不占 pending 名额。
+        internal void NoteTombstonedMember(uint key, uint id, float now)
+        {
+            if (!enabled || key == 0u || memberGroup.ContainsKey(id)) return;
+
+            Group group;
+            if (groups.TryGetValue(key, out group))
+            {
+                if (group.Done || (group.HasSeal && group.Received >= group.Total)
+                    || group.Received >= BirthGroupPolicy.MaxGroupMembers) return;
+            }
+            else
+            {
+                if (!sealSupported || ContainsKey(recentFinishedKeys, key)
+                    || !BirthGroupPolicy.IsNewer(key, lastSealKey)) return;
+                EnsureGroupCapacity();
+                group = new Group();
+                group.Key = key;
+                group.OpenedAt = now;
+                groups[key] = group;
+                openOrder.Add(key);
+                GroupsOpened++;
+                CandidateGroupsOpened++;
+            }
+            group.MemberIds.Add(id);
+            group.MemberStages[id] = MemberStage.Failed;
+            group.Received++;
+            group.Failed++;
+            memberGroup[id] = key;
+        }
+
+        // 封口：totalMembers ∈ [1,512]；重复封口忽略；未打开的旧键拒绝；已 passthrough 键只记账不撤销。
         internal SealAction NoteSeal(uint key, int total, float now)
         {
             if (!enabled) { SealsRejected++; return SealAction.RejectedTotal; }
@@ -518,7 +554,7 @@ namespace EtgMultiplayer
             Group group;
             bool hasGroup = groups.TryGetValue(key, out group);
             if (hasGroup && group.HasSeal) { DuplicateSeals++; return SealAction.DuplicateIgnored; }
-            if (lastSealKey != 0u && !BirthGroupPolicy.IsNewer(key, lastSealKey))
+            if (!hasGroup && lastSealKey != 0u && !BirthGroupPolicy.IsNewer(key, lastSealKey))
             {
                 SealsRejected++;
                 return SealAction.RejectedStale;
@@ -547,7 +583,7 @@ namespace EtgMultiplayer
                 openOrder.Add(key);
                 GroupsOpened++;
             }
-            lastSealKey = key;
+            if (lastSealKey == 0u || BirthGroupPolicy.IsNewer(key, lastSealKey)) lastSealKey = key;
             sealSupported = true;
             SealsAccepted++;
             return SealAction.Accepted;

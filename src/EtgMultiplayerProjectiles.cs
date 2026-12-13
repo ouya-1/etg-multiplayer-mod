@@ -2209,8 +2209,6 @@ namespace EtgMultiplayer
 
         private bool BroadcastProjectilePacket(byte[] packet)
         {
-            if (!IsClient && gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3)
-                packet = (byte[])packet.Clone();
             return BroadcastWorldPacket(packet);
         }
 
@@ -2300,6 +2298,7 @@ namespace EtgMultiplayer
                 if (removedProjectileIds.Contains(id))
                 {
                     projectileTombstoneSkips++;
+                    birthGroupLedger.NoteTombstonedMember(sourceMillis, id, Time.unscaledTime);
                     continue;
                 }
                 if (lateCreateProjectileIds.ContainsKey(id))
@@ -2407,7 +2406,7 @@ namespace EtgMultiplayer
                 if (!existed)
                 {
                     // #248：首见 id 交给组账本决定"认领/候选/普通创建"；key=包 sourceMillis（=发送端组键）。
-                    BirthGroupLedger.MemberAction groupAction = birthGroupLedger.NoteMember(sourceMillis, id, arrivedAt);
+                    BirthGroupLedger.MemberAction groupAction = birthGroupLedger.NoteMember(sourceMillis, id, Time.unscaledTime);
                     if (groupAction == BirthGroupLedger.MemberAction.Claim
                         || groupAction == BirthGroupLedger.MemberAction.Candidate)
                     {
