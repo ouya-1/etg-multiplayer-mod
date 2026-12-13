@@ -1382,13 +1382,19 @@ namespace EtgMultiplayer
                 { return b.Value.CompareTo(a.Value); });
             for (int i = 0; i < phases.Count; i++) pluginMs += phases[i].Value * 1000.0;
 
+            int readyPads = 0;
+            foreach (MapPadBinding binding in mapPadBindings.Values)
+                if (binding.pad != null && binding.refreshedIcon != null) readyPads++;
             StringBuilder head = new StringBuilder();
             head.Append("PROFILE window=").Append(window.ToString("0.0")).Append("s frames=").Append(profileFrames)
                 .Append(" worst=").Append(profileFrameMaxMs.ToString("0")).Append("ms plugin=").Append(pluginMs.ToString("0")).Append("ms")
                 .Append(" recv=").Append(profileRecvTotal).Append(" invalid=").Append(profileRecvInvalidTotal)
                 .Append(" retries=").Append(profileRetries).Append(" deferred=").Append(profileDeferred)
                 .Append(" merged=").Append(profileMerged).Append(" records=").Append(profileEntityRecords)
-                .Append(" stale=").Append(profileStaleSamples);
+                .Append(" stale=").Append(profileStaleSamples)
+                .Append(" roomStates=").Append(networkRooms.Count).Append(" readyPads=").Append(readyPads)
+                .Append(" padLookups=").Append(mapPadLookups).Append(" padSceneScans=").Append(mapPadSceneScans)
+                .Append(" padLookupMs=").Append((1000.0 * mapPadLookupTicks / System.Diagnostics.Stopwatch.Frequency).ToString("0.000"));
             // R6 (plan 9.2.3): udp.Available is the kernel receive buffer, so it is
             // labelled as bytes pending in the kernel, never as this mod's own
             // queue depth (the two were conflated under one "queueDepth" name).
@@ -1520,6 +1526,8 @@ namespace EtgMultiplayer
             profileQueueDepthMax = 0;
             profileQueueDepthTotal = 0;
             profileQueueSamples = 0;
+            mapPadLookups = mapPadSceneScans = 0;
+            mapPadLookupTicks = 0;
             profileRetries = 0;
             profileDeferred = 0;
             profileMerged = 0;

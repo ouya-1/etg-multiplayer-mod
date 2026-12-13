@@ -36,7 +36,22 @@ namespace HarmonyLib {
 }
 namespace UnityEngine {
     public static class Time { public static float unscaledTime; }
-    public class GameObject {
+    // Like UnityEngine.Object: a destroyed wrapper is not a managed null but compares
+    // equal to null. Accessing a destroyed controller's transform below must fail.
+    public class Object {
+        bool destroyed;
+        public void Destroy() { destroyed = true; }
+        public static bool operator ==(Object a, Object b) {
+            if (ReferenceEquals(a, null)) return ReferenceEquals(b, null) || b.destroyed;
+            if (ReferenceEquals(b, null)) return a.destroyed;
+            return ReferenceEquals(a, b);
+        }
+        public static bool operator !=(Object a, Object b) { return !(a == b); }
+        public override bool Equals(object other) { return this == other as Object; }
+        public override int GetHashCode() { return base.GetHashCode(); }
+    }
+    public class Transform : Object { public Transform parent; public int childCount; }
+    public class GameObject : Object {
         public bool activeSelf;
         public void SetActive(bool active) { activeSelf = active; }
     }
@@ -47,15 +62,31 @@ public struct IntVector2 {
 }
 public class PrototypeDungeonRoom { public enum RoomCategory { NORMAL, SECRET } }
 public class Area { public IntVector2 basePosition; public PrototypeDungeonRoom.RoomCategory PrototypeRoomCategory; }
-public class Hierarchy {
-    public TeleporterController child;
+public class Hierarchy : Transform {
+    TeleporterController controller;
+    public TeleporterController child {
+        get { return controller; }
+        set {
+            if (controller != null) controller.transform.parent = null;
+            controller = value;
+            childCount = value == null ? 0 : 1;
+            if (value != null) value.transform.parent = this;
+        }
+    }
     public int searches;
     public T GetComponentInChildren<T>(bool includeInactive) where T : class {
         searches++;
         return includeInactive ? child as T : null;
     }
 }
-public class TeleporterController {
+public class TeleporterController : UnityEngine.Object {
+    readonly Transform node = new Transform();
+    public Transform transform {
+        get {
+            if (this == null) throw new Exception("destroyed controller dereference");
+            return node;
+        }
+    }
     private RoomHandler m_room;
     private bool m_activated;
     public int activations;
@@ -151,10 +182,11 @@ namespace EtgMultiplayer {
     (Member (Read-Unit GhostExploration) 'private static bool IsPermanentSecretRoom(')
     (Section $mastery 'private static readonly FieldInfo MasteryTeleporterRoomField' 'private static readonly MethodInfo MasteryMirrorStartMethod')
     (Section $mastery 'private static void TeleporterTeammateActivatePostfix(' 'private static bool DemonFaceWaterBeamPrefix(')
-    (Section $rooms 'private readonly Dictionary<RoomHandler, GameObject> reconciledTeleportIcons' 'private sealed class ClientRoomClearWitness')
+    (Section $rooms 'private float nextTeleporterReconcileLogAt' 'private sealed class ClientRoomClearWitness')
     (Member $rooms 'private sealed class NetworkRoom')
     (Member $rooms 'private static int NetworkRoomKey(')
     (Member $rooms 'private void HandleRoomState(')
+    (Member $rooms 'private void ClearNetworkRooms(')
     (Member $rooms 'private void ReconcileRoomMapTeleport(')
     (Member $rooms 'internal bool IsNetworkRoomSealedOrOccupied(')
     (Member $rooms 'private bool MapTeleportRoomOpen(')
@@ -188,6 +220,45 @@ namespace EtgMultiplayer {
         uint latestClientRoomSequence, nextSequence;
         class Witness { public bool seenEnemyCount; }
         Witness GetClientRoomClearWitness(int key) { return new Witness(); }
+
+        // Execute ClearNetworkRooms in full. Only unrelated subsystem state is stubbed.
+        class NpcGunslingTask { public object king = null; }
+        readonly List<NpcGunslingTask> npcGunslingTasks = new List<NpcGunslingTask>();
+        readonly Dictionary<int,Peer> remotePlayers = new Dictionary<int,Peer>();
+        public object localNpcGunslingTarget, pendingClientRoomEntry, lastClientDoorState;
+        public uint challengeSnapshotSequence, receivedChallengeSnapshot, roomStateSequence;
+        public float roomStateTimer, roomObservationTimer;
+        readonly List<int> roomStateSendBuffers = new List<int>(), remoteEntryDoorRevisions = new List<int>(),
+            publishedRoomSignatures = new List<int>(), observedPlayerRooms = new List<int>(),
+            activatedPlayerRooms = new List<int>(), occupiedNetworkRooms = new List<int>(),
+            awakeNetworkRooms = new List<int>(), admittedCombatRooms = new List<int>(),
+            deferredRoomEngagement = new List<int>(), finishedRoomEngagement = new List<int>(),
+            hostTriggeredBossIntros = new List<int>(), clientRoomClearEnemyRooms = new List<int>(),
+            clientRoomClearWitnesses = new List<int>(), nativeCombatDeathOwners = new List<int>();
+        void ClearSilentBossIntros() {}
+        void ClearNpcOxSources() {}
+        void AbandonNpcGunslingGround(NpcGunslingTask task, string reason) {}
+        void NpcGunslingFsmDestroyed(object king) {}
+        void ClearNetworkChallengeRooms() {}
+        void ClearRoomChallengePlaceables() {}
+        void ClearForgeHammers() {}
+        void ClearGripMasterBanish() {}
+        void ClearBelloReactions() {}
+        void ClearDoctorPresentation() {}
+        void ClearGhostExploration() {}
+        void ResetNpcWinchesterGames() {}
+        void ClearDrillRooms() {}
+        void ClearRoomLightingObservation() {}
+        void ClearBossWalls() {}
+        void ClearClientRoomMusic() {}
+        void ResetRemotePoseSpatialState(Peer peer) {}
+
+        class TestClock {
+            public int reads;
+            public long ElapsedTicks { get { return ++reads; } }
+        }
+        bool profileEnabled = true;
+        readonly TestClock profileClock = new TestClock();
 
         readonly RoomHandler shop = new RoomHandler(), source = new RoomHandler();
         readonly Minimap map = new Minimap();
@@ -256,8 +327,8 @@ namespace EtgMultiplayer {
                 && p.map.refreshes == 1 && p.shop.fallbackSearches == 0, "inactive child and icon");
             p.ClientRoomPass();
             TeleporterTeammateActivatePostfix(p.pad);
-            Check(p.pad.activations == 1 && p.map.refreshes == 1 && p.shop.hierarchyParent.searches == 2
-                && p.shop.fallbackSearches == 0, "one lookup per room pass, no duplicate activation or refresh");
+            Check(p.pad.activations == 1 && p.map.refreshes == 1 && p.shop.hierarchyParent.searches == 1
+                && p.shop.fallbackSearches == 0, "one initial lookup, no duplicate activation or refresh");
             p.shop.forceTeleportersActive = false;
             p.icon.SetActive(false);
             TeleporterTeammateActivatePostfix(p.pad);
@@ -286,6 +357,8 @@ namespace EtgMultiplayer {
             p.shop.hierarchyParent.child = null; p.ClientRoomPass();
             Check(!p.shop.TeleportersActive && !p.icon.activeSelf, "icon registered before controller");
             p.shop.fallback = p.pad; p.ClientRoomPass();
+            Check(!p.shop.TeleportersActive && p.shop.fallbackSearches == 1, "no same-frame miss retry");
+            Time.unscaledTime = .5f; p.ClientRoomPass();
             Check(p.shop.TeleportersActive && p.map.refreshes == 1 && p.pad.activations == 0, "late fallback, already active");
             p = New(); p.shop.RevealedOnMap = true; TeleporterTeammateActivatePostfix(p.pad);
             Check(p.pad.activations == 0, "unknown authoritative clear");
@@ -340,6 +413,172 @@ namespace EtgMultiplayer {
             q.pad = q.shop.hierarchyParent.child = new TeleporterController(q.shop, true);
             q.ClientRoomPass(); q.ClientRoomPass();
             Check(q.pad.activations == 0 && q.map.refreshes == 2, "active replacement refreshes once");
+        }
+        static void FallbackReplacement() {
+            foreach (bool nested in new bool[] { false, true }) {
+                EtgMultiplayerPlugin p = New();
+                TeleporterController a = p.shop.fallback = p.pad;
+                p.shop.hierarchyParent.child = null;
+                // A nested attachment under an existing container leaves childCount unchanged.
+                Transform container = new Transform { parent = p.shop.hierarchyParent };
+                if (nested) p.shop.hierarchyParent.childCount = 1;
+                p.Receive(16);
+                Check(a.activations == 1 && p.map.refreshes == 1, "fallback A ready");
+                TeleporterController b = p.shop.hierarchyParent.child = new TeleporterController(p.shop, false);
+                if (nested) {
+                    b.transform.parent = container;
+                    p.Click();
+                    Check(p.sent.Count == 0 && b.activations == 0, "click discovers nested B but cannot activate it");
+                }
+                p.two.IsInCombat = true;
+                p.ClientRoomPass();
+                Check(b.activations == 0 && p.map.refreshes == 1, "replacement respects combat");
+                p.two.IsInCombat = false;
+                p.ClientRoomPass();
+                Check(b.activations == 1 && p.map.refreshes == 2 && a.transform.parent == null
+                    && p.shop.fallback == a && p.map.RoomToTeleportMap[p.shop] == p.icon,
+                    "repair B while fallback A stays attached");
+                for (int i = 0; i < 600; i++) {
+                    Time.unscaledTime = i / 60f;
+                    TeleporterTeammateActivatePostfix(a);
+                    p.ClientRoomPass();
+                }
+                Check(p.shop.hierarchyParent.searches == 2 && p.shop.fallbackSearches == 1
+                    && p.map.refreshes == 2 && a.activations == 1, "old fallback updates cannot displace B");
+                p.Click(); p.Grant();
+                Check(p.sent.Count == 1 && p.one.dispatches == 1 && p.two.dispatches == 1, "dispatch via repaired B");
+            }
+        }
+        static void DeferredRefreshAndMisses() {
+            foreach (bool conversation in new bool[] { false, true }) {
+                EtgMultiplayerPlugin p = New();
+                p.shop.hierarchyParent.child = null;
+                p.shop.fallback = p.pad;
+                p.map.TemporarilyPreventMinimap = !conversation;
+                GameUIRoot.Instance.DisplayingConversationBar = conversation;
+                p.Receive(16);
+                for (int i = 0; i < 600; i++) { Time.unscaledTime = i / 60f; p.ClientRoomPass(); }
+                Check(p.pad.activations == 1 && p.map.refreshes == 0 && p.shop.hierarchyParent.searches == 1
+                    && p.shop.fallbackSearches == 1, "deferred fallback discovered only once");
+                p.map.TemporarilyPreventMinimap = GameUIRoot.Instance.DisplayingConversationBar = false;
+                p.ClientRoomPass(); p.ClientRoomPass();
+                Check(p.map.refreshes == 1 && p.icon.activeSelf && p.shop.hierarchyParent.searches == 1,
+                    "unblocked refresh without rediscovery");
+
+                p.map.TemporarilyPreventMinimap = !conversation;
+                GameUIRoot.Instance.DisplayingConversationBar = conversation;
+                TeleporterController b = p.shop.hierarchyParent.child = new TeleporterController(p.shop, false);
+                for (int i = 0; i < 600; i++) { Time.unscaledTime = 10f + i / 60f; p.ClientRoomPass(); }
+                Check(b.activations == 1 && p.map.refreshes == 1 && p.shop.hierarchyParent.searches == 2,
+                    "replacement discovered once behind visible icon");
+                p.map.TemporarilyPreventMinimap = GameUIRoot.Instance.DisplayingConversationBar = false;
+                p.ClientRoomPass(); p.ClientRoomPass();
+                Check(p.map.refreshes == 2 && p.shop.hierarchyParent.searches == 2 && b.activations == 1,
+                    "pending refresh not mistaken for completion");
+            }
+
+            EtgMultiplayerPlugin q = New();
+            q.shop.hierarchyParent.child = null;
+            q.Receive(16);
+            for (int i = 0; i < 600; i++) { Time.unscaledTime = i / 60f; q.ClientRoomPass(); }
+            Console.WriteLine("#2360 missing pad over 10s: hierarchy={0} scene={1}",
+                q.shop.hierarchyParent.searches, q.shop.fallbackSearches);
+            Check(q.shop.hierarchyParent.searches == q.shop.fallbackSearches && q.shop.fallbackSearches > 1
+                && q.shop.fallbackSearches <= 21 && q.map.refreshes == 0, "bounded missing pad retries");
+            q.shop.fallback = q.pad;
+            Time.unscaledTime = 10.5f; q.ClientRoomPass();
+            Check(q.pad.activations == 1 && q.map.refreshes == 1, "late scene pad after cooldown");
+            q = New(); q.shop.hierarchyParent.child = null; q.Receive(16);
+            q.shop.hierarchyParent.child = q.pad; q.ClientRoomPass();
+            Check(q.pad.activations == 1 && q.shop.fallbackSearches == 1, "new hierarchy bypasses miss cooldown");
+        }
+        static void ResetAndDestroyedObjects() {
+            EtgMultiplayerPlugin p = New(); p.Receive(16);
+            TeleporterController old = p.pad;
+            old.Destroy();
+            Check(old == null && !ReferenceEquals(old, null), "Unity destroyed wrapper");
+            p.pad = p.shop.hierarchyParent.child = new TeleporterController(p.shop, false);
+            p.ClientRoomPass();
+            Check(p.pad.activations == 1 && p.map.refreshes == 2, "destroyed pad replaced at same child count");
+            p.icon.Destroy(); p.ClientRoomPass(); p.Click();
+            Check(p.sent.Count == 0 && p.map.refreshes == 2, "destroyed icon rejected");
+            p.icon = p.map.RoomToTeleportMap[p.shop] = new GameObject();
+            p.ClientRoomPass();
+            Check(p.icon.activeSelf && p.map.refreshes == 3 && p.shop.hierarchyParent.searches == 2,
+                "icon replacement reuses the live pad");
+
+            p.ClearNetworkRooms();
+            Check(p.mapPadBindings.Count == 0 && p.networkRooms.Count == 0, "reconnect drops completed bindings");
+            p.Receive(16);
+            Check(p.map.refreshes == 4 && p.pad.activations == 1 && p.shop.hierarchyParent.searches == 3,
+                "reconnect reacquires same room without animation");
+
+            p = New(); p.shop.hierarchyParent.child = null; p.Receive(16);
+            p.ClearNetworkRooms(); p.shop.fallback = p.pad; p.Receive(16);
+            Check(p.pad.activations == 1 && p.shop.fallbackSearches == 2, "reset flushes miss timer");
+            p.map.TemporarilyPreventMinimap = true;
+            p.pad.SetActivated(false); p.ClientRoomPass();
+            p.ClearNetworkRooms();
+            Check(p.mapPadBindings.Count == 0, "reset drops deferred refresh");
+        }
+        static void DisabledProfiler() {
+            EtgMultiplayerPlugin p = New();
+            p.profileEnabled = false;
+            p.shop.hierarchyParent.child = null;
+            p.shop.fallback = p.pad;
+            p.Receive(16); p.Click(); p.Grant();
+            Check(p.one.dispatches == 1 && p.shop.fallbackSearches > 0, "disabled profiler still resolves");
+            Check(p.profileClock.reads == 0 && p.mapPadLookupTicks == 0
+                && p.mapPadLookups == 0 && p.mapPadSceneScans == 0, "disabled profiler is silent");
+        }
+        static void RepeatedRoomPasses() {
+            EtgMultiplayerPlugin plugin = New(false);
+            List<RoomHandler> rooms = plugin.gm.Dungeon.data.rooms;
+            for (int index = 0; index < 24; index++) {
+                RoomHandler room = new RoomHandler();
+                room.area.basePosition = new IntVector2(index + 1, 6);
+                rooms.Add(room);
+                plugin.networkRooms[NetworkRoomKey(room.area.basePosition)] = new NetworkRoom { flags = 16 };
+                plugin.map.RoomToTeleportMap[room] = new GameObject();
+                TeleporterController controller = new TeleporterController(room, false);
+                if (index % 2 == 0) room.hierarchyParent.child = controller;
+                else room.fallback = controller;
+            }
+            plugin.one.IsInCombat = true;
+            plugin.ClientRoomPass();
+            Check(plugin.map.refreshes == 0, "combat defers all pads");
+            plugin.one.IsInCombat = false;
+            for (int frame = 0; frame < 600; frame++) {
+                Time.unscaledTime = frame / 60f;
+                plugin.ClientRoomPass();
+            }
+            int searches = 0, scans = 0;
+            foreach (RoomHandler room in rooms) {
+                searches += room.hierarchyParent.searches;
+                scans += room.fallbackSearches;
+            }
+            Console.WriteLine("#2360 24 pads x 600 passes: hierarchy={0} scene={1} refreshes={2}", searches, scans, plugin.map.refreshes);
+            Check(searches == 24 && scans == 12 && plugin.map.refreshes == 24, "steady rooms do not rediscover pads");
+            Check(plugin.mapPadLookups == searches && plugin.mapPadSceneScans == scans, "reported lookup totals");
+            Check(plugin.profileClock.reads == 2 * searches && plugin.mapPadLookupTicks == searches,
+                "enabled profiling clocks discoveries only");
+            plugin.ClearNetworkRooms();
+            Check(plugin.mapPadBindings.Count == 0 && plugin.networkRooms.Count == 0, "real floor reset");
+            plugin.myFloor++;
+            plugin.gm.Dungeon = new Dungeon();
+            plugin.map.RoomToTeleportMap.Clear();
+            // New instances at the same coordinates must not inherit the old floor's results.
+            for (int index = 0; index < 24; index++) {
+                RoomHandler room = new RoomHandler();
+                room.area.basePosition = new IntVector2(index + 1, 6);
+                plugin.gm.Dungeon.data.rooms.Add(room);
+                plugin.networkRooms[NetworkRoomKey(room.area.basePosition)] = new NetworkRoom { flags = 16 };
+                plugin.map.RoomToTeleportMap[room] = new GameObject();
+                room.hierarchyParent.child = new TeleporterController(room, false);
+            }
+            plugin.ClientRoomPass(); plugin.ClientRoomPass();
+            Check(plugin.map.refreshes == 48 && plugin.mapPadLookups == 48 && plugin.mapPadBindings.Count == 24,
+                "new floor reacquires only new bindings");
         }
         static void Eligibility() {
             EtgMultiplayerPlugin p = New(); p.sessionStarted = false;
@@ -444,7 +683,9 @@ namespace EtgMultiplayer {
         }
         public static int RunF3() {
             checks = 0;
-            DormantPadRepair(); Pads(); Eligibility(); Host(); TimingAndArrival();
+            DormantPadRepair(); Pads(); RepeatedRoomPasses(); FallbackReplacement();
+            DeferredRefreshAndMisses(); ResetAndDestroyedObjects(); DisabledProfiler();
+            Eligibility(); Host(); TimingAndArrival();
             return checks;
         }
     }
