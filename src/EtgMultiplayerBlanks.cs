@@ -21,8 +21,11 @@ namespace EtgMultiplayer
     //   [28..31] uint capability revision (digest of the named ids; 0 = none)
     //   [32] capability id count  [33..35] reserved
     //   [36..] int32 capability item ids in inventory order; minimum packet size is 52 bytes
+    // Empty host relays only: unused ID padding may contain a marker at 36,
+    // then the first sequence for slots 1, 2 and 3 at 40, 44 and 48. Old
+    // readers ignore these bytes; old writers leave the entire block zero.
     // Flags: bit0 silent, bit1 breaksWalls, bit2 breaksObjects,
-    //        bit3 host-authored relay, bit4 this is the host's own blank.
+    //        bit3 host-authored relay, bit5 reflect enemy bullets.
     //
     // The capability block is protocol 29 (R9, plan 12.4): it names the initiator's blank-modification
     // items by id only.  The host resolves those ids against its own database and recomputes every
@@ -138,13 +141,8 @@ namespace EtgMultiplayer
         private readonly long[] blankRequestsBySlot = new long[4];
         private long blankReplays;
         private bool replayingBlank;
-        // Suppresses the Table Tech blank emission while a host flip is being
-        // replayed locally: that flip's blank is replicated by the host.
-        private float remoteTableFlipUntil = -1f;
-        // Set by the environment replay paths right before they replay a
-        // remote table flip, so the Table Tech blank of a replayed flip is not
-        // sent back to the network (the flipping player's copy is).
-        public void MarkRemoteTableFlip() { remoteTableFlipUntil = Time.unscaledTime + 1.5f; }
+        // Set only while the precise replay or one of its iterator steps runs.
+        private FlippableCover remoteBlankTable;
 
         // ---- diagnostics (read by the four-player fixtures) ----
         private long blankRequestsSent, blankRequestRetries, blankRequestFailures;
@@ -167,6 +165,8 @@ namespace EtgMultiplayer
         // replaced or discarded before execution.
         private long blankStaleGenerationRejects;
         private uint blankTransactionCounter;
+        private uint blankRequestBinding;
+        private Guid blankRequestSession;
         // Last host-executed transaction and how often it was really executed:
         // a reliable transaction must execute exactly once no matter how many
         // copies of the request arrive, and the fixtures assert it per txn
@@ -183,7 +183,8 @@ namespace EtgMultiplayer
         // sequence this process replayed and how often it replayed it.
         private uint blankLastReplayedSeq;
         private long blankLastSeqReplays;
-        private readonly float[] blankServiceAt = new float[4];
+        private readonly long[] blankServiceAt = new long[4];
+        private long blankServiceOrder;
 
         private sealed class PendingBlankRequest
         {
@@ -198,7 +199,9 @@ namespace EtgMultiplayer
             new Dictionary<uint, PendingBlankRequest>();
 
         private sealed class PendingBlankReplay
-        {            public Vector2 center;
+        {
+            public ReliableTransactionReceiver receiver;
+            public Vector2 center;
             public float radius;
             public float timeAtMaxRadius;
             public bool silent;
@@ -211,14 +214,9 @@ namespace EtgMultiplayer
             public float receivedAt;
             public bool hostReplay;   // host executing a client's request
             public PeerHandle source; // host side: the requesting connection
-            // R2: the raw datagram (payload hash for the reliable stream) and the
-            // origin namespace it belongs to, so commit/abort land in the same
-            // namespace the admission used.
-            public byte[] rawPacket;
+            public uint payloadHash;
+            public bool observeReflection;
             public uint originBinding;
-            // The namespace floor is pinned when the event is admitted: a queue
-            // item must not be looked up under a later floor's namespace.
-            public ushort namespaceFloor;
             // F7: identity of the connection that authored the request.  A
             // slot is not a connection; without this check a replaced
             // connection could receive the previous connection's effect and
@@ -237,13 +235,12 @@ namespace EtgMultiplayer
         // the old ledger, so "txn 1 on floor 2" is a legal new event while a late
         // packet for floor 1 is answered by floor 1's own record.
         private readonly ReliableStreamRegistry blankStreams = new ReliableStreamRegistry();
-        // Client side: relays are deduplicated per origin namespace, so two
-        // origins that both number their events from 1 do not collide.
+        // Host requests are per origin. All clients consume one broadcast stream.
         private Guid runBranchId;
         private uint currentEnvelopeBinding;
         private long blankFloorNamespacesDropped;
         private long blankCausalOrderDeferrals;
-        private float blankCausalDiagAt;
+        private long blankHostGapsAbandoned;
 
         private Guid CurrentBranchId()
         {
@@ -297,40 +294,52 @@ namespace EtgMultiplayer
             }
         }
 
-        // One floor transition moves counter, ledger, in-flight and queued work
-        // together (plan 5.2 step 8) instead of only zeroing the send counter.
-        // The host retransmits a relay six times over ~3s, so a hole is given
-        // two retransmission windows before it is declared lost.  The grace is
-        // deliberately shorter than the replay deadline: an event that is only
-        // WAITING behind a lost predecessor must still run inside its own
-        // deadline, otherwise a single lost datagram would expire every event
-        // behind it.  The miss itself is recorded, not hidden.
+        // Leave time for several retries and still execute within the 2.5s
+        // replay deadline. Host requests use the same grace, per origin.
         private const float BlankRelayGapGrace = 1.2f;
         private float blankRelayGapSince = -1f;
         private ulong blankRelayGapSeq;
         private long blankRelayGapsAbandoned;
 
+        private void ResetBlankRelayGap()
+        {
+            blankRelayGapSince = -1f;
+            blankRelayGapSeq = 0;
+        }
+
         private void TickBlankRelayGap()
         {
             if (!IsClient) return;
             ReliableTransactionReceiver relay = BlankRelayReceiver(0u);
-            if (relay.TrackedCount == 0) { blankRelayGapSince = -1f; return; }
             ulong head = relay.TerminalPrefix;
-            if (relay.StateOfSequence(head) != TxnState.Unknown) { blankRelayGapSince = -1f; return; }
-            if (blankRelayGapSeq != head)
+            if (relay.TrackedCount == 0 || relay.StateOfSequence(head) != TxnState.Unknown)
             {
-                blankRelayGapSeq = head;
-                blankRelayGapSince = Time.unscaledTime;
+                ResetBlankRelayGap();
                 return;
             }
-            if (blankRelayGapSince > 0f && Time.unscaledTime - blankRelayGapSince > BlankRelayGapGrace)
+            float now = Time.unscaledTime;
+            if (blankRelayGapSince < 0f || blankRelayGapSeq != head)
             {
-                if (relay.AbandonMissingHead(head, 1u))
-                {
-                    blankRelayGapsAbandoned++;
-                    LogBoth("Blank relay sequence " + head + " never arrived; abandoned so the stream continues.");
-                }
-                blankRelayGapSince = -1f;
+                blankRelayGapSeq = head;
+                blankRelayGapSince = relay.OldestTrackedAt;
+            }
+            if (now - blankRelayGapSince < BlankRelayGapGrace) return;
+            // A second gap can already have aged behind an earlier one.
+            // Each slot's receivedAt, not another full timer, proves its age.
+            int skipped = relay.RecoverMissingHeads(now, BlankRelayGapGrace, 1u);
+            if (skipped == 0) return;
+            blankRelayGapsAbandoned += skipped;
+            ResetBlankRelayGap();
+        }
+
+        private void TickHostBlankGaps()
+        {
+            foreach (Peer peer in peers.Values)
+            {
+                ReliableTransactionReceiver receiver;
+                if (peer.originBinding != 0 && blankStreams.TryGet(
+                    BlankNamespace(peer.originBinding, NormalizedBlankFloor()), out receiver))
+                    blankHostGapsAbandoned += receiver.RecoverMissingHeads(Time.unscaledTime, BlankRelayGapGrace, 1u);
             }
         }
 
@@ -344,47 +353,20 @@ namespace EtgMultiplayer
             for (int i = pendingBlankReplays.Count - 1; i >= 0; i--)
                 if (pendingBlankReplays[i].floor == oldFloor) pendingBlankReplays.RemoveAt(i);
             blankPendingRequests.Clear();
+            lastBlankRequestPacket = null;
+            blankRelays.Clear();
+            Array.Clear(blankAudience, 0, blankAudience.Length);
+            ResetBlankRelayGap();
             LogBoth("Blank namespace for floor " + newFloor + " opened (send counter restarts at 1).");
         }
 
-        private ReliableTransactionReceiver BlankReceiverForPending(PendingBlankReplay pending)
-        {
-            if (pending.hostReplay)
-            {
-                Peer owner = FindPeerBySlot(pending.slot);
-                if (owner == null) return null;
-                return blankStreams.ReceiverFor(BlankNamespace(owner.originBinding, pending.namespaceFloor));
-            }
-            // Client replay: one host broadcast stream for this floor.
-            return blankStreams.ReceiverFor(BlankNamespace(0u, pending.namespaceFloor));
-        }
-
-        // Strict causal order per namespace: an accepted transaction only runs
-        // when every earlier one in its own stream has been decided.  Unrelated
-        // peers/domains keep running - this is per stream, not global.
+        // Pin the admitted receiver. Looking it up again by slot could create
+        // a ledger in a new generation, or abort a replacement's transaction.
         private bool BlankIsCausalHead(PendingBlankReplay pending)
         {
-            ReliableTransactionReceiver receiver = BlankReceiverForPending(pending);
-            if (receiver == null) return true;
             ulong head;
             TransactionKey key;
-            if (!receiver.TryDequeueReady(out head, out key))
-            {
-                if (Time.unscaledTime - blankCausalDiagAt > 1f)
-                {
-                    blankCausalDiagAt = Time.unscaledTime;
-                    LogBoth("BLANK-HEAD txn=" + pending.txn + " ns=" + pending.originBinding + "/"
-                        + pending.namespaceFloor + " no-head " + receiver.Describe());
-                }
-                return false;
-            }
-            if (head != (ulong)pending.txn && Time.unscaledTime - blankCausalDiagAt > 1f)
-            {
-                blankCausalDiagAt = Time.unscaledTime;
-                LogBoth("BLANK-HEAD txn=" + pending.txn + " ns=" + pending.originBinding + "/"
-                    + pending.namespaceFloor + " head=" + head + " " + receiver.Describe());
-            }
-            return head == (ulong)pending.txn;
+            return pending.receiver.TryDequeueReady(out head, out key) && head == pending.txn;
         }
 
         // A transaction that will definitely not execute is terminated as
@@ -392,10 +374,7 @@ namespace EtgMultiplayer
         // instead of stalling every later transaction behind it.
         private void AbortBlankTxn(PendingBlankReplay pending, string reason)
         {
-            ReliableTransactionReceiver receiver = BlankReceiverForPending(pending);
-            if (receiver == null) return;
-            uint hash = pending.rawPacket != null ? BlankPayloadHash(pending.rawPacket) : 1u;
-            receiver.Abort((ulong)pending.txn, hash);
+            pending.receiver.Abort(pending.txn, pending.payloadHash);
             LogBoth("Blank txn=" + pending.txn + " aborted (" + reason + ")");
         }
 
@@ -412,12 +391,24 @@ namespace EtgMultiplayer
                     hash = (hash ^ packet[i]) * 16777619u;
                 int count = Math.Min((int)packet[BlankCapabilityCountOffset],
                     (packet.Length - BlankCapabilityIdsOffset) / 4);
-                // Reserved bytes and unused ID slots have no payload meaning.
+                // Reserved bytes and delivery hints are not effect identity.
                 for (int i = BlankCapabilityIdsOffset; i < BlankCapabilityIdsOffset + count * 4; i++)
                     hash = (hash ^ packet[i]) * 16777619u;
             }
             return hash == 0u ? 1u : hash;
         }
+
+        // Revision 255 defines a 52-byte minimum even at capability count
+        // zero. This optional hint does not change the packet shape, capability
+        // revision, or identity hash. It is never read from client requests.
+        private const uint BlankBaselineMarker = 0x314C4245u;
+        private struct BlankAudience
+        {
+            public uint binding;
+            public uint generation;
+            public uint first;
+        }
+        private readonly BlankAudience[] blankAudience = new BlankAudience[4];
 
         private sealed class BlankRelay
         {
@@ -427,6 +418,7 @@ namespace EtgMultiplayer
         }
 
         private readonly List<BlankRelay> blankRelays = new List<BlankRelay>();
+        private static readonly HashSet<SilencerInstance> observingReflectiveBlanks = new HashSet<SilencerInstance>();
         private static readonly HashSet<Projectile> remoteBlankReflections = new HashSet<Projectile>();
         [ThreadStatic]
         private static SilencerInstance activeHandleSilenceInstance;
@@ -480,6 +472,13 @@ namespace EtgMultiplayer
             if (tableBlank != null)
                 harmony.Patch(tableBlank, postfix: new HarmonyMethod(
                     typeof(EtgMultiplayerPlugin).GetMethod("TableBlankPostfix")));
+            // InternalForceBlank only receives a point. Capture the flip at
+            // coroutine creation, not by guessing which table is near it later.
+            foreach (MethodInfo method in typeof(TableFlipItem).GetMethods(
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                if (method.ReturnType == typeof(System.Collections.IEnumerator))
+                    harmony.Patch(method, postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin),
+                        "TableBlankRoutinePostfix"));
             MethodInfo silencerItemEffect = AccessTools.Method(typeof(SilencerItem), "DoEffect",
                 new Type[] { typeof(PlayerController) });
             if (silencerItemEffect != null)
@@ -550,13 +549,11 @@ namespace EtgMultiplayer
         {
             SilencerInstance finished = activeHandleSilenceInstance;
             activeHandleSilenceInstance = __state;
-            if ((!__result || __exception != null) && finished != null)
+            if ((!__result || __exception != null) && !ReferenceEquals(finished, null))
             {
+                observingReflectiveBlanks.Remove(finished);
                 EtgMultiplayerPlugin plugin = Instance;
-                if (plugin != null)
-                {
-                    plugin.duelBlankerSlots.Remove(finished);
-                }
+                if (plugin != null) plugin.duelBlankerSlots.Remove(finished);
             }
             return __exception;
         }
@@ -609,6 +606,16 @@ namespace EtgMultiplayer
         private static bool BlankSkipsProjectile(Projectile projectile)
         {
             if (projectile.ImmuneToBlanks) return true;
+            // Observer blanks must leave tracked replicas intact until the
+            // host sends the reflection state or its real terminal. Otherwise
+            // the native destruction path permanently retires the replica ID.
+            if (observingReflectiveBlanks.Count != 0
+                && observingReflectiveBlanks.Contains(activeHandleSilenceInstance ?? blankDamageSilencer))
+            {
+                EtgMultiplayerPlugin observer = Instance;
+                if (observer != null && observer.IsClient && observer.remoteProjectileIds.ContainsKey(projectile))
+                    return true;
+            }
             if (!projectile.collidesWithPlayer && projectile.collidesWithEnemies)
             {
                 if (remoteBlankReflections.Count != 0 && projectile.Owner == null && remoteBlankReflections.Contains(projectile))
@@ -628,6 +635,7 @@ namespace EtgMultiplayer
         private static void ClearBlankReflections()
         {
             remoteBlankReflections.Clear();
+            observingReflectiveBlanks.Clear();
         }
 
         private static SpeculativeRigidbody BlankReflectionShooter(BraveBehaviour newOwner)
@@ -692,6 +700,48 @@ namespace EtgMultiplayer
                 breaksWalls, breaksObjects, "ForceBlank");
         }
 
+        // Never hold replay state across a yield: a local callback can run
+        // between any two steps, even on the same TableFlipItem instance.
+        public static void TableBlankRoutinePostfix(object[] __args, ref System.Collections.IEnumerator __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __result == null) return;
+            FlippableCover table = plugin.remoteBlankTable;
+            // A completion event may create the coroutine after Flip returns.
+            // Prefer its explicit table to any enclosing replay scope.
+            for (int i = 0; __args != null && i < __args.Length; i++)
+            {
+                FlippableCover source = __args[i] as FlippableCover;
+                if (source == null) continue;
+                table = plugin.IsRemoteBlankTable(source) ? source : null;
+                break;
+            }
+            if (!ReferenceEquals(table, null)) __result = plugin.ReplayTableBlankRoutine(__result, table);
+        }
+
+        private System.Collections.IEnumerator ReplayTableBlankRoutine(
+            System.Collections.IEnumerator routine, FlippableCover table)
+        {
+            try
+            {
+                while (true)
+                {
+                    FlippableCover previous = remoteBlankTable;
+                    remoteBlankTable = table;
+                    bool next;
+                    try { next = routine.MoveNext(); }
+                    finally { remoteBlankTable = previous; }
+                    if (!next) yield break;
+                    yield return routine.Current;
+                }
+            }
+            finally
+            {
+                IDisposable disposable = routine as IDisposable;
+                if (disposable != null) disposable.Dispose();
+            }
+        }
+
         public static void TableBlankPostfix(TableFlipItem __instance, object[] __args)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -701,7 +751,7 @@ namespace EtgMultiplayer
             if (plugin.localDowned || (__instance.Owner != null && __instance.Owner.IsGhost)) return;
             // A host flip replayed locally must not bounce back to the network:
             // the flipping player's own event is the authoritative one.
-            if (Time.unscaledTime <= plugin.remoteTableFlipUntil) return;
+            if (!ReferenceEquals(plugin.remoteBlankTable, null)) return;
             // TableFlipItem.InternalForceBlank(Vector2 center, float
             // overrideRadius, float overrideTimeAtMaxRadius, bool silent,
             // bool breaksWalls, bool breaksObjects, float overrideForce,
@@ -774,15 +824,43 @@ namespace EtgMultiplayer
                 environmentActorExpiresAt = Time.unscaledTime + 4f;
                 LogBoth("Host blank consumed (" + source + "); relaying at " + center);
                 BroadcastBlankRelay(center, radius, timeAtMaxRadius, silent, breaksWalls,
-                    breaksObjects, 0);
+                    breaksObjects, 0, LocalBlankReflects(localPrimary));
             }
+        }
+
+        private static bool LocalBlankReflects(PlayerController player)
+        {
+            if (player == null) return false;
+            if (player.HasActiveBonusSynergy(CustomSynergyType.ELDER_BLANK_BULLETS)) return true;
+            if (player.passiveItems != null)
+                foreach (PassiveItem passive in player.passiveItems)
+                {
+                    BlankModificationItem item = passive as BlankModificationItem;
+                    if (item != null && item.BlankReflectsEnemyBullets) return true;
+                }
+            return false;
         }
 
         // ---- client request side ----
 
+        // SlotAssign resets the counter directly on a same-floor rebind.
+        // Fence every outbox entry point, including the very first new send
+        // before the next frame can run the retry tick.
+        private void EnsureBlankRequestNamespace()
+        {
+            if (blankRequestBinding == localOriginBinding && blankRequestSession == wireSessionId
+                && blankTransactionCounter != 0) return;
+            blankPendingRequests.Clear();
+            lastBlankRequestPacket = null;
+            blankTransactionCounter = 0;
+            blankRequestBinding = localOriginBinding;
+            blankRequestSession = wireSessionId;
+        }
+
         private void BeginBlankRequest(Vector2 center, float radius, float timeAtMaxRadius, bool silent,
             bool breaksWalls, bool breaksObjects, bool reflectsBullets = false)
         {
+            EnsureBlankRequestNamespace();
             uint txn = ++blankTransactionCounter;
             if (txn == 0) txn = ++blankTransactionCounter;
             // What this player's own blank-modification items are: ids and a digest, never numbers.
@@ -832,7 +910,9 @@ namespace EtgMultiplayer
         // transaction once no matter how often it is re-sent (review action 2).
         public void ResendLastBlankRequestForTest(int copies)
         {
-            if (!IsClient || !HasManualPeer || lastBlankRequestPacket == null) return;
+            if (!IsClient || !HasManualPeer) return;
+            EnsureBlankRequestNamespace();
+            if (lastBlankRequestPacket == null) return;
             for (int i = 0; i < copies; i++) SendWorldPacket(lastBlankRequestPacket, manualPeer);
             LogBoth("Blank request txn retransmitted " + copies + " times for the transaction test");
         }
@@ -849,6 +929,7 @@ namespace EtgMultiplayer
         private void TickBlankRequests()
         {
             if (blankPendingRequests.Count == 0) return;
+            EnsureBlankRequestNamespace();
             List<uint> finished = null;
             foreach (KeyValuePair<uint, PendingBlankRequest> pair in blankPendingRequests)
             {
@@ -875,6 +956,8 @@ namespace EtgMultiplayer
         private void HandleBlankAck(byte[] packet)
         {
             if (!IsClient || packet.Length < BlankAckDatagramSize || packet[7] != ProtocolRevision) return;
+            EnsureBlankRequestNamespace();
+            if (packet[5] != mySlot) return;
             uint txn = BitConverter.ToUInt32(packet, 8);
             byte status = packet[6];
             if (status == BlankAckRejected)
@@ -906,6 +989,9 @@ namespace EtgMultiplayer
             if ((packet[6] & BlankFlagRelay) != 0) { blankInvalidDatagrams++; return; }
             Peer connection;
             if (!peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0) return;
+            // An old datagram can already be in flight when SlotAssign
+            // reuses the endpoint and restarts its transaction counter.
+            if (currentEnvelopeBinding != 0 && currentEnvelopeBinding != connection.originBinding) return;
             if (IsCoopDown(connection.assignedSlot)) return;
             uint txn = BitConverter.ToUInt32(packet, 24);
             if (txn == 0) { blankInvalidDatagrams++; return; }
@@ -920,11 +1006,13 @@ namespace EtgMultiplayer
                 return;
             }
             ReliableTransactionReceiver ledger = BlankReceiverFor(connection);
+            uint payloadHash = BlankPayloadHash(packet);
             TransactionReceiveResult decision = ledger.Receive((ulong)txn,
                 new TransactionKey(CurrentBranchId(), WireProtocol.OriginKey(connection.originBinding),
                     TransactionDomains.Blank, (ulong)txn),
-                BlankPayloadHash(packet), Time.unscaledTime,
-                pendingBlankReplays.Count < PendingBlankCapacity && ledger.TrackedCount < BlankRequestsPerConnection);
+                payloadHash, Time.unscaledTime,
+                ledger.CanAdmitWithHeadroom(txn, Math.Min(PendingBlankCapacity - pendingBlankReplays.Count,
+                    BlankRequestsPerConnection - ledger.TrackedCount)));
             if (decision.Outcome == ReceiveOutcome.Duplicate)
             {
                 // A retransmission (or a re-send under a new delivery number).
@@ -975,9 +1063,9 @@ namespace EtgMultiplayer
             pending.receivedAt = Time.unscaledTime;
             pending.hostReplay = true;
             pending.source = source;
-            pending.rawPacket = packet;
+            pending.payloadHash = payloadHash;
             pending.originBinding = connection.originBinding;
-            pending.namespaceFloor = NormalizedBlankFloor();
+            pending.receiver = ledger;
             // F7: the queued effect belongs to this connection, not to the
             // slot.  If the connection is replaced or discarded while the
             // replay is still inside its validity window, the apply pass
@@ -1064,16 +1152,22 @@ namespace EtgMultiplayer
             }
             ReliableTransactionReceiver relayLedger = BlankRelayReceiver(currentEnvelopeBinding);
             bool ownEcho = packet[5] == mySlot && mySlot != 0;
-            bool canAdmit = ownEcho || pendingBlankReplays.Count < PendingBlankCapacity;
-            // The relay stream is the host's broadcast counter: a client that
-            // joins or reloads legitimately starts at whatever sequence the host
-            // is currently on, so the first observed value is the base.  A gap
-            // inside the stream is filled by the host's retransmissions.
-            if (relayLedger.IsFresh && canAdmit) relayLedger.SetBase((ulong)sequence);
+            bool canAdmit = ownEcho || relayLedger.CanAdmitWithHeadroom(sequence,
+                PendingBlankCapacity - pendingBlankReplays.Count);
+            // Normal floors start at one, even when #2 wins the race. A fresh
+            // observer can instead install the host's fixed per-connection cut.
+            if (relayLedger.IsFresh && canAdmit && mySlot > 0 && mySlot < blankAudience.Length
+                && packet[BlankCapabilityCountOffset] == 0
+                && BitConverter.ToUInt32(packet, BlankCapabilityIdsOffset) == BlankBaselineMarker)
+            {
+                uint first = BitConverter.ToUInt32(packet, BlankCapabilityIdsOffset + mySlot * 4);
+                if (first > 1 && first <= sequence) relayLedger.SetBase(first);
+            }
+            uint payloadHash = BlankPayloadHash(packet);
             TransactionReceiveResult relayDecision = relayLedger.Receive((ulong)sequence,
                 new TransactionKey(CurrentBranchId(), WireProtocol.OriginKey(0u),
                     TransactionDomains.Blank, (ulong)sequence),
-                BlankPayloadHash(packet), Time.unscaledTime, canAdmit);
+                payloadHash, Time.unscaledTime, canAdmit);
             if (relayDecision.Outcome == ReceiveOutcome.Duplicate)
             {
                 blankRequestsDuplicate++; // duplicate relay
@@ -1097,7 +1191,7 @@ namespace EtgMultiplayer
             // replay a second time.
             if (ownEcho)
             {
-                relayLedger.Commit((ulong)sequence, BlankPayloadHash(packet));
+                relayLedger.Commit(sequence, payloadHash);
                 blankRelayOwnEchoes++;
                 LogBoth("Blank relay seq=" + sequence + " is this slot's own blank; sequence committed without a replay");
                 return;
@@ -1116,25 +1210,41 @@ namespace EtgMultiplayer
             pending.epoch = sessionEpoch;
             pending.receivedAt = Time.unscaledTime;
             pending.hostReplay = false;
-            pending.rawPacket = packet;
-            pending.originBinding = currentEnvelopeBinding;
-            pending.namespaceFloor = NormalizedBlankFloor();
+            pending.payloadHash = payloadHash;
+            pending.observeReflection = (packet[6] & BlankFlagReflectsBullets) != 0;
+            pending.receiver = relayLedger;
             pendingBlankReplays.Add(pending);
             LogBoth("Blank relay seq=" + sequence + " (" + DescribeBlank(pending.silent,
                 pending.breaksWalls, pending.breaksObjects) + ") queued at " + pending.center);
         }
 
         private void BroadcastBlankRelay(Vector2 center, float radius, float timeAtMaxRadius, bool silent,
-            bool breaksWalls, bool breaksObjects, byte originSlot)
+            bool breaksWalls, bool breaksObjects, byte originSlot, bool reflectsBullets = false)
         {
             uint sequence = ++blankTransactionCounter;
             if (sequence == 0) sequence = ++blankTransactionCounter;
             byte[] packet = BuildBlankDatagram(center, radius, timeAtMaxRadius, silent, breaksWalls,
-                breaksObjects, sequence, true);
+                breaksObjects, sequence, true, 0, reflectsBullets);
             // Byte 5 names the slot that authored the event.  It is what lets the
             // author recognise its own relay and commit the sequence without
             // replaying an effect it already ran natively (protocol 23).
             packet[5] = originSlot;
+            WriteBlankBits(packet, BlankCapabilityIdsOffset, BlankBaselineMarker);
+            foreach (Peer peer in peers.Values)
+            {
+                int slot = peer.assignedSlot;
+                if (slot <= 0 || slot >= blankAudience.Length || peer.lastRx >= PeerTimeout) continue;
+                BlankAudience audience = blankAudience[slot];
+                if (audience.first == 0 || audience.generation != peer.connectionGeneration
+                    || audience.binding != peer.originBinding)
+                {
+                    audience.generation = peer.connectionGeneration;
+                    audience.binding = peer.originBinding;
+                    audience.first = sequence;
+                    blankAudience[slot] = audience;
+                }
+                WriteBlankBits(packet, BlankCapabilityIdsOffset + slot * 4, audience.first);
+            }
             int sent = 0;
             foreach (Peer peer in peers.Values)
                 if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout)
@@ -1231,8 +1341,17 @@ namespace EtgMultiplayer
                 BlankRelay relay = blankRelays[i];
                 if (Time.unscaledTime < relay.nextSend) continue;
                 foreach (Peer peer in peers.Values)
-                    if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout)
+                {
+                    int slot = peer.assignedSlot;
+                    if (slot <= 0 || slot >= blankAudience.Length || peer.lastRx >= PeerTimeout) continue;
+                    BlankAudience audience = blankAudience[slot];
+                    // Retries belong to the original audience, not replacements
+                    // or late joiners that happen to occupy the same slot.
+                    if (audience.first != 0 && audience.generation == peer.connectionGeneration
+                        && audience.binding == peer.originBinding
+                        && BitConverter.ToUInt32(relay.packet, BlankCapabilityIdsOffset + slot * 4) == audience.first)
                         SendWorldPacket(relay.packet, peer.handle);
+                }
                 relay.remaining--;
                 relay.nextSend = Time.unscaledTime + BlankRelayRetransmitInterval;
                 if (relay.remaining <= 0) blankRelays.RemoveAt(i);
@@ -1246,20 +1365,46 @@ namespace EtgMultiplayer
         // cannot monopolise the queue; client replays also land here.
         private void TickDeferredBlanks()
         {
-            if (IsClient)
-            {
-                TickBlankRequests();
-                TickBlankRelayGap();
-            }
+            if (IsClient) TickBlankRequests();
             int budget = 2;
-            while (budget > 0 && pendingBlankReplays.Count > 0)
+            while (budget > 0)
             {
-                budget--;
-                int index = 0;
-                float oldest = float.MaxValue;
+                // Re-evaluate after every execution: committing one head can
+                // expose a second ready head (or another already-aged gap).
+                if (IsClient) TickBlankRelayGap();
+                else TickHostBlankGaps();
+                int index = -1;
+                long oldest = long.MaxValue;
                 for (int i = 0; i < pendingBlankReplays.Count; i++)
                 {
                     PendingBlankReplay candidate = pendingBlankReplays[i];
+                    string skip = null;
+                    if (candidate.epoch != sessionEpoch || candidate.floor != (IsClient ? myFloor : hostFloorCounter))
+                    {
+                        blankReplaySkips++;
+                        skip = "stale-floor-or-session";
+                    }
+                    else if (candidate.hostReplay && !IsCurrentBlankOwner(candidate))
+                    {
+                        blankStaleGenerationRejects++;
+                        skip = "replaced-connection";
+                    }
+                    else if (Time.unscaledTime - candidate.receivedAt > BlankReplayExpiry)
+                    {
+                        blankReplayExpired++;
+                        skip = "expired";
+                    }
+                    if (skip != null)
+                    {
+                        pendingBlankReplays.RemoveAt(i--);
+                        AbortBlankTxn(candidate, skip);
+                        continue;
+                    }
+                    if (!BlankIsCausalHead(candidate))
+                    {
+                        blankCausalOrderDeferrals++;
+                        continue;
+                    }
                     int slot = candidate.slot < blankServiceAt.Length ? candidate.slot : 0;
                     if (blankServiceAt[slot] < oldest)
                     {
@@ -1267,81 +1412,106 @@ namespace EtgMultiplayer
                         index = i;
                     }
                 }
+                if (index < 0) break;
                 PendingBlankReplay pending = pendingBlankReplays[index];
                 pendingBlankReplays.RemoveAt(index);
-                // Isolation re-check at apply time: a queued event from another
-                // floor or session must not run against this world.
-                if (pending.epoch != sessionEpoch
-                    || pending.floor != (IsClient ? myFloor : hostFloorCounter))
-                {
-                    blankReplaySkips++;
-                    AbortBlankTxn(pending, "stale-floor-or-session");
-                    continue;
-                }
-                if (Time.unscaledTime - pending.receivedAt > BlankReplayExpiry)
-                {
-                    blankReplayExpired++;
-                    AbortBlankTxn(pending, "expired");
-                    continue;
-                }
-                // F7: the connection that authored a host-side request must
-                // still be the connection on that slot.  A request whose
-                // connection was replaced or discarded while queued must not
-                // execute, must not update the next peer's ledger and must
-                // not answer to the new endpoint.
-                if (pending.hostReplay)
-                {
-                    Peer owner = FindPeerBySlot(pending.slot);
-                    if (owner == null || owner.connectionGeneration != pending.connectionGeneration)
-                    {
-                        blankStaleGenerationRejects++;
-                        LogBoth("Dropped blank txn=" + pending.txn + " from a replaced connection (slot "
-                            + pending.slot + ", generation " + pending.connectionGeneration + ").");
-                        AbortBlankTxn(pending, "replaced-connection");
-                        continue;
-                    }
-                }
-                // R2: exactly-once and in-order are decided by the namespace
-                // stream, not by queue position.  A transaction that is not the
-                // head of its own stream waits; the ones behind it in other
-                // streams proceed.
-                if (!BlankIsCausalHead(pending))
-                {
-                    blankCausalOrderDeferrals++;
-                    pendingBlankReplays.Add(pending);
-                    int guard = 0;
-                    while (budget > 0 && guard++ < pendingBlankReplays.Count
-                        && !BlankIsCausalHead(pendingBlankReplays[0]))
-                    {
-                        PendingBlankReplay blocked = pendingBlankReplays[0];
-                        pendingBlankReplays.RemoveAt(0);
-                        pendingBlankReplays.Add(blocked);
-                    }
-                    if (budget <= 0) break;
-                    continue;
-                }
-                int serviceSlot = pending.slot < blankServiceAt.Length ? pending.slot : 0;
-                blankServiceAt[serviceSlot] = Time.unscaledTime;
                 long deferredStart = profileClock.ElapsedTicks;
-                if (pending.hostReplay) ExecuteHostBlank(pending);
-                else ExecuteClientBlankReplay(pending);
-                // The native blank effect is the expensive part and it runs
-                // here, not in the pump: report it into the same receive
-                // distribution the release gate reads (review P1-06).
+                BlankEffectOutcome outcome = ExecuteDeferredBlank(pending);
+                if (outcome != BlankEffectOutcome.FailedBeforeEffect)
+                {
+                    budget--;
+                    int slot = pending.slot < blankServiceAt.Length ? pending.slot : 0;
+                    blankServiceAt[slot] = ++blankServiceOrder;
+                }
                 PerfDeferredWork(ProfileSeconds(profileClock.ElapsedTicks - deferredStart) * 1000.0,
                     pending.hostReplay ? "blank-host" : "blank-replay");
-                PerfBusinessApplied(pending.receivedAt, "blank");
+                if (outcome == BlankEffectOutcome.Executed) PerfBusinessApplied(pending.receivedAt, "blank");
             }
         }
 
-        private void ExecuteHostBlank(PendingBlankReplay pending)
+        internal enum BlankEffectOutcome { FailedBeforeEffect, Indeterminate, Executed }
+
+        private bool IsCurrentBlankOwner(PendingBlankReplay pending)
         {
+            Peer owner;
+            return peers.TryGetValue(pending.source, out owner) && owner.assignedSlot == pending.slot
+                && owner.originBinding == pending.originBinding && owner.connectionGeneration == pending.connectionGeneration;
+        }
+
+        // This is also the entry point for the secret-wall wake hook.
+        private BlankEffectOutcome ExecuteHostBlank(PendingBlankReplay pending)
+        {
+            int previousAttribution = applyingEffectAttributionSlot;
+            int previousFreeze = applyingFreezeHitSlot;
+            int previousActor = environmentActorSlot;
+            float previousExpiry = environmentActorExpiresAt;
             environmentActorSlot = pending.slot;
             environmentActorExpiresAt = Time.unscaledTime + 4f;
-            // The host's execution of a client's blank is a replay of the
-            // effect on this process too: blankReplays counts every path that
-            // really executed it (the fixtures compare it process-wide).
+            applyingEffectAttributionSlot = pending.slot;
+            applyingFreezeHitSlot = pending.slot;
+            try
+            {
+                BlankEffectOutcome outcome = ExecuteBlankEffect(pending.center, pending.radius, pending.timeAtMaxRadius,
+                    pending.silent, pending.breaksWalls, pending.breaksObjects, true, pending.capability, pending.slot);
+                if (outcome == BlankEffectOutcome.FailedBeforeEffect)
+                {
+                    environmentActorSlot = previousActor;
+                    environmentActorExpiresAt = previousExpiry;
+                }
+                return outcome;
+            }
+            finally
+            {
+                applyingEffectAttributionSlot = previousAttribution;
+                applyingFreezeHitSlot = previousFreeze;
+            }
+        }
+
+        private BlankEffectOutcome ExecuteClientBlankReplay(PendingBlankReplay pending)
+        {
+            return ExecuteBlankEffect(pending.center, pending.radius, pending.timeAtMaxRadius, pending.silent,
+                pending.breaksWalls, pending.breaksObjects, false, null, pending.slot,
+                pending.observeReflection);
+        }
+
+        private BlankEffectOutcome ExecuteDeferredBlank(PendingBlankReplay pending)
+        {
+            bool host = pending.hostReplay;
+            bool previousReplay = replayingBlank;
+            pending.receiver.MarkExecuting(pending.txn);
+            replayingBlank = true;
+            BlankEffectOutcome outcome;
+            try { outcome = host ? ExecuteHostBlank(pending) : ExecuteClientBlankReplay(pending); }
+            finally { replayingBlank = previousReplay; }
+            uint hash = pending.payloadHash;
+            bool current = host && pending.epoch == sessionEpoch && pending.floor == hostFloorCounter
+                && IsCurrentBlankOwner(pending);
+            if (outcome != BlankEffectOutcome.Executed)
+            {
+                if (outcome == BlankEffectOutcome.FailedBeforeEffect)
+                {
+                    AbortBlankTxn(pending, "before-effect");
+                }
+                else
+                {
+                    // The native call may already have affected the world.
+                    // Let normal authoritative snapshots reconcile it. Retire
+                    // this identity without replay or a false execution ACK.
+                    pending.receiver.MarkIndeterminate(pending.txn);
+                    pending.receiver.RetireIndeterminateHead(pending.txn, hash);
+                    LogBoth("Blank txn=" + pending.txn + " indeterminate; retired without replay");
+                }
+                if (current) SendBlankAck(pending.slot, pending.txn, BlankAckRejected, BlankReasonStale, pending.source);
+                return outcome;
+            }
+            pending.receiver.Commit(pending.txn, hash);
             blankReplays++;
+            if (!host)
+            {
+                if (pending.txn == blankLastReplayedSeq) blankLastSeqReplays++;
+                else { blankLastReplayedSeq = pending.txn; blankLastSeqReplays = 1; }
+                return outcome;
+            }
             blankExecutions++;
             long executedBefore;
             blankExecutionCounts.TryGetValue(pending.txn, out executedBefore);
@@ -1357,62 +1527,14 @@ namespace EtgMultiplayer
             }
             blankLastExecutedTxn = pending.txn;
             blankLastTxnExecutions = executedBefore + 1;
-            LogBoth("Host replaying slot " + pending.slot + " blank txn=" + pending.txn + " at " + pending.center
-                + " (" + DescribeBlank(pending.silent, pending.breaksWalls, pending.breaksObjects) + ")");
-            bool previousReplay = replayingBlank;
-            int previousAttribution = applyingEffectAttributionSlot;
-            int previousFreeze = applyingFreezeHitSlot;
-            replayingBlank = true;
-            applyingEffectAttributionSlot = pending.slot;
-            applyingFreezeHitSlot = pending.slot;
-            try
+            if (current)
             {
-                ExecuteBlankEffect(pending.center, pending.radius, pending.timeAtMaxRadius, pending.silent,
-                    pending.breaksWalls, pending.breaksObjects, true, pending.capability, pending.slot);
-            }
-            finally
-            {
-                replayingBlank = previousReplay;
-                applyingEffectAttributionSlot = previousAttribution;
-                applyingFreezeHitSlot = previousFreeze;
-            }
-            Peer peer = FindPeerBySlot(pending.slot);
-            if (peer != null)
-            {
-                ReliableTransactionReceiver peerLedger = BlankReceiverFor(peer);
-                peerLedger.Commit((ulong)pending.txn, BlankPayloadHash(pending.rawPacket));
                 SendBlankAck(pending.slot, pending.txn, BlankAckExecuted, BlankReasonNone, pending.source);
+                BroadcastBlankRelay(pending.center, pending.radius, pending.timeAtMaxRadius, pending.silent,
+                    pending.breaksWalls, pending.breaksObjects, pending.slot,
+                    pending.capability != null && pending.capability.reflectsEnemyBullets);
             }
-            BroadcastBlankRelay(pending.center, pending.radius, pending.timeAtMaxRadius, pending.silent,
-                pending.breaksWalls, pending.breaksObjects, pending.slot);
-        }
-
-        private void ExecuteClientBlankReplay(PendingBlankReplay pending)
-        {
-            blankReplays++;
-            if (pending.txn == blankLastReplayedSeq) blankLastSeqReplays++;
-            else { blankLastReplayedSeq = pending.txn; blankLastSeqReplays = 1; }
-            LogBoth("Client replaying slot " + pending.slot + " blank seq=" + pending.txn + " at " + pending.center
-                + " (" + DescribeBlank(pending.silent, pending.breaksWalls, pending.breaksObjects) + ")");
-            // A replay must never re-enter the blank hooks and bounce back as a
-            // *new* local blank request: that would make one remote event
-            // execute twice per client (review action 2: each event exactly
-            // once on every process).
-            bool previousReplay = replayingBlank;
-            replayingBlank = true;
-            try
-            {
-                ExecuteBlankEffect(pending.center, pending.radius, pending.timeAtMaxRadius, pending.silent,
-                    pending.breaksWalls, pending.breaksObjects, false, null, pending.slot);
-            }
-            finally { replayingBlank = previousReplay; }
-            // R2: the replay commits in the namespace it was admitted to, using
-            // the same binding+floor key, so the causal prefix advances and the
-            // host stops retransmitting this sequence.
-            ReliableTransactionReceiver relayLedger = blankStreams.ReceiverFor(
-                BlankNamespace(0u, pending.namespaceFloor));
-            relayLedger.Commit((ulong)pending.txn,
-                pending.rawPacket != null ? BlankPayloadHash(pending.rawPacket) : 1u);
+            return outcome;
         }
 
         // The world effect itself.  authoritative=true is the host running the
@@ -1421,16 +1543,21 @@ namespace EtgMultiplayer
         // the blank belongs to the client that sent it.  authoritative=false is
         // a receiver showing the same event: no radial damage, no prop breaks,
         // no wall breaks - the host owns those - but enemy-projectile replicas
-        // in range are destroyed so every screen really clears.
-        internal static void ExecuteBlankEffect(Vector2 center, float radius, float timeAtMaxRadius,
+        // in range are destroyed for ordinary blanks. A reflective blank
+        // leaves them to the authoritative projectile stream instead.
+        internal static BlankEffectOutcome ExecuteBlankEffect(Vector2 center, float radius, float timeAtMaxRadius,
             bool silent, bool breaksWalls, bool breaksObjects, bool authoritative, BlankEffectSpec capability = null,
-            int blankerSlot = -1)
+            int blankerSlot = -1, bool observeReflection = false)
         {
             GameObject silencerObject = null;
+            SilencerInstance silencer = null;
+            bool started = false;
             try
             {
                 silencerObject = new GameObject("silencer");
-                SilencerInstance silencer = silencerObject.AddComponent<SilencerInstance>();
+                silencer = silencerObject.AddComponent<SilencerInstance>();
+                if (silencer == null) throw new InvalidOperationException("No blank silencer");
+                if (observeReflection) observingReflectiveBlanks.Add(silencer);
                 EtgMultiplayerPlugin duelPlugin = Instance;
                 if (duelPlugin != null && blankerSlot >= 0)
                 {
@@ -1455,12 +1582,8 @@ namespace EtgMultiplayer
                     && GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(center.ToIntVector2()) != null)
                     foreach (BlankModificationItem item in capability.items)
                     {
-                        try { blankAdditionalEffects(silencer, item, center, null); }
-                        catch (Exception exception)
-                        {
-                            EtgMultiplayerPlugin plugin = Instance;
-                            if (plugin != null) plugin.LogBoth("Blank modifier failed: " + exception.Message);
-                        }
+                        started = true;
+                        blankAdditionalEffects(silencer, item, center, null);
                     }
                 SilencerInstance previousSilencer = blankDamageSilencer;
                 BlankEffectSpec previousCapability = blankDamageCapability;
@@ -1468,6 +1591,7 @@ namespace EtgMultiplayer
                 blankDamageCapability = authoritative ? capability : null;
                 try
                 {
+                    started = true;
                     silencer.TriggerSilencer(center, 50f, radius, vfx, silent ? 0f : 0.15f,
                         silent ? 0f : 0.2f, silent ? 0f : 50f, silent ? 0f : 10f,
                         silent ? 0f : 140f * (capability != null ? capability.forceMultiplier : 1f),
@@ -1479,12 +1603,19 @@ namespace EtgMultiplayer
                     blankDamageSilencer = previousSilencer;
                     blankDamageCapability = previousCapability;
                 }
+                return BlankEffectOutcome.Executed;
             }
             catch (Exception e)
             {
-                if (silencerObject != null) UnityEngine.Object.Destroy(silencerObject);
                 EtgMultiplayerPlugin plugin = Instance;
+                if (!ReferenceEquals(silencer, null))
+                {
+                    observingReflectiveBlanks.Remove(silencer);
+                    if (plugin != null) plugin.duelBlankerSlots.Remove(silencer);
+                }
+                if (silencerObject != null) UnityEngine.Object.Destroy(silencerObject);
                 if (plugin != null) plugin.LogBoth("Blank effect failed: " + e.Message);
+                return started ? BlankEffectOutcome.Indeterminate : BlankEffectOutcome.FailedBeforeEffect;
             }
         }
 
@@ -1512,11 +1643,16 @@ namespace EtgMultiplayer
             blankCausalOrderDeferrals = 0;
             blankRelayGapsAbandoned = 0;
             blankRelayOwnEchoes = 0;
-            blankRelayGapSince = -1f;
+            ResetBlankRelayGap();
+            blankHostGapsAbandoned = 0;
+            lastBlankRequestPacket = null;
+            Array.Clear(blankAudience, 0, blankAudience.Length);
+            observingReflectiveBlanks.Clear();
             blankLastTxnExecutions = 0;
             blankTransactionCounter = 0;
-            for (int i = 0; i < blankServiceAt.Length; i++) blankServiceAt[i] = 0f;
-            remoteTableFlipUntil = -1f;
+            Array.Clear(blankServiceAt, 0, blankServiceAt.Length);
+            blankServiceOrder = 0;
+            remoteBlankTable = null;
             replayingBlank = false;
         }
 

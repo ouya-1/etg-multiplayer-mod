@@ -2726,14 +2726,26 @@ namespace EtgMultiplayer
             EnvironmentTableFlipEpisodeClear(id);
         }
 
+        private bool IsRemoteBlankTable(FlippableCover table)
+        {
+            TableFlipOrigin origin;
+            if (!tableFlipOrigins.TryGetValue(TableId(table), out origin)) return replayingTableFlip;
+            return mySlot == 0 || origin.slot != mySlot || origin.binding != LocalOriginBinding();
+        }
+
         private bool TryApplyTableFlip(FlippableCover target, Vector2 position, byte direction)
         {
+            bool previousReplay = replayingTableFlip;
+            FlippableCover previousTable = remoteBlankTable;
             try
             {
                 replayingTableFlip = true;
                 if (!target.IsFlipped)
                 {
-                    MarkRemoteTableFlip();
+                    // The host also echoes our own authorized flip. Only other
+                    // origins are replays: capture the actual cover before Flip
+                    // can schedule the Table Tech coroutine or move the table.
+                    remoteBlankTable = IsRemoteBlankTable(target) ? target : null;
                     target.ForceSetFlipper(GameManager.Instance.PrimaryPlayer);
                     target.Flip((DungeonData.Direction)direction);
                 }
@@ -2750,7 +2762,11 @@ namespace EtgMultiplayer
                 EnvironmentLogThrottled("table-replay-failed", "Table flip replay failed: " + e.Message);
                 return false;
             }
-            finally { replayingTableFlip = false; }
+            finally
+            {
+                remoteBlankTable = previousTable;
+                replayingTableFlip = previousReplay;
+            }
         }
 
         private FlippableCover FindTable(int id, Vector2 position, byte source)

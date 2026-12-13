@@ -182,8 +182,7 @@ namespace EtgMultiplayer
 
         public ulong TerminalPrefix { get { return terminalPrefix; } }
 
-        // True until anything is admitted: the caller may still adopt the first
-        // observed sequence as the stream base (a client joining a broadcast).
+        // A sender-provided baseline is only safe before any admission.
         public bool IsFresh
         {
             get
@@ -363,6 +362,40 @@ namespace EtgMultiplayer
             return result;
         }
 
+        // A full reorder queue cannot admit its missing head. Keep one free
+        // until that head arrives; duplicate checks still run before capacity.
+        public bool CanAdmitWithHeadroom(ulong seq, int available)
+        {
+            return available > 0 && (available > 1 || seq == terminalPrefix || slots.ContainsKey(terminalPrefix));
+        }
+
+        public float OldestTrackedAt
+        {
+            get
+            {
+                float oldest = float.MaxValue;
+                foreach (KeyValuePair<ulong, Slot> pair in slots)
+                    if (pair.Value.ReceivedAt < oldest) oldest = pair.Value.ReceivedAt;
+                return oldest;
+            }
+        }
+
+        // An admitted successor is evidence of a hole in THIS stream. Its
+        // arrival time survives retries and time spent waiting for other heads.
+        // Only cross holes witnessed for a full grace period. A present head
+        // (including an executing or indeterminate one) is never skipped.
+        public int RecoverMissingHeads(float now, float grace, uint resultHash)
+        {
+            if (slots.Count == 0 || slots.ContainsKey(terminalPrefix)) return 0;
+            ulong witness = 0;
+            foreach (KeyValuePair<ulong, Slot> pair in slots)
+                if (pair.Key > witness && now - pair.Value.ReceivedAt >= grace) witness = pair.Key;
+            int count = 0;
+            while (count < GapWindow && terminalPrefix < witness && AbandonMissingHead(terminalPrefix, resultHash))
+                count++;
+            return count;
+        }
+
         // The head of the causal stream, ready to execute.  The caller applies
         // the native effect and then calls Commit/Abort/MarkIndeterminate.
         public bool TryDequeueReady(out ulong seq, out TransactionKey key)
@@ -428,6 +461,23 @@ namespace EtgMultiplayer
         {
             if (!UpdateSlot(seq, TxnState.Indeterminate, 0u, false)) return;
             IndeterminateCount++;
+        }
+
+        // A caller which has arranged recovery by authoritative state (not
+        // replay) may retire an uncertain head. Preserve its distinct outcome
+        // in the duplicate cache; do not invent a successful commit or abort.
+        public bool RetireIndeterminateHead(ulong seq, uint resultHash)
+        {
+            Slot slot;
+            if (seq != terminalPrefix || !slots.TryGetValue(seq, out slot)
+                || slot.State != TxnState.Indeterminate) return false;
+            RememberDecision(seq, slot, resultHash);
+            slots.Remove(seq);
+            byKey.Remove(slot.Key);
+            CompactedRecords++;
+            terminalPrefix++;
+            Advance();
+            return true;
         }
 
         public bool HasIndeterminate
