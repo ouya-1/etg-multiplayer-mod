@@ -50,6 +50,11 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, HelicopterDeathLease> helicopterDeaths =
             new Dictionary<int, HelicopterDeathLease>();
         private readonly List<HelicopterDeathLease> helicopterEnded = new List<HelicopterDeathLease>();
+        private readonly List<HelicopterDeathLease> helicopterLeaseScratch = new List<HelicopterDeathLease>();
+        private readonly List<int> helicopterExpired = new List<int>();
+        private readonly List<HelicopterDeathWire.Record> helicopterSamples = new List<HelicopterDeathWire.Record>();
+        private readonly VisualWireScratch<HelicopterDeathWire.Record> helicopterBuffer =
+            new VisualWireScratch<HelicopterDeathWire.Record>(HelicopterDeathWire.MaxRecords);
         [ThreadStatic] private static HelicopterDeathCapture helicopterCaptureScope;
         private int helicopterCaptureGeneration;
         private uint helicopterSequence;
@@ -192,12 +197,13 @@ namespace EtgMultiplayer
             if (!ended) return;
             capture.Ended = true;
             helicopterCaptures.Remove(capture.Enemy);
-            FrameHelicopterDeath(capture, new HelicopterDeathWire.Record[0], true);
+            FrameHelicopterDeath(capture, helicopterBuffer.Get(0), true);
         }
 
         private HelicopterDeathWire.Record[] HelicopterDeathRecords(HelicopterDeathCapture capture)
         {
-            List<HelicopterDeathWire.Record> records = new List<HelicopterDeathWire.Record>();
+            List<HelicopterDeathWire.Record> records = helicopterSamples;
+            records.Clear();
             AIActor actor = capture.Actor;
             if (actor != null && actor.gameObject != null)
             {
@@ -223,7 +229,7 @@ namespace EtgMultiplayer
                     });
                 }
             }
-            if (records.Count + capture.Effects.Count > HelicopterDeathWire.MaxRecords) return records.ToArray();
+            if (records.Count + capture.Effects.Count > HelicopterDeathWire.MaxRecords) return helicopterBuffer.Copy(records);
             for (int index = 0; index < capture.Effects.Count; index++)
             {
                 HelicopterDeathEffect effect = capture.Effects[index];
@@ -245,7 +251,7 @@ namespace EtgMultiplayer
                 });
             }
             capture.Effects.Clear();
-            return records.ToArray();
+            return helicopterBuffer.Copy(records);
         }
 
         private static int HelicopterFrame(AIActor actor)
@@ -476,18 +482,18 @@ namespace EtgMultiplayer
         {
             if (helicopterDeaths.Count == 0) return;
             float now = Time.unscaledTime;
-            List<int> expired = null;
+            List<int> expired = helicopterExpired;
+            expired.Clear();
             foreach (KeyValuePair<int, HelicopterDeathLease> pair in helicopterDeaths)
             {
                 HelicopterDeathLease lease = pair.Value;
                 if (lease.Actor == null || lease.Actor.gameObject == null
                     || now - lease.LastFrameAt > HelicopterDeathDeadlineSeconds)
                 {
-                    if (expired == null) expired = new List<int>();
                     expired.Add(pair.Key);
                 }
             }
-            if (expired == null) return;
+            if (expired.Count == 0) return;
             for (int index = 0; index < expired.Count; index++)
             {
                 HelicopterDeathLease lease;
@@ -516,7 +522,9 @@ namespace EtgMultiplayer
             helicopterCaptureScope = null;
             helicopterCaptures.Clear();
             ++helicopterCaptureGeneration;
-            List<HelicopterDeathLease> leases = new List<HelicopterDeathLease>(helicopterDeaths.Values);
+            List<HelicopterDeathLease> leases = helicopterLeaseScratch;
+            leases.Clear();
+            leases.AddRange(helicopterDeaths.Values);
             leases.AddRange(helicopterEnded);
             for (int index = 0; index < leases.Count; index++)
             {
@@ -528,6 +536,7 @@ namespace EtgMultiplayer
             }
             helicopterDeaths.Clear();
             helicopterEnded.Clear();
+            leases.Clear();
         }
 
         private string DescribeHelicopterDeath()

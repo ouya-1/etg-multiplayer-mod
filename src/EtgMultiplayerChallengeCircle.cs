@@ -10,6 +10,8 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const float CircleBurstReplaySeconds = 0.5f;
+        private readonly VisualWireScratch<uint> circleLinkIds = new VisualWireScratch<uint>(
+            (WireProtocol.MaxInnerPayload - ChallengeCircleWire.HeaderSize) / ChallengeCircleWire.LinkRecordSize);
 
         private sealed class CircleBurstHostWave
         {
@@ -212,7 +214,7 @@ namespace EtgMultiplayer
                     Generation = wave.Group.Generation,
                     Wave = wave.Wave,
                     CatalogId = wave.CatalogId,
-                    ProjectileIds = wave.ProjectileIds.ToArray()
+                    ProjectileIds = circleLinkIds.Copy(wave.ProjectileIds)
                 };
                 wave.LinkPacket = ChallengeCircleWire.WriteLinks(ProtocolRevision, packet);
             }

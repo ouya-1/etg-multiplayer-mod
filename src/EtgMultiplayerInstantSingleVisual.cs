@@ -16,10 +16,16 @@ namespace EtgMultiplayer
             internal EtgMultiplayerPlugin Plugin;
             internal GameObject Prefab;
             internal int GunId;
+            internal readonly VisualWireScratch<InstantSingleVisualWire.Call> CallBuffer =
+                new VisualWireScratch<InstantSingleVisualWire.Call>(InstantSingleVisualWire.MaxCalls);
+            internal readonly VisualWireScratch<InstantSingleVisualWire.Pose> PoseBuffer =
+                new VisualWireScratch<InstantSingleVisualWire.Pose>(InstantSingleVisualWire.MaxPoses);
             internal readonly List<InstantSingleVisualWire.Call> Calls = new List<InstantSingleVisualWire.Call>();
             internal readonly List<KeyValuePair<GameObject, bool>> Spawned = new List<KeyValuePair<GameObject, bool>>();
         }
 
+        // Each nested Harmony scope owns its lists and buffers until its finalizer exits.
+        private readonly Stack<InstantSingleVisualCapture> instantVisualFree = new Stack<InstantSingleVisualCapture>();
         private static InstantSingleVisualCapture instantSingleVisualScope;
         private uint instantSingleVisualSequence;
         private readonly Dictionary<int, KeyValuePair<uint, uint>> instantSingleVisualSeen
@@ -60,8 +66,12 @@ namespace EtgMultiplayer
                 }
             }
             if (gunId == NoRemoteGun) return;
-            instantSingleVisualScope = new InstantSingleVisualCapture { Plugin = plugin,
-                GunId = gunId, Prefab = __instance.DamagedEnemyVFX };
+            InstantSingleVisualCapture capture = plugin.instantVisualFree.Count == 0
+                ? new InstantSingleVisualCapture() : plugin.instantVisualFree.Pop();
+            capture.Plugin = plugin;
+            capture.GunId = gunId;
+            capture.Prefab = __instance.DamagedEnemyVFX;
+            instantSingleVisualScope = capture;
         }
 
         public static IEnumerable<CodeInstruction> InstantSingleVisualTranspiler(IEnumerable<CodeInstruction> instructions)
@@ -136,9 +146,26 @@ namespace EtgMultiplayer
         {
             InstantSingleVisualCapture capture = instantSingleVisualScope;
             instantSingleVisualScope = (InstantSingleVisualCapture)__state;
-            if (capture == null || (capture.Calls.Count == 0 && capture.Spawned.Count == 0)) return;
+            if (capture == null) return;
+            try
+            {
+                if (capture.Calls.Count != 0 || capture.Spawned.Count != 0)
+                    SendInstantSingleVisual(capture);
+            }
+            finally
+            {
+                capture.Calls.Clear();
+                capture.Spawned.Clear();
+                capture.Prefab = null;
+                capture.Plugin.instantVisualFree.Push(capture);
+                capture.Plugin = null;
+            }
+        }
+
+        private static void SendInstantSingleVisual(InstantSingleVisualCapture capture)
+        {
             EtgMultiplayerPlugin plugin = capture.Plugin;
-            InstantSingleVisualWire.Pose[] poses = new InstantSingleVisualWire.Pose[capture.Spawned.Count];
+            InstantSingleVisualWire.Pose[] poses = capture.PoseBuffer.Get(capture.Spawned.Count);
             for (int index = 0; index < poses.Length; index++)
             {
                 GameObject spawned = capture.Spawned[index].Key;
@@ -153,7 +180,7 @@ namespace EtgMultiplayer
             if (++plugin.instantSingleVisualSequence == 0) ++plugin.instantSingleVisualSequence;
             byte[] packet = InstantSingleVisualWire.Build(new InstantSingleVisualWire.Frame {
                 Slot = plugin.IsClient ? plugin.mySlot : (byte)0, Sequence = plugin.instantSingleVisualSequence,
-                GunId = capture.GunId, Calls = capture.Calls.ToArray(), Poses = poses }, ProtocolRevision);
+                GunId = capture.GunId, Calls = capture.CallBuffer.Copy(capture.Calls), Poses = poses }, ProtocolRevision);
             if (plugin.IsClient) plugin.SendWorldPacket(packet, plugin.manualPeer); else plugin.BroadcastWorldPacket(packet);
         }
 

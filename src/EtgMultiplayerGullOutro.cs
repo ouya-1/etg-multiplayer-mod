@@ -40,6 +40,37 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, GullOutroReplica> gullOutroReplicas = new Dictionary<int, GullOutroReplica>();
         private readonly Dictionary<int, GullOutroPending> gullOutroPending = new Dictionary<int, GullOutroPending>();
         private readonly HashSet<int> gullOutroFinished = new HashSet<int>();
+        // Only borrowed by synchronous encoders. The packets they return own their
+        // bytes; never put these input buffers into pending or replay state.
+        private sealed class VisualWireScratch<T>
+        {
+            private readonly T[][] byCount;
+
+            internal VisualWireScratch(int maximum)
+            {
+                byCount = new T[maximum + 1][];
+            }
+
+            internal T[] Get(int count)
+            {
+                // Preserve encoder behavior for oversized inputs without caching them.
+                if (count >= byCount.Length) return new T[count];
+                return byCount[count] ?? (byCount[count] = new T[count]);
+            }
+
+            internal T[] Copy(List<T> source)
+            {
+                T[] result = Get(source.Count);
+                source.CopyTo(result);
+                return result;
+            }
+        }
+
+        private readonly VisualWireScratch<GullOutroWire.Part> gullPartBuffer =
+            new VisualWireScratch<GullOutroWire.Part>(GullOutroWire.MaxParts);
+        private readonly List<GullOutroWire.Part> gullSampleParts = new List<GullOutroWire.Part>();
+        private readonly List<byte> gullBirdKeys = new List<byte>();
+        private readonly HashSet<byte> gullUsedBirds = new HashSet<byte>();
         private readonly List<int> gullOutroIds = new List<int>();
         private uint gullOutroSequence;
         private float gullOutroAt;
@@ -183,7 +214,8 @@ namespace EtgMultiplayer
                 GullOutroSource source = gullOutroSources[id];
                 try
                 {
-                    List<GullOutroWire.Part> parts = new List<GullOutroWire.Part>();
+                    List<GullOutroWire.Part> parts = gullSampleParts;
+                    parts.Clear();
                     if (!source.lifetime.Ended && source.corpse != null && source.outro != null)
                     {
                         if (source.crows.Count != 100) throw new InvalidOperationException("Gull native crow count");
@@ -198,7 +230,7 @@ namespace EtgMultiplayer
                     if (source.lifetime.Ended) parts.Clear();
                     if (++gullOutroSequence == 0) ++gullOutroSequence;
                     byte[][] packets = GullOutroWire.Encode(new GullOutroWire.Frame { Enemy = (ushort)id,
-                        Sequence = gullOutroSequence, Parts = parts.ToArray() }, ProtocolRevision);
+                        Sequence = gullOutroSequence, Parts = gullPartBuffer.Copy(parts) }, ProtocolRevision);
                     if (packets == null) throw new InvalidOperationException("Gull native frame rejected");
                     foreach (byte[] packet in packets) BroadcastWorldPacket(packet);
                 }
@@ -235,7 +267,8 @@ namespace EtgMultiplayer
             }
             if (replica.body != null) replica.body.renderer.enabled = false;
             if (replica.shadow != null) replica.shadow.renderer.enabled = false;
-            HashSet<byte> used = new HashSet<byte>();
+            HashSet<byte> used = gullUsedBirds;
+            used.Clear();
             foreach (GullOutroWire.Part p in frame.Parts)
             {
                 ChargeTemplate template = p.Id == 0 ? replica.bodyTemplate : p.Id == 1 ? replica.shadowTemplate : replica.crow;
@@ -276,7 +309,9 @@ namespace EtgMultiplayer
                 sprite.UpdateZDepthAttached(p.Z + p.Height, p.Y, sprite.IsPerpendicular);
                 sprite.renderer.enabled = (p.Flags & 1) != 0;
             }
-            foreach (byte key in new List<byte>(replica.birds.Keys))
+            gullBirdKeys.Clear();
+            gullBirdKeys.AddRange(replica.birds.Keys);
+            foreach (byte key in gullBirdKeys)
                 if (!used.Contains(key)) { DestroyChargeSprite(replica.birds[key]); replica.birds.Remove(key); replica.meshes.Remove(key); }
             replica.sequence = frame.Sequence;
             if (!replica.audioStarted && frame.Parts.Length != 0)
