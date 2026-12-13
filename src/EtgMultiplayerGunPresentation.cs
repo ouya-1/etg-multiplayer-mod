@@ -64,13 +64,19 @@ namespace EtgMultiplayer
             return record;
         }
 
-        private void LogRemoteGunPresentation(int slot, string message)
+        private bool TakeRemoteGunPresentationLog(int slot)
         {
-            if (!verboseLogs) return;
+            if (!verboseLogs) return false;
+            float now = Time.unscaledTime;
             float last;
             if (remoteGunPresentationLogAt.TryGetValue(slot, out last)
-                && Time.unscaledTime - last < RemoteGunPresentationLogSeconds) return;
-            remoteGunPresentationLogAt[slot] = Time.unscaledTime;
+                && now - last < RemoteGunPresentationLogSeconds) return false;
+            remoteGunPresentationLogAt[slot] = now;
+            return true;
+        }
+
+        private void LogRemoteGunPresentation(int slot, string message)
+        {
             LogBoth("REMOTE-GUN-LOOP slot=" + slot + " " + message);
         }
 
@@ -96,7 +102,8 @@ namespace EtgMultiplayer
                         // A reordered footer from an older operation must not retire the current
                         // one, and its flags must not start anything either.
                         record.staleOperations++;
-                        LogRemoteGunPresentation(slot, "stale op=" + operation + " last=" + record.lastOperation);
+                        if (TakeRemoteGunPresentationLog(slot))
+                            LogRemoteGunPresentation(slot, "stale op=" + operation + " last=" + record.lastOperation);
                         return;
                     }
                     if (!record.hasOperation || operation != record.lastOperation)
@@ -123,7 +130,7 @@ namespace EtgMultiplayer
                     {
                         record.sharedVfxDeferred = true;
                         record.sharedPoolSkips++;
-                        if (verboseLogs)
+                        if (TakeRemoteGunPresentationLog(slot))
                             LogRemoteGunPresentation(slot, "vfx deferred to captured replay gun=" + peer.remoteGunId
                                 + " op=" + operation + " flags=" + flags);
                     }
@@ -133,8 +140,9 @@ namespace EtgMultiplayer
                         catch (Exception) { record.failures++; }
                         record.muzzlePool = null;
                         record.sharedPoolLateRetires++;
-                        LogRemoteGunPresentation(slot, "vfx late-retire gun=" + peer.remoteGunId
-                            + " op=" + operation + " flags=" + flags);
+                        if (TakeRemoteGunPresentationLog(slot))
+                            LogRemoteGunPresentation(slot, "vfx late-retire gun=" + peer.remoteGunId
+                                + " op=" + operation + " flags=" + flags);
                     }
                 }
                 if (operation == 0) return;
@@ -171,7 +179,8 @@ namespace EtgMultiplayer
             {
                 RemoteGunPresentation record;
                 if (remoteGunPresentations.TryGetValue(slot, out record) && record != null) record.failures++;
-                LogRemoteGunPresentation(slot, "tick failed: " + e.GetType().Name + " " + e.Message);
+                if (TakeRemoteGunPresentationLog(slot))
+                    LogRemoteGunPresentation(slot, "tick failed: " + e.GetType().Name + " " + e.Message);
             }
         }
 
@@ -187,7 +196,8 @@ namespace EtgMultiplayer
                 // A mod gun resolved from its atlas hash has no native Gun on this end: there is
                 // no module, shoot style or pool to rebuild from.  Counted, not guessed.
                 record.ineligible++;
-                LogRemoteGunPresentation(slot, "skip no-native-gun gun=" + peer.remoteGunId + " op=" + operation);
+                if (TakeRemoteGunPresentationLog(slot))
+                    LogRemoteGunPresentation(slot, "skip no-native-gun gun=" + peer.remoteGunId + " op=" + operation);
                 return;
             }
             bool hasBeamModule = false;
@@ -217,7 +227,8 @@ namespace EtgMultiplayer
                 // Non-beam guns are deliberately out of this ticket's scope: their per-shot muzzle
                 // flash is not a continuous loop the receiver has to retire.
                 record.ineligible++;
-                LogRemoteGunPresentation(slot, "skip non-beam gun=" + peer.remoteGunId + " op=" + operation);
+                if (TakeRemoteGunPresentationLog(slot))
+                    LogRemoteGunPresentation(slot, "skip non-beam gun=" + peer.remoteGunId + " op=" + operation);
                 return;
             }
             bool wantsVfx = false;
@@ -255,8 +266,9 @@ namespace EtgMultiplayer
                 if (record.muzzlePool == null)
                 {
                     record.ineligible++;
-                    LogRemoteGunPresentation(slot, "skip no-effect gun=" + peer.remoteGunId
-                        + " beam=1 continuous=" + (wantsVfx ? "1" : "0"));
+                    if (TakeRemoteGunPresentationLog(slot))
+                        LogRemoteGunPresentation(slot, "skip no-effect gun=" + peer.remoteGunId
+                            + " beam=1 continuous=" + (wantsVfx ? "1" : "0"));
                 }
                 return;
             }
@@ -265,8 +277,9 @@ namespace EtgMultiplayer
             record.operationId = operation;
             if (pool != null) record.muzzlePool = pool;
             record.starts++;
-            LogRemoteGunPresentation(slot, "start gun=" + record.gunId + " op=" + operation
-                + " vfx=" + (vfxSpawned ? "1" : "0"));
+            if (TakeRemoteGunPresentationLog(slot))
+                LogRemoteGunPresentation(slot, "start gun=" + record.gunId + " op=" + operation
+                    + " vfx=" + (vfxSpawned ? "1" : "0"));
         }
 
         private void RetireRemoteGunPresentation(int slot, string reason)
@@ -281,7 +294,8 @@ namespace EtgMultiplayer
             catch (Exception) { record.failures++; }
             record.muzzlePool = null;
             record.retirements++;
-            LogRemoteGunPresentation(slot, "retire " + reason + " gun=" + record.gunId + " op=" + record.operationId);
+            if (TakeRemoteGunPresentationLog(slot))
+                LogRemoteGunPresentation(slot, "retire " + reason + " gun=" + record.gunId + " op=" + record.operationId);
         }
 
         private void RetireAllRemoteGunPresentations(string reason)
