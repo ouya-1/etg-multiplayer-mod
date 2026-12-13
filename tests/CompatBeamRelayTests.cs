@@ -30,6 +30,9 @@ namespace UnityEngine
     public struct Vector3
     {
         public float x, y, z;
+#if R2_STRESS
+        public Vector2 XY() { return new Vector2(x, y); }
+#endif
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
         public static Vector3 zero { get { return new Vector3(0f, 0f, 0f); } }
         public static Vector3 back { get { return new Vector3(0f, 0f, -1f); } }
@@ -163,7 +166,11 @@ namespace UnityEngine
 
     public class Mesh : Object
     {
-        public void GetTriangles(List<int> values, int submesh) { values.Clear(); values.AddRange(triangles); }
+        public void GetTriangles(List<int> values, int submesh)
+        {
+            values.Clear();
+            for (int i = 0; i < triangles.Length; i++) values.Add(triangles[i]);
+        }
         public Vector3[] vertices = new Vector3[4];
         public Vector2[] uv = new Vector2[4];
         public Color32[] colors32 = new Color32[4];
@@ -248,6 +255,13 @@ namespace UnityEngine
         }
     }
 
+#if R2_STRESS
+    public static class Random
+    {
+        public static float Draw;
+        public static float Range(float min, float max) { return Draw; }
+    }
+#endif
     public static class Time
     {
         public static int frameCount = 1;
@@ -365,6 +379,10 @@ public class BeamController : Component
 }
 public class BasicBeamController : BeamController
 {
+    public enum BeamBoneType { Straight, Curved }
+    public BeamBoneType boneType;
+    public bool usesChargeDelay;
+    public BasicBeamController m_reflectedBeam;
     public void FrameUpdate() { FrameUpdateInvocations++; }
 }
 public class RaidenBeamController : BeamController { }
@@ -401,8 +419,13 @@ public class Projectile : Component
     }
     public void GetComponentsInChildren<T>(bool inactive, List<T> list) where T : class
     {
-        T[] arr = GetComponentsInChildren<T>(inactive);
-        for (int i = 0; i < arr.Length; i++) list.Add(arr[i]);
+        childScans++;
+        list.Clear();
+        if (childSprites != null)
+        {
+            for (int i = 0; i < childSprites.Length; i++) list.Add(childSprites[i] as T);
+        }
+        else if (sprite != null) list.Add(sprite as T);
     }
 }
 
@@ -437,7 +460,14 @@ public class PickupObject
     public override bool Equals(object value) { return ReferenceEquals(this, value); }
     public override int GetHashCode() { return base.GetHashCode(); }
 }
-public class PlayerItem : PickupObject { }
+public class PlayerItem : PickupObject
+{
+#if R2_STRESS
+    public PlayerController LastOwner;
+    public bool IsCurrentlyActive, IsOnCooldown;
+    public bool CanBeUsed(PlayerController p) { return p == LastOwner; }
+#endif
+}
 public class PassiveItem : PickupObject { }
 public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
 
@@ -483,6 +513,10 @@ public class GunInventory
 public class GameActor { }
 public class PlayerController : GameActor
 {
+#if R2_STRESS
+    public Vector2 CenterPosition = new Vector2(2f, 3f);
+    public bool HasActiveBonusSynergy(int synergy) { return false; }
+#endif
     public Gun CurrentGun;
     public Gun CurrentSecondaryGun;
     public GunInventory inventory = new GunInventory();
@@ -562,6 +596,10 @@ namespace EtgMultiplayer
 
         private sealed class PlayerShotOwnerLease
         {
+#if R2_STRESS
+            public uint epoch = 1;
+            public Guid session = Guid.Empty;
+#endif
             public int slot;
             public int floor;
             public uint binding;
@@ -569,6 +607,10 @@ namespace EtgMultiplayer
 
         private sealed class Peer
         {
+#if R2_STRESS
+            public PeerHandle handle;
+            public uint highestPlayerMeshId;
+#endif
             public int assignedSlot;
             public byte charIdentity;
             public bool presFlip, presGunPlayed;
@@ -778,6 +820,10 @@ namespace EtgMultiplayer
             PassiveItem extPassive;
             EtgMultiplayerPlugin mod = SetupPlugin(slots, out stockGun, out undeclaredExtGun, out declaredExtGun, out extPassive);
 
+#if R2_STRESS
+            try { return mod.RunR2Stress(); }
+            catch (Exception error) { Console.Error.WriteLine("FAIL " + error.Message); return 1; }
+#else
             int undeclaredWire = mod.pickupWireMap.ToWirePickupId(900, true);
             int declaredWire = mod.pickupWireMap.ToWirePickupId(901, true);
             int passiveWire = mod.pickupWireMap.ToWirePickupId(902, false);
@@ -1038,6 +1084,7 @@ namespace EtgMultiplayer
 
             Console.WriteLine("SUMMARY checks=" + totalChecks + " failures=" + failedChecks);
             return failedChecks == 0 ? 0 : 1;
+#endif
         }
 
 #if PR14_CANDIDATE

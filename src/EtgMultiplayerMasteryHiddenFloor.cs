@@ -664,6 +664,12 @@ namespace EtgMultiplayer
                 new Type[] { typeof(PlayerController) });
             if (supplyDropDoEffect != null)
             {
+                // DoEffect is void: skipping it alone would still spend a use and start cooldown.
+                MethodInfo use = AccessTools.Method(typeof(PlayerItem), "Use",
+                    new Type[] { typeof(PlayerController), typeof(float).MakeByRefType() });
+                if (use != null)
+                    harmony.Patch(use, prefix: new HarmonyMethod(typeof(SupplyDropAdmission), "Prefix") { priority = Priority.Last },
+                        finalizer: new HarmonyMethod(typeof(SupplyDropAdmission), "Finalizer"));
                 harmony.Patch(supplyDropDoEffect, prefix: new HarmonyMethod(hooks, "ClientSupplyDropDoEffectPrefix"));
             }
             MethodInfo spawnEmergencyCrate = AccessTools.Method(typeof(PlayerController), "SpawnEmergencyCrate",
@@ -4044,21 +4050,43 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private static class SupplyDropAdmission
+        {
+            [ThreadStatic] internal static SupplyDropItem admitted;
+
+            internal static bool Prefix(PlayerItem __instance, PlayerController __0, out SupplyDropItem __state)
+            {
+                __state = admitted;
+                admitted = null;
+                SupplyDropItem item = __instance as SupplyDropItem;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (item == null || plugin == null || !plugin.IsClient || !plugin.sessionStarted
+                    || __0 == null || !GameManager.HasInstance || __0 != GameManager.Instance.PrimaryPlayer
+                    || item.IsCurrentlyActive || item.IsOnCooldown || !item.CanBeUsed(__0)) return true;
+                if (!plugin.TryAdmitSupplyDrop(item, __0)) return false;
+                admitted = item;
+                return true;
+            }
+
+            internal static void Finalizer(SupplyDropItem __state) { admitted = __state; }
+        }
+
+        private bool TryAdmitSupplyDrop(SupplyDropItem item, PlayerController player)
+        {
+            Vector2 pos = player.CenterPosition;
+            int id = item.PickupObjectId;
+            if (id <= 0 || id > ushort.MaxValue || !IsFinite(pos.x) || !IsFinite(pos.y)) return false;
+            int packed = id | (player.HasActiveBonusSynergy(item.improvementSynergy) ? 0x10000 : 0);
+            return SendCustomEnvironmentTrapRequest(packed, pos, SupplyDropTrapAction);
+        }
+
         private static bool ClientSupplyDropDoEffectPrefix(SupplyDropItem __instance, PlayerController __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null || __0 == null)
-            {
-                return true;
-            }
-            Vector2 pos = __0.CenterPosition;
-            if (IsFinite(pos.x) && IsFinite(pos.y))
-            {
-                int itemId = __instance.PickupObjectId;
-                bool hasSynergy = __0.HasActiveBonusSynergy(__instance.improvementSynergy);
-                int packed = (itemId & 0xFFFF) | (hasSynergy ? 0x10000 : 0);
-                plugin.SendCustomEnvironmentTrapRequest(packed, pos, SupplyDropTrapAction);
-            }
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null || __0 == null
+                || !GameManager.HasInstance || __0 != GameManager.Instance.PrimaryPlayer) return true;
+            // Standalone DoEffect calls have no enclosing Use admission.
+            if (SupplyDropAdmission.admitted != __instance && !plugin.TryAdmitSupplyDrop(__instance, __0)) return true;
             AkSoundEngine.PostEvent("Play_OBJ_supplydrop_activate_01", __instance.gameObject);
             return false;
         }
@@ -7674,6 +7702,9 @@ namespace EtgMultiplayer
                 || direction == SpikedArmorIgniteTrapAction || direction == PinkGuonCharmTrapAction || direction == GrappleHitEnemyTrapAction)
                 ProjectileWire.WriteUInt32(packet, 32, unchecked((uint)sourceWire));
             DispatchEnvironmentRequest(packet, customId, txn);
+            // Dispatch may reject a terminal request before registering it or pacing it.
+            if (direction == SupplyDropTrapAction || direction == RemoteMineDetonateTrapAction)
+                return pendingEnvironmentRequests.ContainsKey(txn) || pendingEnvironmentSends.Contains(packet);
             return true;
         }
 
@@ -8452,11 +8483,14 @@ namespace EtgMultiplayer
             bool isLocal = __0 != null && __0 == primary;
             RemoteMineController mine = RemoteMineExtantEffectField != null
                 ? RemoteMineExtantEffectField.GetValue(__instance) as RemoteMineController : null;
+            if (isLocal && mine != null && __instance.PickupObjectId <= 0) return false;
             if (MasteryHiddenFloorRules.ShouldSendClientRemoteMineDetonateRequest(
                 plugin.IsClient, plugin.sessionStarted, isLocal, mine != null, __instance.PickupObjectId))
             {
                 Vector2 pos = mine.sprite != null ? mine.sprite.WorldCenter : mine.transform.position.XY();
-                plugin.SendCustomEnvironmentTrapRequest(__instance.PickupObjectId, pos, RemoteMineDetonateTrapAction);
+                // Do not fall through to the native detonation on refusal: leave the mine armed for retry.
+                if (!plugin.SendCustomEnvironmentTrapRequest(__instance.PickupObjectId, pos, RemoteMineDetonateTrapAction))
+                    return false;
                 UnityEngine.Object.Destroy(mine.gameObject);
                 RemoteMineExtantEffectField.SetValue(__instance, null);
             }
@@ -8712,8 +8746,8 @@ namespace EtgMultiplayer
                 IntVector2 targetCenter = ((Vector2)remote.netPos).ToIntVector2(VectorConversions.Floor);
                 FloodFillUtility.PreprocessContiguousCells(room, targetCenter);
                 int spawnedCount = 0;
-                int numToSpawn = Mathf.FloorToInt(UnityEngine.Random.Range(2f, prefab.MaxEnemiesToSpawn));
-                for (int i = 0; i < numToSpawn; i++)
+                float draw = UnityEngine.Random.Range(2f, prefab.MaxEnemiesToSpawn);
+                for (int i = 0; i < draw; i++)
                 {
                     string guid = prefab.DevilEnemyGuid;
                     if (prefab.AdditionalEnemyGuids != null && prefab.AdditionalEnemyGuids.Length > 0)
@@ -8989,7 +9023,7 @@ namespace EtgMultiplayer
                                 toCenter = new Vector2(UnityEngine.Random.value - 0.5f, UnityEngine.Random.value - 0.5f);
                             vel = toCenter.normalized * 3f;
                         }
-                        if (sqrDist < 0.75f)
+                        if (sqrDist < 2f)
                         {
                             projectile.DieInAir();
                             continue;
