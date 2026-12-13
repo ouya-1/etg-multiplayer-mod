@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Net;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Text;
 using Dungeonator;
 using HarmonyLib;
@@ -201,6 +202,113 @@ namespace EtgMultiplayer
             { __state = EnterNativeCombatOwner(__instance.CurrentOwner, false); }
 
             private static void Finalizer(NativeCombatOwner __state) { nativeCombatOwner = __state; }
+        }
+
+        // 539: the true branch Instantiates directly (no bank or SpawnManager) and
+        // only then assigns the dead actor's sprite. Observe exactly that instance,
+        // never an arbitrary ownerless projectile found by a scene scan.
+        private static class CorpseConversion
+        {
+            internal static bool Prefix(KilledEnemiesBecomeProjectileModifier __instance,
+                SpeculativeRigidbody __1, bool __2)
+            {
+                return !__2 || !__instance.CompletelyBecomeProjectile || __1 == null || __1.sprite == null
+                    || Instance == null || !Instance.sessionStarted || !Instance.IsClient;
+            }
+
+            internal static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+            {
+                FieldInfo rotate = AccessTools.Field(typeof(Projectile), "shouldRotate");
+                foreach (CodeInstruction instruction in instructions)
+                {
+                    // Native stack: [converted projectile, true], after SetSprite.
+                    if (instruction.opcode == OpCodes.Stfld && rotate.Equals(instruction.operand))
+                    {
+                        instruction.opcode = OpCodes.Ldarg_2;
+                        instruction.operand = null;
+                        yield return instruction;
+                        yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(CorpseConversion), "Finish"));
+                    }
+                    else yield return instruction;
+                }
+            }
+
+            internal static void Finish(Projectile shot, bool rotate, SpeculativeRigidbody victim)
+            {
+                shot.shouldRotate = rotate;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin != null && plugin.hosting && !plugin.IsClient && plugin.sessionStarted)
+                    plugin.CaptureCorpseProjectile(shot, victim);
+            }
+        }
+
+        private static KilledEnemiesBecomeProjectileModifier FullStarModifier()
+        {
+            Gun gun = PickupObjectDatabase.GetById(PunchoutGunId) as Gun;
+            PunchoutGunController controller = gun != null ? gun.GetComponent<PunchoutGunController>() : null;
+            Projectile full = controller != null ? controller.OverrideProjectile : null;
+            KilledEnemiesBecomeProjectileModifier modifier = full != null
+                ? full.GetComponent<KilledEnemiesBecomeProjectileModifier>() : null;
+            return modifier != null && modifier.CompletelyBecomeProjectile && modifier.BaseProjectile != null
+                ? modifier : null;
+        }
+
+        // A remote hit arrives as damage, not as a simulating source projectile.
+        // Only relay an installed native conversion callback on the exact victim.
+        private static class CorpseHit
+        {
+            [ThreadStatic] private static HealthHaver target;
+
+            internal static void Prefix(Projectile __instance, SpeculativeRigidbody __0, out HealthHaver __state)
+            {
+                __state = target;
+                target = null;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null
+                    || __0 == null || __0.aiActor == null || __0.sprite == null || __instance.OnHitEnemy == null
+                    || plugin.LocalCombatOwnerSlot(__instance.Owner) != 0 || plugin.PlayerShotTrackedByWorld(__instance)) return;
+                KilledEnemiesBecomeProjectileModifier modifier = __instance.GetComponent<KilledEnemiesBecomeProjectileModifier>();
+                if (modifier == null || !modifier.CompletelyBecomeProjectile || modifier.BaseProjectile == null) return;
+                foreach (Delegate callback in __instance.OnHitEnemy.GetInvocationList())
+                    if (callback.Target == (object)modifier && callback.Method.Name == "HandleHitEnemy")
+                    { target = __0.healthHaver; break; }
+            }
+
+            internal static bool Matches(HealthHaver health) { return target != null && target == health; }
+            internal static void Finalizer(HealthHaver __state) { target = __state; }
+        }
+
+        // Mirror just the true native branch for an accepted remote lethal hit.
+        // No client-supplied prefab, sprite, damage or owner for the second shot.
+        private void ConvertRemoteCorpse(HealthHaver health, float before, Vector2 direction)
+        {
+            if (!hosting || IsClient || !sessionStarted || before <= 0f || health == null || !health.IsDead
+                || health.IsBoss || health.aiActor == null || !health.aiActor.IsNormalEnemy) return;
+            AIActor actor = health.aiActor;
+            SpeculativeRigidbody victim = actor.specRigidbody;
+            if (victim == null || victim.sprite == null) return;
+            tk2dSpriteCollectionData collection = victim.sprite.Collection;
+            int spriteId = victim.sprite.spriteId;
+            if (spriteId < 0 || spriteId > ushort.MaxValue || !HasValidCorpseSpriteFrame(collection, spriteId)) return;
+            KilledEnemiesBecomeProjectileModifier modifier = FullStarModifier();
+            if (modifier == null || modifier.BaseProjectile == null) return;
+            try
+            {
+                ExplodeOnDeath explode = actor.GetComponent<ExplodeOnDeath>();
+                if (explode != null) UnityEngine.Object.Destroy(explode);
+                victim.enabled = false;
+                actor.EraseFromExistence();
+                GameObject go = UnityEngine.Object.Instantiate(modifier.BaseProjectile.gameObject,
+                    actor.transform.position, Quaternion.Euler(0f, 0f, direction.ToAngle()));
+                Projectile shot = go != null ? go.GetComponent<Projectile>() : null;
+                if (shot == null || shot.sprite == null) return;
+                shot.sprite.SetSprite(collection, spriteId);
+                CorpseConversion.Finish(shot, true, victim);
+            }
+            catch (Exception ex)
+            {
+                LogBoth("ConvertRemoteCorpse failed: " + ex.Message);
+            }
         }
 
         private static class PinballCombatOwnerPatch
@@ -451,6 +559,7 @@ namespace EtgMultiplayer
             public FreezeHitAction[] freezeActions;
             public int damageTypes;
             public bool glitter;
+            public bool corpse;
             public DamageCategory category;
             public PeerHandle source;
             public Peer connection;
@@ -606,6 +715,7 @@ namespace EtgMultiplayer
         // Freeze and Devolver replace the kind. Both copy the +28 effect word.
         // Native CoreDamageTypes uses bits 0..7. Never pass the wire bit to Unity.
         private const int EnemyHitGlitter = 0x40000000;
+        private const int EnemyHitCorpse = 0x20000000;
 
         private static uint EncodeEnemyHitEffects(CoreDamageTypes types, bool glitter)
         {
@@ -616,9 +726,9 @@ namespace EtgMultiplayer
             out int damageTypes, out bool glitter)
         {
             int effects = BitConverter.ToInt32(packet, 28);
-            damageTypes = effects & ~EnemyHitGlitter;
+            damageTypes = effects & ~(EnemyHitGlitter | EnemyHitCorpse);
             glitter = (effects & EnemyHitGlitter) != 0;
-            if (!glitter) return true;
+            if (!glitter && (effects & EnemyHitCorpse) == 0) return true;
             int kind = packet[6] & 0xFC;
             return assignedSlot > 0 && packet[5] == assignedSlot && damage > 0f
                 && (packet[7] == (byte)DamageCategory.Normal || packet[7] == (byte)DamageCategory.BlackBullet)
@@ -641,6 +751,12 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkDamagePostfix")));
             LogBoth("HealthHaver damage authority hooks applied.");
             InstallPunchoutStarHooks(harmony);
+            harmony.Patch(AccessTools.Method(typeof(KilledEnemiesBecomeProjectileModifier), "HandleHitEnemy"),
+                prefix: new HarmonyMethod(typeof(CorpseConversion), "Prefix"),
+                transpiler: new HarmonyMethod(typeof(CorpseConversion), "Transpiler"));
+            harmony.Patch(AccessTools.Method(typeof(Projectile), "HandleDamage"),
+                prefix: new HarmonyMethod(typeof(CorpseHit), "Prefix"),
+                finalizer: new HarmonyMethod(typeof(CorpseHit), "Finalizer"));
             harmony.Patch(AccessTools.Method(typeof(Projectile), "HandleDamage"),
                 prefix: new HarmonyMethod(typeof(GlitterProjectileHit), "Prefix"),
                 finalizer: new HarmonyMethod(typeof(GlitterProjectileHit), "Finalizer"));
@@ -885,6 +1001,9 @@ namespace EtgMultiplayer
             WriteCombatSingle(packet, 16, damage);
             WriteCombatSingle(packet, 20, direction.x);
             WriteCombatSingle(packet, 24, direction.y);
+            damageTypes = (CoreDamageTypes)((int)damageTypes & ~EnemyHitCorpse);
+            if (nativePlayerDamageFlags == 0 && enemy.actor != null && CorpseHit.Matches(enemy.actor.healthHaver))
+                damageTypes = (CoreDamageTypes)((int)damageTypes | EnemyHitCorpse);
             WriteCombatUInt32(packet, 28, EncodeEnemyHitEffects(damageTypes, glitter));
             if (carriesForce) WriteCombatSingle(packet, 32, swordForce);
             PendingEnemyHit pending = new PendingEnemyHit();
@@ -1163,6 +1282,7 @@ namespace EtgMultiplayer
             int damageTypes;
             bool glitter;
             if (!TryReadEnemyHitEffects(packet, connection.assignedSlot, damage, out damageTypes, out glitter)) return;
+            bool corpse = (BitConverter.ToInt32(packet, 28) & EnemyHitCorpse) != 0;
             HitHistory history;
             if (!hitHistories.TryGetValue(connection, out history))
             {
@@ -1239,6 +1359,7 @@ namespace EtgMultiplayer
                     deferred.freezeActions = freezeActions;
                     deferred.damageTypes = damageTypes;
                     deferred.glitter = glitter;
+                    deferred.corpse = corpse;
                     deferred.category = category;
                     deferred.source = source;
                     deferred.connection = connection;
@@ -1283,6 +1404,7 @@ namespace EtgMultiplayer
                 postHitHealth = remaining;
                 applied = Mathf.Max(0f, before - remaining);
                 if (applied > 0f) enemyHitsApplied++;
+                if (corpse && applied > 0f) ConvertRemoteCorpse(health, before, direction);
                 ApplyRemoteDevolver(enemy.actor, devolverTargets, connection.assignedSlot);
                 if (!nativePlayerExplosion || !enemy.actor.IsGone)
                     ApplyRemoteFreezeHits(enemy.actor, freezeActions, connection.assignedSlot);
@@ -1422,6 +1544,7 @@ namespace EtgMultiplayer
                     remaining = health.GetCurrentHealth();
                     applied = Mathf.Max(0f, before - remaining);
                     if (applied > 0f) enemyHitsApplied++;
+                    if (hit.corpse && applied > 0f) ConvertRemoteCorpse(health, before, hit.direction);
                     ApplyRemoteDevolver(enemy.actor, hit.devolverTargets,
                         hit.connection != null ? hit.connection.assignedSlot : -1);
                     if (!nativePlayerExplosion || !enemy.actor.IsGone)

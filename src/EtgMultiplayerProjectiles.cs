@@ -45,7 +45,7 @@ namespace EtgMultiplayer
         //     客户端解析时**先走敌人那条路、失败才走陷阱索引**，所以真有敌人拿到 65535 也不会被误判；
         //   * `template`/`module`/`variant` 三个位段拼成 **32 位内容指纹**，指代"哪一颗 prefab"
         //     （两端从同一份 prefab 资源算哈希 ⇒ 同值；不占用新的包体字节，也不动 `Revision`）。
-        private const int TrapOwnerFamily = 0xFFFF;
+        private const int TrapOwnerFamily = 0xFFFF, CorpseProjectileKind = 5;
         // 客户端解析陷阱弹丸的内容指纹索引（本场景里 `aiActor == null && gameActor == null` 的 bank）。
         private const int TrapBulletTemplateCapacity = 64;
         private const float TrapBulletIndexCooldownSeconds = 1f;
@@ -1213,6 +1213,79 @@ namespace EtgMultiplayer
             projectileShooterHooks[shooter] = observer;
         }
 
+        // Kind 5 has no native owner. The owner field is only a victim resource
+        // hint; the descriptor carries the actual atlas fingerprint, not gun 539.
+        private static uint CorpseCollectionKey(tk2dSpriteCollectionData collection)
+        {
+            if (collection == null) return 0;
+            string key = collection.spriteCollectionGUID;
+            if (string.IsNullOrEmpty(key)) key = collection.spriteCollectionName;
+            if (string.IsNullOrEmpty(key)) key = collection.name;
+            if (string.IsNullOrEmpty(key)) return 0;
+            unchecked
+            {
+                uint hash = 2166136261u;
+                for (int i = 0; i < key.Length; i++) hash = (hash ^ key[i]) * 16777619u;
+                return hash == 0 ? 1u : hash;
+            }
+        }
+
+        private void CaptureCorpseProjectile(Projectile shot, SpeculativeRigidbody victim)
+        {
+            if (shot == null || shot.Owner != null || shot.Shooter != null || shot.sprite == null
+                || shot.sprite.spriteId < 0 || shot.sprite.spriteId > ushort.MaxValue) return;
+            uint key = CorpseCollectionKey(shot.sprite.Collection);
+            if (key == 0) return;
+            int hint;
+            if (victim == null || victim.aiActor == null || !TryFindEnemyActor(victim.aiActor, out hint))
+                hint = TrapOwnerFamily;
+            RegisterHostProjectile(shot, hint, CorpseProjectileKind,
+                (ushort)key, (byte)(key >> 16), (byte)(key >> 24));
+        }
+
+        private static bool HasValidCorpseSpriteFrame(tk2dSpriteCollectionData atlas, int id)
+        {
+            if (atlas == null || id < 0) return false;
+            tk2dSpriteCollectionData inst = atlas.inst;
+            if (inst == null || inst.spriteDefinitions == null || id >= inst.spriteDefinitions.Length) return false;
+            tk2dSpriteDefinition def = inst.spriteDefinitions[id];
+            // tk2dSpriteDefinition.Valid reads name.Length without a null check.
+            return def != null && !string.IsNullOrEmpty(def.name) && def.Valid;
+        }
+
+        private static bool MatchesCorpseSprite(tk2dSpriteCollectionData atlas, uint key, ushort id)
+        {
+            if (atlas == null || key == 0 || CorpseCollectionKey(atlas) != key) return false;
+            return HasValidCorpseSpriteFrame(atlas, id);
+        }
+
+        private readonly Dictionary<uint, tk2dSpriteCollectionData> corpseCollections =
+            new Dictionary<uint, tk2dSpriteCollectionData>();
+        private float nextCorpseCollectionScan;
+
+        private tk2dSpriteCollectionData ResolveCorpseCollection(NetworkProjectile state, EnemyState hint)
+        {
+            uint key = TrapBulletHash(state);
+            tk2dSpriteCollectionData atlas;
+            if (corpseCollections.TryGetValue(key, out atlas) && MatchesCorpseSprite(atlas, key, state.spriteId)) return atlas;
+            AIActor actor = hint != null ? hint.actor : null;
+            if (actor == null && !IsTrapOwner(state.owner)) actor = ResolveEnemyTemplate(state.owner);
+            if (actor != null && actor.sprite != null && MatchesCorpseSprite(actor.sprite.Collection, key, state.spriteId))
+                return actor.sprite.Collection;
+            // A death frame may use a different atlas than the default actor.
+            // Throttle the fallback across pending retries, not once per projectile.
+            if (Time.unscaledTime < nextCorpseCollectionScan) return null;
+            nextCorpseCollectionScan = Time.unscaledTime + 0.25f;
+            foreach (tk2dSpriteCollectionData candidate in Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>())
+            {
+                if (candidate == null || candidate.spriteDefinitions == null) continue;
+                uint hash = CorpseCollectionKey(candidate);
+                if (hash != 0) corpseCollections[hash] = candidate;
+            }
+            return corpseCollections.TryGetValue(key, out atlas) && MatchesCorpseSprite(atlas, key, state.spriteId)
+                ? atlas : null;
+        }
+
         private void CaptureEnemyProjectile(Projectile projectile)
         {
             if (projectile == null || hostProjectileIds.ContainsKey(projectile) || remoteProjectileIds.ContainsKey(projectile)
@@ -1986,6 +2059,10 @@ namespace EtgMultiplayer
                     bool templateResolved = ResolveProjectilePrefab(state, owner) != null;
                     if (!templateResolved && owner != null && owner.actor != null)
                         templateResolved = ResolveProjectilePrefab(state, null) != null;
+                    // The prefab alone cannot spawn a corpse. Keep missing frames on
+                    // the same first-sighting deadline and capacity as missing prefabs.
+                    if (templateResolved && state.kind == CorpseProjectileKind)
+                        templateResolved = ResolveCorpseCollection(state, owner) != null;
                     PendingProjectilePolicy.Decision decision = PendingProjectilePolicy.Decide(templateResolved,
                         Time.unscaledTime - state.receivedAt, nonGroupPending);
                     if (decision == PendingProjectilePolicy.Decision.DropTemplateMissing)
@@ -2326,7 +2403,9 @@ namespace EtgMultiplayer
                 Vector2 scale = new Vector2(BitConverter.ToSingle(packet, offset + 40),
                     BitConverter.ToSingle(packet, offset + 44));
                 float stoppingTrailLifetime = BitConverter.ToSingle(packet, offset + 48);
-                if (id == 0 || (kind > 3 && !(IsTrapOwner(owner) && kind == RoomChallengeProjectileKind))
+                if (id == 0 || (kind > 3 && !(IsTrapOwner(owner) && kind == RoomChallengeProjectileKind)
+                        && kind != CorpseProjectileKind)
+                    || (kind == CorpseProjectileKind && template == 0 && module == 0 && variant == 0)
                     || damage < 0f
                     || !IsFinite(position.x) || !IsFinite(position.y) || !IsFinite(velocity.x)
                     || !IsFinite(velocity.y) || !IsFinite(damage) || !IsFinite(scale.x)
@@ -2342,6 +2421,9 @@ namespace EtgMultiplayer
                     || pendingProjectiles.TryGetValue(id, out previous)
                     || preparedProjectiles.TryGetValue(id, out previous);
                 if (existed && !IsProjectileSampleNewer(sequence, previous.sequence)) continue;
+                if (existed && (previous.kind == CorpseProjectileKind || kind == CorpseProjectileKind)
+                    && (previous.kind != kind || previous.template != template || previous.module != module
+                        || previous.variant != variant || previous.owner != owner)) continue;
                 NetworkProjectile state = existed ? previous : (IsClient ? RentClientNetworkProjectile() : new NetworkProjectile());
                 if (!existed)
                 {
@@ -2478,7 +2560,8 @@ namespace EtgMultiplayer
 
         private bool ResolveResourceKey(NetworkProjectile state, out ProjectileResourceKey key)
         {
-            if (IsTrapOwner(state.owner) && (state.kind == RoomChallengeProjectileKind || state.kind == ForgeHammerProjectileKind))
+            if (state.kind == CorpseProjectileKind
+                || (IsTrapOwner(state.owner) && (state.kind == RoomChallengeProjectileKind || state.kind == ForgeHammerProjectileKind)))
             { key = default(ProjectileResourceKey); return false; }
             string guid = null;
             if (state.kind == 0) guid = ResourceGuidFor(state.owner);
@@ -2511,6 +2594,11 @@ namespace EtgMultiplayer
 
         private Projectile ResolveProjectilePrefab(NetworkProjectile state, EnemyState owner)
         {
+            if (state.kind == CorpseProjectileKind)
+            {
+                KilledEnemiesBecomeProjectileModifier modifier = FullStarModifier();
+                return modifier != null ? modifier.BaseProjectile : null;
+            }
             if (IsTrapOwner(state.owner) && state.kind == RoomChallengeProjectileKind)
                 return ResolveRoomChallengeProjectile(state);
             if (IsTrapOwner(state.owner) && state.kind == ForgeHammerProjectileKind)
@@ -2657,6 +2745,19 @@ namespace EtgMultiplayer
             // can name a template.
             EnemyState owner;
             bool liveOwner = enemyStates.TryGetValue(state.owner, out owner) && owner.actor != null;
+            bool corpse = state.kind == CorpseProjectileKind;
+            tk2dSpriteCollectionData corpseAtlas = null;
+            if (corpse)
+            {
+                liveOwner = false;
+                corpseAtlas = ResolveCorpseCollection(state, owner);
+                if (corpseAtlas == null)
+                {
+                    if (!IsTrapOwner(state.owner) && ResourceGuidFor(state.owner) == null) missingEnemyIds.Add(state.owner);
+                    if (staged) ReleaseBirthGroupMember(state, true);
+                    return false;
+                }
+            }
             Projectile prefab = null;
             bool fromTerminalCache = false;
             if (liveOwner) prefab = ResolveProjectilePrefab(state, owner);
@@ -2727,7 +2828,7 @@ namespace EtgMultiplayer
                 // `AIBulletBank`: raw Instantiate + a manual `OnSpawned` after the owner is
                 // set (decompiled/AIBulletBank.cs:327-333,341-352).  Replicas follow the
                 // same contract; plain Projectile keeps the #25 pool borrow unchanged.
-                bool deferredReplicaInit = PrefabNeedsDeferredReplicaInit(prefab);
+                bool deferredReplicaInit = corpse || PrefabNeedsDeferredReplicaInit(prefab);
                 spawningRemoteProjectileReplica++;
                 try
                 {
@@ -2779,7 +2880,7 @@ namespace EtgMultiplayer
                     remoteProjectileIds[projectile] = state.id;
                     RememberClientReflectionProjection(projectile, state.id);
                 }
-                if (IsTrapOwner(state.owner) && state.kind != RoomChallengeProjectileKind && state.kind != ForgeHammerProjectileKind)
+                if (!corpse && IsTrapOwner(state.owner) && state.kind != RoomChallengeProjectileKind && state.kind != ForgeHammerProjectileKind)
                 {
                     // 陷阱家族复制体都计入 materialize 计数（[env-vis trap] 的 hostShots/replicaTotal
                     // 关系式保持成立）；但只有 bank 类（炮塔/LotJ/四柱）才更新炮塔 authority 窗口：
@@ -2817,7 +2918,12 @@ namespace EtgMultiplayer
                 projectile.baseData.range = 10000f;
                 projectile.baseData.speed = nativeVelocity.magnitude;
                 projectile.collidesWithPlayer = (state.flags & 2) != 0;
-                ApplyBelloProjectileOwner(state);
+                if (corpse)
+                {
+                    projectile.sprite.SetSprite(corpseAtlas, state.spriteId);
+                    projectile.shouldRotate = true;
+                }
+                else ApplyBelloProjectileOwner(state);
                 projectile.collidesWithEnemies = false;
                 projectile.collidesWithProjectiles = false;
                 WatchProjectile(projectile);
@@ -3133,18 +3239,33 @@ namespace EtgMultiplayer
 
         private static void AcceptLoopSnapshot(NetworkProjectile state, ushort spriteId)
         {
+            var p = state.projectile;
+            // Pending records need the requested frame for atlas resolution. For
+            // live replicas validate before changing either the anchor or tk2d.
+            if (state.kind == CorpseProjectileKind && p != null
+                && (p.sprite == null || !MatchesCorpseSprite(p.sprite.Collection, TrapBulletHash(state), spriteId))) return;
             state.loopAnimElapsed = 0f;
             if (state.spriteId != spriteId) state.clientLoopClip = null;
             state.spriteId = spriteId;
-            var p = state.projectile;
-            if (p != null && p.sprite != null && p.sprite.Collection != null &&
-                p.sprite.Collection.spriteDefinitions != null && spriteId < p.sprite.Collection.spriteDefinitions.Length)
-                p.sprite.spriteId = spriteId;
+            if (p != null && p.sprite != null && p.sprite.Collection != null)
+            {
+                if (state.kind == CorpseProjectileKind)
+                    p.sprite.spriteId = spriteId;
+                else if (p.sprite.Collection.spriteDefinitions != null && spriteId < p.sprite.Collection.spriteDefinitions.Length)
+                    p.sprite.spriteId = spriteId;
+            }
         }
 
         private static void ApplyLoopSprite(NetworkProjectile state, float dt)
         {
             var p = state.projectile;
+            if (state.kind == CorpseProjectileKind)
+            {
+                if (p != null && p.sprite != null && p.sprite.spriteId != state.spriteId
+                    && MatchesCorpseSprite(p.sprite.Collection, TrapBulletHash(state), state.spriteId))
+                    p.sprite.spriteId = state.spriteId;
+                return;
+            }
             int anchor;
             var clip = FindLoop(p, state.spriteId, false, out anchor);
             int id = state.spriteId;
@@ -3520,6 +3641,8 @@ namespace EtgMultiplayer
 
         private void ClearProjectileState()
         {
+            corpseCollections.Clear();
+            nextCorpseCollectionScan = 0f;
             ClearProjectileDestroyAudio();
             ClearRemoteProjectilePresentation();
             ClearMineFlayerTrailCaptures();
