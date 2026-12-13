@@ -112,6 +112,8 @@ $fixture += @'
                 || !Range(p,e.InnerOffset,e.InnerLength,out valid) || !valid) return;
             DispatchWorldEnvelope(p,from,e,null,0);
         }
+        private void ClearGoopState() {}
+        private void ResetGoopWireSession() {}
         private enum SendResult { Sent }
         private EtgMultiplayerPlugin sink;
         private bool countRetries;
