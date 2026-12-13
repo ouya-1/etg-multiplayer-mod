@@ -25,8 +25,6 @@ foreach ($name in $names) {
     } else { Join-Path $root "src/$name" }
     $sources += "namespace Candidate2096 {`n$([IO.File]::ReadAllText($path))`n}"
 }
-$slice = Join-Path $root 'src/EtgMultiplayerPacketSlice.cs'
-$sources += "namespace Candidate2096 {`n$([IO.File]::ReadAllText($slice))`n}"
 Add-Type -TypeDefinition ($sources -join "`n") -CompilerOptions '/optimize+'
 "COLD_WIRE_RUNTIME=$([Environment]::Version) BASELINE=$baseline CHALLENGE_OVERRIDE=$([bool]$ChallengeSource)"
 [ColdWire2096Tests]::Run([bool]$ChallengeSource)
