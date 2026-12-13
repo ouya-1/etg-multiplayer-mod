@@ -574,6 +574,7 @@ namespace EtgMultiplayer
         private uint currentEnvelopeBinding = 1;
         private bool sessionStarted = true;
         private bool perfP2Patched;
+        private bool verboseLogs;
         private long PerfP2MeshForgets;
         private BepInEx.Configuration.ConfigEntry<bool> cfgShadowPlayerGuns =
             new BepInEx.Configuration.ConfigEntry<bool> { Value = true };
