@@ -9,8 +9,11 @@ function Section($src,$start,$end) {
 $constants = ([regex]::Matches($e+"\n"+$p,'(?:internal|private) const (?:float|int) (?:HostProjectile(?:DriftUnits|KeepaliveSeconds|Density\w+Threshold|\w+Interval)|PlayerShotModelVelocity(?:Absolute|Fraction)) = [^;]+;').Value -join "`n")
 $enemy=Section $e 'internal static float HostProjectileMinCorrectionInterval' 'private static void MarkHostProjectileSent'
 $player=Section $p 'private enum PlayerShotSendDecision' 'private static int PlayerShotModelColorKey'
+$loopCache=Section $e 'private sealed class LoopFrames' 'private static bool EqualLoopCollider'
+$loop=Section $e 'private static bool LoopSpriteDirty(' 'private static void AcceptLoopSnapshot('
 $code=@"
 using System;
+using System.Collections.Generic;
 using Vector2 = System.Numerics.Vector2;
 public static class ReasonTest {
 $constants
@@ -25,7 +28,14 @@ class NetworkProjectile {
  public float hostAnchorTime,hostLastReadTime,hostKeepaliveAt,hostResumeAt,angle,hostAnchorAngle,stoppingTrailLifetime,hostAnchorStoppingTrail;
  public uint id; public int hostSendCount; public bool hostConfirmSend,hostPaused,isTier0Reflectable;
  public byte flags,hostAnchorFlags; public ushort spriteId,hostAnchorSpriteId;
+ public tk2dSpriteAnimationClip hostLoopAnchor;
 }
+// The paired fixtures have no animator. Use the production dirty check with no clip.
+class tk2dSpriteAnimationClip {}
+class tk2dSpriteCollectionData {}
+static tk2dSpriteAnimationClip HostLoop(NetworkProjectile state){return null;}
+$loopCache
+$loop
 $($enemy.Replace('.sqrMagnitude','.LengthSquared()'))
 $player
 // Frozen pre-instrumentation methods.
