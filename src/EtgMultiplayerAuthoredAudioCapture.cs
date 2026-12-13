@@ -842,25 +842,36 @@ namespace EtgMultiplayer
             AIActor actor = AuthoredAudioSourceActor(source, site, out sourceParent, out childSlot);
             if (actor == null || actor.CompanionOwner != null) return default(AuthoredAudioEnemyOwner);
             AuthoredAudioEnemyOwner owner = default(AuthoredAudioEnemyOwner);
-            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+            EnemyState state;
+            if (TryGetUniqueAudioEnemy(actor, out state))
             {
-                EnemyState state = pair.Value;
-                if (!object.ReferenceEquals(state.actor, actor) || state.floor != hostFloorCounter) continue;
-                // A duplicate roster association is ambiguous, not permission to choose one.
-                if (owner.state != null || pair.Key < 0 || pair.Key > ushort.MaxValue
-                    || string.IsNullOrEmpty(state.guid)) return default(AuthoredAudioEnemyOwner);
-                owner.id = pair.Key;
-                owner.floor = state.floor;
-                owner.guid = state.guid;
-                owner.actor = actor;
-                owner.state = state;
-                owner.lease = state.authoredAudioLease;
-                owner.source = source;
-                owner.site = site;
-                owner.sourceParent = sourceParent;
-                owner.childSlot = childSlot;
-                owner.rosterCount = enemyStates.Count;
+                if (state.floor != hostFloorCounter || string.IsNullOrEmpty(state.guid)) return owner;
+                owner.id = state.wireId;
             }
+            else
+            {
+                state = null;
+                foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+                {
+                    EnemyState candidate = pair.Value;
+                    if (!object.ReferenceEquals(candidate.actor, actor) || candidate.floor != hostFloorCounter) continue;
+                    if (state != null || pair.Key < 0 || pair.Key > ushort.MaxValue
+                        || string.IsNullOrEmpty(candidate.guid)) return default(AuthoredAudioEnemyOwner);
+                    owner.id = pair.Key;
+                    state = candidate;
+                }
+                if (state == null) return owner;
+            }
+            owner.floor = state.floor;
+            owner.guid = state.guid;
+            owner.actor = actor;
+            owner.state = state;
+            owner.lease = state.authoredAudioLease;
+            owner.source = source;
+            owner.site = site;
+            owner.sourceParent = sourceParent;
+            owner.childSlot = childSlot;
+            owner.rosterCount = enemyStates.Count;
             return owner;
         }
 
@@ -885,9 +896,27 @@ namespace EtgMultiplayer
                 && object.ReferenceEquals(owner.sourceParent, sourceParent) && childSlot == owner.childSlot;
         }
 
+        // Bind/Rebind/Remove/Clear maintain at most one index entry per roster state.
+        // Equal sizes therefore imply unique actors. A duplicate, missing or destroyed
+        // actor can leave a gap: never trust a last-writer-wins hit in that case.
+        private bool TryGetUniqueAudioEnemy(AIActor actor, out EnemyState state)
+        {
+            state = null;
+            EnemyState current;
+            return enemyStatesByActor.Count == enemyStates.Count
+                && TryGetEnemyStateByActor(actor, out state) && state != null
+                && object.ReferenceEquals(state.actor, actor)
+                && enemyStates.TryGetValue(state.wireId, out current)
+                && object.ReferenceEquals(current, state);
+        }
+
         private bool AuthoredAudioEnemyOwnerConflictedDuringPost(AuthoredAudioEnemyOwner owner)
         {
-            if (enemyStates.Count == owner.rosterCount) return false;
+            EnemyState indexed;
+            if (TryGetUniqueAudioEnemy(owner.actor, out indexed))
+                return indexed.wireId != owner.id && indexed.floor == owner.floor;
+            if (enemyStates.Count == owner.rosterCount && enemyStatesByActor.Count == enemyStates.Count)
+                return false;
             foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
                 if (pair.Key != owner.id && pair.Value.floor == owner.floor
                     && object.ReferenceEquals(pair.Value.actor, owner.actor)) return true;
@@ -897,6 +926,12 @@ namespace EtgMultiplayer
         private void RenewAuthoredAudioEnemyLease(AIActor actor)
         {
             if (actor == null) return;
+            EnemyState indexed;
+            if (TryGetUniqueAudioEnemy(actor, out indexed))
+            {
+                indexed.authoredAudioLease = new object();
+                return;
+            }
             foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
                 if (object.ReferenceEquals(pair.Value.actor, actor))
                     pair.Value.authoredAudioLease = new object();
