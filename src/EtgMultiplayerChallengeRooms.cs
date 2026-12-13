@@ -498,7 +498,21 @@ namespace EtgMultiplayer
 
         private void TickNetworkChallengeRooms(float dt)
         {
-            if (!sessionStarted) return;
+            GameManager manager = sessionStarted && GameManager.HasInstance ? GameManager.Instance : null;
+            if (!sessionStarted || manager == null || manager.IsLoadingLevel || manager.IsFoyer)
+            {
+                challengeSnapshotDungeon = null;
+                challengeSnapshotWasActive = false;
+                return;
+            }
+            Dungeon currentDungeon = manager.Dungeon != null ? manager.Dungeon : null;
+            if (!object.ReferenceEquals(challengeSnapshotDungeon, null)
+                && (challengeSnapshotDungeon == null || !object.ReferenceEquals(challengeSnapshotDungeon, currentDungeon)))
+            {
+                challengeSnapshotDungeon = currentDungeon;
+                challengeSnapshotWasActive = false;
+                challengeSnapshotTimer = 0f;
+            }
             int mode = CaptureRecoveryChallengeMode();
             if (mode == (int)ChallengeModeType.None && challengeRoomGroups.Count == 0
                 && (IsClient ? localNpcGunslingTarget == null : !challengeSnapshotWasActive)) return;
@@ -683,6 +697,13 @@ namespace EtgMultiplayer
             challengeWorldEventSequence = 0;
             challengeOwnerSequence = 0;
             challengeSnapshotTimer = challengeProfileTimer = 0f;
+            Dungeon currentDungeon = sessionStarted && GameManager.HasInstance ? GameManager.Instance.Dungeon : null;
+            if (currentDungeon == null || challengeSnapshotDungeon == null
+                || !object.ReferenceEquals(challengeSnapshotDungeon, currentDungeon))
+            {
+                challengeSnapshotDungeon = null;
+                challengeSnapshotWasActive = false;
+            }
         }
 
         public static bool RoomChallengeManagerStartPrefix(ChallengeManager __instance, ref IEnumerator __result)
