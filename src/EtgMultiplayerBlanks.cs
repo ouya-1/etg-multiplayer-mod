@@ -31,7 +31,8 @@ namespace EtgMultiplayer
     // items by id only.  The host resolves those ids against its own database and recomputes every
     // number, so no strength value is ever taken from the wire.
     //
-    // MsgBlankAck (0x84):
+    // MsgBlankAck (0x84): host transport sender, requester OriginBindingId in
+    // the floor envelope. The slot and transaction alone repeat on a rebind.
     //   [4] type  [5] slot  [6] status (0 rejected, 1 accepted, 2 executed)
     //   [7] ProtocolRevision  [8..11] uint transaction id  [12] reason
     //
@@ -161,6 +162,8 @@ namespace EtgMultiplayer
         // R6-P03: control-class reservations refused in a frame (should stay 0:
         // control owns its share).
         private long blankAckReserveRefusals;
+        // The synchronous send copies this into its own envelope before entering transport.
+        private readonly byte[] blankAckPacket = new byte[BlankAckDatagramSize];
         // F7: host-side queued blanks dropped because their connection was
         // replaced or discarded before execution.
         private long blankStaleGenerationRejects;
@@ -190,6 +193,7 @@ namespace EtgMultiplayer
         {
             public byte[] packet;
             public uint txn;
+            public uint binding;
             public float firstSentAt;
             public float nextRetryAt;
             public int attempts;
@@ -843,9 +847,7 @@ namespace EtgMultiplayer
 
         // ---- client request side ----
 
-        // SlotAssign resets the counter directly on a same-floor rebind.
-        // Fence every outbox entry point, including the very first new send
-        // before the next frame can run the retry tick.
+        // SlotAssign and every outbox entry point share this namespace reset.
         private void EnsureBlankRequestNamespace()
         {
             if (blankRequestBinding == localOriginBinding && blankRequestSession == wireSessionId
@@ -883,6 +885,7 @@ namespace EtgMultiplayer
             PendingBlankRequest pending = new PendingBlankRequest();
             pending.packet = packet;
             pending.txn = txn;
+            pending.binding = blankRequestBinding;
             pending.firstSentAt = Time.unscaledTime;
             pending.nextRetryAt = Time.unscaledTime + BlankRequestRetryInterval;
             pending.attempts = 1;
@@ -957,19 +960,20 @@ namespace EtgMultiplayer
         {
             if (!IsClient || packet.Length < BlankAckDatagramSize || packet[7] != ProtocolRevision) return;
             EnsureBlankRequestNamespace();
-            if (packet[5] != mySlot) return;
-            uint txn = BitConverter.ToUInt32(packet, 8);
+            if (packet[5] != mySlot || currentEnvelopeBinding == 0
+                || currentEnvelopeBinding != blankRequestBinding) return;
             byte status = packet[6];
-            if (status == BlankAckRejected)
+            // A rejection never retires the retry. Count Executed even if Accepted arrived first.
+            if (status != BlankAckAccepted && status != BlankAckExecuted) return;
+            uint txn = BitConverter.ToUInt32(packet, 8);
+            PendingBlankRequest pending;
+            if (blankPendingRequests.TryGetValue(txn, out pending))
             {
-                // Rejected because the host was momentarily busy or the request
-                // expired: keep the retry alive until the deadline, and never
-                // register the transaction as handled here.
-                return;
+                if (pending.binding != currentEnvelopeBinding) return;
+                blankPendingRequests.Remove(txn);
             }
             blankAcksReceived++;
             if (status == BlankAckExecuted) blankExecutedAcks++;
-            blankPendingRequests.Remove(txn);
         }
 
         private static string DescribeBlank(bool silent, bool breaksWalls, bool breaksObjects)
@@ -991,7 +995,7 @@ namespace EtgMultiplayer
             if (!peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0) return;
             // An old datagram can already be in flight when SlotAssign
             // reuses the endpoint and restarts its transaction counter.
-            if (currentEnvelopeBinding != 0 && currentEnvelopeBinding != connection.originBinding) return;
+            if (currentEnvelopeBinding == 0 || currentEnvelopeBinding != connection.originBinding) return;
             if (IsCoopDown(connection.assignedSlot)) return;
             uint txn = BitConverter.ToUInt32(packet, 24);
             if (txn == 0) { blankInvalidDatagrams++; return; }
@@ -1075,6 +1079,8 @@ namespace EtgMultiplayer
             // R9: the initiator's own blank capabilities travel as ids; the host resolved them against
             // its own database above, so what is queued here is already this build's own numbers.
             pending.capability = ReadBlankCapability(packet, connection.assignedSlot);
+            // Capability resolution can call back into the game. Never answer its replacement.
+            if (!IsCurrentBlankOwner(pending)) return;
             pendingBlankReplays.Add(pending);
             SendBlankAck((byte)connection.assignedSlot, txn, BlankAckAccepted, BlankReasonNone, source);
         }
@@ -1117,7 +1123,7 @@ namespace EtgMultiplayer
                 workGovernor.NoteWorkDeferred(FrameWorkGovernor.WorkClassControl);
                 blankAckReserveRefusals++;
             }
-            byte[] packet = new byte[BlankAckDatagramSize];
+            byte[] packet = blankAckPacket;
             WriteBlankBits(packet, 0, Magic);
             packet[4] = MsgBlankAck;
             packet[5] = slot;

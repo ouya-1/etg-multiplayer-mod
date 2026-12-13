@@ -51,6 +51,7 @@ namespace EtgMultiplayer
                 || innerType == MsgCorpseKick || innerType == MsgCorpseBlastFx
                 || innerType == MsgSuperhotReport || innerType == MsgSuperhotState
                 || innerType == MsgEnemyHitAck || innerType == MsgPlayerShotEnds
+                || innerType == MsgBlankAck // synchronous, never queued or retained
                 || innerType == WireProtocol.MsgEnemyHitBatchAck
                 || innerType == MsgPlayerViewport || innerType == MsgEnvironmentState
                 || innerType == MsgEnemyStatus || innerType == EnemyFormWire.Message
@@ -851,6 +852,15 @@ namespace EtgMultiplayer
             if (!IsWorldSessionEnvelopeReady())
             {
                 worldPacketsDroppedNoSession++;
+                return;
+            }
+            if (packet[4] == MsgBlankAck)
+            {
+                // As with relayed poses, the host remains the transport sender.
+                // Echo the requester's entire binding, not the host's or a bare slot.
+                Peer requester;
+                if (peers.TryGetValue(target, out requester) && requester.assignedSlot == packet[5])
+                    SendWrappedPoseForOrigin(packet, CurrentWorldFloor(), requester.originBinding, target);
                 return;
             }
             if (TryCoalesceWorldSend(packet, target)) return;
