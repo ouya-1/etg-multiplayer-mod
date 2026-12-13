@@ -264,8 +264,68 @@ namespace EtgMultiplayer
             if (removedEnemyIds.ContainsKey(id)) return true;
             return exactDeadEnemyIds.Contains(id);
         }
+        // Managed identity remains stable even when Unity's destroyed wrappers compare equal to null.
+        private sealed class EnemyActorIdentity : IEqualityComparer<AIActor>
+        {
+            public bool Equals(AIActor x, AIActor y) { return object.ReferenceEquals(x, y); }
+            public int GetHashCode(AIActor actor) { return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(actor); }
+        }
+
+        private readonly Dictionary<AIActor, EnemyState> enemyStatesByActor =
+            new Dictionary<AIActor, EnemyState>(new EnemyActorIdentity());
+        private readonly Dictionary<int, byte[]> enemyDefinitionsById = new Dictionary<int, byte[]>();
+
+        private void UnindexEnemyActor(EnemyState st)
+        {
+            EnemyState owner;
+            if (!object.ReferenceEquals(st.actor, null) && enemyStatesByActor.TryGetValue(st.actor, out owner)
+                && object.ReferenceEquals(owner, st)) enemyStatesByActor.Remove(st.actor);
+        }
+
+        private void BindEnemyState(int id, EnemyState st)
+        {
+            EnemyState old;
+            if (enemyStates.TryGetValue(id, out old)) UnindexEnemyActor(old);
+            st.wireId = (ushort)id;
+            enemyStates[id] = st;
+            if (st.actor != null) enemyStatesByActor[st.actor] = st;
+        }
+
+        private void RebindEnemyActor(EnemyState st, AIActor newActor)
+        {
+            UnindexEnemyActor(st);
+            st.actor = newActor;
+            if (newActor != null) enemyStatesByActor[newActor] = st;
+        }
+
+        private bool RemoveEnemyState(int id)
+        {
+            EnemyState st;
+            if (!enemyStates.TryGetValue(id, out st)) return false;
+            UnindexEnemyActor(st);
+            return enemyStates.Remove(id);
+        }
+
+        private void ClearEnemyStates()
+        {
+            enemyStatesByActor.Clear();
+            enemyStates.Clear();
+        }
+
+        private bool TryGetEnemyStateByActor(AIActor actor, out EnemyState state)
+        {
+            state = null;
+            if (actor == null)
+            {
+                if (!object.ReferenceEquals(actor, null)) enemyStatesByActor.Remove(actor);
+                return false;
+            }
+            return enemyStatesByActor.TryGetValue(actor, out state);
+        }
+
         private void BuryEnemyId(int id)
         {
+            enemyDefinitionsById.Remove(id);
             exactDeadEnemyIds.Add(id);
             removedEnemyIds[id] = Time.unscaledTime;
             if (removedEnemyIds.Count <= MaxEnemyTombstones) return;
@@ -279,6 +339,22 @@ namespace EtgMultiplayer
         }
         // Expiry is the normal path; the caps are a backstop so a hostile or broken
         // peer cannot make these dictionaries grow without bound.
+        private void TrimPendingEnemySpawns()
+        {
+            while (pendingEnemySpawns.Count > MaxPendingEnemySpawns)
+            {
+                int oldest = 0;
+                float oldestAt = float.MaxValue;
+                foreach (KeyValuePair<int, float> pair in pendingEnemySpawnAt)
+                    if (pair.Value < oldestAt) { oldestAt = pair.Value; oldest = pair.Key; }
+                pendingEnemySpawns.Remove(oldest);
+                NoteClientRoomClearTerminal(oldest, true);
+                pendingToadieEvents.Remove(oldest);
+                pendingEnemySpawnAt.Remove(oldest);
+                enemySpawnEvictions++;
+            }
+        }
+
         private void MaintainEnemyCaches()
         {
             float now = Time.unscaledTime;
@@ -320,18 +396,7 @@ namespace EtgMultiplayer
                 pendingEnemyPoses.Remove(oldest);
                 enemyPoseExpiries++;
             }
-            while (pendingEnemySpawns.Count > MaxPendingEnemySpawns)
-            {
-                int oldest = 0;
-                float oldestAt = float.MaxValue;
-                foreach (KeyValuePair<int, float> pair in pendingEnemySpawnAt)
-                    if (pair.Value < oldestAt) { oldestAt = pair.Value; oldest = pair.Key; }
-                pendingEnemySpawns.Remove(oldest);
-                NoteClientRoomClearTerminal(oldest, true);
-                pendingToadieEvents.Remove(oldest);
-                pendingEnemySpawnAt.Remove(oldest);
-                enemySpawnEvictions++;
-            }
+            TrimPendingEnemySpawns();
             if (missingEnemyIds.Count > MaxMissingEnemyIds) { missingEnemyIds.Clear(); enemyMissingClears++; }
             long cacheEventTotal = enemyPoseExpiries + enemyPoseRejects + enemySpawnEvictions + enemyTombstoneEvictions + enemyMissingClears;
             if (cacheEventTotal > lastEnemyCacheLogTotal
@@ -1243,7 +1308,7 @@ namespace EtgMultiplayer
             ids.Clear();
             foreach (int id in missingEnemyIds)
             {
-                if (pendingEnemySpawns.ContainsKey(id)) continue;
+                if (pendingEnemySpawns.ContainsKey(id) || enemyDefinitionsById.ContainsKey(id)) continue;
                 // R5 (plan 8.2.3): a tombstoned entity can still own a late
                 // projectile.  Without a terminal descriptor its template can
                 // never resolve, so ask for the descriptor even though the
@@ -1394,6 +1459,7 @@ namespace EtgMultiplayer
                     continue;
                 }
                 EnemyState state;
+                enemyDefinitionsById.Remove(id);
                 if (!graced && enemyStates.TryGetValue(id, out state)) ApplyEnemyTerminal(state, terminalStarted);
                 if (pendingDeathDescriptors.Count >= MaxPendingDeathDescriptors)
                     DropOldestDeathDescriptor();
