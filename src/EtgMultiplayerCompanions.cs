@@ -417,7 +417,8 @@ namespace EtgMultiplayer
 
             public uint key;
             public byte kind;
-            public UnityEngine.Object target;   // AIActor 或 PlayerOrbital
+            public UnityEngine.Object target;
+            public int knifeSlot = -1;   // AIActor 或 PlayerOrbital
             public string guid = "";
             public int itemId;
             public long stamp;
@@ -501,6 +502,7 @@ namespace EtgMultiplayer
             public bool flip;
             public bool luteBuff;
             public GameObject luteVfx;
+            public Material knifeMaterial;
             public Vector2 orbitalCenterOffset;
             public bool visible = true;
             public float lastStateAt;
@@ -704,6 +706,7 @@ namespace EtgMultiplayer
             // kind=4：悬浮召唤枪。实例不在 orbitals 里（OVERHEAD）也没有可读创建者，
             // 身份来自创建入口登记表；兜底扫描只补漏钩子的实例。
             RefreshCompanionHoverRegistrations(player, stamp);
+            RefreshKnifeShields(player, stamp);
 
             // 这一拍没被标到的条目 = 在持有端已经不存在（死亡/丢弃/换同伴/换层重建）。
             for (int i = companionLocalLive.Count - 1; i >= 0; i--)
@@ -719,8 +722,52 @@ namespace EtgMultiplayer
                 companionStateTimer = 0f;   // 变化当拍就发，不等节拍
         }
 
-        private void MarkLocalCompanion(UnityEngine.Object target, byte kind, string guid, int itemId, long stamp,
-            byte hoverCreatorKind = CompanionsWire.HoverCreatorKindWeapon, byte hoverCreatorIndex = 0)
+        // Item 65 uses an ordinary orbital definition. k + light/flip bits +
+        // a prefab atlas selector (0 = prefab sprite, n = default clip frame n-1).
+        // Clip/frame are the low/high bytes of the currently displayed sprite ID.
+        private const int KnifeShieldPickup = 65;
+
+        private void RefreshKnifeShields(PlayerController player, long stamp)
+        {
+            PruneKnifeShields(null);
+            foreach (OwnedKnifeShield shield in knifeShields)
+            {
+                if (shield.owner != player) continue;
+                for (int slot = 0; slot < shield.blades.Length; ++slot)
+                {
+                    SpeculativeRigidbody body = shield.blades[slot];
+                    if (body == null || body.sprite == null) continue;
+                    tk2dBaseSprite sprite = body.sprite;
+                    if (sprite.Collection == null || sprite.spriteId < 0 || sprite.spriteId > 65535) continue;
+                    int atlas = 0;
+                    if (sprite.Collection != shield.collection)
+                    {
+                        if (shield.clip == null || shield.clip.frames == null) continue;
+                        tk2dSpriteAnimationFrame[] frames = shield.clip.frames;
+                        for (int f = 0; f < frames.Length && f < 94; ++f)
+                            if (frames[f] != null && frames[f].spriteCollection == sprite.Collection)
+                            { atlas = f + 1; break; }
+                        if (atlas == 0) continue;
+                    }
+                    LocalCompanion entry = MarkLocalCompanion(shield.effect, CompanionKindOrbital,
+                        "k00", KnifeShieldPickup, stamp, knifeSlot: slot);
+                    if (entry == null || entry.definitionUnresolved) continue;
+                    entry.definition[5] = (byte)('0' + (shield.light ? 1 : 0) + (sprite.FlipY ? 2 : 0));
+                    entry.definition[6] = (byte)(32 + atlas);
+                    entry.position = sprite.transform.position;
+                    entry.clip = (byte)(sprite.spriteId & 255);
+                    entry.frame = (byte)(sprite.spriteId >> 8);
+                    entry.angle = CompanionsWire.AngleToByte(sprite.transform.eulerAngles.z);
+                    entry.flags = 0;
+                    if (sprite.FlipX) entry.flags |= CompanionsWire.FlagFlip;
+                    if (sprite.renderer != null && sprite.renderer.enabled && sprite.gameObject.activeInHierarchy)
+                        entry.flags |= CompanionsWire.FlagVisible;
+                }
+            }
+        }
+
+        private LocalCompanion MarkLocalCompanion(UnityEngine.Object target, byte kind, string guid, int itemId, long stamp,
+            byte hoverCreatorKind = CompanionsWire.HoverCreatorKindWeapon, byte hoverCreatorIndex = 0, int knifeSlot = -1)
         {
             for (int i = 0; i < companionLocalLive.Count; i++)
             {
@@ -733,14 +780,15 @@ namespace EtgMultiplayer
                 // 目标枪 id 已由 itemId 参与比较；创建点不同 ⇒ 不是同一具，交给本轮末尾的 retire 处理。
                 if (kind == CompanionKindHover && (existing.hoverCreatorKind != hoverCreatorKind
                     || existing.hoverCreatorIndex != hoverCreatorIndex)) continue;
+                if (existing.knifeSlot != knifeSlot) continue;
                 existing.stamp = stamp;
-                ReadLocalCompanionState(existing, kind);
-                return;
+                if (knifeSlot < 0) ReadLocalCompanionState(existing, kind);
+                return existing;
             }
             if (companionLocalLive.Count >= CompanionsWire.MaxRecords)
             {
                 companionEntryOverflow++;
-                return;
+                return null;
             }
             LocalCompanion entry;
             if (companionLocalPool.Count > 0)
@@ -753,6 +801,7 @@ namespace EtgMultiplayer
             entry.key = AllocateCompanionKey();
             entry.kind = kind;
             entry.target = target;
+            entry.knifeSlot = knifeSlot;
             entry.guid = guid != null ? guid : "";
             entry.itemId = itemId;
             // kind=4：itemId 就是目标枪 id；创建点由登记表给，PrepareCompanionDefinition 依赖它。
@@ -766,10 +815,11 @@ namespace EtgMultiplayer
             entry.angle = 0;
             entry.flags = CompanionsWire.FlagVisible;
             PrepareCompanionDefinition(entry);
-            ReadLocalCompanionState(entry, kind);
+            if (knifeSlot < 0) ReadLocalCompanionState(entry, kind);
             companionLastEvent = "spawn owner=" + CompanionOwnerSlot() + " key=" + entry.key
                 + " kind=" + CompanionKindName(kind) + " id=" + CompanionIdentity(entry);
             LogCompanionEntry(entry, true);
+            return entry;
         }
 
         private uint AllocateCompanionKey()
@@ -1131,6 +1181,7 @@ namespace EtgMultiplayer
 
         private void ClearCompanionHoverRegistrations()
         {
+            knifeShields.Clear();
             companionHovers.Clear();
             companionHoverScanAt = 0f;
         }
@@ -1496,7 +1547,7 @@ namespace EtgMultiplayer
                 {
                     LocalCompanion entry = companionPublishable[end];
                     bool wantDefinition = entry.definitionLength > 0
-                        && (entry.kind == CompanionKindHover || refreshDefinitions
+                        && (entry.kind == CompanionKindHover || entry.knifeSlot >= 0 || refreshDefinitions
                             || sampledAt - entry.spawnedAt < CompanionDefinitionResendSeconds);
                     int recordSize = CompanionsWire.RecordHeaderSize + (wantDefinition ? entry.definitionLength : 0);
                     if (size + recordSize > CompanionsWire.MaxStateBytes) break;
@@ -1519,7 +1570,7 @@ namespace EtgMultiplayer
                 {
                     LocalCompanion entry = companionPublishable[index];
                     bool wantDefinition = entry.definitionLength > 0
-                        && (entry.kind == CompanionKindHover || refreshDefinitions
+                        && (entry.kind == CompanionKindHover || entry.knifeSlot >= 0 || refreshDefinitions
                             || sampledAt - entry.spawnedAt < CompanionDefinitionResendSeconds);
                     byte flags = entry.flags;
                     if (wantDefinition) flags |= CompanionsWire.FlagDefinition;
@@ -1777,7 +1828,8 @@ namespace EtgMultiplayer
             {
                 proxy.nextBuildAt = Time.unscaledTime + 1f;
                 GameObject prefab;
-                if (TryResolveCompanionPrefab(kind, proxy.guid, proxy.itemId, proxy.variant, out prefab)) BuildCompanionProxy(proxy, prefab);
+                if (IsKnifeProxy(proxy)) BuildKnifeProxy(proxy, clip | (frame << 8));
+                else if (TryResolveCompanionPrefab(kind, proxy.guid, proxy.itemId, proxy.variant, out prefab)) BuildCompanionProxy(proxy, prefab);
                 else companionDefinitionPending++;
             }
             proxy.wireClip = (byte)clip;
@@ -1860,6 +1912,61 @@ namespace EtgMultiplayer
                 BuildCompanionHoverProxy(proxy);
             }
             proxy.lastStateAt = Time.unscaledTime;
+        }
+
+        private static bool IsKnifeProxy(CompanionProxy proxy)
+        {
+            return proxy.kind == CompanionKindOrbital && proxy.itemId == KnifeShieldPickup
+                && proxy.variant.Length == 3 && proxy.variant[0] == 'k'
+                && proxy.variant[1] >= '0' && proxy.variant[1] <= '3';
+        }
+
+        private void BuildKnifeProxy(CompanionProxy proxy, int spriteId)
+        {
+            KnifeShieldItem item = PickupObjectDatabase.GetById(KnifeShieldPickup) as KnifeShieldItem;
+            if (item == null || item.knifePrefab == null) return;
+            GameObject prefab = item.knifePrefab;
+            tk2dBaseSprite source = prefab.GetComponent<tk2dBaseSprite>();
+            tk2dSpriteCollectionData collection = source != null ? source.Collection : null;
+            int index = proxy.variant[2] - 33;
+            if (index >= 0)
+            {
+                tk2dSpriteAnimator animator = prefab.GetComponent<tk2dSpriteAnimator>();
+                tk2dSpriteAnimationClip clip = animator != null ? animator.DefaultClip : null;
+                if (clip == null || clip.frames == null || index >= clip.frames.Length || clip.frames[index] == null) return;
+                collection = clip.frames[index].spriteCollection;
+            }
+            if (collection == null || collection.spriteDefinitions == null || spriteId >= collection.spriteDefinitions.Length) return;
+            GameObject go = new GameObject("EtgmKnife_" + proxy.slot + "_" + proxy.key);
+            proxy.go = go;
+            try
+            {
+                tk2dSprite sprite = go.AddComponent<tk2dSprite>();
+                sprite.SetSprite(collection, spriteId);
+                sprite.HeightOffGround = 1.5f; // KnifeShieldEffect.Initialize
+                if (((proxy.variant[1] - '0') & 1) != 0)
+                {
+                    Shader shader = Shader.Find("Brave/LitTk2dCustomFalloffTintableTiltedCutoutEmissive");
+                    if (shader != null)
+                    {
+                        sprite.usesOverrideMaterial = true;
+                        Material material = sprite.GetComponent<MeshRenderer>().material;
+                        proxy.knifeMaterial = material;
+                        material.shader = shader;
+                        material.SetColor("_OverrideColor", new Color(20f / 51f, 0.8235294f, 0.47058824f));
+                        material.SetFloat("_EmissivePower", 130f);
+                    }
+                }
+                proxy.sprite = sprite;
+                proxy.renderers = go.GetComponentsInChildren<Renderer>(true);
+                SetCompanionProxyVisible(proxy, proxy.visible);
+                companionSpawned++;
+            }
+            catch (Exception)
+            {
+                DestroyCompanionProxy(null, proxy.key, proxy, "knife sprite unavailable");
+                proxy.nextBuildAt = Time.unscaledTime + 1f;
+            }
         }
 
         private void BuildCompanionHoverProxy(CompanionProxy proxy)
@@ -2301,6 +2408,8 @@ namespace EtgMultiplayer
         {
             if (proxy == null) return;
             // 已提升成原生幼龙：对象归 Boss 生命周期，这里只退表项，不从同伴通道销毁它。
+            if (proxy.knifeMaterial != null) UnityEngine.Object.Destroy(proxy.knifeMaterial);
+            proxy.knifeMaterial = null;
             if (proxy.go != null && proxy.babyAnimations == null)
             {
                 UnityEngine.Object.Destroy(proxy.go);
@@ -2453,7 +2562,7 @@ namespace EtgMultiplayer
                 if (proxy.positionHistory.Sample(Math.Min(proxy.positionClock.RenderTime(Time.unscaledTime),
                     proxy.latestPositionTime), out positionX, out positionY, out state, out extrapolated))
                     proxy.pos = new Vector2(positionX, positionY);
-                if (orbital && proxy.shouldRotate)
+                if (orbital && !IsKnifeProxy(proxy) && proxy.shouldRotate)
                 {
                     float targetPhase = CompanionsWire.AngleFromByte(proxy.wireAngle) - proxy.orbitSampleTime * proxy.orbitSpeed;
                     if (!proxy.orbitPhaseSet)
@@ -2467,6 +2576,24 @@ namespace EtgMultiplayer
                     proxy.go.transform.localRotation = Quaternion.Euler(0f, 0f,
                         proxy.orbitPhase + BraveTime.ScaledTimeSinceStartup * proxy.orbitSpeed);
                 }
+            }
+            if (IsKnifeProxy(proxy))
+            {
+                tk2dBaseSprite blade = proxy.sprite;
+                int id = proxy.wireClip | (proxy.wireFrame << 8);
+                if (blade == null || blade.Collection == null || blade.Collection.spriteDefinitions == null
+                    || id >= blade.Collection.spriteDefinitions.Length)
+                {
+                    DestroyCompanionProxy(null, proxy.key, proxy, "invalid knife sprite");
+                    return;
+                }
+                if (blade.spriteId != id) blade.SetSprite(id);
+                blade.FlipX = proxy.flip;
+                blade.FlipY = proxy.variant[1] >= '2';
+                proxy.go.transform.position = new Vector3(proxy.pos.x, proxy.pos.y, 0f);
+                proxy.go.transform.rotation = Quaternion.Euler(0f, 0f, CompanionsWire.AngleFromByte(proxy.wireAngle));
+                blade.UpdateZDepth();
+                return;
             }
             AdvanceCompanionFrame(proxy, dt);
             ApplyCompanionFrame(proxy);
