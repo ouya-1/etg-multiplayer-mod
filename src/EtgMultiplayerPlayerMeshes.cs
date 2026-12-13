@@ -101,7 +101,6 @@ namespace EtgMultiplayer
         private readonly Dictionary<TrailController, PlayerTrailSource> localPlayerTrails = new Dictionary<TrailController, PlayerTrailSource>();
         private readonly Dictionary<ulong, PlayerMeshFrame> pendingPlayerMeshes = new Dictionary<ulong, PlayerMeshFrame>();
         private readonly Dictionary<ulong, RemotePlayerMesh> teammateMeshes = new Dictionary<ulong, RemotePlayerMesh>();
-        private readonly HashSet<ulong> endedPlayerMeshes = new HashSet<ulong>();
         private readonly Dictionary<uint, float> pendingPlayerMeshEnds = new Dictionary<uint, float>();
         private readonly HashSet<string> unresolvedPlayerMeshes = new HashSet<string>();
         // Reused by the per-tick mesh passes; each used to allocate a full
@@ -127,6 +126,8 @@ namespace EtgMultiplayer
         private readonly CompatBeamVertex[] genericBeamEncodeScratch =
             new CompatBeamVertex[CompatBeamMeshWire.ChunkVertices];
         private readonly CompatBeamVertex[] straightQuad = new CompatBeamVertex[4];
+        // Shared across wire kinds. An end can precede even the first generic receiver.
+        private readonly HashSet<ulong> endedPlayerMeshes = new HashSet<ulong>();
         private CompatBeamMeshReceiver genericBeamReceiver;
         private uint nextPlayerMeshId, playerMeshSequence;
         private float playerMeshTimer;
@@ -1994,9 +1995,11 @@ namespace EtgMultiplayer
             return genericBeamReceiver;
         }
 
-        private bool HandleGenericBeamMesh(byte[] packet, byte kind, out PlayerShotOwnerLease lease)
+        // Success includes harmless drops. Publish a relay lease only for a new fragment
+        // or a committed frame, never merely because the owner passed validation.
+        private bool HandleGenericBeamMesh(byte[] packet, byte kind, out PlayerShotOwnerLease relayLease)
         {
-            lease = null;
+            relayLease = null;
             CompatBeamMeshHeader header;
             int localSlot = IsClient ? mySlot : 0;
             CompatBeamVertex[] quad = kind == CompatBeamMeshWire.StraightBeamKind ? straightQuad : null;
@@ -2008,27 +2011,29 @@ namespace EtgMultiplayer
             else if (!CompatBeamMeshCodec.TryDecodeHeader(packet, packet.Length, Magic, ProtocolRevision,
                 MaxPeers, localSlot, pickupWireMap, out header))
                 return false;
+            PlayerShotOwnerLease lease;
             if (!TryPlayerShotOwner(header.Slot, IsClient ? myFloor : hostFloorCounter,
                 currentEnvelopeBinding, out lease))
                 return false;
+            if (endedPlayerMeshes.Contains(CompatBeamMeshReceiver.MakeKey(header.Slot, header.Id))) return true;
             int ownerSlot;
             uint beamId;
-            bool committed, forwardable;
+            bool committed, forwardToPeers;
             if (!EnsureGenericBeamReceiver().IngestDecodedHeader(packet, ref header, quad, SampleArrivalTime(),
-                out ownerSlot, out beamId, out committed, out forwardable))
+                out ownerSlot, out beamId, out committed, out forwardToPeers))
                 return false;
-            if (!forwardable) lease = null;
+            if (forwardToPeers) relayLease = lease;
             if (committed) playerMeshFramesReceived++;
             return true;
         }
 
-        private bool HandlePlayerMesh(byte[] packet, out PlayerShotOwnerLease lease)
+        private bool HandlePlayerMesh(byte[] packet, out PlayerShotOwnerLease relayLease)
         {
-            lease = null;
+            relayLease = null;
             byte packetKind;
             if (CompatBeamMeshCodec.TryPeekPacketKind(packet, out packetKind)
                 && (packetKind == CompatBeamMeshWire.StraightBeamKind || packetKind == CompatBeamMeshWire.GenericBeamKind))
-                return HandleGenericBeamMesh(packet, packetKind, out lease);
+                return HandleGenericBeamMesh(packet, packetKind, out relayLease);
             if (!IsCompletePlayerMesh(packet)) return false;
             int slot = packet[5], count = packet[6], start = BitConverter.ToUInt16(packet, 28);
             if (slot > MaxPeers || slot == (IsClient ? mySlot : 0)) return false;
@@ -2062,6 +2067,7 @@ namespace EtgMultiplayer
             int chunk = h.start / PlayerMeshChunkVertices;
             if (totalChunks <= 0 || totalChunks > 64 || chunk < 0 || chunk >= totalChunks) return false;
 
+            PlayerShotOwnerLease lease;
             if (!TryPlayerShotOwner(slot, IsClient ? myFloor : hostFloorCounter,
                 currentEnvelopeBinding, out lease)) return false;
             ulong key = PlayerShotKey(slot, h.id);
@@ -2147,7 +2153,6 @@ namespace EtgMultiplayer
                 pendingPlayerMeshes[key] = frame;
                 pendingPlayerMeshBytes += frameBytes;
             }
-            frame.shot.lastPacket = SampleArrivalTime();
             ulong chunkBit = 1UL << chunk;
             if ((frame.receivedMask & chunkBit) != 0UL)
             {
@@ -2167,9 +2172,14 @@ namespace EtgMultiplayer
                     BitConverter.ToUInt16(packet, offset + 8) / 65535f);
                 frame.colors[index] = new Color32(packet[offset + 10], packet[offset + 11], packet[offset + 12], packet[offset + 13]);
             }
+            frame.shot.lastPacket = SampleArrivalTime();
             frame.receivedMask |= chunkBit;
             frame.chunks++;
-            if (frame.chunks != frame.totalChunks) return true;
+            if (frame.chunks != frame.totalChunks)
+            {
+                relayLease = lease;
+                return true;
+            }
             if (inSuperseded)
             {
                 supersededPlayerMeshes.Remove(key);
@@ -2231,6 +2241,7 @@ namespace EtgMultiplayer
                 dirtyRemoteMeshQueue.Enqueue(token);
             }
             playerMeshFramesReceived++;
+            relayLease = lease;
             return true;
         }
 
@@ -2354,11 +2365,9 @@ namespace EtgMultiplayer
                 Buffer.BlockCopy(packet, 0, canonical, 0, packet.Length);
                 canonical[5] = (byte)peer.assignedSlot;
                 PlayerShotOwnerLease lease;
-                if (ending)
-                {
-                    if (!HandlePlayerMeshEnds(canonical, out lease)) return;
-                }
-                else if (!HandlePlayerMesh(canonical, out lease) || lease == null) return;
+                bool handled = ending ? HandlePlayerMeshEnds(canonical, out lease) : HandlePlayerMesh(canonical, out lease);
+                bool forwardToPeers = handled && lease != null;
+                if (!forwardToPeers) return;
                 if (ending)
                     for (int i = 0; i < canonical[6]; i++)
                         peer.highestPlayerMeshId = Math.Max(peer.highestPlayerMeshId, BitConverter.ToUInt32(canonical, 8 + i * 4));
@@ -2608,7 +2617,8 @@ namespace EtgMultiplayer
         // a frame that changed while an older one was still queued replaces it - the
         // newer state is what the receivers must end up with, and the abandoned chunks expire in their
         // 250ms reassembly window without ever completing a sequence.
-        private void ServiceLocalPlayerMesh(LocalPlayerMesh local, uint sequence, ref int budget)
+        private void ServiceLocalPlayerMesh(LocalPlayerMesh local, uint sequence, ref int budget,
+            int frameLimit = MeshSendFramesPerTick)
         {
             PlayerMeshFrame frame = local.frame;
             int vCount = frame.vertexCount > 0 ? frame.vertexCount : (frame.vertices != null ? frame.vertices.Length : 0);
@@ -2639,7 +2649,7 @@ namespace EtgMultiplayer
                     local.dirty = true;
                     local.dirtySince = Time.unscaledTime;
                 }
-                if (budget <= 0 || meshFramesStartedThisTick >= MeshSendFramesPerTick)
+                if (budget <= 0 || meshFramesStartedThisTick >= frameLimit)
                 {
                     meshBudgetDeferrals++;
                     return;
@@ -2688,7 +2698,7 @@ namespace EtgMultiplayer
                     local.sentChunks = 0;
                     local.queuedBytes = 0;
                     meshSupersededFrames++;
-                    ServiceLocalPlayerMesh(local, sequence, ref budget);
+                    ServiceLocalPlayerMesh(local, sequence, ref budget, frameLimit);
                     return;
                 }
             }
@@ -2792,9 +2802,19 @@ namespace EtgMultiplayer
                     if (t1Count > 0 && budget > 0 && meshFramesStartedThisTick < MeshSendFramesPerTick
                         && (totalInspected == 0 || meshBudgetStopwatch.Elapsed.TotalMilliseconds < MeshSendHardBudgetMs))
                     {
+                        // Fit one child rotation inside both leases, reserving two sweep intervals
+                        // for cadence jitter. At 120 ms, 60 children need 8 starts after 3 bodies.
+                        // Only children can borrow headroom; byte and CPU limits still apply.
+                        float window = Mathf.Min(PersistentBeamMeshStaleSeconds, CompatBeamMeshWire.ActiveStaleSeconds)
+                            - 2f * MeshExpirySweepIntervalSeconds;
+                        int turns = Math.Max(1, (int)(window / playerMeshTimer));
+                        int perTurn = (t1Count + turns - 1) / turns;
+                        const int chunkCapacity = MeshSendBytesPerTick / (PlayerMeshHeaderSize + PlayerMeshChunkVertices * PlayerMeshVertexSize);
+                        int childLimit = Math.Max(MeshSendFramesPerTick,
+                            Math.Min(chunkCapacity, (int)meshFramesStartedThisTick + perTurn));
                         int start1 = meshTier1Cursor % t1Count;
                         int inspected1 = 0;
-                        for (; inspected1 < t1Count && budget > 0 && meshFramesStartedThisTick < MeshSendFramesPerTick; inspected1++)
+                        for (; inspected1 < t1Count && budget > 0 && meshFramesStartedThisTick < childLimit; inspected1++)
                         {
                             if (totalInspected > 0 && meshBudgetStopwatch.Elapsed.TotalMilliseconds >= MeshSendHardBudgetMs)
                                 break;
@@ -2802,7 +2822,7 @@ namespace EtgMultiplayer
                             totalInspected++;
                             if (!ReadLocalPlayerMesh(pair.Key, pair.Value)) { ForgetLocalPlayerMesh(pair.Key); continue; }
                             ApplyLocalMeshTopologyLod(pair.Value, localBeamRegistry.Count);
-                            ServiceLocalPlayerMesh(pair.Value, sequence, ref budget);
+                            ServiceLocalPlayerMesh(pair.Value, sequence, ref budget, childLimit);
                         }
                         meshTier1Cursor = start1 + inspected1;
                     }
