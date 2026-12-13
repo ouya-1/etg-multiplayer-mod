@@ -435,7 +435,7 @@ namespace EtgMultiplayer
         // The host's accepted point, kept on every peer so the fixtures can read where the effect was
         // announced without re-deriving it.
         private string activeItemUseLastAccepted = "none";
-        private uint activeItemUseOrdinal;
+        private uint activeItemUseOrdinal, activeItemFairyGrants;
         private uint activeItemRestoredOrdinal;
         private int activeItemLocalBoundSlot;
         private byte[] lastActiveItemRequestPacket;
@@ -583,6 +583,7 @@ namespace EtgMultiplayer
         {
             activeItemPending.Clear();
             PendingActiveUseBatch.armed.Clear();
+            activeItemFairyGrants = 0;
             activeItemUseOrdinal = Math.Max(activeItemUseOrdinal, reservedThrough);
             activeItemRestoredOrdinal = activeItemUseOrdinal;
         }
@@ -614,6 +615,7 @@ namespace EtgMultiplayer
             activeItemPending.Clear();
             PendingActiveUseBatch.armed.Clear();
             activeItemRetryCursor = 0;
+            activeItemFairyGrants = 0;
             activeItemAckPackets.Clear();
             activeItemAckOrder.Clear();
             lastActiveItemRequestPacket = null;
@@ -903,12 +905,12 @@ namespace EtgMultiplayer
             if (answer.packet == null) return;
             if (profile == ActiveProfileGoopLine || profile == ActiveProfileRadialControl)
                 answer.packet[27] = detail;
-            // A late rejection has no pending request left to echo; carry its flags for the receipt.
-            if (!unknown && result == ActiveItemResultRejected)
+            // A late receipt has no pending request to echo. Keep both aim bytes even
+            // for a terminal unknown; the host will validate them against this record.
+            if (!unknown || profile == ActiveProfileGoopLine)
                 answer.packet[ActiveItemRequestFlagsOffset] = flags;
             if (!unknown && result == ActiveItemResultExecuted)
             {
-                answer.packet[ActiveItemRequestFlagsOffset] = flags;
                 if (profile == ActiveProfileEscape)
                 {
                     answer.packet[27] = pendingTeleporterResult;
@@ -1034,6 +1036,7 @@ namespace EtgMultiplayer
             public float deadline;
             public bool waitingForOrdinal;
             public bool overtaken;
+            public float retireUnprovenAt;
             // Lease-end controls reuse an existing ordinal and never advance retirement.
             public bool IsActivation
             {
@@ -1944,7 +1947,8 @@ namespace EtgMultiplayer
                 {
                     if (ReferenceEquals(earlier, pending)) break;
                     if (!earlier.IsActivation || earlier.ordinal >= pending.ordinal) continue;
-                    bool unresolved = earlier.deferred || earlier.overtaken
+                    // Owner-only grants cannot be reconstructed from a late answer alone.
+                    bool unresolved = earlier.onExecuted != null || earlier.deferred || earlier.overtaken
                         || earlier.attempts >= ActiveItemMaxAttempts || Time.unscaledTime >= earlier.deadline;
                     if (earlier.waitingForOrdinal || (unresolved && pending.ordinal - earlier.ordinal >= 64u))
                     {
@@ -2176,14 +2180,21 @@ namespace EtgMultiplayer
                     hasOrdinalWaiters = true;
                     continue;
                 }
+                if (pending.retireUnprovenAt > 0f && now >= pending.retireUnprovenAt)
+                {
+                    // The host can only replay an existing record now. Leave late results
+                    // to the normal receive path, without a speculative refund or receipt.
+                    activeItemPending.RemoveAt(i);
+                    if (pending.useBatch != null) pending.useBatch.Settle(false);
+                    if (pending.profile == ActiveProfileEscape) teleporterUses.Remove(pending.ordinal);
+                    activeItemUseAbandoned++;
+                    continue;
+                }
                 if (!pending.deferred
                     && (now >= pending.deadline || pending.attempts >= ActiveItemMaxAttempts))
                 {
-                    // The item's own consumption already happened locally, so this request is never
-                    // dropped: the bounded fast retry is over and it goes on at the slow cadence until
-                    // the authority answers, the session ends, or the world generation is replaced.  No
-                    // TTL: a capacity wait longer than the fast budget must not lose the visible effect,
-                    // and there is no refund to fake.  Only a real outcome may end it.
+                    // No age-only expiry: capacity backpressure or silence alone must
+                    // never drop an activation still admissible inside the host window.
                     pending.deferred = true;
                     pending.attempts = 0;
                     pending.retryInterval = ActiveItemAnswerResendInterval;
@@ -2267,6 +2278,7 @@ namespace EtgMultiplayer
             bool namesTheRequestPoint = entry.requestPoint.x == point.x && entry.requestPoint.y == point.y;
             bool namesTheAppliedPoint = entry.appliedPoint.x == point.x && entry.appliedPoint.y == point.y;
             if (entry.itemId != itemId || entry.profile != profile
+                || (profile == ActiveProfileGoopLine && entry.packet[27] != packet[27])
                 || (!namesTheRequestPoint && !namesTheAppliedPoint)
                 || (entry.flags & ~ActiveItemRequestFlagsReceipt)
                     != (requestFlags & ~ActiveItemRequestFlagsReceipt))
@@ -2691,7 +2703,7 @@ namespace EtgMultiplayer
             catch (Exception error)
             {
                 ReportActiveItemUnknown(connection, itemId, ordinal, profile, requestFlags, point,
-                    "error=" + error.Message);
+                    "error=" + error.Message, detail);
                 return;
             }
             if (!appliedOk)
@@ -2702,7 +2714,7 @@ namespace EtgMultiplayer
                 // outcome is indeterminate rather than a rejection - nothing is refunded and nothing is
                 // claimed.
                 ReportActiveItemUnknown(connection, itemId, ordinal, profile, requestFlags, point,
-                    "the effect was not applied at any point");
+                    "the effect was not applied at any point", detail);
                 return;
             }
             activeItemUseExecuted++;
@@ -2733,14 +2745,18 @@ namespace EtgMultiplayer
         // second time), logged, and delivered through the tracked send so a refused datagram is recovered
         // by the slow re-send.  Neither a success nor a rejection is invented for it.
         private void ReportActiveItemUnknown(Peer connection, int itemId, uint ordinal, byte profile,
-            byte requestFlags, Vector2 point, string detail)
+            byte requestFlags, Vector2 point, string detail, byte profileDetail)
         {
             activeItemUseUnknown++;
             activeItemUseIndeterminate++;
             activeItemUseLastUnknown = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal
                 + " slot=" + connection.assignedSlot + " " + detail;
-            RememberActiveItemAnswer(connection.assignedSlot, connection.incarnationId, itemId, ordinal,
-                profile, requestFlags, point, point, ActiveItemResultExecuted, ActiveItemReasonNone, true);
+            if (profile == ActiveProfileGoopLine)
+                RememberActiveItemAnswer(connection.assignedSlot, connection.incarnationId, itemId, ordinal,
+                    profile, requestFlags, point, point, ActiveItemResultExecuted, ActiveItemReasonNone, true, profileDetail);
+            else
+                RememberActiveItemAnswer(connection.assignedSlot, connection.incarnationId, itemId, ordinal,
+                    profile, requestFlags, point, point, ActiveItemResultExecuted, ActiveItemReasonNone, true);
             LogBoth("Active-item execution outcome is indeterminate (the damage it already dealt is still"
                 + " credited and no answer claims it ran): " + activeItemUseLastUnknown);
             // The terminal unknown goes out through the same tracked delivery as every other outcome,
@@ -3984,6 +4000,9 @@ namespace EtgMultiplayer
                         bool namesThisResult = BitConverter.ToInt32(replayedReceipt, 8) == wireId
                             && replayedReceipt[ActiveItemProfileOffset] == profile
                             && replayedReceipt[6] == expectedKind
+                            && (profile != ActiveProfileGoopLine || (replayedReceipt[27] == packet[27]
+                                && (replayedReceipt[ActiveItemRequestFlagsOffset] & ~ActiveItemRequestFlagsReceipt)
+                                    == packet[ActiveItemRequestFlagsOffset]))
                             && replayedReceipt[25] == packet[25];
                         if (namesThisResult)
                         {
@@ -4009,7 +4028,18 @@ namespace EtgMultiplayer
                     if (!pending.IsActivation) continue;
                     // Even if Deferred itself was lost, a matched response to a later
                     // submission exposes older holes. Do not change their retry cadence.
-                    if (matchedNewer && pending.ordinal < ordinal) pending.overtaken = true;
+                    if (matchedNewer && pending.ordinal < ordinal)
+                    {
+                        pending.overtaken = true;
+                        // A fast burst may already be on the wire before the first reply.
+                        // Only a matched terminal outcome proves the host advanced its
+                        // watermark. Give recorded answers a final, non-sliding replay grace.
+                        if (ordinal - pending.ordinal >= 64u && !pending.waitingForOrdinal
+                            && pending.retireUnprovenAt == 0f && (ordinaryRejection
+                                || packet[5] == ActiveItemResultExecuted
+                                || (packet[5] == ActiveItemResultRejected && packet[6] == ActiveItemReasonIndeterminate)))
+                            pending.retireUnprovenAt = Time.unscaledTime + ActiveItemGiveUpSeconds;
+                    }
                     if (pending.itemId != itemId || pending.ordinal != ordinal || pending.profile != profile) continue;
                     matchedNewer = true;
                     // The result contract: `Deferred` is not an outcome - the authority has not admitted
@@ -4389,6 +4419,7 @@ namespace EtgMultiplayer
             PendingActiveUseBatch.armed.Clear();
             activeItemReservedHeal = null;
             activeItemRetryCursor = activeItemResendCursor = 0;
+            activeItemFairyGrants = 0;
             activeItemResendScratch.Clear();
             activeItemPending.Clear();
             activeItemWatermarks.Clear();
