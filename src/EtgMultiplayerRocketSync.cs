@@ -1,8 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
-using System.Net;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Text;
 using HarmonyLib;
 using UnityEngine;
@@ -15,12 +14,33 @@ namespace EtgMultiplayer
         private const byte MsgRocketEnd = 0x72;
         private const byte MsgRocketAck = 0x73;
         private const int RocketHeaderSize = 80;
-        private static readonly FieldInfo RocketNativeState = AccessTools.Field(typeof(SkyRocket), "m_state");
-        private static readonly FieldInfo RocketNativeTimer = AccessTools.Field(typeof(SkyRocket), "m_timer");
-        private static readonly FieldInfo RocketNativeTarget = AccessTools.Field(typeof(SkyRocket), "m_targetLandPosition");
-        private static readonly FieldInfo RocketNativeMarker = AccessTools.Field(typeof(SkyRocket), "m_landingTarget");
+        private static readonly UTF8Encoding RocketUtf8 = new UTF8Encoding(false, true);
+        private static readonly Func<SkyRocket, SkyRocket.SkyRocketState> RocketNativeState = RocketGetter<SkyRocket.SkyRocketState>("m_state");
+        private static readonly Func<SkyRocket, float> RocketNativeTimer = RocketGetter<float>("m_timer");
+        private static readonly Func<SkyRocket, Vector3> RocketNativeTarget = RocketGetter<Vector3>("m_targetLandPosition");
+        private static readonly Func<SkyRocket, GameObject> RocketNativeMarker = RocketGetter<GameObject>("m_landingTarget");
 
-        private sealed class RocketFrame
+        private static Func<SkyRocket, T> RocketGetter<T>(string name)
+        {
+            FieldInfo field = AccessTools.Field(typeof(SkyRocket), name);
+            try
+            {
+                DynamicMethod method = new DynamicMethod("EtgmRocket_" + name, typeof(T),
+                    new Type[] { typeof(SkyRocket) }, typeof(SkyRocket), true);
+                ILGenerator il = method.GetILGenerator();
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld, field);
+                il.Emit(OpCodes.Ret);
+                return (Func<SkyRocket, T>)method.CreateDelegate(typeof(Func<SkyRocket, T>));
+            }
+            catch (Exception)
+            {
+                // Preserve the original read on runtimes that cannot emit a getter.
+                return delegate(SkyRocket rocket) { return (T)field.GetValue(rocket); };
+            }
+        }
+
+        private struct RocketFrame
         {
             public int id;
             public uint sequence;
@@ -28,7 +48,7 @@ namespace EtgMultiplayer
             public byte flags;
             public Vector3 position;
             public float rotation;
-            public Vector2 scale = Vector2.one;
+            public Vector2 scale;
             public int sprite;
             public Vector2 target;
             public int markerSprite;
@@ -44,13 +64,14 @@ namespace EtgMultiplayer
         private sealed class HostRocket
         {
             public SkyRocket rocket;
-            public SkyRocket template;
             public RocketFrame frame;
+            public byte[] statePacket;
         }
 
         private sealed class RocketVisual
         {
             public RocketFrame frame;
+            public byte[] names;
             public SkyRocket template;
             public tk2dSprite body;
             public tk2dSprite marker;
@@ -59,17 +80,35 @@ namespace EtgMultiplayer
             public float receivedAt;
         }
 
+        private struct RocketRecipient
+        {
+            public PeerHandle handle;
+            public Guid participant, incarnation;
+            public uint binding, generation;
+
+            public bool Matches(Peer peer)
+            {
+                return handle.Equals(peer.handle) && participant == peer.participantId
+                    && incarnation == peer.incarnationId && binding == peer.originBinding
+                    && generation == peer.connectionGeneration;
+            }
+        }
+
         private sealed class RocketEnd
         {
             public RocketFrame frame;
+            // Host: event time. Client: arrival of the datagram carrying the remaining delay.
+            public float eventAt, nextSend;
+            public float ImpactAt { get { return eventAt + frame.delay; } }
             public byte[] packet;
-            public float nextSend;
-            public readonly HashSet<Guid> acknowledged = new HashSet<Guid>();
+            public RocketRecipient[] recipients;
+            public int floor;
         }
 
         private struct RocketTemplateKey : IEquatable<RocketTemplateKey>
         {
             public string Owner, Template;
+            public RocketTemplateKey(RocketFrame frame) { Owner = frame.ownerGuid; Template = frame.template; }
             public bool Equals(RocketTemplateKey other) { return Owner == other.Owner && Template == other.Template; }
             public override bool Equals(object value) { return value is RocketTemplateKey && Equals((RocketTemplateKey)value); }
             public override int GetHashCode()
@@ -88,7 +127,8 @@ namespace EtgMultiplayer
         private readonly SceneAssetCache<RocketTemplateKey, SkyRocket> rocketTemplates = new SceneAssetCache<RocketTemplateKey, SkyRocket>();
         private int nextRocketId = 1;
         private float rocketSendTimer;
-        private long rocketLandingsApplied;
+        private long rocketLandingsApplied, rocketMissingLandingVisuals, rocketEndTimeouts;
+        private readonly List<RocketEnd> rocketVisualRetries = new List<RocketEnd>();
 
         private void InstallRocketSyncHooks(Harmony harmony)
         {
@@ -112,8 +152,7 @@ namespace EtgMultiplayer
             if (template == null || rocket == null || plugin.hostRockets.Count >= 256) return;
             HostRocket entry = new HostRocket();
             entry.rocket = rocket;
-            entry.template = template;
-            entry.frame = new RocketFrame();
+            entry.frame.scale = Vector2.one;
             entry.frame.id = plugin.nextRocketId++;
             entry.frame.template = prefab.name;
             entry.frame.ownerGuid = "";
@@ -131,8 +170,8 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __instance == null || plugin.IsClient) return;
-            if ((SkyRocket.SkyRocketState)RocketNativeState.GetValue(__instance) == SkyRocket.SkyRocketState.Descend
-                && (float)RocketNativeTimer.GetValue(__instance) <= 0f)
+            if (RocketNativeState(__instance) == SkyRocket.SkyRocketState.Descend
+                && RocketNativeTimer(__instance) <= 0f)
                 plugin.CompleteHostRocket(__instance, true);
         }
 
@@ -140,8 +179,8 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __instance == null || plugin.IsClient) return;
-            if ((SkyRocket.SkyRocketState)RocketNativeState.GetValue(__instance) != SkyRocket.SkyRocketState.Descend
-                || (float)RocketNativeTimer.GetValue(__instance) >= 0.5f)
+            if (RocketNativeState(__instance) != SkyRocket.SkyRocketState.Descend
+                || RocketNativeTimer(__instance) >= 0.5f)
                 plugin.CompleteHostRocket(__instance, false);
         }
 
@@ -152,15 +191,15 @@ namespace EtgMultiplayer
             RocketFrame frame = entry.frame;
             tk2dBaseSprite body = rocket.sprite;
             frame.sequence++;
-            frame.phase = (byte)(SkyRocket.SkyRocketState)RocketNativeState.GetValue(rocket);
+            frame.phase = (byte)RocketNativeState(rocket);
             frame.position = body.transform.position;
             frame.rotation = body.transform.eulerAngles.z;
             frame.scale = body.transform.lossyScale;
             frame.sprite = body.spriteId;
             frame.height = body.HeightOffGround;
-            frame.target = (Vector3)RocketNativeTarget.GetValue(rocket);
+            frame.target = RocketNativeTarget(rocket);
             frame.flags = (byte)((rocket.DoExplosion ? 4 : 0) | (body.FlipX ? 8 : 0) | (body.FlipY ? 16 : 0));
-            GameObject marker = (GameObject)RocketNativeMarker.GetValue(rocket);
+            GameObject marker = RocketNativeMarker(rocket);
             tk2dSprite markerSprite = marker == null ? null : marker.GetComponentInChildren<tk2dSprite>();
             if (markerSprite != null && marker.activeInHierarchy && markerSprite.renderer.enabled)
             {
@@ -176,6 +215,7 @@ namespace EtgMultiplayer
                 frame.damage = data.doDamage ? data.damageToPlayer : 0f;
                 frame.delay = Mathf.Max(0f, data.explosionDelay);
             }
+            entry.frame = frame;
         }
 
         private void CompleteHostRocket(SkyRocket rocket, bool landed)
@@ -188,42 +228,104 @@ namespace EtgMultiplayer
             hostRockets.Remove(rocket.GetInstanceID());
         }
 
+        private bool RocketPeerReady(Peer peer)
+        {
+            return peer.assignedSlot > 0 && peer.assignedSlot <= MaxPeers && peer.lastRx < PeerTimeout
+                && peer.loadedFloor == hostFloorCounter && !peer.recoveryRequired && !peer.hostResumeRequired
+                && PeerSendable(peer.handle);
+        }
+
         private void QueueRocketEnd(RocketFrame frame)
         {
             if (rocketEnds.ContainsKey(frame.id)) return;
-            RocketEnd end = new RocketEnd();
-            end.frame = frame;
+            RocketEnd end = new RocketEnd { frame = frame, eventAt = Time.unscaledTime, floor = hostFloorCounter };
+            end.recipients = new RocketRecipient[MaxPeers];
+            foreach (Peer peer in peers.Values)
+                if (RocketPeerReady(peer))
+                    end.recipients[peer.assignedSlot - 1] = new RocketRecipient {
+                        handle = peer.handle, participant = peer.participantId, incarnation = peer.incarnationId,
+                        binding = peer.originBinding, generation = peer.connectionGeneration };
             end.packet = BuildRocketPacket(MsgRocketEnd, frame);
-            rocketEnds[frame.id] = end;
-            BroadcastWorldPacket(end.packet);
+            rocketEnds.Add(frame.id, end);
+            SendRocketEnd(end);
         }
 
-        private static byte[] BuildRocketPacket(byte type, RocketFrame frame)
+        private void SendRocketEnd(RocketEnd end)
         {
-            byte[] name = Encoding.UTF8.GetBytes(frame.template ?? "");
-            byte[] guid = Encoding.ASCII.GetBytes(frame.ownerGuid ?? "");
-            using (MemoryStream stream = new MemoryStream())
-            using (BinaryWriter writer = new BinaryWriter(stream))
+            float now = Time.unscaledTime;
+            if (now < end.nextSend) return;
+            if (end.floor != hostFloorCounter || now >= end.ImpactAt + PeerTimeout)
             {
-                writer.Write(Magic);
-                writer.Write(type);
-                writer.Write(frame.phase);
-                writer.Write(frame.flags);
-                writer.Write(ProtocolRevision);
-                writer.Write(frame.id);
-                writer.Write(frame.sequence);
-                writer.Write(frame.position.x); writer.Write(frame.position.y); writer.Write(frame.position.z);
-                writer.Write(frame.rotation);
-                writer.Write(frame.scale.x); writer.Write(frame.scale.y);
-                writer.Write(frame.sprite);
-                writer.Write(frame.target.x); writer.Write(frame.target.y);
-                writer.Write(frame.markerSprite);
-                writer.Write(frame.radius); writer.Write(frame.damage); writer.Write(frame.delay);
-                writer.Write((ushort)name.Length); writer.Write((ushort)guid.Length);
-                writer.Write(frame.height); writer.Write(frame.markerHeight);
-                writer.Write(name); writer.Write(guid);
-                return stream.ToArray();
+                if (end.floor == hostFloorCounter) rocketEndTimeouts++;
+                rocketEnds.Remove(end.frame.id);
+                return;
             }
+            // Do not put a terminal into the reset broadcast backlog: its audience can change.
+            if (gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3) return;
+            end.nextSend = now + 0.25f;
+            // 0x72 has no timestamp. Old readers already understand a non-landing end.
+            // Keep the first packet unchanged and never restart an elapsed delay on retry.
+            float age = now - end.eventAt;
+            if (age > 0f && (end.frame.flags & 2) != 0)
+            {
+                if (age >= end.frame.delay) end.packet[6] = (byte)(end.frame.flags & ~2);
+                ProjectileWire.WriteSingle(end.packet, 64, Mathf.Max(0f, end.frame.delay - age));
+            }
+            bool pending = false;
+            for (int i = 0; i < end.recipients.Length; i++)
+            {
+                RocketRecipient target = end.recipients[i];
+                if (!target.handle.IsValid) continue;
+                Peer peer;
+                if (!peers.TryGetValue(target.handle, out peer) || peer.assignedSlot != i + 1
+                    || !target.Matches(peer) || !RocketPeerReady(peer))
+                {
+                    end.recipients[i] = new RocketRecipient();
+                    continue;
+                }
+                pending = true;
+                SendWorldPacket(end.packet, target.handle);
+            }
+            if (!pending) rocketEnds.Remove(end.frame.id);
+        }
+
+        private static byte[] BuildRocketPacket(byte type, RocketFrame frame, byte[] packet = null)
+        {
+            // Only a single flight reuses its state packet. BroadcastWorldPacket copies
+            // into its envelope/coalescer before returning. Terminals own a separate array.
+            if (packet == null)
+            {
+                string name = frame.template ?? "", guid = frame.ownerGuid ?? "";
+                int n = Encoding.UTF8.GetByteCount(name), g = Encoding.ASCII.GetByteCount(guid);
+                packet = new byte[RocketHeaderSize + n + g];
+                ProjectileWire.WriteUInt32(packet, 0, Magic);
+                packet[4] = type;
+                packet[7] = ProtocolRevision;
+                ProjectileWire.WriteUInt32(packet, 8, (uint)frame.id);
+                ProjectileWire.WriteUInt16(packet, 68, (ushort)n);
+                ProjectileWire.WriteUInt16(packet, 70, (ushort)g);
+                Encoding.UTF8.GetBytes(name, 0, name.Length, packet, RocketHeaderSize);
+                Encoding.ASCII.GetBytes(guid, 0, guid.Length, packet, RocketHeaderSize + n);
+            }
+            packet[5] = frame.phase;
+            packet[6] = frame.flags;
+            ProjectileWire.WriteUInt32(packet, 12, frame.sequence);
+            ProjectileWire.WriteSingle(packet, 16, frame.position.x);
+            ProjectileWire.WriteSingle(packet, 20, frame.position.y);
+            ProjectileWire.WriteSingle(packet, 24, frame.position.z);
+            ProjectileWire.WriteSingle(packet, 28, frame.rotation);
+            ProjectileWire.WriteSingle(packet, 32, frame.scale.x);
+            ProjectileWire.WriteSingle(packet, 36, frame.scale.y);
+            ProjectileWire.WriteUInt32(packet, 40, (uint)frame.sprite);
+            ProjectileWire.WriteSingle(packet, 44, frame.target.x);
+            ProjectileWire.WriteSingle(packet, 48, frame.target.y);
+            ProjectileWire.WriteUInt32(packet, 52, (uint)frame.markerSprite);
+            ProjectileWire.WriteSingle(packet, 56, frame.radius);
+            ProjectileWire.WriteSingle(packet, 60, frame.damage);
+            ProjectileWire.WriteSingle(packet, 64, frame.delay);
+            ProjectileWire.WriteSingle(packet, 72, frame.height);
+            ProjectileWire.WriteSingle(packet, 76, frame.markerHeight);
+            return packet;
         }
 
         private static bool IsCompleteRocketPacket(byte[] packet)
@@ -239,17 +341,14 @@ namespace EtgMultiplayer
                 && packet.Length == RocketHeaderSize + packet.ReadUInt16(68) + packet.ReadUInt16(70);
         }
 
-        private static RocketFrame ReadRocketPacket(byte[] packet)
+        private static bool ReadRocketPacket(byte[] packet, RocketVisual previous, out RocketFrame frame)
         {
-            if (!IsCompleteRocketPacket(packet) || packet[5] > 2 || (packet[6] & ~31) != 0) return null;
-            RocketFrame frame = new RocketFrame();
+            frame = new RocketFrame();
+            if (!IsCompleteRocketPacket(packet) || packet[5] > 2 || (packet[6] & ~31) != 0) return false;
             frame.phase = packet[5]; frame.flags = packet[6];
             frame.id = BitConverter.ToInt32(packet, 8);
             frame.sequence = BitConverter.ToUInt32(packet, 12);
-            for (int offset = 16; offset <= 36; offset += 4)
-                if (!IsFinite(BitConverter.ToSingle(packet, offset))) return null;
-            foreach (int offset in new int[] { 44, 48, 56, 60, 64, 72, 76 })
-                if (!IsFinite(BitConverter.ToSingle(packet, offset))) return null;
+            if (previous != null && unchecked((int)(frame.sequence - previous.frame.sequence)) <= 0) return false;
             frame.position = new Vector3(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20),
                 BitConverter.ToSingle(packet, 24));
             frame.rotation = BitConverter.ToSingle(packet, 28);
@@ -263,52 +362,73 @@ namespace EtgMultiplayer
             frame.height = BitConverter.ToSingle(packet, 72);
             frame.markerHeight = BitConverter.ToSingle(packet, 76);
             if (frame.id <= 0 || frame.sequence == 0 || frame.sprite < 0 || frame.markerSprite < 0
+                || !IsFinite(frame.position.x) || !IsFinite(frame.position.y) || !IsFinite(frame.position.z)
+                || !IsFinite(frame.rotation) || !IsFinite(frame.scale.x) || !IsFinite(frame.scale.y)
+                || !IsFinite(frame.target.x) || !IsFinite(frame.target.y) || !IsFinite(frame.radius)
+                || !IsFinite(frame.damage) || !IsFinite(frame.delay) || !IsFinite(frame.height) || !IsFinite(frame.markerHeight)
                 || frame.radius < 0f || frame.radius > 100f || frame.damage < 0f || frame.damage > 10f
                 || frame.delay < 0f || frame.delay > 10f || Mathf.Abs(frame.scale.x) > 100f
-                || Mathf.Abs(frame.scale.y) > 100f) return null;
+                || Mathf.Abs(frame.scale.y) > 100f) return false;
+            int nameLength = BitConverter.ToUInt16(packet, 68), guidLength = BitConverter.ToUInt16(packet, 70);
+            if (previous != null)
+            {
+                // Match the exact already-validated UTF-8 and ASCII spans, not just their sum.
+                if (guidLength != previous.frame.ownerGuid.Length || previous.names.Length != nameLength + guidLength)
+                    return false;
+                for (int i = 0; i < previous.names.Length; i++)
+                    if (previous.names[i] != packet[RocketHeaderSize + i]) return false;
+                frame.template = previous.frame.template;
+                frame.ownerGuid = previous.frame.ownerGuid;
+                return true;
+            }
             try
             {
-                int nameLength = BitConverter.ToUInt16(packet, 68);
-                frame.template = new UTF8Encoding(false, true).GetString(packet, RocketHeaderSize, nameLength);
-                frame.ownerGuid = Encoding.ASCII.GetString(packet, RocketHeaderSize + nameLength,
-                    BitConverter.ToUInt16(packet, 70));
+                frame.template = RocketUtf8.GetString(packet, RocketHeaderSize, nameLength);
+                frame.ownerGuid = Encoding.ASCII.GetString(packet, RocketHeaderSize + nameLength, guidLength);
             }
-            catch (ArgumentException) { return null; }
-            return frame;
+            catch (ArgumentException) { return false; }
+            return true;
         }
 
         private SkyRocket ResolveRocketTemplate(RocketFrame frame)
         {
-            RocketTemplateKey key = new RocketTemplateKey { Owner = frame.ownerGuid, Template = frame.template };
+            RocketTemplateKey key = new RocketTemplateKey(frame);
             float now = Time.unscaledTime;
             SkyRocket cached;
             if (rocketTemplates.TryGet(key, now, out cached)) return cached;
-            if (!string.IsNullOrEmpty(frame.ownerGuid)) ResolveEnemyResourcePrefab(frame.ownerGuid);
-            foreach (SkyRocket candidate in Resources.FindObjectsOfTypeAll<SkyRocket>())
-                if (candidate != null && !candidate.gameObject.scene.IsValid() && candidate.name == frame.template)
-                {
-                    rocketTemplates.Record(key, candidate, now);
-                    return candidate;
-                }
+            try
+            {
+                if (!string.IsNullOrEmpty(frame.ownerGuid)) ResolveEnemyResourcePrefab(frame.ownerGuid);
+                foreach (SkyRocket candidate in Resources.FindObjectsOfTypeAll<SkyRocket>())
+                    if (candidate != null && !candidate.gameObject.scene.IsValid() && candidate.name == frame.template)
+                    {
+                        rocketTemplates.Record(key, candidate, now);
+                        return candidate;
+                    }
+            }
+            catch (Exception ex)
+            {
+                // Failed asset loads are also cached misses, not failed player settlements.
+                LogBoth("Rocket template unavailable: " + ex.Message);
+            }
             rocketTemplates.Record(key, null, now);
             return null;
         }
 
         private void HandleRocketState(byte[] packet)
         {
-            RocketFrame frame = ReadRocketPacket(packet);
-            if (frame == null || completedRocketIds.Contains(frame.id) || rocketEnds.ContainsKey(frame.id)) return;
+            if (packet == null || packet.Length < RocketHeaderSize) return;
+            int id = BitConverter.ToInt32(packet, 8);
+            if (completedRocketIds.Contains(id) || rocketEnds.ContainsKey(id)) return;
             RocketVisual visual;
-            if (rocketVisuals.TryGetValue(frame.id, out visual))
+            if (!rocketVisuals.TryGetValue(id, out visual) && rocketVisuals.Count >= 256) return;
+            RocketFrame frame;
+            if (!ReadRocketPacket(packet, visual, out frame)) return;
+            if (visual == null)
             {
-                if (unchecked((int)(frame.sequence - visual.frame.sequence)) <= 0
-                    || frame.template != visual.frame.template || frame.ownerGuid != visual.frame.ownerGuid) return;
-            }
-            else
-            {
-                if (rocketVisuals.Count >= 256) return;
-                visual = new RocketVisual();
-                rocketVisuals[frame.id] = visual;
+                visual = new RocketVisual { names = new byte[packet.Length - RocketHeaderSize] };
+                Buffer.BlockCopy(packet, RocketHeaderSize, visual.names, 0, visual.names.Length);
+                rocketVisuals.Add(id, visual);
             }
             visual.frame = frame;
             visual.receivedAt = Time.unscaledTime;
@@ -316,33 +436,60 @@ namespace EtgMultiplayer
 
         private void HandleRocketEnd(byte[] packet)
         {
-            RocketFrame frame = ReadRocketPacket(packet);
-            if (frame == null) return;
+            RocketFrame frame;
+            if (!ReadRocketPacket(packet, null, out frame)) return;
             if (completedRocketIds.Contains(frame.id))
             {
                 SendWorldPacket(BuildPickupControl(MsgRocketAck, frame.id), manualPeer);
                 return;
             }
-            if (rocketEnds.ContainsKey(frame.id) || rocketEnds.Count >= 1024) return;
+            float arrival = SampleArrivalTime();
+            RocketEnd end;
+            if ((frame.flags & 2) == 0)
+            {
+                // A cleanup retry can overtake an earlier landing, even while loading.
+                DestroyRocketVisual(frame.id);
+                SettleRocketEnd(frame.id);
+                return;
+            }
+            if (rocketEnds.TryGetValue(frame.id, out end))
+            {
+                // A duplicate can shorten a remaining delay, never restart it.
+                if (arrival + frame.delay < end.ImpactAt) end.eventAt = arrival + frame.delay - end.frame.delay;
+                return;
+            }
+            if (rocketEnds.Count >= 1024) return;
             DestroyRocketVisual(frame.id);
-            RocketEnd end = new RocketEnd();
-            end.frame = frame;
-            rocketEnds[frame.id] = end;
+            rocketEnds[frame.id] = new RocketEnd { frame = frame, eventAt = arrival };
+        }
+
+        private void SettleRocketEnd(int id)
+        {
+            rocketEnds.Remove(id);
+            completedRocketIds.Add(id);
+            SendWorldPacket(BuildPickupControl(MsgRocketAck, id), manualPeer);
         }
 
         private void HandleRocketAck(byte[] packet, PeerHandle source)
         {
             Peer peer;
             RocketEnd end;
-            if (peers.TryGetValue(source, out peer)
-                && rocketEnds.TryGetValue(BitConverter.ToInt32(packet, 8), out end))
-                end.acknowledged.Add(peer.participantId);
+            if (!peers.TryGetValue(source, out peer) || peer.assignedSlot <= 0 || peer.assignedSlot > MaxPeers
+                || !rocketEnds.TryGetValue(BitConverter.ToInt32(packet, 8), out end) || end.recipients == null) return;
+            int index = peer.assignedSlot - 1;
+            if (!end.recipients[index].Matches(peer)) return;
+            end.recipients[index] = new RocketRecipient();
+            for (int i = 0; i < end.recipients.Length; i++)
+                if (end.recipients[i].handle.IsValid) return;
+            rocketEnds.Remove(end.frame.id);
         }
 
         private void TickRocketSync(float dt)
         {
-            if (!sessionStarted || !CanCreateEnemyDummies()) return;
-            try { TickActiveRocketSync(dt); }
+            if (!sessionStarted) return;
+            bool ready = CanCreateEnemyDummies();
+            if (!ready && rocketEnds.Count == 0 && rocketVisualRetries.Count == 0) return;
+            try { TickActiveRocketSync(dt, ready); }
             finally
             {
                 hostRocketTick.Clear();
@@ -351,12 +498,12 @@ namespace EtgMultiplayer
             }
         }
 
-        private void TickActiveRocketSync(float dt)
+        private void TickActiveRocketSync(float dt, bool ready)
         {
-            rocketSendTimer -= dt;
+            if (ready) rocketSendTimer -= dt;
             if (!IsClient)
             {
-                if (rocketSendTimer <= 0f)
+                if (ready && rocketSendTimer <= 0f)
                 {
                     rocketSendTimer = 0.05f;
                     foreach (KeyValuePair<int, HostRocket> pair in hostRockets) hostRocketTick.Add(pair);
@@ -372,29 +519,18 @@ namespace EtgMultiplayer
                         else if (entry.rocket.sprite != null)
                         {
                             ObserveRocketFrame(entry);
-                            BroadcastWorldPacket(BuildRocketPacket(MsgRocketState, entry.frame));
+                            entry.statePacket = BuildRocketPacket(MsgRocketState, entry.frame, entry.statePacket);
+                            BroadcastWorldPacket(entry.statePacket);
                         }
                     }
                 }
                 if (rocketEnds.Count == 0) return;
                 foreach (KeyValuePair<int, RocketEnd> pair in rocketEnds) rocketEndTick.Add(pair);
-                foreach (KeyValuePair<int, RocketEnd> pair in rocketEndTick)
-                {
-                    RocketEnd end = pair.Value;
-                    if (Time.unscaledTime < end.nextSend) continue;
-                    end.nextSend = Time.unscaledTime + 0.25f;
-                    bool complete = true;
-                    foreach (Peer peer in peers.Values)
-                        if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout && !end.acknowledged.Contains(peer.participantId))
-                        {
-                            SendWorldPacket(end.packet, peer.handle);
-                            complete = false;
-                        }
-                    if (complete) rocketEnds.Remove(pair.Key);
-                }
+                foreach (KeyValuePair<int, RocketEnd> pair in rocketEndTick) SendRocketEnd(pair.Value);
                 return;
             }
-            foreach (KeyValuePair<int, RocketVisual> pair in rocketVisuals) rocketVisualTick.Add(pair);
+            if (ready)
+                foreach (KeyValuePair<int, RocketVisual> pair in rocketVisuals) rocketVisualTick.Add(pair);
             foreach (KeyValuePair<int, RocketVisual> pair in rocketVisualTick)
             {
                 RocketVisual visual = pair.Value;
@@ -402,20 +538,45 @@ namespace EtgMultiplayer
                 if (visual.template == null) visual.template = ResolveRocketTemplate(visual.frame);
                 if (visual.template != null) DrawRocketVisual(visual, dt);
             }
+            float now = Time.unscaledTime;
+            // One optional, cache-timed visual retry, never a second damage application.
+            for (int i = rocketVisualRetries.Count - 1; i >= 0; i--)
+            {
+                RocketEnd pending = rocketVisualRetries[i];
+                if (now < pending.nextSend) continue;
+                rocketVisualRetries.RemoveAt(i);
+                SkyRocket recovered = ready && now <= pending.ImpactAt && now <= pending.nextSend + 0.25f
+                    ? ResolveRocketTemplate(pending.frame) : null;
+                if (recovered == null) NoteMissingRocketVisual(pending.frame);
+                else ApplyRocketLandingVisual(pending.frame, recovered);
+            }
             if (rocketEnds.Count == 0) return;
             foreach (KeyValuePair<int, RocketEnd> pair in rocketEnds) rocketEndTick.Add(pair);
             foreach (KeyValuePair<int, RocketEnd> pair in rocketEndTick)
             {
                 RocketEnd end = pair.Value;
-                if (Time.unscaledTime < end.nextSend) continue;
-                end.nextSend = Time.unscaledTime + 0.25f;
-                SkyRocket template = (end.frame.flags & 2) != 0 ? ResolveRocketTemplate(end.frame) : null;
-                if ((end.frame.flags & 2) != 0 && template == null) continue;
-                completedRocketIds.Add(pair.Key);
-                rocketEnds.Remove(pair.Key);
-                if (template != null) ApplyRocketLanding(end.frame, template);
-                SendWorldPacket(BuildPickupControl(MsgRocketAck, pair.Key), manualPeer);
+                // Allow an immediate landing through the same receive batch (including
+                // its measured queue time), not through a subsequent loading pause.
+                float remaining = end.frame.delay - (now - end.eventAt);
+                bool expired = remaining < (end.frame.delay == 0f ? -0.05f : 0f);
+                if (!ready && !expired) continue;
+                SettleRocketEnd(pair.Key);
+                if (expired) continue;
+                SkyRocket template = ResolveRocketTemplate(end.frame);
+                ApplyRocketLanding(end.frame, template, Mathf.Max(0f, remaining));
+                if (template != null) continue;
+                end.nextSend = rocketTemplates.RetryAt(new RocketTemplateKey(end.frame));
+                if (end.nextSend <= end.ImpactAt && rocketVisualRetries.Count < 256)
+                    rocketVisualRetries.Add(end);
+                else NoteMissingRocketVisual(end.frame);
             }
+        }
+
+        private void NoteMissingRocketVisual(RocketFrame frame)
+        {
+            rocketMissingLandingVisuals++;
+            if (rocketMissingLandingVisuals == 1)
+                LogBoth("Rocket landing settled without visual: template=" + frame.template);
         }
 
         private const int TeammateShotVisualPoolCapacity = 256;
@@ -601,20 +762,29 @@ namespace EtgMultiplayer
             }
         }
 
-        private void ApplyRocketLanding(RocketFrame frame, SkyRocket template)
+        private void ApplyRocketLanding(RocketFrame frame, SkyRocket template, float remaining)
         {
             rocketLandingsApplied++;
-            if ((frame.flags & 4) != 0 && template.ExplosionData != null)
+            if ((frame.flags & 4) != 0)
             {
-                ExplosionData source = template.ExplosionData.useDefaultExplosion
-                    ? GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultExplosionData : template.ExplosionData;
+                // All player damage parameters are already on the wire. A missing prefab
+                // can cost us its VFX, but must not delay, erase or duplicate the hit.
+                ExplosionData source = template == null ? null : template.ExplosionData;
+                if (source != null && source.useDefaultExplosion)
+                    source = GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultExplosionData;
                 ExplosionData local = new ExplosionData();
-                local.CopyFrom(source);
+                if (source != null) local.CopyFrom(source);
+                else
+                {
+                    local.effect = null;
+                    local.doScreenShake = local.doExplosionRing = local.playDefaultSFX = local.doStickyFriction = false;
+                }
+                local.useDefaultExplosion = false;
                 local.damage = 0f;
                 local.damageToPlayer = frame.damage;
                 local.damageRadius = frame.radius;
                 local.forceUseThisRadius = true;
-                local.explosionDelay = frame.delay;
+                local.explosionDelay = remaining;
                 local.doDamage = frame.damage > 0f;
                 local.doForce = false;
                 local.breakSecretWalls = false;
@@ -623,8 +793,13 @@ namespace EtgMultiplayer
                 local.isFreezeExplosion = false;
                 // Only local player health is simulated here. Enemy damage,
                 // spawned actors and projectile removal remain host-owned.
-                Exploder.Explode(frame.target, local, Vector2.zero, null, template.IgnoreExplosionQueues);
+                Exploder.Explode(frame.target, local, Vector2.zero, null, template == null || template.IgnoreExplosionQueues);
             }
+            if (template != null) ApplyRocketLandingVisual(frame, template);
+        }
+
+        private static void ApplyRocketLandingVisual(RocketFrame frame, SkyRocket template)
+        {
             if (template.SpawnVfx != null) template.SpawnVfx.SpawnAtPosition(frame.target);
             if (template.SpawnObject != null)
                 UnityEngine.Object.Instantiate(template.SpawnObject, (Vector3)frame.target, Quaternion.identity);
@@ -644,6 +819,7 @@ namespace EtgMultiplayer
             foreach (int id in new List<int>(rocketVisuals.Keys)) DestroyRocketVisual(id);
             hostRockets.Clear();
             rocketEnds.Clear();
+            rocketVisualRetries.Clear();
             completedRocketIds.Clear();
             rocketTemplates.Clear();
             rocketSendTimer = 0f;
