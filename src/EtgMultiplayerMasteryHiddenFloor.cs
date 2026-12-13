@@ -2527,6 +2527,8 @@ namespace EtgMultiplayer
 
         private void TickMasteryAndHiddenFloor()
         {
+            if (IsClient && sessionStarted && activeItemFairyGrants != 0)
+                CompleteFairyCapture(null);
             if (clientBleedCarriers.Count > 0)
             {
                 float now = Time.unscaledTime;
@@ -6887,13 +6889,29 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private static void CompleteFairyCapture(PlayerItem item, byte detail)
+        private void CompleteFairyCapture(PlayerItem item, byte detail)
         {
-            EmptyBottleItem bottle = item as EmptyBottleItem;
+            // Only the matched execution invokes this callback. Bank the grant before
+            // confirming, even if the original bottle was dropped, filled or destroyed.
+            activeItemFairyGrants++;
+            CompleteFairyCapture(item as EmptyBottleItem);
+        }
+
+        private void CompleteFairyCapture(EmptyBottleItem bottle)
+        {
             PlayerController owner = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            if (bottle != null && owner != null && owner.activeItems.Contains(bottle)
-                && bottle.Contents == EmptyBottleItem.EmptyBottleContents.NONE)
-                bottle.Contents = EmptyBottleItem.EmptyBottleContents.FAIRY;
+            if (activeItemFairyGrants == 0 || owner == null || owner.activeItems == null) return;
+            EmptyBottleItem target = null;
+            for (int i = 0; i < owner.activeItems.Count; i++)
+            {
+                EmptyBottleItem held = owner.activeItems[i] as EmptyBottleItem;
+                if (held == null || held.Contents != EmptyBottleItem.EmptyBottleContents.NONE) continue;
+                target = held;
+                if (bottle == null || ReferenceEquals(held, bottle)) break;
+            }
+            if (target == null) return;
+            target.Contents = EmptyBottleItem.EmptyBottleContents.FAIRY;
+            activeItemFairyGrants--;
         }
 
         // Do not remove a replica, predict the bottle contents or roll client loot. Resolve a
@@ -7002,7 +7020,7 @@ namespace EtgMultiplayer
                 && plugin.HasRoomItemReplica(__instance, __0, true))
             {
                 plugin.SubmitActiveProfile(__instance, PendingActiveItemRequest.RoomTarget, __0.CenterPosition,
-                    true, 0, 0, CompleteFairyCapture);
+                    true, 0, 0, plugin.CompleteFairyCapture);
                 AkSoundEngine.PostEvent("Play_OBJ_bottle_cork_01", __instance.gameObject);
                 return false;
             }
