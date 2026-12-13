@@ -27,12 +27,14 @@ namespace EtgMultiplayer
         private readonly Dictionary<SpeculativeRigidbody, GhostShot> ghostShotBodies = new Dictionary<SpeculativeRigidbody, GhostShot>();
         private readonly Dictionary<int, GhostShotEmitter> ghostShotEmitters = new Dictionary<int, GhostShotEmitter>();
         private readonly Dictionary<uint, uint> clientEndedGhostShotSeq = new Dictionary<uint, uint>();
+        private readonly Dictionary<int, uint> clientSlotClearedSeq = new Dictionary<int, uint>();
         private readonly List<GhostShot> scratchGhostShots = new List<GhostShot>();
         private readonly List<GhostShotFrame> scratchGhostShotFrames = new List<GhostShotFrame>();
         private readonly List<GhostShot> scratchGhostShotClear = new List<GhostShot>();
         private readonly List<byte[]> sentPackets = new List<byte[]>();
         private int mySlot;
         private uint nextGhostShotId, ghostShotSampleSequence, receivedGhostShotSequence;
+        private bool receivedGhostShotSequenceKnown;
         private float nextLocalGhostShotAt, ghostShotSendTimer;
         private long ghostShotHits, ghostShotBlocked;
         private int hostFloorCounter = 3, myFloor = 3, visualCreates, physicalCreates;
