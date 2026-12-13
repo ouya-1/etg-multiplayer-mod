@@ -43,7 +43,27 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, DaggerView> daggerViews = new Dictionary<int, DaggerView>();
         private readonly DaggerReticleWire.Replay daggerReplay = new DaggerReticleWire.Replay();
         // Detach scratch across callbacks so nested calls get independent collections.
-        private List<DaggerReticleWire.Line> daggerLines;
+        private sealed class DaggerSamples
+        {
+            public readonly List<DaggerReticleWire.Line> Items = new List<DaggerReticleWire.Line>();
+            private readonly Dictionary<int, DaggerReticleWire.Line[]> arrays = new Dictionary<int, DaggerReticleWire.Line[]>();
+
+            public DaggerReticleWire.Line[] Snapshot()
+            {
+                int count = Items.Count;
+                int key = count;
+                DaggerReticleWire.Line[] buffer;
+                if (!arrays.TryGetValue(key, out buffer))
+                {
+                    buffer = new DaggerReticleWire.Line[count];
+                    if (count <= DaggerReticleWire.MaxLines) arrays.Add(key, buffer);
+                }
+                Items.CopyTo(buffer);
+                return buffer;
+            }
+        }
+
+        private DaggerSamples daggerSamples = new DaggerSamples();
         private HashSet<uint> daggerUsed;
         private List<uint> daggerKeys;
         private List<int> daggerIds;
@@ -156,8 +176,10 @@ namespace EtgMultiplayer
                 || state.floor != hostFloorCounter) return;
             float now = Time.unscaledTime;
             if (!edge && now - owner.sentAt < DaggerReticleWire.SampleInterval) return;
-            List<DaggerReticleWire.Line> lines = daggerLines ?? new List<DaggerReticleWire.Line>();
-            daggerLines = null;
+            var samples = daggerSamples ?? new DaggerSamples();
+            var lines = samples.Items;
+            lines.Clear();
+            daggerSamples = null;
             try
             {
                 bool alive = owner.actor != null && owner.actor.healthHaver != null
@@ -183,13 +205,13 @@ namespace EtgMultiplayer
                 if (!edge && lines.Count == 0 && now - owner.visibleAt > DaggerReticleWire.EndReplayFor) return;
                 if (++daggerSequence == 0) daggerSequence++;
                 byte[] packet = DaggerReticleWire.Encode(new DaggerReticleWire.Frame {
-                    Enemy = (ushort)id, Sequence = daggerSequence, Lines = lines.ToArray() }, ProtocolRevision);
+                    Enemy = (ushort)id, Sequence = daggerSequence, Lines = samples.Snapshot() }, ProtocolRevision);
                 if (packet != null && BroadcastWorldPacket(packet)) owner.sentAt = now;
             }
             finally
             {
                 lines.Clear();
-                daggerLines = lines;
+                daggerSamples = samples;
             }
         }
         private void HandleDaggerReticles(byte[] packet)

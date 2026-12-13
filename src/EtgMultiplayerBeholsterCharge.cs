@@ -48,6 +48,27 @@ namespace EtgMultiplayer
         private readonly HashSet<int> chargeCandidates = new HashSet<int>();
         private readonly List<int> chargeIds = new List<int>();
         private readonly BeholsterChargeWire.Replay chargeReplay = new BeholsterChargeWire.Replay();
+        private sealed class ChargeSamples
+        {
+            public readonly List<BeholsterChargeWire.Sprite> Items = new List<BeholsterChargeWire.Sprite>();
+            private readonly Dictionary<int, BeholsterChargeWire.Sprite[]> arrays = new Dictionary<int, BeholsterChargeWire.Sprite[]>();
+
+            public BeholsterChargeWire.Sprite[] Snapshot()
+            {
+                int count = Items.Count;
+                int key = count;
+                BeholsterChargeWire.Sprite[] buffer;
+                if (!arrays.TryGetValue(key, out buffer))
+                {
+                    buffer = new BeholsterChargeWire.Sprite[count];
+                    if (count <= BeholsterChargeWire.MaxSprites) arrays.Add(key, buffer);
+                }
+                Items.CopyTo(buffer);
+                return buffer;
+            }
+        }
+
+        private ChargeSamples chargeSamples = new ChargeSamples();
         private uint chargeSequence;
         private float chargeTimer;
         private int chargeErrors, chargeResourceErrors;
@@ -150,7 +171,8 @@ namespace EtgMultiplayer
                 DiscoverChargeSources(owner, owner.cannonEyeLoopPool, BeholsterChargeWire.CannonEyeLoop);
                 DiscoverChargeSources(owner, owner.mimicIntroPool, BeholsterChargeWire.MimicIntro);
             }
-            List<BeholsterChargeWire.Sprite> sprites = new List<BeholsterChargeWire.Sprite>();
+            var sprites = chargeSamples.Items;
+            sprites.Clear();
             foreach (ChargeSource source in owner.sources)
             {
                 tk2dSprite sprite = source.sprite;
@@ -171,12 +193,13 @@ namespace EtgMultiplayer
             if (!edge && sprites.Count == 0 && now - owner.visibleAt > BeholsterChargeWire.EndReplayFor) return;
             if (++chargeSequence == 0) chargeSequence++;
             byte[] packet = BeholsterChargeWire.Encode(new BeholsterChargeWire.Frame {
-                Enemy = (ushort)id, Sequence = chargeSequence, Sprites = sprites.ToArray() }, ProtocolRevision);
+                Enemy = (ushort)id, Sequence = chargeSequence, Sprites = chargeSamples.Snapshot() }, ProtocolRevision);
+            int sampledCount = sprites.Count;
             if (packet != null && BroadcastWorldPacket(packet)) owner.sentAt = now;
-            if (owner.meduziPool != null && sprites.Count != owner.meduziLastSprites)
+            if (owner.meduziPool != null && sampledCount != owner.meduziLastSprites)
             {
-                owner.meduziLastSprites = sprites.Count;
-                LogBoth("meduzi muzzle host id=" + id + " sprites=" + sprites.Count + " sequence=" + chargeSequence);
+                owner.meduziLastSprites = sampledCount;
+                LogBoth("meduzi muzzle host id=" + id + " sprites=" + sampledCount + " sequence=" + chargeSequence);
             }
         }
         private void HandleBeholsterCharge(byte[] packet)

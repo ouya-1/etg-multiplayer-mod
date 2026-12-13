@@ -412,6 +412,18 @@
 
 协议同步 9/9、全量编译 0 错、Harmony 契约 381 组 0 错。`dots/dot` 独立复核 R2/R4/R5/R6 PASS，R3 检出的楼层/NaN/容量三项已全部补齐并重验通过。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 弹幕优化三案第 3 波：C399 协议升级与 Boss 采样热路径清扫（#2356）
+
+基线 `1bb984ed`，协议升级 `C398 → C399`（`PluginVersion = "0.399.0"`，wire255 不变；新增 `0x0A MsgPlayerPoseBatch`、`0x39 MsgEnemyHitBatch`、`0x3A MsgEnemyHitBatchAck`，就地升级 `0xC8` 同源批处理与 `0x79 StraightBeamKind=4`）：
+- G1（`01 §4.1` 命中与 ACK 批处理）：`EtgMultiplayerCombat.cs` + `EtgMultiplayer{Protocol,TransportPolicy,Mod,World}.cs` 按序批处理首发/重试命中（绝不求和合并伤害）与逐条批 ACK，客机复用 24B 暂存区调用 `HandleEnemyHitAck` 完整保留 Life Orb / PunchoutStars / MasteryHiddenFloor Harmony 钩子；`tests/test_plan_w3_g1_enemy_hit_batch.ps1` 通过（8 命中 `8→1` 包、8 ACK `8→1` 包、800 次 ACK 解码 `0 B` 分配）。
+- G2（`02 §2.4` `0xC8` 残影同源批处理）：`EtgMultiplayerPlayerDownwellAfterImage{Wire,}.cs` 保持 `0x24` 生命周期/销毁不变，`0xC8` 头部共享源字段并按 76B/条追加同源记录（共享字段变化或超限自动拆包，仅在编码发送成功后提交记账）；`tests/test_plan_w3_g2_downwell_batch.ps1` 12/12 通过（8 残影 `8→1` 包，内层 `1,920→772 B`，-59.8%）。
+- G3（`02 §三` `0x0A` 多人姿态中继批处理）：`EtgMultiplayerSession.cs` + `EtgMultiplayerPlayerPoseBatchWire.cs` 每条独立携带 `originBinding` 并拷入自有缓冲，不共享信封源也不保留瞬态接收缓冲引用；`tests/test_plan_w3_g3_pose_batch.ps1` 通过（编解码 `3→1` 包，四人房主机远端中继 `6→3` 包）。
+- G4（`01 §3.1` 纯视觉循环弹幕本地推进）：`EtgMultiplayerProjectiles.cs` 严格限定默认循环剪辑（无事件/音频/VFX、碰撞顶点不变、帧内 `spriteId` 唯一、排除友伤/过去决斗），主机抑制纯循环帧重发、客机按 `BraveTime.DeltaTime` 推进且每次 `0x30` 权威包均重锚；`tests/test_plan_w3_g4_projectile_loop_anim.ps1` 通过（60 tick 12fps 精灵触发重发 `12→0`）。
+- G5（`02 §一` `0x79` 直线光束精简模型）：`EtgMultiplayerCompatBeamRelay.cs` + `EtgMultiplayerPlayerMeshes.cs` 新增 `StraightBeamKind=4`（固定 80B），仅放行已验直线无弯曲无反射光束，复杂光束回落原网格路径；`tests/test_plan_w3_g5_straight_beam_model.ps1` 通过（单矩形 `120→80 B`，-33.3%，万次解码 `0 B`）。
+- G6（衍生清扫 D）：`EtgMultiplayer{BashelliskDeathSampler,BeholsterCharge,DaggerReticles,DragunIntroSampler}.cs` 复用暂存列表与定长双缓冲数组，输出字节完全一致；`tests/test_plan_w3_g6_hot_alloc_d.ps1` 通过（万帧模型分配：Bashellisk `8.24 MB→0`、Beholster `2.64 MB→0`、Dagger `0.88 MB→0`、Dragun `8.24 MB→0`）。
+
+协议同步 9/9、全量编译 0 错、Harmony 契约 381 组 0 错（修复初版 `m_reflectedBeam` 字段名）。`dots/dot` 独立复核 R5 PASS，R1（`finally` 清队列）、R2（发送成功后提交残影记账）、R4（唯一 `spriteId` + 默认剪辑锁定 + 同 ID 权威重锚）阻断项已全部修复并重验通过；R6 核实两处生产调用方仅单帧持有 `capture.frame`，双缓冲安全。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。

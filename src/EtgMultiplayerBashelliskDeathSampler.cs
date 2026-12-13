@@ -14,6 +14,31 @@ namespace EtgMultiplayer
         private readonly List<GameObject> retiredParticles = new List<GameObject>();
         private Func<tk2dBaseSprite, BashelliskDeathWire.MaterialState> captureMaterial;
         private Func<tk2dBaseSprite, BashelliskDeathWire.Part, BashelliskDeathWire.MaterialState> captureMaterialWithPart;
+        private sealed class DeathSamples
+        {
+            public readonly List<BashelliskDeathWire.Part> Items = new List<BashelliskDeathWire.Part>();
+            private readonly Dictionary<int, BashelliskDeathWire.Part[]> arrays = new Dictionary<int, BashelliskDeathWire.Part[]>();
+            // Advance only after validation: a failed encode must not recycle the live frame.
+            private int slot;
+            public void Commit() { slot ^= 1; }
+
+            public BashelliskDeathWire.Part[] Snapshot()
+            {
+                int count = Items.Count;
+                int key = count * 2 + slot;
+                BashelliskDeathWire.Part[] buffer;
+                if (!arrays.TryGetValue(key, out buffer))
+                {
+                    buffer = new BashelliskDeathWire.Part[count];
+                    if (count <= BashelliskDeathWire.MaxParts) arrays.Add(key, buffer);
+                }
+                Items.CopyTo(buffer);
+                return buffer;
+            }
+        }
+
+        private DeathSamples deathSamples = new DeathSamples();
+        private readonly List<GameObject> observedRoots = new List<GameObject>();
         private uint sequence;
         private bool ended;
 
@@ -158,6 +183,8 @@ namespace EtgMultiplayer
             effectSprites.Clear();
             retired.Clear();
             retiredParticles.Clear();
+            observedRoots.Clear();
+            deathSamples = new DeathSamples();
             captureMaterial = null;
             captureMaterialWithPart = null;
         }
@@ -170,12 +197,14 @@ namespace EtgMultiplayer
 
         internal BashelliskDeathWire.Frame Sample(ushort enemy, IEnumerable<GameObject> roots, bool completed, out byte[][] packets, bool publish = false)
         {
-            var parts = new List<BashelliskDeathWire.Part>();
+            var parts = deathSamples.Items;
+            parts.Clear();
             var sampled = new HashSet<tk2dBaseSprite>();
             var sampledParticles = new HashSet<GameObject>();
             var supported = new HashSet<Renderer>();
             bool alive = false;
-            var observedRoots = new List<GameObject>(roots);
+            observedRoots.Clear();
+            observedRoots.AddRange(roots);
             // SpriteAnimatorKiller can detach this child after its native spawn.
             foreach (GameObject instance in particleInstances.Keys)
                 if (instance != null) observedRoots.Add(instance);
@@ -300,13 +329,14 @@ namespace EtgMultiplayer
             if (ended) parts.Clear();
             if (++sequence == 0) ++sequence;
             var frame = new BashelliskDeathWire.Frame {
-                Enemy = enemy, Sequence = sequence, Ended = ended, Parts = parts.ToArray()
+                Enemy = enemy, Sequence = sequence, Ended = ended, Parts = deathSamples.Snapshot()
             };
             packets = publish ? BashelliskDeathWire.Encode(frame, WireProtocol.Revision) : null;
             bool materials;
             if (publish ? packets == null : !BashelliskDeathWire.ValidFrame(frame, out materials))
                 throw new InvalidOperationException("Bashellisk sampled pose rejected ["
                     + BashelliskDeathWire.LastRejection + " parts=" + frame.Parts.Length + "]");
+            deathSamples.Commit();
             return frame;
         }
         private GameObject ParticleRoot(Renderer renderer)

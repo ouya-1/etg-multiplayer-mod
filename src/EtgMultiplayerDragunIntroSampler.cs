@@ -20,6 +20,31 @@ namespace EtgMultiplayer
         private readonly List<object> identities = new List<object>();
 
         private readonly List<GameObject> declaredParticles;
+        private sealed class IntroSamples
+        {
+            public readonly List<DragunIntroWire.Part> Items = new List<DragunIntroWire.Part>();
+            private readonly Dictionary<int, DragunIntroWire.Part[]> arrays = new Dictionary<int, DragunIntroWire.Part[]>();
+            // Advance only after validation: a failed encode must not recycle the live frame.
+            private int slot;
+            public void Commit() { slot ^= 1; }
+
+            public DragunIntroWire.Part[] Snapshot()
+            {
+                int count = Items.Count;
+                int key = count * 2 + slot;
+                DragunIntroWire.Part[] buffer;
+                if (!arrays.TryGetValue(key, out buffer))
+                {
+                    buffer = new DragunIntroWire.Part[count];
+                    if (count <= DragunIntroWire.MaxParts) arrays.Add(key, buffer);
+                }
+                Items.CopyTo(buffer);
+                return buffer;
+            }
+        }
+
+        private IntroSamples introSamples = new IntroSamples();
+        private readonly IntroSamples screenSamples = new IntroSamples();
         private uint sequence;
 
         public DragunIntroSampler(IEnumerable<GameObject> declaredParticles)
@@ -49,7 +74,8 @@ namespace EtgMultiplayer
         internal DragunIntroWire.Frame Sample(ushort enemy, IEnumerable<GameObject> roots, bool completed,
             DragunIntroWire.Part[] screen, out byte[][] packets)
         {
-            List<DragunIntroWire.Part> parts = new List<DragunIntroWire.Part>();
+            var parts = introSamples.Items;
+            parts.Clear();
             var represented = new HashSet<Renderer>();
             var sampled = new HashSet<tk2dBaseSprite>();
             var sampledParticles = new HashSet<Renderer>();
@@ -145,14 +171,16 @@ namespace EtgMultiplayer
             frame.Enemy = enemy;
             if (++sequence == 0) ++sequence;
             frame.Sequence = sequence;
-            frame.Parts = parts.ToArray();
+            // Drop inactive parts before taking the exact-length terminal snapshot.
             frame.Ended = completed && !alive;
-            if (frame.Ended) frame.Parts = new DragunIntroWire.Part[0];
+            if (frame.Ended) parts.Clear();
+            frame.Parts = introSamples.Snapshot();
             // Re-encode once so an unencodable capture (missing identity/bounds) is
             // rejected at the source instead of on the wire.
             packets = DragunIntroWire.Encode(frame, WireProtocol.Revision);
             if (packets == null)
                 throw new InvalidOperationException("Dragun frame not representable");
+            introSamples.Commit();
             return frame;
         }
 
@@ -224,7 +252,8 @@ namespace EtgMultiplayer
             if (actor == null) return null;
             DraGunController controller = actor.GetComponent<DraGunController>();
             if (controller == null || (!controller.IsNearDeath && !controller.IsTransitioning)) return null;
-            var parts = new List<DragunIntroWire.Part>(2);
+            var parts = screenSamples.Items;
+            parts.Clear();
             Color ambient = RenderSettings.ambientLight;
             DragunIntroWire.Part screenAmbient = new DragunIntroWire.Part();
             screenAmbient.Kind = DragunIntroWire.KindAmbient;
@@ -261,7 +290,9 @@ namespace EtgMultiplayer
                 screenFade.ScaleX = fade.a;
                 parts.Add(screenFade);
             }
-            return parts.ToArray();
+            var result = screenSamples.Snapshot();
+            screenSamples.Commit();
+            return result;
         }
     }
 }
