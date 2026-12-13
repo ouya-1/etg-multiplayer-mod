@@ -478,7 +478,7 @@ namespace EtgMultiplayer
             texture = null;
             if ((packet[at + 11] & BossChildrenWire.CrackMaterial) == 0) return true;
             Material material = part.source != null && part.source.renderer != null
-                ? part.source.renderer.sharedMaterial : null;
+                ? ScopedPresentationTint.BaselineForCopy(part.source.renderer) : null;
             if (material == null || !material.HasProperty("_CharAmount") || !material.HasProperty("_CrackAmount")
                 || !material.HasProperty("_CracksTex") || !material.HasProperty("_CrackBaseColor")) return false;
             uint key = BitConverter.ToUInt32(packet, at + 44);
@@ -490,8 +490,12 @@ namespace EtgMultiplayer
             if ((packet[at + 11] & BossChildrenWire.CrackMaterial) == 0) return;
             if (part.material == null)
             {
+                Material baseline = part.source != null && part.source.renderer != null
+                    ? ScopedPresentationTint.BaselineForCopy(part.source.renderer) : null;
+                if (baseline == null || !baseline.HasProperty("_CharAmount") || !baseline.HasProperty("_CrackAmount")
+                    || !baseline.HasProperty("_CracksTex") || !baseline.HasProperty("_CrackBaseColor")) return;
                 // Own the material: neither a prefab nor another replica may inherit these values.
-                part.material = new Material(part.source.renderer.sharedMaterial);
+                part.material = new Material(baseline);
                 part.sprite.usesOverrideMaterial = true;
                 part.sprite.renderer.sharedMaterial = part.material;
                 part.sprite.GenerateUV2 = true;
@@ -522,7 +526,7 @@ namespace EtgMultiplayer
             }
             if (part.overrideColorMaterial == null)
             {
-                part.overrideColorBaseline = part.sprite.renderer.sharedMaterial;
+                part.overrideColorBaseline = ScopedPresentationTint.BaselineForCopy(part.sprite.renderer);
                 if (part.overrideColorBaseline == null || !part.overrideColorBaseline.HasProperty("_OverrideColor"))
                     return;
                 part.overrideColorMaterial = new Material(part.overrideColorBaseline);
@@ -580,7 +584,7 @@ namespace EtgMultiplayer
             if (part == null || part.sprite == null || part.sprite.renderer == null) return;
             Material baseline = part.material != null ? part.material
                 : (part.source != null && part.source.renderer != null
-                    ? part.source.renderer.sharedMaterial : null);
+                    ? ScopedPresentationTint.BaselineForCopy(part.source.renderer) : null);
             if (baseline == null) return;
             bool jammed = actor != null && actor.IsBlackPhantom && BossChildIsNativeBodySprite(actor, part);
             Shader desired = null;
