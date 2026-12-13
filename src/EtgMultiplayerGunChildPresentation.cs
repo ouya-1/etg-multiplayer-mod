@@ -59,6 +59,12 @@ namespace EtgMultiplayer
             internal int attachFrame;
             internal int destroyedBehaviours;
             internal GunderfuryController gunderfury;
+            // Keep the authored inputs separate from the disposable clone.
+            internal GunderfuryController sourceController;
+            internal tk2dSpriteAnimator sourceAnimator;
+            internal GameObject sourceObject;
+            internal tk2dBaseSprite sourceSprite;
+            internal int failedProbes;
             internal tk2dSpriteAnimator idleAnimator;
             internal tk2dBaseSprite idleSprite;
             internal string idleClip = "";
@@ -129,6 +135,10 @@ namespace EtgMultiplayer
                 }
                 RemoteGunChildPresentation record;
                 remoteGunChildPresentations.TryGetValue(slot, out record);
+                if (record != null && record.kind == RemoteGunChildKindGunderfury
+                    && record.root == null && record.failures != 0 && record.template != null
+                    && record.gunId == peer.remoteGunId && record.anchor == visual.go
+                    && GunderfuryAttachmentUnchanged(record, peer)) return;
                 Gun template;
                 byte kind;
                 if (record != null && record.templateKnown && record.templateGunId == peer.remoteGunId
@@ -194,6 +204,23 @@ namespace EtgMultiplayer
                 remoteGunChildTicks++;
             }
             catch (Exception e) { LogGunVfxFailure("child", e); }
+        }
+
+        private bool GunderfuryAttachmentUnchanged(RemoteGunChildPresentation record, Peer peer)
+        {
+            // Source repair is visible even on a live controller. Revalidate the more
+            // expensive catalog/component identities periodically, without cloning.
+            GunderfuryController controller = record.sourceController;
+            tk2dSpriteAnimator source = controller != null ? controller.idleVFX : null;
+            if (controller != null && (source != record.sourceAnimator
+                || (source != null && source.gameObject != record.sourceObject)))
+                return false;
+            if (++record.failedProbes < 32) return true;
+            record.failedProbes = 0;
+            if (GunTemplateFor(peer) != record.template) return false;
+            GunderfuryController current = record.template.GetComponent<GunderfuryController>();
+            return current == null || (current == controller
+                && (source == null || source.gameObject == null || source.sprite == record.sourceSprite));
         }
 
         private static byte RemoteGunChildKindFor(Gun template, out bool classified)
@@ -268,6 +295,10 @@ namespace EtgMultiplayer
                 {
                     controller = template.GetComponent<GunderfuryController>();
                     if (controller != null) source = controller.idleVFX;
+                    record.sourceController = controller;
+                    record.sourceAnimator = source;
+                    record.sourceObject = source != null ? source.gameObject : null;
+                    record.sourceSprite = record.sourceObject != null ? source.sprite : null;
                 }
                 else
                 {

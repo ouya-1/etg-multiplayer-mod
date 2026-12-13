@@ -1199,6 +1199,7 @@ namespace EtgMultiplayer
                     shot.firstSeen = Time.unscaledTime;   // 第 26 轮：存活读数的起点 = 本端首个 0x77 帧。
                     if (!shot.shell)
                     {
+                        LatchRemoteGunShot(shot);
                         NoteTeammateAuthoritativeShot(slot, shot);
                         SpawnRemoteFireCasing(shot);
                     }
