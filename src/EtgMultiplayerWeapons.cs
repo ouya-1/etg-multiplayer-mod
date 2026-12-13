@@ -185,7 +185,8 @@ namespace EtgMultiplayer
             public float ingestedAt;
             public float reloadStartedAt, reloadDuration, reloadEndedAt;
             public float fireStartedAt, fireDeadline, fireCheckAt;
-            public bool firePending;
+            public bool firePending, fireShotSeen;
+            public ushort fireGunId;
             public int emptyGuarded, staleDrops, segments, reloads;
         }
 
@@ -1882,6 +1883,8 @@ namespace EtgMultiplayer
                 // An empty click never produces a Fire segment: Gun.Attack returns Empty from
                 // HandleOutOfAmmo before m_isCurrentlyFiring is set (decompiled Gun.cs:2868-2878),
                 // so this segment is where the receiver-side inconsistency diagnostic lives.
+                operation.fireGunId = peer.remoteGunId;
+                operation.fireShotSeen = false;
                 operation.fireStartedAt = Time.unscaledTime;
                 operation.fireDeadline = operation.fireStartedAt + RemoteGunFireSampleWindow;
                 operation.fireCheckAt = operation.fireStartedAt;
@@ -1903,25 +1906,48 @@ namespace EtgMultiplayer
         {
             if (!operation.firePending) return;
             operation.firePending = false;
-            if (RemoteGunShotSeen(operation.slot, operation.fireStartedAt)) return;
+            if (RemoteGunShotSeen(operation)) return;
             operation.emptyGuarded++;
             remoteGunEmptyGuardedSamples++;
+        }
+
+        // A new 0x77 can be retired and pooled before even the next render sample.
+        // Record just one bit on the current segment, never a reference to the shot.
+        private void LatchRemoteGunShot(PlayerShot shot)
+        {
+            RemoteGunOperation operation;
+            PlayerShotOwnerLease lease = shot.ownerLease;
+            if (!remoteGunOperations.TryGetValue(shot.frame.owner, out operation)
+                || !operation.firePending || operation.fireShotSeen || operation.phase != PhaseFire
+                || shot.firstSeen < operation.fireStartedAt || shot.firstSeen > operation.fireDeadline
+                || !PlayerShotOwnerCurrent(lease) || lease.slot != operation.slot
+                || !ReferenceEquals(lease.owner, operation.owner) || lease.session != operation.wireSession
+                || lease.epoch != operation.epoch || lease.binding != operation.originBinding
+                || lease.owner.remoteOperationId != operation.operationId
+                || lease.owner.remoteGunId != operation.fireGunId || operation.fireGunId == NoRemoteGun
+                || FromWireGunId(shot.frame.template) != operation.fireGunId) return;
+            operation.fireShotSeen = true;
         }
 
         // A shot the shooter's own game put on 0x77, first seen around this phase's window.  The
         // slack on the lower edge covers the two channels arriving in either order; this is a
         // diagnostic correlation, not an identity proof.
-        private bool RemoteGunShotSeen(int slot, float since)
+        private bool RemoteGunShotSeen(RemoteGunOperation operation)
         {
+            if (operation.fireShotSeen)
+            {
+                operation.fireShotSeen = false;
+                return true;
+            }
             try
             {
-                float from = since - RemoteGunFireSampleWindow;
+                float from = operation.fireStartedAt - RemoteGunFireSampleWindow;
                 foreach (KeyValuePair<ulong, PlayerShot> pair in teammateShots)
                 {
                     PlayerShot shot = pair.Value;
                     if (shot == null || shot.frame == null) continue;
-                    if (shot.frame.owner != slot) continue;
-                    if (shot.firstSeen >= from) return true;
+                    if (shot.frame.owner != operation.slot) continue;
+                    if (shot.firstSeen >= from && shot.firstSeen <= operation.fireDeadline) return true;
                 }
             }
             catch (Exception) { }
@@ -2178,7 +2204,7 @@ namespace EtgMultiplayer
             else if (now >= operation.fireCheckAt)
             {
                 operation.fireCheckAt = now + 0.1f;
-                if (RemoteGunShotSeen(operation.slot, operation.fireStartedAt)) operation.firePending = false;
+                if (RemoteGunShotSeen(operation)) operation.firePending = false;
             }
         }
 
