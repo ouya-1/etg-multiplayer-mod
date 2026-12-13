@@ -192,8 +192,9 @@ public class EtgMultiplayerPlugin {
     static class PendingActiveUseBatch { public static List<int> armed=new List<int>(); }
     const byte ActiveProfileShield=5;
     const float ActiveItemGiveUpSeconds=3;
-    readonly List<PendingActiveItemRequest> activeItemPending=new List<PendingActiveItemRequest>();
-    readonly List<int> activeItemAckPackets=new List<int>(),activeItemAckOrder=new List<int>(),activeItemHealAppliedKeys=new List<int>();
+    readonly List<PendingActiveItemRequest> activeItemPending=new List<PendingActiveItemRequest>(),activeItemLate=new List<PendingActiveItemRequest>();
+    readonly List<int> activeItemAckPackets=new List<int>(),activeItemAckOrder=new List<int>(),activeItemHealAppliedKeys=new List<int>(),teleporterUses=new List<int>();
+    object activeItemUseInFlightBatch;
     readonly byte[][] lastActiveItemRequestByProfile=new byte[6][];
     readonly Dictionary<int,ActiveItemShieldWindow> activeItemShieldUntil=new Dictionary<int,ActiveItemShieldWindow>();
     byte[] lastActiveItemRequestPacket;
