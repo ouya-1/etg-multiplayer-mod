@@ -38,6 +38,29 @@ namespace EtgMultiplayer
             }
         }
 
+        // Native callbacks run synchronously and may recursively reload another gun.
+        // Lend a distinct capture (including its bound observer) to each active call.
+        private sealed class MeleeReloadCapture
+        {
+            internal readonly List<KeyValuePair<Projectile, uint>> targets = new List<KeyValuePair<Projectile, uint>>();
+            internal readonly Action<Projectile> observer;
+            internal EtgMultiplayerPlugin plugin;
+            internal Action<Projectile> callback;
+            internal MeleeReloadCapture next;
+
+            internal MeleeReloadCapture() { observer = Observe; }
+
+            private void Observe(Projectile projectile)
+            {
+                uint id;
+                if (plugin.remoteProjectileIds.TryGetValue(projectile, out id))
+                    targets.Add(new KeyValuePair<Projectile, uint>(projectile, id));
+                if (callback != null) callback(projectile);
+            }
+        }
+
+        [ThreadStatic] private static MeleeReloadCapture freeMeleeReloadCapture;
+
         private static void MeleeReloadBlank(Vector2 centerPoint, float radius, bool destroysEnemyBullets,
             bool destroysPlayerBullets, PlayerController user, bool reflectsBullets, float? previousRadius,
             bool useCallback, Action<Projectile> callback, Gun gun)
@@ -51,17 +74,29 @@ namespace EtgMultiplayer
                     destroysPlayerBullets, user, reflectsBullets, previousRadius, useCallback, callback);
                 return;
             }
-            List<KeyValuePair<Projectile, uint>> targets = new List<KeyValuePair<Projectile, uint>>();
-            Action<Projectile> observe = delegate(Projectile projectile) {
-                uint id;
-                if (plugin.remoteProjectileIds.TryGetValue(projectile, out id))
-                    targets.Add(new KeyValuePair<Projectile, uint>(projectile, id));
-                if (useCallback && callback != null) callback(projectile);
-            };
-            SilencerInstance.DestroyBulletsInRange(centerPoint, radius, destroysEnemyBullets,
-                destroysPlayerBullets, user, reflectsBullets, previousRadius, true, observe);
-            foreach (KeyValuePair<Projectile, uint> target in targets)
-                if (!plugin.remoteProjectileIds.ContainsKey(target.Key)) plugin.QueueProjectileContact(target.Value, true);
+            MeleeReloadCapture capture = freeMeleeReloadCapture ?? new MeleeReloadCapture();
+            freeMeleeReloadCapture = capture.next;
+            capture.next = null;
+            capture.plugin = plugin;
+            capture.callback = useCallback ? callback : null;
+            try
+            {
+                SilencerInstance.DestroyBulletsInRange(centerPoint, radius, destroysEnemyBullets,
+                    destroysPlayerBullets, user, reflectsBullets, previousRadius, true, capture.observer);
+                for (int i = 0; i < capture.targets.Count; i++)
+                {
+                    KeyValuePair<Projectile, uint> target = capture.targets[i];
+                    if (!plugin.remoteProjectileIds.ContainsKey(target.Key)) plugin.QueueProjectileContact(target.Value, true);
+                }
+            }
+            finally
+            {
+                capture.targets.Clear();
+                capture.callback = null;
+                capture.plugin = null;
+                capture.next = freeMeleeReloadCapture;
+                freeMeleeReloadCapture = capture;
+            }
         }
 
         private static IEnumerable<CodeInstruction> MeleeBlankTranspiler(IEnumerable<CodeInstruction> instructions)
@@ -86,6 +121,9 @@ namespace EtgMultiplayer
             uint id = 0;
             bool remote = plugin != null && plugin.IsClient && plugin.sessionStarted
                 && plugin.remoteProjectileIds.TryGetValue(projectile, out id);
+            // Match HandleProjectileContact before mutating the replica: a reflection
+            // can remain ownerless even after it stops colliding with players.
+            if (remote && !projectile.collidesWithPlayer && projectile.collidesWithEnemies) return;
             projectile.DieInAir(suppressInAirEffects, allowActorSpawns, allowProjectileSpawns, killedEarly);
             if (remote && !plugin.remoteProjectileIds.ContainsKey(projectile)) plugin.QueueProjectileContact(id, killedEarly);
         }

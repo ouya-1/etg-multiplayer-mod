@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using HarmonyLib;
 using UnityEngine;
 
 namespace EtgMultiplayer
@@ -16,12 +17,30 @@ namespace EtgMultiplayer
         private readonly Dictionary<ActiveShieldItem, uint> activeItemLocalShields =
             new Dictionary<ActiveShieldItem, uint>();
 
+        // These two local resets can run without the normal floor teardown.
+        // Invalidate the map before an ordinal can be reused, even on the same slot.
+        private static void InstallActiveShieldBindingHooks(Harmony harmony)
+        {
+            System.Type hooks = typeof(EtgMultiplayerPlugin);
+            harmony.Patch(AccessTools.DeclaredMethod(hooks, "ClearLocalActiveItemBinding"),
+                prefix: new HarmonyMethod(hooks, "ClearLocalActiveShieldsPrefix"));
+            harmony.Patch(AccessTools.DeclaredMethod(hooks, "RestoreActiveItemOrdinal"),
+                prefix: new HarmonyMethod(hooks, "ClearLocalActiveShieldsPrefix"));
+        }
+
+        private static void ClearLocalActiveShieldsPrefix(EtgMultiplayerPlugin __instance)
+        {
+            __instance.activeItemLocalShields.Clear();
+        }
+
         public static void ActiveItemShieldEndPostfix(ActiveShieldItem __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
             uint ordinal;
             if (plugin == null || !plugin.activeItemLocalShields.TryGetValue(__instance, out ordinal)) return;
             plugin.activeItemLocalShields.Remove(__instance);
+            if (!plugin.IsClient || !plugin.sessionStarted || ordinal > plugin.activeItemUseOrdinal
+                || ordinal <= plugin.activeItemRestoredOrdinal) return;
             PendingActiveItemRequest pending = new PendingActiveItemRequest();
             pending.itemId = __instance.PickupObjectId;
             pending.ordinal = ordinal;

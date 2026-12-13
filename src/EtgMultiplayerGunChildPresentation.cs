@@ -65,6 +65,8 @@ namespace EtgMultiplayer
             internal GameObject sourceObject;
             internal tk2dBaseSprite sourceSprite;
             internal int failedProbes;
+            internal float cloneRetryAt, cloneRetryDelay;
+            internal string cloneName;
             internal tk2dSpriteAnimator idleAnimator;
             internal tk2dBaseSprite idleSprite;
             internal string idleClip = "";
@@ -138,7 +140,14 @@ namespace EtgMultiplayer
                 if (record != null && record.kind == RemoteGunChildKindGunderfury
                     && record.root == null && record.failures != 0 && record.template != null
                     && record.gunId == peer.remoteGunId && record.anchor == visual.go
-                    && GunderfuryAttachmentUnchanged(record, peer)) return;
+                    && GunderfuryAttachmentUnchanged(record, peer))
+                {
+                    // Missing authored input waits for repair. A failed clone of
+                    // valid input gets another chance even with identical assets.
+                    if (record.cloneRetryDelay <= 0f || Time.unscaledTime < record.cloneRetryAt) return;
+                    AttachRemoteGunChild(peer, visual, record.template, record);
+                    if (record.root == null) return;
+                }
                 Gun template;
                 byte kind;
                 if (record != null && record.templateKnown && record.templateGunId == peer.remoteGunId
@@ -215,7 +224,10 @@ namespace EtgMultiplayer
             if (controller != null && (source != record.sourceAnimator
                 || (source != null && source.gameObject != record.sourceObject)))
                 return false;
-            if (++record.failedProbes < 32) return true;
+            // Never retry against a stale template merely because its periodic
+            // identity probe would have fallen a few ticks after the deadline.
+            bool retryDue = record.cloneRetryDelay > 0f && Time.unscaledTime >= record.cloneRetryAt;
+            if (++record.failedProbes < 32 && !retryDue) return true;
             record.failedProbes = 0;
             if (GunTemplateFor(peer) != record.template) return false;
             GunderfuryController current = record.template.GetComponent<GunderfuryController>();
@@ -283,6 +295,14 @@ namespace EtgMultiplayer
                 record.failures++;
                 RetireRemoteGunChildRecord(record, "attach-failed");
             }
+            if (record.kind != RemoteGunChildKindGunderfury) return;
+            if (record.root != null || record.sourceObject == null || record.sourceSprite == null)
+            {
+                record.cloneRetryDelay = record.cloneRetryAt = 0f;
+                return;
+            }
+            record.cloneRetryDelay = record.cloneRetryDelay == 0f ? 0.25f : Math.Min(4f, record.cloneRetryDelay * 2f);
+            record.cloneRetryAt = Time.unscaledTime + record.cloneRetryDelay;
         }
 
         private void AttachRemoteGunChildIdle(RemoteGunChildPresentation record, RemoteGunVisual visual, Gun template)
@@ -316,8 +336,9 @@ namespace EtgMultiplayer
             }
             GameObject root;
             int destroyed;
+            if (record.cloneName == null) record.cloneName = "EtgmRemoteGunChild_" + record.slot;
             if (!TryCreateRenderOnlyChild(source.gameObject, visual.go.transform,
-                    "EtgmRemoteGunChild_" + record.slot, out root, out destroyed))
+                    record.cloneName, out root, out destroyed))
             {
                 remoteGunChildFailures++;
                 record.failures++;
