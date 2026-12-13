@@ -10,11 +10,14 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private sealed class DaggerSource
+        private struct DaggerSource
         {
-            public uint id;
+            public uint id, collectionKey;
             public byte kind;
+            public Script script;
+            public object item;
             public tk2dSlicedSprite sprite;
+            public tk2dSpriteCollectionData collection;
         }
         private sealed class DaggerOwner
         {
@@ -22,6 +25,7 @@ namespace EtgMultiplayer
             public uint nextId;
             public float sentAt = -1000f, visibleAt = -1000f;
             public readonly List<DaggerSource> sources = new List<DaggerSource>();
+            public readonly DaggerReticleWire.Frame frame = new DaggerReticleWire.Frame();
         }
         private sealed class DaggerTemplate
         {
@@ -46,6 +50,8 @@ namespace EtgMultiplayer
         private sealed class DaggerSamples
         {
             public readonly List<DaggerReticleWire.Line> Items = new List<DaggerReticleWire.Line>();
+            public readonly DaggerReticleWire.Line[] Pool = new DaggerReticleWire.Line[DaggerReticleWire.MaxLines];
+            public readonly byte[][] Packets = new byte[DaggerReticleWire.MaxLines + 1][];
             private readonly Dictionary<int, DaggerReticleWire.Line[]> arrays = new Dictionary<int, DaggerReticleWire.Line[]>();
 
             public DaggerReticleWire.Line[] Snapshot()
@@ -130,21 +136,35 @@ namespace EtgMultiplayer
                 EnemyState authority;
                 if (!enemyStates.TryGetValue(id, out authority) || authority.actor != actor
                     || authority.floor != hostFloorCounter) return;
+                FieldInfo field;
+                if (!DaggerLists.TryGetValue(script.GetType(), out field)) return;
+                // Rat uses List<GameObject>, Knife List<LineReticleController>.
+                // IList indexing avoids boxing the List<T> enumerator per yield.
+                IList list = field.GetValue(script) as IList;
+                if (list == null) return;
                 DaggerOwner owner;
                 if (!daggerOwners.TryGetValue(id, out owner))
                 {
-                    if (daggerOwners.Count >= DaggerReticleWire.MaxOwners) return;
+                    if (list.Count == 0 || daggerOwners.Count >= DaggerReticleWire.MaxOwners) return;
                     daggerOwners[id] = owner = new DaggerOwner { actor = actor };
                 }
                 if (owner.actor != actor) return;
-                // Recycled pooled objects must get a fresh line identity after an end.
-                owner.sources.RemoveAll(delegate(DaggerSource s) { return s.sprite == null || !s.sprite.gameObject.activeInHierarchy; });
-                FieldInfo field;
-                if (!DaggerLists.TryGetValue(script.GetType(), out field)) return;
-                IEnumerable list = field.GetValue(script) as IEnumerable;
-                if (list == null) return;
-                foreach (object item in list)
+                bool edge = false;
+                for (int i = owner.sources.Count - 1; i >= 0; i--)
                 {
+                    DaggerSource prior = owner.sources[i];
+                    if (prior.sprite == null || !prior.sprite.gameObject.activeInHierarchy
+                        || (prior.script == script && (i >= list.Count || !ReferenceEquals(list[i], prior.item))
+                            && !list.Contains(prior.item)))
+                    {
+                        owner.sources.RemoveAt(i);
+                        edge = true;
+                    }
+                }
+                for (int i = 0; i < list.Count; i++)
+                {
+                    object item = list[i];
+                    if (i < owner.sources.Count && ReferenceEquals(owner.sources[i].item, item)) continue;
                     GameObject go = item as GameObject;
                     Component component = item as Component;
                     if (go == null && component != null) go = component.gameObject;
@@ -156,12 +176,13 @@ namespace EtgMultiplayer
                     if (owner.sources.Count >= DaggerReticleWire.MaxLines)
                         throw new InvalidOperationException("Dagger reticle source capacity");
                     if (++owner.nextId == 0) owner.nextId++;
-                    owner.sources.Add(new DaggerSource { id = owner.nextId, sprite = sprite,
+                    edge = true;
+                    owner.sources.Add(new DaggerSource { id = owner.nextId, sprite = sprite, script = script, item = item,
                         kind = script is DraGunKnifeDaggers1 ? DaggerReticleWire.Knife : DaggerReticleWire.Rat });
                     if (++daggerBegins <= 32) LogBoth("Dagger reticle begin enemy=" + id + " line=" + owner.nextId
                         + " script=" + script.GetType().Name);
                 }
-                SampleDaggerOwner(id, owner, true);
+                SampleDaggerOwner(id, owner, edge);
             }
             catch (Exception e)
             {
@@ -184,29 +205,48 @@ namespace EtgMultiplayer
             {
                 bool alive = owner.actor != null && owner.actor.healthHaver != null
                     && !owner.actor.healthHaver.IsDead && !owner.actor.IsGone;
-                foreach (DaggerSource source in owner.sources)
+                for (int i = 0; i < owner.sources.Count; i++)
                 {
+                    DaggerSource source = owner.sources[i];
                     tk2dSlicedSprite sprite = source.sprite;
                     if (!alive || sprite == null || !sprite.gameObject.activeInHierarchy || sprite.renderer == null
                         || !sprite.renderer.enabled || sprite.Collection == null || sprite.spriteId < 0
                         || sprite.spriteId > ushort.MaxValue) continue;
                     Vector3 pos = sprite.transform.position, scale = sprite.transform.lossyScale;
                     Color32 color = sprite.color;
-                    lines.Add(new DaggerReticleWire.Line { Id = source.id, Kind = source.kind,
-                        Collection = BossChildrenWire.Key(sprite.Collection.name), Sprite = (ushort)sprite.spriteId,
-                        Flags = (byte)((sprite.FlipX ? 1 : 0) | (sprite.FlipY ? 2 : 0) | (sprite.IsPerpendicular ? 4 : 0)),
-                        X = pos.x, Y = pos.y, Z = pos.z, Angle = sprite.transform.eulerAngles.z,
-                        ScaleX = scale.x, ScaleY = scale.y, Height = sprite.HeightOffGround,
-                        Length = sprite.dimensions.x, Width = sprite.dimensions.y,
-                        R = color.r, G = color.g, B = color.b, A = color.a });
+                    if (source.collection != sprite.Collection)
+                    {
+                        source.collection = sprite.Collection;
+                        source.collectionKey = BossChildrenWire.Key(source.collection.name);
+                        owner.sources[i] = source;
+                    }
+                    int slot = lines.Count;
+                    DaggerReticleWire.Line line = samples.Pool[slot] ?? (samples.Pool[slot] = new DaggerReticleWire.Line());
+                    line.Id = source.id; line.Kind = source.kind;
+                    line.Collection = source.collectionKey; line.Sprite = (ushort)sprite.spriteId;
+                    line.Flags = (byte)((sprite.FlipX ? 1 : 0) | (sprite.FlipY ? 2 : 0) | (sprite.IsPerpendicular ? 4 : 0));
+                    line.X = pos.x; line.Y = pos.y; line.Z = pos.z; line.Angle = sprite.transform.eulerAngles.z;
+                    line.ScaleX = scale.x; line.ScaleY = scale.y; line.Height = sprite.HeightOffGround;
+                    line.Length = sprite.dimensions.x; line.Width = sprite.dimensions.y;
+                    line.R = color.r; line.G = color.g; line.B = color.b; line.A = color.a;
+                    lines.Add(line);
                 }
                 owner.sources.RemoveAll(delegate(DaggerSource s) { return s.sprite == null || !s.sprite.gameObject.activeInHierarchy; });
                 if (lines.Count != 0) owner.visibleAt = now;
-                if (!edge && lines.Count == 0 && now - owner.visibleAt > DaggerReticleWire.EndReplayFor) return;
-                if (++daggerSequence == 0) daggerSequence++;
-                byte[] packet = DaggerReticleWire.Encode(new DaggerReticleWire.Frame {
-                    Enemy = (ushort)id, Sequence = daggerSequence, Lines = samples.Snapshot() }, ProtocolRevision);
-                if (packet != null && BroadcastWorldPacket(packet)) owner.sentAt = now;
+                if (edge || lines.Count != 0 || now - owner.visibleAt <= DaggerReticleWire.EndReplayFor)
+                {
+                    if (++daggerSequence == 0) daggerSequence++;
+                    DaggerReticleWire.Frame frame = owner.frame;
+                    frame.Enemy = (ushort)id; frame.Sequence = daggerSequence; frame.Lines = samples.Snapshot();
+                    // Broadcast copies to its envelope, coalescer or reset queue before
+                    // returning. The detached scratch covers nested sends as well.
+                    byte[] packet = samples.Packets[lines.Count];
+                    if (packet == null) samples.Packets[lines.Count] = packet =
+                        new byte[DaggerReticleWire.HeaderSize + lines.Count * DaggerReticleWire.RecordSize];
+                    if (DaggerReticleWire.TryEncodeInto(frame, ProtocolRevision, packet)) BroadcastWorldPacket(packet);
+                }
+                // Rate-limit attempts even when no receiver is ready.
+                owner.sentAt = now;
             }
             finally
             {
@@ -217,9 +257,7 @@ namespace EtgMultiplayer
         private void HandleDaggerReticles(byte[] packet)
         {
             if (!IsClient || !sessionStarted) return;
-            DaggerReticleWire.Frame frame;
-            if (DaggerReticleWire.TryRead(packet, ProtocolRevision, out frame))
-                daggerReplay.Accept(frame, Time.unscaledTime, IsEnemyTombstoned(frame.Enemy));
+            daggerReplay.AcceptValidated(packet, Time.unscaledTime, IsEnemyTombstoned(BitConverter.ToUInt16(packet, 12)));
         }
         private static void AddDaggerCollection(DaggerTemplate template, tk2dSpriteCollectionData collection)
         {
@@ -392,14 +430,18 @@ namespace EtgMultiplayer
                 }
                 return;
             }
-            foreach (KeyValuePair<ushort, DaggerReticleWire.Replay.Entry> pair in daggerReplay.Entries)
+            foreach (KeyValuePair<ushort, DaggerReticleWire.Replay.Entry> pair in daggerReplay.frames)
             {
                 EnemyState state;
                 if (!IsEnemyTombstoned(pair.Key) && DaggerReticleWire.Fresh(pair.Value.At, Time.unscaledTime)
                     && enemyStates.TryGetValue(pair.Key, out state) && state.floor == myFloor
                     && state.visible && state.actor != null && state.actor.gameObject.activeInHierarchy
                     && !state.actor.IsGone && state.actor.healthHaver != null && !state.actor.healthHaver.IsDead)
-                    DrawDaggerFrame(pair.Key, state.actor, pair.Value.Frame);
+                {
+                    pair.Value.Drawing = true;
+                    try { DrawDaggerFrame(pair.Key, state.actor, pair.Value.Frame); }
+                    finally { pair.Value.Drawing = false; }
+                }
                 else DestroyDaggerView(pair.Key);
             }
         }

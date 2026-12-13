@@ -17,6 +17,7 @@ namespace EtgMultiplayer
         private static readonly FieldInfo blackHoleOuterLimits = AccessTools.Field(typeof(BlackHoleDoer), "m_cachedOuterLimitsSynergy");
         private static Func<BlackHoleDoer, SpeculativeRigidbody, bool> blackHoleAdjustBody;
         private static Func<BlackHoleDoer, DebrisObject, bool> blackHoleAdjustDebris;
+        private static Action<BlackHoleDoer, float, bool> blackHoleSetPhysics;
 
         private void InstallBlackHoleAuthorityHooks(Harmony harmony)
         {
@@ -32,6 +33,15 @@ namespace EtgMultiplayer
                 typeof(Func<BlackHoleDoer, SpeculativeRigidbody, bool>), adjust);
             blackHoleAdjustDebris = (Func<BlackHoleDoer, DebrisObject, bool>)Delegate.CreateDelegate(
                 typeof(Func<BlackHoleDoer, DebrisObject, bool>), AccessTools.Method(typeof(BlackHoleDoer), "AdjustDebrisVelocity"));
+
+            // FieldInfo.SetValue boxes both values on every accepted sample.
+            DynamicMethod setter = new DynamicMethod("EtgmBlackHolePhysics", typeof(void),
+                new[] { typeof(BlackHoleDoer), typeof(float), typeof(bool) }, typeof(BlackHoleDoer), true);
+            ILGenerator il = setter.GetILGenerator();
+            il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldarg_1); il.Emit(OpCodes.Stfld, blackHoleRadiusSquared);
+            il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldarg_2); il.Emit(OpCodes.Stfld, blackHoleOuterLimits);
+            il.Emit(OpCodes.Ret);
+            blackHoleSetPhysics = (Action<BlackHoleDoer, float, bool>)setter.CreateDelegate(typeof(Action<BlackHoleDoer, float, bool>));
         }
 
         public static IEnumerable<CodeInstruction> BlackHoleCenterTranspiler(IEnumerable<CodeInstruction> original)
@@ -211,17 +221,120 @@ namespace EtgMultiplayer
             finally { plugin.applyingEffectAttributionSlot = previous; }
         }
 
+        // Index fields, not world objects. Each roster is visited once, in native
+        // index order. A normal field touches at most nine 32-unit cells; unusually
+        // wide fields share the scan without expanding an unbounded cell rectangle.
+        private sealed class BlackHoleGrid
+        {
+            private struct Link { internal BlackHoleView View; internal int Next; }
+            private readonly Dictionary<long, int> heads = new Dictionary<long, int>();
+            private readonly List<Link> links = new List<Link>();
+            private readonly List<BlackHoleView> wide = new List<BlackHoleView>();
+            internal readonly List<BlackHoleView> Fields = new List<BlackHoleView>();
+
+            private static long Cell(Vector2 p, int dx, int dy)
+            {
+                int x = (int)Math.Floor(p.x / 32.0) + dx, y = (int)Math.Floor(p.y / 32.0) + dy;
+                return ((long)x << 32) | (uint)y;
+            }
+
+            internal void Add(BlackHoleView view)
+            {
+                Fields.Add(view);
+                view.Bodies.Clear();
+                view.Debris.Clear();
+                if (view.Frame.RadiusSquared > 32f * 32f) { wide.Add(view); return; }
+                for (int x = -1; x <= 1; x++)
+                    for (int y = -1; y <= 1; y++)
+                    {
+                        long key = Cell(view.Frame.PhysicsCenter, x, y);
+                        int next;
+                        heads.TryGetValue(key, out next);
+                        links.Add(new Link { View = view, Next = next });
+                        heads[key] = links.Count;
+                    }
+            }
+
+            internal void Collect(Vector2 p, int index, bool debris)
+            {
+                int at;
+                heads.TryGetValue(Cell(p, 0, 0), out at);
+                while (at != 0)
+                {
+                    Link link = links[at - 1];
+                    Consider(link.View, p, index, debris);
+                    at = link.Next;
+                }
+                foreach (BlackHoleView view in wide) Consider(view, p, index, debris);
+            }
+
+            private static void Consider(BlackHoleView view, Vector2 p, int index, bool debris)
+            {
+                // Native uses the captured square, NOT radius * radius (Hell synergy).
+                if (Vector2.SqrMagnitude(p - view.Frame.PhysicsCenter) < view.Frame.RadiusSquared)
+                    (debris ? view.Debris : view.Bodies).Add(index);
+            }
+
+            internal void Clear()
+            {
+                heads.Clear(); links.Clear(); wide.Clear(); Fields.Clear();
+            }
+        }
+
+        private readonly BlackHoleGrid blackHoleGrid = new BlackHoleGrid();
+
+        // A native callback may remove, add or replace an object. The enumerator
+        // is a by-value version witness, including for equal-count replacements.
+        private static bool BlackHoleRosterChanged<T>(List<T> live, int count, List<T>.Enumerator stamp)
+        {
+            if (live.Count != count) return true;
+            try { stamp.MoveNext(); return false; }
+            catch (InvalidOperationException) { return true; }
+        }
+
         private void TickBlackHoleAuthority()
         {
-            if (!sessionStarted || ClientRecoveryBlocked || GameManager.Instance.IsLoadingLevel) return;
-            foreach (BlackHoleView view in blackHoleViews.Values)
+            if (!sessionStarted || ClientRecoveryBlocked || GameManager.Instance.IsLoadingLevel || blackHoleActive.Count == 0) return;
+            try
             {
+                foreach (BlackHoleView view in blackHoleActive)
+                {
+                    Peer owner = PlayerShotPeer(view.Frame.Slot);
+                    if (Time.unscaledTime - view.LastReceived > BlackHoleLeaseSeconds
+                        || owner == null || owner.originBinding != view.Binding || owner.floor != (IsClient ? myFloor : hostFloorCounter)) continue;
+                    if (view.Planets > 0 && Time.unscaledTime >= view.NextPlanetReport) ReportBlackHolePlanets(view);
+                    if (view.Frame.CoreActive) blackHoleGrid.Add(view);
+                }
+                if (blackHoleGrid.Fields.Count != 0) ApplyBlackHoleFields();
+            }
+            finally { blackHoleGrid.Clear(); }
+        }
+
+        private void ApplyBlackHoleFields()
+        {
+            List<SpeculativeRigidbody> bodies = PhysicsEngine.Instance.AllRigidbodies;
+            List<DebrisObject> debris = StaticReferenceManager.AllDebris;
+            int bodyCount = bodies.Count, debrisCount = debris.Count;
+            for (int i = 0; i < bodyCount; i++)
+            {
+                SpeculativeRigidbody body = bodies[i];
+                if (body.gameObject.activeSelf && body.enabled) blackHoleGrid.Collect(body.UnitCenter, i, false);
+            }
+            for (int i = 0; i < debrisCount; i++)
+            {
+                DebrisObject item = debris[i];
+                if (!item.IsPickupObject && item.GetComponent<BlackHoleDoer>() == null)
+                    blackHoleGrid.Collect(item.sprite.WorldCenter, i, true);
+            }
+
+            var bodyStamp = bodies.GetEnumerator();
+            var debrisStamp = debris.GetEnumerator();
+            bool bodiesChanged = false, debrisChanged = false;
+            foreach (BlackHoleView view in blackHoleGrid.Fields)
+            {
+                // An earlier native callback can retire this snapshot entry.
+                if (view.Retired) continue;
                 BlackHolePresentationWire.Frame frame = view.Frame;
-                Peer owner = PlayerShotPeer(frame.Slot);
-                if (view.Ended || Time.unscaledTime - view.LastReceived > BlackHoleLeaseSeconds
-                    || owner == null || owner.originBinding != view.Binding || owner.floor != (IsClient ? myFloor : hostFloorCounter)) continue;
-                if (view.Planets > 0 && Time.unscaledTime >= view.NextPlanetReport) ReportBlackHolePlanets(view);
-                if (!frame.CoreActive) continue;
                 BlackHoleDoer native = view.NativeField;
                 bool created = native == null;
                 if (created)
@@ -239,22 +352,41 @@ namespace EtgMultiplayer
                     native.radius = frame.Radius; native.damageRadius = frame.DamageRadius;
                     native.gravitationalForce = frame.Gravity; native.gravitationalForceActors = frame.ActorGravity;
                     native.damageToEnemiesPerSecond = frame.EnemyDps; native.destroysBullets = frame.DestroysBullets;
-                    blackHoleRadiusSquared.SetValue(native, frame.RadiusSquared);
-                    blackHoleOuterLimits.SetValue(native, frame.OuterLimits);
+                    blackHoleSetPhysics(native, frame.RadiusSquared, frame.OuterLimits);
                     view.AppliedPhysicsSequence = view.Sequence;
                 }
-                for (int index = 0; index < PhysicsEngine.Instance.AllRigidbodies.Count; index++)
+
+                // Preserve field-major, then bodies-before-debris ordering. On
+                // mutation resume the live native loop at the next index, not 0.
+                if (!bodiesChanged) bodiesChanged = BlackHoleRosterChanged(bodies, bodyCount, bodyStamp);
+                for (int i = 0, p = 0; !view.Retired && i < bodies.Count; i++)
                 {
-                    SpeculativeRigidbody body = PhysicsEngine.Instance.AllRigidbodies[index];
+                    if (!bodiesChanged)
+                    {
+                        if (p == view.Bodies.Count) break;
+                        i = view.Bodies[p++];
+                    }
+                    SpeculativeRigidbody body = bodies[i];
                     if (body.gameObject.activeSelf && body.enabled) blackHoleAdjustBody(native, body);
+                    if (!bodiesChanged) bodiesChanged = BlackHoleRosterChanged(bodies, bodyCount, bodyStamp);
                 }
-                for (int index = 0; index < StaticReferenceManager.AllDebris.Count; index++)
-                    blackHoleAdjustDebris(native, StaticReferenceManager.AllDebris[index]);
+                if (!debrisChanged) debrisChanged = BlackHoleRosterChanged(debris, debrisCount, debrisStamp);
+                for (int i = 0, p = 0; !view.Retired && i < debris.Count; i++)
+                {
+                    if (!debrisChanged)
+                    {
+                        if (p == view.Debris.Count) break;
+                        i = view.Debris[p++];
+                    }
+                    blackHoleAdjustDebris(native, debris[i]);
+                    if (!debrisChanged) debrisChanged = BlackHoleRosterChanged(debris, debrisCount, debrisStamp);
+                }
             }
         }
 
         private void ClearBlackHoleView(BlackHoleView view)
         {
+            view.Retired = true;
             view.Visual.Clear();
             if (view.NativeField != null)
             {

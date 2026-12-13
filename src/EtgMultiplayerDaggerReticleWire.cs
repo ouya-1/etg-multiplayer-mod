@@ -61,7 +61,8 @@ namespace EtgMultiplayer
         {
             public ushort Enemy;
             public uint Sequence;
-            public Line[] Lines = new Line[0];
+            private static readonly Line[] Empty = new Line[0];
+            public Line[] Lines = Empty;
         }
         private static bool Finite(float value, float limit)
         {
@@ -79,17 +80,32 @@ namespace EtgMultiplayer
         public static bool ValidFrame(Frame frame)
         {
             if (frame == null || frame.Sequence == 0 || frame.Lines == null || frame.Lines.Length > MaxLines) return false;
-            HashSet<uint> ids = new HashSet<uint>();
-            foreach (Line line in frame.Lines)
-                if (line == null || line.Id == 0 || !ids.Add(line.Id)
+            for (int i = 0; i < frame.Lines.Length; i++)
+            {
+                Line line = frame.Lines[i];
+                if (line == null || line.Id == 0
                     || !ValidLine(line.Collection, line.Kind, line.Flags, line.X, line.Y, line.Z,
                         line.Angle, line.ScaleX, line.ScaleY, line.Height, line.Length, line.Width)) return false;
+                for (int j = 0; j < i; j++) if (frame.Lines[j].Id == line.Id) return false;
+            }
             return true;
         }
         public static byte[] Encode(Frame frame, byte revision)
         {
             if (!ValidFrame(frame)) return null;
             byte[] data = new byte[HeaderSize + frame.Lines.Length * RecordSize];
+            WriteFrame(frame, revision, data);
+            return data;
+        }
+        internal static bool TryEncodeInto(Frame frame, byte revision, byte[] data)
+        {
+            if (!ValidFrame(frame) || data == null || data.Length != HeaderSize + frame.Lines.Length * RecordSize) return false;
+            WriteFrame(frame, revision, data);
+            return true;
+        }
+        private static void WriteFrame(Frame frame, byte revision, byte[] data)
+        {
+            data[5] = data[14] = data[15] = 0;
             WriteDaggerBits(data, 0, WireProtocol.Magic);
             data[4] = Message; data[6] = (byte)frame.Lines.Length; data[7] = revision;
             WriteDaggerBits(data, 8, frame.Sequence);
@@ -102,39 +118,51 @@ namespace EtgMultiplayer
                 WriteDaggerBits(data, at + 4, line.Collection);
                 WriteDaggerBits(data, at + 8, line.Sprite);
                 data[at + 10] = line.Kind; data[at + 11] = line.Flags;
-                float[] values = { line.X, line.Y, line.Z, line.Angle, line.ScaleX,
-                    line.ScaleY, line.Height, line.Length, line.Width };
-                for (int n = 0; n < values.Length; n++)
-                    WriteDaggerBits(data, at + 12 + n * 4, values[n]);
+                WriteDaggerBits(data, at + 12, line.X);
+                WriteDaggerBits(data, at + 16, line.Y);
+                WriteDaggerBits(data, at + 20, line.Z);
+                WriteDaggerBits(data, at + 24, line.Angle);
+                WriteDaggerBits(data, at + 28, line.ScaleX);
+                WriteDaggerBits(data, at + 32, line.ScaleY);
+                WriteDaggerBits(data, at + 36, line.Height);
+                WriteDaggerBits(data, at + 40, line.Length);
+                WriteDaggerBits(data, at + 44, line.Width);
                 data[at + 48] = line.R; data[at + 49] = line.G; data[at + 50] = line.B; data[at + 51] = line.A;
             }
-            return data;
         }
         public static bool TryRead(byte[] data, byte revision, out Frame frame)
         {
             frame = null;
-            if (data == null || !ValidHeader(data, 0, data.Length, revision)) return false;
-            Frame value = new Frame { Enemy = BitConverter.ToUInt16(data, 12),
-                Sequence = BitConverter.ToUInt32(data, 8), Lines = new Line[data[6]] };
-            for (int i = 0; i < value.Lines.Length; i++)
+            if (!Valid(data, revision)) return false;
+            frame = new Frame { Lines = new Line[data[6]] };
+            for (int i = 0; i < frame.Lines.Length; i++) frame.Lines[i] = new Line();
+            ReadValidated(data, frame);
+            return true;
+        }
+        private static void ReadValidated(byte[] data, Frame frame)
+        {
+            frame.Enemy = BitConverter.ToUInt16(data, 12);
+            frame.Sequence = BitConverter.ToUInt32(data, 8);
+            for (int i = 0; i < frame.Lines.Length; i++)
             {
                 int at = HeaderSize + i * RecordSize;
-                value.Lines[i] = new Line { Id = BitConverter.ToUInt32(data, at),
-                    Collection = BitConverter.ToUInt32(data, at + 4), Sprite = BitConverter.ToUInt16(data, at + 8),
-                    Kind = data[at + 10], Flags = data[at + 11],
-                    X = BitConverter.ToSingle(data, at + 12), Y = BitConverter.ToSingle(data, at + 16),
-                    Z = BitConverter.ToSingle(data, at + 20), Angle = BitConverter.ToSingle(data, at + 24),
-                    ScaleX = BitConverter.ToSingle(data, at + 28), ScaleY = BitConverter.ToSingle(data, at + 32),
-                    Height = BitConverter.ToSingle(data, at + 36), Length = BitConverter.ToSingle(data, at + 40),
-                    Width = BitConverter.ToSingle(data, at + 44),
-                    R = data[at + 48], G = data[at + 49], B = data[at + 50], A = data[at + 51] };
+                Line line = frame.Lines[i];
+                line.Id = BitConverter.ToUInt32(data, at);
+                line.Collection = BitConverter.ToUInt32(data, at + 4);
+                line.Sprite = BitConverter.ToUInt16(data, at + 8);
+                line.Kind = data[at + 10]; line.Flags = data[at + 11];
+                line.X = BitConverter.ToSingle(data, at + 12); line.Y = BitConverter.ToSingle(data, at + 16);
+                line.Z = BitConverter.ToSingle(data, at + 20); line.Angle = BitConverter.ToSingle(data, at + 24);
+                line.ScaleX = BitConverter.ToSingle(data, at + 28); line.ScaleY = BitConverter.ToSingle(data, at + 32);
+                line.Height = BitConverter.ToSingle(data, at + 36); line.Length = BitConverter.ToSingle(data, at + 40);
+                line.Width = BitConverter.ToSingle(data, at + 44);
+                line.R = data[at + 48]; line.G = data[at + 49]; line.B = data[at + 50]; line.A = data[at + 51];
             }
-            if (!ValidFrame(value)) return false;
-            frame = value; return true;
         }
         private static bool ValidHeader(byte[] data, int offset, int length, byte revision)
         {
-            if (length < HeaderSize || BitConverter.ToUInt32(data, offset) != WireProtocol.Magic
+            if (data == null || offset < 0 || length < HeaderSize || offset > data.Length - length
+                || BitConverter.ToUInt32(data, offset) != WireProtocol.Magic
                 || data[offset + 4] != Message || data[offset + 5] != 0 || data[offset + 7] != revision
                 || data[offset + 14] != 0 || data[offset + 15] != 0)
                 return false;
@@ -163,19 +191,65 @@ namespace EtgMultiplayer
         }
         public sealed class Replay
         {
-            public sealed class Entry { public Frame Frame; public float At; }
-            private readonly Dictionary<ushort, Entry> frames = new Dictionary<ushort, Entry>();
+            public sealed class Entry
+            {
+                public Frame Frame;
+                public float At;
+                internal bool Drawing;
+                private Line[][] layouts;
+                private Line[] pool;
+
+                internal void Read(byte[] data, float now)
+                {
+                    // Never write through a caller-owned frame or an in-progress draw.
+                    if (layouts == null || Drawing)
+                    {
+                        Frame = new Frame();
+                        layouts = new Line[MaxLines + 1][];
+                        pool = new Line[MaxLines];
+                    }
+                    int count = data[6];
+                    Line[] lines = layouts[count];
+                    if (lines == null)
+                    {
+                        layouts[count] = lines = new Line[count];
+                        for (int i = 0; i < count; i++) lines[i] = pool[i] ?? (pool[i] = new Line());
+                    }
+                    Frame.Lines = lines;
+                    ReadValidated(data, Frame);
+                    At = now;
+                }
+            }
+
+            internal readonly Dictionary<ushort, Entry> frames = new Dictionary<ushort, Entry>();
             public IEnumerable<KeyValuePair<ushort, Entry>> Entries { get { return frames; } }
+
+            private bool CanAccept(ushort enemy, uint sequence, out Entry prior)
+            {
+                if (frames.TryGetValue(enemy, out prior))
+                    return unchecked((int)(sequence - prior.Frame.Sequence)) > 0;
+                return frames.Count < MaxOwners;
+            }
+
             public bool Accept(Frame frame, float now, bool tombstoned)
             {
-                if (!ValidFrame(frame) || tombstoned || !Finite(now, float.MaxValue)) return false;
                 Entry prior;
-                if (frames.TryGetValue(frame.Enemy, out prior))
-                {
-                    if (unchecked((int)(frame.Sequence - prior.Frame.Sequence)) <= 0) return false;
-                }
-                else if (frames.Count >= MaxOwners) return false;
-                frames[frame.Enemy] = new Entry { Frame = frame, At = now }; return true;
+                if (tombstoned || !Finite(now, float.MaxValue) || !ValidFrame(frame)
+                    || !CanAccept(frame.Enemy, frame.Sequence, out prior)) return false;
+                frames[frame.Enemy] = new Entry { Frame = frame, At = now };
+                return true;
+            }
+
+            // Both envelope and coalesced dispatch already ran ValidRange.
+            internal bool AcceptValidated(byte[] data, float now, bool tombstoned)
+            {
+                ushort enemy = BitConverter.ToUInt16(data, 12);
+                Entry entry;
+                if (tombstoned || !Finite(now, float.MaxValue)
+                    || !CanAccept(enemy, BitConverter.ToUInt32(data, 8), out entry)) return false;
+                if (entry == null) frames.Add(enemy, entry = new Entry());
+                entry.Read(data, now);
+                return true;
             }
             public void Remove(ushort enemy) { frames.Remove(enemy); }
             public void Clear() { frames.Clear(); }
