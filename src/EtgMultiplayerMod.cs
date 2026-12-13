@@ -2305,6 +2305,7 @@ namespace EtgMultiplayer
             workGovernor.BeginFrame((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ResetEnvironmentScanBudget();
             ResetHostHitBudget();
+            activeItemResendsLeft.BeginFrame();
             ProfileMark("prelude");
             // #313：菜单/加载期的内容指纹预热（不占 TickSlot，不改 TickSections 的聚合口径）。
             // 指纹就绪后它每帧只读一个 bool；未就绪时按 ContentPrewarmRetrySeconds 节流重试。
