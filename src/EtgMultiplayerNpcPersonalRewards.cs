@@ -337,6 +337,8 @@ namespace EtgMultiplayer
             try
             {
                 List<DebrisObject> spawned = LootEngine.SpewLoot(items, position);
+                if (source == null && Instance != null && Instance.sessionStarted && !Instance.IsClient)
+                    Instance.TrackRatChestDrop(chest, spawned);
                 TrackNpcWinchesterChestLoot(chest, items.Count, spawned);
                 return spawned;
             }

@@ -1315,7 +1315,8 @@ namespace EtgMultiplayer
                 harmony.Patch(tableRocket, prefix: new HarmonyMethod(hooks.GetMethod("TableRocketPrefix")));
             InstallTableRageHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(Chest), "Interact", new Type[] { typeof(PlayerController) }),
-                prefix: new HarmonyMethod(hooks, "ChestKeyInteractPrefix"));
+                prefix: new HarmonyMethod(hooks, "ChestKeyInteractPrefix"),
+                transpiler: new HarmonyMethod(hooks, "RatChestInteractTranspiler"));
             MethodInfo chestOpen = AccessTools.Method(typeof(Chest), "Open",
                 new Type[] { typeof(PlayerController) });
             if (chestOpen != null)
@@ -4851,6 +4852,32 @@ namespace EtgMultiplayer
             }
         }
 
+        private static IEnumerable<CodeInstruction> RatChestInteractTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo hasPickup = AccessTools.Method(typeof(PlayerController), "HasPickupID", new Type[] { typeof(int) });
+            MethodInfo replace = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ShouldReplaceWholeRatChest");
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (hasPickup != null && replace != null && instruction.Calls(hasPickup))
+                {
+                    // Supply the actual chest as well as the queried player and ID.
+                    yield return new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(instruction).MoveBlocksFrom(instruction);
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = replace;
+                }
+                yield return instruction;
+            }
+        }
+
+        private static bool ShouldReplaceWholeRatChest(PlayerController player, int pickupId, Chest chest)
+        {
+            if (pickupId > 0 && Instance != null && Instance.sessionStarted && !Instance.IsClient
+                && !Instance.replayingEnvironment && FixedRatChestPiece(chest) == pickupId
+                && NpcPersonalSource(chest) == null)
+                return false;
+            return player.HasPickupID(pickupId);
+        }
+
         private static void PrepareRatChestBeforeClientOpen(Chest chest)
         {
             if (chest == null || chest.ChestIdentifier != Chest.SpecialChestIdentifier.RAT
@@ -4864,22 +4891,30 @@ namespace EtgMultiplayer
             for (int i = 0; i < players.Length; i++)
             {
                 PlayerController p = players[i];
-                if (p != null && p.HasPickupID(chest.forceContentIds[0]))
+                if (p != null && ShouldReplaceWholeRatChest(p, chest.forceContentIds[0], chest))
                 {
                     chest.forceContentIds.Clear();
-                    if (UnityEngine.Random.value < 0.5f)
-                    {
-                        chest.ChestType = Chest.GeneralChestType.WEAPON;
-                        chest.lootTable.lootTable = GameManager.Instance.RewardManager.GunsLootTable;
-                    }
-                    else
-                    {
-                        chest.ChestType = Chest.GeneralChestType.ITEM;
-                        chest.lootTable.lootTable = GameManager.Instance.RewardManager.ItemsLootTable;
-                    }
+                    chest.ChestType = SelectRatChestDuplicateTable(chest.lootTable);
                     break;
                 }
             }
+        }
+
+        private static Chest.GeneralChestType SelectRatChestDuplicateTable(LootData loot)
+        {
+            bool weapon = UnityEngine.Random.value < 0.5f;
+            RewardManager rewards = GameManager.Instance.RewardManager;
+            loot.lootTable = weapon ? rewards.GunsLootTable : rewards.ItemsLootTable;
+            return weapon ? Chest.GeneralChestType.WEAPON : Chest.GeneralChestType.ITEM;
+        }
+
+        private static int FixedRatChestPiece(Chest chest)
+        {
+            if (chest == null || chest.ChestIdentifier != Chest.SpecialChestIdentifier.RAT
+                || chest.IsRainbowChest || chest.IsGlitched
+                || chest.forceContentIds == null || chest.forceContentIds.Count != 1) return 0;
+            int pieceId = chest.forceContentIds[0];
+            return PersonalLootDedupRules.IsRatChestExactCopyItem(pieceId) ? pieceId : 0;
         }
 
         private static bool ChestBecameMimic(Chest chest)
@@ -5062,6 +5097,10 @@ namespace EtgMultiplayer
             if (plugin.replayingEnvironment) return true;
             if (!plugin.IsClient)
             {
+                // OpenChestForClient also passes PrimaryPlayer. Never let that proxy
+                // replace the shared source. Remember the ID before native Open consumes it.
+                int pieceId = FixedRatChestPiece(__instance);
+                if (pieceId != 0) plugin.pendingRatChests[__instance] = pieceId;
                 plugin.UpdateCoopChestMode();
                 int id = EnvironmentId(EnvironmentChest, __instance);
                 EnvironmentState state;
