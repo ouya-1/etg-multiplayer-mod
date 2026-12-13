@@ -589,7 +589,10 @@ namespace EtgMultiplayer
 
         private void RestoreActiveItemOrdinal(uint reservedThrough)
         {
+            activeItemUseInFlightBatch = null;
             activeItemPending.Clear();
+            activeItemLate.Clear();
+            teleporterUses.Clear();
             PendingActiveUseBatch.armed.Clear();
             activeItemFairyGrants = 0;
             activeItemUseOrdinal = Math.Max(activeItemUseOrdinal, reservedThrough);
@@ -620,7 +623,10 @@ namespace EtgMultiplayer
 
         private void ClearLocalActiveItemBinding(int oldSlot, int newSlot, bool wireChanged, bool resetOrdinal = false)
         {
+            activeItemUseInFlightBatch = null;
             activeItemPending.Clear();
+            activeItemLate.Clear();
+            teleporterUses.Clear();
             PendingActiveUseBatch.armed.Clear();
             activeItemRetryCursor = 0;
             activeItemFairyGrants = 0;
@@ -1078,6 +1084,10 @@ namespace EtgMultiplayer
             public bool releasedFromQueue;
             public bool overtaken;
             public float retireUnprovenAt;
+            // One retirement window of settlement-only snapshots. Never retried or used
+            // to block a new activation. Move the cooldown out of the live movement map.
+            public const int LateCapacity = 64;
+            public TeleporterUse lateEscape;
             // Lease-end controls reuse an existing ordinal and never advance retirement.
             public bool IsActivation
             {
@@ -1121,13 +1131,26 @@ namespace EtgMultiplayer
                 return batch;
             }
 
+            // Only a new submission, not a failed CanBeUsed check, supersedes an
+            // earlier spend. Parts of the same native use share one rollback decision.
+            public static void Supersede(List<PendingActiveItemRequest> requests, PlayerItem item,
+                PendingActiveUseBatch current)
+            {
+                foreach (PendingActiveItemRequest request in requests)
+                {
+                    PendingActiveUseBatch prior = request.useBatch;
+                    if (prior != null && prior != current && ReferenceEquals(prior.itemRef, item))
+                        prior.superseded = true;
+                }
+            }
+
             // Indeterminate is terminal but is not evidence of non-execution.
             public bool Settle(bool definitelyRejected)
             {
                 if (remainingPending <= 0) return false;
                 if (!definitelyRejected) anyExecuted = true;
                 remainingPending--;
-                if (remainingPending != 0 || anyExecuted || rolledBack) return false;
+                if (remainingPending != 0 || anyExecuted || rolledBack || superseded) return false;
                 rolledBack = true;
                 return true;
             }
@@ -1142,10 +1165,12 @@ namespace EtgMultiplayer
             public int remainingPending;
             public bool anyExecuted;
             public bool rolledBack;
+            public bool superseded;
         }
 
         private readonly List<PendingActiveItemRequest> activeItemPending =
-            new List<PendingActiveItemRequest>();
+            new List<PendingActiveItemRequest>(),
+            activeItemLate = new List<PendingActiveItemRequest>(PendingActiveItemRequest.LateCapacity);
         private PendingActiveUseBatch activeItemUseInFlightBatch;
 
         private void InstallActiveItemHooks(Harmony harmony)
@@ -1898,6 +1923,13 @@ namespace EtgMultiplayer
                 batch.remainingPending++;
                 pending.useBatch = batch;
             }
+            PendingActiveUseBatch.Supersede(activeItemPending, item, activeItemUseInFlightBatch);
+            PendingActiveUseBatch.Supersede(activeItemLate, item, activeItemUseInFlightBatch);
+            // A success awaiting a ready world or native movement may outlive both
+            // lists. Keep its movement/receipt intact, not credit for a newer cooldown.
+            if (item is TeleporterPrototypeItem)
+                foreach (TeleporterUse use in teleporterUses.Values)
+                    if (ReferenceEquals(use.Item, item)) use.Item = null;
             pending.nextAttemptAt = 0f;
             pending.deadline = Time.unscaledTime + ActiveItemGiveUpSeconds;
             activeItemPending.Add(pending);
@@ -2192,7 +2224,10 @@ namespace EtgMultiplayer
             // Only the host tick drives scheduled recovery; admission pressure cannot refill its quota.
             if (!IsClient)
             {
+                activeItemUseInFlightBatch = null;
                 if (activeItemPending.Count > 0) activeItemPending.Clear();
+                if (activeItemLate.Count > 0) activeItemLate.Clear();
+                if (teleporterUses.Count > 0) teleporterUses.Clear();
                 if (hosting)
                 {
                     ResendUnconfirmedActiveItemAnswers(Time.unscaledTime);
@@ -2214,22 +2249,37 @@ namespace EtgMultiplayer
             }
             if (activeItemPending.Count == 0) return;
             float now = Time.unscaledTime;
-            bool hasOrdinalWaiters = false;
-            for (int i = activeItemPending.Count - 1; i >= 0; i--)
+            PendingActiveItemRequest firstWaiter = null;
+            for (int i = 0; i < activeItemPending.Count; i++)
             {
                 PendingActiveItemRequest pending = activeItemPending[i];
                 if (pending.waitingForOrdinal)
                 {
-                    hasOrdinalWaiters = true;
+                    if (firstWaiter == null) firstWaiter = pending;
                     continue;
                 }
                 if (pending.retireUnprovenAt > 0f && now >= pending.retireUnprovenAt)
                 {
-                    // The host can only replay an existing record now. Leave late results
-                    // to the normal receive path, without a speculative refund or receipt.
-                    activeItemPending.RemoveAt(i);
-                    if (pending.useBatch != null) pending.useBatch.Settle(false);
-                    if (pending.profile == ActiveProfileEscape) teleporterUses.Remove(pending.ordinal);
+                    // Silence ends retransmission, not settlement. Do not spend space
+                    // on purely additive effects that can use the ordinary late path.
+                    activeItemPending.RemoveAt(i--);
+                    if (pending.useBatch == activeItemUseInFlightBatch) activeItemUseInFlightBatch = null;
+                    if (pending.profile == ActiveProfileEscape)
+                    {
+                        teleporterUses.TryGetValue(pending.ordinal, out pending.lateEscape);
+                        teleporterUses.Remove(pending.ordinal);
+                    }
+                    if (pending.useBatch != null || pending.lateEscape != null || pending.profile == ActiveProfileGoopLine)
+                    {
+                        if (activeItemLate.Count == PendingActiveItemRequest.LateCapacity)
+                        {
+                            // An evicted part is unknown: its siblings cannot prove a refund.
+                            PendingActiveUseBatch oldest = activeItemLate[0].useBatch;
+                            if (oldest != null) oldest.Settle(false);
+                            activeItemLate.RemoveAt(0);
+                        }
+                        activeItemLate.Add(pending);
+                    }
                     activeItemUseAbandoned++;
                     continue;
                 }
@@ -2253,8 +2303,7 @@ namespace EtgMultiplayer
             // Walk from the last stopping point, not always the newest eight entries. Preserve
             // one place for durable-ordinal waiters, whose first sends must stay in order.
             int budget = ActiveItemRetryQuota;
-            int reserved = hasOrdinalWaiters ? 1 : 0;
-            for (int left = activeItemPending.Count; left > 0 && budget > reserved && activeItemPending.Count > 0; left--)
+            for (int left = activeItemPending.Count; left > 0 && budget > 0 && activeItemPending.Count > 0; left--)
             {
                 // Keep the existing reverse retry order, resuming where this tick's quota ran out.
                 if (activeItemRetryCursor <= 0 || activeItemRetryCursor > activeItemPending.Count)
@@ -2262,11 +2311,23 @@ namespace EtgMultiplayer
                 PendingActiveItemRequest pending = activeItemPending[--activeItemRetryCursor];
                 if (!pending.waitingForOrdinal && now >= pending.nextAttemptAt)
                 {
+                    if (budget == 1 && firstWaiter != null)
+                    {
+                        // Offer the final slot to the FIFO head. A closed window or a
+                        // durable poll sends nothing, so this due retry keeps the slot.
+                        if (now >= firstWaiter.nextAttemptAt) SendActiveItemRequest(firstWaiter);
+                        if (!firstWaiter.waitingForOrdinal)
+                        {
+                            activeItemRetryCursor++; // resume with the displaced retry
+                            return;
+                        }
+                        firstWaiter = null;
+                    }
                     SendActiveItemRequest(pending);
                     budget--;
                 }
             }
-            if (!hasOrdinalWaiters) return;
+            if (firstWaiter == null) return;
             for (int index = 0; index < activeItemPending.Count && budget > 0;)
             {
                 PendingActiveItemRequest pending = activeItemPending[index];
@@ -4052,11 +4113,17 @@ namespace EtgMultiplayer
                     }
                 }
                 if (oldOwnResult) return;
-                int lastOwnPending = packet[25] != (byte)mySlot ? -1 : activeItemPending.Count - 1;
+                bool terminal = ordinaryRejection || packet[5] == ActiveItemResultExecuted
+                    || (packet[5] == ActiveItemResultRejected && packet[6] == ActiveItemReasonIndeterminate);
+                int liveCount = packet[25] != (byte)mySlot ? 0 : activeItemPending.Count;
+                int lateCount = packet[25] != (byte)mySlot ? 0 : activeItemLate.Count;
                 bool matchedNewer = false;
-                for (int i = lastOwnPending; i >= 0; i--)
+                // Retired snapshots share the terminal path, but never restart a retry
+                // or advance the retirement window a second time.
+                for (int i = liveCount + lateCount - 1; i >= 0; i--)
                 {
-                    PendingActiveItemRequest pending = activeItemPending[i];
+                    bool retired = i >= liveCount;
+                    PendingActiveItemRequest pending = retired ? activeItemLate[i - liveCount] : activeItemPending[i];
                     if (!pending.IsActivation) continue;
                     // Even if Deferred itself was lost, a matched response to a later
                     // submission exposes older holes. Do not change their retry cadence.
@@ -4067,13 +4134,19 @@ namespace EtgMultiplayer
                         // Only a matched terminal outcome proves the host advanced its
                         // watermark. Give recorded answers a final, non-sliding replay grace.
                         if (ordinal - pending.ordinal >= 64u && !pending.waitingForOrdinal
-                            && pending.retireUnprovenAt == 0f && (ordinaryRejection
-                                || packet[5] == ActiveItemResultExecuted
-                                || (packet[5] == ActiveItemResultRejected && packet[6] == ActiveItemReasonIndeterminate)))
+                            && pending.retireUnprovenAt == 0f && terminal)
                             pending.retireUnprovenAt = Time.unscaledTime + ActiveItemGiveUpSeconds;
                     }
-                    if (pending.itemId != itemId || pending.ordinal != ordinal || pending.profile != profile) continue;
-                    matchedNewer = true;
+                    if (pending.ordinal != ordinal) continue;
+                    // A mismatched answer must not fall through to a synthetic late
+                    // receipt. Deferred carries no aim; every terminal line result does.
+                    if (pending.itemId != itemId || pending.profile != profile) return;
+                    if (terminal && profile == ActiveProfileGoopLine
+                        && (packet[ActiveItemRequestFlagsOffset] != pending.flags || packet[27] != pending.lineAimLow))
+                        return;
+                    if (!terminal && (retired || packet[5] != ActiveItemResultRejected
+                        || packet[6] != ActiveItemReasonDeferred)) return;
+                    matchedNewer = !retired;
                     // The result contract: `Deferred` is not an outcome - the authority has not admitted
                     // the activation yet - so the pending stays and keeps retrying (the authority answers
                     // again once the record has room).  `Indeterminate` is terminal: the authority cannot
@@ -4104,7 +4177,14 @@ namespace EtgMultiplayer
                             + " item=" + itemId + " ordinal=" + ordinal
                             + " (no application, no refund, no replay)");
                     }
-                    activeItemPending.RemoveAt(i);
+                    if (retired)
+                    {
+                        activeItemLate.RemoveAt(i - liveCount);
+                        if (packet[5] == ActiveItemResultExecuted && pending.lateEscape != null
+                            && (pending.useBatch == null || !pending.useBatch.superseded))
+                            teleporterUses[ordinal] = pending.lateEscape;
+                    }
+                    else activeItemPending.RemoveAt(i);
                     if (profile == ActiveProfileEscape && packet[5] == ActiveItemResultRejected)
                         teleporterUses.Remove(ordinal);
                     LogBoth("Active-item request answered profile=" + pending.profile + " item=" + itemId
@@ -4117,7 +4197,7 @@ namespace EtgMultiplayer
                         if (pending.useBatch != null)
                         {
                             pending.useBatch.Settle(false);
-                            if (pending.onExecuted != null)
+                            if (pending.onExecuted != null && !pending.useBatch.superseded)
                                 pending.onExecuted(pending.useBatch.itemRef, packet[27]);
                         }
                         ackPending = true;
@@ -4141,9 +4221,7 @@ namespace EtgMultiplayer
                 // applied below and confirmed here from the packet itself.
                 if (!ackPending && packet[25] == (byte)mySlot && HasManualPeer
                     && ActiveItemAckLookup(mySlot, ordinal) == null
-                    && (packet[5] == ActiveItemResultExecuted || ordinaryRejection
-                        || (packet[5] == ActiveItemResultRejected
-                            && packet[6] == ActiveItemReasonIndeterminate)))
+                    && terminal)
                 {
                     PendingActiveItemRequest late = new PendingActiveItemRequest();
                     late.itemId = itemId;
@@ -4454,6 +4532,7 @@ namespace EtgMultiplayer
             activeItemFairyGrants = 0;
             activeItemResendScratch.Clear();
             activeItemPending.Clear();
+            activeItemLate.Clear();
             activeItemWatermarks.Clear();
             activeItemRetiredBits.Clear();
             cheeseWheelLeases.Clear();
@@ -4571,6 +4650,8 @@ namespace EtgMultiplayer
                 {
                     NetworkProjectile state = entry.Value;
                     if (state == null || state.projectile == null) continue;
+                    // Match HandleProjectileContact: reflections now hit enemies, not players.
+                    if (!state.projectile.collidesWithPlayer && state.projectile.collidesWithEnemies) continue;
                     Vector2 at = state.projectile.transform.position;
                     if (((at - origin).sqrMagnitude) > ActiveItemShieldBlockRadius * ActiveItemShieldBlockRadius)
                         continue;
@@ -4580,7 +4661,9 @@ namespace EtgMultiplayer
                 {
                     uint id = activeItemShieldRemovals[i];
                     NetworkProjectile state;
-                    if (!hostProjectiles.TryGetValue(id, out state)) continue;
+                    if (!hostProjectiles.TryGetValue(id, out state) || state == null || state.projectile == null) continue;
+                    // Retiring a previous projectile can run native callbacks.
+                    if (!state.projectile.collidesWithPlayer && state.projectile.collidesWithEnemies) continue;
                     RetireHostProjectileAfterNativeDeath(id);
                     activeItemShieldBlocked++;
                 }
