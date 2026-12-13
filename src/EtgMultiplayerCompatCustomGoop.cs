@@ -9,7 +9,9 @@ namespace EtgMultiplayer
         internal static readonly CompatCustomGoopRegistry CustomGoops = new CompatCustomGoopRegistry();
 
         /// <summary>Register an external GoopDefinition under a stable cross-peer key
-        /// (namespace:id). Registration order may differ between host and clients.</summary>
+        /// (namespace:id). Register after configuring gameplay; peers must agree on it.
+        /// Registration order and local asset names may differ. A legacy key-only
+        /// peer cannot validate a v2 custom table even at the same wire revision.</summary>
         public static bool RegisterGoop(string key, GoopDefinition definition)
         {
             return CustomGoops.Register(key, definition);
@@ -50,13 +52,20 @@ namespace EtgMultiplayer
             public readonly string WireName;
             public readonly ulong ContentHash;
             public readonly GoopDefinition Definition;
+            private readonly ulong gameplay;
 
-            public Entry(string key, string wireName, ulong contentHash, GoopDefinition definition)
+            public Entry(string key, ulong digest, GoopDefinition definition)
             {
                 Key = key;
-                WireName = wireName;
-                ContentHash = contentHash;
+                WireName = WirePrefix + key;
+                ContentHash = ComputeWireContentHash(key, digest);
                 Definition = definition;
+                gameplay = digest;
+            }
+
+            public bool Current
+            {
+                get { return gameplay == EtgMultiplayerPlugin.GoopDefinitionFingerprint(Definition, false); }
             }
         }
 
@@ -76,6 +85,8 @@ namespace EtgMultiplayer
         }
 
         private readonly Dictionary<string, Entry> byKey =
+            new Dictionary<string, Entry>(StringComparer.Ordinal);
+        private readonly Dictionary<string, Entry> byWireName =
             new Dictionary<string, Entry>(StringComparer.Ordinal);
         private readonly Dictionary<GoopDefinition, Entry> byDefinition =
             new Dictionary<GoopDefinition, Entry>(ReferenceComparer.Instance);
@@ -117,12 +128,13 @@ namespace EtgMultiplayer
             return true;
         }
 
-        internal static ulong ComputeWireContentHash(string key)
+        private static ulong ComputeWireContentHash(string key, ulong gameplay)
         {
-            // Domain-separated 64-bit FNV-1a over ASCII key; zero heap allocation.
+            // Domain-separated FNV-1a: ASCII key followed by a fixed-width LE
+            // gameplay fingerprint. Never accept v1 (key only) as a fallback.
             const ulong offsetBasis = 14695981039346656037UL;
             const ulong prime = 1099511628211UL;
-            const string domain = "compat-goop-v1\0";
+            const string domain = "compat-goop-v2\0";
             ulong hash = offsetBasis;
             for (int i = 0; i < domain.Length; i++)
             {
@@ -134,6 +146,11 @@ namespace EtgMultiplayer
                 hash ^= (byte)key[i];
                 hash *= prime;
             }
+            for (int i = 0; i < 8; i++)
+            {
+                hash ^= (byte)(gameplay >> (8 * i));
+                hash *= prime;
+            }
             return hash == 0UL ? 1UL : hash;
         }
 
@@ -142,12 +159,13 @@ namespace EtgMultiplayer
             if (definition == null || !IsValidKey(key)) return false;
             Entry existing;
             if (byKey.TryGetValue(key, out existing))
-                return ReferenceEquals(existing.Definition, definition);
+                return ReferenceEquals(existing.Definition, definition) && existing.Current;
             if (byDefinition.ContainsKey(definition)) return false;
-            string wireName = WirePrefix + key;
-            ulong contentHash = ComputeWireContentHash(key);
-            Entry entry = new Entry(key, wireName, contentHash, definition);
+            ulong gameplay = EtgMultiplayerPlugin.GoopDefinitionFingerprint(definition, false);
+            if (gameplay == 0UL) return false;
+            Entry entry = new Entry(key, gameplay, definition);
             byKey.Add(key, entry);
+            byWireName.Add(entry.WireName, entry);
             byDefinition.Add(definition, entry);
             return true;
         }
@@ -179,7 +197,7 @@ namespace EtgMultiplayer
             contentHash = 0UL;
             if (definition == null || byDefinition.Count == 0) return false;
             Entry entry;
-            if (!byDefinition.TryGetValue(definition, out entry)) return false;
+            if (!byDefinition.TryGetValue(definition, out entry) || !entry.Current) return false;
             wireName = entry.WireName;
             contentHash = entry.ContentHash;
             return true;
@@ -192,7 +210,7 @@ namespace EtgMultiplayer
             Entry entry;
             return byDefinition.TryGetValue(definition, out entry)
                 && string.Equals(entry.WireName, wireName, StringComparison.Ordinal)
-                && entry.ContentHash == contentHash;
+                && entry.ContentHash == contentHash && entry.Current;
         }
 
         internal CompatCustomGoopResolveResult TryResolveWireEntry(string wireName, ulong contentHash,
@@ -200,13 +218,13 @@ namespace EtgMultiplayer
         {
             definition = null;
             if (!IsWireKey(wireName)) return CompatCustomGoopResolveResult.InvalidKey;
-            string key = wireName.Substring(WirePrefix.Length);
-            if (!IsValidKey(key)) return CompatCustomGoopResolveResult.InvalidKey;
-            if (contentHash != ComputeWireContentHash(key))
-                return CompatCustomGoopResolveResult.HashMismatch;
+            if (contentHash == 0UL) return CompatCustomGoopResolveResult.HashMismatch;
             Entry entry;
-            if (!byKey.TryGetValue(key, out entry))
-                return CompatCustomGoopResolveResult.Unregistered;
+            if (!byWireName.TryGetValue(wireName, out entry))
+                return IsValidKey(wireName.Substring(WirePrefix.Length))
+                    ? CompatCustomGoopResolveResult.Unregistered : CompatCustomGoopResolveResult.InvalidKey;
+            if (entry.ContentHash != contentHash || !entry.Current)
+                return CompatCustomGoopResolveResult.HashMismatch;
             definition = entry.Definition;
             return CompatCustomGoopResolveResult.Resolved;
         }
@@ -214,6 +232,7 @@ namespace EtgMultiplayer
         internal void Clear()
         {
             byKey.Clear();
+            byWireName.Clear();
             byDefinition.Clear();
         }
     }

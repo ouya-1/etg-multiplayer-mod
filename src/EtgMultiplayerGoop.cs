@@ -54,8 +54,8 @@ namespace EtgMultiplayer
         // D1 (#253): no-progress escalation gate - the 32-attempt give-up is gone; a repair
         // that stops moving escalates to the baseline channel instead of counting to 32.
         private const int GoopRepairNoProgressLimit = 2;
-        // D1: an episode asks for the snapshot at most ceil(10s / 1.5s) = 7 times before it
-        // falls back to the replay path (the watchdog still re-asks on assembly timeout).
+        // At the episode cap pause one poll and reset the counters, not the
+        // outstanding request: an unconfirmed transfer can last several episodes.
         private const float GoopRepairSnapshotWaitMaxSeconds = 10f;
         private const int GoopRepairSnapshotWaitCap = 7;
         // D1: one unresolved id may be asked for at most this many times.
@@ -456,7 +456,9 @@ namespace EtgMultiplayer
         [ThreadStatic]
         private static List<GoopDefinition> goopDefinitionPath;
 
-        private static ulong GoopDefinitionFingerprint(GoopDefinition definition)
+        // Custom definitions bind by stable registration key, never by a local
+        // Unity asset/clone name. Both paths share the same gameplay projection.
+        internal static ulong GoopDefinitionFingerprint(GoopDefinition definition, bool includeAssetNames = true)
         {
             if (definition == null) return 0;
             uint hash = 2166136261u;
@@ -469,7 +471,7 @@ namespace EtgMultiplayer
                 if (seen >= 0) { hash = MixBits(hash, 0xFFFFFFFFu); hash = MixBits(hash, (uint)seen); break; }
                 if (visited.Count >= 64) { visited.Clear(); return 0; }
                 visited.Add(definition);
-                hash = MixGoopString(hash, definition.name);
+                if (includeAssetNames) hash = MixGoopString(hash, definition.name);
                 if (!MixGoopDefinition(ref hash, definition)) { visited.Clear(); return 0; }
                 definition = definition.CheeseModifierEffect == null ? null : definition.CheeseModifierEffect.CheeseGoop;
             }
@@ -616,8 +618,11 @@ namespace EtgMultiplayer
             if (definition == null) return ushort.MaxValue;
             string name;
             ulong contentHash;
-            if (!ActiveCustomGoops().TryGetWireIdentity(definition, out name, out contentHash))
+            CompatCustomGoopRegistry custom = ActiveCustomGoops();
+            if (!custom.TryGetWireIdentity(definition, out name, out contentHash))
             {
+                // A changed registration must not silently fall back to a vanilla name.
+                if (custom.TryGetKey(definition, out name)) return ushort.MaxValue;
                 name = definition.name;
                 if (string.IsNullOrEmpty(name) || CompatCustomGoopRegistry.IsWireKey(name))
                     return ushort.MaxValue;
@@ -711,7 +716,7 @@ namespace EtgMultiplayer
                     {
                         goopDefinitionMismatches++;
                         NoteGoopDefinitionNeed();
-                        LogBoth("Goop definition table refused: custom key hash mismatch for '" + table[i].name + "'");
+                        LogBoth("Goop definition table refused: custom gameplay/hash version mismatch for '" + table[i].name + "'");
                         return;
                     }
                     if (customStatus == CompatCustomGoopResolveResult.Unregistered)
@@ -1894,7 +1899,7 @@ namespace EtgMultiplayer
 
         public struct GoopAddObservation
         {
-            internal bool entered, active, created, hasBefore;
+            internal bool entered, active, created, hasBefore, ownershipChanged;
             internal float priorBurnRemaining;
             internal DeadlyDeadlyGoopManager.GoopPositionData refreshed;
             internal GoopNativeAddRefresh before;
@@ -1957,14 +1962,12 @@ namespace EtgMultiplayer
             if (plugin.goopApplyingCreation && GoopTransformTiming.HasBurnAtOrAfter(plugin, __0, plugin.goopApplyingOpId))
                 return false;
             plugin.goopAddPositionDepth++;
-            // Both timed and plain oil adds need the state before native resets it.
-            bool refresh = plugin.goopApplyingCreation && plugin.goopTransformTiming.manager != null;
-            if (!plugin.hosting && !refresh) { __state.entered = true; return true; }
+            // Plain client adds need the same write witness as timed oil adds: a
+            // skipped native call can leave a pre-existing cell at this position.
             __state = plugin.goopAddObservation;
             __state.entered = true;
-            plugin.goopAddObservation = new GoopAddObservation { active = refresh || GoopCellAuthorityHost(plugin)
-                && (plugin.goopPrimitiveDepth > 0 || plugin.goopAddPointsDepth > 0
-                    || ReferenceEquals(goopTimedRectScope, __instance) || plugin.goopCutStage != GoopCutStageIdle) };
+            plugin.goopAddObservation = new GoopAddObservation {
+                active = plugin.goopApplyingCreation || GoopCellAuthorityHost(plugin) };
             return true;
         }
 
@@ -2024,7 +2027,10 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !__state.entered) return;
-            plugin.TrackFriendlyGoopCellAdd(__instance, __0);
+            if (plugin.goopAddObservation.created || plugin.goopAddObservation.refreshed != null)
+                plugin.TrackFriendlyGoopCellAdd(__instance, __0);
+            GoopAddObservation observation = plugin.goopAddObservation;
+            plugin.goopAddObservation = __state;
             bool observedAdd = plugin.goopApplyingCreation && plugin.goopTransformTiming.manager != null;
             if (!plugin.hosting && !observedAdd)
             {
@@ -2036,8 +2042,6 @@ namespace EtgMultiplayer
                 if (plugin.goopAddPositionDepth > 0) plugin.goopAddPositionDepth--;
                 return;
             }
-            GoopAddObservation observation = plugin.goopAddObservation;
-            plugin.goopAddObservation = __state;
             ulong changedAtId = 0;
             try
             {
@@ -2108,7 +2112,7 @@ namespace EtgMultiplayer
                 }
                 // GoopAddChanged already dropped no-ops. Each real burn reset moves
                 // the fade deadline, including the last write inside the cooldown.
-                if (!burnRefresh && observation.refreshed != null
+                if (!burnRefresh && !observation.ownershipChanged && observation.refreshed != null
                     && plugin.ShouldThrottleGoopCellRefresh(__instance, __0)) return;
                 GoopRecordCell(plugin, __instance, GoopWire.OpAddCell, __0.x, __0.y, __1, burnRefresh);
             }
@@ -2124,7 +2128,7 @@ namespace EtgMultiplayer
 
         private static bool GoopAddChanged(ref GoopAddObservation observation)
         {
-            if (observation.created || !GoopAddObservationHook.installed) return true;
+            if (observation.created || observation.ownershipChanged || !GoopAddObservationHook.installed) return true;
             if (observation.refreshed == null) return false;
             GoopNativeAddRefresh after;
             return !observation.hasBefore || !GoopReadAddRefresh(observation.refreshed, out after)
@@ -2151,8 +2155,7 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin plugin = Instance;
                 if (plugin != null && __state.entered && plugin.goopAddPositionDepth > 0)
                 {
-                    if (plugin.hosting || (plugin.goopApplyingCreation && plugin.goopTransformTiming.manager != null))
-                        plugin.goopAddObservation = __state;
+                    plugin.goopAddObservation = __state;
                     plugin.goopAddPositionDepth--;
                 }
                 return __exception;
@@ -3899,32 +3902,9 @@ namespace EtgMultiplayer
         private void ClearGoopBaselineFloorState()
         {
             ClearGoopBaselineSender();
-            clientGoopBaselineId = 0;
-            clientGoopBaselineSnapshotTick = 0;
+            AbandonGoopBaselineAssembly();
             clientGoopBaselineNewestId = 0;
-            clientGoopBaselineOpCut = 0;
-            clientGoopBaselineHash = 0;
-            clientGoopBaselineChunks = 0;
-            clientGoopBaselineFloor = 0;
-            clientGoopBaselineAt = 0f;
-            ClearGoopChunkInboundQueue();
-            clientGoopBaselineParts.Clear();
-            clientGoopBaselineReceivedCells = 0;
-            // S3-01/S3-04: the assembly phase and the install claim are floor state too.  The
-            // queued cells are cleared just below, so a claim still marked "installing" could
-            // never complete here - it would keep the Applied gate armed for a snapshot the
-            // new floor no longer wants, and the watchdog's phase would say "installing" while
-            // nothing was draining.
-            clientGoopBaselinePhase = GoopBaselinePhaseIdle;
-            goopBaselineProgressAt = 0f;
-            ResetGoopBaselineInstallLedger();
             clientGoopBaselineVerifiedIds.Clear();
-            goopBaselineInstall.Clear();
-            goopBaselineInstallBaseline.Clear();
-            goopBaselineInstallHead = 0;
-            goopBaselineInstallManager.Clear();
-            goopBaselineKeep = null;
-            goopBaselineKeepForId = 0;
             goopBaselineSentAggregates.Clear();
             goopBaselineSentOrder.Clear();
         }
@@ -4489,6 +4469,8 @@ namespace EtgMultiplayer
         {
             goopRepairNoProgress = 0;
             goopRepairSnapshotWait = 0;
+            // Settling an unrelated op gap cannot supply the missing baseline End.
+            if (clientGoopBaselineId != 0 && goopBaselineRequested) return;
             goopRepairPending = goopSnapshotRequired;
             goopBaselineRequested = goopSnapshotRequired;
         }
@@ -4649,35 +4631,29 @@ namespace EtgMultiplayer
             // S1 (D1): while a snapshot is in flight, or the gap-capacity flag raised one, a replay
             // cannot apply - every op would be refused by the snapshot gate above.  Only the
             // baseline channel is asked, and only within its 1.5s window, so one episode cannot
-            // turn into a request storm; the per-episode cap falls back to the replay path.
+            // turn into a request storm. An unconfirmed host transfer can coalesce
+            // every ask for 30s. A sent request is not evidence of a replacement.
             if (busy || goopSnapshotRequired)
             {
-                goopRepairPending = false;
+                goopRepairPending = true;
                 goopRepairNextAt = now + GoopReplayRequestSeconds;
                 if (goopRepairSnapshotWait >= GoopRepairSnapshotWaitCap)
                 {
                     goopRepairSnapshotWait = 0;
                     goopRepairNoProgress = 0;
-                    goopBaselineRequested = goopSnapshotRequired;
-                    goopRepairPending = true;
+                    if (goopSnapshotRequired) goopBaselineRequested = true;
                     return;
                 }
-                if (!goopBaselineRequested)
-                {
-                    goopRepairPending = true;
-                    return;
-                }
+                if (!goopBaselineRequested) return;
                 goopRepairSnapshotWait++;
                 if (!GoopBaselineWantAllowed(now))
                 {
                     goopRepairWaits++;
-                    goopRepairPending = true;
                     return;
                 }
                 goopReplayRequests++;
                 byte wantBusy = (byte)(GoopWire.RequestWantBaseline | GoopDefinitionWant());
                 SendWorldPacket(GoopWire.BuildRequest((ushort)myFloor, GoopCut(), wantBusy, ProtocolRevision), manualPeer);
-                goopRepairPending = goopSnapshotRequired;
                 return;
             }
             // S0 (D1): the replay path.  Progress is measured on (lowest unresolved id, cut,

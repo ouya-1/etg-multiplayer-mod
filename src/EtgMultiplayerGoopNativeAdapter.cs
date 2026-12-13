@@ -542,16 +542,25 @@ namespace EtgMultiplayer
             return target.Count;
         }
 
-        // One-cell removal for the budgeted Sweep stage; true when the native call ran.
+        // Both sweep stages must pass the client write gate. The replay guard alone
+        // only suppresses capture; it does not authorize a native removal.
         private bool GoopNativeRemoveCell(DeadlyDeadlyGoopManager manager, IntVector2 cell)
         {
             var map = GoopNativeCells(manager);
             if (map == null || !map.ContainsKey(cell)) return false;
-            // A sweep removal is a replay of a decision this end already made: the capture gate must
-            // not read it as client-authored goop.
+            bool previousApplying = applyingNetworkGoop;
+            bool previousInstalling = goopNativeInstalling;
+            applyingNetworkGoop = goopNativeInstalling = true;
             goopCellReplayGuard++;
             try { manager.RemoveGoopedPosition(cell); }
-            finally { if (goopCellReplayGuard > 0) goopCellReplayGuard--; }
+            finally
+            {
+                if (goopCellReplayGuard > 0) goopCellReplayGuard--;
+                goopNativeInstalling = previousInstalling;
+                applyingNetworkGoop = previousApplying;
+            }
+            map = GoopNativeCells(manager);
+            if (map == null || map.ContainsKey(cell)) return false;
             TrackFriendlyGoopCellRemove(manager, cell);
             goopNativeSweepRemoves++;
             return true;
