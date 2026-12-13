@@ -195,6 +195,9 @@ namespace EtgMultiplayer
 
         private void InitializeParticipantIdentity()
         {
+            // Admission still requires exact compatibility. Audio negotiates separately per Open.
+            authoredAudioSackEnabled = Config.Bind("Network", "AuthoredAudioSack", true,
+                "Offer cumulative audio acknowledgments when both ends opt in. Restart to apply.").Value;
             string requested = null;
             string[] args = Environment.GetCommandLineArgs();
             for (int i = 0; i + 1 < args.Length; i++)

@@ -132,6 +132,7 @@ namespace EtgMultiplayer
             = new Dictionary<object, AuthoredAudioLeaseIdentity>();
         private readonly Dictionary<AuthoredAudioEmitterKey, AuthoredAudioLeaseIdentity> authoredAudioGunEmitterIds
             = new Dictionary<AuthoredAudioEmitterKey, AuthoredAudioLeaseIdentity>();
+        private bool authoredAudioSackEnabled = false;
         private readonly AuthoredAudioDeliveryInbox authoredAudioInbox = new AuthoredAudioDeliveryInbox();
         private ulong authoredAudioNextStream, authoredAudioNextLease;
         private float authoredAudioLeasePruneAt;
@@ -219,7 +220,11 @@ namespace EtgMultiplayer
             DrainAuthoredAudioPlaybackCleanup();
             if (!ready) return;
             AuthoredAudioValidateGunTenures();
-            if (IsClient) { TickAuthoredAudioPlayback(); TickAuthoredAudioUplinkSend(); return; }
+            if (IsClient)
+            {
+                FlushAuthoredAudioAck(authoredAudioInbox, manualPeer);
+                TickAuthoredAudioPlayback(); TickAuthoredAudioUplinkSend(); return;
+            }
             if (authoredAudioHostDeliveryBusy) return;
             authoredAudioHostDeliveryBusy = true;
             try
@@ -283,7 +288,7 @@ namespace EtgMultiplayer
                 if (authoredAudioPeers.Count >= AuthoredAudioPeerLimit || authoredAudioNextStream == ulong.MaxValue)
                 { authoredAudioDeliveryNeedsBaseline = true; continue; }
                 authoredAudioPeers.Add(pair.Key, new AuthoredAudioPeerDelivery { connection = pair.Value,
-                    sender = new AuthoredAudioDeliverySender(++authoredAudioNextStream, ProtocolRevision) });
+                    sender = new AuthoredAudioDeliverySender(++authoredAudioNextStream, ProtocolRevision, authoredAudioSackEnabled) });
                 authoredAudioDeliveryNeedsBaseline = true;
             }
             PruneAuthoredAudioLeaseIdentities();
@@ -609,7 +614,7 @@ namespace EtgMultiplayer
             ulong oldStream = authoredAudioInbox.Stream;
             object scope = authoredAudioDeliveryLease;
             // Event 0xBF is copied out of the datagram, never a borrowed envelope buffer.
-            if (authoredAudioInbox.ReceiveOwnedSequence(packet, ProtocolRevision, out sequence))
+            if (authoredAudioInbox.ReceiveNegotiated(packet, ProtocolRevision, authoredAudioSackEnabled, out sequence))
             {
                 ulong acceptedStream = authoredAudioInbox.Stream;
                 if (oldStream != authoredAudioInbox.Stream) ClearAuthoredAudioPlayback();
@@ -620,14 +625,28 @@ namespace EtgMultiplayer
             }
             authoredAudioDeliveryNeedsBaseline |= authoredAudioInbox.NeedsBaseline;
         }
-        private void TrySendAuthoredAudioAck(AuthoredAudioDeliveryInbox inbox, ulong sequence, PeerHandle target)
+        private void FlushAuthoredAudioAck(AuthoredAudioDeliveryInbox inbox, PeerHandle target)
         {
-            int frame = Time.frameCount;
-            if (!inbox.TryMarkAck(frame, sequence)) return;
+            byte[] ack;
+            if (!inbox.TryTakeAck(Time.frameCount, ProtocolRevision, out ack)) return;
             ulong stream = inbox.Stream;
             object scope = authoredAudioDeliveryLease;
             bool sent = false;
-            try { sent = TrySendWorldPacketToPeer(inbox.BuildAck(sequence, ProtocolRevision), target) == SendResult.Sent; }
+            try { sent = TrySendWorldPacketToPeer(ack, target) == SendResult.Sent; }
+            finally
+            {
+                if (!sent && object.ReferenceEquals(scope, authoredAudioDeliveryLease)) inbox.RetryAck(stream);
+            }
+        }
+        private void TrySendAuthoredAudioAck(AuthoredAudioDeliveryInbox inbox, ulong sequence, PeerHandle target)
+        {
+            int frame = Time.frameCount;
+            byte[] ack;
+            if (!inbox.TryTakeSingleAck(frame, sequence, ProtocolRevision, out ack)) return;
+            ulong stream = inbox.Stream;
+            object scope = authoredAudioDeliveryLease;
+            bool sent = false;
+            try { sent = TrySendWorldPacketToPeer(ack, target) == SendResult.Sent; }
             finally
             {
                 if (!sent && object.ReferenceEquals(scope, authoredAudioDeliveryLease))
@@ -637,15 +656,12 @@ namespace EtgMultiplayer
         private void HandleAuthoredAudioDeliveryAck(byte[] packet, Peer connection)
         {
             if (IsClient || connection == null || !EnsureAuthoredAudioDeliveryScope()) return;
-            AuthoredAudioDeliveryWire.Frame frame;
             AuthoredAudioPeerDelivery peer;
             Peer current;
             if (!peers.TryGetValue(connection.handle, out current) || !object.ReferenceEquals(current, connection)
                 || !authoredAudioPeers.TryGetValue(connection.handle, out peer)
-                || !object.ReferenceEquals(peer.connection, connection)
-                || !AuthoredAudioDeliveryWire.TryRead(packet, ProtocolRevision, out frame)
-                || frame.Kind != AuthoredAudioDeliveryWire.Ack) return;
-            peer.sender.Acknowledge(frame.Stream, frame.Sequence);
+                || !object.ReferenceEquals(peer.connection, connection)) return;
+            peer.sender.ReceiveAck(packet);
         }
 
         // --- #220 client uplink -----------------------------------------------------------------
@@ -674,7 +690,7 @@ namespace EtgMultiplayer
             if (!authoredAudioUplinkScopeSet)
             {
                 if (authoredAudioNextStream == ulong.MaxValue) { ClearAuthoredAudioUplinkSend(); return false; }
-                authoredAudioUplinkSender = new AuthoredAudioDeliverySender(++authoredAudioNextStream, ProtocolRevision);
+                authoredAudioUplinkSender = new AuthoredAudioDeliverySender(++authoredAudioNextStream, ProtocolRevision, authoredAudioSackEnabled);
                 authoredAudioUplinkScopeSet = true;
             }
             authoredAudioUplinkWire = wireSessionId;
@@ -807,10 +823,7 @@ namespace EtgMultiplayer
         private void HandleAuthoredAudioUplinkAck(byte[] packet)
         {
             if (!IsClient || !EnsureAuthoredAudioUplinkScope() || authoredAudioUplinkSender == null) return;
-            AuthoredAudioDeliveryWire.Frame frame;
-            if (!AuthoredAudioDeliveryWire.TryRead(packet, ProtocolRevision, out frame)
-                || frame.Kind != AuthoredAudioDeliveryWire.Ack) return;
-            authoredAudioUplinkSender.Acknowledge(frame.Stream, frame.Sequence);
+            authoredAudioUplinkSender.ReceiveAck(packet);
         }
 
         // --- #220 host uplink inbox + relay + local playback -----------------------------------
@@ -841,7 +854,7 @@ namespace EtgMultiplayer
             ulong oldStream = endpoint.inbox.Stream;
             ulong sequence;
             // Host dispatch uses the same exclusive 0xBF copy as client delivery.
-            if (endpoint.inbox.ReceiveOwnedSequence(packet, ProtocolRevision, out sequence))
+            if (endpoint.inbox.ReceiveNegotiated(packet, ProtocolRevision, authoredAudioSackEnabled, out sequence))
             {
                 ulong acceptedStream = endpoint.inbox.Stream;
                 if (oldStream != acceptedStream)
@@ -892,6 +905,14 @@ namespace EtgMultiplayer
             List<AuthoredAudioUplinkEndpoint> endpoints = authoredAudioEndpoints;
             endpoints.Clear();
             endpoints.AddRange(authoredAudioUplinks.Values);
+            object scope = authoredAudioDeliveryLease;
+            foreach (AuthoredAudioUplinkEndpoint endpoint in endpoints)
+            {
+                Peer current;
+                if (peers.TryGetValue(endpoint.handle, out current) && object.ReferenceEquals(current, endpoint.connection))
+                    FlushAuthoredAudioAck(endpoint.inbox, endpoint.handle);
+                if (!object.ReferenceEquals(scope, authoredAudioDeliveryLease)) return;
+            }
             int start = endpoints.Count == 0 ? 0 : authoredAudioUplinkRoundRobin % endpoints.Count;
             int budget = AuthoredAudioPlaybackBudget;
             for (int i = 0; i < endpoints.Count && budget > 0; i++)
