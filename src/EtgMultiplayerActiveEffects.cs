@@ -15,7 +15,8 @@ namespace EtgMultiplayer
     //   profile 1  projectile / explosion / targeted attack
     //   profile 2  goop circle (a targeted attack's own doesGoop part)
     //   profile 3  goop line (the directional attack family's doesGoop part)
-    //   profile 4  radial control / time-stop (the radius family's enemy time-scale programme)
+    //   profile 4  radial control / time-stop (room actors and nearby environment, owner clock)
+    //   profile 15 room-target action (Empty Bottle fairy capture / Wand of Wonder)
     //   profile 5  shield / immunity (the authoritative window the host's own projectiles obey)
     //   profile 6  heal / supply (the item's own "every player" rule on every body)
     //   profile 7  teleport / escape (the authority picks and validates the destination room)
@@ -47,9 +48,8 @@ namespace EtgMultiplayer
     //                 runs the game's own call once: Exploder.Explode / TimedAddGoopCircle /
     //                 TimedAddGoopLine (the line's geometry is derived on the host from its own
     //                 positions and the item's own fields).
-    //   consumption - the owner's own Use() still runs in full, so numberOfUses/consumable/cooldown
-    //                 behave exactly as in the game; a rejected use keeps that consumption (the plan
-    //                 allows it: rejection withdraws the prediction, not the item's own rules).
+    //   consumption - native Use() charges on the first press. Only a definitive rejection of
+    //                 every replaced coordinate effect restores that pre-arm charge.
     //   delivery    - the request is retransmitted until the host's answer for that ordinal arrives;
     //                 the host's per-slot retirement window prevents retransmissions from executing twice.
     //   presentation- profile 1 plays the item's own explosion effect object at the accepted point;
@@ -73,12 +73,12 @@ namespace EtgMultiplayer
         // them with one width:
         //   MsgActiveItemUse (0x5B, client -> host): [5] slot, [6] receipt kind, [7] revision,
         //     [8..11] int wire pickup ID, [12..15] uint ordinal, [16..19] float x, [20..23] float y,
-        //     [24] profile, [25] result owner for receipts, [26] request flags, [27] reserved
+    //     [24] profile, [25] result owner for receipts, [26] request flags, [27] line aim low byte
         //   MsgActiveItemUsed (0x5E, host -> everyone): [5] result, [6] reason, [7] revision,
         //     [8..11] wire pickup ID, [12..15] ordinal, [16..19] float x, [20..23] float y,
         //     [24] profile, [25] initiator slot (from protocol 34; a receiver keys its
         //     once-per-activation application by owner+ordinal), [26] request flags,
-        //     [27] teleporter result metadata
+    //     [27] profile detail: teleporter metadata, line aim low byte, or radial owner gate
         //   MsgDamageCredit (0x5F, host -> everyone, protocol 40; its layout carries a ledger from
         //     protocol 41): [5] ledger generation, [6] reserved, [7] revision, [8..11] uint update
         //     sequence, [12..15] float *cumulative* credited total of that generation, [16..19] int
@@ -468,6 +468,9 @@ namespace EtgMultiplayer
 
         private sealed class ActiveItemAnswer
         {
+            // Installed with the native item hooks. Preflight returns null on refusal and never
+            // touches the world; only the admitted, once-per-ordinal call invokes the returned action.
+            public static Func<EtgMultiplayerPlugin, int, PlayerItem, Vector2, Func<byte>> prepareRoomEffect;
             // The exact bytes that went on the wire (null for a recorded unknown outcome, which is
             // answered with the terminal `Indeterminate` rejection instead).
             public byte[] packet;
@@ -527,6 +530,7 @@ namespace EtgMultiplayer
         private void RestoreActiveItemOrdinal(uint reservedThrough)
         {
             activeItemPending.Clear();
+            PendingActiveUseBatch.armed.Clear();
             activeItemUseOrdinal = Math.Max(activeItemUseOrdinal, reservedThrough);
             activeItemRestoredOrdinal = activeItemUseOrdinal;
         }
@@ -542,6 +546,7 @@ namespace EtgMultiplayer
                 || IsManagedActiveProfile(item, ActiveProfileGoopCircle)
                 || IsManagedActiveProfile(item, ActiveProfileGoopLine)
                 || IsManagedActiveProfile(item, ActiveProfileRadialControl)
+                || IsManagedActiveProfile(item, PendingActiveItemRequest.RoomTarget)
                 || IsManagedActiveProfile(item, ActiveProfileShield)
                 || IsManagedActiveProfile(item, ActiveProfileHeal)
                 || IsManagedActiveProfile(item, ActiveProfileEscape)
@@ -555,6 +560,7 @@ namespace EtgMultiplayer
         private void ClearLocalActiveItemBinding(int oldSlot, int newSlot, bool wireChanged, bool resetOrdinal = false)
         {
             activeItemPending.Clear();
+            PendingActiveUseBatch.armed.Clear();
             activeItemRetryCursor = 0;
             activeItemAckPackets.Clear();
             activeItemAckOrder.Clear();
@@ -819,7 +825,7 @@ namespace EtgMultiplayer
         // claim the authority cannot support.
         private void RememberActiveItemAnswer(int slot, Guid incarnation, int itemId, uint ordinal,
             byte profile, byte flags, Vector2 requestPoint, Vector2 answerPoint, byte result, byte reason,
-            bool unknown)
+            bool unknown, byte detail = 0)
         {
             Dictionary<uint, ActiveItemAnswer> table = ActiveItemAnswerTable(slot, incarnation);
             if (table.ContainsKey(ordinal) || table.Count >= ActiveItemAnswerCapacityPerSlot) return;
@@ -841,6 +847,8 @@ namespace EtgMultiplayer
                 unknown ? ActiveItemResultRejected : result,
                 unknown ? ActiveItemReasonIndeterminate : reason);
             if (answer.packet == null) return;
+            if (profile == ActiveProfileGoopLine || profile == ActiveProfileRadialControl)
+                answer.packet[27] = detail;
             // A late rejection has no pending request left to echo; carry its flags for the receipt.
             if (!unknown && result == ActiveItemResultRejected)
                 answer.packet[ActiveItemRequestFlagsOffset] = flags;
@@ -894,8 +902,15 @@ namespace EtgMultiplayer
         private void AnswerActiveItemUse(int slot, Guid incarnation, int itemId, uint ordinal, byte profile,
             byte flags, Vector2 requestPoint, Vector2 applied, byte result, byte reason)
         {
+            AnswerActiveItemUse(slot, incarnation, itemId, ordinal, profile, flags, requestPoint, 0,
+                applied, result, reason);
+        }
+
+        private void AnswerActiveItemUse(int slot, Guid incarnation, int itemId, uint ordinal, byte profile,
+            byte flags, Vector2 requestPoint, byte detail, Vector2 applied, byte result, byte reason)
+        {
             RememberActiveItemAnswer(slot, incarnation, itemId, ordinal, profile, flags, requestPoint,
-                applied, result, reason, false);
+                applied, result, reason, false, detail);
             Dictionary<uint, ActiveItemAnswer> table = ActiveItemAnswerTable(slot, incarnation);
             ActiveItemAnswer entry;
             if (table.TryGetValue(ordinal, out entry)) SendActiveItemAnswerToConsumers(entry, ordinal);
@@ -920,6 +935,39 @@ namespace EtgMultiplayer
 
         private sealed class PendingActiveItemRequest
         {
+            public const byte RoomTarget = 15; // unknown to earlier hosts: ordinary profile refusal
+            public byte lineAimLow;
+            public Action<PlayerItem, byte> onExecuted;
+
+            // Keep the legacy world start at 16..23. Bit 6 marks a 14-bit turn in the six
+            // profile-local flag bits and reserved byte 27. Bit 7 remains receipt-only.
+            public static bool EncodeLineAim(Vector2 aim, out byte flags, out byte low)
+            {
+                flags = low = 0;
+                if (!IsFinite(aim.x) || !IsFinite(aim.y) || aim.sqrMagnitude < 0.0001f) return false;
+                int turn = (int)Math.Round(Math.Atan2(aim.y, aim.x) * (8192.0 / Math.PI)) & 16383;
+                flags = (byte)(0x40 | (turn >> 8));
+                low = (byte)(turn & 255);
+                return true;
+            }
+
+            public static bool ResolveLineAim(byte flags, byte low, Vector2 start, Vector2 origin,
+                out Vector2 aim)
+            {
+                if ((flags & 0x40) != 0)
+                {
+                    double angle = (((flags & 63) << 8) | low) * (Math.PI / 8192.0);
+                    aim = new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle));
+                    return true;
+                }
+                // Old clients sent only a start point. Never take this path for marked requests.
+                aim = start - origin;
+                float length = aim.magnitude;
+                if (flags != 0 || low != 0 || !IsFinite(length) || length < 0.01f) return false;
+                aim = aim / length;
+                return true;
+            }
+
             public int itemId;
             public uint ordinal;
             public byte profile;
@@ -943,6 +991,39 @@ namespace EtgMultiplayer
 
         private sealed class PendingActiveUseBatch
         {
+            // Use the actual item, never its pickup ID. Removed on confirmation, cancellation,
+            // drop/destruction or world/binding reset. No armed batch is itself a pending request.
+            public static readonly Dictionary<PlayerItem, PendingActiveUseBatch> armed =
+                new Dictionary<PlayerItem, PendingActiveUseBatch>();
+
+            public static PendingActiveUseBatch Capture(PlayerItem item)
+            {
+                return new PendingActiveUseBatch {
+                    itemRef = item, itemId = item.PickupObjectId, preUses = item.numberOfUses,
+                    preRoomCooldown = item.CurrentRoomCooldown, preTimeCooldown = item.CurrentTimeCooldown,
+                    preDamageCooldown = item.CurrentDamageCooldown
+                };
+            }
+
+            public static PendingActiveUseBatch Begin(PlayerItem item)
+            {
+                PendingActiveUseBatch batch;
+                if (!armed.TryGetValue(item, out batch)) return Capture(item);
+                armed.Remove(item);
+                return batch;
+            }
+
+            // Indeterminate is terminal but is not evidence of non-execution.
+            public bool Settle(bool definitelyRejected)
+            {
+                if (remainingPending <= 0) return false;
+                if (!definitelyRejected) anyExecuted = true;
+                remainingPending--;
+                if (remainingPending != 0 || anyExecuted || rolledBack) return false;
+                rolledBack = true;
+                return true;
+            }
+
             public PlayerItem itemRef;
             public int itemId;
             public int preUses;
@@ -961,6 +1042,20 @@ namespace EtgMultiplayer
 
         private void InstallActiveItemHooks(Harmony harmony)
         {
+            ActiveItemAnswer.prepareRoomEffect = PrepareActiveRoomEffect;
+            Type hooks = typeof(EtgMultiplayerPlugin);
+            foreach (Type type in new[] { typeof(TargetedAttackPlayerItem), typeof(DirectionalAttackActiveItem) })
+            {
+                harmony.Patch(AccessTools.Method(type, "DoEffect", new[] { typeof(PlayerController) }),
+                    prefix: new HarmonyMethod(hooks, "ActiveAimArmPrefix"));
+                foreach (string method in new[] { "OnPreDrop", "OnDestroy" })
+                    harmony.Patch(AccessTools.Method(type, method),
+                        prefix: new HarmonyMethod(hooks, "ActiveAimCancelPrefix"));
+            }
+            harmony.Patch(AccessTools.PropertySetter(typeof(PlayerItem), "IsCurrentlyActive"),
+                postfix: new HarmonyMethod(hooks, "ActiveAimChangedPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(TargetedAttackPlayerItem), "UpdateReticlePosition"),
+                postfix: new HarmonyMethod(hooks, "ActiveAimReticlePostfix"));
             foreach (string name in new string[] { "DelayedRoomReset", "HandleResetAndRespawn_CR" })
                 harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PlayerController), name)),
                     transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EscapeWorldTranspiler"));
@@ -1231,16 +1326,49 @@ namespace EtgMultiplayer
             return false;
         }
 
-        // Profile 3: the directional family's goop line.  The wire carries the native start point;
-        // the host derives the direction from its own replicated position (the native code derives it
-        // from the same two points), so no geometry value is ever trusted from the wire.
-        public static bool ActiveItemGoopLinePrefix(DirectionalAttackActiveItem __instance, Vector2 startPoint)
+        private static void ActiveAimArmPrefix(PlayerItem __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __0 == null || plugin.LocalOwnerForActiveItem(__instance) != __0
+                || !plugin.IsAnyManagedActiveItem(__instance)) return;
+            PendingActiveUseBatch.armed[__instance] = PendingActiveUseBatch.Capture(__instance);
+        }
+
+        private static void ActiveAimCancelPrefix(PlayerItem __instance)
+        {
+            PendingActiveUseBatch.armed.Remove(__instance);
+        }
+
+        private static void ActiveAimChangedPostfix(PlayerItem __instance, bool __0)
+        {
+            if (!__0 && PendingActiveUseBatch.armed.Count != 0)
+                PendingActiveUseBatch.armed.Remove(__instance);
+        }
+
+        // Native controller movement already respects maxDistance. Clamp the actual sprite centre
+        // for mice as well, leaving the host's +1 unit tolerance for pose delivery latency only.
+        private static void ActiveAimReticlePostfix(TargetedAttackPlayerItem __instance,
+            PlayerController ___m_currentUser, tk2dBaseSprite ___m_extantReticleQuad)
+        {
+            if (___m_currentUser == null || ___m_extantReticleQuad == null
+                || !PendingActiveUseBatch.armed.ContainsKey(__instance)) return;
+            Vector2 delta = ___m_extantReticleQuad.WorldCenter - ___m_currentUser.CenterPosition;
+            float distance = delta.magnitude;
+            if (distance > __instance.maxDistance && distance > 0f)
+                ___m_extantReticleQuad.transform.position += (Vector3)(delta * (__instance.maxDistance / distance - 1f));
+        }
+
+        // Preserve the native start for older receivers and carry the aim independently of movement.
+        public static bool ActiveItemGoopLinePrefix(DirectionalAttackActiveItem __instance, Vector2 startPoint,
+            Vector2 direction)
         {
             EtgMultiplayerPlugin plugin = Instance;
             PlayerController owner = plugin == null ? null : plugin.LocalOwnerForActiveItem(__instance);
             if (owner == null) return true;
             if (!plugin.IsManagedActiveProfile(__instance, ActiveProfileGoopLine)) return true;
-            plugin.SubmitActiveProfile(__instance, ActiveProfileGoopLine, startPoint);
+            byte flags, low;
+            if (PendingActiveItemRequest.EncodeLineAim(direction, out flags, out low))
+                plugin.SubmitActiveProfile(__instance, ActiveProfileGoopLine, startPoint, true, flags, low);
             return false;
         }
 
@@ -1253,7 +1381,8 @@ namespace EtgMultiplayer
             PlayerController owner = plugin == null ? null : plugin.LocalOwnerForActiveItem(__instance);
             if (owner == null) return true;
             if (!plugin.IsManagedActiveProfile(__instance, ActiveProfileRadialControl)) return true;
-            plugin.SubmitActiveProfile(__instance, ActiveProfileRadialControl, owner.CenterPosition);
+            plugin.SubmitActiveProfile(__instance, ActiveProfileRadialControl, owner.CenterPosition,
+                true, 0, 0, StartRadialOwnerClock);
             return false;
         }
 
@@ -1475,6 +1604,8 @@ namespace EtgMultiplayer
         // The managed profile set of this slice, resolved from the live item itself (never a name).
         private bool IsManagedActiveProfile(PlayerItem item, byte profile)
         {
+            if (profile == PendingActiveItemRequest.RoomTarget)
+                return item != null && !item.consumable && (item is EmptyBottleItem || item is WandOfWonderItem);
             if (profile == ActiveProfileRevive) return item is HealPlayerItem && item.PickupObjectId == 412;
             if (profile == ActiveProfileDrill) return item is PaydayDrillItem;
             if (profile == ActiveProfileStrike || profile == ActiveProfileGoopCircle)
@@ -1626,7 +1757,7 @@ namespace EtgMultiplayer
         }
 
         private uint SubmitActiveProfile(PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect,
-            byte flags)
+            byte flags, byte lineAimLow = 0, Action<PlayerItem, byte> onExecuted = null)
         {
             if (replacedLocalEffect) activeItemStrikeSuppressed++;
             int itemId = item.PickupObjectId;
@@ -1645,19 +1776,15 @@ namespace EtgMultiplayer
             pending.profile = profile;
             pending.point = point;
             pending.flags = flags;
+            pending.lineAimLow = lineAimLow;
+            pending.onExecuted = onExecuted;
             pending.replacedLocalEffect = replacedLocalEffect;
             if (replacedLocalEffect && item != null)
             {
                 PendingActiveUseBatch batch = activeItemUseInFlightBatch;
                 if (batch == null || !ReferenceEquals(batch.itemRef, item))
                 {
-                    batch = new PendingActiveUseBatch();
-                    batch.itemRef = item;
-                    batch.itemId = itemId;
-                    batch.preUses = item.numberOfUses;
-                    batch.preRoomCooldown = item.CurrentRoomCooldown;
-                    batch.preTimeCooldown = item.CurrentTimeCooldown;
-                    batch.preDamageCooldown = item.CurrentDamageCooldown;
+                    batch = PendingActiveUseBatch.Begin(item);
                     activeItemUseInFlightBatch = batch;
                 }
                 batch.remainingPending++;
@@ -1787,6 +1914,7 @@ namespace EtgMultiplayer
                 LogBoth("Active-item request dropped: no wire ID for local item " + pending.itemId);
                 return;
             }
+            if (pending.profile == ActiveProfileGoopLine) packet[27] = pending.lineAimLow;
             SendWorldPacket(packet, manualPeer);
             if (pending.attempts == 1)
                 LogBoth("Active-item request sent profile=" + pending.profile + " item=" + pending.itemId
@@ -1872,6 +2000,7 @@ namespace EtgMultiplayer
             if (packet == null) return;
             packet[ActiveItemRequestFlagsOffset] = (byte)(pending.flags | ActiveItemRequestFlagsReceipt);
             packet[6] = kind;
+            if (pending.profile == ActiveProfileGoopLine) packet[27] = pending.lineAimLow;
             // Byte 25 names the result's owner.  A request never used it, so an authority that does not
             // know the receipt flag reads exactly the request it always read.
             packet[25] = (byte)mySlot;
@@ -2163,6 +2292,7 @@ namespace EtgMultiplayer
             // 发起端对"自己身上有没有这两个协同"的结论（只有 profile 11 读它，见
             // `ActiveItemRequestFlagsOffset`）。
             byte requestFlags = packet[ActiveItemRequestFlagsOffset];
+            byte detail = profile == ActiveProfileGoopLine ? packet[27] : (byte)0;
             // The initiator's receipt for one result.  It reuses the accepted ordinal and this opcode, so
             // it only confirms that result - nothing is resolved or executed here.
             if ((requestFlags & ActiveItemRequestFlagsReceipt) != 0)
@@ -2207,6 +2337,7 @@ namespace EtgMultiplayer
                 }
                 if (recorded.itemId != itemId || recorded.profile != profile
                     || recorded.flags != requestFlags
+                    || (profile == ActiveProfileGoopLine && recorded.packet[27] != detail)
                     || recorded.requestPoint.x != point.x || recorded.requestPoint.y != point.y)
                 {
                     // The same ordinal with a different activation is a contradiction, not a
@@ -2261,7 +2392,7 @@ namespace EtgMultiplayer
             {
                 activeItemUseInvalid++;
                 RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonRange,
-                    "point is not finite");
+                    "point is not finite", detail);
                 return;
             }
             // The item has to exist in this build and really have the capability this profile is
@@ -2270,7 +2401,7 @@ namespace EtgMultiplayer
             {
                 activeItemUseRejected++;
                 RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonProfile,
-                    "item does not provide profile " + profile + " in this build");
+                    "item does not provide profile " + profile + " in this build", detail);
                 return;
             }
             // The reported point has to be a place this item could really reach from where its user
@@ -2281,7 +2412,7 @@ namespace EtgMultiplayer
             {
                 activeItemUseRejected++;
                 RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonAbsentUser,
-                    "the initiator has no replicated position");
+                    "the initiator has no replicated position", detail);
                 return;
             }
             float reach = ActiveItemReach(item, profile);
@@ -2294,7 +2425,16 @@ namespace EtgMultiplayer
             {
                 activeItemUseRejected++;
                 RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonRange,
-                    "distance=" + distance + " reach=" + reach);
+                    "distance=" + distance + " reach=" + reach, detail);
+                return;
+            }
+            Vector2 effectPoint = point;
+            if (profile == ActiveProfileGoopLine
+                && !PendingActiveItemRequest.ResolveLineAim(requestFlags, detail, point, origin, out effectPoint))
+            {
+                activeItemUseRejected++;
+                RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point,
+                    ActiveItemReasonRange, "invalid line aim", detail);
                 return;
             }
             if (profile == ActiveProfileDrill)
@@ -2437,8 +2577,20 @@ namespace EtgMultiplayer
             {
                 activeItemUseRejected++;
                 RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonBusy,
-                    "inside the acceptance interval");
+                    "inside the acceptance interval", detail);
                 return;
+            }
+            Func<byte> roomEffect = null;
+            if (profile == ActiveProfileRadialControl || profile == PendingActiveItemRequest.RoomTarget)
+            {
+                roomEffect = ActiveItemAnswer.prepareRoomEffect(this, connection.assignedSlot, item, origin);
+                if (roomEffect == null)
+                {
+                    activeItemUseRejected++;
+                    RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point,
+                        ActiveItemReasonProfile, "no eligible target or current room");
+                    return;
+                }
             }
             MarkActiveItemRetired(connection.assignedSlot, ordinal);
             activeItemNextAllowed[rateKey] = Time.unscaledTime + ActiveItemMinInterval;
@@ -2458,7 +2610,7 @@ namespace EtgMultiplayer
             try
             {
                 applied = ExecuteAuthoritativeActiveProfile(connection.assignedSlot, itemId, item, profile,
-                    point, origin, ordinal, requestFlags, out appliedOk);
+                    effectPoint, origin, ordinal, requestFlags, roomEffect, ref detail, out appliedOk);
             }
             catch (Exception error)
             {
@@ -2482,7 +2634,7 @@ namespace EtgMultiplayer
                 + connection.assignedSlot + " point=" + point + " applied=" + applied;
             LogBoth("Active-item use executed: " + activeItemUseLast);
             AnswerActiveItemUse(connection.assignedSlot, connection.incarnationId, itemId, ordinal, profile,
-                requestFlags, point, applied, ActiveItemResultExecuted, ActiveItemReasonNone);
+                requestFlags, point, detail, applied, ActiveItemResultExecuted, ActiveItemReasonNone);
             if (profile == ActiveProfileEscape)
             {
                 byte destination = (byte)(pendingTeleporterResult & TeleporterDestinationMask);
@@ -2552,13 +2704,13 @@ namespace EtgMultiplayer
         }
 
         private void RejectActiveItemUse(Peer connection, int itemId, uint ordinal, byte profile, byte flags,
-            Vector2 requestPoint, byte reason, string detail)
+            Vector2 requestPoint, byte reason, string detail, byte profileDetail = 0)
         {
             activeItemUseLastReject = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal
                 + " reason=" + reason + " [" + detail + "]";
             LogBoth("Active-item use rejected: " + activeItemUseLastReject);
             AnswerActiveItemUse(connection.assignedSlot, connection.incarnationId, itemId, ordinal, profile,
-                flags, requestPoint, requestPoint, ActiveItemResultRejected, reason);
+                flags, requestPoint, profileDetail, requestPoint, ActiveItemResultRejected, reason);
         }
 
         // Compact the registry before any effect callback can append new corpses. Survivors
@@ -2839,7 +2991,8 @@ namespace EtgMultiplayer
         // caller must not announce an outcome for a profile that did not apply - a refusal is not an
         // "executed at the request point".
         private Vector2 ExecuteAuthoritativeActiveProfile(int slot, int itemId, PlayerItem item, byte profile,
-            Vector2 point, Vector2 origin, uint ordinal, byte requestFlags, out bool applied)
+            Vector2 point, Vector2 origin, uint ordinal, byte requestFlags, Func<byte> roomEffect,
+            ref byte detail, out bool applied)
         {
             applied = true;
             if (profile == ActiveProfileRevive)
@@ -2881,23 +3034,11 @@ namespace EtgMultiplayer
                     activeItemGoopCircleAccepted++;
                     return point;
                 }
-                // Profile 3: the host derives the line exactly as the item's own code does - from its
-                // own replicated position, the reported start point's direction, and the item's own
-                // startDistance/attackLength/barrageRadius.  No geometry value is trusted from the wire.
+                // The validated input for profile 3 is a unit vector, not a position.
                 if (profile == ActiveProfileGoopLine)
                 {
                     DirectionalAttackActiveItem directional = (DirectionalAttackActiveItem)item;
-                    Vector2 direction = point - origin;
-                    float length = direction.magnitude;
-                    if (length < 0.01f)
-                    {
-                        activeItemUseInvalid++;
-                        LogBoth("Authoritative goop line for " + itemId + " on slot " + slot
-                            + " had no direction; not applied");
-                        applied = false;
-                        return origin;
-                    }
-                    direction = direction / length;
+                    Vector2 direction = point;
                     Vector2 start = origin + direction * directional.startDistance;
                     Vector2 end = start + direction * directional.attackLength;
                     DeadlyDeadlyGoopManager lineManager =
@@ -2906,34 +3047,11 @@ namespace EtgMultiplayer
                     activeItemGoopLineAccepted++;
                     return start;
                 }
-                if (profile == ActiveProfileRadialControl)
+                if (roomEffect != null)
                 {
-                // Profile 4: the control family.  The host selects its own live enemies around the
-                // initiator's replicated position (the item's own radius decides) and runs the item's
-                // own in/hold/out programme with its own numbers - nothing about the affected set or
-                // the strength comes from the wire.
-                RadialSlowItem control = (RadialSlowItem)item;
-                int affected = 0;
-                float radius = control.EffectRadius;
-                foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
-                {
-                    AIActor actor = pair.Value.actor;
-                    if (actor == null || pair.Value.floor != hostFloorCounter) continue;
-                    if (actor.healthHaver == null || actor.healthHaver.IsDead) continue;
-                    if (!actor.IsNormalEnemy) continue;
-                    Vector2 at = actor.CenterPosition;
-                    if (((at - origin).sqrMagnitude) > radius * radius) continue;
-                    StartCoroutine(ComposeRadialSlow(actor, RadialSlowProgram(actor, control.InTime,
-                        control.HoldTime, control.OutTime, control.MaxTimeModifier)));
-                    affected++;
+                    detail = roomEffect();
+                    return point;
                 }
-                activeItemRadialControlAccepted++;
-                activeItemRadialControlTargets += affected;
-                LogBoth("Authoritative radial control for " + itemId + " on slot " + slot + " at " + origin
-                    + " radius=" + radius + " affected=" + affected + " hold=" + control.HoldTime
-                    + " max=" + control.MaxTimeModifier);
-                return point;
-            }
             // Profile 5: the shield window.  The host does not run the owner's shield (that is the
             // owner's own native behaviour); what it needs is the window, so its own projectiles stop
             // at that body - measured on the previous candidate as a projectile that passed through the
@@ -3811,7 +3929,7 @@ namespace EtgMultiplayer
                 for (int i = lastOwnPending; i >= 0; i--)
                 {
                     PendingActiveItemRequest pending = activeItemPending[i];
-                    if (pending.itemId != itemId || pending.ordinal != ordinal) continue;
+                    if (pending.itemId != itemId || pending.ordinal != ordinal || pending.profile != profile) continue;
                     if ((pending.profile == ActiveProfileShield && pending.flags == ActiveItemRequestFlagsShieldEnded)
                         || (pending.profile == ActiveProfileCheeseWheel && pending.flags == ActiveItemRequestFlagsCheeseEnded))
                         continue;
@@ -3857,8 +3975,9 @@ namespace EtgMultiplayer
                     {
                         if (pending.useBatch != null)
                         {
-                            pending.useBatch.anyExecuted = true;
-                            pending.useBatch.remainingPending--;
+                            pending.useBatch.Settle(false);
+                            if (pending.onExecuted != null)
+                                pending.onExecuted(pending.useBatch.itemRef, packet[27]);
                         }
                         ackPending = true;
                         ackFrom = pending;
@@ -3867,26 +3986,13 @@ namespace EtgMultiplayer
                     else if (packet[5] == ActiveItemResultRejected
                         && packet[6] == ActiveItemReasonIndeterminate)
                     {
-                        if (pending.useBatch != null)
-                        {
-                            pending.useBatch.anyExecuted = true;
-                            pending.useBatch.remainingPending--;
-                        }
+                        if (pending.useBatch != null) pending.useBatch.Settle(false);
                         SendActiveItemReceipt(pending, 2);
                     }
                     else if (ordinaryRejection)
                     {
-                        if (pending.useBatch != null)
-                        {
-                            pending.useBatch.remainingPending--;
-                            if (pending.useBatch.remainingPending <= 0
-                                && !pending.useBatch.anyExecuted
-                                && !pending.useBatch.rolledBack)
-                            {
-                                pending.useBatch.rolledBack = true;
-                                RollbackRejectedActiveItem(pending.useBatch);
-                            }
-                        }
+                        if (pending.useBatch != null && pending.useBatch.Settle(true))
+                            RollbackRejectedActiveItem(pending.useBatch);
                         SendActiveItemReceipt(pending, ActiveItemReceiptRejected);
                     }
                 }
@@ -3902,6 +4008,7 @@ namespace EtgMultiplayer
                     late.itemId = itemId;
                     late.ordinal = ordinal;
                     late.profile = profile;
+                    if (profile == ActiveProfileGoopLine) late.lineAimLow = packet[27];
                     late.point = new Vector2(BitConverter.ToSingle(packet, 16),
                         BitConverter.ToSingle(packet, 20));
                     late.flags = (byte)(packet[ActiveItemRequestFlagsOffset]
@@ -4107,7 +4214,15 @@ namespace EtgMultiplayer
                 plugin.activeItemReservedHeal = heal;
                 return true;
             }
-            if (__instance.IsCurrentlyActive || __instance.IsOnCooldown || !__instance.CanBeUsed(__0))
+            // Do not let a later charge on the same instance race a pending snapshot.
+            foreach (PendingActiveItemRequest request in plugin.activeItemPending)
+                if (request.useBatch != null && ReferenceEquals(request.useBatch.itemRef, __instance)
+                    && (request.profile == PendingActiveItemRequest.RoomTarget
+                        || request.profile == ActiveProfileStrike || request.profile == ActiveProfileGoopCircle
+                        || request.profile == ActiveProfileGoopLine || request.profile == ActiveProfileRadialControl))
+                    return false;
+            bool confirming = __instance.IsCurrentlyActive && PendingActiveUseBatch.armed.ContainsKey(__instance);
+            if (!confirming && (__instance.IsCurrentlyActive || __instance.IsOnCooldown || !__instance.CanBeUsed(__0)))
                 return true;
             if (!plugin.IsAnyManagedActiveItem(__instance)) return true;
             if (plugin.clientGameplayReadiness == ClientGameplayReadiness.Ready
@@ -4192,6 +4307,7 @@ namespace EtgMultiplayer
         private void ClearActiveItemState()
         {
             activeItemUseInFlightBatch = null;
+            PendingActiveUseBatch.armed.Clear();
             activeItemReservedHeal = null;
             activeItemRetryCursor = activeItemResendCursor = 0;
             activeItemResendsLeft = ActiveItemResendQuota;

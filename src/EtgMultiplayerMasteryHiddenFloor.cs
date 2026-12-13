@@ -1029,11 +1029,10 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(shopStealableUpdate, postfix: new HarmonyMethod(hooks, "HostShopStealableSyncPostfix"));
             }
-            MethodInfo execActiveProfile = AccessTools.Method(hooks, "ExecuteAuthoritativeActiveProfile");
-            if (execActiveProfile != null)
-            {
-                harmony.Patch(execActiveProfile, postfix: new HarmonyMethod(hooks, "HostRadialSlowShopPostfix"));
-            }
+            harmony.Patch(AccessTools.Method(typeof(WandOfWonderItem), "CanBeUsed",
+                new[] { typeof(PlayerController) }), postfix: new HarmonyMethod(hooks, "ClientWandCanBeUsedPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(WandOfWonderItem), "DoEffect",
+                new[] { typeof(PlayerController) }), prefix: new HarmonyMethod(hooks, "ClientWandDoEffectPrefix"));
             MethodInfo bottleCanBeUsed = AccessTools.Method(typeof(EmptyBottleItem), "CanBeUsed",
                 new Type[] { typeof(PlayerController) });
             if (bottleCanBeUsed != null)
@@ -6656,29 +6655,85 @@ namespace EtgMultiplayer
 
         private static int hostRadialSlowShopSeq;
 
-        private static void HostRadialSlowShopPostfix(PlayerItem item, byte profile, Vector2 origin, bool applied)
+        private static readonly MethodInfo RadialTrapProgram =
+            AccessTools.Method(typeof(RadialSlowItem), "ProcessTrapSlow");
+        private static readonly MethodInfo RadialHammerProgram =
+            AccessTools.Method(typeof(RadialSlowItem), "ProcessHammerSlow");
+        private static readonly MethodInfo RadialBehaviorProgram =
+            AccessTools.Method(typeof(RadialSlowItem), "ProcessBehaviorSpeculatorSlow");
+        private static readonly MethodInfo RadialActiveProgram =
+            AccessTools.Method(typeof(RadialSlowItem), "HandleActive");
+
+        private static void StartRadialOwnerClock(PlayerItem item, byte active)
         {
-            if (!applied || profile != ActiveProfileRadialControl) return;
-            RadialSlowItem control = item as RadialSlowItem;
-            if (control == null || !control.AllowStealing || StaticReferenceManager.AllShops == null) return;
+            RadialSlowItem slow = item as RadialSlowItem;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (active != 1 || slow == null || slow.IsCurrentlyActive || gm == null || gm.Dungeon == null
+                || gm.PrimaryPlayer == null || !gm.PrimaryPlayer.activeItems.Contains(slow)) return;
+            PlayerItemActiveElapsedField.SetValue(slow, 0f);
+            gm.Dungeon.StartCoroutine((System.Collections.IEnumerator)RadialActiveProgram.Invoke(slow, null));
+        }
+
+        // The native Affect* methods would start HandleActive on the host's shared prefab.
+        // Run only their world iterators here; return the gate to the owning item instance.
+        private byte ApplyManagedRadialSlow(RadialSlowItem control, RoomHandler room, Vector2 origin)
+        {
             float radius = control.EffectRadius;
-            if (radius <= 0f) return;
-            float inTime = control.InTime;
-            float holdTime = control.HoldTime;
-            float outTime = control.OutTime;
-            float maxTimeModifier = control.MaxTimeModifier;
-            for (int i = 0; i < StaticReferenceManager.AllShops.Count; i++)
+            int gated = 0;
+            List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            if (enemies != null)
             {
-                BaseShopController shop = StaticReferenceManager.AllShops[i];
-                if (shop == null || !shop.isActiveAndEnabled || shop.shopkeepFSM == null) continue;
-                if (Vector2.Distance(origin, shop.CenterPosition) <= radius)
+                foreach (AIActor actor in enemies)
                 {
-                    AIAnimator shopkeep = shop.shopkeepFSM.GetComponent<AIAnimator>();
-                    string stealKey = "HostRadialSlowShop_" + (++hostRadialSlowShopSeq);
-                    shop.StartCoroutine(HostProcessShopSlow(
-                        shop, shopkeep, inTime, holdTime, outTime, maxTimeModifier, stealKey));
+                    if (actor == null || !actor.IsNormalEnemy || actor.healthHaver == null
+                        || actor.healthHaver.IsDead || actor.IsGone
+                        || (actor.CenterPosition - origin).sqrMagnitude > radius * radius) continue;
+                    StartCoroutine(ComposeRadialSlow(actor, RadialSlowProgram(actor, control.InTime,
+                        control.HoldTime, control.OutTime, control.MaxTimeModifier)));
+                    gated++;
                 }
             }
+            foreach (ProjectileTrapController trap in StaticReferenceManager.AllProjectileTraps)
+            {
+                if (trap == null || !trap.isActiveAndEnabled || trap.shootPoint == null
+                    || Vector2.Distance(origin, trap.shootPoint.position) > radius) continue;
+                trap.StartCoroutine((System.Collections.IEnumerator)RadialTrapProgram.Invoke(control, new object[] { trap }));
+                gated++;
+            }
+            foreach (ForgeHammerController hammer in StaticReferenceManager.AllForgeHammers)
+            {
+                if (hammer == null || !hammer.isActiveAndEnabled || hammer.sprite == null
+                    || Vector2.Distance(origin, hammer.sprite.WorldCenter) > radius) continue;
+                hammer.StartCoroutine((System.Collections.IEnumerator)RadialHammerProgram.Invoke(control, new object[] { hammer }));
+                gated++;
+            }
+            if (control.AllowStealing && StaticReferenceManager.AllShops != null)
+            {
+                foreach (BaseShopController shop in StaticReferenceManager.AllShops)
+                {
+                    if (shop == null || !shop.isActiveAndEnabled || shop.shopkeepFSM == null
+                        || Vector2.Distance(origin, shop.CenterPosition) > radius) continue;
+                    AIAnimator shopkeep = shop.shopkeepFSM.GetComponent<AIAnimator>();
+                    string stealKey = "HostRadialSlowShop_" + (++hostRadialSlowShopSeq);
+                    shop.StartCoroutine(HostProcessShopSlow(shop, shopkeep, control.InTime, control.HoldTime,
+                        control.OutTime, control.MaxTimeModifier, stealKey));
+                    gated++;
+                }
+            }
+            // Native AffectMajorBreakable slows the behavior but does not start HandleActive.
+            int affected = gated;
+            foreach (MajorBreakable target in StaticReferenceManager.AllMajorBreakables)
+            {
+                if (target == null || target.specRigidbody == null || target.specRigidbody.PrimaryPixelCollider == null
+                    || target.behaviorSpeculator == null
+                    || Vector2.Distance(origin, target.specRigidbody.UnitCenter) > radius) continue;
+                target.StartCoroutine((System.Collections.IEnumerator)RadialBehaviorProgram.Invoke(control,
+                    new object[] { target.behaviorSpeculator }));
+                affected++;
+            }
+            activeItemRadialControlAccepted++;
+            activeItemRadialControlTargets += affected;
+            return gated > 0 ? (byte)1 : (byte)0;
         }
 
         private static System.Collections.IEnumerator HostProcessShopSlow(
@@ -6798,12 +6853,131 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private static bool EligibleRoomItemTarget(AIActor actor, bool fairy)
+        {
+            if (actor == null || actor.IsGone || actor.healthHaver == null || actor.healthHaver.IsDead) return false;
+            if (!fairy) return !actor.healthHaver.IsBoss;
+            return actor.encounterTrackable != null && actor.encounterTrackable.journalData != null
+                && actor.encounterTrackable.journalData.PrimaryDisplayName == "#GUNFAIRY_ENCNAME";
+        }
+
+        private bool HasRoomItemReplica(PlayerItem item, PlayerController user, bool fairy)
+        {
+            if (user == null || user.CurrentRoom == null || LocalOwnerForActiveItem(item) != user
+                || !IsManagedActiveProfile(item, PendingActiveItemRequest.RoomTarget)) return false;
+            List<AIActor> targets = PlayerReplicaRoomTargets(user.CurrentRoom, clientItemReplicaTargets);
+            foreach (AIActor actor in targets)
+                if (EligibleRoomItemTarget(actor, fairy)) return true;
+            return false;
+        }
+
+        private static void ClientWandCanBeUsedPostfix(WandOfWonderItem __instance, PlayerController __0,
+            ref bool __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!__result && plugin != null) __result = plugin.HasRoomItemReplica(__instance, __0, false);
+        }
+
+        private static bool ClientWandDoEffectPrefix(WandOfWonderItem __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __0 == null || plugin.LocalOwnerForActiveItem(__instance) != __0
+                || !plugin.IsManagedActiveProfile(__instance, PendingActiveItemRequest.RoomTarget)) return true;
+            plugin.SubmitActiveProfile(__instance, PendingActiveItemRequest.RoomTarget, __0.CenterPosition);
+            return false;
+        }
+
+        private static void CompleteFairyCapture(PlayerItem item, byte detail)
+        {
+            EmptyBottleItem bottle = item as EmptyBottleItem;
+            PlayerController owner = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (bottle != null && owner != null && owner.activeItems.Contains(bottle)
+                && bottle.Contents == EmptyBottleItem.EmptyBottleContents.NONE)
+                bottle.Contents = EmptyBottleItem.EmptyBottleContents.FAIRY;
+        }
+
+        // Do not remove a replica, predict the bottle contents or roll client loot. Resolve a
+        // fresh target from this seat's current room before committing the profile on the host.
+        private static Func<byte> PrepareActiveRoomEffect(EtgMultiplayerPlugin plugin, int slot,
+            PlayerItem item, Vector2 origin)
+        {
+            Peer peer;
+            if (!plugin.remotePlayers.TryGetValue(slot, out peer) || peer == null || !peer.hasPos
+                || peer.floor != plugin.hostFloorCounter || plugin.IsCoopDown(slot)) return null;
+            RoomHandler room = plugin.ResolveRemoteRoom(peer);
+            if (room == null) return null;
+            RadialSlowItem slow = item as RadialSlowItem;
+            if (slow != null) return delegate { return plugin.ApplyManagedRadialSlow(slow, room, origin); };
+            List<AIActor> actors = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            if (actors == null) return null;
+            if (item is EmptyBottleItem)
+            {
+                for (int i = actors.Count - 1; i >= 0; i--)
+                {
+                    AIActor fairy = actors[i];
+                    if (EligibleRoomItemTarget(fairy, true))
+                        return delegate { fairy.EraseFromExistence(); return 0; };
+                }
+                return null;
+            }
+            WandOfWonderItem wand = item as WandOfWonderItem;
+            if (wand == null) return null;
+            List<AIActor> targets = actors.FindAll(delegate(AIActor actor) { return EligibleRoomItemTarget(actor, false); });
+            if (targets.Count == 0) return null;
+            return delegate { ApplyRoomWand(wand, room, targets); return 0; };
+        }
+
+        // The native ProcessSingleTarget requires a local PlayerController for its spawn room.
+        // Use the resolved remote room instead, with the same per-use item/gun limits and rolls.
+        private static void ApplyRoomWand(WandOfWonderItem wand, RoomHandler room, List<AIActor> targets)
+        {
+            int items = 0, guns = 0;
+            int first = wand.AffectsAllEnemiesInRoom ? 0 : UnityEngine.Random.Range(0, targets.Count);
+            int end = wand.AffectsAllEnemiesInRoom ? targets.Count : first + 1;
+            for (int i = first; i < end; i++)
+            {
+                AIActor actor = targets[i];
+                float itemChance = items == wand.MaxItemsPerRoom ? 0f : wand.ItemChance;
+                float gunChance = guns == wand.MaxGunsPerRoom ? 0f : wand.GunChance;
+                float roll = UnityEngine.Random.value * (itemChance + gunChance + wand.EnemyChance + wand.VanishChance);
+                Vector2 center = actor.CenterPosition;
+                actor.EraseFromExistence();
+                if (wand.OnEffectVFX != null)
+                    SpawnManager.SpawnVFX(wand.OnEffectVFX, center, Quaternion.identity);
+                if (roll < itemChance)
+                {
+                    LootEngine.SpawnItem(wand.ItemTable.SelectByWeight(), center, Vector2.up, 1f);
+                    items++;
+                }
+                else if (roll < itemChance + gunChance)
+                {
+                    LootEngine.SpawnItem(wand.GunTable.SelectByWeight(), center, Vector2.up, 1f);
+                    guns++;
+                }
+                else if (roll < itemChance + gunChance + wand.EnemyChance)
+                {
+                    List<EnemyDatabaseEntry> candidates = EnemyDatabase.Instance.Entries.FindAll(
+                        delegate(EnemyDatabaseEntry entry) { return entry != null && entry.isNormalEnemy && !entry.isInBossTab; });
+                    if (candidates.Count != 0)
+                    {
+                        AIActor prefab = candidates[UnityEngine.Random.Range(0, candidates.Count)].GetPrefab<AIActor>();
+                        AIActor.Spawn(prefab, center.ToIntVector2(VectorConversions.Floor), room, true);
+                    }
+                }
+            }
+        }
+
         private static void ClientEmptyBottleCanBeUsedPostfix(EmptyBottleItem __instance, PlayerController __0, ref bool __result)
         {
             if (__result || __instance == null || __0 == null) return;
             EtgMultiplayerPlugin plugin = Instance;
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             if (plugin == null || __0 != primary || __0.CurrentRoom == null) return;
+            if (__instance.Contents == EmptyBottleItem.EmptyBottleContents.NONE)
+            {
+                __result = plugin.HasRoomItemReplica(__instance, __0, true);
+                return;
+            }
             if (MasteryHiddenFloorRules.ShouldAllowClientEmptyBottleSoulUse(
                 plugin.IsClient, plugin.sessionStarted,
                 __instance.Contents == EmptyBottleItem.EmptyBottleContents.ENEMY_SOUL,
@@ -6815,17 +6989,7 @@ namespace EtgMultiplayer
 
         private static void ClientEmptyBottleFullCanBeConsumedPostfix(EmptyBottleItem __instance, PlayerController __0, ref bool __result)
         {
-            if (__result || __instance == null || __0 == null) return;
-            EtgMultiplayerPlugin plugin = Instance;
-            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            if (plugin == null || __0 != primary || __0.CurrentRoom == null) return;
-            if (MasteryHiddenFloorRules.ShouldAllowClientEmptyBottleSoulUse(
-                plugin.IsClient, plugin.sessionStarted,
-                __instance.Contents == EmptyBottleItem.EmptyBottleContents.ENEMY_SOUL,
-                plugin.HasClientReplicaInRoom(__0.CurrentRoom)))
-            {
-                __result = true;
-            }
+            ClientEmptyBottleCanBeUsedPostfix(__instance, __0, ref __result);
         }
 
         private static bool ClientEmptyBottleDoEffectPrefix(EmptyBottleItem __instance, PlayerController __0)
@@ -6834,6 +6998,14 @@ namespace EtgMultiplayer
             if (__instance == null || plugin == null || __0 == null) return true;
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             bool hasRoom = __0 == primary && __0.CurrentRoom != null;
+            if (__instance.Contents == EmptyBottleItem.EmptyBottleContents.NONE
+                && plugin.HasRoomItemReplica(__instance, __0, true))
+            {
+                plugin.SubmitActiveProfile(__instance, PendingActiveItemRequest.RoomTarget, __0.CenterPosition,
+                    true, 0, 0, CompleteFairyCapture);
+                AkSoundEngine.PostEvent("Play_OBJ_bottle_cork_01", __instance.gameObject);
+                return false;
+            }
             if (MasteryHiddenFloorRules.ShouldSendClientEmptyBottleSoulDamage(
                 plugin.IsClient, plugin.sessionStarted,
                 __instance.Contents == EmptyBottleItem.EmptyBottleContents.ENEMY_SOUL,
@@ -8639,6 +8811,7 @@ namespace EtgMultiplayer
             bool isLocal = __0 != null && __0 == primary;
             tk2dBaseSprite reticle = TargetedAttackReticleField != null
                 ? TargetedAttackReticleField.GetValue(__instance) as tk2dBaseSprite : null;
+            if (isLocal) ActiveAimReticlePostfix(__instance, __0, reticle);
             if (MasteryHiddenFloorRules.ShouldSendClientTargetedTransmogrifyRequest(
                 plugin.IsClient, plugin.sessionStarted, isLocal, __instance.TransmogrifySurvivors,
                 !string.IsNullOrEmpty(__instance.TransmogrifyTargetGuid), reticle != null, __instance.PickupObjectId))
@@ -8843,6 +9016,25 @@ namespace EtgMultiplayer
             plugin.SendCustomEnvironmentTrapRequest(packed, __0, RadialSlowInterfaceTrapAction);
         }
 
+        private System.Collections.IEnumerator RadialSlowZoneProgram(AIActor actor, Vector2 center,
+            float radius, float inTime, float holdTime, float outTime, float modifier, float elapsed)
+        {
+            float total = inTime + holdTime + outTime;
+            float sqrRadius = radius * radius;
+            while (elapsed < total && hosting && !IsClient && sessionStarted && SlowTargetAlive(actor) && !actor.IsGone)
+            {
+                elapsed += BraveTime.DeltaTime;
+                float scale = modifier;
+                if ((actor.CenterPosition - center).sqrMagnitude > sqrRadius) scale = 1f;
+                else if (elapsed < inTime) scale = Mathf.Lerp(1f, modifier, elapsed / inTime);
+                else if (outTime > 0f && elapsed > inTime + holdTime)
+                    scale = Mathf.Lerp(modifier, 1f, (elapsed - inTime - holdTime) / outTime);
+                actor.LocalTimeScale = scale;
+                yield return null;
+            }
+            // ComposeRadialSlow removes just this contribution on exit.
+        }
+
         private System.Collections.IEnumerator HostRadialSlowNewEnemiesRoutine(
             RoomHandler targetRoom,
             Vector2 center,
@@ -8855,7 +9047,6 @@ namespace EtgMultiplayer
             float totalDuration = inTime + holdTime + outTime;
             if (targetRoom == null || totalDuration <= 0f) yield break;
             float elapsed = 0f;
-            float sqrRadius = radius * radius;
             Action<AIActor> enemyAdded = delegate(AIActor actor)
             {
                 if (!hosting || IsClient || !sessionStarted || actor == null || !actor.IsNormalEnemy
@@ -8863,12 +9054,8 @@ namespace EtgMultiplayer
                 {
                     return;
                 }
-                if ((actor.CenterPosition - center).sqrMagnitude > sqrRadius) return;
-                float remIn = Mathf.Max(0f, inTime - elapsed);
-                float remHold = elapsed < inTime ? holdTime : Mathf.Max(0f, holdTime - (elapsed - inTime));
-                float remOut = elapsed < inTime + holdTime ? outTime : Mathf.Max(0f, totalDuration - elapsed);
-                StartCoroutine(ComposeRadialSlow(actor, RadialSlowProgram(
-                    actor, remIn, remHold, remOut, timeModifier)));
+                StartCoroutine(ComposeRadialSlow(actor, RadialSlowZoneProgram(actor, center, radius,
+                    inTime, holdTime, outTime, timeModifier, elapsed)));
             };
             targetRoom.OnEnemyRegistered = (Action<AIActor>)Delegate.Combine(targetRoom.OnEnemyRegistered, enemyAdded);
             try
@@ -8921,7 +9108,6 @@ namespace EtgMultiplayer
                 position.ToIntVector2(VectorConversions.Floor)) ?? RemoteRoomAt(remote, gm.Dungeon);
             if (room != null)
             {
-                float sqrRadius = radius * radius;
                 List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
                 if (enemies != null)
                 {
@@ -8933,9 +9119,9 @@ namespace EtgMultiplayer
                         {
                             continue;
                         }
-                        if ((actor.CenterPosition - position).sqrMagnitude > sqrRadius) continue;
                         __instance.StartCoroutine(__instance.ComposeRadialSlow(actor,
-                            __instance.RadialSlowProgram(actor, inTime, holdTime, outTime, timeModifier)));
+                            __instance.RadialSlowZoneProgram(actor, position, radius,
+                                inTime, holdTime, outTime, timeModifier, 0f)));
                     }
                 }
                 if (updatesForNewEnemies && inTime + holdTime + outTime > 0f)
