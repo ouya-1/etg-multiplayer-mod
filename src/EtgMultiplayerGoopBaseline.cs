@@ -1926,7 +1926,14 @@ namespace EtgMultiplayer
             clientGoopBaselineParts.Clear();
             clientGoopBaselineReceivedCells = 0;
             clientGoopBaselinePhase = GoopBaselinePhaseIdle;
+            clientGoopBaselineOpCut = 0;
+            goopBaselineInstall.Clear();
+            goopBaselineInstallBaseline.Clear();
+            goopBaselineInstallHead = 0;
+            goopRestoredBurns.Clear();
+            goopRestoredBurnId = 0;
             ResetGoopBaselineInstallLedger();
+            GoopBaselineReleaseClaim();
         }
 
         // S3-01: a snapshot only joins the bounded "already verified" history once its cells
@@ -2160,7 +2167,7 @@ namespace EtgMultiplayer
             }
             // R1 (plan N5 ①): a duplicate Begin of a block that is already committing is
             // ignored; a same-id Begin for a refused install is still processed (the
-            // "repeated answer" path S3-01 exercised) and replaces the retained claim.
+            // "repeated answer" path S3-01 exercised) and clears the refusal latch.
             if (baselineId == clientGoopBaselineId
                 && clientGoopBaselinePhase == GoopBaselinePhaseCommitting) return;
             if (baselineId == clientGoopBaselineId && clientGoopBaselineParts.Count > 0
@@ -2830,6 +2837,8 @@ namespace EtgMultiplayer
         private void GoopBaselineResetCommit()
         {
             goopBaselineInstallStage = GoopBaselineStageIdle;
+            goopBaselineInstallManager.Clear();
+            goopBaselineClaimDefinitionTables = 0;
             goopBaselineCommitChunks = null;
             goopBaselineCommitChunkIndex = 0;
             goopBaselineCommitPartIndex = 0;
@@ -3129,43 +3138,26 @@ namespace EtgMultiplayer
             DeadlyDeadlyGoopManager manager = goopBaselineManifestSweepManager;
             int removed = 0;
             int examined = 0;
-            // The legacy authoritative batch ran with the native install flag set, so effects
-            // raised by its removals were attributed to the install.  Keep that diag semantics
-            // (P2) while the removals themselves go through the stepwise API.
-            bool previousApplying = applyingNetworkGoop;
-            bool previousInstalling = goopNativeInstalling;
-            applyingNetworkGoop = true;
             try
             {
-                // The native install flag is only set for the removal calls (N1: any native
-                // exception is caught below, never propagated into the tick); the outer finally
-                // stays the same single-line guard literal as the R1 write path (N5: exactly 2).
-                goopNativeInstalling = true;
-                try
+                while (goopBaselineManifestSweepKeyIndex < goopBaselineManifestSweepKeys.Count
+                    && !GoopBaselineBudgetMath.SweepStepFull(removed,
+                        GoopBaselineManifestSweepRemovesPerStep, examined,
+                        GoopBaselineManifestSweepKeysPerStep))
                 {
-                    while (goopBaselineManifestSweepKeyIndex < goopBaselineManifestSweepKeys.Count
-                        && !GoopBaselineBudgetMath.SweepStepFull(removed,
-                            GoopBaselineManifestSweepRemovesPerStep, examined,
-                            GoopBaselineManifestSweepKeysPerStep))
-                    {
-                        IntVector2 cell = goopBaselineManifestSweepKeys[goopBaselineManifestSweepKeyIndex];
-                        goopBaselineManifestSweepKeyIndex++;
-                        examined++;
-                        if (GoopNativeRemoveCell(manager, cell)) removed++;
-                    }
+                    IntVector2 cell = goopBaselineManifestSweepKeys[goopBaselineManifestSweepKeyIndex++];
+                    examined++;
+                    if (GoopNativeRemoveCell(manager, cell)) removed++;
                 }
-                catch (Exception exception)
-                {
-                    if (goopBaselineManifestSweepFailures == 0)
-                        LogBoth("Goop baseline manifest sweep failed: " + exception.Message);
-                    goopBaselineManifestSweepFailures++;
-                    // Give up on this manager; the terminal check below records the same drop the
-                    // legacy catch-all produced instead of retrying forever.
-                    goopBaselineManifestSweepKeyIndex = goopBaselineManifestSweepKeys.Count;
-                }
-                finally { goopNativeInstalling = previousInstalling; }
             }
-            finally { applyingNetworkGoop = previousApplying; }
+            catch (Exception exception)
+            {
+                if (goopBaselineManifestSweepFailures == 0)
+                    LogBoth("Goop baseline manifest sweep failed: " + exception.Message);
+                goopBaselineManifestSweepFailures++;
+                // The terminal map check below records the drop.
+                goopBaselineManifestSweepKeyIndex = goopBaselineManifestSweepKeys.Count;
+            }
             goopBaselineManifestSweepKeysScanned += examined;
             goopBaselineManifestSweepRemoved += removed;
             if (goopBaselineManifestSweepKeyIndex < goopBaselineManifestSweepKeys.Count)
@@ -3351,11 +3343,26 @@ namespace EtgMultiplayer
                     goopBaselineSweepKeyIndex++;
                     examined++;
                     if (claimed.ContainsKey(cell)) continue;
-                    if (GoopNativeRemoveCell(goopBaselineSweepCurrent, cell))
+                    try
                     {
-                        removed++;
-                        goopBaselineSweepRemoves++;
+                        if (GoopNativeRemoveCell(goopBaselineSweepCurrent, cell))
+                        {
+                            removed++;
+                            goopBaselineSweepRemoves++;
+                            continue;
+                        }
+                        // Another removal may already have cleared this key between slices.
+                        var map = GoopNativeCells(goopBaselineSweepCurrent);
+                        if (map != null && !map.ContainsKey(cell)) continue;
                     }
+                    catch (Exception exception)
+                    {
+                        LogBoth("Goop baseline sweep failed: " + exception.Message);
+                    }
+                    // Cover reads only wanted cells. A surviving extra must independently
+                    // fail the install, never consume the accepted-removed allowance.
+                    clientGoopBaselineInstallDropped++;
+                    goopBaselineSweepKeyIndex = goopBaselineSweepKeyList.Count;
                 }
                 if (goopBaselineSweepKeyIndex >= goopBaselineSweepKeyList.Count)
                     goopBaselineSweepKeyList = null;
@@ -3480,9 +3487,8 @@ namespace EtgMultiplayer
                 goopBaselineInstallStage = GoopBaselineStageReport;
         }
 
-        // Report: the only place the install claim is released on success.  A refusal keeps the
-        // claim (K2 2) and stops the tick; a new Begin replaces it.  It can never fall back to
-        // "empty queue means wanted==covered==0" (A10).
+        // A refusal retires the assembly without publishing it. The refusal latch stops
+        // further install ticks until a new Begin; an empty queue is not success.
         private void GoopBaselineReportStep()
         {
             bool sameId = goopBaselineClaimId == clientGoopBaselineId
@@ -3520,17 +3526,14 @@ namespace EtgMultiplayer
                 }
                 uint refusedBaselineId = clientGoopBaselineId;
                 uint refusedBaselineHash = clientGoopBaselineHash;
-                goopBaselineClaimRefused = true;
-                goopBaselineInstallStage = GoopBaselineStageIdle;
                 // Notify the host that this specific baseline was refused so it can release this
                 // peer's unconfirmed transfer slot immediately instead of waiting ~30s for expiry.
                 // Do not advance coverage or mark the baseline verified.
                 if (refusedBaselineId != 0 && refusedBaselineHash != 0u && myFloor > 0 && myFloor <= ushort.MaxValue)
                     QueueOrSendGoopBaselineRefusal(refusedBaselineId, (ushort)myFloor, refusedBaselineHash);
-                // The refused claim stays until a new Begin, but its assembly is no longer
-                // installing. Release the busy/duplicate-parts gates before asking for repair.
                 AbandonGoopBaselineAssembly();
-                if (!goopBaselineRequested) RequestGoopBaseline("baseline-install");
+                goopBaselineClaimRefused = true;
+                RequestGoopBaseline("baseline-install");
                 return;
             }
             // The baseline is published: report it so the host knows this receiver is at the
