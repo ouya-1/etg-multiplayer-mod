@@ -189,11 +189,21 @@ namespace EtgMultiplayer
             return hash == 0u ? 1u : hash;
         }
 
+        [ThreadStatic] private static byte[] definitionNameBytes;
+
         public static uint StableStringHash(string value)
         {
             if (string.IsNullOrEmpty(value)) return 1u;
-            byte[] bytes = Encoding.UTF8.GetBytes(value);
-            return Fnv1a(bytes, 0, bytes.Length);
+            if (value.Length > MaxDefinitionName)
+            {
+                byte[] bytes = Encoding.UTF8.GetBytes(value);
+                return Fnv1a(bytes, 0, bytes.Length);
+            }
+            // The host already owns the name bytes. Reuse the encoding buffer for its hash.
+            byte[] buffer = definitionNameBytes;
+            if (buffer == null) buffer = definitionNameBytes = new byte[Encoding.UTF8.GetMaxByteCount(MaxDefinitionName)];
+            int count = Encoding.UTF8.GetBytes(value, 0, value.Length, buffer, 0);
+            return Fnv1a(buffer, 0, count);
         }
 
         // A definition's identity is (asset name hash, content fingerprint): a
@@ -630,6 +640,14 @@ namespace EtgMultiplayer
         internal static bool ValidateOpsRange(byte[] data, int start, int packetLength, byte expectedRevision, int? definitionCount,
             out GoopWireError error, out byte failedKind, out ulong failedOpId, out float failedAx, out float failedAy)
         {
+            return ReadOpsRange(data, start, packetLength, expectedRevision, definitionCount, null,
+                out error, out failedKind, out failedOpId, out failedAx, out failedAy);
+        }
+
+        private static bool ReadOpsRange(byte[] data, int start, int packetLength, byte expectedRevision,
+            int? definitionCount, List<GoopOpWire> ops, out GoopWireError error, out byte failedKind,
+            out ulong failedOpId, out float failedAx, out float failedAy)
+        {
             error = GoopWireError.None;
             failedKind = 0;
             failedOpId = 0UL;
@@ -675,7 +693,8 @@ namespace EtgMultiplayer
                 // snapshot in the same answer carries its cells).  Rejecting it made the whole
                 // datagram invalid - and the receiver's own sentinel branch in ApplyGoopOp
                 // unreachable - so a single settled id inside a replay discarded up to 14 ops.
-                if (ReadUInt32(data, start + at + 12) == 0u && data[start + OpsFlagsOffset] != OpsFlagReplay)
+                uint remaining = ReadUInt32(data, start + at + 12);
+                if (remaining == 0u && data[start + OpsFlagsOffset] != OpsFlagReplay)
                 {
                     error = GoopWireError.ZeroRemainingTicks;
                     failedKind = kind; failedOpId = ReadUInt64(data, start + at);
@@ -731,9 +750,8 @@ namespace EtgMultiplayer
                         failedAx = ax; failedAy = ay;
                         return false;
                     }
-                    continue;
                 }
-                if (IsCircleKind(kind))
+                else if (IsCircleKind(kind))
                 {
                     if (!RadiusInRange(bx))
                     {
@@ -780,6 +798,25 @@ namespace EtgMultiplayer
                         return false;
                     }
                 }
+
+                // A shape-only scan stops here. The receiving handler can keep these decoded
+                // coordinates instead of traversing every 44-byte record a second time.
+                if (ops == null) continue;
+                int record = start + at;
+                byte form = data[record + OpCauseFormOffset];
+                bool exact = CauseFormIsExact(form);
+                GoopOpWire op = new GoopOpWire();
+                op.opId = ReadUInt64(data, record);
+                op.tick = ReadUInt32(data, record + 8);
+                op.remainingTicks = remaining;
+                op.definitionIndex = ReadUInt16(data, record + 16);
+                op.sourceCauseId = exact ? ReadUInt32(data, record + 18) : EncodeSourceCause(SourceCauseNone);
+                op.suppressSplashes = exact && (form & CauseFormSplashBit) != 0;
+                op.friendlySource = exact && (form & CauseFormFriendlyBit) != 0;
+                op.causeFormUnknown = form != CauseFormLegacy && !exact;
+                op.kind = kind;
+                op.ax = ax; op.ay = ay; op.bx = bx; op.by = by; op.cx = cx;
+                ops.Add(op);
             }
             return true;
         }
@@ -796,29 +833,16 @@ namespace EtgMultiplayer
         {
             sequence = 0u;
             ops.Clear();
-            if (!ValidateOps(data, expectedRevision, definitionCount, out error)) return false;
-            sequence = ReadUInt32(data, 6);
-            int count = data[OpsCountOffset];
-            for (int i = 0, at = OpsHeaderSize; i < count; i++, at += OpRecordSize)
+            byte failedKind;
+            ulong failedOpId;
+            float failedAx, failedAy;
+            if (!ReadOpsRange(data, 0, data == null ? 0 : data.Length, expectedRevision, definitionCount, ops,
+                    out error, out failedKind, out failedOpId, out failedAx, out failedAy))
             {
-                GoopOpWire op = new GoopOpWire();
-                op.opId = ReadUInt64(data, at);
-                op.tick = ReadUInt32(data, at + 8);
-                op.remainingTicks = ReadUInt32(data, at + 12);
-                op.definitionIndex = ReadUInt16(data, at + 16);
-                op.sourceCauseId = DecodeSourceCauseWord(data, at);
-                op.suppressSplashes = DecodeSuppressSplashes(data, at);
-                op.friendlySource = DecodeFriendlySource(data, at);
-                op.causeFormUnknown = data[at + OpCauseFormOffset] != CauseFormLegacy
-                    && !CauseFormIsExact(data[at + OpCauseFormOffset]);
-                op.kind = data[at + 22];
-                op.ax = ReadSingle(data, at + 23);
-                op.ay = ReadSingle(data, at + 27);
-                op.bx = ReadSingle(data, at + 31);
-                op.by = ReadSingle(data, at + 35);
-                op.cx = ReadSingle(data, at + 39);
-                ops.Add(op);
+                ops.Clear(); // Never expose a valid prefix of a rejected batch.
+                return false;
             }
+            sequence = ReadUInt32(data, 6);
             return true;
         }
 
@@ -947,53 +971,10 @@ namespace EtgMultiplayer
             out List<GoopDefinitionWire> definitions, out GoopWireError error)
         {
             definitions = new List<GoopDefinitionWire>();
-            error = GoopWireError.None;
-            if (data == null || data.Length < DefinitionsHeaderSize) { error = GoopWireError.TooShort; return false; }
-            if (!HasMagic(data)) { error = GoopWireError.BadMagic; return false; }
-            if (data[4] != MsgGoopDefinitions) { error = GoopWireError.BadType; return false; }
-            if (data[5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
-            int count = ReadUInt16(data, 6);
-            if (count == 0 || count > MaxDefinitions) { error = GoopWireError.BadDefinitionCount; return false; }
-            int at = DefinitionsHeaderSize;
-            HashSet<ushort> indices = new HashSet<ushort>();
-            HashSet<KeyValuePair<string, ulong>> identities = new HashSet<KeyValuePair<string, ulong>>();
-            for (int i = 0; i < count; i++)
-            {
-                if (at + DefinitionEntryFixed > data.Length) { error = GoopWireError.TooShort; return false; }
-                GoopDefinitionWire definition = new GoopDefinitionWire();
-                definition.index = ReadUInt16(data, at);
-                definition.nameHash = ReadUInt32(data, at + 2);
-                definition.contentHash = ReadUInt64(data, at + 6);
-                int nameLength = data[at + 14];
-                if (nameLength == 0 || nameLength > MaxDefinitionName)
-                {
-                    error = GoopWireError.BadDefinitionName;
-                    return false;
-                }
-                if (at + DefinitionEntryFixed + nameLength > data.Length)
-                {
-                    error = GoopWireError.TooShort;
-                    return false;
-                }
-                definition.nameBytes = new byte[nameLength];
-                Array.Copy(data, at + 15, definition.nameBytes, 0, nameLength);
-                definition.name = Encoding.UTF8.GetString(definition.nameBytes);
-                if (StableStringHash(definition.name) != definition.nameHash)
-                {
-                    error = GoopWireError.BadDefinitionName;
-                    return false;
-                }
-                if (!indices.Add(definition.index)
-                    || !identities.Add(new KeyValuePair<string, ulong>(definition.name, definition.contentHash)))
-                {
-                    error = GoopWireError.BadDefinitionIndex;
-                    return false;
-                }
-                definitions.Add(definition);
-                at += DefinitionEntryFixed + nameLength;
-            }
-            if (at != data.Length) { error = GoopWireError.TrailingBytes; return false; }
-            return true;
+            if (ReadDefinitions(data, 0, data == null ? 0 : data.Length, expectedRevision, definitions, out error))
+                return true;
+            definitions.Clear();
+            return false;
         }
 
         [ThreadStatic] private static DefinitionShapeScratch definitionShapeScratch;
@@ -1005,7 +986,8 @@ namespace EtgMultiplayer
             internal readonly byte[] normalized;
             internal readonly Decoder decoder = Encoding.UTF8.GetDecoder();
             internal readonly int[] nameLengths = new int[MaxDefinitions];
-            internal readonly ushort[] indices = new ushort[MaxDefinitions];
+            internal readonly int[] heads = new int[MaxDefinitions * 2];
+            internal readonly int[] next = new int[MaxDefinitions];
             internal readonly ulong[] fingerprints = new ulong[MaxDefinitions];
 
             internal DefinitionShapeScratch()
@@ -1017,40 +999,71 @@ namespace EtgMultiplayer
 
         internal static bool ValidateDefinitionsShape(byte[] data, int offset, int length, byte revision)
         {
-            if (length < DefinitionsHeaderSize || ReadUInt32(data, offset) != 0x4D475445u
-                || data[offset + 4] != MsgGoopDefinitions || data[offset + 5] != revision) return false;
+            GoopWireError error;
+            return ReadDefinitions(data, offset, length, revision, null, out error);
+        }
+
+        private static bool ReadDefinitions(byte[] data, int offset, int length, byte revision,
+            List<GoopDefinitionWire> definitions, out GoopWireError error)
+        {
+            error = GoopWireError.None;
+            if (data == null || length < DefinitionsHeaderSize) { error = GoopWireError.TooShort; return false; }
+            if (ReadUInt32(data, offset) != 0x4D475445u) { error = GoopWireError.BadMagic; return false; }
+            if (data[offset + 4] != MsgGoopDefinitions) { error = GoopWireError.BadType; return false; }
+            if (data[offset + 5] != revision) { error = GoopWireError.BadRevision; return false; }
             int count = ReadUInt16(data, offset + 6);
-            if (count == 0 || count > MaxDefinitions) return false;
+            if (count == 0 || count > MaxDefinitions) { error = GoopWireError.BadDefinitionCount; return false; }
             DefinitionShapeScratch scratch = definitionShapeScratch;
             if (scratch == null) scratch = definitionShapeScratch = new DefinitionShapeScratch();
+            Array.Clear(scratch.heads, 0, scratch.heads.Length);
+            if (definitions != null) definitions.Capacity = count;
             int at = offset + DefinitionsHeaderSize, end = offset + length;
             for (int entry = 0; entry < count; entry++)
             {
-                if (at > end - DefinitionEntryFixed) return false;
+                if (at > end - DefinitionEntryFixed) { error = GoopWireError.TooShort; return false; }
+                // The host appends slots in order; HandleGoopDefinitions binds entry i to slot i.
+                if (ReadUInt16(data, at) != entry) { error = GoopWireError.BadDefinitionIndex; return false; }
                 int bytes = data[at + 14];
+                if (bytes == 0 || bytes > MaxDefinitionName) { error = GoopWireError.BadDefinitionName; return false; }
                 int nameOffset = at + DefinitionEntryFixed;
-                if (bytes == 0 || bytes > MaxDefinitionName || nameOffset > end - bytes) return false;
-                ushort index = ReadUInt16(data, at);
+                if (nameOffset > end - bytes) { error = GoopWireError.TooShort; return false; }
                 ulong fingerprint = ReadUInt64(data, at + 6);
                 int nameChars = entry * scratch.stride;
                 int chars = scratch.decoder.GetChars(data, nameOffset, bytes, scratch.names, nameChars, true);
                 int normalizedBytes = Encoding.UTF8.GetBytes(scratch.names, nameChars, chars, scratch.normalized, 0);
-                if ((chars == 0 ? 1u : Fnv1a(scratch.normalized, 0, normalizedBytes)) != ReadUInt32(data, at + 2)) return false;
-                for (int prior = 0; prior < entry; prior++)
+                uint hash = chars == 0 ? 1u : Fnv1a(scratch.normalized, 0, normalizedBytes);
+                if (hash != ReadUInt32(data, at + 2)) { error = GoopWireError.BadDefinitionName; return false; }
+
+                // One-based links keep zero as the empty bucket. A hash match alone isn't identity.
+                ulong key = fingerprint ^ (fingerprint >> 32) ^ hash;
+                int bucket = (int)(key % (MaxDefinitions * 2));
+                scratch.next[entry] = scratch.heads[bucket];
+                for (int prior = scratch.heads[bucket] - 1; prior >= 0; prior = scratch.next[prior] - 1)
                 {
-                    if (scratch.indices[prior] == index) return false;
                     if (scratch.fingerprints[prior] != fingerprint || scratch.nameLengths[prior] != chars) continue;
                     int priorChars = prior * scratch.stride;
                     int pos = 0;
                     while (pos < chars && scratch.names[priorChars + pos] == scratch.names[nameChars + pos]) pos++;
-                    if (pos == chars) return false;
+                    if (pos == chars) { error = GoopWireError.BadDefinitionIndex; return false; }
                 }
-                scratch.indices[entry] = index;
+                scratch.heads[bucket] = entry + 1;
                 scratch.fingerprints[entry] = fingerprint;
                 scratch.nameLengths[entry] = chars;
+                if (definitions != null)
+                {
+                    GoopDefinitionWire definition = new GoopDefinitionWire();
+                    definition.index = (ushort)entry;
+                    definition.nameHash = hash;
+                    definition.contentHash = fingerprint;
+                    definition.name = new string(scratch.names, nameChars, chars);
+                    definition.nameBytes = new byte[bytes];
+                    Array.Copy(data, nameOffset, definition.nameBytes, 0, bytes);
+                    definitions.Add(definition);
+                }
                 at = nameOffset + bytes;
             }
-            return at == end;
+            if (at != end) { error = GoopWireError.TrailingBytes; return false; }
+            return true;
         }
 
         // ---- cell baseline -------------------------------------------------
@@ -1250,22 +1263,22 @@ namespace EtgMultiplayer
             return true;
         }
 
-        // The aggregate is order-independent by construction: chunks are folded
-        // in ascending (chunkX, chunkY, partIndex) order so a reordered arrival
-        // cannot change it.
+        // Both peers supply canonical order (room descending, x, y, part). Fold the same
+        // 20 little-endian bytes per part without allocating a parts.Count * 20 byte array.
         public static uint AggregateChunkHash(List<GoopChunkHash> parts)
         {
-            byte[] buffer = new byte[parts.Count * 20];
+            uint hash = 2166136261u;
             for (int i = 0; i < parts.Count; i++)
             {
-                WriteInt32(buffer, i * 20, parts[i].chunkX);
-                WriteInt32(buffer, i * 20 + 4, parts[i].chunkY);
-                WriteUInt16(buffer, i * 20 + 8, parts[i].partIndex);
-                WriteUInt16(buffer, i * 20 + 10, parts[i].partCount);
-                WriteUInt32(buffer, i * 20 + 12, parts[i].revision);
-                WriteUInt32(buffer, i * 20 + 16, parts[i].payloadHash);
+                GoopChunkHash part = parts[i];
+                hash = Fnv1aStepUInt32(hash, unchecked((uint)part.chunkX));
+                hash = Fnv1aStepUInt32(hash, unchecked((uint)part.chunkY));
+                hash = Fnv1aStepUInt16(hash, part.partIndex);
+                hash = Fnv1aStepUInt16(hash, part.partCount);
+                hash = Fnv1aStepUInt32(hash, part.revision);
+                hash = Fnv1aStepUInt32(hash, part.payloadHash);
             }
-            return Fnv1a(buffer, 0, buffer.Length);
+            return hash == 0u ? 1u : hash;
         }
 
         // ---- byte helpers --------------------------------------------------
