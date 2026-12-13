@@ -198,8 +198,12 @@ public partial class EtgMultiplayerPlugin {
         c.Submit();
         Require(c.TestSentRequests == 65, "new first send cannot leapfrog an older waiter");
         c.TestTickRequests(0,7.2f);
-        Require(c.TestSentRequests == 67 && Ord(c.TestSentRequestPacket(65)) == 65
-            && Ord(c.TestSentRequestPacket(66)) == 66, "resume after a terminal answer");
+        Require(c.TestSentRequests == 66 && Ord(c.TestSentRequestPacket(65)) == 65
+            && c.TestPendingAttempts(64) == 0, "resume #65 after #1 settles while #66 waits behind #2");
+        c.TestReceiveWithoutAdvancing(c.TestBuildAnswer(1,447,2,ActiveProfileHeal,Vector2.zero,
+            ActiveItemResultRejected, ActiveItemReasonBusy));
+        c.TestTickRequests(0,7.2f);
+        Require(c.TestSentRequests == 67 && Ord(c.TestSentRequestPacket(66)) == 66, "resume #66 after #2 settles");
 
         c = Client();
         c.Submit();
