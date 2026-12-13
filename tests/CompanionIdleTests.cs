@@ -186,6 +186,7 @@ namespace EtgMultiplayer
             byte[] resumed = sender.sent[sender.sent.Count - 1];
             Check(resumed[6] == 1 && resumed.Length == CompanionsWire.StateHeader + CompanionsWire.RecordHeaderSize + 1,
                 "old actor resends definition on recovery");
+            Time.unscaledTime += 0.36f;
             sender.Sample();
             Check(sender.sent[sender.sent.Count - 1].Length == resumed.Length - 1, "compact after definition");
             Time.unscaledTime += 2f;

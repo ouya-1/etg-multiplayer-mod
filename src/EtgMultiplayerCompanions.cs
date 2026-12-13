@@ -876,6 +876,8 @@ namespace EtgMultiplayer
 
         private void ReleaseLocalCompanions(string reason)
         {
+            companionSnapshotCount = -1;
+            companionNextDefinitionAt = 0f;
             if (companionLocalLive.Count == 0) return;
             for (int i = 0; i < companionLocalLive.Count; i++)
             {
@@ -1322,6 +1324,115 @@ namespace EtgMultiplayer
             return true;
         }
 
+        // Three normal ticks (0.36s); leave headroom for float timestamp rounding.
+        private const float CompanionStationaryIntervalSeconds = 0.35f;
+        private float companionLastSentAt;
+        private int companionSnapshotCount = -1;
+        private int companionSnapshotOwner;
+        private uint companionSnapshotFloor;
+        private uint companionSnapshotBinding;
+        private readonly LocalCompanion[] companionSnapshot = CreateCompanionSnapshot();
+
+        private static LocalCompanion[] CreateCompanionSnapshot()
+        {
+            int capacity = Math.Max(CompanionsWire.ActorGuidMax,
+                Math.Max(4 + CompanionsWire.OrbitalVariantMax, CompanionsWire.HoverPoseLength));
+            LocalCompanion[] entries = new LocalCompanion[CompanionsWire.MaxRecords];
+            for (int i = 0; i < entries.Length; i++)
+                entries[i] = new LocalCompanion { definition = new byte[capacity] };
+            return entries;
+        }
+
+        private bool CanSkipCompanionState(float sampledAt, int owner, uint floor, uint binding)
+        {
+            if (companionRemovedKeys.Count != 0 || companionSnapshotCount != companionPublishable.Count
+                || companionSnapshotCount < 0 || companionSnapshotCount > companionSnapshot.Length
+                || companionSnapshotOwner != owner || companionSnapshotFloor != floor
+                || companionSnapshotBinding != binding
+                || float.IsNaN(sampledAt) || float.IsNaN(companionLastSentAt)
+                || !(sampledAt >= companionLastSentAt)
+                || !(sampledAt - companionLastSentAt < CompanionStationaryIntervalSeconds)) return false;
+            for (int i = 0; i < companionSnapshotCount; i++)
+            {
+                LocalCompanion entry = companionPublishable[i];
+                LocalCompanion prior = companionSnapshot[i];
+                if (sampledAt - entry.spawnedAt < CompanionDefinitionResendSeconds
+                    || entry.key != prior.key
+                    || entry.kind != prior.kind
+                    || entry.guid != prior.guid
+                    || entry.itemId != prior.itemId
+                    || entry.clip != prior.clip
+                    || entry.frame != prior.frame
+                    || entry.angle != prior.angle
+                    || entry.flags != prior.flags
+                    || entry.position.x != prior.position.x
+                    || entry.position.y != prior.position.y
+                    || entry.hoverTargetGunId != prior.hoverTargetGunId
+                    || entry.hoverSpriteId != prior.hoverSpriteId
+                    || entry.hoverAim != prior.hoverAim
+                    || entry.hoverRelX != prior.hoverRelX
+                    || entry.hoverRelY != prior.hoverRelY
+                    || entry.hoverFlipY != prior.hoverFlipY
+                    || entry.hoverVisible != prior.hoverVisible
+                    || entry.hoverCreatorIndex != prior.hoverCreatorIndex
+                    || entry.hoverCreatorKind != prior.hoverCreatorKind
+                    || entry.definitionLength != prior.definitionLength) return false;
+                if (entry.definitionLength > 0 && (entry.definition == null || entry.definitionLength > prior.definition.Length))
+                    return false;
+                for (int j = 0; j < entry.definitionLength; j++)
+                    if (entry.definition[j] != prior.definition[j]) return false;
+            }
+            return true;
+        }
+
+        private void RememberCompanionState(float sampledAt, int owner, uint floor, uint binding)
+        {
+            int count = companionPublishable.Count;
+            if (count > companionSnapshot.Length || float.IsNaN(sampledAt))
+            {
+                companionSnapshotCount = -1;
+                return;
+            }
+            companionSnapshotCount = count;
+            companionSnapshotOwner = owner;
+            companionSnapshotFloor = floor;
+            companionSnapshotBinding = binding;
+            companionLastSentAt = sampledAt;
+            for (int i = 0; i < count; i++)
+            {
+                LocalCompanion entry = companionPublishable[i];
+                LocalCompanion prior = companionSnapshot[i];
+                prior.key = entry.key;
+                prior.kind = entry.kind;
+                prior.guid = entry.guid;
+                prior.itemId = entry.itemId;
+                prior.clip = entry.clip;
+                prior.frame = entry.frame;
+                prior.angle = entry.angle;
+                prior.flags = entry.flags;
+                prior.position.x = entry.position.x;
+                prior.position.y = entry.position.y;
+                prior.hoverTargetGunId = entry.hoverTargetGunId;
+                prior.hoverSpriteId = entry.hoverSpriteId;
+                prior.hoverAim = entry.hoverAim;
+                prior.hoverRelX = entry.hoverRelX;
+                prior.hoverRelY = entry.hoverRelY;
+                prior.hoverFlipY = entry.hoverFlipY;
+                prior.hoverVisible = entry.hoverVisible;
+                prior.hoverCreatorIndex = entry.hoverCreatorIndex;
+                prior.hoverCreatorKind = entry.hoverCreatorKind;
+                prior.definitionLength = entry.definitionLength;
+                // Hover pose bytes are rewritten in place, not immutable identity data.
+                if (entry.definitionLength > 0 && entry.definition != null && entry.definitionLength <= prior.definition.Length)
+                    Array.Copy(entry.definition, prior.definition, entry.definitionLength);
+                else if (entry.definitionLength > 0)
+                {
+                    companionSnapshotCount = -1;
+                    return;
+                }
+            }
+        }
+
         private void SendCompanionState()
         {
             // 只发**身份可上线**的条目。不可上线的条目（`definitionUnresolved`）在这条链上
@@ -1342,6 +1453,10 @@ namespace EtgMultiplayer
             float sampledAt = Time.unscaledTime;
             uint sourceTick = unchecked((uint)Environment.TickCount);
             bool refreshDefinitions = wasEmpty || sampledAt >= companionNextDefinitionAt;
+            int owner = IsClient ? mySlot : 0;
+            uint floor = unchecked((uint)(IsClient ? myFloor : hostFloorCounter));
+            uint binding = LocalOriginBinding();
+            if (!empty && !refreshDefinitions && CanSkipCompanionState(sampledAt, owner, floor, binding)) return;
             int first = 0;
             do
             {
@@ -1365,8 +1480,8 @@ namespace EtgMultiplayer
                 packet[6] = (byte)(end - first);
                 packet[7] = ProtocolRevision;
                 ProjectileWire.WriteUInt32(packet, 8, ++companionSequence);
-                ProjectileWire.WriteUInt32(packet, 12, unchecked((uint)(IsClient ? myFloor : hostFloorCounter)));
-                ProjectileWire.WriteUInt32(packet, 16, LocalOriginBinding());
+                ProjectileWire.WriteUInt32(packet, 12, floor);
+                ProjectileWire.WriteUInt32(packet, 16, binding);
                 ProjectileWire.WriteUInt32(packet, 22, sourceTick);
                 int at = CompanionsWire.StateHeader;
                 for (int index = first; index < end; index++)
@@ -1387,6 +1502,7 @@ namespace EtgMultiplayer
                 companionStatesSent++;
                 first = end;
             } while (first < companionPublishable.Count);
+            RememberCompanionState(sampledAt, owner, floor, binding);
             if (refreshDefinitions) companionNextDefinitionAt = sampledAt + CompanionDefinitionResendSeconds;
         }
 

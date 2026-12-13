@@ -15,6 +15,9 @@ try {
             'companionLocalLive','companionPublishable','companionRemovedKeys','companionSequence',
             'companionStateTimer','companionEmptyFollowup','companionNextDefinitionAt','companionStatesSent','companionHoverProxyAwaitingAnchor',
             'companionProxies','companionProxiesLive','companionScratchSlots','companionScratchKeys',
+            'CompanionStationaryIntervalSeconds','companionLastSentAt','companionSnapshotCount',
+            'companionSnapshotOwner','companionSnapshotFloor','companionSnapshotBinding','companionSnapshot',
+            'CreateCompanionSnapshot','CanSkipCompanionState','RememberCompanionState',
             'SendCompanionChannel','SendCompanionState','SendCompanionEnds','TryAcceptCompanionPacket',
             'HandleCompanionState','HandleCompanionEnds','CompanionCursorCurrent','TickCompanionProxies')
     }
