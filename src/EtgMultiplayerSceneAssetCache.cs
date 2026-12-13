@@ -29,6 +29,13 @@ namespace EtgMultiplayer
             entries[key] = new Entry { Asset = asset, RetryAt = asset == null ? now + 2f : 0f };
         }
 
+        // A caller with a finite presentation deadline can skip impossible retries.
+        public float RetryAt(TKey key)
+        {
+            Entry entry;
+            return entries.TryGetValue(key, out entry) ? entry.RetryAt : 0f;
+        }
+
         public void Clear()
         {
             entries.Clear();
