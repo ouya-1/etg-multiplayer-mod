@@ -375,10 +375,16 @@ namespace EtgMultiplayer
             if (owner.actor == null || (!owner.actor.HasBeenEngaged && owner.sources.Count == 0)) return;
             List<TreadnaughtParticle> map;
             if (!TreadnaughtMapParticles(owner.controller, true, out map)) { TreadnaughtRejected("host-particle-map"); return; }
-            var particles = new List<TreadnaughtPresentationWire.Particle>();
+            // Each mapped particle contributes exactly one entry. Keep the frame's own array.
+            var particles = new TreadnaughtPresentationWire.Particle[map.Count];
             bool particleAlive = owner.actor != null && owner.actor.healthHaver != null && !owner.actor.healthHaver.IsDead;
             bool alive = particleAlive && !owner.actor.IsGone;
-            foreach (TreadnaughtParticle item in map) { if (!particleAlive) item.part.Flags = 0; particles.Add(item.part); }
+            for (int i = 0; i < map.Count; i++)
+            {
+                TreadnaughtParticle item = map[i];
+                if (!particleAlive) item.part.Flags = 0;
+                particles[i] = item.part;
+            }
             owner.sources.RemoveAll(delegate(TreadnaughtSource source) { return source.sprite == null || !source.sprite.gameObject.activeInHierarchy; });
             var sprites = new List<TreadnaughtPresentationWire.Sprite>();
             if (alive)
@@ -403,7 +409,7 @@ namespace EtgMultiplayer
                 }
             if (++treadnaughtSequence == 0) treadnaughtSequence++;
             var frame = new TreadnaughtPresentationWire.Frame { Enemy = (ushort)owner.id, Sequence = treadnaughtSequence,
-                Particles = particles.ToArray(), Sprites = sprites.ToArray(), PathCount = (ushort)particles.Count };
+                Particles = particles, Sprites = sprites.ToArray(), PathCount = (ushort)particles.Length };
             frame.PathHash = TreadnaughtPresentationWire.PathsHash(frame.Particles);
             byte[] packet = TreadnaughtPresentationWire.Encode(frame, ProtocolRevision);
             if (packet == null) { TreadnaughtRejected("host-invalid-frame"); return; }
