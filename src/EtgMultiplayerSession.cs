@@ -281,18 +281,12 @@ namespace EtgMultiplayer
                         bindingChanged = announcedBinding != 0u && announcedBinding != localOriginBinding;
                         if (firstSlotAssignment || sessionChanged || bindingChanged)
                             ResetRatMazeRecoveryBaseline();
-                        if (bindingChanged)
-                        {
-                            // The binding belongs to this client's connection.
-                            // A new one means the host treated this as a new
-                            // incarnation, so the client's own send namespace
-                            // (and its pose namespace for us) starts clean.
-                            localOriginBinding = announcedBinding;
-                            RotateLocalIncarnation("host-binding");
-                            blankTransactionCounter = 0;
-                        }
+                        if (bindingChanged) localOriginBinding = announcedBinding;
                         if (sessionChanged || bindingChanged)
                         {
+                            // Retire the old outbox before any recovery callback can send or retry.
+                            EnsureBlankRequestNamespace();
+                            if (bindingChanged) RotateLocalIncarnation("host-binding");
                             ClearStatusCrystals();
                             ResetRemotePoseState(sessionChanged ? "wire-session" : "slot-assignment");
                             BeginRecoveryBarrier(sessionChanged ? "wire-session" : "slot-assignment", 1);
