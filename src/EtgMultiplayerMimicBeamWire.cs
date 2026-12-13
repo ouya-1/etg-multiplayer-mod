@@ -178,9 +178,13 @@ namespace EtgMultiplayer
         // no geometry) needs exactly one.
         public static int FragmentCount(Frame frame)
         {
-            if (frame == null) return 0;
-            if ((frame.Flags & Visible) == 0) return ValidFrame(frame) ? 1 : 0;
-            if (!ValidFrame(frame)) return 0;
+            return ValidFrame(frame) ? FragmentCountValidated(frame) : 0;
+        }
+
+        // Host-only fast path after BuildFrame's single geometry check and sequence stamp.
+        internal static int FragmentCountValidated(Frame frame)
+        {
+            if (!frame.IsVisible) return 1;
             int vertexChunks = (frame.Vertices.Length + ChunkVertices - 1) / ChunkVertices;
             int indexChunks = (frame.Indices.Length + ChunkIndices - 1) / ChunkIndices;
             int chunks = Math.Max(vertexChunks, indexChunks);
@@ -198,32 +202,49 @@ namespace EtgMultiplayer
             return value >= 0f ? (int)(value + 0.5f) : (int)(value - 0.5f);
         }
 
-        // Encode one bounded multipart fragment. `chunk` selects which (vertex,index)
-        // slice this fragment carries.
-        public static byte[] Encode(Frame frame, byte revision, int chunk)
+        // One exclusive sender owns these arrays. Keep a small fixed number of exact
+        // sizes: geometry lengths are significant, as is the entire broadcast byte[].
+        internal sealed class ExactBuffers<T>
         {
-            if (frame == null || chunk < 0) return null;
-            if ((frame.Flags & Visible) == 0)
+            private readonly T[][] slots;
+            private int next;
+
+            internal ExactBuffers(int capacity) { slots = new T[capacity][]; }
+
+            internal T[] Get(int length)
             {
-                if (chunk != 0 || !ValidFrame(frame)) return null;
-                return EncodeFragment(frame, revision, 0, 0, 0, 0, 0, 1);
+                for (int i = 0; i < slots.Length; i++)
+                    if (slots[i] != null && slots[i].Length == length) return slots[i];
+                T[] value = new T[length];
+                slots[next] = value;
+                next = (next + 1) % slots.Length;
+                return value;
             }
-            if (!ValidFrame(frame)) return null;
-            int chunks = FragmentCount(frame);
-            if (chunk >= chunks) return null;
-            int startVertex = Math.Min(chunk * ChunkVertices, frame.Vertices.Length);
-            int vertexCount = Math.Min(ChunkVertices, frame.Vertices.Length - startVertex);
-            int startIndex = Math.Min(chunk * ChunkIndices, frame.Indices.Length);
-            int indexCount = Math.Min(ChunkIndices, frame.Indices.Length - startIndex);
-            return EncodeFragment(frame, revision, chunk, startVertex, vertexCount, startIndex, indexCount, chunks);
         }
 
-        private static byte[] EncodeFragment(Frame frame, byte revision, int chunk, int startVertex,
-            int vertexCount, int startIndex, int indexCount, int chunks)
+        // Public callers always get a validated, independently owned packet.
+        public static byte[] Encode(Frame frame, byte revision, int chunk)
         {
+            if (chunk < 0) return null;
+            return EncodeInto(frame, revision, chunk, FragmentCount(frame), null);
+        }
+
+        // The frame must stay unchanged from validation through the last fragment.
+        // A borrowed result is only valid until the next write to the same scratch.
+        internal static byte[] EncodeInto(Frame frame, byte revision, int chunk, int chunks,
+            ExactBuffers<byte> packets)
+        {
+            if (chunk < 0 || chunk >= chunks || chunks > byte.MaxValue || frame == null || frame.Sequence == 0)
+                return null;
+            int totalVertices = frame.IsVisible ? frame.Vertices.Length : 0;
+            int totalIndices = frame.IsVisible ? frame.Indices.Length : 0;
+            int startVertex = Math.Min(chunk * ChunkVertices, totalVertices);
+            int vertexCount = Math.Min(ChunkVertices, totalVertices - startVertex);
+            int startIndex = Math.Min(chunk * ChunkIndices, totalIndices);
+            int indexCount = Math.Min(ChunkIndices, totalIndices - startIndex);
             int size = HeaderSize + vertexCount * VertexSize + indexCount * IndexSize;
             if (size > WireProtocol.MaxInnerPayload) return null;
-            byte[] data = new byte[size];
+            byte[] data = packets == null ? new byte[size] : packets.Get(size);
             ProjectileWire.WriteUInt32(data, 0, WireProtocol.Magic);
             data[4] = Message; data[5] = frame.Flags; data[6] = revision; data[7] = (byte)chunks;
             ProjectileWire.WriteUInt32(data, 8, frame.Sequence);
@@ -241,18 +262,18 @@ namespace EtgMultiplayer
             int nameLength = frame.SortingLayerName == null ? 0 : frame.SortingLayerName.Length;
             if (nameLength > SortingLayerNameSize) nameLength = SortingLayerNameSize;
             for (int i = 0; i < nameLength; i++) data[50 + i] = (byte)frame.SortingLayerName[i];
+            Array.Clear(data, 50 + nameLength, SortingLayerNameSize - nameLength);
             WriteShort(data, 74, RoundToInt(frame.SortingOrder));
             data[76] = frame.ColorR; data[77] = frame.ColorG; data[78] = frame.ColorB; data[79] = frame.ColorA;
             data[80] = (byte)chunk;
             data[81] = frame.EmitterSlot;
-            int totalVertices = (frame.Flags & Visible) == 0 ? 0 : frame.Vertices.Length;
-            int totalIndices = (frame.Flags & Visible) == 0 ? 0 : frame.Indices.Length;
             WriteShort(data, 82, totalVertices);
             WriteShort(data, 84, totalIndices);
             WriteShort(data, 86, startVertex);
             WriteShort(data, 88, startIndex);
             WriteShort(data, 90, vertexCount);
             WriteShort(data, 92, indexCount);
+            Array.Clear(data, 94, HeaderSize - 94);
             for (int i = 0; i < vertexCount; i++)
             {
                 int offset = HeaderSize + i * VertexSize, index = startVertex + i;
