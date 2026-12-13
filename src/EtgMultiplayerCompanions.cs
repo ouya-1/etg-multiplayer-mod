@@ -2168,20 +2168,32 @@ namespace EtgMultiplayer
             {
                 proxy.babyHeadSprite = baby.HeadAnimator != null ? baby.HeadAnimator.sprite : null;
                 proxy.babyHeadAnimator = baby.HeadAnimator != null ? baby.HeadAnimator.spriteAnimator : null;
-                if (baby.Segments != null && baby.Segments.Count > 0)
+                if (baby.Segments != null)
                 {
-                    proxy.babySegments = baby.Segments.ToArray();
-                    proxy.babySegmentDistances = new float[proxy.babySegments.Length];
+                    if (proxy.babySegments == null || proxy.babySegments.Length != baby.Segments.Count)
+                        proxy.babySegments = new Transform[baby.Segments.Count];
+                    baby.Segments.CopyTo(proxy.babySegments, 0);
+                    if (proxy.babySegmentDistances == null || proxy.babySegmentDistances.Length != baby.Segments.Count)
+                        proxy.babySegmentDistances = new float[baby.Segments.Count];
                     Vector2 prev = go.transform.position.XY();
                     for (int i = 0; i < proxy.babySegments.Length; i++)
                     {
                         Transform seg = proxy.babySegments[i];
-                        if (seg == null) continue;
+                        if (seg == null)
+                        {
+                            proxy.babySegmentDistances[i] = 0f;
+                            continue;
+                        }
                         Vector2 cur = seg.position.XY();
                         float dist = Vector2.Distance(prev, cur);
                         proxy.babySegmentDistances[i] = dist > 0.05f ? dist : 0.35f;
                         prev = cur;
                     }
+                }
+                else
+                {
+                    proxy.babySegments = null;
+                    proxy.babySegmentDistances = null;
                 }
             }
             if (proxy.kind == CompanionKindActor)

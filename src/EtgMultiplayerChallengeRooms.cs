@@ -16,7 +16,9 @@ namespace EtgMultiplayer
             public RoomHandler Room;
             public ChallengeManager Manager;
             public uint Generation;
-            public PlayerController[] Subscribers = new PlayerController[0];
+            public PlayerController[] Subscribers = EmptyRoomSubscribers;
+            public PlayerController[] LastSubscribers = EmptyRoomSubscribers;
+            public List<PlayerController> SubscriberScratch;
             public bool LocalActive;
             public float StartedAt;
             public readonly List<ChallengeParticipant> Participants = new List<ChallengeParticipant>();
@@ -442,6 +444,23 @@ namespace EtgMultiplayer
             challengeSnapshotTimer = 0f;
         }
 
+        private static readonly PlayerController[] EmptyRoomSubscribers = new PlayerController[0];
+
+        // Bindings can retain a published snapshot across a nested room transition.
+        private static PlayerController[] RoomSubscriberSnapshot(ChallengeRoomGroup group, List<PlayerController> local)
+        {
+            if (local.Count == 0) return EmptyRoomSubscribers;
+            PlayerController[] previous = group.LastSubscribers;
+            if (previous.Length == local.Count)
+            {
+                int i = 0;
+                while (i < local.Count && ReferenceEquals(previous[i], local[i])) i++;
+                if (i == local.Count) return previous;
+            }
+            group.LastSubscribers = local.ToArray();
+            return group.LastSubscribers;
+        }
+
         private void SetLocalRoomChallenge(ChallengeRoomGroup group, bool active)
         {
             if (group.LocalActive == active) return;
@@ -460,13 +479,16 @@ namespace EtgMultiplayer
                     binding.Modifier.IconShattered = false;
                 }
                 group.LocalActive = false;
-                group.Subscribers = new PlayerController[0];
+                group.Subscribers = EmptyRoomSubscribers;
                 return;
             }
-            List<PlayerController> local = new List<PlayerController>();
+            List<PlayerController> local = group.SubscriberScratch ?? new List<PlayerController>();
+            group.SubscriberScratch = null;
             foreach (PlayerController player in GameManager.Instance.AllPlayers)
                 if (IsLivingLocalRoomOccupant(player) && player.CurrentRoom == group.Room) local.Add(player);
-            group.Subscribers = local.ToArray();
+            group.Subscribers = RoomSubscriberSnapshot(group, local);
+            local.Clear();
+            group.SubscriberScratch = local;
             group.LocalActive = true;
             foreach (ChallengeBinding binding in group.Bindings)
                 if (OwnerRoomChallenge(binding.Modifier)) StartBoundRoomChallenge(binding);

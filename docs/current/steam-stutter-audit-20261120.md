@@ -424,6 +424,18 @@
 
 协议同步 9/9、全量编译 0 错、Harmony 契约 381 组 0 错（修复初版 `m_reflectedBeam` 字段名）。`dots/dot` 独立复核 R5 PASS，R1（`finally` 清队列）、R2（发送成功后提交残影记账）、R4（唯一 `spriteId` + 默认剪辑锁定 + 同 ID 权威重锚）阻断项已全部修复并重验通过；R6 核实两处生产调用方仅单帧持有 `capture.frame`，双缓冲安全。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 弹幕优化三案第 4 波：敌人名册解耦与 O(1) 索引、0x7D 逐对象终态确认、0x30 列压缩与衍生清扫 E/F（#2357）
+
+基线 `fe125fc9`，C399/wire255 不变。并发落地 5 组跨消费者架构与衍生清扫，并完成全仓 733 个 C# 文件的第 5 波只读深审：
+- G1（`03 §二` + `03 §四` 敌人定义名册解耦与 O(1) 反向索引）：`EtgMultiplayer{Mod,World,EnemyTransmogrify}.cs` 将楼层级敌人定义名册与短命 `pendingEnemySpawns` 实例化队列解耦（防 15s/512 淘汰丢定义、姿态自动恢复入队、有界轮转防队头阻塞、预制体解析后重入校验），并以引用同一性 `enemyStatesByActor` 覆盖全部写入与变形重绑站点；`tests/test_plan_w4_g1_enemy_registry_index.ps1` 通过（500 敌人万次查询比较 `2,505,000 → 10,000`，旧引用命中 `0`，512 上限/16s 过期自动恢复通过）。
+- G2（`02 §2.1` `0x7D` 逐对象终态确认停发）：`EtgMultiplayerEnvironment.cs` 复用现有 40B `0x7D` 上行请求（`kind=0, status=254` 回执精确 `id/kind/revision/status`，零协议升版，受世界信封楼层/纪元/绑定与 `admissionAttempt/recovering` 保护），全员确认后停止稳态重发，新加入/重连/恢复/切层自动失效重发；`tests/test_plan_w4_g2_env_terminal_ack.ps1` 通过（40 终态对象 × 60 tick 广播 `2,400 → 40`，稳态 `0`，-98.33%）。
+- G3（`01 §3.3` `0x30` 弹幕列压缩）：`EtgMultiplayerProjectileWire.cs` 移除未用分配辅助、将 `MinPackRecords` 由 `4` 降至 `2` 并要求严格缩字节；`tests/test_plan_w4_g3_projectile_wire_pack.ps1` 通过（2 条 `120 → 98 B`、3 条 `172 → 126 B`，万次混合突发内层 `2,340,000 → 2,170,000 B`，预热后发送端 GC `0 B`）。
+- G4（衍生清扫 E）：`EtgMultiplayer{GullOutro,HelicopterDeath,InstantSingleVisual,ChallengeCircle}.cs` 复用暂存列表与定长数组；`tests/test_plan_w4_g4_hot_alloc_e.ps1` 通过（万帧模型分配：GullOutro `17.25 MB → 0`、HelicopterDeath `17.01 MB → 0`、InstantSingleVisual `7.23 MB → 0`、ChallengeCircle `5.93 MB → 0`）。
+- G5（衍生清扫 F）：`EtgMultiplayer{ChallengeConsumers,ChallengeRooms,Companions}.cs` 复用区域/订阅者/幼龙段数组；`tests/test_plan_w4_g5_hot_alloc_f.ps1`（万帧 `4.56 MB → 0`）与 `tests/test_companion_idle.ps1`（30/30）全通过。
+- G6（第 5 波全仓只读深审）：扫描 733 个源码文件，输出 6 组互斥第 5 波候选（`Projectiles` 归属者 O(1) 索引、`Combat` `HealthHaver` 索引与批包池化、`AuthoredAudioCapture` 生命周期版本化索引、`Bosses` 去字符串签名、`Environment` 脏/到期队列、`Companions` 发包定长缓冲复用）。
+
+协议同步 9/9、同伴空闲 30/30、5 组专项测试全通过、全量编译 0 错、Harmony 契约 381 组 0 错。`dots/dot` 独立复核 R3/R4/R5 PASS；R1 检出的预制体解析重入已补齐并重验；R2 核实 `0x7D` 回执经 `MsgWorldEnvelope` 楼层/纪元/绑定门与 `admissionAttempt/recovering` 保护。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。

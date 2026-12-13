@@ -20,7 +20,8 @@ namespace EtgMultiplayer
             public readonly List<MinorBreakable> ProjectileBreakables = new List<MinorBreakable>();
             public ZoneControlChallengeModifier ZoneModifier;
             public FlippableCover[] ZoneBoxes = new FlippableCover[0];
-            public PlayerController[] ZoneSubscribers = new PlayerController[0];
+            public PlayerController[] ZoneSubscribers = EmptyRoomSubscribers;
+            public ZoneScratch PendingZone;
             public float ZoneProgress;
             public Vector2[] ZonePositions = new Vector2[0];
             public bool[] ZoneOccupied = new bool[0];
@@ -236,6 +237,32 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private sealed class ZoneScratch
+        {
+            public readonly List<Vector2> Positions = new List<Vector2>();
+            public readonly List<bool> Occupied = new List<bool>();
+        }
+
+        private static ZoneScratch TakeZoneScratch(ChallengeRoomGroup group)
+        {
+            // Detach during callbacks so a nested update cannot overwrite the outer sample.
+            ZoneScratch sample = group.PendingZone ?? new ZoneScratch();
+            group.PendingZone = null;
+            return sample;
+        }
+
+        private static void PublishZoneSample(ChallengeRoomGroup group, ZoneScratch sample)
+        {
+            int count = sample.Positions.Count;
+            if (group.ZonePositions.Length != count) group.ZonePositions = new Vector2[count];
+            if (group.ZoneOccupied.Length != count) group.ZoneOccupied = new bool[count];
+            sample.Positions.CopyTo(group.ZonePositions, 0);
+            sample.Occupied.CopyTo(group.ZoneOccupied, 0);
+            sample.Positions.Clear();
+            sample.Occupied.Clear();
+            group.PendingZone = sample;
+        }
+
         public static void RoomChallengeZoneStartPostfix(ZoneControlChallengeModifier __instance,
             FlippableCover[] ___m_instanceBox, float ___m_timeElapsed, bool __runOriginal)
         {
@@ -243,12 +270,11 @@ namespace EtgMultiplayer
             if (group == null || !__runOriginal || Instance.IsClient) return;
             group.ZoneBoxes = ___m_instanceBox;
             group.ZoneProgress = ___m_timeElapsed;
-            List<Vector2> positions = new List<Vector2>();
-            List<bool> occupied = new List<bool>();
+            ZoneScratch sample = TakeZoneScratch(group);
             foreach (FlippableCover box in ___m_instanceBox)
             {
                 if (box == null) continue;
-                positions.Add(box.transform.position.XY());
+                sample.Positions.Add(box.transform.position.XY());
                 bool inRadius = false;
                 foreach (ChallengeParticipant participant in group.Participants)
                     if (Vector2.Distance(box.specRigidbody.UnitCenter, participant.Position) < __instance.AuraRadius)
@@ -256,10 +282,9 @@ namespace EtgMultiplayer
                         inRadius = true;
                         break;
                     }
-                occupied.Add(inRadius);
+                sample.Occupied.Add(inRadius);
             }
-            group.ZonePositions = positions.ToArray();
-            group.ZoneOccupied = occupied.ToArray();
+            PublishZoneSample(group, sample);
         }
 
         public static bool RoomChallengeZoneUpdatePrefix(ZoneControlChallengeModifier __instance,
@@ -272,8 +297,7 @@ namespace EtgMultiplayer
             if (client) ___m_timeElapsed = group.ZoneProgress;
             group.ZoneSubscribers = group.Subscribers;
             foreach (PlayerController player in group.ZoneSubscribers) player.IsGunLocked = true;
-            List<Vector2> positions = client ? null : new List<Vector2>();
-            List<bool> occupied = client ? null : new List<bool>();
+            ZoneScratch sample = client ? null : TakeZoneScratch(group);
             bool anyBox = false;
             for (int index = 0; index < ___m_instanceBox.Length; index++)
             {
@@ -291,8 +315,8 @@ namespace EtgMultiplayer
                         * (insideCount - (group.Participants.Count - insideCount) * __instance.DecayScale),
                         0f, __instance.WinTimer + 1f);
                     inRadius = insideCount > 0;
-                    positions.Add(box.transform.position.XY());
-                    occupied.Add(inRadius);
+                    sample.Positions.Add(box.transform.position.XY());
+                    sample.Occupied.Add(inRadius);
                 }
                 foreach (PlayerController player in group.ZoneSubscribers)
                     if (Vector2.Distance(box.specRigidbody.UnitCenter, player.CenterPosition) < __instance.AuraRadius)
@@ -310,14 +334,10 @@ namespace EtgMultiplayer
                 if (___m_timeElapsed >= __instance.WinTimer)
                 {
                     RoomChallengePopZoneBoxes(__instance);
-                    group.ZonePositions = new Vector2[0];
-                    group.ZoneOccupied = new bool[0];
+                    sample.Positions.Clear();
+                    sample.Occupied.Clear();
                 }
-                else
-                {
-                    group.ZonePositions = positions.ToArray();
-                    group.ZoneOccupied = occupied.ToArray();
-                }
+                PublishZoneSample(group, sample);
             }
             return false;
         }
@@ -325,7 +345,7 @@ namespace EtgMultiplayer
         private static void ReleaseRoomChallengeConsumerLocalState(ChallengeRoomGroup group)
         {
             foreach (PlayerController player in group.ZoneSubscribers) player.IsGunLocked = false;
-            group.ZoneSubscribers = new PlayerController[0];
+            group.ZoneSubscribers = EmptyRoomSubscribers;
         }
 
         public static bool RoomChallengeZoneDestroyPrefix(ZoneControlChallengeModifier __instance, bool __runOriginal)
@@ -343,7 +363,8 @@ namespace EtgMultiplayer
         private void ApplyRoomChallengeConsumerState(ChallengeRoomGroup group, ChallengeRoomWire.GroupRecord record)
         {
             group.ZoneProgress = record.ZoneProgress;
-            group.ZonePositions = new Vector2[record.ZonePositions.Length];
+            if (group.ZonePositions.Length != record.ZonePositions.Length)
+                group.ZonePositions = new Vector2[record.ZonePositions.Length];
             for (int index = 0; index < group.ZonePositions.Length; index++)
                 group.ZonePositions[index] = new Vector2(record.ZonePositions[index].X, record.ZonePositions[index].Y);
             group.ZoneOccupied = record.ZoneOccupied;
@@ -356,8 +377,12 @@ namespace EtgMultiplayer
                 ReleaseRoomChallengeConsumerLocalState(group);
                 return;
             }
-            FlippableCover[] boxes = new FlippableCover[group.ZonePositions.Length];
-            Array.Copy(group.ZoneBoxes, boxes, Math.Min(group.ZoneBoxes.Length, boxes.Length));
+            FlippableCover[] boxes = group.ZoneBoxes;
+            if (boxes.Length != group.ZonePositions.Length)
+            {
+                boxes = new FlippableCover[group.ZonePositions.Length];
+                Array.Copy(group.ZoneBoxes, boxes, Math.Min(group.ZoneBoxes.Length, boxes.Length));
+            }
             for (int index = boxes.Length; index < group.ZoneBoxes.Length; index++)
                 if (group.ZoneBoxes[index] != null)
                     GameManager.Instance.Dungeon.StartCoroutine(RoomChallengePopZoneBox(modifier, group.ZoneBoxes[index]));
