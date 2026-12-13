@@ -426,6 +426,7 @@ namespace EtgMultiplayer
         private readonly HashSet<int> clientMimicChestBrokenIds = new HashSet<int>();
         private readonly uint[] clientHitCallbackAckRing = new uint[64];
         private int clientHitCallbackAckCursor;
+        private uint clientHitCallbackAckEpoch = 0;
         private readonly Dictionary<int, float> localMagazineRackIds = new Dictionary<int, float>();
         private int replayedMagazineRackFloor = int.MinValue;
         private readonly HashSet<int> replayedMagazineRackIds = new HashSet<int>();
@@ -5513,12 +5514,12 @@ namespace EtgMultiplayer
 
         private bool ClientHitCallbackAckSeen(uint sequence)
         {
-            if (sequence == 1 && clientHitCallbackAckCursor > 0
-                && clientHitCallbackAckRing[(clientHitCallbackAckCursor + clientHitCallbackAckRing.Length - 1)
-                    % clientHitCallbackAckRing.Length] != 1)
+            // A nested batch can deliver ACK 1 while another sequence is still pending.
+            if (clientHitCallbackAckEpoch != sessionEpoch)
             {
                 Array.Clear(clientHitCallbackAckRing, 0, clientHitCallbackAckRing.Length);
                 clientHitCallbackAckCursor = 0;
+                clientHitCallbackAckEpoch = sessionEpoch;
             }
             for (int i = 0; i < clientHitCallbackAckRing.Length; i++)
             {
@@ -5537,7 +5538,9 @@ namespace EtgMultiplayer
             float applied = BitConverter.ToSingle(data, 12);
             float remaining = BitConverter.ToSingle(data, 16);
             int id = BitConverter.ToUInt16(data, 20);
-            bool hasPending = __instance.pendingEnemyHits.ContainsKey(sequence);
+            PendingEnemyHit pending;
+            bool hasPending = __instance.pendingEnemyHits.TryGetValue(sequence, out pending);
+            if (hasPending && pending.confirmedCallbacksObserved) return;
             if (!MasteryHiddenFloorRules.ShouldDispatchClientConfirmedHitCallbacks(
                 __instance.IsClient, __instance.sessionStarted, hasPending,
                 applied, IsFinite(applied), IsFinite(remaining),
@@ -5545,6 +5548,7 @@ namespace EtgMultiplayer
             {
                 return;
             }
+            pending.confirmedCallbacksObserved = true;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController local = gm != null ? gm.PrimaryPlayer : null;
             if (local == null || local.IsGhost) return;

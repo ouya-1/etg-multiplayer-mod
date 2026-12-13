@@ -2,7 +2,7 @@ $ErrorActionPreference='Stop'
 $s=Get-Content (Join-Path $PSScriptRoot '../src/EtgMultiplayerCombat.cs') -Raw
 $start=$s.IndexOf('[System.ThreadStatic] private static byte[] hit32')
 $end=$s.IndexOf('private readonly List<uint> initialHitOrder')
-if($start -lt 0 -or $end -le $start -or !$s.Contains('HandleEnemyHitAck(hitAckScratch);') -or !$s.Contains('history.acknowledgements.TryGetValue(sequence, out oldAck)')){throw 'missing hook or dedup'}
+if($start -lt 0 -or $end -le $start -or !$s.Contains('HandleEnemyHitAck(scratch);') -or !$s.Contains('history.acknowledgements.TryGetValue(sequence, out oldAck)')){throw 'missing hook or dedup'}
 # Exercise the production codec against a fake transport, hit history and hook.
 $code=@"
 using System;
@@ -31,6 +31,9 @@ public class HitTest {
  if(seen.Add(seq)) Check(++calls==seq && BitConverter.ToSingle(d,16)==seq);
  byte[] a=new byte[24]; WriteCombatUInt32(a,8,seq); Buffer.BlockCopy(d,16,a,12,4);
  ReplyToEnemyHit(a,h,peer);
+ }
+ void ObserveLifeOrbAck(byte[] a){
+ Check(a==hitAckScratch && a[4]==33 && a.Length==24);
  }
  void HandleEnemyHitAck(byte[] a){
  uint seq=BitConverter.ToUInt32(a,8);
@@ -62,10 +65,10 @@ $($s.Substring($start,$end-$start))
  long before=GC.GetAllocatedBytesForCurrentThread();
  for(int i=0;i<100;i++)HandleEnemyHitBatchAck(ack);
  long bytes=GC.GetAllocatedBytesForCurrentThread()-before;
- Check(bytes==0);
+ Check(hooks==12+800 && bytes==0);
  Console.WriteLine("PASS codec (simulated whitelist): 8 hits -> 1 packet, 8 replies -> 1 packet, 800 decoded ACKs: "+bytes+" B; order, partial ACK, duplicate, malformed, NaN, oversize OK");
  }
 }
 "@
-Add-Type -TypeDefinition $code
+Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+'
 [HitTest]::new().Run()

@@ -96,6 +96,7 @@ namespace EtgMultiplayer
         private bool? godModeOverride;
         private uint nextHitSequence;
         private int applyingHitSlot = -1;
+        private readonly string[] hitSourceBySlot = new string[MaxPeers + 1];
         // Attribution-only channel for native effects that must not lift the
         // settlement damage gate (Big Shotgun erasure).
         private int applyingEffectAttributionSlot = -1;
@@ -610,6 +611,9 @@ namespace EtgMultiplayer
             public float retryInterval;
             public float expires;
             public PunchoutGunController punchoutController;
+            // Nested callbacks can evict this sequence from both ACK rings before removal.
+            public bool lifeOrbObserved;
+            public bool confirmedCallbacksObserved;
         }
 
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
@@ -1118,16 +1122,35 @@ namespace EtgMultiplayer
         }
 
         private readonly byte[] hitAckScratch = new byte[24];
+        private readonly List<byte[]> nestedHitAckScratch = new List<byte[]>();
+        private int hitAckScratchDepth = 0;
         private void HandleEnemyHitBatchAck(byte[] data)
         {
             if (!ValidateEnemyHitBatchAckPacket(data)) return;
-            WriteCombatUInt32(hitAckScratch, 0, Magic);
-            hitAckScratch[4] = MsgEnemyHitAck;
-            for (int p = 8; p < data.Length; p += 14)
+            // Both observation and the HandleEnemyHitAck prefix can dispatch another batch.
+            int depth = hitAckScratchDepth++;
+            try
             {
-                Buffer.BlockCopy(data, p, hitAckScratch, 8, 14);
-                HandleEnemyHitAck(hitAckScratch);
+                byte[] scratch = hitAckScratch;
+                if (depth > 0)
+                {
+                    if (nestedHitAckScratch.Count < depth) nestedHitAckScratch.Add(new byte[24]);
+                    scratch = nestedHitAckScratch[depth - 1];
+                }
+                WriteCombatUInt32(scratch, 0, Magic);
+                scratch[4] = MsgEnemyHitAck;
+                for (int p = 8; p < data.Length; p += 14)
+                {
+                    Buffer.BlockCopy(data, p, scratch, 8, 14);
+                    ObserveLifeOrbAck(scratch);
+                    // Restore the record if an observer modified it directly.
+                    WriteCombatUInt32(scratch, 0, Magic);
+                    scratch[4] = MsgEnemyHitAck;
+                    Buffer.BlockCopy(data, p, scratch, 8, 14);
+                    HandleEnemyHitAck(scratch);
+                }
             }
+            finally { hitAckScratchDepth--; }
         }
 
         // Only outgoing aggregates: both serializers overwrite every byte. Retry packets stay owned.
@@ -1280,6 +1303,14 @@ namespace EtgMultiplayer
             FlushQueuedEnemyHitBatch();
         }
 
+        private string RemoteHitSource(int slot)
+        {
+            if (slot < 0 || slot >= hitSourceBySlot.Length) return "etgm-player-" + slot;
+            string source = hitSourceBySlot[slot];
+            if (source == null) hitSourceBySlot[slot] = source = "etgm-player-" + slot;
+            return source;
+        }
+
         private void HandleEnemyHit(byte[] packet, PeerHandle source, Peer connection)
         {
             // P1-1: this handler runs inline in the receive pump, so its whole cost is real
@@ -1424,7 +1455,7 @@ namespace EtgMultiplayer
                         : nativePlayerExplosion ? StringTableManager.GetEnemiesString("#EXPLOSION")
                             : nativePlayerChainLightning ? "Chain Lightning"
                                 : nativePlayerInstantEffect || nativeBlackHoleNova ? "projectile"
-                                : nativePlayerKnife ? "Knife Shield" : "etgm-player-" + connection.assignedSlot,
+                                : nativePlayerKnife ? "Knife Shield" : RemoteHitSource(connection.assignedSlot),
                         (CoreDamageTypes)damageTypes, category,
                         (packet[6] & 1) != 0, collider, (packet[6] & 2) != 0, packet[6]);
                     if (nativePlayerSword && enemy.actor.knockbackDoer)
@@ -1563,7 +1594,7 @@ namespace EtgMultiplayer
                                     : nativePlayerChainLightning ? "Chain Lightning"
                                         : nativePlayerInstantEffect || nativeBlackHoleNova ? "projectile"
                                         : nativePlayerKnife ? "Knife Shield"
-                                        : "etgm-player-" + (hit.connection != null ? hit.connection.assignedSlot : -1),
+                                        : RemoteHitSource(hit.connection != null ? hit.connection.assignedSlot : -1),
                             (CoreDamageTypes)hit.damageTypes, hit.category,
                             (hit.flags & 1) != 0, collider, (hit.flags & 2) != 0, hit.flags);
                         if ((hit.flags & EnemyHitNativePlayerSword) != 0 && enemy.actor.knockbackDoer)

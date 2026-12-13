@@ -4092,8 +4092,6 @@ namespace EtgMultiplayer
 
         private void ClearActiveItemState()
         {
-            Array.Clear(lifeOrbAckRing, 0, lifeOrbAckRing.Length);
-            lifeOrbAckCursor = 0;
             activeItemUseInFlightBatch = null;
             activeItemPending.Clear();
             activeItemWatermarks.Clear();
@@ -4410,6 +4408,7 @@ namespace EtgMultiplayer
         private long lifeOrbHookLogs;
         private readonly uint[] lifeOrbAckRing = new uint[64];
         private int lifeOrbAckCursor;
+        private uint lifeOrbAckEpoch = 0;
         private static MethodInfo lifeOrbDealtHandler;
         private static bool lifeOrbDealtHandlerResolved;
 
@@ -4472,27 +4471,33 @@ namespace EtgMultiplayer
             catch (Exception) { }
         }
 
-        // Read confirmed damage before the dispatcher removes its pending request. The pending
-        // retry packet contains the world envelope followed by the original hit payload: burst
-        // flag 0x10 suppresses Life Orb accumulation for both fatal and nonfatal acknowledgements.
-        // Other hits retain the CurrentGun consumer. Fatal still derives from positive applied damage
-        // and nonpositive remaining health; the ACK carries no separate fatal bit.
         public static bool LifeOrbHitAckPrefix(byte[] data, PeerHandle from)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null) return true;
+            if (plugin != null) plugin.ObserveLifeOrbAck(data);
+            return true;
+        }
+
+        // Read confirmed damage before the dispatcher removes its pending request. The pending
+        // retry packet contains the world envelope followed by the original hit payload. Only the
+        // burst kind (0x10 after masking off the low two flags) suppresses Life Orb accumulation.
+        // Other hits retain the CurrentGun consumer. Fatal still derives from positive applied damage
+        // and nonpositive remaining health; the ACK carries no separate fatal bit.
+        private void ObserveLifeOrbAck(byte[] data)
+        {
             try
             {
-                if (!plugin.sessionStarted || !plugin.IsClient) return true;
-                if (data == null || data.Length < 22 || data[4] != MsgEnemyHitAck) return true;
+                if (!sessionStarted || !IsClient) return;
+                if (data == null || data.Length < 22 || data[4] != MsgEnemyHitAck) return;
                 uint sequence = BitConverter.ToUInt32(data, 8);
                 PendingEnemyHit pending;
-                if (!plugin.pendingEnemyHits.TryGetValue(sequence, out pending)) return true;
-                if ((pending.packet[WorldEnvelopeSize + 6] & EnemyHitNativePlayerLifeOrbBurst) != 0) return true;
-                plugin.ConfirmLifeOrbHit(data);
+                if (!pendingEnemyHits.TryGetValue(sequence, out pending)) return;
+                if ((pending.packet[WorldEnvelopeSize + 6] & 0xFC) == EnemyHitNativePlayerLifeOrbBurst) return;
+                if (pending.lifeOrbObserved) { lifeOrbConfirmDedup++; return; }
+                pending.lifeOrbObserved = true;
+                ConfirmLifeOrbHit(data);
             }
             catch (Exception) { }
-            return true;
         }
 
         // The confirmed-hit half of A2a.  Layout is BuildHitAck (Combat.cs:783-791): sequence u32@8,
@@ -4506,6 +4511,7 @@ namespace EtgMultiplayer
             float remaining = BitConverter.ToSingle(data, 16);
             int id = BitConverter.ToUInt16(data, 20);
             if (!(applied > 0f) || !IsFinite(applied) || !IsFinite(remaining)) return;
+            // Claim the sequence before the modifier can synchronously dispatch another batch.
             if (LifeOrbAckSeen(sequence)) { lifeOrbConfirmDedup++; return; }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController local = gm != null ? gm.PrimaryPlayer : null;
@@ -4560,11 +4566,12 @@ namespace EtgMultiplayer
 
         private bool LifeOrbAckSeen(uint sequence)
         {
-            if (sequence == 1 && lifeOrbAckCursor > 0
-                && lifeOrbAckRing[(lifeOrbAckCursor + lifeOrbAckRing.Length - 1) % lifeOrbAckRing.Length] != 1)
+            // Hits are numbered per session. ACK 1 can arrive late, even inside ACK 2's callback.
+            if (lifeOrbAckEpoch != sessionEpoch)
             {
                 Array.Clear(lifeOrbAckRing, 0, lifeOrbAckRing.Length);
                 lifeOrbAckCursor = 0;
+                lifeOrbAckEpoch = sessionEpoch;
             }
             for (int i = 0; i < lifeOrbAckRing.Length; i++)
                 if (lifeOrbAckRing[i] == sequence) return true;
