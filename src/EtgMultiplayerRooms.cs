@@ -27,7 +27,8 @@ namespace EtgMultiplayer
         // trust an empty roster once ObserveNetworkRooms has produced one.  Before the
         // first observation - or while that path is not running - the trim fails open.
         private bool enemyScopeRosterObserved;
-        private readonly HashSet<RoomHandler> revealedMapRooms = new HashSet<RoomHandler>();
+        private readonly Dictionary<RoomHandler, GameObject> reconciledTeleportIcons = new Dictionary<RoomHandler, GameObject>();
+        private float nextTeleporterReconcileLogAt;
         private sealed class ClientRoomClearWitness
         {
             public bool seenEnemyCount, sawTerminal;
@@ -888,12 +889,8 @@ namespace EtgMultiplayer
                     foreach (RoomHandler room in GameManager.Instance.Dungeon.data.rooms)
                     {
                         NetworkRoom state;
-                        if (incoming.TryGetValue(NetworkRoomKey(room.area.basePosition), out state)
-                            && (state.flags & 32) != 0 && !room.RevealedOnMap)
-                        {
-                            try { Minimap.Instance.RevealMinimapRoom(room, true, true, false); }
-                            catch (Exception e) { LogBoth("Host remote minimap reveal failed: " + e.Message); }
-                        }
+                        if (incoming.TryGetValue(NetworkRoomKey(room.area.basePosition), out state))
+                            ReconcileRoomMapTeleport(room, state.flags);
                     }
                 }
                 incoming.Clear();
@@ -1133,6 +1130,13 @@ namespace EtgMultiplayer
                 {
                     roomStateTimer = 0.35f;
                     List<RoomHandler> rooms = GameManager.Instance.Dungeon.data.rooms;
+                    // Also retry dormant host pads when no new client reveal is received.
+                    Minimap map = Minimap.Instance;
+                    if (map != null)
+                    {
+                        for (int i = 0; i < map.roomsContainingTeleporters.Count; i++)
+                            ReconcileRoomMapTeleport(map.roomsContainingTeleporters[i], 0);
+                    }
                     uint sequence = ++roomStateSequence;
                     for (int i = 0; i < rooms.Count; i += 128)
                         BroadcastWorldPacket(BuildRoomStatePacket(rooms, i, Math.Min(128, rooms.Count - i), sequence, true));
@@ -1168,7 +1172,7 @@ namespace EtgMultiplayer
                 {
                     NetworkRoom state;
                     if (!networkRooms.TryGetValue(NetworkRoomKey(room.area.basePosition), out state)) continue;
-                    if ((state.flags & 16) != 0 && !IsPermanentSecretRoom(room)) ghostExploredRooms.Add(room);
+                    ReconcileRoomMapTeleport(room, state.flags);
                     // Room sealing is a local-player interaction.  The host's
                     // sealed bit is useful as a remote combat summary, but it
                     // must never lock this process's player out of the room.
@@ -1176,15 +1180,6 @@ namespace EtgMultiplayer
                     // the host's sealed bit alone must never lock us outside.
                     // Keep remote sealed rooms awake for enemy/state work.
                     if ((state.flags & 1) != 0) awakeNetworkRooms.Add(room);
-                    // A room any party member has entered is visible on the
-                    // host: share the minimap reveal so a teammate's progress
-                    // lights up our map too (#5/#6).
-                    if ((state.flags & 34) != 0 && !revealedMapRooms.Contains(room) && Minimap.Instance != null)
-                    {
-                        revealedMapRooms.Add(room);
-                        try { Minimap.Instance.RevealMinimapRoom(room, true, true, false); }
-                        catch (Exception e) { LogBoth("Remote minimap reveal failed: " + e.Message); }
-                    }
                     if (room != gm.PrimaryPlayer.CurrentRoom && room.IsSealed)
                     {
                         // Only the room the local client currently occupies may remain sealed.
@@ -1288,7 +1283,8 @@ namespace EtgMultiplayer
             activatedPlayerRooms.Clear();
             occupiedNetworkRooms.Clear();
             awakeNetworkRooms.Clear();
-            revealedMapRooms.Clear();
+            reconciledTeleportIcons.Clear();
+            nextTeleporterReconcileLogAt = 0f;
             admittedCombatRooms.Clear();
             deferredRoomEngagement.Clear();
             finishedRoomEngagement.Clear();
@@ -1301,6 +1297,24 @@ namespace EtgMultiplayer
             roomStateTimer = roomObservationTimer = 0f;
         }
 
+        // Only the host confirms party exploration. The host uses its own occupancy
+        // history, not a client's echo of bit 16. Neither empty nor unsealed implies seen.
+        private void ReconcileRoomMapTeleport(RoomHandler room, byte flags)
+        {
+            if (!sessionStarted || room == null || room.area == null) return;
+            if (IsClient && (flags & 16) != 0 && !IsPermanentSecretRoom(room))
+                ghostExploredRooms.Add(room);
+            if (!room.RevealedOnMap && !room.IsSecretRoom
+                && ((flags & (2 | 32)) != 0 || ghostExploredRooms.Contains(room))
+                && Minimap.Instance != null && room.OverrideTilemap == null)
+            {
+                try { Minimap.Instance.RevealMinimapRoom(room, true, true, false); }
+                catch (Exception e) { LogBoth("Remote minimap reveal failed: " + e.Message); }
+            }
+            // This must not be inside the one-time reveal: clear and registration may arrive later.
+            if (room.RevealedOnMap) ReconcileMapTeleporter(room, null);
+        }
+
         internal bool IsNetworkRoomSealedOrOccupied(RoomHandler room)
         {
             if (!IsClient || room == null) return false;
@@ -1310,13 +1324,18 @@ namespace EtgMultiplayer
                 true, true, (state.flags & 1) != 0, state.enemies);
         }
 
+        private bool MapTeleportRoomOpen(RoomHandler room)
+        {
+            return room != null && room.area != null && !room.IsSealed
+                && !room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)
+                && !IsNetworkRoomSealedOrOccupied(room);
+        }
+
         internal bool IsNetworkRoomAuthoritativelyCleared(RoomHandler room)
         {
-            if (room == null || room.area == null) return false;
-            if (!IsClient) return !room.IsSealed && !room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
-            NetworkRoom state;
-            if (!networkRooms.TryGetValue(NetworkRoomKey(room.area.basePosition), out state)) return false;
-            return (state.flags & 1) == 0 && state.enemies == 0;
+            // On replicas, absence of a known blocker is not proof that a dormant pad is safe.
+            return MapTeleportRoomOpen(room) && (!IsClient
+                || networkRooms.ContainsKey(NetworkRoomKey(room.area.basePosition)));
         }
     }
 }

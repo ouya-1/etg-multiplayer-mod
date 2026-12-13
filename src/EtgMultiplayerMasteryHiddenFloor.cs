@@ -2987,31 +2987,6 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private bool IsRemoteSlotDownForTeammate(int slot)
-        {
-            CoopLife life = GetCoopLife(slot);
-            if (LifeIsDown(life.phase)) return true;
-            PlayerVitals vitals;
-            if (playerVitals.TryGetValue(slot, out vitals) && vitals != null && (vitals.flags & 1) != 0) return true;
-            return false;
-        }
-
-        private bool AnyLivingTeammateInRoom(RoomHandler room, Dungeon dungeon)
-        {
-            if (room == null || dungeon == null || dungeon.data == null) return false;
-            int localSlot = IsClient ? mySlot : 0;
-            int expectedFloor = IsClient ? myFloor : hostFloorCounter;
-            foreach (KeyValuePair<int, Peer> kv in remotePlayers)
-            {
-                int slot = kv.Key;
-                Peer remote = kv.Value;
-                if (slot == localSlot || remote == null || !remote.hasPos || remote.floor != expectedFloor) continue;
-                if (IsRemoteSlotDownForTeammate(slot)) continue;
-                if (RemoteRoomAt(remote, dungeon) == room) return true;
-            }
-            return false;
-        }
-
         private static void EnsureDemonFaceWaterBinding(DemonFaceController face, Dungeon dungeon)
         {
             if (face == null || dungeon == null) return;
@@ -3052,62 +3027,95 @@ namespace EtgMultiplayer
         private static void TeleporterTeammateActivatePostfix(TeleporterController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || __instance == null
-                || MasteryTeleporterRoomField == null || MasteryTeleporterActivatedField == null
-                || MasteryTeleporterActivateMethod == null)
-            {
+            if (plugin == null || !plugin.sessionStarted || __instance == null || MasteryTeleporterRoomField == null)
                 return;
-            }
-            bool activated = (bool)MasteryTeleporterActivatedField.GetValue(__instance);
-            RoomHandler room = MasteryTeleporterRoomField.GetValue(__instance) as RoomHandler;
-            if (activated || room == null) return;
-            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            plugin.ReconcileMapTeleporter(MasteryTeleporterRoomField.GetValue(__instance) as RoomHandler, __instance);
+        }
 
-            bool hasTeammate = plugin.AnyLivingTeammateInRoom(room, gm.Dungeon);
-            bool roomVisible = MinimapCoopRules.IsRoomEligibleForTeammateTeleporter(
-                room.visibility != RoomHandler.VisibilityStatus.OBSCURED,
-                room.RevealedOnMap,
-                plugin.IsRoomExploredByParty(room));
-            bool hasActiveEnemies = room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
-            // #20261129-2 (25th fix): When the host authoritatively confirms a room is unsealed with
-            // 0 living enemies, unseal a stale local client room.IsSealed latch before checking roomBlocked.
-            bool authoritativelyCleared = !plugin.IsNetworkRoomSealedOrOccupied(room)
-                && !hasActiveEnemies && roomVisible
-                && plugin.IsNetworkRoomAuthoritativelyCleared(room);
-            if (authoritativelyCleared && plugin.IsClient && room.IsSealed)
+        // Match PlayerController's pad lookup, including inactive children. Only called for
+        // registered icons: the native fallback searches the scene, not just this hierarchy.
+        private static TeleporterController ResolveMapTeleporter(RoomHandler room)
+        {
+            TeleporterController pad = room.hierarchyParent == null ? null
+                : room.hierarchyParent.GetComponentInChildren<TeleporterController>(true);
+            if (pad == null)
             {
-                bool wasApplying = plugin.applyingNetworkRoom;
-                plugin.applyingNetworkRoom = true;
-                try { room.UnsealRoom(); }
-                catch (Exception) { }
-                finally { plugin.applyingNetworkRoom = wasApplying; }
+                List<TeleporterController> pads = room.GetComponentsInRoom<TeleporterController>();
+                if (pads != null && pads.Count > 0) pad = pads[0];
             }
-            bool roomBlocked = room.IsSealed || plugin.IsNetworkRoomSealedOrOccupied(room);
-            if (!authoritativelyCleared && !MasteryHiddenFloorRules.ShouldActivateTeleporterForTeammate(
-                plugin.sessionStarted, activated, hasTeammate,
-                roomBlocked, hasActiveEnemies, roomVisible))
+            return pad != null && MasteryTeleporterRoomField != null
+                && MasteryTeleporterRoomField.GetValue(pad) == room ? pad : null;
+        }
+
+        // A visible room alone returns TeleportersActive even with no registered/active pad.
+        private static bool HasActiveMapTeleporter(RoomHandler room, bool tutorial)
+        {
+            Minimap map = Minimap.Instance;
+            GameObject icon;
+            if (map == null || !map.RoomToTeleportMap.TryGetValue(room, out icon) || icon == null
+                || MasteryTeleporterActivatedField == null) return false;
+            TeleporterController pad = ResolveMapTeleporter(room);
+            return pad != null && (tutorial || (room.TeleportersActive
+                && (bool)MasteryTeleporterActivatedField.GetValue(pad)));
+        }
+
+        private readonly Dictionary<RoomHandler, TeleporterController> reconciledTeleportPads =
+            new Dictionary<RoomHandler, TeleporterController>();
+
+        // Dormant pads never run Update. Reconcile the icon independently of the activation
+        // animation; a late registration can install an inactive icon after the reveal.
+        private void ReconcileMapTeleporter(RoomHandler room, TeleporterController pad)
+        {
+            if (!sessionStarted || room == null || !room.RevealedOnMap || room.IsSecretRoom
+                || MasteryTeleporterActivatedField == null || MasteryTeleporterActivateMethod == null
+                || MasteryMinimapUpdateTeleporterIconMethod == null) return;
+            Minimap map = Minimap.Instance;
+            GameObject icon, ready;
+            if (map == null || !map.RoomToTeleportMap.TryGetValue(room, out icon) || icon == null) return;
+
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.IsLoadingLevel || gm.Dungeon == null || gm.Dungeon.data == null
+                || gunSoulReset != null || gunSoulWorldRecovering || (IsClient && ClientRecoveryBlocked)
+                || !IsNetworkRoomAuthoritativelyCleared(room)) return;
+            PlayerController[] locals = gm.AllPlayers;
+            if (locals != null)
+                for (int i = 0; i < locals.Length; i++)
+                    if (locals[i] != null && locals[i].IsInCombat) return;
+            try
             {
-                return;
-            }
-            MasteryTeleporterActivateMethod.Invoke(__instance, null);
-            room.forceTeleportersActive = true;
-            if (authoritativelyCleared && room.connectedDoors != null)
-            {
-                for (int i = 0; i < room.connectedDoors.Count; i++)
+                // Unlike the Update postfix, a room pass has no controller. Resolve it even
+                // for an unchanged icon: the previous pad may still be alive but detached.
+                if (pad == null) pad = ResolveMapTeleporter(room);
+                if (pad == null) return; // Not placed yet; the next room pass retries.
+                TeleporterController readyPad;
+                bool active = (bool)MasteryTeleporterActivatedField.GetValue(pad);
+                if (active && room.forceTeleportersActive && icon.activeSelf
+                    && reconciledTeleportIcons.TryGetValue(room, out ready) && ready == icon
+                    && reconciledTeleportPads.TryGetValue(room, out readyPad)
+                    && readyPad != null && readyPad == pad) return;
+
+                // Do not let a deferred icon refresh look complete after reactivation.
+                reconciledTeleportPads.Remove(room);
+                if (!active)
                 {
-                    DungeonDoorController door = room.connectedDoors[i];
-                    if (door == null || !door.IsSealed) continue;
-                    if (door.Mode == DungeonDoorController.DungeonDoorMode.FINAL_BOSS_DOOR
-                        || door.Mode == DungeonDoorController.DungeonDoorMode.BOSS_DOOR_ONLY_UNSEALS
-                        || door.Mode == DungeonDoorController.DungeonDoorMode.ONE_WAY_DOOR_ONLY_UNSEALS)
-                        continue;
-                    try { door.DoUnseal(room); } catch (Exception) { }
+                    MasteryTeleporterActivateMethod.Invoke(pad, null);
+                    if (!(bool)MasteryTeleporterActivatedField.GetValue(pad)) return;
                 }
+
+                room.forceTeleportersActive = true;
+                if (map.TemporarilyPreventMinimap || (GameUIRoot.Instance != null
+                    && GameUIRoot.Instance.DisplayingConversationBar)) return;
+                if (!icon.activeSelf) icon.SetActive(true);
+                MasteryMinimapUpdateTeleporterIconMethod.Invoke(map, new object[] { room });
+                reconciledTeleportIcons[room] = icon;
+                reconciledTeleportPads[room] = pad;
             }
-            if (Minimap.Instance != null && MasteryMinimapUpdateTeleporterIconMethod != null)
+            catch (Exception error)
             {
-                MasteryMinimapUpdateTeleporterIconMethod.Invoke(Minimap.Instance, new object[] { room });
+                // A partially constructed pad must not abort the room-state pass.
+                if (Time.unscaledTime < nextTeleporterReconcileLogAt) return;
+                nextTeleporterReconcileLogAt = Time.unscaledTime + 5f;
+                LogBoth("Map teleporter not ready: " + error.Message);
             }
         }
 
@@ -3249,6 +3257,7 @@ namespace EtgMultiplayer
 
         private void ClearMasteryAndHiddenFloorState()
         {
+            reconciledTeleportPads.Clear();
             sleepingGunslingCacheDungeon = null;
             sleepingGunslingCache = null;
             sleepingGunslingNextEmptyScanAt = 0f;
