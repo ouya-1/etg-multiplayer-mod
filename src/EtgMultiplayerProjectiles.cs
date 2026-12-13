@@ -1198,11 +1198,11 @@ namespace EtgMultiplayer
 
         private bool TryFindEnemyActor(AIActor actor, out int id)
         {
-            foreach (KeyValuePair<int, EnemyState> entry in enemyStates)
-                if (entry.Value.actor == actor && (!sessionStarted || entry.Value.floor == hostFloorCounter))
-                { id = entry.Key; return true; }
-            id = -1;
-            return false;
+            EnemyState state, current;
+            if (TryGetEnemyStateByActor(actor, out state) && state != null && state.actor == actor
+                && (!sessionStarted || state.floor == hostFloorCounter) && enemyStatesByActor.Count == enemyStates.Count
+                && enemyStates.TryGetValue(state.wireId, out current) && object.ReferenceEquals(current, state))
+            { id = state.wireId; return true; } else return ScanProjectileOwner(actor, out id);
         }
 
         private void ObserveEnemyShooter(AIActor actor)
@@ -2450,6 +2450,17 @@ namespace EtgMultiplayer
         // R5 (plan 8.2.3/8.2.6): the bounded pending path for a spawn whose
         // template descriptor has not arrived yet.
         private long pendingProjectileTemplateRetries, pendingProjectileTemplateDrops, pendingProjectileOverflowDrops;
+
+        // A shared actor collapses multiple IDs into one index entry. On count mismatch
+        // or an invalid hit, preserve first-match order and Unity null equality.
+        private bool ScanProjectileOwner(AIActor actor, out int id)
+        {
+            foreach (KeyValuePair<int, EnemyState> entry in enemyStates)
+                if (entry.Value.actor == actor && (!sessionStarted || entry.Value.floor == hostFloorCounter))
+                { id = entry.Key; return true; }
+            id = -1;
+            return false;
+        }
 
         // The guid that names a kind-0 resource: the live/terminal state first,
         // then the owner association index (cheap repeat lookups).
