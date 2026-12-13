@@ -1885,11 +1885,20 @@ namespace EtgMultiplayer
         // authored clip locally once the host's intro flag is live; EndClientBossIntro stops it.
         private void TryStartClientMeduziIntro(BossFrame frame, AIActor actor)
         {
-            if (hosting || !clientBossIntro || clientMeduziIntroStarted || actor == null) return;
-            if ((frame.flags & 1) == 0) return;
-            if (actor.aiAnimator != null && actor.aiAnimator.enabled && !actor.aiAnimator.IsIdle()) return;
+            if (hosting || !clientBossIntro || actor == null) return;
             EnemyState state;
-            if (!enemyStates.TryGetValue(frame.id, out state) || state.actor != actor || state.frameIndex == 255) return;
+            if (!enemyStates.TryGetValue(frame.id, out state) || state.actor != actor) return;
+            bool running = (frame.flags & 1) != 0 && !state.clientTerminal;
+            if (clientMeduziIntroStarted && clientMeduziIntroId == frame.id
+                && (!running || clientMeduziIntroActor != actor)) EndClientMeduziIntro();
+            MeduziBodyReplay replay;
+            if (meduziBodyReplays.TryGetValue(frame.id, out replay) && replay.actor == actor)
+            {
+                if (!running) replay.introConsumed = false;
+                if (replay.introConsumed) return;
+            }
+            if (!running || clientMeduziIntroStarted || state.frameIndex == 255) return;
+            if (actor.aiAnimator != null && actor.aiAnimator.enabled && !actor.aiAnimator.IsIdle()) return;
             tk2dSpriteAnimator root = actor.spriteAnimator;
             if (root == null || root.Library == null || root.Library.clips == null
                 || state.clipIndex >= root.Library.clips.Length) return;
@@ -1905,7 +1914,8 @@ namespace EtgMultiplayer
                 clientMeduziIntroActor = actor;
                 clientMeduziIntroId = frame.id;
                 clientMeduziIntroStarted = true;
-                MeduziBodyReplay replay = MeduziBodyReplayFor(frame.id, actor);
+                replay = MeduziBodyReplayFor(frame.id, actor);
+                replay.introConsumed = true;
                 replay.MuteRoot(root);
                 replay.introIgnoreTimeScale = root.ignoreTimeScale;
                 root.ignoreTimeScale = true;
@@ -1929,7 +1939,7 @@ namespace EtgMultiplayer
             // #317 G2：每次入场重新累计 flags 聚合与 Begin 次数（只读诊断）。
             bossIntroFlagsSeen.Clear();
             clientBossIntroFrames++;
-            clientMeduziIntroStarted = false;
+            ResetClientMeduziIntroEpisode();
             clientOldKingIntroStarted = false;
             clientOldKingIntroClip = null;
             // #317：每次入场重新允许「每 id 1 条」的 no-material 记录（同一入场内仍由集合去重，不刷屏）。
@@ -1996,7 +2006,7 @@ namespace EtgMultiplayer
                 }
                 catch (Exception) { }
             }
-            if (clientMeduziIntroStarted) EndClientMeduziIntro();
+            ResetClientMeduziIntroEpisode();
             LogBoth("BOSS-CLIENT-INTRO-END t=" + Time.unscaledTime.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
                 + " timeScale=" + Time.timeScale.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
             if (bossIntroMinimap != null)

@@ -433,12 +433,14 @@ namespace EtgMultiplayer
 
         private void InstallMeduziPresentationHooks(Harmony harmony)
         {
+            // #916: a missing visual hook must not silently skip the intro/bank relay.
+            // Native music stays on the boss music channel, never a second local PostEvent.
+            TryInstallStartupHook("InstallMeduziBankAudio", () => InstallMeduziBankAudio(harmony));
             InstallMeduziCorpseHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(MeduziStoneEyesBehavior), "AnimationEventTriggered",
                 new Type[] { typeof(tk2dSpriteAnimator), typeof(tk2dSpriteAnimationClip), typeof(int) }),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MeduziStoneEyeEventPostfix"));
             InstallMeduziAnimationHooks(harmony);
-            InstallMeduziBankAudio(harmony);
             harmony.Patch(AccessTools.Method(typeof(Exploder), "DoDistortionWave",
                 new Type[] { typeof(Vector2), typeof(float), typeof(float), typeof(float), typeof(float) }),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MeduziDistortionExecutionPostfix"));

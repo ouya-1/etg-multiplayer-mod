@@ -15,7 +15,8 @@ namespace EtgMultiplayer
             public string name;
             public float facing;
             public bool facingKnown, lockFacing;
-            public bool introIgnoreTimeScale;
+            // Releasing the lease does not rewind this actor's current intro episode.
+            public bool introConsumed, introIgnoreTimeScale;
             public float tracedAt = -100f;
             private tk2dSpriteAnimator mutedRoot;
             private bool originalMute;
@@ -245,19 +246,41 @@ namespace EtgMultiplayer
             if (meduziBodyReplays.TryGetValue(id, out replay)) replay.RestoreRootAudio();
         }
 
+        private void ResetClientMeduziIntroEpisode()
+        {
+            EndClientMeduziIntro();
+            foreach (MeduziBodyReplay replay in meduziBodyReplays.Values) replay.introConsumed = false;
+        }
+
         private void EndClientMeduziIntro()
         {
+            if (!clientMeduziIntroStarted) return;
+            int id = clientMeduziIntroId;
             AIActor actor = clientMeduziIntroActor;
             clientMeduziIntroActor = null;
+            clientMeduziIntroId = -1;
             clientMeduziIntroStarted = false;
-            if (actor != null && actor.aiAnimator != null) actor.aiAnimator.enabled = true;
-            tk2dSpriteAnimator root = actor != null ? actor.spriteAnimator : null;
-            MeduziBodyReplay replay;
-            if (root != null && meduziBodyReplays.TryGetValue(clientMeduziIntroId, out replay))
-                root.ignoreTimeScale = replay.introIgnoreTimeScale;
-            if (root != null && root.CurrentClip != null && root.CurrentClip.name != "intro") return;
-            if (root != null) root.Stop();
-            ReleaseMeduziRootAudio(clientMeduziIntroId);
+            try
+            {
+                if (actor != null && actor.aiAnimator != null) actor.aiAnimator.enabled = true;
+                tk2dSpriteAnimator root = actor != null ? actor.spriteAnimator : null;
+                MeduziBodyReplay replay;
+                if (root != null && meduziBodyReplays.TryGetValue(id, out replay) && replay.actor == actor)
+                {
+                    root.ignoreTimeScale = replay.introIgnoreTimeScale;
+                    // A replacement clip belongs to the next writer, not to the intro.
+                    if (root.CurrentClip == null || root.CurrentClip.name == "intro")
+                    {
+                        try { root.Stop(); }
+                        catch (Exception error)
+                        {
+                            // Native teardown must not interrupt other leases or boss input cleanup.
+                            LogBoth("meduzi client intro stop failed id=" + id + ": " + error.Message);
+                        }
+                    }
+                }
+            }
+            finally { ReleaseMeduziRootAudio(id); }
         }
 
         private void DropMeduziRoot(int id)
@@ -273,13 +296,22 @@ namespace EtgMultiplayer
         private bool ApplyMeduziRootFrame(int id, EnemyState state, tk2dSpriteAnimator root,
             tk2dSpriteAnimationClip clip)
         {
-            if (root != state.actor.spriteAnimator || !root.enabled) return false;
-            bool intro = clientMeduziIntroStarted && clientMeduziIntroId == id
-                && root.CurrentClip != null && root.CurrentClip.name == "intro";
-            if (intro && clip.name != "intro")
+            if (hosting || root == null || root != state.actor.spriteAnimator) return false;
+            if (state.clientTerminal)
+            {
+                DropMeduziRoot(id);
+                return false;
+            }
+            bool intro = clientMeduziIntroStarted && clientMeduziIntroId == id;
+            if (intro && (!root.enabled || root.CurrentClip == null || root.CurrentClip.name != "intro" || clip.name != "intro"))
             {
                 EndClientMeduziIntro();
                 intro = false;
+            }
+            if (!root.enabled)
+            {
+                ReleaseMeduziRootAudio(id);
+                return false;
             }
             AIAnimator body = state.actor.aiAnimator;
             bool action = body != null && body.enabled && (!body.IsIdle()
@@ -287,6 +319,8 @@ namespace EtgMultiplayer
                 || !string.IsNullOrEmpty(body.OverrideMoveAnimation));
             if (intro || action)
             {
+                // The authored audio stream is independent of this local animation.
+                if (action) MeduziBodyReplayFor(id, state.actor).MuteRoot(root);
                 if (root.CurrentClip == clip && root.ClipFps != state.clipFps) root.ClipFps = state.clipFps;
                 return true;
             }
@@ -326,7 +360,7 @@ namespace EtgMultiplayer
         }
         private void ApplyMeduziBodyCommand(int id, AIActor actor, int kind, int flags, float value, uint key)
         {
-            if (actor.aiAnimator == null || actor.spriteAnimator == null) return;
+            if (hosting || actor.aiAnimator == null || actor.spriteAnimator == null) return;
             if (kind == MeduziPresentationWire.UnderwaterDisappear || kind == MeduziPresentationWire.UnderwaterReappear)
             {
                 if (clientMeduziIntroStarted && clientMeduziIntroId == id) EndClientMeduziIntro();
@@ -370,6 +404,7 @@ namespace EtgMultiplayer
                 {
                     string name = key == 0 ? null : MeduziBodyLogicalName(animator, key);
                     if (key != 0 && name == null) { MeduziBodyMissing(id, kind, key); return; }
+                    if (name != null && clientMeduziIntroStarted && clientMeduziIntroId == id) EndClientMeduziIntro();
                     if (kind == MeduziPresentationWire.BodyIdleOverride) animator.OverrideIdleAnimation = name;
                     else animator.OverrideMoveAnimation = name;
                     if (name != null)
@@ -468,6 +503,7 @@ namespace EtgMultiplayer
         }
         private void ClearMeduziBodyAnimations()
         {
+            if (clientMeduziIntroStarted) EndClientMeduziIntro();
             foreach (MeduziBodyReplay replay in meduziBodyReplays.Values) replay.RestoreRootAudio();
             meduziBodyReplays.Clear(); meduziBodyFacings.Clear(); meduziPendingBody.Clear(); meduziBodyErrors.Clear();
             meduziPendingBodyKeys.Clear(); meduziPendingBodyCursor = 0;
