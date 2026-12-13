@@ -530,7 +530,8 @@ namespace EtgMultiplayer
                 doubleRelease.NoteMember(9203u, 2u, 0f);
                 doubleRelease.NoteReleased(9203u, 2u, 0f);
                 doubleRelease.NoteReleased(9203u, 2u, 0f);
-                if (doubleRelease.ReleasedAfterDeadline != 2) return false;
+                // #2311 #21：按成员 ID 阶段幂等记账后，二次释放只计一次 ReleasedAfterDeadline 并记一次 ReleaseDuplicates。
+                if (doubleRelease.ReleasedAfterDeadline != 1 || doubleRelease.ReleaseDuplicates != 1) return false;
                 return true;
             });
 

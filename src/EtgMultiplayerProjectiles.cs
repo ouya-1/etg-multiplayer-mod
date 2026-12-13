@@ -2675,6 +2675,7 @@ namespace EtgMultiplayer
                     // 陷阱家族的 owner 不是敌人 id（见 `TrapOwnerFamily`）：没有实体描述符可要。
                     if (IsTrapOwner(state.owner)) trapBulletIndexMisses++;
                     else missingEnemyIds.Add(state.owner);
+                    if (staged) ReleaseBirthGroupMember(state, true);
                     return false;
                 }
                 fromTerminalCache = true;
@@ -3773,6 +3774,7 @@ namespace EtgMultiplayer
         private void TickBirthGroups()
         {
             float now = Time.unscaledTime;
+            int frameCommitted = 0;
             // #266 W2/RF-F3a-4：两遍 drain。第一遍释放全部非 prepared 成员（清 key、不占预算），
             // 消除积压期“pending 成员仍带 key 但 held 已扣”的 nonGroupPending 偏高窗口；
             // 第二遍按 CommitWindowPerFrame 提交 prepared，未提交的 id 写回账本下一帧继续。
@@ -3793,11 +3795,10 @@ namespace EtgMultiplayer
                     if (pendingProjectiles.TryGetValue(evictedId, out state) && state != null && state.birthGroupKey != 0u)
                         state.birthGroupKey = 0u;
                 }
-                int committed = 0;
                 int consumed = 0;
                 for (int i = 0; i < scratchEvictedPreparedIds.Count; i++)
                 {
-                    if (committed >= BirthGroupPolicy.CommitWindowPerFrame) break;
+                    if (frameCommitted >= BirthGroupPolicy.CommitWindowPerFrame) break;
                     uint evictedId = scratchEvictedPreparedIds[i];
                     NetworkProjectile state;
                     if (!preparedProjectiles.TryGetValue(evictedId, out state))
@@ -3816,13 +3817,12 @@ namespace EtgMultiplayer
                     {
                         // 病态防御：不让此 id 永久隐藏；还回隐藏项并按 Prepared 失败结案。
                         birthGroupOrphanPreparedMissingProjectiles++;
-                        AbandonPreparedProjectile(state, false);
                         birthGroupLedger.NotePrepareFailed(state.birthGroupKey, evictedId, now);
+                        AbandonPreparedProjectile(state, false);
                         consumed++;
                         continue;
                     }
-                    CommitPreparedGroupMember(state, now);
-                    committed++;
+                    if (CommitPreparedGroupMember(state, now)) frameCommitted++;
                     consumed++;
                 }
                 if (consumed < scratchEvictedPreparedIds.Count)
@@ -3853,10 +3853,10 @@ namespace EtgMultiplayer
                         && decision != BirthGroupLedger.GroupDecision.CommitUnsealed) continue;
                 }
                 if (decision == BirthGroupLedger.GroupDecision.CommitSameFrame)
-                    CommitBirthGroupMembers(key, now, false);
+                    CommitBirthGroupMembers(key, now, false, ref frameCommitted);
                 else if (decision == BirthGroupLedger.GroupDecision.CommitPartial
                     || decision == BirthGroupLedger.GroupDecision.CommitUnsealed)
-                    CommitBirthGroupMembers(key, now, true);
+                    CommitBirthGroupMembers(key, now, true, ref frameCommitted);
             }
         }
 
@@ -3868,12 +3868,13 @@ namespace EtgMultiplayer
             for (int i = 0; i < scratchBirthGroupMemberIds.Count; i++)
             {
                 uint id = scratchBirthGroupMemberIds[i];
-                if (preparedProjectiles.ContainsKey(id)) continue;
+                if (!birthGroupLedger.IsPending(key, id) || preparedProjectiles.ContainsKey(id)) continue;
                 NetworkProjectile state;
-                if (!pendingProjectiles.TryGetValue(id, out state)) continue;
+                if (!pendingProjectiles.TryGetValue(id, out state) || state == null || state.birthGroupKey != key) continue;
                 if (state.projectile != null) continue;
                 if (removedProjectileIds.Contains(id))
                 {
+                    birthGroupLedger.NoteCommitTombstoned(key, id, now);
                     pendingProjectiles.Remove(id);
                     ReturnClientNetworkProjectile(state);
                     continue;
@@ -3885,9 +3886,9 @@ namespace EtgMultiplayer
                     birthGroupPrepareSpreadFrames++;
                     break;
                 }
-                else
+                else if (state.birthGroupKey == key)
                 {
-                    // 模板/创建失败：释放回普通 pending（不重复生成，组后续按 missing 统计）。
+                    // 模板缺失已单独释放；其他创建失败退回普通 pending。
                     ReleaseBirthGroupMember(state, false);
                 }
             }
@@ -3901,7 +3902,7 @@ namespace EtgMultiplayer
             bool ok = CreateRemoteProjectileCore(state, true);
             if (!ok)
             {
-                if (birthGroupLastCreateDeferred) return false;
+                if (birthGroupLastCreateDeferred || state.birthGroupKey == 0u) return false;
                 birthGroupPrepareFailures++;
                 return false;
             }
@@ -3928,28 +3929,32 @@ namespace EtgMultiplayer
             else birthGroupLedger.NoteReleased(key, state.id, Time.unscaledTime);
         }
 
-        private void CommitBirthGroupMembers(uint key, float now, bool releaseUnprepared)
+        private void CommitBirthGroupMembers(uint key, float now, bool releaseUnprepared, ref int frameCommitted)
         {
+            if (!releaseUnprepared && !birthGroupLedger.GroupReceivedComplete(key)) return;
             scratchBirthGroupMemberIds.Clear();
             birthGroupLedger.CopyGroupMemberIds(key, scratchBirthGroupMemberIds);
-            int committed = 0;
             for (int i = 0; i < scratchBirthGroupMemberIds.Count; i++)
             {
                 uint id = scratchBirthGroupMemberIds[i];
                 NetworkProjectile state;
-                if (preparedProjectiles.TryGetValue(id, out state))
+                if (preparedProjectiles.TryGetValue(id, out state) && state != null && state.birthGroupKey == key)
                 {
-                    if (committed >= BirthGroupPolicy.CommitWindowPerFrame) continue;
-                    if (CommitPreparedGroupMember(state, now)) committed++;
+                    if (frameCommitted >= BirthGroupPolicy.CommitWindowPerFrame) continue;
+                    if (CommitPreparedGroupMember(state, now)) frameCommitted++;
                     continue;
                 }
-                if (releaseUnprepared && pendingProjectiles.TryGetValue(id, out state))
+                // 正常结束和超时结束都要清掉残留 pending 的组键，释放不占提交预算。
+                if (pendingProjectiles.TryGetValue(id, out state) && state != null && state.birthGroupKey == key)
+                {
                     ReleaseBirthGroupMember(state, false);
+                    continue;
+                }
+                // 账本标为 Prepared 但本地已无对应对象时按失败核销，避免 GroupPreparedOutstanding 卡正。
+                if (birthGroupLedger.IsMemberPrepared(key, id))
+                    birthGroupLedger.NotePrepareFailed(key, id, now);
             }
-            bool finish;
-            if (birthGroupLedger.GroupReceivedComplete(key)) finish = birthGroupLedger.GroupPreparedOutstanding(key) <= 0;
-            else finish = releaseUnprepared && birthGroupLedger.GroupPreparedOutstanding(key) <= 0;
-            if (finish) birthGroupLedger.NoteGroupFinished(key);
+            if (birthGroupLedger.GroupPreparedOutstanding(key) == 0) birthGroupLedger.NoteGroupFinished(key);
         }
 
 
@@ -3961,8 +3966,8 @@ namespace EtgMultiplayer
             if (removedProjectileIds.Contains(id))
             {
                 birthGroupCommitTombstoned++;
-                AbandonPreparedProjectile(state, true);
                 birthGroupLedger.NoteCommitTombstoned(state.birthGroupKey, id, now);
+                AbandonPreparedProjectile(state, true);
                 return false;
             }
             Projectile projectile = state.projectile;
