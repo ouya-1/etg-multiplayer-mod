@@ -797,12 +797,16 @@ namespace EtgMultiplayer
                 FramesRejected++;
                 return false;
             }
-            return IngestDecodedHeader(packet, ref header, null, now, out ownerSlot, out beamId, out committed);
+            bool forwardable;
+            return IngestDecodedHeader(packet, ref header, null, now, out ownerSlot, out beamId, out committed, out forwardable);
         }
 
         internal bool IngestDecodedHeader(byte[] packet, ref CompatBeamMeshHeader header,
-            CompatBeamVertex[] straightQuad, float now, out int ownerSlot, out uint beamId, out bool committed)
+            CompatBeamVertex[] straightQuad, float now, out int ownerSlot, out uint beamId, out bool committed,
+            out bool forwardable)
         {
+            // Valid but ignored packets are consumed, never relayed or counted as commits.
+            forwardable = false;
             committed = false;
             if (straightQuad == null && !CompatBeamMeshCodec.ValidateChunkVertices(packet, header.Count))
             {
@@ -889,7 +893,7 @@ namespace EtgMultiplayer
                     if (pSlot != null) ReleasePendingSlot(key, false);
                     if (sSlot != null) ReleasePendingSlot(key, true);
                     CommitDirectSingleChunk(key, existingActive, ref header, packet, straightQuad, count, now);
-                    committed = true;
+                    forwardable = committed = true;
                     return true;
                 }
 
@@ -958,7 +962,6 @@ namespace EtgMultiplayer
                 return false;
             }
 
-            stored.LastPacket = now;
             ulong chunkBit = 1UL << chunkIndex;
             if ((stored.ReceivedMask & chunkBit) != 0UL)
             {
@@ -973,9 +976,14 @@ namespace EtgMultiplayer
 
             CompatBeamMeshCodec.DecodeValidatedChunkVertices(packet, count, stored.Vertices, start);
 
+            stored.LastPacket = now;
             stored.ReceivedMask |= chunkBit;
             stored.ReceivedCount++;
-            if (stored.ReceivedCount != stored.TotalChunks) return true;
+            if (stored.ReceivedCount != stored.TotalChunks)
+            {
+                forwardable = true;
+                return true;
+            }
 
             if (inSuperseded)
             {
@@ -1032,7 +1040,7 @@ namespace EtgMultiplayer
                 target.RenderHandle = sink.Apply(target.RenderHandle, target.Frame);
             }
             FramesCommitted++;
-            committed = true;
+            forwardable = committed = true;
             return true;
         }
 

@@ -1,7 +1,8 @@
 #requires -Version 7.0
 param(
     [string]$SourceRoot = (Split-Path -Parent $PSScriptRoot),
-    [string]$BaselineCommit = ''
+    [string]$BaselineCommit = '',
+    [switch]$R2Stress
 )
 $ErrorActionPreference = 'Stop'
 $rootPath = (Resolve-Path -LiteralPath $SourceRoot).Path
@@ -10,9 +11,13 @@ Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 
 $isBaseline = -not [string]::IsNullOrEmpty($BaselineCommit)
-$out = Join-Path ([IO.Path]::GetTempPath()) ('etgm-beam-relay-' + [guid]::NewGuid().ToString('N'))
+$out = Join-Path $PSScriptRoot ('etgm-beam-relay-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $out
 $owner = (Get-Acl -LiteralPath $out).Owner
+$oldTemp = $env:TEMP
+$oldTmp = $env:TMP
+$env:TEMP = $env:TMP = $out
+try {
 
 function Get-SourceText([string]$file) {
     if (-not $isBaseline) {
@@ -61,7 +66,9 @@ if ($playerMeshes.Contains('playerMeshIndices')) { $meshMembers += 'playerMeshIn
 if ($usePacketSlice) { $meshMembers += 'IsCompletePlayerMeshSlice' }
 if (-not $isBaseline) {
     $meshMembers += @(
-        'genericBeamEncodeScratch','genericBeamReceiver','ResolveLocalBeamGunId','ResolveLocalBeamGunIdTracked',
+        'genericBeamEncodeScratch','straightQuad','genericBeamReceiver','ResolveLocalBeamGunId','ResolveLocalBeamGunIdTracked',
+        'StraightReflection','StraightCharge','IsEligibleStraightBeamModel',
+        'MaxLiveBeamChildren','liveBeamSprites','recycledBeamMeshes','ReconcileBeamSprites',
         'GenericBeamVisualHandle','UnityGenericBeamRenderSink','EnsureGenericBeamReceiver',
         'HandleGenericBeamMesh','TrackedLocalBeam','PlayerMeshHeaderLite','DirtyMeshToken',
         'BeamMaterialKey','GenericBeamAtlasEntry',
@@ -116,6 +123,11 @@ $members = @(
     Get-Members 'EtgMultiplayerPlayerMeshes.cs' $meshMembers
 )
 
+if ($R2Stress) {
+    if ($isBaseline) { throw 'The stress suite requires current sources' }
+    $members += & (Join-Path $PSScriptRoot 'test_r2_beams_mh_sync_stress.ps1') -EmitMembers
+}
+
 $wholeNames = @('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatDiscovery.cs','EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerCompatShadowGuns.cs')
 if ($usePacketSlice) { $wholeNames += 'EtgMultiplayerPacketSlice.cs' }
 if (-not $isBaseline) {
@@ -139,28 +151,37 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $out 'BeamRelayFixture.exe'
 $define = if ($isBaseline) { '/define:PR14_BASELINE' } else { '/define:PR14_CANDIDATE' }
 
+if ($R2Stress) { $define += ',R2_STRESS' }
 $survey = Get-Content -Raw -LiteralPath (Join-Path $rootPath 'docs/current/gun-sync-discovery-20261017/resource-verification.json') | ConvertFrom-Json
 $slots = ($survey.database.entries | Sort-Object index | ForEach-Object { if (!$_.class -or $_.class -eq 'null') {'-'} elseif ($_.class -eq 'Gun') {'G'} else {'I'} }) -join ''
 
 $modeLabel = if ($isBaseline) { "baseline=$BaselineCommit" } else { "candidate=$src" }
 "MODE=offline-csharp5 CLR; $modeLabel; output=$out"
 
-try {
     & $compiler /nologo /langversion:5 /codepage:65001 /nowarn:0649,0169,0414 /target:exe $define "/out:$exe" @wholeFiles $slice $consumableTypes $fixture
     if ($LASTEXITCODE -ne 0) { throw "Beam relay fixture compile failed (exit=$LASTEXITCODE)" }
     & $exe $slots
     $code = $LASTEXITCODE
     exit $code
 } finally {
+    $env:TEMP = $oldTemp
+    $env:TMP = $oldTmp
     $dir = Get-Item -LiteralPath $out
     for ($p = $dir; $null -ne $p; $p = $p.Parent) {
         if ($p.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse output ancestor; retaining run.' }
     }
-    if ((Get-Acl -LiteralPath $out).Owner -cne $owner -or @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($out + '\', [StringComparison]::OrdinalIgnoreCase) }).Count) {
-        throw 'Output owner or running consumer changed; retaining run.'
-    }
+    if ((Get-Acl -LiteralPath $out).Owner -cne $owner) { throw 'Output owner changed; retaining run.' }
     foreach ($f in @($wholeFiles) + @($slice, $exe)) {
-        if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f }
+        if ($f -and (Test-Path -LiteralPath $f)) {
+            $file = Get-Item -LiteralPath $f
+            if ($file.DirectoryName -ne $out -or $file.LinkType -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw 'Unexpected output path; retaining run.'
+            }
+            # Probe only the files from our synchronous run, never enumerate unrelated processes.
+            $handle = [IO.File]::Open($f, 'Open', 'Read', 'None')
+            $handle.Dispose()
+            [IO.File]::Delete($f)
+        }
     }
     [IO.Directory]::Delete($out)
 }

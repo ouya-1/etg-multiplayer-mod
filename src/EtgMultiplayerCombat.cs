@@ -160,6 +160,8 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(Gun), "DealSwordDamageToEnemy"),
                 prefix: new HarmonyMethod(typeof(SwordCombatOwnerPatch), "Prefix"),
                 finalizer: new HarmonyMethod(typeof(SwordCombatOwnerPatch), "Finalizer"));
+            DirectItemDamage.Install(harmony, typeof(HeroSwordItem));
+            DirectItemDamage.Install(harmony, typeof(KatanaItem));
             HarmonyMethod pinballFinalizer = new HarmonyMethod(typeof(PinballCombatOwnerPatch), "Finalizer");
             harmony.Patch(AccessTools.Method(typeof(BilliardsStickItem), "HandleHitEnemyHitEnemy"),
                 prefix: new HarmonyMethod(typeof(PinballCombatOwnerPatch), "BilliardsPrefix"), finalizer: pinballFinalizer);
@@ -195,6 +197,86 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(StickyGrenadeBuff), "DoEffect"), prefix: buffEnter, finalizer: delayedFinalizer);
             harmony.Patch(AccessTools.Method(typeof(StickyGrenadeBuff), "OnDestroy"), finalizer: buffForget);
             harmony.Patch(AccessTools.Method(typeof(Exploder), "HandleExplosion"), postfix: wrap);
+        }
+
+        // Only wrap actual ApplyDamage call sites, not an entire skill, its explosions or
+        // its coroutine lifetime. Native builds may move these calls to iterator callbacks.
+        private static class DirectItemDamage
+        {
+            private static readonly MethodInfo damage = AccessTools.Method(typeof(HealthHaver), "ApplyDamage",
+                new Type[] { typeof(float), typeof(Vector2), typeof(string), typeof(CoreDamageTypes),
+                    typeof(DamageCategory), typeof(bool), typeof(PixelCollider), typeof(bool) });
+
+            internal static void Install(Harmony harmony, Type item)
+            {
+                PatchCalls(harmony, item);
+                foreach (Type nested in item.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
+                    PatchCalls(harmony, nested);
+            }
+
+            private static void PatchCalls(Harmony harmony, Type type)
+            {
+                foreach (MethodInfo method in AccessTools.GetDeclaredMethods(type))
+                {
+                    if (method.IsAbstract || method.ContainsGenericParameters || method.GetMethodBody() == null) continue;
+                    foreach (CodeInstruction instruction in PatchProcessor.GetOriginalInstructions(method))
+                    {
+                        if (!instruction.Calls(damage)) continue;
+                        harmony.Patch(method, transpiler: new HarmonyMethod(typeof(DirectItemDamage), "Transpiler"));
+                        break;
+                    }
+                }
+            }
+
+            internal static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> original,
+                MethodBase __originalMethod)
+            {
+                // Prefer a native user argument. Otherwise use this exact item or its captured
+                // owner, never the current player as a default for an unknown callback.
+                int index = -1;
+                foreach (ParameterInfo parameter in __originalMethod.GetParameters())
+                    if (parameter.ParameterType == typeof(PlayerController))
+                    {
+                        index = parameter.Position + (__originalMethod.IsStatic ? 0 : 1);
+                        break;
+                    }
+                FieldInfo captured = null;
+                if (index < 0 && !__originalMethod.IsStatic)
+                {
+                    Type type = __originalMethod.DeclaringType;
+                    if (typeof(PlayerItem).IsAssignableFrom(type)) index = 0;
+                    else
+                    {
+                        foreach (FieldInfo field in type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+                        {
+                            if (field.FieldType == typeof(PlayerController)) { captured = field; break; }
+                            if (field.FieldType == typeof(HeroSwordItem) || field.FieldType == typeof(KatanaItem)) captured = field;
+                        }
+                        if (captured != null) index = 0;
+                    }
+                }
+                foreach (CodeInstruction instruction in original)
+                {
+                    if (index < 0 || !instruction.Calls(damage)) { yield return instruction; continue; }
+                    CodeInstruction load = new CodeInstruction(OpCodes.Ldarg, (short)index);
+                    load.labels.AddRange(instruction.labels);
+                    load.blocks.AddRange(instruction.blocks);
+                    yield return load;
+                    if (captured != null) yield return new CodeInstruction(OpCodes.Ldfld, captured);
+                    yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(DirectItemDamage), "Apply"));
+                }
+            }
+
+            internal static void Apply(HealthHaver health, float amount, Vector2 direction, string source,
+                CoreDamageTypes types, DamageCategory category, bool ignoreFrames, PixelCollider collider,
+                bool ignoreCaps, object sourceOwner)
+            {
+                PlayerItem item = sourceOwner as PlayerItem;
+                PlayerController owner = item != null ? item.LastOwner : sourceOwner as PlayerController;
+                NativeCombatOwner previous = EnterNativeCombatOwner(owner, true);
+                try { health.ApplyDamage(amount, direction, source, types, category, ignoreFrames, collider, ignoreCaps); }
+                finally { nativeCombatOwner = previous; }
+            }
         }
 
         private static class SwordCombatOwnerPatch
