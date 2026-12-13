@@ -254,45 +254,71 @@ namespace EtgMultiplayer
             return false;
         }
 
+        // 主线程暂存，只借用组件到本次查找结束。比对时必须同时保留实例与模板的顺序。
+        private readonly List<OrbitalSynergyProcessor> companionLiveProcessors = new List<OrbitalSynergyProcessor>();
+        private readonly List<OrbitalSynergyProcessor> companionTemplateProcessors = new List<OrbitalSynergyProcessor>();
+        private readonly Dictionary<int, string> companionProcessorVariants = new Dictionary<int, string>();
+
+        private string CompanionProcessorVariant(int index)
+        {
+            string label;
+            if (!companionProcessorVariants.TryGetValue(index, out label))
+            {
+                label = CompanionVariantProcessorPrefix + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                companionProcessorVariants.Add(index, label);
+            }
+            return label;
+        }
+
         // 命中的是**哪一个** `OrbitalSynergyProcessor`：同一件物品可以挂多个、各带不同 `OrbitalPrefab`
         // （`decompiled/OrbitalSynergyProcessor.cs:11`）。只回物品 id 的话接收端只能"挑第一个非空的"
         // 来还原 —— 多 processor 时那一具真实可见的环绕体会被重建成**另一个预制体**，也就是把
-        // 错误实例同步了出去。索引取自 `GetComponents<OrbitalSynergyProcessor>()` 的顺序，与接收端
+        // 错误实例同步了出去。索引取自 `GetComponents(list)` 的顺序，与接收端
         // 读数据库模板时的顺序同源（持有端实例是模板的克隆，组件顺序随预制体）⇒ 两端指同一个槽。
-        private static bool TryResolveProcessorOwner(PickupObject owner, GameObject go, out int itemId,
+        private bool TryResolveProcessorOwner(PickupObject owner, GameObject go, out int itemId,
             out string variant)
         {
             itemId = 0;
             variant = "";
             if (owner == null || owner.PickupObjectId <= 0 || companionOrbitalProcessorField == null) return false;
-            OrbitalSynergyProcessor[] processors = owner.GetComponents<OrbitalSynergyProcessor>();
-            if (processors == null) return false;
-            for (int i = 0; i < processors.Length; i++)
+            List<OrbitalSynergyProcessor> processors = companionLiveProcessors;
+            try
             {
-                OrbitalSynergyProcessor processor = processors[i];
-                if (processor == null) continue;
-                if (companionOrbitalProcessorField.GetValue(processor) as GameObject != go) continue;
-                // 命中槽自己必须有 `OrbitalPrefab`：原生 `CreateOrbital` 在它为 null 时改走
-                // `OrbitalFollowerPrefab`（`decompiled/OrbitalSynergyProcessor.cs:39-48`），
-                // 那条链产出的是 `PlayerOrbitalFollower`，不进 `player.orbitals`。真在这里
-                // 命中一个没有 `OrbitalPrefab` 的槽，说明命中的不是同一个对象 —— 拒绝，不猜。
-                if (processor.OrbitalPrefab == null) return false;
-                int id = owner.PickupObjectId;
-                // 先把 id 落进 `out`：调用方靠它区分"认不出创建者"（itemId == 0）与"认得出、
-                // 但身份不可上线"（itemId != 0）。两种拒绝的排查方向完全不同，不能混成一个数。
-                itemId = id;
-                // 同源证明：**持有端实例**的 processor 槽必须与**数据库模板**逐槽一致。
-                // 本函数给出的索引是**实例**上的顺序位，接收端却是拿模板去数的；运行时增删、
-                // 重排、换 prefab 会让两端的"第 i 个"指向不同创建点，那时这个索引是个**假身份**。
-                // 证明不了就拒绝上线，不画错。
-                if (!CompanionProcessorSlotsMatch(processors, id)) return false;
-                string extended = CompanionVariantProcessorPrefix + i;
-                if (extended.Length > CompanionsWire.OrbitalVariantMax) return false;
-                if (!CompanionDecideVariant(processor.OrbitalPrefab.gameObject,
-                        CompanionLegacyTemplatePrefab(id, CompanionKindOrbital), extended, out variant)) return false;
-                return true;
+                owner.GetComponents(processors);
+                for (int i = 0; i < processors.Count; i++)
+                {
+                    OrbitalSynergyProcessor processor = processors[i];
+                    if (processor == null) continue;
+                    if (companionOrbitalProcessorField.GetValue(processor) as GameObject != go) continue;
+                    // 命中槽自己必须有 `OrbitalPrefab`：原生 `CreateOrbital` 在它为 null 时改走
+                    // `OrbitalFollowerPrefab`（`decompiled/OrbitalSynergyProcessor.cs:39-48`），
+                    // 那条链产出的是 `PlayerOrbitalFollower`，不进 `player.orbitals`。真在这里
+                    // 命中一个没有 `OrbitalPrefab` 的槽，说明命中的不是同一个对象 —— 拒绝，不猜。
+                    if (processor.OrbitalPrefab == null) return false;
+                    int id = owner.PickupObjectId;
+                    // 先把 id 落进 `out`：调用方靠它区分"认不出创建者"（itemId == 0）与"认得出、
+                    // 但身份不可上线"（itemId != 0）。两种拒绝的排查方向完全不同，不能混成一个数。
+                    itemId = id;
+                    // 同源证明：**持有端实例**的 processor 槽必须与**数据库模板**逐槽一致。
+                    // 本函数给出的索引是**实例**上的顺序位，接收端却是拿模板去数的；运行时增删、
+                    // 重排、换 prefab 会让两端的"第 i 个"指向不同创建点，那时这个索引是个**假身份**。
+                    // 证明不了就拒绝上线，不画错。
+                    PickupObject template = CompanionOrbitalTemplate(id);
+                    if (template == null) return false;
+                    template.GetComponents(companionTemplateProcessors);
+                    if (!CompanionProcessorSlotsMatch(processors, companionTemplateProcessors)) return false;
+                    string extended = CompanionProcessorVariant(i);
+                    if (extended.Length > CompanionsWire.OrbitalVariantMax) return false;
+                    GameObject legacy = CompanionLegacyTemplatePrefab(template, CompanionKindOrbital, companionTemplateProcessors);
+                    return CompanionDecideVariant(processor.OrbitalPrefab.gameObject, legacy, extended, out variant);
+                }
+                return false;
             }
-            return false;
+            finally
+            {
+                processors.Clear();
+                companionTemplateProcessors.Clear();
+            }
         }
 
         // ── 身份能否上线：**唯一一处**打包决策 ────────────────────────────
@@ -319,30 +345,37 @@ namespace EtgMultiplayer
             return true;
         }
 
-        // 接收端在**旧 4 字节定义**（variant == ""）下走的那条路，在本机的数据库模板上复算一遍。
-        // 必须与 `TryResolveCompanionPrefab` 的 `variant.Length == 0` 分支逐字对应：
-        // 模板是 `PlayerOrbitalItem` 就用它自己的预制体，否则取**第一个非空** `OrbitalPrefab`
-        // （`CompanionProcessorPrefab(itemId, -1)`）。发送端复算不出同一具，就没有资格只发物品 id。
-        private static GameObject CompanionLegacyTemplatePrefab(int itemId, byte kind)
+        private static PickupObject CompanionOrbitalTemplate(int itemId)
         {
             if (itemId <= 0) return null;
-            PlayerOrbitalItem item = null;
-            try { item = PickupObjectDatabase.GetById(itemId) as PlayerOrbitalItem; } catch (Exception) { }
+            try { return PickupObjectDatabase.GetById(itemId) as PickupObject; }
+            catch (Exception) { return null; }
+        }
+
+        private GameObject CompanionLegacyTemplatePrefab(int itemId, byte kind)
+        {
+            return CompanionLegacyTemplatePrefab(CompanionOrbitalTemplate(itemId), kind, null);
+        }
+
+        // 旧格式：物品本体优先，即使本体没有预制体也不回落。否则按模板顺序取第一个非空槽。
+        // 持有端已逐槽验证时，直接用刚才的模板列表，避免重复查库/读组件。
+        private GameObject CompanionLegacyTemplatePrefab(PickupObject template, byte kind,
+            List<OrbitalSynergyProcessor> verifiedSlots)
+        {
+            PlayerOrbitalItem item = template as PlayerOrbitalItem;
             if (item != null) return CompanionItemPrefab(item, kind);
-            return CompanionProcessorPrefab(itemId, -1);
+            if (verifiedSlots != null) return CompanionProcessorSlotPrefab(verifiedSlots, -1);
+            return CompanionProcessorPrefab(template, -1);
         }
 
         // 持有端实例与数据库模板的 processor 槽**同源证明**：数量一致，且逐槽两个 prefab
         // 引用都相等。克隆自同一预制体时这些引用指向同一批资源对象；运行时增删/重排/换
         // prefab 会让它不成立 —— 那时索引不构成精确身份，必须拒绝而不是画错。
-        private static bool CompanionProcessorSlotsMatch(OrbitalSynergyProcessor[] instanceProcessors, int itemId)
+        private static bool CompanionProcessorSlotsMatch(List<OrbitalSynergyProcessor> instanceProcessors,
+            List<OrbitalSynergyProcessor> templateProcessors)
         {
-            PickupObject template = null;
-            try { template = PickupObjectDatabase.GetById(itemId) as PickupObject; } catch (Exception) { }
-            if (template == null) return false;
-            OrbitalSynergyProcessor[] templateProcessors = template.GetComponents<OrbitalSynergyProcessor>();
-            if (templateProcessors == null || templateProcessors.Length != instanceProcessors.Length) return false;
-            for (int i = 0; i < instanceProcessors.Length; i++)
+            if (templateProcessors.Count != instanceProcessors.Count) return false;
+            for (int i = 0; i < instanceProcessors.Count; i++)
             {
                 OrbitalSynergyProcessor a = instanceProcessors[i];
                 OrbitalSynergyProcessor b = templateProcessors[i];
@@ -2121,20 +2154,15 @@ namespace EtgMultiplayer
                     LogCompanionVariantRejected(identity);
                     return false;
                 }
-                PlayerOrbitalItem item = null;
-                if (variant.Length == 0 || itemOwned)
-                {
-                    try { item = PickupObjectDatabase.GetById(itemId) as PlayerOrbitalItem; } catch (Exception) { }
-                }
                 if (itemOwned)
                     // 语义是"本体"，就只有本体；物品不是 `PlayerOrbitalItem` ⇒ 无预制体。
                     // 这里**不回落**到 processor：那件物品同时挂着 processor 时正好就是错的那种。
-                    prefab = CompanionItemPrefab(item, kind);
+                    prefab = CompanionItemPrefab(CompanionOrbitalTemplate(itemId) as PlayerOrbitalItem, kind);
                 else if (variant.Length == 0)
-                    prefab = item != null ? CompanionItemPrefab(item, kind) : CompanionProcessorPrefab(itemId, -1);
+                    prefab = CompanionLegacyTemplatePrefab(itemId, kind);
                 else
                     // 精确槽位：只认持有端实际命中的那一个 `OrbitalSynergyProcessor`。
-                    prefab = CompanionProcessorPrefab(itemId, processorIndex);
+                    prefab = CompanionProcessorPrefab(CompanionOrbitalTemplate(itemId), processorIndex);
             }
             if (prefab == null)
             {
@@ -2160,25 +2188,31 @@ namespace EtgMultiplayer
                 + " (refused instead of silently picking another prefab)");
         }
 
-        private static GameObject CompanionProcessorPrefab(int itemId, int index)
+        private GameObject CompanionProcessorPrefab(PickupObject owner, int index)
         {
-            PickupObject owner = null;
-            try { owner = PickupObjectDatabase.GetById(itemId) as PickupObject; } catch (Exception) { }
             if (owner == null) return null;
-            OrbitalSynergyProcessor[] processors = owner.GetComponents<OrbitalSynergyProcessor>();
-            if (processors == null) return null;
+            try
+            {
+                owner.GetComponents(companionTemplateProcessors);
+                return CompanionProcessorSlotPrefab(companionTemplateProcessors, index);
+            }
+            finally { companionTemplateProcessors.Clear(); }
+        }
+
+        private static GameObject CompanionProcessorSlotPrefab(List<OrbitalSynergyProcessor> processors, int index)
+        {
             if (index >= 0)
             {
                 // 精确槽位：**只认这一个** processor。槽位不存在、或它没有 `OrbitalPrefab`
                 // （原生 `CreateOrbital` 那种情况会走 `OrbitalFollowerPrefab`，产出的不是
                 // `PlayerOrbital`，根本不会出现在持有端的 `orbitals` 里）⇒ 不还原。
                 // 这里绝不能回落到"挑一个非空的"：那会把创建点换成另一具可见对象。
-                if (index >= processors.Length) return null;
+                if (index >= processors.Count) return null;
                 OrbitalSynergyProcessor exact = processors[index];
                 return exact != null && exact.OrbitalPrefab != null ? exact.OrbitalPrefab.gameObject : null;
             }
             // index < 0 = 旧语义回退（对端是旧发送端，只带了物品 id）。
-            for (int i = 0; i < processors.Length; i++)
+            for (int i = 0; i < processors.Count; i++)
                 if (processors[i] != null && processors[i].OrbitalPrefab != null)
                     return processors[i].OrbitalPrefab.gameObject;
             return null;
@@ -2433,6 +2467,9 @@ namespace EtgMultiplayer
         {
             ClearCompanionPetting();
             companionCursors.Clear();
+            companionLiveProcessors.Clear();
+            companionTemplateProcessors.Clear();
+            companionProcessorVariants.Clear();
             companionPrefabs.Clear();
             companionPrefabMissing.Clear();
             if (companionProxies.Count == 0) return;
