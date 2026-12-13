@@ -401,6 +401,17 @@
 
 协议同步 9/9、`test_state_hot_paths.ps1` 全通过、全量编译 0 错、Harmony 契约 381 组 0 错。`dots/dot` 独立复核 R2/R3/R4/R5/R6 PASS，R1 初审补齐变换字段比较后已核实 `AudioSequence` 即唯一单调源 ID。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
 
+### 弹幕优化三案第 2 波：发包归因、同伴静止降频与衍生热路径清扫（#2355）
+
+基线 `991b2503`，C398/wire255 不变。并发落地 5 组非协议项与首批衍生分配清扫（G1 `enemyStates` 反向索引因 `EtgMultiplayerEnemyTransmogrify.cs:253,299` 原地改写 `actor`/名册，移入敌人登记解耦波次统一处理）：
+- G2（`01 §3.1` 发包归因）：`EtgMultiplayerProjectiles.cs` 与 `EtgMultiplayerPlayerShots.cs` 新增零分配发包原因计数（`sprite/velocity/drift/other/keepalive`）；`tests/test_plan_w2_g2_projectile_send_reasons.ps1` 49,152 对用例通过，50 万次额外分配 `0 B`。
+- G3（`02 §2.3` 同伴静止降频）：`EtgMultiplayerCompanions.cs` 完整比对所有可发布同伴字段（含动画/可见性/悬浮枪姿态/定义字节/楼层/绑定）并防 NaN 与容量越界，静止稳态降频至 `0.35s`（远短于 `1.6s` 超时）；`tests/test_plan_w2_g3_companion_stationary_throttle.ps1` 39/39（4s 发送 `33→12`，最大间隔 `0.360s`，万次比对 `0 B`）及 `tests/test_companion_idle.ps1` 30/30 全通过。
+- G4（衍生清扫 A）：`EtgMultiplayerTreadnaughtPresentation.cs` 直接填充粒子数组；`tests/test_plan_w2_g4_hot_alloc_a.ps1` 13/13，十万包（8 粒子）`34,400,000→12,000,000 B`（省 `224 B/包`）。
+- G5（衍生清扫 B）：`EtgMultiplayerEnvironment.cs` 与 `EtgMultiplayerStatueTrail.cs` 复用暂存集合并直建节点数组；`tests/test_plan_w2_g5_hot_alloc_b.ps1` 5/5，万帧 `13,040,000→880,000 B`（-93.3%）。
+- G6（衍生清扫 C）：`EtgMultiplayerProjectileReflection{Delivery,Messages,TransportWire}.cs` 消除 7 处冗余 `ToArray()` 与私有编码拷贝；`tests/test_plan_w2_g6_hot_alloc_c.ps1` 10/10，每 10 次编码 `9,848→5,944 B`（-39.6%）。
+
+协议同步 9/9、全量编译 0 错、Harmony 契约 381 组 0 错。`dots/dot` 独立复核 R2/R4/R5/R6 PASS，R3 检出的楼层/NaN/容量三项已全部补齐并重验通过。未部署、未实机、未用 WINDOW，N/T 不适用。帧时和 GC 归因未验，#377 当前进度：已勾 0/15（本轮 +0）。
+
 ### 不宜直接实施的部分
 
 - **01 §2、02 §一，纯视觉光束。** 伤害权威不等于场景交互已同步。`ShadowPlayer.cs:1907` 驱动移动回调，原版 `Gun.cs:3667` 进入光束更新；`BasicBeamController.cs:1632` 的 `OnBeamCollision` 能唤醒墙拟态（`WallMimicController.cs:224,239`），`MasteryHiddenFloor.cs:5098` 只补玩家接近。迁移前要验证远程照射由谁触发。除矩形外，骨骼束 `PhysicsEngine.cs:2053,2078,2095` 精查传空 predicate，仍传忽略列表。还应分开统计影子与本机开火：真客机 `Environment.cs:2667,5001` 会拦截破坏并申请新事务，不能连首次合法请求一起过滤。

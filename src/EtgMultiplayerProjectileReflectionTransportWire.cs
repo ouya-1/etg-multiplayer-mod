@@ -43,7 +43,8 @@ namespace EtgMultiplayer
         {
             if (slot == 0 || slot >= 4 || !Generation(generation) || challenge == Guid.Empty
                 || clientBinding == 0 || hostBinding == 0) return null;
-            using (MemoryStream stream = new MemoryStream(HelloSize))
+            byte[] encoded = new byte[HelloSize];
+            using (MemoryStream stream = new MemoryStream(encoded))
             using (BinaryWriter writer = new BinaryWriter(stream))
             {
                 Header(writer, Hello, slot);
@@ -51,7 +52,7 @@ namespace EtgMultiplayer
                 writer.Write(challenge.ToByteArray());
                 writer.Write(clientBinding);
                 writer.Write(hostBinding);
-                return stream.ToArray();
+                return encoded;
             }
         }
 
@@ -60,7 +61,8 @@ namespace EtgMultiplayer
         {
             if ((kind != Offer && kind != Accept) || !Generation(clientGeneration)
                 || !Generation(hostGeneration) || challenge == Guid.Empty || !AuthorityRoute(route)) return null;
-            using (MemoryStream stream = new MemoryStream(OfferSize))
+            byte[] encoded = new byte[OfferSize];
+            using (MemoryStream stream = new MemoryStream(encoded))
             using (BinaryWriter writer = new BinaryWriter(stream))
             {
                 Header(writer, kind, kind == Offer ? (byte)0 : route.Remote.Slot);
@@ -74,7 +76,7 @@ namespace EtgMultiplayer
                 writer.Write(route.Stream.ToByteArray());
                 ProjectileReflectionDeliveryWire.WriteParticipant(writer, route.Local);
                 ProjectileReflectionDeliveryWire.WriteParticipant(writer, route.Remote);
-                return stream.ToArray();
+                return encoded;
             }
         }
 
@@ -85,12 +87,13 @@ namespace EtgMultiplayer
             uint hash;
             if (packet == null || !ProjectileReflectionDeliveryWire.TryReadHeader(packet, 0, packet.Length,
                 out route, out sequence, out hash)) return null;
-            using (MemoryStream stream = new MemoryStream(HeaderSize + packet.Length))
+            byte[] encoded = new byte[HeaderSize + packet.Length];
+            using (MemoryStream stream = new MemoryStream(encoded))
             using (BinaryWriter writer = new BinaryWriter(stream))
             {
                 Header(writer, Delivery, route.Local.Slot);
                 writer.Write(packet);
-                return stream.ToArray();
+                return encoded;
             }
         }
 
