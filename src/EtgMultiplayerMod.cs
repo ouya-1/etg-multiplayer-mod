@@ -7895,7 +7895,7 @@ namespace EtgMultiplayer
         // ---------- transport ----------
 
         // Per-frame budget for the receive pump.  Datagrams keep queueing in
-        // the 256KB OS buffer while this budget is exhausted; the next frame
+        // the 4 MiB UDP receive buffer while this budget is exhausted; the next frame
         // continues where this one stopped.  Without the cap, a combat burst
         // (hundreds of datagrams per second) would monopolize the main
         // thread - measured as 97% of frame time on a real session's host.
@@ -7912,6 +7912,20 @@ namespace EtgMultiplayer
         // weak-network run measured 4.25ms, at 3.5ms a busy-machine gameplay run
         // measured 4.50ms, so the cap now leaves a full millisecond.
         private const float ReceiveHardSeconds = 0.003f;
+
+        // #2363: at 13 fps a fixed 3 ms pump gets only 39 ms per second.
+        // After a saturated pump, let a slow UDP client spend at most 15% of
+        // the last frame (9 ms ceiling) catching up. Never bank time across
+        // frames or extend the deadline mid-pump. Keep the 1 ms control tail.
+        // Do not discard state by opcode: batches may cover disjoint entities
+        // and even projectile snapshots can include births and group seals.
+        private bool udpClientReceiveLimited;
+        private static double UdpCatchUpSeconds(float frameSeconds)
+        {
+            if (!(frameSeconds > 0.020f)) return 0.0;
+            return Math.Min(0.009, frameSeconds * 0.15) - ReceiveHardSeconds;
+        }
+
         // Bounded backlog for deferred bulk work.  When it is full we stop
         // reading and let the OS socket buffer hold the rest, instead of
         // growing our own queue without limit.
@@ -7978,6 +7992,7 @@ namespace EtgMultiplayer
             while (deferredDatagrams.Count != 0) deferredDatagrams.Dequeue().Packet.Release();
             deferredQueueBytes = 0;
             receivePreferDeferred = false;
+            udpClientReceiveLimited = false;
         }
 
         // R05（细则 §6.2）：换绑/摘连接时把**属于旧对端**的暂存包一起丢掉。否则重连之后旧连接
@@ -8203,8 +8218,12 @@ namespace EtgMultiplayer
             ILanDrainReceive lanDrainOwner = null;
             bool lanDrained = false;
             double start = ProfileSeconds(pumpStartTicks);
-            double softDeadline = start + ReceiveSoftSeconds;
-            double hardDeadline = start + ReceiveHardSeconds;
+            bool udpClient = activeTransportKind == TransportKind.Udp && IsClient;
+            double catchUp = udpClient && udpClientReceiveLimited
+                ? UdpCatchUpSeconds(Time.unscaledDeltaTime) : 0.0;
+            udpClientReceiveLimited = false;
+            double softDeadline = start + ReceiveSoftSeconds + catchUp;
+            double hardDeadline = start + ReceiveHardSeconds + catchUp;
             ReceivedPacket received = null;
             try
             {
@@ -8503,6 +8522,10 @@ namespace EtgMultiplayer
                     }
                     processed++;
                 }
+                // Empty disarms catch-up. A time/count stop without reaching
+                // Empty arms only the next pump; PendingBytes stays diagnostic.
+                udpClientReceiveLimited = udpClient && activeTransport == udpTransport
+                    && !nativeUnavailable && processed > 0;
             }
             catch (SocketException) { }
             catch (ObjectDisposedException) { }
