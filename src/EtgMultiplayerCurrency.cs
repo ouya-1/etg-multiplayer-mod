@@ -3670,9 +3670,7 @@ namespace EtgMultiplayer
             // The baseline is asked for until it is installed: a grant that
             // arrives before it is held, and holding forever would be a silent
             // stall.
-            if (IsClient && !incomeBaselineInstalled && mySlot > 0
-                && now >= coinBaselineRequestAt)
-                RequestIncomeBaseline("retry");
+            TickCoinBaselineRecovery(now);
 
             if (hosting && hostDeferredPersonalCurrency > 0)
             {
@@ -4105,7 +4103,12 @@ namespace EtgMultiplayer
                 foreach (CoinFlight flight in coinFlights) RetireCoinView(flight.coin);
                 coinFlights.Clear();
             }
-            else WorldCoinReset();
+            else
+            {
+                WorldCoinReset();
+                pendingCoinSnapshot = null;
+                coinBaselineRequestAt = 0f;
+            }
             coinRemoveResends.Clear();
             coinBaselineDeliveries.Clear();
             clientClaims.Clear();

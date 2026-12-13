@@ -119,6 +119,50 @@ namespace EtgMultiplayer
             }
         }
 
+        // One bounded receive window. A completed receiver will ignore replays of
+        // its sequence, so keep the verified bytes until the native wallet exists.
+        private sealed class PendingCoinSnapshot
+        {
+            internal CoinBaselineWire.Receiver receiver;
+            internal Guid wire, branch;
+            internal uint epoch, binding;
+            internal int floor;
+            internal ulong sequence;
+            internal bool[] seenChunks;
+            internal float retryAt;
+            internal byte[] payload;
+        }
+
+        private PendingCoinSnapshot pendingCoinSnapshot;
+
+        private bool CurrentCoinSnapshot(PendingCoinSnapshot pending)
+        {
+            return pending != null && pending.receiver == coinBaselineReceiver
+                && pending.wire == wireSessionId && pending.epoch == sessionEpoch
+                && pending.binding == localOriginBinding && pending.floor == myFloor
+                && pending.branch == IncomeBranch();
+        }
+
+        private void TickCoinBaselineRecovery(float now)
+        {
+            if (!IsClient || !sessionStarted || mySlot <= 0) return;
+            if (!CurrentCoinSnapshot(pendingCoinSnapshot)) pendingCoinSnapshot = null;
+            if (pendingCoinSnapshot != null)
+            {
+                if (pendingCoinSnapshot.payload != null)
+                {
+                    if (IncomeApplicationReady(true)) ApplyPendingCoinSnapshot();
+                    return;
+                }
+                // Detect a stalled transfer even if an earlier snapshot was
+                // installed. RequestIncomeBaseline separately throttles retries.
+                if (now >= pendingCoinSnapshot.retryAt) RequestIncomeBaseline("coin-snapshot-incomplete");
+                return;
+            }
+            if (!incomeBaselineInstalled && now >= coinBaselineRequestAt)
+                RequestIncomeBaseline("retry");
+        }
+
         private void HandleCoinBaselineChunk(byte[] packet)
         {
             if (!IsClient || !sessionStarted) return;
@@ -126,11 +170,39 @@ namespace EtgMultiplayer
             CoinBaselineWire.Result result = coinBaselineReceiver.Accept(packet, wireSessionId, sessionEpoch,
                 myFloor, out payload);
             if (result == CoinBaselineWire.Result.Ignored) return;
-            if (result == CoinBaselineWire.Result.Pending)
+            // Run-scoped transport can deliver another floor during a transition.
+            // It must neither cancel nor supersede this floor's receive window.
+            if (result == CoinBaselineWire.Result.Rejected
+                && CoinBaselineWire.Validate(packet) && BitConverter.ToInt32(packet, 24) != myFloor) return;
+            if (result == CoinBaselineWire.Result.Pending || result == CoinBaselineWire.Result.Complete)
             {
-                coinBaselineRequestAt = UnityEngine.Time.unscaledTime + CoinBaselineRequestSeconds;
-                return;
+                ulong sequence = BitConverter.ToUInt64(packet, 8);
+                if (!CurrentCoinSnapshot(pendingCoinSnapshot) || pendingCoinSnapshot.sequence != sequence)
+                    pendingCoinSnapshot = new PendingCoinSnapshot {
+                        receiver = coinBaselineReceiver, wire = wireSessionId, epoch = sessionEpoch,
+                        floor = myFloor, binding = localOriginBinding, branch = IncomeBranch(),
+                        sequence = sequence
+                    };
+                if (result == CoinBaselineWire.Result.Pending)
+                {
+                    // Accept validates size and offset but also returns Pending
+                    // for duplicates. Count each index once, in any order.
+                    if (pendingCoinSnapshot.seenChunks == null)
+                        pendingCoinSnapshot.seenChunks = new bool[(BitConverter.ToInt32(packet, 16)
+                            + CoinBaselineWire.Chunk - 1) / CoinBaselineWire.Chunk];
+                    int index = BitConverter.ToInt32(packet, 20) / CoinBaselineWire.Chunk;
+                    if (!pendingCoinSnapshot.seenChunks[index])
+                    {
+                        pendingCoinSnapshot.seenChunks[index] = true;
+                        float nextRetry = UnityEngine.Time.unscaledTime + CoinBaselineRequestSeconds;
+                        pendingCoinSnapshot.retryAt = nextRetry;
+                        if (nextRetry > coinBaselineRequestAt) coinBaselineRequestAt = nextRetry;
+                    }
+                    return;
+                }
+                pendingCoinSnapshot.payload = payload;
             }
+            else pendingCoinSnapshot = null;
             incomeBaselineInstalled = false;
             liveCoinsInstalled = false;
             if (recoveryReadiness.GameplayAllowed) recoveryReadiness.CancelInstall("coin-snapshot-pending");
@@ -139,6 +211,15 @@ namespace EtgMultiplayer
                 RequestIncomeBaseline("coin-snapshot-incomplete");
                 return;
             }
+            if (IncomeApplicationReady(true)) ApplyPendingCoinSnapshot();
+        }
+
+        private void ApplyPendingCoinSnapshot()
+        {
+            byte[] payload = pendingCoinSnapshot.payload;
+            pendingCoinSnapshot = null;
+            // Recheck namespace, branch, watermark and terminal evidence at
+            // install time; the transfer frontier is not a coin generation.
             coinSnapshotApplying = true;
             coinSnapshotRevisionBoundary = coinBaselineReceiver.Frontier;
             try { HandleCoinBaseline(payload); }
