@@ -151,6 +151,7 @@ namespace EtgMultiplayer
             Environment.GetEnvironmentVariable("ETGM_BIRTH_GROUP_DIAG") == "1";
         private const int BirthGroupTraceCapacity = 4096;
         private readonly BirthBatchPlan birthBatchPlan = new BirthBatchPlan();
+        private readonly BirthBatchMember[] birthSlots = new BirthBatchMember[BirthGroupPolicy.MaxGroupMembers];
         private readonly List<BirthBatchMember> birthBatchMembers = new List<BirthBatchMember>();
         private readonly List<BirthBatchMember> scratchBirthBatchMembers = new List<BirthBatchMember>();
         private readonly Dictionary<uint, NetworkProjectile> preparedProjectiles = new Dictionary<uint, NetworkProjectile>();
@@ -184,13 +185,14 @@ namespace EtgMultiplayer
         private double birthGroupCommitEnableTotalMs, birthGroupCommitEnableMaxMs;
         private long birthGroupCommitFrames;
 
+        // WD-G2：槽位跨批/跨楼层复用，只保留值和快照字节，不持有 Projectile 或 NetworkProjectile 引用。
         private sealed class BirthBatchMember
         {
             public uint id;
             public int ordinal;
             public int captureFrame;
             public uint captureMillis;
-            public byte[] record;
+            public readonly byte[] record = new byte[ProjectileRecordSize];
         }
 
         // F4/P2：只记录"本端为准备期隐藏而关掉的项"的 was-enabled 值；与
@@ -3820,12 +3822,13 @@ namespace EtgMultiplayer
                 FlushBirthGroupBatch(false);
             }
             if (!birthBatchPlan.TryAdd(state.id, captureMillis, true)) return;
-            BirthBatchMember member = new BirthBatchMember();
+            int ordinal = birthBatchMembers.Count;
+            BirthBatchMember member = birthSlots[ordinal];
+            if (member == null) birthSlots[ordinal] = member = new BirthBatchMember();
             member.id = state.id;
-            member.ordinal = birthBatchMembers.Count;
+            member.ordinal = ordinal;
             member.captureFrame = Time.frameCount;
             member.captureMillis = captureMillis;
-            member.record = new byte[ProjectileRecordSize];
             WriteProjectileRecord(member.record, 0, state);
             birthBatchMembers.Add(member);
             state.birthBatchPending = true;
