@@ -372,6 +372,7 @@ namespace EtgMultiplayer
         private float damageCreditLedgerTotal;
         private long damageCreditLedgerEvents;
         private float damageCreditSentTotal;
+        private int damageCreditDirtySlots;
         private float damageCreditNextSendAt;
         private uint damageCreditSequence, damageCreditAppliedSequence;
         // These cuts follow ClearActiveItemState's world, never a transient peer binding.
@@ -3912,7 +3913,8 @@ namespace EtgMultiplayer
         private void TickDamageCreditLedger()
         {
             if (!hosting) return;
-            if (damageCreditLedgerTotal <= damageCreditSentTotal) return;
+            bool advanced = damageCreditLedgerTotal > damageCreditSentTotal;
+            if ((!advanced && damageCreditDirtySlots == 0) || !TransportReady) return;
             // Hold the cumulative flush, not an untargeted packet for later broadcast.
             if (gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3) return;
             float now = Time.unscaledTime;
@@ -3941,21 +3943,31 @@ namespace EtgMultiplayer
                 sequence = damageCreditSequence, events = damageCreditLedgerEvents, total = damageCreditLedgerTotal, delta = delta };
             if (damageCreditJoinWorld != activeItemAnswerGeneration)
                 BroadcastWorldPacket(packet);
-            else if (TransportReady)
+            else
             {
+                // A reserved seat can temporarily have no transport at all. A newer
+                // cumulative total supersedes (rather than queues behind) its retry.
+                if (advanced)
+                    for (int slot = 1; slot <= MaxPeers; slot++)
+                        if (ParticipantForSlot(slot) != Guid.Empty) damageCreditDirtySlots |= 1 << slot;
                 foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
                 {
                     Peer peer = pair.Value;
-                    if (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout) continue;
+                    int slot = peer.assignedSlot;
+                    if (slot <= 0 || slot > MaxPeers) continue;
+                    int bit = 1 << slot;
+                    if (advanced) damageCreditDirtySlots |= bit;
+                    if ((damageCreditDirtySlots & bit) == 0 || peer.lastRx >= PeerTimeout) continue;
                     if (!PeerSendable(pair.Key))
                     {
-                        NoteUntoleratedDrop(peer, MsgDamageCredit, "damage-credit");
+                        if (advanced) NoteUntoleratedDrop(peer, MsgDamageCredit, "damage-credit");
                         continue;
                     }
-                    // SendWorldPacket wraps synchronously; the inner buffer is not retained.
-                    word.F32 = damageCreditSentTotal - damageCreditJoinTotals[peer.assignedSlot];
+                    word.F32 = damageCreditSentTotal - damageCreditJoinTotals[slot];
                     word.Put(packet, 12);
-                    SendWorldPacket(packet, pair.Key);
+                    SendResult result = TrySendWorldPacketToPeer(packet, pair.Key);
+                    if (result == SendResult.Sent || result == SendResult.BufferConsumed)
+                        damageCreditDirtySlots &= ~bit;
                 }
             }
             if (verboseLogs) LogBoth("Damage credit sent: " + ActiveItemDamageCreditLast);
@@ -4640,6 +4652,7 @@ namespace EtgMultiplayer
             damageCreditLedgerTotal = 0f;
             damageCreditLedgerEvents = 0;
             damageCreditSentTotal = 0f;
+            damageCreditDirtySlots = 0;
             damageCreditNextSendAt = 0f;
             damageCreditSequence = 0;
             activeItemDamageCreditEvents = 0;

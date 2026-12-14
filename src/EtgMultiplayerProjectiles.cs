@@ -230,8 +230,12 @@ namespace EtgMultiplayer
             public Vector2 VisualOffset;
             public float VisualDecayTau;
             public byte FeedbackPlayedMask;
-            public bool SavedCollidesWithPlayer;
             public bool IsTier0;
+
+            public bool Predicting
+            {
+                get { return Phase == ClientReflectionPredictionPhase.Hitstop || Phase == ClientReflectionPredictionPhase.Flying; }
+            }
 
             public bool Active { get { return Phase != ClientReflectionPredictionPhase.Idle; } }
         }
@@ -2076,7 +2080,7 @@ namespace EtgMultiplayer
                         if (hostProjectileReflections.TryGetValue(projectile, out reflection)
                             && HostReflectionCurrent(reflection)
                             && reflection.authority.Phase == ProjectileReflectionPhase.AwaitingApplication
-                            && !reflection.endpoint.CanSimulate)
+                            && now < reflection.applicationDeadline && !reflection.endpoint.CanSimulate)
                         {
                             foreach (ReflectionTransportPeer peer in reflectionTransportPeers.Values)
                             {
@@ -2088,8 +2092,12 @@ namespace EtgMultiplayer
                                 break;
                             }
                         }
+                        // On expiry use normal unsettled removal (quarantine + Retire),
+                        // never resume simulation without a matching Applied.
                         if (awaiting)
                         {
+                            if (now < reflection.nextStoppedSample) continue;
+                            reflection.nextStoppedSample = now + HostProjectileKeepaliveSeconds;
                             entry.Value.velocity = Vector2.zero;
                             entry.Value.hostSendCount = 0;
                             entry.Value.hostConfirmSend = false;
@@ -3425,6 +3433,19 @@ namespace EtgMultiplayer
         }
         // End loop visuals.
 
+        private void ApplyProjectilePlayerCollision(NetworkProjectile state, Projectile projectile)
+        {
+            bool predicting = state.reflectionPrediction.Predicting;
+            bool collides = !predicting && (state.flags & 2) != 0;
+            if (projectile.collidesWithPlayer == collides) return;
+            projectile.collidesWithPlayer = collides;
+            // Pool-lifetime ignores must never be installed for a temporary prediction.
+            if (!collides && !predicting)
+                AddTrackedCollisionLayerIgnoreOverride(projectile,
+                    CollisionMask.LayerToMask(CollisionLayer.PlayerHitBox));
+            projectile.UpdateCollisionMask();
+        }
+
         private void ApplyProjectileVisual(NetworkProjectile state, float loopDelta = 0f)
         {
             Projectile projectile = state.projectile;
@@ -3443,15 +3464,7 @@ namespace EtgMultiplayer
                 projectile.damageTypes = state.damageTypes;
                 state.appliedDamageTypes = state.damageTypes;
             }
-            bool collidesWithPlayer = (state.flags & 2) != 0;
-            if (projectile.collidesWithPlayer != collidesWithPlayer)
-            {
-                projectile.collidesWithPlayer = collidesWithPlayer;
-                if (!collidesWithPlayer)
-                    AddTrackedCollisionLayerIgnoreOverride(projectile,
-                        CollisionMask.LayerToMask(CollisionLayer.PlayerHitBox));
-                projectile.UpdateCollisionMask();
-            }
+            ApplyProjectilePlayerCollision(state, projectile);
             if (state.reflection != null) ApplyProjectileReflectionComponents(state);
             ApplyMeduziProjectileVisual(state.id, projectile);
             if (hosting) CaptureMeduziProjectileVisual(state.id, projectile);
