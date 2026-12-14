@@ -407,7 +407,7 @@ namespace EtgMultiplayer
             ruleCancel = RuleDialogButton("Cancel", delegate { CloseRuleDialog(true); });
             ruleApply = RuleDialogButton("Apply", delegate
             {
-                if (TryCommitHostLobbyDifficulty(ruleDraft.NormalizedForLobby())) CloseRuleDialog(true);
+                if (TryCommitHostLobbyDifficulty(ruleDraft.NormalizedForLobby(), true)) CloseRuleDialog(true);
             });
             LobbyButtonStyle(ruleApply, networkAddressInput.Atlas, "input-fill", LobbyButtonKind.Primary);
             order.Add(ruleReset);

@@ -154,6 +154,11 @@ namespace EtgMultiplayer
             }
         }
 
+        internal float GetActiveEliteMoveSpeedMultiplier(AIActor actor)
+        {
+            return DifficultyElitePolicy.GetEliteMoveSpeedMultiplier((DifficultyEliteKind)GetAuthoritativeEnemyEliteKind(actor));
+        }
+
         internal byte GetAuthoritativeEnemyEliteKind(AIActor actor)
         {
             DifficultyEliteKind kind;

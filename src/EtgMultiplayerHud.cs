@@ -271,7 +271,8 @@ namespace EtgMultiplayer
 
             float baseX;
             float baseY;
-            if (string.Equals(dock, "TopRight", System.StringComparison.OrdinalIgnoreCase))
+            bool topRight = string.Equals(dock, "TopRight", System.StringComparison.OrdinalIgnoreCase);
+            if (topRight)
             {
                 baseX = viewport.xMax - margin - panelWidth;
                 baseY = viewport.y + margin;
@@ -299,7 +300,20 @@ namespace EtgMultiplayer
             float maxStartX = Mathf.Max(viewport.x, viewport.xMax - panelWidth);
             float maxStartY = Mathf.Max(viewport.y, viewport.yMax - totalHeight);
             float startX = Mathf.Clamp(baseX + offsetX, viewport.x, maxStartX);
-            float y = Mathf.Clamp(baseY + offsetY, viewport.y, maxStartY);
+            float requestedY = baseY + offsetY;
+            if (topRight)
+            {
+                // 时钟和版本角标用屏幕像素；按偏移、钳制后的实际横向位置避让，不再乘 HUD 缩放。
+                float cornerLeft = Screen.width - HudClockLeftInset;
+                if (VersionBadgePlacement() == VersionBadgeTopRight)
+                    cornerLeft = Mathf.Min(cornerLeft, Screen.width - VersionBadgeRightMargin - versionBadgeWidth);
+                if (startX + panelWidth > cornerLeft && startX < Screen.width)
+                {
+                    float cornerBottom = HudClockTop + hudCornerShift + HudClockHeight + HudBadgeGap + HudBadgeHeight;
+                    requestedY = Mathf.Max(requestedY, cornerBottom + HudCornerGap);
+                }
+            }
+            float y = Mathf.Clamp(requestedY, viewport.y, maxStartY);
             float startY = y;
 
             if (hasLockedFloorDifficulty)

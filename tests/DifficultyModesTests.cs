@@ -33,7 +33,8 @@ namespace EtgMultiplayer
             Check(DifficultyModesPolicy.ComputeChallengeModeCost(2, 0, attempts) == twice, "double" + state);
             Check(DifficultyModesPolicy.ComputeChallengeModeCost(1, 1, attempts) == 0, "paid standard" + state);
             Check(DifficultyModesPolicy.ComputeChallengeModeCost(2, 2, attempts) == 0, "paid double" + state);
-            Check(DifficultyModesPolicy.ComputeChallengeModeCost(0, 1, attempts) == 0, "off after payment" + state);
+            Check(DifficultyModesPolicy.ComputeChallengeModeCost(0, 1, attempts) == 0, "off after paid standard" + state);
+            Check(DifficultyModesPolicy.ComputeChallengeModeCost(0, 2, attempts) == 0, "off after paid double" + state);
             Check(DifficultyModesPolicy.ComputeChallengeModeCost(1, 2, attempts) == standard, "no carry to standard" + state);
             Check(DifficultyModesPolicy.ComputeChallengeModeCost(2, 1, attempts) == twice, "no carry to double" + state);
         }
@@ -47,6 +48,17 @@ namespace EtgMultiplayer
                 Check(DifficultyModesPolicy.CanLobbyOverrideAlreadyPaidChallenge(requested, 1) == (requested == 1), "paid standard" + state);
                 Check(DifficultyModesPolicy.CanLobbyOverrideAlreadyPaidChallenge(requested, 2) == (requested == 2), "paid double" + state);
             }
+        }
+
+        private static void PaidWhenLobbyOff(byte paid)
+        {
+            // Off cannot cancel Daisuke's purchase. The adopted tier is free even at the price boundary.
+            string state = " lobby off, paid=" + paid;
+            Check(!DifficultyModesPolicy.CanLobbyOverrideAlreadyPaidChallenge(0, paid), "cannot cancel" + state);
+            Check(DifficultyModesPolicy.CanLobbyOverrideAlreadyPaidChallenge(paid, paid), "accept paid tier" + state);
+            Check(DifficultyModesPolicy.ComputeChallengeModeCost(paid, paid, 29) == 0
+                && DifficultyModesPolicy.ComputeChallengeModeCost(paid, paid, 30) == 0, "no second debit" + state);
+            Check(DifficultyModesPolicy.IsConflictWithBossRush(paid, true, true, false), "adopted tier blocks rush" + state);
         }
 
         private static void SpecialModes()
@@ -108,6 +120,8 @@ namespace EtgMultiplayer
             Prices(30, 1, 2);
             Prices(99, 1, 2);
             PaidSelection();
+            PaidWhenLobbyOff(1);
+            PaidWhenLobbyOff(2);
             SpecialModes();
             Snapshots();
             Refunds();

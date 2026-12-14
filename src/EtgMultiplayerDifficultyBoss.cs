@@ -148,6 +148,7 @@ namespace EtgMultiplayer
 #if !ETGM_DIFFICULTY_OFFLINE_TEST
 namespace EtgMultiplayer
 {
+    using Bullet = Brave.BulletScript.Bullet;
     using Dungeonator;
     using HarmonyLib;
     using UnityEngine;
@@ -158,6 +159,8 @@ namespace EtgMultiplayer
         {
             h.Patch(AccessTools.Method(typeof(BasicAttackBehavior), "UpdateCooldowns", Type.EmptyTypes),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DifficultyBossCooldownPostfix"));
+            h.Patch(AccessTools.Method(typeof(ShootBehavior), "SpawnProjectiles", Type.EmptyTypes),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DifficultyBossShootPostfix"));
         }
 
         private BossEnhancementEntry DifficultyBossEncounter(AIActor actor)
@@ -190,6 +193,7 @@ namespace EtgMultiplayer
             internal HealthHaver health;
             internal bool dying;
             internal Action<Vector2> death;
+            internal readonly Dictionary<ShootBehavior, Bullet> fired = new Dictionary<ShootBehavior, Bullet>();
 
             internal void Stop(Vector2 direction) { dying = true; }
 
@@ -235,6 +239,53 @@ namespace EtgMultiplayer
         {
             foreach (DifficultyBossBinding binding in difficultyBosses.Values) binding.Detach();
             difficultyBosses.Clear();
+            difficultyPillarRoots.Clear();
+        }
+
+        private static void DifficultyBossShootPostfix(ShootBehavior __instance, AIActor ___m_aiActor,
+            BulletScriptSource ___m_bulletSource)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            DifficultyBossBinding binding;
+            if (plugin == null || !plugin.sessionStarted || !plugin.hosting || ___m_aiActor == null
+                || !plugin.difficultyBosses.TryGetValue(___m_aiActor, out binding)) return;
+            if (__instance.IsBulletScript && ___m_bulletSource != null && ___m_bulletSource.RootBullet != null)
+                binding.fired[__instance] = ___m_bulletSource.RootBullet;
+            else binding.fired.Remove(__instance);
+        }
+
+        // The line pattern runs on the parent speculator, even without an AIActor on that object.
+        private readonly Dictionary<BehaviorSpeculator, BossStatuesController> difficultyPillarRoots =
+            new Dictionary<BehaviorSpeculator, BossStatuesController>();
+
+        private BossEnhancementEntry DifficultyPillarsEncounter(BehaviorSpeculator speculator)
+        {
+            BossStatuesController controller;
+            if (!difficultyPillarRoots.TryGetValue(speculator, out controller))
+            {
+                controller = speculator.GetComponent<BossStatuesController>();
+                if (controller == null) return null;
+                difficultyPillarRoots.Add(speculator, controller);
+            }
+            if (controller == null || controller.allStatues == null || controller.IsTransitioning) return null;
+            int aliveCount = 0;
+            bool allGrounded = true, queueEmpty = true;
+            AIActor first = null;
+            foreach (BossStatueController statue in controller.allStatues)
+            {
+                if (statue == null || statue.healthHaver == null || !statue.healthHaver.IsAlive) continue;
+                AIActor actor = statue.aiActor;
+                if (actor == null || actor.IsBlackPhantom || actor.IsGone || statue.IsTransforming
+                    || !statue.healthHaver.IsVulnerable || actor.ParentRoom == null) return null;
+                if (first == null) first = actor;
+                if (actor.ParentRoom != first.ParentRoom) return null;
+                aliveCount++;
+                allGrounded &= statue.IsGrounded;
+                queueEmpty &= statue.QueuedBulletScript != null && statue.QueuedBulletScript.Count == 0;
+            }
+            if (!DifficultyBossF4To6Policy.CanShortenKillPillarsCooldown(aliveCount, allGrounded, queueEmpty)
+                || first == null || BossAssemblyHolding(first.ParentRoom)) return null;
+            return DifficultyBossEncounter(first);
         }
 
         private static void DifficultyBossCooldownPostfix(BasicAttackBehavior __instance,
@@ -242,19 +293,40 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             AIActor actor = ___m_aiActor;
-            DifficultyBossBinding binding;
-            if (plugin == null || !plugin.sessionStarted || !plugin.hosting || actor == null
-                || __instance.AttackCooldown <= 0f || !plugin.difficultyBosses.TryGetValue(actor, out binding)
-                || binding.dying || actor.IsBlackPhantom || actor.IsGone || binding.health.IsDead
-                || !binding.health.IsVulnerable || actor.ParentRoom == null) return;
+            BehaviorSpeculator speculator = ___m_behaviorSpeculator;
+            if (plugin == null || !plugin.sessionStarted || !plugin.hosting || speculator == null) return;
+            bool pillars = __instance is BossStatuesLineBehavior;
+            DifficultyBossBinding binding = null;
+            if (!pillars)
+            {
+                if (actor == null || !plugin.difficultyBosses.TryGetValue(actor, out binding)) return;
+                ShootBehavior shoot = __instance as ShootBehavior;
+                if (shoot != null)
+                {
+                    // Consume even when a later safety check vetoes shortening. An interrupted
+                    // tell never spawned a fresh root, even though the source retains the old one.
+                    Bullet fired;
+                    if (!binding.fired.TryGetValue(shoot, out fired)) return;
+                    binding.fired.Remove(shoot);
+                    if (shoot.ShootPoint == null) return;
+                    BulletScriptSource source = shoot.ShootPoint.GetComponent<BulletScriptSource>();
+                    // ForceStop clears RootBullet; IsEnded alone also reports true for an interrupted attack.
+                    if (source == null || !ReferenceEquals(source.RootBullet, fired) || !source.IsEnded
+                        || source.BulletScript != shoot.BulletScript) return;
+                }
+                if (binding.dying || actor.IsBlackPhantom || actor.IsGone || binding.health.IsDead
+                    || !binding.health.IsVulnerable || actor.ParentRoom == null) return;
+            }
+            if (__instance.AttackCooldown <= 0f) return;
             RunDifficultyRules rules = plugin.GetActiveFloorDifficultyRules();
             if (!rules.HasFlag(RunDifficultyRules.FlagEnhancedBoss)
-                || rules.HasFlag(RunDifficultyRules.FlagTurbo) || rules.ChallengeMode != 0
-                || plugin.DifficultyBossEncounter(actor) != binding.entry) return;
+                || rules.HasFlag(RunDifficultyRules.FlagTurbo) || rules.ChallengeMode != 0) return;
+            BossEnhancementEntry entry = pillars ? plugin.DifficultyPillarsEncounter(speculator)
+                : plugin.DifficultyBossEncounter(actor);
+            if (entry == null || !entry.AllowPatternEnhancement || (!pillars && entry != binding.entry)) return;
 
             // EndContinuousUpdate clears the speculator's active root BEFORE the leaf runs,
             // but each ordinary selector retains CurrentBehavior until its child returns.
-            BehaviorSpeculator speculator = ___m_behaviorSpeculator;
             foreach (AttackBehaviorBase root in speculator.AttackBehaviors)
             {
                 AttackBehaviorBase leaf = root;
@@ -263,7 +335,11 @@ namespace EtgMultiplayer
                 // SequentialAttackBehaviorGroup and SimultaneousAttackBehaviorGroup are opaque.
                 if (leaf != __instance) continue;
                 BossLeafCooldownRule rule;
-                if (!plugin.TryCompletedBossLeaf(actor, __instance, binding.entry, out rule)) return;
+                if (pillars)
+                {
+                    if (!entry.TryGetLeafRule("BossStatuesLineBehavior", out rule)) return;
+                }
+                else if (!plugin.TryCompletedBossLeaf(actor, __instance, entry, out rule)) return;
                 float longest = 0f;
                 foreach (PlayerController player in GameManager.Instance.AllPlayers)
                     if (player != null && !player.IsGhost && player.healthHaver.IsAlive)
@@ -274,6 +350,86 @@ namespace EtgMultiplayer
                 if (shortened < original) speculator.AttackCooldown = shortened;
                 return;
             }
+        }
+
+        private static float WallCorridorProgress(AIActor actor)
+        {
+            RoomHandler room = actor.ParentRoom;
+            if (room.area == null || actor.specRigidbody == null) return 1f;
+            float bottom = room.area.UnitBottomLeft.y, top = room.area.UnitTopRight.y;
+            float y = actor.specRigidbody.UnitBottomCenter.y;
+            return top > bottom && y >= bottom && y <= top ? (top - y) / (top - bottom) : 1f;
+        }
+
+        private static bool HasWallCenterFire(RoomHandler room)
+        {
+            if (room.area == null) return true;
+            if (room.RoomGoops == null) return false;
+            float step = DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
+            if (!(step > 0f)) return true;
+            float center = room.area.UnitCenter.x;
+            foreach (DeadlyDeadlyGoopManager goop in room.RoomGoops)
+            {
+                if (goop == null) continue;
+                for (float y = room.area.UnitBottomLeft.y; y < room.area.UnitTopRight.y; y += step)
+                    if (goop.IsPositionOnFire(new Vector2(center, y))
+                        || goop.IsPositionOnFire(new Vector2(center - step, y))) return true;
+            }
+            return false;
+        }
+
+        private static bool HasBossResidualThreat(AIActor actor, string script)
+        {
+            RoomHandler room = actor.ParentRoom;
+            foreach (BulletScriptSource source in StaticReferenceManager.AllBulletScriptSources)
+            {
+                if (source == null || source.IsEnded || !source.gameObject.activeInHierarchy
+                    || source.transform.position.GetAbsoluteRoom() != room) continue;
+                Bullet root = source.RootBullet;
+                if (script == "DraGunFlameBreath2" && root is DraGunFlameBreath2
+                    || script == "MegalichSpew1" && root is MegalichSpew1
+                    || script == "DemonWallBasicWaves1" && (root is DemonWallSpew1
+                        || root is DemonWallLeapLine1 || root is DemonWallBasicLines1)
+                    || script == "HighPriestCrossSprinkler1" && (root is HighPriestFaceShoot1
+                        || root is HighPriestMergoWall1 || root is HighPriestMergoWave1
+                        || root is HighPriestAmuletPulses1
+                        || root is HighPriestCircleBurst6)) return true;
+            }
+            foreach (Projectile shot in StaticReferenceManager.AllProjectiles)
+            {
+                if (shot == null || !shot.gameObject.activeInHierarchy || shot.Owner is PlayerController
+                    || shot.transform.position.GetAbsoluteRoom() != room) continue;
+                Bullet bullet = shot.braveBulletScript != null ? shot.braveBulletScript.bullet : null;
+                // Native-motion projectiles may not retain their script. Fail closed for this boss.
+                if (bullet == null)
+                {
+                    if (shot.Owner == actor) return true;
+                    continue;
+                }
+                string bank = bullet.BankName;
+                switch (script)
+                {
+                    case "DemonWallBasicWaves1":
+                        if (bullet is DemonWallBasicLines1.LineBullet || bank == "leap" || bank == "spew"
+                            || bank == "line") return true;
+                        break;
+                    case "HighPriestCrossSprinkler1":
+                        if (bullet is HighPriestFaceShoot1.FastHomingShot || bullet is HighPriestMergoWall1.BigBullet
+                            || bank == "quickHoming" || bank == "homing" || bank == "homingPop"
+                            || bank == "mergoWall" || bank == "mergoWave") return true;
+                        break;
+                    case "DraGunFlameBreath2":
+                        // FlameBreath2 launches at 14, then slows to 0.33 over 12 ticks at bottom + 21.
+                        if ((bullet is DraGunFlameBreath2.FlameBullet || bank == "Breath")
+                            && (bullet.Speed < 14f || room.area == null
+                                || bullet.Position.y <= room.area.UnitBottomLeft.y + 21f)) return true;
+                        break;
+                    case "MegalichSpew1":
+                        if (bullet is MegalichSpew1.SnakeBullet || bank == "spew") return true;
+                        break;
+                }
+            }
+            return false;
         }
 
         private static readonly System.Reflection.FieldInfo GullSprayRemaining =
@@ -319,10 +475,6 @@ namespace EtgMultiplayer
             ShootBehavior shoot = leaf as ShootBehavior;
             if (shoot == null || !shoot.IsBulletScript || !entry.TryGetLeafRule(shoot.BulletScript.scriptTypeName, out rule))
                 return false;
-            // ForceStop clears RootBullet; IsEnded alone also reports true for an interrupted attack.
-            BulletScriptSource source = shoot.ShootPoint.GetComponent<BulletScriptSource>();
-            if (source == null || source.RootBullet == null || !source.IsEnded
-                || source.BulletScript != shoot.BulletScript) return false;
             switch (rule.ScriptTypeName)
             {
                 case "BulletBrosTridentAttack1":
@@ -333,6 +485,15 @@ namespace EtgMultiplayer
                         && difficultyBosses.TryGetValue(other.aiActor, out partner) && !partner.dying
                         && !other.aiActor.IsBlackPhantom && !other.healthHaver.IsDead
                         && other.behaviorSpeculator.ActiveContinuousAttackBehavior == null;
+                case "DemonWallBasicWaves1":
+                    return DifficultyBossF4To6Policy.CanShortenWallmongerCooldown(
+                        WallCorridorProgress(actor), HasWallCenterFire(actor.ParentRoom)
+                        || HasBossResidualThreat(actor, rule.ScriptTypeName));
+                case "HighPriestCrossSprinkler1":
+                    return !actor.ParentRoom.IsDarkAndTerrifying && !HasBossResidualThreat(actor, rule.ScriptTypeName);
+                case "DraGunFlameBreath2":
+                case "MegalichSpew1":
+                    return !HasBossResidualThreat(actor, rule.ScriptTypeName);
                 case "GiantPowderSkullEyesSprinkler1":
                     return !actor.ParentRoom.IsDarkAndTerrifying;
                 case "TankTreaderGuySpray1":

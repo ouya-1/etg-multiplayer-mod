@@ -1597,7 +1597,8 @@ namespace EtgMultiplayer
                 RescueChannel channel;
                 if (!rescueChannels.TryGetValue(rescuer, out channel)) continue;
                 CoopLife target = GetCoopLife(channel.target);
-                channel.progress += step;
+                // A commit broadcasts all targets, including those still awaiting this tick's commit.
+                channel.progress = Mathf.Min(RescueDuration, channel.progress + step);
                 if (target.rescuer < 0 || channel.progress > target.progress
                     || (channel.progress == target.progress && rescuer < target.rescuer))
                 {

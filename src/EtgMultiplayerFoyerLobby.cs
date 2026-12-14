@@ -60,6 +60,10 @@ namespace EtgMultiplayer
         private uint lobbyConfigRevision;
         private bool lobbyDifficultyKnown;
         private uint challengeCommitEpoch, challengeCommitStartId;
+        private bool lobbyStartSuppressed;
+        private string lobbyStartRefusal;
+        private uint rejectedConfigRevision;
+        private int rejectedBalance;
         // 同角色策略的逐席位"角色 ID + 1"读数（0 = 未知/空位）与最近一次算出的冲突掩码。
         private readonly byte[] lobbyCharacterMask = new byte[MaxPeers + 1];
         private byte lobbyConflictMask;
@@ -156,6 +160,8 @@ namespace EtgMultiplayer
             ResetFoyerRushEntry();
             lobbyEpoch = lobbyRevision = lobbyStartId = lobbySeenRevision = 0;
             challengeCommitEpoch = challengeCommitStartId = 0;
+            lobbyStartSuppressed = false;
+            lobbyStartRefusal = null;
             lobbyMembers = lobbyReady = lobbyAcks = lobbyStage = lobbyFoyerMask = 0;
             lobbyRules = FoyerLobbyRules.DefaultRules;
             lobbyDifficulty = RunDifficultyRules.CreateNormal();
@@ -408,6 +414,11 @@ namespace EtgMultiplayer
 
         internal bool TryCommitHostLobbyDifficulty(RunDifficultyRules nextRules)
         {
+            return TryCommitHostLobbyDifficulty(nextRules, false);
+        }
+
+        private bool TryCommitHostLobbyDifficulty(RunDifficultyRules nextRules, bool persistPreference)
+        {
             if (!CanLocalHostEditLobbyDifficulty()) return false;
             nextRules = nextRules.NormalizedForLobby();
             string reason;
@@ -419,7 +430,7 @@ namespace EtgMultiplayer
                 CommitLobbyRuleChange();
                 if (SteamHasLobby) TickSteamRoomPublication();
             }
-            SaveLocalHostDifficultyPreference(nextRules);
+            if (persistPreference) SaveLocalHostDifficultyPreference(nextRules);
             return true;
         }
 
@@ -864,6 +875,8 @@ namespace EtgMultiplayer
             byte requested = lobbyDifficulty.ChallengeMode;
             byte paid = (byte)ChallengeManager.ChallengeModeType;
             if (paid == (byte)ChallengeModeType.GunslingKingTemporary) paid = 0;
+            requested = DifficultyContinuationWire.ResolveLobbyChallengeMode(requested, paid);
+            string refusal = MenuText("Challenge payment failed.", "挑战付款失败。");
             int balanceBefore = 0, cost = 0;
             bool debitStarted = false;
             try
@@ -872,19 +885,19 @@ namespace EtgMultiplayer
                 bool complete = stats.GetFlag(GungeonFlags.DAISUKE_CHALLENGE_COMPLETE);
                 if (!DifficultyModesPolicy.IsChallengeModeUnlocked(requested, rescued, complete))
                 {
-                    NoteLobbyEvent(!rescued ? MenuText("The host must rescue Daisuke.", "房主尚未解救大助")
-                        : MenuText("The host must defeat the Dragun in Challenge Mode.", "房主须先在挑战模式击败枪龙"));
+                    refusal = !rescued ? MenuText("The host must rescue Daisuke.", "房主尚未解救大助")
+                        : MenuText("The host must defeat the Dragun in Challenge Mode.", "房主须先在挑战模式击败枪龙");
                     return false;
                 }
                 if (!DifficultyModesPolicy.CanLobbyOverrideAlreadyPaidChallenge(requested, paid))
                 {
-                    NoteLobbyEvent(MenuText("Keep the challenge already paid for at Daisuke.", "请保留已在大助处付款的挑战档位。"));
+                    refusal = MenuText("Keep the challenge already paid for at Daisuke.", "请保留已在大助处付款的挑战档位。");
                     return false;
                 }
                 if (foyerRushFrozen && DifficultyModesPolicy.IsConflictWithBossRush(requested, foyerRushFrozen,
                     foyerRushSelection.Value.IsBossRush, foyerRushSelection.Value.IsSuperBossRush))
                 {
-                    NoteLobbyEvent(MenuText("Challenge Mode conflicts with Boss Rush.", "挑战模式与 Boss 连战互斥。"));
+                    refusal = MenuText("Challenge Mode conflicts with Boss Rush.", "挑战模式与 Boss 连战互斥。");
                     return false;
                 }
                 cost = DifficultyModesPolicy.ComputeChallengeModeCost(requested, paid,
@@ -894,7 +907,7 @@ namespace EtgMultiplayer
                     balanceBefore = (int)stats.GetPlayerStatValue(TrackedStats.META_CURRENCY);
                     if (!stats.IsInSession || balanceBefore < cost)
                     {
-                        NoteLobbyEvent(MenuText("Cannot pay Hegemony Credits: ", "无法支付霸权币：") + cost);
+                        refusal = MenuText("Cannot pay Hegemony Credits: ", "无法支付霸权币：") + cost;
                         return false;
                     }
                     debitStarted = true;
@@ -903,8 +916,12 @@ namespace EtgMultiplayer
                         return false;
                 }
                 if (SteamHasLobby) SetSteamRoomJoinable(false, "in_run");
-                lobbyDifficulty.SetFlag(RunDifficultyRules.FlagTurbo, GameManager.IsTurboMode);
-                LockRunDifficultyOnSessionStart(FoyerLobbyRules.Count(lobbyMembers));
+                RunDifficultyRules startingRules = lobbyDifficulty;
+                startingRules.ChallengeMode = requested;
+                startingRules.SetFlag(RunDifficultyRules.FlagTurbo, GameManager.IsTurboMode);
+                startingRules.SetFlag(RunDifficultyRules.FlagRainbow, stats.rainbowRunToggled);
+                startingRules.SetFlag(RunDifficultyRules.FlagBlessedHint, GameManager.Instance.PrimaryPlayer.CharacterUsesRandomGuns);
+                LockRunDifficultyOnSessionStart(FoyerLobbyRules.Count(lobbyMembers), startingRules);
                 StartSession();
             }
             finally
@@ -918,8 +935,20 @@ namespace EtgMultiplayer
                         if (refund > 0) stats.RegisterStatChange(TrackedStats.META_CURRENCY, refund);
                     }
                     ResetRunDifficultyState();
+                    // Cancellation unfreezes the route. Keep its sensors so the reset itself
+                    // does not look like everyone stepped off the elevator.
+                    ShortcutElevatorController elevator = foyerRushFrozen ? foyerRushElevator : null;
+                    SpeculativeRigidbody platform = foyerRushFrozen ? foyerRushFloor : null;
                     CancelLobbyStart();
                     ResetLobbyReadiness();
+                    foyerRushElevator = elevator;
+                    foyerRushFloor = platform;
+                    lobbyStartSuppressed = true;
+                    lobbyStartRefusal = refusal;
+                    rejectedConfigRevision = lobbyConfigRevision;
+                    rejectedBalance = (int)stats.GetPlayerStatValue(TrackedStats.META_CURRENCY);
+                    NoteLobbyEvent(refusal);
+                    ShowLayoutNotice(refusal, 2f);
                     SendLobbyState();
                 }
                 else if (cost > 0)
@@ -936,6 +965,7 @@ namespace EtgMultiplayer
 
         private void RequestLobbyStart()
         {
+            if (lobbyStartSuppressed) return;
             // 按钮、热键和 tick 都会进入这里；拒绝原因共用每秒最多一行的限流。
             if (!FoyerLobbyRules.CanStart(hosting && !IsClient, sessionStarted,
                 LocalFoyerReady() && LobbyAdmissionsClear() && LobbyCharactersKnown()
@@ -1098,6 +1128,20 @@ namespace EtgMultiplayer
                 // Readiness is physical presence at the entrance, not a UI toggle.
                 lobbyRules |= FoyerLobbyRules.RuleSameCharacter;
                 byte assembled = FoyerAssemblyMask();
+                if (lobbyStartSuppressed)
+                {
+                    if (assembled == 0 || lobbyConfigRevision != rejectedConfigRevision
+                        || (int)GameStatsManager.Instance.GetPlayerStatValue(TrackedStats.META_CURRENCY) != rejectedBalance)
+                    {
+                        lobbyStartSuppressed = false;
+                        lobbyStartRefusal = null;
+                    }
+                    else
+                    {
+                        assembled = 0;
+                        ShowLayoutNotice(lobbyStartRefusal, 1f);
+                    }
+                }
                 if (lobbyReady != assembled)
                 {
                     lobbyReady = assembled;

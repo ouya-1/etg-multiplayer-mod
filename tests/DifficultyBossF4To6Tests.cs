@@ -72,15 +72,22 @@ namespace EtgMultiplayer
             Check(DifficultyBossF4To6Policy.CanShortenKillPillarsCooldown(4, true, true), "four grounded pillars");
             for (int alive = 3; alive >= 1; alive--)
                 Check(!DifficultyBossF4To6Policy.CanShortenKillPillarsCooldown(alive, true, true), "pillars alive=" + alive);
+            Check(!DifficultyBossF4To6Policy.CanShortenKillPillarsCooldown(0, true, true), "no surviving pillars");
+            Check(!DifficultyBossF4To6Policy.CanShortenKillPillarsCooldown(5, true, true), "not exactly four pillars");
             Check(!DifficultyBossF4To6Policy.CanShortenKillPillarsCooldown(4, false, true), "pillar airborne");
             Check(!DifficultyBossF4To6Policy.CanShortenKillPillarsCooldown(4, true, false), "pillar attack queued");
 
             Boss("High Priest", "6c43fddfd401456c916089fdd1c99b1c", Catacombs, 15000, "HighPriestCrossSprinkler1", 1.50f);
             Boss("Wallmonger", "f3b04a067a65492f8b279130323b41f0", Catacombs, 14000, "DemonWallBasicWaves1", 1.80f);
+            Check(DifficultyBossF4To6Policy.CanShortenWallmongerCooldown(0f, false), "wall start");
             Check(DifficultyBossF4To6Policy.CanShortenWallmongerCooldown(0.49f, false), "wall first half");
+            Check(DifficultyBossF4To6Policy.CanShortenWallmongerCooldown(0.49999f, false), "wall just before midpoint");
             Check(!DifficultyBossF4To6Policy.CanShortenWallmongerCooldown(0.50f, false), "wall midpoint");
             Check(!DifficultyBossF4To6Policy.CanShortenWallmongerCooldown(0.75f, false), "wall second half");
+            Check(!DifficultyBossF4To6Policy.CanShortenWallmongerCooldown(1f, false), "wall end");
+            Check(!DifficultyBossF4To6Policy.CanShortenWallmongerCooldown(float.NaN, false), "wall unknown progress");
             Check(!DifficultyBossF4To6Policy.CanShortenWallmongerCooldown(0.25f, true), "wall lingering hazard");
+            Check(!DifficultyBossF4To6Policy.CanShortenWallmongerCooldown(0.50f, true), "wall midpoint with hazard");
         }
 
         private static void Floor5()
@@ -89,6 +96,7 @@ namespace EtgMultiplayer
             Check(DifficultyBossF4To6Policy.CanShortenHighDragunCooldown(false, false), "ordinary Dragun attack");
             Check(!DifficultyBossF4To6Policy.CanShortenHighDragunCooldown(true, false), "Dragun heart phase");
             Check(!DifficultyBossF4To6Policy.CanShortenHighDragunCooldown(false, true), "DraGunHeadShootBehavior");
+            Check(!DifficultyBossF4To6Policy.CanShortenHighDragunCooldown(true, true), "Dragun head in heart phase");
             Boss("Advanced Dragun", "05b8afe0b6cc4fffa9dc6036fa24c8ec", Forge, 15000, "DraGunFlameBreath2", 1.60f);
         }
 
@@ -101,6 +109,8 @@ namespace EtgMultiplayer
 
             Check(DifficultyBossF4To6Policy.IsLichZeroBonusRewardFloor(Hell), "Lich no bonus");
             Check(!DifficultyBossF4To6Policy.IsLichZeroBonusRewardFloor(Forge), "Forge not Lich");
+            Check(!DifficultyBossF4To6Policy.IsLichZeroBonusRewardFloor(0), "unknown floor not Lich");
+            Check(!DifficultyBossF4To6Policy.IsLichZeroBonusRewardFloor(Hell | Forge), "mixed tilesets not Lich");
             // GameManager.IsGunslingerPast excludes the whole branch even without a level override.
             Check(DifficultyBossRegistry.IsCombatContextEligible(Hell, 0, false, false, false,
                 false, false, false, false, false), "ordinary Lich combat eligible");

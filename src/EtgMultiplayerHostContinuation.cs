@@ -279,7 +279,7 @@ namespace EtgMultiplayer
             HostCheckpoint checkpoint = new HostCheckpoint {
                 id = barrier.id, host = participantId, created = DateTime.UtcNow.Ticks,
                 epoch = sessionEpoch, hostSeed = hostSeed, floor = barrier.floor,
-                DifficultyRules = GetActiveFloorDifficultyRules(),
+                DifficultyRules = barrier.floor.difficultyRules,
                 native = CaptureCheckpointNativeContext(), npcTransactions = CaptureHostNpcTrades()
             };
             checkpoint.incomeBranch = CurrentBranchId();
@@ -319,6 +319,13 @@ namespace EtgMultiplayer
 
         private static void ValidateHostCheckpointAssets(HostCheckpoint checkpoint)
         {
+            if (!string.IsNullOrEmpty(checkpoint.floor.customFloorKey))
+            {
+                string localScene;
+                RequireRecovery(CompatApi.TryResolveCustomFloorScene(checkpoint.floor.customFloorKey, out localScene),
+                    "The checkpoint custom floor is not registered.");
+                checkpoint.floor.scene = localScene;
+            }
             RequireRecovery(FloorDestinationAvailable(checkpoint.floor, GameManager.Instance),
                 "The checkpoint floor is unavailable.");
             foreach (CheckpointPlayer player in checkpoint.players.Values) ValidateRecoveryAssets(player.inventory);
@@ -654,6 +661,16 @@ namespace EtgMultiplayer
             }
         }
 
+        private static bool CheckpointDestinationMatches(FloorDescriptor saved, FloorDescriptor current)
+        {
+            if (string.IsNullOrEmpty(saved.customFloorKey))
+                return string.IsNullOrEmpty(current.customFloorKey) && saved.scene == current.scene;
+            string localScene;
+            return saved.customFloorKey == current.customFloorKey
+                && CompatApi.TryResolveCustomFloorScene(saved.customFloorKey, out localScene)
+                && localScene == current.scene;
+        }
+
         private void HandleHostRestoreChunk(byte[] packet)
         {
             if (!clientHostResumeRequired || currentFloorDescriptor == null
@@ -668,7 +685,8 @@ namespace EtgMultiplayer
             CheckpointPlayer player;
             if (checkpoint == null || checkpoint.id != id || checkpoint.host != ParticipantForSlot(0)
                 || checkpoint.ended || checkpoint.epoch != sessionEpoch || checkpoint.floor.generation != myFloor
-                || checkpoint.floor.scene != currentFloorDescriptor.scene || checkpoint.floor.seed != currentFloorDescriptor.seed
+                || !CheckpointDestinationMatches(checkpoint.floor, currentFloorDescriptor)
+                || checkpoint.floor.seed != currentFloorDescriptor.seed
                 || !checkpoint.DifficultyRules.Equals(currentFloorDescriptor.difficultyRules)
                 || checkpoint.floor.bossRushMode != currentFloorDescriptor.bossRushMode
                 || checkpoint.floor.pastMode != currentFloorDescriptor.pastMode
@@ -691,6 +709,7 @@ namespace EtgMultiplayer
                     "主机保存的本人续局记录属于存档槽 " + player.nativeSaveSlot + "，请回原槽加入，不会自动换槽。"));
                 return;
             }
+            checkpoint.floor.scene = currentFloorDescriptor.scene;
             clientHostCheckpoint = checkpoint;
             clientHostReceiver = null;
             LogBoth("Received authoritative host checkpoint: slot=" + mySlot + " bytes=" + payload.Length);
@@ -852,7 +871,13 @@ namespace EtgMultiplayer
         private void TickHostCheckpoints(float dt)
         {
             if (!recoveryRuntimeEnabled) return;
+            HostCheckpointBarrier startingBarrier = hostCheckpointBarrier;
             TickCheckpointBarrier();
+            // Normal completion enters BeginHostFloor synchronously and promotes the candidate.
+            if (startingBarrier != null && hostCheckpointBarrier == null && hasPendingFloorDifficulty
+                && pendingFloorDiffEpoch == startingBarrier.floor.epoch
+                && pendingFloorDiffGen == (uint)startingBarrier.floor.generation)
+                ClearPendingFloorDifficulty();
             TickHostContinuation();
             TickHostRestoreTransfers();
             TickClientHostContinuation(dt);

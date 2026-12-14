@@ -485,6 +485,21 @@ namespace EtgMultiplayer
             catch (Exception e) { plugin.LogBoth("jammed become note failed: " + e.Message); }
         }
 
+        private static void RestoreOverwrittenJamCooldown(AIActor actor, float beforeJam)
+        {
+            BehaviorSpeculator behavior = actor.behaviorSpeculator;
+            if (behavior == null) return;
+            // Native unjam multiplies by the inverse jam rate. If freeze or thaw replaced
+            // the jammed scale outright, undo just that extra multiply, not the slow.
+            float multiplier = actor.BlackPhantomProperties.CooldownMultiplier;
+            float observed = behavior.CooldownScale / multiplier;
+            float freezeScale = actor.IsFrozen ? 0f : Mathf.Clamp01((100f - actor.FreezeAmount) / 100f);
+            if (Mathf.Approximately(observed, freezeScale))
+                behavior.CooldownScale = freezeScale;
+            else if (!Mathf.Approximately(behavior.CooldownScale, beforeJam))
+                behavior.CooldownScale = observed;
+        }
+
         public static void JammedUnbecomePostfix(AIActor __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;

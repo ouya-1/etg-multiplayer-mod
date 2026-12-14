@@ -557,7 +557,6 @@ namespace EtgMultiplayer
                         RequireRecovery(ValidRatSolution(checkpoint.floor.ratSolution), "Invalid resourceful rat solution.");
                     }
                     checkpoint.native = ReadCheckpointNativeContext(reader);
-                    checkpoint.floor.rainbow = checkpoint.native.rainbow;
                     int count = reader.ReadByte();
                     RequireRecovery(count >= 1 && count <= MaxPeers + 1, "Invalid checkpoint roster size.");
                     for (int i = 0; i < count; i++)
@@ -607,7 +606,7 @@ namespace EtgMultiplayer
                     }
                     if (legacy)
                     {
-                        checkpoint.DifficultyRules = DifficultyContinuationWire.CreateLegacyMigratedRules(count);
+                        checkpoint.DifficultyRules = DifficultyContinuationWire.CreateLegacyMigratedRules(count, checkpoint.native.rainbow);
                         checkpoint.DifficultyMigratedFromLegacy = true;
                     }
                     else
@@ -617,6 +616,7 @@ namespace EtgMultiplayer
                             return null;
                     }
                     checkpoint.floor.difficultyRules = checkpoint.DifficultyRules;
+                    checkpoint.floor.rainbow = checkpoint.native.rainbow = checkpoint.DifficultyRules.HasFlag(RunDifficultyRules.FlagRainbow);
                     checkpoint.floor.noFriendlyGoopDamage = (checkpoint.lobbyRules & 2) == 0;
                     RequireRecovery(stream.Position == stream.Length, "Unexpected host checkpoint suffix.");
                     EncodeHostCheckpoint(checkpoint, refs);

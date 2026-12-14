@@ -83,6 +83,8 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DifficultyBossCapPostfix"));
             h.Patch(AccessTools.Method(typeof(BasicAttackBehavior), "Upkeep", Type.EmptyTypes),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DifficultyLeafCooldownPrefix"));
+            h.Patch(AccessTools.Method(typeof(ModifySpeedBehavior), "Update", Type.EmptyTypes),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DifficultyDynamicSpeedPostfix"));
         }
 
         // Replace just the two reads, not the getter also used by breakables and mirror images.
@@ -131,7 +133,8 @@ namespace EtgMultiplayer
         private sealed class DifficultyActorState
         {
             internal bool started, jammed;
-            internal float beforeJam;
+            internal float beforeJam, baseMove;
+            internal float cooldownBeforeJam = 1f;
             internal float hp = 1f, move = 1f, rate = 1f;
         }
 
@@ -171,13 +174,29 @@ namespace EtgMultiplayer
             if (health.IsBoss)
                 rules.BossHpBps = DifficultyBossRegistry.GetEffectiveBossHpBps(rules, DifficultyBossEncounter(actor));
             float maximum = health.GetMaxHealth();
-            float target = DifficultyScalingPolicy.ComputeScaledHealthMaximum(maximum, 1f, 1f,
-                health.IsBoss, false, health.healthIsNumberOfHits, rules);
+            // DisplaceBehavior.SpawnImage copies the already scaled host maximum.
+            float target = actor.GetComponent<DisplacedImageController>() != null ? maximum
+                : DifficultyScalingPolicy.ComputeScaledHealthMaximum(maximum, 1f, 1f,
+                    health.IsBoss, false, health.healthIsNumberOfHits, rules);
             state.hp = maximum > 0f ? target / maximum : 1f;
             if (target != maximum) health.SetHealthMaximum(target, null, true);
             state.move = DifficultyScalingPolicy.ComputeMobMoveSpeedScale(health.IsBoss, false, rules);
             state.rate = DifficultyScalingPolicy.ComputeMobAttackRateScale(health.IsBoss, false, rules);
-            actor.MovementSpeed *= state.move;
+            state.baseMove = actor.MovementSpeed;
+            actor.MovementSpeed = state.baseMove * state.move;
+        }
+
+        private static void DifficultyDynamicSpeedPostfix(AIActor ___m_aiActor, bool __runOriginal)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            AIActor actor = ___m_aiActor;
+            // Update only writes speed with a target; native code handles jammed speed itself.
+            if (!__runOriginal || plugin == null || !plugin.sessionStarted || !plugin.hosting
+                || actor == null || actor.IsBlackPhantom || !actor.TargetRigidbody) return;
+            DifficultyActorState state;
+            if (!plugin.difficultyActors.TryGetValue(actor, out state) || !state.started || state.jammed) return;
+            state.baseMove = actor.MovementSpeed;
+            actor.MovementSpeed = state.baseMove * state.move * plugin.GetActiveEliteMoveSpeedMultiplier(actor);
         }
 
         private static void DifficultyBeforeJam(AIActor __instance)
@@ -190,7 +209,11 @@ namespace EtgMultiplayer
             HealthHaver health = __instance.healthHaver;
             state.beforeJam = health.GetMaxHealth() / state.hp;
             if (state.hp != 1f) health.SetHealthMaximum(state.beforeJam, null, true);
-            __instance.MovementSpeed /= state.move;
+            // The Swift factor was removed first. Preserve unrelated native speed changes.
+            __instance.MovementSpeed = Mathf.Approximately(__instance.MovementSpeed, state.baseMove * state.move)
+                ? state.baseMove : __instance.MovementSpeed / state.move;
+            if (__instance.behaviorSpeculator != null)
+                state.cooldownBeforeJam = __instance.behaviorSpeculator.CooldownScale;
             state.hp = state.move = state.rate = 1f;
             Instance.ApplyJammedRulesToActor(__instance);
         }
@@ -200,16 +223,18 @@ namespace EtgMultiplayer
             DifficultyActorState state;
             if (actor.IsBlackPhantom || !difficultyActors.TryGetValue(actor, out state) || !state.jammed) return;
             state.jammed = false;
+            RestoreOverwrittenJamCooldown(actor, state.cooldownBeforeJam);
             if (state.beforeJam > 0f) actor.healthHaver.SetHealthMaximum(state.beforeJam, null, true);
             if (state.started) ApplyNormalDifficulty(actor, state);
         }
 
         // DecrementTimer subtracts delta * CooldownScale next. Add only the rate difference
         // to the leaf, never touching freeze/turbo, damage-reset timers or shared cooldowns.
-        private static void DifficultyLeafCooldownPrefix(AIActor ___m_aiActor, float ___m_deltaTime,
-            ref float ___m_cooldownTimer)
+        private static void DifficultyLeafCooldownPrefix(BasicAttackBehavior __instance, AIActor ___m_aiActor,
+            float ___m_deltaTime, ref float ___m_cooldownTimer)
         {
-            if (___m_cooldownTimer <= 0f || ___m_aiActor == null || Instance == null) return;
+            // TimedAttackBehavior calls both base.Upkeep() and its child's Upkeep().
+            if (__instance is TimedAttackBehavior || ___m_cooldownTimer <= 0f || ___m_aiActor == null || Instance == null) return;
             DifficultyActorState state;
             if (Instance.difficultyActors.TryGetValue(___m_aiActor, out state) && state.rate != 1f)
                 ___m_cooldownTimer -= ___m_deltaTime * ___m_aiActor.behaviorSpeculator.CooldownScale * (state.rate - 1f);

@@ -1041,6 +1041,7 @@ namespace EtgMultiplayer
             ClearEnemies();
             ResetMapTeleportPending();
             currentFloorDescriptor = floor;
+            ApplyAuthoritativeFloorDifficulty(floor.difficultyRules);
             teamCloneSlot = 0;
             if (floor.generation == 1)
                 floor.lobbyMembers = FoyerLobbyRules.Count(lobbyLoadMembers) >= 2 ? lobbyLoadMembers : (byte)0;
