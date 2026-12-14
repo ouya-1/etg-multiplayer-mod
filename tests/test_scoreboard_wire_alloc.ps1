@@ -36,6 +36,7 @@ public class $name {
     uint settlementRevision, settlementChecksum, settlementFreezeTick, settlementMembershipRevision;
     long settlementCommitCut, settlementBossesKilled, settlementIncompleteBacklog;
     float settlementDurationSeconds;
+    $(if (!$count) { 'byte FrozenDifficultyPresetId=3, FrozenDifficultyModesMask=27;' })
     Guid settlementId=new Guid("11223344-1234-5678-9012-012345678901");
     Guid settlementBranch=new Guid("99993344-1234-5678-9012-012345678901");
     class PlayerRunStats { public Guid participantId; }
@@ -79,12 +80,26 @@ public static class ScoreTest {
         if(a.Length!=n || b.Length!=n) throw new Exception("length");
         for(int i=0;i<n;i++) if(a[i]!=b[i]) throw new Exception("byte "+i);
     }
+    // Expand only the historical reference, never the production packet under test.
+    static byte[] ExpandSettlement(byte[] old) {
+        if(old.Length!=296 || old[4]!=0x54) throw new Exception("baseline settlement");
+        byte[] p=new byte[300];
+        Array.Copy(old,p,88);
+        p[88]=3; p[89]=27; // Custom, Rainbow + Turbo + Double Challenge + Blessed hint
+        Array.Copy(old,88,p,92,4*52);
+        uint hash=2166136261u;
+        for(int i=0;i<p.Length;i++)
+            if(i<16 || i>=20) hash=unchecked((hash^p[i])*16777619u);
+        Array.Copy(BitConverter.GetBytes(hash),0,p,16,4);
+        return p;
+    }
     static long Measure(Func<int,byte[]> emit,int k) {
         for(int i=0;i<512;i++) emit(k);
         long start=GC.GetAllocatedBytesForCurrentThread();
         for(int i=0;i<8192;i++) emit(k);
         return GC.GetAllocatedBytesForCurrentThread()-start;
     }
+    static byte[] Allocate(int n) { return new byte[n]; }
     public static void Run() {
         BeforeScore a=new BeforeScore(); AfterScore b=new AfterScore();
         foreach(int n in new int[]{0,7,8,9,10})
@@ -94,11 +109,12 @@ public static class ScoreTest {
             Equal(p,q,n);
         }
         for(int k=0;k<3;k++) {
-            int n=new int[]{296,60,24}[k];
+            int n=new int[]{300,60,24}[k];
             foreach(long x in new long[]{long.MinValue,-1,0,1,uint.MaxValue,4294967296L,long.MaxValue})
             foreach(int bits in new int[]{0,int.MinValue,1,-1,0x7fc12345,0x7f800000,-8388608,0x7f7fffff,-8388609}) {
                 a.Set(x,bits); b.Set(x,bits);
                 byte[] p=a.Packet(k),q=b.Packet(k);
+                if(k==0) p=ExpandSettlement(p);
                 Equal(p,q,n);
                 byte[] next=b.Packet(k);
                 if(Object.ReferenceEquals(q,next)) throw new Exception("alias");
@@ -107,7 +123,9 @@ public static class ScoreTest {
             long before=Measure(a.Packet,k),after=Measure(b.Packet,k);
             Console.WriteLine("{0}: {1} -> {2} B/packet",new string[]{"Settlement","Ack","Ready"}[k],
                               before/8192.0,after/8192.0);
-            if(before-after != 8192L*32*new int[]{9,3,1}[k]) throw new Exception("allocation delta");
+            // The returned packet itself now occupies one more aligned word on x64.
+            long growth=k==0 ? Measure(Allocate,300)-Measure(Allocate,296) : 0;
+            if(before-after+growth != 8192L*32*new int[]{9,3,1}[k]) throw new Exception("allocation delta");
         }
     }
 }

@@ -26,7 +26,14 @@ function Get-PluginMembers([string]$file, [string[]]$names) {
         foreach ($member in $found) { $member.ToString() }
     }
 }
+$hasDifficulty = (Get-ProductText 'src/EtgMultiplayerSteamDirectory.cs').Contains('private void PublishSteamDifficulty(')
 $members = @(
+    if ($hasDifficulty) {
+        Get-PluginMembers SteamDirectory @('PublishSteamDifficulty','steamPublishedDifficulty','steamDifficultyRetryAt')
+        Get-PluginMembers FoyerLobby @('GetAuthoritativeLobbyDifficultyPresetCode','lobbyDifficulty','lobbyDifficultyKnown')
+    }
+    # The fixture has no Unity peer objects; admission consults only the handle keys.
+    'private readonly Dictionary<PeerHandle, object> peers = new Dictionary<PeerHandle, object>();'
     Get-PluginMembers Mod @('LateUpdate','ActiveSteamTransportCapability','SelectedSteamBackendKind','requestedSteamBackend','LinkState')
     Get-PluginMembers SteamBridge @('BeginSteamHostListener','StartSteamClientConnect','AdmitSteamIncoming','RefuseSteamIncoming','SteamIdText','SteamIsHostSide','OwnSteamId','SteamHasLobby',
         'SteamSocketsConnectTimeoutSeconds','SteamSocketsPendingInboundLimit','SteamSocketsVirtualPort','steamSocketsOperation','steamSocketsAttempt','steamSocketsAttemptHost','steamSocketsFlow',
@@ -54,6 +61,9 @@ $members = @(
 $plugin = "using System; using System.Collections.Generic; using System.Globalization; using System.Text; using Steamworks; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n}}"
 $policy = Get-ProductText 'src/SteamSocketsRoomPolicy.cs'
 $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
+if ($hasDifficulty) {
+    $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText 'src/EtgMultiplayerDifficultyRules.cs')))
+}
 foreach ($name in 'SteamLobby','SteamRejoinRules','SteamParticipantBindings','SteamConnectFlow','Transport','TransportPolicy','SteamSocketsTransport','SteamSocketsNative','Protocol','ReliableStream') {
     $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText "src/EtgMultiplayer$name.cs")))
 }
