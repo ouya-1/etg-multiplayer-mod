@@ -47,7 +47,12 @@ $init = @($create.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysi
     } | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine
 if ($init -notmatch 'projectile\.OnSpawned\(\)' -or $init -notmatch 'WatchProjectile\(') { throw 'Missing replica initialization' }
 $destroy = $world.Members | Where-Object { $_.Identifier.ValueText -ceq 'OnNetworkProjectileDestroyed' }
-$unwatch = ($destroy.Body.Statements | Select-Object -First 3 | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine
+# Include the full cleanup prefix through the event detach, even if earlier cleanup grows.
+$unwatch = $(foreach ($statement in $destroy.Body.Statements) {
+    $statement.ToString()
+    if ($statement.ToString() -match 'projectile\.OnDestruction\s*-=') { break }
+}) -join [Environment]::NewLine
+if ($unwatch -notmatch 'projectile\.OnDestruction\s*-=') { throw 'Missing replica watcher detach' }
 
 function Sample-Probes($type, [int]$expected) {
     $calls = @($type.DescendantNodes() | Where-Object {

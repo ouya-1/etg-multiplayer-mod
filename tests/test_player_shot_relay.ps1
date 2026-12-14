@@ -13,7 +13,7 @@ try {
             '?TeammateShotCapacity','?playerShotEndsSent','EndedShotsPerSlotCapacity','SlotEndedShots',
             'endedTeammateShotsBySlot','CreateEndedTeammateShotsBySlot',
             'IsTeammateShotEnded','MarkTeammateShotEnded','ClearEndedTeammateShotsForSlot','shotEndArrivalLogs',
-            '?playerShotRelayNewEnds','RelayPlayerShotPacket','HandlePlayerShotEnds')
+            '?playerShotRelayNewEnds','RelayPlayerShotPacket','HandlePlayerShotEnds','?ClassifyPlayerShotEnds','?scratchShotEndIds')
         'EtgMultiplayerPlayerShotLease.cs' = @('PlayerShotHeaderSize','PlayerShotSourceOffset','PlayerShotOwnerLease',
             'playerShotOwners','playerShotLifetime','localPlayerShotOwner','PlayerShotPeer','IsCompletePlayerShotPacket',
             'PlayerShotOwnerContextCurrent','PlayerShotOwnerCurrent','TryPlayerShotOwner','BuildPlayerShotHeader','?WritePlayerShotHeader')
@@ -28,6 +28,7 @@ try {
             '?playerShotRelayCounts','?PlayerShotRecipient','?PendingPlayerShotRelayBirth','?UpdatePlayerShotDeliveries',
             '?PendingPlayerShotEnd','?PlayerShotEndQueue','?playerShotEndQueues','?playerShotEndIndices',
             '?PlayerShotEndOwnerCurrent','?PrunePlayerShotEnds','?QueuePlayerShotEnd','?SendPlayerShotEndBatch',
+            '?PlayerShotEndBatchLimit','?sendingPlayerShotEnds','?SendPlayerShotEndBatchCore','?playerShotEndBatchIds',
             'PlayerShotEndRepeatWindow','PlayerShotProductionBatchCapacity','playerShotBatchBuffer',
             'playerShotProductionActive','playerShotProductionWouldBlock')
         'EtgMultiplayerProjectiles.cs' = @('ProjectileSnapshotInterval')
