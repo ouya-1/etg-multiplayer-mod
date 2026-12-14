@@ -29,6 +29,9 @@ $r7 = Join-Path $PSScriptRoot 'test_r7_blanks_sync.ps1'
 Plain $r7
 $stubText = [IO.File]::ReadAllText($r7)
 $inputs = 'Blanks','Protocol','ReliableStream','EffectProfiles' | ForEach-Object { Source $_ }
+$slotSource = Join-Path $repo 'src/PoseBufferSlot.cs'
+Plain $slotSource
+$inputs += $slotSource
 $fixture = Part R7 'using System;' 'private void SendWorldPacket('
 $fixture = $fixture.Replace('__ORIGIN__',(Part TableRage 'public struct TableFlipOrigin' 'public struct TableRageScopeState')).
     Replace('__FLIP__',(Part Environment 'private bool IsRemoteBlankTable(' 'private FlippableCover FindTable(')).
@@ -38,6 +41,8 @@ $fixture = $fixture.Replace('__ORIGIN__',(Part TableRage 'public struct TableFli
 $fixture += Part R7 'private static int checks;' 'private byte[] Packet('
 $fixture += Part Identity 'private bool AcceptWireSession(' '// The incarnation of this process'
 $fixture += Part World 'private readonly byte[][] envelopeBorrowBuffers' '// Lifecycle bounds for the enemy caches'
+$fixture += Part BossFlagProgress 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress'
+$fixture += Part World 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided'
 $fixture += Part World 'private byte[] WrapWithScope(' 'private bool TryWrapWorldPacketInto('
 $fixture += Part World 'private byte[] WrapWorldPacket(' '// A pose is floor state'
 $fixture += Part World 'private SendResult SendWrappedPoseForOrigin(' 'private void RelayWrappedPoseForOrigin('

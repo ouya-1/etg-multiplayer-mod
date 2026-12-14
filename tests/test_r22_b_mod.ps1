@@ -68,6 +68,8 @@ $members = @(
     Pick $rooms CaptureGunSoulTopology
     Pick (Source GunSoulWorld) @('GunSoulActiveEnemies','GunSoulRoomShouldReset')
     Pick (Source GunSoulWorldRecovery) @('GunSoulLivePlayerReady','CopyGunSoulFrame')
+    Pick (Source IdentityAnnouncements) @('IdentityAnnouncementCursor','identityAnnouncements','retiredIdentityBindings',
+        'identityRosterMask','IdentityAnnouncementContextCurrent','IdentityAnnouncementCurrent','RemoteIdentityAdmitted')
     Pick (Source Lifecycle) CoopSlotConnected
     Pick (Source Blanks) FindPeerBySlot
     Pick $drill @('drillRoomHistory','pendingDrillRoomEvents','drillRoomSentSequence',
@@ -134,13 +136,13 @@ $stubs2 = @'
         public static GameStatsManager Instance=new GameStatsManager();
         public static bool HasInstance=true, saveOk=true;
         public bool IsInSession=true;
-        public int stats, personal, flags, saved;
+        public int stats, personal, targetedWrites, flags, saved;
         public PlayableCharacters credited;
         public Dictionary<PlayableCharacters,GameStats> m_characterStats=new Dictionary<PlayableCharacters,GameStats>();
         public static bool Save(){if(saveOk) Instance.saved++;return saveOk;}
         public void SetFlag(GungeonFlags flag,bool v){flags++;}
         public void SetCharacterSpecificFlag(CharacterSpecificGungeonFlags f,bool v){personal++;}
-        public void SetCharacterSpecificFlag(PlayableCharacters c,CharacterSpecificGungeonFlags f,bool v){credited=c;}
+        public void SetCharacterSpecificFlag(PlayableCharacters c,CharacterSpecificGungeonFlags f,bool v){credited=c;targetedWrites++;}
         public void RegisterStatChange(TrackedStats s,float v){stats++;}
     }
     public struct QuickRestartOptions {}
@@ -223,6 +225,8 @@ $stubs2 = @'
             public float lastRx,drillRoomRetryAt;
             public Guid participantId,drillRoomRecoveryAttempt,admissionAttempt=Guid.NewGuid();
             public bool recoveryRequired,drillRoomReplayStarted=true;
+            public byte charIdentity;
+            public bool hasIdentity,contentVerified,transportRecoveryPending;
         }
         public readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
         public Peer Join(int slot){
@@ -262,6 +266,17 @@ $fixture = @'
         class EnemyState {public AIActor actor;}
         class GunSoulWorldTransfer {public GunSoulResetWire.Frame frame;}
         readonly Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
+        bool hasRosterRevision; uint lastRosterEpoch;
+        void Admit(Peer source,PlayableCharacters character){
+            int slot=source.assignedSlot;
+            source.contentVerified=true;
+            Peer player=remotePlayers[slot]=new Peer{handle=source.handle,assignedSlot=slot,hasIdentity=true,
+                charIdentity=(byte)character,originBinding=source.originBinding,participantId=source.participantId};
+            identityAnnouncements[slot]=new IdentityAnnouncementCursor{wire=wireSessionId,epoch=sessionEpoch,
+                slot=slot,participant=source.participantId,binding=source.originBinding,character=player.charIdentity,
+                source=source,player=player};
+            Check(RemoteIdentityAdmitted(slot,source.originBinding,player),"original character admitted");
+        }
         readonly Dictionary<int,PlayerVitals> playerVitals=new Dictionary<int,PlayerVitals>();
         readonly Dictionary<int,EnemyState> enemyStates=new Dictionary<int,EnemyState>();
         readonly HashSet<int> silentRetiredEnemyIds=new HashSet<int>();
@@ -515,14 +530,24 @@ $tests = @'
             GameStatsManager stats=GameStatsManager.Instance=new GameStatsManager();
             EtgMultiplayerPlugin h=new EtgMultiplayerPlugin(),c=new EtgMultiplayerPlugin(true);
             Peer p=h.Join(1);c.Adopt(h,false);c.RefreshBossFlagProgressRun();
+            h.Admit(p,PlayableCharacters.Robot);
             h.PublishBossFlagProgress((int)CharacterSpecificGungeonFlags.CLEARED_BULLET_HELL,2);
+            uint originalEpoch=h.sessionEpoch;
             h.Relay();Time.unscaledTime=3;h.TickGunslingerRelay();h.hostFloorCounter=1;h.TickBossFlagProgress();
+            Check(h.sent.Length==25 && h.sent[6]==BossFlagRelayRetry && BitConverter.ToUInt32(h.sent,20)==originalEpoch
+                && h.sent[24]==(byte)PlayableCharacters.Robot && BossFlagProgressPacketValid(h.sent)
+                && !Legacy.Valid(h.sent),"personal carry includes outgoing run and character");
             c.networkRestartLockedPlayer=new PlayerController{characterIdentity=PlayableCharacters.Robot};
             c.Adopt(h,true);c.RefreshBossFlagProgressRun();
             c.networkRestartLockedPlayer=null;c.currentFloorDescriptor.restart=false;
             c.gm.PrimaryPlayer.characterIdentity=PlayableCharacters.Soldier;
+            byte[] wrong=(byte[])h.sent.Clone();wrong[24]=(byte)PlayableCharacters.Soldier;
+            c.DispatchBossFlagProgress(wrong);
+            wrong=(byte[])h.sent.Clone();wrong[20]^=1;c.DispatchBossFlagProgress(wrong);
+            Check(c.sends==0 && stats.personal==0 && stats.targetedWrites==0,
+                "wrong epoch or wrong character cannot grant or ACK");
             c.DispatchBossFlagProgress(h.sent);
-            Check(stats.credited==PlayableCharacters.Robot && stats.personal==0 && c.sends==1,"late carry only credits original character");
+            Check(stats.credited==PlayableCharacters.Robot && stats.targetedWrites==1 && stats.personal==0 && c.sends==1,"late carry only credits original character");
             h.HandleBossFlagProgressAck(c.sent,p);Check(h.pendingBossFlagProgress.Count==0,"late scoped ACK");
         }
         const int N=8192;

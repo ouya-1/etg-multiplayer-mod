@@ -21,6 +21,7 @@ $units = foreach ($part in 'Protocol','GoopWire','ReliableStream','Transport','T
 
 $members = @'
 GoopOp GoopTickClock goopHostTick GoopHostRequestWork HandleGoopRequest NoteGoopHostRequest
+GoopAddObservation GoopAddObservationHook
 ConsumeGoopHostRequest ClearGoopHostRequestSlots StartGoopReplayJob BuildGoopReplayDatagrams
 FinishGoopReplayJob StartGoopSettleJob BuildGoopSettleDatagrams FinishGoopSettleJob
 GoopResendJobSlotOwned ClearGoopResendJobs TickGoopResend BuildGoopOps RemainingTicks
@@ -80,7 +81,7 @@ class EtgMultiplayerPlugin {
         public static bool IsUnlitOutcome(GoopOpWire op) { return false; }
         public static void RetireBurn(EtgMultiplayerPlugin p,DeadlyDeadlyGoopManager m,IntVector2 c) { throw new NotSupportedException(); } }
     struct GoopTransformWrite { public struct Owners {} }
-    static class GoopAddObservationHook { public static bool installed; }
+    internal struct GoopNativeAddRefresh {} // Opaque native snapshot; this fixture replays clears and expiry markers.
     static IEqualityComparer<IntVector2> GoopCellComparer = EqualityComparer<IntVector2>.Default;
     readonly List<int> goopCellCreations = new List<int>();
     ulong goopApplyingOpId;

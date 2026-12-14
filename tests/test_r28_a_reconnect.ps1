@@ -125,7 +125,7 @@ function Session-Probe {
         Member RecoveryCommit 'private void RestoreClientJournalTransaction('
         $f[2]
         Slice Session 'bool firstSlotAssignment = mySlot == 0;' 'if (mySlot != data[5])'
-        $f[3].Replace('var b=new byte[8];ReconnectWrite','encodes++;var b=new byte[8];ReconnectWrite')
+        ($f[3].Replace('var b=new byte[8];ReconnectWrite','encodes++;var b=new byte[8];ReconnectWrite') -replace '(?s)SendResult TrySendWorldPacketToPeer\(byte\[\] p,PeerHandle h\)\{.*?return SendResult\.Sent;\s*\}', '')
         Slice PickupState 'state.damageCooldown = Mathf.Max(0f, active.CurrentDamageCooldown);' 'state.roomCooldown = Math.Max(0, active.CurrentRoomCooldown);'
         $f[4]
         Slice PickupState 'active.CurrentDamageCooldown = state.damageCooldown;' 'active.CurrentRoomCooldown = state.roomCooldown;'
@@ -148,7 +148,7 @@ function Session-Probe {
         int[] sent=new int[4];
         SendResult TrySendWorldPacketToPeer(byte[] p,PeerHandle h) {
             int slot=peers[h].assignedSlot;
-            if(slot==blocked)return SendResult.WouldBlock;
+            if(slot==blocked||(blockedSlot!=0&&slot==blockedSlot))return SendResult.WouldBlock;
             SendWorldPacket(p,h);sent[slot]++;return slot==consumed?SendResult.BufferConsumed:SendResult.Sent;
         }
         static byte[] Save(){

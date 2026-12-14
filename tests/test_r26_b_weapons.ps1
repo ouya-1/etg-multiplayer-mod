@@ -294,14 +294,16 @@ public class EtgMultiplayerPlugin {
         var b=new byte[WeaponDescriptorSize];
         Put(b,0,Magic,4); b[4]=MsgWeaponDescriptor;b[5]=1;b[6]=ProtocolRevision;b[7]=WeaponDescriptorKindGun;
         Put(b,8,rev);Put(b,10,7);Put(b,14,CollectionHash(asset.collection));Put(b,28,tick,4);
-        Put(b,32,4,4);Put(b,36,body.originBinding,4);
+        Put(b,32,(uint)(IsClient?myFloor:hostFloorCounter),4);Put(b,36,body.originBinding,4);
         Put(b,40,secondary);Put(b,44,CollectionHash(asset.collection));b[57]=1;
         return b;
     }
-    void Pose(ushort op,byte phase,byte offPhase=PhaseIdle,byte offFlags=0){
+    void Pose(ushort op,byte phase,byte offPhase=PhaseIdle,byte offFlags=0,ushort revision=1,ushort offGun=8){
+        Put(pose,28,op,4);
         pose[WeaponFooterOffset]=ProtocolRevision; Put(pose,WeaponFooterOffset+1,7);
         Put(pose,WeaponFooterOffset+8,256);pose[WeaponPhaseOffset]=phase; Put(pose,WeaponPhaseOffset+1,op);
-        pose[WeaponSecondaryOffset]=1;pose[WeaponSecondaryOffset+5]=offFlags;
+        pose[WeaponSecondaryOffset]=1|RemoteSecondarySample.Versioned;pose[WeaponSecondaryOffset+5]=offFlags;
+        Put(pose,WeaponMuzzleOverrideOffset,revision);Put(pose,WeaponMuzzleOverrideOffset+2,offGun);
         Put(pose,WeaponSecondaryOffset+6,768);pose[WeaponSecondaryOffset+10]=offPhase;
         Put(pose,WeaponSecondaryOffset+11,op); IngestWeaponFooter(body,pose);
     }
@@ -420,9 +422,11 @@ public class EtgMultiplayerPlugin {
         Pose(8,PhaseIdle,PhaseReload);StartRemoteReloadCasings(1,body,true,8,8);
         Check(routines.Count==0,"secondary visual rebuild does not replay the same operation");
         Pose(9,PhaseIdle,PhaseReload);StartRemoteReloadCasings(1,body,true,8,9);
+        Check(routines.Count==1,"secondary pending before swap");
         IngestWeaponDescriptor(body,Packet(2,4,9));Finish();
         Check(shells==1 && clips==1,"secondary swapped during wait");
-        Pose(10,PhaseIdle,PhaseReload);StartRemoteReloadCasings(1,body,true,9,10);
+        Pose(10,PhaseIdle,PhaseReload,0,2,9);StartRemoteReloadCasings(1,body,true,9,10);
+        Check(routines.Count==1 && remoteSecondarySamples[1].Matches(DescriptorFor(1)),"replacement pending before session change");
         wireSessionId=Guid.NewGuid();Finish();Check(shells==1 && clips==1,"session replaced");
     }
     void Prune(){

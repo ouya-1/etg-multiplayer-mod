@@ -37,6 +37,9 @@ function Member($name,$signature) {
 }
 $inputs = 'Protocol','ReliableStream','TransactionLedger','GoopWire','PacketSlice','BaselineTransfer',
     'WorkScheduler','TeamEntryWire','CompatCatalogHello','ProjectileWire' | ForEach-Object { Source $_ }
+$slotSource = Join-Path $repo 'src/PoseBufferSlot.cs'
+Plain $slotSource
+$inputs += $slotSource
 $cs = @'
 using System;
 using System.Net;
@@ -143,11 +146,12 @@ public class EtgMultiplayerPlugin {
     byte[] lastSend;
     void SendWorldPacket(byte[] packet,PeerHandle dest){sends++;lastSend=packet;}
 '@
-$cs += Part Identity '[StructLayout(LayoutKind.Explicit)]' 'private const byte MsgHello'
+$cs += Part Identity '[StructLayout(LayoutKind.Explicit)]' '// 15: enemy snapshots'
 $cs += Member Identity 'private static Guid ReadParticipantId('
 $cs += Member Identity 'private bool AcceptWireSession('
 $cs += Member Identity 'private uint BindPeerOrigin('
 $cs += Member Identity 'private byte[] BuildSlotAssignment('
+$cs += Member Session 'private void StampSessionOffer('
 $cs += Member Mod 'private static byte[] BuildPacket('
 $cs += Member Mod 'private static void WritePacketHeader('
 $cs += Part Session 'private Guid assignedAdmissionAttempt;' 'private void HandlePacket(byte[] data, PeerHandle from)'
@@ -155,6 +159,12 @@ $cs += Part Blanks 'private sealed class PendingBlankRequest' 'private sealed cl
 $cs += Part Blanks 'private void EnsureBlankRequestNamespace()' '// Test entry (four-player fixture): retransmits'
 $cs += Member Blanks 'private void TickBlankRequests('
 $cs += @'
+    // TrySendTo stamps the online layout after the ordinary builder runs.
+    byte[] OfferSlot(Peer seat) {
+        byte[] data=BuildSlotAssignment(seat);
+        StampSessionOffer(data);
+        return data;
+    }
     void Slot(byte[] data,PeerHandle from) {
         if (!from.IsValid || BitConverter.ToUInt32(data,0)!=Magic || !TeamEntryWire.Valid(data,ProtocolRevision)) return;
         byte type=data[4], innerType=type;
@@ -300,6 +310,8 @@ $cs += @'
     }
 '@
 $cs += Part World 'private readonly byte[][] envelopeBorrowBuffers' '// Lifecycle bounds for the enemy caches'
+$cs += Part BossFlagProgress 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress'
+$cs += Part World 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided'
 $cs += Member World 'private void DispatchWorldEnvelope('
 $cs += Member World 'private bool TryGetClientWorldSender('
 $cs += Part World 'private void HandleClientWorldPacket(' 'if (packet[4] == CrestOfferingWire.Message'
@@ -367,7 +379,9 @@ $cs += @'
     static void AssignmentCase(){
         EtgMultiplayerPlugin h=new EtgMultiplayerPlugin(),c=new EtgMultiplayerPlugin {hosting=false};
         Peer seat=h.Join(A);c.participantId=seat.participantId;PeerHandle from=seat.handle;
-        byte[] old=h.BuildSlotAssignment(seat);
+        byte[] old=h.OfferSlot(seat);
+        c.Slot(h.BuildSlotAssignment(seat),from);
+        Check(c.mySlot==0 && c.peers.Count==0 && c.assignedAdmissionAttempt==Guid.Empty,"unstamped layout pin");
         Check(old.Length==68 && TeamEntryWire.Valid(old,ProtocolRevision),"C402 layout");
         c.Slot(old,new PeerHandle{id=9});
         Check(c.mySlot==0 && c.peers.Count==0 && c.assignedAdmissionAttempt==Guid.Empty,"wrong endpoint pin");
@@ -389,7 +403,7 @@ $cs += @'
         c.Slot(old,from);
         Check(c.mySlot==0 && c.blankPendingRequests.Count==1 && c.pendingBigShotgun.Count==2,"retired attempt replayed");
         seat.originBinding=B;seat.stablePoof=true;
-        byte[] live=h.BuildSlotAssignment(seat);c.Slot(live,from);
+        byte[] live=h.OfferSlot(seat);c.Slot(live,from);
         Check(c.mySlot==1 && c.localOriginBinding==B && c.barriers==2 && c.blankPendingRequests.Count==0 &&
             c.blankTransactionCounter==0 && c.pendingGoopBaselineRefuseId==0,"legitimate same-session rebind");
         Check(c.pendingBigShotgun.Count==0 && c.destroyed==2 && c.pendingEnvironmentRequests.Count==1 &&
@@ -409,10 +423,10 @@ $cs += @'
             c.lastBlankRequestPacket==token.packet && token.binding==B && c.pendingGoopBaselineRefuseId==6,"duplicate reset");
         Time.unscaledTime=token.nextRetryAt;c.TickBlankRequests();
         Check(c.blankRequestRetries==1 && c.lastSend==token.packet && token.attempts==2,"new Blank cannot retry");
-        seat.originBinding=C;c.Slot(h.BuildSlotAssignment(seat),from);
+        seat.originBinding=C;c.Slot(h.OfferSlot(seat),from);
         Check(c.localOriginBinding==C && c.barriers==3 && c.blankPendingRequests.Count==0,"host-only forward rebind");
         c.mySlot=0;c.admissionAttemptId=Guid.NewGuid();Guid previous=h.wireSessionId;
-        h.wireSessionId=Guid.NewGuid();seat.originBinding=1;c.Slot(h.BuildSlotAssignment(seat),from);
+        h.wireSessionId=Guid.NewGuid();seat.originBinding=1;c.Slot(h.OfferSlot(seat),from);
         Check(c.wireSessionId==h.wireSessionId && c.localOriginBinding==1 && c.cleared==2,"new attempt/new wire");
         c.BeginBlankRequest(new Vector2(),1,1,false,true,true);c.Slot(live,from);
         Check(c.wireSessionId!=previous && c.cleared==2 && c.blankPendingRequests.Count==1,"old wire rollback");
@@ -420,7 +434,7 @@ $cs += @'
         c.Slot(live,from);
         Check(c.mySlot==0 && c.wireSessionId==h.wireSessionId && c.cleared==2 &&
             c.blankPendingRequests.Count==1,"retired wire won the next reconnect");
-        seat.originBinding=2;c.Slot(h.BuildSlotAssignment(seat),from);
+        seat.originBinding=2;c.Slot(h.OfferSlot(seat),from);
         Check(c.mySlot==1 && c.localOriginBinding==2 && c.cleared==2 && c.barriers==5,"current reconnect lost");
     }
     const uint Id=41,Hash=0xa1547021;
@@ -475,9 +489,9 @@ $cs += @'
     static long Warm(){
         EtgMultiplayerPlugin h=new EtgMultiplayerPlugin(),c=new EtgMultiplayerPlugin{hosting=false};
         Peer p=h.Join(A);PeerHandle from=p.handle;c.participantId=p.participantId;
-        byte[] a=h.BuildSlotAssignment(p);
+        byte[] a=h.OfferSlot(p);
         p.originBinding=B;
-        byte[] b=h.BuildSlotAssignment(p),foreign=(byte[])b.Clone();
+        byte[] b=h.OfferSlot(p),foreign=(byte[])b.Clone();
         Guid.NewGuid().ToByteArray().CopyTo(foreign,24);
         c.Slot(b,from);c.BeginBlankRequest(new Vector2(),1,1,false,true,true);
         byte[] action=ActionPacket(1,0,1),old=h.Wrap(action,A),live=h.Wrap(action,B);

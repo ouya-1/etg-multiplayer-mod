@@ -26,6 +26,9 @@ $members = @(
     Pick $world @('ReplicaRangeOverride','replicaRangeOverrides','RestoreProjectileRange','ExtendReplicaRange',
         'NetworkProjectilePoolBoundary','NetworkProjectileReused','watchedProjectiles','WatchProjectile',
         'NetworkProjectileDestroyedHandler','cachedOnNetworkProjectileDestroyed','RemoteProjectileExtrapolationLimit')
+    Pick (Read-Plugin Weapons) @('WeaponOwnerForSlot','RemoteSecondarySample','RemoteWeaponDescriptor',
+        'WeaponDescriptorKindGun','FlagFireCaptured','FlagFinalPool','FlagCriticalPool',
+        'remoteGunDescriptors','WeaponDescriptorOriginCurrent','DescriptorFor')
     Pick $shots @('playerShotRangeOverrides','UncapPlayerShotRange','RemoteCasingTrigger','CaptureCasingTrigger',
         'CasingTriggerCurrent','CasingHands','casingTriggers','lastCasingTime','lastCasingPosition',
         'RemoteCasingVolleyWindow','RemoteCasingVolleyRadiusSqr','SpawnRemoteFireCasing','RemoteCasingRoutine',
@@ -130,22 +133,24 @@ public class ShotsR4 {
 
     const int MaxPeers = 3;
     const ushort NoRemoteGun = ushort.MaxValue;
-    struct Vector2 {
+    internal struct Vector2 {
         public float x;
         public float sqrMagnitude { get { return x*x; } }
         public static implicit operator Vector2(Vector3 v) { return new Vector2 { x = v.x }; }
         public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2 { x = a.x-b.x }; }
     }
-    struct Vector3 { public float x, y; }
-    class Peer { public ushort remoteGunId = 7, remoteOperationId = 1; }
-    class PlayerShotOwnerLease { public int slot = 1, floor = 1; public Peer owner = new Peer(); }
-    class RemoteWeaponDescriptor { public ushort secondaryGunId = 8, secondaryFlags = 1, equipmentRevision = 2; }
-    struct RemoteSecondarySample { public bool present; public ushort operationId; }
+    internal struct Vector3 { public float x, y; }
+    class Peer { public int assignedSlot = 1; public uint originBinding = 3; public ushort remoteGunId = 7, remoteOperationId = 1; }
+    class PlayerShotOwnerLease { public int slot = 1, floor = 1; public uint binding = 3; public Peer owner = new Peer(); }
+    readonly Dictionary<int,Peer> remotePlayers = new Dictionary<int,Peer>();
+    bool sessionStarted = true, IsClient;
+    int myFloor = 1, hostFloorCounter = 1;
+    uint sessionEpoch = 2;
+    Guid wireSessionId = Guid.NewGuid();
     struct RemoteGunVisual { public GameObject go; public ushort gunId; }
     Dictionary<int,RemoteGunVisual> remoteGunVisuals = new Dictionary<int,RemoteGunVisual>(), remoteSecondaryGunVisuals = new Dictionary<int,RemoteGunVisual>();
     Dictionary<int,RemoteSecondarySample> remoteSecondarySamples = new Dictionary<int,RemoteSecondarySample>();
     Dictionary<int,GameObject> ghosts = new Dictionary<int,GameObject>();
-    RemoteWeaponDescriptor DescriptorFor(int slot) { return new RemoteWeaponDescriptor(); }
     bool PlayerShotOwnerCurrent(PlayerShotOwnerLease owner) { return true; }
     ushort FromWireGunId(ushort id) { return id; }
     class Frame {
@@ -177,7 +182,14 @@ public class ShotsR4 {
     void SpawnRemoteShellCasing(GameObject prefab, Vector3 pos, float angle) { remoteCasingsSpawned++; }
     void Casings() {
         var shot = new PlayerShot();
-        remoteSecondarySamples[1] = new RemoteSecondarySample { present = true };
+        Peer body = remotePlayers[1] = shot.ownerLease.owner;
+        remoteGunDescriptors[1] = new RemoteWeaponDescriptor {
+            present=true, kind=WeaponDescriptorKindGun, owner=body, originBinding=body.originBinding,
+            wireSession=wireSessionId, epoch=sessionEpoch, floor=hostFloorCounter,
+            equipmentRevision=2, gunId=7, secondaryFlags=1, secondaryGunId=8 };
+        remoteSecondarySamples[1] = new RemoteSecondarySample {
+            present=true, operationId=1, owner=body, binding=body.originBinding, wire=wireSessionId,
+            epoch=sessionEpoch, floor=hostFloorCounter, versioned=true, equipmentRevision=2, gunId=8 };
         Time.unscaledTime = 10;
         shot.frame.template = 7; SpawnRemoteFireCasing(shot);
         shot.frame.template = 8; SpawnRemoteFireCasing(shot);

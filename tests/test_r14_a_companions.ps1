@@ -64,6 +64,8 @@ $parts=@(
     (Block $w 'private byte[] WrapPoseForOrigin(')
     (Block $w 'private SendResult SendWrappedPoseForOrigin(')
     (Block $w 'private void RelayWrappedPoseForOrigin(')
+    (Slice (Product BossFlagProgress) 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress')
+    (Slice $w 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided')
     (Block $w 'private void DispatchWorldEnvelope(')
     (Block $w 'private bool TryGetClientWorldSender(')
     (Block (Product PlayerShotLease) 'private Peer PlayerShotPeer(')
@@ -83,6 +85,7 @@ $units=foreach($name in 'Protocol','PacketSlice','ProjectileWire','CompanionsWir
     if ($name -eq 'Protocol') { $raw=(Slice $raw 'namespace EtgMultiplayer' 'public sealed class RemotePoseGate')+'}' }
     $raw.Substring($raw.IndexOf('namespace EtgMultiplayer'))
 }
+$units+=ReadText 'src/PoseBufferSlot.cs'
 foreach($type in 'Jetpack','BattleStandard','RageFace') {
     foreach($kind in 'Wire','Visual') {
         $raw=ReadText "src/Player$type$kind.cs"

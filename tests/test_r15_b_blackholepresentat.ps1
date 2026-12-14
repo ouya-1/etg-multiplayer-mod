@@ -53,6 +53,8 @@ $holes = @(
     Member World 'private bool IsWorldSessionEnvelopeReady('
     Member World 'private ushort CurrentWorldFloor('
     Member World 'private bool TryWrapWorldPacketInto('
+    Slice (Source BossFlagProgress) 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress'
+    Slice $world 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided'
     Member World 'private void DispatchWorldEnvelope('
     Member World 'private bool TryGetClientWorldSender('
     Slice $world 'private void HandleClientWorldPacket(' 'if (packet[4] == CrestOfferingWire.Message'
@@ -380,7 +382,7 @@ function Probe($name,$code,$files) {
 $failed = 0
 try {
     Probe 'Holes' $holes @('EtgMultiplayerBlackHolePresentation','EtgMultiplayerBlackHoleAuthority',
-        'BlackHolePresentationWire','BlackHolePresentationVisual','EtgMultiplayerProjectileWire','EtgMultiplayerPacketSlice')
+        'BlackHolePresentationWire','BlackHolePresentationVisual','EtgMultiplayerProjectileWire','EtgMultiplayerPacketSlice','PoseBufferSlot')
 } catch { Write-Warning $_; $failed++ }
 try {
     Probe 'Cheese' $cheese @('EtgMultiplayerPlayerCheese','EtgMultiplayerPlayerCheeseWire','EtgMultiplayerProjectileWire','PoseBufferSlot')

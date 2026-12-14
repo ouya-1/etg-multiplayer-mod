@@ -38,6 +38,9 @@ $inputs = foreach ($name in 'Protocol','ReliableStream','Transport','TransportPo
     Plain $path
     $path
 }
+$slotSource = Join-Path $repo 'src/PoseBufferSlot.cs'
+Plain $slotSource
+$inputs += $slotSource
 if ([regex]::Matches($mod,'\bTickGhostShots\(dt\);').Count -ne 1 -or !$mod.Contains('PumpReceive();') -or
     $mod.IndexOf('PumpReceive();') -gt $mod.IndexOf('TickGhostShots(dt);')) { throw 'Unexpected receive/tick order' }
 if (!(Block $session 'private void RemoveRemotePlayer(').Contains('ClearGhostShots(slot);')) { throw 'Missing seat cleanup' }
@@ -50,6 +53,8 @@ $members = @(
     Block $world 'private static bool TryReadWorldPayload('
     Block $world 'private static bool TryPrepareWorldEnvelope('
     Block $world 'private void HandleWorldEnvelope('
+    Slice (Source BossFlagProgress) 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress'
+    Slice $world 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided'
     Block $world 'private void DispatchWorldEnvelope('
     Block $world 'private byte[] BorrowEnvelopeInnerBuffer('
     Slice $world 'private static bool CanBorrowEnvelopeInner(' '|| innerType == MsgVitalsReport'

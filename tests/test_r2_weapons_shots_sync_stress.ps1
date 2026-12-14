@@ -16,6 +16,9 @@ try {
             'TakeShotDropLog','shotDropLogAt','shotDropLogSuppressed')
         'EtgMultiplayerProjectiles.cs' = @('ReplicaRangeOverride','replicaRangeOverrides','ExtendReplicaRange',
             'RestoreProjectileRange','NetworkProjectilePoolBoundary')
+        'EtgMultiplayerWeapons.cs' = @('WeaponOwnerForSlot','RemoteSecondarySample','RemoteWeaponDescriptor',
+            'WeaponDescriptorKindGun','FlagFireCaptured','FlagFinalPool','FlagCriticalPool',
+            'remoteGunDescriptors','WeaponDescriptorOriginCurrent','DescriptorFor')
         'EtgMultiplayerPlayerShotLease.cs' = @('PlayerShotOwnerLease','playerShotOwners','playerShotLifetime',
             'PlayerShotOwnerContextCurrent','PlayerShotOwnerCurrent')
         'EtgMultiplayerBigShotgunPresentation.cs' = @(
@@ -118,6 +121,7 @@ namespace EtgMultiplayer
         int mySlot, myFloor, hostFloorCounter = 1, spawningRemoteProjectileReplica;
         class Peer
         {
+            public int assignedSlot = 1;
             public uint originBinding = 3;
             public bool recoveryRequired, transportRecoveryPending;
             public ushort remoteGunId = 7, remoteOperationId = 10;
@@ -125,7 +129,7 @@ namespace EtgMultiplayer
         }
         Peer peer = new Peer();
         Peer PlayerShotPeer(int slot) { return peer; }
-        Peer PeerForSlot(int slot) { return peer; }
+        readonly Dictionary<int,Peer> remotePlayers = new Dictionary<int,Peer>();
         PlayerShotOwnerLease NewLease()
         {
             return playerShotOwners[1] = new PlayerShotOwnerLease { owner=peer, slot=1, floor=hostFloorCounter,
@@ -322,8 +326,6 @@ namespace EtgMultiplayer
             Console.WriteLine("PASS impact iterations=2000 sender+receiver cap=512 orphans=0");
         }
 
-        class RemoteWeaponDescriptor { public ushort equipmentRevision=1, secondaryGunId=8; public byte secondaryFlags=1; }
-        struct RemoteSecondarySample { public bool present; public ushort operationId; public Vector2 offset; }
         struct RemoteGunVisual { public GameObject go; public ushort gunId; }
         class PlayerShot { public PlayerShotOwnerLease ownerLease; public Frame frame = new Frame(); }
         class Frame { public int owner=1; public ushort template; public Vector3 position; public float angle; }
@@ -337,8 +339,6 @@ namespace EtgMultiplayer
         class Map { public Gun ShadowGun(ushort id) { return new Gun(); } }
         static class PickupObjectDatabase { public static object GetById(ushort id) { return null; } }
         Map pickupWireMap = new Map();
-        RemoteWeaponDescriptor descriptor = new RemoteWeaponDescriptor();
-        RemoteWeaponDescriptor DescriptorFor(int slot) { return descriptor; }
         ushort FromWireGunId(ushort gun) { return gun; }
         float RemoteGunClipFps(Gun gun, string clip, out bool fallback) { fallback=false; return 15f; }
         Dictionary<int,RemoteGunVisual> remoteGunVisuals = new Dictionary<int,RemoteGunVisual>();
@@ -373,7 +373,14 @@ namespace EtgMultiplayer
             second.transform.position = new Vector3(2,0,0);
             remoteGunVisuals[1] = new RemoteGunVisual { gunId=7, go=primary };
             remoteSecondaryGunVisuals[1] = new RemoteGunVisual { gunId=8, go=second };
-            remoteSecondarySamples[1] = new RemoteSecondarySample { present=true, operationId=4 };
+            remotePlayers[1] = peer;
+            var descriptor = remoteGunDescriptors[1] = new RemoteWeaponDescriptor {
+                present=true, kind=WeaponDescriptorKindGun, owner=peer, originBinding=peer.originBinding,
+                wireSession=wireSessionId, epoch=sessionEpoch, floor=hostFloorCounter,
+                equipmentRevision=1, gunId=7, secondaryFlags=1, secondaryGunId=8 };
+            remoteSecondarySamples[1] = new RemoteSecondarySample {
+                present=true, operationId=4, owner=peer, binding=peer.originBinding, wire=wireSessionId,
+                epoch=sessionEpoch, floor=hostFloorCounter, versioned=true, equipmentRevision=1, gunId=8 };
             shot.frame.template = 7;
             SpawnRemoteFireCasing(shot);
             SpawnRemoteFireCasing(shot);

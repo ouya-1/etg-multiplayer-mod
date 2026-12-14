@@ -47,6 +47,9 @@ function Member($name,$signature) {
 }
 $inputs='Blanks','Protocol','ReliableStream','EffectProfiles','ProjectileWire','TeamEntryWire',
     'CompatCatalogHello','CompatWireMap','CompatPickups','CompatDiscovery' | ForEach-Object {Source $_}
+$slotSource = Join-Path $repo 'src/PoseBufferSlot.cs'
+Plain $slotSource
+$inputs += $slotSource
 $r7='test_r7_blanks_sync'
 $r9='test_r9_b_session'
 $cs='using System.Runtime.InteropServices;'+(Part $r7 'using System;' 'private class Mapping')
@@ -71,6 +74,8 @@ $cs+=Part $r9 'private bool TryCoalesceWorldSend(' 'private const uint Old ='
 $cs=$cs.Replace('__ASSIGN__',(Part Session 'bool firstSlotAssignment = mySlot == 0;' 'if (data[6] == 2 && (!sessionStarted'))
 $cs+=Member Identity 'private bool AcceptWireSession('
 $cs+=Part World 'private readonly byte[][] envelopeBorrowBuffers' '// Lifecycle bounds for the enemy caches'
+$cs += Part BossFlagProgress 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress'
+$cs += Part World 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided'
 $cs+=Member World 'private byte[] WrapWithScope('
 $cs+=Member World 'private byte[] WrapWorldPacket('
 $cs+=Member World 'private SendResult SendWrappedPoseForOrigin('
@@ -82,7 +87,7 @@ $cs+=Part Identity '[StructLayout(LayoutKind.Explicit)]' '// 15: enemy snapshots
 $cs+=Member Identity 'private uint LocalOriginBinding('
 $cs+=Member Identity 'private uint BindPeerOrigin('
 $cs+=Part Identity 'private CompatPickupWireMap pickupWireMap;' 'private uint LocalContentFingerprint('
-$cs+=Part Session 'private Guid assignedAdmissionAttempt;' 'private void HandlePacket(byte[] data, PeerHandle from)'
+$cs+=Part Session 'private void StampSessionOffer(' 'private void HandlePacket(byte[] data, PeerHandle from)'
 $cs+=Part Session 'private const byte MsgReject =' '// 0..10 are stock'
 $cs+=Member Mod 'private static byte[] BuildPacket('
 $cs+=Member Mod 'private static void WritePacketHeader('
@@ -129,9 +134,10 @@ $cs+=@'
             c.mySlot=0; c.localOriginBinding=0; c.wireSessionId=Guid.Empty;
             return c;
         }
-        void Gate(byte[] hello, bool old, int reason) {
+        void Gate(byte[] hello, bool old, int reason, bool online=false) {
             int count=passedGate,n=sent.Count;
             if(old) OldHandleParticipantHello(hello,manualPeer);
+            else if(online) HandleSessionHello(hello,manualPeer);
             else HandleParticipantHello(hello,manualPeer);
             if(reason==0) Check(passedGate==count+1 && sent.Count==n,"matching Hello refused");
             else Check(passedGate==count && sent.Count==n+1 && sent[n][4]==MsgReject && sent[n][6]==reason,
@@ -160,11 +166,21 @@ $cs+=@'
                 h.Gate(changed,false,at==6||at==60?RejectReasonProtocol:RejectReasonContentManifest);
             }
             h.Gate(new byte[40],false,RejectReasonProtocol);
+            // The raw builder cases above isolate Blank's own gate. Now exercise
+            // the additional online offer stamp from TrySendTo and the receive wrapper.
+            h.Gate(now,false,RejectReasonProtocol,true);
+            c.StampSessionOffer(now);
+            Check((now[7]&31)==31 && CompatCatalogHello.Matches(now,ContentManifest.HelloSize,
+                c.pickupWireMap.CatalogStamp,c.pickupWireMap.LayoutStamp^BoundSessionLayoutMask),"online Hello layout");
+            h.Gate(now,false,0,true); oh.Gate(now,true,RejectReasonContentManifest);
+            h.Gate(old,false,RejectReasonProtocol,true);
             Peer p=h.Join(1), op=oh.Join(1);
             p.participantId=op.participantId=c.participantId;
             p.originBinding=op.originBinding=0;
             h.LocalOriginBinding(); oh.LocalOriginBinding();
             byte[] slot=h.BuildSlotAssignment(p), oldSlot=oh.OldBuildSlotAssignment(op);
+            Check(!c.TryAdmitSlotAssignment(slot) && c.assignedAdmissionAttempt==Guid.Empty,"unstamped assignment admitted");
+            h.StampSessionOffer(slot);
             Check(slot.Length==68 && TeamEntryWire.Valid(slot,255) && TeamEntryWire.Valid(oldSlot,255)
                 && BitConverter.ToInt32(slot,48)==402 && BitConverter.ToInt32(oldSlot,48)==402,"assignment shape");
             Check(!c.TryAdmitSlotAssignment(oldSlot) && c.assignedAdmissionAttempt==Guid.Empty,
@@ -212,7 +228,7 @@ $cs+=@'
                 long acks=c.blankAcksReceived;
                 long start=GC.GetAllocatedBytesForCurrentThread();
                 for(int i=0;i<n;i++) {
-                    h.HandleParticipantHello(now,p.handle);
+                    h.HandleSessionHello(now,p.handle);
                     if(!c.TryAdmitSlotAssignment(slot)) throw new Exception("repeat admission");
                     req.nextRetryAt=9; c.blankPendingRequests[3]=req;
                     c.Receive(stale,c.manualPeer); c.TickBlankRequests();

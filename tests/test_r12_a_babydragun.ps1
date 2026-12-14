@@ -30,6 +30,9 @@ $wire = foreach ($name in 'Protocol','PacketSlice','ProjectileWire','CompanionsW
     if ($name -eq 'Protocol') { $raw=(Slice $raw 'namespace EtgMultiplayer' 'public sealed class RemotePoseGate') + '}' }
     $raw.Substring($raw.IndexOf('namespace EtgMultiplayer'))
 }
+$slotSource = Join-Path $root 'src/PoseBufferSlot.cs'
+if ((Get-Item -LiteralPath $slotSource).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Link: $slotSource" }
+$wire += [IO.File]::ReadAllText($slotSource)
 $parts = @(
     (Slice $c 'private const byte MsgCompanionState' 'private const string CompanionVariantItem')
     (Slice $c 'private sealed class CompanionCursor' 'private sealed class OwnedHover')
@@ -42,6 +45,8 @@ $parts = @(
     (Block $w 'private bool IsWorldSessionEnvelopeReady(')
     (Block $w 'private ushort CurrentWorldFloor(')
     (Block $w 'private SendResult SendWrappedPoseForOrigin(')
+    (Slice (Product BossFlagProgress) 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress')
+    (Slice $w 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided')
     (Block $w 'private void DispatchWorldEnvelope(')
     (Block $w 'private bool TryGetClientWorldSender(')
 )

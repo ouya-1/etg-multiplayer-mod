@@ -39,6 +39,8 @@ $members = @(
             }
         }
     }
+    Pick (SourceType IdentityAnnouncements) @('IdentityAnnouncementCursor','identityAnnouncements','retiredIdentityBindings',
+        'identityRosterMask','IdentityAnnouncementContextCurrent','IdentityAnnouncementCurrent','RemoteIdentityAdmitted')
     Pick (SourceType Weapons) @(
         'WeaponOwnerForSlot','WeaponDescriptorOriginCurrent','DisposeRemoteGunVisual',
         'PruneRemoteGunVisuals','PruneRemoteGunOperations','RemoteWeaponDescriptor','RemoteGunVisual',
@@ -142,11 +144,24 @@ $fixture = @'
         class Peer {
             public PeerHandle handle; public int assignedSlot; public uint originBinding;
             public float lastRx; public Guid participantId;
-            public byte remotePhase,remoteOperationFlags;
+            public bool hasIdentity,contentVerified,transportRecoveryPending,recoveryRequired;
+            public byte charIdentity,remotePhase,remoteOperationFlags;
             public ushort remoteOperationId,remoteGunId,remoteGunAngle;
         }
         readonly Dictionary<PeerHandle,Peer> peers = new Dictionary<PeerHandle,Peer>();
         readonly Dictionary<int,Peer> remotePlayers = new Dictionary<int,Peer>();
+        byte mySlot;
+        bool hasRosterRevision; uint lastRosterEpoch;
+        void Admit(Peer source,PlayableCharacters character){
+            int slot=source.assignedSlot;
+            source.contentVerified=true;
+            Peer player=remotePlayers[slot]=new Peer{handle=source.handle,assignedSlot=slot,hasIdentity=true,
+                charIdentity=(byte)character,originBinding=source.originBinding,participantId=source.participantId};
+            identityAnnouncements[slot]=new IdentityAnnouncementCursor{wire=wireSessionId,epoch=sessionEpoch,
+                slot=slot,participant=source.participantId,binding=source.originBinding,character=player.charIdentity,
+                source=source,player=player};
+            Check(RemoteIdentityAdmitted(slot,source.originBinding,player),"original character admitted");
+        }
         readonly Dictionary<int,GameObject> ghosts = new Dictionary<int,GameObject>();
         class GunVisualResource { public Gun nativeGun=new Gun(); }
         class RemoteGunOperation { public Peer owner; public Guid wireSession; public uint epoch,originBinding; }
@@ -232,6 +247,8 @@ $fixture = @'
             EtgMultiplayerPlugin h=new EtgMultiplayerPlugin();
             Peer a=h.Join(1,7),b=h.Join(2,8);
             EtgMultiplayerPlugin client=h.Client(false);
+            gm.PrimaryPlayer.characterIdentity=PlayableCharacters.Eevee;
+            h.Admit(a,gm.PrimaryPlayer.characterIdentity);
             h.PublishBossFlagProgress((int)GungeonFlags.FLAG_EEVEE_UNLOCKED,NormalLichParadoxProgress);
             uint id=h.bossFlagProgressEvent;
             byte[] original=h.pendingBossFlagProgress[id][a.handle].packet;
@@ -254,7 +271,13 @@ $fixture = @'
             Check(h.pendingGunslingerProgress.Count==0 && h.pendingBossFlagProgress[id].Count==1,
                 "timeout preserves unresolved progress, not wait state");
             int before=h.sends;Time.unscaledTime=13.5f;h.TickBossFlagProgress();
-            Check(h.sends==before+1 && ReferenceEquals(original,h.sent),"timeout recovery retries");
+            // Only the first personal carry expands the original 20-byte payload.
+            byte[] carry=h.pendingBossFlagProgress[id][a.handle].packet;
+            Check(h.sends==before+1 && ReferenceEquals(carry,h.sent) && !ReferenceEquals(original,carry)
+                && original.Length==20 && original[6]==0 && carry.Length==25 && carry[6]==BossFlagRelayRetry
+                && BitConverter.ToUInt32(carry,20)==client.sessionEpoch && carry[24]==(byte)PlayableCharacters.Eevee
+                && BossFlagProgressPacketValid(carry),"timeout recovery retries original character");
+            for(int i=0;i<20;i++) if(i!=6)Check(carry[i]==original[i],"carry preserves original payload");
             gm.PrimaryPlayer.IsTemporaryEeveeForUnlock=true;
             client.networkRestartLockedPlayer=gm.PrimaryPlayer;client.Adopt(h,true);
             client.networkRestartLockedPlayer=null;gm.PrimaryPlayer=new PlayerController();
@@ -264,6 +287,7 @@ $fixture = @'
             h.currentEnvelopeBinding=7;h.HandleBossFlagProgressAck(client.sent,a);
             Check(h.pendingBossFlagProgress.Count==0,"late ACK settles");
             client.currentFloorDescriptor.restart=false;
+            h.Admit(a,gm.PrimaryPlayer.characterIdentity);
             h.PublishBossFlagProgress((int)CharacterSpecificGungeonFlags.CLEARED_BULLET_HELL,2);
             h.Queue(22);h.TickGunslingerRelay();
             Check(h.sessions==1,"character progress gates restart");
@@ -281,6 +305,7 @@ $fixture = @'
             GameManager gm=GameManager.Instance=new GameManager();
             EtgMultiplayerPlugin h=new EtgMultiplayerPlugin();
             Peer p=h.Join(1,7);EtgMultiplayerPlugin c=h.Client(false);
+            h.Admit(p,PlayableCharacters.Robot);
             h.PublishBossFlagProgress((int)CharacterSpecificGungeonFlags.CLEARED_BULLET_HELL,2);
             h.Queue(27);Time.unscaledTime=3;h.TickGunslingerRelay();
             c.networkRestartLockedPlayer=new PlayerController{characterIdentity=PlayableCharacters.Robot};
@@ -290,14 +315,27 @@ $fixture = @'
             c.HandleBossFlagProgress(h.sent);c.HandleBossFlagProgress(h.sent);
             Check(GameStatsManager.Instance.credited==PlayableCharacters.Robot && GameStatsManager.Instance.personalWrites==writes+1,
                 "missed clear goes to original character after native replacement");
-            int sent=h.sends;h.hostFloorCounter=2;Time.unscaledTime=4;h.TickBossFlagProgress();
-            Check(h.sends==sent && h.pendingBossFlagProgress.Count==1,"preserve unresolved character record, no wrong-floor replay");
+            byte[] carry=h.sent;int sent=h.sends,acks=c.sends;
+            h.hostFloorCounter=2;Time.unscaledTime=4;h.TickBossFlagProgress();
+            Check(h.sends==sent+1 && ReferenceEquals(h.sent,carry) && h.pendingBossFlagProgress.Count==1,
+                "verified carry survives floor change without rebuilding");
+            c.HandleBossFlagProgress(h.sent);
+            Check(c.sends==acks+1 && GameStatsManager.Instance.personalWrites==writes+1,"cross-floor re-ACK, no duplicate credit");
             h.HandleBossFlagProgressAck(c.sent,p);Check(h.pendingBossFlagProgress.Count==0,"late receipt still usable");
+            h.Admit(p,PlayableCharacters.Soldier);
             h.PublishBossFlagProgress((int)CharacterSpecificGungeonFlags.CLEARED_BULLET_HELL,2);
             h.Queue(28);Time.unscaledTime=7;h.TickGunslingerRelay();
+            h.TickBossFlagProgress();
+            Check(h.sent.Length==25 && h.sent[24]==(byte)PlayableCharacters.Soldier && BitConverter.ToUInt32(h.sent,20)==c.sessionEpoch,
+                "next personal carry targets its own outgoing character");
             c.Adopt(h,true);sent=c.sends;c.HandleBossFlagProgress(h.sent);
             Check(c.sends==sent && GameStatsManager.Instance.personalWrites==writes+1,"missing old character never credits new player");
             p.originBinding++;h.TickBossFlagProgress();Check(h.pendingBossFlagProgress.Count==0,"release retained record on rebind");
+            // A stale identity at publication must not become eligible on a later floor.
+            h.PublishBossFlagProgress((int)CharacterSpecificGungeonFlags.CLEARED_BULLET_HELL,2);
+            sent=h.sends;h.Queue(29);Time.unscaledTime=10;h.TickGunslingerRelay();
+            h.Admit(p,PlayableCharacters.Robot);h.hostFloorCounter=2;h.TickBossFlagProgress();
+            Check(h.sessions==3 && h.sends==sent && h.pendingBossFlagProgress.Count==1,"unverified character has no wrong-floor replay");
         }
 
         static void Lifecycle(){

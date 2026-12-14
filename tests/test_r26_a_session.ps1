@@ -121,6 +121,7 @@ namespace EtgMultiplayer {
     class SaveManager {public enum SaveSlot{A,B,C,D} public static SaveSlot CurrentSaveSlot=SaveSlot.A;}
     public partial class EtgMultiplayerPlugin {
 '@
+    Slice Transport 'public enum SendResult' 'public enum ReceiveResult'
     Constants Protocol 'Revision|CompatibilityRevision|Magic'
     Constants Mod 'MaxPeers|PacketSize'
     Constants Session 'MaxLobbyCharacterIdentity|PeerTimeout'
@@ -222,6 +223,12 @@ namespace EtgMultiplayer {
         void SendWorldPacket(byte[] p,PeerHandle h){
             if(p[4]==MsgDamageCredit)Array.Copy(p,outbox[peers[h].assignedSlot],28);
             else ack=p;
+        }
+        int blockedSlot;
+        SendResult TrySendWorldPacketToPeer(byte[] p,PeerHandle h){
+            if(blockedSlot!=0&&blockedSlot==peers[h].assignedSlot)return SendResult.WouldBlock;
+            SendWorldPacket(p,h);
+            return SendResult.Sent;
         }
         bool BroadcastWorldPacket(byte[] p){foreach(var kv in peers)SendWorldPacket(p,kv.Key);return true;}
         void SendTo(byte[] p,PeerHandle h){handshake=p;}
@@ -363,7 +370,9 @@ namespace EtgMultiplayer {
         Dictionary<int,PendingDrop> pendingDrops=new Dictionary<int,PendingDrop>();
         Dictionary<PlayerController,object> clientRecoveryCompletions=new Dictionary<PlayerController,object>();
         Guid incomeBaselineId,incomeBranchAuthority;bool incomeBaselineInstalled,incomeWalletRestored;
-        object currentFloorDescriptor=new object(),clientLoadingFloor,clientInventoryPreparation;
+        class FloorDescriptor {public uint epoch; public int generation;}
+        FloorDescriptor currentFloorDescriptor=new FloorDescriptor{epoch=5,generation=4};
+        object clientLoadingFloor,clientInventoryPreparation;
         void WaitForIncomeRecoveryWrite(){}
         PlayerVitals CopyRecoveryVitals(PlayerVitals v){return v;}
         bool RecoveryVitalsSame(PlayerVitals a,PlayerVitals b){return a==b;}
@@ -513,6 +522,10 @@ namespace EtgMultiplayer {
             h.RecordDamageCredit(1,false);Time.unscaledTime++;h.TickDamageCreditLedger();
             Check(h.refused==1&&BitConverter.ToSingle(h.outbox[3],12)==9,"transport-gated target");
             h.peers[new PeerHandle(3)].transportRecoveryPending=false;
+            h.blockedSlot=3;Time.unscaledTime++;h.TickDamageCreditLedger();
+            Check(h.damageCreditDirtySlots==(1<<3)&&BitConverter.ToSingle(h.outbox[3],12)==9,"blocked retry stays dirty");
+            h.blockedSlot=0;Time.unscaledTime++;h.TickDamageCreditLedger();
+            Check(h.damageCreditDirtySlots==0&&BitConverter.ToSingle(h.outbox[3],12)==10,"retry without new damage");
             Warm("host 3-target cumulative flush + item/gun delta",delegate{
                 Time.unscaledTime++;h.RecordDamageCredit(1,false);h.TickDamageCreditLedger();
                 late.HandleDamageCredit(h.outbox[2]);late.HandleDamageCredit(h.outbox[2]);
@@ -571,6 +584,7 @@ namespace EtgMultiplayer {
             GameManager.Instance=new GameManager();
             var c=Instance=new Mod{participantId=j.identity,host=j.host,wireSessionId=differentWire?Guid.NewGuid():j.damageWire,
                 myFloor=nextFloor?j.floor+1:j.floor,lastFollowedFloor=nextFloor?j.floor+1:j.floor,pendingClientJournal=j};
+            c.currentFloorDescriptor=new FloorDescriptor{epoch=c.sessionEpoch,generation=c.myFloor};
             c.coopLives[1]=new CoopLife{identity=c.participantId};
             c.Connect(1,11,true);
             return c;
@@ -634,7 +648,8 @@ namespace EtgMultiplayer {
             c.sessionEpoch++;deny("epoch");c.sessionEpoch--;
             c.mySlot++;deny("slot");c.mySlot--;
             c.myFloor++;deny("floor");c.myFloor--;
-            c.currentFloorDescriptor=new object();deny("descriptor");c.currentFloorDescriptor=receipt.descriptor;
+            c.currentFloorDescriptor=new FloorDescriptor{epoch=c.sessionEpoch,generation=c.myFloor};
+            deny("descriptor");c.currentFloorDescriptor=(FloorDescriptor)receipt.descriptor;
             c.clientLoadingFloor=new object();deny("loading");c.clientLoadingFloor=null;
             var root=GameManager.Instance.Dungeon;GameManager.Instance.Dungeon=new GameManager.World();deny("world");GameManager.Instance.Dungeon=root;
             var inv=player.inventory;player.inventory=new Inventory();deny("installed inventory");player.inventory=inv;
@@ -667,7 +682,13 @@ namespace EtgMultiplayer {
             c.TickPendingRecoveryHandshake();
             Check(c.published==1&&c.ComputeClientGameplayReadiness(out mask)==ClientGameplayReadiness.Ready,"fresh ACK ready");
             c=Fresh(file);c.TickReady();player=GameManager.Instance.PrimaryPlayer;
-            c.myFloor++;c.lastFollowedFloor++;c.currentFloorDescriptor=new object();GameManager.Instance.Dungeon=new GameManager.World();
+            c.myFloor++;c.lastFollowedFloor++;GameManager.Instance.Dungeon=new GameManager.World();
+            var previous=c.clientJournalRestores[player];
+            c.currentFloorDescriptor=new FloorDescriptor{epoch=c.sessionEpoch-1,generation=c.myFloor};
+            Check(!c.ClientJournalFloorAdvanced(previous),"wrong descriptor epoch");
+            c.currentFloorDescriptor.epoch=c.sessionEpoch;c.currentFloorDescriptor.generation--;
+            Check(!c.ClientJournalFloorAdvanced(previous),"wrong descriptor generation");
+            c.currentFloorDescriptor.generation=c.myFloor;
             c.RestoreClientJournal(c.pendingClientJournal);
             Check(c.ClientJournalRestoreCommitted(c.pendingClientJournal)&&c.nativeInstalls==1,"normal forward renewal");
         }

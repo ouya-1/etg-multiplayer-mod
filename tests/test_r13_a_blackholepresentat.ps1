@@ -36,7 +36,7 @@ function Member($name,$signature) {
 }
 $files = foreach ($name in 'EtgMultiplayerBlackHolePresentation','EtgMultiplayerBlackHoleAuthority',
     'BlackHolePresentationWire','BlackHolePresentationVisual','EtgMultiplayerProjectileWire',
-    'EtgMultiplayerEntityIds','EtgMultiplayerPacketSlice') {
+    'EtgMultiplayerEntityIds','EtgMultiplayerPacketSlice','PoseBufferSlot') {
     $s = Source $name
     $s.Substring($s.IndexOf('namespace EtgMultiplayer'))
 }
@@ -55,6 +55,8 @@ $members = @(
     Member World 'private bool IsWorldSessionEnvelopeReady('
     Member World 'private ushort CurrentWorldFloor('
     Member World 'private bool TryWrapWorldPacketInto('
+    Part BossFlagProgress 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress'
+    Part World 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided'
     Member World 'private void DispatchWorldEnvelope('
     Member World 'private bool TryGetClientWorldSender('
     Part World 'private void HandleClientWorldPacket(' 'if (packet[4] == CrestOfferingWire.Message'

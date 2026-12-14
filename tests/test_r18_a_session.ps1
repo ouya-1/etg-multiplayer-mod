@@ -81,6 +81,8 @@ $world = @(
     Method World 'private bool IsWorldSessionEnvelopeReady('
     Method World 'private ushort CurrentWorldFloor('
     Method World 'private bool TryWrapWorldPacketInto('
+    Slice (Source BossFlagProgress) 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress'
+    Slice (Source World) 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided'
     Method World 'private void DispatchWorldEnvelope('
 @'
     const byte MsgIdentity=6,MsgRoster=7,MaxLobbyCharacterIdentity=254;
@@ -164,7 +166,7 @@ $world = @(
 '@
 ) -join [Environment]::NewLine
 $units = foreach ($n in 'EtgMultiplayerBlackHolePresentation','EtgMultiplayerBlackHoleAuthority','BlackHolePresentationWire',
-    'BlackHolePresentationVisual','EtgMultiplayerProjectileWire','EtgMultiplayerPacketSlice') { (Join-Path $repo "src\$n.cs") }
+    'BlackHolePresentationVisual','EtgMultiplayerProjectileWire','EtgMultiplayerPacketSlice','PoseBufferSlot') { (Join-Path $repo "src\$n.cs") }
 Probe Identity $world $units
 
 # Select product members from the authority suite's literal manifest, never execute it.
@@ -181,7 +183,7 @@ foreach ($pair in $manifest[0].KeyValuePairs) {
     $members[$Matches[1]] = @($pair.Item2.FindAll({param($v) $v -is [Management.Automation.Language.StringConstantExpressionAst]},$true) |
         ForEach-Object { $_.Value } | Where-Object { $_ -notin '?ActiveItemWireId','?ReadActiveItem' })
 }
-$members.ActiveEffects += 'ClearLocalActiveItemBinding','activeItemLocalBoundSlot','IsManagedActiveProfile',
+$members.ActiveEffects += 'damageCreditDirtySlots','ClearLocalActiveItemBinding','activeItemLocalBoundSlot','IsManagedActiveProfile',
     'LocalOwnerForActiveItem','ActiveItemEscapePrefix','ActiveItemHealPrefix','HostHealHasRoom'
 $members.FriendshipCookie += 'FindCookieTarget','ExecuteCookieRevival','FriendshipCookieCanBeUsed'
 $members.Lifecycle = 'CoopSlotConnected','TryCoopPosition','GetCoopLife','IsCoopDown','SetLifePhase','LifeIsDown','CommitCoopRevival'
@@ -356,32 +358,44 @@ namespace EtgMultiplayer {
         GameManager.Instance.Dungeon.data.rooms.Add(new RoomHandler());
         var item=new TeleporterPrototypeItem{PickupObjectId=45,LastOwner=p};PickupObjectDatabase.Items[45]=item;
         var rope=new EscapeRopeItem{PickupObjectId=46};PickupObjectDatabase.Items[46]=rope;
-        var room=TestBuildAnswer(1,45,1,ActiveProfileEscape,Vector2.zero,1,0);
-        var flash=(byte[])room.Clone();flash[27]=TeleporterFlash;
-        var pull=TestBuildAnswer(1,46,2,ActiveProfileEscapeRope,Vector2.zero,1,0);
+        byte[] room=null,flash=null;
         for(int n=0;n<2;n++){
+            uint move=(uint)(2*n+1);
+            if(n!=0){
+                Assign(10,0);
+                TestReceiveWithoutAdvancing(room); TestReceiveWithoutAdvancing(flash);
+                Check(activeItemRestoredOrdinal==2 && p.teleports==2 && Pixelator.Instance.flashes==1
+                    && sentReceipts.Count==4 && BitConverter.ToUInt32(sentReceipts[3],12)==1,"rebind re-ACKs without replaying movement");
+            }
             int receipts=sentReceipts.Count;
-            if(n!=0)Assign(10,0);
-            Check(activeItemUseOrdinal==0 && teleporterUses.Count==0,"rebind starts ordinal namespace");
-            Check(!ActiveItemEscapePrefix(item,p) && activeItemUseOrdinal==1,"teleporter request #1");
+            room=TestBuildAnswer(1,45,move,ActiveProfileEscape,Vector2.zero,1,0);
+            flash=(byte[])room.Clone();flash[27]=TeleporterFlash;
+            var pull=TestBuildAnswer(1,46,move+1,ActiveProfileEscapeRope,Vector2.zero,1,0);
+            Check(activeItemUseOrdinal==move-1 && teleporterUses.Count==0,"same-wire rebind preserves ordinal");
+            Check(!ActiveItemEscapePrefix(item,p) && activeItemUseOrdinal==move,"teleporter request ordinal");
             ActiveItemUsePostfix(item,false);
             p.PauseMovement=true; TestReceiveWithoutAdvancing(flash); TestReceiveWithoutAdvancing(room);
             Assign(localOriginBinding,0); TestReceiveWithoutAdvancing(room); TestReceiveWithoutAdvancing(flash);
             TestAdvanceCoroutines(1.6f);
-            Console.WriteLine("binding={0} movement={1} flashes={2}",localOriginBinding,teleporterUses[1].Movement!=null,Pixelator.Instance.flashes);
-            Check(teleporterUses[1].Movement!=null && !teleporterUses[1].Moved && sentReceipts.Count==receipts,"no premature movement receipt");
+            Console.WriteLine("binding={0} movement={1} flashes={2}",localOriginBinding,teleporterUses[move].Movement!=null,Pixelator.Instance.flashes);
+            Check(teleporterUses[move].Movement!=null && !teleporterUses[move].Moved && sentReceipts.Count==receipts,"no premature movement receipt");
             Check(Pixelator.Instance.flashes==n+1,"one flash per binding");
             p.PauseMovement=false;TestAdvanceCoroutines(.1f);
             Check(teleporterUses.Count==0 && p.teleports==2*n+1 && sentReceipts.Count==receipts+1 && sentReceipts[receipts][6]==1,"one move then receipt");
-            Check(TestSubmit(rope,ActiveProfileEscapeRope,Vector2.zero)==2,"rope ordinal");
+            Check(TestSubmit(rope,ActiveProfileEscapeRope,Vector2.zero)==move+1,"rope ordinal");
             ActiveItemUsePostfix(rope,false);TestReceiveWithoutAdvancing(pull);TestReceiveWithoutAdvancing(pull);
             Check(p.teleports==2*n+2 && sentReceipts.Count==receipts+3,"rope once plus re-ACK");
         }
-        Assign(11,1);Check(clientRecoveryRequired && activeItemUseOrdinal==2,"recovery keeps ordinal");
+        Assign(11,1);Check(clientRecoveryRequired && activeItemUseOrdinal==4 && activeItemRestoredOrdinal==4,"recovery keeps ordinal");
         RestoreActiveItemOrdinal(8);TestReceiveWithoutAdvancing(room);TestReceiveWithoutAdvancing(flash);
         Check(p.teleports==4 && Pixelator.Instance.flashes==2 && activeItemRestoredOrdinal==8,"restored answers stay inert");
         ClearActiveItemState();
         Check(activeItemEscapeAppliedKeys.Count+activeItemRopeAppliedKeys.Count+teleporterFlashApplied.Count==0,"world reset");
+        ClearLocalActiveItemBinding(1,1,true);
+        Check(activeItemUseOrdinal==8 && activeItemRestoredOrdinal==8,"recovery preserves reservation across wire change");
+        clientRecoveryRequired=false;
+        ClearLocalActiveItemBinding(1,1,true);
+        Check(activeItemUseOrdinal==0 && activeItemRestoredOrdinal==0,"new wire starts ordinal namespace");
     }
     static void SlotChange(){
         var c=Client(1);ulong first=ActiveItemHealKey(1,1);ulong other=ActiveItemHealKey(3,1);

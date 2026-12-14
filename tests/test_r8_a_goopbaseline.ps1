@@ -27,6 +27,7 @@ function Before([string]$part) {
 $members = @'
 GoopNativeCells GoopNativeCellExists GoopNativeCellState GoopNativeCell GoopNativeCollectCells GoopNativeRemoveCell
 GoopNativeAddRefresh GoopReadAddRefresh GoopReplayCellAdd GoopCellCreation
+GoopCausalAddPrefix GoopHasNewerCellCreation
 GoopClientRemoveCellWritePrefix GoopClientRemoveListPrefix GoopClientRemoveListFinalizer IsClientGoopBaselineInstalling
 GoopBaselineChunk PendingGoopChunkPacket GoopBaselineBudgetMath GoopInstallQueued GoopBaselineElapsed GoopBaselinePin
 GoopBaselineClaimDeadline GoopAgeCountdown GoopDecodeCountdown GoopWireCellToNative GoopDefinitionByIndexForClaim
@@ -106,9 +107,11 @@ public class GoopDefinition {
 }
 public class DeadlyDeadlyGoopManager {
     public class GoopPositionData {
-        public float remainingLifespan=5; public bool lifespanOverridden,HasPlayedFireOutro,IsOnFire;
+        public float remainingLifespan=5; public bool lifespanOverridden,HasPlayedFireOutro,IsOnFire,eternal;
         public int hasBeenFrozen,lastSourceID=-1;
     }
+    public static readonly Dictionary<IntVector2,DeadlyDeadlyGoopManager> allGoopPositionMap =
+        new Dictionary<IntVector2,DeadlyDeadlyGoopManager>();
     public readonly Dictionary<IntVector2,GoopPositionData> m_goopedCells = new Dictionary<IntVector2,GoopPositionData>();
     public readonly List<IntVector2> m_removalPositions = new List<IntVector2>();
     public const float GOOP_GRID_SIZE=0.25f;
@@ -121,7 +124,11 @@ public class DeadlyDeadlyGoopManager {
         if(!EtgMultiplayerPlugin.GoopClientRemoveCellWritePrefix()) { authorized=false; return; }
         authorized &= EtgMultiplayerPlugin.InSweep;
         if(removeMode==2) throw new InvalidOperationException("native refusal");
-        if(removeMode==0 && m_goopedCells.Remove(cell)) removes++;
+        if(removeMode==0 && m_goopedCells.Remove(cell)) {
+            DeadlyDeadlyGoopManager owner;
+            if(allGoopPositionMap.TryGetValue(cell,out owner) && owner==this) allGoopPositionMap.Remove(cell);
+            removes++;
+        }
     }
     // Model the installed transpiler's two success sites, including an early
     // return on a cell which was already occupied. Run the actual add hooks.
@@ -132,6 +139,7 @@ public class DeadlyDeadlyGoopManager {
             GoopPositionData d;
             if(!m_goopedCells.TryGetValue(cell,out d)) {
                 m_goopedCells.Add(cell,new GoopPositionData());
+                allGoopPositionMap[cell]=this;
                 EtgMultiplayerPlugin.GoopObserveAddCreation();
             } else {
                 EtgMultiplayerPlugin.GoopObserveAddRefresh(d);

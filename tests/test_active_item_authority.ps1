@@ -666,7 +666,7 @@ try {
                 '?activeItemRetiredBits', '?MarkActiveItemRetired',
                 'ClearActiveItemState', '?lifeOrbAckRing', '?lifeOrbAckCursor', 'activeItemShieldRemovals',
                 'damageCreditGeneration', 'damageCreditLedgerTotal', 'damageCreditLedgerEvents',
-                'damageCreditSentTotal', 'damageCreditNextSendAt', 'damageCreditSequence',
+                'damageCreditSentTotal', 'damageCreditDirtySlots', 'damageCreditNextSendAt', 'damageCreditSequence',
                 'activeItemDamageCreditEvents', 'activeItemDamageCreditAmount',
                 'activeItemDamageCreditAppliedTotal', 'damageCreditSkipLogAt', 'damageCreditSkipLogSuppressed',
                 'activeItemSummonLive',
@@ -911,8 +911,8 @@ try {
             Edit-Fixture 'public enum EscapeSealedRoomStyle' 'public bool IsGhost; public enum EscapeSealedRoomStyle'
             Edit-Fixture 'SendActiveItemUsed(slot, itemId, ordinal, profile,' `
                 'TestAddConsumerPeer(7, slot, "00000000-0000-0000-0000-000000000001"); SendActiveItemUsed(peers[new PeerHandle(7)], itemId, ordinal, profile,' 2
-            # Drain 71 first sends, then 71 retries, across nine ticks each. Keep both
-            # original order assertions and verify the per-frame upper bound as well.
+            # Queue 71, drain the 64 eligible first sends and their retries in quota ticks.
+            # The ninth tick must not let #65 overtake the still-unanswered #1.
             Edit-Fixture 'waiting.TestTickRequests(1f, 8.5f);' `
                 'for (int frame = 0; frame < 9; frame++) { int start = waiting.TestSentRequests; waiting.TestTickRequests(frame == 0 ? 1f : 0f, 8.5f); Check("ordinal-release-quota-" + frame, waiting.TestSentRequests - start <= 8); }'
             Edit-Fixture 'waiting.TestTickRequests(0.16f, 8.66f);' `
