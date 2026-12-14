@@ -33,6 +33,7 @@ namespace EtgMultiplayer
                 restart = plugin.nextFloorRestartsRun, cloneSlot = plugin.teamCloneSlot,
                 pastMode = (byte)((GameManager.IsCoopPast ? 1 : 0) | (GameManager.IsGunslingerPast ? 2 : 0))
             };
+            floor.difficultyRules = plugin.LockOrGetFloorDifficulty(floor.epoch, (uint)floor.generation);
             if (plugin.TryBeginHostCheckpoint(floor, false, sceneName)) return false;
             plugin.BeginHostFloor(floor);
             plugin.nativeFloorLoadDepth++;

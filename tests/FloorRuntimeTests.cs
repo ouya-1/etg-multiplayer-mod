@@ -114,13 +114,16 @@ public sealed partial class RuntimeSmokeTests
     private static byte[] FloorPacket(uint epoch, int generation, int seed, int nextIndex, string scene)
     {
         byte[] name = Encoding.ASCII.GetBytes(scene);
-        byte[] packet = Packet(0x0B, 28 + name.Length);
+        byte[] packet = Packet(0x0B, 60 + name.Length);
         packet[6] = (byte)name.Length;
         Put(packet, 8, BitConverter.GetBytes(epoch));
         Put(packet, 12, BitConverter.GetBytes(generation));
         Put(packet, 16, BitConverter.GetBytes(seed));
         Put(packet, 20, BitConverter.GetBytes(nextIndex));
-        Put(packet, 28, name);
+        EtgMultiplayer.RunDifficultyRules rules = EtgMultiplayer.RunDifficultyRules.CreateNormal();
+        rules.ActiveFloorPlayerCount = 2;
+        EtgMultiplayer.DifficultyRulesWire.Write(packet, 28, rules);
+        Put(packet, 60, name);
         return packet;
     }
 }

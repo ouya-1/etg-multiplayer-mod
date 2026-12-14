@@ -4519,7 +4519,11 @@ namespace EtgMultiplayer
             hostCommittedRecoveryJournals.Clear();
             ResetParticipantRun();
             ResetCombatSession();
+            RunDifficultyRules startingRules = lockedRunDifficultyRules;
             ResetFloorDescriptors();
+            if (nativeRestart) LockRunDifficultyOnSessionStart(FoyerLobbyRules.Count(startingMembers));
+            else lockedRunDifficultyRules = activeFloorDifficultyRules = startingRules;
+            LockOrGetFloorDifficulty(sessionEpoch, 1u);
             ClearTimedOutFloorGate();
             lobbyLoadMembers = startingMembers;
             if (FoyerLobbyRules.Count(lobbyLoadMembers) < 2) lobbyLoadMembers = 0;
@@ -8656,7 +8660,7 @@ namespace EtgMultiplayer
 
             if (type == MsgSessionStart || type == MsgFloorSync)
             {
-                if (currentFloorDescriptor == null) AcceptSessionControl(data);
+                // Legacy 0x04/0x05 cannot supply authoritative run rules. Only 0x0B starts a floor.
                 return;
             }
 
@@ -9072,12 +9076,13 @@ namespace EtgMultiplayer
                     return ValidateEnemyHitBatchAckPacket(data);
                 case MsgIdentity:
                     return IsCompleteIdentityPacket(data);
+                case MsgSessionStart:
+                case MsgFloorSync:
+                    return false;
                 case MsgHeartbeat:
                 // V-1②：心跳判的是 `>= PacketSize` 而不是 `==`（尾部 [24..27] 是本端累计发送数，
                 // 旧格式的 24 字节心跳仍然合法）。**禁止**收紧成 `==`：那会让新旧心跳互相拒收，
                 // `lastRx` 不刷新 ⇒ 广播跳过该 peer，对端被判离线。
-                case MsgSessionStart:
-                case MsgFloorSync:
                 case MsgRoomSeal:
                 case MsgEnemyHitAck:
                 case MsgFloorReady:
@@ -11108,6 +11113,9 @@ namespace EtgMultiplayer
                             if (lobbyStage != 0) CancelLobbyStart(); else OnSessionStartPressed();
                         }
                         GUI.enabled = true;
+                        if (!Foyer.DoMainMenu && LocalFoyerReady() && !lobbyReturning && !hostContinuationPending
+                            && GUILayout.Button(MenuText("Return to team to edit rules", "返回组队修改"), GUILayout.Height(30)))
+                            ReturnTeamToLobbyForRuleEdit();
                         GUILayout.Label(MenuText(
                             "Host and teammates must gather at the start gate; host confirms departure.",
                             "房主与队员须到出发入口集结；出发由房主统一裁决。"));

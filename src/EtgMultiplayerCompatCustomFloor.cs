@@ -171,7 +171,7 @@ namespace EtgMultiplayer
     // ASCII destination key; clients must resolve that exact key locally or reject outright.
     internal static class CompatCustomFloorWire
     {
-        internal const int HeaderBytes = 28;
+        internal const int HeaderBytes = 60;
         internal const byte MsgFloorDescriptor = 0x0B;
         internal const byte FlagRestart = 1;
         internal const byte FlagRainbow = 2;

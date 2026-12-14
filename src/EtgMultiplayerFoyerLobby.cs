@@ -72,6 +72,7 @@ namespace EtgMultiplayer
         private readonly byte[] lobbyHoldSeconds = new byte[MaxPeers + 1];
         private float lobbyHostLostAt = -1f;
         private bool lobbyReadyPending, lobbyReadyDesired, lobbyReturning;
+        private bool pendingRuleEditMenu;
         private float lobbyRequestAt, lobbyBroadcastAt, lobbyPrepareAt, lobbyCountdownAt, lobbyNameAt, lobbyFoyerAt;
         private float lobbyStartDiagnosticAt, lobbyReadyEpochDiagnosticAt, foyerReadyEpochDiagnosticAt,
             lobbyStateEpochDiagnosticAt;
@@ -173,6 +174,7 @@ namespace EtgMultiplayer
             Array.Clear(lobbyHoldSeconds, 0, lobbyHoldSeconds.Length);
             lobbyHostLostAt = -1f;
             foyerLobbyCollapsed = true;
+            pendingRuleEditMenu = false;
             teamEntryCommitted = clientTeamEntryGranted = false;
             teamLeaveConfirmUntil = 0f;
             teamRoomJoined = false;
@@ -692,6 +694,7 @@ namespace EtgMultiplayer
             if (lobbyEpoch == epoch && unchecked((int)(revision - lobbySeenRevision)) < 0) return;
             byte previousMembers = lobbyMembers;
             byte previousStage = lobbyStage;
+            bool hostLeftFoyer = (lobbyFoyerMask & 1) != 0 && (packet[19] & 1) == 0;
             byte previousRules = lobbyRules;
             uint nextConfigRevision = BitConverter.ToUInt32(packet, 180);
             bool rulesChanged = lobbyDifficultyKnown && nextConfigRevision != lobbyConfigRevision;
@@ -740,6 +743,9 @@ namespace EtgMultiplayer
                 && (lobbyStage != 0 ||
                 ((lobbyReady & (1 << mySlot)) != 0) == lobbyReadyDesired))
                 lobbyReadyPending = false;
+            // A host leaving character selection clears its foyer bit in the revisioned snapshot.
+            if (hostLeftFoyer && lobbyStage == 0 && !Foyer.DoMainMenu)
+                ReturnTeamToLobbyForRuleEdit();
             if (lobbyStage == 1 && LocalFoyerReady())
             {
                 byte[] ack = BuildPacket(MsgLobbyAck, (byte)mySlot, Vector3.zero);
@@ -760,6 +766,23 @@ namespace EtgMultiplayer
                 || peer.assignedSlot > MaxPeers || peer.lastRx >= PeerTimeout
                 || (lobbyFoyerMask & (1 << peer.assignedSlot)) == 0) return;
             lobbyAcks |= (byte)(1 << peer.assignedSlot);
+        }
+
+        private void ReturnTeamToLobbyForRuleEdit()
+        {
+            if (sessionStarted || lobbyReturning || hostContinuationPending || pendingRuleEditMenu) return;
+            pendingRuleEditMenu = true;
+            teamEntryCommitted = clientTeamEntryGranted = false;
+            lobbyReadyPending = lobbyReadyDesired = false;
+            lobbyFoyerMask = 0;
+            if (hosting && !IsClient)
+            {
+                ResetLobbyReadiness();
+                SendLobbyState();
+                if (SteamHasLobby) SetSteamRoomJoinable(true, "lobby");
+            }
+            HideFoyerLobby();
+            GameManager.Instance.LoadMainMenu();
         }
 
         private void CancelLobbyStart()
@@ -871,6 +894,13 @@ namespace EtgMultiplayer
                 lobbyDifficulty = LoadLocalHostDifficultyPreference();
                 lobbyDifficultyKnown = true;
             }
+            if (pendingRuleEditMenu)
+            {
+                if (!TeamRoomOpen() || !GameManager.HasInstance || GameManager.Instance.IsLoadingLevel) return;
+                ShowTeamRoom();
+                if (networkMenu == null || !networkMenu.IsVisible) return;
+                pendingRuleEditMenu = false;
+            }
             TickTeamRoom();
             if (hosting && !IsClient && lobbyStage != 0
                 && GameManager.Instance != null && (GameManager.Instance.IsPaused || personalPauseActive))
@@ -973,6 +1003,7 @@ namespace EtgMultiplayer
                             && FoyerAssemblyMask() == lobbyMembers))
                     {
                         if (SteamHasLobby) SetSteamRoomJoinable(false, "in_run");
+                        LockRunDifficultyOnSessionStart(FoyerLobbyRules.Count(lobbyMembers));
                         StartSession();
                         if (foyerRushFrozen && (foyerRushSelection.Value.IsBossRush || foyerRushSelection.Value.IsSuperBossRush))
                             foyerRushElevator.StartCoroutine(foyerRushElevator.TriggerShortcut());

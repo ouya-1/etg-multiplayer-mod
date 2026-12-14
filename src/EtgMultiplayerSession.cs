@@ -389,7 +389,7 @@ namespace EtgMultiplayer
                         clientHotJoinWarpPending = false;
                         clientHotJoinWarpFloor = 0;
                     }
-                    clientTeamEntryGranted |= data[44] == 1;
+                    if (!pendingRuleEditMenu) clientTeamEntryGranted |= data[44] == 1;
                     if (firstSlotAssignment)
                     {
                         clientReadyAdvertisedEpoch = 0u;
@@ -1584,6 +1584,7 @@ namespace EtgMultiplayer
         private void BroadcastSessionState()
         {
             if (!hosting || IsClient || !sessionStarted || sessionEpoch == 0) return;
+            // Always resend that descriptor's frozen rules, even if the next generation was announced early.
             FloorDescriptor floor = currentFloorDescriptor;
             if (floor == null) return;
             byte[] template;
