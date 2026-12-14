@@ -153,13 +153,19 @@ namespace EtgMultiplayer
             RelayWrappedPoseForOrigin(packet, (ushort)hostFloorCounter, connection);
         }
 
+        // PlayerShotPeer returns a connection on the host and a pose on a client.
+        private bool BlackHoleOwnerOnFloor(Peer owner)
+        {
+            return IsClient ? owner.floor == myFloor : owner.loadedFloor == hostFloorCounter;
+        }
+
         private bool ReceiveBlackHole(byte[] packet)
         {
             BlackHolePresentationWire.Frame frame = BlackHolePresentationWire.ReadValidated(packet);
             if (frame.PlanetReport) return ReceiveBlackHolePlanetReport(frame);
             Peer owner = PlayerShotPeer(frame.Slot);
             if (frame.Slot == (IsClient ? mySlot : 0) || owner == null || owner.originBinding != currentEnvelopeBinding
-                || owner.floor != (IsClient ? myFloor : hostFloorCounter)) return false;
+                || !BlackHoleOwnerOnFloor(owner)) return false;
             ulong key = PlayerShotKey(frame.Slot, frame.Instance);
             BlackHoleView view;
             if (blackHoleViews.TryGetValue(key, out view) && view.Binding != currentEnvelopeBinding)
@@ -233,7 +239,7 @@ namespace EtgMultiplayer
                 BlackHoleView view = blackHoleActive[i];
                 Peer owner = PlayerShotPeer(view.Frame.Slot);
                 if (owner == null || owner.originBinding != view.Binding) RetireBlackHole(view, false);
-                else if (owner.floor != (IsClient ? myFloor : hostFloorCounter)
+                else if (!BlackHoleOwnerOnFloor(owner)
                     || Time.unscaledTime - view.LastReceived > BlackHoleLeaseSeconds) RetireBlackHole(view, true);
             }
         }

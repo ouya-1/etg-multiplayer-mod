@@ -6779,6 +6779,7 @@ namespace EtgMultiplayer
             ResetLordOfTheJammedState("floor or session reset");
             enemyRecoveryTimer = 0f;
             ClearPendingEnemyHits();
+            ClearDeferredHostHits();
             nextEnemyId = 0;
             currentRoomSealed = false;
             // Coins are floor-scoped world state: leaving a floor, restarting

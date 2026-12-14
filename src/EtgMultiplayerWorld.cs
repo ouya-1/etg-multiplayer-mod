@@ -962,7 +962,9 @@ namespace EtgMultiplayer
             }
             bool runScoped = envelope.Scope == WireProtocol.ScopeRun;
             int floor = envelope.Floor;
-            if (!runScoped && floor != (IsClient ? myFloor : hostFloorCounter))
+            // MsgEnemyHit (0x20) is run-scoped but carries the target's floor.
+            // A first delivery after ID reuse is not in the host's dedup history yet.
+            if ((!runScoped || innerType == 0x20) && floor != (IsClient ? myFloor : hostFloorCounter))
             {
                 TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.Floor);
                 envelopeFloorRejects++;
@@ -1094,7 +1096,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private bool TryGetClientWorldSender(PeerHandle source, byte opcode, out Peer connection)
+        private bool TryGetClientWorldSender(PeerHandle source, byte opcode, out Peer connection, byte claimedSlot = 0)
         {
             connection = null;
             if (!hosting || !peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0)
@@ -1103,9 +1105,11 @@ namespace EtgMultiplayer
                     ViewportGateRejected("host peer lookup", "hosting=" + hosting + " known=" + peers.ContainsKey(source));
                 return false;
             }
-            // A cached Goop cut can be offered again to the very same handle and slot.
-            // Both Applied and Refused must name the current recipient before touching credit.
-            if ((opcode == MsgActiveItemUse || opcode == MsgGoopBaselineApplied)
+            // Rebinding can reuse the handle, slot and hit history. Check the
+            // sender before refreshing liveness or looking up a cached answer.
+            bool hit = opcode == 0x20 /* MsgEnemyHit */ || opcode == WireProtocol.MsgEnemyHitBatch;
+            if (hit && claimedSlot != connection.assignedSlot) return false;
+            if ((hit || opcode == MsgActiveItemUse || opcode == MsgGoopBaselineApplied)
                 && (currentEnvelopeBinding == 0u || currentEnvelopeBinding != connection.originBinding)) return false;
             connection.lastRx = 0f;
             return true;
@@ -1114,7 +1118,7 @@ namespace EtgMultiplayer
         private void HandleClientWorldPacket(byte[] packet, PeerHandle source)
         {
             Peer connection;
-            if (!TryGetClientWorldSender(source, packet[4], out connection)) return;
+            if (!TryGetClientWorldSender(source, packet[4], out connection, packet[5])) return;
             if (packet[4] == CrestOfferingWire.Message
                 && (packet[6] == (byte)CrestOfferingCommand.Ack
                     || packet[6] == (byte)CrestOfferingCommand.Query
