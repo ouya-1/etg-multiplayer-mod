@@ -3136,7 +3136,12 @@ namespace EtgMultiplayer
             // Lane #221: the charge VFX state belongs to that same lease; this one funnel retires
             // it even when the visual record itself is already gone.
             ReleaseRemoteCharge(slot, reason);
-            RetireRemoteGunPresentation(slot, reason);
+            // A temporary loss of the sprite/descriptor is not a change of slot owner.
+            RemoteGunPresentation presentation;
+            if (remoteGunPresentations.TryGetValue(slot, out presentation)
+                && !GunPresentationOwnerCurrent(presentation, WeaponOwnerForSlot(slot)))
+                ReleaseRemoteGunPresentation(slot);
+            else RetireRemoteGunPresentation(slot, reason);
             RemoteGunVisual visual;
             if (!remoteGunVisuals.TryGetValue(slot, out visual)) return;
             // lane #217: every existing teardown path (gun switch, no gun, out of hand, no
@@ -3541,6 +3546,11 @@ namespace EtgMultiplayer
             }
             for (int i = 0; i < scratchGunSlots.Count; i++)
                 DisposeRemoteGunVisual(scratchGunSlots[i], "body-gone");
+            // The visual may already be gone while the ordering record still belongs to a departed peer.
+            scratchGunSlots.Clear();
+            foreach (KeyValuePair<int, RemoteGunPresentation> kv in remoteGunPresentations)
+                if (!GunPresentationOwnerCurrent(kv.Value, WeaponOwnerForSlot(kv.Key))) scratchGunSlots.Add(kv.Key);
+            for (int i = 0; i < scratchGunSlots.Count; i++) ReleaseRemoteGunPresentation(scratchGunSlots[i]);
             // #225: the secondary visuals and their samples are pruned by the same body rule.  A
             // peer that left, or a ghost that was rebuilt, must not leave a second gun behind.
             scratchSecondaryGunSlots.Clear();
