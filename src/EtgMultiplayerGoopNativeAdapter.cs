@@ -230,7 +230,7 @@ namespace EtgMultiplayer
             wire.remainingLife = QuantizeSeconds(cell.remainingLifespan);
             wire.fireTimer = QuantizeSeconds(cell.remainingFireTimer);
             wire.electrifiedTime = QuantizeSeconds(cell.remainingElectrifiedTime, cell.isElectrified);
-            wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer);
+            wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer, cell.isFrozen);
             wire.selfIgnitionTimer = QuantizeSeconds(cell.remainingTimeTilSelfIgnition);
             wire.totalOnFireTime = cell.totalOnFireTime;
             wire.hasPlayedFireOutro = cell.hasPlayedFireOutro;
@@ -259,7 +259,7 @@ namespace EtgMultiplayer
             wire.remainingLife = QuantizeSeconds(cell.remainingLifespan);
             wire.fireTimer = QuantizeSeconds(cell.remainingFireTimer);
             wire.electrifiedTime = QuantizeSeconds(cell.remainingElectrifiedTime, cell.isElectrified);
-            wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer);
+            wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer, cell.isFrozen);
             wire.selfIgnitionTimer = QuantizeSeconds(cell.remainingTimeTilSelfIgnition);
             wire.totalOnFireTime = cell.totalOnFireTime;
             wire.hasPlayedFireOutro = cell.hasPlayedFireOutro;
@@ -326,7 +326,9 @@ namespace EtgMultiplayer
             if (authoritative && clientGoopBaselineId != 0u)
             {
                 float elapsed = GoopBaselineElapsed();
-                record.remainingLifespan = GoopAgeCountdown(originalLife, elapsed);
+                float fadePeriod = SanitizeGoopFadePeriod(def);
+                record.remainingLifespan = GoopAgeCountdown(originalLife, elapsed,
+                    record.isFrozen, record.remainingFreezeTimer, fadePeriod);
                 record.remainingFireTimer = GoopAgeCountdown(record.remainingFireTimer, elapsed);
                 record.remainingElectrifiedTime = GoopAgeCountdown(record.remainingElectrifiedTime, elapsed);
                 record.remainingFreezeTimer = GoopAgeCountdown(record.remainingFreezeTimer, elapsed);
@@ -334,16 +336,22 @@ namespace EtgMultiplayer
                 // Apply only measured age: a cold receiver can legitimately
                 // install even the last few ticks of a charge.
                 record.isElectrified &= record.remainingElectrifiedTime > 0f;
-                record.isFrozen &= record.remainingFreezeTimer > 0f;
+                if (record.isFrozen && record.remainingFreezeTimer <= 0f)
+                {
+                    record.isFrozen = false;
+                    record.hasBeenFrozen = 1;
+                }
                 // FireTimer is VFX, not a burn deadline. A zero self-ignition
                 // timer is due on the next native update, unless terrain expired.
-                if (record.remainingLifespan <= 0f || record.remainingLifespan < SanitizeGoopFadePeriod(def))
+                if (record.remainingLifespan <= 0f || record.remainingLifespan < fadePeriod)
                 {
                     record.isOnFire = record.hasFireIntro = record.hasPlayedFireOutro = false;
-                    record.isElectrified = record.isFrozen = false;
-                    record.remainingFireTimer = record.remainingFreezeTimer = record.remainingElectrifiedTime = 0f;
+                    record.isElectrified = false;
+                    record.remainingFireTimer = record.remainingElectrifiedTime = 0f;
                     if (record.remainingLifespan <= 0f)
                     {
+                        record.isFrozen = false;
+                        record.remainingFreezeTimer = 0f;
                         record.selfIgnites = false;
                         record.remainingTimeTilSelfIgnition = 0f;
                     }
@@ -371,7 +379,9 @@ namespace EtgMultiplayer
             data.totalFrozenTime = record.totalFrozenTime;
             data.elecTriggerSemaphore = record.elecTriggerSemaphore;
             data.lastSourceID = record.sourceId;
-            data.frameGooped = unchecked((int)record.frameGooped);
+            // Native replacement compares against this process's frame. Cross-peer
+            // ordering belongs to the published op cut and per-cell creation ids.
+            data.frameGooped = authoritative ? Time.frameCount : unchecked((int)record.frameGooped);
 
             if (data.IsFrozen && data.remainingFreezeTimer > 0f)
             {

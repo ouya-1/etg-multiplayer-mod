@@ -88,13 +88,16 @@ namespace EtgMultiplayer
             if (packet == null || !ProjectileReflectionDeliveryWire.TryReadHeader(packet, 0, packet.Length,
                 out route, out sequence, out hash)) return null;
             byte[] encoded = new byte[HeaderSize + packet.Length];
-            using (MemoryStream stream = new MemoryStream(encoded))
-            using (BinaryWriter writer = new BinaryWriter(stream))
-            {
-                Header(writer, Delivery, route.Local.Slot);
-                writer.Write(packet);
-                return encoded;
-            }
+            encoded[0] = unchecked((byte)WireProtocol.Magic);
+            encoded[1] = unchecked((byte)(WireProtocol.Magic >> 8));
+            encoded[2] = unchecked((byte)(WireProtocol.Magic >> 16));
+            encoded[3] = (byte)(WireProtocol.Magic >> 24);
+            encoded[4] = Message;
+            encoded[5] = route.Local.Slot;
+            encoded[6] = Delivery;
+            encoded[7] = WireProtocol.Revision;
+            Buffer.BlockCopy(packet, 0, encoded, HeaderSize, packet.Length);
+            return encoded;
         }
 
         internal static bool Validate(byte[] packet)

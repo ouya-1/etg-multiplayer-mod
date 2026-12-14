@@ -1008,7 +1008,7 @@ namespace EtgMultiplayer
             expected++;
             bool addCapture = PatchGoopCellHook(harmony, addPosition, "Prefix", "Postfix",
                 typeof(GoopAddPositionScope), "Finalizer");
-            bool addCausality = PatchGoopCellHook(harmony, addPosition, "GoopCausalAddPrefix", null,
+            bool addCausality = PatchGoopCellHook(harmony, addPosition, null, null,
                 transpilerName: "GoopCausalAddTranspiler");
             bool addObservation = PatchGoopCellHook(harmony, addPosition, null, null,
                 transpilerName: "GoopObserveAddTranspiler");
@@ -1940,6 +1940,7 @@ namespace EtgMultiplayer
         public struct GoopAddObservation
         {
             internal bool entered, active, created, hasBefore, ownershipChanged;
+            internal bool replayHandled, replayBlocked;
             internal float priorBurnRemaining;
             internal DeadlyDeadlyGoopManager.GoopPositionData refreshed;
             internal GoopNativeAddRefresh before;
@@ -1998,9 +1999,14 @@ namespace EtgMultiplayer
             __state = default(GoopAddObservation);
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return true;
-            // Reject stale/repeated writes before native can widen a newer burn.
-            if (plugin.goopApplyingCreation && GoopTransformTiming.HasBurnAtOrAfter(plugin, __0, plugin.goopApplyingOpId))
+            // Run both ordering gates here: a superseded write is terminal,
+            // unlike a native refusal. Independent Harmony prefixes can skip one another.
+            if (plugin.goopApplyingCreation && (!GoopCausalAddPrefix(__0)
+                || GoopTransformTiming.HasBurnAtOrAfter(plugin, __0, plugin.goopApplyingOpId)))
+            {
+                plugin.goopAddObservation.replayHandled = true;
                 return false;
+            }
             plugin.goopAddPositionDepth++;
             // Plain client adds need the same write witness as timed oil adds: a
             // skipped native call can leave a pre-existing cell at this position.
@@ -2071,6 +2077,21 @@ namespace EtgMultiplayer
                 plugin.TrackFriendlyGoopCellAdd(__instance, __0);
             GoopAddObservation observation = plugin.goopAddObservation;
             plugin.goopAddObservation = __state;
+            if (plugin.goopApplyingCreation)
+            {
+                if (observation.created || observation.refreshed != null)
+                    plugin.goopAddObservation.replayHandled = true;
+                else
+                {
+                    // Shapes can also hit walls or permanent cells. Only a replaceable
+                    // foreign owner still occupying the target proves a missed overwrite.
+                    DeadlyDeadlyGoopManager owner;
+                    DeadlyDeadlyGoopManager.GoopPositionData old;
+                    if (DeadlyDeadlyGoopManager.allGoopPositionMap.TryGetValue(__0, out owner)
+                        && owner != __instance && owner.m_goopedCells.TryGetValue(__0, out old) && !old.eternal)
+                        plugin.goopAddObservation.replayBlocked = true;
+                }
+            }
             bool observedAdd = plugin.goopApplyingCreation && plugin.goopTransformTiming.manager != null;
             if (!plugin.hosting && !observedAdd)
             {
@@ -2983,11 +3004,12 @@ namespace EtgMultiplayer
                 repairable = true;
                 return false;
             }
-            bool observeOilAdd = burnRefresh || (op.Eternal && (op.kind <= GoopWire.OpRect || op.kind == GoopWire.OpAddCell)
+            bool creation = op.kind <= GoopWire.OpRect || op.kind == GoopWire.OpAddCell;
+            bool observeOilAdd = burnRefresh || (op.Eternal && creation
                 && !definition.usesLifespan && definition.ignitionChangesLifetime);
             bool electric = op.kind == GoopWire.OpElectrifyCircle || op.kind == GoopWire.OpElectrifyLine;
             if (((finiteTransform || electric) && !goopTransformTimerHooksReady)
-                || (observeOilAdd && !GoopAddObservationHook.installed))
+                || (creation && !GoopAddObservationHook.installed))
             {
                 repairable = true;
                 return false;
@@ -2999,7 +3021,9 @@ namespace EtgMultiplayer
             bool previousFriendly = goopApplyingFriendly;
             applyingNetworkGoop = true;
             goopApplyingOpId = op.opId;
-            goopApplyingCreation = op.kind <= GoopWire.OpRect || op.kind == GoopWire.OpAddCell;
+            GoopAddObservation previousAdd = goopAddObservation;
+            goopApplyingCreation = creation;
+            if (creation) goopAddObservation = default(GoopAddObservation);
             goopApplyingFriendly = op.friendlySource;
             try
             {
@@ -3058,9 +3082,17 @@ namespace EtgMultiplayer
                     { goopCellFaults++; repairable = true; return false; }
                 }
                 else { goopUnknownOpKindRejects++; return false; }
+                if (creation && (!goopAddObservation.replayHandled || goopAddObservation.replayBlocked))
+                {
+                    // Even below a later applied id this is a real journal hole.
+                    NoteGoopUnresolved(op.opId, true);
+                    repairable = true;
+                    return false;
+                }
             }
             finally
             {
+                goopAddObservation = previousAdd;
                 goopTransformTiming = previousTiming;
                 applyingNetworkGoop = previous;
                 goopApplyingOpId = previousOp;
