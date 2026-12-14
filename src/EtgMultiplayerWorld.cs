@@ -1130,14 +1130,53 @@ namespace EtgMultiplayer
             // Rebinding can reuse the handle, slot and hit history. Check the
             // sender before refreshing liveness or looking up a cached answer.
             bool hit = opcode == 0x20 /* MsgEnemyHit */ || opcode == WireProtocol.MsgEnemyHitBatch;
-            // BurnBurst / ItemPoof carry a count at [5] and the owner at [6].
-            bool playerVfx = opcode == 0xD7 || opcode == 0xD8;
-            if ((hit || playerVfx) && (packet == null || packet[playerVfx ? 6 : 5] != connection.assignedSlot)) return false;
-            if ((hit || playerVfx || opcode == MsgActiveItemUse || opcode == MsgGoopBaselineApplied
+            // BurnBurst, ItemPoof, attached and world-point batches put the owner
+            // after the count. Exploder and persistent deltas use [5] directly.
+            bool batchVfx = opcode == 0xD7 || opcode == 0xD8 || opcode == 0x3B || opcode == 0x3F;
+            bool checkOwner = hit || batchVfx || opcode == 0x3D || opcode == 0x3E;
+            if (checkOwner && (packet == null || packet[batchVfx ? 6 : 5] != connection.assignedSlot)) return false;
+            if ((checkOwner || opcode == MsgActiveItemUse || opcode == MsgGoopBaselineApplied
                 || opcode == 0xE2 /* MsgGhostShotIntent */)
                 && (currentEnvelopeBinding == 0u || currentEnvelopeBinding != connection.originBinding)) return false;
             connection.lastRx = 0f;
             return true;
+        }
+
+        // A relay arrives over the host link, but belongs to the original identity.
+        // Reset sequence-only consumers together, never for an unverified binding.
+        private readonly uint[] compatVisualBindings = new uint[MaxPeers + 1];
+
+        private bool AcceptCompatVisualOrigin(int slot, Peer sender)
+        {
+            uint binding = currentEnvelopeBinding;
+            if (binding == 0 || slot < 0 || slot > MaxPeers) return false;
+            if (IsClient)
+            {
+                Peer owner;
+                if (slot == mySlot || !remotePlayers.TryGetValue(slot, out owner)
+                    || !RemoteIdentityAdmitted(slot, binding, owner)) return false;
+            }
+            else if (!hosting || sender == null || slot == 0
+                || sender.assignedSlot != slot || sender.originBinding != binding) return false;
+
+            if (compatVisualBindings[slot] != binding)
+            {
+                if (compatVisualBindings[slot] != 0)
+                {
+                    ClearCompatAttachedVfxSlot(slot);
+                    ClearCompatWorldPointVfxSlot(slot);
+                    ClearCompatPersistentVisualSlot(slot);
+                }
+                compatVisualBindings[slot] = binding;
+            }
+            return true;
+        }
+
+        private void RelayCompatVisual(byte[] packet, Peer sender, uint binding)
+        {
+            // Playback can run mod callbacks. Never relabel an old event after a rebind.
+            if (sender.originBinding == binding)
+                RelayWrappedPoseForOrigin(packet, (ushort)hostFloorCounter, sender);
         }
 
         private void HandleClientWorldPacket(byte[] packet, PeerHandle source)

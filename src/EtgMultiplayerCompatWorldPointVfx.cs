@@ -786,6 +786,7 @@ namespace EtgMultiplayer
 
         private void TickCompatWorldPointVfx()
         {
+            if (sessionStarted) TickCompatExploderIndex();
             if (compatWorldPointVfxQueueCount == 0) return;
             if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty
                 || (IsClient && (mySlot <= 0 || !HasManualPeer)))
@@ -844,6 +845,7 @@ namespace EtgMultiplayer
                 compatWorldPointVfxOwnSlot += count;
                 return;
             }
+            if (!AcceptCompatVisualOrigin(ownerSlot, null)) return;
             ReplayCompatWorldPointVfxBatch(compatWorldPointVfxRecvScratch, count, ownerSlot);
         }
 
@@ -858,14 +860,14 @@ namespace EtgMultiplayer
                 compatWorldPointVfxRejected++;
                 return;
             }
-            if (ownerSlot != connection.assignedSlot)
+            if (!AcceptCompatVisualOrigin(ownerSlot, connection))
             {
                 compatWorldPointVfxRejected++;
                 return;
             }
-            int replayed = ReplayCompatWorldPointVfxBatch(compatWorldPointVfxRecvScratch, count, ownerSlot);
-            if (replayed > 0 && !BroadcastWorldPacket(data))
-                compatWorldPointVfxSendNotConnected += replayed;
+            uint binding = currentEnvelopeBinding;
+            if (ReplayCompatWorldPointVfxBatch(compatWorldPointVfxRecvScratch, count, ownerSlot) > 0)
+                RelayCompatVisual(data, connection, binding);
         }
 
         internal int ReplayCompatWorldPointVfxBatch(CompatWorldPointVfxWire.Record[] records, int count, byte ownerSlot)
@@ -913,7 +915,13 @@ namespace EtgMultiplayer
         private void ResetCompatWorldPointVfxState(bool clearDedup)
         {
             if (clearDedup)
+            {
                 compatWorldPointVfxDedup.Reset();
+                compatExploderVfxGate.ClearReceiver();
+                for (int slot = 0; slot < compatVisualBindings.Length; ++slot)
+                    compatAttachedVfxRelay.ResetSlot(slot);
+                Array.Clear(compatVisualBindings, 0, compatVisualBindings.Length);
+            }
             compatWorldPointVfxSendNotConnected += compatWorldPointVfxQueueCount;
             for (int i = 0; i < CompatWorldPointVfxQueueLimit; i++)
                 compatWorldPointVfxQueue[i] = default(CompatWorldPointVfxWire.Record);
@@ -924,6 +932,7 @@ namespace EtgMultiplayer
         internal void ClearCompatWorldPointVfxSlot(int slot)
         {
             compatWorldPointVfxDedup.ResetSlot(slot);
+            if (slot >= 0 && slot < compatVisualBindings.Length) compatVisualBindings[slot] = 0;
         }
     }
 }
