@@ -1701,6 +1701,9 @@ namespace EtgMultiplayer
             if (!hosting || IsClient || !peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0)
                 return;
             uint binding = currentEnvelopeBinding;
+            // Check the sender before consulting a receipt: a reconnect may reuse the same handle and slot.
+            if (binding == 0u || binding != connection.originBinding || packet[22] != connection.assignedSlot
+                || ReadParticipantId(packet, 24) != connection.participantId) return;
             int operation;
             Vector2 position;
             PickupState state = ReadPickupMessage(packet, out operation, out position);
@@ -1711,8 +1714,7 @@ namespace EtgMultiplayer
             if (heartDrop)
             {
                 // 掉落是 run 包，付款是 floor 事务。先验当前进程的付款，不能由历史 operation 代答。
-                if (!HeartStorageOn() || BitConverter.ToUInt16(packet, 5) != hostFloorCounter
-                    || packet[22] != connection.assignedSlot || ReadParticipantId(packet, 24) != connection.participantId) return;
+                if (!HeartStorageOn() || BitConverter.ToUInt16(packet, 5) != hostFloorCounter) return;
                 ledger = HeartLedger(connection, binding);
                 transaction = unchecked((uint)(int)state.extra[1]);
                 int result;
