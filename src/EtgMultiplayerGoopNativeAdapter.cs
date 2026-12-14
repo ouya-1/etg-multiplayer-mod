@@ -227,7 +227,7 @@ namespace EtgMultiplayer
             if (cell.lifespanOverridden) flags |= GoopCellFlags.LifespanOverridden;
             wire.stateFlags = flags;
             wire.strength = 255;
-            wire.remainingLife = QuantizeSeconds(cell.remainingLifespan);
+            wire.remainingLife = QuantizeSeconds(cell.remainingLifespan, cell.isElectrified);
             wire.fireTimer = QuantizeSeconds(cell.remainingFireTimer);
             wire.electrifiedTime = QuantizeSeconds(cell.remainingElectrifiedTime, cell.isElectrified);
             wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer, cell.isFrozen);
@@ -256,7 +256,7 @@ namespace EtgMultiplayer
             if (cell.lifespanOverridden) flags |= GoopCellFlags.LifespanOverridden;
             wire.stateFlags = flags;
             wire.strength = 255;
-            wire.remainingLife = QuantizeSeconds(cell.remainingLifespan);
+            wire.remainingLife = QuantizeSeconds(cell.remainingLifespan, cell.isElectrified);
             wire.fireTimer = QuantizeSeconds(cell.remainingFireTimer);
             wire.electrifiedTime = QuantizeSeconds(cell.remainingElectrifiedTime, cell.isElectrified);
             wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer, cell.isFrozen);
@@ -316,7 +316,7 @@ namespace EtgMultiplayer
         // intro marked as played; a cell that was *not* burning keeps it false so the
         // real intro still plays once.
         private void GoopNativeWrite(DeadlyDeadlyGoopManager.GoopPositionData data, GoopNativeCell record,
-            DeadlyDeadlyGoopManager manager, IntVector2 cell, bool authoritative)
+            DeadlyDeadlyGoopManager manager, IntVector2 cell, bool authoritative, float elapsed = -1f)
         {
             GoopDefinition def = manager.goopDefinition;
             // The record is a value copy. Keep the original oil cap and state
@@ -325,10 +325,11 @@ namespace EtgMultiplayer
             bool originallyLit = record.isOnFire;
             if (authoritative && clientGoopBaselineId != 0u)
             {
-                float elapsed = GoopBaselineElapsed();
+                if (elapsed < 0f) elapsed = GoopBaselineElapsed();
                 float fadePeriod = SanitizeGoopFadePeriod(def);
                 record.remainingLifespan = GoopAgeCountdown(originalLife, elapsed,
-                    record.isFrozen, record.remainingFreezeTimer, fadePeriod);
+                    record.isFrozen, record.remainingFreezeTimer, fadePeriod,
+                    record.isElectrified ? record.remainingElectrifiedTime : 0f);
                 record.remainingFireTimer = GoopAgeCountdown(record.remainingFireTimer, elapsed);
                 record.remainingElectrifiedTime = GoopAgeCountdown(record.remainingElectrifiedTime, elapsed);
                 record.remainingFreezeTimer = GoopAgeCountdown(record.remainingFreezeTimer, elapsed);
@@ -473,12 +474,21 @@ namespace EtgMultiplayer
             if (cells == null || records == null || cells.Count != records.Count) return 0;
             Dictionary<IntVector2, GoopNativeCell> wanted =
                 new Dictionary<IntVector2, GoopNativeCell>(GoopCellComparer);
-            HashSet<long> scopeChunks = new HashSet<long>();
+            HashSet<long> scopeChunks = sweepExtras ? new HashSet<long>() : null;
             for (int i = 0; i < cells.Count; i++)
             {
                 wanted[cells[i]] = records[i];
-                scopeChunks.Add(GoopNativeChunkKey(cells[i].x >> 4, cells[i].y >> 4));
+                if (sweepExtras) scopeChunks.Add(GoopNativeChunkKey(cells[i].x >> 4, cells[i].y >> 4));
             }
+            return GoopNativeRestoreBatch(manager, wanted, authoritative, sourceId, sourceFrameCount,
+                null, keep, scopeChunks);
+        }
+
+        private int GoopNativeRestoreBatch(DeadlyDeadlyGoopManager manager,
+            Dictionary<IntVector2, GoopNativeCell> wanted, bool authoritative, int sourceId, int sourceFrameCount,
+            Dictionary<IntVector2, float> claim, HashSet<IntVector2> keep = null, HashSet<long> scopeChunks = null)
+        {
+            if (!goopNativeAdapterReady || manager == null) return 0;
             float started = Time.realtimeSinceStartup;
             goopNativeInstalling = true;
             int restored = 0;
@@ -486,15 +496,24 @@ namespace EtgMultiplayer
             {
                 foreach (KeyValuePair<IntVector2, GoopNativeCell> pair in wanted)
                 {
+                    // The manifest leaves managers with other wanted cells
+                    // intact. Native Add rejects an old eternal/newer owner,
+                    // so vacate just this conflicting cell before restoring it.
+                    DeadlyDeadlyGoopManager old;
+                    if (claim != null && DeadlyDeadlyGoopManager.allGoopPositionMap.TryGetValue(pair.Key, out old)
+                        && old != manager)
+                    {
+                        HashSet<IntVector2> other;
+                        if (goopBaselineKeep.TryGetValue(old, out other) && other.Contains(pair.Key)) continue;
+                        if (!GoopNativeRemoveCell(old, pair.Key)) continue;
+                    }
                     manager.AddGoopedPosition(pair.Key, 1f, true, sourceId, sourceFrameCount);
                     goopNativeBlockCells++;
                 }
-                // R2 (plan §4.2): one native map handle per batch, taken after the positions are
-                // added so both the (optional) legacy extras scan and the write loop read it
-                // through the same object.  sweepExtras=false is the new install write path: it
-                // only adds and writes; the extras are removed by the caller's budgeted Sweep.
+                // Only the legacy path sweeps here. Full baselines retain
+                // their frame-budgeted post-write sweep of unrelated extras.
                 var map = manager.m_goopedCells;
-                if (map != null && sweepExtras)
+                if (map != null && scopeChunks != null)
                 {
                     List<IntVector2> extras = new List<IntVector2>();
                     foreach (IntVector2 cell in map.Keys)
@@ -514,13 +533,27 @@ namespace EtgMultiplayer
                         goopNativeBlockExtras++;
                     }
                 }
+                // The native write and its receipt must use one age measurement.
+                float elapsed = claim == null ? -1f : GoopBaselineElapsed();
+                float writeAt = Time.realtimeSinceStartup;
+                float fade = claim == null ? 0f : SanitizeGoopFadePeriod(manager.goopDefinition);
                 foreach (KeyValuePair<IntVector2, GoopNativeCell> pair in wanted)
                 {
                     DeadlyDeadlyGoopManager.GoopPositionData data;
                     if (map == null || !map.TryGetValue(pair.Key, out data) || data == null) continue;
-                    GoopNativeWrite(data, pair.Value, manager, pair.Key, authoritative);
-                    SetFriendlyGoopCell(manager, pair.Key, pair.Value.friendlySource);
+                    DeadlyDeadlyGoopManager owner;
+                    if (claim != null && (!DeadlyDeadlyGoopManager.allGoopPositionMap.TryGetValue(pair.Key, out owner)
+                        || owner != manager)) continue;
+                    GoopNativeCell record = pair.Value;
+                    GoopNativeWrite(data, record, manager, pair.Key, authoritative, elapsed);
+                    SetFriendlyGoopCell(manager, pair.Key, record.friendlySource);
                     MarkGoopCellDirty(manager, pair.Key);
+                    if (claim != null)
+                    {
+                        claim[pair.Key] = GoopBaselineClaimDeadline(writeAt,
+                            record.remainingLifespan, elapsed, record.isFrozen, record.remainingFreezeTimer,
+                            fade, record.isElectrified ? record.remainingElectrifiedTime : 0f);
+                    }
                     restored++;
                 }
                 goopNativeInstalls++;
