@@ -126,6 +126,8 @@ $code = @(
     Slice (Source Protocol) 'public static class WireProtocol' 'public sealed class RemotePoseGate'
     Slice (Source Transport) 'public struct PeerHandle : IEquatable<PeerHandle>' '// 计划 §5.4'
     Slice (Source Transport) 'public enum SendResult' '// 一次接收尝试'
+    # Attached VFX uses the impact rules' EventWindow, not the impact codec or Unity hooks.
+    Slice (Source CompatProjectileImpactVfx) 'internal static class CompatProjectileImpactVfxKind' 'internal static class CompatProjectileImpactVfxWire'
 @'
 public static partial class CompatApi {
     internal static List<object> VisualAssets=new List<object>();
@@ -287,9 +289,19 @@ public partial class EtgMultiplayerPlugin {
                 Deliver(snapshot,11); Check(!Active(1,81),"wrong host");
                 Deliver(snapshot,10); Check(Active(0,80) && Active(1,81) && !Active(3,82),"host snapshot, mixed entries");
                 Deliver(Packet(op,0,1,92),10); Check(Active(0,92),"host delta");
-                Deliver(CompatPersistentVisualWire.EncodeSnapshot(null,31,ProtocolRevision),72);
+                var empty=CompatPersistentVisualWire.EncodeSnapshot(null,31,ProtocolRevision);
+                Deliver(empty,72);
                 Check(Active(1,81),"foreign empty snapshot cannot clear");
-                Deliver(CompatPersistentVisualWire.EncodeSnapshot(null,31,ProtocolRevision),10);
+                Deliver(empty,10);
+                Check(!Active(1,81) && !Active(0,80) && Active(0,92),"legacy empty snapshot preserves observed delta");
+                // A host page carries explicit cuts: host delta 1 and peer detach 2.
+                Deliver(CompatPersistentVisualWire.EncodeSnapshot(new[]{Record(1,81)},32,ProtocolRevision),10);
+                var pages=new byte[1][];
+                Check(CompatPersistentVisualWire.EncodePages(new List<CompatPersistentVisualRecord>(),0,
+                    new uint[]{1,2,0,0},33,ProtocolRevision,pages)==1,"one empty host page");
+                Deliver(pages[0],72);
+                Check(Active(1,81) && Active(0,92),"foreign empty page cannot clear");
+                Deliver(pages[0],10);
                 Check(!Active(1,81) && !Active(0,92),"genuine empty host snapshot");
             }
         } else if(client) {
@@ -302,7 +314,8 @@ public partial class EtgMultiplayerPlugin {
         // Real inner handlers and synchronous relay. Include successful registered
         // effects/default poof, misses, persistent Detach and stale input, not
         // snapshot/attach key materialization or allocations inside Unity.
-        var warm=persistent?CompatPersistentVisualWire.EncodeDetach(1,1,1,ProtocolRevision):first;
+        // Deltas are ordered per instance. Detach the ID probed by the stale attach below.
+        var warm=persistent?CompatPersistentVisualWire.EncodeDetach(1,47,1,ProtocolRevision):first;
         int baseCalls=SpawnManager.calls, baseSent=sent;
         Measure((client?"client ":"host ")+op.ToString("X2"),delegate(int i) {
             ProjectileWire.WriteUInt32(warm,op==0x3B?12:8,(uint)(1000+i));
@@ -314,6 +327,7 @@ public partial class EtgMultiplayerPlugin {
         Check(sent-baseSent==(client?0:N+256) && SpawnManager.calls-baseCalls==(persistent?0:N+256),"warm events actually replay");
         if(persistent) {
             Deliver(Packet(op,1,999,47),72); Check(!Active(1,47),"warm detaches advanced watermark");
+            Deliver(Packet(op,1,998,48),72); Check(Active(1,48),"independent older instance remains admissible");
         }
     }
     void Index() {

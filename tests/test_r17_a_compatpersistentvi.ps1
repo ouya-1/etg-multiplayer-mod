@@ -29,6 +29,7 @@ $stub = Read 'tests/PlayerShotProductionTests.cs'
 $floor = Read 'src/EtgMultiplayerFloors.cs'
 $mod = Read 'src/EtgMultiplayerMod.cs'
 $range = Read 'src/EtgMultiplayerSimplePacketRange.cs'
+$world = Read 'src/EtgMultiplayerWorld.cs'
 $unity = Read 'src/EtgMultiplayerCompatPersistentVisualUnity.cs'
 $null = Read 'src/EtgMultiplayerCompatPersistentVisual.cs'
 $null = Read 'src/EtgMultiplayerProjectileWire.cs'
@@ -92,6 +93,8 @@ $cs += Slice $floor '[System.Runtime.InteropServices.StructLayout(' 'partial voi
 $cs += Slice $floor 'private const uint VisualReadyTag' '// #12-D3：席位保留掩码'
 $cs += Member $floor 'private bool LobbySeatReadyBindingMatches('
 $cs += Member $mod 'private static void WritePacketHeader('
+$cs += Slice $world 'private readonly uint[] compatVisualBindings' 'private void HandleClientWorldPacket('
+$cs += Member $unity 'private void ClearCompatPersistentVisualSlot('
 $cs += Slice $unity 'private void HandleCompatPersistentVisualUplink(' 'private void TickCompatPersistentVisuals('
 $cs += 'void TickReady() {' + (Slice $floor 'byte[] ready = BuildVisualFloorReady();' 'if (mySlot != 0 && !clientRecoveryRequired') + '}' + [char]10
 $cs += @'
@@ -130,6 +133,9 @@ $cs += @'
         void ReplayParallelPunchoutTo(PeerHandle h) {}
         void ReplayCompatChestReconnectSnapshotsTo(PeerHandle h) { chest++; }
         void ReplayMineCartBaselineTo(PeerHandle h) { cart++; }
+        // No attached/world-point VFX caches here; keep the shared binding reset.
+        void ClearCompatAttachedVfxSlot(int slot) {}
+        void ClearCompatWorldPointVfxSlot(int slot) { compatVisualBindings[slot] = 0; }
         void RelayWrappedPoseForOrigin(byte[] p, ushort floor, Peer peer) { relays++; }
         void SendTo(byte[] p, PeerHandle target) { link.HandleFloorReady(p, new PeerHandle(100 + mySlot)); }
         void SendWorldPacket(byte[] p, PeerHandle target) {
@@ -345,6 +351,14 @@ $cs += @'
             h.HandleCompatPersistentVisualUplink(owner[0],p);
             Check(h.compatPersistentVisualController.ActiveCount==16 && h.relays==0,"owner commit");
             Check(!h.compatPersistentVisualController.HandleHostUplink(Pages(h.compatPersistentVisualController)[0],1,255,out relay),"host forge");
+            var delta=Attach(1,17,1);
+            p.originBinding=21;
+            h.RelayCompatVisual(delta,p,11);
+            Check(h.relays==0,"stale relay after rebind");
+            h.currentEnvelopeBinding=21;
+            h.HandleCompatPersistentVisualUplink(delta,p);
+            Check(h.relays==1 && h.compatPersistentVisualController.ActiveCount==1
+                && Has(h.compatPersistentVisualController,1,17),"new binding clears old slot and relays");
             var old=Host(); var small=old.EnsureCompatPersistentVisualController();
             var peer=old.remotePlayers[1]; Local(small,0,1);
             var legacyReady=new byte[24]; Array.Copy(ready,legacyReady,24);
