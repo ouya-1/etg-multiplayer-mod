@@ -73,9 +73,19 @@ namespace EtgMultiplayer
             return measured + clientGoopBaselineExtraAge;
         }
 
-        private static float GoopAgeCountdown(float remaining, float elapsed)
+        // Use the same transition in whole ticks at the host pin and in scaled
+        // seconds at install. Only the time after thaw spends the capped life.
+        private static float GoopAgeCountdown(float remaining, float elapsed,
+            bool frozen = false, float freeze = 0f, float fade = 0f)
         {
-            return remaining == float.MaxValue ? remaining : Math.Max(0f, remaining - elapsed);
+            if (remaining == float.MaxValue) return remaining;
+            if (frozen)
+            {
+                if (freeze == float.MaxValue || elapsed < freeze) return remaining;
+                remaining = Math.Min(remaining, fade);
+                elapsed -= freeze;
+            }
+            return Math.Max(0f, remaining - elapsed);
         }
 
         private static float GoopBaselineClaimDeadline(float writeAt, float original, float elapsed)
@@ -391,7 +401,10 @@ namespace EtgMultiplayer
                 // Originally eternal oil can have a finite, overridden burn.
                 // The remaining-life sentinel, not the Eternal flag, owns that distinction.
                 if (cell.remainingLife != ushort.MaxValue)
-                    cell.remainingLife = Age(cell.remainingLife, elapsed);
+                    cell.remainingLife = (ushort)GoopAgeCountdown(cell.remainingLife, elapsed,
+                        (cell.stateFlags & GoopCellFlags.Frozen) != 0,
+                        cell.freezeTimer == ushort.MaxValue ? float.MaxValue : cell.freezeTimer,
+                        fade * GoopWire.TicksPerSecond);
                 cell.fireTimer = Age(cell.fireTimer, elapsed);
                 cell.electrifiedTime = Age(cell.electrifiedTime, elapsed);
                 cell.freezeTimer = Age(cell.freezeTimer, elapsed);
@@ -403,9 +416,10 @@ namespace EtgMultiplayer
                 {
                     clear |= GoopCellFlags.OnFire | GoopCellFlags.HasFireIntro;
                     cell.hasPlayedFireOutro = false;
-                    cell.fireTimer = cell.electrifiedTime = cell.freezeTimer = 0;
+                    cell.fireTimer = cell.electrifiedTime = 0;
                     if (cell.remainingLife == 0)
                     {
+                        cell.freezeTimer = 0;
                         clear |= GoopCellFlags.SelfIgnites;
                         cell.selfIgnitionTimer = 0;
                     }
@@ -2714,7 +2728,7 @@ namespace EtgMultiplayer
             record.hasPlayedFireOutro = wire.hasPlayedFireOutro;
             record.friendlySource = wire.friendlySource;
             record.sourceId = wire.sourceId;
-            record.frameGooped = wire.frameGooped;
+            // frameGooped is covered by the wire hash, not a local native timestamp.
             return true;
         }
 
@@ -3139,7 +3153,12 @@ namespace EtgMultiplayer
                     goopBaselineClaim[manager] = cells;
                 }
                 if (cells.ContainsKey(position)) continue;
-                cells[position] = record.remainingLifespan;
+                // Coverage must not excuse a missing frozen cell while its life
+                // is paused, nor keep expecting it past its thaw + fade tail.
+                float life = record.remainingLifespan;
+                if (record.isFrozen && life > 0f && life != float.MaxValue)
+                    life = record.remainingFreezeTimer + Math.Min(life, SanitizeGoopFadePeriod(manager.goopDefinition));
+                cells[position] = life;
                 goopBaselineClaimWanted++;
                 HashSet<IntVector2> keep;
                 if (!goopBaselineKeep.TryGetValue(manager, out keep))
@@ -3316,7 +3335,7 @@ namespace EtgMultiplayer
                     // R2: sweepExtras=false.  The install write path only adds and writes; the
                     // extras are removed by GoopBaselineSweepStep under the same frame budget.
                     written = GoopNativeRestoreBatch(batch.Key, batch.Value, records[batch.Key],
-                        true, 0, 0, keep, false);
+                        true, 0, GoopWire.SourceFrameCountCurrent, keep, false);
                 }
                 finally { applyingNetworkGoop = previousApplying; }
                 installed += written;

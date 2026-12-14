@@ -4182,6 +4182,27 @@ namespace EtgMultiplayer
         private void CommitBirthGroupMembers(uint key, float now, bool releaseUnprepared, ref int frameCommitted)
         {
             if (!releaseUnprepared && !birthGroupLedger.GroupReceivedComplete(key)) return;
+            bool nested = deferTier0LeaseFlush;
+            deferTier0LeaseFlush = true;
+            ReflectionTransportPeer queued;
+            try
+            {
+                CommitBirthGroupBatch(key, now, releaseUnprepared, ref frameCommitted);
+                queued = pendingTier0LeaseFlush;
+            }
+            finally
+            {
+                deferTier0LeaseFlush = nested;
+                if (!nested) pendingTier0LeaseFlush = null;
+            }
+            // Only the client's current authority can receive lease queries.
+            // A send can re-enter: finish the ledger and leave the batch first.
+            if (!nested && queued != null && ReflectionTransportPeerCurrent(queued))
+                FlushReflectionTransportBatch(queued.handle, 4);
+        }
+
+        private void CommitBirthGroupBatch(uint key, float now, bool releaseUnprepared, ref int frameCommitted)
+        {
             int ready = birthGroupLedger.GroupPreparedOutstanding(key);
             bool admitted = BirthGroupPolicy.CanCommitWholeGroup(frameCommitted, ready);
             // Leave a deferred group hidden and intact. Reserve the rest of this
