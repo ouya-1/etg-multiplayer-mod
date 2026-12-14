@@ -2956,7 +2956,8 @@ namespace EtgMultiplayer
                 ? gm.Dungeon.data.GetAbsoluteRoomFromPosition(origin.ToIntVector2()) : null;
             if (room == null || blast == null || blast.CorpseExplosionData == null) return 0;
             CollectCorpseBlastTargets(StaticReferenceManager.AllCorpses, room);
-            int exploded = corpseBlastScratch.Count;
+            int exploded = 0;
+            Exception firstFailure = null;
             // 三个列表是**一份**逐点记录，必须一起清：只清位置而留下上一炸的 flags/direction，
             // 下一次发送就会按同一个下标读到**上一次**的协同标志（实测 `r1-20260918-005840-611`：
             // 第一次按键（无协同）留下 flags=0，第二次按键权威端 `bullets=1 shields=1`、
@@ -3024,12 +3025,29 @@ namespace EtgMultiplayer
                 corpseBlastPoints.Add(center);
                 corpseBlastFlags.Add(synergyFlags);
                 corpseBlastDirections.Add(bulletDirection);
-                try { Exploder.Explode((Vector3)center, blast.CorpseExplosionData, Vector2.zero, null, true); }
-                catch (Exception error) { LogBoth("Corpse blast explosion failed: " + error.Message); }
+                try
+                {
+                    Exploder.Explode((Vector3)center, blast.CorpseExplosionData, Vector2.zero, null, true);
+                    exploded++;
+                }
+                catch (Exception error)
+                {
+                    // All targets are already detached. Finish the batch before reporting Unknown.
+                    if (firstFailure == null) firstFailure = error;
+                }
                 try { SpawnManager.Despawn(corpse); } catch (Exception) { UnityEngine.Object.Destroy(corpse); }
             }
+            int failed = corpseBlastScratch.Count - exploded;
             activeItemCorpseBlastExploded += exploded;
             corpseBlastScratch.Clear();
+            if (firstFailure != null)
+            {
+                corpseBlastPoints.Clear();
+                corpseBlastFlags.Clear();
+                corpseBlastDirections.Clear();
+                throw new InvalidOperationException("Corpse blast failed on " + failed + " target(s): "
+                    + firstFailure.Message, firstFailure);
+            }
             return exploded;
         }
         // 接收端：把补射那一发**当表现**造出来（同一串原生调用，然后把碰撞与伤害都关掉）。

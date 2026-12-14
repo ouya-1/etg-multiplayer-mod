@@ -338,7 +338,9 @@ namespace EtgMultiplayer
                 record.isElectrified &= record.remainingElectrifiedTime > 0f;
                 if (record.isFrozen && record.remainingFreezeTimer <= 0f)
                 {
-                    record.isFrozen = false;
+                    // The timer starts the fade; the cell and its neighbors still
+                    // read IsFrozen for color until the finite life runs out.
+                    if (record.remainingLifespan == float.MaxValue) record.isFrozen = false;
                     record.hasBeenFrozen = 1;
                 }
                 // FireTimer is VFX, not a burn deadline. A zero self-ignition
