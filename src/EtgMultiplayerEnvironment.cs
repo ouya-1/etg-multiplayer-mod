@@ -248,14 +248,11 @@ namespace EtgMultiplayer
             public int id;
             public PlayerConsumables payer;
             public bool ratKey;
-            public bool infiniteKey;
             public float queuedAt;
 
             public void Refund()
             {
-                if (infiniteKey) return;
-                if (ratKey) payer.ResourcefulRatKeys++;
-                else payer.KeyBullets++;
+                if (ratKey) payer.ResourcefulRatKeys++; // Only rat keys are locally escrowed.
             }
         }
         private readonly Dictionary<uint, ChestKeyEscrow> chestKeyEscrows = new Dictionary<uint, ChestKeyEscrow>();
@@ -1325,7 +1322,8 @@ namespace EtgMultiplayer
             InstallTableRageHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(Chest), "Interact", new Type[] { typeof(PlayerController) }),
                 prefix: new HarmonyMethod(hooks, "ChestKeyInteractPrefix"),
-                transpiler: new HarmonyMethod(hooks, "RatChestInteractTranspiler"));
+                transpiler: new HarmonyMethod(hooks, "RatChestInteractTranspiler"),
+                finalizer: new HarmonyMethod(hooks, "ChestSharedKeyFinalizer"));
             MethodInfo chestOpen = AccessTools.Method(typeof(Chest), "Open",
                 new Type[] { typeof(PlayerController) });
             if (chestOpen != null)
@@ -4469,7 +4467,7 @@ namespace EtgMultiplayer
                 ChestRejectReason reason;
                 if (IsChestCarrySourceTerminal(id))
                     return ReplyEnvironmentTerminalState(id, txn, source);
-                byte answer = OpenChestForClient(id, position, hasPaidKey, out resolvedId, out reason);
+                byte answer = OpenChestForClient(id, position, hasPaidKey, slot, out resolvedId, out reason);
                 EnvironmentState state;
                 if ((answer == EnvironmentAckBusy || answer == EnvironmentAckTerminal)
                     && (reason == ChestRejectReason.None
@@ -4775,7 +4773,7 @@ namespace EtgMultiplayer
             return null;
         }
 
-        private byte OpenChestForClient(int id, Vector2 position, bool hasPaidKey,
+        private byte OpenChestForClient(int id, Vector2 position, bool hasPaidKey, int slot,
             out int resolvedId, out ChestRejectReason reason)
         {
             Chest chest = ResolveAuthoritativeChest(id, position, out resolvedId, out reason);
@@ -4843,9 +4841,31 @@ namespace EtgMultiplayer
                     LogChestDiagThrottled("custom", "[chest-diag][host] reject id=" + resolvedId + " reason=CustomBlocked");
                     return EnvironmentAckTerminal;
                 }
-                if (chest.IsLocked) chest.Unlock();
-                PrepareRatChestBeforeClientOpen(chest);
-                chest.Open(opener);
+                // The old wire bit expresses intent, not proof of a debit.
+                SharedKeyTxOutcome hold = new SharedKeyTxOutcome();
+                if (chest.IsLocked && chest.ChestIdentifier != Chest.SpecialChestIdentifier.RAT
+                    && HasVisibleLockAnimator(chest))
+                {
+                    Vector2 at;
+                    if (!TryCoopPosition(slot, out at) || (at - (Vector2)chest.transform.position).sqrMagnitude > 36f
+                        || !ReserveSharedKeys(slot, SharedKeyTarget(SharedKeyCategory.Chest, resolvedId),
+                            1, SharedKeyCategory.Chest, true, out hold))
+                    {
+                        reason = ChestRejectReason.KeyRequired;
+                        return EnvironmentAckTerminal;
+                    }
+                }
+                try
+                {
+                    if (chest.IsLocked) chest.Unlock();
+                    PrepareRatChestBeforeClientOpen(chest);
+                    chest.Open(opener);
+                }
+                finally
+                {
+                    // Charge the actual unlock once even if a native Open callback throws.
+                    SettleSharedKeys(hold, chest != null && !chest.IsLocked);
+                }
                 if (!chest.pickedUp && !chest.IsOpen && !chest.IsGlitched && !ChestBecameMimic(chest))
                 {
                     reason = ChestRejectReason.Terminal;
@@ -4950,11 +4970,32 @@ namespace EtgMultiplayer
             return chest == null || chest.IsMimic;
         }
 
-        public static bool ChestKeyInteractPrefix(Chest __instance, PlayerController __0)
+        public static Exception ChestSharedKeyFinalizer(Chest __instance, SharedKeyTxOutcome __state, Exception __exception)
         {
+            if (Instance != null && __state.Phase == SharedKeyPhase.Reserved)
+                Instance.SettleSharedKeys(__state, __instance != null && !__instance.IsLocked);
+            return __exception;
+        }
+
+        public static bool ChestKeyInteractPrefix(Chest __instance, PlayerController __0, out SharedKeyTxOutcome __state)
+        {
+            __state = new SharedKeyTxOutcome();
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || plugin.replayingEnvironment
+            if (plugin == null || !plugin.sessionStarted || plugin.replayingEnvironment
                 || __instance == null || NpcPersonalSource(__instance) != null) return true;
+            if (!plugin.IsClient)
+            {
+                if (!plugin.SharedKeysActive || !__instance.IsLocked || __instance.IsLockBroken || __instance.IsSealed
+                    || __instance.ChestIdentifier == Chest.SpecialChestIdentifier.RAT
+                    || !HasVisibleLockAnimator(__instance)) return true;
+                if (__0 == null || !GameManager.HasInstance || __0 != GameManager.Instance.PrimaryPlayer
+                    || __instance.pickedUp || __instance.IsOpen || __instance.IsBroken || __instance.TemporarilyUnopenable)
+                    return false;
+                if (__0.carriedConsumables.KeyBullets <= 0 && !__0.carriedConsumables.InfiniteKeys)
+                    return true; // Preserve the no-key animation.
+                return plugin.ReserveSharedKeys(0, SharedKeyTarget(SharedKeyCategory.Chest,
+                    EnvironmentId(EnvironmentChest, __instance)), 1, SharedKeyCategory.Chest, true, out __state);
+            }
             if (__instance.TemporarilyUnopenable)
             {
                 plugin.LogChestDiagThrottled("client-temp", "[chest-diag][client] blocked TemporarilyUnopenable");
@@ -5023,11 +5064,10 @@ namespace EtgMultiplayer
             plugin.environmentSendsPaced++;
             if (hasPaidKey)
             {
-                bool infiniteKey = !ratKey && payer.InfiniteKeys;
-                plugin.chestKeyEscrows.Add(txn, new ChestKeyEscrow { id = id, payer = payer, ratKey = ratKey,
-                    infiniteKey = infiniteKey, queuedAt = Time.unscaledTime });
+                // For ordinary keys retain only the in-flight request marker.
+                plugin.chestKeyEscrows.Add(txn, new ChestKeyEscrow { id = id, payer = ratKey ? payer : null,
+                    ratKey = ratKey, queuedAt = Time.unscaledTime });
                 if (ratKey) payer.ResourcefulRatKeys--;
-                else if (!infiniteKey) payer.KeyBullets--;
             }
             return false;
         }

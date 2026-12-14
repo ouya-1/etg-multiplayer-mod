@@ -203,7 +203,7 @@ namespace EtgMultiplayer
     //     —— 在本 mod 的"一进程一玩家"拓扑下，那就是**这一端自己**的 Curse ⇒ 四端各自掷点、
     //     各自 Jam，是 Jam 位分歧的根源（`D19` 取消聚合后更明显）。清单 P5-26 因此裁定：
     //     判定改由 host 用**四人 Curse 均值**掷一次，结果广播。
-    //   · 门禁（本模块原样保留）：`CompanionOwner == null && IsNormalEnemy && !PreventBlackPhantom`。
+    //   · 原生门禁（仅命中正式 Boss 的难度强黑可越过 Prevent，不改原字段）：`CompanionOwner == null && IsNormalEnemy && !PreventBlackPhantom`。
     //   · 强制 Jam 的通道：`ForceBlackPhantom`（`Double Lich` 第二只、召唤类行为）与
     //     **直接调用** `BecomeBlackPhantom()`（Bullet Hell 的 Boo 房 `BooRoomChallengeModifier`、
     //     `BuffEnemiesBehavior.JamEnemies`、`SpawningProjectile`/`SpawnEnemyOnDeath`/
@@ -224,14 +224,14 @@ namespace EtgMultiplayer
     //     子弹侧的加害来自 `AIBulletBank`/`AIShooter` 读 `IsBlackPhantom` 生成黑弹（`ForceBlackBullet`）。
     //
     // 五个特殊性（都由上面的原生机制派生；本模块的职责是"不要打断它们"）：
-    //   ① `Beholster` 是唯一 Jam 后换攻击模式的 Boss：`BeholsterRocketBehavior.cs:99`
+    //   ① `Beholster` 在 Jam 后会更换攻击模式：`BeholsterRocketBehavior.cs:99`
     //      `num = IsBlackPhantom ? 2 : 1` ⇒ 2 个发射角 × 2 = **4 火箭**。本模块只要让这名 Boss
     //      正确地 Jam（Boss 表 + `jammedBossSpawns` 计数）即可，不额外写火箭逻辑。
     //   ② `Trigger Twins` 在 7+ curse **各自独立判定**：两个 twin 是两具独立的 `AIActor`，
     //      各走一次 `CheckForBlackPhantomness`；Boss 表在 <7 时是 0%、7+ 起才有概率（见
     //      `JamChanceForCurse`），所以"独立"是天然的逐敌人判定（`jammedTwinPairedRolls` 记录
     //      同房第二具 Boss 也掷了点，供夹具核对两具的 Jam 位确实可以不同）。
-    //   ③ `Double Lich`：常规 Lich `PreventBlackPhantom = true`（`LichIntroDoer.cs:19-20`）⇒
+    //   ③ `Double Lich`：仅枪手过去的第一只 Lich 设置 PreventBlackPhantom（LichIntroDoer.cs:25-28）⇒
     //      永不 Jam；第二只 `ForceBlackPhantom = true`（`LichIntroDoer.cs:33`）⇒ 永远 Jam。
     //      两者分别落在这两个门禁上（`jammedPrevented` / `jammedForced`）。
     //   ④ `Advanced Dragun` 与 `High Dragun` 可独立 Jam：两次独立的 `AIActor` 生成 ⇒ 两次独立判定，
@@ -524,25 +524,24 @@ namespace EtgMultiplayer
                 return true;
             }
 
-            // 原生门禁原样保留（`AIActor.CheckForBlackPhantomness` 的同一个条件）。
+            // Keep companions and non-enemies outside the difficulty path.
             HealthHaver haver = actor.healthHaver;
             int id = EnemyIdForActor(actor);
             if (actor.CompanionOwner != null || !actor.IsNormalEnemy) return true;
-            if (actor.PreventBlackPhantom)
+            bool boss = IsDifficultyBossActor(actor);
+            RunDifficultyRules rules = GetActiveFloorDifficultyRules();
+            bool eligibleForBossJam = boss && !haver.IsSubboss && EligibleForDifficultyBossJam(actor, rules);
+            bool forceByDifficulty = DifficultyScalingPolicy.ShouldForceJamBoss(eligibleForBossJam, rules);
+            // AIActor checks Prevent only in CheckForBlackPhantomness, not BecomeBlackPhantom.
+            // Never clear it. Native forces (including Double Lich) and ordinary rolls still respect it.
+            if (actor.PreventBlackPhantom && !forceByDifficulty)
             {
-                // Double Lich 的第一只（`LichIntroDoer.cs:19-20`）：`PreventBlackPhantom` ⇒ 永不 Jam。
                 jammedPrevented++;
                 JammedDiag(id, 0, -1f, false);
                 return true;
             }
 
-            bool boss = haver != null && haver.IsBoss;
-            // 强制分支：`ForceBlackPhantom` 是布局/召唤类路径的共同开关（Double Lich 第二只、
-            // `SummonEnemyBehavior.cs:227` 等）。按计划要求，房间对象取不到时记 fallback。
-            RunDifficultyRules rules = GetActiveFloorDifficultyRules();
-            bool eligibleForBossJam = boss && !haver.IsSubboss && EligibleForDifficultyBossJam(actor);
-            bool forced = actor.ForceBlackPhantom
-                || DifficultyScalingPolicy.ShouldForceJamBoss(eligibleForBossJam, rules);
+            bool forced = actor.ForceBlackPhantom || forceByDifficulty;
             int curseMean = JammedMeanCurse();
             float chance = DifficultyScalingPolicy.ComputeEffectiveJamChance(
                 JamChanceForCurse(curseMean, boss), boss, eligibleForBossJam, rules);
@@ -666,7 +665,7 @@ namespace EtgMultiplayer
             int key = actor.gameObject != null ? actor.gameObject.GetInstanceID() : JammedNoInstanceKey;
             // 与存上下文处同一判据（见 `JammedDecide`）：负数实例 id 必须能取到，否则 0x90 包回落哨兵。
             if (key != JammedNoInstanceKey && jammedDecisions.TryGetValue(key, out context)) jammedDecisions.Remove(key);
-            bool boss = haver != null && haver.IsBoss;
+            bool boss = IsDifficultyBossActor(actor);
             float curseMean = context != null ? context.curseMean : -1f;
             float roll = context != null ? context.roll : -1f;
             bool forced = context != null ? context.forced : actor.ForceBlackPhantom;
@@ -738,7 +737,7 @@ namespace EtgMultiplayer
                 ApplyJammedRulesToActor(actor);
                 if (!actor.IsBlackPhantom) continue;
                 byte flags = JammedFlagJammed;
-                if (actor.healthHaver != null && actor.healthHaver.IsBoss) flags |= JammedFlagBoss;
+                if (IsDifficultyBossActor(actor)) flags |= JammedFlagBoss;
                 if (actor.ForceBlackPhantom) flags |= JammedFlagForced;
                 jammedHostScratchIds.Add(kv.Key);
                 jammedHostScratchFlags.Add(flags);

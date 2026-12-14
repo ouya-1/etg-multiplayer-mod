@@ -16,35 +16,35 @@ namespace EtgMultiplayer
             floor4To6BossesRegistered = true;
 
             const int catacombs = 32, forge = 64, hell = 128;
-            RegisterLateBoss(catacombs, "Kill Pillars", "", 14500,
+            RegisterLateBoss(catacombs, "Kill Pillars", "",
                 new BossLeafCooldownRule("BossStatuesLineBehavior", 1.80f));
-            RegisterLateBoss(catacombs, "High Priest", "6c43fddfd401456c916089fdd1c99b1c", 15000,
+            RegisterLateBoss(catacombs, "High Priest", "6c43fddfd401456c916089fdd1c99b1c",
                 new BossLeafCooldownRule("HighPriestCrossSprinkler1", 1.50f));
-            RegisterLateBoss(catacombs, "Wallmonger", "f3b04a067a65492f8b279130323b41f0", 14000,
+            RegisterLateBoss(catacombs, "Wallmonger", "f3b04a067a65492f8b279130323b41f0",
                 new BossLeafCooldownRule("DemonWallBasicWaves1", 1.80f));
 
-            RegisterLateBoss(forge, "High Dragun", "465da2bb086a4a88a803f79fe3a27677", 14500,
+            RegisterLateBoss(forge, "High Dragun", "465da2bb086a4a88a803f79fe3a27677",
                 new BossLeafCooldownRule("DraGunFlameBreath1", 1.25f));
-            RegisterLateBoss(forge, "Advanced Dragun", "05b8afe0b6cc4fffa9dc6036fa24c8ec", 15000,
+            RegisterLateBoss(forge, "Advanced Dragun", "05b8afe0b6cc4fffa9dc6036fa24c8ec",
                 new BossLeafCooldownRule("DraGunFlameBreath2", 1.60f));
 
-            RegisterLateBoss(hell, "Lich", "cd88c3ce60c442e9aa5b3904d31652bc", 14500,
+            RegisterLateBoss(hell, "Lich", "cd88c3ce60c442e9aa5b3904d31652bc",
                 new BossLeafCooldownRule("LichNormalShoot1", 1.10f));
-            RegisterLateBoss(hell, "Megalich", "68a238ed6a82467ea85474c595c49c6e", 15000,
+            RegisterLateBoss(hell, "Megalich", "68a238ed6a82467ea85474c595c49c6e",
                 new BossLeafCooldownRule("MegalichSpew1", 1.60f));
-            RegisterLateBoss(hell, "Infinilich", "7c5d5f09911e49b78ae644d2b50ff3bf", 14500,
+            RegisterLateBoss(hell, "Infinilich", "7c5d5f09911e49b78ae644d2b50ff3bf",
                 new BossLeafCooldownRule("InfinilichBasicSwingLeft1", 1.25f),
                 new BossLeafCooldownRule("InfinilichBasicSwingRight1", 1.25f));
         }
 
-        private static void RegisterLateBoss(int floor, string name, string guid, ushort hellHp,
+        private static void RegisterLateBoss(int floor, string name, string guid,
             params BossLeafCooldownRule[] rules)
         {
             BossEnhancementEntry entry = new BossEnhancementEntry
             {
                 EnemyGuid = guid, DisplayName = name, AllowedTilesetIds = new int[] { floor },
-                AllowPatternEnhancement = true, AllowForceJam = false,
-                HellUnjammedHpBps = hellHp, LeafRules = rules
+                AllowPatternEnhancement = true, AllowForceJam = true,
+                HellUnjammedHpBps = 0, LeafRules = rules
             };
             if (guid == "") DifficultyBossRegistry.RegisterKillPillarsEntry(entry);
             else DifficultyBossRegistry.RegisterEntry(entry);

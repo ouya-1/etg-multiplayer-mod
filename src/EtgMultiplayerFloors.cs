@@ -1027,6 +1027,15 @@ namespace EtgMultiplayer
                 + " wallMs=" + FloorTimingWallMs());
         }
 
+        // BBC1 is checked against runId on both ends. Use the admitted wire session and
+        // epoch, never a client-local random id; a seat rebind must not reset spent blanks.
+        private Guid GameplayRunId()
+        {
+            byte[] bytes = wireSessionId.ToByteArray();
+            WriteFloorsWire(bytes, 0, sessionEpoch);
+            return new Guid(bytes);
+        }
+
         private void BeginHostFloor(FloorDescriptor floor)
         {
             RequireRecovery(FlushRecoveryWrites(), "Cannot begin host floor before recovery writes complete.");
@@ -1046,6 +1055,8 @@ namespace EtgMultiplayer
             if (floor.generation == 1)
                 floor.lobbyMembers = FoyerLobbyRules.Count(lobbyLoadMembers) >= 2 ? lobbyLoadMembers : (byte)0;
             hostFloorCounter = floor.generation;
+            AdvanceSharedKeysFloor(hostFloorCounter);
+            ResetBlankBossCapForNewFloor(hostFloorCounter);
             ResetPitSweepFloorState(true);
             ResetHeartStorageFloor();
             hostFloorLoading = true;
@@ -1295,7 +1306,9 @@ namespace EtgMultiplayer
 
         private void QueueRecoveryFloor(FloorDescriptor floor)
         {
-            if (ShouldSuppressTimedOutFloor(floor)) return;
+            // A descriptor may outrun the initial slot assignment on UDP. Wait for
+            // the host's next descriptor rather than binding to an empty wire session.
+            if (wireSessionId == Guid.Empty || ShouldSuppressTimedOutFloor(floor)) return;
             bool newSession = !sessionStarted || floor.epoch != sessionEpoch;
             if (sessionStarted && newSession && unchecked((int)(floor.epoch - sessionEpoch)) < 0) return;
             if (!newSession && currentFloorDescriptor != null && floor.generation <= currentFloorDescriptor.generation)
@@ -1362,11 +1375,10 @@ namespace EtgMultiplayer
                 ResetSequentialPastQueue(true);
                 sessionEpoch = floor.epoch;
                 sessionStarted = true;
-                if (floor.restart)
-                {
-                    runId = Guid.NewGuid();
-                    runBranchId = Guid.Empty;
-                }
+                runId = GameplayRunId();
+                ResetSharedKeysForNewRun();
+                ResetBlankBossCapForNewRun();
+                if (floor.restart) runBranchId = Guid.Empty;
                 if (floor.restart || !floor.resume) ResetIncomeState();
                 myFloor = 0;
                 ResetHeartStorageSession();
@@ -1423,6 +1435,8 @@ namespace EtgMultiplayer
             }
             HoldLobbyLoadInput();
             myFloor = floor.generation;
+            AdvanceSharedKeysFloor(myFloor);
+            ResetBlankBossCapForNewFloor(myFloor);
             clientHotJoinWarpPending = newSession && !floor.restart && !floor.resume
                 && !clientRecoveryRequired && !clientHostResumeRequired
                 && (floor.generation > 1 || floor.lobbyMembers == 0
@@ -2325,12 +2339,17 @@ namespace EtgMultiplayer
             finally { sendingVisualPages = false; }
         }
 
+        private readonly float[] nextBlankCapRepair = new float[MaxPeers + 1];
+
         private void ReplayFloorStateToPeer(Peer peer, bool pagedVisuals = false, bool boundVisuals = false)
         {
             if (peer == null) return;
             ReplayMeduziCorpseTerminals(peer.handle);
             ReplayDoctorPresentation(peer);
             ReplayRatBossRoomStateTo(peer.handle);
+            SendSharedKeySnapshotToPeer(peer.handle);
+            SendBlankBossCapSnapshotToPeer(peer.handle);
+            nextBlankCapRepair[peer.assignedSlot] = Time.unscaledTime + 3f;
             ReplayDoorLockSnapshotsTo(peer.handle);
             ReplayParallelPunchoutTo(peer.handle);
             if (pagedVisuals) SendVisualPages(peer.handle, 0, peer.assignedSlot, true, !boundVisuals);
@@ -2375,8 +2394,18 @@ namespace EtgMultiplayer
             // reject unbound peer cuts. Only slot zero is safe for both.
             bool boundVisuals = pagedVisuals && packet[7] == BoundVisualReady;
             if (needReplay) ReplayFloorStateToPeer(peer, pagedVisuals, boundVisuals);
-            else if (pagedVisuals)
-                SendVisualPages(peer.handle, 0, peer.assignedSlot, !LobbySeatReadyBindingMatches(peer), !boundVisuals);
+            else
+            {
+                bool rebound = !LobbySeatReadyBindingMatches(peer);
+                if (rebound) SendSharedKeySnapshotToPeer(peer.handle);
+                // UDP can lose a begin/end or deliver the first replay before identity admission.
+                if (rebound || (Time.unscaledTime >= nextBlankCapRepair[peer.assignedSlot] && BlankBossFloorCap() > 0))
+                {
+                    SendBlankBossCapSnapshotToPeer(peer.handle);
+                    nextBlankCapRepair[peer.assignedSlot] = Time.unscaledTime + 3f;
+                }
+                if (pagedVisuals) SendVisualPages(peer.handle, 0, peer.assignedSlot, rebound, !boundVisuals);
+            }
             // FLOOR-TIMING：主机侧观测到的客机 MsgFloorReady 时刻（每层只记第一条）。
             if (hostFloorCounter == floorTimingHostFloor) LogHostPeerFloorTiming(peer.assignedSlot, Time.unscaledTime);
             // #12-D3/D4：把这份回执绑定到产出它的身份、连接与连接命名空间。

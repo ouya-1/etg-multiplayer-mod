@@ -141,9 +141,19 @@ namespace EtgMultiplayer
 
         private static string RuleHpPreview(RunDifficultyRules rules, int n)
         {
-            return MenuText("Mob HP ×", "普通小怪生命 ×") + rules.ComputeEffectiveMobHpMultiplier(n).ToString("0.00##")
-                + MenuText("   /   Unjammed boss HP ×", "   /   未黑化 Boss 生命 ×")
+            string hp = MenuText("Mob HP ×", "普通小怪生命 ×") + rules.ComputeEffectiveMobHpMultiplier(n).ToString("0.00##")
+                + MenuText(" · Unjammed boss HP ×", " · 未黑化 Boss 生命 ×")
                 + rules.ComputeEffectiveBossHpMultiplier(n).ToString("0.00##");
+            return EtgMultiplayerMod.DifficultyScalingPolicy.ShouldForceJamBoss(true, rules)
+                ? hp + MenuText(" · All main bosses jammed", " · 全部正式 Boss 强制黑化") : hp;
+        }
+
+        private static string RuleBlankPreview(DifficultyPresetId preset)
+        {
+            return preset == DifficultyPresetId.Hard || preset == DifficultyPresetId.Hell
+                ? MenuText("Blank cap (boss fights only): 2 each (2P), 1 each (3-4P)",
+                    "每场 Boss 战每人空响：2 人 2 次，3-4 人 1 次；非 Boss 战不限")
+                : MenuText("No cap on blank use", "空响不限次");
         }
 
         private void TickRuleCard()
@@ -167,17 +177,19 @@ namespace EtgMultiplayer
                     : i == 1 ? MenuText("Enhanced bosses", "强化 Boss") : MenuText("Elites", "精英敌人"));
             }
             byte tier = ready ? r.EvaluateRewardTier() : (byte)0;
-            ruleSummary.Text = !ready ? sync : MenuText("Rescue: ", "救援：")
+            ruleSummary.Text = !ready ? sync : MenuText("Rescue ", "救援 ")
                 + ((n > 2 ? r.TeamRescueMs : r.DuoRescueMs) / 1000f).ToString("0.#")
-                + MenuText("s   ·   Hearts: ", " 秒   ·   拉起心数：") + (r.RescueHalfHearts / 2f).ToString("0.#")
-                + MenuText("   /   Armor: ", "   /   护甲：") + r.RescueArmor
-                + MenuText("\nShells: ", "\n弹壳：") + r.ShellBudgetBps / 100 + "%"
-                + MenuText("   ·   Boss credits: ", "   ·   Boss 霸权币：")
-                + (tier == 2 ? "×2" : tier == 1 ? "+1" : MenuText("Normal", "原样"));
+                + MenuText("s · Hearts ", " 秒 · 拉起 ") + (r.RescueHalfHearts / 2f).ToString("0.#")
+                + MenuText(" / Armor ", " 心 / ") + r.RescueArmor
+                + MenuText(" · Shells ", " 甲 · 弹壳 ") + r.ShellBudgetBps / 100 + "%"
+                + MenuText(" · Boss credits ", " · Boss 霸权币 ")
+                + (tier == 2 ? "×2" : tier == 1 ? "+1" : MenuText("normal", "原样"))
+                + MenuText("\nRegular keys shared · Buy separately · 3P markup after 1F, 4P always",
+                    "\n普通钥匙共享 · 商店各买各的 · 3 人首层后加价，4 人全程加价");
             ruleChallenge.Text = MenuText("Challenge: ", "挑战模式：") + (!ready ? sync :
                 r.ChallengeMode == 2 ? MenuText("Double", "双倍") : r.ChallengeMode == 1
                 ? MenuText("Standard", "标准") : MenuText("Off", "关闭"));
-            rulePreview.Text = ready ? MenuText("Team preview\n", "本队预计：\n") + RuleHpPreview(r, n) : "";
+            rulePreview.Text = ready ? RuleHpPreview(r, n) + "\n" + RuleBlankPreview((DifficultyPresetId)r.PresetId) : "";
             if (!ruleDialog.IsVisible) return;
             if (!dfGUIManager.ModalStackContainsControl(ruleDialog)) { CloseRuleDialog(false); return; }
             // TickNativeNetworkMenu 稍后复用本帧的消费标记，避免一次取消连退两层。
@@ -466,9 +478,10 @@ namespace EtgMultiplayer
             }
             int n = GetLobbyPreviewPlayerCount();
             LobbyPlace(ruleDraftPreview, 36, 382, 888, 66, s);
+            DifficultyPresetId draftPreset = ruleDraft.ClassifyPreset();
             ruleDraftPreview.Text = !ready ? MenuText("Syncing...", "同步中...") :
-                FormatDifficultyPresetLabel((byte)ruleDraft.ClassifyPreset()) + "   ·   " + n
-                + MenuText(n == 1 ? " Player" : " Players", " 人队伍") + "\n" + RuleHpPreview(ruleDraft, n);
+                FormatDifficultyPresetLabel((byte)draftPreset) + " · " + n + MenuText("P · ", " 人 · ")
+                + RuleBlankPreview(draftPreset) + "\n" + RuleHpPreview(ruleDraft, n);
             for (int i = 0; i < ruleLoads.Length; ++i)
             {
                 ruleLoads[i].IsVisible = ruleLoads[i].IsEnabled = edit;

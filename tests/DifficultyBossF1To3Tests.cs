@@ -60,7 +60,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private static void Boss(string name, string guid, int floor, bool jam, ushort hellHp,
+        private static void Boss(string name, string guid, int floor,
             string script, float safeMin, bool excludeDouble = false)
         {
             BossEnhancementEntry entry, found;
@@ -68,7 +68,7 @@ namespace EtgMultiplayer
             Check(registered && entry != null && entry.EnemyGuid == guid, name + " GUID");
             if (entry == null) return;
             Check(entry.AllowPatternEnhancement, name + " patterns");
-            Check(entry.AllowForceJam == jam && DifficultyBossRegistry.IsBossExtraJamAllowed(entry) == jam,
+            Check(entry.AllowForceJam && DifficultyBossRegistry.IsBossExtraJamAllowed(entry),
                 name + " extra jam");
             Check(entry.AllowedTilesetIds.Length == 1 && entry.AllowedTilesetIds[0] == floor, name + " floor");
             foreach (int id in CombatFloors)
@@ -84,15 +84,17 @@ namespace EtgMultiplayer
                 Check(!DifficultyBossRegistry.TryGetEntryForEncounter(guid, floor, "DoubleBeholsterRoom01", false, out found),
                     name + " glitch room");
 
-            if (!jam) Check(entry.HellUnjammedHpBps == hellHp, name + " replacement HP");
+            Check(entry.HellUnjammedHpBps == 0, name + " no replacement HP");
             Check(DifficultyBossRegistry.GetEffectiveBossHpBps(RunDifficultyRules.CreateNormal(), entry) == 10000,
                 name + " normal HP");
             Check(DifficultyBossRegistry.GetEffectiveBossHpBps(RunDifficultyRules.CreateHard(), entry) == 12000,
                 name + " hard HP");
-            Check(DifficultyBossRegistry.GetEffectiveBossHpBps(RunDifficultyRules.CreateHell(), entry) == hellHp,
+            Check(DifficultyBossRegistry.GetEffectiveBossHpBps(RunDifficultyRules.CreateHell(), entry) == 14000,
                 name + " hell HP");
             RunDifficultyRules custom = RunDifficultyRules.CreateHell();
-            custom.BossHpBps = 16000; // PresetId still says Hell; the actual fields classify as Custom.
+            custom.SetFlag(RunDifficultyRules.FlagForceJamEligibleBoss, false);
+            custom.BossJamPp = 0;
+            custom.BossHpBps = 16000;
             Check(DifficultyBossRegistry.GetEffectiveBossHpBps(custom, entry) == 16000, name + " custom HP");
 
             BossLeafCooldownRule leaf;
@@ -105,16 +107,16 @@ namespace EtgMultiplayer
 
         private static void Catalog()
         {
-            Boss("Gatling Gull", "ec6b674e0acd4553b47ee94493d66422", Castle, true, 14000, "GatlingGullFanSpray", 0.95f);
-            Boss("Bullet King", "ffca09398635467da3b1f4a54bcfda80", Castle, false, 15000, "BulletKingHomingRing1", 1.25f);
-            Boss("Smiley", "ea40fcc863d34b0088f490f4e57f8913", Castle, false, 14500, "BulletBrosTridentAttack1", 1.15f);
-            Boss("Shades", "c00390483f394a849c36143eb878998f", Castle, false, 14500, "BulletBrosSweepAttack1", 1.20f);
-            Boss("Beholster", "4b992de5b4274168a8878ef9bf7ea36b", Gungeon, false, 15500, "BeholsterWave1", 1.25f, true);
-            Boss("Gorgun", "c367f00240a64d5d9f3c26484dc35833", Gungeon, false, 15000, "MeduziSpinFire1", 1.10f);
-            Boss("Ammoconda", "da797878d215453abba824ff902e21b4", Gungeon, false, 14500, "BashelliskCircleBursts1", 1.30f);
-            Boss("Treadnaught", "fa76c8cfdf1c4a88b55173666b4bc7fb", Mines, false, 15000, "TankTreaderGuySpray1", 1.50f);
-            Boss("Cannonbalrog", "5e0af7f7d9de4755a68d2fd3bbc15df4", Mines, false, 15000, "GiantPowderSkullEyesSprinkler1", 1.35f);
-            Boss("Mine Flayer", "8b0dd96e2fe74ec7bebc1bc689c0008a", Mines, false, 15000, "MineFlayerShoot1", 1.75f);
+            Boss("Gatling Gull", "ec6b674e0acd4553b47ee94493d66422", Castle, "GatlingGullFanSpray", 0.95f);
+            Boss("Bullet King", "ffca09398635467da3b1f4a54bcfda80", Castle, "BulletKingHomingRing1", 1.25f);
+            Boss("Smiley", "ea40fcc863d34b0088f490f4e57f8913", Castle, "BulletBrosTridentAttack1", 1.15f);
+            Boss("Shades", "c00390483f394a849c36143eb878998f", Castle, "BulletBrosSweepAttack1", 1.20f);
+            Boss("Beholster", "4b992de5b4274168a8878ef9bf7ea36b", Gungeon, "BeholsterWave1", 1.25f, true);
+            Boss("Gorgun", "c367f00240a64d5d9f3c26484dc35833", Gungeon, "MeduziSpinFire1", 1.10f);
+            Boss("Ammoconda", "da797878d215453abba824ff902e21b4", Gungeon, "BashelliskCircleBursts1", 1.30f);
+            Boss("Treadnaught", "fa76c8cfdf1c4a88b55173666b4bc7fb", Mines, "TankTreaderGuySpray1", 1.50f);
+            Boss("Cannonbalrog", "5e0af7f7d9de4755a68d2fd3bbc15df4", Mines, "GiantPowderSkullEyesSprinkler1", 1.35f);
+            Boss("Mine Flayer", "8b0dd96e2fe74ec7bebc1bc689c0008a", Mines, "MineFlayerShoot1", 1.75f);
 
             BossEnhancementEntry unknown;
             Check(!DifficultyBossRegistry.TryGetEntry("00000000000000000000000000000000", out unknown), "unknown GUID");
@@ -139,7 +141,7 @@ namespace EtgMultiplayer
             Check(!DifficultyBossRegistry.TryGetEntryForEncounter("", Mines, "", true, out entry),
                 "pillars on wrong floor");
             Check(DifficultyBossRegistry.GetEffectiveBossHpBps(RunDifficultyRules.CreateHell(), pillars) == 14000,
-                "zero replacement uses preset HP");
+                "locked unjammed HP");
         }
 
         private static void Cooldown(float original, float min, float roll, ushort bps, float expected)

@@ -412,7 +412,7 @@ namespace EtgMultiplayer
                 }
                 if (player.carriedConsumables != null)
                 {
-                    player.carriedConsumables.KeyBullets = snap.keys;
+                    if (Instance == null || !Instance.sessionStarted) player.carriedConsumables.KeyBullets = snap.keys;
                     player.carriedConsumables.Currency = snap.currency;
                 }
                 player.Blanks = snap.blanks;

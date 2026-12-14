@@ -280,8 +280,10 @@ namespace EtgMultiplayer
                 id = barrier.id, host = participantId, created = DateTime.UtcNow.Ticks,
                 epoch = sessionEpoch, hostSeed = hostSeed, floor = barrier.floor,
                 DifficultyRules = barrier.floor.difficultyRules,
+                sharedKeys = ExportSharedKeyCheckpoint(),
                 native = CaptureCheckpointNativeContext(), npcTransactions = CaptureHostNpcTrades()
             };
+            RequireRecovery(checkpoint.sharedKeys != null, "Shared key ledger is not ready for capture.");
             checkpoint.incomeBranch = CurrentBranchId();
             checkpoint.incomeCommit = incomeLedger.CommitSeq;
             checkpoint.incomeCumulative = incomeLedger.TotalCommitted;
@@ -372,6 +374,18 @@ namespace EtgMultiplayer
                         steamTransport.Authorize = IsSteamControlPeer;
                 }
                 sessionEpoch = epoch; hostSeed = checkpoint.hostSeed;
+                EnsureWireSession();
+                runId = GameplayRunId();
+                ResetBlankBossCapForNewRun();
+                if (checkpoint.sharedKeys == null)
+                {
+                    // Pre-405 saves had individual wallets. Use the host's once, never add a copy per seat.
+                    SharedKeyLedger migrated = new SharedKeyLedger();
+                    migrated.ResetForNewRun(runId, checkpoint.players[0].inventory.keys);
+                    migrated.AdvanceFloor(checkpoint.floor.generation);
+                    checkpoint.sharedKeys = migrated.ExportCheckpoint();
+                }
+                ImportSharedKeyCheckpoint(checkpoint.sharedKeys);
                 ApplyContinuationRunDifficulty(checkpoint.DifficultyRules, checkpoint.DifficultyMigratedFromLegacy);
                 if (checkpoint.DifficultyMigratedFromLegacy)
                     LogBoth(MenuText("Legacy checkpoint migrated to Normal; original kept. Saved players: ",
@@ -773,6 +787,11 @@ namespace EtgMultiplayer
         private void ApplyResumeFloorEntryEffects(PlayerController player)
         {
             if (player == null || player.stats == null) return;
+            // A surviving client may skip native loading. Mirror only the verified host
+            // balance; never import the host ledger or roll back a newer live snapshot.
+            SharedKeyCheckpoint keys = clientHostCheckpoint.sharedKeys;
+            if (keys != null && (sharedKeyRun == Guid.Empty || sharedKeyRun == keys.RunId))
+                ApplySharedKeyMirror(keys.SharedKeyCount, keys.Version);
             GameManager gm = GameManager.Instance;
             int minimum = (gm != null && gm.CurrentGameType != GameManager.GameType.SINGLE_PLAYER
                 ? player.stats.NumBlanksPerFloorCoop : player.stats.NumBlanksPerFloor)
