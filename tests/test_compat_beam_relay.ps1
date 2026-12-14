@@ -97,7 +97,7 @@ if (-not $isBaseline) {
         'DiscoverLocalPlayerMeshesFromRegistry','CaptureLocalPlayerMeshInternal',
         'SamePlayerMeshAssetHeader','SameMeshPayloadHeader',
         'SpriteDefMatchesFrameUv','TryExtractAtlasFromProjectile','EnsureGlobalBeamAtlasIndex',
-        'CollectBeamPrefabsFromModule','ResolveGenericBeamAtlas','ResolveGenericBeamProjectileForDispersal',
+        'CollectBeamPrefabsFromModule','BeamAtlasMissMatches','ResolveGenericBeamAtlas','ResolveGenericBeamProjectileForDispersal',
         'OnGenericBeamDirty','RentRemotePlayerMesh','RecycleOrDestroyPlayerMeshVisual',
         'ModifyProjChainLinkVfxField','LocalBasicBeamSpriteField','LocalRaidenBeamSpriteField','LocalReverseBeamSpriteField',
         'ResolveDefaultChainLightningVfxSprite','GunContainsSpriteCollection',

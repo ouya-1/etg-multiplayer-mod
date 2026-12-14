@@ -75,7 +75,9 @@ public class EtgMultiplayerPlugin {
     class Peer { public int assignedSlot; public Guid incarnationId,participantId; public uint originBinding; }
     readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
     readonly Dictionary<Guid,Peer> participants=new Dictionary<Guid,Peer>();
-    bool hosting,IsClient,sessionStarted=true;
+    bool hosting,IsClient,sessionStarted=true,verboseLogs;
+    class DrillTransitionContext { public bool LocalEntered; public Vector2 OriginalChestPosition; }
+    readonly Dictionary<int,DrillTransitionContext> drillClientRooms=new Dictionary<int,DrillTransitionContext>();
     byte mySlot;
     int manualPeer=1,applyingEffectSlot=-1;
     string applyingEffectCause="none";
@@ -83,6 +85,7 @@ public class EtgMultiplayerPlugin {
     void LogBoth(string message){}
     static bool IsFinite(float x){return !float.IsNaN(x) && !float.IsInfinity(x);}
 '@
+    Consts (Source Mod) 'MaxPeers'
     # Unmodified host projection, receiver clock, decoding, native write and real cell codec.
     foreach ($p in 'private struct GoopNativeCell','private struct GoopNativeLightCell','private GoopCellRecord GoopNativeLightToWire(',
         'private static ushort QuantizeSeconds(', 'private void GoopNativeWrite(') {Member $n $p}
@@ -136,7 +139,7 @@ public class EtgMultiplayerPlugin {
     '        }'
     $receive = Member $a 'private void HandleActiveItemUsed('
     Span $receive '        private void HandleActiveItemUsed(' '            if (HandleActiveItemShieldEndResult'
-    Span $receive '            bool ordinaryRejection =' '            float x = BitConverter'
+    Span $receive '            bool ordinaryRejection =' '            // Shared answers reach other peers'
     Span $receive '            bool ackPending = false;' '                // A first answer can also arrive'
     '            } if(ackPending && ackOwnerSlot==mySlot) SendActiveItemReceipt(ackFrom,1); }'
     Span $items '    readonly Dictionary<uint,TeleporterUse> teleporterUses' '    // The stub explosion'
@@ -151,6 +154,7 @@ public class EtgMultiplayerPlugin {
     GoopCellRecord Restore(int pin,int lag){
         clientGoopBaselineSnapshotTick=unchecked(sample.sampleTick+(uint)pin);
         clientGoopBaselineBeginTick=unchecked(clientGoopBaselineSnapshotTick+(uint)lag);
+        clientGoopBaselineSampleAt=BraveTime.ScaledTimeSinceStartup;
         var at=sample.At(clientGoopBaselineSnapshotTick,manager.goopDefinition.fadePeriod);
         GoopWire.EncodeCell(at,bytes,0);
         var wire=GoopWire.DecodeCell(bytes,0);
