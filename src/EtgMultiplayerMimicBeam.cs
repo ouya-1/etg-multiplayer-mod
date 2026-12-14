@@ -56,6 +56,7 @@ namespace EtgMultiplayer
             public uint sequence;
             public float lastSampleAt;
             public float lastSentAt;
+            public float ceasedAt;
             // A cheap change signature so an unchanged visible beam is only re-sent on
             // the bounded sample interval (edge changes are always sent immediately).
             public bool hasSignature;
@@ -70,9 +71,7 @@ namespace EtgMultiplayer
         private sealed class MimicBeamPending
         {
             public MimicBeamWire.Frame frame;
-            public uint sequence;
-            public bool[] received;
-            public int receivedChunks;
+            public uint received; // At most 24 chunks (1024/44 or 1536/66, rounded up).
             public float startedAt;
             public int bytes;
         }
@@ -124,6 +123,8 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, HostMimicBeam> hostMimicBeams = new Dictionary<int, HostMimicBeam>();
         private readonly Dictionary<AIBeamShooter, int> hostMimicBeamShooters = new Dictionary<AIBeamShooter, int>();
         private readonly Dictionary<ulong, MimicBeamPending> mimicBeamPending = new Dictionary<ulong, MimicBeamPending>();
+        private readonly List<MimicBeamPending> mimicBeamIdle = new List<MimicBeamPending>();
+        private int mimicBeamIdleBytes, mimicBeamDrawDepth;
         private readonly List<ulong> mimicBeamPendingExpired = new List<ulong>();
         private readonly List<ulong> mimicBeamPendingRemoved = new List<ulong>();
         private readonly Dictionary<int, MimicBeamView> mimicBeamViews = new Dictionary<int, MimicBeamView>();
@@ -273,15 +274,16 @@ namespace EtgMultiplayer
                 // Only a tracked beam can cease; an unrelated/non-mimic shooter does
                 // not admit a host entry at all.
                 if (!tracked) return;
-                // An off edge (visible -> hidden) is always emitted immediately; a
-                // redundant cease is re-asserted on the bounded sample interval so a
-                // lost cease packet is repaired without flooding.
-                if (!host.visible && Time.unscaledTime - host.lastSentAt < MimicBeamWire.SampleInterval) return;
+                // Repair a lost edge for one fixed interval, never extended by retries.
+                float now = Time.unscaledTime;
+                if (host.visible) host.ceasedAt = now;
+                else if (host.sequence == 0 || now - host.ceasedAt >= MimicBeamWire.EndReplayFor
+                    || now - host.lastSentAt < MimicBeamWire.SampleInterval) return;
                 host.actor = actor; host.shooter = shooter; host.floor = floor;
-                host.lastSampleAt = Time.unscaledTime;
+                host.lastSampleAt = now;
                 host.visible = false;
                 host.hasSignature = false;
-                host.lastSentAt = Time.unscaledTime;
+                host.lastSentAt = now;
                 EmitCease(beamId, host);
                 return;
             }
@@ -327,6 +329,7 @@ namespace EtgMultiplayer
                 host.lastSentAt = Time.unscaledTime;
                 bool wasVisible = host.visible;
                 host.visible = true;
+                host.ceasedAt = 0f;
                 if (!wasVisible) mimicBeamBegins++;
                 SendMimicBeamFrame(frame, scratch);
             }
@@ -732,10 +735,10 @@ namespace EtgMultiplayer
             {
                 if (expired.frame.BeamId != beamId) continue;
                 if (now < expired.startedAt) { mimicBeamRejected++; return; }
-                if (unchecked((int)(sequence - expired.sequence)) == int.MinValue)
+                if (unchecked((int)(sequence - expired.frame.Sequence)) == int.MinValue)
                 { mimicBeamRejected++; return; }
                 if (now - expired.startedAt > MimicBeamWire.PendingReassemblySeconds)
-                    mimicBeamPendingExpired.Add(MimicBeamPendingKey(beamId, expired.sequence));
+                    mimicBeamPendingExpired.Add(MimicBeamPendingKey(beamId, expired.frame.Sequence));
             }
             foreach (ulong expiredKey in mimicBeamPendingExpired) ExpireMimicBeamPending(expiredKey);
             if (!mimicBeamReplay.CanAcceptSequence(beamId, sequence))
@@ -751,7 +754,7 @@ namespace EtgMultiplayer
                     mimicBeamRejected++;
                     return;
                 }
-                AcceptMimicBeamFrame(MimicBeamWire.HeaderOnly(data), now);
+                AcceptMimicBeamFrame(RentMimicBeamFrame(data, 0, 0), now);
                 return;
             }
             ulong key = MimicBeamPendingKey(beamId, sequence);
@@ -773,60 +776,90 @@ namespace EtgMultiplayer
                 int retained = mimicBeamPendingBytes;
                 if (bytes > MimicBeamWire.MaxPendingBytes - retained)
                 { mimicBeamRejected++; return; }
-                MimicBeamWire.Frame leader = MimicBeamWire.HeaderOnly(data);
-                if (leader == null) { mimicBeamRejected++; return; }
-                if ((leader.Flags & MimicBeamWire.Visible) != 0)
-                {
-                    leader.Vertices = new MimicBeamVertex[totalVertices];
-                    leader.Indices = new ushort[totalIndices];
-                }
-                pending = new MimicBeamPending {
-                    frame = leader, sequence = sequence, received = new bool[chunks],
-                    startedAt = Time.unscaledTime, bytes = bytes,
-                };
+                pending = RentMimicBeamFrame(data, totalVertices, totalIndices);
+                pending.startedAt = now;
+                pending.bytes = bytes;
+                pending.received = 0;
                 mimicBeamPending[key] = pending;
                 mimicBeamPendingBytes = retained + bytes;
-            }
-            else if (sequence != pending.sequence || chunks != pending.received.Length)
-            {
-                if (sequence == pending.sequence)
-                {
-                    mimicBeamReplay.RejectThrough(beamId, sequence);
-                    PruneMimicBeamPending(beamId);
-                }
-                mimicBeamRejected++;
-                return;
-            }
-            if (mimicBeamPendingBytes > MimicBeamWire.MaxPendingBytes)
-            {
-                DropMimicBeamFragment(key);
-                mimicBeamRejected++;
-                return;
+                TrimMimicBeamIdle();
             }
 
+            // ValidFragment fixes the chunk count for the two totals. The slice
+            // comparison checks both exact array lengths before any writes.
             int sv, vc, si, ic;
-            bool duplicate = pending.received[chunk];
-            bool matches = duplicate ? MimicBeamWire.MatchesSlice(data, ProtocolRevision, pending.frame)
-                : MimicBeamWire.ReadInto(data, ProtocolRevision, pending.frame, out sv, out vc, out si, out ic);
-            if (!matches)
+            uint bit = 1u << chunk;
+            bool duplicate = (pending.received & bit) != 0;
+            if (!MimicBeamWire.ReadValidatedSlice(data, pending.frame, out sv, out vc, out si, out ic, duplicate))
             {
                 mimicBeamReplay.RejectThrough(beamId, sequence);
                 PruneMimicBeamPending(beamId); mimicBeamRejected++; return;
             }
             if (duplicate) { mimicBeamRejected++; return; }
-            pending.received[chunk] = true;
-            pending.receivedChunks++;
-
-            if (pending.receivedChunks < chunks) return;
-            MimicBeamWire.Frame complete = pending.frame;
-            DropMimicBeamFragment(key);
-            AcceptMimicBeamFrame(complete, now);
+            pending.received |= bit;
+            if (pending.received != (1u << chunks) - 1u) return;
+            AcceptMimicBeamFrame(DetachMimicBeamFragment(key), now);
         }
 
-        private void AcceptMimicBeamFrame(MimicBeamWire.Frame complete, float now)
+        // A free frame has no pending or replay owner. Only reuse exact shapes;
+        // every slice will be overwritten before the frame can be published.
+        private MimicBeamPending RentMimicBeamFrame(byte[] data, int vertices, int indices)
         {
-            if (!mimicBeamReplay.Accept(complete, now, false))
-            { mimicBeamRejected++; return; }
+            for (int i = mimicBeamIdle.Count - 1; i >= 0; i--)
+            {
+                MimicBeamPending item = mimicBeamIdle[i];
+                MimicBeamWire.Frame frame = item.frame;
+                if ((frame.Vertices == null ? 0 : frame.Vertices.Length) != vertices
+                    || (frame.Indices == null ? 0 : frame.Indices.Length) != indices
+                    || !MimicBeamWire.SameLayerName(data, frame.SortingLayerName)) continue;
+                mimicBeamIdle.RemoveAt(i);
+                mimicBeamIdleBytes -= item.bytes;
+                MimicBeamWire.ReadHeaderFields(data, frame);
+                return item;
+            }
+            MimicBeamWire.Frame leader = MimicBeamWire.HeaderOnly(data);
+            if (vertices != 0)
+            {
+                leader.Vertices = new MimicBeamVertex[vertices];
+                leader.Indices = new ushort[indices];
+            }
+            return new MimicBeamPending { frame = leader };
+        }
+
+        private void RecycleMimicBeamFrame(MimicBeamPending item)
+        {
+            MimicBeamWire.Frame frame = item.frame;
+            item.bytes = frame.IsVisible ? frame.Vertices.Length * 36 + frame.Indices.Length * 2
+                + MimicBeamWire.FragmentCountValidated(frame) + 128 : 128;
+            mimicBeamIdle.Add(item);
+            mimicBeamIdleBytes += item.bytes;
+            TrimMimicBeamIdle();
+        }
+
+        // Inactive buffers share the original reassembly limits, but never
+        // consume admission capacity. Evict oldest free shapes before live ones.
+        private void TrimMimicBeamIdle()
+        {
+            while (mimicBeamIdleBytes + mimicBeamPendingBytes > MimicBeamWire.MaxPendingBytes
+                || mimicBeamIdle.Count + mimicBeamPending.Count > MimicBeamWire.MaxPendingFrames)
+            {
+                mimicBeamIdleBytes -= mimicBeamIdle[0].bytes;
+                mimicBeamIdle.RemoveAt(0);
+            }
+        }
+
+        private void AcceptMimicBeamFrame(MimicBeamPending item, float now)
+        {
+            MimicBeamWire.Frame complete = item.frame, previous;
+            if (!mimicBeamReplay.Accept(complete, now, false, out previous))
+            { RecycleMimicBeamFrame(item); mimicBeamRejected++; return; }
+            // Transfer ownership, never lend the published geometry to a new
+            // generation. A nested receive must also leave an active draw alone.
+            if (previous != null && mimicBeamDrawDepth == 0)
+            {
+                item.frame = previous;
+                RecycleMimicBeamFrame(item);
+            }
             PruneMimicBeamPending(complete.BeamId);
             mimicBeamReceived++;
             if ((complete.Flags & MimicBeamWire.Visible) != 0) mimicBeamRxVisible++;
@@ -843,9 +876,9 @@ namespace EtgMultiplayer
             MimicBeamPending pending;
             if (!mimicBeamPending.TryGetValue(key, out pending)) return;
             int id = pending.frame.BeamId;
-            mimicBeamReplay.RejectThrough(id, pending.sequence);
+            mimicBeamReplay.RejectThrough(id, pending.frame.Sequence);
             mimicBeamDropped++;
-            DropMimicBeamFragment(key);
+            RecycleMimicBeamFrame(DetachMimicBeamFragment(key));
             PruneMimicBeamPending(id);
         }
 
@@ -854,7 +887,7 @@ namespace EtgMultiplayer
             mimicBeamPendingRemoved.Clear();
             foreach (KeyValuePair<ulong, MimicBeamPending> pair in mimicBeamPending)
                 if (pair.Value.frame.EnemyId == id) mimicBeamPendingRemoved.Add(pair.Key);
-            foreach (ulong key in mimicBeamPendingRemoved) DropMimicBeamFragment(key);
+            foreach (ulong key in mimicBeamPendingRemoved) RecycleMimicBeamFrame(DetachMimicBeamFragment(key));
         }
 
         private void PruneMimicBeamPending(int id)
@@ -862,19 +895,17 @@ namespace EtgMultiplayer
             mimicBeamPendingRemoved.Clear();
             foreach (KeyValuePair<ulong, MimicBeamPending> pair in mimicBeamPending)
                 if (pair.Value.frame.BeamId == id
-                    && !mimicBeamReplay.CanAcceptSequence(id, pair.Value.sequence))
+                    && !mimicBeamReplay.CanAcceptSequence(id, pair.Value.frame.Sequence))
                     mimicBeamPendingRemoved.Add(pair.Key);
-            foreach (ulong key in mimicBeamPendingRemoved) DropMimicBeamFragment(key);
+            foreach (ulong key in mimicBeamPendingRemoved) RecycleMimicBeamFrame(DetachMimicBeamFragment(key));
         }
 
-        private void DropMimicBeamFragment(ulong key)
+        private MimicBeamPending DetachMimicBeamFragment(ulong key)
         {
-            MimicBeamPending pending;
-            if (mimicBeamPending.TryGetValue(key, out pending))
-            {
-                mimicBeamPendingBytes = Math.Max(0, mimicBeamPendingBytes - pending.bytes);
-                mimicBeamPending.Remove(key);
-            }
+            MimicBeamPending item = mimicBeamPending[key];
+            mimicBeamPending.Remove(key);
+            mimicBeamPendingBytes -= item.bytes;
+            return item;
         }
 
         private MimicBeamTemplate GetMimicBeamTemplate()
@@ -1069,7 +1100,7 @@ namespace EtgMultiplayer
                         mimicBeamPendingExpired.Add(pair.Key);
                 foreach (ulong key in mimicBeamPendingExpired) ExpireMimicBeamPending(key);
 
-                foreach (KeyValuePair<int, MimicBeamWire.Replay.Entry> pair in mimicBeamReplay.Entries)
+                foreach (KeyValuePair<int, MimicBeamWire.Replay.Entry> pair in mimicBeamReplay)
                 {
                     int enemyId = pair.Key & ushort.MaxValue;
                     EnemyState state;
@@ -1080,7 +1111,11 @@ namespace EtgMultiplayer
                     MimicBeamWire.Replay.Entry entry = pair.Value;
                     if (MimicBeamWire.CanDraw(entry.Frame, entry.ReceivedAt, now, present,
                         IsEnemyTombstoned(enemyId), present && state.visible && !state.gunHidden))
-                        DrawMimicBeam(entry.Frame);
+                    {
+                        mimicBeamDrawDepth++;
+                        try { DrawMimicBeam(entry.Frame); }
+                        finally { mimicBeamDrawDepth--; }
+                    }
                     else HideMimicBeam(pair.Key);
                 }
                 mimicBeamExpired.Clear();
@@ -1147,7 +1182,7 @@ namespace EtgMultiplayer
                 }
                 return;
             }
-            foreach (KeyValuePair<int, MimicBeamWire.Replay.Entry> pair in mimicBeamReplay.Entries)
+            foreach (KeyValuePair<int, MimicBeamWire.Replay.Entry> pair in mimicBeamReplay)
             {
                 if (remaining-- == 0) break;
                 MimicBeamWire.Replay.Entry entry = pair.Value;
@@ -1354,7 +1389,7 @@ namespace EtgMultiplayer
             if (id >= 0 && id <= ushort.MaxValue)
             {
                 mimicBeamOwnerRemoved.Clear();
-                foreach (KeyValuePair<int, MimicBeamWire.Replay.Entry> pair in mimicBeamReplay.Entries)
+                foreach (KeyValuePair<int, MimicBeamWire.Replay.Entry> pair in mimicBeamReplay)
                     if ((pair.Key & ushort.MaxValue) == id) mimicBeamOwnerRemoved.Add(pair.Key);
                 foreach (int beamId in mimicBeamOwnerRemoved) mimicBeamReplay.Remove(beamId);
                 DropMimicBeamPending((ushort)id);
@@ -1376,6 +1411,7 @@ namespace EtgMultiplayer
                 if (view.material != null) UnityEngine.Object.Destroy(view.material);
             }
             mimicBeamViews.Clear(); mimicBeamReplay.Clear(); mimicBeamPending.Clear();
+            mimicBeamIdle.Clear(); mimicBeamIdleBytes = 0;
             mimicBeamPendingExpired.Clear(); mimicBeamPendingRemoved.Clear();
             hostMimicBeamCandidates.Clear(); hostMimicBeams.Clear(); hostMimicBeamShooters.Clear(); mimicBeamTemplate = null;
             beholsterBeamTemplate = null; metalGearRatBeamTemplate = null;
