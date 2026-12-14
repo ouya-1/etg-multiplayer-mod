@@ -283,7 +283,7 @@ $body=@(
         if(l.lost>0){l.lost--;return l.result;}
         if(l.remote!=null){
             l.remote.currentEnvelopeBinding=e.OriginBindingId;
-            if(hosting)l.remote.HandleCorpseState(b);else l.remote.HandleCorpseKick(b);
+            if(hosting)l.remote.HandleCorpseState(b);else l.remote.HandleCorpseKick(b,l.remote.peers[new PeerHandle{id=mySlot}]);
         }
         return l.result;
     }
