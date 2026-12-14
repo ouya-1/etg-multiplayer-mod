@@ -11,6 +11,7 @@
 | [开发验证](current/DEVELOPMENT.md) | 构建、夹具入口及本地依赖 |
 | [隔离实机测试指南](current/ISOLATED_LIVE_TESTING_GUIDE.md) | 隐藏私有桌面无感启动、插件/存档三层隔离单开截图与 Agent 复用模板 |
 | [四人协作](current/team-signals.md) | 未发行源码的队友方位、地图标点与无麦轮盘操作 |
+| [联机大厅难度设计](current/lobby-difficulty-design.md) | 三档预设、自定义、人数平衡与 Boss 无伤取舍（设计草案，未实现） |
 | [Gitea协作](current/GITEA_WORKFLOW.md) | 实时API、明确路径提交与同步 |
 | [实机长期授权](current/NATIVE_TEST_AUTHORIZATION.md) | 授权原话和受控测试边界；排期以当前Goal为准 |
 | [local清理入口](current/issue20-execution-20261012.md) | 现役保护边界；根AGENTS最新修订优先 |

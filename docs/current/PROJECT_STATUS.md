@@ -4,7 +4,7 @@
 
 [394.4](RELEASE-v0.394.4.md)：#2261/#2260 重连与热加入 12 项，隔离双开冒烟过，已发未部署。
 
-#2173 [特殊模式审查](special-modes-redteam-20261205.md)：04有模式覆写、FSM、彩虹资格、HCP撞号、祝福聚合阻断；Zone永久缴械/鼠王抑制/StoneWave不可靠属误报。仅审查/离线，产品未改、实机未验。
+#2367 [大厅难度草案](lobby-difficulty-design.md)：三档＋自定义，不随机配双王。#2173 [特殊模式审查](special-modes-redteam-20261205.md)：04 覆写、FSM、彩虹、HCP、祝福阻断，误报见原文。均未改产品、未实机。
 
 12/04 [三人复检](three-player-review-20261204.md)：`fix/3p-review-followups-r2`仅离线，未合推/部署/实机；#2135–#2146旧验收保留。
 
