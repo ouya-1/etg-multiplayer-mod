@@ -14,7 +14,7 @@ $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($raw, $cs5)
 $plugin = $tree.GetRoot().DescendantNodes() | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -eq 'EtgMultiplayerPlugin'
 }
-foreach ($name in 'activeItemLocalCheeses','SendCheeseWheelLeaseEnd','HasActiveHostCheeseLease') {
+foreach ($name in 'SendCheeseWheelLeaseEnd','HasActiveHostCheeseLease') {
     $member = @($plugin.Members | Where-Object {
         $_.Identifier.ValueText -ceq $name -or ($_.Declaration -and $_.Declaration.Variables.Identifier.ValueText -ccontains $name)
     })

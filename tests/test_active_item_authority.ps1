@@ -664,7 +664,7 @@ try {
                 'activeItemEscapeAccepted', 'activeItemEscapeAuthorityRoom', 'activeItemEscapeDestination',
                 'activeItemWatermarks', 'activeItemNextAllowed',
                 '?activeItemRetiredBits', '?MarkActiveItemRetired',
-                'ClearActiveItemState', '?lifeOrbAckRing', '?lifeOrbAckCursor', 'activeItemShieldRemovals',
+                'ClearActiveItemState', 'activeItemLocalCheeses', '?lifeOrbAckRing', '?lifeOrbAckCursor', 'activeItemShieldRemovals',
                 'damageCreditGeneration', 'damageCreditLedgerTotal', 'damageCreditLedgerEvents',
                 'damageCreditSentTotal', 'damageCreditDirtySlots', 'damageCreditNextSendAt', 'damageCreditSequence',
                 'activeItemDamageCreditEvents', 'activeItemDamageCreditAmount',
@@ -743,7 +743,7 @@ try {
                 'TeleporterFlash', 'TeleporterDestinationMask', 'TeleporterHalfCooldown', 'pendingTeleporterResult',
                 'TeleporterUse', 'teleporterUses', 'teleporterApplyingUse', 'teleporterFlashApplied', 'PickTeleporterDestination',
                 'TeleporterMovementStarted', 'TeleporterMovementApplied', 'ConfirmTeleporterMovement')
-            'EtgMultiplayerMod.cs' = @('Magic')
+            'EtgMultiplayerMod.cs' = @('Magic', 'MaxPeers', 'verboseLogs')
             'EtgMultiplayerCombat.cs' = @('IsFinite')
             'EtgMultiplayerRadialSlowComposition.cs' = @('ComposeRadialSlow')
         }
@@ -857,8 +857,13 @@ try {
             # confirmed only after the apply section dealt with it, deferral stays slow, and only
             # the three defined receipt kinds may release anything.
             hostTickDrivesTheRecovery = [bool]($memberText -match 'ResendUnconfirmedActiveItemAnswers\(Time\.unscaledTime\);')
-            confirmationFollowsApplication = [bool]($memberText -match 'applied:' -and
-                $memberText -match 'if \(ackPending && ackFrom != null && HasManualPeer\)')
+            # The applied branch defers a room escape until movement and otherwise confirms through
+            # the owner or consumer sender. Both senders now own the client/manual-peer gate.
+            confirmationFollowsApplication = [bool](
+                $memberText -match '(?m)^\s*applied:\s*(?://[^\r\n]*\s*)*if \(ackPending && ackFrom != null\)' -and
+                $memberText -match 'StartCoroutine\(ConfirmTeleporterMovement\(ackFrom, use\)\);\s*\}\s*return;\s*\}\s*if \(ackOwnerSlot == mySlot\) SendActiveItemReceipt\(ackFrom, 1\);\s*else SendActiveItemConsumerReceipt\(ackFrom, ackOwnerSlot, 1\);' -and
+                $memberText -match 'private void SendActiveItemReceipt\([^\r\n]+\)\s*\{\s*if \(!IsClient \|\| !HasManualPeer\) return;' -and
+                $memberText -match 'private void SendActiveItemConsumerReceipt\([^\r\n]+\)\s*\{\s*if \(!IsClient \|\| !HasManualPeer\) return;')
             deferralKeepsSlowRetry = [bool]($memberText -match 'float slow = ActiveItemAnswerResendInterval \+' -and
                 $memberText -match 'pending\.retryInterval = Math\.Max\(pending\.retryInterval, slow\);')
             # C12-D: a deferral is backpressure, not an outcome - the request must outlive the ordinary
