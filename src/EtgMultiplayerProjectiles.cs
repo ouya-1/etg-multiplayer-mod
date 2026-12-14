@@ -1657,19 +1657,7 @@ namespace EtgMultiplayer
         {
             NetworkProjectile state;
             if (!hostProjectiles.TryGetValue(id, out state)) return;
-            RetireHostProjectileReflection(state.projectile);
-            RemoveMineFlayerTrailCapture(id);
-            if (!ReferenceEquals(state.projectile, null))
-            {
-                if (state.projectile != null)
-                {
-                    state.projectile.IsReflectedBySword = false;
-                    state.projectile.LastReflectedSlashId = 0;
-                }
-                hostProjectileIds.Remove(state.projectile);
-            }
-            hostProjectiles.Remove(id);
-            ForgetMeduziProjectileVisual(id);
+            UnlinkHostProjectile(id, state.projectile);
             bool hasExplosion = (state.terminalEffects & 1) != 0 && state.terminalExplosion != null;
             byte[] packet = hasExplosion ? projectileExplosionPacket
                 : state.terminalCollision == null ? projectileRemovePacket : projectileImpactPacket;
@@ -1698,7 +1686,32 @@ namespace EtgMultiplayer
             BroadcastProjectilePacket(packet);
         }
 
+        private static void ClearHostReflectionFlags(Projectile projectile)
+        {
+            if (projectile == null) return;
+            projectile.IsReflectedBySword = false;
+            projectile.LastReflectedSlashId = 0;
+        }
+
+        private void UnlinkHostProjectile(uint id, Projectile projectile)
+        {
+            uint bound;
+            if (!ReferenceEquals(projectile, null) && hostProjectileIds.TryGetValue(projectile, out bound) && bound == id)
+            {
+                // An unsettled lease can call DieInAir and reissue this object. Retire
+                // while the pair is readable, without erasing the next borrow.
+                ClearHostReflectionFlags(projectile);
+                RetireHostProjectileReflection(projectile);
+                if (hostProjectileIds.TryGetValue(projectile, out bound) && bound == id)
+                    hostProjectileIds.Remove(projectile);
+            }
+            RemoveMineFlayerTrailCapture(id);
+            hostProjectiles.Remove(id);
+            ForgetMeduziProjectileVisual(id);
+        }
+
         private readonly List<uint> scratchPlainRemoveIds = new List<uint>(64);
+        private readonly byte[][] plainProjectileRemovePackets = new byte[65][];
 
         private void RemoveHostProjectilesBatched(List<uint> ids)
         {
@@ -1720,11 +1733,7 @@ namespace EtgMultiplayer
                     RemoveHostProjectile(id);
                     continue;
                 }
-                RetireHostProjectileReflection(state.projectile);
-                RemoveMineFlayerTrailCapture(id);
-                if (!ReferenceEquals(state.projectile, null)) hostProjectileIds.Remove(state.projectile);
-                hostProjectiles.Remove(id);
-                ForgetMeduziProjectileVisual(id);
+                UnlinkHostProjectile(id, state.projectile);
                 ReturnHostNetworkProjectile(state);
                 scratchPlainRemoveIds.Add(id);
                 if (scratchPlainRemoveIds.Count == 64) FlushPlainProjectileRemoves();
@@ -1736,8 +1745,7 @@ namespace EtgMultiplayer
         {
             int count = scratchPlainRemoveIds.Count;
             if (count <= 0) return;
-            int length = 8 + count * 4;
-            byte[] packet = count == 1 ? projectileRemovePacket : new byte[length];
+            byte[] packet = plainProjectileRemovePackets[count] ?? new byte[8 + count * 4];
             ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgProjectileRemove;
             packet[5] = 0;
@@ -1746,7 +1754,11 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++)
                 ProjectileWire.WriteUInt32(packet, 8 + i * 4, scratchPlainRemoveIds[i]);
             scratchPlainRemoveIds.Clear();
-            BroadcastProjectilePacket(packet);
+            // World sends copy into an envelope (or clone for reset). A nested
+            // flush must not overwrite this exact-size packet during the call.
+            plainProjectileRemovePackets[count] = null;
+            try { BroadcastProjectilePacket(packet); }
+            finally { plainProjectileRemovePackets[count] = packet; }
         }
 
         internal const int HostProjectileDensityMidThreshold = 60;
@@ -2622,6 +2634,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, ProjectileResourceKey> ownerResourceKeys =
             new Dictionary<int, ProjectileResourceKey>();
         private const int OwnerResourceIndexCapacity = 2048;
+        private readonly int[] scratchResourceOwners = new int[64];
         // F1: creations that failed after the object existed.  The object is
         // destroyed, so a retry can succeed without leaving an unregistered,
         // unstoppable half-created bullet behind.
@@ -2641,8 +2654,7 @@ namespace EtgMultiplayer
             return false;
         }
 
-        // The guid that names a kind-0 resource: the live/terminal state first,
-        // then the owner association index (cheap repeat lookups).
+        // Bank and Beholster override templates are named by the live or terminal enemy GUID.
         private string ResourceGuidFor(int ownerId)
         {
             EnemyState state;
@@ -2657,8 +2669,9 @@ namespace EtgMultiplayer
             if (state.kind == CorpseProjectileKind
                 || (IsTrapOwner(state.owner) && (state.kind == RoomChallengeProjectileKind || state.kind == ForgeHammerProjectileKind)))
             { key = default(ProjectileResourceKey); return false; }
-            string guid = null;
-            if (state.kind == 0) guid = ResourceGuidFor(state.owner);
+            bool needsGuid = state.kind == 0 || state.kind == BeholsterOverrideProjectileKind;
+            string guid = needsGuid ? ResourceGuidFor(state.owner) : null;
+            if (needsGuid && string.IsNullOrEmpty(guid)) { key = default(ProjectileResourceKey); return false; }
             ProjectileResourceKey candidate = new ProjectileResourceKey(guid, state.template, state.kind,
                 state.module, state.variant);
             ProjectileResourceKey indexed;
@@ -2667,18 +2680,17 @@ namespace EtgMultiplayer
                 key = indexed;
                 return true;
             }
-            if (state.kind == 0 && string.IsNullOrEmpty(guid)) { key = candidate; return false; }
             if (ownerResourceKeys.Count >= OwnerResourceIndexCapacity && !ownerResourceKeys.ContainsKey(state.owner))
             {
                 // Bounded: the association index is an optimisation, never the
                 // identity.  Dropping the oldest alias cannot change resolution.
-                List<int> drop = new List<int>();
+                int count = 0;
                 foreach (int owner in ownerResourceKeys.Keys)
                 {
-                    drop.Add(owner);
-                    if (drop.Count >= 64) break;
+                    scratchResourceOwners[count++] = owner;
+                    if (count == scratchResourceOwners.Length) break;
                 }
-                foreach (int owner in drop) ownerResourceKeys.Remove(owner);
+                for (int i = 0; i < count; i++) ownerResourceKeys.Remove(scratchResourceOwners[i]);
             }
             ownerResourceKeys[state.owner] = candidate;
             ownerResourceIndexSize = ownerResourceKeys.Count;
@@ -3139,14 +3151,12 @@ namespace EtgMultiplayer
                 projectile.specRigidbody.Reinitialize();
                 // #13: O(1) reflection projection registration & immediate Tier-0 LeaseQuery prefetch.
                 RememberClientReflectionProjection(projectile, state.id);
-                if ((state.flags & 0x40) != 0 || ProjectileReflectionAgunimNative.IsReflectable(projectile))
-                {
-                    state.isTier0Reflectable = true;
-                    state.reflectionLeaseNativeSource = true;
-                    NoteProjectileReflectionLeaseDemand(state.id, projectile);
-                    TryEnqueueImmediateTier0LeaseQuery(state);
-                }
                 ApplyProjectileVisual(state);
+                if (projectile.IsReflectedBySword)
+                {
+                    PrefetchTier0Reflection(state, projectile);
+                    if (!ReplicaBorrowCurrent(state, spawnId, generation, projectile, false)) return false;
+                }
                 if (auditNoReplicaRigidbody)
                 {
                     projectile.specRigidbody.enabled = false;
@@ -3681,32 +3691,32 @@ namespace EtgMultiplayer
                 // reference counts can never drift or go negative.
                 int liveRefs, pendingRefs;
                 HashSet<ProjectileResourceKey> pinned = ReferencedResourceKeys(out liveRefs, out pendingRefs);
-                Enumerable_cachedKeys.Clear();
-                Enumerable_cachedUse.Clear();
-                Enumerable_cachedRefs.Clear();
+                if (evictionKeys == null)
+                {
+                    evictionKeys = new ProjectileResourceKey[EnemyBulletTemplateCapacity];
+                    evictionUse = new float[EnemyBulletTemplateCapacity];
+                    evictionRefs = new int[EnemyBulletTemplateCapacity];
+                }
+                int index = 0;
                 foreach (KeyValuePair<ProjectileResourceKey, Projectile> entry in enemyBulletTemplates)
                 {
                     float used;
                     if (!enemyBulletTemplateUse.TryGetValue(entry.Key, out used)) used = -1f;
-                    Enumerable_cachedKeys.Add(entry.Key);
-                    Enumerable_cachedUse.Add(used);
-                    Enumerable_cachedRefs.Add(pinned.Contains(entry.Key) ? 1 : 0);
+                    evictionKeys[index] = entry.Key;
+                    evictionUse[index] = used;
+                    evictionRefs[index++] = pinned.Contains(entry.Key) ? 1 : 0;
                 }
-                int victim = ProjectileTemplateCachePolicy.SelectVictim(Enumerable_cachedKeys.ToArray(),
-                    Enumerable_cachedUse.ToArray(), Enumerable_cachedRefs.ToArray());
-                if (victim >= 0)
+                int victim = ProjectileTemplateCachePolicy.SelectVictim(evictionKeys, evictionUse, evictionRefs);
+                if (victim < 0)
                 {
-                    ProjectileResourceKey evicted = Enumerable_cachedKeys[victim];
-                    enemyBulletTemplates.Remove(evicted);
-                    enemyBulletTemplateUse.Remove(evicted);
-                    enemyBulletTemplateEvictions++;
-                }
-                else
-                {
-                    // Everything is still referenced: report backpressure instead of
-                    // silently handing a generic bullet to a pending create.
+                    // The caller already resolved this spawn. Skip caching it, not the spawn.
                     enemyBulletTemplatePinned++;
+                    return;
                 }
+                ProjectileResourceKey evicted = evictionKeys[victim];
+                enemyBulletTemplates.Remove(evicted);
+                enemyBulletTemplateUse.Remove(evicted);
+                enemyBulletTemplateEvictions++;
             }
             enemyBulletTemplates[key] = prefab;
             enemyBulletTemplateUse[key] = Time.unscaledTime;
@@ -3737,10 +3747,9 @@ namespace EtgMultiplayer
 
         private readonly HashSet<ProjectileResourceKey> scratchReferencedResources =
             new HashSet<ProjectileResourceKey>();
-        private readonly List<ProjectileResourceKey> Enumerable_cachedKeys =
-            new List<ProjectileResourceKey>();
-        private readonly List<float> Enumerable_cachedUse = new List<float>();
-        private readonly List<int> Enumerable_cachedRefs = new List<int>();
+        private ProjectileResourceKey[] evictionKeys;
+        private float[] evictionUse;
+        private int[] evictionRefs;
 
         // R5 (8.2.5): pinning comes from the maps that own the objects, keyed by
         // resource, so two identical owners pin the same entry once.
@@ -3809,6 +3818,7 @@ namespace EtgMultiplayer
             unresolvedEnemyProjectiles.Clear();
             ClearMeduziProjectileVisuals();
             loopCache.Clear(); hostLoopAnimSuppressedResends = 0;
+            foreach (Projectile projectile in hostProjectileIds.Keys) ClearHostReflectionFlags(projectile);
             hostProjectiles.Clear();
             hostProjectileIds.Clear();
             retiredHostProjectileStates.Clear();
@@ -3845,6 +3855,8 @@ namespace EtgMultiplayer
             projectileLateCreateExpired = 0;
             enemyBulletTemplates.Clear();
             enemyBulletTemplateUse.Clear();
+            scratchReferencedResources.Clear();
+            if (evictionKeys != null) Array.Clear(evictionKeys, 0, evictionKeys.Length);
             // R5 (plan 8.2.1): the descriptor catalog is floor scoped.  Clearing it
             // makes the fingerprint change, so peers re-request instead of resolving
             // ids from a table that belongs to the previous floor.
@@ -4275,7 +4287,18 @@ namespace EtgMultiplayer
             birthGroupCommitFrames++;
             birthGroupCommitEnableTotalMs += enableMs;
             if (enableMs > birthGroupCommitEnableMaxMs) birthGroupCommitEnableMaxMs = enableMs;
+            // A lease flush may re-enter. Publish and finish the whole commit first.
+            if (projectile.IsReflectedBySword) PrefetchTier0Reflection(state, projectile);
             return true;
+        }
+
+        // The first visual pass combines the host 0x40 bit with the native tier probe.
+        private void PrefetchTier0Reflection(NetworkProjectile state, Projectile projectile)
+        {
+            state.isTier0Reflectable = true;
+            state.reflectionLeaseNativeSource = true;
+            NoteProjectileReflectionLeaseDemand(state.id, projectile);
+            TryEnqueueImmediateTier0LeaseQuery(state);
         }
 
         // F4：准备期额外隐藏（只记录本端关掉的项）；g179 tracked 列表保持独立。
