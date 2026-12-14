@@ -1690,15 +1690,7 @@ namespace EtgMultiplayer
             PlayerShotOwnerLease lease;
             if (!TryPlayerShotOwner(packet, out lease)) return false;
             int count = packet[6];
-            // Admit against the pre-packet latch. Only the mask survives into the
-            // commit pass, where FIFO eviction and reentrant callbacks can occur.
-            scratchShotEndIds.Clear();
-            for (int i = 0; i < count; i++)
-            {
-                uint id = BitConverter.ToUInt32(packet, PlayerShotHeaderSize + i * 4);
-                if (id == 0 || IsTeammateShotEnded(slot, id)) continue;
-                if (scratchShotEndIds.Add(id)) acceptedRows.Set(i);
-            }
+            acceptedRows = ClassifyPlayerShotEnds(packet, slot, count);
             for (int i = 0; i < count; i++)
             {
                 if (!PlayerShotOwnerCurrent(lease)) return false;
@@ -1717,6 +1709,20 @@ namespace EtgMultiplayer
                 DestroyTeammateShot(key);
             }
             return PlayerShotOwnerCurrent(lease);
+        }
+
+        // No callbacks during classification: only the value mask survives
+        // into the commit pass, where FIFO eviction and reentry can occur.
+        private PlayerShotProductionEntry.AdmittedRows ClassifyPlayerShotEnds(byte[] packet, int slot, int count)
+        {
+            var mask = new PlayerShotProductionEntry.AdmittedRows();
+            scratchShotEndIds.Clear();
+            for (int i = 0; i < count; i++)
+            {
+                uint id = BitConverter.ToUInt32(packet, PlayerShotHeaderSize + i * 4);
+                if (id != 0 && scratchShotEndIds.Add(id) && !IsTeammateShotEnded(slot, id)) mask.Set(i);
+            }
+            return mask;
         }
 
         private void DestroyTeammateShot(ulong key, PlayerShot expected = null, bool temporary = false)
