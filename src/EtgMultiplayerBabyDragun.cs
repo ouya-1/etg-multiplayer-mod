@@ -16,19 +16,51 @@ namespace EtgMultiplayer
             public PlayerOrbital orbital;
             public PlayerController owner;
             public CompanionProxy remoteProxy;
+            public uint ownerBinding;
             public int itemId;
             public uint companionKey;
             public byte ownerSlot;
         }
 
+        // The latest fact per native conversion lives for this floor, including after
+        // Terminal. Only the host creates receipt slots; clients retain a private copy
+        // of Birth so a fresh pose can restore a suspended view without a second Birth.
+        private struct BabyDragunReceipt
+        {
+            public uint binding, generation;
+            public float nextSendAt;
+            public int attempts;
+            public bool offered, confirmed;
+        }
+
+        private sealed class BabyDragunLife
+        {
+            public uint instanceKey, companionKey, ownerBinding, sequence;
+            public byte ownerSlot;
+            public byte[] packet;
+            public BabyDragunReceipt[] receipts;
+            public bool detached;
+        }
+
+        private readonly List<BabyDragunLife> babyDragunLives = new List<BabyDragunLife>();
+        // Recovery can release and re-enumerate LocalCompanion entries while the
+        // original PlayerOrbital survives. Retain that exact witness, never guess by item ID.
+        private readonly Dictionary<ulong, PlayerOrbital> babyDragunOrbitals = new Dictionary<ulong, PlayerOrbital>();
+        private Guid babyDragunSession;
+        private uint babyDragunEpoch, babyDragunLatest;
+        private int babyDragunFloor;
+        private bool babyDragunClient;
+
         private sealed class BabyDragunHost
         {
+            public BabyDragunLife life;
+            public byte[] pose;
+            public bool sendingPose;
             public BabyDragunController controller;
             public uint instanceKey;
             public uint companionKey;
             public uint sequence;
             public int itemId;
-            public int floor;
             public int roomX;
             public int roomY;
             public byte ownerSlot;
@@ -47,7 +79,9 @@ namespace EtgMultiplayer
             public byte ownerSlot;
             public GameObject root;
             public tk2dSprite[] sprites;
-            public bool hidden;
+            public bool hidden, hasPose;
+            public float lastPoseAt;
+            public readonly BabyDragunPart[] parts = new BabyDragunPart[BabyDragunWire.MaxParts];
         }
 
         private BabyDragunCapture babyDragunCapture;
@@ -63,7 +97,7 @@ namespace EtgMultiplayer
         private void CaptureConvertedBabyDragun(BabyDragunController baby)
         {
             babyDragunCapture = null;
-            if (IsClient || !hosting || baby == null) return;
+            if (IsClient || !hosting || baby == null || baby.IsEnemy) return;
             BabyDragunCapture capture = new BabyDragunCapture();
             capture.orbital = baby.GetComponent<PlayerOrbital>();
             if (capture.orbital == null)
@@ -79,6 +113,7 @@ namespace EtgMultiplayer
                     capture.remoteProxy = proxy;
                     capture.ownerSlot = (byte)slot.Key;
                     capture.companionKey = proxy.key;
+                    capture.ownerBinding = companionCursors[slot.Key].binding;
                     capture.itemId = proxy.itemId;
                     // 副本没有本地库存，只借同步Decouple的上下文；postfix恢复，不能借到OnDestroy去重排主机orbitals。
                     babyDragunOrbitalOwnerField.SetValue(capture.orbital, GameManager.Instance.PrimaryPlayer);
@@ -88,6 +123,7 @@ namespace EtgMultiplayer
             if (capture.orbital != null && capture.orbital.SourceItem != null)
                 capture.itemId = capture.orbital.SourceItem.PickupObjectId;
             capture.ownerSlot = (byte)CompanionOwnerSlot();
+            capture.ownerBinding = LocalOriginBinding();
             capture.companionKey = 0;
             for (int index = 0; index < companionLocalLive.Count; index++)
             {
@@ -106,8 +142,20 @@ namespace EtgMultiplayer
             babyDragunCapture = null;
             if (capture != null && capture.remoteProxy != null)
                 babyDragunOrbitalOwnerField.SetValue(capture.orbital, capture.owner);
-            if (IsClient || !hosting || baby == null || capture == null) return;
-            if (!sessionStarted || hostFloorCounter <= 0)
+            if (IsClient || !hosting || baby == null || !baby.IsEnemy || capture == null) return;
+            // A native postfix, not a successful packet send, is the handoff. Never
+            // leave the Boss-owned object in the map if wire metadata is unavailable.
+            if (capture.remoteProxy != null)
+            {
+                CompanionProxy proxy = capture.remoteProxy;
+                if (proxy.go != baby.gameObject || proxy.babyAnimations == null) return;
+                foreach (MonoBehaviour animator in proxy.babyAnimations)
+                    if (animator != null) animator.enabled = true;
+                SetCompanionProxyVisible(proxy, true);
+                proxy.go = null;
+                RetireBabyDragunProxy(capture.ownerSlot, capture.companionKey);
+            }
+            if (!EnsureBabyDragunScope())
             {
                 if (babyDragunMissingIdentity++ < 3)
                     LogBoth("BABY613 capture skipped: session=" + sessionStarted + " floor=" + hostFloorCounter);
@@ -126,15 +174,6 @@ namespace EtgMultiplayer
             DraGunController parent = baby.Parent;
             if (parent == null || parent.aiActor == null || parent.aiActor.ParentRoom == null
                 || capture.orbital == null) return;
-            if (capture.remoteProxy != null)
-            {
-                foreach (MonoBehaviour animator in capture.remoteProxy.babyAnimations) animator.enabled = true;
-                // 转换后这是原生敌人，不再受同伴可见性位支配：提前提升时若最后一拍是隐藏，
-                // 这里不恢复就会整场隐形（之后同伴记录已按交接身份跳过）。
-                SetCompanionProxyVisible(capture.remoteProxy, true);
-                // 对象已归 Boss：退休表项走共用的"已提升不销毁"分支。
-                RetireBabyDragunProxy(capture.ownerSlot, capture.companionKey);
-            }
             for (int index = companionLocalLive.Count - 1; index >= 0; index--)
             {
                 LocalCompanion entry = companionLocalLive[index];
@@ -147,59 +186,158 @@ namespace EtgMultiplayer
             BabyDragunHost host = new BabyDragunHost();
             host.controller = baby;
             host.instanceKey = ++babyDragunNextInstance;
+            if (host.instanceKey == 0) host.instanceKey = ++babyDragunNextInstance;
             host.companionKey = capture.companionKey;
             host.itemId = capture.itemId;
             host.ownerSlot = capture.ownerSlot;
-            host.floor = hostFloorCounter;
             host.roomX = parent.aiActor.ParentRoom.area.basePosition.x;
             host.roomY = parent.aiActor.ParentRoom.area.basePosition.y;
-            babyDragunHost = host;
             byte[] birth = BabyDragunWire.BuildBirth(++host.sequence, host.instanceKey, host.companionKey,
                 wireItem, baby.Segments.Count, host.roomX, host.roomY, host.ownerSlot, BabyDragunWire.Revision);
-            if (birth == null || !BroadcastWorldPacket(birth))
-            {
-                babyDragunHost = null;
-                return;
-            }
+            if (birth == null) return;
+            host.life = new BabyDragunLife {
+                instanceKey = host.instanceKey, companionKey = host.companionKey,
+                ownerSlot = host.ownerSlot, ownerBinding = capture.ownerBinding,
+                packet = birth, receipts = new BabyDragunReceipt[CompanionsWire.MaxSlot + 1]
+            };
+            babyDragunLives.Add(host.life);
+            babyDragunHost = host;
+            ServiceBabyDragunFacts();
             SendBabyDragunPose(host);
             LogBoth("BABY613 converted host instance=" + host.instanceKey + " companion=" + host.companionKey
                 + " item=" + host.itemId + " segments=" + baby.Segments.Count);
         }
 
+        private bool BabyDragunScopeCurrent()
+        {
+            return IsWorldSessionEnvelopeReady() && babyDragunClient == IsClient && babyDragunFloor > 0
+                && babyDragunSession == wireSessionId
+                && babyDragunEpoch == sessionEpoch && babyDragunFloor == (IsClient ? myFloor : hostFloorCounter);
+        }
+
+        private bool EnsureBabyDragunScope()
+        {
+            if (BabyDragunScopeCurrent()) return true;
+            babyDragunHost = null;
+            RetireBabyDragunView("scope changed");
+            babyDragunLives.Clear();
+            babyDragunOrbitals.Clear();
+            babyDragunLatest = 0;
+            babyDragunClient = IsClient;
+            babyDragunSession = wireSessionId;
+            babyDragunEpoch = sessionEpoch;
+            babyDragunFloor = IsClient ? myFloor : hostFloorCounter;
+            return IsWorldSessionEnvelopeReady() && babyDragunFloor > 0;
+        }
+
+        private void RememberBabyDragunOrbital(uint companionKey, PlayerOrbital orbital)
+        {
+            if (!EnsureBabyDragunScope()) return;
+            babyDragunOrbitals[((ulong)LocalOriginBinding() << 32) | companionKey] = orbital;
+        }
+
+        private uint BabyDragunOwnerBinding(byte slot)
+        {
+            if (slot == mySlot) return LocalOriginBinding();
+            Peer player;
+            return remotePlayers.TryGetValue(slot, out player) && player != null ? player.originBinding : 0;
+        }
+
+        private bool IsConvertedBabyDragun(int slot, uint key, uint binding)
+        {
+            if (babyDragunLives.Count == 0 || !BabyDragunScopeCurrent()) return false;
+            foreach (BabyDragunLife life in babyDragunLives)
+                if (life.ownerSlot == slot && life.companionKey == key && life.ownerBinding == binding) return true;
+            return false;
+        }
+
+        private void ServiceBabyDragunFacts()
+        {
+            if (babyDragunLives.Count == 0 || !TransportReady || localSessionLeftNatively
+                || (gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3)) return;
+            float now = Time.unscaledTime;
+            foreach (BabyDragunLife life in babyDragunLives)
+                foreach (Peer peer in peers.Values)
+                {
+                    int slot = peer.assignedSlot;
+                    if (slot <= 0 || slot > CompanionsWire.MaxSlot) continue;
+                    if (peer.recoveryRequired || peer.originBinding == 0 || peer.lastRx >= PeerTimeout
+                        || !PeerSendable(peer.handle))
+                    {
+                        life.receipts[slot] = new BabyDragunReceipt();
+                        continue;
+                    }
+                    BabyDragunReceipt receipt = life.receipts[slot];
+                    if (receipt.binding != peer.originBinding || receipt.generation != peer.connectionGeneration)
+                        receipt = new BabyDragunReceipt { binding = peer.originBinding, generation = peer.connectionGeneration };
+                    if (receipt.confirmed || now < receipt.nextSendAt) continue;
+                    // Like relayed poses, name the original owner in the existing floor
+                    // envelope. A replacement player must not lose an unrelated orbital.
+                    SendResult sent = SendWrappedPoseForOrigin(life.packet, CurrentWorldFloor(),
+                        life.ownerBinding, peer.handle);
+                    if (sent == SendResult.Sent || sent == SendResult.BufferConsumed) receipt.offered = true;
+                    // Legacy clients never echo. Back off; local UDP success is NOT an ACK.
+                    receipt.nextSendAt = now + (++receipt.attempts < 5 ? 0.35f : 2f);
+                    life.receipts[slot] = receipt;
+                }
+        }
+
+        // HandleClientWorldPacket is the host's validated inner dispatch. Observe
+        // only 0xF4; never skip dispatch or accept client-origin gameplay as a fact.
+        private static void CompanionBabyReceiptPostfix(EtgMultiplayerPlugin __instance, byte[] packet, PeerHandle source)
+        {
+            if (packet[4] == BabyDragunWire.Message) __instance.ConfirmBabyDragunFact(packet, source);
+        }
+
+        private void ConfirmBabyDragunFact(byte[] packet, PeerHandle source)
+        {
+            Peer peer;
+            if (IsClient || !hosting || !BabyDragunScopeCurrent() || !peers.TryGetValue(source, out peer)
+                || peer.assignedSlot <= 0 || peer.assignedSlot > CompanionsWire.MaxSlot
+                || peer.transportRecoveryPending || peer.recoveryRequired || !recoveryReadiness.GameplayAllowed
+                || currentEnvelopeBinding == 0 || currentEnvelopeBinding != peer.originBinding) return;
+            foreach (BabyDragunLife life in babyDragunLives)
+            {
+                BabyDragunReceipt receipt = life.receipts[peer.assignedSlot];
+                if (!receipt.offered || receipt.confirmed || receipt.binding != currentEnvelopeBinding
+                    || receipt.generation != peer.connectionGeneration || packet.Length != life.packet.Length) continue;
+                int index = 0;
+                while (index < packet.Length && packet[index] == life.packet[index]) index++;
+                if (index == packet.Length)
+                {
+                    life.receipts[peer.assignedSlot].confirmed = true;
+                    return;
+                }
+            }
+        }
+
         private void TickBabyDragun()
         {
+            if (!EnsureBabyDragunScope()) return;
             if (IsClient)
             {
                 BabyDragunView view = babyDragunView;
-                if (!sessionStarted || view == null) return;
-                if (view.root == null)
-                {
-                    RetireBabyDragunView("view lost");
-                    return;
-                }
-                UpdateBabyDragunViewRoom(view);
+                if (view == null) return;
+                if (view.root == null || Time.unscaledTime - view.lastPoseAt > CompanionProxyGraceSeconds)
+                    RetireBabyDragunView("pose lost");
+                else if (view.hasPose) UpdateBabyDragunViewRoom(view);
                 return;
             }
+            if (!hosting) return;
             BabyDragunHost host = babyDragunHost;
-            if (host == null) return;
-            if (!sessionStarted || !hosting || host.floor != hostFloorCounter)
+            if (host != null)
             {
-                EndBabyDragunHost(host, "session or floor");
-                return;
+                if (host.controller == null) EndBabyDragunHost(host, "destroyed");
+                else if (Time.unscaledTime >= host.nextPoseAt) SendBabyDragunPose(host);
             }
-            if (host.controller == null)
-            {
-                EndBabyDragunHost(host, "destroyed");
-                return;
-            }
-            if (Time.unscaledTime >= host.nextPoseAt) SendBabyDragunPose(host);
+            ServiceBabyDragunFacts();
         }
 
         private void PrepareRemoteBabyDragun()
         {
-            if (IsClient || !hosting || !sessionStarted || babyDragunHost != null) return;
+            if (IsClient || !hosting || !sessionStarted || babyDragunHost != null || !companionReplicaHooksInstalled) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null
+            if (gm == null || gm.PrimaryPlayer == null || gm.Dungeon == null || gm.Dungeon.data == null
                 || gm.Dungeon.tileIndices == null
                 || gm.Dungeon.tileIndices.tilesetId != GlobalDungeonData.ValidTilesets.FORGEGEON) return;
             foreach (Dictionary<uint, CompanionProxy> map in companionProxies.Values)
@@ -254,6 +392,8 @@ namespace EtgMultiplayer
                     previous.SetActive(false);
                     UnityEngine.Object.Destroy(previous);
                     proxy.go = native;
+                    proxy.renderers = native.GetComponentsInChildren<Renderer>(true);
+                    proxy.luteRenderers = null;
                     proxy.sprite = native.GetComponentInChildren<tk2dBaseSprite>(true);
                     proxy.appliedFrame = -1;
                     ApplyCompanionFrame(proxy);
@@ -277,7 +417,7 @@ namespace EtgMultiplayer
 
         private void SendBabyDragunPose(BabyDragunHost host)
         {
-            if (host == null || host.controller == null) return;
+            if (host == null || host.controller == null || host.sendingPose) return;
             tk2dBaseSprite head = host.controller.HeadAnimator != null ? host.controller.HeadAnimator.sprite : null;
             int segmentCount = host.controller.Segments != null ? host.controller.Segments.Count : 0;
             if (head == null || segmentCount < 1 || segmentCount > BabyDragunWire.MaxSegments)
@@ -291,10 +431,36 @@ namespace EtgMultiplayer
                 if (sprite == null) return;
                 SampleBabyDragunPart(sprite, index + 1, ref host.parts[index + 1]);
             }
-            byte[] pose = BabyDragunWire.BuildPose(++host.sequence, host.instanceKey, host.companionKey,
-                host.parts, count, host.ownerSlot, BabyDragunWire.Revision);
-            if (pose != null) BroadcastWorldPacket(pose);
+            uint sequence = ++host.sequence;
+            if (sequence == 0) sequence = ++host.sequence;
+            // The wire factory owns its returned array. Seed the exact shape once,
+            // then update only the changing fields before each synchronous send.
+            if (host.pose == null || host.pose[6] != count)
+                host.pose = BabyDragunWire.BuildPose(sequence, host.instanceKey, host.companionKey,
+                    host.parts, count, host.ownerSlot, BabyDragunWire.Revision);
+            else
+            {
+                byte[] pose = host.pose;
+                ProjectileWire.WriteUInt32(pose, BabyDragunWire.SequenceOffset, sequence);
+                for (int i = 0; i < count; i++)
+                {
+                    int at = BabyDragunWire.HeaderSize + i * BabyDragunWire.PartSize;
+                    BabyDragunPart p = host.parts[i];
+                    pose[at + BabyDragunWire.PartFlagsOffset] = p.Flags;
+                    ProjectileWire.WriteUInt16(pose, at + BabyDragunWire.PartSpriteOffset, p.SpriteId);
+                    ProjectileWire.WriteSingle(pose, at + BabyDragunWire.PartXOffset, p.X);
+                    ProjectileWire.WriteSingle(pose, at + BabyDragunWire.PartYOffset, p.Y);
+                    ProjectileWire.WriteSingle(pose, at + BabyDragunWire.PartZOffset, p.Z);
+                    ProjectileWire.WriteSingle(pose, at + BabyDragunWire.PartAngleOffset, p.Angle);
+                    ProjectileWire.WriteSingle(pose, at + BabyDragunWire.PartScaleXOffset, p.ScaleX);
+                    ProjectileWire.WriteSingle(pose, at + BabyDragunWire.PartScaleYOffset, p.ScaleY);
+                    ProjectileWire.WriteSingle(pose, at + BabyDragunWire.PartHeightOffset, p.HeightOffGround);
+                }
+            }
             host.nextPoseAt = Time.unscaledTime + BabyDragunPoseInterval;
+            host.sendingPose = true;
+            try { BroadcastWorldPacket(host.pose); }
+            finally { host.sendingPose = false; }
         }
 
         private static void SampleBabyDragunPart(tk2dBaseSprite sprite, int index, ref BabyDragunPart part)
@@ -320,44 +486,102 @@ namespace EtgMultiplayer
 
         private void HandleBabyDragun(byte[] data)
         {
-            if (!IsClient || !BabyDragunWire.Valid(data, BabyDragunWire.Revision)) return;
+            if (!IsClient || mySlot == 0 || ClientRecoveryBlocked || !EnsureBabyDragunScope()
+                || !BabyDragunWire.Valid(data, BabyDragunWire.Revision)) return;
             uint instanceKey = BitConverter.ToUInt32(data, BabyDragunWire.InstanceKeyOffset);
             uint companionKey = BitConverter.ToUInt32(data, BabyDragunWire.CompanionKeyOffset);
             uint sequence = BitConverter.ToUInt32(data, BabyDragunWire.SequenceOffset);
-            if (data[5] == BabyDragunWire.KindTerminal)
+            byte slot = data[BabyDragunWire.OwnerSlotOffset];
+            BabyDragunLife life = null;
+            foreach (BabyDragunLife candidate in babyDragunLives)
+                if (candidate.instanceKey == instanceKey) { life = candidate; break; }
+            if (life != null && (life.ownerSlot != slot || life.companionKey != companionKey)) return;
+
+            if (data[5] == BabyDragunWire.KindPose)
             {
-                if (babyDragunView != null && babyDragunView.instanceKey == instanceKey
-                    && babyDragunView.ownerSlot == data[BabyDragunWire.OwnerSlotOffset]
-                    && babyDragunView.sequence < sequence) RetireBabyDragunView("terminal");
-                RetireBabyDragunProxy(data[BabyDragunWire.OwnerSlotOffset], companionKey);
+                if (life == null || instanceKey != babyDragunLatest || life.packet[5] != BabyDragunWire.KindBirth
+                    || unchecked((int)(sequence - life.sequence)) <= 0) return;
+                BabyDragunView view = babyDragunView;
+                if (view == null || view.root == null)
+                {
+                    view = BuildBabyDragunView(life.packet);
+                    if (view == null) return;
+                    babyDragunView = view;
+                }
+                if (!ApplyBabyDragunPose(view, data)) return;
+                view.lastPoseAt = Time.unscaledTime;
+                view.hasPose = true;
+                life.sequence = view.sequence = sequence;
                 return;
             }
-            if (data[5] == BabyDragunWire.KindBirth)
+
+            bool terminal = data[5] == BabyDragunWire.KindTerminal;
+            bool newest = babyDragunLatest == 0 || unchecked((int)(instanceKey - babyDragunLatest)) > 0;
+            if (life == null)
             {
-                if (babyDragunView != null && babyDragunView.instanceKey == instanceKey) return;
-                BabyDragunView next = BuildBabyDragunView(data);
-                if (next == null) return;
-                RetireBabyDragunView("replaced");
-                babyDragunView = next;
-                if (data[BabyDragunWire.OwnerSlotOffset] == mySlot)
-                    foreach (LocalCompanion entry in companionLocalLive)
+                if (!terminal && !newest) return;
+                uint binding = currentEnvelopeBinding;
+                if (binding == 0) return;
+                // Legacy hosts always used the host binding, even for a remote owner's item.
+                if (slot != 0 && binding == BabyDragunOwnerBinding(0)) binding = BabyDragunOwnerBinding(slot);
+                life = new BabyDragunLife { instanceKey = instanceKey, companionKey = companionKey,
+                    ownerSlot = slot, ownerBinding = binding };
+            }
+            if (life.packet == null || (terminal && life.packet[5] != BabyDragunWire.KindTerminal))
+            {
+                if (life.packet != null && unchecked((int)(sequence - life.sequence)) <= 0) return;
+                BabyDragunView next = terminal ? null : BuildBabyDragunView(data);
+                if (!terminal && next == null) return; // No receipt: replay when assets are ready.
+                if (life.packet == null) babyDragunLives.Add(life);
+                life.packet = (byte[])data.Clone();
+                life.sequence = sequence;
+                if (newest || instanceKey == babyDragunLatest)
+                {
+                    babyDragunLatest = instanceKey;
+                    RetireBabyDragunView(terminal ? "terminal" : "replaced");
+                    babyDragunView = next;
+                }
+            }
+            else
+            {
+                // A Terminal is final, even when the first thing we saw was Terminal.
+                // A duplicate re-issues its receipt; it never resets the pose clock.
+                if (life.packet.Length != data.Length) return;
+                for (int i = 0; i < data.Length; i++) if (life.packet[i] != data[i]) return;
+            }
+
+            if (!life.detached)
+            {
+                if (slot == mySlot)
+                {
+                    ulong key = ((ulong)life.ownerBinding << 32) | companionKey;
+                    PlayerOrbital orbital;
+                    if (!babyDragunOrbitals.TryGetValue(key, out orbital) && life.ownerBinding == LocalOriginBinding())
                     {
-                        PlayerOrbital orbital = entry.target as PlayerOrbital;
-                        if (entry.key != companionKey || orbital == null) continue;
-                        GameObject root = orbital.gameObject;
-                        orbital.DecoupleBabyDragun();
-                        UnityEngine.Object.Destroy(root);
-                        break;
+                        foreach (LocalCompanion entry in companionLocalLive)
+                            if (entry.key == companionKey) { orbital = entry.target as PlayerOrbital; break; }
+                        if (orbital == null) return; // No evidence yet: do not acknowledge the owner's detach.
                     }
-                RetireBabyDragunProxy(data[BabyDragunWire.OwnerSlotOffset], companionKey);
-                return;
+                    if (orbital != null && orbital.GetComponent<BabyDragunController>() != null)
+                    {
+                        if (orbital.Owner == null) return; // Retry the fact, not a partial detach.
+                        if (orbital.Owner.orbitals.Contains(orbital))
+                        {
+                            GameObject root = orbital.gameObject;
+                            orbital.DecoupleBabyDragun();
+                            root.SetActive(false);
+                            UnityEngine.Object.Destroy(root);
+                        }
+                    }
+                    babyDragunOrbitals.Remove(key);
+                }
+                else if (life.ownerBinding == BabyDragunOwnerBinding(slot))
+                    RetireBabyDragunProxy(slot, companionKey);
+                life.detached = true;
             }
-            if (babyDragunView == null || babyDragunView.instanceKey != instanceKey
-                || babyDragunView.companionKey != companionKey
-                || babyDragunView.ownerSlot != data[BabyDragunWire.OwnerSlotOffset]
-                || babyDragunView.sequence >= sequence) return;
-            if (!ApplyBabyDragunPose(babyDragunView, data)) return;
-            babyDragunView.sequence = sequence;
+            // Unchanged 0xF4 shape in the reverse direction. This echoes the fact,
+            // not an inferred pose receipt or the transport's send result.
+            SendWorldPacket(life.packet, manualPeer);
         }
 
         private BabyDragunView BuildBabyDragunView(byte[] birth)
@@ -420,6 +644,7 @@ namespace EtgMultiplayer
             view.sprites = sprites;
             root.SetActive(false);
             view.hidden = true;
+            view.lastPoseAt = Time.unscaledTime;
             return view;
         }
 
@@ -450,7 +675,7 @@ namespace EtgMultiplayer
         {
             int count = BabyDragunWire.ReadPartCount(packet);
             if (view == null || view.sprites == null || count != view.sprites.Length) return false;
-            BabyDragunPart[] parts = new BabyDragunPart[count];
+            BabyDragunPart[] parts = view.parts;
             for (int partIndex = 0; partIndex < count; partIndex++)
             {
                 BabyDragunPart part = BabyDragunWire.ReadPart(packet, partIndex);
@@ -492,10 +717,14 @@ namespace EtgMultiplayer
         private void EndBabyDragunHost(BabyDragunHost host, string reason)
         {
             if (host == null) return;
-            byte[] terminal = BabyDragunWire.BuildTerminal(++host.sequence, host.instanceKey, host.companionKey,
-                host.ownerSlot, BabyDragunWire.Revision);
-            if (terminal != null) BroadcastWorldPacket(terminal);
             if (babyDragunHost == host) babyDragunHost = null;
+            if (!BabyDragunScopeCurrent()) return;
+            uint sequence = ++host.sequence;
+            if (sequence == 0) sequence = ++host.sequence;
+            host.life.packet = BabyDragunWire.BuildTerminal(sequence, host.instanceKey, host.companionKey,
+                host.ownerSlot, BabyDragunWire.Revision);
+            Array.Clear(host.life.receipts, 0, host.life.receipts.Length);
+            ServiceBabyDragunFacts();
             LogBoth("BABY613 host ended instance=" + host.instanceKey + " reason=" + reason);
         }
 
@@ -511,7 +740,11 @@ namespace EtgMultiplayer
             BabyDragunView view = babyDragunView;
             if (view == null) return;
             babyDragunView = null;
-            if (view.root != null) UnityEngine.Object.Destroy(view.root);
+            if (view.root != null)
+            {
+                view.root.SetActive(false);
+                UnityEngine.Object.Destroy(view.root);
+            }
             LogBoth("BABY613 client view retired instance=" + view.instanceKey + " reason=" + reason);
         }
 
@@ -520,6 +753,7 @@ namespace EtgMultiplayer
             babyDragunCapture = null;
             existingNativeBabyDragun = null;
             babyDragunPrefabChecks.Clear();
+            EnsureBabyDragunScope();
             RetireBabyDragunHost("clear");
             RetireBabyDragunView("clear");
         }
