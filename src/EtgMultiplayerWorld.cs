@@ -1140,7 +1140,7 @@ namespace EtgMultiplayer
         private bool TryGetClientWorldSender(PeerHandle source, byte opcode, out Peer connection, byte[] packet = null)
         {
             connection = null;
-            if (!hosting || !peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0)
+            if (!hosting || !peers.TryGetValue(source, out connection) || connection == null || connection.assignedSlot <= 0)
             {
                 if (opcode == MsgPlayerViewport)
                     ViewportGateRejected("host peer lookup", "hosting=" + hosting + " known=" + peers.ContainsKey(source));
@@ -1148,13 +1148,17 @@ namespace EtgMultiplayer
             }
             // Rebinding can reuse the handle, slot and hit history. Check the
             // sender before refreshing liveness or looking up a cached answer.
+            // 0x89 uses the high bit to negotiate echo/query support, never as part of the slot.
+            bool corpseInput = opcode == 0x89 /* MsgCorpseKick */;
+            if (corpseInput && (packet == null || packet.Length < 8 || connection.assignedSlot > 3 /* 402 client slots */
+                || (packet[5] & 0x7f) != connection.assignedSlot)) return false;
             bool hit = opcode == 0x20 /* MsgEnemyHit */ || opcode == WireProtocol.MsgEnemyHitBatch;
             // BurnBurst, ItemPoof, attached and world-point batches put the owner
             // after the count. Exploder and persistent deltas use [5] directly.
             bool batchVfx = opcode == 0xD7 || opcode == 0xD8 || opcode == 0x3B || opcode == 0x3F;
             bool checkOwner = hit || batchVfx || opcode == 0x3D || opcode == 0x3E;
             if (checkOwner && (packet == null || packet[batchVfx ? 6 : 5] != connection.assignedSlot)) return false;
-            if ((checkOwner || opcode == MsgActiveItemUse || opcode == MsgGoopBaselineApplied
+            if ((checkOwner || corpseInput || opcode == MsgActiveItemUse || opcode == MsgGoopBaselineApplied
                 || opcode == 0xE2 /* MsgGhostShotIntent */ || opcode == 0xEB /* MsgSpiceState */)
                 && (currentEnvelopeBinding == 0u || currentEnvelopeBinding != connection.originBinding)) return false;
             connection.lastRx = 0f;
@@ -1335,7 +1339,7 @@ namespace EtgMultiplayer
             else if (packet[4] == NpcOxSourceWire.Message) HandleClientNpcOxSource(packet, connection);
             else if (packet[4] == AdrenalineWire.Message) HandleClientAdrenalinePacket(packet, source);
             else if (packet[4] == ChallengeFriendlyFireWire.Message) HandleClientChallengeFriendlyFirePacket(packet, connection);
-            else if (packet[4] == MsgCorpseKick) HandleCorpseKick(packet);
+            else if (packet[4] == MsgCorpseKick) HandleCorpseKick(packet, connection);
             else if (packet[4] == MsgProjectileContact) HandleProjectileContact(packet, source);
             else if (packet[4] == ProjectileReflectionTransportWire.Message) HandleProjectileReflectionTransport(packet, source);
             else if (packet[4] == MsgVitalsReport) AcceptVitalsReport(connection.assignedSlot, packet);
