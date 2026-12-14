@@ -147,7 +147,7 @@ namespace EtgMultiplayer
         // 0.392.13 = #2244（PR #2245 彻底关闭联机复活宝箱，队友倒地后统一由长按救援、击杀 Boss 复活与切层复活承担，不再把普通宝箱变成复活宝箱），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件与 test_version_badge 验证。
         // 0.392.14 = 三轮静态+实机对抗审查确认的 25 项深层缺陷修复（11 项 P1 + 14 项 P2：闪烁消弹/吊灯机关/主机幽灵态切层门控/未握手包静默丢弃/Steam 主机离房与重连守卫/拾取回退清理/复活协程恢复/钻头房断连释放/诅咒版本单调递增/英雄献祭暂停守卫/迷你锁与原版锁同步/老鼠光束多目标与怪物穿墙视线/盾徽传送幽灵拦截/影分身与幽灵清理/高频热路径零分配与缓存加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线套件与隔离实机 EtG.exe 12/12 PASS 验证。
         // 0.392.15 = #2246（PR #2247 恢复房主权威资源鼠偷取、资源鼠戒指团队每层 1 次换货与客机动画/纸条同步）+ #2248（PR #2249 客机同步累加被老鼠偷取次数以支持前 5 张老鼠纸条解锁）+ #2250（PR #2251 修复客机嘲讽纸条预制体提取导致纸条不落地），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线线协议与版本徽章单测、以及双端隔离实机验证（S1+S2+S3 100% PASS）。
-        public const string PluginVersion = "0.403.0";
+        public const string PluginVersion = "0.404.0";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -646,6 +646,7 @@ namespace EtgMultiplayer
         private long turboForceApplied;
         private ConfigEntry<bool> cfgGodMode;
         // P5-7/P5-8 与 P5-11 的 feature gate（默认关；见各自的 Config.Bind 注释）。
+        private ConfigEntry<string> cfgHostDifficultyV1;
         private ConfigEntry<bool> cfgShrineAuthority;
         private ConfigEntry<bool> cfgHeartStorageAuthority;
         // 门锁与 P5-19 宝箱传送器的开关（默认开；见各自的 Config.Bind 注释）。
@@ -1543,6 +1544,8 @@ namespace EtgMultiplayer
             cfgGodMode = Config.Bind("Debug", "GodMode", true,
                 "Debug-only local invulnerability. Ignored when debug mode is disabled.");
             // P5-7/P5-8：默认开启神龛主机权威（包括客机与 Challenge Shrine / Blank 神龛交互）。
+            cfgHostDifficultyV1 = Config.Bind("Gameplay", "HostDifficultyV1", "",
+                "Difficulty preference for new locally hosted rooms.");
             cfgShrineAuthority = Config.Bind("Gameplay", "ShrineAuthorityV2", true,
                 "P5-7/P5-8：神龛的消耗登记与收益由主机裁决（默认开，确保客机交互挑战神龛等由主机权威执行）。");
             ShrineAuthorityEnabled = cfgShrineAuthority.Value;
@@ -2103,6 +2106,18 @@ namespace EtgMultiplayer
             fileLogDirty = false;
             try { writer.Close(); }
             catch (IOException error) { Log.LogWarning("File log close failed: " + error.Message); }
+        }
+
+        private RunDifficultyRules LoadLocalHostDifficultyPreference()
+        {
+            RunDifficultyRules rules;
+            return RunDifficultyRules.TryParseConfigString(cfgHostDifficultyV1.Value, out rules)
+                ? rules : RunDifficultyRules.CreateNormal();
+        }
+
+        private void SaveLocalHostDifficultyPreference(RunDifficultyRules rules)
+        {
+            cfgHostDifficultyV1.Value = rules.ToConfigString();
         }
 
         private void ParseArgs()

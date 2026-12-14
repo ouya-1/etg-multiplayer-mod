@@ -204,8 +204,8 @@ namespace EtgMultiplayer
             browserEmptyLabel.Color = !string.IsNullOrEmpty(directoryError) ? LobbyCoral : LobbyMuted;
             LobbyPlace(browserDetailTitle, width - 332, 264, 278, 32, s);
             LobbyHeading(browserDetailTitle, 22);
-            LobbyPlace(menuGate, width - 257, 306, 128, 128, s);
-            LobbyPlace(browserDetails, width - 332, 452, 278, height - 546, s);
+            LobbyPlace(menuGate, width - 241, 306, 96, 96, s);
+            LobbyPlace(browserDetails, width - 332, 420, 278, height - 514, s);
             LobbyLabelStyle(browserDetails, 18);
             browserDetails.WordWrap = true;
             LobbyPlace(browserPageLabel, 36, height - 106, 520, 22, s);
@@ -247,6 +247,12 @@ namespace EtgMultiplayer
             browserFilterRevision = directoryRevision;
             browserPage = Mathf.Clamp(browserPage, 0,
                 Math.Max(0, (browserFiltered.Count - 1) / BrowserRowsPerPage));
+        }
+
+        private string BrowserDifficultyText(SteamRoomListing room)
+        {
+            return string.IsNullOrEmpty(room.DifficultyCode) ? MenuText("Unknown", "未知")
+                : FormatDifficultyPresetLabel((byte)(room.DifficultyCode[0] - '0'));
         }
 
         private static string BrowserModeText(SteamRoomListing room)
@@ -304,7 +310,8 @@ namespace EtgMultiplayer
                 row.NormalBackgroundColor = !room.Joinable ? UiTheme.Disabled
                     : room.Id == browserSelectedId ? UiTheme.SurfaceRaised : UiTheme.Surface;
                 browserCells[i, 0].Text = FitLobbyLabel(browserCells[i, 0], room.Name);
-                browserCells[i, 1].Text = FitLobbyLabel(browserCells[i, 1], MenuText("Host · ", "房主 · ") + room.Host);
+                browserCells[i, 1].Text = FitLobbyLabel(browserCells[i, 1],
+                    BrowserDifficultyText(room) + MenuText(" · Host: ", " · 房主：") + room.Host);
                 browserCells[i, 2].Text = room.Members + " / " + room.Capacity;
                 browserCells[i, 3].Text = room.PingText(english);
                 browserCells[i, 4].Text = room.Compatible ? (english ? "Match" : "一致") : (english ? "Mismatch" : "不兼容");
@@ -345,6 +352,7 @@ namespace EtgMultiplayer
                 : MenuText("No matching rooms found", "暂无符合条件的房间");
             browserDetails.Text = selected == null ? MenuText("No room selected", "未选择房间")
                 : FitLobbyLabel(browserDetails, selected.Name) + "\n"
+                    + MenuText("Difficulty  ", "难度  ") + BrowserDifficultyText(selected) + "\n"
                     + MenuText("Host     ", "房主  ") + SteamRoster.FitDisplayWidth(selected.Host, 18) + "\n"
                     + MenuText("Players  ", "人数  ") + selected.Members + " / " + selected.Capacity + "\n"
                     + MenuText("Mode     ", "模式  ") + BrowserModeText(selected) + "\n"

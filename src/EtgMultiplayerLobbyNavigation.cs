@@ -13,11 +13,15 @@ namespace EtgMultiplayer
             private readonly List<dfControl> active = new List<dfControl>();
             private readonly List<dfControl> next = new List<dfControl>();
             private dfControl lastFocus;
+            public dfControl BoardAnchor;
+            public List<dfControl> BoardActions;
 
             public void Reset(List<dfControl> controls)
             {
                 foreach (dfControl control in candidates) ClearLink(control);
                 candidates = controls;
+                int boardIndex = BoardAnchor == null ? -1 : controls.IndexOf(BoardAnchor);
+                if (boardIndex >= 0) candidates.InsertRange(boardIndex, BoardActions);
                 active.Clear();
                 lastFocus = null;
             }

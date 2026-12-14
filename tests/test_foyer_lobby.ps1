@@ -1,9 +1,14 @@
 ﻿$ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
+$null = New-Item -ItemType Directory -Force -Path (Join-Path $project 'build')
 $out = Join-Path $project 'build\FoyerLobbyRulesTests.exe'
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 & $csc -nologo -codepage:65001 -langversion:5 -target:exe "-out:$out" `
     (Join-Path $project 'src\EtgMultiplayerLobbyRules.cs') `
+    (Join-Path $project 'src\EtgMultiplayerDifficultyRules.cs') `
+    (Join-Path $project 'src\EtgMultiplayerDifficultyWire.cs') `
+    (Join-Path $project 'src\EtgMultiplayerProtocol.cs') `
+    (Join-Path $project 'src\EtgMultiplayerReliableStream.cs') `
     (Join-Path $PSScriptRoot 'FoyerLobbyRulesTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Foyer lobby test compilation failed.' }
 & $out
@@ -69,6 +74,11 @@ foreach ($check in @(
     @($lobby, 'byte assembled = FoyerAssemblyMask\(\);'),
     @($lobby, 'FoyerAssemblyMask\(\) == lobbyMembers'),
     @($lobby, 'state\[144\] = lobbyRules;'),
+    @($lobby, 'DifficultyRulesWire\.Write\(state,\s*148,'),
+    @($lobby, 'WriteFoyerLobbyWire\(state,\s*180,\s*lobbyConfigRevision\)'),
+    @($lobby, 'WriteFoyerLobbyWire\(packet,\s*16,\s*lobbyConfigRevision\)'),
+    @($lobby, 'if\s*\(!FoyerLobbyRules\.ReadyMatchesConfig\(packet,\s*lobbyConfigRevision\)\)\s*return;'),
+    @($lobby, 'BitConverter\.ToUInt32\(packet,\s*180\)'),
     @($menu, 'PauseRoomExitPrefix\('),
     @($menu, 'ExitToMainMenuButton\.Text = hosting && !IsClient'),
     @($menu, 'LeaveMultiplayerToMainMenu\('),

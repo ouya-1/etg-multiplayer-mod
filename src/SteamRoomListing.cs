@@ -6,6 +6,7 @@ namespace EtgMultiplayer
     public sealed class SteamRoomListing
     {
         public string Id, Name, Host, Phase, Visibility, Mode;
+        public string DifficultyCode = "";
         public int Members, Capacity, Proto;
         public bool Compatible, Joinable;
         internal int PredictedMs = -1, Recovery;

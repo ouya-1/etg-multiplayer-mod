@@ -4,7 +4,7 @@ using EtgMultiplayer;
 internal static class FoyerLobbyRulesTests
 {
     private static int checks;
-    private const byte Revision = 72;
+    private const byte Revision = WireProtocol.Revision;
     private static void Check(bool condition, string label)
     {
         checks++;
@@ -43,6 +43,8 @@ internal static class FoyerLobbyRulesTests
         byte[] ready = Packet(0xA5, 24);
         Array.Copy(BitConverter.GetBytes(1u), 0, ready, 12, 4);
         ready[6] = 1;
+        const uint config = 0x01020304u;
+        Array.Copy(BitConverter.GetBytes(config), 0, ready, 16, 4);
         Check(FoyerLobbyRules.ValidateShape(ready, Revision), "ready shape");
         ready[5] = 0;
         Check(!FoyerLobbyRules.ValidateShape(ready, Revision), "no host ready request");
@@ -53,16 +55,44 @@ internal static class FoyerLobbyRulesTests
         ready[12] = 0;
         Check(!FoyerLobbyRules.ValidateShape(ready, Revision), "zero request ID");
         ready[12] = 1;
-        Check(!FoyerLobbyRules.ValidateShape(new byte[23], Revision), "truncated");
+        byte[] legacyReady = new byte[20];
+        Array.Copy(ready, legacyReady, legacyReady.Length);
+        Check(!FoyerLobbyRules.ValidateShape(legacyReady, Revision), "20-byte ready refused");
+        Array.Resize(ref legacyReady, 23);
+        Check(!FoyerLobbyRules.ValidateShape(legacyReady, Revision), "truncated ready");
 
-        byte[] snapshot = Packet(0xA6, 148);
+        byte[] snapshot = Packet(0xA6, 184);
         snapshot[5] = 0;
         snapshot[6] = 3;
         snapshot[16] = 3;
         snapshot[17] = 2;
         snapshot[18] = 3;
         snapshot[24] = 24;
-        Check(FoyerLobbyRules.ValidateShape(snapshot, Revision), "snapshot");
+        DifficultyRulesWire.Write(snapshot, 148, RunDifficultyRules.CreateNormal());
+        Array.Copy(BitConverter.GetBytes(config), 0, snapshot, 180, 4);
+        Check(FoyerLobbyRules.ValidateShape(snapshot, Revision), "184-byte snapshot");
+        byte[] previous = new byte[148];
+        Array.Copy(snapshot, previous, previous.Length);
+        Check(!FoyerLobbyRules.ValidateShape(previous, Revision), "148-byte snapshot refused");
+        snapshot[148] = 2;
+        Check(!FoyerLobbyRules.ValidateShape(snapshot, Revision), "bad embedded schema");
+        snapshot[148] = 1;
+        snapshot[153] = 1;
+        Check(!FoyerLobbyRules.ValidateShape(snapshot, Revision), "lobby cannot have active floor players");
+        snapshot[153] = 0;
+
+        // A new lobby sequence is not a rule change. An in-flight ready must expire on edit.
+        snapshot[12] = 23;
+        Check(FoyerLobbyRules.ReadyMatchesConfig(ready, BitConverter.ToUInt32(snapshot, 180)),
+            "ordinary lobby revision retains ready");
+        DifficultyRulesWire.Write(snapshot, 148, RunDifficultyRules.CreateHard());
+        Array.Copy(BitConverter.GetBytes(config + 1u), 0, snapshot, 180, 4);
+        Check(FoyerLobbyRules.ValidateShape(snapshot, Revision), "updated difficulty");
+        uint current = BitConverter.ToUInt32(snapshot, 180);
+        Check(!FoyerLobbyRules.ReadyMatchesConfig(ready, current), "stale ready rejected after edit");
+        Array.Copy(BitConverter.GetBytes(current), 0, ready, 16, 4);
+        Check(FoyerLobbyRules.ReadyMatchesConfig(ready, current), "new ready accepted");
+        Check(!FoyerLobbyRules.ReadyMatchesConfig(ready, current - 1u), "future config rejected");
         snapshot[16] = 7;
         Check(!FoyerLobbyRules.ValidateShape(snapshot, Revision), "ready outside members");
         snapshot[16] = 3;
@@ -89,7 +119,7 @@ internal static class FoyerLobbyRulesTests
         Check(!FoyerLobbyRules.ValidateShape(Packet(0xA6, 144), Revision),
             "protocol 72 snapshot without the rules byte refused");
 
-        // 设计 §5.2：房间规则随快照下发（[144] 位 0 = 允许重复角色），[145..147] 必须是 0。
+        // [144] 房间规则，[145] Steam 来源，[146..147] 保留零。
         snapshot[144] = FoyerLobbyRules.DefaultRules;
         Check(FoyerLobbyRules.ValidateShape(snapshot, Revision), "default rules accepted");
         Check(FoyerLobbyRules.SameCharacterAllowed(FoyerLobbyRules.DefaultRules),

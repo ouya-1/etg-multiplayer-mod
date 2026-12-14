@@ -722,7 +722,8 @@ namespace EtgMultiplayer
         // v0.399.0: #377 Wave 3 protocol upgrades: MsgPlayerPoseBatch (0x0A), MsgEnemyHitBatch (0x39) + MsgEnemyHitBatchAck (0x3A), 0xC8 Downwell same-source batching, and 0x79 StraightBeamKind=4; wire byte 255 unchanged.
         // v0.400.0: #2311 #23 0x30 [7] bit 0 marks birth members; wire byte 255 unchanged.
         // v0.403.0: 40-round full-mod audit & hardening (R1-R40) + 20261214-1 live fixes (#2386-#2389); wire byte 255 unchanged.
-        public const int CompatibilityRevision = 403;
+        // v0.404.0: #2367 lobby difficulty snapshot and revision-bound ready requests.
+        public const int CompatibilityRevision = 404;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
