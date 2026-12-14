@@ -52,6 +52,10 @@ $code += Slice $fixtures 'namespace UnityEngine {public static class Object' 'st
 $code += Slice $fixtures 'static class SpawnManager {' 'class GameManager {'
 $code += @'
 class PlayerController {
+    public bool IsOnFire;
+    public float CurrentFireMeterValue, CurrentPoisonMeterValue, CurrentCurseMeterValue, CurrentDrainMeterValue;
+    public void DropPileOfSouls(){}
+    public void HandleDarkSoulsHollowTransition(){}
     public Vector2 CenterPosition;
     public int warps, followers, companions;
     public bool held;
@@ -85,22 +89,35 @@ class ClientJournalRestore {public Snapshot snapshot;}
 class Snapshot {public Vector2 position;}
 class Minigame {public bool IsActive;}
 static class AkSoundEngine {
-    public static int starts, loops, stops, ends, spawns;
-    public static void Reset(){ starts=loops=stops=ends=spawns=0; }
-    public static void PostEvent(string name, GameObject target) {
-        if (target!=GameManager.Instance.gameObject) throw new Exception("wrong emitter");
+    public static int starts, loops, stops, ends, spawns, idStops;
+    public static bool failLoop, failStop;
+    public static uint loopId, stoppedId;
+    public static void Reset(){
+        starts=loops=stops=ends=spawns=idStops=0;
+        failLoop=failStop=false;
+        loopId=stoppedId=0;
+    }
+    public static void StopPlayingID(uint id) { idStops++; stoppedId=id; }
+    public static uint PostEvent(string name, GameObject target) {
+        if (target==null || target!=GameManager.Instance.gameObject) throw new Exception("wrong emitter");
         switch(name) {
             case "Play_OBJ_paydaydrill_start_01": starts++; break;
-            case "Play_OBJ_paydaydrill_loop_01": loops++; break;
-            case "Stop_OBJ_paydaydrill_loop_01": stops++; break;
+            case "Play_OBJ_paydaydrill_loop_01":
+                loops++;
+                return loopId=failLoop ? 0u : 100u+(uint)loops;
+            case "Stop_OBJ_paydaydrill_loop_01": stops++; return failStop ? 0u : 1u;
             case "Play_OBJ_paydaydrill_end_01": ends++; break;
             case "Play_OBJ_item_spawn_01": spawns++; break;
             default: throw new Exception(name);
         }
+        return 1;
     }
 }
 
 public partial class Client {
+    static Client Instance;
+    bool localGunSoulWaiting;
+    int localGunSoulCursedMaximum;
     class DrillTransitionIterator {public DrillTransitionContext context; public void Dispose(){}}
     class Peer {
         public int assignedSlot, loadedFloor, handle, drillRoomReplayCursor, drillRoomAcknowledgedCursor;
@@ -146,6 +163,7 @@ public partial class Client {
     readonly RoomHandler source=new RoomHandler(3,4);
     DrillTransitionContext room;
     Client(Op mode=Op.Fallback, Chest chest=null) {
+        Instance=this;
         GameManager.Instance=gm;
         gm.Dungeon.data.rooms.Add(source);
         PickupObjectDatabase.item=new PaydayDrillItem();
@@ -156,10 +174,10 @@ public partial class Client {
         Step(Packet(mode,Home|Flags.Locked));
         room=drillClientRooms[NetworkRoomKey(new IntVector2(50,60))];
     }
-    byte[] Packet(Op op, Flags flags, State state=State.None, byte slot=1) {
+    byte[] Packet(Op op, Flags flags, State state=State.None, byte slot=1, bool foreign=false) {
         var e=new DrillRoomEvent {Operation=op,SourceX=3,SourceY=4,TargetX=50,TargetY=60,Width=24,Height=24,
             ChestId=42,ChestX=5,ChestY=6,ChestFlags=flags,ParticipantState=state};
-        if (op>=Op.ParticipantEnter) { e.Slot=slot; e.Participant=participantId; e.PlayerX=53; e.PlayerY=61; }
+        if (op>=Op.ParticipantEnter) { e.Slot=slot; e.Participant=foreign ? Guid.NewGuid() : participantId; e.PlayerX=53; e.PlayerY=61; }
         return DrillRoomWire.Build(e,ProtocolRevision);
     }
     void Step(byte[] p) {
@@ -236,6 +254,62 @@ public partial class Client {
         c.ClearDrillRooms();
         Audio(1,1,"unlocked clear");
     }
+    void Released() {
+        Check(!room.ClientLoopPlaying && room.ClientLoopPlayingId==0 && room.ClientLoopEmitter==null,"ownership cleared");
+    }
+    static void Identity() {
+        var c=new Client();
+        c.Step(c.Packet(Op.ParticipantEnter,Locked,State.None,1,true));
+        Audio(0,0,"wrong identity in local slot");
+        c.Step(c.Packet(Op.ParticipantEnter,Locked));
+        c.Step(c.Packet(Op.ParticipantEnter,Locked));
+        c.Step(c.Packet(Op.ParticipantReturn,Locked,State.None,1,true));
+        Audio(1,0,"distinct enters and wrong identity return");
+        Check(AkSoundEngine.starts==1 && c.room.LocalParticipating,"single entry");
+        c.room.LocalParticipating=false;
+        c.Step(c.Packet(Op.ChestState,Open));
+        c.Released();
+        Audio(1,1,"stop after participation cleared");
+    }
+    static void LostEmitter(bool replaced, bool missingManager=false) {
+        var c=new Client();
+        c.Step(c.Packet(Op.ParticipantEnter,Locked));
+        uint id=AkSoundEngine.loopId;
+        Check(id!=0 && c.room.ClientLoopPlayingId==id && c.room.ClientLoopEmitter==c.gm.gameObject,"original emitter and id");
+        if (missingManager) GameManager.Instance=null;
+        else c.gm.gameObject=replaced ? new GameObject() : null;
+        c.ClearDrillRooms(); c.ClearDrillRooms();
+        c.Released();
+        Audio(1,0,"no named stop on missing or replaced emitter");
+        Check(AkSoundEngine.idStops==1 && AkSoundEngine.stoppedId==id,"fallback once by id");
+    }
+    static void FailedPosts() {
+        var c=new Client();
+        AkSoundEngine.failLoop=true;
+        c.Step(c.Packet(Op.ParticipantEnter,Locked));
+        c.Released();
+        AkSoundEngine.failLoop=false;
+        c.Step(c.Packet(Op.ParticipantRestore,Locked,Inside));
+        AkSoundEngine.failStop=true;
+        c.Step(c.Packet(Op.ParticipantReturn,Locked));
+        c.ClearDrillRooms();
+        c.Released();
+        Audio(2,1,"retry failed start and stop once");
+        Check(AkSoundEngine.loopId!=0 && AkSoundEngine.idStops==1 && AkSoundEngine.stoppedId==AkSoundEngine.loopId,
+            "failed stop uses successful retry id");
+    }
+    static void GunSoul() {
+        var c=new Client();
+        c.Step(c.Packet(Op.ParticipantEnter,Locked));
+        Check(!NetworkGunSoulDeathPrefix(c.gm.PrimaryPlayer,false,1),"intercept reset");
+        c.Released();
+        Audio(1,1,"single global stop");
+        c.Step(c.Packet(Op.ParticipantRestore,Locked,Inside));
+        Audio(2,1,"restart after reset");
+        c.ClearDrillRooms();
+        Audio(2,2,"stop restored loop");
+        Check(AkSoundEngine.idStops==0,"no duplicate id stop");
+    }
     static void Teardown() {
         var c=new Client();
         var resume=c.Packet(Op.ParticipantRestore,Locked,Inside|State.Shrink|State.CameraHeld);
@@ -278,6 +352,7 @@ public partial class Client {
         Console.WriteLine("bound={0} iterations=8192 prebuiltPackets=40960 allocatedBytes={1}",bound,delta);
         Check(delta==0,"warm allocations");
         Audio(16384,16384,"two balanced loops per iteration");
+        Check(AkSoundEngine.idStops==0,"no fallback after successful named stops");
     }
     static void Case(string name,Action test) {
         try {test(); Console.WriteLine("{0} PASS",name);}
@@ -292,6 +367,12 @@ public partial class Client {
         Case("Bound",delegate{Bound(false);});
         Case("Already unlocked entity",delegate{Bound(true);});
         Case("Ownership",Ownership);
+        Case("Identity and distinct enters",Identity);
+        Case("Missing manager",delegate{LostEmitter(false,true);});
+        Case("Missing emitter",delegate{LostEmitter(false);});
+        Case("Replaced emitter",delegate{LostEmitter(true);});
+        Case("Failed posts",FailedPosts);
+        Case("Gun Soul reset and restore",GunSoul);
         Case("Teardown",Teardown);
         Case("Host",Host);
         Case("Missing warm",delegate{Warm(false);});
@@ -301,6 +382,8 @@ public partial class Client {
         return failures;
     }
 '@
+$prefix = Slice (ReadSource 'src/EtgMultiplayerGunSoulReset.cs') 'public static bool NetworkGunSoulDeathPrefix(' 'private bool TryBeginGunSoulReset('
+$code += $prefix.Replace('EtgMultiplayerPlugin plugin', 'Client plugin').Replace('public static bool NetworkGunSoulDeathPrefix', 'private static bool NetworkGunSoulDeathPrefix')
 $code += Slice $rooms 'private sealed class DrillTransitionContext' 'private sealed class DrillTransitionIterator'
 $code += Slice $rooms 'private static readonly MethodInfo DrillExpandRoom' 'private void InstallDrillRoomHooks('
 $code += Slice $rooms 'private void HandleDrillRoomEvent(' 'private void BeginDrillRoomReplay('

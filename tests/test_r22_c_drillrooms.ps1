@@ -479,7 +479,10 @@ class GameObject {
 }
 class Coroutine {}
 class MonoBehaviour {public void StopCoroutine(object c){}}
-static class AkSoundEngine {public static void PostEvent(string s,object o){}}
+static class AkSoundEngine {
+    public static uint PostEvent(string s,object o){return 1;}
+    public static void StopPlayingID(uint id){}
+}
 static class SpawnManager {
     public static int calls;
     public static GameObject SpawnVFX(GameObject g,Vector3 v,Quaternion q){calls++;return new GameObject();}

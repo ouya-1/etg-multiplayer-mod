@@ -232,11 +232,17 @@ namespace EtgMultiplayer
                 bool drilling = IsClient ? participating && (value.ChestFlags & DrillChestFlags.Locked) != 0
                     : entering && context.RemoteRequested;
                 if (!drilling) StopClientDrillLoop(context, gm);
-                else if (!context.ClientLoopPlaying && gm != null)
+                else if (!context.ClientLoopPlaying && gm != null && gm.gameObject != null)
                 {
-                    if (IsClient) context.ClientLoopPlaying = true;
-                    if (entering) AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_start_01", gm.gameObject);
-                    AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_loop_01", gm.gameObject);
+                    GameObject emitter = gm.gameObject;
+                    if (entering) AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_start_01", emitter);
+                    uint playingId = AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_loop_01", emitter);
+                    if (IsClient && playingId != 0)
+                    {
+                        context.ClientLoopPlayingId = playingId;
+                        context.ClientLoopEmitter = emitter;
+                        context.ClientLoopPlaying = true;
+                    }
                 }
                 if (returning && IsClient && context.Operation == DrillRoomOperation.Duplicate && gm != null)
                     AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_end_01", gm.gameObject);
