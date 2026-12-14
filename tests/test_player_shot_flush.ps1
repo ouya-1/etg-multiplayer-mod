@@ -10,7 +10,7 @@ $run = New-OfflineFixture $OutputDirectory 'etgm-shot-flush-'
 try {
     $members = @{
         'EtgMultiplayerPlayerShotProduction.cs' = @('PlayerShotProductionScanBudget','PlayerShotSendBudget',
-            'PlayerShotProductionBatchCapacity','PlayerShotQueuedPoseLifetime','PlayerShotEndRepeatWindow',
+            'PlayerShotProductionBatchCapacity','PlayerShotQueuedPoseLifetime','?PlayerShotRenewAge','PlayerShotEndRepeatWindow',
             'PlayerShotProductionContext','?PlayerShotRoute','PlayerShotProductionTarget','PlayerShotProductionEntry',
             'playerShotBatchScratch','playerShotTargetScratch','playerShotEndScratch','playerShotLocalScratch',
             'playerShotVersionScratch','playerShotBatchBuffer','playerShotPreviousBatchBuffer','playerShotPackedBuffer',
@@ -19,6 +19,7 @@ try {
             '?PendingPlayerShotRelayBirth','?UpdatePlayerShotDeliveries','?PendingPlayerShotEnd','?PlayerShotEndQueue',
             '?playerShotEndQueues','?playerShotEndIndices','?playerShotEndRetrySlot','?PlayerShotEndOwnerCurrent',
             '?PrunePlayerShotEnds','?QueuePlayerShotEnd','?FlushPlayerShotEnds','?SendPlayerShotEndBatch',
+            '?PlayerShotEndBatchLimit','?sendingPlayerShotEnds','?SendPlayerShotEndBatchCore','?playerShotEndBatchIds',
             'playerShotProductionActive','playerShotProductionCapacityDrops')
         'EtgMultiplayerPlayerShots.cs' = @('MsgPlayerShots','MsgPlayerShotEnds','PlayerShotRecordSize',
             'PlayerShotTerminalReplay','PlayerShotSendDecision','PlayerShotModelKeepaliveSeconds','PlayerShotModelWarmupSeconds',
@@ -29,10 +30,11 @@ try {
         'EtgMultiplayerProjectiles.cs' = @('ProjectileSnapshotInterval')
     }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    # R32B moved ends off the pose lease. Compare complete traces within each
-    # scheduler layout, keeping the old oracle and a pinned R34C queue oracle.
-    $revisions = @{baseline=$BaselineRevision; legacy='c7be9f94'; queued='e9717235'}
-    foreach ($side in 'baseline','legacy','queued','candidate') {
+    # R32B moved ends off the pose lease; R36B prioritized near-expiry renewals.
+    # Preserve the R34C trace check on R35, the last pre-renewal revision.
+    # Use R36B for current ordering, still enforcing the R34C dense-check ceilings.
+    $revisions = @{baseline=$BaselineRevision; legacy='c7be9f94'; queued='e9717235'; preRenewal='323dd30a'; renewal='5675beb3'}
+    foreach ($side in 'baseline','legacy','queued','preRenewal','renewal','candidate') {
         $root = $source
         if ($side -ne 'candidate') {
             if (!$BaselineRevision) { continue }
@@ -61,9 +63,14 @@ try {
         $trace = @($test.Text -split '\r?\n' | Where-Object { $_ -like 'TRACE *' })
         $dense = [regex]::Matches($test.Text, 'DENSE ending=(\w+) attempts=(\d+) entryChecks=(\d+) identityChecks=(\d+)')
         if (!$trace.Count -or $dense.Count -ne 2) { throw "$side missing TRACE or DENSE results" }
-        if ($side -in 'baseline','queued') { $original = $trace; $before = $dense; $reference = $revision }
+        if ($side -in 'baseline','queued','renewal') {
+            $original = $trace; $reference = $revision
+            if ($side -ne 'renewal') { $before = $dense }
+        }
         elseif ($BaselineRevision) {
-            if ($trace.Count -ne $original.Count) { throw 'Different transmission counts' }
+            if ($trace.Count -ne $original.Count) {
+                throw "Different transmission counts ($reference vs $side): $($original.Count) vs $($trace.Count)"
+            }
             for ($index = 0; $index -lt $trace.Count; $index++) {
                 if ($original[$index] -cne $trace[$index]) { throw "Order/outcome mismatch: $($original[$index]) vs $($trace[$index])" }
             }
