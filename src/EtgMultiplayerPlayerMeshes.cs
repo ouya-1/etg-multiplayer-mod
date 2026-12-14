@@ -62,8 +62,7 @@ namespace EtgMultiplayer
         private long meshFramesStartedThisTick;
         private const int MaxQueuedMeshSendBytes = 4 * 1024 * 1024;
         private long meshQueuedSendBytes;
-        private int meshTier0Cursor;
-        private int meshTier1Cursor;
+        private int meshTier0Cursor, meshTier1Cursor, meshEndCursor;
         private long meshSkippedUnchanged, meshSupersededFrames, meshChunksSent;
         private long meshBudgetDeferrals, meshWindowRejects, meshQueuedFrames;
         // Calibration evidence (R6-P09): how long a frame actually took to send, and
@@ -98,7 +97,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<ulong, PlayerMeshFrame> pendingPlayerMeshes = new Dictionary<ulong, PlayerMeshFrame>();
         private readonly Dictionary<ulong, RemotePlayerMesh> teammateMeshes = new Dictionary<ulong, RemotePlayerMesh>();
         private readonly Dictionary<uint, float> pendingPlayerMeshEnds = new Dictionary<uint, float>();
-        private readonly HashSet<string> unresolvedPlayerMeshes = new HashSet<string>();
+        private readonly HashSet<ulong> unresolvedPlayerMeshes = new HashSet<ulong>();
         // Reused by the per-tick mesh passes; each used to allocate a full
         // dictionary snapshot every 50ms while any mesh was active.
         private readonly List<KeyValuePair<TrailController, PlayerTrailSource>> scratchTrailSnapshot =
@@ -575,7 +574,9 @@ namespace EtgMultiplayer
             Stack<byte[]> stack;
             if (!meshPacketBufferPool.TryGetValue(buf.Length, out stack))
             {
-                if (meshPacketBufferPool.Count >= 64) return;
+                // Up to 240 end counts, 18 quad counts and the compact beam. End bursts
+                // must not fill the pool before a later mesh size is first encountered.
+                if (meshPacketBufferPool.Count >= 240 + CompatBeamMeshWire.ChunkVertices / 4 + 1) return;
                 stack = new Stack<byte[]>(8);
                 meshPacketBufferPool[buf.Length] = stack;
             }
@@ -1145,14 +1146,17 @@ namespace EtgMultiplayer
                     bool customBody = body is tk2dTiledSprite;
                     if (!customBody && projectile.transform.childCount == 0) continue;
                     NetworkProjectile description = null;
-                    playerMeshSpriteScratch.Clear();
-                    projectile.GetComponentsInChildren<tk2dBaseSprite>(true, playerMeshSpriteScratch);
-                    for (int si = 0; si < playerMeshSpriteScratch.Count; si++)
+                    // Capture may clear playerMeshSpriteScratch while looking up a prefab.
+                    // The live list is free after the beam pass, even for tiled projectiles.
+                    liveBeamSprites.Clear();
+                    projectile.GetComponentsInChildren<tk2dBaseSprite>(true, liveBeamSprites);
+                    for (int si = 0; si < liveBeamSprites.Count; si++)
                     {
-                        tk2dBaseSprite sprite = playerMeshSpriteScratch[si];
+                        tk2dBaseSprite sprite = liveBeamSprites[si];
                         if ((!customBody && sprite == body) || (!customBody && (body == null || body.Collection == null))) continue;
                         CaptureLocalPlayerMesh(projectile, sprite, ref description);
                     }
+                    liveBeamSprites.Clear();
                 }
             }
             scratchTrailSnapshot.Clear();
@@ -1162,7 +1166,6 @@ namespace EtgMultiplayer
                 if (pair.Key == null) { localPlayerTrails.Remove(pair.Key); continue; }
                 CaptureLocalPlayerMesh(pair.Value.projectile, pair.Key.GetComponent<tk2dBaseSprite>(), ref pair.Value.description);
             }
-            playerMeshSpriteScratch.Clear();
         }
 
         private void CaptureLocalPlayerMesh(Projectile projectile, tk2dBaseSprite sprite, ref NetworkProjectile description, byte part = 0)
@@ -1205,56 +1208,41 @@ namespace EtgMultiplayer
                 description = DescribePlayerShot(projectile);
                 if (tracked != null) { tracked.cachedDesc = description; tracked.resolvedOnce = true; }
             }
+            // Resolve before allocating: an unsupported child is probed again next scan.
+            Projectile prefab = description == null ? null : ResolveProjectilePrefab(description, null);
+            bool useGenericBeam = prefab == null;
+            if (prefab != null && part != 33)
+            {
+                tk2dBaseSprite root = PlayerShotSprite(prefab);
+                if (root == null || root.Collection != sprite.Collection)
+                {
+                    useGenericBeam = true;
+                    playerMeshSpriteScratch.Clear();
+                    prefab.GetComponentsInChildren<tk2dBaseSprite>(true, playerMeshSpriteScratch);
+                    for (int i = 0; i < playerMeshSpriteScratch.Count && i < 32; i++)
+                    {
+                        if (playerMeshSpriteScratch[i].Collection != sprite.Collection) continue;
+                        part = (byte)(i + 1);
+                        useGenericBeam = false;
+                        break;
+                    }
+                    playerMeshSpriteScratch.Clear();
+                }
+            }
+            if (useGenericBeam && !isBeam && part != 33)
+            {
+                if (prefab != null && unresolvedPlayerMeshes.Count < 30)
+                {
+                    ulong key = ((ulong)description.template << 32) | (uint)sprite.Collection.GetInstanceID();
+                    if (unresolvedPlayerMeshes.Add(key))
+                        LogBoth("Teammate mesh asset unresolved: " + description.template + ":" + sprite.Collection.name);
+                }
+                return;
+            }
             // Keep the frame arrays and send list when a piercing effect disappears and returns.
             LocalPlayerMesh captured = tracked != null && recycledBeamMeshes.Count != 0
                 ? recycledBeamMeshes.Pop() : null;
             PlayerMeshFrame frame = captured != null ? captured.frame : new PlayerMeshFrame();
-            bool useGenericBeam = false;
-            if (description == null)
-            {
-                // Batch 2 (#10): part == 33 chain lightning on non-gun/mod projectiles falls back to kind=3.
-                if (!isBeam && part != 33) return;
-                useGenericBeam = true;
-            }
-            else
-            {
-                frame.part = part;
-                frame.shot.kind = description.kind; frame.shot.template = description.template;
-                frame.shot.module = description.module; frame.shot.variant = description.variant;
-                Projectile prefab = ResolveProjectilePrefab(frame.shot, null);
-                if (prefab == null)
-                {
-                    if (!isBeam && part != 33) return;
-                    useGenericBeam = true;
-                }
-                else
-                {
-                    tk2dBaseSprite root = PlayerShotSprite(prefab);
-                    bool found = part == 33 || (root != null && root.Collection == sprite.Collection);
-                    if (!found)
-                    {
-                        playerMeshSpriteScratch.Clear();
-                        prefab.GetComponentsInChildren<tk2dBaseSprite>(true, playerMeshSpriteScratch);
-                        for (int i = 0; i < playerMeshSpriteScratch.Count && i < 32; i++)
-                        {
-                            if (playerMeshSpriteScratch[i].Collection == sprite.Collection)
-                            { frame.part = (byte)(i + 1); found = true; break; }
-                        }
-                        playerMeshSpriteScratch.Clear();
-                    }
-                    if (!found)
-                    {
-                        if (!isBeam)
-                        {
-                            string key = description.template + ":" + sprite.Collection.name;
-                            if (unresolvedPlayerMeshes.Count < 30 && unresolvedPlayerMeshes.Add(key))
-                                LogBoth("Teammate mesh asset unresolved: " + key);
-                            return;
-                        }
-                        useGenericBeam = true;
-                    }
-                }
-            }
             if (useGenericBeam)
             {
                 frame.part = 0;
@@ -1263,6 +1251,12 @@ namespace EtgMultiplayer
                 frame.shot.template = CompatBeamRelayPolicy.ResolveStableWireGunId(pickupWireMap, localGunId);
                 frame.shot.module = 0;
                 frame.shot.variant = 0;
+            }
+            else
+            {
+                frame.part = part;
+                frame.shot.kind = description.kind; frame.shot.template = description.template;
+                frame.shot.module = description.module; frame.shot.variant = description.variant;
             }
             frame.shot.id = ++nextPlayerMeshId;
             if (frame.shot.id == 0) frame.shot.id = ++nextPlayerMeshId;
@@ -1647,7 +1641,8 @@ namespace EtgMultiplayer
             return SamePlayerMeshAssetHeader(stored, ref h) && storedTotal == h.total
                 && stored.pattern == h.pattern && stored.shot.spriteId == h.spriteId
                 && stored.flags == h.flags && stored.shader == h.shader
-                && stored.shot.position == h.position && stored.order == h.order
+                && stored.shot.position.x == h.position.x && stored.shot.position.y == h.position.y
+                && stored.shot.position.z == h.position.z && stored.order == h.order
                 && stored.layer == h.layer && stored.emission == h.emission
                 && stored.blackBullet == h.blackBullet && stored.emissiveColorPower == h.emissiveColorPower
                 && stored.tint.r == h.tint.r && stored.tint.g == h.tint.g
@@ -2124,10 +2119,26 @@ namespace EtgMultiplayer
             else if (superseded != null && superseded.shot.sequence == h.sequence)
             { stored = superseded; inSuperseded = true; }
 
+            ulong chunkBit = 1UL << chunk;
             PlayerMeshFrame frame;
             if (stored != null)
             {
-                if (!SameMeshPayloadHeader(stored, ref h)) return false;
+                bool duplicate = (stored.receivedMask & chunkBit) != 0UL;
+                if (!SameMeshPayloadHeader(stored, ref h)
+                    || (duplicate && !SameMeshFragment(stored, packet, start, count)))
+                {
+                    // Reject the entire sequence. A conflict in the older slot must
+                    // not reopen a newer rejection, including across sequence wrap.
+                    ReleaseMeshSlot(key, inSuperseded);
+                    uint rejected;
+                    if (rejectedMeshSequences.TryGetValue(key, out rejected)
+                        ? unchecked((int)(h.sequence - rejected)) > 0
+                        : rejectedMeshSequences.Count < CompatBeamMeshWire.MaxRejectedEntries)
+                        rejectedMeshSequences[key] = h.sequence;
+                    meshConflictRejects++;
+                    return false;
+                }
+                if (duplicate) return true;
                 frame = stored;
             }
             else
@@ -2196,16 +2207,6 @@ namespace EtgMultiplayer
                 frame.pendingSince = Time.unscaledTime;
                 pendingPlayerMeshes[key] = frame;
                 pendingPlayerMeshBytes += frameBytes;
-            }
-            ulong chunkBit = 1UL << chunk;
-            if ((frame.receivedMask & chunkBit) != 0UL)
-            {
-                if (SameMeshFragment(frame, packet, start, count)) return true;
-                ReleaseMeshSlot(key, inSuperseded);
-                if (rejectedMeshSequences.Count < 256 || rejectedMeshSequences.ContainsKey(key))
-                    rejectedMeshSequences[key] = h.sequence;
-                meshConflictRejects++;
-                return false;
             }
             for (int i = 0; i < count; i++)
             {
@@ -2886,23 +2887,32 @@ namespace EtgMultiplayer
                 scratchMeshEndIds.Clear();
                 List<uint> ends = scratchMeshEndIds;
                 scratchMeshEndSnapshot.Clear();
-                foreach (KeyValuePair<uint, float> entry in pendingPlayerMeshEnds) scratchMeshEndSnapshot.Add(entry);
-                for (int i = 0; i < scratchMeshEndSnapshot.Count; i++)
+                foreach (KeyValuePair<uint, float> entry in pendingPlayerMeshEnds)
                 {
-                    KeyValuePair<uint, float> pair = scratchMeshEndSnapshot[i];
-                    if (Time.unscaledTime > pair.Value) pendingPlayerMeshEnds.Remove(pair.Key);
-                    else if (ends.Count < 240) ends.Add(pair.Key);
+                    if (Time.unscaledTime > entry.Value) scratchMeshEndSnapshot.Add(entry);
+                    else ends.Add(entry.Key);
                 }
-                if (ends.Count > 0)
+                for (int i = 0; i < scratchMeshEndSnapshot.Count; i++)
+                    pendingPlayerMeshEnds.Remove(scratchMeshEndSnapshot[i].Key);
+
+                // Rotate retries through the live IDs. A fixed prefix can monopolize
+                // the entire one-second window during repeated mass retirements.
+                int endCount = Math.Min(240, ends.Count);
+                if (endCount == ends.Count || meshEndCursor >= ends.Count) meshEndCursor = 0;
+                if (endCount > 0)
                 {
-                    int packetLen = 8 + ends.Count * 4;
+                    int packetLen = 8 + endCount * 4;
                     byte[] packet = RentPacketBuffer(packetLen);
                     try
                     {
                         WriteMeshUInt32(packet, 0, Magic);
                         packet[4] = MsgPlayerMeshEnds; packet[5] = IsClient ? mySlot : (byte)0;
-                        packet[6] = (byte)ends.Count; packet[7] = ProtocolRevision;
-                        for (int i = 0; i < ends.Count; i++) WriteMeshUInt32(packet, 8 + i * 4, ends[i]);
+                        packet[6] = (byte)endCount; packet[7] = ProtocolRevision;
+                        for (int i = 0; i < endCount; i++)
+                        {
+                            WriteMeshUInt32(packet, 8 + i * 4, ends[meshEndCursor]);
+                            if (++meshEndCursor == ends.Count) meshEndCursor = 0;
+                        }
                         if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
                     }
                     finally { ReturnPacketBuffer(packet); }
@@ -3055,6 +3065,7 @@ namespace EtgMultiplayer
             meshQueuedSendBytes = 0;
             meshTier0Cursor = 0;
             meshTier1Cursor = 0;
+            meshEndCursor = 0;
             playerMeshTimer = 0f;
             meshExpiryTimer = 0f;
             localBeamDiffCheckAt = 0f;
