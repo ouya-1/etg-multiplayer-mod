@@ -30,6 +30,10 @@ namespace EtgMultiplayer
 
         private const byte MsgBossFlagProgress = 0xE9;
         private const byte MsgBossFlagProgressAck = 0xEA;
+        // E9/EA byte 6 is zero for ordinary 402 events. A carry explicitly
+        // requests the old ID scope and requires its echo; legacy peers reject
+        // it rather than applying an unacknowledged stat again in a new run.
+        private const byte BossFlagRelayRetry = 1;
         private const byte NormalLichParadoxProgress = 11;
         private const byte CoopPastCultistRewardProgress = 12;
         private readonly HashSet<uint> pendingCoopPastRewardEvents = new HashSet<uint>();
@@ -72,7 +76,10 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<uint, Dictionary<PeerHandle, BossFlagProgressRecipient>> pendingBossFlagProgress =
             new Dictionary<uint, Dictionary<PeerHandle, BossFlagProgressRecipient>>();
-        private readonly HashSet<uint> appliedBossFlagProgress = new HashSet<uint>();
+        private HashSet<uint> appliedBossFlagProgress = new HashSet<uint>();
+        private readonly HashSet<uint> carriedBossFlagProgress = new HashSet<uint>();
+        private bool bossFlagRelayClient;
+        private readonly byte[] bossFlagProgressAck = new byte[12];
         private readonly List<uint> finishedBossFlagProgress = new List<uint>();
         private readonly List<PeerHandle> departedBossFlagRecipients = new List<PeerHandle>();
         private WireSessionKey bossFlagProgressRun;
@@ -92,26 +99,37 @@ namespace EtgMultiplayer
         {
             WireSessionKey current = new WireSessionKey(wireSessionId, sessionEpoch);
             if (bossFlagProgressRun.Equals(current)) return;
-            // Only a native team relay continues delivery on the same wire. Keep IDs, recipients
-            // and client receipts together: losing the ACK must not award a stat a second time.
+            // A restart descriptor alone says nothing about the sender's ID scope:
+            // pre-R19 hosts restart numbering at 1, even on the same wire.
             bool relay = current.IsValid && bossFlagProgressRun.IsValid && bossFlagProgressRun.WireSessionId == wireSessionId
                 && (IsClient ? currentFloorDescriptor != null && currentFloorDescriptor.epoch == sessionEpoch
                     && currentFloorDescriptor.restart : gunslingerRelayStarting);
             // ApplyRecoveryFloor locks the outgoing player before native replacement. Do not
             // resolve a delayed Lich clear against the incoming run's PrimaryPlayer.
             relayPreviousCharacter = null;
-            if (relay && IsClient && networkRestartLockedPlayer != null)
+            bossFlagRelayClient = relay && IsClient;
+            if (bossFlagRelayClient && networkRestartLockedPlayer != null)
             {
                 relayPreviousCharacter = networkRestartLockedPlayer.characterIdentity;
                 relayPreviousTemporaryEevee = networkRestartLockedPlayer.IsTemporaryEeveeForUnlock;
             }
             pendingGunslingerProgress.Clear();
+            if (bossFlagRelayClient) carriedBossFlagProgress.UnionWith(appliedBossFlagProgress);
+            appliedBossFlagProgress.Clear();
             if (!relay)
             {
                 pendingBossFlagProgress.Clear();
                 pendingCoopPastRewardEvents.Clear();
-                appliedBossFlagProgress.Clear();
+                carriedBossFlagProgress.Clear();
                 bossFlagProgressEvent = 0u;
+            }
+            else if (!IsClient)
+            {
+                // Only pre-existing deliveries cross the boundary; new publications
+                // remain ordinary 402 packets, including directed Cultist rewards.
+                foreach (Dictionary<PeerHandle, BossFlagProgressRecipient> pending in pendingBossFlagProgress.Values)
+                    foreach (BossFlagProgressRecipient recipient in pending.Values)
+                        recipient.packet[6] = BossFlagRelayRetry;
             }
             bossFlagProgressRun = current;
         }
@@ -444,10 +462,12 @@ namespace EtgMultiplayer
 
         private static bool BossFlagProgressPacketValidSlice(PacketSlice data)
         {
-            if (data[7] != ProtocolRevision || data[5] > CoopPastCultistRewardProgress || data[6] != 0) return false;
-            if (data[4] == MsgBossFlagProgressAck) return data.Length == 12 && data.ReadUInt32(8) != 0u;
+            if (data.Length < 12 || data[7] != ProtocolRevision || data[5] > CoopPastCultistRewardProgress
+                || data[6] > BossFlagRelayRetry || data.ReadUInt32(8) == 0u) return false;
+            if (data[4] == MsgBossFlagProgressAck) return data.Length == 12;
+            if (data[4] != MsgBossFlagProgress || data.Length != 20) return false;
             int payload = data.ReadInt32(16);
-            return data.Length == 20 && data.ReadUInt32(8) != 0u && data.ReadUInt32(12) != 0u
+            return data.ReadUInt32(12) != 0u
                 && (data[5] == 0 ? sharedBossFlags.Contains((GungeonFlags)payload)
                     : data[5] == 1 ? (Achievement)payload == Achievement.KILL_BOSS_WITH_GLITTER
                     : data[5] == 2 ? payload == (int)CharacterSpecificGungeonFlags.CLEARED_BULLET_HELL
@@ -458,16 +478,31 @@ namespace EtgMultiplayer
                     : payload == (int)CharacterSpecificGungeonFlags.KILLED_PAST);
         }
 
+        private void DispatchBossFlagProgress(byte[] packet)
+        {
+            // The Forge/Secret Bullet Man Harmony prefix reads the ledger before
+            // HandleBossFlagProgress, and can handle kind 0 without calling it.
+            RefreshBossFlagProgressRun();
+            if (packet[6] == 0) { HandleBossFlagProgress(packet); return; }
+            if (!bossFlagRelayClient) return;
+            HashSet<uint> current = appliedBossFlagProgress;
+            appliedBossFlagProgress = carriedBossFlagProgress;
+            try { HandleBossFlagProgress(packet); }
+            finally { appliedBossFlagProgress = current; }
+        }
+
         private void HandleBossFlagProgress(byte[] packet)
         {
             RefreshBossFlagProgressRun();
             if (BitConverter.ToUInt32(packet, 12) != localOriginBinding) return;
             uint eventId = BitConverter.ToUInt32(packet, 8);
-            if (!appliedBossFlagProgress.Contains(eventId))
+            bool carry = packet[6] == BossFlagRelayRetry;
+            HashSet<uint> receipts = carry ? carriedBossFlagProgress : appliedBossFlagProgress;
+            if (!receipts.Contains(eventId))
             {
-                if (UsesCurrentBossProgressCharacter(packet[5]) && currentFloorDescriptor != null
-                    && currentFloorDescriptor.restart && currentFloorDescriptor.epoch == sessionEpoch)
+                if (carry && UsesCurrentBossProgressCharacter(packet[5]))
                 {
+                    // A run-scoped retry can arrive after leaving the restart floor.
                     if (!relayPreviousCharacter.HasValue) return;
                     if (packet[5] == NormalLichParadoxProgress)
                     {
@@ -519,12 +554,12 @@ namespace EtgMultiplayer
                             GameStatsManager.Instance.SetFlag(GungeonFlags.SORCERESS_BLESSED_MODE_COMPLETE, true);
                     }
                 }
-                appliedBossFlagProgress.Add(eventId);
+                receipts.Add(eventId);
             }
-            byte[] acknowledgment = new byte[12];
-            Array.Copy(packet, 0, acknowledgment, 0, 12);
-            acknowledgment[4] = MsgBossFlagProgressAck;
-            SendWorldPacket(acknowledgment, manualPeer);
+            // SendWorldPacket copies this event into the outgoing envelope synchronously.
+            Array.Copy(packet, 0, bossFlagProgressAck, 0, 12);
+            bossFlagProgressAck[4] = MsgBossFlagProgressAck;
+            SendWorldPacket(bossFlagProgressAck, manualPeer);
         }
 
         private void HandleBossFlagProgressAck(byte[] packet, Peer connection)
@@ -535,7 +570,8 @@ namespace EtgMultiplayer
             BossFlagProgressRecipient recipient;
             if (!pendingBossFlagProgress.TryGetValue(eventId, out recipients)
                 || !recipients.TryGetValue(connection.handle, out recipient)
-                || recipient.binding != currentEnvelopeBinding || recipient.binding != connection.originBinding) return;
+                || recipient.binding != currentEnvelopeBinding || recipient.binding != connection.originBinding
+                || recipient.packet[5] != packet[5] || recipient.packet[6] != packet[6]) return;
             recipients.Remove(connection.handle);
             if (recipients.Count == 0) FinishBossFlagProgress(eventId);
         }

@@ -59,7 +59,8 @@ namespace EtgMultiplayer
             public readonly Dictionary<GameObject, GunSoulResetWire.Step> capturedObjects = new Dictionary<GameObject, GunSoulResetWire.Step>();
             public RoomHandler target;
             public List<GunSoulResetWire.Step>[] parts;
-            public int receivedParts;
+            public int receivedParts, drillCursor;
+            public bool waitingForTopology, announced;
             public bool running, worldStarted, localReady, localDone, roomsApplied, released;
             public float fadeDuration, fadeHold;
             public int stepCursor;
@@ -172,7 +173,11 @@ namespace EtgMultiplayer
             GameManager.Instance.PreventPausing = true;
             plan.localDone = true;
             gunSoulWorldAppliedPlans.Add(plan.frame.sequence);
-            if (!IsClient) plan.frame.phase = 2;
+            if (!IsClient)
+            {
+                CaptureGunSoulTopology(plan);
+                plan.frame.phase = 2;
+            }
             plan.receipts[IsClient ? mySlot : 0] = 2;
             gunSoulRoutine = null;
             gunSoulSendAt = 0f;
@@ -208,15 +213,23 @@ namespace EtgMultiplayer
                     plan.released = FinishGunSoulReset();
                     if (plan.released) plan.receipts[0] = 3;
                 }
+                if (plan.frame.phase == 1) CaptureGunSoulTopology(plan);
+                plan.waitingForTopology = false;
                 bool complete = true;
                 for (int slot = 0; slot <= MaxPeers; slot++)
                 {
                     if ((plan.frame.members & (1 << slot)) == 0 || !CoopSlotConnected(slot)) continue;
                     Peer peer = slot == 0 ? null : FindPeerBySlot(slot);
                     if (peer != null && DrillRoomRecoveryActive(peer)) continue;
+                    if (peer != null && plan.frame.phase < 3 && peer.drillRoomAcknowledgedCursor < plan.frame.topologyCut)
+                        plan.waitingForTopology = true;
                     byte reached;
                     if (!plan.receipts.TryGetValue(slot, out reached) || reached < plan.frame.phase) complete = false;
                 }
+                // Keep even an older 402 client in its normal room tick until the
+                // initial cut is installed. Later growth is carried on live retries.
+                if (plan.waitingForTopology && !plan.announced) return;
+                if (plan.waitingForTopology) complete = false;
                 if (complete && plan.frame.phase == 1 && !plan.running)
                 {
                     gunSoulRoutine = RunGunSoulWorld();
@@ -247,6 +260,7 @@ namespace EtgMultiplayer
                     return;
                 }
             }
+            if (IsClient && drillRoomAppliedSequence < plan.frame.topologyCut) return;
             if (Time.unscaledTime < gunSoulSendAt) return;
             gunSoulSendAt = Time.unscaledTime + 0.15f;
             if (IsClient)
@@ -255,14 +269,13 @@ namespace EtgMultiplayer
                 if (reached != 0 && pendingGunSoulBonfire == null) SendGunSoulAck(plan.frame.sequence, reached);
                 return;
             }
+            plan.announced = true;
             int parts = plan.frame.phase == 2 ? Math.Max(1, (plan.steps.Count + GunSoulResetWire.StepsPerPart - 1) / GunSoulResetWire.StepsPerPart) : 1;
             for (int part = 0; part < parts; part++)
             {
-                GunSoulResetWire.Frame frame = new GunSoulResetWire.Frame {
-                    sequence = plan.frame.sequence, phase = plan.frame.phase, selected = plan.frame.selected,
-                    members = plan.frame.members, targetX = plan.frame.targetX, targetY = plan.frame.targetY,
-                    cellX = plan.frame.cellX, cellY = plan.frame.cellY, part = (ushort)part, parts = (ushort)parts,
-                    participant = plan.frame.participant, deaths = plan.frame.deaths, history = plan.frame.history };
+                GunSoulResetWire.Frame frame = CopyGunSoulFrame(plan.frame);
+                frame.part = (ushort)part;
+                frame.parts = (ushort)parts;
                 if (frame.phase == 2) frame.steps.AddRange(plan.steps.GetRange(part * GunSoulResetWire.StepsPerPart,
                     Math.Min(GunSoulResetWire.StepsPerPart, plan.steps.Count - part * GunSoulResetWire.StepsPerPart)));
                 BroadcastWorldPacket(GunSoulResetWire.Encode(frame, ProtocolRevision));
@@ -309,8 +322,12 @@ namespace EtgMultiplayer
             if (frame.sequence != plan.frame.sequence || frame.phase < plan.frame.phase) return;
             if (frame.selected != plan.frame.selected || frame.members != plan.frame.members
                 || frame.participant != plan.frame.participant || frame.deaths != plan.frame.deaths) return;
+            // Remember the dependency even if this fragment precedes the F8
+            // creation. Never let an older phase-1 retry lower the cut.
+            plan.frame.topologyCut = Math.Max(plan.frame.topologyCut, frame.topologyCut);
             if (frame.phase == 2 && !plan.worldStarted)
             {
+                if (drillRoomAppliedSequence < plan.frame.topologyCut || frame.topologyCut < plan.frame.topologyCut) return;
                 DungeonData data = GameManager.Instance.Dungeon.data;
                 RoomHandler target = data.GetAbsoluteRoomFromPosition(new IntVector2(frame.targetX, frame.targetY));
                 if (target == null || target.area.basePosition != new IntVector2(frame.targetX, frame.targetY)
