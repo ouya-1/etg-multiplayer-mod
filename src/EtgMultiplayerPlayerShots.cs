@@ -1133,14 +1133,15 @@ namespace EtgMultiplayer
                 frame.velocity.x, frame.velocity.y);
         }
 
-        private void HideTeammateShot(ulong key, PlayerShot shot, bool reclaimed = false)
+        private void HideTeammateShot(ulong key, PlayerShot shot)
         {
             var frame = shot.frame;
             endedTeammateShotsBySlot[frame.owner].Remember(frame.id, new SlotEndedShots.Timeout {
                 sequence = frame.sequence, template = frame.template, module = frame.module, variant = frame.variant,
                 kind = frame.kind, shell = shot.shell, firstSeen = shot.firstSeen
             });
-            DestroyTeammateShot(key, shot, reclaimed);
+            // Neither silence nor a capacity eviction ends the armed shot.
+            DestroyTeammateShot(key, shot, temporary: true);
         }
 
         // Unused shares are borrowable. Only reclaim from a larger source on admission,
@@ -1162,7 +1163,7 @@ namespace EtgMultiplayer
             foreach (var pair in teammateShots)
                 if (pair.Value.frame.owner == donor)
                 {
-                    HideTeammateShot(pair.Key, pair.Value, true);
+                    HideTeammateShot(pair.Key, pair.Value);
                     return teammateShots.Count < TeammateShotCapacity;
                 }
             return false;
@@ -1705,21 +1706,27 @@ namespace EtgMultiplayer
                     LogBoth("[shots-end] slot=" + slot + " id=" + id + " livedMs=" + Mathf.RoundToInt(lived)
                         + " visual=" + (ending.visual != null ? 1 : 0) + " lastSeq=" + (ending.frame != null ? ending.frame.sequence : 0));
                 }
-                if (!IsTeammateShotEnded(slot, id)) acceptedRows.Set(i);
+                if (IsTeammateShotEnded(slot, id)) continue;
+                acceptedRows.Set(i);
                 MarkTeammateShotEnded(slot, id);
                 DestroyTeammateShot(key);
             }
             return PlayerShotOwnerCurrent(lease);
         }
 
-        private void DestroyTeammateShot(ulong key, PlayerShot expected = null, bool reclaimed = false)
+        private void DestroyTeammateShot(ulong key, PlayerShot expected = null, bool temporary = false)
         {
             PlayerShot shot;
-            if (!teammateShots.TryGetValue(key, out shot)
-                || (expected != null && !ReferenceEquals(expected, shot))) return;
-            teammateShots.Remove(key);
-            endedTeammateShotsBySlot[shot.frame.owner].visible--;
-            if (!reclaimed) ChallengeFriendlyFireVisualEnded(key);
+            teammateShots.TryGetValue(key, out shot);
+            if (expected != null && !ReferenceEquals(expected, shot)) return;
+            if (shot != null)
+            {
+                teammateShots.Remove(key);
+                endedTeammateShotsBySlot[shot.frame.owner].visible--;
+            }
+            // A real 0x78 must also retire the observer while the visual is hidden.
+            if (!temporary) ChallengeFriendlyFireVisualEnded(key);
+            if (shot == null) return;
             teammateShotsEnded++;
             ReleaseTeammateShotToPool(shot);
         }
