@@ -10,6 +10,7 @@ namespace EtgMultiplayer
         private static readonly FieldInfo battleStandardRootField = AccessTools.Field(typeof(BattleStandardItem), "m_instanceOverhead");
         private static readonly FieldInfo battleStandardSpriteField = AccessTools.Field(typeof(BattleStandardItem), "m_instanceOverheadSprite");
         private const byte MsgPlayerBattleStandardState = PlayerBattleStandardWire.Message;
+        private const float PlayerBattleStandardLeaseSeconds = 0.75f;
         private uint battleStandardSequence;
         private float battleStandardNextSample;
         private bool battleStandardWasPresent, battleStandardSent;
@@ -19,6 +20,7 @@ namespace EtgMultiplayer
         private sealed class BattleStandardView
         {
             internal uint Binding;
+            internal float At;
             internal PlayerBattleStandardWire.Frame Frame;
             internal readonly PlayerBattleStandardVisual Visual = new PlayerBattleStandardVisual();
         }
@@ -128,6 +130,7 @@ namespace EtgMultiplayer
             }
             else if (unchecked((int)(frame.Sequence - view.Frame.Sequence)) <= 0) return false;
             view.Frame = frame;
+            view.At = Time.unscaledTime;
             if ((frame.Flags & PlayerBattleStandardWire.Present) == 0) view.Visual.Clear();
             return true;
         }
@@ -150,10 +153,16 @@ namespace EtgMultiplayer
                     ClearPlayerBattleStandardSlot(slot);
                     continue;
                 }
+                if ((view.Frame.Flags & PlayerBattleStandardWire.Present) == 0) continue;
+                if (Time.unscaledTime - view.At >= PlayerBattleStandardLeaseSeconds)
+                {
+                    view.Frame.Flags = 0; // Keep the binding and sequence against late duplicates.
+                    view.Visual.Clear();
+                    continue;
+                }
                 if (!ghosts.TryGetValue(slot, out ghost) || ghost == null) { view.Visual.Clear(); continue; }
                 tk2dBaseSprite body = BodySpriteFor(slot, ghost);
                 if (body == null) { view.Visual.Clear(); continue; }
-                if ((view.Frame.Flags & PlayerBattleStandardWire.Present) == 0) continue;
                 if (battleStandardTemplate == null)
                 {
                     BattleStandardItem item = PickupObjectDatabase.GetById(PlayerBattleStandardWire.ItemId) as BattleStandardItem;
