@@ -26,6 +26,8 @@ namespace EtgMultiplayer
             public bool ParticipantsInTarget;
             public bool LocalParticipating;
             public bool ClientLoopPlaying;
+            public uint ClientLoopPlayingId;
+            public GameObject ClientLoopEmitter;
             public bool LocalEntered;
             public bool LocalShrink;
             public bool LocalCameraHeld;
@@ -512,11 +514,21 @@ namespace EtgMultiplayer
             return room;
         }
 
-        private static void StopClientDrillLoop(DrillTransitionContext context, GameManager manager)
+        // Gun Soul shares one named stop across rooms. Null means it hasn't been posted yet.
+        private static bool? StopClientDrillLoop(DrillTransitionContext context, GameManager manager, bool? namedStop = null)
         {
-            if (!context.ClientLoopPlaying || manager == null) return;
+            if (!context.ClientLoopPlaying) return namedStop;
+            uint playingId = context.ClientLoopPlayingId;
+            GameObject emitter = context.ClientLoopEmitter;
             context.ClientLoopPlaying = false;
-            AkSoundEngine.PostEvent("Stop_OBJ_paydaydrill_loop_01", manager.gameObject);
+            context.ClientLoopPlayingId = 0;
+            context.ClientLoopEmitter = null;
+
+            bool current = emitter != null && manager != null && manager.gameObject == emitter;
+            if (current && !namedStop.HasValue)
+                namedStop = AkSoundEngine.PostEvent("Stop_OBJ_paydaydrill_loop_01", emitter) != 0;
+            if (!current || namedStop != true) AkSoundEngine.StopPlayingID(playingId);
+            return namedStop;
         }
 
         private bool BindDrillChest(DrillTransitionContext context)

@@ -91,7 +91,13 @@ namespace EtgMultiplayer
             __instance.IsOnFire = false;
             __instance.CurrentFireMeterValue = __instance.CurrentPoisonMeterValue = 0f;
             __instance.CurrentCurseMeterValue = __instance.CurrentDrainMeterValue = 0f;
-            AkSoundEngine.PostEvent("Stop_OBJ_paydaydrill_loop_01", GameManager.Instance.gameObject);
+            GameManager manager = GameManager.Instance;
+            bool? namedStop = null;
+            if (plugin.IsClient)
+                foreach (DrillTransitionContext room in plugin.drillClientRooms.Values)
+                    namedStop = StopClientDrillLoop(room, manager, namedStop);
+            if (!namedStop.HasValue)
+                AkSoundEngine.PostEvent("Stop_OBJ_paydaydrill_loop_01", manager.gameObject);
             if (dropItems) { __instance.DropPileOfSouls(); __instance.HandleDarkSoulsHollowTransition(); }
             return false;
         }
