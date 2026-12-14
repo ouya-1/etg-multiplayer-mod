@@ -14,8 +14,10 @@ namespace EtgMultiplayer
         private const int PlayerShotRecordSize = 52;
         private const byte PlayerShotTerminalReplay = 0x10;
         private readonly Dictionary<Projectile, PlayerShot> localPlayerShots = new Dictionary<Projectile, PlayerShot>(PlayerShotLocalCapacity);
-        private readonly Dictionary<ulong, PlayerShot> teammateShots = new Dictionary<ulong, PlayerShot>();
-        private const int EndedShotsPerSlotCapacity = 1024;
+        private const int TeammateShotCapacity = 1024;
+        private readonly Dictionary<ulong, PlayerShot> teammateShots = new Dictionary<ulong, PlayerShot>(TeammateShotCapacity);
+        // End retries can outlive an entire 1,024-visual turnover.
+        private const int EndedShotsPerSlotCapacity = PlayerShotProductionCapacity;
         private sealed class SlotEndedShots
         {
             public readonly HashSet<uint> ids = new HashSet<uint>();
@@ -23,9 +25,12 @@ namespace EtgMultiplayer
 
             // Silence retires a visual, not the source shot. Keep the last accepted
             // identity until a newer sample resumes it, independently of real ends.
+            // Undrawn rows need the same checks but have not fired presentation callbacks yet.
+            public int visible;
             public struct Timeout
             {
-                public uint sequence;
+                public uint sequence, firstSequence;
+                public bool undrawn;
                 public ushort template;
                 public byte module, variant, kind;
                 public bool shell;
@@ -36,12 +41,13 @@ namespace EtgMultiplayer
 
             public void Remember(uint id, Timeout sample)
             {
-                if (timeouts.Count == EndedShotsPerSlotCapacity)
+                if (timeouts.Count == TeammateShotCapacity)
                 {
                     var old = timeouts.Dequeue();
                     Timeout prior;
-                    if (silent.TryGetValue(old.Key, out prior) && prior.sequence == old.Value) silent.Remove(old.Key);
+                    if (silent.TryGetValue(old.Key, out prior) && prior.firstSequence == old.Value) silent.Remove(old.Key);
                 }
+                sample.firstSequence = sample.sequence;
                 silent[id] = sample;
                 timeouts.Enqueue(new KeyValuePair<uint, uint>(id, sample.sequence));
             }
@@ -84,6 +90,14 @@ namespace EtgMultiplayer
             endedTeammateShotsBySlot[slot].order.Clear();
             endedTeammateShotsBySlot[slot].silent.Clear();
             endedTeammateShotsBySlot[slot].timeouts.Clear();
+            endedTeammateShotsBySlot[slot].visible = 0;
+            if (playerShotRelayCounts[slot] != 0)
+                for (var entry = playerShotProductionHead; entry != null; )
+                {
+                    var next = entry.orderNext;
+                    if (entry.slot == slot && entry.local == null) RemovePlayerShotProduction(entry.Ticket);
+                    entry = next;
+                }
         }
 
         private void ClearAllEndedTeammateShots()
@@ -1119,8 +1133,50 @@ namespace EtgMultiplayer
                 frame.velocity.x, frame.velocity.y);
         }
 
+        private void HideTeammateShot(ulong key, PlayerShot shot, bool reclaimed = false)
+        {
+            var frame = shot.frame;
+            endedTeammateShotsBySlot[frame.owner].Remember(frame.id, new SlotEndedShots.Timeout {
+                sequence = frame.sequence, template = frame.template, module = frame.module, variant = frame.variant,
+                kind = frame.kind, shell = shot.shell, firstSeen = shot.firstSeen
+            });
+            DestroyTeammateShot(key, shot, reclaimed);
+        }
+
+        // Unused shares are borrowable. Only reclaim from a larger source on admission,
+        // never churn equal shares or turn a presentation eviction into a wire end.
+        private bool ReclaimTeammateShot(int slot)
+        {
+            var slots = endedTeammateShotsBySlot;
+            int total = 0;
+            for (int i = 0; i < slots.Length; i++) total += slots[i].visible;
+            if (total != teammateShots.Count) // Duel cleanup can remove directly from the table.
+            {
+                for (int i = 0; i < slots.Length; i++) slots[i].visible = 0;
+                foreach (var shot in teammateShots.Values) slots[shot.frame.owner].visible++;
+            }
+            int donor = slot;
+            for (int i = 0; i < slots.Length; i++)
+                if (slots[i].visible > slots[donor].visible) donor = i;
+            if (slots[donor].visible <= slots[slot].visible + 1) return false;
+            foreach (var pair in teammateShots)
+                if (pair.Value.frame.owner == donor)
+                {
+                    HideTeammateShot(pair.Key, pair.Value, true);
+                    return teammateShots.Count < TeammateShotCapacity;
+                }
+            return false;
+        }
+
         private bool HandlePlayerShots(byte[] packet)
         {
+            PlayerShotProductionEntry.AdmittedRows unused;
+            return HandlePlayerShots(packet, out unused);
+        }
+
+        private bool HandlePlayerShots(byte[] packet, out PlayerShotProductionEntry.AdmittedRows acceptedRows)
+        {
+            acceptedRows = new PlayerShotProductionEntry.AdmittedRows();
             if (!IsCompletePlayerShotPacket(packet, false)) { shotHeaderRejected++; return false; }
             int slot = packet[5];
             uint sequence = BitConverter.ToUInt32(packet, 8);
@@ -1151,6 +1207,7 @@ namespace EtgMultiplayer
                 else if (gapKind == 2) sourceClockSourceStalls++;
                 mappedSource = playerShotSourceOffset[slot].Map(sourceMillis);
             }
+            acceptedRows.receivedAt = receivedAt;
             playerShotSnapshotsReceived++;
             for (int i = 0; i < packet[6]; i++)
             {
@@ -1171,7 +1228,13 @@ namespace EtgMultiplayer
                 PlayerShot shot;
                 bool existing = teammateShots.TryGetValue(key, out shot);
                 SlotEndedShots.Timeout prior = default(SlotEndedShots.Timeout);
-                bool resumed = !existing && endedTeammateShotsBySlot[slot].silent.TryGetValue(id, out prior);
+                var table = endedTeammateShotsBySlot[slot];
+                bool resumed = !existing && table.silent.TryGetValue(id, out prior);
+                ushort template = BitConverter.ToUInt16(packet, o + 4);
+                byte wireKind = packet[o + 8];
+                bool maskedShell = (unknownTemplateMask & (1u << i)) != 0u;
+                bool expectedShell = maskedShell || wireKind == CompatShotShell.Kind;
+                byte expectedArtKind = maskedShell ? CompatShotShell.Kind : CompatShotShell.ArtKind(wireKind, template, packet[o + 9]);
                 if (existing || resumed)
                 {
                     if (unchecked((int)(sequence - (existing ? shot.frame.sequence : prior.sequence))) <= 0)
@@ -1180,11 +1243,6 @@ namespace EtgMultiplayer
                         shotStaleSequenceDrops++;
                         continue;
                     }
-                    ushort template = BitConverter.ToUInt16(packet, o + 4);
-                    byte wireKind = packet[o + 8];
-                    bool maskedShell = i < 32 && (unknownTemplateMask & (1u << i)) != 0u;
-                    bool expectedShell = maskedShell || wireKind == CompatShotShell.Kind;
-                    byte expectedArtKind = maskedShell ? CompatShotShell.Kind : CompatShotShell.ArtKind(wireKind, template, packet[o + 9]);
                     if ((existing ? shot.frame.template : prior.template) != template
                         || (existing ? shot.shell : prior.shell) != expectedShell
                         || (existing ? shot.frame.kind : prior.kind) != expectedArtKind
@@ -1196,13 +1254,32 @@ namespace EtgMultiplayer
                         continue;
                     }
                 }
-                if (!existing && teammateShots.Count >= 1024)
+                if (expectedArtKind == CompatShotShell.Kind) acceptedRows.neutralMask |= 1u << i;
+                if (!existing && teammateShots.Count >= TeammateShotCapacity)
                 {
-                    shotCapacityDrops++;
-                    if (TakeShotDropLog())
-                        WriteShotDropLog("capacity", "0x77 frame dropped: the teammate ghost table is full (1024), slot="
-                            + slot + " id=" + id + " capacity=" + shotCapacityDrops);
-                    continue;
+                    bool room = ReclaimTeammateShot(slot);
+                    if (!PlayerShotOwnerCurrent(lease)) return false;
+                    if (IsTeammateShotEnded(slot, id) || teammateShots.ContainsKey(key)) continue;
+                    if (!room)
+                    {
+                        // Advance the admission watermark even when this host cannot draw the row.
+                        // Refresh in place: a busy hidden ID must not evict other timeout history.
+                        if (resumed)
+                        {
+                            prior.sequence = sequence;
+                            table.silent[id] = prior;
+                        }
+                        else table.Remember(id, new SlotEndedShots.Timeout {
+                            sequence = sequence, template = template, module = packet[o + 6], variant = packet[o + 7],
+                            kind = expectedArtKind, shell = expectedShell, undrawn = true
+                        });
+                        acceptedRows.Set(i);
+                        shotCapacityDrops++;
+                        if (TakeShotDropLog())
+                            WriteShotDropLog("capacity", "0x77 visual deferred: slot=" + slot + " id=" + id
+                                + " capacity=" + shotCapacityDrops);
+                        continue;
+                    }
                 }
                 if (!existing) shot = AcquireTeammateShot(lease, playerShotSourceOffset[slot].Recalibrations);
                 if (!SourceClock.Legacy)
@@ -1227,8 +1304,9 @@ namespace EtgMultiplayer
                         continue;
                     }
                 }
+                acceptedRows.Set(i);
                 ReadPlayerShotFrame(packet, o, shot, sequence, slot, receivedAt, sourceMillis, mappedSource);
-                if (i < 32 && (unknownTemplateMask & (1u << i)) != 0u)
+                if (maskedShell)
                 {
                     shot.shell = true;
                     shot.neutralVisual = true;
@@ -1237,11 +1315,15 @@ namespace EtgMultiplayer
                 // #247：首条记录=创建描述（建模型候选）；后续记录=可变更新（安全门/退模观察）。
                 UpdateTeammateShotModel(shot, existing, mappedSource);
                 teammateShots[key] = shot;
+                if (!existing) table.visible++;
                 if (resumed)
                 {
-                    endedTeammateShotsBySlot[slot].silent.Remove(id);
-                    shot.firstSeen = prior.firstSeen;
-                    continue;
+                    table.silent.Remove(id);
+                    if (!prior.undrawn)
+                    {
+                        shot.firstSeen = prior.firstSeen;
+                        continue;
+                    }
                 }
                 // A brand-new teammate shot id is one trigger pull, which is
                 // exactly when the native gun ejects its casing.
@@ -1548,30 +1630,9 @@ namespace EtgMultiplayer
             PlayerShotOwnerLease incomingOwner;
             if (!TryPlayerShotOwner(packet, out incomingOwner)
                 || !PlayerShotTargetIdentityCurrent(sourceIdentity)) return;
-            // Capture admission before the receiver mutates its latches/sequence or invokes callbacks.
-            var acceptedRows = new PlayerShotProductionEntry.EndMask();
-            if (ending)
-            {
-                for (int index = 0; index < packet[6]; index++)
-                {
-                    uint id = BitConverter.ToUInt32(packet, PlayerShotHeaderSize + index * 4);
-                    if (!IsTeammateShotEnded(peer.assignedSlot, id)) acceptedRows.Set(index);
-                }
-                if (!HandlePlayerShotEnds(packet)) return;
-            }
-            else
-            {
-                uint sequence = BitConverter.ToUInt32(packet, 8);
-                for (int i = 0; i < packet[6]; i++)
-                {
-                    uint id = BitConverter.ToUInt32(packet, PlayerShotHeaderSize + i * PlayerShotRecordSize);
-                    PlayerShot previous;
-                    if (!teammateShots.TryGetValue(PlayerShotKey(peer.assignedSlot, id), out previous)
-                        || !ReferenceEquals(previous.ownerLease, incomingOwner)
-                        || unchecked((int)(sequence - previous.frame.sequence)) > 0) acceptedRows.Set(i);
-                }
-                if (!HandlePlayerShots(packet)) return;
-            }
+            PlayerShotProductionEntry.AdmittedRows acceptedRows;
+            if (ending ? !HandlePlayerShotEnds(packet, out acceptedRows)
+                : !HandlePlayerShots(packet, out acceptedRows)) return;
             Peer current;
             PlayerShotOwnerLease lease;
             if (!sessionStarted || session != wireSessionId || epoch != sessionEpoch || floor != hostFloorCounter
@@ -1614,6 +1675,13 @@ namespace EtgMultiplayer
 
         private bool HandlePlayerShotEnds(byte[] packet)
         {
+            PlayerShotProductionEntry.AdmittedRows unused;
+            return HandlePlayerShotEnds(packet, out unused);
+        }
+
+        private bool HandlePlayerShotEnds(byte[] packet, out PlayerShotProductionEntry.AdmittedRows acceptedRows)
+        {
+            acceptedRows = new PlayerShotProductionEntry.AdmittedRows();
             if (!IsCompletePlayerShotPacket(packet, true)) return false;
             int slot = packet[5];
             if (slot > MaxPeers || slot == (IsClient ? mySlot : 0)) return false;
@@ -1637,19 +1705,21 @@ namespace EtgMultiplayer
                     LogBoth("[shots-end] slot=" + slot + " id=" + id + " livedMs=" + Mathf.RoundToInt(lived)
                         + " visual=" + (ending.visual != null ? 1 : 0) + " lastSeq=" + (ending.frame != null ? ending.frame.sequence : 0));
                 }
+                if (!IsTeammateShotEnded(slot, id)) acceptedRows.Set(i);
                 MarkTeammateShotEnded(slot, id);
                 DestroyTeammateShot(key);
             }
             return PlayerShotOwnerCurrent(lease);
         }
 
-        private void DestroyTeammateShot(ulong key, PlayerShot expected = null)
+        private void DestroyTeammateShot(ulong key, PlayerShot expected = null, bool reclaimed = false)
         {
             PlayerShot shot;
             if (!teammateShots.TryGetValue(key, out shot)
                 || (expected != null && !ReferenceEquals(expected, shot))) return;
             teammateShots.Remove(key);
-            ChallengeFriendlyFireVisualEnded(key);
+            endedTeammateShotsBySlot[shot.frame.owner].visible--;
+            if (!reclaimed) ChallengeFriendlyFireVisualEnded(key);
             teammateShotsEnded++;
             ReleaseTeammateShotToPool(shot);
         }
@@ -1701,12 +1771,7 @@ namespace EtgMultiplayer
             }
             if (shot.frame.AdvanceSilence(BraveTime.DeltaTime, Time.frameCount) > 0.75f)
             {
-                var frame = shot.frame;
-                endedTeammateShotsBySlot[frame.owner].Remember(frame.id, new SlotEndedShots.Timeout {
-                    sequence = frame.sequence, template = frame.template, module = frame.module, variant = frame.variant,
-                    kind = frame.kind, shell = shot.shell, firstSeen = shot.firstSeen
-                });
-                DestroyTeammateShot(key, shot);
+                HideTeammateShot(key, shot);
                 return;
             }
             bool refreshColliders = false;
