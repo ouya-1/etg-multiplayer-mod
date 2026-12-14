@@ -38,7 +38,15 @@ namespace EtgMultiplayer
         // 402 原有形状不变：空 0x89 是新客户端声明，旧主机会直接忽略。仅对声明过的
         // 连接发 [5]=1 的 0x87：首条为 (floor u16, sample u32)，余下最多 59 条位置。
         private const byte CorpseSequencedState = 1;
+        // Extra empty offer: old 402 hosts ignore a slot with the high bit set. Only
+        // an opted-in link sees 0x81 (sequenced) or 0x82 (one queried position).
+        private const byte CorpseEchoOffer = 0x80;
+        private const byte CorpseEchoState = CorpseEchoOffer | CorpseSequencedState;
+        private const byte CorpseQueryAnswer = 0x82;
         private readonly byte[] corpseOfferPacket = new byte[8];
+        private readonly byte[] corpseQueryPacket = new byte[8 + 3 * CorpseKickRecordSize];
+        private bool corpseCanEcho;
+        private uint corpseQuerySequence;
         private int corpseOffersLeft = 1;
         private float corpseOfferAt;
         private bool corpseLegacySeen;
@@ -118,8 +126,16 @@ namespace EtgMultiplayer
         private sealed class CorpseDelivery
         {
             public uint binding, generation;
-            public bool sequenced;
+            public bool sequenced, echo;
             public readonly Dictionary<ushort, CorpseSample> last = new Dictionary<ushort, CorpseSample>();
+            public readonly Dictionary<ushort, uint> queries = new Dictionary<ushort, uint>();
+
+            public void Reset()
+            {
+                last.Clear();
+                queries.Clear();
+                sequenced = echo = false;
+            }
         }
         private readonly CorpseDelivery[] corpseDeliveries = new CorpseDelivery[MaxPeers + 1];
         private readonly List<CorpseSample> corpsePositions = new List<CorpseSample>();
@@ -149,18 +165,20 @@ namespace EtgMultiplayer
             public uint sequence;
         }
         private readonly Dictionary<int, CorpseStamp> corpseStamps = new Dictionary<int, CorpseStamp>();
-        // 踢动后跟踪最后一个权威坐标。只有在该位置静默后问过、再收到同位置，才算补查完成。
+        // A matching query echo at the unchanged position is the only confirmation.
         private struct CorpseRefresh
         {
             public Vector2 at;
             public float due;
-            public bool queried;
+            public uint query;
+            public bool legacyQueried;
 
             public CorpseRefresh(Vector2 at)
             {
                 this.at = at;
                 due = Time.unscaledTime + CorpseKickRepeatSeconds;
-                queried = false;
+                query = 0;
+                legacyQueried = false;
             }
         }
         private readonly Dictionary<int, CorpseRefresh> corpseRefreshAt = new Dictionary<int, CorpseRefresh>();
@@ -227,7 +245,7 @@ namespace EtgMultiplayer
             corpseRefreshAt.Clear();
             corpseOffersLeft = 1;
             corpseOfferAt = 0f;
-            corpseLegacySeen = false;
+            corpseLegacySeen = corpseCanEcho = false;
             corpseKickScratch.Clear();
             corpseKickOrigin.Clear();
             corpseFollowerAlignedAt.Clear();
@@ -262,9 +280,7 @@ namespace EtgMultiplayer
             for (int slot = 1; slot < corpseDeliveries.Length; slot++)
             {
                 CorpseDelivery delivery = corpseDeliveries[slot];
-                if (delivery == null) continue;
-                delivery.last.Clear();
-                delivery.sequenced = false;
+                if (delivery != null) delivery.Reset();
             }
             ReleaseCorpseFollowers();
             LogBoth("corpse sync state reset (" + reason + ")");
@@ -289,7 +305,11 @@ namespace EtgMultiplayer
                     && mySlot != 0 && LocalOriginBinding() != 0u)
                 {
                     corpseOfferAt = Time.unscaledTime + CorpseKickRepeatSeconds;
-                    if (SendCorpseInput(corpseOfferPacket, 0, 0, 0)) corpseOffersLeft--;
+                    if (SendCorpseInput(corpseOfferPacket, 0, 0, 0))
+                    {
+                        corpseOffersLeft--;
+                        SendCorpseInput(corpseOfferPacket, 0, 0, 0, true);
+                    }
                 }
                 // 手动演出和等待描述符的身体不一定经过普通的死亡剪辑入口。
                 if (pendingCorpsePositions.Count != 0)
@@ -358,7 +378,12 @@ namespace EtgMultiplayer
                         corpseRemovals.Add(entityId);
                         corpseObjectByEntity.Remove(entityId);
                         for (int slot = 1; slot < corpseDeliveries.Length; slot++)
-                            if (corpseDeliveries[slot] != null) corpseDeliveries[slot].last.Remove(entityId);
+                        {
+                            var delivery = corpseDeliveries[slot];
+                            if (delivery == null) continue;
+                            delivery.last.Remove(entityId);
+                            delivery.queries.Remove(entityId);
+                        }
                         bool known = false;
                         for (int j = 0; j < corpseRemovalJournal.Count; j++)
                             if (corpseRemovalJournal[j].entityId == entityId) { known = true; break; }
@@ -392,8 +417,7 @@ namespace EtgMultiplayer
             if (delivery == null) delivery = corpseDeliveries[slot] = new CorpseDelivery();
             if (delivery.binding != peer.originBinding || delivery.generation != peer.connectionGeneration)
             {
-                delivery.last.Clear();
-                delivery.sequenced = false;
+                delivery.Reset();
                 delivery.binding = peer.originBinding;
                 delivery.generation = peer.connectionGeneration;
             }
@@ -440,6 +464,16 @@ namespace EtgMultiplayer
                 for (int i = 0; i < corpsePositions.Count; i++)
                 {
                     CorpseSample sample = corpsePositions[i];
+                    // Sample on the normal authority tick, not from the cached pre-query value.
+                    uint query;
+                    if (delivery.queries.TryGetValue(sample.id, out query))
+                    {
+                        if (count != 0) SendCorpseStatePacket(count, pair.Key, delivery);
+                        count = 0;
+                        corpseBatch[0] = sample;
+                        SendCorpseStatePacket(1, pair.Key, delivery, query);
+                        continue;
+                    }
                     CorpseSample last;
                     if (delivery.last.TryGetValue(sample.id, out last) && last.dying == sample.dying
                         && last.x == sample.x && last.y == sample.y
@@ -553,9 +587,9 @@ namespace EtgMultiplayer
             }
         }
 
-        private void SendCorpseStatePacket(int count, PeerHandle target, CorpseDelivery delivery)
+        private void SendCorpseStatePacket(int count, PeerHandle target, CorpseDelivery delivery, uint query = 0)
         {
-            int records = delivery.sequenced ? count + 1 : count;
+            int records = query != 0 ? 3 : delivery.sequenced ? count + 1 : count;
             byte[] packet = corpseStatePacketScratch[records];
             if (packet == null)
             {
@@ -565,13 +599,20 @@ namespace EtgMultiplayer
                 packet[6] = (byte)records;
                 packet[7] = ProtocolRevision;
             }
-            packet[5] = delivery.sequenced ? CorpseSequencedState : (byte)0;
+            packet[5] = query != 0 ? CorpseQueryAnswer : delivery.echo ? CorpseEchoState
+                : delivery.sequenced ? CorpseSequencedState : (byte)0;
             int start = 8;
             if (delivery.sequenced)
             {
                 ProjectileWire.WriteUInt16(packet, start, CurrentWorldFloor());
                 ProjectileWire.WriteUInt32(packet, start + 2, corpseSampleSequence);
                 start += CorpseRecordSize;
+                if (query != 0)
+                {
+                    ProjectileWire.WriteUInt16(packet, start, corpseBatch[0].id);
+                    ProjectileWire.WriteUInt32(packet, start + 2, query);
+                    start += CorpseRecordSize;
+                }
             }
             for (int i = 0; i < count; i++)
             {
@@ -583,6 +624,7 @@ namespace EtgMultiplayer
             }
             SendResult result = TrySendWorldPacketToPeer(packet, target);
             if (result != SendResult.Sent && result != SendResult.BufferConsumed) return;
+            if (query != 0) delivery.queries.Remove(corpseBatch[0].id);
             for (int i = 0; i < count; i++)
             {
                 CorpseSample sample = corpseBatch[i];
@@ -611,12 +653,20 @@ namespace EtgMultiplayer
         {
             int count = data[6];
             ushort floor = CurrentWorldFloor();
-            bool sequenced = data[5] == CorpseSequencedState;
-            uint sequence = 0;
+            bool answer = data[5] == CorpseQueryAnswer;
+            bool sequenced = data[5] == CorpseSequencedState || data[5] == CorpseEchoState || answer;
+            uint sequence = 0, query = 0;
             if (sequenced)
             {
                 if (count < 2 || BitConverter.ToUInt16(data, 8) != floor) return;
                 sequence = BitConverter.ToUInt32(data, 10);
+                if (answer)
+                {
+                    if (count != 3 || BitConverter.ToUInt16(data, 14) != BitConverter.ToUInt16(data, 20)) return;
+                    query = BitConverter.ToUInt32(data, 16);
+                    if (query == 0) return;
+                }
+                if (answer || data[5] == CorpseEchoState) corpseCanEcho = true;
                 corpseOffersLeft = 0;
                 corpseLegacySeen = false;
             }
@@ -626,7 +676,7 @@ namespace EtgMultiplayer
                 if (!corpseLegacySeen) corpseOffersLeft = 3;
                 corpseLegacySeen = true;
             }
-            for (int i = sequenced ? 1 : 0; i < count; i++)
+            for (int i = answer ? 2 : sequenced ? 1 : 0; i < count; i++)
             {
                 int off = 8 + i * CorpseRecordSize;
                 if (off + CorpseRecordSize > data.Length) break;
@@ -642,7 +692,7 @@ namespace EtgMultiplayer
                 CorpseFollower follower;
                 if (corpseFollowers.TryGetValue(entityId, out follower) && follower.body != null)
                 {
-                    AlignCorpseFollower(entityId, follower, at);
+                    AlignCorpseFollower(entityId, follower, at, query);
                     continue;
                 }
                 // 只留位置值，不留借来的包。
@@ -687,7 +737,7 @@ namespace EtgMultiplayer
             catch (Exception) { return false; }
         }
 
-        private void AlignCorpseFollower(int entityId, CorpseFollower follower, Vector2 at)
+        private void AlignCorpseFollower(int entityId, CorpseFollower follower, Vector2 at, uint query = 0)
         {
             try
             {
@@ -714,7 +764,10 @@ namespace EtgMultiplayer
             {
                 if (refresh.at.x != at.x || refresh.at.y != at.y)
                     corpseRefreshAt[entityId] = new CorpseRefresh(at);
-                else if (refresh.queried) corpseRefreshAt.Remove(entityId);
+                // A pre-echo 402 peer only understands the old zero-velocity request.
+                // Preserve its quiet-position heuristic, never use it after opt-in.
+                else if (corpseCanEcho ? query != 0 && refresh.query == query : refresh.legacyQueried)
+                    corpseRefreshAt.Remove(entityId);
             }
             SetCorpseKickBaseline(entityId, at);
         }
@@ -757,7 +810,22 @@ namespace EtgMultiplayer
                 if (refreshing && now >= refresh.due)
                 {
                     // 即使长帧跨过整个重试窗口，恢复时也至少发出这次查询。
-                    refresh.queried |= SendCorpseInput(corpseKickPacketScratch, kv.Key, 0, 0);
+                    if (corpseCanEcho)
+                    {
+                        unchecked { if (++corpseQuerySequence == 0) corpseQuerySequence++; }
+                        // Carry the nonce in two extra entity fields. Every velocity stays
+                        // zero, so even a pre-extension receiver cannot replay an impulse.
+                        ProjectileWire.WriteUInt16(corpseQueryPacket, 14, unchecked((ushort)corpseQuerySequence));
+                        ProjectileWire.WriteUInt16(corpseQueryPacket, 20, (ushort)(corpseQuerySequence >> 16));
+                        if (SendCorpseInput(corpseQueryPacket, kv.Key, 0, 0, true))
+                            refresh.query = corpseQuerySequence;
+                    }
+                    else
+                    {
+                        // Retry a lost upgrade alongside the original 402 query.
+                        SendCorpseInput(corpseOfferPacket, 0, 0, 0, true);
+                        refresh.legacyQueried |= SendCorpseInput(corpseKickPacketScratch, kv.Key, 0, 0);
+                    }
                     if (now - corpseFollowerReportedAt[kv.Key] >= PendingCorpseSeconds)
                         corpseRefreshAt.Remove(kv.Key);
                     else
@@ -830,14 +898,14 @@ namespace EtgMultiplayer
                 QuantiseCorpseVelocity(velocity.x), QuantiseCorpseVelocity(velocity.y));
         }
 
-        private bool SendCorpseInput(byte[] packet, int entityId, short vx, short vy)
+        private bool SendCorpseInput(byte[] packet, int entityId, short vx, short vy, bool echo = false)
         {
             try
             {
                 ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
                 packet[4] = MsgCorpseKick;
-                packet[5] = mySlot;
-                packet[6] = packet.Length == 8 ? (byte)0 : (byte)1;
+                packet[5] = echo ? (byte)(mySlot | CorpseEchoOffer) : mySlot;
+                packet[6] = (byte)((packet.Length - 8) / CorpseKickRecordSize);
                 packet[7] = ProtocolRevision;
                 if (packet[6] != 0)
                 {
@@ -857,21 +925,36 @@ namespace EtgMultiplayer
         {
             int count = data[6];
             // 只给该连接补发。零速度在旧主机上也没有原生副作用，不能当作能力声明。
-            if (count == 0 || (count == 1 && BitConverter.ToUInt32(data, 10) == 0))
+            bool echo = (data[5] & CorpseEchoOffer) != 0;
+            if (echo || count == 0 || (count == 1 && BitConverter.ToUInt32(data, 10) == 0))
             {
-                int slot = data[5];
+                uint query = 0;
+                if (echo && count != 0)
+                {
+                    if (count != 3 || BitConverter.ToUInt32(data, 10) != 0
+                        || BitConverter.ToUInt32(data, 16) != 0 || BitConverter.ToUInt32(data, 22) != 0) return;
+                    query = (uint)BitConverter.ToUInt16(data, 14) | ((uint)BitConverter.ToUInt16(data, 20) << 16);
+                    if (query == 0) return;
+                }
+                int slot = data[5] & ~CorpseEchoOffer;
                 if (slot <= 0 || slot > MaxPeers || currentEnvelopeBinding == 0u) return;
                 foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
                 {
                     Peer peer = pair.Value;
                     if (peer.assignedSlot != slot || peer.originBinding != currentEnvelopeBinding) continue;
                     CorpseDelivery delivery = CorpseDeliveryFor(peer);
-                    if (count == 1) delivery.last.Remove(BitConverter.ToUInt16(data, 8));
-                    else if (!delivery.sequenced)
+                    if ((echo && !delivery.echo) || (count == 0 && !delivery.sequenced))
                     {
+                        delivery.echo |= echo;
                         delivery.sequenced = true;
                         delivery.last.Clear();
                     }
+                    if (query != 0)
+                    {
+                        ushort id = BitConverter.ToUInt16(data, 8);
+                        if (corpseObjectByEntity.ContainsKey(id)) delivery.queries[id] = query;
+                    }
+                    else if (count == 1) delivery.last.Remove(BitConverter.ToUInt16(data, 8));
                     break;
                 }
                 return;
