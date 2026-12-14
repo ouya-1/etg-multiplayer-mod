@@ -239,6 +239,8 @@ namespace EtgMultiplayer
             public bool BlankSent;
             public bool HitPending;
             public bool VisualEnded;
+            public PlayerShotOwnerLease VisualOwner;
+            public float VisualFirstSeen;
             public bool VictimConsumed;
             public float NextArmAt;
             public Projectile SourceProjectile;
@@ -351,13 +353,13 @@ namespace EtgMultiplayer
                 Flags = ChallengeFriendlyFireProjectileFlags(projectile),
                 DamageTypes = (byte)projectile.damageTypes
             };
+            value.Source.Template = shot.frame.template;
+            value.Source.Module = shot.frame.module;
+            value.Source.Variant = shot.frame.variant;
+            value.Source.Kind = shot.frame.kind;
             ChallengeFriendlyFireArmedShot armed = plugin.ChallengeFriendlyFireRemember(value);
             if (armed == null) return;
             armed.SourceProjectile = projectile;
-            armed.Source.Template = shot.frame.template;
-            armed.Source.Module = shot.frame.module;
-            armed.Source.Variant = shot.frame.variant;
-            armed.Source.Kind = shot.frame.kind;
             plugin.ChallengeFriendlyFireSendArm(armed);
         }
 
@@ -383,7 +385,8 @@ namespace EtgMultiplayer
                 }
                 PlayerShot shot;
                 if (plugin.teammateShots.TryGetValue(PlayerShotKey(armed.OwnerSlot, armed.ShotId), out shot)
-                    && shot.visual != null
+                    && plugin.ChallengeFriendlyFireGroup(armed.RoomKey, armed.Generation) != null
+                    && plugin.ChallengeFriendlyFireVisualCurrent(armed, shot) && shot.visual != null
                     && (shot.visual.WorldCenter - centerPoint).sqrMagnitude <= radiusSquared)
                     plugin.challengeFriendlyFireBlankCapture.Add(armed);
             }
@@ -430,11 +433,16 @@ namespace EtgMultiplayer
             ChallengeFriendlyFireArmedShot armed;
             if (challengeFriendlyFireArmed.TryGetValue(key, out armed))
             {
-                if (value.HitIndex < armed.HitIndex) return null;
+                if (value.HitIndex < armed.HitIndex || value.Room != armed.RoomKey
+                    || value.Generation != armed.Generation || value.Source.Template != armed.Source.Template
+                    || value.Source.Module != armed.Source.Module || value.Source.Variant != armed.Source.Variant
+                    || value.Source.Kind != armed.Source.Kind
+                    || (armed.VisualOwner != null && !PlayerShotOwnerCurrent(armed.VisualOwner))) return null;
                 if (value.HitIndex > armed.HitIndex)
                 {
+                    // The preceding victim can advance HitIndex while our own
+                    // claim is still queued on the host or awaiting its reply.
                     armed.HitIndex = value.HitIndex;
-                    armed.ClaimSent = false;
                     armed.HitPending = false;
                 }
                 armed.Damage = value.Damage;
@@ -456,6 +464,19 @@ namespace EtgMultiplayer
                 Source = value.Source,
                 NextArmAt = Time.unscaledTime + ChallengeFriendlyFireArmReplay
             };
+            PlayerShot visual;
+            SlotEndedShots.Timeout hidden;
+            if (teammateShots.TryGetValue(key, out visual))
+            {
+                armed.VisualOwner = visual.ownerLease;
+                armed.VisualFirstSeen = visual.firstSeen;
+            }
+            else if (endedTeammateShotsBySlot[value.OwnerSlot].silent.TryGetValue(value.ShotId, out hidden)
+                && !hidden.undrawn)
+            {
+                playerShotOwners.TryGetValue(value.OwnerSlot, out armed.VisualOwner);
+                armed.VisualFirstSeen = hidden.firstSeen;
+            }
             challengeFriendlyFireArmed.Add(key, armed);
             return armed;
         }
@@ -725,6 +746,23 @@ namespace EtgMultiplayer
             else ChallengeFriendlyFireAcceptResult(armed, ChallengeFriendlyFireWire.Stop, 0);
         }
 
+        // Arm may precede the first pose. A resumed pose keeps its original firstSeen,
+        // unlike a new admission after slot turnover or eviction of the silence history.
+        private bool ChallengeFriendlyFireVisualCurrent(ChallengeFriendlyFireArmedShot armed, PlayerShot shot)
+        {
+            NetworkProjectile frame = shot.frame;
+            if (armed.VisualEnded || (frame.flags & PlayerShotTerminalReplay) != 0
+                || frame.template != armed.Source.Template || frame.module != armed.Source.Module
+                || frame.variant != armed.Source.Variant || frame.kind != armed.Source.Kind
+                || !PlayerShotOwnerCurrent(shot.ownerLease)) return false;
+            if (armed.VisualOwner == null)
+            {
+                armed.VisualOwner = shot.ownerLease;
+                armed.VisualFirstSeen = shot.firstSeen;
+            }
+            return ReferenceEquals(armed.VisualOwner, shot.ownerLease) && armed.VisualFirstSeen == shot.firstSeen;
+        }
+
         private void TickChallengeFriendlyFire(float dt)
         {
             if (!sessionStarted) return;
@@ -788,18 +826,24 @@ namespace EtgMultiplayer
                     challengeFriendlyFireArmed.Remove(key);
                     continue;
                 }
+                if (armed.VisualEnded) continue;
                 int localSlot = IsClient ? mySlot : 0;
                 if (armed.OwnerSlot == localSlot)
                 {
-                    if (armed.VisualEnded) continue;
                     if (Time.unscaledTime >= armed.NextArmAt) ChallengeFriendlyFireSendArm(armed);
                     continue;
                 }
-                if (armed.VisualEnded || armed.ClaimSent || armed.VictimConsumed) continue;
-                PlayerController local = GameManager.Instance.PrimaryPlayer;
-                if (!ChallengeFriendlyFireLocalPlayerEligible(local, group)) continue;
+                if (armed.ClaimSent || armed.VictimConsumed) continue;
                 PlayerShot shot;
-                if (!teammateShots.TryGetValue(key, out shot)
+                if (!teammateShots.TryGetValue(key, out shot))
+                {
+                    // An end received while hidden may have no live visual to destroy.
+                    armed.VisualEnded = IsTeammateShotEnded(armed.OwnerSlot, armed.ShotId);
+                    continue;
+                }
+                if (!ChallengeFriendlyFireVisualCurrent(armed, shot)) continue;
+                PlayerController local = GameManager.Instance.PrimaryPlayer;
+                if (!ChallengeFriendlyFireLocalPlayerEligible(local, group)
                     || !ChallengeFriendlyFireShotTouchesPlayer(armed, shot, local)) continue;
                 armed.ClaimSent = true;
                 if (IsClient) SendChallengeFriendlyFireRequest(armed, ChallengeFriendlyFireWire.Claim);
@@ -1172,6 +1216,10 @@ namespace EtgMultiplayer
         {
             ChallengeFriendlyFireArmedShot armed;
             if (!challengeFriendlyFireArmed.TryGetValue(key, out armed)) return;
+            // HideTeammateShot records silence before removing the visual. A real
+            // 0x78 removes that marker first; neither path resets hit settlement.
+            if (armed.OwnerSlot != (IsClient ? mySlot : 0)
+                && endedTeammateShotsBySlot[armed.OwnerSlot].silent.ContainsKey(armed.ShotId)) return;
             if (armed.SourceProjectile != null) ChallengeFriendlyFireSendArm(armed);
             armed.SourceProjectile = null;
             armed.VisualEnded = true;

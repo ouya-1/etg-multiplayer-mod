@@ -176,8 +176,8 @@ namespace EtgMultiplayer
             }
             // Even a non-host snapshot may supersede a previously usable lease.
             LeaseSnapshotChanged(state, channel);
-            // #13: Only abort optimistic prediction if host lease advanced past it and is NOT our own in-flight grant.
-            if (state.reflectionPrediction.Active
+            // Converging is visual only: a successful grant still owns the next delivery ordinal.
+            if (state.reflectionPrediction.Predicting
                 && snapshot.Lease.Version > state.reflectionPrediction.ExpectedLeaseVersion
                 && (snapshot.Lease.Version > state.reflectionPrediction.ExpectedLeaseVersion + 1UL
                     || !HasPendingClientReflectionFor(state.id, state.reflectionPrediction.ExpectedLeaseVersion)))
