@@ -2260,12 +2260,14 @@ namespace EtgMultiplayer
             }
         }
 
-        // Both 402 FloorReady validators accept a tail (>= PacketSize). Keep the original
-        // 24 bytes intact. Old hosts see a normal Ready; old clients never get page kinds.
+        // Keep the exact 32-byte @PV1 Ready, including its owner bit and binding.
+        // Older hosts ignore Ready[7] (not a revision on this control packet).
         private const uint VisualReadyTag = 0x31565040u; // @PV1; low bit: owner needs reconciliation
+        private const byte BoundVisualReady = CompatPersistentVisualWire.KindBoundPage;
         private readonly byte[] visualFloorReady = new byte[PacketSize + 8];
         private readonly float[] nextVisualRepair = new float[MaxPeers + 1];
         private readonly byte[][] visualPages = new byte[CompatPersistentVisualWire.MaxPages][];
+        private readonly byte[][] hostVisualPages = new byte[CompatPersistentVisualWire.MaxPages][];
         private bool sendingVisualPages;
 
         private byte[] BuildVisualFloorReady()
@@ -2278,12 +2280,13 @@ namespace EtgMultiplayer
             WriteLayoutHashToFloorReady(ready);
             bool own = compatPersistentVisualController != null && compatPersistentVisualController.HasSource(mySlot);
             uint binding = LocalOriginBinding();
+            ready[7] = binding == 0 ? (byte)0 : BoundVisualReady;
             WriteFloorsWire(ready, PacketSize, binding == 0 ? 0u : VisualReadyTag | (own ? 1u : 0u));
             WriteFloorsWire(ready, PacketSize + 4, binding);
             return ready;
         }
 
-        private void SendVisualPages(PeerHandle target, byte source, int recipient, bool immediate)
+        private void SendVisualPages(PeerHandle target, byte source, int recipient, bool immediate, bool hostOnly = false)
         {
             if (sendingVisualPages || !sessionStarted || compatPersistentVisualController == null) return;
             float now = Time.unscaledTime;
@@ -2292,13 +2295,14 @@ namespace EtgMultiplayer
             sendingVisualPages = true;
             try
             {
-                int count = compatPersistentVisualController.BuildSnapshotPages(ProtocolRevision, source, visualPages);
-                for (int i = 0; i < count; i++) SendWorldPacket(visualPages[i], target);
+                byte[][] pages = hostOnly ? hostVisualPages : visualPages;
+                int count = compatPersistentVisualController.BuildSnapshotPages(ProtocolRevision, source, pages, hostOnly);
+                for (int i = 0; i < count; i++) SendWorldPacket(pages[i], target);
             }
             finally { sendingVisualPages = false; }
         }
 
-        private void ReplayFloorStateToPeer(Peer peer, bool pagedVisuals = false)
+        private void ReplayFloorStateToPeer(Peer peer, bool pagedVisuals = false, bool boundVisuals = false)
         {
             if (peer == null) return;
             ReplayMeduziCorpseTerminals(peer.handle);
@@ -2306,7 +2310,7 @@ namespace EtgMultiplayer
             ReplayRatBossRoomStateTo(peer.handle);
             ReplayDoorLockSnapshotsTo(peer.handle);
             ReplayParallelPunchoutTo(peer.handle);
-            if (pagedVisuals) SendVisualPages(peer.handle, 0, peer.assignedSlot, true);
+            if (pagedVisuals) SendVisualPages(peer.handle, 0, peer.assignedSlot, true, !boundVisuals);
             else ReplayCompatPersistentVisualsTo(peer.handle); // only a complete legacy packet that fits
             ReplayCompatChestReconnectSnapshotsTo(peer.handle);
             ReplayMineCartBaselineTo(peer.handle);
@@ -2344,9 +2348,12 @@ namespace EtgMultiplayer
             BeginDrillRoomReplay(peer);
             // Even the very first Attach (or the last Detach) can be lost on UDP.
             if (pagedVisuals && (packet[PacketSize] & 1) != 0) EnsureCompatPersistentVisualController();
-            if (needReplay) ReplayFloorStateToPeer(peer, pagedVisuals);
+            // Bare @PV1 is shared by clients that reject kind 6 and clients that
+            // reject unbound peer cuts. Only slot zero is safe for both.
+            bool boundVisuals = pagedVisuals && packet[7] == BoundVisualReady;
+            if (needReplay) ReplayFloorStateToPeer(peer, pagedVisuals, boundVisuals);
             else if (pagedVisuals)
-                SendVisualPages(peer.handle, 0, peer.assignedSlot, !LobbySeatReadyBindingMatches(peer));
+                SendVisualPages(peer.handle, 0, peer.assignedSlot, !LobbySeatReadyBindingMatches(peer), !boundVisuals);
             // FLOOR-TIMING：主机侧观测到的客机 MsgFloorReady 时刻（每层只记第一条）。
             if (hostFloorCounter == floorTimingHostFloor) LogHostPeerFloorTiming(peer.assignedSlot, Time.unscaledTime);
             // #12-D3/D4：把这份回执绑定到产出它的身份、连接与连接命名空间。

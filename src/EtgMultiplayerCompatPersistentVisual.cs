@@ -637,6 +637,7 @@ namespace EtgMultiplayer
         private readonly List<ulong> keysScratch = new List<ulong>(Capacity);
         // A high observation is not a completed cut. In particular B:11 says nothing about A:10.
         private readonly uint[] slotSequences = new uint[Slots], covered = new uint[Slots];
+        private readonly uint[] hostOnlyCuts = new uint[Slots];
         private readonly Dictionary<ulong, uint> versions = new Dictionary<ulong, uint>();
         // Legacy senders never supply cuts. Bound their detached-ID history per slot.
         private const int RemovedWindow = 128;
@@ -648,7 +649,7 @@ namespace EtgMultiplayer
         private sealed class Incoming
         {
             internal uint sequence;
-            internal int pages, mask, total;
+            internal int pages, mask, total, replaceSlots;
             internal byte receiver, kind;
             internal bool closed;
             internal readonly uint[] bindings = new uint[Slots];
@@ -667,6 +668,7 @@ namespace EtgMultiplayer
         private readonly Incoming[] pending = new Incoming[Slots];
         private readonly uint[] pageBindings = new uint[Slots];
         private readonly object[] assets = new object[Capacity];
+        private bool boundHost;
         internal bool PagedHost { get; private set; }
         internal bool HasSource(byte slot) { return slot < Slots && slotSequences[slot] != 0u; }
 
@@ -847,13 +849,15 @@ namespace EtgMultiplayer
             return encoded;
         }
 
-        internal int BuildSnapshotPages(byte revision, byte source, byte[][] pages)
+        internal int BuildSnapshotPages(byte revision, byte source, byte[][] pages, bool hostOnly = false)
         {
             if (source >= Slots || (source != 0 && !HasSource(source))) return 0;
             snapshotScratch.Clear();
             foreach (CompatPersistentVisualRecord rec in activeByKey.Values)
-                if (source == 0 || rec.Slot == source) snapshotScratch.Add(rec);
-            int count = CompatPersistentVisualWire.EncodePages(snapshotScratch, source, slotSequences,
+                if ((source == 0 && !hostOnly) || rec.Slot == source) snapshotScratch.Add(rec);
+            // Project the cuts as well as the rows, including an empty final Detach.
+            if (hostOnly) hostOnlyCuts[0] = slotSequences[0];
+            int count = CompatPersistentVisualWire.EncodePages(snapshotScratch, source, hostOnly ? hostOnlyCuts : slotSequences,
                 Next(ref hostSnapshotSequence), revision, pages, origins == null ? null : origins.Bindings);
             snapshotScratch.Clear();
             return count;
@@ -885,26 +889,23 @@ namespace EtgMultiplayer
             if (legacy && PagedHost) return false;
             uint sequence = BitConverter.ToUInt32(packet, 8);
             int pages = legacy ? 1 : packet[14], total = legacy ? packet[12] : packet[15];
-            // Check before even superseding a partial batch. An older 402 host's
-            // unbound page cannot establish a peer cut. An empty legacy reset
-            // may still retire unversioned visuals, never an observed peer delta.
+            // The floor envelope authenticates slot zero, not a kind-4 peer row.
+            // Validate the entire old batch but publish only its host projection.
+            bool unbound = origins != null && kind == CompatPersistentVisualWire.KindSnapshotPage;
             if (bound && origins == null) return false;
             if (origins != null)
             {
                 Array.Clear(pageBindings, 0, Slots);
                 pageBindings[source] = origins.Bindings[source];
                 if (pageBindings[source] == 0) return false;
+                // Even a page whose peer has since left proves the host speaks kind 6.
+                // A delayed unbound peer batch must not supersede its bound repair.
+                if (bound) boundHost = true;
                 for (int s = 1; s < Slots; s++)
                 {
                     if (bound)
                         pageBindings[s] = BitConverter.ToUInt32(packet, CompatPersistentVisualWire.PageHeaderSize + 4 * (s - 1));
-                    else if (kind == CompatPersistentVisualWire.KindSnapshotPage)
-                    {
-                        uint cut = BitConverter.ToUInt32(packet, 16 + 4 * s);
-                        if (cut == 0) continue;
-                        if (total != 0 || cut != slotSequences[s] || origins.Bindings[s] == 0) return false;
-                        pageBindings[s] = origins.Bindings[s];
-                    }
+                    else if (unbound && boundHost && BitConverter.ToUInt32(packet, 16 + 4 * s) != 0) return false;
                 }
                 if (!OriginsCurrent(pageBindings)) return false;
             }
@@ -922,14 +923,14 @@ namespace EtgMultiplayer
                 batch.total = total;
                 batch.receiver = localSlot;
                 batch.kind = kind;
+                batch.replaceSlots = (source != 0 || unbound ? 1 << source : (1 << Slots) - 1) & ~(1 << localSlot);
                 Array.Copy(pageBindings, batch.bindings, Slots);
             }
             if (batch.closed || batch.kind != kind || batch.pages != pages || batch.total != total || batch.receiver != localSlot) return false;
             for (int s = 0; s < Slots; s++)
             {
                 // A legacy snapshot has no authority to undo an observed delta.
-                bool unbound = origins != null && kind == CompatPersistentVisualWire.KindSnapshotPage && s != 0;
-                uint cut = legacy || unbound ? 0u : BitConverter.ToUInt32(packet, 16 + 4 * s);
+                uint cut = legacy ? 0u : BitConverter.ToUInt32(packet, 16 + 4 * s);
                 if (!first && (batch.cuts[s] != cut || batch.bindings[s] != pageBindings[s])) return false;
                 batch.cuts[s] = cut;
             }
@@ -951,7 +952,7 @@ namespace EtgMultiplayer
                 // count skipped rows, just as for the receiver's own visuals.
                 if (legacy && origins != null && slot != 0 && slot != localSlot && batch.counts[slot] == 1)
                     batch.bindings[slot] = origins.LegacyBinding(slot);
-                if (slot != localSlot && (!legacy || origins == null || batch.bindings[slot] != 0))
+                if ((batch.replaceSlots & (1 << slot)) != 0 && (!legacy || origins == null || batch.bindings[slot] != 0))
                 {
                     CompatPersistentVisualRecord prior;
                     activeByKey.TryGetValue(key, out prior);
@@ -964,7 +965,7 @@ namespace EtgMultiplayer
             replayDepth++;
             try
             {
-                if (batch.seen.Count != total || !PublishSnapshot(batch, source, localSlot)) return false;
+                if (batch.seen.Count != total || !PublishSnapshot(batch, source)) return false;
                 if (source == 0 && !legacy && !batch.closed) PagedHost = true;
                 return true;
             }
@@ -978,12 +979,12 @@ namespace EtgMultiplayer
             }
         }
 
-        private bool PublishSnapshot(Incoming batch, byte source, byte localSlot)
+        private bool PublishSnapshot(Incoming batch, byte source)
         {
             int changed = 0;
             for (int s = 0; s < Slots; s++)
             {
-                if (s == localSlot || (source != 0 && s != source)) continue;
+                if ((batch.replaceSlots & (1 << s)) == 0) continue;
                 if (batch.bindings[s] != 0 && batch.bindings[s] != origins.Bindings[s])
                 {
                     changed |= 1 << s;
@@ -1002,7 +1003,7 @@ namespace EtgMultiplayer
             foreach (var pair in activeByKey)
             {
                 byte slot = pair.Value.Slot;
-                if (slot == localSlot || (source != 0 && slot != source)
+                if ((batch.replaceSlots & (1 << slot)) == 0
                     || ((changed & (1 << slot)) == 0 && versions.TryGetValue(pair.Key, out version) && Newer(version, batch.cuts[slot])))
                 {
                     replacement.Add(pair.Key, pair.Value);
@@ -1032,7 +1033,7 @@ namespace EtgMultiplayer
             foreach (var pair in versions)
             {
                 byte slot = (byte)(pair.Key >> 32);
-                if (slot != localSlot && (source == 0 || source == slot)
+                if ((batch.replaceSlots & (1 << slot)) != 0
                     && ((changed & (1 << slot)) != 0 || !Newer(pair.Value, batch.cuts[slot])))
                     keysScratch.Add(pair.Key);
             }
@@ -1040,7 +1041,7 @@ namespace EtgMultiplayer
             keysScratch.Clear();
             for (int s = 0; s < Slots; s++)
             {
-                if (s == localSlot || (source != 0 && source != s)) continue;
+                if ((batch.replaceSlots & (1 << s)) == 0) continue;
                 if ((changed & (1 << s)) != 0)
                 {
                     ResetHistory(s);
@@ -1090,7 +1091,7 @@ namespace EtgMultiplayer
             if (pending[0] != null) pending[0].Discard();
             if (slot != 0 && pending[slot] != null) pending[slot].Discard();
             pending[slot] = null;
-            if (slot == 0) PagedHost = false;
+            if (slot == 0) PagedHost = boundHost = false;
             keysScratch.Clear();
             foreach (ulong k in versions.Keys)
                 if ((byte)(k >> 32) == slot) keysScratch.Add(k);
@@ -1130,7 +1131,7 @@ namespace EtgMultiplayer
             for (int s = 0; s < Slots; s++)
                 if (pending[s] != null) pending[s].Discard();
             Array.Clear(pending, 0, Slots);
-            PagedHost = false;
+            PagedHost = boundHost = false;
 
             if (host != null)
             {
