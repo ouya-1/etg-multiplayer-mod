@@ -2781,10 +2781,11 @@ namespace EtgMultiplayer
                 }
             }
             MarkActiveItemRetired(connection.assignedSlot, ordinal);
-            // Reserve against reentry from the life broadcast. A cookie is accepted
-            // only when its initiator and target pass the atomic revival check.
+            // Reserve before callbacks. Revival and corpse blast can still prove
+            // they did nothing if an earlier use took the last target.
             activeItemNextAllowed[rateKey] = Time.unscaledTime + ActiveItemMinInterval;
-            if (profile != ActiveProfileRevive) activeItemUseAccepted++;
+            bool needsTarget = profile == ActiveProfileRevive || profile == ActiveProfileCorpseBlast;
+            if (!needsTarget) activeItemUseAccepted++;
             // R9.13: the item's own effect is this activation's window.  Everything the game's own
             // damage path credits while this call runs belongs to the initiator's activation; the
             // over-time halves of a family (goop ticks, a summoned entity's shots) run outside it and
@@ -2804,21 +2805,21 @@ namespace EtgMultiplayer
             }
             catch (Exception error)
             {
-                if (profile == ActiveProfileRevive) activeItemUseAccepted++;
+                if (needsTarget) activeItemUseAccepted++;
                 ReportActiveItemUnknown(connection, itemId, ordinal, profile, requestFlags, point,
                     "error=" + error.Message, detail);
                 return;
             }
-            if (profile == ActiveProfileRevive)
+            if (needsTarget)
             {
-                // ExecuteCookieRevival and CommitCoopRevival only return false before
-                // changing life state. A throw during commit takes the unknown path above.
+                // Only a definite no-op is refundable. A partial failure took the unknown path above.
                 if (!appliedOk)
                 {
                     activeItemNextAllowed.Remove(rateKey);
                     activeItemUseRejected++;
                     RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point,
-                        ActiveItemReasonProfile, "no eligible rescuer or revival target");
+                        ActiveItemReasonProfile, profile == ActiveProfileCorpseBlast
+                            ? "no eligible corpse in room" : "no eligible rescuer or revival target");
                     return;
                 }
                 activeItemUseAccepted++;
@@ -2984,8 +2985,7 @@ namespace EtgMultiplayer
                 Vector2 bulletDirection = Vector2.zero;
                 // 补射的发射者：原生 `FireBullet` 用 `LastOwner` 做 `SetOwnerSafe`（击杀归属）。权威端
                 // 只在自己就是发起者时才有这个 PlayerController（`AllPlayers` 从不含联机玩家），
-                // 远端发起的补射因此没有归属可挂——记成"未归属的原生伤害"，与尸体爆炸本身同一类，
-                // 不假装它计进了发起者的账。
+                // 远端补射没有可挂的原生玩家；尸体爆炸则由 HandleExplosion 的协程单独保留发起者。
                 PlayerController shooter = slot == 0 ? GameManager.Instance.PrimaryPlayer : null;
                 try
                 {
@@ -3217,9 +3217,6 @@ namespace EtgMultiplayer
             string previousEffectCause = applyingEffectCause;
             applyingEffectSlot = slot;
             applyingEffectCause = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal;
-            // 延后的那一半（原生爆炸协程）靠这个有界窗口认领：见 `EffectCauseSeconds`。
-            effectCauseSlot = slot;
-            effectCauseUntil = Time.unscaledTime + EffectCauseSeconds;
             try
             {
                 if (profile == ActiveProfileDrill)
@@ -3465,6 +3462,11 @@ namespace EtgMultiplayer
             {
                 CorpseExplodeActiveItem blast = (CorpseExplodeActiveItem)item;
                 int exploded = ExplodeCorpsesInRoom(blast, origin, slot, requestFlags);
+                if (exploded == 0)
+                {
+                    applied = false;
+                    return origin;
+                }
                 SendCorpseBlastFx(itemId);
                 activeItemCorpseBlastAccepted++;
                 LogBoth("Authoritative corpse blast for " + itemId + " on slot " + slot + " at " + origin
@@ -3483,6 +3485,8 @@ namespace EtgMultiplayer
             catch (Exception error)
             {
                 activeItemUseInvalid++;
+                // An exception after removal or FX is not an empty registry.
+                if (profile == ActiveProfileCorpseBlast) throw;
                 LogBoth("Authoritative active profile " + profile + " for " + itemId + " on slot " + slot
                     + " failed: " + error.Message);
                 applied = false;
