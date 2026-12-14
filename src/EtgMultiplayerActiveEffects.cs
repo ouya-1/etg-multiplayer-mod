@@ -585,6 +585,12 @@ namespace EtgMultiplayer
             activeItemAckOrder.Remove(slot);
             for (int index = activeItemHealAppliedKeys.Count - 1; index >= 0; index--)
                 if ((int)(activeItemHealAppliedKeys[index] >> 32) == slot) activeItemHealAppliedKeys.RemoveAt(index);
+            for (int index = activeItemEscapeAppliedKeys.Count - 1; index >= 0; index--)
+                if ((int)(activeItemEscapeAppliedKeys[index] >> 32) == slot) activeItemEscapeAppliedKeys.RemoveAt(index);
+            for (int index = activeItemRopeAppliedKeys.Count - 1; index >= 0; index--)
+                if ((int)(activeItemRopeAppliedKeys[index] >> 32) == slot) activeItemRopeAppliedKeys.RemoveAt(index);
+            for (int index = teleporterFlashApplied.Count - 1; index >= 0; index--)
+                if ((int)(teleporterFlashApplied[index] >> 32) == slot) teleporterFlashApplied.RemoveAt(index);
         }
 
         private void RestoreActiveItemOrdinal(uint reservedThrough)
@@ -643,15 +649,11 @@ namespace EtgMultiplayer
                 }
             }
             if (wireChanged) activeItemHealAppliedKeys.Clear();
-            else
-            {
-                int previousSlot = oldSlot != 0 ? oldSlot : activeItemLocalBoundSlot;
-                if (previousSlot != newSlot)
-                {
-                    if (previousSlot != 0) ClearActiveItemSlotReceipts(previousSlot);
-                    ClearActiveItemSlotReceipts(newSlot);
-                }
-            }
+            // Same-floor rebind can restart ordinal 1 without changing the seat.
+            int previousSlot = oldSlot != 0 ? oldSlot : activeItemLocalBoundSlot;
+            if (previousSlot != newSlot && previousSlot != 0) ClearActiveItemSlotReceipts(previousSlot);
+            if (previousSlot != newSlot || wireChanged || (resetOrdinal && !clientRecoveryRequired))
+                ClearActiveItemSlotReceipts(newSlot);
             activeItemLocalBoundSlot = newSlot;
         }
 
@@ -2774,8 +2776,10 @@ namespace EtgMultiplayer
                 }
             }
             MarkActiveItemRetired(connection.assignedSlot, ordinal);
+            // Reserve against reentry from the life broadcast. A cookie is accepted
+            // only when its initiator and target pass the atomic revival check.
             activeItemNextAllowed[rateKey] = Time.unscaledTime + ActiveItemMinInterval;
-            activeItemUseAccepted++;
+            if (profile != ActiveProfileRevive) activeItemUseAccepted++;
             // R9.13: the item's own effect is this activation's window.  Everything the game's own
             // damage path credits while this call runs belongs to the initiator's activation; the
             // over-time halves of a family (goop ticks, a summoned entity's shots) run outside it and
@@ -2795,11 +2799,26 @@ namespace EtgMultiplayer
             }
             catch (Exception error)
             {
+                if (profile == ActiveProfileRevive) activeItemUseAccepted++;
                 ReportActiveItemUnknown(connection, itemId, ordinal, profile, requestFlags, point,
                     "error=" + error.Message, detail);
                 return;
             }
-            if (!appliedOk)
+            if (profile == ActiveProfileRevive)
+            {
+                // ExecuteCookieRevival and CommitCoopRevival only return false before
+                // changing life state. A throw during commit takes the unknown path above.
+                if (!appliedOk)
+                {
+                    activeItemNextAllowed.Remove(rateKey);
+                    activeItemUseRejected++;
+                    RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point,
+                        ActiveItemReasonProfile, "no eligible rescuer or revival target");
+                    return;
+                }
+                activeItemUseAccepted++;
+            }
+            else if (!appliedOk)
             {
                 // The profile's own preflight refused (no destination room, no cell, no prefab, no
                 // direction) so nothing ran here: the request point must not be announced as the point

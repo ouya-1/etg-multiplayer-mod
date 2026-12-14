@@ -21,13 +21,13 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance.PickupObjectId != 412) return true;
             __result = plugin.LocalVitalsReady() && user == GameManager.Instance.PrimaryPlayer
-                && !plugin.IsCoopDown(plugin.IsClient ? plugin.mySlot : 0)
                 && plugin.FindCookieTarget(user.CenterPosition, plugin.IsClient ? plugin.mySlot : 0) >= 0;
             return false;
         }
 
         private int FindCookieTarget(Vector2 origin, int initiator)
         {
+            if (settlementPending || settlementFinalized || IsCoopDown(initiator)) return -1;
             int selected = -1;
             float nearest = float.MaxValue;
             for (int slot = 0; slot <= MaxPeers; slot++)
@@ -46,11 +46,21 @@ namespace EtgMultiplayer
 
         private bool ExecuteCookieRevival(Vector2 origin, int initiator)
         {
-            if (IsCoopDown(initiator)) return false;
-            int target = FindCookieTarget(origin, initiator);
-            if (target < 0) return false;
-            CoopLife life = GetCoopLife(target);
-            return CommitCoopRevival(target, life.deaths, initiator, hostFloorCounter, CoopRevivalKind.FriendshipCookie);
+            int target, death;
+            try
+            {
+                target = FindCookieTarget(origin, initiator);
+                if (target < 0) return false;
+                death = GetCoopLife(target).deaths;
+            }
+            catch (Exception error)
+            {
+                // A failed position lookup cannot have spent a revival. Never catch
+                // the commit here: publishing may throw after the death was consumed.
+                LogBoth("Friendship Cookie target lookup failed: " + error.Message);
+                return false;
+            }
+            return CommitCoopRevival(target, death, initiator, hostFloorCounter, CoopRevivalKind.FriendshipCookie);
         }
 
         public static IEnumerable<CodeInstruction> CookieRevivalTranspiler(IEnumerable<CodeInstruction> instructions)
