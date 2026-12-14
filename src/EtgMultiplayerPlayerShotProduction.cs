@@ -374,7 +374,7 @@ namespace EtgMultiplayer
             new PlayerShotContinuation[PlayerShotSendBudget * 20 / MaxPeers];
         private readonly List<PlayerShotProductionEntry> playerShotBatchScratch = new List<PlayerShotProductionEntry>(20);
         private readonly PlayerShotProductionEntry.SendTicket[] playerShotTargetScratch = new PlayerShotProductionEntry.SendTicket[20];
-        private readonly List<uint> playerShotEndScratch = new List<uint>(240);
+        private readonly List<uint> playerShotEndScratch = new List<uint>(PlayerShotEndBatchLimit);
         private readonly List<PlayerShot> playerShotLocalScratch = new List<PlayerShot>(20);
         private readonly ulong[] playerShotVersionScratch = new ulong[20];
         private readonly byte[] playerShotBatchBuffer = new byte[PlayerShotProductionBatchCapacity];
@@ -1215,7 +1215,11 @@ namespace EtgMultiplayer
         }
 
         private readonly PlayerShotEndQueue[] playerShotEndQueues = new PlayerShotEndQueue[MaxPeers + 1];
-        private readonly int[] playerShotEndIndices = new int[240];
+        // One wire ID may acknowledge several queued retries.
+        private const int PlayerShotEndBatchLimit = 240;
+        private readonly int[] playerShotEndIndices = new int[PlayerShotProductionCapacity];
+        private readonly HashSet<uint> playerShotEndBatchIds = new HashSet<uint>();
+        private bool sendingPlayerShotEnds;
         private int playerShotEndFirstSlot, playerShotEndRetrySlot;
 
         private bool PlayerShotEndOwnerCurrent(PendingPlayerShotEnd row)
@@ -1327,21 +1331,32 @@ namespace EtgMultiplayer
 
         private bool SendPlayerShotEndBatch(PlayerShotEndQueue queue, int first, float now)
         {
+            // Preserve the selected indices across synchronous transport callbacks.
+            if (sendingPlayerShotEnds) return false;
+            sendingPlayerShotEnds = true;
+            try { return SendPlayerShotEndBatchCore(queue, first, now); }
+            finally { sendingPlayerShotEnds = false; }
+        }
+
+        private bool SendPlayerShotEndBatchCore(PlayerShotEndQueue queue, int first, float now)
+        {
             var context = playerShotProductionContext;
             var recipient = queue.destination;
             var rows = queue.rows;
             var head = rows[first];
             var ids = playerShotEndScratch;
             ids.Clear();
-            for (int i = 0; i < rows.Count && ids.Count < playerShotEndIndices.Length; i++)
+            playerShotEndBatchIds.Clear();
+            int selected = 0;
+            for (int i = 0; i < rows.Count && ids.Count < PlayerShotEndBatchLimit; i++)
             {
                 int index = (first + i) % rows.Count;
                 var row = rows[index];
                 if (row.nextAttemptAt > now || !ReferenceEquals(row.owner, head.owner)
                     || !ReferenceEquals(row.origin, head.origin) || row.sequence != head.sequence
                     || row.sampleMillis != head.sampleMillis || (row.neutralShell && !recipient.peer.playerShotShell)) continue;
-                playerShotEndIndices[ids.Count] = index;
-                ids.Add(row.id);
+                playerShotEndIndices[selected++] = index;
+                if (playerShotEndBatchIds.Add(row.id)) ids.Add(row.id);
                 row.nextAttemptAt = now + ProjectileSnapshotInterval;
                 rows[index] = row;
             }
@@ -1380,7 +1395,7 @@ namespace EtgMultiplayer
                 || !ReferenceEquals(recipient, queue.destination) || !PlayerShotTargetIdentityCurrent(recipient)
                 || recipient.peer.recoveryRequired || recipient.peer.transportRecoveryPending
                 || !PlayerShotEndOwnerCurrent(head)) return false;
-            for (int i = 0; i < ids.Count; i++)
+            for (int i = 0; i < selected; i++)
             {
                 int index = playerShotEndIndices[i];
                 var row = rows[index];
