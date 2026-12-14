@@ -234,6 +234,7 @@ namespace EtgMultiplayer
         {
             public bool Valid;
             public byte OwnerSlot;
+            public uint Binding;
             public uint Sequence;
         }
 
@@ -372,6 +373,12 @@ namespace EtgMultiplayer
         public bool TryAcceptReceive(ref CompatExploderVfxWire.Frame frame, byte localSlot, bool skipOwnSlot,
             out CompatExploderSuppressReason reason)
         {
+            return TryAcceptReceive(ref frame, localSlot, skipOwnSlot, 0u, out reason);
+        }
+
+        internal bool TryAcceptReceive(ref CompatExploderVfxWire.Frame frame, byte localSlot, bool skipOwnSlot,
+            uint binding, out CompatExploderSuppressReason reason)
+        {
             if (!CompatExploderVfxWire.ValidFrame(ref frame))
             {
                 reason = CompatExploderSuppressReason.InvalidFrame;
@@ -385,7 +392,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < ReceiverRingSize; i++)
             {
                 if (receiverRing[i].Valid && receiverRing[i].OwnerSlot == frame.OwnerSlot
-                    && receiverRing[i].Sequence == frame.Sequence)
+                    && receiverRing[i].Binding == binding && receiverRing[i].Sequence == frame.Sequence)
                 {
                     reason = CompatExploderSuppressReason.DuplicateEvent;
                     return false;
@@ -393,10 +400,17 @@ namespace EtgMultiplayer
             }
             receiverRing[receiverCursor].Valid = true;
             receiverRing[receiverCursor].OwnerSlot = frame.OwnerSlot;
+            receiverRing[receiverCursor].Binding = binding;
             receiverRing[receiverCursor].Sequence = frame.Sequence;
             receiverCursor = (receiverCursor + 1) % ReceiverRingSize;
             reason = CompatExploderSuppressReason.None;
             return true;
+        }
+
+        internal void ClearReceiver()
+        {
+            Array.Clear(receiverRing, 0, receiverRing.Length);
+            receiverCursor = 0;
         }
 
         public void Clear()
@@ -406,8 +420,7 @@ namespace EtgMultiplayer
             senderBurstActive = false;
             senderBurstWindowStartMs = 0u;
             senderBurstWindowCount = 0;
-            Array.Clear(receiverRing, 0, receiverRing.Length);
-            receiverCursor = 0;
+            ClearReceiver();
             Array.Clear(ownershipRing, 0, ownershipRing.Length);
             ownershipCursor = 0;
         }
@@ -425,7 +438,8 @@ namespace EtgMultiplayer
 
         private readonly CompatExploderVfxGate compatExploderVfxGate = new CompatExploderVfxGate();
         private readonly Dictionary<uint, GameObject> compatExploderEffectPrefabs = new Dictionary<uint, GameObject>();
-        private bool compatExploderPrefabsIndexed;
+        private readonly HashSet<object> compatExploderVisited = new HashSet<object>(CompatExploderReferenceComparer.Instance);
+        private int compatExploderNextPickup; // -1 after the one-time database pass
         private object compatExploderIndexedSharedSettings;
         private static readonly Dictionary<Type, System.Reflection.FieldInfo[]> compatExploderScanFields =
             new Dictionary<Type, System.Reflection.FieldInfo[]>();
@@ -575,7 +589,9 @@ namespace EtgMultiplayer
             }
         }
 
-        private void EnsureCompatExploderPrefabsIndexed()
+        // Only from the world VFX tick, never receive. Walk at most one root per
+        // frame; a missing hash uses the default until its prefab is discovered.
+        private void TickCompatExploderIndex()
         {
             try
             {
@@ -585,39 +601,26 @@ namespace EtgMultiplayer
                 UnityEngine.Object sharedUnity = shared as UnityEngine.Object;
                 if (!object.ReferenceEquals(sharedUnity, null) && sharedUnity == null)
                     shared = null;
-                bool needShared = shared != null
-                    && !object.ReferenceEquals(shared, compatExploderIndexedSharedSettings);
-                bool needDatabase = !compatExploderPrefabsIndexed
-                    && PickupObjectDatabase.HasInstance && PickupObjectDatabase.Instance != null
-                    && PickupObjectDatabase.Instance.Objects != null
-                    && PickupObjectDatabase.Instance.Objects.Count > 0;
-                if (!needShared && !needDatabase) return;
-                HashSet<object> visited = new HashSet<object>(CompatExploderReferenceComparer.Instance);
-                if (needShared)
+                if (shared != null && !object.ReferenceEquals(shared, compatExploderIndexedSharedSettings))
                 {
                     compatExploderIndexedSharedSettings = shared;
-                    IndexCompatExploderFromObject(shared, visited, 0);
+                    IndexCompatExploderFromObject(shared, compatExploderVisited, 0);
+                    return;
                 }
-                if (needDatabase)
-                {
-                    List<PickupObject> objects = PickupObjectDatabase.Instance.Objects;
-                    for (int i = 0; i < objects.Count; i++)
-                    {
-                        try
-                        {
-                            PickupObject pickup = objects[i];
-                            if (pickup == null) continue;
-                            GameObject pgo = null;
-                            try { pgo = pickup.gameObject; }
-                            catch (Exception) { }
-                            IndexCompatExploderFromObject(pgo != null ? (object)pgo : (object)pickup, visited, 0);
-                        }
-                        catch (Exception) { }
-                    }
-                    compatExploderPrefabsIndexed = true;
-                }
+
+                if (compatExploderNextPickup < 0 || !PickupObjectDatabase.HasInstance
+                    || PickupObjectDatabase.Instance == null) return;
+                List<PickupObject> objects = PickupObjectDatabase.Instance.Objects;
+                if (objects == null || objects.Count == 0) return;
+                if (compatExploderNextPickup >= objects.Count) { compatExploderNextPickup = -1; return; }
+                PickupObject pickup = objects[compatExploderNextPickup++];
+                if (compatExploderNextPickup == objects.Count) compatExploderNextPickup = -1;
+                if (pickup == null) return;
+                GameObject root = pickup.gameObject;
+                IndexCompatExploderFromObject(root != null ? (object)root : pickup, compatExploderVisited, 0);
             }
             catch (Exception) { }
+            finally { if (compatExploderVisited.Count != 0) compatExploderVisited.Clear(); }
         }
 
         private void InstallCompatExploderVfxHooks(Harmony harmony)
@@ -748,11 +751,12 @@ namespace EtgMultiplayer
             if (!hosting || IsClient || !sessionStarted || connection == null) return;
             CompatExploderVfxWire.Frame frame;
             if (!CompatExploderVfxWire.TryRead(data, ProtocolRevision, out frame)) return;
-            if (frame.OwnerSlot != connection.assignedSlot) return;
+            if (!AcceptCompatVisualOrigin(frame.OwnerSlot, connection)) return;
+            uint binding = currentEnvelopeBinding;
             CompatExploderSuppressReason reason;
-            if (!compatExploderVfxGate.TryAcceptReceive(ref frame, 0, false, out reason)) return;
+            if (!compatExploderVfxGate.TryAcceptReceive(ref frame, 0, false, binding, out reason)) return;
+            RelayCompatVisual(data, connection, binding);
             ReplayCompatExploderVisual(ref frame);
-            BroadcastWorldPacket(data);
         }
 
         private void HandleCompatExploderVfx(byte[] data)
@@ -760,8 +764,10 @@ namespace EtgMultiplayer
             if (!IsClient || !sessionStarted) return;
             CompatExploderVfxWire.Frame frame;
             if (!CompatExploderVfxWire.TryRead(data, ProtocolRevision, out frame)) return;
+            int slot = frame.OwnerSlot == CompatExploderVfxWire.WorldOwnerSlot ? 0 : frame.OwnerSlot;
+            if (!AcceptCompatVisualOrigin(slot, null)) return;
             CompatExploderSuppressReason reason;
-            if (!compatExploderVfxGate.TryAcceptReceive(ref frame, (byte)mySlot, true, out reason)) return;
+            if (!compatExploderVfxGate.TryAcceptReceive(ref frame, (byte)mySlot, true, currentEnvelopeBinding, out reason)) return;
             ReplayCompatExploderVisual(ref frame);
         }
 
@@ -773,14 +779,7 @@ namespace EtgMultiplayer
             try
             {
                 GameObject prefab = null;
-                if (frame.EffectHash != 0u)
-                {
-                    if (!compatExploderEffectPrefabs.TryGetValue(frame.EffectHash, out prefab))
-                    {
-                        EnsureCompatExploderPrefabsIndexed();
-                        compatExploderEffectPrefabs.TryGetValue(frame.EffectHash, out prefab);
-                    }
-                }
+                if (frame.EffectHash != 0u) compatExploderEffectPrefabs.TryGetValue(frame.EffectHash, out prefab);
                 if (prefab == null && GameManager.HasInstance && GameManager.Instance.Dungeon != null
                     && GameManager.Instance.Dungeon.sharedSettingsPrefab != null
                     && GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultExplosionData != null)

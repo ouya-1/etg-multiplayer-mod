@@ -260,18 +260,23 @@ namespace EtgMultiplayer
 
         private void HandleCompatPersistentVisualUplink(byte[] packet, Peer connection)
         {
-            if (connection == null || currentEnvelopeBinding != connection.originBinding) return;
-            if (connection.assignedSlot < 1 || connection.assignedSlot > CompatPersistentVisualWire.MaxSlot) return;
+            if (IsClient || packet[7] == CompatPersistentVisualWire.KindSnapshot
+                || !AcceptCompatVisualOrigin(packet[5], connection)) return;
+            uint binding = currentEnvelopeBinding;
             CompatPersistentVisualController ctrl = EnsureCompatPersistentVisualController();
             bool shouldRelay;
             if (!ctrl.HandleHostUplink(packet, (byte)connection.assignedSlot, ProtocolRevision, out shouldRelay)) return;
             if (!shouldRelay) return;
-            RelayWrappedPoseForOrigin(packet, (ushort)hostFloorCounter, connection);
+            RelayCompatVisual(packet, connection, binding);
         }
 
         private void ReceiveCompatPersistentVisual(byte[] packet)
         {
             if (!IsClient) return;
+            // Only a host snapshot may contain records for multiple slots. Deltas
+            // must instead match their own slot, including slot zero for host deltas.
+            bool snapshot = packet[7] == CompatPersistentVisualWire.KindSnapshot;
+            if ((snapshot && packet[5] != 0) || !AcceptCompatVisualOrigin(snapshot ? 0 : packet[5], null)) return;
             CompatPersistentVisualController ctrl = EnsureCompatPersistentVisualController();
             ctrl.ApplyFromHost(packet, mySlot, ProtocolRevision);
         }

@@ -48,6 +48,61 @@ namespace EtgMultiplayer
 
         private readonly BlackHoleTerminals[] blackHoleTerminals = new BlackHoleTerminals[MaxPeers + 1];
 
+        // The host may relay End ahead of the roster or the replacement identity.
+        // Keep only value data, not the borrowed packet. Slot teardown can precede
+        // installing the new binding, so it must not discard those future Ends.
+        private struct PendingBlackHoleEnd
+        {
+            internal System.Guid Wire;
+            internal uint Epoch, Binding, Instance, Sequence;
+            internal int Floor;
+            internal byte Slot;
+        }
+
+        private const int PendingBlackHoleLimit = 64;
+        private readonly List<PendingBlackHoleEnd> pendingBlackHoleEnds =
+            new List<PendingBlackHoleEnd>(PendingBlackHoleLimit);
+
+        private void DeferBlackHoleEnd(BlackHolePresentationWire.Frame frame)
+        {
+            for (int i = 0; i < pendingBlackHoleEnds.Count; i++)
+            {
+                PendingBlackHoleEnd prior = pendingBlackHoleEnds[i];
+                if (prior.Slot != frame.Slot || prior.Binding != currentEnvelopeBinding
+                    || prior.Instance != frame.Instance || prior.Floor != myFloor
+                    || prior.Epoch != sessionEpoch || prior.Wire != wireSessionId) continue;
+                if (unchecked((int)(frame.Sequence - prior.Sequence)) <= 0) return;
+                pendingBlackHoleEnds.RemoveAt(i);
+                break;
+            }
+            if (pendingBlackHoleEnds.Count == PendingBlackHoleLimit) pendingBlackHoleEnds.RemoveAt(0);
+            pendingBlackHoleEnds.Add(new PendingBlackHoleEnd { Wire = wireSessionId, Epoch = sessionEpoch,
+                Floor = myFloor, Slot = frame.Slot, Binding = currentEnvelopeBinding,
+                Instance = frame.Instance, Sequence = frame.Sequence });
+        }
+
+        private void MergeBlackHoleEnds()
+        {
+            for (int i = pendingBlackHoleEnds.Count - 1; i >= 0; i--)
+            {
+                PendingBlackHoleEnd end = pendingBlackHoleEnds[i];
+                if (end.Wire != wireSessionId || end.Epoch != sessionEpoch || end.Floor != myFloor
+                    || end.Slot == mySlot) { pendingBlackHoleEnds.RemoveAt(i); continue; }
+                Peer owner = PlayerShotPeer(end.Slot);
+                // Bindings increase monotonically within a wire session.
+                if (owner == null || owner.originBinding < end.Binding) continue;
+                pendingBlackHoleEnds.RemoveAt(i);
+                if (owner.originBinding != end.Binding) continue;
+                BlackHoleView view;
+                if (blackHoleViews.TryGetValue(PlayerShotKey(end.Slot, end.Instance), out view)
+                    && view.Binding == end.Binding)
+                {
+                    if (unchecked((int)(end.Sequence - view.Sequence)) > 0) RetireBlackHole(view, true);
+                }
+                else blackHoleTerminals[end.Slot].Close(end.Binding, end.Instance);
+            }
+        }
+
         private sealed class BlackHoleView
         {
             internal uint Binding, Sequence;
@@ -163,9 +218,15 @@ namespace EtgMultiplayer
         {
             BlackHolePresentationWire.Frame frame = BlackHolePresentationWire.ReadValidated(packet);
             if (frame.PlanetReport) return ReceiveBlackHolePlanetReport(frame);
+            if (frame.Slot == (IsClient ? mySlot : 0) || currentEnvelopeBinding == 0) return false;
             Peer owner = PlayerShotPeer(frame.Slot);
-            if (frame.Slot == (IsClient ? mySlot : 0) || owner == null
-                || currentEnvelopeBinding == 0 || owner.originBinding != currentEnvelopeBinding) return false;
+            if (owner == null || owner.originBinding != currentEnvelopeBinding)
+            {
+                if (IsClient && frame.Ended && (owner == null || owner.originBinding < currentEnvelopeBinding))
+                    DeferBlackHoleEnd(frame);
+                return false;
+            }
+            if (IsClient && pendingBlackHoleEnds.Count != 0) MergeBlackHoleEnds();
             // The envelope already matched this floor. End can precede FloorReady or the owner's pose.
             if (!frame.Ended && !BlackHoleOwnerOnFloor(owner)) return false;
             ulong key = PlayerShotKey(frame.Slot, frame.Instance);
@@ -231,6 +292,7 @@ namespace EtgMultiplayer
                 ClearBlackHolePresentation(!sessionStarted);
                 return;
             }
+            if (IsClient && pendingBlackHoleEnds.Count != 0) MergeBlackHoleEnds();
             blackHoleRetiredSources.Clear();
             foreach (var pair in blackHoleSources)
                 if (pair.Key == null || !pair.Key.enabled || !pair.Key.gameObject.activeInHierarchy)
@@ -255,7 +317,11 @@ namespace EtgMultiplayer
 
         private void ClearBlackHolePresentation(bool reset = true)
         {
-            if (reset) System.Array.Clear(blackHoleTerminals, 0, blackHoleTerminals.Length);
+            if (reset)
+            {
+                System.Array.Clear(blackHoleTerminals, 0, blackHoleTerminals.Length);
+                pendingBlackHoleEnds.Clear();
+            }
             foreach (BlackHoleView view in blackHoleActive)
             {
                 if (!reset) blackHoleTerminals[view.Frame.Slot].Close(view.Binding, view.Frame.Instance);
