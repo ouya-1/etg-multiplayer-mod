@@ -3539,38 +3539,33 @@ namespace EtgMultiplayer
             if (!TryPeerBySlot(slot, out owner)) yield break;
             Guid incarnation = owner.incarnationId;
             int generation = activeItemAnswerGeneration;
-            float deadline = Time.unscaledTime + 6f;
+            // The answer is recorded just after the effect starts. Its pending bit pins it
+            // until both independent proofs arrive, even during a pause or lost receipt.
+            yield return null;
             bool arrived = false;
-            bool completed = false;
-            while (Time.unscaledTime < deadline && generation == activeItemAnswerGeneration
-                && TryPeerBySlot(slot, out owner) && owner.incarnationId == incarnation)
+            while (true)
             {
                 Dictionary<uint, ActiveItemAnswer> answers;
                 ActiveItemAnswer answer;
-                Vector2 at;
-                if (!arrived && TryCoopPosition(slot, out at) && at != Vector2.zero)
+                if (generation != activeItemAnswerGeneration
+                    || !activeItemAnswers.TryGetValue(incarnation, out answers)
+                    || !answers.TryGetValue(ordinal, out answer) || !answer.escapeWorldPending)
+                    yield break;
+                if (TryPeerBySlot(slot, out owner))
                 {
-                    RoomHandler now = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(at.ToIntVector2());
-                    if (now == to)
+                    if (owner.incarnationId != incarnation) yield break;
+                    Vector2 at;
+                    if (!arrived && TryCoopPosition(slot, out at) && at != Vector2.zero)
+                        arrived = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(at.ToIntVector2()) == to;
+                    if (arrived && answer.ownerAcked)
                     {
-                        arrived = true;
-                        float ackDeadline = Time.unscaledTime + 3f;
-                        if (ackDeadline > deadline) deadline = ackDeadline;
+                        // Claim once before any callback can re-enter.
+                        answer.escapeWorldPending = false;
+                        break;
                     }
-                }
-                if (arrived && activeItemAnswers.TryGetValue(incarnation, out answers)
-                    && answers.TryGetValue(ordinal, out answer) && answer.ownerAcked)
-                {
-                    completed = true;
-                    break;
                 }
                 yield return null;
             }
-            Dictionary<uint, ActiveItemAnswer> completedAnswers;
-            ActiveItemAnswer completedAnswer;
-            if (generation == activeItemAnswerGeneration && activeItemAnswers.TryGetValue(incarnation, out completedAnswers)
-                && completedAnswers.TryGetValue(ordinal, out completedAnswer)) completedAnswer.escapeWorldPending = false;
-            if (!completed) yield break;
             if (onArrived != null) onArrived();
             bool reset = from != null
                 && (from.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear) || !from.EverHadEnemies);
@@ -4496,7 +4491,7 @@ namespace EtgMultiplayer
             // Confirm only now: the result has been dealt with locally - applied, or legitimately nothing
             // to do because its world half arrives through replication.  A result this process could not
             // apply is never confirmed, and the authority's own per-frame re-send brings it back.
-            if (ackPending && ackFrom != null && HasManualPeer)
+            if (ackPending && ackFrom != null)
             {
                 if (ackOwnerSlot == mySlot && profile == ActiveProfileEscape
                     && (packet[27] & TeleporterDestinationMask) == TeleporterRoom)

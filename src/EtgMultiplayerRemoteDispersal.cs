@@ -281,7 +281,7 @@ namespace EtgMultiplayer
                             CompatBeamMeshFrame gFrame = genericFrameScratch[idx - stdCount];
                             if (gFrame == null || gFrame.Vertices == null || gFrame.VertexCount < 4) continue;
                             if ((gFrame.Header.Flags & CompatBeamMeshWire.FlagVisible) == 0) continue;
-                            Projectile prefab = plugin.ResolveGenericBeamProjectileForDispersal(gFrame.Header.WireGunId, gFrame.Header.SpriteId);
+                            Projectile prefab = plugin.ResolveGenericBeamProjectileForDispersal(gFrame);
                             GameObject particlePrefab;
                             float density, minCoh, maxCoh;
                             bool onlyOnDestruction;
@@ -333,7 +333,7 @@ namespace EtgMultiplayer
             public void TryEmitGenericDestructionBurst(EtgMultiplayerPlugin plugin, CompatBeamMeshFrame gFrame, float ageSeconds)
             {
                 if (plugin == null || dispersalFailed || gFrame == null || ageSeconds < 0f || ageSeconds > 0.35f || !plugin.CanCreateEnemyDummies()) return;
-                Projectile prefab = plugin.ResolveGenericBeamProjectileForDispersal(gFrame.Header.WireGunId, gFrame.Header.SpriteId);
+                Projectile prefab = plugin.ResolveGenericBeamProjectileForDispersal(gFrame);
                 GameObject particlePrefab;
                 float density, minCoh, maxCoh;
                 bool onlyOnDestruction;

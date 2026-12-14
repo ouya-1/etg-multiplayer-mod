@@ -216,6 +216,7 @@ namespace EtgMultiplayer
         private struct GenericBeamAtlasEntry
         {
             public bool Resolved;
+            public float MissMinU, MissMaxU, MissMinV, MissMaxV;
             public tk2dSpriteCollectionData Collection;
             public Material SourceMaterial;
             public Projectile SourcePrefab;
@@ -1689,8 +1690,9 @@ namespace EtgMultiplayer
         private static bool SpriteDefMatchesFrameUv(tk2dSpriteDefinition def, CompatBeamMeshFrame frame)
         {
             if (def == null || def.material == null) return false;
-            if (frame == null || frame.Vertices == null || frame.VertexCount < 4) return true;
-            if (def.uvs == null || def.uvs.Length == 0) return true;
+            if (frame == null || frame.Vertices == null || frame.VertexCount < 4
+                || frame.VertexCount > frame.Vertices.Length) return false;
+            if (def.uvs == null || def.uvs.Length == 0) return false;
             float minU = def.uvs[0].x, maxU = minU;
             float minV = def.uvs[0].y, maxV = minV;
             for (int i = 1; i < def.uvs.Length; i++)
@@ -1784,12 +1786,49 @@ namespace EtgMultiplayer
             }
         }
 
+        // Negative hits are valid only for the UV bounds we actually searched.
+        // Keep value fields, not a borrowed frame or its pooled vertex buffer.
+        private static bool BeamAtlasMissMatches(ref GenericBeamAtlasEntry entry, CompatBeamMeshFrame frame)
+        {
+            int start = (frame.VertexCount / 8) * 4;
+            CompatBeamVertex first = frame.Vertices[start];
+            float minU = first.U, maxU = first.U, minV = first.V, maxV = first.V;
+            for (int i = 1; i < 4; ++i)
+            {
+                CompatBeamVertex v = frame.Vertices[start + i];
+                if (v.U < minU) minU = v.U;
+                if (v.U > maxU) maxU = v.U;
+                if (v.V < minV) minV = v.V;
+                if (v.V > maxV) maxV = v.V;
+            }
+            bool matches = entry.MissMinU == minU && entry.MissMaxU == maxU
+                && entry.MissMinV == minV && entry.MissMaxV == maxV;
+            entry.MissMinU = minU;
+            entry.MissMaxU = maxU;
+            entry.MissMinV = minV;
+            entry.MissMaxV = maxV;
+            return matches;
+        }
+
         private GenericBeamAtlasEntry ResolveGenericBeamAtlas(ushort wireGunId, ushort spriteId, CompatBeamMeshFrame frame)
         {
+            if (frame == null || frame.Vertices == null || frame.VertexCount < 4
+                || frame.VertexCount > frame.Vertices.Length) return default(GenericBeamAtlasEntry);
             ulong cacheKey = ((ulong)wireGunId << 16) | spriteId;
             GenericBeamAtlasEntry entry;
             if (genericBeamAtlasCache.TryGetValue(cacheKey, out entry))
-                return entry;
+            {
+                if (ReferenceEquals(entry.Collection, null))
+                {
+                    if (BeamAtlasMissMatches(ref entry, frame)) return entry;
+                }
+                else if (entry.Collection != null && entry.SourceMaterial != null && entry.SourcePrefab != null)
+                {
+                    tk2dSpriteDefinition[] defs = entry.Collection.spriteDefinitions;
+                    if (defs != null && spriteId < defs.Length && SpriteDefMatchesFrameUv(defs[spriteId], frame)
+                        && defs[spriteId].material == entry.SourceMaterial) return entry;
+                }
+            }
 
             int localGunId = pickupWireMap != null ? pickupWireMap.FromWirePickupId(wireGunId) : -1;
             Gun gun = localGunId >= 0 ? PickupObjectDatabase.GetById(localGunId) as Gun : null;
@@ -1863,17 +1902,19 @@ namespace EtgMultiplayer
                 }
             }
 
-            // L4: White 4x4 fallback (cached so we never rescan)
+            // L4: White 4x4 fallback for this sample only.
             entry = default(GenericBeamAtlasEntry);
             entry.Resolved = true;
+            BeamAtlasMissMatches(ref entry, frame);
             if (genericBeamAtlasCache.Count < 256)
                 genericBeamAtlasCache[cacheKey] = entry;
             return entry;
         }
 
-        private Projectile ResolveGenericBeamProjectileForDispersal(ushort wireGunId, ushort spriteId)
+        private Projectile ResolveGenericBeamProjectileForDispersal(CompatBeamMeshFrame frame)
         {
-            GenericBeamAtlasEntry entry = ResolveGenericBeamAtlas(wireGunId, spriteId, null);
+            if (frame == null) return null;
+            GenericBeamAtlasEntry entry = ResolveGenericBeamAtlas(frame.Header.WireGunId, frame.Header.SpriteId, frame);
             return entry.SourcePrefab;
         }
 
