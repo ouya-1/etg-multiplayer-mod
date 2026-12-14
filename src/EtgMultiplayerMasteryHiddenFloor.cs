@@ -786,12 +786,6 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyGungeonEggTrapPrefix"));
             }
-            MethodInfo bossFlagPacketValid = AccessTools.Method(hooks, "BossFlagProgressPacketValid",
-                new Type[] { typeof(byte[]) });
-            if (bossFlagPacketValid != null)
-            {
-                harmony.Patch(bossFlagPacketValid, postfix: new HarmonyMethod(hooks, "BossFlagProgressPacketValidPostfix"));
-            }
             MethodInfo chestOnDamaged = AccessTools.Method(typeof(Chest), "OnDamaged", new Type[] { typeof(float) });
             if (chestOnDamaged != null)
             {
@@ -4821,16 +4815,9 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private static void BossFlagProgressPacketValidPostfix(byte[] data, ref bool __result)
+        static partial void IncludeMasteryAchievement(int payload, ref bool allowed)
         {
-            if (__result || data == null || data.Length != 20) return;
-            if (data[4] != MsgBossFlagProgress || data[5] != 1 || data[6] != 0 || data[7] != ProtocolRevision) return;
-            if (BitConverter.ToUInt32(data, 8) == 0u || BitConverter.ToUInt32(data, 12) == 0u) return;
-            if (MasteryHiddenFloorRules.IsAdditionalSharedBossAchievement(
-                BitConverter.ToInt32(data, 16), (int)Achievement.PREFIRE_ON_MIMIC))
-            {
-                __result = true;
-            }
+            allowed |= MasteryHiddenFloorRules.IsAdditionalSharedBossAchievement(payload, (int)Achievement.PREFIRE_ON_MIMIC);
         }
 
         private static void HostChestMimicPrefirePrefix(Chest __instance, out bool __state)

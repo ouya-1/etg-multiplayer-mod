@@ -751,6 +751,10 @@ namespace EtgMultiplayer
         // Two main-thread slots: synchronous pose dispatch and wire fan-out can overlap.
         private readonly PoseBufferSlot poseReceiveBuffer = new PoseBufferSlot(PlayerStatePacketSize);
         private readonly PoseBufferSlot poseSendBuffer = new PoseBufferSlot(WorldEnvelopeSize + PlayerStatePacketSize);
+        // E9 callbacks can synchronously dispatch another packet before the original ACK is built.
+        private readonly PoseBufferSlot bossProgressReceive = new PoseBufferSlot(20);
+        private readonly PoseBufferSlot bossCharacterReceive = new PoseBufferSlot(CharacterRelaySize);
+        private readonly PoseBufferSlot bossAckReceive = new PoseBufferSlot(12);
 
         // The scope is decided by the payload, never by the caller: a run-scoped
         // message cannot ride a floor envelope and vice versa.
@@ -1047,6 +1051,20 @@ namespace EtgMultiplayer
                 {
                     inner = BorrowEnvelopeInnerBuffer(envelope.InnerLength);
                     Buffer.BlockCopy(packet, innerOffset, inner, 0, inner.Length);
+                }
+                else if (innerType == MsgBossFlagProgress || innerType == MsgBossFlagProgressAck)
+                {
+                    PoseBufferSlot slot = innerType == MsgBossFlagProgressAck ? bossAckReceive
+                        : envelope.InnerLength == CharacterRelaySize ? bossCharacterReceive : bossProgressReceive;
+                    inner = slot.Rent(envelope.InnerLength);
+                    try
+                    {
+                        Buffer.BlockCopy(packet, innerOffset, inner, 0, inner.Length);
+                        if (IsClient) DispatchClientWorldPacket(inner, source);
+                        else HandleClientWorldPacket(inner, source);
+                    }
+                    finally { slot.Return(inner); }
+                    return;
                 }
                 else inner = CopyPacket(packet, innerOffset, envelope.InnerLength);
             }
