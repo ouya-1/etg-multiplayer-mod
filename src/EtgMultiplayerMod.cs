@@ -1888,6 +1888,10 @@ namespace EtgMultiplayer
                 // P5-26：Jammed 判定（主机用四人 Curse 均值掷一次 + 广播；客户端只重放）。
                 try { InstallJammedHooks(h); }
                 catch (Exception e) { LogBoth("Jammed hooks failed: " + e); }
+                try { RegisterDifficultyScalingPatches(h); }
+                catch (Exception e) { LogBoth("Difficulty scaling hooks failed: " + e); }
+                try { RegisterDifficultyRewardsPatches(h); }
+                catch (Exception e) { LogBoth("Difficulty rewards hooks failed: " + e); }
                 // P5-5：Lord of the Jammed（唯一触发点 `Dungeon.SpawnCurseReaper`；主机按四人均值裁决，
                 // 每端各有一只本地原生实体，客户端只按主机裁决生/灭）。
                 try { InstallLordOfTheJammedHooks(h); }

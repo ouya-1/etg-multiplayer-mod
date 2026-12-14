@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.InteropServices;
 using Dungeonator;
+using EtgMultiplayerMod;
 using HarmonyLib;
 using UnityEngine;
 
@@ -20,7 +21,10 @@ namespace EtgMultiplayer
         // from the authority's own state instead of inferring it.  The old 36-byte record had no
         // room for any of it; protocol 42 -> 43.
         private const int CoopLifeRecordSize = 60;
-        private const float RescueDuration = 3f;
+        private float RescueDuration
+        {
+            get { return DifficultyRewardsPolicy.GetRescueDurationSeconds(GetActiveFloorPlayerCount(), GetActiveFloorDifficultyRules()); }
+        }
         private const float RescueRadius = 2.5f;
         private const float RescuePulseTimeout = 0.5f;
         // The owner's own end runs the last leg of the machine locally: the commit is the gameplay
@@ -1001,7 +1005,7 @@ namespace EtgMultiplayer
             if (changed) coopLifeSendTimer = 0f;
         }
 
-        private void RestoreCoopPlayer(bool heal)
+        private void RestoreCoopPlayer(bool heal, bool fieldRescue = false)
         {
             ClearBossRevival();
             ClearChestRevival();
@@ -1025,7 +1029,7 @@ namespace EtgMultiplayer
                 // A replacement PrimaryPlayer must not inherit another object's snapshot.
                 bool ownsSnapshot = player.GetInstanceID() == coopProtectedPlayerId;
                 RestoreCoopPlayerNative(player, heal, ownsSnapshot, coopSavedPreventDamage,
-                    coopSavedCollisions, coopSavedColor, null);
+                    coopSavedCollisions, coopSavedColor, null, fieldRescue);
             }
             if (player == null) return;   // 没有任何可恢复的对象 ⇒ 保持"仍倒地"，让上层重试而不是假装成功
             coopProtectedPlayer = null;
@@ -1038,7 +1042,7 @@ namespace EtgMultiplayer
         }
 
         private void RestoreCoopPlayerNative(PlayerController player, bool heal, bool ownsSnapshot,
-            bool savedPreventDamage, bool savedCollisions, Color savedColor, Action validate)
+            bool savedPreventDamage, bool savedCollisions, Color savedColor, Action validate, bool fieldRescue = false)
         {
             bool wasRevivingOrGhost = player.IsGhost || player.IsCurrentlyCoopReviving || heal;
             ClearGhostShots(IsClient ? mySlot : 0);
@@ -1081,8 +1085,16 @@ namespace EtgMultiplayer
             if (heal)
             {
                 HealthHaver health = player.healthHaver;
-                if (player.ForceZeroHealthState || health.GetMaxHealth() <= 0f)
-                    health.Armor = Mathf.Max(2f, health.Armor);
+                bool armorOnly = player.ForceZeroHealthState || health.GetMaxHealth() <= 0f;
+                if (fieldRescue)
+                {
+                    float targetHealth, targetArmor;
+                    DifficultyRewardsPolicy.GetRescueRecoveryVitals(GetActiveFloorDifficultyRules(),
+                        armorOnly || player.characterIdentity == PlayableCharacters.Robot, out targetHealth, out targetArmor);
+                    if (targetHealth > 0f) health.ForceSetCurrentHealth(Mathf.Min(targetHealth, health.GetMaxHealth()));
+                    health.Armor = targetArmor;
+                }
+                else if (armorOnly) health.Armor = Mathf.Max(2f, health.Armor);
                 else health.ForceSetCurrentHealth(Mathf.Min(1f, health.GetMaxHealth()));
                 ValidateCoopNative(validate);
                 health.IsVulnerable = true;
@@ -1286,7 +1298,7 @@ namespace EtgMultiplayer
                 player.InExitCell = false;
                 player.CurrentExitCell = null;
             }
-            RestoreCoopPlayer(true);
+            RestoreCoopPlayer(true, life.revival == CoopRevivalKind.Ordinary && life.reason != LifeReasonFloorLoad);
             if (localDowned)
             {
                 // Keep the local downed state until native restoration succeeds; a newer
@@ -1973,6 +1985,7 @@ namespace EtgMultiplayer
 
         private void ResetCoopSession()
         {
+            ResetBossMetaRewardDedup();
             CancelLocalClone();
             ResetSequentialPastQueue();
             coopSignals.Clear();

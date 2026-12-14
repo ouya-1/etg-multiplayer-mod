@@ -1378,49 +1378,11 @@ namespace EtgMultiplayer
         // 权威端：给原生 `HealthHaver.FlashOnHit` 装一个只计数的 prefix（返回 true，原方法照跑）。
         // 装不上不是静默的：日志里记一行——没有它，客户端就只能靠采样去猜闪光。
 
-        // P4-3（裁定 D26 / 依据 D4b）：**4P 会话**的 ①敌人血量 ×1.5、②Boss 的 3 秒滑动 DPS 上限 ×2.0。
-        // 原生只在 `GameType.COOP_2_PLAYER` 下生效：血量 = `COOP_ENEMY_HEALTH_MULTIPLIER`(1.25)，
-        // DPS 上限 = `bossDpsCap × (1.25+2)/2 = ×1.625`（`decompiled/HealthHaver.cs:428-441`）。
-        // 四人拓扑下 game type 不是 COOP_2_PLAYER ⇒ 两个倍率都会退回 1 ⇒ 敌人偏脆、Boss 被四把枪瞬间灌死。
-        private bool FourPlayerTopology()
-        {
-            if (!sessionStarted) return false;
-            int participants = (IsClient ? remotePlayers.Count : CountAssigned()) + 1;
-            return participants >= 4;
-        }
-
-        private static void EnemyHealthFourPlayerPostfix(ref float __result)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.FourPlayerTopology()) return;
-            __result *= 1.5f;
-        }
-
-        private static void BossDpsCapFourPlayerPostfix(HealthHaver __instance)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.FourPlayerTopology() || __instance == null) return;
-            if (!__instance.IsBoss || __instance.IsSubboss) return;      // 与原版同一条件
-            GameManager gm = GameManager.Instance;
-            GameLevelDefinition level = gm != null ? gm.GetLastLoadedLevelDefinition() : null;
-            if (level == null || level.bossDpsCap <= 0f) return;         // 无上限关卡（含 Boss Rush）保持无上限
-            FieldInfo dpsField = AccessTools.Field(typeof(HealthHaver), "m_bossDpsCap");
-            if (dpsField != null) dpsField.SetValue(__instance, level.bossDpsCap * 2f);
-        }
-
+        // Enemy health and boss DPS are registered separately in RegisterDifficultyScalingPatches.
         private void InstallEnemyStatusHooks(HarmonyLib.Harmony harmony)
         {
             harmony.Patch(AccessTools.Method(typeof(BehaviorSpeculator), "Stun", new[] { typeof(float), typeof(bool) }),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EnemyStunPrefix"));
-            // P4-3（D26）：4P 的两个倍率（血量 ×1.5、Boss DPS 上限 ×2.0）。
-            MethodInfo healthModifier = AccessTools.PropertyGetter(typeof(AIActor), "BaseLevelHealthModifier");
-            if (healthModifier != null)
-                harmony.Patch(healthModifier, postfix: new HarmonyLib.HarmonyMethod(
-                    AccessTools.Method(typeof(EtgMultiplayerPlugin), "EnemyHealthFourPlayerPostfix")));
-            MethodInfo healthHaverStart = AccessTools.Method(typeof(HealthHaver), "Start");
-            if (healthHaverStart != null)
-                harmony.Patch(healthHaverStart, postfix: new HarmonyLib.HarmonyMethod(
-                    AccessTools.Method(typeof(EtgMultiplayerPlugin), "BossDpsCapFourPlayerPostfix")));
 
             System.Reflection.MethodInfo flash = HarmonyLib.AccessTools.Method(typeof(HealthHaver),
                 "FlashOnHit", new Type[] { typeof(DamageCategory), typeof(PixelCollider) });
