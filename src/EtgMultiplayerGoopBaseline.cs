@@ -61,13 +61,13 @@ namespace EtgMultiplayer
             return unchecked(beginTick - age);
         }
 
-        private float GoopBaselineElapsed()
+        private float GoopBaselineElapsed(float scaledNow)
         {
             // Host pin -> send and local receipt -> write are disjoint. Only
             // an aligned clock can measure any extra delay in between. Preserve
             // a better estimate across batches, never add the same delay twice.
             float measured = GoopTickClock.Elapsed(clientGoopBaselineBeginTick, clientGoopBaselineSnapshotTick)
-                + Math.Max(0f, BraveTime.ScaledTimeSinceStartup - clientGoopBaselineSampleAt);
+                + Math.Max(0f, scaledNow - clientGoopBaselineSampleAt);
             clientGoopBaselineExtraAge = Math.Max(clientGoopBaselineExtraAge,
                 goopClock.AgeSince(clientGoopBaselineSnapshotTick) - measured);
             return measured + clientGoopBaselineExtraAge;
@@ -3367,8 +3367,8 @@ namespace EtgMultiplayer
                 goopBaselineTickDrainCells += batch.Count;
                 if (written != 0)
                 {
-                    float writeAt = Time.realtimeSinceStartup;
-                    if (goopBaselineClaimFirstWriteAt == 0f) goopBaselineClaimFirstWriteAt = writeAt;
+                    float writeAt = BraveTime.ScaledTimeSinceStartup;
+                    if (clientGoopBaselineInstallWritten == written) goopBaselineClaimFirstWriteAt = writeAt;
                     goopBaselineClaimLastWriteAt = writeAt;
                 }
                 var verifyMap = GoopNativeCells(manager);
@@ -3537,7 +3537,8 @@ namespace EtgMultiplayer
                     continue;
                 }
                 Dictionary<IntVector2, float> coverClaim = goopBaselineClaim[coverManager];
-                float now = Time.realtimeSinceStartup;
+                // Native lifetime and the write receipt both stop during a pause.
+                float now = BraveTime.ScaledTimeSinceStartup;
                 while (goopBaselineCoverCellIndex < goopBaselineCoverCells.Count
                     && reads < GoopBaselineCoverageReadsPerStep)
                 {

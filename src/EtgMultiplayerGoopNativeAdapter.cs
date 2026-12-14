@@ -325,7 +325,7 @@ namespace EtgMultiplayer
             bool originallyLit = record.isOnFire;
             if (authoritative && clientGoopBaselineId != 0u)
             {
-                if (elapsed < 0f) elapsed = GoopBaselineElapsed();
+                if (elapsed < 0f) elapsed = GoopBaselineElapsed(BraveTime.ScaledTimeSinceStartup);
                 float fadePeriod = SanitizeGoopFadePeriod(def);
                 record.remainingLifespan = GoopAgeCountdown(originalLife, elapsed,
                     record.isFrozen, record.remainingFreezeTimer, fadePeriod,
@@ -533,9 +533,9 @@ namespace EtgMultiplayer
                         goopNativeBlockExtras++;
                     }
                 }
-                // The native write and its receipt must use one age measurement.
-                float elapsed = claim == null ? -1f : GoopBaselineElapsed();
-                float writeAt = Time.realtimeSinceStartup;
+                // Use one scaled sample for both the native age and the claim deadline.
+                float writeAt = claim == null ? 0f : BraveTime.ScaledTimeSinceStartup;
+                float elapsed = claim == null ? -1f : GoopBaselineElapsed(writeAt);
                 float fade = claim == null ? 0f : SanitizeGoopFadePeriod(manager.goopDefinition);
                 foreach (KeyValuePair<IntVector2, GoopNativeCell> pair in wanted)
                 {
