@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
@@ -33,6 +34,7 @@ namespace EtgMultiplayer
             public KickableObject item;
             public MinorBreakable minor;
             public Dungeon dungeon;
+            public RoomHandler placementRoom;
             public int id;
             public string breakAnimName;
             public bool destroyOnBreak, makeParallelOnBreak, explodesOnBreak;
@@ -49,6 +51,7 @@ namespace EtgMultiplayer
         }
 
         private const int KickableCapacity = 256;
+        private static readonly FieldInfo kickableRoomField = AccessTools.Field(typeof(KickableObject), "m_room");
         private static readonly Dictionary<int, KickableBinding> kickableBindings = new Dictionary<int, KickableBinding>();
         private static readonly List<int> kickablePrune = new List<int>();
         private readonly Dictionary<int, KickableSnapshot> kickableSnapshots = new Dictionary<int, KickableSnapshot>();
@@ -147,11 +150,14 @@ namespace EtgMultiplayer
             foreach (int key in kickablePrune) kickableBindings.Remove(key);
             int instance = minor.GetInstanceID();
             if (kickableBindings.ContainsKey(instance) || kickableBindings.Count >= KickableCapacity) return;
-            // Capture the authored identity before native Kick detaches/moves the object.
+            // Capture the authored identity and room before native Kick detaches/moves the object.
+            Vector3 initialPosition = __instance.transform.position;
             kickableBindings.Add(instance, new KickableBinding {
                 item = __instance, minor = minor, dungeon = gm.Dungeon,
+                placementRoom = (kickableRoomField == null ? null : kickableRoomField.GetValue(__instance) as RoomHandler)
+                    ?? initialPosition.GetAbsoluteRoom(),
                 id = ComputeEnvironmentId(EnvironmentMinor, minor),
-                initialPosition = __instance.transform.position,
+                initialPosition = initialPosition,
                 breakAnimName = minor.breakAnimName, destroyOnBreak = minor.destroyOnBreak,
                 makeParallelOnBreak = minor.makeParallelOnBreak, explodesOnBreak = minor.explodesOnBreak
             });
@@ -411,6 +417,15 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private static void DeregisterRollingKickable(KickableBinding binding)
+        {
+            // Rolling snapshots recur, and a stopped barrel can be added back to the unassigned list.
+            // Check actual room membership, not the replayed position or the last rolling flag.
+            RoomHandler room = binding.placementRoom;
+            if (room != null && room.IsRegistered(binding.item)) room.DeregisterInteractable(binding.item);
+            RoomHandler.unassignedInteractableObjects.Remove(binding.item);
+        }
+
         private void ReplayKickable(KickableSnapshot snapshot, KickableBinding binding)
         {
             KickableEvent value = snapshot.value;
@@ -434,7 +449,7 @@ namespace EtgMultiplayer
             {
                 if (binding.item.spriteAnimator != null) binding.item.spriteAnimator.Stop();
                 binding.item.sprite.SetSprite(value.Sprite);
-                if ((value.Flags & KickableWire.Rolling) != 0) binding.item.ForceDeregister();
+                if ((value.Flags & KickableWire.Rolling) != 0) DeregisterRollingKickable(binding);
                 else
                 {
                     RoomHandler room = binding.item.transform.position.GetAbsoluteRoom();
