@@ -1,0 +1,193 @@
+$ErrorActionPreference='Stop'
+$repo=Split-Path $PSScriptRoot -Parent
+$mod=Get-Content (Join-Path $repo 'src/EtgMultiplayerMod.cs') -Raw
+$method=[regex]::Match($mod,'(?ms)^        private void ApplyEnemyBodyFrame\(.*?^        }').Value
+$limits=[regex]::Matches($mod,'private const (?:int|float) ReplicaFrame\w+ = [^;]+;').Value -join "`n"
+if (!$method -or !$limits) { throw 'Missing production method or thresholds' }
+$code=@'
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using W = tk2dSpriteAnimationClip.WrapMode;
+using EtgMultiplayer;
+namespace UnityEngine {
+ public static class Mathf {
+    public static float Min(float a,float b){return Math.Min(a,b);}
+    public static int Clamp(int n,int a,int b){return Math.Max(a,Math.Min(b,n));}
+ }
+ public static class Time {public static float unscaledTime;}
+}
+public class GameManager {public const float INVARIANT_DELTA_TIME=.02f;}
+public class BraveTime {public const float DeltaTime=.01f;}
+public class SpriteOutlineManager {public static bool HasOutline(object s){return false;}}
+public class CompanionAdmission {public static bool ActorIsCompanion(AIActor a){return a.companion;}}
+public class Obj {public bool activeInHierarchy=true;}
+public class AIActor {
+ public Obj gameObject=new Obj();
+ public bool companion,IsBlackPhantom,procedurallyOutlined,IsBoss,HasHealthBar;
+ public AIActor healthHaver,BlackPhantomProperties;
+ public float LocalTimeScaleMultiplier=1;
+ public tk2dBaseSprite sprite=new tk2dBaseSprite();
+ public void SetOutlines(bool b){}
+ public int GetInstanceID(){return 1;}
+ public T GetComponent<T>(){return default(T);}
+ public T GetComponentInChildren<T>(){return default(T);}
+}
+public class tk2dBaseSprite {
+ public Obj gameObject;
+ public int spriteId;
+ public tk2dSpriteCollectionData Collection;
+ public void SetSprite(object c,int i){}
+}
+public class tk2dSpriteCollectionData { public int[] spriteDefinitions=new int[1]; }
+public class tk2dSpriteAnimationFrame {
+ public enum OutlineModifier {None,TurnOn,TurnOff}
+ public OutlineModifier eventOutline;
+ public bool triggerEvent;
+ public int spriteId;
+ public tk2dSpriteCollectionData spriteCollection=new tk2dSpriteCollectionData();
+}
+public class tk2dSpriteAnimationClip {
+ public enum WrapMode {Loop,RandomLoop,LoopSection,LoopFidget,PingPong,Once,Single,RandomFrame}
+ public W wrapMode;
+ public int loopStart;
+ public float fps=10;
+ public tk2dSpriteAnimationFrame[] frames;
+}
+public class tk2dSpriteAnimator {
+ public Obj gameObject;
+ public AIActor aiActor;
+ public bool enabled,Playing,Paused,MuteAudio,playAutomatically=true,alwaysUpdateOffscreen,
+    maximumDeltaOneFrame,ignoreTimeScale,deferNextStartClip;
+ public static bool g_Paused;
+ public Action<tk2dSpriteAnimator,tk2dSpriteAnimationClip> OnPlayAnimationCalled,AnimationCompleted;
+ public Action<tk2dSpriteAnimator,tk2dSpriteAnimationClip,int> AnimationEventTriggered;
+ public tk2dSpriteAnimator Library;
+ public tk2dSpriteAnimationClip CurrentClip;
+ public tk2dSpriteAnimationClip[] clips;
+ public int plays,seeks,resumes,events;
+ public float clipTime,OverrideTimeScale;
+ public int CurrentFrame {get{if(CurrentClip.wrapMode==W.RandomFrame)throw new Exception();return (int)clipTime;}}
+ float fps;
+ public float ClipFps {get{return fps;} set{fps=value>0?value:CurrentClip.fps;}}
+ public void Stop(){Playing=false;}
+ public void Pause(){Paused=true;}
+ public void Resume(){resumes++;Paused=false;}
+ public void Play(tk2dSpriteAnimationClip c,float t,float f,bool silent=false){
+    plays++; if(!silent || !alwaysUpdateOffscreen || !MuteAudio)events++;
+    CurrentClip=c;ClipFps=f;Playing=c.wrapMode!=W.Single && c.wrapMode!=W.RandomFrame;
+ }
+ public void SetFrame(int i,bool fire){seeks++;if(fire)events++;}
+}
+public class EnemyState {
+ public AIActor actor=new AIActor();
+ public tk2dSpriteAnimator animator=new tk2dSpriteAnimator();
+ public EnemyState replica;
+ internal ReplicaRootPlayback rootPlayback;
+ public bool clientTerminal,inactive,bodyFrameRewound,visible;
+ public float lastPacket,rootTimeScale=1,clipFps,replicaFrameNudgeAt;
+ public byte frameIndex,clipIndex;
+ public string guid;
+}
+class Probe {
+ const string MeduziMuzzleGuid="med";
+ bool ApplyMeduziRootFrame(int id,EnemyState s,tk2dSpriteAnimator a,tk2dSpriteAnimationClip c){return true;}
+ void LogBoth(string s){}
+ long replicaAnimatorLookups,replicaAnimatorEnabled,replicaFrameNudges,enemyBodyFrameInvalid;
+ float enemyBodyDiagAt;
+ HashSet<int> enemyBodyDiagReported=new HashSet<int>();
+ __LIMITS__
+ __METHOD__
+ EnemyState s;
+ tk2dSpriteAnimator a;
+ tk2dSpriteAnimationClip c;
+ static void Check(bool b,string why){if(!b)throw new Exception(why);}
+ void Tick(int n=1){while(n-->0)ApplyEnemyBodyFrame(1,s,s.actor.sprite);}
+ void Init(W w=W.Loop,int n=14){
+    s=new EnemyState();s.replica=s;s.actor.healthHaver=s.actor;
+    a=s.animator;a.aiActor=s.actor;a.Library=a;
+    a.gameObject=s.actor.sprite.gameObject=s.actor.gameObject;
+    c=new tk2dSpriteAnimationClip{wrapMode=w,frames=new tk2dSpriteAnimationFrame[n]};
+    for(int i=0;i<n;i++)c.frames[i]=new tk2dSpriteAnimationFrame();
+    a.clips=new[]{c};a.CurrentClip=c;a.ClipFps=0;
+ }
+ static bool Dirty(float f,float p,float t,float u){
+    return EnemySnapWire.ShouldMarkDirty(true,0,0,1,false,false,0,0,0,0,1,0,0,0,0,0,0,0,f,p,t,u,new EnemyGunPose(),new EnemyGunPose());
+ }
+ static void Wire(float f){
+    byte[] b=new byte[26];
+    int end=EnemySnapWire.WriteRecord(b,0,1,0,0,0,0,0,255,0,new EnemyGunPose(),0,f,1);
+    int off=0;ushort id;short x,y;byte flags,cl,fr,sh;float h,r,t;bool beam,v,u;EnemyGunPose gun;
+    Check(EnemySnapWire.TryReadRecord(b,end,ref off,out id,out x,out y,out flags,out cl,out fr,out sh,
+        out h,out gun,out beam,out r,out t,out v,out u)&&v&&r==f&&off==end&&end==(f==0?10:14),"wire");
+    bool freeze=f>0 && f<=.001f;
+    Check(Dirty(f,0,1,1)==freeze && Dirty(0,f,1,1)==freeze,"fps transition");
+ }
+ void Run(){
+    foreach(float f in new[]{0f,.00001f,.0001f,.001f,.00101f})Wire(f);
+    Check(Dirty(.001f,.00101f,1,1)&&Dirty(.00101f,.001f,1,1)
+        &&Dirty(0,0,0,.0001f)&&Dirty(0,0,.0001f,0),"threshold crossings");
+    foreach(W w in Enum.GetValues(typeof(W)))
+    foreach(int n in new[]{1,2,6,12,13,14})
+    for(int state=0;state<4;state++){
+        Init(w,n); Tick();
+        a.Playing=(state&1)!=0; a.Paused=(state&2)!=0;
+        bool loop=n>1 && (int)w<(int)W.Once;
+        int starts=loop&&!a.Playing?2:1;
+        int wakes=a.Paused&&(loop||(n>1&&w==W.Once&&a.Playing))?1:0;
+        Tick(100);s.visible=true;Tick(100);
+        Check(a.plays==starts&&a.seeks==starts&&a.resumes==wakes&&a.events==0,"idempotency "+w);
+        s.rootPlayback.Restore();
+    }
+    Init();s.frameIndex=255;Tick();s.frameIndex=0;s.clipIndex=1;Tick();s.clipIndex=0;
+    s.lastPacket=-99;Tick();s.lastPacket=0;s.clientTerminal=true;Tick();s.clientTerminal=false;
+    a.gameObject.activeInHierarchy=false;Tick();Check(!a.enabled&&a.plays==0,"inactive");
+    a.gameObject.activeInHierarchy=true;Tick();Check(a.plays==1&&a.alwaysUpdateOffscreen,"wake");
+    a.Stop();a.Pause();a.ignoreTimeScale=true;float dt;
+    tk2dSpriteAnimator.g_Paused=true;Tick(100);tk2dSpriteAnimator.g_Paused=false;
+    s.rootTimeScale=0;Tick(100);
+    Check(ReplicaRootPlayback.TryGetDeltaTime(a,out dt)&&dt==0&&a.seeks==2,"time stop");
+    Check(!ReplicaRootPlayback.TryGetDeltaTime(new tk2dSpriteAnimator{aiActor=s.actor},out dt),"sibling");
+    s.rootTimeScale=1;s.clipFps=.00001f;Tick(100);s.clipFps=.001f;Tick(100);
+    Check(ReplicaRootPlayback.TryGetDeltaTime(a,out dt)&&dt==0&&a.plays==1&&a.resumes==0&&a.seeks==2,"hold");
+    s.clipFps=.00101f;Tick(100);
+    Check(a.plays==2&&a.resumes==1&&ReplicaRootPlayback.TryGetDeltaTime(a,out dt)&&dt>0,"thaw");
+    s.clipFps=0;c.fps=.001f;Tick();Check(ReplicaRootPlayback.TryGetDeltaTime(a,out dt)&&dt==0,"authored");
+    c.fps=10;Tick();int seeks=a.seeks;
+    s.frameIndex=7;Time.unscaledTime=.499f;Tick();s.frameIndex=6;Time.unscaledTime=.5f;Tick();
+    Check(a.seeks==seeks,"drift guard");s.frameIndex=7;Tick();Check(a.seeks==seeks+1,"drift nudge");
+    var old=s.rootPlayback;old.Restore();old.Restore();
+    Check(!a.alwaysUpdateOffscreen&&!a.MuteAudio&&a.playAutomatically,"restore");
+    int callbacks=0;a.AnimationCompleted=delegate{callbacks++;};a.AnimationEventTriggered=delegate{callbacks++;};
+    a.OnPlayAnimationCalled=delegate{callbacks++;};s.rootPlayback=null;Tick();old.Restore();
+    Check(ReplicaRootPlayback.TryGetDeltaTime(a,out dt),"rebind");s.rootPlayback.Restore();s.rootPlayback.Restore();
+    a.AnimationCompleted(a,c);a.AnimationEventTriggered(a,c,0);a.OnPlayAnimationCalled(a,c);
+    Check(callbacks==3,"callbacks");
+    Init(W.Once);Tick();a.Stop();a.clipTime=13;Tick(100);Check(a.plays==1&&a.seeks==1,"terminal");
+    s.bodyFrameRewound=true;Tick(100);Check(a.plays==2&&a.seeks==2,"rewound");
+    Init();s.actor.HasHealthBar=true;Tick();s.actor.HasHealthBar=false;s.guid="med";Tick();
+    s.guid=null;s.actor.companion=true;Tick();s.actor.companion=false;s.replica=null;Tick();
+    Check(a.plays==0&&a.seeks==0&&s.rootPlayback==null&&!ReplicaRootPlayback.TryGetDeltaTime(a,out dt),"special");
+    Init();Tick(5000);long start=GC.GetAllocatedBytesForCurrentThread();
+    Tick(100000);long bytes=GC.GetAllocatedBytesForCurrentThread()-start;
+    Console.WriteLine("Healthy 100000 ticks: {0} B",bytes);Check(bytes==0,"alloc");
+    Console.WriteLine("PASS replica root recovery");
+ }
+ static void Main(){new Probe().Run();}
+}
+'@
+$dir=Join-Path $repo ('build/root-test-'+[guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($dir)
+try {
+    $cs=Join-Path $dir 'Probe.cs'
+    $exe=Join-Path $dir 'Probe.exe'
+    [IO.File]::WriteAllText($cs,$code.Replace('__LIMITS__',$limits).Replace('__METHOD__',$method))
+    $files='ReplicaRootPlayback','EnemyChildPlayback','EnemySnapWire','EnemyGunPoseWire','ProjectileWire' |
+        ForEach-Object {Join-Path $repo "src/EtgMultiplayer$_.cs"}
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /warn:4 /warnaserror+ /optimize+ "/out:$exe" $cs @files
+    if($LASTEXITCODE){throw 'Compilation failed'}
+    & $exe
+    if($LASTEXITCODE){throw 'Recovery failed'}
+} finally {
+    Remove-Item -LiteralPath $dir -Recurse -Force
+}
