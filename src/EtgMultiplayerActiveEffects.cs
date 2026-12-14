@@ -374,6 +374,12 @@ namespace EtgMultiplayer
         private float damageCreditSentTotal;
         private float damageCreditNextSendAt;
         private uint damageCreditSequence, damageCreditAppliedSequence;
+        // These cuts follow ClearActiveItemState's world, never a transient peer binding.
+        private int damageCreditJoinWorld = -1, damageCreditPendingWorld = -1;
+        private readonly float[] damageCreditJoinTotals = new float[MaxPeers + 1];
+        private readonly byte[] damageCreditSend = new byte[ActiveItemUseDatagramSize];
+        private readonly byte[] damageCreditPending = new byte[ActiveItemUseDatagramSize];
+        private bool applyingDamageCredit;
         private long damageCreditLogged;
         // The counter names below keep their R9.13 spelling: the fixtures read them by name, and the
         // quantities they name (messages sent, events credited, the last update's amount, its record)
@@ -636,20 +642,18 @@ namespace EtgMultiplayer
             PendingActiveUseBatch.armed.Clear();
             activeItemRetryCursor = 0;
             activeItemFairyGrants = 0;
-            activeItemAckPackets.Clear();
-            activeItemAckOrder.Clear();
             lastActiveItemRequestPacket = null;
             Array.Clear(lastActiveItemRequestByProfile, 0, lastActiveItemRequestByProfile.Length);
-            if (resetOrdinal || wireChanged)
+            // A binding retires requests, not the owner's ordinal space. Other consumers
+            // still remember (slot, ordinal); keep their receipts here as well.
+            if (wireChanged)
             {
-                if (!clientRecoveryRequired)
-                {
-                    activeItemUseOrdinal = 0u;
-                    activeItemRestoredOrdinal = 0u;
-                }
+                activeItemAckPackets.Clear();
+                activeItemAckOrder.Clear();
+                activeItemHealAppliedKeys.Clear();
             }
-            if (wireChanged) activeItemHealAppliedKeys.Clear();
-            // Same-floor rebind can restart ordinal 1 without changing the seat.
+            if ((wireChanged || resetOrdinal) && !clientRecoveryRequired) activeItemUseOrdinal = 0u;
+            activeItemRestoredOrdinal = activeItemUseOrdinal;
             int previousSlot = oldSlot != 0 ? oldSlot : activeItemLocalBoundSlot;
             if (previousSlot != newSlot && previousSlot != 0) ClearActiveItemSlotReceipts(previousSlot);
             if (previousSlot != newSlot || wireChanged || (resetOrdinal && !clientRecoveryRequired))
@@ -3903,21 +3907,21 @@ namespace EtgMultiplayer
             activeItemDamageCreditEvents = damageCreditLedgerEvents;
         }
 
-        // Host side: one message per flush, carrying the ledger's cumulative total.  It is broadcast
-        // because the native rule credits every player, not only the one whose action caused the
-        // damage.  The flush is coalesced (at most one datagram per interval) and skipped when nothing
-        // changed, so a firefight's hundreds of events per second cost a handful of datagrams.
+        // One cumulative update per recipient per interval. For a new mid-floor seat the
+        // same 0x5F total starts at admission, so losing its first packet cannot lose the cut.
         private void TickDamageCreditLedger()
         {
             if (!hosting) return;
             if (damageCreditLedgerTotal <= damageCreditSentTotal) return;
+            // Hold the cumulative flush, not an untargeted packet for later broadcast.
+            if (gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3) return;
             float now = Time.unscaledTime;
             if (now < damageCreditNextSendAt) return;
             float delta = damageCreditLedgerTotal - damageCreditSentTotal;
             damageCreditSentTotal = damageCreditLedgerTotal;
             damageCreditNextSendAt = now + ActiveDamageCreditInterval;
             damageCreditSequence++;
-            byte[] packet = new byte[ActiveItemUseDatagramSize];
+            byte[] packet = damageCreditSend;
             ActiveEffectWord word = new ActiveEffectWord { U32 = unchecked((uint)Magic) };
             word.Put(packet, 0);
             packet[4] = MsgDamageCredit;
@@ -3935,7 +3939,25 @@ namespace EtgMultiplayer
             activeItemDamageCreditAmount = delta;
             damageCreditDiagnostic = new DamageCreditDiagnostic { stage = 2, generation = damageCreditGeneration,
                 sequence = damageCreditSequence, events = damageCreditLedgerEvents, total = damageCreditLedgerTotal, delta = delta };
-            BroadcastWorldPacket(packet);
+            if (damageCreditJoinWorld != activeItemAnswerGeneration)
+                BroadcastWorldPacket(packet);
+            else if (TransportReady)
+            {
+                foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+                {
+                    Peer peer = pair.Value;
+                    if (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout) continue;
+                    if (!PeerSendable(pair.Key))
+                    {
+                        NoteUntoleratedDrop(peer, MsgDamageCredit, "damage-credit");
+                        continue;
+                    }
+                    // SendWorldPacket wraps synchronously; the inner buffer is not retained.
+                    word.F32 = damageCreditSentTotal - damageCreditJoinTotals[peer.assignedSlot];
+                    word.Put(packet, 12);
+                    SendWorldPacket(packet, pair.Key);
+                }
+            }
             if (verboseLogs) LogBoth("Damage credit sent: " + ActiveItemDamageCreditLast);
         }
 
@@ -3968,17 +3990,33 @@ namespace EtgMultiplayer
             if (verboseLogs)
                 LogBoth("Damage credit received: generation=" + generation + " sequence=" + sequence
                     + " events=" + events + " cumulative=" + total);
-            if (!IsFinite(total) || total < 0f) { activeItemDamageCreditIgnored++; return; }
+            if (generation == 0 || !IsFinite(total) || total < 0f) { activeItemDamageCreditIgnored++; return; }
+            if (clientRecoveryRequired && !clientRecoveryApplied)
+            {
+                // The native inventory (and therefore its applied total) is not installed yet.
+                // Keep only the newest cumulative update, including across a transport rebind.
+                if (damageCreditPendingWorld == activeItemAnswerGeneration
+                    && (generation == damageCreditPending[5] ? total <= BitConverter.ToSingle(damageCreditPending, 12)
+                        : unchecked((sbyte)(generation - damageCreditPending[5])) <= 0)) return;
+                Array.Copy(packet, damageCreditPending, ActiveItemUseDatagramSize);
+                damageCreditPendingWorld = activeItemAnswerGeneration;
+                return;
+            }
             if (generation != damageCreditAppliedGeneration)
             {
                 // The authority dropped its ledger (a new floor, a new session): its totals cannot be
                 // compared with the ones this process already applied, so it starts a fresh one.  This
                 // byte is the difference between "started over" and "an update that is not newer than
                 // what I applied" - without it a receiver would discard every later update forever.
+                if (damageCreditAppliedGeneration != 0 && unchecked((sbyte)(generation - damageCreditAppliedGeneration)) <= 0)
+                {
+                    activeItemDamageCreditIgnored++;
+                    return;
+                }
                 damageCreditAppliedGeneration = generation;
                 damageCreditAppliedTotal = 0f;
                 damageCreditAppliedSequence = 0;
-                LogBoth("Damage credit ledger generation changed: this process starts a fresh ledger at "
+                if (verboseLogs) LogBoth("Damage credit ledger generation changed: this process starts a fresh ledger at "
                     + generation);
             }
             float delta = total - damageCreditAppliedTotal;
@@ -4014,21 +4052,26 @@ namespace EtgMultiplayer
             // The native chain's own two halves, in the native order: every active item's `DidDamage`
             // (which is where the guard for an item that is currently active lives) and every gun that
             // recharges like an active item.
-            for (int i = 0; i < local.activeItems.Count; i++)
+            applyingDamageCredit = true;
+            try
             {
-                PlayerItem item = local.activeItems[i];
-                if (item == null) continue;
-                try { item.DidDamage(local, delta); }
-                catch (Exception error) { LogBoth("Active-item damage credit item failed: " + error.Message); }
-            }
-            if (local.inventory != null && local.inventory.AllGuns != null)
-                for (int j = 0; j < local.inventory.AllGuns.Count; j++)
+                for (int i = 0; i < local.activeItems.Count; i++)
                 {
-                    Gun gun = local.inventory.AllGuns[j];
-                    if (gun == null || !gun.UsesRechargeLikeActiveItem) continue;
-                    try { gun.ApplyActiveCooldownDamage(local, delta); }
-                    catch (Exception error) { LogBoth("Active-item damage credit gun failed: " + error.Message); }
+                    PlayerItem item = local.activeItems[i];
+                    if (item == null) continue;
+                    try { item.DidDamage(local, delta); }
+                    catch (Exception error) { LogBoth("Active-item damage credit item failed: " + error.Message); }
                 }
+                if (local.inventory != null && local.inventory.AllGuns != null)
+                    for (int j = 0; j < local.inventory.AllGuns.Count; j++)
+                    {
+                        Gun gun = local.inventory.AllGuns[j];
+                        if (gun == null || !gun.UsesRechargeLikeActiveItem) continue;
+                        try { gun.ApplyActiveCooldownDamage(local, delta); }
+                        catch (Exception error) { LogBoth("Active-item damage credit gun failed: " + error.Message); }
+                    }
+            }
+            finally { applyingDamageCredit = false; }
             damageCreditAppliedTotal = total;
             damageCreditAppliedSequence = sequence;
             activeItemDamageCreditAppliedTotal = total;

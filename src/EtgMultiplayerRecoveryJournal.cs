@@ -23,6 +23,10 @@ namespace EtgMultiplayer
             public SaveManager.SaveSlot nativeSaveSlot;
             public bool ended;
             public uint epoch, hitSequence, activeItemUseOrdinal;
+            public Guid damageWire;
+            public byte damageGeneration;
+            public float damageApplied;
+            public uint damageSequence;
             public uint? gunSoulWorldSequence;
             public int floor, nextDrop;
             public string address;
@@ -85,6 +89,10 @@ namespace EtgMultiplayer
                 "Invalid recovery operation ledger.");
             RequireRecovery(journal.incomeBranch != Guid.Empty && journal.incomeCumulative >= 0L,
                 "Invalid recovery income watermark.");
+            RequireRecovery(IsFinite(journal.damageApplied) && journal.damageApplied >= 0f
+                && (journal.damageGeneration != 0 ? journal.damageWire != Guid.Empty
+                    : journal.damageApplied == 0f && journal.damageSequence == 0u),
+                "Invalid recovery damage credit watermark.");
             ValidateNpcContributionJournal(journal);
             NpcTradeCodec.ValidateOwner(journal.npcTransactions, journal.identity, journal.epoch, journal.floor);
             ValidateCrestRecovery(journal.crest, journal.inventory, journal.identity, journal.epoch, journal.floor);
@@ -165,11 +173,13 @@ namespace EtgMultiplayer
                 writer.Write(journal.gunSoulWorldSequence ?? 0u);
                 WriteCrestRecovery(writer, journal.crest);
                 writer.Write(equipment);
-                if (journal.activeItemUseOrdinal != 0)
-                {
-                    writer.Write(0x314F4941u);
-                    writer.Write(journal.activeItemUseOrdinal);
-                }
+                writer.Write(0x314F4941u);
+                writer.Write(journal.activeItemUseOrdinal);
+                writer.Write(0x31524344u); // DCR1, scoped by this journal's epoch, floor and seat
+                writer.Write(journal.damageWire.ToByteArray());
+                writer.Write(journal.damageGeneration);
+                writer.Write(journal.damageApplied);
+                writer.Write(journal.damageSequence);
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Client recovery journal is too large.");
                 return stream.ToArray();
             }
@@ -246,6 +256,14 @@ namespace EtgMultiplayer
                         RequireRecovery(reader.ReadUInt32() == 0x314F4941u, "Invalid active item journal suffix.");
                         journal.activeItemUseOrdinal = reader.ReadUInt32();
                     }
+                    if (stream.Position < stream.Length)
+                    {
+                        RequireRecovery(reader.ReadUInt32() == 0x31524344u, "Invalid damage credit journal suffix.");
+                        journal.damageWire = new Guid(reader.ReadBytes(16));
+                        journal.damageGeneration = reader.ReadByte();
+                        journal.damageApplied = reader.ReadSingle();
+                        journal.damageSequence = reader.ReadUInt32();
+                    }
                     RequireRecovery(stream.Position == stream.Length, "Unexpected recovery journal suffix.");
                     ValidateClientJournal(journal);
                     return journal;
@@ -276,6 +294,10 @@ namespace EtgMultiplayer
             journal.position = player.transform.position;
             if (pendingTeleporterJournalPosition != null)
                 journal.position = pendingTeleporterJournalPosition.snapshot.position;
+            journal.damageWire = wire;
+            journal.damageGeneration = damageCreditAppliedGeneration;
+            journal.damageApplied = damageCreditAppliedTotal;
+            journal.damageSequence = damageCreditAppliedSequence;
             journal.inventory = CaptureCrestRecoveryInventory(player, out journal.crest);
             journal.gunSoul = CaptureGunSoulRecovery(player, CaptureGunSoulPersonalSequence());
             journal.gunSoulWorldSequence = gunSoulCompletedSequence;
@@ -320,10 +342,12 @@ namespace EtgMultiplayer
                 && wireSessionId == wire && runId == run
                 && participantId == journal.identity && ParticipantForSlot(0) == journal.host
                 && mySlot == journal.slot && sessionEpoch == journal.epoch && myFloor == journal.floor
+                && !applyingDamageCredit && damageCreditAppliedGeneration == journal.damageGeneration
+                && damageCreditAppliedTotal == journal.damageApplied && damageCreditAppliedSequence == journal.damageSequence
                 && wallet.BranchId == branch && wallet.WalletRevision == revision
                 && wallet.InMemoryAppliedCommit == commit && wallet.InMemoryAppliedEarned == cumulative
                 && journal.inventory.currency == currency && consumables.Currency == currency,
-                "Recovery wallet changed during snapshot capture.");
+                "Recovery wallet or damage credit changed during snapshot capture.");
             return journal;
         }
 

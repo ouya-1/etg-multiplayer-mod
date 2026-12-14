@@ -49,7 +49,8 @@ namespace EtgMultiplayer
         // Client 15 has no Gun Soul tail and is refused, not decoded as CJ16.
         // Host 15 adds each participant's Gun Soul snapshot after the vitals record.
         // Older host checkpoints decode Gun Soul bytes as statistics; refuse them.
-        private const ushort ClientJournalFormat = 18;
+        // CJ20 (stock) / CJ21 (catalog) adds the client damage-credit cut.
+        private const ushort ClientJournalFormat = 20;
         private static readonly FieldInfo RecoverySelectedItem = typeof(PlayerController).GetField(
             "m_selectedItemIndex", BindingFlags.Instance | BindingFlags.NonPublic);
         private bool applyingRecovery;
@@ -647,7 +648,7 @@ namespace EtgMultiplayer
                 : kind == 2 ? ClientJournalFormat : kind == 1 ? HostCheckpointFormat : RecoveryFormat;
             if ((kind == 1 || kind == 2 || kind == RecoveryKindNpcHost) && bytes.Length - offset >= 16
                 && BitConverter.ToUInt64(bytes, offset) == 0 && BitConverter.ToUInt64(bytes, offset + 8) == 0)
-                return (ushort)(stock + 1); // stable HCP18 / CJ19 / NPC3
+                return (ushort)(stock + 1); // stable HCP18 / CJ21 / NPC3
             return stock;
         }
 
@@ -674,6 +675,7 @@ namespace EtgMultiplayer
             ushort version = BitConverter.ToUInt16(encoded, 4), expected = RecoveryBodyFormat(kind, encoded, 44);
             if (version != expected
                 && !(kind == 1 && expected == HostCheckpointFormat && version == 16)
+                && !(kind == 2 && version == expected - 2) // CJ18 / CJ19 without the damage cut
                 && !(kind == 2 && expected == ClientJournalFormat
                     && (version == 12 || version == 13 || version == 14 || version == 16 || version == 17))) return null;
             byte[] payload = new byte[encoded.Length - 44];
