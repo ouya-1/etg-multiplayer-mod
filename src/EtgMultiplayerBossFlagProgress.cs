@@ -98,6 +98,7 @@ namespace EtgMultiplayer
         }
 
         partial void NoteNpcBlocknerReward(GungeonFlags flag);
+        static partial void IncludeMasteryAchievement(int payload, ref bool allowed);
 
         private void RefreshBossFlagProgressRun()
         {
@@ -355,7 +356,7 @@ namespace EtgMultiplayer
             return kind == 2 || kind == 10 || kind == NormalLichParadoxProgress;
         }
 
-        // kind0 keeps world/mode/Jammed; kind1 keeps Day's platform achievement.
+        // kind0 keeps world/mode/Jammed; kind1 carries shared platform achievements.
         // Past kinds2..10 are the original PR707 kinds1..9 shifted by one.
         private void PublishBossFlagProgress(int flag, byte kind)
         {
@@ -498,16 +499,21 @@ namespace EtgMultiplayer
             bool personalRelay = data[6] == BossFlagRelayRetry && UsesCurrentBossProgressCharacter(data[5]);
             if (data[4] != MsgBossFlagProgress || data.Length != (personalRelay ? CharacterRelaySize : 20)) return false;
             if (personalRelay && (data.ReadUInt32(20) == 0u || data[24] == byte.MaxValue)) return false;
+            if (data.ReadUInt32(12) == 0u) return false;
             int payload = data.ReadInt32(16);
-            return data.ReadUInt32(12) != 0u
-                && (data[5] == 0 ? sharedBossFlags.Contains((GungeonFlags)payload)
-                    : data[5] == 1 ? (Achievement)payload == Achievement.KILL_BOSS_WITH_GLITTER
-                    : data[5] == 2 ? payload == (int)CharacterSpecificGungeonFlags.CLEARED_BULLET_HELL
-                    : data[5] == 3 ? payload == (int)TrackedStats.META_CURRENCY
-                    : data[5] == 5 ? payload == (int)TrackedStats.TIMES_KILLED_PAST
-                    : data[5] == NormalLichParadoxProgress ? payload == (int)GungeonFlags.FLAG_EEVEE_UNLOCKED
-                    : data[5] == CoopPastCultistRewardProgress ? (payload == 0 || payload == 1)
-                    : payload == (int)CharacterSpecificGungeonFlags.KILLED_PAST);
+            if (data[5] == 1)
+            {
+                bool allowed = payload == (int)Achievement.KILL_BOSS_WITH_GLITTER;
+                IncludeMasteryAchievement(payload, ref allowed);
+                return allowed;
+            }
+            return data[5] == 0 ? sharedBossFlags.Contains((GungeonFlags)payload)
+                : data[5] == 2 ? payload == (int)CharacterSpecificGungeonFlags.CLEARED_BULLET_HELL
+                : data[5] == 3 ? payload == (int)TrackedStats.META_CURRENCY
+                : data[5] == 5 ? payload == (int)TrackedStats.TIMES_KILLED_PAST
+                : data[5] == NormalLichParadoxProgress ? payload == (int)GungeonFlags.FLAG_EEVEE_UNLOCKED
+                : data[5] == CoopPastCultistRewardProgress ? (payload == 0 || payload == 1)
+                : payload == (int)CharacterSpecificGungeonFlags.KILLED_PAST;
         }
 
         private void DispatchBossFlagProgress(byte[] packet)
