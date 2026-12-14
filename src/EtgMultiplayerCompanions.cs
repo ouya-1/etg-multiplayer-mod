@@ -392,6 +392,44 @@ namespace EtgMultiplayer
             public Guid session;
             public uint epoch, binding, sequence;
             public int floor;
+
+            // Each page has a different sequence. Only an empty State describes the
+            // entire slot; a normal page and an Ends advance only their own keys.
+            private readonly Dictionary<uint, uint> latest = new Dictionary<uint, uint>();
+            private uint empty, retired;
+            private bool hasEmpty, hasRetired;
+
+            public bool Begin(uint next, bool state, bool noRecords)
+            {
+                if (state && hasEmpty && unchecked((int)(next - empty)) <= 0) return false;
+                if (state && noRecords) { empty = next; hasEmpty = true; }
+                if (unchecked((int)(next - sequence)) > 0) sequence = next;
+                return true;
+            }
+
+            public bool Accept(uint key, uint next)
+            {
+                uint previous;
+                if (hasRetired && unchecked((int)(next - retired)) <= 0) return false;
+                if (latest.TryGetValue(key, out previous))
+                {
+                    if (unchecked((int)(next - previous)) <= 0) return false;
+                }
+                else if (latest.Count == 4 * CompanionsWire.MaxRecords)
+                {
+                    // Bound churn without reopening the evicted tombstone to stale packets.
+                    uint oldest = 0, cutoff = next;
+                    foreach (KeyValuePair<uint, uint> pair in latest)
+                        if (unchecked((int)(pair.Value - cutoff)) < 0)
+                        { oldest = pair.Key; cutoff = pair.Value; }
+                    if (oldest == 0) return false;
+                    latest.Remove(oldest);
+                    retired = cutoff;
+                    hasRetired = true;
+                }
+                latest[key] = next;
+                return true;
+            }
         }
         private readonly Dictionary<int, CompanionCursor> companionCursors = new Dictionary<int, CompanionCursor>();
 
@@ -499,7 +537,7 @@ namespace EtgMultiplayer
             public bool canBePet;
             public Vector2 petBodyOffset, petHitboxOffset;
             public int slot;
-            public uint key;
+            public uint key, lastStateSequence;
             public byte kind;
             public string guid = "";
             public int itemId;
@@ -900,6 +938,7 @@ namespace EtgMultiplayer
                 {
                     entry.position = orbital.transform.position;
                     BabyDragunController baby = orbital.GetComponent<BabyDragunController>();
+                    if (baby != null && IsClient) RememberBabyDragunOrbital(entry.key, orbital);
                     if (baby != null && baby.HeadAnimator != null)
                     {
                         sprite = baby.HeadAnimator.sprite ?? orbital.sprite;
@@ -1084,11 +1123,15 @@ namespace EtgMultiplayer
                         postfix: new HarmonyMethod(AccessTools.Method(
                             typeof(EtgMultiplayerPlugin), "CompanionBabyBecomeEnemyPostfix")));
                 }
-                companionReplicaHooksInstalled = orbitalDestroy != null;
+                companionReplicaHooksInstalled = orbitalDestroy != null && becomeEnemy != null;
+                // Both the admission and floor/session gates run before this dispatch.
+                harmony.Patch(AccessTools.Method(typeof(EtgMultiplayerPlugin), "HandleClientWorldPacket"),
+                    postfix: new HarmonyMethod(AccessTools.Method(
+                        typeof(EtgMultiplayerPlugin), "CompanionBabyReceiptPostfix")));
                 if (!companionReplicaHooksInstalled)
                 {
                     companionReplicaHooksFailed = true;
-                    LogBoth("COMPANION: PlayerOrbital.OnDestroy not found; replica teardown guard unavailable.");
+                    LogBoth("COMPANION: replica teardown or conversion hook missing; native promotion disabled.");
                 }
                 if (becomeEnemy == null)
                     LogBoth("COMPANION: BabyDragunController.BecomeEnemy not found; baby conversion not registered.");
@@ -1680,7 +1723,21 @@ namespace EtgMultiplayer
             int slot = data[5];
             if (slot == mySlot) return;   // 本机自己的同伴是原生实体，没有副本
             if (!TryAcceptCompanionPacket(data)) { companionStateRejected++; return; }
+            CompanionCursor cursor = companionCursors[slot];
+            uint sequence = BitConverter.ToUInt32(data, 8);
             int count = data[6];
+            // Only an empty State covers the whole slot. A newer page may already be here.
+            Dictionary<uint, CompanionProxy> map;
+            if (count == 0 && companionProxies.TryGetValue(slot, out map))
+            {
+                companionScratchKeys.Clear();
+                foreach (var pair in map)
+                    if (unchecked((int)(pair.Value.lastStateSequence - sequence)) <= 0)
+                        companionScratchKeys.Add(pair.Key);
+                foreach (uint key in companionScratchKeys)
+                    DestroyCompanionProxy(map, key, map[key], "empty owner state");
+                if (map.Count == 0) companionProxies.Remove(slot);
+            }
             int at = CompanionsWire.StateHeader;
             for (int i = 0; i < count; i++)
             {
@@ -1694,7 +1751,7 @@ namespace EtgMultiplayer
                     return;
                 }
                 at = next;
-                // 已经应用过的那几条保持原样（它们本身是合法的），下一拍整份重来。
+                if (!cursor.Accept(unchecked((uint)key), sequence)) { companionStateRejected++; continue; }
                 ApplyCompanionRecord(slot, unchecked((uint)key), flags, kind, clip, frame, angle,
                     data, defOffset, defLength);
             }
@@ -1711,17 +1768,19 @@ namespace EtgMultiplayer
             int slot = data[5];
             if (slot == mySlot) return;
             if (!TryAcceptCompanionPacket(data)) { companionStateRejected++; return; }
+            CompanionCursor cursor = companionCursors[slot];
+            uint sequence = BitConverter.ToUInt32(data, 8);
             Dictionary<uint, CompanionProxy> map;
-            if (companionProxies.TryGetValue(slot, out map))
+            companionProxies.TryGetValue(slot, out map);
+            for (int i = 0; i < data[6]; i++)
             {
-                for (int i = 0; i < data[6]; i++)
-                {
-                    uint key = unchecked((uint)BitConverter.ToInt32(data, CompanionsWire.EndsHeader + i * 4));
-                    CompanionProxy proxy;
-                    if (map.TryGetValue(key, out proxy)) DestroyCompanionProxy(map, key, proxy, "owner said gone");
-                }
-                if (map.Count == 0) companionProxies.Remove(slot);
+                uint key = BitConverter.ToUInt32(data, CompanionsWire.EndsHeader + i * 4);
+                if (!cursor.Accept(key, sequence)) { companionStateRejected++; continue; }
+                CompanionProxy proxy;
+                if (map != null && map.TryGetValue(key, out proxy))
+                    DestroyCompanionProxy(map, key, proxy, "owner said gone");
             }
+            if (map != null && map.Count == 0) companionProxies.Remove(slot);
             companionEndsReceived++;
         }
 
@@ -1738,7 +1797,6 @@ namespace EtgMultiplayer
             bool same = companionCursors.TryGetValue(slot, out cursor) && ReferenceEquals(cursor.owner, owner)
                 && cursor.session == wireSessionId && cursor.epoch == sessionEpoch
                 && cursor.floor == floor && cursor.binding == binding;
-            if (same && unchecked((int)(sequence - cursor.sequence)) <= 0) return false;
             if (!same)
             {
                 Dictionary<uint, CompanionProxy> map;
@@ -1749,11 +1807,10 @@ namespace EtgMultiplayer
                     companionProxies.Remove(slot);
                 }
                 cursor = new CompanionCursor { owner = owner, session = wireSessionId,
-                    epoch = sessionEpoch, floor = floor, binding = binding };
+                    epoch = sessionEpoch, floor = floor, binding = binding, sequence = sequence };
                 companionCursors[slot] = cursor;
             }
-            cursor.sequence = sequence;
-            return true;
+            return cursor.Begin(sequence, data[4] == MsgCompanionState, data[6] == 0);
         }
 
         private bool CompanionCursorCurrent(int slot)
@@ -1770,8 +1827,7 @@ namespace EtgMultiplayer
         private void ApplyCompanionRecord(int slot, uint key, byte flags, byte kind, int clip, int frame, int angle,
             byte[] data, int defOffset, int defLength)
         {
-            if ((babyDragunHost != null && babyDragunHost.ownerSlot == slot && babyDragunHost.companionKey == key)
-                || (babyDragunView != null && babyDragunView.ownerSlot == slot && babyDragunView.companionKey == key)) return;
+            if (IsConvertedBabyDragun(slot, key, companionCursors[slot].binding)) return;
             // Resolve the definition before admitting/replacing its proxy. A rejected wire ID
             // must not consume a slot or retire an existing companion with the same key.
             int itemId = 0, spriteId = 0;
@@ -1829,6 +1885,7 @@ namespace EtgMultiplayer
                 proxy.positionClock.Reset();
                 proxy.positionHistory.Clear();
             }
+            proxy.lastStateSequence = BitConverter.ToUInt32(data, 8);
             // M2：kind=4 在定义块**之前**独立分派 —— 它的 12B definition 是姿态载荷，
             // 不是 Actor GUID / Orbital 物品 id，绝不能落入下面的分支（也不能计 rejected）。
             if (kind == CompanionKindHover)
@@ -1838,7 +1895,7 @@ namespace EtgMultiplayer
             }
             if ((flags & CompanionsWire.FlagDefinition) != 0)
             {
-                string guid = kind == CompanionKindActor ? ReadAscii(data, defOffset, defLength) : "";
+                string guid = kind == CompanionKindActor ? ReadAscii(data, defOffset, defLength, proxy.guid) : "";
                 // 变体也参与"身份变了"的判据：同一个 key 从 processor A 换成 processor B 时，
                 // 旧副本必须拆掉重建，否则会继续用旧预制体代表新的创建点。
                 if (proxy.hasDefinition && (proxy.guid != guid || proxy.itemId != itemId
@@ -1852,7 +1909,7 @@ namespace EtgMultiplayer
             float worldX = BitConverter.ToSingle(data, defOffset - CompanionsWire.RecordHeaderSize + 10);
             float worldY = BitConverter.ToSingle(data, defOffset - CompanionsWire.RecordHeaderSize + 14);
             proxy.latestPositionTime = proxy.positionClock.Observe(BitConverter.ToUInt32(data, 22), Time.unscaledTime);
-            proxy.positionHistory.Add(proxy.latestPositionTime, BitConverter.ToUInt32(data, 8),
+            proxy.positionHistory.Add(proxy.latestPositionTime, proxy.lastStateSequence,
                 new PlayoutFrame { x = worldX, y = worldY });
             if (proxy.go == null) proxy.pos = new Vector2(worldX, worldY);
             Vector2 anchor;
@@ -2441,11 +2498,13 @@ namespace EtgMultiplayer
             string reason)
         {
             if (proxy == null) return;
-            // 已提升成原生幼龙：对象归 Boss 生命周期，这里只退表项，不从同伴通道销毁它。
+            // 投身 Boss 后已显式移交 go。仍在等 BecomeEnemy 的原生体归代理管理。
             if (proxy.knifeMaterial != null) UnityEngine.Object.Destroy(proxy.knifeMaterial);
             proxy.knifeMaterial = null;
-            if (proxy.go != null && proxy.babyAnimations == null)
+            if (proxy.go != null)
             {
+                // Destroy is deferred. Exclude an ownerless orbital from the very next Boss poll.
+                if (proxy.sineMotion || proxy.babyAnimations != null) proxy.go.SetActive(false);
                 UnityEngine.Object.Destroy(proxy.go);
                 companionDestroyed++;
             }
@@ -2454,6 +2513,11 @@ namespace EtgMultiplayer
             proxy.luteRenderers = null;
             proxy.sprite = null;
             proxy.babyAnimations = null;
+            proxy.babyHeadSprite = null;
+            proxy.babyHeadAnimator = null;
+            proxy.babySegments = null;
+            proxy.babySegmentDistances = null;
+            proxy.sineMotion = false;
             proxy.luteVfx = null;
             proxy.clips = null;
             proxy.clip = null;
@@ -2513,9 +2577,6 @@ namespace EtgMultiplayer
                 foreach (KeyValuePair<uint, CompanionProxy> pair in map)
                 {
                     CompanionProxy proxy = pair.Value;
-                    // 已提升为原生体：这一帧起由 Boss 生命周期驱动，同伴层不再移动它，
-                    // 也不因这具身份的断流把它退休（转换后表项由 BabyDragun 自己移除）。
-                    if (proxy.babyAnimations != null) continue;
                     if (!current || Time.unscaledTime - proxy.lastStateAt > CompanionIdentityGraceSeconds)
                     {
                         companionScratchKeys.Add(pair.Key);
@@ -2549,6 +2610,8 @@ namespace EtgMultiplayer
                         if (proxy.go != null) DestroyCompanionProxy(null, pair.Key, proxy, "presentation suspended");
                         continue;
                     }
+                    // Native motion while awaiting conversion; namespace, anchor and lease still apply.
+                    if (proxy.babyAnimations != null) continue;
                     DriveCompanionProxy(proxy, center, dt);
                     if (proxy.go != null) companionProxiesLive++;
                 }
@@ -2867,9 +2930,15 @@ namespace EtgMultiplayer
             return entry.kind == CompanionKindOrbital ? entry.itemId.ToString() : entry.guid;
         }
 
-        private static string ReadAscii(byte[] data, int offset, int length)
+        private static string ReadAscii(byte[] data, int offset, int length, string previous)
         {
             if (length <= 0 || offset < 0 || offset + length > data.Length) return "";
+            if (previous.Length == length)
+            {
+                int index = 0;
+                while (index < length && previous[index] == data[offset + index]) index++;
+                if (index == length) return previous;
+            }
             char[] characters = new char[length];
             for (int i = 0; i < length; i++) characters[i] = (char)data[offset + i];
             return new string(characters);

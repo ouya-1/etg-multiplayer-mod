@@ -266,6 +266,8 @@ namespace EtgMultiplayer
             get
             {
                 if (pending.Count >= Capacity || nextSequence == ulong.MaxValue) return false;
+                // Live emitters poll every tick. Avoid the tree enumerator's stack on an empty outbox.
+                if (pending.Count == 0) return true;
                 // Keep every possible retry inside the receiver's retired identity window.
                 foreach (ulong first in pending.Keys) return nextSequence - first < (ulong)Capacity;
                 return true;

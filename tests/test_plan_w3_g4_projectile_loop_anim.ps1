@@ -41,7 +41,12 @@ public static class LoopProbe {
  private sealed partial class NetworkProjectile {
   public Projectile projectile; public ushort spriteId,hostAnchorSpriteId=0;
   public bool hostConfirmSend=false; public float hostKeepaliveAt=2;
+  public byte kind=0;
  }
+ // These are ordinary loops. Corpse atlas handling belongs to the 539 probe.
+ const int CorpseProjectileKind=5;
+ static uint TrapBulletHash(NetworkProjectile s){throw new InvalidOperationException("unexpected corpse hash");}
+ static bool MatchesCorpseSprite(tk2dSpriteCollectionData atlas,uint key,ushort id){throw new InvalidOperationException("unexpected corpse atlas");}
 '@
 $cases=@'
  static void Check(bool ok,string msg){if(!ok)throw new Exception(msg);}
@@ -85,5 +90,5 @@ $cases=@'
  }
 }
 '@
-Add-Type -TypeDefinition ($stub+"`n"+$code+"`n"+$cases)
+Add-Type -TypeDefinition ($stub+"`n"+$code+"`n"+$cases) -CompilerOptions '/langversion:5'
 [LoopProbe]::Run()

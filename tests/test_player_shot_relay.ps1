@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([string]$OutputDirectory, [string]$BaselineRevision = 'bc40264b')
+param([string]$OutputDirectory, [string]$BaselineRevision = 'bc40264b', [switch]$KeepScratch)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $project 'src'
@@ -10,9 +10,10 @@ try {
         'EtgMultiplayerMod.cs' = @('Magic','MaxPeers')
         'EtgMultiplayerPlayerShots.cs' = @('MsgPlayerShots','MsgPlayerShotEnds','PlayerShotRecordSize',
             'PlayerShotTerminalReplay','PlayerShotSendDecision','PlayerShotKey','playerShotSequence','teammateShots',
-            'EndedShotsPerSlotCapacity','SlotEndedShots','endedTeammateShotsBySlot','CreateEndedTeammateShotsBySlot',
+            '?TeammateShotCapacity','?playerShotEndsSent','EndedShotsPerSlotCapacity','SlotEndedShots',
+            'endedTeammateShotsBySlot','CreateEndedTeammateShotsBySlot',
             'IsTeammateShotEnded','MarkTeammateShotEnded','ClearEndedTeammateShotsForSlot','shotEndArrivalLogs',
-            '?playerShotRelayNewEnds','RelayPlayerShotPacket','HandlePlayerShotEnds')
+            '?playerShotRelayNewEnds','RelayPlayerShotPacket','HandlePlayerShotEnds','?ClassifyPlayerShotEnds','?scratchShotEndIds')
         'EtgMultiplayerPlayerShotLease.cs' = @('PlayerShotHeaderSize','PlayerShotSourceOffset','PlayerShotOwnerLease',
             'playerShotOwners','playerShotLifetime','localPlayerShotOwner','PlayerShotPeer','IsCompletePlayerShotPacket',
             'PlayerShotOwnerContextCurrent','PlayerShotOwnerCurrent','TryPlayerShotOwner','BuildPlayerShotHeader','?WritePlayerShotHeader')
@@ -23,16 +24,25 @@ try {
             '?AddPlayerShotProduction','RemovePlayerShotProduction','playerShotProductionContext','playerShotAcceptedRecipients','playerShotProductionExpired',
             'CapturePlayerShotTarget','CapturePlayerShotTargets','?PlayerShotPeerUnchanged','?AcceptedPlayerShotTarget',
             'PlayerShotTargetIdentityCurrent','PlayerShotProductionEntryCurrent',
-            'SamePlayerShotTarget','EnqueuePlayerShotRelay','playerShotEndScratch','playerShotLocalScratch','BuildPlayerShotProductionBatch')
+            'SamePlayerShotTarget','EnqueuePlayerShotRelay','playerShotEndScratch','playerShotLocalScratch','BuildPlayerShotProductionBatch',
+            '?playerShotRelayCounts','?PlayerShotRecipient','?PendingPlayerShotRelayBirth','?UpdatePlayerShotDeliveries',
+            '?PendingPlayerShotEnd','?PlayerShotEndQueue','?playerShotEndQueues','?playerShotEndIndices',
+            '?PlayerShotEndOwnerCurrent','?PrunePlayerShotEnds','?QueuePlayerShotEnd','?SendPlayerShotEndBatch',
+            '?PlayerShotEndBatchLimit','?sendingPlayerShotEnds','?SendPlayerShotEndBatchCore','?playerShotEndBatchIds',
+            'PlayerShotEndRepeatWindow','PlayerShotProductionBatchCapacity','playerShotBatchBuffer',
+            'playerShotProductionActive','playerShotProductionWouldBlock')
+        'EtgMultiplayerProjectiles.cs' = @('ProjectileSnapshotInterval')
     }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    foreach ($side in 'baseline','candidate') {
+    # Keep the original pooled-entry assertions on the last pre-queue layout too.
+    foreach ($side in 'baseline','pooled','candidate') {
         $root = $source
-        if ($side -eq 'baseline') {
+        if ($side -ne 'candidate') {
+            $revision = if ($side -eq 'baseline') { $BaselineRevision } else { 'c7be9f94' }
             $root = $run.Scratch
             foreach ($name in $members.Keys) {
-                $lines = git -C $project show "${BaselineRevision}:src/$name"
-                if ($LASTEXITCODE) { throw "Baseline missing $name" }
+                $lines = git -C $project show "${revision}:src/$name"
+                if ($LASTEXITCODE) { throw "$revision missing $name" }
                 [IO.File]::WriteAllLines((Join-Path $root $name), $lines)
             }
         }
@@ -40,6 +50,7 @@ try {
         & (Join-Path $project 'tools/extract_product_members.ps1') -Source $root -Out $slice -Members $members
         $exe = Join-Path $run.Scratch "$side.exe"
         $layout = if (Select-String -LiteralPath $slice -SimpleMatch 'int TargetCount {' -Quiet) { 'INLINE_TARGETS' } else { 'LIST_TARGETS' }
+        if (Select-String -LiteralPath $slice -SimpleMatch 'class PlayerShotEndQueue' -Quiet) { $layout += ',QUEUED_ENDS' }
         $compile = Invoke-OfflineFixtureProcess $run $compiler @('/nologo','/langversion:5','/utf8output','/optimize+',"/define:$layout",
             '/nowarn:0649,0414,0169',"/out:$exe",$slice,(Join-Path $PSScriptRoot 'PlayerShotRelayTests.cs'),
             (Join-Path $source 'EtgMultiplayerProjectileWire.cs'),(Join-Path $source 'EtgMultiplayerCompatShotShellWire.cs'),
@@ -54,10 +65,12 @@ try {
             if (!$sizes.ContainsKey($case) -or $sizes[$case] -ne 0) { throw "$side $case should remain allocation-free" }
         }
         if ($side -eq 'baseline') { $before = $sizes }
-    }
-    foreach ($case in 'birth0','endOnly0','birth1','endOnly1','birth2','endOnly2') {
-        if (!$before[$case] -or !$sizes.ContainsKey($case) -or $sizes[$case] -ge $before[$case]) { throw "$case allocation did not decrease" }
+        else {
+            foreach ($case in 'birth0','endOnly0','birth1','endOnly1','birth2','endOnly2') {
+                if (!$before[$case] -or !$sizes.ContainsKey($case) -or $sizes[$case] -ge $before[$case]) { throw "$side $case allocation did not decrease" }
+            }
+        }
     }
 } finally {
-    Remove-OfflineFixtureScratch $run
+    if (!$KeepScratch) { Remove-OfflineFixtureScratch $run }
 }

@@ -61,26 +61,49 @@ namespace EtgMultiplayer
             return unchecked(beginTick - age);
         }
 
-        private float GoopBaselineElapsed()
+        private float GoopBaselineElapsed(float scaledNow)
         {
             // Host pin -> send and local receipt -> write are disjoint. Only
             // an aligned clock can measure any extra delay in between. Preserve
             // a better estimate across batches, never add the same delay twice.
             float measured = GoopTickClock.Elapsed(clientGoopBaselineBeginTick, clientGoopBaselineSnapshotTick)
-                + Math.Max(0f, BraveTime.ScaledTimeSinceStartup - clientGoopBaselineSampleAt);
+                + Math.Max(0f, scaledNow - clientGoopBaselineSampleAt);
             clientGoopBaselineExtraAge = Math.Max(clientGoopBaselineExtraAge,
                 goopClock.AgeSince(clientGoopBaselineSnapshotTick) - measured);
             return measured + clientGoopBaselineExtraAge;
         }
 
-        private static float GoopAgeCountdown(float remaining, float elapsed)
+        // Same calculation in host ticks and client seconds. Native clamps life
+        // to fade before ticking down charge. For coverage, include the time
+        // still to spend frozen/charged, not just the value of the life field.
+        private static float GoopAgeCountdown(float remaining, float elapsed,
+            bool frozen = false, float freeze = 0f, float fade = 0f,
+            float charge = 0f, bool untilExpiry = false)
         {
-            return remaining == float.MaxValue ? remaining : Math.Max(0f, remaining - elapsed);
+            if (remaining == float.MaxValue || remaining <= 0f) return remaining;
+            if (!frozen && (charge <= 0f || fade <= 0f)) return Math.Max(0f, remaining - elapsed);
+
+            float tail = remaining - elapsed;
+            if (frozen)
+                tail = !untilExpiry && elapsed < freeze
+                    ? remaining : Math.Min(remaining, fade) - (elapsed - freeze);
+            if (charge > 0f && fade > 0f)
+            {
+                // The holds overlap; they never add. A longer ordinary life
+                // continues to count down normally above the floor.
+                float after = elapsed - (frozen ? Math.Max(charge, freeze) : charge);
+                tail = Math.Max(tail, fade - (untilExpiry ? after : Math.Max(0f, after)));
+            }
+            // 143/50f - 93/50f can leave a false sliver of a one-second fade.
+            const float relativePrecision = 1f / (1 << 23);
+            return tail > elapsed * relativePrecision ? tail : 0f;
         }
 
-        private static float GoopBaselineClaimDeadline(float writeAt, float original, float elapsed)
+        private static float GoopBaselineClaimDeadline(float writeAt, float original, float elapsed,
+            bool frozen = false, float freeze = 0f, float fade = 0f, float charge = 0f)
         {
-            return original == float.MaxValue ? original : writeAt + GoopAgeCountdown(original, elapsed);
+            float life = GoopAgeCountdown(original, elapsed, frozen, freeze, fade, charge, true);
+            return life == float.MaxValue ? life : writeAt + life;
         }
         private uint clientGoopBaselineNewestId;
         private ulong clientGoopBaselineOpCut, clientGoopBaselineDefinitionHash;
@@ -142,7 +165,10 @@ namespace EtgMultiplayer
         // Install queue: verified cells waiting for their frame slice.
         private readonly List<KeyValuePair<IntVector2, GoopNativeCell>> goopBaselineInstall =
             new List<KeyValuePair<IntVector2, GoopNativeCell>>();
-        private readonly List<int> goopBaselineInstallManager = new List<int>();
+        // Per-claim scratch: at most one 16-cell batch per touched manager.
+        private readonly Dictionary<DeadlyDeadlyGoopManager, Dictionary<IntVector2, GoopNativeCell>> goopBaselineInstallManager =
+            new Dictionary<DeadlyDeadlyGoopManager, Dictionary<IntVector2, GoopNativeCell>>();
+        private readonly List<DeadlyDeadlyGoopManager> goopBaselineDrainManagers = new List<DeadlyDeadlyGoopManager>();
         // The queue is consumed through a head index, never through `RemoveAt(0)`.  `GoopNativeCell`
         // is a wide struct, so removing the first element of a queued block memmoves the whole list:
         // with the queue at 68,964 cells (run `20260920-235241-355`) a single dequeue moves ~8 MB, the
@@ -211,12 +237,21 @@ namespace EtgMultiplayer
         private string goopChunkGuardSample = string.Empty;
         private long goopBaselineInstalledCells, goopBaselineApplied, goopBaselineAppliedReports;
         private long goopBaselineRefusedReports, goopBaselineRetiredRefusals;
+        // Only the last successful install can answer a repeat End. Never
+        // reconstruct a receipt from the new assembly or publish its cut twice.
+        private byte[] goopBaselineAppliedReceipt;
+        private PeerHandle goopBaselineAppliedPeer;
+        private uint goopBaselineAppliedEpoch;
+        private float goopBaselineReplyAt;
+        private int goopBaselineRepliesLeft;
         private uint pendingGoopBaselineRefuseId;
         private ushort pendingGoopBaselineRefuseFloor;
         private uint pendingGoopBaselineRefuseHash;
 
         private void ClearPendingGoopBaselineRefusal()
         {
+            // TryAdmitSlotAssignment also calls this when the origin binding changes.
+            goopBaselineAppliedReceipt = null;
             pendingGoopBaselineRefuseId = 0u;
             pendingGoopBaselineRefuseFloor = 0;
             pendingGoopBaselineRefuseHash = 0u;
@@ -382,7 +417,18 @@ namespace EtgMultiplayer
                 // Originally eternal oil can have a finite, overridden burn.
                 // The remaining-life sentinel, not the Eternal flag, owns that distinction.
                 if (cell.remainingLife != ushort.MaxValue)
-                    cell.remainingLife = Age(cell.remainingLife, elapsed);
+                {
+                    float charge = (cell.stateFlags & GoopCellFlags.Electrified) == 0 ? 0f
+                        : cell.electrifiedTime == ushort.MaxValue ? float.MaxValue : cell.electrifiedTime;
+                    float life = GoopAgeCountdown(cell.remainingLife, elapsed,
+                        (cell.stateFlags & GoopCellFlags.Frozen) != 0,
+                        cell.freezeTimer == ushort.MaxValue ? float.MaxValue : cell.freezeTimer,
+                        fade * GoopWire.TicksPerSecond, charge);
+                    // A fractional fade floor must not round down into the fade
+                    // while charged. Reserve 0xffff for actual eternal life.
+                    cell.remainingLife = (ushort)Math.Min(ushort.MaxValue - 1,
+                        charge > 0f ? Math.Ceiling(life) : life);
+                }
                 cell.fireTimer = Age(cell.fireTimer, elapsed);
                 cell.electrifiedTime = Age(cell.electrifiedTime, elapsed);
                 cell.freezeTimer = Age(cell.freezeTimer, elapsed);
@@ -394,16 +440,20 @@ namespace EtgMultiplayer
                 {
                     clear |= GoopCellFlags.OnFire | GoopCellFlags.HasFireIntro;
                     cell.hasPlayedFireOutro = false;
-                    cell.fireTimer = cell.electrifiedTime = cell.freezeTimer = 0;
+                    cell.fireTimer = cell.electrifiedTime = 0;
                     if (cell.remainingLife == 0)
                     {
+                        cell.freezeTimer = 0;
                         clear |= GoopCellFlags.SelfIgnites;
                         cell.selfIgnitionTimer = 0;
                     }
                 }
                 // fireTimer drives VFX, not the lifetime of the burn itself.
                 if (cell.electrifiedTime == 0) clear |= GoopCellFlags.Electrified;
-                if (cell.freezeTimer == 0) clear |= GoopCellFlags.Frozen;
+                // Native keeps the frozen tint through the finite fade, including
+                // a sample already inside it. Eternal cells have no such tail.
+                if (cell.freezeTimer == 0 && (cell.remainingLife == 0 || cell.remainingLife == ushort.MaxValue))
+                    clear |= GoopCellFlags.Frozen;
                 cell.stateFlags = (byte)(cell.stateFlags & ~clear);
                 return cell;
             }
@@ -419,7 +469,9 @@ namespace EtgMultiplayer
         private Dictionary<long, List<GoopCellRecord>> goopCutChunkCells;
         private Dictionary<long, List<IntVector2>> goopCutChunkPositions;
         private int goopCutTotalCells;
-        private List<long> goopCutOrder;
+        private SortedDictionary<ulong, long> goopCutOrder;
+        private SortedDictionary<ulong, long>.Enumerator goopCutCursor;
+        private float[] goopCutFade;
         private int goopCutOrderIndex;
         private List<GoopChunkHash> goopCutHashes;
         private List<byte[]> goopCutDatagrams;
@@ -453,17 +505,15 @@ namespace EtgMultiplayer
         private long goopBaselineCommitClaimed;
         private long goopBaselineCommitConverted;
         private long goopBaselineCommitDropped;
-        // The claim: manager -> position -> expireAt.  A cell is stored with its wire lifespan
-        // when the conversion enqueues it and is rewritten to writeAt+lifespan once its write
-        // batch returns (plan §4.5 B4); float.MaxValue is the eternal marker and never expires.
+        // A negative deadline is an unwritten claim. Only a successful native
+        // write replaces it with an expiry time (float.MaxValue for eternity).
         private Dictionary<DeadlyDeadlyGoopManager, Dictionary<IntVector2, float>> goopBaselineClaim;
         private uint goopBaselineClaimId;
         private long goopBaselineClaimWanted;
         private long goopBaselineClaimCovered;
         private long goopBaselineClaimAcceptedExpired;
-        // R4 (V3): cells the claim expected but the native map never kept and whose lifespan has
-        // not expired (a live op / native add refusal, i.e. dynamic removal).  The gate accepts
-        // up to RemovedCap(wanted) of them; more is still a refusal (removal-cap-exceeded).
+        // Only a cell actually written and subsequently removed can use the
+        // dynamic-removal allowance. Native add refusals fail the claim.
         private long goopBaselineClaimAcceptedRemoved;
         private long goopBaselineClaimRemovalsLogged;
         private bool goopBaselineClaimRemovalCapExceeded;
@@ -613,9 +663,8 @@ namespace EtgMultiplayer
                 long covered, long acceptedExpired, long acceptedRemoved, long wanted,
                 bool managerMissing)
             {
-                // R4 (V3): a short write is explained by acceptedRemoved (dynamic/native removal)
-                // up to the cap; dropped cells, a different id, a missing manager or more
-                // removals than the cap still refuse the whole block.
+                // Every requested write must succeed. Only later losses can
+                // be explained by natural expiry or the dynamic-removal cap.
                 return sameId && dropped == 0 && seen >= expected && !managerMissing
                     && acceptedRemoved <= RemovedCap(wanted)
                     && CoverageComplete(covered, acceptedExpired, acceptedRemoved, wanted);
@@ -683,7 +732,7 @@ namespace EtgMultiplayer
                 return;
             }
             NoteGoopHostRequest(peer, (ushort)GoopTransferFloor, 0U, GoopWire.RequestWantBaseline,
-                true, freshSnapshot, freshSnapshot, false);
+                true, freshSnapshot, false, false);
             DriveGoopBaselineCutToCompletion();
         }
 
@@ -771,10 +820,17 @@ namespace EtgMultiplayer
 
         private void NoteGoopChargeTransfer(Peer peer, uint baselineId, List<byte[]> datagrams)
         {
-            if (peer.assignedSlot <= 0 || peer.assignedSlot >= goopChargeRepairs.Length) return;
-            GoopChargeRepair repair = GoopChargeRepairFor(peer.assignedSlot);
+            int slot = peer.assignedSlot;
+            if (slot <= 0 || slot >= goopChargeRepairs.Length) return;
+            ulong opCut = GoopWire.ReadUInt64(datagrams[0], 28);
+            GoopLiveCoverage state = goopLiveCoverage[slot];
+            state.Bind(peer, GoopTransferFloor);
+            state.offered = baselineId;
+            state.offeredCut = opCut;
+            goopLiveCoverage[slot] = state;
+            GoopChargeRepair repair = GoopChargeRepairFor(slot);
             // The Begin on a reserve may be older than the missing seed.
-            if (repair != null && peer == repair.peer && GoopWire.ReadUInt64(datagrams[0], 28) >= repair.through)
+            if (repair != null && peer == repair.peer && opCut >= repair.through)
                 repair.offered = baselineId;
         }
 
@@ -949,7 +1005,7 @@ namespace EtgMultiplayer
                         return;
                     }
                     goopBaselineReserves++;
-                    ConsumeGoopHostRequest(slot, true, false, false);
+                    ConsumeGoopHostRequest(slot, true, false);
                     return;
                 }
             }
@@ -960,11 +1016,10 @@ namespace EtgMultiplayer
             if (now - goopBaselineServedAt < GoopBaselineServedWindowSeconds)
             {
                 goopFreshBaselineThrottled++;
-                // #256 v2 review P1b: slot 0 is the proactive offer, which has no HostRequestSlot to
-                // consume.  Dropping it here matches the pre-refactor single attempt: one :fbt per
-                // offer, and the next offer is 30s away - never a retry on the next frame.
+                // Slot zero is a one-shot proactive offer. A peer's journal gap
+                // lives independently in goopLiveCoverage until Applied.
                 if (slot == 0) goopProactiveCutPending = false;
-                ConsumeGoopHostRequest(slot, true, false, false);
+                ConsumeGoopHostRequest(slot, true, false);
                 return;
             }
             goopBaselineServedAt = now;
@@ -1014,6 +1069,8 @@ namespace EtgMultiplayer
             goopCutDecodedCells = 0;
             goopCutEncodedBytes = 0;
             goopCutOrder = null;
+            goopCutCursor = default(SortedDictionary<ulong, long>.Enumerator);
+            goopCutFade = new float[managerCount];
             goopCutOrderIndex = 0;
             goopCutHashes = new List<GoopChunkHash>();
             goopCutDatagrams = new List<byte[]>();
@@ -1156,6 +1213,7 @@ namespace EtgMultiplayer
 
         private bool GoopBaselineCutPrepareStep()
         {
+            if (goopCutOrder != null) return GroupGoopCutSlice();
             if (GoopTransferFloor != goopCutFloor || GoopDefinitionTableFingerprint() != goopCutDefFingerprint)
             {
                 AbandonGoopBaselineCut("managers-changed");
@@ -1198,6 +1256,8 @@ namespace EtgMultiplayer
                     return true;
                 }
                 DeadlyDeadlyGoopManager manager = goopCutManagers[i];
+                if (goopCutManagerCells[i].Count != 0)
+                    goopCutFade[i] = SanitizeGoopFadePeriod(manager.goopDefinition);
                 ulong revision;
                 if (manager != null && goopCutManagerRevision.TryGetValue(manager, out revision)
                     && revision != goopCutManagerWmStart[i])
@@ -1222,15 +1282,26 @@ namespace EtgMultiplayer
             goopCutOpCut = nextGoopOpId - 1UL;
             goopCutSnapshotTick = goopHostTick;
             goopCutCollecting = false;
-            for (int i = 0; i < goopCutManagers.Count; i++)
+            goopCutManagerIndex = goopCutManagerKeyIndex = 0;
+            goopCutOrder = new SortedDictionary<ulong, long>();
+            return GroupGoopCutSlice();
+        }
+
+        // Prepare shares the tick's 2/3 ms gate. Sample owners and fade values
+        // were pinned above; later frames only traverse immutable staging data.
+        private bool GroupGoopCutSlice()
+        {
+            int budget = 128;
+            while (goopCutManagerIndex < goopCutManagers.Count && budget > 0)
             {
+                int i = goopCutManagerIndex;
                 List<GoopCutSample> cells = goopCutManagerCells[i];
-                if (cells.Count == 0) continue;
-                float fade = SanitizeGoopFadePeriod(goopCutManagers[i].goopDefinition);
                 List<IntVector2> positions = goopCutManagerPositions[i];
                 List<long> keys = goopCutManagerChunkKeys[i];
-                for (int c = 0; c < cells.Count; c++)
+                while (goopCutManagerKeyIndex < cells.Count && budget > 0)
                 {
+                    int c = goopCutManagerKeyIndex++;
+                    budget--;
                     long key = keys[c];
                     List<GoopCellRecord> chunkCells;
                     if (!goopCutChunkCells.TryGetValue(key, out chunkCells))
@@ -1245,8 +1316,11 @@ namespace EtgMultiplayer
                         chunkState.chunkX = chunkX;
                         chunkState.chunkY = chunkY;
                         goopCutChunks[key] = chunkState;
+                        // Invert only the room bits: room descending, biased
+                        // x then y ascending. No final whole-map key sort.
+                        goopCutOrder.Add(unchecked((ulong)key) ^ (ulong.MaxValue << 42), key);
                     }
-                    GoopCellRecord pinned = cells[c].At(goopCutSnapshotTick, fade);
+                    GoopCellRecord pinned = cells[c].At(goopCutSnapshotTick, goopCutFade[i]);
                     if (pinned.remainingLife != ushort.MaxValue || pinned.electrifiedTime != 0
                         || pinned.freezeTimer != 0 || pinned.fireTimer != 0
                         || (pinned.stateFlags & GoopCellFlags.SelfIgnites) != 0)
@@ -1254,17 +1328,14 @@ namespace EtgMultiplayer
                     chunkCells.Add(pinned);
                     goopCutChunkPositions[key].Add(positions[c]);
                 }
+                if (goopCutManagerKeyIndex == cells.Count)
+                {
+                    goopCutManagerIndex++;
+                    goopCutManagerKeyIndex = 0;
+                }
             }
-            goopCutOrder = new List<long>(goopCutChunks.Keys);
-            goopCutOrder.Sort(delegate(long a, long b)
-            {
-                GoopBaselineChunk ca = goopCutChunks[a], cb = goopCutChunks[b];
-                int compare = cb.roomId.CompareTo(ca.roomId);
-                if (compare != 0) return compare;
-                compare = ca.chunkX.CompareTo(cb.chunkX);
-                if (compare != 0) return compare;
-                return ca.chunkY.CompareTo(cb.chunkY);
-            });
+            if (goopCutManagerIndex < goopCutManagers.Count) return true;
+            goopCutCursor = goopCutOrder.GetEnumerator();
             goopCutStage = GoopCutStageEncode;
             return true;
         }
@@ -1298,7 +1369,9 @@ namespace EtgMultiplayer
                 goopCutStage = GoopCutStageFinalize;
                 return true;
             }
-            long key = goopCutOrder[goopCutOrderIndex++];
+            goopCutCursor.MoveNext();
+            long key = goopCutCursor.Current.Value;
+            goopCutOrderIndex++;
             GoopBaselineChunk chunk = goopCutChunks[key];
             List<GoopCellRecord> cells = goopCutChunkCells[key];
             List<IntVector2> positions = goopCutChunkPositions[key];
@@ -1455,9 +1528,18 @@ namespace EtgMultiplayer
                 for (int slot = 1; slot < goopChargeRepairs.Length; slot++)
                 {
                     GoopChargeRepair repair = GoopChargeRepairFor(slot);
-                    if (repair == null || repair.peer == requester || repair.through > opCut
-                        || !CanOpenBaselineTransfers(repair.peer)) continue;
-                    openedPeers += OpenBaselineTransfers(repair.peer, goopCutId, goopCutFloor, snapshot);
+                    Peer target = repair != null && repair.through <= opCut ? repair.peer : null;
+                    GoopLiveCoverage live = goopLiveCoverage[slot];
+                    bool coversGap = live.debtThrough != 0 && live.debtThrough <= opCut && live.floor == goopCutFloor
+                        && live.peer == FindPeerBySlot(slot) && live.incarnation == live.peer.incarnationId;
+                    if (coversGap) target = live.peer;
+                    if (target == null || target == requester || !CanOpenBaselineTransfers(target)
+                        || OpenBaselineTransfers(target, goopCutId, goopCutFloor, snapshot) == 0) continue;
+                    openedPeers++;
+                    GoopHostRequestWork work = goopHostRequests[slot];
+                    if (coversGap && work.hasBaseline && work.peer == target && work.incarnation == target.incarnationId
+                        && work.floor == goopCutFloor && work.cut <= opCut)
+                        ConsumeGoopHostRequest(slot, true, false);
                 }
             }
             if (openedPeers == 0)
@@ -1487,7 +1569,7 @@ namespace EtgMultiplayer
                 + " chunks=" + goopCutOrder.Count + " frames=" + goopCutFrames + " opCut=" + opCut
                 + (goopCutFresh ? " fresh" : " cached"));
             if (requester == null) goopProactiveCutPending = false;
-            else if (servedRequester) ConsumeGoopHostRequest(goopCutRequesterSlot, true, false, false);
+            else if (servedRequester) ConsumeGoopHostRequest(goopCutRequesterSlot, true, false);
             ClearGoopCutJobState();
             return true;
         }
@@ -1519,6 +1601,8 @@ namespace EtgMultiplayer
             goopCutChunkCells = null;
             goopCutChunkPositions = null;
             goopCutOrder = null;
+            goopCutCursor = default(SortedDictionary<ulong, long>.Enumerator);
+            goopCutFade = null;
             goopCutHashes = null;
             goopCutDatagrams = null;
             goopCutManagerRevision.Clear();
@@ -1530,7 +1614,7 @@ namespace EtgMultiplayer
         private void NoteGoopUnjournaledMutation(DeadlyDeadlyGoopManager manager)
         {
             NoteGoopCutManagerMutation(manager);
-            if (goopCutStage == GoopCutStageEncode || goopCutStage == GoopCutStageFinalize)
+            if (goopCutStage != GoopCutStageIdle && !goopCutCollecting)
                 goopCutChangedAfterPin = true;
             // Do not reoffer a stale reserve, even on the same scaled tick.
             goopBaselineLastAt = float.NegativeInfinity;
@@ -1848,6 +1932,8 @@ namespace EtgMultiplayer
         private void ClearGoopBaselineSender()
         {
             if (baselineTransfers != null) baselineTransfers.AbandonAll();
+            Array.Clear(goopLiveCoverage, 0, goopLiveCoverage.Length);
+            goopLiveDebtPending = false;
             goopBaselineLastDatagrams.Clear();
             goopBaselineOutboxBytes = 0;
             goopBaselineNextStream = 0;
@@ -1926,7 +2012,14 @@ namespace EtgMultiplayer
             clientGoopBaselineParts.Clear();
             clientGoopBaselineReceivedCells = 0;
             clientGoopBaselinePhase = GoopBaselinePhaseIdle;
+            clientGoopBaselineOpCut = 0;
+            goopBaselineInstall.Clear();
+            goopBaselineInstallBaseline.Clear();
+            goopBaselineInstallHead = 0;
+            goopRestoredBurns.Clear();
+            goopRestoredBurnId = 0;
             ResetGoopBaselineInstallLedger();
+            GoopBaselineReleaseClaim();
         }
 
         // S3-01: a snapshot only joins the bounded "already verified" history once its cells
@@ -2012,54 +2105,49 @@ namespace EtgMultiplayer
             // A receiver that never confirms (its BaselineApplied was lost, or it left) must not hold
             // a peer's window forever: the retire window is the same 30s the reserve cache uses.
             tracker.Expire(now);
-            List<int> streamPeers = tracker.StreamPeers();
-            if (streamPeers.Count == 0)
+            // Slots are fixed (including the fallback stream 0). A ready bit is
+            // removed for this frame on stall, suspension or completion.
+            int ready = 0;
+            const int slots = FrameWorkGovernor.WorkStreamPeers;
+            for (int streamPeer = 0; streamPeer < slots; streamPeer++)
             {
-                goopBaselineOutboxBytes = 0L;
-                return;
-            }
-            // Register every stream before spending the shared budget. Round-robin starts
-            // after the last serviced slot, including when the frame budget runs out.
-            for (int i = 0; i < streamPeers.Count; i++)
-            {
-                int streamPeer = streamPeers[i];
                 BaselineTransferTracker.Transfer transfer;
-                BaselineTransferTracker.Verdict verdict = tracker.Peek(streamPeer, out transfer);
+                BaselineTransferTracker.Verdict verdict = tracker.Peek(streamPeer, out transfer, now);
                 if (transfer != null && transfer.floorEpoch != GoopTransferFloor)
                 {
                     goopBaselineFloorBarrier++;
                     tracker.Abandon(streamPeer);
                     workGovernor.ClearStreamWaiting(FrameWorkGovernor.WorkClassBaseline, streamPeer);
                 }
-                else if (verdict == BaselineTransferTracker.Verdict.Send)
+                else if (verdict == BaselineTransferTracker.Verdict.Send || verdict == BaselineTransferTracker.Verdict.Probe)
+                {
+                    ready |= 1 << streamPeer;
                     workGovernor.NoteStreamWaiting(FrameWorkGovernor.WorkClassBaseline, streamPeer, now * 1000.0);
-                else
+                }
+                else if (transfer != null)
                     workGovernor.ClearStreamWaiting(FrameWorkGovernor.WorkClassBaseline, streamPeer);
             }
-            int index = streamPeers.FindIndex(delegate(int slot) { return slot >= goopBaselineNextStream; });
-            if (index < 0) index = 0;
-            HashSet<int> stopped = new HashSet<int>();
             int budget = 8;
-            int visits = 0;
-            while (budget > 0 && stopped.Count < streamPeers.Count && visits < streamPeers.Count * 8)
+            int index = goopBaselineNextStream;
+            while (budget > 0 && ready != 0)
             {
-                int streamPeer = streamPeers[index];
-                index = (index + 1) % streamPeers.Count;
-                visits++;
-                if (stopped.Contains(streamPeer)) continue;
-                goopBaselineNextStream = streamPeer + 1;
+                int streamPeer = index;
+                index = (index + 1) % slots;
+                int bit = 1 << streamPeer;
+                if ((ready & bit) == 0) continue;
                 BaselineTransferTracker.Transfer transfer;
-                BaselineTransferTracker.Verdict verdict = tracker.Peek(streamPeer, out transfer);
-                if (verdict != BaselineTransferTracker.Verdict.Send)
+                BaselineTransferTracker.Verdict verdict = tracker.Peek(streamPeer, out transfer, now);
+                bool probe = verdict == BaselineTransferTracker.Verdict.Probe;
+                if (!probe && verdict != BaselineTransferTracker.Verdict.Send)
                 {
                     // Idle / Suspended / Complete: no fragment is ready for this peer.
                     workGovernor.ClearStreamWaiting(FrameWorkGovernor.WorkClassBaseline, streamPeer);
-                    stopped.Add(streamPeer);
+                    ready &= ~bit;
                     continue;
                 }
                 if (!tracker.PrepareCurrent(streamPeer, now))
                 {
-                    stopped.Add(streamPeer);
+                    ready &= ~bit;
                     goopBaselineOutboxDeferred++;
                     continue;
                 }
@@ -2072,17 +2160,25 @@ namespace EtgMultiplayer
                     workGovernor.NoteStreamDeferred(FrameWorkGovernor.WorkClassBaseline, streamPeer,
                         (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
                     goopBaselineOutboxDeferred++;
-                    stopped.Add(streamPeer);
+                    ready &= ~bit;
                     continue;
                 }
                 long started = profileClock.ElapsedTicks;
-                SendResult result = TrySendWorldPacketToPeer(GoopBeginForSend(transfer.Current), transfer.handle);
+                byte[] packet = probe ? transfer.datagrams[transfer.cursor - 1] : GoopBeginForSend(transfer.Current);
+                SendResult result = TrySendWorldPacketToPeer(packet, transfer.handle);
+                // Only an attempted send spends a turn, even when the transport would block.
+                goopBaselineNextStream = index;
                 workGovernor.SettleWork(FrameWorkGovernor.WorkClassBaseline, estimate,
                     ProfileSeconds(profileClock.ElapsedTicks - started) * 1000.0);
                 budget--;
+                if (probe)
+                {
+                    tracker.NoteEndProbe(transfer, now);
+                    ready &= ~bit;
+                }
                 if (result == SendResult.Sent || result == SendResult.BufferConsumed)
                 {
-                    tracker.NoteAccepted(streamPeer, now);
+                    if (!probe) tracker.NoteAccepted(streamPeer, now);
                     goopBaselinePartsSent++;
                     continue;
                 }
@@ -2091,19 +2187,19 @@ namespace EtgMultiplayer
                     // Keep the current fragment and do not busy-retry this peer in this frame.
                     tracker.NoteWouldBlock(streamPeer);
                     goopBaselineOutboxDeferred++;
-                    stopped.Add(streamPeer);
+                    ready &= ~bit;
                     continue;
                 }
                 if (result == SendResult.NotConnected)
                 {
                     tracker.NoteNotConnected(streamPeer);
                     goopBaselineTransfersSuspended++;
-                    stopped.Add(streamPeer);
+                    ready &= ~bit;
                     continue;
                 }
                 tracker.NoteFailed(streamPeer);
                 goopBaselineOutboxDropped++;
-                stopped.Add(streamPeer);
+                ready &= ~bit;
             }
             if (tracker.ActiveCount == 0) goopBaselineOutboxDrains++;
             goopBaselineOutboxBytes = tracker.TotalRemainingBytes;
@@ -2160,11 +2256,11 @@ namespace EtgMultiplayer
             }
             // R1 (plan N5 ①): a duplicate Begin of a block that is already committing is
             // ignored; a same-id Begin for a refused install is still processed (the
-            // "repeated answer" path S3-01 exercised) and replaces the retained claim.
-            if (baselineId == clientGoopBaselineId
-                && clientGoopBaselinePhase == GoopBaselinePhaseCommitting) return;
-            if (baselineId == clientGoopBaselineId && clientGoopBaselineParts.Count > 0
-                && clientGoopBaselinePhase != GoopBaselinePhaseInstalling) return;
+            // "repeated answer" path S3-01 exercised) and clears the refusal latch.
+            // An identical Begin is not progress, even before the first part
+            // or on an empty cut. Only a replacement may reset the watchdog.
+            if (baselineId == clientGoopBaselineId && clientGoopBaselinePhase != GoopBaselinePhaseInstalling)
+                return;
             if (baselineId == clientGoopBaselineId
                 && clientGoopBaselinePhase == GoopBaselinePhaseInstalling
                 && goopBaselineInstallStallLogged == 0) return;
@@ -2195,6 +2291,7 @@ namespace EtgMultiplayer
             // R1 (plan K2 ③): a new Begin is one of the four claim-release events; the claim
             // and every commit cursor die with the assembly they belonged to.
             GoopBaselineReleaseClaim();
+            ClearPendingGoopBaselineRefusal();
             ClearGoopChunkInboundQueue();
             clientGoopBaselineParts.Clear();
             clientGoopBaselineReceivedCells = 0;
@@ -2253,7 +2350,6 @@ namespace EtgMultiplayer
                     baselineId = clientGoopBaselineId,
                     payload = packet
                 });
-                goopBaselineProgressAt = Time.unscaledTime;
                 return;
             }
             ProcessGoopChunkNow(packet);
@@ -2293,7 +2389,6 @@ namespace EtgMultiplayer
                     double elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - startTicks) * ticksToMs;
                     if (elapsedMs >= budgetMs) break;
                 }
-                if (drained > 0) goopBaselineProgressAt = Time.unscaledTime;
                 if (goopChunkInboundQueue.Count == 0 && pendingGoopBaselineEndPacket != null)
                 {
                     byte[] endPacket = pendingGoopBaselineEndPacket;
@@ -2433,6 +2528,23 @@ namespace EtgMultiplayer
 
         private void HandleGoopBaselineEnd(byte[] packet)
         {
+            byte[] receipt = goopBaselineAppliedReceipt;
+            if (clientGoopBaselineId == 0 && receipt != null)
+            {
+                GoopWireError error;
+                if (goopBaselineRepliesLeft > 0 && Time.unscaledTime >= goopBaselineReplyAt
+                    && IsClient && HasManualPeer && manualPeer.Equals(goopBaselineAppliedPeer)
+                    && sessionEpoch == goopBaselineAppliedEpoch && myFloor == GoopWire.ReadUInt16(receipt, 10)
+                    && IsWorldSessionEnvelopeReady() && GoopWire.ValidateBaselineEnd(packet, ProtocolRevision,
+                        GoopWire.ReadUInt32(receipt, 6), GoopWire.ReadUInt32(receipt, 16), out error))
+                {
+                    goopBaselineRepliesLeft--;
+                    goopBaselineReplyAt = Time.unscaledTime + GoopReplayRequestSeconds;
+                    SendWorldPacket(receipt, manualPeer);
+                    goopBaselineAppliedReports++;
+                }
+                return;
+            }
             if (clientGoopBaselinePhase == GoopBaselinePhaseInstalling
                 || clientGoopBaselinePhase == GoopBaselinePhaseCommitting) return;
             uint baselineId = ReadGoopBaselineId(packet);
@@ -2639,7 +2751,7 @@ namespace EtgMultiplayer
             record.hasPlayedFireOutro = wire.hasPlayedFireOutro;
             record.friendlySource = wire.friendlySource;
             record.sourceId = wire.sourceId;
-            record.frameGooped = wire.frameGooped;
+            // frameGooped is covered by the wire hash, not a local native timestamp.
             return true;
         }
 
@@ -2830,6 +2942,9 @@ namespace EtgMultiplayer
         private void GoopBaselineResetCommit()
         {
             goopBaselineInstallStage = GoopBaselineStageIdle;
+            goopBaselineInstallManager.Clear();
+            goopBaselineDrainManagers.Clear();
+            goopBaselineClaimDefinitionTables = 0;
             goopBaselineCommitChunks = null;
             goopBaselineCommitChunkIndex = 0;
             goopBaselineCommitPartIndex = 0;
@@ -3053,16 +3168,20 @@ namespace EtgMultiplayer
                     }
                     continue;
                 }
-                EnqueueGoopInstall(position, record, clientGoopBaselineId);
-                goopBaselineCommitConverted++;
                 Dictionary<IntVector2, float> cells;
                 if (!goopBaselineClaim.TryGetValue(manager, out cells))
                 {
                     cells = new Dictionary<IntVector2, float>(GoopCellComparer);
                     goopBaselineClaim[manager] = cells;
                 }
-                if (cells.ContainsKey(position)) continue;
-                cells[position] = record.remainingLifespan;
+                if (cells.ContainsKey(position))
+                {
+                    goopBaselineCommitDropped++;
+                    continue;
+                }
+                EnqueueGoopInstall(position, record, clientGoopBaselineId);
+                goopBaselineCommitConverted++;
+                cells[position] = -1f;
                 goopBaselineClaimWanted++;
                 HashSet<IntVector2> keep;
                 if (!goopBaselineKeep.TryGetValue(manager, out keep))
@@ -3129,43 +3248,26 @@ namespace EtgMultiplayer
             DeadlyDeadlyGoopManager manager = goopBaselineManifestSweepManager;
             int removed = 0;
             int examined = 0;
-            // The legacy authoritative batch ran with the native install flag set, so effects
-            // raised by its removals were attributed to the install.  Keep that diag semantics
-            // (P2) while the removals themselves go through the stepwise API.
-            bool previousApplying = applyingNetworkGoop;
-            bool previousInstalling = goopNativeInstalling;
-            applyingNetworkGoop = true;
             try
             {
-                // The native install flag is only set for the removal calls (N1: any native
-                // exception is caught below, never propagated into the tick); the outer finally
-                // stays the same single-line guard literal as the R1 write path (N5: exactly 2).
-                goopNativeInstalling = true;
-                try
+                while (goopBaselineManifestSweepKeyIndex < goopBaselineManifestSweepKeys.Count
+                    && !GoopBaselineBudgetMath.SweepStepFull(removed,
+                        GoopBaselineManifestSweepRemovesPerStep, examined,
+                        GoopBaselineManifestSweepKeysPerStep))
                 {
-                    while (goopBaselineManifestSweepKeyIndex < goopBaselineManifestSweepKeys.Count
-                        && !GoopBaselineBudgetMath.SweepStepFull(removed,
-                            GoopBaselineManifestSweepRemovesPerStep, examined,
-                            GoopBaselineManifestSweepKeysPerStep))
-                    {
-                        IntVector2 cell = goopBaselineManifestSweepKeys[goopBaselineManifestSweepKeyIndex];
-                        goopBaselineManifestSweepKeyIndex++;
-                        examined++;
-                        if (GoopNativeRemoveCell(manager, cell)) removed++;
-                    }
+                    IntVector2 cell = goopBaselineManifestSweepKeys[goopBaselineManifestSweepKeyIndex++];
+                    examined++;
+                    if (GoopNativeRemoveCell(manager, cell)) removed++;
                 }
-                catch (Exception exception)
-                {
-                    if (goopBaselineManifestSweepFailures == 0)
-                        LogBoth("Goop baseline manifest sweep failed: " + exception.Message);
-                    goopBaselineManifestSweepFailures++;
-                    // Give up on this manager; the terminal check below records the same drop the
-                    // legacy catch-all produced instead of retrying forever.
-                    goopBaselineManifestSweepKeyIndex = goopBaselineManifestSweepKeys.Count;
-                }
-                finally { goopNativeInstalling = previousInstalling; }
             }
-            finally { applyingNetworkGoop = previousApplying; }
+            catch (Exception exception)
+            {
+                if (goopBaselineManifestSweepFailures == 0)
+                    LogBoth("Goop baseline manifest sweep failed: " + exception.Message);
+                goopBaselineManifestSweepFailures++;
+                // The terminal map check below records the drop.
+                goopBaselineManifestSweepKeyIndex = goopBaselineManifestSweepKeys.Count;
+            }
             goopBaselineManifestSweepKeysScanned += examined;
             goopBaselineManifestSweepRemoved += removed;
             if (goopBaselineManifestSweepKeyIndex < goopBaselineManifestSweepKeys.Count)
@@ -3209,16 +3311,11 @@ namespace EtgMultiplayer
             }
             return false;
         }
-        // Drain: at most GoopBaselineInstallBatchCells cells, grouped per manager.  The legacy
-        // adapter call still runs its per-batch authoritative extras sweep (TODO R2 replaces it
-        // with the budgeted Sweep stage); this stage only owns the frame budget and the claim's
-        // writeAt bookkeeping.
+        // Group only this slice. Reuse each manager's bounded dictionary so
+        // the authoritative path does not rebuild lists and a map per batch.
         private void GoopBaselineDrainStep()
         {
-            Dictionary<DeadlyDeadlyGoopManager, List<IntVector2>> positions =
-                new Dictionary<DeadlyDeadlyGoopManager, List<IntVector2>>();
-            Dictionary<DeadlyDeadlyGoopManager, List<GoopNativeCell>> records =
-                new Dictionary<DeadlyDeadlyGoopManager, List<GoopNativeCell>>();
+            goopBaselineDrainManagers.Clear();
             int cells = 0;
             while (cells < GoopBaselineInstallBatchCells && GoopInstallQueued > 0)
             {
@@ -3233,60 +3330,55 @@ namespace EtgMultiplayer
                         clientGoopBaselineInstallDropped++;
                     continue;
                 }
-                List<IntVector2> cellList;
-                if (!positions.TryGetValue(manager, out cellList))
+                Dictionary<IntVector2, GoopNativeCell> batch;
+                if (!goopBaselineInstallManager.TryGetValue(manager, out batch))
                 {
-                    cellList = new List<IntVector2>();
-                    positions[manager] = cellList;
-                    records[manager] = new List<GoopNativeCell>();
+                    batch = new Dictionary<IntVector2, GoopNativeCell>(GoopCellComparer);
+                    goopBaselineInstallManager.Add(manager, batch);
                 }
-                cellList.Add(pair.Key);
-                records[manager].Add(pair.Value);
+                if (batch.Count == 0) goopBaselineDrainManagers.Add(manager);
+                batch[pair.Key] = pair.Value;
             }
             int installed = 0;
-            foreach (KeyValuePair<DeadlyDeadlyGoopManager, List<IntVector2>> batch in positions)
+            foreach (DeadlyDeadlyGoopManager manager in goopBaselineDrainManagers)
             {
-                HashSet<IntVector2> keep = null;
-                if (goopBaselineKeep != null) goopBaselineKeep.TryGetValue(batch.Key, out keep);
+                var batch = goopBaselineInstallManager[manager];
+                Dictionary<IntVector2, float> claimed;
+                if (!goopBaselineClaim.TryGetValue(manager, out claimed))
+                {
+                    clientGoopBaselineInstallDropped += batch.Count;
+                    batch.Clear();
+                    continue;
+                }
                 bool previousApplying = applyingNetworkGoop;
                 applyingNetworkGoop = true;
                 int written;
                 try
                 {
-                    // R2: sweepExtras=false.  The install write path only adds and writes; the
-                    // extras are removed by GoopBaselineSweepStep under the same frame budget.
-                    written = GoopNativeRestoreBatch(batch.Key, batch.Value, records[batch.Key],
-                        true, 0, 0, keep, false);
+                    written = GoopNativeRestoreBatch(manager, batch, true, 0,
+                        GoopWire.SourceFrameCountCurrent, claimed);
                 }
                 finally { applyingNetworkGoop = previousApplying; }
                 installed += written;
-                clientGoopBaselineInstallSeen += batch.Value.Count;
-                if (written > 0) clientGoopBaselineInstallWritten += written;
+                clientGoopBaselineInstallSeen += written;
+                clientGoopBaselineInstallWritten += written;
+                clientGoopBaselineInstallDropped += batch.Count - written;
                 goopBaselineTickBatches++;
-                goopBaselineTickDrainCells += batch.Value.Count;
-                // Claims hold the original snapshot life. Use exactly the same
-                // scaled age as the native write in this frame, not a fresh life.
-                Dictionary<IntVector2, float> claimed;
-                if (goopBaselineClaim != null && goopBaselineClaim.TryGetValue(batch.Key, out claimed))
+                goopBaselineTickDrainCells += batch.Count;
+                if (written != 0)
                 {
-                    float writeAt = Time.realtimeSinceStartup;
-                    float elapsed = GoopBaselineElapsed();
-                    if (goopBaselineClaimFirstWriteAt == 0f) goopBaselineClaimFirstWriteAt = writeAt;
+                    float writeAt = BraveTime.ScaledTimeSinceStartup;
+                    if (clientGoopBaselineInstallWritten == written) goopBaselineClaimFirstWriteAt = writeAt;
                     goopBaselineClaimLastWriteAt = writeAt;
-                    for (int i = 0; i < batch.Value.Count; i++)
-                    {
-                        float value;
-                        if (!claimed.TryGetValue(batch.Value[i], out value)) continue;
-                        claimed[batch.Value[i]] = GoopBaselineClaimDeadline(writeAt, value, elapsed);
-                    }
                 }
-                var verifyMap = GoopNativeCells(batch.Key);
+                var verifyMap = GoopNativeCells(manager);
                 int verifyCount = verifyMap == null ? 0 : verifyMap.Count;
                 goopBaselineVerifyCells += verifyCount;
                 if (verifyCount == 0) goopBaselineVerifyEmptyBatches++;
                 if (goopBaselineVerifySample.Length == 0 && verifyCount == 0)
-                    goopBaselineVerifySample = "manager=" + batch.Key.GetInstanceID()
-                        + " batch=" + batch.Value.Count + " resident=0";
+                    goopBaselineVerifySample = "manager=" + manager.GetInstanceID()
+                        + " batch=" + batch.Count + " resident=0";
+                batch.Clear();
             }
             goopBaselineInstalledCells += installed;
             goopBaselineInstalls++;
@@ -3351,11 +3443,26 @@ namespace EtgMultiplayer
                     goopBaselineSweepKeyIndex++;
                     examined++;
                     if (claimed.ContainsKey(cell)) continue;
-                    if (GoopNativeRemoveCell(goopBaselineSweepCurrent, cell))
+                    try
                     {
-                        removed++;
-                        goopBaselineSweepRemoves++;
+                        if (GoopNativeRemoveCell(goopBaselineSweepCurrent, cell))
+                        {
+                            removed++;
+                            goopBaselineSweepRemoves++;
+                            continue;
+                        }
+                        // Another removal may already have cleared this key between slices.
+                        var map = GoopNativeCells(goopBaselineSweepCurrent);
+                        if (map != null && !map.ContainsKey(cell)) continue;
                     }
+                    catch (Exception exception)
+                    {
+                        LogBoth("Goop baseline sweep failed: " + exception.Message);
+                    }
+                    // Cover reads only wanted cells. A surviving extra must independently
+                    // fail the install, never consume the accepted-removed allowance.
+                    clientGoopBaselineInstallDropped++;
+                    goopBaselineSweepKeyIndex = goopBaselineSweepKeyList.Count;
                 }
                 if (goopBaselineSweepKeyIndex >= goopBaselineSweepKeyList.Count)
                     goopBaselineSweepKeyList = null;
@@ -3388,9 +3495,8 @@ namespace EtgMultiplayer
             goopBaselineInstallStage = GoopBaselineStageCover;
         }
 
-        // Cover: presence-only walk of the claim.  A resident cell is covered; an absent cell
-        // whose writeAt+lifespan (+margin) has passed is accepted-expired (natural expiry); any
-        // other absent cell is a hole and the snapshot must not report.
+        // Check the per-cell write receipt before looking at current occupancy.
+        // A later native side effect cannot prove a refused write succeeded.
         private void GoopBaselineCoverStep()
         {
             if (goopBaselineCoverManagers == null)
@@ -3431,29 +3537,32 @@ namespace EtgMultiplayer
                     continue;
                 }
                 Dictionary<IntVector2, float> coverClaim = goopBaselineClaim[coverManager];
-                float now = Time.realtimeSinceStartup;
+                // Native lifetime and the write receipt both stop during a pause.
+                float now = BraveTime.ScaledTimeSinceStartup;
                 while (goopBaselineCoverCellIndex < goopBaselineCoverCells.Count
                     && reads < GoopBaselineCoverageReadsPerStep)
                 {
                     IntVector2 cell = goopBaselineCoverCells[goopBaselineCoverCellIndex];
                     goopBaselineCoverCellIndex++;
                     reads++;
+                    float expireAt = coverClaim[cell];
+                    if (expireAt < 0f)
+                    {
+                        goopBaselineClaimUnexplained++;
+                        continue;
+                    }
                     if (map.ContainsKey(cell))
                     {
                         goopBaselineClaimCovered++;
                         continue;
                     }
-                    float expireAt;
-                    coverClaim.TryGetValue(cell, out expireAt);
                     if (GoopBaselineBudgetMath.Expired(now, expireAt, GoopBaselineExpiryMarginSeconds))
                     {
                         goopBaselineClaimAcceptedExpired++;
                         continue;
                     }
-                    // R4 (V3): the cell was claimed, the native map does not hold it, and its
-                    // lifespan has not run out - a live op / a native add refusal removed it
-                    // dynamically.  Record it instead of turning the whole block into a refusal;
-                    // the count is capped in the report gate so a systematic failure still fails.
+                    // A written cell vanished before its deadline. Only these
+                    // post-write losses count against the bounded allowance.
                     goopBaselineClaimAcceptedRemoved++;
                     if (goopBaselineClaimRemovalsLogged < GoopBaselineRemovalSampleLogs)
                     {
@@ -3480,9 +3589,8 @@ namespace EtgMultiplayer
                 goopBaselineInstallStage = GoopBaselineStageReport;
         }
 
-        // Report: the only place the install claim is released on success.  A refusal keeps the
-        // claim (K2 2) and stops the tick; a new Begin replaces it.  It can never fall back to
-        // "empty queue means wanted==covered==0" (A10).
+        // A refusal retires the assembly without publishing it. The refusal latch stops
+        // further install ticks until a new Begin; an empty queue is not success.
         private void GoopBaselineReportStep()
         {
             bool sameId = goopBaselineClaimId == clientGoopBaselineId
@@ -3520,23 +3628,25 @@ namespace EtgMultiplayer
                 }
                 uint refusedBaselineId = clientGoopBaselineId;
                 uint refusedBaselineHash = clientGoopBaselineHash;
-                goopBaselineClaimRefused = true;
-                goopBaselineInstallStage = GoopBaselineStageIdle;
                 // Notify the host that this specific baseline was refused so it can release this
                 // peer's unconfirmed transfer slot immediately instead of waiting ~30s for expiry.
                 // Do not advance coverage or mark the baseline verified.
                 if (refusedBaselineId != 0 && refusedBaselineHash != 0u && myFloor > 0 && myFloor <= ushort.MaxValue)
                     QueueOrSendGoopBaselineRefusal(refusedBaselineId, (ushort)myFloor, refusedBaselineHash);
-                // The refused claim stays until a new Begin, but its assembly is no longer
-                // installing. Release the busy/duplicate-parts gates before asking for repair.
                 AbandonGoopBaselineAssembly();
-                if (!goopBaselineRequested) RequestGoopBaseline("baseline-install");
+                goopBaselineClaimRefused = true;
+                RequestGoopBaseline("baseline-install");
                 return;
             }
             // The baseline is published: report it so the host knows this receiver is at the
             // snapshot, and only then accept live deltas.
-            SendWorldPacket(GoopWire.BuildBaselineApplied(clientGoopBaselineId, (ushort)myFloor,
-                (int)clientGoopBaselineInstallExpected, clientGoopBaselineHash, ProtocolRevision), manualPeer);
+            goopBaselineAppliedReceipt = GoopWire.BuildBaselineApplied(clientGoopBaselineId, (ushort)myFloor,
+                (int)clientGoopBaselineInstallExpected, clientGoopBaselineHash, ProtocolRevision);
+            goopBaselineAppliedPeer = manualPeer;
+            goopBaselineAppliedEpoch = (uint)sessionEpoch;
+            goopBaselineReplyAt = Time.unscaledTime + GoopReplayRequestSeconds;
+            goopBaselineRepliesLeft = BaselineTransferTracker.MaxEndProbes;
+            SendWorldPacket(goopBaselineAppliedReceipt, manualPeer);
             goopBaselineApplied++;
             goopBaselineAppliedReports++;
             clientGoopBaselineHash = 0;
@@ -3723,6 +3833,14 @@ namespace EtgMultiplayer
                         int slot = reporter.assignedSlot;
                         if (slot > 0 && slot < goopChargeRepairs.Length)
                         {
+                            GoopLiveCoverage state = goopLiveCoverage[slot];
+                            if (state.peer == reporter && state.incarnation == reporter.incarnationId
+                                && state.floor == floor && state.offered == baselineId)
+                            {
+                                state.confirmed = Math.Max(state.confirmed, state.offeredCut);
+                                if (state.confirmed >= state.debtThrough) state.debtThrough = 0;
+                                goopLiveCoverage[slot] = state;
+                            }
                             GoopChargeRepair repair = GoopChargeRepairFor(slot);
                             if (repair != null && repair.peer == reporter && repair.offered == baselineId)
                                 goopChargeRepairs[slot] = null;

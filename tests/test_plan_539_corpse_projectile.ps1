@@ -6,7 +6,15 @@ function Read-Repo($name) { [IO.File]::ReadAllText((Join-Path $root $name)) }
 $c = Read-Repo 'src/EtgMultiplayerCombat.cs'
 $p = Read-Repo 'src/EtgMultiplayerProjectiles.cs'
 $w = Read-Repo 'src/EtgMultiplayerProjectileWire.cs'
-$n = Read-Repo 'decompiled/KilledEnemiesBecomeProjectileModifier.cs'
+# Linked worktrees may only have the untracked native reference in the main checkout.
+$native = 'decompiled/KilledEnemiesBecomeProjectileModifier.cs'
+$nativeRoot = $root
+if (!(Test-Path -LiteralPath (Join-Path $root $native) -PathType Leaf)) {
+    $common = git -C $root rev-parse --path-format=absolute --git-common-dir
+    if ($LASTEXITCODE) { throw "Missing native reference: $native" }
+    $nativeRoot = Split-Path -Parent $common
+}
+$n = [IO.File]::ReadAllText((Join-Path $nativeRoot $native))
 function Part([string]$source,[string]$start,[string]$end) {
     $i = $source.IndexOf($start,[StringComparison]::Ordinal)
     if ($i -lt 0) { throw "Missing $start" }
@@ -60,10 +68,12 @@ $parts = @(
     # Run the real host queue, dedup, damage accounting and ACK paths in both modes.
     Part $c 'private const byte MsgEnemyHit =' 'private const byte MsgRunStats'
     Part $c 'private long hostHitRequestsReceived' 'private readonly Dictionary<int, PlayerRunStats> runStats'
-    Part $c 'private long enemyHitsApplied;' 'private sealed class PendingEnemyHit'
+    Part $c 'private long enemyHitsApplied;' 'private bool HitSessionMatches('
+    Part $c 'private HitTicket CaptureHitAck(' 'private bool TryGetAckHit('
+    Part $c 'private void RetireIfCurrent(' 'private void ClearPendingEnemyHits('
     Part $c '[System.Runtime.InteropServices.StructLayout(' 'private sealed class PlayerRunStats'
     Part $c 'private const int EnemyHitGlitter =' 'private void InstallCombatHooks('
-    Part $c 'private void HandleEnemyHit(' '// Drains queued hit applications'
+    Part $c 'private string RemoteHitSource(' '// Drains queued hit applications'
     Part $c 'private void DrainHitRecords(' '// Drops a departing connection'
     Part $c 'private static byte[] BuildHitAck(' '// The ACK dispatcher'
 ) -join [Environment]::NewLine
@@ -211,7 +221,8 @@ public class EtgMultiplayerPlugin {
     bool hosting = true, IsClient, sessionStarted = true;
     bool TryFindEnemyActor(AIActor actor,out int id) { id=17; return true; }
     AIActor ResolveEnemyTemplate(int id) { return null; }
-    HashSet<uint> pendingEnemyHits = new HashSet<uint>();
+    class PunchoutGunController {}
+    readonly Dictionary<uint,PendingEnemyHit> pendingEnemyHits = new Dictionary<uint,PendingEnemyHit>(HitCapacity);
     HashSet<Projectile> watchedProjectiles = new HashSet<Projectile>();
     Dictionary<Projectile,uint> preparedProjectileIds=new Dictionary<Projectile,uint>();
     Dictionary<uint,NetworkProjectile> preparedProjectiles=new Dictionary<uint,NetworkProjectile>();
@@ -235,6 +246,7 @@ public class EtgMultiplayerPlugin {
     Ledger birthGroupLedger=new Ledger(),projectileSourceOffset=new Ledger();
     static class ProjectileReflectionAgunimNative { public static bool IsReflectable(Projectile p){return false;} }
     static class DrawSmoothing { public static void Clear(Projectile p){} }
+    readonly string[] hitSourceBySlot=new string[2];
     class Peer { public int assignedSlot=1; }
     class PeerHandle {}
     public class PixelCollider {}
@@ -267,6 +279,7 @@ public class EtgMultiplayerPlugin {
     void PerfBusinessApplied(float at,string name){}
     void LogBoth(string message){error=message;}
     static void ForgetFiredShot(Projectile p){}
+    void RestoreProjectileRange(Projectile p){}
     void ForgetShadowProjectile(Projectile p){}
     void RetireHostProjectileReflection(Projectile p,bool b=true){}
     void ForgetLocalPlayerShot(Projectile p){}
@@ -564,8 +577,11 @@ public class EtgMultiplayerPlugin {
         TestTwoKeyFallback(r,wrong,atlas);
         x.IsClient=true; x.hosting=false;
         Check(!CorpseConversion.Prefix(m,victim,true),"client duplicated native conversion");
-        x.pendingEnemyHits.Add(1); byte[] ack=new byte[24]; ack[8]=1;
-        x.HandleEnemyHitAck(ack); x.HandleEnemyHitAck(ack);
+        x.PublishHit(x.ReserveHit(1,false)); byte[] ack=new byte[24]; ack[8]=1;
+        for(int i=0;i<2;i++) {
+            x.currentHitAck=x.CaptureHitAck(BitConverter.ToUInt32(ack,8));
+            x.HandleEnemyHitAck(ack);
+        }
         Check(x.packets.Count==2 && x.pendingEnemyHits.Count==0,"duplicate ACK");
         m.CompletelyBecomeProjectile=false;
         Check(CorpseConversion.Prefix(m,victim,true),"Pinball suppressed");

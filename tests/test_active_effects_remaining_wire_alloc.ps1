@@ -21,6 +21,9 @@ function Fixture($src,$name) {
     $request = Extract $src '^        private byte\[\] BuildActiveItemRequest\(.*?^        \}'
     $answer = Extract $src '^        private byte\[\] BuildActiveItemUsedPacket\(.*?^        \}'
     $credit = (Extract $src 'damageCreditSequence\+\+;\n.*?(?=activeItemDamageCreditSent\+\+;)') -replace '^damageCreditSequence\+\+;', ''
+    # The current ledger borrows its owner's output. Supply a fresh destination for each
+    # ownership/bounds probe; the allocation figure includes this fixture buffer.
+    $creditBuffer = if ($name -eq 'Current') { 'byte[] damageCreditSend = new byte[size];' }
     $constants = foreach ($id in 'ActiveItemUseDatagramSize','ActiveItemProfileOffset','ActiveItemRequestFlagsOffset') {
         Extract $src "private const int $id = \d+;"
     }
@@ -61,6 +64,7 @@ public class $name {
         uint damageCreditSequence=bits;
         long damageCreditLedgerEvents=id;
         float damageCreditLedgerTotal=x;
+        $creditBuffer
         $credit
         return packet;
     }

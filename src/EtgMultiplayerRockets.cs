@@ -47,8 +47,8 @@ namespace EtgMultiplayer
             if (__exception != null && __instance != null)
             {
                 if (Instance != null)
-                    Instance.LogBoth("ROCKET-FAULT state=" + RocketNativeState.GetValue(__instance)
-                        + " timer=" + RocketNativeTimer.GetValue(__instance)
+                    Instance.LogBoth("ROCKET-FAULT state=" + (RocketNativeState != null ? RocketNativeState(__instance).ToString() : "null")
+                        + " timer=" + (RocketNativeTimer != null ? RocketNativeTimer(__instance).ToString() : "null")
                         + " target=" + (__instance.Target == null ? "none" : __instance.Target.name)
                         + " fixedTarget=" + __instance.TargetVector2
                         + " markerPrefab=" + (__instance.LandingTargetSprite != null)

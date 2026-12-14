@@ -227,10 +227,10 @@ namespace EtgMultiplayer
             if (cell.lifespanOverridden) flags |= GoopCellFlags.LifespanOverridden;
             wire.stateFlags = flags;
             wire.strength = 255;
-            wire.remainingLife = QuantizeSeconds(cell.remainingLifespan);
+            wire.remainingLife = QuantizeSeconds(cell.remainingLifespan, cell.isElectrified);
             wire.fireTimer = QuantizeSeconds(cell.remainingFireTimer);
             wire.electrifiedTime = QuantizeSeconds(cell.remainingElectrifiedTime, cell.isElectrified);
-            wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer);
+            wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer, cell.isFrozen);
             wire.selfIgnitionTimer = QuantizeSeconds(cell.remainingTimeTilSelfIgnition);
             wire.totalOnFireTime = cell.totalOnFireTime;
             wire.hasPlayedFireOutro = cell.hasPlayedFireOutro;
@@ -256,10 +256,10 @@ namespace EtgMultiplayer
             if (cell.lifespanOverridden) flags |= GoopCellFlags.LifespanOverridden;
             wire.stateFlags = flags;
             wire.strength = 255;
-            wire.remainingLife = QuantizeSeconds(cell.remainingLifespan);
+            wire.remainingLife = QuantizeSeconds(cell.remainingLifespan, cell.isElectrified);
             wire.fireTimer = QuantizeSeconds(cell.remainingFireTimer);
             wire.electrifiedTime = QuantizeSeconds(cell.remainingElectrifiedTime, cell.isElectrified);
-            wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer);
+            wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer, cell.isFrozen);
             wire.selfIgnitionTimer = QuantizeSeconds(cell.remainingTimeTilSelfIgnition);
             wire.totalOnFireTime = cell.totalOnFireTime;
             wire.hasPlayedFireOutro = cell.hasPlayedFireOutro;
@@ -316,7 +316,7 @@ namespace EtgMultiplayer
         // intro marked as played; a cell that was *not* burning keeps it false so the
         // real intro still plays once.
         private void GoopNativeWrite(DeadlyDeadlyGoopManager.GoopPositionData data, GoopNativeCell record,
-            DeadlyDeadlyGoopManager manager, IntVector2 cell, bool authoritative)
+            DeadlyDeadlyGoopManager manager, IntVector2 cell, bool authoritative, float elapsed = -1f)
         {
             GoopDefinition def = manager.goopDefinition;
             // The record is a value copy. Keep the original oil cap and state
@@ -325,8 +325,11 @@ namespace EtgMultiplayer
             bool originallyLit = record.isOnFire;
             if (authoritative && clientGoopBaselineId != 0u)
             {
-                float elapsed = GoopBaselineElapsed();
-                record.remainingLifespan = GoopAgeCountdown(originalLife, elapsed);
+                if (elapsed < 0f) elapsed = GoopBaselineElapsed(BraveTime.ScaledTimeSinceStartup);
+                float fadePeriod = SanitizeGoopFadePeriod(def);
+                record.remainingLifespan = GoopAgeCountdown(originalLife, elapsed,
+                    record.isFrozen, record.remainingFreezeTimer, fadePeriod,
+                    record.isElectrified ? record.remainingElectrifiedTime : 0f);
                 record.remainingFireTimer = GoopAgeCountdown(record.remainingFireTimer, elapsed);
                 record.remainingElectrifiedTime = GoopAgeCountdown(record.remainingElectrifiedTime, elapsed);
                 record.remainingFreezeTimer = GoopAgeCountdown(record.remainingFreezeTimer, elapsed);
@@ -334,16 +337,24 @@ namespace EtgMultiplayer
                 // Apply only measured age: a cold receiver can legitimately
                 // install even the last few ticks of a charge.
                 record.isElectrified &= record.remainingElectrifiedTime > 0f;
-                record.isFrozen &= record.remainingFreezeTimer > 0f;
+                if (record.isFrozen && record.remainingFreezeTimer <= 0f)
+                {
+                    // The timer starts the fade; the cell and its neighbors still
+                    // read IsFrozen for color until the finite life runs out.
+                    if (record.remainingLifespan == float.MaxValue) record.isFrozen = false;
+                    record.hasBeenFrozen = 1;
+                }
                 // FireTimer is VFX, not a burn deadline. A zero self-ignition
                 // timer is due on the next native update, unless terrain expired.
-                if (record.remainingLifespan <= 0f || record.remainingLifespan < SanitizeGoopFadePeriod(def))
+                if (record.remainingLifespan <= 0f || record.remainingLifespan < fadePeriod)
                 {
                     record.isOnFire = record.hasFireIntro = record.hasPlayedFireOutro = false;
-                    record.isElectrified = record.isFrozen = false;
-                    record.remainingFireTimer = record.remainingFreezeTimer = record.remainingElectrifiedTime = 0f;
+                    record.isElectrified = false;
+                    record.remainingFireTimer = record.remainingElectrifiedTime = 0f;
                     if (record.remainingLifespan <= 0f)
                     {
+                        record.isFrozen = false;
+                        record.remainingFreezeTimer = 0f;
                         record.selfIgnites = false;
                         record.remainingTimeTilSelfIgnition = 0f;
                     }
@@ -371,7 +382,9 @@ namespace EtgMultiplayer
             data.totalFrozenTime = record.totalFrozenTime;
             data.elecTriggerSemaphore = record.elecTriggerSemaphore;
             data.lastSourceID = record.sourceId;
-            data.frameGooped = unchecked((int)record.frameGooped);
+            // Native replacement compares against this process's frame. Cross-peer
+            // ordering belongs to the published op cut and per-cell creation ids.
+            data.frameGooped = authoritative ? Time.frameCount : unchecked((int)record.frameGooped);
 
             if (data.IsFrozen && data.remainingFreezeTimer > 0f)
             {
@@ -461,12 +474,21 @@ namespace EtgMultiplayer
             if (cells == null || records == null || cells.Count != records.Count) return 0;
             Dictionary<IntVector2, GoopNativeCell> wanted =
                 new Dictionary<IntVector2, GoopNativeCell>(GoopCellComparer);
-            HashSet<long> scopeChunks = new HashSet<long>();
+            HashSet<long> scopeChunks = sweepExtras ? new HashSet<long>() : null;
             for (int i = 0; i < cells.Count; i++)
             {
                 wanted[cells[i]] = records[i];
-                scopeChunks.Add(GoopNativeChunkKey(cells[i].x >> 4, cells[i].y >> 4));
+                if (sweepExtras) scopeChunks.Add(GoopNativeChunkKey(cells[i].x >> 4, cells[i].y >> 4));
             }
+            return GoopNativeRestoreBatch(manager, wanted, authoritative, sourceId, sourceFrameCount,
+                null, keep, scopeChunks);
+        }
+
+        private int GoopNativeRestoreBatch(DeadlyDeadlyGoopManager manager,
+            Dictionary<IntVector2, GoopNativeCell> wanted, bool authoritative, int sourceId, int sourceFrameCount,
+            Dictionary<IntVector2, float> claim, HashSet<IntVector2> keep = null, HashSet<long> scopeChunks = null)
+        {
+            if (!goopNativeAdapterReady || manager == null) return 0;
             float started = Time.realtimeSinceStartup;
             goopNativeInstalling = true;
             int restored = 0;
@@ -474,15 +496,24 @@ namespace EtgMultiplayer
             {
                 foreach (KeyValuePair<IntVector2, GoopNativeCell> pair in wanted)
                 {
+                    // The manifest leaves managers with other wanted cells
+                    // intact. Native Add rejects an old eternal/newer owner,
+                    // so vacate just this conflicting cell before restoring it.
+                    DeadlyDeadlyGoopManager old;
+                    if (claim != null && DeadlyDeadlyGoopManager.allGoopPositionMap.TryGetValue(pair.Key, out old)
+                        && old != manager)
+                    {
+                        HashSet<IntVector2> other;
+                        if (goopBaselineKeep.TryGetValue(old, out other) && other.Contains(pair.Key)) continue;
+                        if (!GoopNativeRemoveCell(old, pair.Key)) continue;
+                    }
                     manager.AddGoopedPosition(pair.Key, 1f, true, sourceId, sourceFrameCount);
                     goopNativeBlockCells++;
                 }
-                // R2 (plan §4.2): one native map handle per batch, taken after the positions are
-                // added so both the (optional) legacy extras scan and the write loop read it
-                // through the same object.  sweepExtras=false is the new install write path: it
-                // only adds and writes; the extras are removed by the caller's budgeted Sweep.
+                // Only the legacy path sweeps here. Full baselines retain
+                // their frame-budgeted post-write sweep of unrelated extras.
                 var map = manager.m_goopedCells;
-                if (map != null && sweepExtras)
+                if (map != null && scopeChunks != null)
                 {
                     List<IntVector2> extras = new List<IntVector2>();
                     foreach (IntVector2 cell in map.Keys)
@@ -502,13 +533,27 @@ namespace EtgMultiplayer
                         goopNativeBlockExtras++;
                     }
                 }
+                // Use one scaled sample for both the native age and the claim deadline.
+                float writeAt = claim == null ? 0f : BraveTime.ScaledTimeSinceStartup;
+                float elapsed = claim == null ? -1f : GoopBaselineElapsed(writeAt);
+                float fade = claim == null ? 0f : SanitizeGoopFadePeriod(manager.goopDefinition);
                 foreach (KeyValuePair<IntVector2, GoopNativeCell> pair in wanted)
                 {
                     DeadlyDeadlyGoopManager.GoopPositionData data;
                     if (map == null || !map.TryGetValue(pair.Key, out data) || data == null) continue;
-                    GoopNativeWrite(data, pair.Value, manager, pair.Key, authoritative);
-                    SetFriendlyGoopCell(manager, pair.Key, pair.Value.friendlySource);
+                    DeadlyDeadlyGoopManager owner;
+                    if (claim != null && (!DeadlyDeadlyGoopManager.allGoopPositionMap.TryGetValue(pair.Key, out owner)
+                        || owner != manager)) continue;
+                    GoopNativeCell record = pair.Value;
+                    GoopNativeWrite(data, record, manager, pair.Key, authoritative, elapsed);
+                    SetFriendlyGoopCell(manager, pair.Key, record.friendlySource);
                     MarkGoopCellDirty(manager, pair.Key);
+                    if (claim != null)
+                    {
+                        claim[pair.Key] = GoopBaselineClaimDeadline(writeAt,
+                            record.remainingLifespan, elapsed, record.isFrozen, record.remainingFreezeTimer,
+                            fade, record.isElectrified ? record.remainingElectrifiedTime : 0f);
+                    }
                     restored++;
                 }
                 goopNativeInstalls++;
@@ -542,16 +587,25 @@ namespace EtgMultiplayer
             return target.Count;
         }
 
-        // One-cell removal for the budgeted Sweep stage; true when the native call ran.
+        // Both sweep stages must pass the client write gate. The replay guard alone
+        // only suppresses capture; it does not authorize a native removal.
         private bool GoopNativeRemoveCell(DeadlyDeadlyGoopManager manager, IntVector2 cell)
         {
             var map = GoopNativeCells(manager);
             if (map == null || !map.ContainsKey(cell)) return false;
-            // A sweep removal is a replay of a decision this end already made: the capture gate must
-            // not read it as client-authored goop.
+            bool previousApplying = applyingNetworkGoop;
+            bool previousInstalling = goopNativeInstalling;
+            applyingNetworkGoop = goopNativeInstalling = true;
             goopCellReplayGuard++;
             try { manager.RemoveGoopedPosition(cell); }
-            finally { if (goopCellReplayGuard > 0) goopCellReplayGuard--; }
+            finally
+            {
+                if (goopCellReplayGuard > 0) goopCellReplayGuard--;
+                goopNativeInstalling = previousInstalling;
+                applyingNetworkGoop = previousApplying;
+            }
+            map = GoopNativeCells(manager);
+            if (map == null || map.ContainsKey(cell)) return false;
             TrackFriendlyGoopCellRemove(manager, cell);
             goopNativeSweepRemoves++;
             return true;

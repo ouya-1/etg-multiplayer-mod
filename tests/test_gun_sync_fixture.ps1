@@ -63,7 +63,7 @@ internal static class HoverWireShapeProbe
             + CompanionsWire.HoverPoseLength == 44, "const-record-layout");
 #else
         Check(CompanionsWire.StateHeader == 26 && CompanionsWire.RecordHeaderSize == 18
-            && CompanionsWire.MaxRecords == 20, "const-state-layout");
+            && CompanionsWire.MaxRecords == 32, "const-state-layout");
         Check(CompanionsWire.StateHeader + CompanionsWire.RecordHeaderSize
             + CompanionsWire.HoverPoseLength == 56, "const-record-layout");
 #endif
@@ -176,13 +176,14 @@ internal static class HoverWireShapeProbe
             new byte[] { 1 }, new byte[] { 0 }, new bool[] { true }, null, new int[] { 0 }), 136),
             "kind2-id-zero");
 
-        uint[] keys = new uint[20];
-        int[] gunIds = new int[20], spriteIds = new int[20], zeros = new int[20];
-        float[] aims = new float[20], relXs = new float[20], relYs = new float[20];
-        byte[] creatorIndexes = new byte[20], creatorKinds = new byte[20], extraFlags = new byte[20];
-        bool[] withDefinition = new bool[20];
-        int[] definitionLengths = new int[20];
-        for (int i = 0; i < 20; i++)
+        const int capacity = CompanionsWire.MaxRecords;
+        uint[] keys = new uint[capacity];
+        int[] gunIds = new int[capacity], spriteIds = new int[capacity], zeros = new int[capacity];
+        float[] aims = new float[capacity], relXs = new float[capacity], relYs = new float[capacity];
+        byte[] creatorIndexes = new byte[capacity], creatorKinds = new byte[capacity], extraFlags = new byte[capacity];
+        bool[] withDefinition = new bool[capacity];
+        int[] definitionLengths = new int[capacity];
+        for (int i = 0; i < capacity; i++)
         {
             keys[i] = (uint)(100 + i); gunIds[i] = 16; spriteIds[i] = 3;
             withDefinition[i] = true; definitionLengths[i] = CompanionsWire.HoverPoseLength;
@@ -192,6 +193,9 @@ internal static class HoverWireShapeProbe
             withDefinition, definitionLengths);
         Check(full.Length == CompanionsWire.StateHeader + CompanionsWire.MaxRecords *
             (CompanionsWire.RecordHeaderSize + CompanionsWire.HoverPoseLength), "capacity-layout");
+#if !LEGACY_ZERO_HOVER_SENTINEL
+        Check(full.Length == 986, "capacity-32-records-986-bytes");
+#endif
         Check(full.Length <= 1164, "capacity-inner-budget");
         Check(CompanionsWire.IsStateShape(full, 136), "capacity-valid");
 

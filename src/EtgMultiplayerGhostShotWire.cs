@@ -75,14 +75,22 @@ namespace EtgMultiplayer
         public static byte[] BuildState(byte revision, uint sampleSequence, List<GhostShotFrame> frames)
         {
             byte[] data = new byte[StateHeaderSize + StateRecordSize * frames.Count];
-            WriteHeader(data, MsgGhostShotState, revision, (ushort)frames.Count);
+            WriteState(data, revision, sampleSequence, frames, 0, frames.Count);
+            return data;
+        }
+
+        internal static void WriteState(byte[] data, byte revision, uint sampleSequence,
+            List<GhostShotFrame> frames, int start, int count)
+        {
+            WriteHeader(data, MsgGhostShotState, revision, (ushort)count);
             ProjectileWire.WriteUInt32(data, 8, sampleSequence);
-            for (int frameAt = 0; frameAt < frames.Count; frameAt++)
+            for (int frameAt = 0; frameAt < count; frameAt++)
             {
-                GhostShotFrame frame = frames[frameAt];
+                GhostShotFrame frame = frames[start + frameAt];
                 int at = StateHeaderSize + StateRecordSize * frameAt;
                 ProjectileWire.WriteUInt32(data, at, frame.Id);
                 data[at + 4] = (byte)frame.Slot;
+                data[at + 5] = data[at + 6] = data[at + 7] = 0;
                 ProjectileWire.WriteUInt32(data, at + 8, unchecked((uint)frame.Episode));
                 ProjectileWire.WriteUInt32(data, at + 12, frame.RequestSequence);
                 ProjectileWire.WriteSingle(data, at + 16, frame.X);
@@ -90,7 +98,6 @@ namespace EtgMultiplayer
                 ProjectileWire.WriteSingle(data, at + 24, frame.Angle);
                 ProjectileWire.WriteSingle(data, at + 28, frame.Age);
             }
-            return data;
         }
 
         public static GhostShotFrame ReadStateFrame(byte[] data, int index)

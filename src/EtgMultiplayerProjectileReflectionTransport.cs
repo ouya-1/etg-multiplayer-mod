@@ -29,6 +29,7 @@ namespace EtgMultiplayer
             internal ProjectileReflectionMessageDelivery delivery;
             internal Func<byte[], bool> cachedSendCallback;
             internal readonly Dictionary<uint, ulong> publishedReflections = new Dictionary<uint, ulong>();
+            internal readonly Queue<ProjectileReflectionLease> grantRetries = new Queue<ProjectileReflectionLease>();
             internal readonly Dictionary<uint, PendingReflectionLeaseQuery> leaseQueries =
                 new Dictionary<uint, PendingReflectionLeaseQuery>();
             internal readonly Dictionary<uint, ProjectileReflectionReplicaState> pendingReflections =
@@ -53,27 +54,7 @@ namespace EtgMultiplayer
 
         private sealed class ReflectionTransportTick
         {
-            private readonly EtgMultiplayerPlugin plugin;
             internal readonly List<ReflectionTransportPeer> peers = new List<ReflectionTransportPeer>();
-            internal readonly Func<byte[], bool> send;
-            internal ReflectionTransportPeer peer;
-            internal ProjectileReflectionMessageDelivery channel;
-            internal ReflectionTransportTickBudget budget;
-
-            internal ReflectionTransportTick(EtgMultiplayerPlugin plugin)
-            {
-                this.plugin = plugin;
-                send = Send;
-            }
-
-            private bool Send(byte[] packet)
-            {
-                if (budget.sent >= 8) return false;
-                budget.sent++;
-                return ReferenceEquals(peer.delivery, channel) && plugin.ReflectionTransportPeerCurrent(peer)
-                    && plugin.SendReflectionTransportPacket(peer, ProjectileReflectionTransportWire.WrapDelivery(packet))
-                    && ReferenceEquals(peer.delivery, channel);
-            }
         }
 
         private readonly Dictionary<PeerHandle, ReflectionTransportPeer> reflectionTransportPeers =
@@ -96,6 +77,7 @@ namespace EtgMultiplayer
             ReleaseLeaseChannel(peer, peer.delivery);
             if (peer.delivery != null) peer.delivery.Close();
             peer.publishedReflections.Clear();
+            peer.grantRetries.Clear();
             peer.leaseQueries.Clear();
             peer.pendingReflections.Clear();
             ReflectionTransportPeer current;
@@ -235,7 +217,7 @@ namespace EtgMultiplayer
                 else reflectionTransportTickBudgets.Clear();
             }
             ReflectionTransportTick tick = reflectionTransportTicks.Count == 0
-                ? new ReflectionTransportTick(this) : reflectionTransportTicks.Pop();
+                ? new ReflectionTransportTick() : reflectionTransportTicks.Pop();
             try
             {
                 if (nested)
@@ -333,21 +315,13 @@ namespace EtgMultiplayer
                             retryProjectileReflectionReports(peer, now);
                         PublishProjectileReflectionSnapshots(channel, peer.publishedReflections);
                     }
-                    if (channel.OutboxCount != 0)
-                    {
-                        tick.peer = peer;
-                        tick.channel = channel;
-                        tick.budget = budget;
-                        channel.Flush(now, tick.send, 8 - budget.sent);
-                    }
+                    if (channel.OutboxCount != 0 && ReferenceEquals(peer.delivery, channel))
+                        budget.sent += FlushReflectionTransportBatch(peer.handle, 8 - budget.sent);
                 }
             }
             finally
             {
                 tick.peers.Clear();
-                tick.peer = null;
-                tick.channel = null;
-                tick.budget = null;
                 reflectionTransportTicks.Push(tick);
                 reflectionTransportGrantDispatch = nested && previousGrantDispatch;
                 if (!nested)
@@ -380,6 +354,7 @@ namespace EtgMultiplayer
                     ReleaseLeaseChannel(peer, peer.delivery);
                     if (peer.delivery != null) peer.delivery.Close();
                     peer.publishedReflections.Clear();
+                    peer.grantRetries.Clear();
                     peer.leaseQueries.Clear();
                     peer.pendingReflections.Clear();
                     peer.leaseQueryCursor = 0;
@@ -412,6 +387,7 @@ namespace EtgMultiplayer
                     ReleaseLeaseChannel(peer, peer.delivery);
                     if (peer.delivery != null) peer.delivery.Close();
                     peer.publishedReflections.Clear();
+                    peer.grantRetries.Clear();
                     peer.leaseQueries.Clear();
                     peer.pendingReflections.Clear();
                     peer.leaseQueryCursor = 0;
@@ -452,21 +428,35 @@ namespace EtgMultiplayer
                 && peer.ready && peer.delivery != null && peer.delivery.TryEnqueue(message, out sequence);
         }
 
-        private void FlushReflectionTransportBatch(PeerHandle target, int maxAttempts = 4)
+        private int FlushReflectionTransportBatch(PeerHandle target, int maxAttempts = 4)
         {
             ReflectionTransportPeer peer;
-            if (!reflectionTransportPeers.TryGetValue(target, out peer) || !ReflectionTransportPeerCurrent(peer)
-                || !peer.ready || peer.delivery == null || peer.delivery.Closed
-                || peer.delivery.OutboxCount == 0) return;
+            if (maxAttempts <= 0 || !reflectionTransportPeers.TryGetValue(target, out peer)
+                || !ReflectionTransportPeerCurrent(peer) || !peer.ready || peer.delivery == null
+                || peer.delivery.Closed || peer.delivery.OutboxCount == 0) return 0;
             if (peer.cachedSendCallback == null)
             {
                 ReflectionTransportPeer captured = peer;
-                peer.cachedSendCallback = delegate(byte[] packet) {
-                    return SendReflectionTransportPacket(captured, ProjectileReflectionTransportWire.WrapDelivery(packet));
-                };
+                peer.cachedSendCallback = new ProjectileReflectionDeliveryChannel.FrameSender {
+                    Wrap = ProjectileReflectionTransportWire.WrapDelivery,
+                    Send = delegate(byte[] packet) {
+                        ProjectileReflectionMessageDelivery channel = captured.delivery;
+                        return SendReflectionTransportPacket(captured, packet) && ReferenceEquals(captured.delivery, channel);
+                    }
+                }.Dispatch;
             }
-            int limit = maxAttempts < 1 ? 1 : (maxAttempts > 4 ? 4 : maxAttempts);
-            peer.delivery.Flush(Time.unscaledTime, peer.cachedSendCallback, limit);
+            // A render frame can contain immediate sends and multiple nested or
+            // root ticks. Charge attempts, including WouldBlock, before dispatch.
+            var sender = (ProjectileReflectionDeliveryChannel.FrameSender)peer.cachedSendCallback.Target;
+            int frame = Time.frameCount;
+            if (sender.Frame != frame)
+            {
+                sender.Frame = frame;
+                sender.Attempts = 0;
+            }
+            int before = sender.Attempts;
+            peer.delivery.Flush(Time.unscaledTime, peer.cachedSendCallback, Math.Min(maxAttempts, 8 - before));
+            return sender.Attempts - before;
         }
 
         private bool PeekProjectileReflectionMessage(PeerHandle source, out ReflectionTransportInbound inbound)

@@ -126,6 +126,7 @@ namespace EtgMultiplayer
             try
             {
                 if (st.replica != null && st.replica.rootPlayback != null) st.replica.rootPlayback.Restore();
+                ReplayPendingDyingPosition(st.wireId);
                 bool displacerImage = IsDisplacerImage(st, actor) || (descriptor.HasValue
                     && (descriptor.Value.flags & EnemyDeathProfiles.FlagDisplacerImage) != 0);
                 if (st.guid == DeathFxDisplacerGuid)
@@ -604,7 +605,7 @@ namespace EtgMultiplayer
             deathFxCorpsesBuilt++;
             deathFxNativeCorpses++;
             corpseObjects.Add(corpse);
-            // R11：按死亡实体 id 登记，尸体运动同步的接收端按这个 id 找到这一具。
+            // 在原生 Trigger 之后登记：早到的位置在此对齐跟随体并清除初速。
             RegisterCorpseFollower(entityId, corpse);
             return true;
         }

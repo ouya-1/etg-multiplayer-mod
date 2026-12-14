@@ -200,7 +200,15 @@ namespace EtgMultiplayer
 
         internal const byte KindAttach = 1;
         internal const byte KindDetach = 2;
-        internal const byte KindSnapshot = 3;
+        internal const byte KindSnapshot = 3; // legacy, always a complete replacement
+        internal const byte KindSnapshotPage = 4;
+        internal const byte KindOwnerPage = 5; // only the bound sender's slot
+        internal const byte KindBoundPage = 6; // host envelope + peer cut origins
+
+        internal static bool HostSnapshot(byte kind)
+        {
+            return kind == KindSnapshot || kind == KindSnapshotPage || kind == KindBoundPage;
+        }
 
         internal const byte FlagVisible = 0x01;
         internal const byte FlagFlipX = 0x02;
@@ -210,12 +218,21 @@ namespace EtgMultiplayer
 
         internal const byte MaxSlot = 3;
         internal const int MaxEntriesPerSlot = 16;
-        internal const int MaxSnapshotEntries = 32;
+        internal const int MaxSnapshotEntries = (MaxSlot + 1) * MaxEntriesPerSlot;
+        private const int LegacySnapshotLimit = 32;
 
         internal const int HeaderSize = 12;
         internal const int DetachPacketSize = 16;
         internal const int SnapshotHeaderSize = 16;
         internal const int EntryFixedSize = 38;
+        // [8] batch, [12..15] rows/index/pages/total, [16..31] four source cutoffs.
+        internal const int PageHeaderSize = SnapshotHeaderSize + (MaxSlot + 1) * 4;
+        // A nonzero peer cutoff, including a final Detach, carries the binding
+        // that produced it. Slot 0 already has a binding in the floor envelope.
+        internal const int BoundPageHeaderSize = PageHeaderSize + MaxSlot * 4;
+        private const int RowsPerWorstPage = (WireProtocol.MaxInnerPayload - BoundPageHeaderSize)
+            / (EntryFixedSize + CompatPersistentVisualAssetRegistry.MaxKeyBytes);
+        internal const int MaxPages = (MaxSnapshotEntries + RowsPerWorstPage - 1) / RowsPerWorstPage;
 
         internal const float MaxOffsetAbs = 64f;
         internal const float MinScale = 0.01f;
@@ -268,13 +285,14 @@ namespace EtgMultiplayer
         internal static byte[] EncodeSnapshot(IList<CompatPersistentVisualRecord> records, uint sequence, byte revision)
         {
             int count = records == null ? 0 : records.Count;
-            if (count > MaxSnapshotEntries) return null;
+            if (count > LegacySnapshotLimit) return null;
             int total = SnapshotHeaderSize;
             for (int i = 0; i < count; ++i)
             {
                 CompatPersistentVisualRecord rec = records[i];
                 if (!IsValidRecord(ref rec)) return null;
                 total += EntryFixedSize + rec.AssetKey.Length;
+                if (total > WireProtocol.MaxInnerPayload) return null;
             }
             byte[] packet = new byte[total];
             WriteHeader(packet, 0, revision, KindSnapshot, sequence);
@@ -291,6 +309,53 @@ namespace EtgMultiplayer
             return packet;
         }
 
+        // The caller owns the exact-size buffers until all synchronous sends finish.
+        internal static int EncodePages(List<CompatPersistentVisualRecord> records, byte source, uint[] cuts,
+            uint sequence, byte revision, byte[][] pages, uint[] origins = null)
+        {
+            bool bound = false;
+            if (source == 0 && origins != null)
+                for (int s = 1; s <= MaxSlot; s++)
+                    if (cuts[s] != 0)
+                    {
+                        if (origins[s] == 0) return 0;
+                        bound = true;
+                    }
+            byte kind = source != 0 ? KindOwnerPage : bound ? KindBoundPage : KindSnapshotPage;
+            int header = bound ? BoundPageHeaderSize : PageHeaderSize;
+            int index = 0, page = 0;
+            do
+            {
+                int first = index, size = header;
+                while (index < records.Count)
+                {
+                    int bytes = EntryFixedSize + records[index].AssetKey.Length;
+                    if (size + bytes > WireProtocol.MaxInnerPayload) break;
+                    size += bytes;
+                    index++;
+                }
+                byte[] packet = pages[page];
+                if (packet == null || packet.Length != size) pages[page] = packet = new byte[size];
+                WriteHeader(packet, source, revision, kind, sequence);
+                packet[12] = (byte)(index - first);
+                packet[13] = (byte)page++;
+                packet[15] = (byte)records.Count;
+                for (int s = 0; s <= MaxSlot; s++)
+                    WriteUInt32(packet, SnapshotHeaderSize + 4 * s, source == 0 || s == source ? cuts[s] : 0u);
+                if (bound)
+                    for (int s = 1; s <= MaxSlot; s++)
+                        WriteUInt32(packet, PageHeaderSize + 4 * (s - 1), cuts[s] == 0 ? 0u : origins[s]);
+                int offset = header;
+                for (int i = first; i < index; i++)
+                {
+                    CompatPersistentVisualRecord record = records[i];
+                    offset += WriteEntry(packet, offset, ref record);
+                }
+            } while (index < records.Count);
+            for (int i = 0; i < page; i++) pages[i][14] = (byte)page;
+            return page;
+        }
+
         /// <summary>Zero-allocation structural and bounds validation for inbound packets.</summary>
         internal static bool Valid(byte[] packet, byte revision)
         {
@@ -299,7 +364,8 @@ namespace EtgMultiplayer
 
         internal static bool ValidRange(byte[] packet, int start, int packetLength, byte revision)
         {
-            if (packet == null || packetLength < HeaderSize) return false;
+            if (packet == null || packetLength < HeaderSize || packetLength > WireProtocol.MaxInnerPayload
+                || start < 0 || start > packet.Length - packetLength) return false;
             if (ReadUInt32(packet, start) != PacketMagic) return false;
             if (packet[start + 4] != Message) return false;
             if (packet[start + 5] > MaxSlot) return false;
@@ -317,23 +383,38 @@ namespace EtgMultiplayer
                 if (next != packetLength) return false;
                 return packet[start + HeaderSize] == packet[start + 5];
             }
+            bool owner = kind == KindOwnerPage;
+            if (!HostSnapshot(kind) && !owner) return false;
+            int offset = kind == KindSnapshot ? SnapshotHeaderSize : kind == KindBoundPage ? BoundPageHeaderSize : PageHeaderSize;
+            byte source = packet[start + 5];
+            if (packetLength < offset || owner != (source != 0) || ReadUInt32(packet, start + 8) == 0u) return false;
+            int count = packet[start + 12], page = packet[start + 13], pages = packet[start + 14], total = packet[start + 15];
             if (kind == KindSnapshot)
             {
-                if (packetLength < SnapshotHeaderSize) return false;
-                if (packet[start + 5] != 0) return false;
-                if (packet[start + 13] != 0 || packet[start + 14] != 0 || packet[start + 15] != 0) return false;
-                int count = packet[start + 12];
-                if (count > MaxSnapshotEntries) return false;
-                int offset = SnapshotHeaderSize;
-                for (int i = 0; i < count; ++i)
-                {
-                    int next;
-                    if (!ValidateEntryBytesRange(packet, start, packetLength, offset, out next)) return false;
-                    offset = next;
-                }
-                return offset == packetLength;
+                if (page != 0 || pages != 0 || total != 0 || count > LegacySnapshotLimit) return false;
             }
-            return false;
+            else
+            {
+                if (pages > MaxPages || page >= pages || total > (owner ? MaxEntriesPerSlot : MaxSnapshotEntries)
+                    || count + pages - 1 > total || (pages == 1 && total != count) || (pages > 1 && count == 0)) return false;
+                if (owner)
+                    for (int s = 0; s <= MaxSlot; s++)
+                        if ((s == source) != (ReadUInt32(packet, start + SnapshotHeaderSize + 4 * s) != 0u)) return false;
+                if (kind == KindBoundPage)
+                    for (int s = 1; s <= MaxSlot; s++)
+                        if ((ReadUInt32(packet, start + SnapshotHeaderSize + 4 * s) != 0u)
+                            != (ReadUInt32(packet, start + PageHeaderSize + 4 * (s - 1)) != 0u)) return false;
+            }
+            for (int i = 0; i < count; ++i)
+            {
+                int next;
+                if (!ValidateEntryBytesRange(packet, start, packetLength, offset, out next)) return false;
+                byte slot = packet[start + offset];
+                if (owner && slot != source) return false;
+                if (kind != KindSnapshot && ReadUInt32(packet, start + SnapshotHeaderSize + 4 * slot) == 0u) return false;
+                offset = next;
+            }
+            return offset == packetLength;
         }
 
         internal static bool TryReadAttach(byte[] packet, out uint sequence, out CompatPersistentVisualRecord record)
@@ -365,7 +446,7 @@ namespace EtgMultiplayer
             dst.Clear();
             sequence = ReadUInt32(packet, 8);
             int count = packet[12];
-            if (count > MaxSnapshotEntries) return false;
+            if (count > LegacySnapshotLimit) return false;
             int offset = SnapshotHeaderSize;
             for (int i = 0; i < count; ++i)
             {
@@ -436,8 +517,14 @@ namespace EtgMultiplayer
         private static bool ReadEntry(byte[] packet, int offset, out CompatPersistentVisualRecord record, out int nextOffset)
         {
             record = new CompatPersistentVisualRecord();
-            nextOffset = offset;
             if (!ValidateEntryBytes(packet, offset, out nextOffset)) return false;
+            record = ReadValidatedEntry(packet, offset, null);
+            return true;
+        }
+
+        internal static CompatPersistentVisualRecord ReadValidatedEntry(byte[] packet, int offset, string cachedKey)
+        {
+            CompatPersistentVisualRecord record = new CompatPersistentVisualRecord();
             byte keyLen = packet[offset + 2];
             record.Slot = packet[offset];
             record.Flags = packet[offset + 1];
@@ -453,8 +540,14 @@ namespace EtgMultiplayer
             record.ColorB = packet[offset + 34];
             record.ColorA = packet[offset + 35];
             record.SortingOrder = (short)(packet[offset + 36] | (packet[offset + 37] << 8));
-            record.AssetKey = Encoding.ASCII.GetString(packet, offset + EntryFixedSize, keyLen);
-            return true;
+            if (cachedKey != null && cachedKey.Length == keyLen)
+            {
+                int i = 0;
+                while (i < keyLen && cachedKey[i] == packet[offset + EntryFixedSize + i]) i++;
+                if (i == keyLen) record.AssetKey = cachedKey;
+            }
+            if (record.AssetKey == null) record.AssetKey = Encoding.ASCII.GetString(packet, offset + EntryFixedSize, keyLen);
+            return record;
         }
 
         private static void WriteHeader(byte[] packet, byte slot, byte revision, byte kind, uint sequence)
@@ -516,6 +609,16 @@ namespace EtgMultiplayer
         void ClearAllVisuals();
     }
 
+    // The network adapter tracks the identity that produced each cutoff separately
+    // from the current roster. Never relabel cached state with a later occupant.
+    internal interface ICompatPersistentVisualOrigins
+    {
+        uint[] Bindings { get; }
+        bool Current(int slot, uint binding);
+        uint LegacyBinding(int slot);
+        void Adopt(int slot, uint binding);
+    }
+
     /// <summary>
     /// Authoritative + receiver state machine for PR16 persistent attached character visuals.
     /// Handles Attach (idempotent update), Detach, reconnect full snapshots (active-only),
@@ -525,11 +628,49 @@ namespace EtgMultiplayer
     {
         private readonly ICompatVisualAssetResolver resolver;
         private readonly ICompatPersistentVisualHost host;
-        private readonly Dictionary<ulong, CompatPersistentVisualRecord> activeByKey = new Dictionary<ulong, CompatPersistentVisualRecord>();
-        private readonly uint[] slotSequences = new uint[CompatPersistentVisualWire.MaxSlot + 1];
-        private readonly List<CompatPersistentVisualRecord> snapshotScratch = new List<CompatPersistentVisualRecord>();
-        private readonly List<ulong> keysScratch = new List<ulong>();
-        private readonly HashSet<ulong> snapshotSeenScratch = new HashSet<ulong>();
+        private readonly ICompatPersistentVisualOrigins origins;
+        private const int Slots = CompatPersistentVisualWire.MaxSlot + 1;
+        private const int Capacity = CompatPersistentVisualWire.MaxSnapshotEntries;
+        private Dictionary<ulong, CompatPersistentVisualRecord> activeByKey = new Dictionary<ulong, CompatPersistentVisualRecord>();
+        private Dictionary<ulong, CompatPersistentVisualRecord> replacement = new Dictionary<ulong, CompatPersistentVisualRecord>();
+        private readonly List<CompatPersistentVisualRecord> snapshotScratch = new List<CompatPersistentVisualRecord>(Capacity);
+        private readonly List<ulong> keysScratch = new List<ulong>(Capacity);
+        // A high observation is not a completed cut. In particular B:11 says nothing about A:10.
+        private readonly uint[] slotSequences = new uint[Slots], covered = new uint[Slots];
+        private readonly uint[] hostOnlyCuts = new uint[Slots];
+        private readonly Dictionary<ulong, uint> versions = new Dictionary<ulong, uint>();
+        // Legacy senders never supply cuts. Bound their detached-ID history per slot.
+        private const int RemovedWindow = 128;
+        private struct Removal { internal ulong key; internal uint sequence; }
+        private readonly Removal[] removals = new Removal[Slots * RemovedWindow];
+        private readonly int[] removalIndex = new int[Slots];
+        private readonly uint[] removedThrough = new uint[Slots];
+
+        private sealed class Incoming
+        {
+            internal uint sequence;
+            internal int pages, mask, total, replaceSlots;
+            internal byte receiver, kind;
+            internal bool closed;
+            internal readonly uint[] bindings = new uint[Slots];
+            internal readonly uint[] cuts = new uint[Slots];
+            internal readonly int[] counts = new int[Slots];
+            internal readonly HashSet<ulong> seen = new HashSet<ulong>();
+            internal readonly List<CompatPersistentVisualRecord> records = new List<CompatPersistentVisualRecord>(Capacity);
+            internal void Discard()
+            {
+                closed = true;
+                seen.Clear();
+                records.Clear();
+                Array.Clear(counts, 0, Slots);
+            }
+        }
+        private readonly Incoming[] pending = new Incoming[Slots];
+        private readonly uint[] pageBindings = new uint[Slots];
+        private readonly object[] assets = new object[Capacity];
+        private bool boundHost;
+        internal bool PagedHost { get; private set; }
+        internal bool HasSource(byte slot) { return slot < Slots && slotSequences[slot] != 0u; }
 
         private uint localSequence;
         private uint hostSnapshotSequence;
@@ -540,6 +681,7 @@ namespace EtgMultiplayer
         {
             this.resolver = resolver;
             this.host = host;
+            origins = host as ICompatPersistentVisualOrigins;
         }
 
         public bool IsReplaying { get { return replayDepth > 0; } }
@@ -589,7 +731,7 @@ namespace EtgMultiplayer
             if (!activeByKey.ContainsKey(key) && CountForSlot(record.Slot) >= CompatPersistentVisualWire.MaxEntriesPerSlot)
                 return false;
 
-            uint seq = ++localSequence;
+            uint seq = Next(ref localSequence);
             byte[] encoded = CompatPersistentVisualWire.EncodeAttach(ref record, seq, revision);
             if (encoded == null) return false;
 
@@ -614,7 +756,7 @@ namespace EtgMultiplayer
             ulong key = MakeKey(slot, instanceId);
             if (!activeByKey.ContainsKey(key)) return false;
 
-            uint seq = ++localSequence;
+            uint seq = Next(ref localSequence);
             byte[] encoded = CompatPersistentVisualWire.EncodeDetach(slot, instanceId, seq, revision);
             if (encoded == null) return false;
 
@@ -631,195 +773,300 @@ namespace EtgMultiplayer
         public bool HandleHostUplink(byte[] packet, byte expectedSlot, byte revision, out bool shouldRelay)
         {
             shouldRelay = false;
-            if (expectedSlot < 1 || expectedSlot > CompatPersistentVisualWire.MaxSlot) return false;
-            if (!CompatPersistentVisualWire.Valid(packet, revision)) return false;
-            byte kind = packet[7];
-            // Clients may never forge a Snapshot uplink.
-            if (kind == CompatPersistentVisualWire.KindSnapshot) return false;
-            if (packet[5] != expectedSlot) return false;
-
-            if (kind == CompatPersistentVisualWire.KindAttach)
-            {
-                uint seq;
-                CompatPersistentVisualRecord rec;
-                if (!CompatPersistentVisualWire.TryReadAttach(packet, out seq, out rec)) return false;
-                if (rec.Slot != expectedSlot) return false;
-                if (!ApplyRemoteAttach(ref rec, seq, 0)) return false;
-                shouldRelay = true;
-                return true;
-            }
-            if (kind == CompatPersistentVisualWire.KindDetach)
-            {
-                byte slot;
-                uint seq;
-                uint instanceId;
-                if (!CompatPersistentVisualWire.TryReadDetach(packet, out slot, out seq, out instanceId)) return false;
-                if (slot != expectedSlot) return false;
-                if (!ApplyRemoteDetach(slot, instanceId, seq, 0)) return false;
-                shouldRelay = true;
-                return true;
-            }
-            return false;
+            if (IsReplaying || expectedSlot < 1 || expectedSlot >= Slots) return false;
+            if (!CompatPersistentVisualWire.Valid(packet, revision) || packet[5] != expectedSlot) return false;
+            // Only the owner's own records may be repaired upstream. Never relay a client page.
+            if (packet[7] == CompatPersistentVisualWire.KindOwnerPage) return ApplySnapshot(packet, 0);
+            shouldRelay = ApplyDelta(packet, 0);
+            return shouldRelay;
         }
 
-        /// <summary>
-        /// Client receives an Attach, Detach, or Snapshot packet from the host.
-        /// </summary>
         public bool ApplyFromHost(byte[] packet, byte localSlot, byte revision)
         {
-            if (localSlot > CompatPersistentVisualWire.MaxSlot) return false;
-            if (!CompatPersistentVisualWire.Valid(packet, revision)) return false;
-            byte kind = packet[7];
-            if (kind == CompatPersistentVisualWire.KindAttach)
-            {
-                uint seq;
-                CompatPersistentVisualRecord rec;
-                if (!CompatPersistentVisualWire.TryReadAttach(packet, out seq, out rec)) return false;
-                return ApplyRemoteAttach(ref rec, seq, localSlot);
-            }
-            if (kind == CompatPersistentVisualWire.KindDetach)
-            {
-                byte slot;
-                uint seq;
-                uint instanceId;
-                if (!CompatPersistentVisualWire.TryReadDetach(packet, out slot, out seq, out instanceId)) return false;
-                return ApplyRemoteDetach(slot, instanceId, seq, localSlot);
-            }
-            if (kind == CompatPersistentVisualWire.KindSnapshot)
-            {
+            if (IsReplaying || localSlot >= Slots || !CompatPersistentVisualWire.Valid(packet, revision)) return false;
+            if (CompatPersistentVisualWire.HostSnapshot(packet[7]))
                 return ApplySnapshot(packet, localSlot);
-            }
-            return false;
+            return ApplyDelta(packet, localSlot);
         }
 
-        /// <summary>
-        /// Host builds a full reconnect/late-join snapshot containing ONLY currently active visuals.
-        /// Detached visuals are not in activeByKey and are therefore never restored.
-        /// </summary>
+        private bool ApplyDelta(byte[] packet, byte localSlot)
+        {
+            byte slot = packet[5];
+            if (slot == localSlot) return false;
+            bool attach = packet[7] == CompatPersistentVisualWire.KindAttach;
+            if (!attach && packet[7] != CompatPersistentVisualWire.KindDetach) return false;
+            uint seq = BitConverter.ToUInt32(packet, 8);
+            uint id = BitConverter.ToUInt32(packet, attach ? 16 : 12);
+            ulong key = MakeKey(slot, id);
+            uint prior;
+            if (!Newer(seq, covered[slot]) || (versions.TryGetValue(key, out prior) && !Newer(seq, prior))) return false;
+            CompatPersistentVisualRecord rec;
+            bool active = activeByKey.TryGetValue(key, out rec);
+            if (!active && !Newer(seq, removedThrough[slot])) return false;
+            object asset = null;
+            if (attach)
+            {
+                if (!active && CountForSlot(slot) >= CompatPersistentVisualWire.MaxEntriesPerSlot) return false;
+                rec = CompatPersistentVisualWire.ReadValidatedEntry(packet, CompatPersistentVisualWire.HeaderSize, rec.AssetKey);
+                uint binding = origins == null ? 0u : origins.Bindings[slot];
+                if (!EffectiveResolver.TryResolve(rec.AssetKey, out asset) || asset == null) return false;
+                // Do not capture the result of an old resolver under a replacement sender.
+                if (origins != null && (binding != origins.Bindings[slot] || !origins.Current(slot, binding))) return false;
+                activeByKey[key] = rec;
+            }
+            else
+            {
+                activeByKey.Remove(key);
+                int i = slot * RemovedWindow + removalIndex[slot];
+                removalIndex[slot] = (removalIndex[slot] + 1) % RemovedWindow;
+                Removal old = removals[i];
+                if (old.sequence != 0 && versions.TryGetValue(old.key, out prior) && prior == old.sequence)
+                {
+                    versions.Remove(old.key);
+                    if (Newer(prior, removedThrough[slot])) removedThrough[slot] = prior;
+                }
+                removals[i] = new Removal { key = key, sequence = seq };
+            }
+            versions[key] = seq;
+            if (Newer(seq, slotSequences[slot])) slotSequences[slot] = seq;
+            if (host == null) return true;
+            replayDepth++;
+            try
+            {
+                if (attach) host.AttachOrUpdateVisual(slot, id, asset, ref rec);
+                else host.DetachVisual(slot, id);
+            }
+            finally { replayDepth--; }
+            return true;
+        }
+
+        // Never send a partial legacy replacement: it would delete every omitted visual.
         public byte[] BuildSnapshotPacket(byte revision)
         {
-            snapshotScratch.Clear();
-            foreach (KeyValuePair<ulong, CompatPersistentVisualRecord> pair in activeByKey)
-            {
-                if (snapshotScratch.Count >= CompatPersistentVisualWire.MaxSnapshotEntries) break;
-                snapshotScratch.Add(pair.Value);
-            }
-            uint seq = ++hostSnapshotSequence;
-            byte[] encoded = CompatPersistentVisualWire.EncodeSnapshot(snapshotScratch, seq, revision);
+            CopyActiveRecords(snapshotScratch);
+            byte[] encoded = CompatPersistentVisualWire.EncodeSnapshot(snapshotScratch, Next(ref hostSnapshotSequence), revision);
             snapshotScratch.Clear();
             return encoded;
         }
 
-        private bool ApplyRemoteAttach(ref CompatPersistentVisualRecord rec, uint seq, byte localSlot)
+        internal int BuildSnapshotPages(byte revision, byte source, byte[][] pages, bool hostOnly = false)
         {
-            if (rec.Slot == localSlot) return false;
-            if (!IsSequenceNewer(rec.Slot, seq)) return false;
-
-            object resolved;
-            if (!EffectiveResolver.TryResolve(rec.AssetKey, out resolved) || resolved == null) return false;
-
-            ulong key = MakeKey(rec.Slot, rec.InstanceId);
-            if (!activeByKey.ContainsKey(key) && CountForSlot(rec.Slot) >= CompatPersistentVisualWire.MaxEntriesPerSlot)
-                return false;
-
-            slotSequences[rec.Slot] = seq;
-            activeByKey[key] = rec;
-
-            if (host != null)
-            {
-                replayDepth++;
-                try
-                {
-                    host.AttachOrUpdateVisual(rec.Slot, rec.InstanceId, resolved, ref rec);
-                }
-                finally
-                {
-                    replayDepth--;
-                }
-            }
-            return true;
+            if (source >= Slots || (source != 0 && !HasSource(source))) return 0;
+            snapshotScratch.Clear();
+            foreach (CompatPersistentVisualRecord rec in activeByKey.Values)
+                if ((source == 0 && !hostOnly) || rec.Slot == source) snapshotScratch.Add(rec);
+            // Project the cuts as well as the rows, including an empty final Detach.
+            if (hostOnly) hostOnlyCuts[0] = slotSequences[0];
+            int count = CompatPersistentVisualWire.EncodePages(snapshotScratch, source, hostOnly ? hostOnlyCuts : slotSequences,
+                Next(ref hostSnapshotSequence), revision, pages, origins == null ? null : origins.Bindings);
+            snapshotScratch.Clear();
+            return count;
         }
 
-        private bool ApplyRemoteDetach(byte slot, uint instanceId, uint seq, byte localSlot)
+        private static uint Next(ref uint value)
         {
-            if (slot == localSlot) return false;
-            if (!IsSequenceNewer(slot, seq)) return false;
-            slotSequences[slot] = seq;
+            value = value == uint.MaxValue ? 1u : value + 1u;
+            return value;
+        }
 
-            ulong key = MakeKey(slot, instanceId);
-            activeByKey.Remove(key);
+        private static bool Newer(uint value, uint previous)
+        {
+            return value != 0u && (previous == 0u || unchecked((int)(value - previous)) > 0);
+        }
 
-            if (host != null)
-            {
-                replayDepth++;
-                try
-                {
-                    host.DetachVisual(slot, instanceId);
-                }
-                finally
-                {
-                    replayDepth--;
-                }
-            }
+        private bool OriginsCurrent(uint[] bindings)
+        {
+            for (int s = 0; s < Slots; s++)
+                if (bindings[s] != 0 && !origins.Current(s, bindings[s])) return false;
             return true;
         }
 
         private bool ApplySnapshot(byte[] packet, byte localSlot)
         {
-            uint snapshotSeq;
-            if (!CompatPersistentVisualWire.TryReadSnapshot(packet, snapshotScratch, out snapshotSeq)) return false;
-
-            snapshotSeenScratch.Clear();
+            byte source = packet[5], kind = packet[7];
+            bool legacy = kind == CompatPersistentVisualWire.KindSnapshot;
+            bool bound = kind == CompatPersistentVisualWire.KindBoundPage;
+            if (legacy && PagedHost) return false;
+            uint sequence = BitConverter.ToUInt32(packet, 8);
+            int pages = legacy ? 1 : packet[14], total = legacy ? packet[12] : packet[15];
+            // The floor envelope authenticates slot zero, not a kind-4 peer row.
+            // Validate the entire old batch but publish only its host projection.
+            bool unbound = origins != null && kind == CompatPersistentVisualWire.KindSnapshotPage;
+            if (bound && origins == null) return false;
+            if (origins != null)
+            {
+                Array.Clear(pageBindings, 0, Slots);
+                pageBindings[source] = origins.Bindings[source];
+                if (pageBindings[source] == 0) return false;
+                // Even a page whose peer has since left proves the host speaks kind 6.
+                // A delayed unbound peer batch must not supersede its bound repair.
+                if (bound) boundHost = true;
+                for (int s = 1; s < Slots; s++)
+                {
+                    if (bound)
+                        pageBindings[s] = BitConverter.ToUInt32(packet, CompatPersistentVisualWire.PageHeaderSize + 4 * (s - 1));
+                    else if (unbound && boundHost && BitConverter.ToUInt32(packet, 16 + 4 * s) != 0) return false;
+                }
+                if (!OriginsCurrent(pageBindings)) return false;
+            }
+            Incoming batch = pending[source];
+            if (batch == null) pending[source] = batch = new Incoming();
+            bool first = sequence != batch.sequence;
+            if (first)
+            {
+                if (!Newer(sequence, batch.sequence)) return false;
+                batch.Discard();
+                batch.sequence = sequence;
+                batch.closed = false;
+                batch.mask = 0;
+                batch.pages = pages;
+                batch.total = total;
+                batch.receiver = localSlot;
+                batch.kind = kind;
+                batch.replaceSlots = (source != 0 || unbound ? 1 << source : (1 << Slots) - 1) & ~(1 << localSlot);
+                Array.Copy(pageBindings, batch.bindings, Slots);
+            }
+            if (batch.closed || batch.kind != kind || batch.pages != pages || batch.total != total || batch.receiver != localSlot) return false;
+            for (int s = 0; s < Slots; s++)
+            {
+                // A legacy snapshot has no authority to undo an observed delta.
+                uint cut = legacy ? 0u : BitConverter.ToUInt32(packet, 16 + 4 * s);
+                if (!first && (batch.cuts[s] != cut || batch.bindings[s] != pageBindings[s])) return false;
+                batch.cuts[s] = cut;
+            }
+            int bit = 1 << packet[13];
+            if ((batch.mask & bit) != 0 || batch.seen.Count + packet[12] > total) return false;
+            int offset = legacy ? CompatPersistentVisualWire.SnapshotHeaderSize
+                : bound ? CompatPersistentVisualWire.BoundPageHeaderSize : CompatPersistentVisualWire.PageHeaderSize;
+            for (int i = 0; i < packet[12]; i++)
+            {
+                byte slot = packet[offset];
+                ulong key = MakeKey(slot, BitConverter.ToUInt32(packet, offset + 4));
+                if (!batch.seen.Add(key) || ++batch.counts[slot] > CompatPersistentVisualWire.MaxEntriesPerSlot)
+                {
+                    batch.Discard();
+                    return false;
+                }
+                // Legacy full snapshots have no peer cut or binding. A retired
+                // slot can never safely be restored from this format. Still
+                // count skipped rows, just as for the receiver's own visuals.
+                if (legacy && origins != null && slot != 0 && slot != localSlot && batch.counts[slot] == 1)
+                    batch.bindings[slot] = origins.LegacyBinding(slot);
+                if ((batch.replaceSlots & (1 << slot)) != 0 && (!legacy || origins == null || batch.bindings[slot] != 0))
+                {
+                    CompatPersistentVisualRecord prior;
+                    activeByKey.TryGetValue(key, out prior);
+                    batch.records.Add(CompatPersistentVisualWire.ReadValidatedEntry(packet, offset, prior.AssetKey));
+                }
+                offset += CompatPersistentVisualWire.EntryFixedSize + packet[offset + 2];
+            }
+            batch.mask |= bit;
+            if (batch.mask != (1 << pages) - 1) return true;
             replayDepth++;
             try
             {
-                for (int i = 0; i < snapshotScratch.Count; ++i)
-                {
-                    CompatPersistentVisualRecord rec = snapshotScratch[i];
-                    if (rec.Slot == localSlot) continue;
-                    object resolved;
-                    if (!EffectiveResolver.TryResolve(rec.AssetKey, out resolved) || resolved == null) continue;
-                    ulong key = MakeKey(rec.Slot, rec.InstanceId);
-                    if (!activeByKey.ContainsKey(key) && CountForSlot(rec.Slot) >= CompatPersistentVisualWire.MaxEntriesPerSlot)
-                        continue;
-                    activeByKey[key] = rec;
-                    snapshotSeenScratch.Add(key);
-                    if (host != null)
-                        host.AttachOrUpdateVisual(rec.Slot, rec.InstanceId, resolved, ref rec);
-                }
-
-                // Remove any previously tracked remote visuals not present in the authoritative snapshot.
-                keysScratch.Clear();
-                foreach (ulong existingKey in activeByKey.Keys)
-                {
-                    byte slot = (byte)(existingKey >> 32);
-                    if (slot == localSlot) continue;
-                    if (!snapshotSeenScratch.Contains(existingKey))
-                        keysScratch.Add(existingKey);
-                }
-                for (int i = 0; i < keysScratch.Count; ++i)
-                {
-                    ulong staleKey = keysScratch[i];
-                    activeByKey.Remove(staleKey);
-                    if (host != null)
-                        host.DetachVisual((byte)(staleKey >> 32), (uint)(staleKey & 0xFFFFFFFFu));
-                }
+                if (batch.seen.Count != total || !PublishSnapshot(batch, source)) return false;
+                if (source == 0 && !legacy && !batch.closed) PagedHost = true;
+                return true;
             }
             finally
             {
                 replayDepth--;
-                snapshotScratch.Clear();
+                batch.Discard();
+                replacement.Clear();
                 keysScratch.Clear();
-                snapshotSeenScratch.Clear();
+                Array.Clear(assets, 0, assets.Length);
             }
-            return true;
         }
 
-        private bool IsSequenceNewer(byte slot, uint seq)
+        private bool PublishSnapshot(Incoming batch, byte source)
         {
-            uint prev = slotSequences[slot];
-            if (prev == 0u) return seq != 0u;
-            return unchecked((int)(seq - prev)) > 0;
+            int changed = 0;
+            for (int s = 0; s < Slots; s++)
+            {
+                if ((batch.replaceSlots & (1 << s)) == 0) continue;
+                if (batch.bindings[s] != 0 && batch.bindings[s] != origins.Bindings[s])
+                {
+                    changed |= 1 << s;
+                    continue; // A different incarnation starts its own sequence space.
+                }
+                // Do not restore an instance from a cut older than an evicted removal.
+                uint cut = batch.cuts[s];
+                if ((cut != covered[s] && !Newer(cut, covered[s]))
+                    || (cut != removedThrough[s] && !Newer(cut, removedThrough[s]))) return false;
+            }
+
+            // Preserve local/unrelated slots and newer changes first. A full slot may replace
+            // all 16 keys; testing against the previous set would drop every replacement.
+            Array.Clear(batch.counts, 0, Slots);
+            uint version;
+            foreach (var pair in activeByKey)
+            {
+                byte slot = pair.Value.Slot;
+                if ((batch.replaceSlots & (1 << slot)) == 0
+                    || ((changed & (1 << slot)) == 0 && versions.TryGetValue(pair.Key, out version) && Newer(version, batch.cuts[slot])))
+                {
+                    replacement.Add(pair.Key, pair.Value);
+                    batch.counts[slot]++;
+                }
+            }
+            for (int i = 0; i < batch.records.Count; i++)
+            {
+                CompatPersistentVisualRecord rec = batch.records[i];
+                ulong key = MakeKey(rec.Slot, rec.InstanceId);
+                // Includes removals newer than this cut, even if no active record exists.
+                if ((changed & (1 << rec.Slot)) == 0 && versions.TryGetValue(key, out version)
+                    && Newer(version, batch.cuts[rec.Slot])) continue;
+                object asset;
+                if (!EffectiveResolver.TryResolve(rec.AssetKey, out asset) || asset == null)
+                {
+                    if (source != 0) return false;
+                    continue;
+                }
+                if (batch.closed || ++batch.counts[rec.Slot] > CompatPersistentVisualWire.MaxEntriesPerSlot) return false;
+                replacement.Add(key, rec);
+                assets[i] = asset;
+            }
+            // Asset resolvers can run mod callbacks. Recheck the entire roster
+            // after the last one, before changing any record, history or cutoff.
+            if (batch.closed || (origins != null && !OriginsCurrent(batch.bindings))) return false;
+            foreach (var pair in versions)
+            {
+                byte slot = (byte)(pair.Key >> 32);
+                if ((batch.replaceSlots & (1 << slot)) != 0
+                    && ((changed & (1 << slot)) != 0 || !Newer(pair.Value, batch.cuts[slot])))
+                    keysScratch.Add(pair.Key);
+            }
+            for (int i = 0; i < keysScratch.Count; i++) versions.Remove(keysScratch[i]);
+            keysScratch.Clear();
+            for (int s = 0; s < Slots; s++)
+            {
+                if ((batch.replaceSlots & (1 << s)) == 0) continue;
+                if ((changed & (1 << s)) != 0)
+                {
+                    ResetHistory(s);
+                    origins.Adopt(s, batch.bindings[s]);
+                }
+                covered[s] = batch.cuts[s];
+                if (Newer(covered[s], slotSequences[s])) slotSequences[s] = covered[s];
+            }
+            // Publish before the first presentation callback, never one page at a time.
+            var old = activeByKey;
+            activeByKey = replacement;
+            replacement = old;
+            if (host == null) return true;
+            // A replacement player may restart at the same instance ID.
+            foreach (ulong key in old.Keys)
+                if ((changed & (1 << (int)(key >> 32))) != 0 || !activeByKey.ContainsKey(key)) keysScratch.Add(key);
+            for (int i = 0; i < keysScratch.Count; i++)
+                host.DetachVisual((byte)(keysScratch[i] >> 32), (uint)keysScratch[i]);
+            for (int i = 0; i < batch.records.Count; i++)
+            {
+                if (assets[i] == null) continue;
+                CompatPersistentVisualRecord rec = batch.records[i];
+                host.AttachOrUpdateVisual(rec.Slot, rec.InstanceId, assets[i], ref rec);
+            }
+            return true;
         }
 
         public void CopyActiveRecords(List<CompatPersistentVisualRecord> destination)
@@ -830,10 +1077,25 @@ namespace EtgMultiplayer
                 destination.Add(rec);
         }
 
+        private void ResetHistory(int slot)
+        {
+            slotSequences[slot] = covered[slot] = removedThrough[slot] = 0u;
+            removalIndex[slot] = 0;
+            Array.Clear(removals, slot * RemovedWindow, RemovedWindow);
+        }
+
         public void ClearSlot(byte slot)
         {
             if (slot > CompatPersistentVisualWire.MaxSlot) return;
-            slotSequences[slot] = 0u;
+            ResetHistory(slot);
+            if (pending[0] != null) pending[0].Discard();
+            if (slot != 0 && pending[slot] != null) pending[slot].Discard();
+            pending[slot] = null;
+            if (slot == 0) PagedHost = boundHost = false;
+            keysScratch.Clear();
+            foreach (ulong k in versions.Keys)
+                if ((byte)(k >> 32) == slot) keysScratch.Add(k);
+            for (int i = 0; i < keysScratch.Count; ++i) versions.Remove(keysScratch[i]);
             keysScratch.Clear();
             foreach (ulong k in activeByKey.Keys)
                 if ((byte)(k >> 32) == slot) keysScratch.Add(k);
@@ -861,7 +1123,15 @@ namespace EtgMultiplayer
             Array.Clear(slotSequences, 0, slotSequences.Length);
             keysScratch.Clear();
             snapshotScratch.Clear();
-            snapshotSeenScratch.Clear();
+            versions.Clear();
+            Array.Clear(covered, 0, Slots);
+            Array.Clear(removals, 0, removals.Length);
+            Array.Clear(removedThrough, 0, Slots);
+            Array.Clear(removalIndex, 0, Slots);
+            for (int s = 0; s < Slots; s++)
+                if (pending[s] != null) pending[s].Discard();
+            Array.Clear(pending, 0, Slots);
+            PagedHost = boundHost = false;
 
             if (host != null)
             {

@@ -20,6 +20,7 @@ function Probe($name, $s) {
     @'
     class DaggerOwner {}
     class DaggerReticleWire {
+        public const int MaxLines = 20;
         public class Line { public uint Id; }
         public class Replay : List<int> {}
     }
@@ -49,7 +50,8 @@ function Probe($name, $s) {
     Slice $draw 'sprite.renderer.enabled = true;' 'private static void DestroyDaggerSprite' |
         ForEach-Object { $_.Substring($_.IndexOf('}')+1) }
     'void Sample(Frame f) {'
-    Slice $s 'List<DaggerReticleWire.Line> lines =' 'bool alive ='
+    $sampleStart = if ($name -eq 'Before') { 'List<DaggerReticleWire.Line> lines =' } else { 'var samples = daggerSamples' }
+    Slice $s $sampleStart 'bool alive ='
     @'
         foreach (var line in f.Lines) lines.Add(line);
         if (onSample != null) onSample();
@@ -68,7 +70,7 @@ function Probe($name, $s) {
     'void Empty() {'
     if ($name -eq 'After') {
         @'
-        if (daggerUsed.Count + daggerKeys.Count + daggerLines.Count + daggerIds.Count != 0)
+        if (daggerUsed.Count + daggerKeys.Count + daggerSamples.Items.Count + daggerIds.Count != 0)
             throw new Exception("dirty scratch");
 '@
     }

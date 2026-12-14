@@ -479,6 +479,7 @@ namespace EtgMultiplayer
             public int floor;
             public uint epoch;
             public uint connectionGeneration;
+            public uint bigShotgunBinding;
             public float receivedAt;
             public float trapRetryAt;
             public byte trapAck;
@@ -592,6 +593,13 @@ namespace EtgMultiplayer
                 pendingHostEnvironmentCursor++;
                 if (pendingHostEnvironmentCursor >= pendingHostEnvironmentRequests.Count)
                     pendingHostEnvironmentCursor = 0;
+                // The retained Peer can be rebound in place. Do not settle an old
+                // request (even as Unknown) against the new ledger or its in-flight count.
+                if (request.bigShotgunBinding != 0u && !CurrentBigShotgunOwner(request, queue.connection))
+                {
+                    environmentRequestsStale++;
+                    continue;
+                }
                 // Isolation re-check at apply time: a request admitted before a floor
                 // change, a reconnect or a new session must not run against the new
                 // world.
@@ -643,6 +651,7 @@ namespace EtgMultiplayer
                 else if (request.packet[25] == BigShotgunEnvironmentKind)
                 {
                     byte answer = ApplyBigShotgunRequest(request.packet, request.slot);
+                    if (!CurrentBigShotgunOwner(request, queue.connection)) continue; // Native callbacks can retire the owner.
                     queue.connection.environmentLedger.Update(request.txn, answer);
                     SendEnvironmentAck(request.source, answer, request.txn, BitConverter.ToInt32(request.packet, 8), 0f);
                 }
@@ -2726,14 +2735,26 @@ namespace EtgMultiplayer
             EnvironmentTableFlipEpisodeClear(id);
         }
 
+        private bool IsRemoteBlankTable(FlippableCover table)
+        {
+            TableFlipOrigin origin;
+            if (!tableFlipOrigins.TryGetValue(TableId(table), out origin)) return replayingTableFlip;
+            return mySlot == 0 || origin.slot != mySlot || origin.binding != LocalOriginBinding();
+        }
+
         private bool TryApplyTableFlip(FlippableCover target, Vector2 position, byte direction)
         {
+            bool previousReplay = replayingTableFlip;
+            FlippableCover previousTable = remoteBlankTable;
             try
             {
                 replayingTableFlip = true;
                 if (!target.IsFlipped)
                 {
-                    MarkRemoteTableFlip();
+                    // The host also echoes our own authorized flip. Only other
+                    // origins are replays: capture the actual cover before Flip
+                    // can schedule the Table Tech coroutine or move the table.
+                    remoteBlankTable = IsRemoteBlankTable(target) ? target : null;
                     target.ForceSetFlipper(GameManager.Instance.PrimaryPlayer);
                     target.Flip((DungeonData.Direction)direction);
                 }
@@ -2750,7 +2771,11 @@ namespace EtgMultiplayer
                 EnvironmentLogThrottled("table-replay-failed", "Table flip replay failed: " + e.Message);
                 return false;
             }
-            finally { replayingTableFlip = false; }
+            finally
+            {
+                remoteBlankTable = previousTable;
+                replayingTableFlip = previousReplay;
+            }
         }
 
         private FlippableCover FindTable(int id, Vector2 position, byte source)
@@ -3072,7 +3097,9 @@ namespace EtgMultiplayer
             bool fireplace = packet[25] == FireplaceWire.EnvironmentKind;
             bool blockner = packet[25] == NpcBlocknerWire.EnvironmentKind;
             bool bigShotgun = packet[25] == BigShotgunEnvironmentKind;
-            if (bigShotgun && packet[5] != connection.assignedSlot) return;
+            uint bigShotgunBinding = bigShotgun ? currentEnvelopeBinding : 0u;
+            if (bigShotgun && (packet[5] != connection.assignedSlot || bigShotgunBinding == 0u
+                || bigShotgunBinding != connection.originBinding)) return;
             if (blockner && (packet[24] != EnvironmentTrapRequest || packet[5] != connection.assignedSlot)) return;
             bool crest = packet[25] == CrestDoorWire.EnvironmentKind;
             if (crest && (packet[24] != CrestDoorWire.RequestStatus
@@ -3186,6 +3213,7 @@ namespace EtgMultiplayer
             pending.floor = hostFloorCounter;
             pending.epoch = sessionEpoch;
             pending.connectionGeneration = connection.connectionGeneration;
+            pending.bigShotgunBinding = bigShotgunBinding;
             pending.receivedAt = Time.unscaledTime;
             pending.source = connection.handle;
             HostEnvironmentQueue queue = HostEnvironmentQueueFor(connection);

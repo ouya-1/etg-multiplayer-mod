@@ -24,10 +24,15 @@ namespace EtgMultiplayer
         private const byte HeartNoGrantee = 255;
         private const float HeartRequestRetryInterval = 0.35f;
         private const float HeartRequestTotalTimeout = 5f;
-        private const int HeartColdRecoveryAttempts = 2;
+        private const float HeartColdRetryInterval = 4f;
+        private const int HeartColdBudget = 4;
 
         private readonly int[] heartHalfHearts = new int[EtgMultiplayerHeartStorageWire.MaxSlots];
-        private readonly HashSet<ulong> heartTransactions = new HashSet<ulong>();
+        // 远端同一份裁决兼作付款凭据：存入不付款，取出为待兑、创建中、拒绝(0)或已兑(netId)。
+        private const int HeartDepositDecision = -2, HeartDropPaid = -1, HeartDropCreating = -3;
+        private readonly Dictionary<Guid, Dictionary<uint, int>>[] heartTransactions =
+            new Dictionary<Guid, Dictionary<uint, int>>[EtgMultiplayerHeartStorageWire.MaxSlots];
+        private readonly byte[] heartReceipt = new byte[EtgMultiplayerHeartStorageWire.StorageSingleSize];
         private int heartMirrorWritten = -1;
         private int heartLocalHalfHearts;
         private bool heartWritingNative;
@@ -47,16 +52,14 @@ namespace EtgMultiplayer
             public byte[] packet;
             public float firstSentAt;
             public float nextRetryAt;
-            public int attempts;
-            public int recoveryAttempts;
+            public bool cold;
         }
 
         private readonly Dictionary<uint, PendingHeartRequest> pendingHeartRequests =
             new Dictionary<uint, PendingHeartRequest>();
-        private readonly Dictionary<uint, PendingHeartRequest> coldHeartWithdrawals =
-            new Dictionary<uint, PendingHeartRequest>();
         private readonly int[] heartWithdrawalDebt = new int[EtgMultiplayerHeartStorageWire.MaxSlots];
-        private readonly List<uint> expiredHeartRequests = new List<uint>();
+        private readonly List<uint> heartRetryKeys = new List<uint>(EtgMultiplayerHeartStorageWire.MaxHalfHearts);
+        private int heartRetryCursor, heartColdCount;
         // 主机全量组包复用固定四槽 scratch；客户端直接读取已验形状的记录。
         private readonly int[] heartScratchSlots = new int[EtgMultiplayerHeartStorageWire.MaxSlots];
         private readonly int[] heartScratchValues = new int[EtgMultiplayerHeartStorageWire.MaxSlots];
@@ -172,7 +175,6 @@ namespace EtgMultiplayer
             pending.packet = packet;
             pending.firstSentAt = Time.unscaledTime;
             pending.nextRetryAt = Time.unscaledTime + HeartRequestRetryInterval;
-            pending.attempts = 1;
             pendingHeartRequests[txn] = pending;
             SendWorldPacket(packet, manualPeer);
             heartDepositsSent++;
@@ -206,11 +208,17 @@ namespace EtgMultiplayer
                 out txn, out netId)) return;
             // 槽位取这一条连接的分配结果，不信包内自称（与 P5-10/P5-5 的同一纪律）。
             if (slot != connection.assignedSlot) { heartDepositsRejected++; return; }
-            // 同 (slot, txn) 只裁决一次；重发只回当前槽值和原 txn，不再应用或抬版本。
-            if (HeartTxnSeen(slot, txn)) { heartRequestsDuplicate++; SendHeartStorageSlot(slot, txn); return; }
-            HeartTxnRecord(slot, txn);
-            ApplyHostHeartDeposit(slot, netId);
-            SendHeartStorageSlot(slot, txn);
+            uint binding = currentEnvelopeBinding;
+            Dictionary<uint, int> ledger = HeartLedger(connection, binding);
+            if (ledger == null) return;
+            if (ledger.ContainsKey(txn)) heartRequestsDuplicate++;
+            else
+            {
+                ledger.Add(txn, HeartDepositDecision);
+                ApplyHostHeartDeposit(slot, netId);
+                SendHeartStorageSlot(slot);
+            }
+            SendHeartReceipt(slot, txn, binding, connection.handle);
         }
 
         private void ApplyHostHeartDeposit(byte slot, uint pickupNetId)
@@ -268,28 +276,44 @@ namespace EtgMultiplayer
             uint txn;
             if (!EtgMultiplayerHeartStorageWire.ReadWithdraw(packet, ProtocolRevision, out slot, out txn)) return;
             if (slot != connection.assignedSlot) { heartWithdrawsRejected++; return; }
-            if (HeartTxnSeen(slot, txn)) { heartRequestsDuplicate++; SendHeartStorageSlot(slot, txn); return; }
-            HeartTxnRecord(slot, txn);
+            uint binding = currentEnvelopeBinding;
+            Dictionary<uint, int> ledger = HeartLedger(connection, binding);
+            if (ledger == null) return;
+            if (ledger.ContainsKey(txn))
+            {
+                heartRequestsDuplicate++;
+                SendHeartReceipt(slot, txn, binding, connection.handle);
+                return;
+            }
             int before = heartHalfHearts[slot];
             int after = EtgMultiplayerHeartStorageWire.ClampRemove(before);
             if (after == before) heartWithdrawsRejected++;
             else heartWithdrawsApplied++;
             heartHalfHearts[slot] = after;
             heartStorageRevision++;
-            heartStoragePaidDrops[((ulong)slot << 32) | txn] = after < before ? -1 : 0;
-            // 无论接受还是拒绝都回该 slot + txn 的裁决；客户端镜像仍以权威状态为准。
-            SendHeartStorageSlot(slot, txn);
+            ledger.Add(txn, after < before ? HeartDropPaid : 0);
+            SendHeartStorageSlot(slot);
+            SendHeartReceipt(slot, txn, binding, connection.handle);
             LogBoth("Heart withdraw slot=" + slot + " before=" + before + " after=" + after
                 + " txn=" + txn + (after == before ? " (refused: empty)" : ""));
         }
 
-        // 主机本地交互/普通状态没有上行事务，默认 txn0。
-        private void SendHeartStorageSlot(byte slot, uint txn = 0)
+        // 表值仍广播；只有请求端收到带事务号的回执，封套回显本次请求的 binding。
+        private void SendHeartReceipt(byte slot, uint txn, uint binding, PeerHandle target)
+        {
+            if (!IsWorldSessionEnvelopeReady()) return;
+            EtgMultiplayerHeartStorageWire.WriteStorageSlot(heartReceipt, ProtocolRevision,
+                heartStorageRevision, slot, heartHalfHearts[slot], txn);
+            // 发送前复制进独占封套，不保留 scratch。
+            SendWrappedPoseForOrigin(heartReceipt, CurrentWorldFloor(), binding, target);
+        }
+
+        private void SendHeartStorageSlot(byte slot)
         {
             if (IsClient || !hosting) return;
             int value = slot < EtgMultiplayerHeartStorageWire.MaxSlots ? heartHalfHearts[slot] : 0;
             byte[] packet = EtgMultiplayerHeartStorageWire.BuildStorageSlot(ProtocolRevision, heartStorageRevision,
-                slot, value, txn);
+                slot, value);
             BroadcastWorldPacket(packet);
             heartStateBroadcasts++;
         }
@@ -321,16 +345,13 @@ namespace EtgMultiplayer
                 // 裁决关联独立于状态接纳：陈旧/同版本回复仍能确认其原事务，不清别槽或新事务。
                 byte slot = data[EtgMultiplayerHeartStorageWire.StorageRecordsOffset];
                 uint txn = BitConverter.ToUInt32(data, EtgMultiplayerHeartStorageWire.StorageTxnOffset);
+                if (txn != 0 && !CurrentHeartOrDropReceipt()) return;
                 PendingHeartRequest pending;
-                if (txn != 0 && pendingHeartRequests.TryGetValue(txn, out pending) && pending.slot == slot)
+                if (txn != 0 && slot == mySlot && pendingHeartRequests.TryGetValue(txn, out pending) && pending.slot == slot)
                 {
                     pendingHeartRequests.Remove(txn);
+                    if (pending.cold) heartColdCount--;
                     if (pending.packet[4] == MsgHeartWithdraw) heartWithdrawalDebt[slot]--;
-                }
-                else if (txn != 0 && coldHeartWithdrawals.TryGetValue(txn, out pending) && pending.slot == slot)
-                {
-                    coldHeartWithdrawals.Remove(txn);
-                    heartWithdrawalDebt[slot]--;
                 }
             }
             int count = data[EtgMultiplayerHeartStorageWire.StorageCountOffset];
@@ -344,34 +365,32 @@ namespace EtgMultiplayer
                 heartSlotRevisions[slot] = revision;
             }
             if (unchecked((int)(revision - heartStorageRevision)) > 0) heartStorageRevision = revision;
-            if ((full || (data[EtgMultiplayerHeartStorageWire.StorageRecordsOffset] == mySlot
-                    && coldHeartWithdrawals.Count > 0))
-                && unchecked((int)(revision - heartSlotRevisions[mySlot])) >= 0)
-            {
-                HeartStorageRetryPending(false);
-                RecoverColdHeartWithdrawals();
-            }
             if (verboseLogs)
                 LogBoth("Heart storage state rev=" + revision + " full=" + (full ? 1 : 0)
                     + " | " + DescribeHeartStorage());
         }
 
-        private bool HeartTxnSeen(byte slot, uint txn)
+        private bool CurrentHeartOrDropReceipt()
         {
-            if (txn == 0 || slot >= EtgMultiplayerHeartStorageWire.MaxSlots) return false;
-            return heartTransactions.Contains(((ulong)slot << 32) | txn);
+            if (currentEnvelopeBinding == 0) return false;
+            if (currentEnvelopeBinding == localOriginBinding) return true;
+            // 旧 C402 主机只用自身 binding 发回执；不接受其他/已退役的客户 binding。
+            Peer host;
+            return remotePlayers.TryGetValue(0, out host) && RemoteIdentityAdmitted(0, currentEnvelopeBinding, host);
         }
 
-        private void HeartTxnRecord(byte slot, uint txn)
+        // Hello 已核定进程。重连换 binding 仍认原付款，重启换进程不复用旧 txn。
+        private Dictionary<uint, int> HeartLedger(Peer peer, uint binding)
         {
-            if (txn == 0 || slot >= EtgMultiplayerHeartStorageWire.MaxSlots) return;
-            heartTransactions.Add(((ulong)slot << 32) | txn);
-        }
-
-        // 换层 / 换局：事务号记忆必须清空（换层后同一槽位的 txn 计数器从本端继续，但语义已变）。
-        private void HeartTxnReset()
-        {
-            heartTransactions.Clear();
+            if (binding == 0 || binding != peer.originBinding || peer.processIdentity == Guid.Empty) return null;
+            int slot = peer.assignedSlot;
+            Dictionary<Guid, Dictionary<uint, int>> processes = heartTransactions[slot];
+            if (processes == null)
+                heartTransactions[slot] = processes = new Dictionary<Guid, Dictionary<uint, int>>();
+            Dictionary<uint, int> ledger;
+            if (!processes.TryGetValue(peer.processIdentity, out ledger))
+                processes.Add(peer.processIdentity, ledger = new Dictionary<uint, int>());
+            return ledger;
         }
 
         // ------------------------------------------------------------------ 观测环 + 镜像
@@ -403,6 +422,11 @@ namespace EtgMultiplayer
         // 取出上行：本端静态已经按原生减了 1（原生体自己减的），这条上行让主机也减 1。
         private void RequestHeartWithdraw()
         {
+            if (IsClient && heartWithdrawalDebt[mySlot] >= EtgMultiplayerHeartStorageWire.MaxHalfHearts)
+            {
+                heartLastNativeWithdrawTxn = 0;
+                return;
+            }
             uint txn = NextHeartTxn();
             heartLastNativeWithdrawTxn = txn;
             if (!IsClient)
@@ -413,11 +437,10 @@ namespace EtgMultiplayer
                 else heartWithdrawsApplied++;
                 heartHalfHearts[0] = after;
                 heartStorageRevision++;
-                heartStoragePaidDrops[txn] = after < before ? -1 : 0;
+                heartStoragePaidDrops[txn] = after < before ? HeartDropPaid : 0;
                 SendHeartStorageSlot(0);
                 return;
             }
-            if (heartWithdrawalDebt[mySlot] >= EtgMultiplayerHeartStorageWire.MaxHalfHearts) return;
             byte[] packet = EtgMultiplayerHeartStorageWire.BuildWithdraw(ProtocolRevision, mySlot, txn);
             PendingHeartRequest pending = new PendingHeartRequest();
             pending.slot = mySlot;
@@ -429,7 +452,6 @@ namespace EtgMultiplayer
             if (TransportReady && HasManualPeer)
             {
                 SendWorldPacket(packet, manualPeer);
-                pending.attempts++;
                 heartWithdrawsSent++;
             }
         }
@@ -463,10 +485,11 @@ namespace EtgMultiplayer
         {
             heartMirrorWritten = 0;
             heartLocalHalfHearts = 0;
+            heartLastNativeWithdrawTxn = 0;
             pendingHeartRequests.Clear();
-            coldHeartWithdrawals.Clear();
+            heartColdCount = heartRetryCursor = 0;
             Array.Clear(heartWithdrawalDebt, 0, heartWithdrawalDebt.Length);
-            HeartTxnReset();
+            Array.Clear(heartTransactions, 0, heartTransactions.Length);
             heartStoragePaidDrops.Clear();
             heartStorageDropSources.Clear();
             pendingHeartStorageDropSpawns.Clear();
@@ -491,9 +514,7 @@ namespace EtgMultiplayer
         private void ResetHeartStorageSlot(byte slot)
         {
             heartHalfHearts[slot] = 0;
-            heartTransactions.RemoveWhere(transaction => (byte)(transaction >> 32) == slot);
-            foreach (ulong transaction in new List<ulong>(heartStoragePaidDrops.Keys))
-                if ((byte)(transaction >> 32) == slot) heartStoragePaidDrops.Remove(transaction);
+            heartTransactions[slot] = null;
             heartStorageRevision++;
             if (HeartStorageOn()) SendHeartStorageSlot(slot);
         }
@@ -510,39 +531,42 @@ namespace EtgMultiplayer
             }
         }
 
-        private void HeartStorageRetryPending(bool resend = true)
+        private void HeartStorageRetryPending()
         {
             if (!IsClient || pendingHeartRequests.Count == 0) return;
             float now = Time.unscaledTime;
-            bool canSend = resend && HeartStorageOn() && TransportReady && HasManualPeer;
-            foreach (KeyValuePair<uint, PendingHeartRequest> pair in pendingHeartRequests)
+            bool canSend = HeartStorageOn() && TransportReady && HasManualPeer;
+            // 取出最多欠 255 笔；5 秒后仍复用原包低频对账，直到收到原事务回执。
+            // 快照使发送中的回执可以安全摘表；全量状态包不触发额外重试。
+            heartRetryKeys.Clear();
+            foreach (uint txn in pendingHeartRequests.Keys) heartRetryKeys.Add(txn);
+            int count = heartRetryKeys.Count;
+            int start = heartRetryCursor % count, coldBudget = HeartColdBudget;
+            for (int i = 0; i < count; i++)
             {
-                PendingHeartRequest pending = pair.Value;
-                if (now - pending.firstSentAt >= HeartRequestTotalTimeout)
+                int index = (start + i) % count;
+                uint txn = heartRetryKeys[index];
+                PendingHeartRequest pending;
+                if (!pendingHeartRequests.TryGetValue(txn, out pending)) continue;
+                if (!pending.cold && now - pending.firstSentAt >= HeartRequestTotalTimeout)
                 {
                     heartRequestExpired++;
-                    expiredHeartRequests.Add(pair.Key);
-                    if (pending.packet[4] == MsgHeartWithdraw) coldHeartWithdrawals.Add(pair.Key, pending);
-                    continue;
+                    if (pending.packet[4] != MsgHeartWithdraw)
+                    {
+                        pendingHeartRequests.Remove(txn);
+                        continue;
+                    }
+                    pending.cold = true;
+                    heartColdCount++;
                 }
-                if (canSend && pending.slot == mySlot && now >= pending.nextRetryAt)
+                if (!canSend || pending.slot != mySlot || now < pending.nextRetryAt) continue;
+                if (pending.cold)
                 {
-                    pending.nextRetryAt = now + HeartRequestRetryInterval;
-                    pending.attempts++;
-                    SendWorldPacket(pending.packet, manualPeer);
+                    if (coldBudget == 0) continue;
+                    coldBudget--;
+                    heartRetryCursor = index + 1;
                 }
-            }
-            foreach (uint transaction in expiredHeartRequests) pendingHeartRequests.Remove(transaction);
-            expiredHeartRequests.Clear();
-        }
-
-        private void RecoverColdHeartWithdrawals()
-        {
-            if (!TransportReady || !HasManualPeer) return;
-            foreach (PendingHeartRequest pending in coldHeartWithdrawals.Values)
-            {
-                if (pending.slot != mySlot || pending.recoveryAttempts >= HeartColdRecoveryAttempts) continue;
-                pending.recoveryAttempts++;
+                pending.nextRetryAt = now + (pending.cold ? HeartColdRetryInterval : HeartRequestRetryInterval);
                 SendWorldPacket(pending.packet, manualPeer);
             }
         }
@@ -559,8 +583,8 @@ namespace EtgMultiplayer
                 .Append(":dup=").Append(heartRequestsDuplicate)
                 .Append(":clear=").Append(heartFloorClears).Append(":cast=").Append(heartStateBroadcasts)
                 .Append(":bad=").Append(heartStateRejects).Append(":exp=").Append(heartRequestExpired)
-                .Append(":pending=").Append(pendingHeartRequests.Count)
-                .Append(":coldWithdraw=").Append(coldHeartWithdrawals.Count).Append("]")
+                .Append(":pending=").Append(pendingHeartRequests.Count - heartColdCount)
+                .Append(":coldWithdraw=").Append(heartColdCount).Append("]")
                 .Append(EtgMultiplayerHeartStorageWire.Describe(heartHalfHearts, heartStorageRevision));
             return sb.ToString();
         }

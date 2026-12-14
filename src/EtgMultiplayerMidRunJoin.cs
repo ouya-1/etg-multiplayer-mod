@@ -307,6 +307,14 @@ namespace EtgMultiplayer
             // Admission precedes participant registration. Bind the new owner on the next host tick.
             ClearMidRunJoinSlot(slot);
             midRunCatchUpPendingSlots.Add(slot);
+            // Only genuine admissions pass here. A reconnect keeps its original cut.
+            if (damageCreditJoinWorld != activeItemAnswerGeneration)
+            {
+                Array.Clear(damageCreditJoinTotals, 0, damageCreditJoinTotals.Length);
+                damageCreditJoinWorld = activeItemAnswerGeneration;
+            }
+            damageCreditJoinTotals[slot] = damageCreditLedgerTotal;
+            damageCreditDirtySlots &= ~(1 << slot);
             RetireActiveItemAnswersForRebind(slot, Guid.Empty);
             LogBoth("MIDRUN-ADMIT: slot=" + slot + " floor=" + hostFloorCounter);
         }

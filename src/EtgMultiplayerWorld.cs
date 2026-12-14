@@ -44,6 +44,8 @@ namespace EtgMultiplayer
                 || innerType == 0x77    // MsgPlayerShots
                 || innerType == 0x10    // MsgEnemySnap
                 || innerType == 0x31    // MsgProjectileRemove
+                || innerType == 0x86    // MsgGoopBaselineApplied/Refused: decoded synchronously, never retained
+                || innerType == 0xE2    // MsgGhostShotIntent: decoded to a value before any view callbacks
                 || innerType == MsgVitalsReport || innerType == MsgVitalsSnapshot
                 || innerType == MsgBossState || innerType == MsgRoomState || innerType == MsgSpectrePhase
                 || innerType == MsgRunStats || innerType == EnemyHealthWire.Message
@@ -51,7 +53,9 @@ namespace EtgMultiplayer
                 || innerType == MsgCorpseKick || innerType == MsgCorpseBlastFx
                 || innerType == MsgSuperhotReport || innerType == MsgSuperhotState
                 || innerType == MsgEnemyHitAck || innerType == MsgPlayerShotEnds
+                || innerType == MsgBlankAck // synchronous, never queued or retained
                 || innerType == WireProtocol.MsgEnemyHitBatchAck
+                || innerType == WireProtocol.MsgPlayerPoseBatch // synchronous, copies each entry before ingestion
                 || innerType == MsgPlayerViewport || innerType == MsgEnvironmentState
                 || innerType == MsgEnemyStatus || innerType == EnemyFormWire.Message
                 || innerType == EnemyVfxWire.Message || innerType == EnemySubPartsWire.Message
@@ -274,7 +278,24 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<AIActor, EnemyState> enemyStatesByActor =
             new Dictionary<AIActor, EnemyState>(new EnemyActorIdentity());
+        // A valid cell without a room uses the dungeon itself as its key (Dictionary disallows null).
+        private readonly Dictionary<object, List<AIActor>> replicaTargetRooms = new Dictionary<object, List<AIActor>>();
+        private readonly Stack<List<AIActor>> freeReplicaTargetLists = new Stack<List<AIActor>>();
+        private object replicaTargetDungeon;
+        private int replicaTargetFrame = -1, replicaTargetFloor;
         private readonly Dictionary<int, byte[]> enemyDefinitionsById = new Dictionary<int, byte[]>();
+
+        internal void ClearReplicaTargetRooms()
+        {
+            replicaTargetFrame = -1;
+            replicaTargetDungeon = null;
+            foreach (List<AIActor> list in replicaTargetRooms.Values)
+            {
+                list.Clear();
+                freeReplicaTargetLists.Push(list);
+            }
+            replicaTargetRooms.Clear();
+        }
 
         private void UnindexEnemyActor(EnemyState st)
         {
@@ -289,6 +310,7 @@ namespace EtgMultiplayer
             if (enemyStates.TryGetValue(id, out old)) UnindexEnemyActor(old);
             st.wireId = (ushort)id;
             enemyStates[id] = st;
+            replicaTargetFrame = -1;
             if (st.actor != null) enemyStatesByActor[st.actor] = st;
         }
 
@@ -296,6 +318,7 @@ namespace EtgMultiplayer
         {
             UnindexEnemyActor(st);
             st.actor = newActor;
+            replicaTargetFrame = -1;
             if (newActor != null) enemyStatesByActor[newActor] = st;
         }
 
@@ -304,6 +327,7 @@ namespace EtgMultiplayer
             EnemyState st;
             if (!enemyStates.TryGetValue(id, out st)) return false;
             UnindexEnemyActor(st);
+            replicaTargetFrame = -1;
             return enemyStates.Remove(id);
         }
 
@@ -311,6 +335,7 @@ namespace EtgMultiplayer
         {
             enemyStatesByActor.Clear();
             enemyStates.Clear();
+            ClearReplicaTargetRooms();
         }
 
         private bool TryGetEnemyStateByActor(AIActor actor, out EnemyState state)
@@ -726,6 +751,10 @@ namespace EtgMultiplayer
         // Two main-thread slots: synchronous pose dispatch and wire fan-out can overlap.
         private readonly PoseBufferSlot poseReceiveBuffer = new PoseBufferSlot(PlayerStatePacketSize);
         private readonly PoseBufferSlot poseSendBuffer = new PoseBufferSlot(WorldEnvelopeSize + PlayerStatePacketSize);
+        // E9 callbacks can synchronously dispatch another packet before the original ACK is built.
+        private readonly PoseBufferSlot bossProgressReceive = new PoseBufferSlot(20);
+        private readonly PoseBufferSlot bossCharacterReceive = new PoseBufferSlot(CharacterRelaySize);
+        private readonly PoseBufferSlot bossAckReceive = new PoseBufferSlot(12);
 
         // The scope is decided by the payload, never by the caller: a run-scoped
         // message cannot ride a floor envelope and vice versa.
@@ -853,6 +882,15 @@ namespace EtgMultiplayer
                 worldPacketsDroppedNoSession++;
                 return;
             }
+            if (packet[4] == MsgBlankAck)
+            {
+                // As with relayed poses, the host remains the transport sender.
+                // Echo the requester's entire binding, not the host's or a bare slot.
+                Peer requester;
+                if (peers.TryGetValue(target, out requester) && requester.assignedSlot == packet[5])
+                    SendWrappedPoseForOrigin(packet, CurrentWorldFloor(), requester.originBinding, target);
+                return;
+            }
             if (TryCoalesceWorldSend(packet, target)) return;
             byte[] wrapped = WrapWorldPacket(packet, true);
             if (wrapped == null) { worldPacketsDroppedNoSession++; return; }
@@ -951,7 +989,9 @@ namespace EtgMultiplayer
             }
             bool runScoped = envelope.Scope == WireProtocol.ScopeRun;
             int floor = envelope.Floor;
-            if (!runScoped && floor != (IsClient ? myFloor : hostFloorCounter))
+            // MsgEnemyHit (0x20) is run-scoped but carries the target's floor.
+            // A first delivery after ID reuse is not in the host's dedup history yet.
+            if ((!runScoped || innerType == 0x20) && floor != (IsClient ? myFloor : hostFloorCounter))
             {
                 TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.Floor);
                 envelopeFloorRejects++;
@@ -1011,6 +1051,20 @@ namespace EtgMultiplayer
                 {
                     inner = BorrowEnvelopeInnerBuffer(envelope.InnerLength);
                     Buffer.BlockCopy(packet, innerOffset, inner, 0, inner.Length);
+                }
+                else if (innerType == MsgBossFlagProgress || innerType == MsgBossFlagProgressAck)
+                {
+                    PoseBufferSlot slot = innerType == MsgBossFlagProgressAck ? bossAckReceive
+                        : envelope.InnerLength == CharacterRelaySize ? bossCharacterReceive : bossProgressReceive;
+                    inner = slot.Rent(envelope.InnerLength);
+                    try
+                    {
+                        Buffer.BlockCopy(packet, innerOffset, inner, 0, inner.Length);
+                        if (IsClient) DispatchClientWorldPacket(inner, source);
+                        else HandleClientWorldPacket(inner, source);
+                    }
+                    finally { slot.Return(inner); }
+                    return;
                 }
                 else inner = CopyPacket(packet, innerOffset, envelope.InnerLength);
             }
@@ -1083,25 +1137,81 @@ namespace EtgMultiplayer
             }
         }
 
-        private bool TryGetClientWorldSender(PeerHandle source, byte opcode, out Peer connection)
+        private bool TryGetClientWorldSender(PeerHandle source, byte opcode, out Peer connection, byte[] packet = null)
         {
             connection = null;
-            if (!hosting || !peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0)
+            if (!hosting || !peers.TryGetValue(source, out connection) || connection == null || connection.assignedSlot <= 0)
             {
                 if (opcode == MsgPlayerViewport)
                     ViewportGateRejected("host peer lookup", "hosting=" + hosting + " known=" + peers.ContainsKey(source));
                 return false;
             }
-            if (opcode == MsgActiveItemUse && (connection.originBinding == 0u
-                || currentEnvelopeBinding != connection.originBinding)) return false;
+            // Rebinding can reuse the handle, slot and hit history. Check the
+            // sender before refreshing liveness or looking up a cached answer.
+            // 0x89 uses the high bit to negotiate echo/query support, never as part of the slot.
+            bool corpseInput = opcode == 0x89 /* MsgCorpseKick */;
+            if (corpseInput && (packet == null || packet.Length < 8 || connection.assignedSlot > 3 /* 402 client slots */
+                || (packet[5] & 0x7f) != connection.assignedSlot)) return false;
+            bool hit = opcode == 0x20 /* MsgEnemyHit */ || opcode == WireProtocol.MsgEnemyHitBatch;
+            // BurnBurst, ItemPoof, attached and world-point batches put the owner
+            // after the count. Exploder and persistent deltas use [5] directly.
+            bool batchVfx = opcode == 0xD7 || opcode == 0xD8 || opcode == 0x3B || opcode == 0x3F;
+            bool checkOwner = hit || batchVfx || opcode == 0x3D || opcode == 0x3E;
+            if (checkOwner && (packet == null || packet[batchVfx ? 6 : 5] != connection.assignedSlot)) return false;
+            if ((checkOwner || corpseInput || opcode == MsgActiveItemUse || opcode == MsgGoopBaselineApplied
+                || opcode == 0xE2 /* MsgGhostShotIntent */ || opcode == 0xEB /* MsgSpiceState */)
+                && (currentEnvelopeBinding == 0u || currentEnvelopeBinding != connection.originBinding)) return false;
             connection.lastRx = 0f;
             return true;
+        }
+
+        // A relay arrives over the host link, but belongs to the original identity.
+        // Reset sequence-only consumers together, never for an unverified binding.
+        private readonly uint[] compatVisualBindings = new uint[MaxPeers + 1];
+        private int retiredVisualSlots;
+
+        private bool AcceptCompatVisualOrigin(int slot, Peer sender)
+        {
+            uint binding = currentEnvelopeBinding;
+            if (binding == 0 || slot < 0 || slot > MaxPeers) return false;
+            if (IsClient)
+            {
+                Peer owner;
+                if (slot == mySlot || !remotePlayers.TryGetValue(slot, out owner)
+                    || !RemoteIdentityAdmitted(slot, binding, owner)) return false;
+            }
+            else if (!hosting || sender == null || slot == 0
+                || sender.assignedSlot != slot || sender.originBinding != binding) return false;
+
+            SetCompatVisualOrigin(slot, binding, true);
+            return true;
+        }
+
+        // A completed host page replaces its own persistent records and history
+        // atomically; only reset the other visual consumers in that case.
+        private void SetCompatVisualOrigin(int slot, uint binding, bool clearPersistent)
+        {
+            if (compatVisualBindings[slot] == binding) return;
+            if (compatVisualBindings[slot] != 0)
+            {
+                ClearCompatAttachedVfxSlot(slot);
+                ClearCompatWorldPointVfxSlot(slot);
+                if (clearPersistent) ClearCompatPersistentVisualSlot(slot, false);
+            }
+            compatVisualBindings[slot] = binding;
+        }
+
+        private void RelayCompatVisual(byte[] packet, Peer sender, uint binding)
+        {
+            // Playback can run mod callbacks. Never relabel an old event after a rebind.
+            if (sender.originBinding == binding)
+                RelayWrappedPoseForOrigin(packet, (ushort)hostFloorCounter, sender);
         }
 
         private void HandleClientWorldPacket(byte[] packet, PeerHandle source)
         {
             Peer connection;
-            if (!TryGetClientWorldSender(source, packet[4], out connection)) return;
+            if (!TryGetClientWorldSender(source, packet[4], out connection, packet)) return;
             if (packet[4] == CrestOfferingWire.Message
                 && (packet[6] == (byte)CrestOfferingCommand.Ack
                     || packet[6] == (byte)CrestOfferingCommand.Query
@@ -1229,7 +1339,7 @@ namespace EtgMultiplayer
             else if (packet[4] == NpcOxSourceWire.Message) HandleClientNpcOxSource(packet, connection);
             else if (packet[4] == AdrenalineWire.Message) HandleClientAdrenalinePacket(packet, source);
             else if (packet[4] == ChallengeFriendlyFireWire.Message) HandleClientChallengeFriendlyFirePacket(packet, connection);
-            else if (packet[4] == MsgCorpseKick) HandleCorpseKick(packet);
+            else if (packet[4] == MsgCorpseKick) HandleCorpseKick(packet, connection);
             else if (packet[4] == MsgProjectileContact) HandleProjectileContact(packet, source);
             else if (packet[4] == ProjectileReflectionTransportWire.Message) HandleProjectileReflectionTransport(packet, source);
             else if (packet[4] == MsgVitalsReport) AcceptVitalsReport(connection.assignedSlot, packet);
@@ -1273,7 +1383,7 @@ namespace EtgMultiplayer
             else if (packet[4] == MsgPickupShare) HandlePickupShare(packet, source);
             else if (packet[4] == MsgPlayerShots) RelayPlayerShotPacket(packet, source, false);
             else if (packet[4] == GhostShotWire.MsgGhostShotIntent)
-                AcceptGhostShotIntent(connection.assignedSlot, GhostShotWire.ReadIntent(packet));
+                AcceptGhostShotIntent(connection.assignedSlot, GhostShotWire.ReadIntent(packet), connection.originBinding);
             // P5-12/P5-13：同伴/Guon 的上报由主机中继给其余端（持有端 → 主机 → 全体）。
             else if (packet[4] == CompanionsWire.MsgState) RelayCompanionPacket(packet, source, false);
             else if (packet[4] == CompanionsWire.MsgEnds) RelayCompanionPacket(packet, source, true);

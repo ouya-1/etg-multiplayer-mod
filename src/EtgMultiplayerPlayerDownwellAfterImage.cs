@@ -48,13 +48,14 @@ namespace EtgMultiplayer
             internal object Native;
             internal tk2dSprite Sprite;
             internal PlayerDownwellAfterImageWire.Frame Last;
-            internal float NextRestatement, NextStateSendAt;
+            internal float NextRestatement, NextStateSendAt, TailUntil;
         }
 
         private sealed class DownwellView
         {
             internal Peer Owner;
             internal uint Binding, Applied;
+            internal float TailUntil;
             internal readonly PlayerDownwellAfterImageVisual Visual = new PlayerDownwellAfterImageVisual();
         }
 
@@ -62,6 +63,7 @@ namespace EtgMultiplayer
             = new Dictionary<AfterImageTrailController, DownwellSource>();
         private readonly List<AfterImageTrailController> downwellRetiredSources = new List<AfterImageTrailController>();
         private readonly Dictionary<ulong, DownwellView> downwellViews = new Dictionary<ulong, DownwellView>();
+        private readonly List<DownwellView> downwellVisibleTails = new List<DownwellView>();
         private readonly Dictionary<string, tk2dSpriteCollectionData> downwellCollections = new Dictionary<string, tk2dSpriteCollectionData>();
         private tk2dSpriteAnimation downwellMaskLibrary, downwellKnightLibrary, downwellRatLibrary;
         private PlayerController downwellObservedPlayer;
@@ -191,29 +193,45 @@ namespace EtgMultiplayer
                 MarkDownwellLinkedListShadows(source, downwellActiveField.GetValue(source.Controller), true);
                 MarkDownwellLinkedListShadows(source, downwellInactiveField.GetValue(source.Controller), false);
             }
-            if (!sessionStarted || !LocalVitalsReady()) return;
+            bool ready = sessionStarted && LocalVitalsReady();
+            if (controllerAlive && !ready) return;
+            float gameTime = controllerAlive ? 0f : BraveTime.ScaledTimeSinceStartup;
             downwellDestroyedScratch.Clear();
             downwellDue.Clear();
             downwellDueShadows.Clear();
             foreach (var pair in source.Shadows)
             {
                 DownwellShadow shadow = pair.Value;
-                if (shadow.Sprite == null)
+                bool destroyed = shadow.Sprite == null;
+                if (!controllerAlive && !destroyed && shadow.Sprite.renderer.enabled && shadow.Sprite.gameObject.activeInHierarchy)
                 {
-                    if (shadow.Sent && (shadow.SentFlags & PlayerDownwellAfterImageWire.NativeDestroyed) == 0)
+                    // The VFX sprite can outlive the controller. Its native timer no longer ticks.
+                    if (shadow.TailUntil == 0f)
+                        shadow.TailUntil = gameTime + Math.Min(source.Lifetime, (float)downwellTimerField.GetValue(shadow.Native));
+                    if (gameTime < shadow.TailUntil)
+                    {
+                        if (ready && (!shadow.Sent || shadow.SentGeneration != shadow.Generation
+                            || (shadow.SentFlags & PlayerDownwellAfterImageWire.ControllerAlive) != 0))
+                            SendPlayerDownwellAfterImage(source, shadow, CurrentDownwellFlags(source, shadow), true);
+                        continue;
+                    }
+                }
+                if (!controllerAlive || destroyed)
+                {
+                    if (ready && shadow.Sent && (shadow.SentFlags & PlayerDownwellAfterImageWire.NativeDestroyed) == 0)
                     {
                         PlayerDownwellAfterImageWire.Frame terminal = shadow.Last;
-                        terminal.Flags = PlayerDownwellAfterImageWire.NativeDestroyed;
+                        terminal.Flags = destroyed ? PlayerDownwellAfterImageWire.NativeDestroyed : PlayerDownwellAfterImageWire.Alive;
+                        terminal.Remaining = 0f;
                         SendPlayerDownwellAfterImage(source, shadow, terminal.Flags, true, terminal);
                     }
-                    if (!controllerAlive)
-                        downwellDestroyedScratch.Add(pair.Key);
+                    if (!controllerAlive) downwellDestroyedScratch.Add(pair.Key);
                     continue;
                 }
                 ushort flags = CurrentDownwellFlags(source, shadow);
                 bool lifecycle = !shadow.Sent || shadow.SentGeneration != shadow.Generation || shadow.SentFlags != flags;
                 float now = Time.unscaledTime;
-                bool activeDue = nativeFrame && controllerAlive && shadow.Active && now >= shadow.NextStateSendAt;
+                bool activeDue = nativeFrame && shadow.Active && now >= shadow.NextStateSendAt;
                 if (lifecycle || activeDue || now >= shadow.NextRestatement)
                     SendPlayerDownwellAfterImage(source, shadow, flags, lifecycle);
             }
@@ -249,6 +267,7 @@ namespace EtgMultiplayer
             }
             for (int i = 0; i < downwellDestroyedScratch.Count; i++)
                 source.Shadows.Remove(downwellDestroyedScratch[i]);
+            downwellDestroyedScratch.Clear();
         }
 
         private static ushort CurrentDownwellFlags(DownwellSource source, DownwellShadow shadow)
@@ -318,7 +337,8 @@ namespace EtgMultiplayer
                 frame.Layer = (byte)sprite.gameObject.layer;
                 frame.SortingLayer = sprite.renderer.sortingLayerID;
                 frame.SortingOrder = sprite.renderer.sortingOrder;
-                frame.Remaining = (float)downwellTimerField.GetValue(shadow.Native);
+                frame.Remaining = shadow.TailUntil != 0f ? shadow.TailUntil - BraveTime.ScaledTimeSinceStartup
+                    : (float)downwellTimerField.GetValue(shadow.Native);
                 frame.Lifetime = source.Lifetime;
             }
             frame.Slot = IsClient ? mySlot : (byte)0;
@@ -347,6 +367,15 @@ namespace EtgMultiplayer
         private void TickPlayerDownwellAfterImage()
         {
             if (!sessionStarted || GameManager.Instance.IsLoadingLevel) { ClearPlayerDownwellAfterImage(); return; }
+            // UDP may lose the final hide. Only still-visible tails need a local deadline.
+            for (int i = downwellVisibleTails.Count - 1; i >= 0; i--)
+            {
+                DownwellView tail = downwellVisibleTails[i];
+                if (BraveTime.ScaledTimeSinceStartup < tail.TailUntil) continue;
+                tail.Visual.Clear();
+                tail.TailUntil = 0f;
+                downwellVisibleTails.RemoveAt(i);
+            }
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             if (player != downwellObservedPlayer)
             {
@@ -447,31 +476,46 @@ namespace EtgMultiplayer
             DownwellView view;
             if (!downwellViews.TryGetValue(key, out view) || view.Owner != owner || view.Binding != currentEnvelopeBinding)
             {
-                if (view != null) view.Visual.Clear();
+                if (view != null) ClearPlayerDownwellView(view);
                 view = new DownwellView { Owner = owner, Binding = currentEnvelopeBinding };
                 downwellViews[key] = view;
             }
             if (view.Applied != 0 && unchecked((int)(frame.Sequence - view.Applied)) <= 0) return;
-            if ((frame.Flags & PlayerDownwellAfterImageWire.NativeDestroyed) != 0)
+            // A hidden shadow without a controller cannot be reused. Keep only its sequence watermark.
+            if ((frame.Flags & (PlayerDownwellAfterImageWire.ControllerAlive | PlayerDownwellAfterImageWire.Visible)) == 0)
             {
-                view.Visual.Apply(frame, null);
+                ClearPlayerDownwellView(view);
                 view.Applied = frame.Sequence;
                 return;
             }
-            if (view.Visual.Apply(frame, ResolvePlayerDownwellCollection(frame))) view.Applied = frame.Sequence;
+            if (!view.Visual.Apply(frame, ResolvePlayerDownwellCollection(frame))) return;
+            view.Applied = frame.Sequence;
+            if ((frame.Flags & PlayerDownwellAfterImageWire.ControllerAlive) == 0 && view.TailUntil == 0f)
+            {
+                view.TailUntil = BraveTime.ScaledTimeSinceStartup + Math.Min(frame.Remaining, frame.Lifetime);
+                downwellVisibleTails.Add(view);
+            }
+        }
+
+        private void ClearPlayerDownwellView(DownwellView view)
+        {
+            if (view.TailUntil != 0f) downwellVisibleTails.Remove(view);
+            view.TailUntil = 0f;
+            view.Visual.Clear();
         }
 
         private void ClearPlayerDownwellAfterImageSlot(int slot)
         {
             var remove = new List<ulong>();
             foreach (var pair in downwellViews)
-                if ((int)(pair.Key >> 32) == slot) { pair.Value.Visual.Clear(); remove.Add(pair.Key); }
+                if ((int)(pair.Key >> 32) == slot) { ClearPlayerDownwellView(pair.Value); remove.Add(pair.Key); }
             foreach (ulong key in remove) downwellViews.Remove(key);
         }
 
         private void ClearPlayerDownwellAfterImage()
         {
             foreach (DownwellView view in downwellViews.Values) view.Visual.Clear();
+            downwellVisibleTails.Clear();
             downwellViews.Clear(); downwellSources.Clear(); downwellCollections.Clear(); downwellObservedPlayer = null;
         }
     }

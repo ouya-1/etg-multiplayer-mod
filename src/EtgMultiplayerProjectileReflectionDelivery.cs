@@ -202,11 +202,27 @@ namespace EtgMultiplayer
         public const int Window = 16;
         public const float RetrySeconds = 0.25f;
 
+        // Only this internal callback consumes an immutable, pre-wrapped
+        // packet synchronously. Arbitrary public Flush callbacks still own a clone.
+        internal sealed class FrameSender
+        {
+            internal Func<byte[], byte[]> Wrap;
+            internal Func<byte[], bool> Send;
+            internal int Frame, Attempts;
+
+            internal bool Dispatch(byte[] packet)
+            {
+                Attempts++;
+                return Send(packet);
+            }
+        }
+
         private sealed class Outgoing
         {
             internal ulong Sequence;
             internal uint Hash;
-            internal byte[] Packet;
+            internal byte[] Packet, WorldPacket;
+            internal int AttemptFrame;
             internal bool Sent, Sending, DeferredAck;
             internal float SentAt;
         }
@@ -219,7 +235,9 @@ namespace EtgMultiplayer
         }
 
         private readonly ProjectileReflectionDeliveryRoute route;
-        private readonly SortedDictionary<ulong, Outgoing> outgoing = new SortedDictionary<ulong, Outgoing>();
+        // The window is tiny and append-ordered. Indexed iteration avoids the
+        // per-enumerator tree traversal stack on every blocked flush.
+        private readonly SortedList<ulong, Outgoing> outgoing = new SortedList<ulong, Outgoing>(Window);
         private readonly Queue<Incoming> incoming = new Queue<Incoming>();
         private readonly SortedDictionary<ulong, Incoming> retained = new SortedDictionary<ulong, Incoming>();
         private readonly Queue<ulong> consumed = new Queue<ulong>();
@@ -247,11 +265,7 @@ namespace EtgMultiplayer
             if (closed || payload == null || payload.Length == 0
                 || payload.Length > ProjectileReflectionDeliveryWire.MaximumPayload
                 || nextSend == ulong.MaxValue || outgoing.Count >= Window) return false;
-            foreach (ulong oldest in outgoing.Keys)
-            {
-                if (nextSend - oldest >= (ulong)Window) return false;
-                break;
-            }
+            if (outgoing.Count != 0 && nextSend - outgoing.Keys[0] >= (ulong)Window) return false;
             byte[] copy = (byte[])payload.Clone();
             uint hash = ProjectileReflectionObservationCodec.Hash(copy);
             byte[] packet = ProjectileReflectionDeliveryWire.Encode(route,
@@ -269,7 +283,8 @@ namespace EtgMultiplayer
             clock = now;
             int accepted = 0, attempts = 0;
             scratchBatch.Clear();
-            foreach (Outgoing entry in outgoing.Values) scratchBatch.Add(entry);
+            for (int i = 0; i < outgoing.Count; i++) scratchBatch.Add(outgoing.Values[i]);
+            FrameSender sender = trySend.Target as FrameSender;
             flushing = true;
             try
             {
@@ -279,12 +294,22 @@ namespace EtgMultiplayer
                     Outgoing current;
                     if (closed || attempts >= maximumAttempts) break;
                     if (!outgoing.TryGetValue(item.Sequence, out current) || !object.ReferenceEquals(item, current)
-                        || (item.Sent && now - item.SentAt < RetrySeconds)) continue;
+                        || (item.Sent && now - item.SentAt < RetrySeconds)
+                        || (sender != null && item.WorldPacket != null && item.AttemptFrame == sender.Frame)) continue;
                     attempts++;
                     item.Sending = true;
                     item.DeferredAck = false;
                     bool sent = false;
-                    try { sent = trySend((byte[])item.Packet.Clone()); }
+                    try
+                    {
+                        if (sender == null) sent = trySend((byte[])item.Packet.Clone());
+                        else
+                        {
+                            if (item.WorldPacket == null) item.WorldPacket = sender.Wrap(item.Packet);
+                            item.AttemptFrame = sender.Frame;
+                            sent = trySend(item.WorldPacket);
+                        }
+                    }
                     finally
                     {
                         item.Sending = false;

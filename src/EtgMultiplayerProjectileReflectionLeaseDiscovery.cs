@@ -678,12 +678,16 @@ namespace EtgMultiplayer
             return LeaseCommit.Queued;
         }
 
+        private bool deferTier0LeaseFlush;
+        private ReflectionTransportPeer pendingTier0LeaseFlush;
+
         private void TryEnqueueImmediateTier0LeaseQuery(NetworkProjectile state)
         {
             ReflectionTransportPeer peer;
-            if (IsClient && reflectionTransportPeers.TryGetValue(manualPeer, out peer)
-                && TryCommitLeaseQuery(peer, state, Time.unscaledTime, null) == LeaseCommit.Queued)
-                FlushReflectionTransportBatch(peer.handle, 4); // May retire the peer or reenter.
+            if (!IsClient || !reflectionTransportPeers.TryGetValue(manualPeer, out peer)
+                || TryCommitLeaseQuery(peer, state, Time.unscaledTime, null) != LeaseCommit.Queued) return;
+            if (deferTier0LeaseFlush) pendingTier0LeaseFlush = peer;
+            else FlushReflectionTransportBatch(peer.handle, 4); // May retire the peer or reenter.
         }
 
         private bool LeasePendingCurrent(ReflectionTransportPeer peer, PendingReflectionLeaseQuery pending)

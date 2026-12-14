@@ -56,6 +56,68 @@ namespace EtgMultiplayer
             return type == MsgPlayerState || type == MsgHeartbeat || type == MsgIdentity;
         }
 
+        // Older hosts ignore unknown Hello bits but check the exact online layout
+        // on both Hello and SlotAssign. Include the required layout in both offers.
+        private void StampSessionOffer(byte[] packet)
+        {
+            if (packet[4] == MsgHello) packet[7] |= HelloBoundVisualPages;
+            CompatCatalogHello.Write(packet, packet.Length - CompatCatalogHello.TrailerBytes,
+                pickupWireMap.CatalogStamp, pickupWireMap.LayoutStamp ^ BoundSessionLayoutMask);
+        }
+
+        private void HandleSessionHello(byte[] packet, PeerHandle from)
+        {
+            if (!hosting || IsClient) return;
+            if (packet.Length != ContentManifest.HelloSize + CompatCatalogHello.TrailerBytes
+                || (packet[7] & HelloBoundVisualPages) == 0)
+            {
+                protocolMismatchRejects++;
+                SendTo(BuildPacket(MsgReject, 0, Vector3.zero, RejectReasonProtocol), from);
+                return;
+            }
+            // Decode the online stamp for the existing manifest/identity gate.
+            packet[ContentManifest.HelloSize + 8] ^= BoundSessionLayoutMask;
+            try { HandleParticipantHello(packet, from); }
+            finally { packet[ContentManifest.HelloSize + 8] ^= BoundSessionLayoutMask; }
+        }
+
+        private Guid assignedAdmissionAttempt;
+        // Bound visual pages (0x3E/6) and run-qualified character retries (0xE9)
+        // require a distinct C402 layout. Leave the saved catalog and blank ACK bit intact.
+        private const byte HelloBoundVisualPages = 1 << 4;
+        private const byte BoundSessionLayoutMask = 1 << 1;
+        private readonly HashSet<Guid> retiredAssignmentWires = new HashSet<Guid>();
+
+        // C402 SlotAssign has no attempt echo. Pin the wire once per local Hello
+        // attempt. Within it OriginBindingTable only advances; it never wraps.
+        private bool TryAdmitSlotAssignment(byte[] data)
+        {
+            if (admissionAttemptId == Guid.Empty || ReadParticipantId(data, 8) != participantId) return false;
+            Guid session = ReadParticipantId(data, 24);
+            uint binding = BitConverter.ToUInt32(data, 40);
+            bool sameAttempt = assignedAdmissionAttempt == admissionAttemptId;
+            if (session == wireSessionId)
+            {
+                if (binding < localOriginBinding || (binding == localOriginBinding
+                    && (!sameAttempt || (mySlot != 0 && mySlot != data[5])))) return false;
+            }
+            else if (sameAttempt || retiredAssignmentWires.Contains(session)) return false;
+            if (LocalContentFingerprint() == 0u || !CompatCatalogHello.Matches(data,
+                TeamEntryWire.AssignmentSize, pickupWireMap.CatalogStamp,
+                pickupWireMap.LayoutStamp ^ BoundSessionLayoutMask)) return false;
+
+            // A second reconnect must not reopen an already superseded host wire
+            // just because its assignment gets here before the new response.
+            if (session != wireSessionId && wireSessionId != Guid.Empty) retiredAssignmentWires.Add(wireSessionId);
+            assignedAdmissionAttempt = admissionAttemptId;
+            if (session != wireSessionId || binding != localOriginBinding)
+            {
+                RetireBigShotgunRequests();
+                ClearPendingGoopBaselineRefusal();
+            }
+            return true;
+        }
+
         private void HandlePacket(byte[] data, PeerHandle from)
         {
             HandlePacketRange(data, 0, data == null ? 0 : data.Length, from, true);
@@ -142,8 +204,7 @@ namespace EtgMultiplayer
                     if (type == WireProtocol.MsgPlayerPoseBatch) { poseDropClientNotHost++; envelopeOriginRejects++; }
                     return;
                 }
-                if (type == MsgSlotAssign && (LocalContentFingerprint() == 0u || !CompatCatalogHello.Matches(data,
-                    TeamEntryWire.AssignmentSize, pickupWireMap.CatalogStamp, pickupWireMap.LayoutStamp))) return;
+                if (type == MsgSlotAssign && !TryAdmitSlotAssignment(data)) return;
                 if (type == MsgIdentity)
                 {
                     HandleIdentityAnnouncement(data, from);
@@ -261,9 +322,6 @@ namespace EtgMultiplayer
                 }
                 if (type == MsgSlotAssign)
                 {
-                    if (data[5] == 0 || data[5] > MaxPeers) return;
-                    Guid assignedIdentity = ReadParticipantId(data, 8);
-                    if (assignedIdentity != Guid.Empty && assignedIdentity != participantId) return;
                     connection.checkpointDeflate = data[45] != 0;
                     connection.playerShotShell = data[46] != 0;
                     connection.stablePoof = data[47] != 0;
@@ -281,18 +339,12 @@ namespace EtgMultiplayer
                         bindingChanged = announcedBinding != 0u && announcedBinding != localOriginBinding;
                         if (firstSlotAssignment || sessionChanged || bindingChanged)
                             ResetRatMazeRecoveryBaseline();
-                        if (bindingChanged)
-                        {
-                            // The binding belongs to this client's connection.
-                            // A new one means the host treated this as a new
-                            // incarnation, so the client's own send namespace
-                            // (and its pose namespace for us) starts clean.
-                            localOriginBinding = announcedBinding;
-                            RotateLocalIncarnation("host-binding");
-                            blankTransactionCounter = 0;
-                        }
+                        if (bindingChanged) localOriginBinding = announcedBinding;
                         if (sessionChanged || bindingChanged)
                         {
+                            // Retire the old outbox before any recovery callback can send or retry.
+                            EnsureBlankRequestNamespace();
+                            if (bindingChanged) RotateLocalIncarnation("host-binding");
                             ClearStatusCrystals();
                             ResetRemotePoseState(sessionChanged ? "wire-session" : "slot-assignment");
                             BeginRecoveryBarrier(sessionChanged ? "wire-session" : "slot-assignment", 1);
@@ -308,7 +360,7 @@ namespace EtgMultiplayer
                         && (!sessionStarted || clientRecoveryCompletedEpoch != sessionEpoch))
                         clientRecoveryRequired = true;
                     if (firstSlotAssignment || sessionChanged || bindingChanged || mySlot != data[5])
-                        ClearLocalActiveItemBinding(mySlot, data[5], sessionChanged || bindingChanged, true);
+                        ClearLocalActiveItemBinding(mySlot, data[5], sessionChanged, false);
                     if (mySlot != data[5])
                     {
                         mySlot = data[5];
@@ -396,7 +448,7 @@ namespace EtgMultiplayer
             }
             if (type == MsgHello)
             {
-                HandleParticipantHello(data, from);
+                HandleSessionHello(data, from);
                 if (pendingInboundHandshakeAt.Count != 0
                     && (peers.ContainsKey(from) || HasPendingLobbyRemovalForHandle(from)))
                 {
@@ -421,6 +473,13 @@ namespace EtgMultiplayer
             }
             if (type == MsgWorldEnvelope)
             {
+                // Reject late client audio (including Open and ACK) before dispatch refreshes liveness.
+                if (innerType == AuthoredAudioDeliveryWire.Message || innerType == AuthoredAudioDeliveryWire.AckMessage)
+                {
+                    Peer audioPeer;
+                    if (envelope.OriginBindingId == 0u || !peers.TryGetValue(from, out audioPeer)
+                        || envelope.OriginBindingId != audioPeer.originBinding) return;
+                }
                 DispatchWorldEnvelope(wireData, from, envelope, ownedInner, batchCount);
                 return;
             }
@@ -694,20 +753,20 @@ namespace EtgMultiplayer
                 }
                 remote.handle = source;
                 remote.originBinding = connection.originBinding;
-                ApplyRemotePose(inner, remote, source, connection.originBinding);
-                RelayRemotePose(inner, connection.assignedSlot, source, connection.originBinding);
+                if (ApplyRemotePose(inner, remote, source, connection.originBinding))
+                    RelayRemotePose(inner, connection.assignedSlot, source, connection.originBinding);
             }
             finally { poseReceiveBuffer.Return(inner); }
         }
 
-        private void ApplyRemotePose(byte[] data, Peer player, PeerHandle origin, uint binding)
+        private bool ApplyRemotePose(byte[] data, Peer player, PeerHandle origin, uint binding)
         {
             RoomFootprint footprint;
-            if (!RoomFootprintWire.TryRead(data, out footprint)) { poseDropFootprint++; return; }
+            if (!RoomFootprintWire.TryRead(data, out footprint)) { poseDropFootprint++; return false; }
             for (int offset = 8; offset <= 16; offset += 4)
             {
                 float value = BitConverter.ToSingle(data, offset);
-                if (float.IsNaN(value) || float.IsInfinity(value)) { poseDropNonFinite++; return; }
+                if (float.IsNaN(value) || float.IsInfinity(value)) { poseDropNonFinite++; return false; }
             }
             EnsurePoseNamespace(player, binding);
             Vector3 position = new Vector3(BitConverter.ToSingle(data, 8),
@@ -729,7 +788,7 @@ namespace EtgMultiplayer
                 else if (accepted.Reject == PoseReject.DuplicateSample) duplicatePlayerSamples++;
                 else if (accepted.Reject == PoseReject.SessionMismatch) poseSessionRejects++;
                 else poseOriginRejects++;
-                return;
+                return false;
             }
             if (accepted.Discontinuity) ResetRemotePoseSpatialState(player);
             // R8.2: the weapon footer rides this sample; it is ingested here so the ghost drive
@@ -769,7 +828,7 @@ namespace EtgMultiplayer
                 player.lastPacketTime = arrivalTime;
                 if (!revisionHadPos) LogPoseAvailability(player, true, "same-rev", poseSeq);
                 sameRevAccepted++;
-                return;
+                return true;
             }
             float interval = renderTime - player.lastPoseRenderTime;
             Vector2 delta = (Vector2)(position - player.netPos);
@@ -800,6 +859,7 @@ namespace EtgMultiplayer
             player.sprLocalX = (data[21] - 128) / 8f;
             player.floor = BitConverter.ToUInt16(data, 22);
             positionPacketsIn++;
+            return true;
         }
 
         // 2026-10-27 播放缓冲：只有带发送端时钟的封装姿态进入时间轴（旧端/裸路径照旧外推）。
@@ -922,6 +982,7 @@ namespace EtgMultiplayer
                         if (sample == null || sample.Binding == 0 || sample.Source.Equals(target.Key)
                             || slot == target.Value.assignedSlot || !peers.TryGetValue(sample.Source, out sender)
                             || sender.assignedSlot != slot || sender.originBinding != sample.Binding
+                            || (sessionStarted && BitConverter.ToUInt16(sample.Bytes, 22) != hostFloorCounter)
                             || sender.transportRecoveryPending || sender.recoveryRequired || !sender.contentVerified) continue;
                         relaySamples[count] = sample.Bytes;
                         relayOrigins[count++] = sample.Binding;
@@ -943,8 +1004,11 @@ namespace EtgMultiplayer
                     byte[] batch = relayPackets[count];
                     if (batch == null) relayPackets[count] = batch = new byte[PlayerPoseBatchWire.Header
                         + count * (PlayerPoseBatchWire.Prefix + PlayerStatePacketSize)];
-                    if (PlayerPoseBatchWire.TryEncodeBatch(batch, relaySamples, relayOrigins, count, PlayerStatePacketSize))
-                        SendTo(batch, target.Key);
+                    if (!PlayerPoseBatchWire.TryEncodeBatch(batch, relaySamples, relayOrigins, count, PlayerStatePacketSize))
+                        continue;
+                    // In a run the host owns the envelope; each entry keeps its source binding.
+                    if (sessionStarted) TrySendWorldPacketToPeer(batch, target.Key);
+                    else SendTo(batch, target.Key);
                 }
             }
             finally { ClearRelayPoses(); }
@@ -1298,6 +1362,7 @@ namespace EtgMultiplayer
 
         private void ClearPeerState()
         {
+            retiredAssignmentWires.Clear();
             stateCoalescer.Clear();
             ClearDeferredDatagrams();
             ClearSuperhotClock();
@@ -1631,7 +1696,13 @@ namespace EtgMultiplayer
             int slot = seat.assignedSlot;
             Guid identity = seat.participantId;
             ReleaseSteamParticipant(identity);
-            if (identity != Guid.Empty) participants.Remove(identity);
+            if (identity != Guid.Empty)
+            {
+                participants.Remove(identity);
+                // Unlike a timeout, a released seat can start again at drop operation 1.
+                dropReceiptWindows.Remove(identity);
+                seat.lastDropOperation = 0;
+            }
             if (slot > 0)
             {
                 ReleaseGhostMinimapForSlot(slot);

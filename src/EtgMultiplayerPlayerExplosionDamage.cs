@@ -15,8 +15,9 @@ namespace EtgMultiplayer
         private sealed class PlayerExplosionSource
         {
             public PlayerController player;
-            public Guid session;
-            public uint epoch;
+            public Guid session, incarnation;
+            public uint epoch, origin;
+            public byte slot;
             public int floor;
             public bool capturesFreeze;
             public List<DevolverHit> hits;
@@ -134,6 +135,7 @@ namespace EtgMultiplayer
                 && projectile.Owner == GameManager.Instance.PrimaryPlayer)
                 return new PlayerExplosionSource {
                     player = (PlayerController)projectile.Owner, session = plugin.wireSessionId,
+                    slot = plugin.mySlot, origin = plugin.LocalOriginBinding(), incarnation = plugin.EnsureLocalIncarnation(),
                     epoch = plugin.sessionEpoch, floor = plugin.IsClient ? plugin.myFloor : plugin.hostFloorCounter
                 };
             return null;
@@ -153,7 +155,10 @@ namespace EtgMultiplayer
 
         private bool PlayerExplosionSourceCurrent(PlayerExplosionSource source)
         {
+            // A SlotAssign can rotate just the binding while the same player and floor survive.
             return source != null && (IsClient || hosting) && sessionStarted && source.session == wireSessionId
+                && source.slot == mySlot && source.incarnation == localIncarnationId && source.origin == LocalOriginBinding()
+                && (!IsClient || (source.slot != 0 && source.origin != 0))
                 && source.epoch == sessionEpoch && source.floor == (IsClient ? myFloor : hostFloorCounter) && source.player != null
                 && GameManager.HasInstance && source.player == GameManager.Instance.PrimaryPlayer;
         }
@@ -197,11 +202,20 @@ namespace EtgMultiplayer
             bool ignoreInvulnerabilityFrames, PixelCollider hitPixelCollider, bool ignoreDamageCaps)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            object observation = null;
-            if (plugin != null && plugin.IsClient && plugin.PlayerExplosionSourceCurrent(activePlayerExplosionSource)
-                && !plugin.BeforeEnemyDamage(health, damage, direction, sourceName, damageTypes, damageCategory,
+            if (plugin != null && plugin.IsClient && activePlayerExplosionSource != null)
+            {
+                object observation = null;
+                if (!plugin.PlayerExplosionSourceCurrent(activePlayerExplosionSource))
+                {
+                    // Do not re-enter the generic damage hook with an old hit on a current replica.
+                    int id;
+                    EnemyState enemy;
+                    if (plugin.TryFindEnemy(health, out id, out enemy)) return;
+                }
+                else if (!plugin.BeforeEnemyDamage(health, damage, direction, sourceName, damageTypes, damageCategory,
                     ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps,
                     EnemyHitNativePlayerExplosion, ref observation)) return;
+            }
             if (plugin != null && plugin.hosting && plugin.PlayerExplosionSourceCurrent(activePlayerExplosionSource))
             {
                 int previous = plugin.applyingEffectAttributionSlot;
@@ -251,8 +265,9 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             GameActorFreezeEffect freeze = effect as GameActorFreezeEffect;
-            if (plugin == null || freeze == null || !(actor is AIActor)
-                || !plugin.PlayerExplosionSourceCurrent(activePlayerExplosionSource))
+            PlayerExplosionSource source = activePlayerExplosionSource;
+            if (plugin == null || freeze == null || !(actor is AIActor) || source == null
+                || (!plugin.IsClient && !plugin.PlayerExplosionSourceCurrent(source)))
             {
                 actor.ApplyEffect(effect, sourcePartialAmount, sourceProjectile);
                 return;
@@ -272,13 +287,13 @@ namespace EtgMultiplayer
                 actor.ApplyEffect(effect, sourcePartialAmount, sourceProjectile);
                 return;
             }
+            if (!plugin.PlayerExplosionSourceCurrent(source)) return;
             FreezeEffectSource effectSource;
             if (!TryDescribeFreezeEffect(freeze, out effectSource))
             {
                 plugin.LogBoth("Explosion freeze source unresolved: " + freeze.effectIdentifier);
                 return;
             }
-            PlayerExplosionSource source = activePlayerExplosionSource;
             DevolverHit hit = null;
             if (source.hits != null)
                 for (int index = source.hits.Count - 1; index >= 0; index--)

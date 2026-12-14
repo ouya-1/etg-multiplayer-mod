@@ -93,6 +93,7 @@ namespace EtgMultiplayer
         private readonly CompatAttachedVfxRelay compatAttachedVfxRelay = new CompatAttachedVfxRelay();
         private Action<CompatAttachedVfxPlaybackRequest> compatAttachedVfxReplayAction;
         private Action<byte[]> compatAttachedVfxForwardAction;
+        private uint compatAttachedVfxForwardBinding;
 
         private void InstallCompatAttachedVfxHooks(Harmony harmony)
         {
@@ -247,22 +248,28 @@ namespace EtgMultiplayer
 
         private void HandleCompatAttachedVfx(byte[] data)
         {
-            if (!IsClient || mySlot < 0 || mySlot > CompatAttachedVfxWire.MaxOwnerSlot) return;
+            if (!IsClient || mySlot > CompatAttachedVfxWire.MaxOwnerSlot
+                || !AcceptCompatVisualOrigin(data[6], null)) return;
             compatAttachedVfxRelay.HandleDownlink(data, ProtocolRevision, (byte)mySlot, compatAttachedVfxReplayAction);
         }
 
         private void HandleCompatAttachedVfxUplink(byte[] data, Peer connection)
         {
-            if (!hosting || IsClient || connection == null
-                || connection.assignedSlot < 0 || connection.assignedSlot > CompatAttachedVfxWire.MaxOwnerSlot)
-                return;
-            compatAttachedVfxRelay.HandleUplink(data, ProtocolRevision, (byte)connection.assignedSlot,
-                compatAttachedVfxReplayAction, compatAttachedVfxForwardAction);
+            if (IsClient || !AcceptCompatVisualOrigin(data[6], connection)) return;
+            uint previous = compatAttachedVfxForwardBinding;
+            compatAttachedVfxForwardBinding = currentEnvelopeBinding;
+            try
+            {
+                compatAttachedVfxRelay.HandleUplink(data, ProtocolRevision, (byte)connection.assignedSlot,
+                    compatAttachedVfxReplayAction, compatAttachedVfxForwardAction);
+            }
+            finally { compatAttachedVfxForwardBinding = previous; }
         }
 
         private void ForwardCompatAttachedVfxPacket(byte[] data)
         {
-            BroadcastWorldPacket(data);
+            Peer sender = FindPeerBySlot(data[6]);
+            if (sender != null) RelayCompatVisual(data, sender, compatAttachedVfxForwardBinding);
         }
 
         // Pure visual replay on the remote peer's ghost sprite. Never executes item callbacks.

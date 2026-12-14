@@ -14,14 +14,46 @@ namespace EtgMultiplayer
         private const int PlayerShotRecordSize = 52;
         private const byte PlayerShotTerminalReplay = 0x10;
         private readonly Dictionary<Projectile, PlayerShot> localPlayerShots = new Dictionary<Projectile, PlayerShot>(PlayerShotLocalCapacity);
-        private readonly Dictionary<ulong, PlayerShot> teammateShots = new Dictionary<ulong, PlayerShot>();
-        private const int EndedShotsPerSlotCapacity = 1024;
+        private const int TeammateShotCapacity = 1024;
+        private readonly Dictionary<ulong, PlayerShot> teammateShots = new Dictionary<ulong, PlayerShot>(TeammateShotCapacity);
+        // End retries can outlive an entire 1,024-visual turnover.
+        private const int EndedShotsPerSlotCapacity = PlayerShotProductionCapacity;
         private sealed class SlotEndedShots
         {
             public readonly HashSet<uint> ids = new HashSet<uint>();
             public readonly Queue<uint> order = new Queue<uint>();
+
+            // Silence retires a visual, not the source shot. Keep the last accepted
+            // identity until a newer sample resumes it, independently of real ends.
+            // Undrawn rows need the same checks but have not fired presentation callbacks yet.
+            public int visible;
+            public struct Timeout
+            {
+                public uint sequence, firstSequence;
+                public bool undrawn;
+                public ushort template;
+                public byte module, variant, kind;
+                public bool shell;
+                public float firstSeen;
+            }
+            public readonly Dictionary<uint, Timeout> silent = new Dictionary<uint, Timeout>();
+            public readonly Queue<KeyValuePair<uint, uint>> timeouts = new Queue<KeyValuePair<uint, uint>>();
+
+            public void Remember(uint id, Timeout sample)
+            {
+                if (timeouts.Count == TeammateShotCapacity)
+                {
+                    var old = timeouts.Dequeue();
+                    Timeout prior;
+                    if (silent.TryGetValue(old.Key, out prior) && prior.firstSequence == old.Value) silent.Remove(old.Key);
+                }
+                sample.firstSequence = sample.sequence;
+                silent[id] = sample;
+                timeouts.Enqueue(new KeyValuePair<uint, uint>(id, sample.sequence));
+            }
         }
         private readonly SlotEndedShots[] endedTeammateShotsBySlot = CreateEndedTeammateShotsBySlot();
+        private readonly HashSet<uint> scratchShotEndIds = new HashSet<uint>();
         private readonly Queue<GameObject> deferredShotDestroyQueue = new Queue<GameObject>();
         private const int DeferredShotDestroysPerFrame = 16;
 
@@ -43,6 +75,7 @@ namespace EtgMultiplayer
             if (slot < 0 || slot >= endedTeammateShotsBySlot.Length || id == 0) return;
             SlotEndedShots table = endedTeammateShotsBySlot[slot];
             if (!table.ids.Add(id)) return;
+            table.silent.Remove(id);
             table.order.Enqueue(id);
             while (table.order.Count > EndedShotsPerSlotCapacity)
             {
@@ -56,15 +89,22 @@ namespace EtgMultiplayer
             if (slot < 0 || slot >= endedTeammateShotsBySlot.Length) return;
             endedTeammateShotsBySlot[slot].ids.Clear();
             endedTeammateShotsBySlot[slot].order.Clear();
+            endedTeammateShotsBySlot[slot].silent.Clear();
+            endedTeammateShotsBySlot[slot].timeouts.Clear();
+            endedTeammateShotsBySlot[slot].visible = 0;
+            if (playerShotRelayCounts[slot] != 0)
+                for (var entry = playerShotProductionHead; entry != null; )
+                {
+                    var next = entry.orderNext;
+                    if (entry.slot == slot && entry.local == null) RemovePlayerShotProduction(entry.Ticket);
+                    entry = next;
+                }
         }
 
         private void ClearAllEndedTeammateShots()
         {
             for (int i = 0; i < endedTeammateShotsBySlot.Length; i++)
-            {
-                endedTeammateShotsBySlot[i].ids.Clear();
-                endedTeammateShotsBySlot[i].order.Clear();
-            }
+                ClearEndedTeammateShotsForSlot(i);
         }
 
         private void EnqueueDeferredShotDestroy(GameObject go)
@@ -90,14 +130,30 @@ namespace EtgMultiplayer
             public int GunId;
             public int CollectionId;
             public int SpriteId;
-            public string ProjName;
+            private string name;
+            private int nameLength;
+
+            public void SetName(string value)
+            {
+                name = value;
+                nameLength = name == null ? -1 : name.Length;
+                // Match only PrefabPool's positive (Clone)### suffix, as in
+                // ProjectileMatches. Compare the prefix without allocating a substring.
+                int i = nameLength;
+                bool positive = false;
+                while (i > 0 && name[i - 1] >= '0' && name[i - 1] <= '9')
+                    if (name[--i] != '0') positive = true;
+                if (positive && nameLength - i >= 3 && i >= 7
+                    && string.CompareOrdinal(name, i - 7, "(Clone)", 0, 7) == 0) nameLength = i;
+            }
 
             public bool Equals(ShotTemplateKey other)
             {
                 return GunId == other.GunId
                     && CollectionId == other.CollectionId
                     && SpriteId == other.SpriteId
-                    && string.Equals(ProjName, other.ProjName, StringComparison.Ordinal);
+                    && nameLength == other.nameLength
+                    && (nameLength <= 0 || string.CompareOrdinal(name, 0, other.name, 0, nameLength) == 0);
             }
 
             public override bool Equals(object obj)
@@ -113,7 +169,7 @@ namespace EtgMultiplayer
                     h = h * 31 + GunId;
                     h = h * 31 + CollectionId;
                     h = h * 31 + SpriteId;
-                    h = h * 31 + (ProjName != null ? StringComparer.Ordinal.GetHashCode(ProjName) : 0);
+                    for (int i = 0; i < nameLength; i++) h = h * 31 + name[i];
                     return h;
                 }
             }
@@ -145,8 +201,10 @@ namespace EtgMultiplayer
         // slot by a short time and distance window: a volley ejects one casing
         // batch, a follow-up shot at a later time still ejects its own.  The
         // window is grouping only, never the casing delay itself.
-        private readonly float[] lastCasingTime = new float[MaxPeers + 1];
-        private readonly Vector2[] lastCasingPosition = new Vector2[MaxPeers + 1];
+        private const int CasingHands = 2 * (MaxPeers + 1);
+        private readonly float[] lastCasingTime = new float[CasingHands];
+        private readonly Vector2[] lastCasingPosition = new Vector2[CasingHands];
+        private readonly RemoteCasingTrigger[] casingTriggers = new RemoteCasingTrigger[CasingHands];
         // #246：每个 slot（owner）一份源时钟 offset 估计器；前 8 包取 min、之后常数。会话/owner 变更时重置。
         private readonly SourceOffsetEstimator[] playerShotSourceOffset = new SourceOffsetEstimator[MaxPeers + 1];
         private long remoteCasingsSpawned;
@@ -182,6 +240,16 @@ namespace EtgMultiplayer
         private long playerShotFramesSent, playerShotEndsSent, teammateShotsEnded;
         // 用户要求"弹幕超距"之后的有界读数：有多少发玩家弹幕被解除了射程上限。
         private static long playerShotRangeUncapped;
+        // Membership means the native value was false. Never claim an already
+        // uncapped vanilla shot, even when both capture callbacks see it.
+        private readonly HashSet<Projectile> playerShotRangeOverrides = new HashSet<Projectile>();
+
+        private void UncapPlayerShotRange(Projectile projectile)
+        {
+            if (projectile.SkipDistanceElapsedCheck) return;
+            playerShotRangeOverrides.Add(projectile);
+            projectile.SkipDistanceElapsedCheck = true;
+        }
         // P3-2: why a local projectile did not enter 0x77.  `notReady` is the charge-shot
         // "sprite not built yet" population (the periodic rescan retries it), `unresolved` is
         // the template-resolution failure, `tiled` counts the tiled sprites that are now
@@ -413,7 +481,8 @@ namespace EtgMultiplayer
             // 而 setter 的 postfix 手里正好有 `__instance` 与设进去的 `GameActor`。
             harmony.Patch(AccessTools.PropertySetter(typeof(Projectile), "Owner"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerShipBulletOwnerSet")));
-            LogBoth("ship projectile capture hooked=" + (AccessTools.PropertySetter(typeof(Projectile), "Owner") != null ? 1 : 0));
+            if (verboseLogs)
+                LogBoth("ship projectile capture hooked=" + (AccessTools.PropertySetter(typeof(Projectile), "Owner") != null ? 1 : 0));
             LogBoth("Teammate projectile visuals use native sprite assets without projectile or damage components.");
         }
 
@@ -432,7 +501,7 @@ namespace EtgMultiplayer
             plugin.shipBulletHookCalls++;
             if (!(__0 is PlayerSpaceshipController)) return;
             plugin.shipBulletHookMatched++;
-            if (plugin.shipBulletHookCalls <= 8 || plugin.shipBulletHookMatched <= 4)
+            if (plugin.verboseLogs && (plugin.shipBulletHookCalls <= 8 || plugin.shipBulletHookMatched <= 4))
                 plugin.LogBoth("SHIP-SHOT hook calls=" + plugin.shipBulletHookCalls
                     + " matched=" + plugin.shipBulletHookMatched
                     + " owner=" + __0.GetType().Name + " name=" + __instance.name);
@@ -459,7 +528,10 @@ namespace EtgMultiplayer
                 }
                 finally { plugin.productionPool.Unpin(ticket); }
             }
-            catch (Exception error) { plugin.ShotDropLog("owner-change", error.Message); }
+            catch (Exception error)
+            {
+                if (plugin.TakeShotDropLog()) plugin.WriteShotDropLog("owner-change", error.Message);
+            }
         }
 
         // 用户 2026-09-23 现场要求：**四人联机里角色弹幕要能"超距"**（不能出屏幕就消失）。
@@ -479,9 +551,9 @@ namespace EtgMultiplayer
             if (Instance != null && Instance.sessionStarted && p != null
                 && p.Owner is PlayerController && !p.SkipDistanceElapsedCheck)
             {
-                p.SkipDistanceElapsedCheck = true;
+                Instance.UncapPlayerShotRange(p);
                 playerShotRangeUncapped++;
-                if (playerShotRangeUncapped == 1 && Instance != null)
+                if (playerShotRangeUncapped == 1 && Instance.verboseLogs)
                     Instance.LogBoth("player projectile range cap disabled (SkipDistanceElapsedCheck) - bullets now end only on contact");
             }
             if (Instance != null) Instance.CaptureLocalPlayerShot(p);
@@ -538,11 +610,15 @@ namespace EtgMultiplayer
         {
             if (kind == 1)
             {
-                if (variant < module.projectiles.Count) return module.projectiles[variant];
-                return variant == module.projectiles.Count ? module.finalProjectile : null;
+                int count = module.projectiles == null ? 0 : module.projectiles.Count;
+                if (variant < count) return module.projectiles[variant];
+                return variant == count ? module.finalProjectile : null;
             }
             if (kind == 2 && module.chargeProjectiles != null && variant < module.chargeProjectiles.Count)
-                return module.chargeProjectiles[variant].Projectile;
+            {
+                var charge = module.chargeProjectiles[variant];
+                return charge == null ? null : charge.Projectile;
+            }
             return null;
         }
 
@@ -571,7 +647,7 @@ namespace EtgMultiplayer
                 {
                     int kind = module.shootStyle == ProjectileModule.ShootStyle.Charged
                         ? (pass == 0 ? 2 : 1) : (pass == 0 ? 1 : 2);
-                    int count = kind == 1 ? module.projectiles.Count + (module.finalProjectile != null ? 1 : 0)
+                    int count = kind == 1 ? (module.projectiles == null ? 0 : module.projectiles.Count) + (module.finalProjectile != null ? 1 : 0)
                         : module.chargeProjectiles != null ? module.chargeProjectiles.Count : 0;
                     for (int variant = 0; variant < count && variant < 256; variant++)
                     {
@@ -645,7 +721,7 @@ namespace EtgMultiplayer
             key.GunId = gun != null ? gun.PickupObjectId : -1;
             key.CollectionId = projSprite.Collection.GetInstanceID();
             key.SpriteId = projSprite.spriteId;
-            key.ProjName = projectile.name;
+            key.SetName(projectile.name);
 
             NetworkProjectile description;
             if (playerShotTemplates.TryGetValue(key, out description)) return description;
@@ -680,7 +756,7 @@ namespace EtgMultiplayer
                 if (unresolvedPlayerShotKeys.Count >= MaxUnresolvedShotNegativeCacheEntries)
                     unresolvedPlayerShotKeys.Clear();
                 unresolvedPlayerShotKeys[key] = now;
-                if (unknownPlayerShots.Count < 30)
+                if (verboseLogs && unknownPlayerShots.Count < 30)
                 {
                     string logKey = (gun != null ? gun.PickupObjectId.ToString() : "-") + ":" + projectile.name + ":" + projSprite.Collection.name;
                     if (unknownPlayerShots.Add(logKey))
@@ -695,7 +771,10 @@ namespace EtgMultiplayer
             PlayerShotProductionContext context;
             if (!BeginPlayerShotCapture(projectile, out context)) return;
             try { CapturePlayerShotNative(projectile, context); }
-            catch (Exception error) { ShotDropLog("production-capture", error.Message); }
+            catch (Exception error)
+            {
+                if (TakeShotDropLog()) WriteShotDropLog("production-capture", error.Message);
+            }
             finally { playerShotCaptureActive = false; }
         }
 
@@ -710,7 +789,7 @@ namespace EtgMultiplayer
             // original guard folded this in with the rest and left no trace.
             if (projectile.Owner != GameManager.Instance.PrimaryPlayer) { playerShotForeignOwner++; return; }
             // Split/secondary shots may bypass the player's post-process callback.
-            projectile.SkipDistanceElapsedCheck = true;
+            UncapPlayerShotRange(projectile);
             if (ShadowDrawsPlayerShot(GameManager.Instance.PrimaryPlayer, projectile))
             {
                 TrackCoopPastDuelShadowProjectile(projectile);
@@ -797,7 +876,7 @@ namespace EtgMultiplayer
         private void NoteUnknownPlayerShotBody(Projectile projectile)
         {
             playerShotNoSprite++;
-            if (unknownPlayerShotBodies.Count >= 30) return;
+            if (!verboseLogs || unknownPlayerShotBodies.Count >= 30) return;
             Gun gun = projectile.PossibleSourceGun;
             string key = (gun != null ? gun.PickupObjectId.ToString() : "-") + ":" + projectile.name;
             if (!unknownPlayerShotBodies.Add(key)) return;
@@ -815,7 +894,7 @@ namespace EtgMultiplayer
         private void NotePlayerShotVisualMissing(NetworkProjectile frame, string reason)
         {
             if (reason == "prefab") playerShotNoPrefab++; else playerShotNoVisual++;
-            if (unknownPlayerShotVisuals.Count >= 30) return;
+            if (!verboseLogs || unknownPlayerShotVisuals.Count >= 30) return;
             string key = frame.template + ":" + frame.kind + ":" + frame.module + ":" + frame.variant + ":" + reason;
             if (!unknownPlayerShotVisuals.Add(key)) return;
             LogBoth("Teammate projectile visual unresolved (" + reason + "): " + key);
@@ -927,14 +1006,25 @@ namespace EtgMultiplayer
 
         // 收端丢弃点的有界日志：每 1s 最多一行（其余只累计到 `shotDropLogSuppressed`），
         // 与 `MineCartLog`/`TrapAuthorityLog` 同一取舍 —— 诊断行不能变成洪水。
-        private void ShotDropLog(string channel, string message)
+        private bool TakeShotDropLog()
         {
+            if (!verboseLogs) return false;
             if (Time.unscaledTime - shotDropLogAt < 1f)
             {
                 shotDropLogSuppressed++;
-                return;
+                return false;
             }
             shotDropLogAt = Time.unscaledTime;
+            return true;
+        }
+
+        private void ShotDropLog(string channel, string message)
+        {
+            if (TakeShotDropLog()) WriteShotDropLog(channel, message);
+        }
+
+        private void WriteShotDropLog(string channel, string message)
+        {
             LogBoth("[shots-drop] " + channel + ": " + message
                 + (shotDropLogSuppressed > 0 ? " (+" + shotDropLogSuppressed + " suppressed)" : ""));
             shotDropLogSuppressed = 0;
@@ -1005,10 +1095,11 @@ namespace EtgMultiplayer
                     || Mathf.Abs(scale.x) > 100f || Mathf.Abs(scale.y) > 100f || Mathf.Abs(height) > 1000f)
                 {
                     shotFrameRejected++;
-                    ShotDropLog("frame-rejected", "0x77 frame rejected by the sanity check (slot=" + slot
-                        + " kind=" + kind + " flags=" + flags + " scale=" + scale.x + ","
-                        + scale.y + " height=" + height + "): the whole packet is dropped, "
-                        + "rejected=" + shotFrameRejected);
+                    if (TakeShotDropLog())
+                        WriteShotDropLog("frame-rejected", "0x77 frame rejected by the sanity check (slot=" + slot
+                            + " kind=" + kind + " flags=" + flags + " scale=" + scale.x + ","
+                            + scale.y + " height=" + height + "): the whole packet is dropped, "
+                            + "rejected=" + shotFrameRejected);
                     return false;
                 }
                 if (!neutral && FromWireGunId(template) == NoRemoteGun && i < 32)
@@ -1043,8 +1134,51 @@ namespace EtgMultiplayer
                 frame.velocity.x, frame.velocity.y);
         }
 
+        private void HideTeammateShot(ulong key, PlayerShot shot)
+        {
+            var frame = shot.frame;
+            endedTeammateShotsBySlot[frame.owner].Remember(frame.id, new SlotEndedShots.Timeout {
+                sequence = frame.sequence, template = frame.template, module = frame.module, variant = frame.variant,
+                kind = frame.kind, shell = shot.shell, firstSeen = shot.firstSeen
+            });
+            // Neither silence nor a capacity eviction ends the armed shot.
+            DestroyTeammateShot(key, shot, temporary: true);
+        }
+
+        // Unused shares are borrowable. Only reclaim from a larger source on admission,
+        // never churn equal shares or turn a presentation eviction into a wire end.
+        private bool ReclaimTeammateShot(int slot)
+        {
+            var slots = endedTeammateShotsBySlot;
+            int total = 0;
+            for (int i = 0; i < slots.Length; i++) total += slots[i].visible;
+            if (total != teammateShots.Count) // Duel cleanup can remove directly from the table.
+            {
+                for (int i = 0; i < slots.Length; i++) slots[i].visible = 0;
+                foreach (var shot in teammateShots.Values) slots[shot.frame.owner].visible++;
+            }
+            int donor = slot;
+            for (int i = 0; i < slots.Length; i++)
+                if (slots[i].visible > slots[donor].visible) donor = i;
+            if (slots[donor].visible <= slots[slot].visible + 1) return false;
+            foreach (var pair in teammateShots)
+                if (pair.Value.frame.owner == donor)
+                {
+                    HideTeammateShot(pair.Key, pair.Value);
+                    return teammateShots.Count < TeammateShotCapacity;
+                }
+            return false;
+        }
+
         private bool HandlePlayerShots(byte[] packet)
         {
+            PlayerShotProductionEntry.AdmittedRows unused;
+            return HandlePlayerShots(packet, out unused);
+        }
+
+        private bool HandlePlayerShots(byte[] packet, out PlayerShotProductionEntry.AdmittedRows acceptedRows)
+        {
+            acceptedRows = new PlayerShotProductionEntry.AdmittedRows();
             if (!IsCompletePlayerShotPacket(packet, false)) { shotHeaderRejected++; return false; }
             int slot = packet[5];
             uint sequence = BitConverter.ToUInt32(packet, 8);
@@ -1075,6 +1209,7 @@ namespace EtgMultiplayer
                 else if (gapKind == 2) sourceClockSourceStalls++;
                 mappedSource = playerShotSourceOffset[slot].Map(sourceMillis);
             }
+            acceptedRows.receivedAt = receivedAt;
             playerShotSnapshotsReceived++;
             for (int i = 0; i < packet[6]; i++)
             {
@@ -1087,41 +1222,66 @@ namespace EtgMultiplayer
                     // 这一发的结束宣告已经到过 ⇒ 之后的帧一律忽略。**这是"队友再也看不到这发"的
                     // 一个候选根因**（0x77 的补发帧与 0x78 的到达顺序），所以计数 + 按 id 报一次。
                     shotEndedLatchDrops++;
-                    if (loggedEndedLatchIds.Count < 20 && loggedEndedLatchIds.Add(id))
-                        ShotDropLog("ended-latch", "0x77 frame ignored: slot=" + slot + " id=" + id
+                    if (verboseLogs && loggedEndedLatchIds.Count < 20 && loggedEndedLatchIds.Add(id) && TakeShotDropLog())
+                        WriteShotDropLog("ended-latch", "0x77 frame ignored: slot=" + slot + " id=" + id
                             + " was already announced as ended (latch=" + shotEndedLatchDrops + ")");
                     continue;
                 }
                 PlayerShot shot;
                 bool existing = teammateShots.TryGetValue(key, out shot);
-                if (existing)
+                SlotEndedShots.Timeout prior = default(SlotEndedShots.Timeout);
+                var table = endedTeammateShotsBySlot[slot];
+                bool resumed = !existing && table.silent.TryGetValue(id, out prior);
+                ushort template = BitConverter.ToUInt16(packet, o + 4);
+                byte wireKind = packet[o + 8];
+                bool maskedShell = (unknownTemplateMask & (1u << i)) != 0u;
+                bool expectedShell = maskedShell || wireKind == CompatShotShell.Kind;
+                byte expectedArtKind = maskedShell ? CompatShotShell.Kind : CompatShotShell.ArtKind(wireKind, template, packet[o + 9]);
+                if (existing || resumed)
                 {
-                    if (unchecked((int)(sequence - shot.frame.sequence)) <= 0)
+                    if (unchecked((int)(sequence - (existing ? shot.frame.sequence : prior.sequence))) <= 0)
                     {
                         // 第 22 轮：乱序/重复包在这一发上被丢 —— 此前无计数器。
                         shotStaleSequenceDrops++;
                         continue;
                     }
-                    ushort template = BitConverter.ToUInt16(packet, o + 4);
-                    byte wireKind = packet[o + 8];
-                    bool maskedShell = i < 32 && (unknownTemplateMask & (1u << i)) != 0u;
-                    bool expectedShell = maskedShell || wireKind == CompatShotShell.Kind;
-                    byte expectedArtKind = maskedShell ? CompatShotShell.Kind : CompatShotShell.ArtKind(wireKind, template, packet[o + 9]);
-                    if (shot.frame.template != template || shot.shell != expectedShell
-                        || shot.frame.kind != expectedArtKind
-                        || shot.frame.module != packet[o + 6] || shot.frame.variant != packet[o + 7])
+                    if ((existing ? shot.frame.template : prior.template) != template
+                        || (existing ? shot.shell : prior.shell) != expectedShell
+                        || (existing ? shot.frame.kind : prior.kind) != expectedArtKind
+                        || (existing ? shot.frame.module : prior.module) != packet[o + 6]
+                        || (existing ? shot.frame.variant : prior.variant) != packet[o + 7])
                     {
                         // 第 22 轮：同一个 id 的描述变了（本不该发生：描述在捕获时定死）—— 此前无计数器。
                         shotDescriptionDrops++;
                         continue;
                     }
                 }
-                else if (teammateShots.Count >= 1024)
+                if (expectedArtKind == CompatShotShell.Kind) acceptedRows.neutralMask |= 1u << i;
+                if (!existing && teammateShots.Count >= TeammateShotCapacity)
                 {
-                    shotCapacityDrops++;
-                    ShotDropLog("capacity", "0x77 frame dropped: the teammate ghost table is full (1024), slot="
-                        + slot + " id=" + id + " capacity=" + shotCapacityDrops);
-                    continue;
+                    bool room = ReclaimTeammateShot(slot);
+                    if (!PlayerShotOwnerCurrent(lease)) return false;
+                    if (IsTeammateShotEnded(slot, id) || teammateShots.ContainsKey(key)) continue;
+                    if (!room)
+                    {
+                        // Advance the admission watermark even when this host cannot draw the row.
+                        // Refresh in place: a busy hidden ID must not evict other timeout history.
+                        if (resumed)
+                        {
+                            prior.sequence = sequence;
+                            table.silent[id] = prior;
+                        }
+                        else table.Remember(id, new SlotEndedShots.Timeout {
+                            sequence = sequence, template = template, module = packet[o + 6], variant = packet[o + 7],
+                            kind = expectedArtKind, shell = expectedShell, undrawn = true
+                        });
+                        acceptedRows.Set(i);
+                        shotCapacityDrops++;
+                        if (TakeShotDropLog())
+                            WriteShotDropLog("capacity", "0x77 visual deferred: slot=" + slot + " id=" + id
+                                + " capacity=" + shotCapacityDrops);
+                        continue;
+                    }
                 }
                 if (!existing) shot = AcquireTeammateShot(lease, playerShotSourceOffset[slot].Recalibrations);
                 if (!SourceClock.Legacy)
@@ -1146,8 +1306,9 @@ namespace EtgMultiplayer
                         continue;
                     }
                 }
+                acceptedRows.Set(i);
                 ReadPlayerShotFrame(packet, o, shot, sequence, slot, receivedAt, sourceMillis, mappedSource);
-                if (i < 32 && (unknownTemplateMask & (1u << i)) != 0u)
+                if (maskedShell)
                 {
                     shot.shell = true;
                     shot.neutralVisual = true;
@@ -1156,6 +1317,16 @@ namespace EtgMultiplayer
                 // #247：首条记录=创建描述（建模型候选）；后续记录=可变更新（安全门/退模观察）。
                 UpdateTeammateShotModel(shot, existing, mappedSource);
                 teammateShots[key] = shot;
+                if (!existing) table.visible++;
+                if (resumed)
+                {
+                    table.silent.Remove(id);
+                    if (!prior.undrawn)
+                    {
+                        shot.firstSeen = prior.firstSeen;
+                        continue;
+                    }
+                }
                 // A brand-new teammate shot id is one trigger pull, which is
                 // exactly when the native gun ejects its casing.
                 if (!existing)
@@ -1167,6 +1338,7 @@ namespace EtgMultiplayer
                     shot.firstSeen = Time.unscaledTime;   // 第 26 轮：存活读数的起点 = 本端首个 0x77 帧。
                     if (!shot.shell)
                     {
+                        LatchRemoteGunShot(shot);
                         NoteTeammateAuthoritativeShot(slot, shot);
                         SpawnRemoteFireCasing(shot);
                     }
@@ -1181,17 +1353,81 @@ namespace EtgMultiplayer
         // carries the shot event and the gun id (0x77 record+4 template), so the count, the
         // frame delay and the launch point are rebuilt from that Gun resource.  The debris
         // roll stays local: the ticket does not require identical random landing points.
+        private struct RemoteCasingTrigger
+        {
+            internal PlayerShotOwnerLease Owner;
+            internal Peer Body;
+            internal ushort Gun, Operation;
+            internal int Equipment, Floor;
+            internal bool Secondary, Active;
+            internal GameObject Mount;
+            internal uint Generation;
+            internal int Index { get { return Owner.slot + (Secondary ? MaxPeers + 1 : 0); } }
+
+            internal bool SameHand(RemoteCasingTrigger other)
+            {
+                return ReferenceEquals(Owner, other.Owner) && ReferenceEquals(Body, other.Body)
+                    && Floor == other.Floor && Gun == other.Gun
+                    && Equipment == other.Equipment && Operation == other.Operation && Secondary == other.Secondary
+                    && Active == other.Active && ReferenceEquals(Mount, other.Mount);
+            }
+        }
+
+        private RemoteCasingTrigger CaptureCasingTrigger(PlayerShotOwnerLease owner, ushort gunId)
+        {
+            int slot = owner.slot;
+            // The authenticated shot owner is the transport peer on the host;
+            // accepted poses and both hands belong to the slot peer instead.
+            Peer body = WeaponOwnerForSlot(slot);
+            if (body == null || body.originBinding != owner.binding) return default(RemoteCasingTrigger);
+            RemoteWeaponDescriptor descriptor = DescriptorFor(slot);
+            bool secondary = body.remoteGunId != gunId && descriptor != null
+                && (descriptor.secondaryFlags & 1) != 0 && descriptor.secondaryGunId == gunId;
+            RemoteSecondarySample sample;
+            bool sampled = remoteSecondarySamples.TryGetValue(slot, out sample) && sample.Matches(descriptor);
+            RemoteGunVisual visual;
+            GameObject mount;
+            if ((secondary ? remoteSecondaryGunVisuals : remoteGunVisuals).TryGetValue(slot, out visual)
+                && visual.go != null && visual.gunId == gunId) mount = visual.go;
+            else ghosts.TryGetValue(slot, out mount); // The fallback body can also be replaced during the wait.
+            return new RemoteCasingTrigger {
+                Owner = owner, Body = body, Floor = owner.floor, Gun = gunId, Secondary = secondary,
+                Active = secondary ? sampled : body.remoteGunId == gunId,
+                Operation = secondary ? sample.operationId : body.remoteOperationId,
+                Equipment = descriptor != null ? descriptor.equipmentRevision : -1,
+                Mount = mount != null ? mount : null
+            };
+        }
+
+        private bool CasingTriggerCurrent(RemoteCasingTrigger trigger)
+        {
+            return trigger.Active && PlayerShotOwnerCurrent(trigger.Owner)
+                && casingTriggers[trigger.Index].Generation == trigger.Generation
+                && trigger.SameHand(CaptureCasingTrigger(trigger.Owner, trigger.Gun));
+        }
+
         private void SpawnRemoteFireCasing(PlayerShot shot)
         {
             int slot = shot.frame.owner;
-            if (slot > MaxPeers) return;   // wire-validated; slot 0 (the host) is no longer dropped.
+            if (slot > MaxPeers || !PlayerShotOwnerCurrent(shot.ownerLease)) return;
+            ushort gunId = FromWireGunId(shot.frame.template);
+            RemoteCasingTrigger trigger = CaptureCasingTrigger(shot.ownerLease, gunId);
+            // An unmatched late shot has no hand. The default index would cancel the
+            // primary's pending casing and move its volley window.
+            if (!trigger.Active || gunId == NoRemoteGun)
+            {
+                remoteCasingRetiredSkips++;
+                return;
+            }
+            int hand = trigger.Index;
+            RemoteCasingTrigger previous = casingTriggers[hand];
             Vector3 position = shot.frame.position;
-            bool sameVolley = Time.unscaledTime - lastCasingTime[slot] < RemoteCasingVolleyWindow
-                && ((Vector2)position - lastCasingPosition[slot]).sqrMagnitude < RemoteCasingVolleyRadiusSqr;
-            // Move the latch on every incoming shot event so the next trigger pull is compared
-            // against the last event, not against the last volley that happened to spawn.
-            lastCasingTime[slot] = Time.unscaledTime;
-            lastCasingPosition[slot] = position;
+            bool sameVolley = trigger.SameHand(previous)
+                && Time.unscaledTime - lastCasingTime[hand] < RemoteCasingVolleyWindow
+                && ((Vector2)position - lastCasingPosition[hand]).sqrMagnitude < RemoteCasingVolleyRadiusSqr;
+            // Pellets refresh the grouping window without invalidating their own pending casing.
+            lastCasingTime[hand] = Time.unscaledTime;
+            lastCasingPosition[hand] = position;
             if (sameVolley)
             {
                 // The retired 40ms branch treated this as the casing delay itself; it is only
@@ -1199,7 +1435,8 @@ namespace EtgMultiplayer
                 remoteCasingRetiredSkips++;
                 return;
             }
-            ushort gunId = FromWireGunId(shot.frame.template);
+            trigger.Generation = unchecked(previous.Generation + 1u);
+            casingTriggers[hand] = trigger;
             Gun gun = pickupWireMap != null ? pickupWireMap.ShadowGun(gunId) : null;
             GameObject prefab = gun != null ? gun.shellCasing : null;
             int shells = gun != null ? gun.shellsToLaunchOnFire : 0;
@@ -1211,44 +1448,57 @@ namespace EtgMultiplayer
                 // Gun 38 (shellsToLaunchOnFire = 0): the native gun ejects nothing, so the old
                 // unconditional one-shell compensation was a false positive; counted, not hidden.
                 remoteCasingNoConfig++;
-                RemoteCasingLog("fire slot=" + slot + " gun=" + gunId + " n=" + shells
-                    + " frames=" + frames + " fps=" + fps + " mount=none fallback=false volley=0"
-                    + " fpsFallback=" + (fpsFallback ? "true" : "false") + " cause=no-config");
+                if (TakeRemoteCasingLog())
+                    LogBoth("[casing] fire slot=" + slot + " gun=" + gunId + " n=" + shells
+                        + " frames=" + frames + " fps=" + fps + " mount=none fallback=false volley=0"
+                        + " fpsFallback=" + (fpsFallback ? "true" : "false") + " cause=no-config");
                 return;
             }
             remoteCasingVolleys++;
             float delay = frames > 0 ? frames / fps : 0f;
-            StartCoroutine(RemoteCasingRoutine(slot, gunId, prefab, shells, frames,
+            StartCoroutine(RemoteCasingRoutine(trigger, prefab, shells, frames,
                 fps, fpsFallback, delay, position, shot.frame.angle));
         }
 
         // #218: the native coroutine waits frameLength * shellCasingOnFireFrameDelay where
         // frameLength = 1/current-clip.fps; frames <= 0 takes the native immediate branch.
-        private IEnumerator RemoteCasingRoutine(int slot, ushort gunId, GameObject prefab, int shells,
+        private IEnumerator RemoteCasingRoutine(RemoteCasingTrigger trigger, GameObject prefab, int shells,
             int frames, float fps, bool fpsFallback, float delay, Vector3 shotPosition, float shotAngle)
         {
-            if (delay > 0f) yield return new WaitForSeconds(delay);
+            if (delay > 0f)
+            {
+                yield return new WaitForSeconds(delay);
+                if (prefab == null || !CasingTriggerCurrent(trigger))
+                {
+                    remoteCasingRetiredSkips++;
+                    yield break;
+                }
+            }
+            int slot = trigger.Owner.slot;
+            ushort gunId = trigger.Gun;
             Vector3 position;
             string source;
             bool fallback;
-            if (!RemoteCasingWorldPosition(slot, gunId, "Casing", shotAngle, out position, out source, out fallback))
+            if (!RemoteCasingWorldPosition(slot, gunId, "Casing", shotAngle, out position, out source, out fallback,
+                trigger.Active ? (bool?)trigger.Secondary : null))
                 position = shotPosition;   // nothing local to mount on: the shot position.
             for (int i = 0; i < shells; i++) SpawnRemoteShellCasing(prefab, position, shotAngle);
-            RemoteCasingLog("fire slot=" + slot + " gun=" + gunId + " n=" + shells
-                + " frames=" + frames + " fps=" + fps + " mount=" + source
-                + " fallback=" + (fallback ? "true" : "false") + " volley=" + remoteCasingVolleys
-                + " spawn=" + remoteCasingsSpawned + " fpsFallback=" + (fpsFallback ? "true" : "false"));
+            if (TakeRemoteCasingLog())
+                LogBoth("[casing] fire slot=" + slot + " gun=" + gunId + " n=" + shells
+                    + " frames=" + frames + " fps=" + fps + " mount=" + source
+                    + " fallback=" + (fallback ? "true" : "false") + " volley=" + remoteCasingVolleys
+                    + " spawn=" + remoteCasingsSpawned + " fpsFallback=" + (fpsFallback ? "true" : "false"));
         }
 
         // #218 bounded [casing] writer: first 60 lines, at most one per second, then silence.
-        private void RemoteCasingLog(string message)
+        private bool TakeRemoteCasingLog()
         {
-            if (remoteCasingLogs >= RemoteCasingLogLimit) return;
+            if (!verboseLogs || remoteCasingLogs >= RemoteCasingLogLimit) return false;
             float now = Time.unscaledTime;
-            if (now - remoteCasingLogAt < RemoteCasingLogSeconds) return;
+            if (now - remoteCasingLogAt < RemoteCasingLogSeconds) return false;
             remoteCasingLogAt = now;
             remoteCasingLogs++;
-            LogBoth("[casing] " + message);
+            return true;
         }
 
         // The fps the native delays are expressed in: HandleShellCasingFireDelay uses the
@@ -1280,7 +1530,7 @@ namespace EtgMultiplayer
         // root; without that visual, the ghost root plus the sampled hand offset is the
         // fallback, and false means neither exists (the caller decides where the debris goes).
         private bool RemoteCasingWorldPosition(int slot, ushort gunId, string childName, float aimAngle,
-            out Vector3 position, out string source, out bool fallback)
+            out Vector3 position, out string source, out bool fallback, bool? secondaryHand = null)
         {
             position = Vector3.zero;
             source = "none";
@@ -1306,13 +1556,13 @@ namespace EtgMultiplayer
                 catch (Exception) { local = Vector3.zero; source = "none"; }
             }
             RemoteGunVisual visual;
-            if (remoteGunVisuals.TryGetValue(slot, out visual) && visual.go != null && visual.gunId == gunId)
+            if (secondaryHand != true && remoteGunVisuals.TryGetValue(slot, out visual) && visual.go != null && visual.gunId == gunId)
             {
                 Transform root = visual.go.transform;
                 position = root.position + root.rotation * local;
                 return true;
             }
-            if (remoteSecondaryGunVisuals.TryGetValue(slot, out visual) && visual.go != null && visual.gunId == gunId)
+            if (secondaryHand != false && remoteSecondaryGunVisuals.TryGetValue(slot, out visual) && visual.go != null && visual.gunId == gunId)
             {
                 Transform root = visual.go.transform;
                 position = root.position + root.rotation * local;
@@ -1321,8 +1571,11 @@ namespace EtgMultiplayer
             GameObject ghost;
             if (ghosts.TryGetValue(slot, out ghost) && ghost != null)
             {
-                Peer peer = PeerForSlot(slot);
+                Peer peer = WeaponOwnerForSlot(slot);
                 Vector2 offset = peer != null ? peer.remoteGunOffset : Vector2.zero;
+                RemoteSecondarySample sample;
+                if (secondaryHand == true && remoteSecondarySamples.TryGetValue(slot, out sample) && sample.Matches(DescriptorFor(slot)))
+                    offset = sample.offset;
                 Vector3 rootPosition = ghost.transform.position + new Vector3(offset.x, offset.y, 0f);
                 position = rootPosition + Quaternion.Euler(0f, 0f, aimAngle) * local;
                 fallback = true;
@@ -1379,30 +1632,9 @@ namespace EtgMultiplayer
             PlayerShotOwnerLease incomingOwner;
             if (!TryPlayerShotOwner(packet, out incomingOwner)
                 || !PlayerShotTargetIdentityCurrent(sourceIdentity)) return;
-            // Capture admission before the receiver mutates its latches/sequence or invokes callbacks.
-            var acceptedRows = new PlayerShotProductionEntry.EndMask();
-            if (ending)
-            {
-                for (int index = 0; index < packet[6]; index++)
-                {
-                    uint id = BitConverter.ToUInt32(packet, PlayerShotHeaderSize + index * 4);
-                    if (!IsTeammateShotEnded(peer.assignedSlot, id)) acceptedRows.Set(index);
-                }
-                if (!HandlePlayerShotEnds(packet)) return;
-            }
-            else
-            {
-                uint sequence = BitConverter.ToUInt32(packet, 8);
-                for (int i = 0; i < packet[6]; i++)
-                {
-                    uint id = BitConverter.ToUInt32(packet, PlayerShotHeaderSize + i * PlayerShotRecordSize);
-                    PlayerShot previous;
-                    if (!teammateShots.TryGetValue(PlayerShotKey(peer.assignedSlot, id), out previous)
-                        || !ReferenceEquals(previous.ownerLease, incomingOwner)
-                        || unchecked((int)(sequence - previous.frame.sequence)) > 0) acceptedRows.Set(i);
-                }
-                if (!HandlePlayerShots(packet)) return;
-            }
+            PlayerShotProductionEntry.AdmittedRows acceptedRows;
+            if (ending ? !HandlePlayerShotEnds(packet, out acceptedRows)
+                : !HandlePlayerShots(packet, out acceptedRows)) return;
             Peer current;
             PlayerShotOwnerLease lease;
             if (!sessionStarted || session != wireSessionId || epoch != sessionEpoch || floor != hostFloorCounter
@@ -1445,21 +1677,26 @@ namespace EtgMultiplayer
 
         private bool HandlePlayerShotEnds(byte[] packet)
         {
+            PlayerShotProductionEntry.AdmittedRows unused;
+            return HandlePlayerShotEnds(packet, out unused);
+        }
+
+        private bool HandlePlayerShotEnds(byte[] packet, out PlayerShotProductionEntry.AdmittedRows acceptedRows)
+        {
+            acceptedRows = new PlayerShotProductionEntry.AdmittedRows();
             if (!IsCompletePlayerShotPacket(packet, true)) return false;
             int slot = packet[5];
             if (slot > MaxPeers || slot == (IsClient ? mySlot : 0)) return false;
             PlayerShotOwnerLease lease;
             if (!TryPlayerShotOwner(packet, out lease)) return false;
-            for (int i = 0; i < packet[6]; i++)
+            int count = packet[6];
+            acceptedRows = ClassifyPlayerShotEnds(packet, slot, count);
+            for (int i = 0; i < count; i++)
             {
                 if (!PlayerShotOwnerCurrent(lease)) return false;
+                if (!acceptedRows.Test(i)) continue;
                 uint id = BitConverter.ToUInt32(packet, PlayerShotHeaderSize + i * 4);
-                if (id == 0) continue;
                 ulong key = PlayerShotKey(slot, id);
-                // 第 26 轮：`SHOT-LIFE-FAIL`（`charge` 副本在 B 端只活 ~0.3s、host 端却活 ~3.4s）的定向读数。
-                // 结束包到达时，若该 id 的副本**在本端已存在**，打印"从首帧到结束的存活时长 + 结束时
-                // 有没有建出 visual + 累计收到过几帧"——这三点足以在下一跑区分"结束包早到（乱序）"与
-                // "本端压根没拿到重放帧"。有界：每端最多 30 条。
                 PlayerShot ending;
                 if ((verboseLogs || PlayerShotModel.Trace) && teammateShots.TryGetValue(key, out ending) && shotEndArrivalLogs < 30)
                 {
@@ -1474,13 +1711,33 @@ namespace EtgMultiplayer
             return PlayerShotOwnerCurrent(lease);
         }
 
-        private void DestroyTeammateShot(ulong key, PlayerShot expected = null)
+        // No callbacks during classification: only the value mask survives
+        // into the commit pass, where FIFO eviction and reentry can occur.
+        private PlayerShotProductionEntry.AdmittedRows ClassifyPlayerShotEnds(byte[] packet, int slot, int count)
+        {
+            var mask = new PlayerShotProductionEntry.AdmittedRows();
+            scratchShotEndIds.Clear();
+            for (int i = 0; i < count; i++)
+            {
+                uint id = BitConverter.ToUInt32(packet, PlayerShotHeaderSize + i * 4);
+                if (id != 0 && scratchShotEndIds.Add(id) && !IsTeammateShotEnded(slot, id)) mask.Set(i);
+            }
+            return mask;
+        }
+
+        private void DestroyTeammateShot(ulong key, PlayerShot expected = null, bool temporary = false)
         {
             PlayerShot shot;
-            if (!teammateShots.TryGetValue(key, out shot)
-                || (expected != null && !ReferenceEquals(expected, shot))) return;
-            teammateShots.Remove(key);
-            ChallengeFriendlyFireVisualEnded(key);
+            teammateShots.TryGetValue(key, out shot);
+            if (expected != null && !ReferenceEquals(expected, shot)) return;
+            if (shot != null)
+            {
+                teammateShots.Remove(key);
+                endedTeammateShotsBySlot[shot.frame.owner].visible--;
+            }
+            // A real 0x78 must also retire the observer while the visual is hidden.
+            if (!temporary) ChallengeFriendlyFireVisualEnded(key);
+            if (shot == null) return;
             teammateShotsEnded++;
             ReleaseTeammateShotToPool(shot);
         }
@@ -1530,7 +1787,11 @@ namespace EtgMultiplayer
                 DestroyTeammateShot(key, shot);
                 return;
             }
-            if (shot.frame.AdvanceSilence(BraveTime.DeltaTime, Time.frameCount) > 0.75f) { DestroyTeammateShot(key, shot); return; }
+            if (shot.frame.AdvanceSilence(BraveTime.DeltaTime, Time.frameCount) > 0.75f)
+            {
+                HideTeammateShot(key, shot);
+                return;
+            }
             bool refreshColliders = false;
             tk2dBaseSprite afterImageSource = null;
             if (shot.visual == null)
@@ -1564,6 +1825,7 @@ namespace EtgMultiplayer
                 teammateShotsCreated++;
             }
             tk2dSprite sprite = shot.visual;
+            bool terminal = (shot.frame.flags & PlayerShotTerminalReplay) != 0;
             float x, y, z;
             Vector3 displayed;
             if (!SourceClock.Legacy && BraveTime.DeltaTime <= 0f)
@@ -1577,7 +1839,7 @@ namespace EtgMultiplayer
                 shot.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay,
                     BraveTime.DeltaTime > 0f ? Time.unscaledDeltaTime : 0f);
                 byte mode;
-                if (shot.modelLinear && !PlayerShotModel.Legacy && shot.clock.DisplayTime > shot.motion.NewestTime)
+                if (!terminal && shot.modelLinear && !PlayerShotModel.Legacy && shot.clock.DisplayTime > shot.motion.NewestTime)
                 {
                     // #247：已确认线性弹在稀疏修正之间按最近一条权威记录本地匀速续算。上限 0.35s（保活
                     // 250ms+tick 量化扣 Delay 后仍有余量），超限 HOLD，绝不回拉；0x77 无 RELOCATE 位。
@@ -1589,7 +1851,8 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    mode = shot.clock.SampleTarget(shot.motion, SourceSampleClock.ExtrapolationLimit,
+                    // Even a zero-velocity frame can extrapolate via the last secant.
+                    mode = shot.clock.SampleTarget(ref shot.motion, terminal ? 0f : SourceSampleClock.ExtrapolationLimit,
                         shot.frame.velocity.x, shot.frame.velocity.y, out x, out y, out z);
                 }
                 SourceClockCountMode(mode);
@@ -1676,7 +1939,7 @@ namespace EtgMultiplayer
             }
             shot.visualPrimed = true;
             if (afterImageSource != null) shot.afterImage = PlayerShotAfterImage.Create(afterImageSource, sprite);
-            TickTeammateTrailZone(shot, displayed);
+            if (!terminal) TickTeammateTrailZone(shot, displayed);
         }
 
         // #280 逃生门：默认关（未设/非 "1" ⇒ 复制开启）；仅关闭客机表现复制，
@@ -1748,8 +2011,9 @@ namespace EtgMultiplayer
             {
                 shot.trailZonePrefab = null;
                 teammateTrailZonesFailed++;
-                TeammateTrailZoneLog("[trailzone] resolve-fail id=" + (shot.frame == null ? 0u : shot.frame.id)
-                    + " cause=" + error.GetType().Name + " failed=" + teammateTrailZonesFailed);
+                if (TakeTeammateTrailZoneLog())
+                    LogBoth("[trailzone] resolve-fail id=" + (shot.frame == null ? 0u : shot.frame.id)
+                        + " cause=" + error.GetType().Name + " failed=" + teammateTrailZonesFailed);
             }
         }
 
@@ -1781,32 +2045,35 @@ namespace EtgMultiplayer
                 teammateTrailZonesSpawned++;
                 shot.trailZoneSpawns++;
                 // FREEZE v3.1 C5：每次成功 spawn 必须写 1 条 log 行，与夹具 TRAILZONE-ZONE 1:1。
-                TeammateTrailZoneLog("[trailzone] spawn slot=" + shot.frame.owner + " id=" + shot.frame.id
-                    + " n=" + shot.trailZoneSpawns + " prefab=" + shot.trailZonePrefab.name
-                    + " pos=" + position.x.ToString("F1") + "," + position.y.ToString("F1")
-                    + " frame=" + Time.frameCount + " dmg=0 fire=0");
+                if (TakeTeammateTrailZoneLog())
+                    LogBoth("[trailzone] spawn slot=" + shot.frame.owner + " id=" + shot.frame.id
+                        + " n=" + shot.trailZoneSpawns + " prefab=" + shot.trailZonePrefab.name
+                        + " pos=" + position.x.ToString("F1") + "," + position.y.ToString("F1")
+                        + " frame=" + Time.frameCount + " dmg=0 fire=0");
             }
             catch (Exception error)
             {
                 teammateTrailZonesFailed++;
-                TeammateTrailZoneLog("[trailzone] spawn-fail id=" + (shot.frame == null ? 0u : shot.frame.id)
-                    + " cause=" + error.GetType().Name + " failed=" + teammateTrailZonesFailed);
+                if (TakeTeammateTrailZoneLog())
+                    LogBoth("[trailzone] spawn-fail id=" + (shot.frame == null ? 0u : shot.frame.id)
+                        + " cause=" + error.GetType().Name + " failed=" + teammateTrailZonesFailed);
             }
         }
 
         private void TeammateTrailZoneSkip(PlayerShot shot, string cause, string detail)
         {
             teammateTrailZonesSkipped++;
-            // P2-1：no-modifier 是常态（绝大多数枪无 trail），不能每发一条耗尽 60 行预算；
-            // 以计数为主，只首条 + 每 10 条内最多抽 1 条日志；skip 行不参与 C5 spawn↔zone 1:1。
-            if (teammateTrailZonesSkipped != 1 && teammateTrailZonesSkipped % 10 != 0) return;
-            TeammateTrailZoneLog("[trailzone] skip id=" + (shot == null || shot.frame == null ? 0u : shot.frame.id)
-                + " cause=" + cause + (String.IsNullOrEmpty(detail) ? "" : " detail=" + detail)
-                + " skipped=" + teammateTrailZonesSkipped + " failed=" + teammateTrailZonesFailed);
+            if (TakeTeammateTrailZoneLog(skip: true))
+                LogBoth("[trailzone] skip id=" + (shot == null || shot.frame == null ? 0u : shot.frame.id)
+                    + " cause=" + cause + (String.IsNullOrEmpty(detail) ? "" : " detail=" + detail)
+                    + " skipped=" + teammateTrailZonesSkipped + " failed=" + teammateTrailZonesFailed);
         }
 
-        private void TeammateTrailZoneLog(string message)
+        private bool TakeTeammateTrailZoneLog(bool skip = false)
         {
+            if (!verboseLogs) return false;
+            // Most shots have no modifier. Sample skips before spending the shared line budget.
+            if (skip && teammateTrailZonesSkipped != 1 && teammateTrailZonesSkipped % 10 != 0) return false;
             if (teammateTrailZoneLogs >= TeammateTrailZoneLogLimit)
             {
                 if (!teammateTrailZoneLogTruncated)
@@ -1816,10 +2083,10 @@ namespace EtgMultiplayer
                     LogBoth("[trailzone] truncated=1 total=" + teammateTrailZonesSpawned
                         + " skipped=" + teammateTrailZonesSkipped + " failed=" + teammateTrailZonesFailed);
                 }
-                return;
+                return false;
             }
             teammateTrailZoneLogs++;
-            LogBoth(message);
+            return true;
         }
         // ===== #247 hybrid-player-linear（A2：Unity-free helper 留在本文件，可被离线夹具抽取；0 新 src 文件） =====
         // 合同：0x77/0x78 头/记录/精确门逐字不动；仅 Revision 137 显式断代。每 (slot,id) 首条全记录=创建描述
@@ -2193,6 +2460,10 @@ namespace EtgMultiplayer
         {
             List<PlayerShot> retired = new List<PlayerShot>(teammateShots.Values);
             playerShotLifetime = new object();
+            Array.Clear(casingTriggers, 0, casingTriggers.Length);
+            foreach (Projectile projectile in playerShotRangeOverrides)
+                if (projectile != null) projectile.SkipDistanceElapsedCheck = false;
+            playerShotRangeOverrides.Clear();
             ClearPlayerShotProduction();
             teammateShots.Clear();
             ClearChallengeFriendlyFire();

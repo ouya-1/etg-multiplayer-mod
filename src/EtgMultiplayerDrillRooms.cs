@@ -25,6 +25,9 @@ namespace EtgMultiplayer
             public readonly Dictionary<int, DrillParticipant> Participants = new Dictionary<int, DrillParticipant>();
             public bool ParticipantsInTarget;
             public bool LocalParticipating;
+            public bool ClientLoopPlaying;
+            public uint ClientLoopPlayingId;
+            public GameObject ClientLoopEmitter;
             public bool LocalEntered;
             public bool LocalShrink;
             public bool LocalCameraHeld;
@@ -103,9 +106,12 @@ namespace EtgMultiplayer
             new Dictionary<RoomHandler, DrillTransitionContext>();
         private readonly Dictionary<int, DrillTransitionContext> drillClientRooms =
             new Dictionary<int, DrillTransitionContext>();
-        private readonly HashSet<int> skippedDrillRoomKeys = new HashSet<int>();
-        private readonly SortedDictionary<uint, DrillRoomEvent> pendingDrillRoomEvents =
-            new SortedDictionary<uint, DrillRoomEvent>();
+        private RoomHandler pendingDrillTarget;
+        private readonly List<DrillTransitionContext> pendingDrillChests = new List<DrillTransitionContext>();
+        private float nextDrillChestRetry;
+        private readonly Dictionary<uint, DrillRoomEvent> pendingDrillRoomEvents =
+            new Dictionary<uint, DrillRoomEvent>();
+        private readonly byte[] drillRoomAck = DrillRoomWire.BuildAcknowledgement(0, ProtocolRevision);
         private readonly List<DrillRoomEvent> drillRoomHistory = new List<DrillRoomEvent>();
         private readonly List<DrillTransitionContext> drillRoomStates = new List<DrillTransitionContext>();
         private DrillRoomEvent? drillReplayCreation;
@@ -280,7 +286,13 @@ namespace EtgMultiplayer
             if (packet[5] == (byte)DrillRoomOperation.Acknowledgement) return;
             DrillRoomEvent value = DrillRoomWire.Read(packet);
             if (value.Sequence > drillRoomAppliedSequence) pendingDrillRoomEvents[value.Sequence] = value;
-            else SendWorldPacket(DrillRoomWire.BuildAcknowledgement(drillRoomAppliedSequence, ProtocolRevision), manualPeer);
+            else SendDrillRoomAck();
+        }
+
+        private void SendDrillRoomAck()
+        {
+            WriteFloorsWire(drillRoomAck, 8, drillRoomAppliedSequence);
+            SendWorldPacket(drillRoomAck, manualPeer);
         }
 
         private void HandleDrillRoomAcknowledgement(byte[] packet, Peer peer)
@@ -374,34 +386,43 @@ namespace EtgMultiplayer
                 }
                 return;
             }
+            // Apply this tick's newest state before binding a late chest. It may
+            // already have returned home, without needing an intermediate VFX.
+            ApplyNextDrillRoomEvent(manager);
+            if (pendingDrillChests.Count != 0 && Time.unscaledTime >= nextDrillChestRetry)
+            {
+                nextDrillChestRetry = Time.unscaledTime + 0.25f;
+                for (int i = pendingDrillChests.Count - 1; i >= 0; i--)
+                    if (BindDrillChest(pendingDrillChests[i])) pendingDrillChests.RemoveAt(i);
+            }
+        }
+
+        private void ApplyNextDrillRoomEvent(GameManager manager)
+        {
             DrillRoomEvent value;
             if (!pendingDrillRoomEvents.TryGetValue(drillRoomAppliedSequence + 1, out value)) return;
             if (gunSoulWorldRecovering && value.Operation >= DrillRoomOperation.ParticipantEnter
                 && value.Operation <= DrillRoomOperation.ParticipantRestore) return;
             if (value.Operation == DrillRoomOperation.CreepyEye)
             {
-                drillReplayCreation = value;
-                try
+                RoomHandler eye = ReplayDrillTarget(value, manager.Dungeon, null, null);
+                if (eye == null) return;
+                ClientJournalRestore restore = pendingTeleporterJournalPosition;
+                if (restore != null)
                 {
-                    RoomHandler eye = CreateTeleporterEyeRoom();
-                    ClientJournalRestore restore = pendingTeleporterJournalPosition;
-                    if (restore != null)
-                    {
-                        IntVector2 journalCell = restore.snapshot.position.ToIntVector2(VectorConversions.Floor);
-                        DungeonData data = manager.Dungeon.data;
-                        if (data.CheckInBoundsAndValid(journalCell) && data[journalCell].type == CellType.FLOOR
-                            && data[journalCell].parentRoom == eye)
-                            StartCoroutine(RestoreTeleporterJournalPosition(restore));
-                    }
+                    IntVector2 journalCell = restore.snapshot.position.ToIntVector2(VectorConversions.Floor);
+                    DungeonData data = manager.Dungeon.data;
+                    if (data.CheckInBoundsAndValid(journalCell) && data[journalCell].type == CellType.FLOOR
+                        && data[journalCell].parentRoom == eye)
+                        StartCoroutine(RestoreTeleporterJournalPosition(restore));
                 }
-                finally { drillReplayCreation = null; }
                 pendingDrillRoomEvents.Remove(value.Sequence);
                 drillRoomAppliedSequence = value.Sequence;
-                SendWorldPacket(DrillRoomWire.BuildAcknowledgement(drillRoomAppliedSequence, ProtocolRevision), manualPeer);
+                SendDrillRoomAck();
                 return;
             }
             Dungeon dungeon = manager.Dungeon;
-            PaydayDrillItem drill = (PaydayDrillItem)PickupObjectDatabase.GetById(625);
+            PaydayDrillItem drill;
             int key = NetworkRoomKey(new IntVector2(value.TargetX, value.TargetY));
             RoomHandler target;
             DrillTransitionContext context;
@@ -414,36 +435,15 @@ namespace EtgMultiplayer
                         source = room;
                         break;
                     }
-                if (source == null) return;
-                Chest chest = null;
-                foreach (Chest candidate in StaticReferenceManager.AllChests)
-                    if (candidate != null && EnvironmentId(EnvironmentChest, candidate) == value.ChestId)
-                    {
-                        chest = candidate;
-                        break;
-                    }
-                if (chest == null)
-                {
-                    skippedDrillRoomKeys.Add(key);
-                    pendingDrillRoomEvents.Remove(value.Sequence);
-                    drillRoomAppliedSequence = value.Sequence;
-                    SendWorldPacket(DrillRoomWire.BuildAcknowledgement(drillRoomAppliedSequence, ProtocolRevision), manualPeer);
-                    return;
-                }
-                drillReplayCreation = value;
-                try
-                {
-                    target = value.Operation == DrillRoomOperation.Duplicate
-                        ? dungeon.RuntimeDuplicateChunk(source.area.basePosition,
-                            new IntVector2(value.Width, value.Height), 13, source, true)
-                        : dungeon.AddRuntimeRoom(drill.GenericFallbackCombatRoom);
-                }
-                finally { drillReplayCreation = null; }
+                drill = (PaydayDrillItem)PickupObjectDatabase.GetById(625);
+                if (source == null || drill == null) return;
+                target = ReplayDrillTarget(value, dungeon, source, drill);
+                if (target == null) return;
                 target.CompletelyPreventLeaving = true;
                 Pathfinder.Instance.InitializeRegion(dungeon.data, target.area.basePosition, target.area.dimensions);
                 context = new DrillTransitionContext {
-                    Item = drill, Source = source, Target = target, Chest = chest, ChestId = value.ChestId,
-                    OriginalChestParent = chest.transform.parent, Operation = value.Operation,
+                    Item = drill, Source = source, Target = target, ChestId = value.ChestId,
+                    Operation = value.Operation,
                     OriginalChestPosition = new Vector2(value.ChestX, value.ChestY)
                 };
                 if (value.Operation == DrillRoomOperation.Duplicate)
@@ -456,42 +456,113 @@ namespace EtgMultiplayer
             }
             else
             {
-                if (!drillClientRooms.TryGetValue(key, out context))
-                {
-                    if (skippedDrillRoomKeys.Contains(key))
-                    {
-                        pendingDrillRoomEvents.Remove(value.Sequence);
-                        drillRoomAppliedSequence = value.Sequence;
-                        SendWorldPacket(DrillRoomWire.BuildAcknowledgement(drillRoomAppliedSequence, ProtocolRevision), manualPeer);
-                    }
-                    return;
-                }
+                if (!drillClientRooms.TryGetValue(key, out context) || context.ChestId != value.ChestId) return;
                 target = context.Target;
+                drill = context.Item;
+                if (dungeon.data.GetAbsoluteRoomFromPosition(new IntVector2(value.TargetX, value.TargetY)) != target) return;
                 if (value.Operation == DrillRoomOperation.Expand || value.Operation == DrillRoomOperation.Shrink)
                     (value.Operation == DrillRoomOperation.Expand ? DrillExpandRoom : DrillShrinkRoom)
                         .Invoke(drill, new object[] { target });
             }
-            Chest sourceChest = context.Chest;
-            DrillChestFlags flags = value.ChestFlags;
-            bool inTarget = (flags & DrillChestFlags.InTarget) != 0;
+            bool inTarget = (value.ChestFlags & DrillChestFlags.InTarget) != 0;
             bool wasInTarget = context.LastChestState.HasValue
                 && (context.LastChestState.Value.ChestFlags & DrillChestFlags.InTarget) != 0;
             if (inTarget != wasInTarget)
-            {
                 foreach (Transform movedObject in context.MovedObjects)
                     DrillMoveObject.Invoke(drill, new object[] { movedObject,
                         inTarget ? context.Source : target, inTarget ? target : context.Source });
-                if (inTarget)
+
+            context.LastChestState = value;
+            // Replay can unlock the chest before the local entity exists.
+            if ((value.ChestFlags & DrillChestFlags.Locked) == 0) StopClientDrillLoop(context, manager);
+            if (context.Chest != null) ApplyDrillChest(context, wasInTarget);
+            else if (!pendingDrillChests.Contains(context) && !BindDrillChest(context))
+            {
+                if (pendingDrillChests.Count == 0) nextDrillChestRetry = Time.unscaledTime + 0.25f;
+                pendingDrillChests.Add(context);
+            }
+            if (value.Operation == DrillRoomOperation.ChestState && !inTarget
+                && (value.ChestFlags & DrillChestFlags.SourceRegistered) != 0) context.Completed = true;
+            if (value.Operation >= DrillRoomOperation.ParticipantEnter) ApplyDrillParticipant(value, context);
+            pendingDrillRoomEvents.Remove(value.Sequence);
+            drillRoomAppliedSequence = value.Sequence;
+            SendDrillRoomAck();
+        }
+
+        private RoomHandler ReplayDrillTarget(DrillRoomEvent value, Dungeon dungeon, RoomHandler source, PaydayDrillItem drill)
+        {
+            if (pendingDrillTarget == null)
+            {
+                drillReplayCreation = value;
+                try
                 {
-                    Vector3 offset = (Vector3)AccessTools.Field(typeof(PaydayDrillItem), "m_baseChestOffset").GetValue(drill);
-                    if (sourceChest.name.Contains("_Red") || sourceChest.name.Contains("_Black"))
-                        offset += (Vector3)AccessTools.Field(typeof(PaydayDrillItem), "m_largeChestOffset").GetValue(drill);
-                    context.DrillVfx = SpawnManager.SpawnVFX(drill.DrillVFXPrefab,
-                        new Vector3(value.ChestX, value.ChestY, value.ChestZ) + offset, Quaternion.identity);
-                    tk2dBaseSprite sprite = context.DrillVfx.GetComponent<tk2dBaseSprite>();
-                    sprite.HeightOffGround = 1f;
-                    sprite.UpdateZDepth();
+                    pendingDrillTarget = value.Operation == DrillRoomOperation.CreepyEye ? CreateTeleporterEyeRoom()
+                        : value.Operation == DrillRoomOperation.Duplicate
+                            ? dungeon.RuntimeDuplicateChunk(source.area.basePosition,
+                                new IntVector2(value.Width, value.Height), 13, source, true)
+                            : dungeon.AddRuntimeRoom(drill.GenericFallbackCombatRoom);
                 }
+                finally { drillReplayCreation = null; }
+            }
+            // Use the same lookup as GunSoulWorldRoomsReady. A returned but not
+            // yet indexed room is not a completed cut; retry the lookup, not creation.
+            RoomHandler room = pendingDrillTarget;
+            IntVector2 origin = new IntVector2(value.TargetX, value.TargetY);
+            if (room == null || room.area.basePosition != origin
+                || dungeon.data.GetAbsoluteRoomFromPosition(origin) != room) return null;
+            pendingDrillTarget = null;
+            return room;
+        }
+
+        // Gun Soul shares one named stop across rooms. Null means it hasn't been posted yet.
+        private static bool? StopClientDrillLoop(DrillTransitionContext context, GameManager manager, bool? namedStop = null)
+        {
+            if (!context.ClientLoopPlaying) return namedStop;
+            uint playingId = context.ClientLoopPlayingId;
+            GameObject emitter = context.ClientLoopEmitter;
+            context.ClientLoopPlaying = false;
+            context.ClientLoopPlayingId = 0;
+            context.ClientLoopEmitter = null;
+
+            bool current = emitter != null && manager != null && manager.gameObject == emitter;
+            if (current && !namedStop.HasValue)
+                namedStop = AkSoundEngine.PostEvent("Stop_OBJ_paydaydrill_loop_01", emitter) != 0;
+            if (!current || namedStop != true) AkSoundEngine.StopPlayingID(playingId);
+            return namedStop;
+        }
+
+        private bool BindDrillChest(DrillTransitionContext context)
+        {
+            if (StaticReferenceManager.AllChests == null) return false;
+            foreach (Chest chest in StaticReferenceManager.AllChests)
+            {
+                if (chest == null || EnvironmentId(EnvironmentChest, chest) != context.ChestId) continue;
+                context.Chest = chest;
+                context.OriginalChestParent = chest.transform.parent;
+                ApplyDrillChest(context, false);
+                return true;
+            }
+            return false;
+        }
+
+        private void ApplyDrillChest(DrillTransitionContext context, bool wasInTarget)
+        {
+            DrillRoomEvent value = context.LastChestState.Value;
+            Chest sourceChest = context.Chest;
+            RoomHandler target = context.Target;
+            PaydayDrillItem drill = context.Item;
+            DrillChestFlags flags = value.ChestFlags;
+            bool inTarget = (flags & DrillChestFlags.InTarget) != 0;
+            if (inTarget && !wasInTarget)
+            {
+                Vector3 offset = (Vector3)AccessTools.Field(typeof(PaydayDrillItem), "m_baseChestOffset").GetValue(drill);
+                if (sourceChest.name.Contains("_Red") || sourceChest.name.Contains("_Black"))
+                    offset += (Vector3)AccessTools.Field(typeof(PaydayDrillItem), "m_largeChestOffset").GetValue(drill);
+                context.DrillVfx = SpawnManager.SpawnVFX(drill.DrillVFXPrefab,
+                    new Vector3(value.ChestX, value.ChestY, value.ChestZ) + offset, Quaternion.identity);
+                tk2dBaseSprite sprite = context.DrillVfx.GetComponent<tk2dBaseSprite>();
+                sprite.HeightOffGround = 1f;
+                sprite.UpdateZDepth();
             }
             Transform parent = (flags & DrillChestFlags.SourceParent) != 0 ? context.Source.hierarchyParent
                 : (flags & DrillChestFlags.TargetParent) != 0 ? target.hierarchyParent : context.OriginalChestParent;
@@ -531,10 +602,7 @@ namespace EtgMultiplayer
                         context.DrillVfx = null;
                     }
                     if (context.LocalParticipating)
-                    {
-                        AkSoundEngine.PostEvent("Stop_OBJ_paydaydrill_loop_01", manager.gameObject);
-                        AkSoundEngine.PostEvent("Play_OBJ_item_spawn_01", manager.gameObject);
-                    }
+                        AkSoundEngine.PostEvent("Play_OBJ_item_spawn_01", GameManager.Instance.gameObject);
                 }
             }
             if (moved)
@@ -548,13 +616,6 @@ namespace EtgMultiplayer
                 }
                 if (sourceChest.sprite != null) sourceChest.sprite.UpdateZDepth();
             }
-            context.LastChestState = value;
-            if (value.Operation == DrillRoomOperation.ChestState && !inTarget
-                && (flags & DrillChestFlags.SourceRegistered) != 0) context.Completed = true;
-            if (value.Operation >= DrillRoomOperation.ParticipantEnter) ApplyDrillParticipant(value, context);
-            pendingDrillRoomEvents.Remove(value.Sequence);
-            drillRoomAppliedSequence = value.Sequence;
-            SendWorldPacket(DrillRoomWire.BuildAcknowledgement(drillRoomAppliedSequence, ProtocolRevision), manualPeer);
         }
 
         partial void ReleaseDrillRoomsOnDisconnect()
@@ -566,16 +627,15 @@ namespace EtgMultiplayer
                 activeDrillTransition = null;
                 drillReplayCreation = null;
                 bool hadCameraHold = false;
-                bool hadParticipating = false;
+                GameManager gm = GameManager.Instance;
                 foreach (DrillTransitionContext context in drillClientRooms.Values)
                 {
                     context.LocalShrink = false;
                     if (context.LocalCameraHeld) hadCameraHold = true;
-                    if (context.LocalParticipating) hadParticipating = true;
+                    StopClientDrillLoop(context, gm);
                     context.LocalCameraHeld = false;
                     context.LocalParticipating = false;
                 }
-                GameManager gm = GameManager.Instance;
                 if (gm.PrimaryPlayer != null)
                     gm.PrimaryPlayer.ClearInputOverride("shrinkage");
                 if (hadCameraHold && gm.MainCameraController != null
@@ -585,8 +645,6 @@ namespace EtgMultiplayer
                 {
                     gm.MainCameraController.SetManualControl(false, false);
                 }
-                if (hadParticipating)
-                    AkSoundEngine.PostEvent("Stop_OBJ_paydaydrill_loop_01", gm.gameObject);
                 return;
             }
             ClearDrillRooms();
@@ -611,7 +669,8 @@ namespace EtgMultiplayer
                     Participant = participantId
                 }, context);
                 if (context.DrillVfx != null) UnityEngine.Object.Destroy(context.DrillVfx);
-                if (context.LocalParticipating && GameManager.HasInstance && GameManager.Instance != null)
+                if (IsClient) StopClientDrillLoop(context, GameManager.HasInstance ? GameManager.Instance : null);
+                else if (context.LocalParticipating && GameManager.HasInstance && GameManager.Instance != null)
                     AkSoundEngine.PostEvent("Stop_OBJ_paydaydrill_loop_01", GameManager.Instance.gameObject);
             }
             foreach (DrillTransitionIterator transition in new List<DrillTransitionIterator>(drillTransitions))
@@ -639,7 +698,9 @@ namespace EtgMultiplayer
             pendingDrillRoomEvents.Clear();
             drillHostRooms.Clear();
             drillClientRooms.Clear();
-            skippedDrillRoomKeys.Clear();
+            pendingDrillTarget = null;
+            pendingDrillChests.Clear();
+            nextDrillChestRetry = 0f;
             activeDrillTransition = null;
             drillReplayCreation = null;
             drillRoomSentSequence = drillRoomAppliedSequence = 0;

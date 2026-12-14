@@ -147,6 +147,14 @@ namespace EtgMultiplayer
                 && IsFinite(packet.ReadSingle(36));
         }
 
+        private bool CurrentBigShotgunOwner(PendingEnvironmentRequest request, Peer connection)
+        {
+            Peer owner;
+            return peers.TryGetValue(request.source, out owner) && owner != null && owner == connection
+                && owner.assignedSlot == request.slot && owner.originBinding == request.bigShotgunBinding
+                && owner.connectionGeneration == request.connectionGeneration;
+        }
+
         private byte ApplyBigShotgunRequest(byte[] packet, int slot)
         {
             int id = BitConverter.ToInt32(packet, 8);
@@ -220,11 +228,25 @@ namespace EtgMultiplayer
             }
         }
 
+        // Unsent and retry packets have no envelope yet. Never rewrap an old
+        // action with a new owner, or drop another environment kind's escrow.
+        private void RetireBigShotgunRequests()
+        {
+            if (pendingBigShotgun.Count == 0) return;
+            for (int i = pendingEnvironmentSends.Count - 1; i >= 0; i--)
+                if (pendingEnvironmentSends[i][25] == BigShotgunEnvironmentKind) pendingEnvironmentSends.RemoveAt(i);
+            foreach (KeyValuePair<uint, PendingBigShotgun> entry in pendingBigShotgun)
+            {
+                pendingEnvironmentRequests.Remove(entry.Key);
+                bigShotgunClientTargets.Remove(entry.Value.Enemy);
+                if (entry.Value.Copy != null) DestroyBigShotgunSnapshot(entry.Value.Copy);
+            }
+            pendingBigShotgun.Clear();
+        }
+
         private void ClearBigShotgun()
         {
-            foreach (PendingBigShotgun pending in pendingBigShotgun.Values)
-                if (pending.Copy != null) DestroyBigShotgunSnapshot(pending.Copy);
-            pendingBigShotgun.Clear();
+            RetireBigShotgunRequests();
             bigShotgunClientTargets.Clear();
             bigShotgunConsumedEnemies.Clear();
         }

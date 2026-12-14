@@ -205,10 +205,8 @@ namespace EtgMultiplayer
             return restore;
         }
 
-        // Ownership of a native attempt: identity, session, transport and journal payload. No world
-        // reference is part of it, because one completed attempt has to outlive the floor descriptor,
-        // and on a real floor transition the Dungeon and its data as well.
-        private bool ClientJournalRestoreIdentified(ClientJournalRestore restore)
+        // Stable native/session owner. Only a completed install may outlive its transport.
+        private bool ClientJournalOwnerCurrent(ClientJournalRestore restore)
         {
             if (restore == null || Instance != this || !IsClient || !sessionStarted || !GameManager.HasInstance
                 || !ReferenceEquals(GameManager.Instance, restore.manager) || restore.player == null
@@ -221,7 +219,13 @@ namespace EtgMultiplayer
                 || !ReferenceEquals(pendingClientJournal, restore.pending)
                 || wireSessionId != restore.wire || runId != restore.run || participantId != restore.participant
                 || ParticipantForSlot(0) != restore.host || sessionEpoch != restore.epoch
-                || localOriginBinding != restore.binding || mySlot != restore.slot
+                || mySlot != restore.slot) return false;
+            return true;
+        }
+
+        private bool ClientJournalRestoreIdentified(ClientJournalRestore restore)
+        {
+            if (!ClientJournalOwnerCurrent(restore) || localOriginBinding != restore.binding
                 || !restore.connection.Equals(manualPeer)) return false;
             Peer current;
             if (!peers.TryGetValue(restore.connection, out current) || !ReferenceEquals(current, restore.transport)
@@ -233,20 +237,26 @@ namespace EtgMultiplayer
                 || current.originBinding != restore.identityBinding || current.participantId != restore.host
                 || current.connectionGeneration != restore.identityGeneration
                 || !RemoteIdentityAdmitted(0, restore.identityBinding, current)) return false;
+            return true;
+        }
+
+        private static bool ClientJournalPayloadCurrent(ClientJournalRestore restore)
+        {
             try { return RecoveryBytesSame(restore.bytes, EncodeClientJournal(restore.journal)); }
             catch (Exception) { return false; }
         }
 
-        private bool ClientJournalRestoreOwned(ClientJournalRestore restore)
+        private bool ClientJournalRestoreCurrent(ClientJournalRestore restore, bool checkPayload = true)
         {
-            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            return ClientJournalRestoreIdentified(restore) && gm != null && gm.Dungeon != null
-                && ReferenceEquals(gm.Dungeon, restore.dungeon) && ReferenceEquals(gm.Dungeon.data, restore.data);
+            return ClientJournalRestoreIdentified(restore) && ClientJournalWorldCurrent(restore)
+                && (!checkPayload || ClientJournalPayloadCurrent(restore));
         }
 
-        private bool ClientJournalRestoreCurrent(ClientJournalRestore restore)
+        private bool ClientJournalWorldCurrent(ClientJournalRestore restore)
         {
-            return ClientJournalRestoreOwned(restore)
+            GameManager gm = GameManager.Instance;
+            return gm != null && gm.Dungeon != null
+                && ReferenceEquals(gm.Dungeon, restore.dungeon) && ReferenceEquals(gm.Dungeon.data, restore.data)
                 && ReferenceEquals(currentFloorDescriptor, restore.descriptor)
                 && ReferenceEquals(clientLoadingFloor, restore.loading) && lastFollowedFloor == restore.followedFloor
                 && myFloor == restore.floor;
@@ -258,13 +268,13 @@ namespace EtgMultiplayer
                 "Client recovery changed during native restoration.");
         }
 
-        private bool ClientJournalRestoreCommitted(ClientRecoveryJournal journal)
+        private bool ClientJournalRestoreCommitted(ClientRecoveryJournal journal, bool checkPayload = true)
         {
             ClientJournalRestore restore;
             PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             return player != null && clientJournalRestores.TryGetValue(player, out restore)
                 && ReferenceEquals(restore.journal, journal) && restore.completed && !restore.failed
-                && ClientJournalRestoreCurrent(restore);
+                && ClientJournalRestoreCurrent(restore, checkPayload);
         }
 
         // A completed attempt is re-anchored when the host accepts a later floor generation: the same
@@ -276,7 +286,12 @@ namespace EtgMultiplayer
             if (restore == null || player == null || !restore.completed || restore.failed) return false;
             if (!ReferenceEquals(restore.journal, journal)) return false;
             if (!ReferenceEquals(GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null, player)) return false;
-            if (!ClientJournalRestoreIdentified(restore)) return false;
+            return ClientJournalRestoreIdentified(restore) && ClientJournalFloorAdvanced(restore)
+                && incomeBaselineInstalled && ClientJournalPayloadCurrent(restore) && ClientJournalInstallCurrent(restore);
+        }
+
+        private bool ClientJournalFloorAdvanced(ClientJournalRestore restore)
+        {
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return false;
             // The receipt may only follow the world forward onto a settled, natively ready generation.
@@ -284,14 +299,19 @@ namespace EtgMultiplayer
             // loading must all refuse renewal instead of re-anchoring the attempt onto another world.
             if (clientLoadingFloor != null || lastFollowedFloor != myFloor) return false;
             if (myFloor <= restore.floor) return false;
-            if (currentFloorDescriptor == null || ReferenceEquals(currentFloorDescriptor, restore.descriptor)) return false;
-            if (!NativeFloorReady(currentFloorDescriptor)) return false;
+            if (currentFloorDescriptor == null || ReferenceEquals(currentFloorDescriptor, restore.descriptor)
+                || currentFloorDescriptor.epoch != sessionEpoch || currentFloorDescriptor.generation != myFloor) return false;
+            return NativeFloorReady(currentFloorDescriptor);
+        }
+
+        private bool ClientJournalInstallCurrent(ClientJournalRestore restore)
+        {
             // Only effects the commit itself installed and that must not be silently erased are required
             // here. Values that legitimately advance while the run continues (completed pickup grants,
             // drops the player already consumed, income branch, drop and hit counters, npc trade
             // generations) are deliberately not part of the renewal predicate, or the receipt would
             // deadlock the first time ordinary gameplay moved them.
-            if (!incomeBaselineInstalled || !incomeWalletRestored || !ReferenceEquals(LocalWallet(), restore.wallet)
+            if (!incomeWalletRestored || !ReferenceEquals(LocalWallet(), restore.wallet)
                 || !ReferenceEquals(localVitals, restore.vitals == null ? restore.vitalsOwner : restore.vitals)) return false;
             foreach (KeyValuePair<int, PendingDrop> pair in restore.drops)
             {
@@ -302,6 +322,64 @@ namespace EtgMultiplayer
                 if (restore.oldEscrows.TryGetValue(pair.Key, out saved) && !RecoveryEscrowSame(current, saved)) return false;
                 if (restore.stagedEscrows.TryGetValue(pair.Key, out saved) && !RecoveryEscrowSame(current, saved)) return false;
             }
+            return true;
+        }
+
+        // A lost completion ACK can strand a successfully installed journal on the old
+        // connection. Rebinding can coincide with following a newer floor. Validate
+        // both before advancing either receipt; retain the original install witnesses.
+        private bool TryRebindClientJournal(ClientRecoveryJournal journal)
+        {
+            PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            ClientJournalRestore restore;
+            if (player == null || !clientRecoveryRequired || clientHostResumeRequired
+                || clientRecoveryCompletionActive || clientRecoveryCompletions.ContainsKey(player)
+                || !clientJournalRestores.TryGetValue(player, out restore)
+                || !restore.started || !restore.completed || restore.failed
+                || !ReferenceEquals(restore.journal, journal) || !ReferenceEquals(pendingClientJournal, journal)
+                || !ClientJournalOwnerCurrent(restore) || localOriginBinding <= restore.binding) return false;
+
+            bool advance = myFloor > restore.floor;
+            if (advance ? !ClientJournalFloorAdvanced(restore)
+                : !ClientJournalWorldCurrent(restore) || clientLoadingFloor != null
+                    || lastFollowedFloor != myFloor || !NativeFloorReady(currentFloorDescriptor)) return false;
+
+            Peer transport, identity;
+            if (!peers.TryGetValue(manualPeer, out transport) || transport == null
+                || !transport.handle.Equals(manualPeer) || transport.assignedSlot != 0 || transport.transportRecoveryPending
+                || (transport.participantId != Guid.Empty && transport.participantId != restore.host)
+                || !remotePlayers.TryGetValue(0, out identity) || identity == null
+                || !identity.handle.Equals(manualPeer) || identity.assignedSlot != 0 || identity.participantId != restore.host
+                || !RemoteIdentityAdmitted(0, identity.originBinding, identity)
+                || !ClientJournalPayloadCurrent(restore) || !ClientJournalInstallCurrent(restore)) return false;
+
+            // Binding cancels the network income baseline, not the installed native wallet.
+            // Check its saved cut without marking the replacement network baseline ready.
+            if (!incomeBaselineInstalled && (restore.wallet.BranchId != restore.snapshot.incomeBranch
+                || restore.wallet.InMemoryAppliedCommit < restore.snapshot.incomeCommit
+                || restore.wallet.InMemoryAppliedEarned < restore.snapshot.incomeCumulative)) return false;
+
+            if (advance)
+            {
+                restore.floor = myFloor;
+                restore.followedFloor = lastFollowedFloor;
+                restore.descriptor = currentFloorDescriptor;
+                restore.loading = clientLoadingFloor;
+                restore.dungeon = GameManager.Instance.Dungeon;
+                restore.data = GameManager.Instance.Dungeon.data;
+            }
+            restore.binding = localOriginBinding;
+            restore.connection = manualPeer;
+            restore.transport = transport;
+            restore.transportParticipant = transport.participantId;
+            restore.transportBinding = transport.originBinding;
+            restore.transportGeneration = transport.connectionGeneration;
+            restore.identity = identity;
+            restore.identityBinding = identity.originBinding;
+            restore.identityGeneration = identity.connectionGeneration;
+            pendingRecoveryHandshakePacket = null;
+            clientRecoveryHandshake = null; // SendClientRecoveryHandshake mints a fresh nonce.
+            recoveryHandshakeTimer = 0f;
             return true;
         }
 
@@ -446,7 +524,7 @@ namespace EtgMultiplayer
                 {
                     RequireRecovery(previous.completed && !previous.failed && ReferenceEquals(previous.journal, journal),
                         "This native recovery attempt cannot be replayed.");
-                    if (ClientJournalRestoreCurrent(previous)) return;
+                    if (ClientJournalRestoreCurrent(previous) || TryRebindClientJournal(journal)) return;
                     RequireRecovery(ClientJournalRestoreRenewable(previous, journal, player),
                         "This native recovery attempt cannot be replayed.");
                     RenewClientJournalRestore(previous, journal, player);
@@ -523,6 +601,14 @@ namespace EtgMultiplayer
                 RestoreNpcGunslingTasks(restore);
                 RestoreNpcWinchesterGames(restore);
                 RestoreActiveItemOrdinal(restore.snapshot.activeItemUseOrdinal);
+                // Install with the item cooldowns, never on receipt renewal. A later
+                // floor or a restarted host owns a different cumulative ledger.
+                if (restore.snapshot.floor == restore.floor && restore.snapshot.damageWire == restore.wire)
+                {
+                    damageCreditAppliedGeneration = restore.snapshot.damageGeneration;
+                    damageCreditAppliedTotal = activeItemDamageCreditAppliedTotal = restore.snapshot.damageApplied;
+                    damageCreditAppliedSequence = restore.snapshot.damageSequence;
+                }
                 restore.completed = true;
                 if (restore.positionPending) pendingTeleporterJournalPosition = restore;
                 LogBoth("Client recovery inventory and operation journal restored: floor=" + restore.snapshot.floor

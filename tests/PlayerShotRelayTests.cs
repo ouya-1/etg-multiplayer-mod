@@ -115,8 +115,45 @@ namespace EtgMultiplayer
         byte[] BuildPlayerShotEndsPacket(List<uint> ends, PlayerShotOwnerLease lease, byte[] packet)
         { throw new NotSupportedException(); }
 
+#if QUEUED_ENDS
+        // The receiver still owns 0x77 admission. Exercise the real 0x78 handler,
+        // per-recipient queues, retry credit and relay header writer.
+        readonly Dictionary<PeerHandle, Peer> pendingTransportRecovery = new Dictionary<PeerHandle, Peer>();
+        enum SendResult { Sent, WouldBlock, NotConnected }
+        static class WireProtocol { public const byte ScopeFloor = 1; }
+        static class EnvelopeCodec
+        {
+            public static byte[] RentForSend(byte[] inner, int length, byte scope, ushort floor, uint epoch, Guid session, uint binding)
+            {
+                byte[] packet = new byte[length];
+                Array.Copy(inner, packet, length);
+                return packet;
+            }
+            public static void ReturnAfterSend(byte[] packet) { }
+        }
+        byte[] sentEnd;
+        SendResult TrySendTo(byte[] packet, PeerHandle handle) { sentEnd = packet; return SendResult.Sent; }
+        void ShotDropLog(string op, string message) { throw new Exception(message); }
+
+        bool EndQueues(int recipients, int count)
+        {
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                var queue = playerShotEndQueues[slot];
+                int expected = slot > 1 && slot <= recipients + 1 ? count : 0;
+                if ((queue == null ? 0 : queue.rows.Count) != expected) return false;
+                if (expected != 0 && (queue.destination.slot != slot || !PlayerShotTargetIdentityCurrent(queue.destination))) return false;
+            }
+            return true;
+        }
+
+        bool HandlePlayerShots(byte[] packet, out PlayerShotProductionEntry.AdmittedRows acceptedRows)
+        {
+            acceptedRows = new PlayerShotProductionEntry.AdmittedRows { receivedAt = Time.unscaledTime };
+#else
         bool HandlePlayerShots(byte[] packet)
         {
+#endif
             int slot = packet[5];
             for (int index = 0; index < packet[6]; index++)
             {
@@ -126,6 +163,11 @@ namespace EtgMultiplayer
                 ulong key = PlayerShotKey(slot, id);
                 PlayerShot shot;
                 if (!teammateShots.TryGetValue(key, out shot)) teammateShots[key] = shot = new PlayerShot();
+#if QUEUED_ENDS
+                else if (ReferenceEquals(shot.ownerLease, playerShotOwners[slot])
+                    && unchecked((int)(BitConverter.ToUInt32(packet, 8) - shot.frame.sequence)) <= 0) continue;
+                acceptedRows.Set(index);
+#endif
                 shot.ownerLease = playerShotOwners[slot];
                 shot.frame.sequence = BitConverter.ToUInt32(packet, 8);
                 shot.frame.lastPacket = Time.unscaledTime;
@@ -199,7 +241,11 @@ namespace EtgMultiplayer
             Array.Clear(live, 0, live.Length);
             Array.Clear(end, 0, end.Length);
             var batch = new List<PlayerShotProductionEntry> { first, second };
-            byte[] frame = host.BuildPlayerShotProductionBatch(batch, false, true, new byte[PlayerShotHeaderSize + 2 * PlayerShotRecordSize]);
+            byte[] frame = host.BuildPlayerShotProductionBatch(batch,
+#if !QUEUED_ENDS
+                false,
+#endif
+                true, new byte[PlayerShotHeaderSize + 2 * PlayerShotRecordSize]);
             Check(IsCompletePlayerShotPacket(frame, false) && frame[5] == 1 && BitConverter.ToUInt32(frame, 8) == 1
                 && BitConverter.ToUInt32(frame, 20) == 201 && BitConverter.ToUInt32(frame, 16) == 41,
                 "queued birth retains original source header after end and buffer reuse");
@@ -208,12 +254,22 @@ namespace EtgMultiplayer
             float expires = first.replayUntil;
             Time.unscaledTime += .1f;
             host.Receive(Packet(true, 2, 7, 9, 600));
+            ulong firstKey = first.key;
+            object oldLife = Lifetime(second);
+#if QUEUED_ENDS
+            // Recipient 2 already has the terminal pose; 3 is still waiting for it.
+            Check(host.UpdatePlayerShotDeliveries(first.Ticket, Time.unscaledTime)
+                && !host.UpdatePlayerShotDeliveries(second.Ticket, Time.unscaledTime), "only pending terminal birth holds a lease");
+            var queue = host.playerShotEndQueues[2];
+            Check(queue.rows.Count == 2 && host.playerShotEndQueues[3].rows.Count == 1
+                && host.SendPlayerShotEndBatch(queue, 0, Time.unscaledTime), "both admitted end IDs dispatched");
+            byte[] ends = host.sentEnd;
+#else
             byte[] ends = host.BuildPlayerShotProductionBatch(batch, true, true, new byte[PlayerShotHeaderSize + 8]);
+#endif
             Check(IsCompletePlayerShotPacket(ends, true) && ends[5] == 1 && BitConverter.ToUInt32(ends, 8) == 8
                 && BitConverter.ToUInt32(ends, 20) == 305 && BitConverter.ToUInt32(ends, PlayerShotHeaderSize + 4) == 8
                 && first.replayUntil == expires && host.playerShotSequence == 0, "duplicate end cannot renew or retimestamp");
-            ulong firstKey = first.key;
-            object oldLife = Lifetime(second);
             host.Retire(first);
             host.Receive(Packet(true, 1, 7, 10, 601));
             Check(!host.playerShotProduction.ContainsKey(firstKey), "ended ID cannot reopen a retired entry");
@@ -265,7 +321,12 @@ namespace EtgMultiplayer
             Check(moved.Entry(17).origin.handle == moved.source.handle, "endpoint change supersedes the accepted handle");
             moved.playerShotAcceptedRecipients[0] = null;
             moved.Receive(Packet(true, 1, 18, 2, 500));
+#if QUEUED_ENDS
+            Check(moved.EndQueues(2, 1) && moved.playerShotEndQueues[2].rows[0].id == 18
+                && !moved.playerShotProduction.ContainsKey(PlayerShotKey(1, 18)) && moved.playerShotAcceptedRecipients[0] == null,
+#else
             Check(moved.Entry(18).ended && moved.playerShotAcceptedRecipients[0] == null,
+#endif
                 "end-only relay without a recipient record does not enroll a target");
         }
 
@@ -311,12 +372,26 @@ namespace EtgMultiplayer
             host.Receive(Packet(false, 2, 1, 1, 100));
             var first = TargetAt(host.Entry(1), 0);
             var second = TargetAt(host.Entry(2), 0);
+#if QUEUED_ENDS
+            host.Receive(Packet(true, 1, 101, 2, 200));
+            host.Receive(Packet(true, 1, 102, 3, 300));
+            var queue = host.playerShotEndQueues[2];
+            float due = queue.rows[1].nextAttemptAt;
+            Check(host.SendPlayerShotEndBatch(queue, 0, Time.unscaledTime) && queue.rows[0].sent
+                && queue.rows[0].nextAttemptAt > due && !host.playerShotEndQueues[3].rows[0].sent,
+                "end retry credit belongs to just one recipient and sequence");
+#else
             first.endSent = true;
             first.nextEndAt = 11f;
+#endif
             first.sentVersion = 1;
             first.retired = true;
             Store(host.Entry(1), 0, first);
+#if QUEUED_ENDS
+            Check(!queue.rows[1].sent && queue.rows[1].nextAttemptAt == due && second.sentVersion == 0
+#else
             Check(!second.endSent && second.nextEndAt == 0f && second.sentVersion == 0
+#endif
                 && host.PlayerShotTargetIdentityCurrent(second) && host.PlayerShotTargetIdentityCurrent(host.playerShotAcceptedRecipients[1]),
                 "retirement, versions and retry timers belong to one entry");
             host.Receive(Packet(false, 2, 1, 2, 200));
@@ -325,7 +400,12 @@ namespace EtgMultiplayer
             var recipient = host.remotePlayers[2];
             recipient.connectionGeneration++;
             host.Receive(Packet(true, 1, 3, 3, 300));
+#if QUEUED_ENDS
+            Check(!host.PlayerShotTargetIdentityCurrent(second) && queue.rows.Count == 1 && queue.rows[0].id == 3
+                && host.PlayerShotTargetIdentityCurrent(queue.destination),
+#else
             Check(!host.PlayerShotTargetIdentityCurrent(second) && host.PlayerShotTargetIdentityCurrent(TargetAt(host.Entry(3), 0)),
+#endif
                 "new end uses current peer even before the roster refreshes");
             host.playerShotAcceptedRecipients[1] = host.CapturePlayerShotTarget(recipient);
             host.Receive(Packet(false, 2, 1, 4, 400));
@@ -371,19 +451,41 @@ namespace EtgMultiplayer
         {
             var host = new EtgMultiplayerPlugin();
             for (uint id = 1; id <= EndedShotsPerSlotCapacity; id++) host.MarkTeammateShotEnded(1, id);
-            byte[] full = Packet(true, 240, 1025, 9, 900);
+            const uint first = EndedShotsPerSlotCapacity + 1, lastId = first + 239;
+            byte[] full = Packet(true, 240, first, 9, 900);
             ProjectileWire.WriteUInt32(full, PlayerShotHeaderSize + 4, 1);
-            ProjectileWire.WriteUInt32(full, PlayerShotHeaderSize + 8, 1025);
+            ProjectileWire.WriteUInt32(full, PlayerShotHeaderSize + 8, first);
             host.Receive(full);
+#if QUEUED_ENDS
+            var rows = host.playerShotEndQueues[2].rows;
+            bool admitted = host.EndQueues(2, 238) && host.playerShotProduction.Count == 0;
+            for (int slot = 2; slot <= 3; slot++)
+            {
+                var queue = host.playerShotEndQueues[slot];
+                int stale = 0;
+                foreach (var row in queue.rows) if (row.id == 1) stale++;
+                Console.WriteLine("SATURATED latch={0} slot={1} expected=238 actual={2} staleId1={3}",
+                    EndedShotsPerSlotCapacity, slot, queue.rows.Count, stale);
+                admitted &= stale == 0;
+                Check(queue.rows[queue.rows.Count - 1].id == lastId && host.SendPlayerShotEndBatch(queue, 0, Time.unscaledTime)
+                    && host.sentEnd[6] == queue.rows.Count, "end-only dispatch at maximum packet count");
+            }
+            Time.unscaledTime += PlayerShotEndRepeatWindow + .01f;
+            for (int slot = 2; slot <= 3; slot++) host.PrunePlayerShotEnds(host.playerShotEndQueues[slot], Time.unscaledTime);
+            host.Receive(Packet(true, 2, lastId, 10, 901));
+            Check(host.EndQueues(2, 1) && rows[0].id == lastId + 1, "short next packet refreshes first-seen flags");
+            Check(admitted, "all IDs classified before latch eviction and repeated IDs only enqueue once");
+#else
             Check(host.playerShotProduction.Count == 238 && !host.playerShotProduction.ContainsKey(PlayerShotKey(1, 1)),
                 "all IDs classified before latch eviction and repeated IDs only enqueue once");
-            var last = host.Entry(1264);
+            var last = host.Entry(lastId);
             Check(last.ended && !HasRecord(last) && TargetCount(last) == 2, "end-only entry at maximum packet count");
             ulong lastKey = last.key;
             host.Retire(last);
-            host.Receive(Packet(true, 2, 1264, 10, 901));
-            Check(!host.playerShotProduction.ContainsKey(lastKey) && host.Entry(1265).ended,
+            host.Receive(Packet(true, 2, lastId, 10, 901));
+            Check(!host.playerShotProduction.ContainsKey(lastKey) && host.Entry(lastId + 1).ended,
                 "short next packet refreshes first-seen flags");
+#endif
         }
 
         static void Allocations()
@@ -407,7 +509,12 @@ namespace EtgMultiplayer
                 long repeatEnd = Allocated() - start;
                 if (round == 1) Console.WriteLine("ALLOC update={0} ALLOC repeatEnd={1}", update, repeatEnd);
             }
+#if QUEUED_ENDS
+            Check(host.Entry(1).version == 2001 && host.playerShotProduction.Count == 20 && host.EndQueues(2, 240),
+                "allocation samples admit every update");
+#else
             Check(host.Entry(1).version == 2001 && host.playerShotProduction.Count == 260, "allocation samples admit every update");
+#endif
             for (int recipients = 0; recipients <= 2; recipients++)
             {
                 var fresh = new EtgMultiplayerPlugin();
@@ -423,7 +530,11 @@ namespace EtgMultiplayer
                 fresh.Receive(end);
                 cold = Allocated() - cold;
                 for (uint id = 1; id <= 20; id++) fresh.Retire(fresh.Entry(id));
+#if QUEUED_ENDS
+                for (int slot = 2; slot <= 1 + recipients; slot++) fresh.playerShotEndQueues[slot].Clear();
+#else
                 for (uint id = 101; id <= 340; id++) fresh.Retire(fresh.Entry(id));
+#endif
                 fresh.ClearEndedTeammateShotsForSlot(1);
                 ProjectileWire.WriteUInt32(live, 8, BitConverter.ToUInt32(live, 8) + 1u);
                 Console.WriteLine("COLD recipients={0} allocated={1}", recipients, cold);
@@ -433,8 +544,14 @@ namespace EtgMultiplayer
                 before = Allocated();
                 fresh.Receive(end);
                 long endOnly = Allocated() - before;
+#if QUEUED_ENDS
+                Check(fresh.playerShotProduction.Count == 20 && TargetCount(fresh.Entry(20)) == recipients
+                    && fresh.IsTeammateShotEnded(1, 340) && fresh.EndQueues(recipients, 240),
+                    "both samples retained their entries and recipients");
+#else
                 Check(fresh.playerShotProduction.Count == 260 && TargetCount(fresh.Entry(20)) == recipients
                     && TargetCount(fresh.Entry(340)) == recipients, "both samples retained their entries and recipients");
+#endif
 #if !INLINE_TARGETS
                 Check(birth == 0 && endOnly == 0, "warmed relay and end-only lifecycle allocated");
 #endif
@@ -457,11 +574,24 @@ namespace EtgMultiplayer
             host.Receive(pose);
             Check(host.playerShotProduction.Count == 0, "same accepted observation cannot rent again after retirement");
             host.Receive(Packet(true, 1, 78, 2, 110));
+#if QUEUED_ENDS
+            Check(host.EndQueues(2, 1) && host.playerShotEndQueues[2].rows[0].id == 78
+                && host.productionPool.freeProduction.Count == PlayerShotProductionCapacity, "stand-alone end took a pose lease");
+            var end = host.productionPool.Reserve(PlayerShotKey(1, 78), false);
+            end.owner = host.playerShotEndQueues[2].rows[0].owner;
+#else
             var end = host.Entry(78);
+#endif
             var batch = new List<PlayerShotProductionEntry> { end };
             Check(ReferenceEquals(e, end) && ReferenceEquals(bytes, end.record) && !end.hasRecord && end.lease > stale.lease
+#if QUEUED_ENDS
+                && host.BuildPlayerShotProductionBatch(batch, true, new byte[128]) == null, "end-only rejects poisoned pose");
+            host.productionPool.AbortReserved(end.Ticket);
+            host.productionPool.Unpin(end.Ticket);
+#else
                 && host.BuildPlayerShotProductionBatch(batch, false, true, new byte[128]) == null, "end-only rejects poisoned pose");
             host.Retire(end);
+#endif
             var local = host.productionPool.Reserve(77, true);
             Check(local == e && !local.hasRecord && local.local.productionLease == local.lease
                 && local.endSequence == 0 && local.TargetCount == 0 && local.origin == null, "relay to local reset");
@@ -492,17 +622,47 @@ namespace EtgMultiplayer
                 host.Receive(Packet(true, 240, 1, 2, 200));
             };
             host.Receive(Packet(true, 240, 500, 1, 100));
+#if QUEUED_ENDS
+            Check(host.EndQueues(2, 240) && host.playerShotEndQueues[2].rows[0].id == 500
+                && host.playerShotEndQueues[2].rows[239].id == 739 && host.playerShotEndQueues[2].rows[0].sequence == 1
+                && host.playerShotEndQueues[2].rows[239].sequence == 1, "nested 240-end packet cannot overwrite outer mask");
+#else
             Check(host.playerShotProduction.Count == 240 && host.Entry(500).endSequence == 1
                 && host.Entry(739).endSequence == 1, "nested 240-end packet cannot overwrite outer mask");
+#endif
 
             host = new EtgMultiplayerPlugin();
             for (uint id = 1; id <= 4080; id += 240) host.Receive(Packet(true, 240, id, id, 100));
             host.Receive(Packet(true, 16, 4081, 4081, 100));
+#if QUEUED_ENDS
+            Check(host.EndQueues(2, 4096) && host.playerShotEndQueues[2].rows[0].id == 1
+                && host.playerShotProduction.Count == 0 && host.playerShotProductionCapacityDrops == 0, "full per-recipient capacity");
+            host.Receive(Packet(true, 1, 4097, 4097, 100));
+            Check(host.EndQueues(0, 0) && host.playerShotProductionCapacityDrops == 2
+                && host.pendingTransportRecovery.Count == 2 && host.remotePlayers[2].transportRecoveryPending
+                && host.remotePlayers[3].transportRecoveryPending, "overflow requires recovery, not silent eviction");
+            host.remotePlayers[2].transportRecoveryPending = host.remotePlayers[3].transportRecoveryPending = false;
+            host.pendingTransportRecovery.Clear();
+            host.Receive(Packet(true, 1, 4097, 4098, 110));
+            Check(host.EndQueues(0, 0), "latched duplicate cannot reopen either queue after recovery");
+            // End rows no longer consume production leases. Saturate that pool independently.
+            var reservedEntries = new PlayerShotProductionEntry.EntryTicket[4096];
+            for (uint i = 0; i < reservedEntries.Length; i++)
+                reservedEntries[i] = host.productionPool.Reserve(i + 1, false).Ticket;
+            Check(host.productionPool.freeProduction.Count == 0 && host.productionPool.Reserve(4097, false) == null
+                && reservedEntries[0].entry.lease == reservedEntries[0].lease, "capacity drops rather than evicts");
+            foreach (var held in reservedEntries)
+            {
+                host.productionPool.AbortReserved(held);
+                host.productionPool.Unpin(held);
+            }
+#else
             host.Receive(Packet(true, 1, 4097, 4097, 100));
             Check(host.playerShotProduction.Count == 4096 && host.productionPool.freeProduction.Count == 0
                 && host.playerShotProductionCapacityDrops == 1, "capacity drops rather than evicts");
             host.Retire(host.Entry(1));
             host.Receive(Packet(true, 1, 4097, 4098, 110));
+#endif
             Check(host.IsTeammateShotEnded(1, 4097) && !host.playerShotProduction.ContainsKey(PlayerShotKey(1, 4097)),
                 "known full-queue policy: duplicate cannot reopen latched end");
             while (host.playerShotProductionHead != null) host.Retire(host.playerShotProductionHead);
@@ -510,17 +670,23 @@ namespace EtgMultiplayer
         }
 #endif
 
-        static void Main()
+        static int Main()
+        {
+            try { Run(); return 0; }
+            catch (Exception e) { Console.Error.WriteLine("SHOT_RELAY checks={0} FAIL: {1}", checks, e); return 1; }
+        }
+
+        static void Run()
         {
             AdmissionAndLifetime();
             SourceIdentityChanges();
             OrderedTargets();
             RecipientChanges();
-            EndAdmission();
             Allocations();
 #if !INLINE_TARGETS
             ReuseBoundaries();
 #endif
+            EndAdmission();
             Console.WriteLine("SHOT_RELAY checks={0} failures=0", checks);
         }
     }

@@ -1,0 +1,431 @@
+#requires -Version 7.0
+# Offline: actual wire, receive, relay queue, lease ticks, visual Apply/Clear and
+# Baby Dragun promotion. Unity, source capture and the transport endpoint are stubs.
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+function VerifyPath([string]$path) {
+    for ($p=$path; $p; $p=Split-Path -Parent $p) {
+        $item=Get-Item -Force -LiteralPath $p
+        if ($item.LinkType -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $item.FullName -ne $p -or (Resolve-Path -LiteralPath $p).ProviderPath -ne $p) { throw "Unexpected path $p" }
+    }
+}
+function ReadText($relative) {
+    $path=[IO.Path]::GetFullPath((Join-Path $root $relative))
+    VerifyPath $path
+    [IO.File]::ReadAllText($path).Replace("`r`n","`n")
+}
+function Product($name) { ReadText "src/EtgMultiplayer$name.cs" }
+function Slice($s,$start,$end) {
+    $i=$s.IndexOf($start,[StringComparison]::Ordinal)
+    if ($i -lt 0) { throw "Missing $start" }
+    $j=$s.IndexOf($end,$i,[StringComparison]::Ordinal)
+    if ($j -le $i) { throw "Missing $end" }
+    $s.Substring($i,$j-$i)
+}
+function Block($s,$start) { (Slice $s $start "`n        }")+"`n        }" }
+
+# Share only literal C# helpers from R12A, not its PowerShell runner or results.
+$r12=ReadText 'tests/test_r12_a_babydragun.ps1'
+$fixture=(Slice $r12 'using System;' '        static void Cancellation()') +
+         (Slice $r12 '        static EtgMultiplayerPlugin Convert(bool fail)' '        PlayerOrbital Equip(')
+$fixture=$fixture.Replace('public int assignedSlot;', 'public int assignedSlot, floor=5;').
+    Replace('public static bool HasInstance=true;', 'public static bool HasInstance=true; public bool IsLoadingLevel;').
+    Replace('class PlayerController {','public class PlayerController {').
+    Replace('public List<PlayerOrbital> orbitals','internal List<PlayerOrbital> orbitals').
+    Replace('public RoomHandler CurrentRoom','internal RoomHandler CurrentRoom').
+    Replace('GetComponentInChildren<T>(bool active)','GetComponentInChildren<T>(bool active=true)').
+    Replace('AdditionalPerpForwardPercentage,color;', 'AdditionalPerpForwardPercentage; public Color32 color;').
+    Replace('class Object {','partial class Object {').
+    Replace('class GameObject:Object {','partial class GameObject:Object {').
+    Replace('struct Quaternion {','partial struct Quaternion {').
+    Replace('struct Vector3 {','partial struct Vector3 {').
+    Replace('class Transform:Component {','partial class Transform:Component {').
+    Replace('class tk2dBaseSprite:Component {','partial class tk2dBaseSprite:Component {').
+    Replace('class Sheet {','partial class Sheet {').
+    Replace('if(p[4]==BabyDragunWire.Message)echo=p;', 'if(p[4]==BabyDragunWire.Message)echo=p; else if(p[4]==MsgPlayerJetpackState || p[4]==MsgPlayerBattleStandardState)DropAbsence(p);')
+$c=Product Companions
+$w=Product World
+$j=Product PlayerJetpack
+$b=Product PlayerBattleStandard
+$r=Product PlayerRageFace
+$parts=@(
+    (Slice $c 'private const byte MsgCompanionState' 'private const string CompanionVariantItem')
+    (Slice $c 'private sealed class CompanionCursor' 'private sealed class OwnedHover')
+    (Slice $c 'private long companionHoverRegistered' 'private void TickCompanions')
+    (Block $c 'private void ReleaseLocalCompanions(')
+    (Block $c 'private void SendCompanionChannel(')
+    (Slice $c 'private const float CompanionStationaryIntervalSeconds' 'private void ApplyCompanionHoverRecord(')
+    (Slice $c 'private void SetCompanionProxyVisible(' 'private void ClearCompanionProxies(')
+    (Block $c 'private void TickCompanionProxies(')
+    (Block $c 'private static string ReadAscii(')
+    (Block $w 'private bool IsWorldSessionEnvelopeReady(')
+    (Block $w 'private ushort CurrentWorldFloor(')
+    (Block $w 'private byte[] WrapPoseForOrigin(')
+    (Block $w 'private SendResult SendWrappedPoseForOrigin(')
+    (Block $w 'private void RelayWrappedPoseForOrigin(')
+    (Slice (Product BossFlagProgress) 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress')
+    (Slice $w 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided')
+    (Block $w 'private void DispatchWorldEnvelope(')
+    (Block $w 'private bool TryGetClientWorldSender(')
+    (Block (Product PlayerShotLease) 'private Peer PlayerShotPeer(')
+    (Slice $j 'private const byte MsgPlayerJetpackState' 'private void InstallPlayerJetpackHooks(')
+    (Block $j 'private void SamplePlayerJetpack(')
+    (Slice $j 'private void HandlePlayerJetpackUplink(' "`n    }")
+    (Slice $b 'private const byte MsgPlayerBattleStandardState' 'private void InstallPlayerBattleStandardHooks(')
+    (Block $b 'public static void PlayerBattleStandardLateUpdatePostfix(')
+    (Slice $b 'private void HandlePlayerBattleStandardUplink(' "`n    }")
+    (Slice $r 'private const byte MsgPlayerRageFaceState' 'private static readonly FieldInfo')
+    (Slice $r 'internal sealed class RageFaceSource' 'private void InstallPlayerRageFaceHooks(')
+    (Slice $r 'private void QueuePlayerRageFaceEvent(' 'private static PlayerRageFaceWire.Frame Capture')
+    (Slice $r 'private void HandlePlayerRageFaceUplink(' "`n    }")
+)
+$units=foreach($name in 'Protocol','PacketSlice','ProjectileWire','CompanionsWire','BabyDragunWire','Playout','SampleHistory','BabyDragun') {
+    $raw=Product $name
+    if ($name -eq 'Protocol') { $raw=(Slice $raw 'namespace EtgMultiplayer' 'public sealed class RemotePoseGate')+'}' }
+    $raw.Substring($raw.IndexOf('namespace EtgMultiplayer'))
+}
+$units+=ReadText 'src/PoseBufferSlot.cs'
+foreach($type in 'Jetpack','BattleStandard','RageFace') {
+    foreach($kind in 'Wire','Visual') {
+        $raw=ReadText "src/Player$type$kind.cs"
+        $units+=$raw.Substring($raw.IndexOf('namespace EtgMultiplayer'))
+    }
+}
+
+$stubs=@'
+        const int MaxPeers=3;
+        const float GameplayHeartbeatInterval=1f, ProjectileSnapshotInterval=.05f;
+        static EtgMultiplayerPlugin Instance;
+        class PlayerVitals {}
+        Dictionary<int,GameObject> ghosts=new Dictionary<int,GameObject>();
+        Dictionary<int,PlayerVitals> playerVitals=new Dictionary<int,PlayerVitals>();
+        Peer FindPeerBySlot(int slot) {Peer p;return remotePlayers.TryGetValue(slot,out p)?p:null;}
+        tk2dBaseSprite BodySpriteFor(int slot,GameObject go){return go.GetComponent<tk2dBaseSprite>();}
+        bool LocalVitalsReady(){return true;}
+        SendResult TrySendTo(byte[] p,PeerHandle target){return SendTo(p,target);}
+        SendResult TrySendWorldPacketToPeer(byte[] p,PeerHandle target){throw new Exception("unexpected raw relay");}
+        internal class PlayerRageFacePoolReference {public RageFaceSource Source;}
+        void SamplePlayerRageFace(RageFaceSource source){throw new Exception("no local source");}
+        static JetpackItem FindActiveJetpack(PlayerController p){return null;}
+        static BattleStandardItem FindHeldBattleStandard(PlayerController p){return null;}
+        PlayerJetpackWire.Frame CapturePlayerJetpack(PlayerController p,JetpackItem j){throw new Exception();}
+        static PlayerBattleStandardWire.Frame CapturePlayerBattleStandard(PlayerController p,BattleStandardItem b){throw new Exception();}
+        int jetDrops,flagDrops;
+        void DropAbsence(byte[] p){
+            bool jet=p[4]==MsgPlayerJetpackState;
+            Check(p[7]==0 && (jet?PlayerJetpackWire.Valid(p,255):PlayerBattleStandardWire.Valid(p,255)),"valid absence");
+            if(jet)jetDrops++;else flagDrops++;
+        }
+'@
+$engine=@'
+namespace UnityEngine {
+    struct Color32 {
+        public byte r,g,b,a;
+        public Color32(byte r,byte g,byte b,byte a){this.r=r;this.g=g;this.b=b;this.a=a;}
+    }
+    partial struct Vector3 {
+        public static Vector3 zero,one=new Vector3(1,1,1);
+        public static Vector3 Scale(Vector3 a,Vector3 b){return new Vector3(a.x*b.x,a.y*b.y,a.z*b.z);}
+    }
+    partial struct Quaternion {public static Quaternion Euler(Vector3 e){return Euler(e.x,e.y,e.z);}}
+    static class Mathf {public static float Sign(float f){return f<0?-1:1;}}
+    partial class Transform {
+        public Vector3 localPosition,localEulerAngles;
+        public Quaternion localRotation;
+        public Transform Find(string name){return Object.Instantiate(gameObject).transform;}
+    }
+    partial class GameObject {public T AddComponent<T>() where T:Component,new(){return Add(new T());}}
+    partial class Object {
+        public static GameObject Instantiate(GameObject template){
+            var go=new GameObject();go.Add(new tk2dSprite());go.Add(new TileSpriteClipper());return go;
+        }
+    }
+}
+class JetpackItem:PickupObject {public GameObject prefabToAttachToPlayer;}
+class BattleStandardItem:PickupObject {public GameObject OverheadVFXSprite;}
+class RagePassiveItem:PickupObject {public GameObject OverheadVFX;}
+class TileSpriteClipper:MonoBehaviour {public void DoClip(){}}
+class tk2dSpriteDefinition {public class AttachPoint {public string name;public float angle;public Vector3 position;}}
+partial class Sheet {public tk2dSpriteDefinition.AttachPoint[] GetAttachPoints(int id){return null;}}
+partial class tk2dBaseSprite {
+    public Vector3 scale;
+    public int applied;
+    public void ForceRotationRebuild(){applied++;}
+    public void SetSprite(Sheet sheet,int id){Collection=sheet; SetSprite(id);}
+}
+'@
+
+$tests=@'
+        static byte[] Empty(uint seq,uint origin=88){
+            return Header(false,seq,0,CompanionsWire.StateHeader,1,origin);
+        }
+        static void NoBaby(){
+            var sender=Client(1,88);
+            sender.companionLocalLive.Add(new LocalCompanion{key=7,kind=2,flags=8,
+                definition=BitConverter.GetBytes(123),definitionLength=4});
+            sender.SendCompanionChannel(.2f,true);
+            sender.companionLocalLive.Clear();sender.companionRemovedKeys.Add(7);
+            sender.SendCompanionChannel(0,true);
+            Check(sender.pages==2 && sender.page2[6]==0 && sender.companionEndsSent==1 &&
+                BitConverter.ToUInt32(sender.page2,8)+1==sender.companionSequence,"last removal: empty before Ends");
+            var h=new EtgMultiplayerPlugin();var p=h.Connect(1,88);h.Connect(2,99);
+            UnityEngine.Object.pending=null;UnityEngine.Object.candidate=Baby(20);
+            h.RelayCompanionPacket(sender.page1,p.handle,false);
+            var original=h.companionProxies[1][7].go;
+            h.RelayCompanionPacket(sender.page2,p.handle,false); // Drop Ends, no tick before LateUpdate.
+            h.PrepareRemoteBabyDragun();
+            Check(!h.companionProxies.ContainsKey(1) && original.destroyed && !original.activeInHierarchy &&
+                UnityEngine.Object.pending==null,"no promotion after empty");
+            GameObject go;
+            h=Pending(out go);
+            h.HandleCompanionState(Empty(10,999));
+            var wrong=Empty(10); wrong[12]=6; h.HandleCompanionState(wrong);
+            Check(go.activeInHierarchy,"foreign namespace cannot cancel");
+            h.HandleCompanionState(State(4,8,88,124));
+            h.HandleCompanionState(State(2,9,88,124));
+            byte[] other=State(1,7,99,124);other[5]=2;h.HandleCompanionState(other);
+            h.HandleCompanionState(Empty(2));
+            Check(!go.activeInHierarchy && go.destroyed && UnityEngine.Object.FindObjectOfType<BabyDragunController>()==null &&
+                go.GetComponent<PlayerOrbital>().decouples==0,"pending hidden before simulated next Boss poll");
+            Check(h.companionProxies[1].Count==1 && h.companionProxies[1].ContainsKey(8) &&
+                h.companionProxies[2].ContainsKey(7),"remove <= empty only, protect other slot and newer key");
+            h.HandleCompanionState(State(2,7));h.HandleCompanionState(State(1,10));h.HandleCompanionState(Empty(1));
+            Check(h.companionProxies[1].Count==1,"empty remains a barrier");
+            h.HandleCompanionState(State(6,7));h.HandleCompanionEnds(End(3,7));
+            Check(h.companionProxies[1][7].go!=null,"newer state survives late end");
+            h=Pending(out go);
+            h.HandleCompanionState(State(5,7));h.HandleCompanionState(Empty(4));
+            Check(go.activeInHierarchy && !go.destroyed && h.companionProxies[1][7].go==go,"newer pending native protected");
+            h.HandleCompanionState(Empty(6));Check(!go.activeInHierarchy,"later empty retires native");
+            var c=Client(2,99);
+            c.HandleCompanionState(State(uint.MaxValue,4));c.HandleCompanionState(State(1,5));
+            c.HandleCompanionState(Empty(0));c.HandleCompanionState(State(uint.MaxValue,4));
+            Check(c.companionProxies[1].Count==1 && c.companionProxies[1].ContainsKey(5),"empty sequence wrap");
+            h=Convert(false);h.HandleCompanionState(Empty(9));
+            var native=h.babyDragunHost.controller.gameObject;
+            Check(native.activeInHierarchy && !native.destroyed,"completed conversion belongs to Boss");
+        }
+        static EtgMultiplayerPlugin Receiver(bool client){
+            var h=client?Client(2,99):new EtgMultiplayerPlugin();
+            if(!client){h.Connect(1,88);h.Connect(2,99);}
+            h.currentEnvelopeBinding=88;
+            var ghost=new GameObject();ghost.Add(new tk2dSprite());
+            h.ghosts[1]=ghost;h.playerVitals[1]=new PlayerVitals();
+            h.jetpackTemplate=new GameObject();
+            h.battleStandardTemplate=new tk2dSprite();h.rageFaceTemplate=new tk2dSprite();
+            return h;
+        }
+        static byte[] Jet(uint seq,bool present=true){
+            var f=new PlayerJetpackWire.Frame{Slot=1,Sequence=seq};
+            if(present){
+                f.Instance=71; f.Flags=PlayerJetpackWire.Present;
+                f.Root.Sprite=438;f.Exhaust.Sprite=36;f.Floor.Sprite=37;
+                f.Root.Flags=f.Exhaust.Flags=f.Floor.Flags=PlayerJetpackWire.Visible;
+            }
+            var data=PlayerJetpackWire.Encode(f,255);
+            Check(PlayerJetpackWire.Valid(data,255),"jet shape");return data;
+        }
+        static byte[] Flag(uint seq,bool present=true){
+            var f=new PlayerBattleStandardWire.Frame{Slot=1,Sequence=seq};
+            if(present){f.Instance=81;f.Flags=3;f.Sprite=34;}
+            var data=PlayerBattleStandardWire.Encode(f,255);
+            Check(PlayerBattleStandardWire.Valid(data,255),"flag shape");return data;
+        }
+        void TickGear(){TickPlayerJetpack();TickPlayerBattleStandard();}
+        bool Gear(bool on){
+            return (jetpackViews[1].Visual.Root!=null && jetpackViews[1].Visual.Sprites[0].renderer.enabled)==on &&
+                (battleStandardViews[1].Visual.Sprite!=null && battleStandardViews[1].Visual.Sprite.renderer.enabled)==on;
+        }
+        static void Equipment(bool client){
+            var h=Receiver(client);
+            Time.unscaledTime=1;
+            Check(h.ReceivePlayerJetpack(Jet(20)) && h.ReceivePlayerBattleStandard(Flag(20)),"gear start");
+            h.TickGear();Check(h.Gear(true),"both equipped");
+            var root=h.jetpackViews[1].Visual.Root;var sprite=h.battleStandardViews[1].Visual.Sprite;
+            Time.unscaledTime=1.5f;
+            Check(h.ReceivePlayerJetpack(Jet(21)) && h.ReceivePlayerBattleStandard(Flag(21)),"renew");
+            var s=Instance=Client(1,88);
+            s.jetpackLastInstance=71;s.jetpackSent=s.battleStandardWasPresent=s.battleStandardSent=true;
+            s.jetpackSequence=s.battleStandardSequence=21;
+            s.SamplePlayerJetpack(null);
+            PlayerBattleStandardLateUpdatePostfix(GameManager.Instance.PrimaryPlayer);
+            Time.unscaledTime=2.125f;h.TickGear();
+            Check(h.Gear(true) && !h.ReceivePlayerJetpack(Jet(21)) && !h.ReceivePlayerBattleStandard(Flag(20)),"stale cannot renew");
+            h.currentEnvelopeBinding=7;
+            Check(!h.ReceivePlayerJetpack(Jet(22)) && !h.ReceivePlayerBattleStandard(Flag(22)),"binding cannot renew");
+            h.currentEnvelopeBinding=88;
+            Time.unscaledTime=2.25f;h.TickGear();
+            Check(h.Gear(false) && root.destroyed && !sprite.renderer.enabled && sprite.gameObject.destroyed,"750 ms deadline");
+            for(int i=1;i<5;i++){
+                Time.unscaledTime=1.5f+i; s.SamplePlayerJetpack(null);
+                PlayerBattleStandardLateUpdatePostfix(GameManager.Instance.PrimaryPlayer);
+            }
+            Check(s.jetDrops==3 && s.flagDrops==3 && !s.jetpackSent && !s.battleStandardSent,"drop all three absences each");
+            h.TickGear();Check(h.Gear(false) && !h.ReceivePlayerJetpack(Jet(21)) && !h.ReceivePlayerBattleStandard(Flag(21)),"no stale replay");
+            Check(h.ReceivePlayerJetpack(Jet(25)) && h.ReceivePlayerBattleStandard(Flag(25)),"resume after loss");
+            h.TickGear();Check(h.Gear(true),"fresh visual");
+            Check(h.ReceivePlayerJetpack(Jet(26,false)) && h.ReceivePlayerBattleStandard(Flag(26,false)) && h.Gear(false),"explicit absence immediate");
+            Check(!h.ReceivePlayerJetpack(Jet(25)) && !h.ReceivePlayerBattleStandard(Flag(25)),"absence blocks replay");
+            h.remotePlayers[1].originBinding=h.currentEnvelopeBinding=91;
+            Check(h.ReceivePlayerJetpack(Jet(uint.MaxValue)) && h.ReceivePlayerBattleStandard(Flag(uint.MaxValue)) &&
+                h.ReceivePlayerJetpack(Jet(0)) && h.ReceivePlayerBattleStandard(Flag(0)),"rebind and wrap");
+            var ghost=h.ghosts[1];h.ghosts.Clear();Time.unscaledTime+=.75f;h.TickGear();
+            h.ghosts[1]=ghost;h.TickGear();Check(h.Gear(false),"ghost cannot restart lease");
+        }
+        static byte[] Face(uint id,uint seq,bool alive=true,bool life=true){
+            var f=new PlayerRageFaceWire.Frame{Instance=id,Slot=1,Sequence=seq,Sprite=190,Clip=25,
+                Flags=alive?(byte)3:(byte)0};
+            var data=PlayerRageFaceWire.Encode(f,255,life);
+            Check(PlayerRageFaceWire.Valid(data,255),"face shape");return data;
+        }
+        static ulong Key(uint id){return (1UL<<32)|id;}
+        bool Showing(uint id){
+            RageFaceView v;
+            return rageFaceViews.TryGetValue(Key(id),out v) && v.Visual.Sprite!=null && v.Visual.Sprite.renderer.enabled;
+        }
+        static void Relay(EtgMultiplayerPlugin h,EtgMultiplayerPlugin c,byte[] p){
+            int before=h.sends[2];
+            h.HandlePlayerRageFaceUplink(p,h.remotePlayers[1]);
+            h.TickPlayerRageFace();
+            WireEnvelope e;string error;
+            Check(h.sends[2]==before+1 && h.sends[1]==0 && h.rageFaceSends.Count==0,"one relay to observer");
+            var packet=h.last[2];
+            Check(EnvelopeCodec.TryRead(packet,packet.Length,out e,out error) && e.OriginBindingId==88 &&
+                e.Floor==5 && e.InnerLength==p.Length,"relay retains origin");
+            var inner=CopyPacket(packet,e.InnerOffset,e.InnerLength);
+            Check(PlayerRageFaceWire.Valid(inner,255) && c.ReceivePlayerRageFace(inner),"observer accepts");
+            c.TickPlayerRageFace();
+        }
+        static void Rage(){
+            var h=Receiver(false);var c=Receiver(true);
+            Time.unscaledTime=10;
+            Relay(h,c,Face(1,10));var old=h.rageFaceViews[Key(1)].Visual.Sprite;
+            Relay(h,c,Face(2,12));
+            Check(h.Showing(1)&&h.Showing(2)&&c.Showing(1)&&c.Showing(2),"overlap before A end");
+            Relay(h,c,Face(1,11,false));
+            Check(!h.Showing(1)&&!c.Showing(1)&&h.Showing(2)&&c.Showing(2)&&!old.renderer.enabled,"B birth 12 before A end 11");
+            h.HandlePlayerRageFaceUplink(Face(1,11,false),h.remotePlayers[1]);
+            Check(h.rageFaceSends.Count==0 && !h.ReceivePlayerRageFace(Face(1,10)) &&
+                !c.ReceivePlayerRageFace(Face(1,10,true,false)),"duplicate end and late birth/state");
+            Time.unscaledTime=10.5f;
+            Relay(h,c,Face(3,14,true,false));
+            bool relay;
+            Check(!h.ReceivePlayerRageFace(Face(3,13),out relay) && relay &&
+                !h.ReceivePlayerRageFace(Face(3,13),out relay) && !relay,"overtaken reliable birth relays exactly once");
+            Check(!c.ReceivePlayerRageFace(Face(2,12)),"duplicate cannot extend lease");
+            Time.unscaledTime=10.75f;h.TickPlayerRageFace();c.TickPlayerRageFace();
+            Check(!h.Showing(2) && !c.Showing(2) && h.Showing(3) && c.Showing(3),"lost terminal: expire B only");
+            Check(!h.ReceivePlayerRageFace(Face(2,12)) && !c.ReceivePlayerRageFace(Face(2,12,true,false)),"expired watermarks");
+            Relay(h,c,Face(2,15,false));
+            Time.unscaledTime=11.25f;h.TickPlayerRageFace();
+            Check(!h.Showing(3) && !h.ReceivePlayerRageFace(Face(3,14,true,false)) &&
+                h.ReceivePlayerRageFace(Face(3,16,true,false)),"lease restores only on newer pose");
+            Check(h.ReceivePlayerRageFace(Face(4,18,false)) && !h.ReceivePlayerRageFace(Face(4,17)) &&
+                !h.rageFaceViews.ContainsKey(Key(4)),"end before any birth");
+            h.currentEnvelopeBinding=99;Check(!h.ReceivePlayerRageFace(Face(3,19,false)),"reject foreign binding");
+            h.remotePlayers[1].originBinding=h.currentEnvelopeBinding=92;
+            Check(h.ReceivePlayerRageFace(Face(1,uint.MaxValue)) && h.rageFaceViews.Count==1 &&
+                h.ReceivePlayerRageFace(Face(1,0,false)) && !h.ReceivePlayerRageFace(Face(1,uint.MaxValue)) &&
+                !h.ReceivePlayerRageFace(Face(1,0,false)),"binding reset, sequence wraps through zero");
+            h.ClearPlayerRageFaceSlot(1);
+            Check(h.ReceivePlayerRageFace(Face(1,1)),"new slot");
+            for(uint n=3;n<200;n++)Check(h.ReceivePlayerRageFace(Face(n,n,false)),"terminal churn");
+            Check(h.rageFaceCursors[1].Latest.Count==RageFaceHistoryLimit && h.rageFaceViews.Count==1 &&
+                !h.ReceivePlayerRageFace(Face(3,2)),"bounded marks and no evicted replay");
+            Check(h.ReceivePlayerRageFace(Face(1,2,false),out relay) && relay && h.rageFaceViews.Count==0,
+                "old live terminal survives history compaction");
+            h.ClearPlayerRageFace();
+            Check(h.rageFaceCursors[1]==null && h.ReceivePlayerRageFace(Face(1,0)),"session releases marks");
+            for(uint n=2;n<=RageFaceHistoryLimit;n++)Check(h.ReceivePlayerRageFace(Face(n,n)),"saturate live faces");
+            Check(!h.ReceivePlayerRageFace(Face(100,100)) && h.rageFaceViews.Count==RageFaceHistoryLimit,
+                "do not displace live faces or grow unbounded");
+            Time.unscaledTime+=.75f;h.TickPlayerRageFace();
+            Check(h.rageFaceViews.Count==0 && h.ReceivePlayerRageFace(Face(100,101)),"capacity released at deadline");
+        }
+        static void Warm(){
+            var c=Receiver(true);
+            byte[] state=State(2,7), empty=Empty(1), jet=Jet(2), flag=Flag(2),
+                face=Face(1,2,true,false), stop=Face(100,3,false);
+            uint seq=0;
+            Time.unscaledTime=0;
+            for(int pass=0;pass<2;pass++){
+                int count=pass==0?512:8192;
+                int applied=pass==0?0:c.rageFaceViews[Key(1)].Visual.Sprite.applied;
+#if MEASURE
+                long begin=GC.GetAllocatedBytesForCurrentThread();
+#endif
+                for(int i=0;i<count;i++){
+                    seq+=2;Time.unscaledTime+=.0625f;
+                    ProjectileWire.WriteUInt32(state,8,seq);
+                    ProjectileWire.WriteUInt32(empty,8,seq-1);
+                    c.HandleCompanionState(state);c.HandleCompanionState(empty);c.TickCompanionProxies(0);
+                    ProjectileWire.WriteUInt32(jet,8,seq);ProjectileWire.WriteUInt32(flag,8,seq);
+                    ProjectileWire.WriteUInt32(face,8,seq);ProjectileWire.WriteUInt32(stop,8,seq+1);
+                    ProjectileWire.WriteUInt32(stop,16,seq+100);
+                    if(!c.ReceivePlayerJetpack(jet) || !c.ReceivePlayerBattleStandard(flag) ||
+                        !c.ReceivePlayerRageFace(face) || !c.ReceivePlayerRageFace(stop) ||
+                        c.ReceivePlayerRageFace(stop) || c.ReceivePlayerJetpack(jet) ||
+                        c.ReceivePlayerBattleStandard(flag))throw new Exception("warm receive");
+                    c.TickGear();c.TickPlayerRageFace();
+                }
+#if MEASURE
+                long bytes=GC.GetAllocatedBytesForCurrentThread()-begin;
+                if(pass==1){
+                    Console.WriteLine("R14A CoreCLR warm iterations={0} allocatedBytes={1}",count,bytes);
+                    Check(bytes==0,"warm allocations");
+                }
+#endif
+                Check(c.Gear(true) && c.Showing(1) && c.companionProxies[1][7].lastStateSequence==seq &&
+                    c.companionStateReceived==seq && c.companionStateRejected==0 &&
+                    c.rageFaceCursors[1].Latest.Count==RageFaceHistoryLimit &&
+                    c.rageFaceViews[Key(1)].Visual.Sprite.applied==applied+count &&
+                    c.jetpackViews[1].Visual.Sprites[0].applied==applied+count &&
+                    c.battleStandardViews[1].Visual.Sprite.applied==applied+count,"real warm applications");
+            }
+        }
+        public static void RunR14A(){
+            Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403,"wire and compatibility");
+            var enemy=new GameObject();
+            var ai=enemy.Add(new AIActor());enemy.Add(new DraGunController{aiActor=ai});
+            GameManager.Instance.Dungeon.room.enemies.Add(ai);
+            prefab=Baby(20);
+            PickupObjectDatabase.item=new PlayerOrbitalItem{OrbitalPrefab=prefab.GetComponent<PlayerOrbital>()};
+            NoBaby();Equipment(false);Equipment(true);Rage();Warm();
+            Console.WriteLine("PASS R14A checks={0} failures=0 wire=255 compat=403 offline=true",checks);
+        }
+        public static int Main(){
+            try{RunR14A();return 0;}
+            catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
+        }
+'@
+$code=@("using Object=UnityEngine.Object;", $fixture, $stubs, ($parts -join "`n"), $tests,
+    '    }','}', $engine, ($units -join "`n")) -join "`n"
+$oldTmp=$env:TMP; $oldTemp=$env:TEMP
+VerifyPath $root
+$scratch=Join-Path $root ('.r14a-'+[guid]::NewGuid().ToString('N'))
+$null=New-Item -ItemType Directory -Path $scratch -ErrorAction Stop
+try {
+    VerifyPath $scratch
+    $env:TMP=$env:TEMP=$scratch
+    $source=Join-Path $scratch 'Probe.cs'
+    $exe=Join-Path $scratch 'Probe.exe'
+    [IO.File]::WriteAllText($source,$code,[Text.UTF8Encoding]::new($true))
+    $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    & $csc /nologo /langversion:5 /utf8output /optimize+ /warn:0 "/out:$exe" $source
+    if($LASTEXITCODE){throw "Framework csc failed: $LASTEXITCODE"}
+    & $exe
+    if($LASTEXITCODE){throw "Framework test failed: $LASTEXITCODE"}
+    # Per-thread allocation counter is available on CoreCLR, not the legacy target.
+    Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/warn:0','/optimize+','/define:MEASURE'
+    [EtgMultiplayer.EtgMultiplayerPlugin]::RunR14A()
+} finally {
+    $env:TMP=$oldTmp; $env:TEMP=$oldTemp
+    VerifyPath $scratch
+    foreach($file in Get-ChildItem -LiteralPath $scratch -Force){
+        if($file.PSIsContainer -or $file.Name -notin 'Probe.cs','Probe.exe'){throw 'Unexpected scratch file'}
+        VerifyPath $file.FullName
+        [IO.File]::Delete($file.FullName)
+    }
+    [IO.Directory]::Delete($scratch)
+}

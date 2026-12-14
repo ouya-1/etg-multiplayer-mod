@@ -9,7 +9,8 @@ try {
     $slice = Join-Path $run.Scratch 'StateHotPaths.cs'
     & (Join-Path $project 'tools/extract_product_members.ps1') -Source $source -Out $slice -Members @{
         'EtgMultiplayerMod.cs' = @('Magic', 'MaxPeers')
-        'EtgMultiplayerEnvironment.cs' = @('EnvironmentState', 'EnvironmentPacketSize', 'TableFlipPacketSize',
+        'EtgMultiplayerEnvironment.cs' = @('EnvironmentState', 'EnvironmentLedger', 'EnvironmentDue',
+            'EnvironmentPacketSize', 'TableFlipPacketSize',
             'MsgEnvironmentState', 'MsgEnvironmentAck', 'MsgTableFlip', 'EnvironmentMajor', 'EnvironmentDamaged',
             'EnvironmentTrap', 'EnvironmentTrapRequest', 'EnvironmentFlipRequest', 'EnvironmentFlipDirectionOffset',
             'EnvironmentChest', 'EnvironmentTableSpawn', 'EnvironmentSpawned', 'EnvironmentAckBusy',

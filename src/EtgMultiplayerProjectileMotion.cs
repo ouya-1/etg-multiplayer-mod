@@ -500,12 +500,30 @@ namespace EtgMultiplayer
 
         // 取当前 displayTime 的目标位置：历史覆盖内插值；超过最新样本则 ≤120ms 有界外推，
         // 超限夹在 newest+120ms（HOLD，不再前进）。返回本帧唯一主模式。
+        // C# 5 requires explicit ref at the call site. Keep the existing signatures
+        // for unconverted callers; all internal forwarding is by reference.
         internal byte SampleTarget(ProjectileMotionHistory history, out float x, out float y, out float z)
         {
-            return SampleTarget(history, ExtrapolationLimit, out x, out y, out z);
+            return SampleTarget(ref history, ExtrapolationLimit, out x, out y, out z);
         }
 
         internal byte SampleTarget(ProjectileMotionHistory history, float maxExtrapolation, out float x, out float y, out float z)
+        {
+            return SampleTarget(ref history, maxExtrapolation, out x, out y, out z);
+        }
+
+        internal byte SampleTarget(ProjectileMotionHistory history, float maxExtrapolation,
+            float fallbackVx, float fallbackVy, out float x, out float y, out float z)
+        {
+            return SampleTarget(ref history, maxExtrapolation, fallbackVx, fallbackVy, out x, out y, out z);
+        }
+
+        internal byte SampleTarget(ref ProjectileMotionHistory history, out float x, out float y, out float z)
+        {
+            return SampleTarget(ref history, ExtrapolationLimit, out x, out y, out z);
+        }
+
+        internal byte SampleTarget(ref ProjectileMotionHistory history, float maxExtrapolation, out float x, out float y, out float z)
         {
             x = y = z = 0f;
             if (history.Count == 0) { holdFrames++; return ModeHold; }   // 无 target 不计数
@@ -525,7 +543,7 @@ namespace EtgMultiplayer
             return mode;
         }
 
-        internal byte SampleTarget(ProjectileMotionHistory history, float maxExtrapolation,
+        internal byte SampleTarget(ref ProjectileMotionHistory history, float maxExtrapolation,
             float fallbackVx, float fallbackVy, out float x, out float y, out float z)
         {
             x = y = z = 0f;
@@ -585,8 +603,9 @@ namespace EtgMultiplayer
             bool wasSplit = splitActive;
             if (longFrame && sampleCount >= 4 && recentSpeed > SplitMinSpeed)
             {
-                splitLimit = SplitCapK * NormalStepMedian();
-                float peak = SplitPeakFactor * NormalStepMax();
+                float maximum;
+                splitLimit = SplitCapK * NormalStepMedian(out maximum);
+                float peak = SplitPeakFactor * maximum;
                 if (peak > splitLimit) splitLimit = peak;
                 if (splitLimit < SplitFloor) splitLimit = SplitFloor;
                 splitActive = true;
@@ -598,8 +617,9 @@ namespace EtgMultiplayer
             if (!splitActive && !wasSplit && dt >= SplitNormalMinDelta && dt <= SplitNormalMaxDelta
                 && recentSpeed > SplitMinSpeed && distance > 0.0001f && distance <= legacyLimit)
             {
-                float nm = NormalStepMedian();
-                if (!(sampleCount >= 4 && distance > WinsorFactor * nm)) PushNormalStep(distance);
+                float unused;
+                if (sampleCount < 4 || !(distance > WinsorFactor * NormalStepMedian(out unused)))
+                    PushNormalStep(distance);
             }
             if (!(distance > limit) || !(limit > 0f))
             {
@@ -645,34 +665,19 @@ namespace EtgMultiplayer
         }
 
         // 中位/最大值：仅 sampleCount 个槽有效；静态 scratch 插入排序，一次性类型初始化、无逐帧分配。
-        private float NormalStepMedian()
+        private float NormalStepMedian(out float maximum)
         {
             int n = sampleCount;
-            if (n <= 0) return 0f;
-            for (int i = 0; i < n; i++) MedianScratch[i] = NormalStepAt(i);
-            for (int i = 1; i < n; i++)
+            if (n <= 0) { maximum = 0f; return 0f; }
+            for (int i = 0; i < n; i++)
             {
-                float value = MedianScratch[i];
+                float value = NormalStepAt(i);
                 int j = i - 1;
                 while (j >= 0 && MedianScratch[j] > value) { MedianScratch[j + 1] = MedianScratch[j]; j--; }
                 MedianScratch[j + 1] = value;
             }
+            maximum = MedianScratch[n - 1];
             return MedianScratch[n / 2];
-        }
-
-        private float NormalStepMax()
-        {
-            int n = sampleCount;
-            if (n <= 0) return 0f;
-            for (int i = 0; i < n; i++) MedianScratch[i] = NormalStepAt(i);
-            for (int i = 1; i < n; i++)
-            {
-                float value = MedianScratch[i];
-                int j = i - 1;
-                while (j >= 0 && MedianScratch[j] > value) { MedianScratch[j + 1] = MedianScratch[j]; j--; }
-                MedianScratch[j + 1] = value;
-            }
-            return MedianScratch[n - 1];
         }
     }
 }

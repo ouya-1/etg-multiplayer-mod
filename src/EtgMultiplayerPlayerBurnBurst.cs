@@ -8,7 +8,7 @@
 // 重放——原生改了形状就该在这里看得见，而不是让客机继续播一份猜出来的东西。
 //
 // 客机侧**只调** `DoRadialParticleBurst`，不碰 ApplyDamage/IncreaseFire，也不改免疫/翻滚/falling 分支。
-// 每个接收端使用(ownerSlot,binding,eventId)高水位只消费一次；待发记录保留到每个目标传输接受或连接退休。
+// 每个接收端按(ownerSlot,binding)记录最近 64 个序号；待发记录保留到每个目标传输接受或连接退休。
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -56,8 +56,7 @@ namespace EtgMultiplayer
 
         private readonly Queue<PlayerBurnBurstPending> playerBurnBurstQueue
             = new Queue<PlayerBurnBurstPending>();
-        private readonly Dictionary<int, KeyValuePair<uint, uint>> playerBurnBurstSeen
-            = new Dictionary<int, KeyValuePair<uint, uint>>();
+        private readonly Dictionary<int, PlayerVfxWindow> playerBurnBurstSeen = new Dictionary<int, PlayerVfxWindow>();
         private readonly HashSet<PeerHandle> playerBurnBurstBlockedTargets = new HashSet<PeerHandle>();
         private float playerBurnBurstWakeAt;
         private uint playerBurnBurstNextEventId;
@@ -321,7 +320,8 @@ namespace EtgMultiplayer
                 return;
             }
             Peer player;
-            if (!remotePlayers.TryGetValue(ownerSlot, out player) || player.originBinding != currentEnvelopeBinding)
+            if (currentEnvelopeBinding == 0 || !remotePlayers.TryGetValue(ownerSlot, out player)
+                || player.originBinding != currentEnvelopeBinding)
             {
                 playerBurnBurstRejected++;
                 return;
@@ -340,12 +340,46 @@ namespace EtgMultiplayer
                 playerBurnBurstRejected++;
                 return;
             }
-            if (ownerSlot != connection.assignedSlot || currentEnvelopeBinding != connection.originBinding)
+            if (ownerSlot != connection.assignedSlot || currentEnvelopeBinding == 0
+                || currentEnvelopeBinding != connection.originBinding)
             {
                 playerBurnBurstRejected++;
                 return;
             }
             PlayerBurnBurstReplay(records, ownerSlot, currentEnvelopeBinding);
+        }
+
+        // BurnBurst 和 ItemPoof 各持一张表。位 0 是最新事件；UDP 乱序时只补未见过的位。
+        private struct PlayerVfxWindow
+        {
+            internal uint Binding, Latest;
+            internal ulong Seen;
+        }
+
+        private static bool AcceptPlayerVfxEvent(Dictionary<int, PlayerVfxWindow> windows,
+            byte slot, uint binding, uint sequence)
+        {
+            PlayerVfxWindow window;
+            if (!windows.TryGetValue(slot, out window) || window.Binding != binding)
+                window = new PlayerVfxWindow { Binding = binding, Latest = sequence, Seen = 1UL };
+            else
+            {
+                int delta = unchecked((int)(sequence - window.Latest));
+                if (delta > 0)
+                {
+                    window.Seen = delta >= 64 ? 1UL : (window.Seen << delta) | 1UL;
+                    window.Latest = sequence;
+                }
+                else
+                {
+                    if (delta <= -64) return false;
+                    ulong bit = 1UL << -delta;
+                    if ((window.Seen & bit) != 0) return false;
+                    window.Seen |= bit;
+                }
+            }
+            windows[slot] = window;
+            return true;
         }
 
         private void PlayerBurnBurstReplay(PlayerBurnBurstWire.Record[] records, byte ownerSlot, uint binding)
@@ -355,14 +389,11 @@ namespace EtgMultiplayer
             {
                 PlayerBurnBurstWire.Record record = records[index];
                 playerBurnBurstReceived++;
-                KeyValuePair<uint, uint> seen;
-                if (playerBurnBurstSeen.TryGetValue(ownerSlot, out seen) && seen.Key == binding
-                    && unchecked((int)(record.eventId - seen.Value)) <= 0)
+                if (!AcceptPlayerVfxEvent(playerBurnBurstSeen, ownerSlot, binding, record.eventId))
                 {
                     playerBurnBurstDuplicate++;
                     continue;
                 }
-                playerBurnBurstSeen[ownerSlot] = new KeyValuePair<uint, uint>(binding, record.eventId);
                 if (hosting && !IsClient) EnqueuePlayerBurnBurst(ownerSlot, binding, record);
                 try
                 {
@@ -377,9 +408,10 @@ namespace EtgMultiplayer
                     }
                     finally { playerBurnBurstReplayDepth--; }
                     playerBurnBurstReplayed++;
-                    PlayerBurnBurstLog("replay id=" + record.eventId
-                        + " min=" + record.minX.ToString("0.000") + "," + record.minY.ToString("0.000")
-                        + " max=" + record.maxX.ToString("0.000") + "," + record.maxY.ToString("0.000"));
+                    if (playerBurnBurstLogLines < PlayerBurnBurstLogLimit)
+                        PlayerBurnBurstLog("replay id=" + record.eventId
+                            + " min=" + record.minX.ToString("0.000") + "," + record.minY.ToString("0.000")
+                            + " max=" + record.maxX.ToString("0.000") + "," + record.maxY.ToString("0.000"));
                 }
                 catch (Exception e)
                 {

@@ -32,16 +32,61 @@ namespace EtgMultiplayer
         static void ResetTeammateShot(PlayerShot shot, PlayerShotOwnerLease lease, int calibration, bool local)
         { shot.productionLease = 0; shot.frame.flags = 0; shot.ownerLease = null; }
 
+#if QUEUED_ENDS
+        // Mirror the tick boundary: prune old end receipts and transfer due IDs
+        // before calling the real flush with the leases still carrying poses.
+        readonly PlayerShotProductionContext playerShotProductionContext = new PlayerShotProductionContext();
+        readonly Dictionary<PeerHandle, Peer> pendingTransportRecovery = new Dictionary<PeerHandle, Peer>();
+        readonly PlayerShotProductionTarget relayOrigin = new PlayerShotProductionTarget(
+            new PlayerShotRoute(new Peer { assignedSlot = 1 }, null));
+        bool PlayerShotProductionContextCurrent(PlayerShotProductionContext context) { return context == playerShotProductionContext; }
+        bool PlayerShotOwnerCurrent(PlayerShotOwnerLease lease) { return lease == relay; }
+        void RemovePlayerShotProduction(PlayerShotProductionEntry.EntryTicket ticket)
+        {
+            Check(ticket.Matches(this), "retiring a stale pose lease");
+            playerShotProduction.Remove(ticket.key);
+            productionPool.Detach(ticket.entry);
+        }
+        float[,] endDeadlines;
+#endif
         void Flush()
         {
             try
             {
+#if QUEUED_ENDS
+                playerShotProductionActive = true;
+                foreach (var queue in playerShotEndQueues)
+                    if (queue != null && queue.destination != null) PrunePlayerShotEnds(queue, Time.unscaledTime);
+#endif
                 foreach (var entry in window)
                 {
                     if (entry.life != PlayerShotProductionEntry.ProductionLife.Live) continue;
                     entry.pins++;
+#if QUEUED_ENDS
+                    var ticket = entry.Ticket;
+                    if (!UpdatePlayerShotDeliveries(ticket, Time.unscaledTime))
+                    {
+                        productionPool.Unpin(ticket);
+                        continue;
+                    }
+#endif
                     tickets.Add(entry.Ticket);
                 }
+#if QUEUED_ENDS
+                // MixedWindows seeds the initial end timer on the independent queue now.
+                if (endDeadlines != null)
+                {
+                    foreach (var queue in playerShotEndQueues)
+                        if (queue != null)
+                            for (int i = 0; i < queue.rows.Count; i++)
+                            {
+                                var row = queue.rows[i];
+                                row.nextAttemptAt = endDeadlines[row.id, queue.destination.slot];
+                                queue.rows[i] = row;
+                            }
+                    endDeadlines = null;
+                }
+#endif
                 FlushPlayerShotProduction(tickets);
                 if (callbackFailure != null) throw callbackFailure;
             }
@@ -54,6 +99,9 @@ namespace EtgMultiplayer
                 Array.Clear(playerShotPreviousBatchEntries, 0, playerShotPreviousBatchEntries.Length);
                 foreach (var ticket in tickets) productionPool.Unpin(ticket);
                 tickets.Clear();
+#if QUEUED_ENDS
+                playerShotProductionActive = false;
+#endif
             }
         }
 #else
@@ -157,7 +205,11 @@ namespace EtgMultiplayer
 #endif
           return packet; }
         byte[] BuildPlayerShotEndsPacket(List<uint> ids, PlayerShotOwnerLease lease, byte[] packet)
-        { packet[4] = MsgPlayerShotEnds; packet[6] = (byte)ids.Count; return packet; }
+        {
+            packet[4] = MsgPlayerShotEnds; packet[6] = (byte)ids.Count;
+            for (int i = 0; i < ids.Count; i++) ProjectileWire.WriteUInt32(packet, PlayerShotHeaderSize + 4 * i, ids[i]);
+            return packet;
+        }
         int modelCredits, modelPackets;
         bool extraCase;
         byte[] encodedPacket;
@@ -188,7 +240,12 @@ namespace EtgMultiplayer
             }
             if (!trace) return SendResult.Sent;
             string order = handle.slot + (packet[4] == MsgPlayerShotEnds ? ":end" : ":frame");
-            foreach (var entry in playerShotBatchScratch) order += ":" + entry.id;
+#if QUEUED_ENDS
+            if (packet[4] == MsgPlayerShotEnds)
+                foreach (var id in playerShotEndScratch) order += ":" + id;
+            else
+#endif
+                foreach (var entry in playerShotBatchScratch) order += ":" + entry.id;
             attempts.Add(order);
             SendResult result = Dispatch();
             Console.WriteLine("TRACE " + attemptCount + " " + result + " " + order);
@@ -217,6 +274,11 @@ namespace EtgMultiplayer
             if (relayed)
             {
                 entry.relaySequence = sample;
+#if QUEUED_ENDS
+                entry.origin = relayOrigin;
+                entry.endSequence = 42;
+                entry.endSampleMillis = 100;
+#endif
                 ProjectileWire.WriteUInt32(entry.record, 0, id);
             }
             for (int index = 0; index < recipients; index++)
@@ -260,12 +322,31 @@ namespace EtgMultiplayer
             terminal.Add(2);
             terminal.send = attempt => attempt == 1 ? SendResult.WouldBlock : SendResult.Sent;
             terminal.Flush();
+#if QUEUED_ENDS
+            // A successful terminal birth is transferred to its own end queue
+            // at the next scan, never before that recipient's successful send.
+            Check(string.Join(",", terminal.attempts) == "1:frame:1,2:frame:1,1:frame:2"
+                && !TargetAt(pending, 0).birthSent && TargetAt(pending, 1).birthSent
+                && terminal.playerShotEndQueues[1] == null && terminal.playerShotEndQueues[2] == null,
+                "blocked recipient never credited");
+            Time.unscaledTime += .06f;
+            terminal.Flush();
+            Check(terminal.attempts[3] == "2:end:1" && terminal.attempts[4] == "1:frame:1"
+                && terminal.playerShotEndQueues[2].rows[0].sent && terminal.playerShotEndQueues[1] == null
+                && TargetAt(pending, 0).birthSent, "only the delivered birth unlocks an end before the retry");
+            Time.unscaledTime += .06f;
+            terminal.Flush();
+            Check(terminal.attempts[5] == "1:end:1" && terminal.attempts[6] == "2:end:1"
+                && terminal.playerShotEndQueues[1].rows[0].sent && terminal.playerShotProduction.Count == 1,
+                "unblocked birth releases its own lease and end");
+#else
             Check(string.Join(",", terminal.attempts) == "1:frame:1,2:frame:1,2:end:1,1:frame:2", "birth unlocks end per recipient in same flush");
             Check(!TargetAt(pending, 0).birthSent && !TargetAt(pending, 0).endSent && TargetAt(pending, 1).endSent,
                 "blocked recipient never credited");
             Time.unscaledTime += .06f;
             terminal.Flush();
             Check(TargetAt(pending, 0).endSent && terminal.attempts[4] == "2:end:1", "end retry precedes unblocked birth");
+#endif
             Time.unscaledTime = 10f;
             var model = new EtgMultiplayerPlugin { trace = true };
             var correction = model.Add(3, false, 1, 3);
@@ -286,10 +367,19 @@ namespace EtgMultiplayer
             replay.observedAt = 9.25f;
             replay.record[9] = PlayerShotTerminalReplay;
             var oldEnd = expired.Add(2);
+#if QUEUED_ENDS
+            oldEnd.ended = true;
+            Check(!expired.UpdatePlayerShotDeliveries(oldEnd.Ticket, Time.unscaledTime), "standalone end releases pose");
+            var delivered = expired.playerShotEndQueues[1].rows[0];
+            delivered.sent = true;
+            delivered.firstSentAt = 9f;
+            expired.playerShotEndQueues[1].rows[0] = delivered;
+#else
             var delivered = TargetAt(oldEnd, 0);
             oldEnd.ended = delivered.endSent = true;
             delivered.firstEndAt = 9f;
             Store(oldEnd, 0, delivered);
+#endif
             expired.Flush();
             Check(string.Join(",", expired.attempts) == "1:end:1", "terminal lifetime and repeat deadline");
             var recovering = new EtgMultiplayerPlugin { trace = true };
@@ -341,7 +431,11 @@ namespace EtgMultiplayer
                     && EnvelopeCodec.lastLength == PlayerShotHeaderSize + count * 4, "outbound end count/length " + count);
                 for (int i = 0; i < count; i++)
                     Check(BitConverter.ToUInt32(host.encodedPacket, PlayerShotHeaderSize + i * 4) == (uint)i + 1
+#if QUEUED_ENDS
+                        && host.playerShotEndQueues[2].rows[i].sent, "outbound end ID or credit");
+#else
                         && TargetAt(host.window[i], 0).endSent, "outbound end ID or credit");
+#endif
             }
             Console.WriteLine("END_COUNTS 127 128 240");
         }
@@ -353,12 +447,25 @@ namespace EtgMultiplayer
             var allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>), typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread"));
             for (int round = 0; round < 3; round++)
             {
+#if QUEUED_ENDS
+                if (ending && round != 0)
+                {
+                    Check(host.playerShotProduction.Count == 0, "queued ends retained pose leases");
+                    host.window.Clear();
+                    foreach (var queue in host.playerShotEndQueues) if (queue != null) queue.Clear();
+                    for (uint id = 1; id <= PlayerShotProductionScanBudget; id++) host.Add(id, false, 1, 3).ended = true;
+                }
+#endif
                 foreach (var entry in host.window)
                     for (int i = 0; i < TargetCount(entry); i++)
                     {
                         var target = TargetAt(entry, i);
-                        target.birthSent = target.endSent = false;
-                        target.nextFrameAt = target.nextEndAt = 1f;
+                        target.birthSent = false;
+                        target.nextFrameAt = 1f;
+#if !QUEUED_ENDS
+                        target.endSent = false;
+                        target.nextEndAt = 1f;
+#endif
                         Store(entry, i, target);
                     }
                 host.entryChecks = host.identityChecks = host.attemptCount = 0;
@@ -381,6 +488,9 @@ namespace EtgMultiplayer
                 Time.unscaledTime = 10f;
                 var host = new EtgMultiplayerPlugin { trace = true };
                 int count = random.Next(1, 120);
+#if QUEUED_ENDS
+                host.endDeadlines = new float[count + 1, MaxPeers + 1];
+#endif
                 for (uint id = 1; id <= count; id++)
                 {
                     bool relayed = random.Next(2) == 0;
@@ -394,7 +504,11 @@ namespace EtgMultiplayer
                     {
                         var target = TargetAt(entry, i);
                         target.nextFrameAt = random.Next(8, 12);
+#if QUEUED_ENDS
+                        host.endDeadlines[id, target.slot] = random.Next(8, 12);
+#else
                         target.nextEndAt = random.Next(8, 12);
+#endif
                         target.birthSent = random.Next(2) == 0;
                         target.sentVersion = (uint)random.Next(1, 3);
                         target.retired = random.Next(9) == 0;
@@ -420,12 +534,26 @@ namespace EtgMultiplayer
             bool threw = false, reset = false;
             host.send = delegate(int attempt) {
                 if (host.encodedCount == 0 || host.encodedCount > (host.encodedEnd ? 240 : 20)
-                    || host.encodedCount != host.playerShotBatchScratch.Count || host.tickets.Count > 256) invalid++;
-                foreach (var e in host.playerShotBatchScratch)
+                    || host.tickets.Count > 256) invalid++;
+#if QUEUED_ENDS
+                if (host.encodedEnd)
                 {
-                    if (e.pins != 1 || e.owner.floor != wave / 10 || !e.Ticket.Matches(host)
-                        || e.slot == host.encodedSlot || host.peers[host.encodedSlot - 1].transportRecoveryPending) invalid++;
-                    if (e.local == null && !host.encodedEnd && host.encodedX != (tick == 0 ? 2f : 9f)) invalid++;
+                    if (host.encodedCount != host.playerShotEndScratch.Count
+                        || host.peers[host.encodedSlot - 1].transportRecoveryPending) invalid++;
+                    for (int i = 0; i < host.encodedCount; i++)
+                        if (BitConverter.ToUInt32(host.encodedPacket, PlayerShotHeaderSize + 4 * i)
+                            != host.playerShotEndScratch[i]) invalid++;
+                }
+                else
+#endif
+                {
+                    if (host.encodedCount != host.playerShotBatchScratch.Count) invalid++;
+                    foreach (var e in host.playerShotBatchScratch)
+                    {
+                        if (e.pins != 1 || e.owner.floor != wave / 10 || !e.Ticket.Matches(host)
+                            || e.slot == host.encodedSlot || host.peers[host.encodedSlot - 1].transportRecoveryPending) invalid++;
+                        if (e.local == null && !host.encodedEnd && host.encodedX != (tick == 0 ? 2f : 9f)) invalid++;
+                    }
                 }
                 if (tick == 0 && !threw && wave % 5 == 0)
                 {
@@ -438,11 +566,18 @@ namespace EtgMultiplayer
                     reset = true;
                     foreach (var entry in host.window)
                     {
+                        cancelled++;
+                        if (entry.life != PlayerShotProductionEntry.ProductionLife.Live) continue;
                         host.playerShotProduction.Remove(entry.key);
                         host.productionPool.Detach(entry);
-                        cancelled++;
                     }
+#if QUEUED_ENDS
+                    // Fifty relays are already in the end queues. Only local replays are pinned.
+                    foreach (var queue in host.playerShotEndQueues) if (queue != null) queue.Clear();
+                    if (host.productionPool.detachedEntries != 50 || host.productionPool.detachedLocals != 50) invalid++;
+#else
                     if (host.productionPool.detachedEntries != 100 || host.productionPool.detachedLocals != 50) invalid++;
+#endif
                 }
                 if (host.encodedSlot == 3 && (host.encodedEnd ? tick < 30 : tick < 2)) return SendResult.WouldBlock;
                 return SendResult.Sent;
@@ -468,6 +603,10 @@ namespace EtgMultiplayer
                 admitted += host.window.Count;
                 Check(!prior.Matches(host) && host.window.Count == 100, "prior lease survived slot reuse");
                 prior = host.window[0].Ticket;
+#if QUEUED_ENDS
+                var credits = new float[4, 101];
+                var seen = new int[4, 101];
+#endif
                 for (tick = 0; tick < 52 && !reset; tick++)
                 {
                     Time.unscaledTime += .051f;
@@ -490,10 +629,40 @@ namespace EtgMultiplayer
                     Check(host.playerShotProductionSendFailures - failuresBefore == injected - injectedBefore,
                         "unexpected scheduler send failure");
                     var pool = host.productionPool;
-                    if (host.attemptCount > 12 || pool.productionReserved != 0 || pool.detachedEntries != 0
-                        || pool.freeProduction.Count != 4096 - (reset ? 0 : 100)
+                    if (host.attemptCount > 12 || pool.productionReserved != 0 || pool.detachedEntries != 0) invalid++;
+#if QUEUED_ENDS
+                    int localCount = reset || tick >= 9 ? 0 : 50;
+                    int relayCount = reset || tick >= 5 ? 0 : 50;
+                    if (pool.freeProduction.Count != 4096 - localCount - relayCount
+                        || pool.freeLocalShots.Count != 1024 - localCount) invalid++;
+                    if (reset) break;
+                    // Queues discard successful IDs after one second. Observe every receipt
+                    // before pruning, including first-send time, duplicates, and missing IDs.
+                    for (int slot = 1; slot <= 3; slot++)
+                    {
+                        var queue = host.playerShotEndQueues[slot];
+                        if (queue != null)
+                            foreach (var row in queue.rows)
+                            {
+                                if (row.id == 0 || row.id > 100 || row.owner.floor != wave / 10 || row.owner.slot == slot
+                                    || seen[slot, row.id] == tick + 1 || (slot == 3 && tick < 30 && row.sent)) invalid++;
+                                seen[slot, row.id] = tick + 1;
+                                if (row.sent && credits[slot, row.id] == 0) credits[slot, row.id] = Time.unscaledTime;
+                                if (row.firstSentAt != credits[slot, row.id] || row.sent != (row.firstSentAt != 0)) invalid++;
+                            }
+                        for (int id = 1; id <= 100; id++)
+                        {
+                            bool due = id <= 50 ? tick >= 9 : slot != 1 && tick >= 5;
+                            float first = credits[slot, id];
+                            bool complete = first > 0 && Time.unscaledTime - first >= 1f;
+                            if ((seen[slot, id] == tick + 1) != (due && !complete) || (tick == 51 && due && !complete)) invalid++;
+                        }
+                    }
+#else
+                    if (pool.freeProduction.Count != 4096 - (reset ? 0 : 100)
                         || pool.freeLocalShots.Count != 1024 - (reset ? 0 : 50)) invalid++;
                     if (reset) break;
+#endif
                     foreach (var entry in host.window)
                     {
                         if (entry.pins != 0) invalid++;
@@ -501,18 +670,22 @@ namespace EtgMultiplayer
                         {
                             var d = entry.GetTarget(i);
                             if (d.slot == 3 && tick < 2 && d.birthSent) invalid++;
-                            if (d.slot == 3 && tick < 30 && (d.endSent || d.firstEndAt != 0)) invalid++;
                             if (tick == 4 && (!d.birthSent || d.sentVersion != entry.version)) invalid++;
+#if !QUEUED_ENDS
+                            if (d.slot == 3 && tick < 30 && (d.endSent || d.firstEndAt != 0)) invalid++;
                             if (tick == 51 && (!d.endSent || Time.unscaledTime - d.firstEndAt < 1f)) invalid++;
+#endif
                         }
                     }
                 }
+#if !QUEUED_ENDS
                 if (!reset)
                     foreach (var entry in host.window)
                     {
                         host.playerShotProduction.Remove(entry.key);
                         host.productionPool.Detach(entry);
                     }
+#endif
                 host.window.Clear();
                 Check(host.productionPool.freeProduction.Count == 4096 && host.productionPool.freeLocalShots.Count == 1024
                     && host.playerShotProduction.Count == 0 && host.tickets.Count == 0 && host.playerShotBatchScratch.Count == 0,
@@ -608,8 +781,16 @@ namespace EtgMultiplayer
             host.Flush();
             Check(!relay.GetTarget(0).birthSent, "newer relay payload not credited");
             relay.ended = true;
+#if QUEUED_ENDS
+            // The queued end outlives the pose. Invalidate the source route during send.
+            host.send = delegate(int attempt) { host.relayOrigin.peer.connectionGeneration++; return SendResult.Sent; };
+            host.Flush();
+            var stale = host.playerShotEndQueues[1].rows[0];
+            Check(!stale.sent && stale.firstSentAt == 0 && host.playerShotProduction.Count == 0, "stale end not credited");
+#else
             host.Flush();
             Check(!relay.GetTarget(0).endSent && relay.GetTarget(0).firstEndAt == 0, "stale end not credited");
+#endif
 
             host = new EtgMultiplayerPlugin { extraCase = true };
             var terminal = host.Add(7, false, 1, 2);
@@ -670,7 +851,13 @@ namespace EtgMultiplayer
         }
 #endif
 
-        static void Main()
+        static int Main()
+        {
+            try { Run(); return 0; }
+            catch (Exception error) { Console.Error.WriteLine("SHOT_FLUSH checks={0} FAIL: {1}", checks, error); return 1; }
+        }
+
+        static void Run()
         {
             Ordering();
             OutboundEndCounts();

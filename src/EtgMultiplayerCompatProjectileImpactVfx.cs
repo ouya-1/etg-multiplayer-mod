@@ -75,6 +75,30 @@ namespace EtgMultiplayer
         internal const byte ValidFlagsMask = 0x0F;
         internal const byte TerminalMaskBit = 0x80;
 
+        // Independent impact and attached events may arrive out of order. Bit 0 is the
+        // newest sequence; each channel owns a separate window for every sender.
+        internal struct EventWindow
+        {
+            private uint latest;
+            private ulong seen;
+
+            internal bool TryMark(uint sequence)
+            {
+                int advance = seen == 0 ? 64 : unchecked((int)(sequence - latest));
+                if (advance > 0)
+                {
+                    seen = advance >= 64 ? 1UL : (seen << advance) | 1UL;
+                    latest = sequence;
+                    return true;
+                }
+                if (advance <= -64) return false;
+                ulong bit = 1UL << -advance;
+                if ((seen & bit) != 0) return false;
+                seen |= bit;
+                return true;
+            }
+        }
+
         // Strictly deduplicates per projectile instance / stable event key:
         // - The same event kind can fire at most once per projectile.
         // - Once any death event (DieInAir / DieInAirEarly / ProjectileDeath) or a terminal
@@ -257,11 +281,13 @@ namespace EtgMultiplayer
         {
             internal uint EventKey;
             internal byte EmittedMask;
+            internal int RingSlot;
         }
 
         private readonly Dictionary<int, TrackedEntry> tracked =
             new Dictionary<int, TrackedEntry>(MaxTrackedProjectiles);
-        private readonly int[] ringKeys = new int[MaxTrackedProjectiles];
+        // A hole must be distinct from every possible instance id, including zero.
+        private readonly int?[] ringKeys = new int?[MaxTrackedProjectiles];
         private int ringCursor;
         private uint nextEventKey;
         private uint nextSequence;
@@ -279,11 +305,10 @@ namespace EtgMultiplayer
             bool exists = tracked.TryGetValue(projectileInstanceId, out entry);
             if (!exists)
             {
-                if (tracked.Count >= MaxTrackedProjectiles)
-                {
-                    int oldest = ringKeys[ringCursor];
-                    tracked.Remove(oldest);
-                }
+                // A forget elsewhere can leave a hole without freeing this slot.
+                int? oldest = ringKeys[ringCursor];
+                if (oldest.HasValue) tracked.Remove(oldest.Value);
+                entry.RingSlot = ringCursor;
                 if (++nextEventKey == 0u) nextEventKey = 1u;
                 entry.EventKey = nextEventKey;
                 entry.EmittedMask = 0;
@@ -312,12 +337,16 @@ namespace EtgMultiplayer
 
         internal void ForgetProjectile(int projectileInstanceId)
         {
+            TrackedEntry entry;
+            if (!tracked.TryGetValue(projectileInstanceId, out entry)) return;
+            ringKeys[entry.RingSlot] = null;
             tracked.Remove(projectileInstanceId);
         }
 
         internal void Clear()
         {
             tracked.Clear();
+            Array.Clear(ringKeys, 0, ringKeys.Length);
             ringCursor = 0;
         }
     }
@@ -329,8 +358,7 @@ namespace EtgMultiplayer
         private struct SlotSequenceState
         {
             internal uint OriginBinding;
-            internal uint LastSequence;
-            internal bool HasBinding;
+            internal CompatProjectileImpactVfxRules.EventWindow Window;
         }
 
         private readonly SlotSequenceState[] slotStates =
@@ -352,12 +380,10 @@ namespace EtgMultiplayer
             if (ev.Slot == localSlot || ev.Slot > CompatProjectileImpactVfxWire.MaxSlot) return false;
             if (!CompatProjectileImpactVfxWire.IsEventValid(ref ev)) return false;
 
+            if (slotStates[ev.Slot].OriginBinding != originBinding) ClearSlot(ev.Slot);
             SlotSequenceState slotState = slotStates[ev.Slot];
-            if (slotState.HasBinding && slotState.OriginBinding == originBinding
-                && unchecked((int)(ev.Sequence - slotState.LastSequence)) <= 0)
-            {
-                return false;
-            }
+            // Publish the updated window only after the projectile's own rules accept.
+            if (!slotState.Window.TryMark(ev.Sequence)) return false;
 
             ulong key = MakeKey(ev.Slot, ev.ProjectileEventKey);
             byte mask;
@@ -369,19 +395,15 @@ namespace EtgMultiplayer
 
             if (!exists)
             {
-                if (seenMasks.Count >= MaxTrackedEvents)
-                {
-                    ulong oldest = ringKeys[ringCursor];
-                    seenMasks.Remove(oldest);
-                }
+                // ClearSlot may have freed a different slot. Event keys are nonzero.
+                ulong oldest = ringKeys[ringCursor];
+                if (oldest != 0UL) seenMasks.Remove(oldest);
                 ringKeys[ringCursor] = key;
                 ringCursor = (ringCursor + 1) % MaxTrackedEvents;
             }
             seenMasks[key] = mask;
 
-            slotState.HasBinding = true;
             slotState.OriginBinding = originBinding;
-            slotState.LastSequence = ev.Sequence;
             slotStates[ev.Slot] = slotState;
             return true;
         }

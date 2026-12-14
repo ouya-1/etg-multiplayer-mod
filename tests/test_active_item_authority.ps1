@@ -2,6 +2,7 @@
     [switch]$ExpectRed,
     [switch]$ExpectRetirementRed,
     [switch]$NoMutation,
+    [switch]$SyncStress,
     [switch]$SafetyPath,
     # Control-only overrides, used by the -SafetyPath refusal control to force a taken result path in a
     # child run; they are recorded in the result and never used by a normal run.
@@ -632,8 +633,15 @@ try {
 
         # ---- extract the real product members -------------------------------------------------
         $members = Join-Path $buildRoot 'active-item.ProductMembers.cs'
-        $extract = & $extractor -Source $sourceRoot -Out $members -Usings @('System.Collections') -Members @{
+        $stressMembers = @()
+        if ($SyncStress) {
+            $stressMembers = @('ActiveItemUsePrefix', 'ActiveItemHealPrefix', 'HostHealHasRoom',
+                'activeItemBlockedLogAt', 'IsAnyManagedActiveItem', 'CollectCorpseBlastTargets', 'corpseBlastScratch')
+        }
+        $extract = & $extractor -Source $sourceRoot -Out $members -Usings @('System.Collections', 'System.Runtime.InteropServices') -Members @{
             'EtgMultiplayerActiveEffects.cs' = @(
+                'ActiveEffectWord', 'ActiveItemRetryQuota', 'ActiveItemResendQuota', 'activeItemRetryCursor',
+                'activeItemResendsLeft', 'activeItemResendScratch', 'activeItemReservedHeal', 'PruneActiveItemAnswerOrder',
                 'MsgActiveItemUse', 'MsgActiveItemUsed', 'ActiveItemUseDatagramSize', 'ActiveItemProfileOffset',
                 'ActiveItemRequestFlagsOffset', 'ActiveProfileStrike', 'ActiveProfileHeal',
                 'ActiveProfileEscape', 'ActiveProfileSummon', 'ActiveProfileRoomObject',
@@ -656,9 +664,9 @@ try {
                 'activeItemEscapeAccepted', 'activeItemEscapeAuthorityRoom', 'activeItemEscapeDestination',
                 'activeItemWatermarks', 'activeItemNextAllowed',
                 '?activeItemRetiredBits', '?MarkActiveItemRetired',
-                'ClearActiveItemState', '?lifeOrbAckRing', '?lifeOrbAckCursor', 'activeItemShieldRemovals',
+                'ClearActiveItemState', 'activeItemLocalCheeses', '?lifeOrbAckRing', '?lifeOrbAckCursor', 'activeItemShieldRemovals',
                 'damageCreditGeneration', 'damageCreditLedgerTotal', 'damageCreditLedgerEvents',
-                'damageCreditSentTotal', 'damageCreditNextSendAt', 'damageCreditSequence',
+                'damageCreditSentTotal', 'damageCreditDirtySlots', 'damageCreditNextSendAt', 'damageCreditSequence',
                 'activeItemDamageCreditEvents', 'activeItemDamageCreditAmount',
                 'activeItemDamageCreditAppliedTotal', 'damageCreditSkipLogAt', 'damageCreditSkipLogSuppressed',
                 'activeItemSummonLive',
@@ -725,7 +733,7 @@ try {
                 'activeItemSummonLifetime', 'summonedEntities',
                 # C14: one place reports a spent activation that applied nothing, and the authority's own
                 # execution entry point tells the caller whether any effect ran at all (`out bool applied`).
-                'ReportActiveItemUnknown')
+                'ReportActiveItemUnknown') + $stressMembers
             'EtgMultiplayerActiveShield.cs' = @('ActiveItemRequestFlagsShieldEnded', 'ActiveItemShieldWindow',
                 'activeItemLocalShields', 'ApplyActiveItemShieldWindow', 'HandleActiveItemShieldEndRequest',
                 'HandleActiveItemShieldEndResult')
@@ -735,7 +743,7 @@ try {
                 'TeleporterFlash', 'TeleporterDestinationMask', 'TeleporterHalfCooldown', 'pendingTeleporterResult',
                 'TeleporterUse', 'teleporterUses', 'teleporterApplyingUse', 'teleporterFlashApplied', 'PickTeleporterDestination',
                 'TeleporterMovementStarted', 'TeleporterMovementApplied', 'ConfirmTeleporterMovement')
-            'EtgMultiplayerMod.cs' = @('Magic')
+            'EtgMultiplayerMod.cs' = @('Magic', 'MaxPeers', 'verboseLogs')
             'EtgMultiplayerCombat.cs' = @('IsFinite')
             'EtgMultiplayerRadialSlowComposition.cs' = @('ComposeRadialSlow')
         }
@@ -792,7 +800,7 @@ try {
             # C10: the answer is the outcome the authority actually recorded - its own applied point,
             # replayed byte for byte - and a watermark never stands in for an outcome that was not
             # recorded.  A failed execution is recorded as unknown and is never announced as executed.
-            answerReplaysTheRecordedBytes = [bool]($memberText -match 'SendActiveItemAnswerToConsumers\(recorded, ordinal\);')
+            answerReplaysTheRecordedBytes = [bool]($memberText -match 'SendActiveItemAnswerToConsumers\(recorded, ordinal, true, true\);')
             answerCarriesTheAppliedPoint = [bool]($memberText -match 'applied, ActiveItemResultExecuted, ActiveItemReasonNone\);')
             retirementPolicy = if ($windowRetirement) { 'retired-bits-64' } elseif ($legacyRetirement) { 'legacy-highest-only' } else { 'unrecognized' }
             unrecordedOrdinalIsNeverAnswered = [bool](($legacyRetirement -or $windowRetirement) -and
@@ -846,12 +854,18 @@ try {
             lostReceiptIsRepeatedFromTheInitiatorsOwnBytes = [bool]($memberText -match 'activeItemAnswerReacks\+\+')
             unknownIsConfirmedTerminally = [bool]($memberText -match 'SendActiveItemReceipt\(pending, 2\);')
             # C12: the same per-frame tick drives the recovery (no pressure path required), a result is
-            # confirmed only after the apply section dealt with it, a deferral restarts the bounded retry
-            # instead of expiring, and only the three defined receipt kinds may release anything.
-            hostTickDrivesTheRecovery = [bool]($memberText -match 'ResendUnconfirmedActiveItemAnswers\(table, hostNow\);')
-            confirmationFollowsApplication = [bool]($memberText -match 'applied:' -and
-                $memberText -match 'if \(ackPending && ackFrom != null && HasManualPeer\)')
-            deferralRestartsTheBoundedRetry = [bool]($memberText -match 'pending\.deadline = Time\.unscaledTime \+ ActiveItemGiveUpSeconds;')
+            # confirmed only after the apply section dealt with it, deferral stays slow, and only
+            # the three defined receipt kinds may release anything.
+            hostTickDrivesTheRecovery = [bool]($memberText -match 'ResendUnconfirmedActiveItemAnswers\(Time\.unscaledTime\);')
+            # The applied branch defers a room escape until movement and otherwise confirms through
+            # the owner or consumer sender. Both senders now own the client/manual-peer gate.
+            confirmationFollowsApplication = [bool](
+                $memberText -match '(?m)^\s*applied:\s*(?://[^\r\n]*\s*)*if \(ackPending && ackFrom != null\)' -and
+                $memberText -match 'StartCoroutine\(ConfirmTeleporterMovement\(ackFrom, use\)\);\s*\}\s*return;\s*\}\s*if \(ackOwnerSlot == mySlot\) SendActiveItemReceipt\(ackFrom, 1\);\s*else SendActiveItemConsumerReceipt\(ackFrom, ackOwnerSlot, 1\);' -and
+                $memberText -match 'private void SendActiveItemReceipt\([^\r\n]+\)\s*\{\s*if \(!IsClient \|\| !HasManualPeer\) return;' -and
+                $memberText -match 'private void SendActiveItemConsumerReceipt\([^\r\n]+\)\s*\{\s*if \(!IsClient \|\| !HasManualPeer\) return;')
+            deferralKeepsSlowRetry = [bool]($memberText -match 'float slow = ActiveItemAnswerResendInterval \+' -and
+                $memberText -match 'pending\.retryInterval = Math\.Max\(pending\.retryInterval, slow\);')
             # C12-D: a deferral is backpressure, not an outcome - the request must outlive the ordinary
             # abandon window instead of expiring with the native consumption lost.
             deferralOutlivesTheAbandonWindow = [bool]($memberText -match 'if \(!pending\.deferred' -and
@@ -890,6 +904,44 @@ try {
             $anchorToken = $anchorMatches[0].Value
             $pins.revisionAnchorToken = $anchorToken
             $rewrittenFixtureText = $fixtureText.Replace($anchorToken, [string]$pins.protocolRevision)
+            # Keep the checked-in legacy fixture untouched. Update only its temporary C# copy:
+            # simulate the real recipient, drive scheduled recovery on tick, and check the
+            # new slow Deferred contract instead of requiring a return to 150 ms retries.
+            function Edit-Fixture([string]$before, [string]$after, [int]$count = 1) {
+                if ([regex]::Matches($rewrittenFixtureText, [regex]::Escape($before)).Count -ne $count) {
+                    throw "Unexpected fixture anchor: $before"
+                }
+                Set-Variable -Scope 1 -Name rewrittenFixtureText -Value $rewrittenFixtureText.Replace($before, $after)
+            }
+            Edit-Fixture 'public enum EscapeSealedRoomStyle' 'public bool IsGhost; public enum EscapeSealedRoomStyle'
+            Edit-Fixture 'SendActiveItemUsed(slot, itemId, ordinal, profile,' `
+                'TestAddConsumerPeer(7, slot, "00000000-0000-0000-0000-000000000001"); SendActiveItemUsed(peers[new PeerHandle(7)], itemId, ordinal, profile,' 2
+            # Queue 71, drain the 64 eligible first sends and their retries in quota ticks.
+            # The ninth tick must not let #65 overtake the still-unanswered #1.
+            Edit-Fixture 'waiting.TestTickRequests(1f, 8.5f);' `
+                'for (int frame = 0; frame < 9; frame++) { int start = waiting.TestSentRequests; waiting.TestTickRequests(frame == 0 ? 1f : 0f, 8.5f); Check("ordinal-release-quota-" + frame, waiting.TestSentRequests - start <= 8); }'
+            Edit-Fixture 'waiting.TestTickRequests(0.16f, 8.66f);' `
+                'for (int frame = 0; frame < 9; frame++) { int start = waiting.TestSentRequests; waiting.TestTickRequests(frame == 0 ? .16f : 0f, 8.66f); Check("ordinal-retry-quota-" + frame, waiting.TestSentRequests - start <= 8); }'
+            Edit-Fixture 'Check("c10-pressure-re-sends-unconfirmed-results",' 'host.TestHostTick(); Check("c10-pressure-re-sends-unconfirmed-results",'
+            Edit-Fixture 'byte[] deferredAnswer = null;' 'host.TestHostTick(); byte[] deferredAnswer = null;'
+            Edit-Fixture 'reSentAnswer != null && host.TestResends == 32' 'reSentAnswer != null && host.TestResends == 8 && host.TestBroadcastAnswers == broadcastsBefore + 9'
+            Edit-Fixture 'Check("c11-the-deferral-re-sends-the-unconfirmed-results",' 'host.TestHostTick(); Check("c11-the-tick-re-sends-the-unconfirmed-results",'
+            Edit-Fixture 'for (int i = answersBefore + 32; i < host.TestBroadcastAnswers; i++)' `
+                'host.TestHostTick(); for (int i = answersBefore + 32; i < host.TestBroadcastAnswers; i++)'
+            Edit-Fixture 'HostDeferredRestoresFastRetriesAndARealOutcomeEndsThem' 'HostDeferredStaysSlowUntilARealOutcome' 2
+            Edit-Fixture 'client.TestTickRequests(0.14f, previous + 0.14f);' 'client.TestTickRequests(0.99f, previous + 0.99f);'
+            Edit-Fixture 'float due = previous + 0.16f;' 'float due = previous + 1.0625f;'
+            Edit-Fixture 'client.TestTickRequests(0.02f, due);' 'client.TestTickRequests(0.0725f, due);'
+            Edit-Fixture 'i911-host-deferred-fast-' 'i911-host-deferred-slow-' 2
+            Edit-Fixture 'i911-deferred fast=' 'i911-deferred slow=' 2
+            Edit-Fixture 'retry + "-waits-before-150ms"' 'retry + "-waits-before-1s"'
+            Edit-Fixture 'client.TestTickRequests(0.16f, 17.16f);' 'client.TestTickRequests(1.0625f, 18.0625f);'
+            if ($SyncStress) {
+                Edit-Fixture 'public bool consumable;' 'public bool consumable, IsCurrentlyActive, IsOnCooldown; public bool CanBeUsed(PlayerController user) { return true; }'
+                Edit-Fixture 'private readonly List<int> wouldBlockSlots' 'private readonly List<int> triedPeers = new List<int>(); private readonly List<int> wouldBlockSlots'
+                Edit-Fixture 'if (peers.TryGetValue(target, out peer) && peer != null' 'triedPeers.Add(target.id); if (peers.TryGetValue(target, out peer) && peer != null'
+                $rewrittenFixtureText += "`n" + (& (Join-Path $PSScriptRoot 'test_r2_active_items_sync_stress.ps1') -EmitFixture)
+            }
             $revisionFixture = Join-Path $buildRoot 'ActiveItemAuthorityTests.revision.cs'
             $utf8 = New-Object Text.UTF8Encoding($false)
             [IO.File]::WriteAllText($revisionFixture, $rewrittenFixtureText, $utf8)
@@ -945,7 +997,7 @@ try {
         if (-not $pins.unknownIsConfirmedTerminally) { $pinProblems += 'unknown-confirmed-terminally' }
         if (-not $pins.hostTickDrivesTheRecovery) { $pinProblems += 'host-tick-drives-recovery' }
         if (-not $pins.confirmationFollowsApplication) { $pinProblems += 'confirmation-after-application' }
-        if (-not $pins.deferralRestartsTheBoundedRetry) { $pinProblems += 'deferral-restarts-retry' }
+        if (-not $pins.deferralKeepsSlowRetry) { $pinProblems += 'deferral-keeps-slow-retry' }
         if (-not $pins.deferralOutlivesTheAbandonWindow) { $pinProblems += 'deferral-outlives-abandon-window' }
         if (-not $pins.onlyDefinedReceiptKindsRelease) { $pinProblems += 'defined-receipt-kinds' }
         if (-not $pins.sharedHalfIncludesTheStrikePresentation) { $pinProblems += 'shared-half-strike' }
@@ -973,6 +1025,7 @@ try {
                 foreach ($dependency in 'CompatWireMap','CompatCatalogHello','CompatPickups') { $arguments += Join-Path $sourceRoot "EtgMultiplayer$dependency.cs" }
             }
             $arguments += "-define:$defines"
+            if ($SyncStress) { $arguments += '-main:EtgMultiplayer.EtgMultiplayerPlugin' }
             $log = @(& $compiler @arguments 2>&1 | ForEach-Object { "$_" })
             $compileExit = $LASTEXITCODE
             Write-NewTextFile (Join-Path $out ($name + '.compile.log')) $log
@@ -1043,8 +1096,8 @@ try {
             }
             [ordered]@{
                 name = 'reverted-recorded-replay'
-                from = [regex]::Escape('SendActiveItemAnswerToConsumers(recorded, ordinal);')
-                to = 'SendActiveItemUsed(connection.assignedSlot, itemId, ordinal, profile, point, ActiveItemResultExecuted, ActiveItemReasonNone);'
+                from = [regex]::Escape('SendActiveItemAnswerToConsumers(recorded, ordinal, true, true);')
+                to = 'SendActiveItemUsed(connection, itemId, ordinal, profile, point, ActiveItemResultExecuted, ActiveItemReasonNone);'
                 targets = @('c10-replayed-answer-is-byte-identical',
                     'c10-client-destination-is-the-applied-point-not-the-request')
             }

@@ -236,7 +236,7 @@ public class EtgMultiplayerPlugin {
             "no dungeon","too far","bad request","bad sync","down","no peer","no sync","wrong floor"}) Host(s,EnvironmentAckUnknown);
         foreach(string s in new[]{"inactive","client","not hosting","other action"}) Host(s,0);
         foreach(string s in new[]{"host","offline","other item","no room","secondary","local","queue full"}) Client(s);
-        return "PASS #2364: "+cases+" cases; action=0xEF, Revision=255, CompatibilityRevision=402";
+        return "PASS #2364: "+cases+" cases; action=0xEF, Revision=255, CompatibilityRevision=403";
     }
 }
 '@

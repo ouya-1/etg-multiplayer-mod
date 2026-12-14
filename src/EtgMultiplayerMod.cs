@@ -147,7 +147,7 @@ namespace EtgMultiplayer
         // 0.392.13 = #2244（PR #2245 彻底关闭联机复活宝箱，队友倒地后统一由长按救援、击杀 Boss 复活与切层复活承担，不再把普通宝箱变成复活宝箱），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件与 test_version_badge 验证。
         // 0.392.14 = 三轮静态+实机对抗审查确认的 25 项深层缺陷修复（11 项 P1 + 14 项 P2：闪烁消弹/吊灯机关/主机幽灵态切层门控/未握手包静默丢弃/Steam 主机离房与重连守卫/拾取回退清理/复活协程恢复/钻头房断连释放/诅咒版本单调递增/英雄献祭暂停守卫/迷你锁与原版锁同步/老鼠光束多目标与怪物穿墙视线/盾徽传送幽灵拦截/影分身与幽灵清理/高频热路径零分配与缓存加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线套件与隔离实机 EtG.exe 12/12 PASS 验证。
         // 0.392.15 = #2246（PR #2247 恢复房主权威资源鼠偷取、资源鼠戒指团队每层 1 次换货与客机动画/纸条同步）+ #2248（PR #2249 客机同步累加被老鼠偷取次数以支持前 5 张老鼠纸条解锁）+ #2250（PR #2251 修复客机嘲讽纸条预制体提取导致纸条不落地），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线线协议与版本徽章单测、以及双端隔离实机验证（S1+S2+S3 100% PASS）。
-        public const string PluginVersion = "0.402.0";
+        public const string PluginVersion = "0.403.0";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -2305,6 +2305,7 @@ namespace EtgMultiplayer
             workGovernor.BeginFrame((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ResetEnvironmentScanBudget();
             ResetHostHitBudget();
+            activeItemResendsLeft.BeginFrame();
             ProfileMark("prelude");
             // #313：菜单/加载期的内容指纹预热（不占 TickSlot，不改 TickSections 的聚合口径）。
             // 指纹就绪后它每帧只读一个 bool；未就绪时按 ContentPrewarmRetrySeconds 节流重试。
@@ -2354,6 +2355,10 @@ namespace EtgMultiplayer
             reconnectWait.Tick(this);
             if (gunSoulReset != null && gunSoulReset.frame.phase < 3)
             {
+                // The normal room tick is below this return. Only pump the ordered
+                // topology dependency here, not room observations or gameplay.
+                if (IsClient ? drillRoomAppliedSequence < gunSoulReset.frame.topologyCut : gunSoulReset.waitingForTopology)
+                    TickDrillRooms();
                 TickNativeSessionExit();
                 TickNativeSessionExitTeardown();
                 TickPeerMaintenance(dt);
@@ -6064,16 +6069,16 @@ namespace EtgMultiplayer
                 if (!bossPresentation && liveAnim != null && liveAnim.Library != null
                     && ReferenceEquals(liveAnim.gameObject, spr.gameObject))
                 {
-                    bool takingOverRoot = st.replica != null && st.replica.rootPlayback == null
+                    if (st.replica != null && (st.clientTerminal || st.inactive || st.lastPacket < -50f
+                        || !liveAnim.gameObject.activeInHierarchy)) return;
+                    bool takingOverRoot = st.replica != null && st.replica.rootPlayback == null && st.guid != MeduziMuzzleGuid
                         && ReferenceEquals(liveAnim.gameObject, st.actor.gameObject)
                         && st.actor.healthHaver != null && !st.actor.healthHaver.IsBoss
                         && !CompanionAdmission.ActorIsCompanion(st.actor);
                     if (takingOverRoot)
                         st.replica.rootPlayback = new ReplicaRootPlayback(liveAnim, st.actor);
-                    bool enteringTimeStop = st.replica != null && st.replica.rootPlayback != null
-                        && st.replica.rootPlayback.timeScale > 0f && st.rootTimeScale == 0f;
-                    if (st.replica != null && st.replica.rootPlayback != null)
-                        st.replica.rootPlayback.timeScale = st.rootTimeScale;
+                    if (st.replica != null && st.replica.rootPlayback != null
+                        && !st.replica.rootPlayback.Owns(liveAnim)) return;
                     if (!liveAnim.enabled)
                     {
                         // 造副本时统一关掉了 MonoBehaviour，animator 也一起被关；
@@ -6082,10 +6087,60 @@ namespace EtgMultiplayer
                         replicaAnimatorEnabled++;
                     }
                     bool liveClipChanged = liveAnim.CurrentClip != clip;
-                    if ((takingOverRoot || liveClipChanged) && st.replica != null && st.replica.rootPlayback != null)
-                        st.replica.rootPlayback.BeginClip();
-                    bool enteringFreeze = !liveClipChanged && (enteringTimeStop
-                        || (liveAnim.ClipFps != st.clipFps && st.clipFps > 0f && st.clipFps <= 0.001f));
+                    ReplicaRootPlayback root = st.replica != null ? st.replica.rootPlayback : null;
+                    if (root != null)
+                    {
+                        bool first = takingOverRoot || liveClipChanged;
+                        float fps = st.clipFps > 0f ? st.clipFps : clip.fps;
+                        bool frozen = st.rootTimeScale == 0f || fps <= 0.001f;
+                        bool wasFrozen = root.timeScale == 0f || liveAnim.ClipFps <= 0.001f;
+                        root.timeScale = st.rootTimeScale;
+                        bool once = clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once;
+                        bool loop = clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Loop
+                            || clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.RandomLoop
+                            || clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.LoopSection
+                            || clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.LoopFidget
+                            || clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.PingPong;
+                        bool running = !frozen && !tk2dSpriteAnimator.g_Paused
+                            && clip.frames.Length > 1 && (once || loop);
+                        bool replay = running && (loop ? !liveAnim.Playing : st.bodyFrameRewound);
+                        if (first || running || !once) st.bodyFrameRewound = false;
+                        if (first || replay)
+                        {
+                            if (first) root.BeginClip();
+                            if (replay && !first && once) liveAnim.Stop();
+                            liveAnim.Play(clip, 0f, st.clipFps, true);
+                        }
+                        else if (liveAnim.ClipFps != fps) liveAnim.ClipFps = st.clipFps;
+                        root.SetFreezePause(frozen && clip.frames.Length > 1
+                            && clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.PingPong);
+                        if (running && liveAnim.Playing && liveAnim.Paused) liveAnim.Resume();
+                        // Freeze entry seeks once, but only a host rewind can restart a stopped Once.
+                        if (!first && !replay && !(frozen && !wasFrozen))
+                        {
+                            if (!running) return;
+                            int currentFrame = EnemyChildPlayback.ReadFrame(liveAnim);
+                            if (!liveAnim.Playing)
+                            {
+                                // A stopped Once cannot catch up on its own after thaw.
+                                if (!once || (currentFrame == frameIndex && spr.spriteId == frame.spriteId
+                                    && spr.Collection == collection)) return;
+                            }
+                            else
+                            {
+                                if (EnemyChildPlayback.Drift(currentFrame, frameIndex, clip)
+                                    <= ReplicaFrameDriftMax || Time.unscaledTime - st.replicaFrameNudgeAt
+                                    < ReplicaFrameNudgeSeconds) return;
+                                st.replicaFrameNudgeAt = Time.unscaledTime;
+                                replicaFrameNudges++;
+                            }
+                        }
+                        EnemyChildPlayback.Seek(liveAnim, frameIndex, !first && !replay);
+                        root.RestoreOutlineAt(clip, frameIndex);
+                        return;
+                    }
+                    bool enteringFreeze = !liveClipChanged && liveAnim.ClipFps != st.clipFps
+                        && st.clipFps > 0f && st.clipFps <= 0.001f;
                     bool rewound = st.bodyFrameRewound;
                     st.bodyFrameRewound = false;
                     if (liveClipChanged)
@@ -6115,15 +6170,11 @@ namespace EtgMultiplayer
                             replicaFrameNudges++;
                             EnemyChildPlayback.Seek(liveAnim, frameIndex, true);
                         }
-                        else if (!takingOverRoot) return;
                     }
-                    if (st.replica != null && st.replica.rootPlayback != null)
-                        st.replica.rootPlayback.RestoreOutlineAt(clip, frameIndex);
                     return;
                 }
                 if (spr.spriteId == frame.spriteId && spr.Collection == collection) return;
                 spr.SetSprite(collection, frame.spriteId);
-                return;
             } while (false);
             if (invalid)
             {
@@ -6778,6 +6829,7 @@ namespace EtgMultiplayer
             ResetLordOfTheJammedState("floor or session reset");
             enemyRecoveryTimer = 0f;
             ClearPendingEnemyHits();
+            ClearDeferredHostHits();
             nextEnemyId = 0;
             currentRoomSealed = false;
             // Coins are floor-scoped world state: leaving a floor, restarting
@@ -6866,7 +6918,7 @@ namespace EtgMultiplayer
                         // owns) is released while the body still exists, not after a destroy.
                         ReleasePresentation(p.assignedSlot);
                         DestroyShadowPeer(p.assignedSlot);
-                        RetirePlayerCheeseGhost(p.assignedSlot);
+                        DetachPlayerCheeseGhost(p.assignedSlot);
                         RetirePlayerCardboardGhost(p.assignedSlot);
                         ghostBodies.Remove(kv.Key);
                         DrawSmoothing.Clear(go.transform);
@@ -7000,10 +7052,12 @@ namespace EtgMultiplayer
                 ghostIdentity.Remove(dead[i]);
                 // The outline and the material this mod created for that body go with it.
                 int orphanSlot = PeerSlotForKey(dead[i]);
-                if (orphanSlot < 0) orphanSlot = dead[i];
+                bool orphan = orphanSlot < 0;
+                if (orphan) orphanSlot = dead[i];
                 ReleasePresentation(orphanSlot);
                 DestroyShadowPeer(orphanSlot);
-                RetirePlayerCheeseGhost(orphanSlot);
+                if (orphan) RetirePlayerCheeseGhost(orphanSlot);
+                else DetachPlayerCheeseGhost(orphanSlot);
                 RetirePlayerCardboardGhost(orphanSlot);
                 ghostBodies.Remove(dead[i]);
                 ghostCostumes.Remove(dead[i]);
@@ -8607,7 +8661,7 @@ namespace EtgMultiplayer
             }
             else if (type == MsgBossFlagProgress)
             {
-                if (IsClient) HandleBossFlagProgress(data);
+                if (IsClient) DispatchBossFlagProgress(data);
             }
             else if (type == MsgEnemySnap)
             {
@@ -8700,6 +8754,7 @@ namespace EtgMultiplayer
             else if (type == MsgSellControl) { if (IsClient) HandleSellControl(data, from); }
             else if (type == RatTheftVisualWire.Message) { if (IsClient) HandleRatTheftVisual(data); }
             else if (type == MsgGoopOps) { if (IsClient) HandleGoopOps(data); }
+            else if (type == MsgGoopRequest) { if (IsClient) HandleGoopWatermark(data); }
             else if (type == MsgGoopDefinitions) { if (IsClient) HandleGoopDefinitions(data); }
             else if (type == MsgGoopBaselineBegin) { if (IsClient) HandleGoopBaselineBegin(data); }
             else if (type == MsgGoopChunk)
@@ -9970,6 +10025,7 @@ namespace EtgMultiplayer
             ClearManualPeer();
             PastSceneVisual.ClearShaderCache();
             wireSessionId = Guid.Empty;
+            ResetGoopWireSession();
             ResetIdentityAnnouncements();
             hosting = false;
             sessionStarted = false;
@@ -10090,6 +10146,7 @@ namespace EtgMultiplayer
             TransportSendPolicy policy;
             SendResult? rejection = RejectSendTo(pkt, to, out policy);
             if (rejection.HasValue) return rejection.Value;
+            if (pkt[4] == MsgHello || pkt[4] == MsgSlotAssign) StampSessionOffer(pkt);
             return CompleteSendTo(pkt, to, policy, activeTransport.TrySend(to, policy, pkt, 0, pkt.Length));
         }
 

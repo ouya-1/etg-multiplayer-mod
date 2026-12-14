@@ -29,7 +29,7 @@ namespace EtgMultiplayer
     //   `MsgStorage`  0x98 host → all（floor）：全量 count=4 ⇒ 20；单槽 ⇒ 18
     //     [0..3] magic | [4]=0x98 | [5]=flags(bit0 = 全量对账) | [6]=count(u8, 1或4) | [7]=ProtocolRevision
     //     | [8..11]=revision(u32，整表单调版本) | 记录 i 从 [12+2i]：slot(u8) | halfHearts(u8)
-    //     单槽末尾 [14..17]=原请求 txn(u32，主机本地状态为0)；full不携事务确认。
+    //     单槽末尾 [14..17]=原请求 txn(u32，广播状态为0)；非零回执定向回显请求 binding，full 不确认事务。
     //   `MsgDeposit`  0x99 client → host（floor）：**定长 17**
     //     [0..3] magic | [4]=0x99 | [5]=slot | [6]=flags(必须 0) | [7]=ProtocolRevision
     //     | [8]=heartKind(1 半心 / 2 整心) | [9..12]=txn(u32) | [13..16]=pickupNetId(u32)
@@ -208,6 +208,13 @@ namespace EtgMultiplayer
         public static byte[] BuildStorageSlot(byte revision, uint tableRevision, int slot, int halfHearts, uint txn = 0)
         {
             byte[] packet = new byte[StorageSingleSize];
+            WriteStorageSlot(packet, revision, tableRevision, slot, halfHearts, txn);
+            return packet;
+        }
+
+        internal static void WriteStorageSlot(byte[] packet, byte revision, uint tableRevision,
+            int slot, int halfHearts, uint txn)
+        {
             WriteHeartBits(packet, 0, WireMagic);
             packet[4] = MsgStorage;
             packet[StorageFlagsOffset] = 0;
@@ -217,7 +224,6 @@ namespace EtgMultiplayer
             packet[StorageRecordsOffset] = (byte)slot;
             packet[StorageRecordsOffset + 1] = (byte)ClampSlot(halfHearts);
             WriteHeartBits(packet, StorageTxnOffset, txn);
-            return packet;
         }
 
         public static byte[] BuildDeposit(byte revision, byte slot, byte heartKind, uint txn, uint pickupNetId)

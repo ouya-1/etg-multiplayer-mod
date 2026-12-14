@@ -10,6 +10,7 @@ namespace EtgMultiplayer
     {
         private static readonly FieldInfo jetpackInstanceField = AccessTools.Field(typeof(JetpackItem), "instanceJetpack");
         private const byte MsgPlayerJetpackState = PlayerJetpackWire.Message;
+        private const float PlayerJetpackLeaseSeconds = 0.75f;
         private uint jetpackSequence, jetpackLastInstance;
         private float jetpackNextSample;
         private bool jetpackSent;
@@ -21,6 +22,7 @@ namespace EtgMultiplayer
         private sealed class JetpackView
         {
             internal uint Binding;
+            internal float At;
             internal PlayerJetpackWire.Frame Frame;
             internal readonly PlayerJetpackVisual Visual = new PlayerJetpackVisual();
         }
@@ -171,6 +173,7 @@ namespace EtgMultiplayer
             }
             else if (unchecked((int)(frame.Sequence - view.Frame.Sequence)) <= 0) return false;
             view.Frame = frame;
+            view.At = Time.unscaledTime;
             if ((frame.Flags & PlayerJetpackWire.Present) == 0) view.Visual.Clear();
             return true;
         }
@@ -193,10 +196,16 @@ namespace EtgMultiplayer
                     ClearPlayerJetpackSlot(slot);
                     continue;
                 }
+                if ((view.Frame.Flags & PlayerJetpackWire.Present) == 0) continue;
+                if (Time.unscaledTime - view.At >= PlayerJetpackLeaseSeconds)
+                {
+                    view.Frame.Flags = 0; // Keep the binding and sequence against late duplicates.
+                    view.Visual.Clear();
+                    continue;
+                }
                 if (!ghosts.TryGetValue(slot, out ghost) || ghost == null) { view.Visual.Clear(); continue; }
                 tk2dBaseSprite body = BodySpriteFor(slot, ghost);
                 if (body == null) { view.Visual.Clear(); continue; }
-                if ((view.Frame.Flags & PlayerJetpackWire.Present) == 0) continue;
                 if (jetpackTemplate == null)
                     jetpackTemplate = ((JetpackItem)PickupObjectDatabase.GetById(PlayerJetpackWire.ItemId)).prefabToAttachToPlayer;
                 view.Visual.Apply(view.Frame, body, jetpackTemplate);

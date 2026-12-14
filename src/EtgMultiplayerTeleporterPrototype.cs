@@ -74,15 +74,22 @@ namespace EtgMultiplayer
 
         private IEnumerator ConfirmTeleporterMovement(PendingActiveItemRequest pending, TeleporterUse use)
         {
-            yield return new WaitForSeconds(1.5f);
+            // A native position write is the proof; the presentation clock may be paused.
             TeleporterUse current;
             while (teleporterUses.TryGetValue(pending.ordinal, out current) && ReferenceEquals(current, use))
             {
                 if (use.Moved && HasManualPeer)
                 {
                     SendActiveItemReceipt(pending, 1);
-                    teleporterUses.Remove(pending.ordinal);
-                    yield break;
+                    // Sending may synchronously retire a binding. Never consume a
+                    // replacement use that happens to have the same ordinal.
+                    if (!teleporterUses.TryGetValue(pending.ordinal, out current) || !ReferenceEquals(current, use))
+                        yield break;
+                    if (ActiveItemAckLookup(mySlot, pending.ordinal) != null)
+                    {
+                        teleporterUses.Remove(pending.ordinal);
+                        yield break;
+                    }
                 }
                 yield return null;
             }

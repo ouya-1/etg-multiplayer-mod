@@ -9,9 +9,26 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private int applyingHealthHitSlot = -1;
-        private int? healthEffectDamageSlot;
-        private readonly Dictionary<RuntimeGameActorEffectData, int> healthEffectOwners =
-            new Dictionary<RuntimeGameActorEffectData, int>();
+        // null = no status scope. Empty = observed status with no known owner:
+        // do not fall through to a current slot, nested hit or environment cause.
+        private Guid? statusDamageParticipant;
+        private readonly Dictionary<RuntimeGameActorEffectData, Guid> healthEffectOwners =
+            new Dictionary<RuntimeGameActorEffectData, Guid>();
+
+        private Guid CaptureStatusParticipant(int slot)
+        {
+            if (slot < 0)
+            {
+                if (statusDamageParticipant.HasValue) return statusDamageParticipant.Value;
+                slot = applyingHitSlot >= 0 ? applyingHitSlot
+                    : applyingEffectAttributionSlot >= 0 ? applyingEffectAttributionSlot
+                    : applyingEffectSlot >= 0 ? applyingEffectSlot
+                    : devolverScope != null ? 0 : -1;
+            }
+            if (slot < 0 || ParticipantForSlot(slot) == Guid.Empty) return Guid.Empty;
+            // Ensure even a status-only hit has a ledger before the seat can turn over.
+            return GetRunStats(slot).participantId;
+        }
 
         private void InstallHealthEffectHooks(Harmony harmony)
         {
@@ -47,12 +64,8 @@ namespace EtgMultiplayer
             if (plugin != null && plugin.hosting && plugin.sessionStarted && actor is AIActor
                 && (effect.GetType() == typeof(GameActorHealthEffect) || effect.GetType() == typeof(GameActorFireEffect)))
             {
-                int slot = plugin.applyingHealthHitSlot >= 0 ? plugin.applyingHealthHitSlot
-                    : plugin.applyingHitSlot >= 0 ? plugin.applyingHitSlot
-                    : plugin.applyingEffectAttributionSlot >= 0 ? plugin.applyingEffectAttributionSlot
-                    : plugin.applyingEffectSlot >= 0 ? plugin.applyingEffectSlot
-                    : plugin.devolverScope != null ? 0 : -1;
-                if (slot >= 0) plugin.healthEffectOwners.Add(effectData, slot);
+                Guid owner = plugin.CaptureStatusParticipant(plugin.applyingHealthHitSlot);
+                if (owner != Guid.Empty) plugin.healthEffectOwners.Add(effectData, owner);
             }
             effect.OnEffectApplied(actor, effectData, partialAmount);
         }
@@ -78,19 +91,20 @@ namespace EtgMultiplayer
             effect.OnEffectRemoved(actor, effectData);
         }
 
-        private static void HealthEffectTickPrefix(GameActor actor, RuntimeGameActorEffectData effectData, ref int? __state)
+        private static void HealthEffectTickPrefix(GameActor actor, RuntimeGameActorEffectData effectData, ref Guid? __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
-            __state = plugin.healthEffectDamageSlot;
+            __state = plugin.statusDamageParticipant;
             if (!plugin.hosting || !plugin.sessionStarted || !(actor is AIActor)) return;
-            int slot;
-            plugin.healthEffectDamageSlot = plugin.healthEffectOwners.TryGetValue(effectData, out slot) ? slot : -1;
+            Guid owner;
+            plugin.healthEffectOwners.TryGetValue(effectData, out owner);
+            plugin.statusDamageParticipant = owner;
         }
 
-        private static void HealthEffectTickFinalizer(int? __state)
+        private static void HealthEffectTickFinalizer(Guid? __state)
         {
-            if (Instance != null) Instance.healthEffectDamageSlot = __state;
+            if (Instance != null) Instance.statusDamageParticipant = __state;
         }
 
         private static void HealthEffectActorDestroyedPrefix(AIActor __instance)

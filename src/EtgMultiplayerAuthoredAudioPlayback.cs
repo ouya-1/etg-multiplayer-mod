@@ -166,7 +166,9 @@ namespace EtgMultiplayer
             {
                 foreach (AuthoredAudioPlaybackEmitter emitter in authoredAudioPlaybackEmitters.Values)
                 {
-                    if (emitter == null || emitter.ownerId != ownerId || emitter.gameObject == null) continue;
+                    // Sites 5/6 use pickup IDs, not enemy wire IDs.
+                    if (emitter == null || emitter.site < 1 || emitter.site > 4
+                        || emitter.ownerId != ownerId || emitter.gameObject == null) continue;
                     try
                     {
                         if (stopEvent != null) AkSoundEngine.PostEvent(stopEvent, emitter.gameObject);

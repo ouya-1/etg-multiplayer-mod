@@ -13,14 +13,49 @@ namespace EtgMultiplayer
         // layer rewrote the object from its own sample.
         private long reflectionReplicaAuthorityReasserted;
 
+        // Only completed adoptions can be published. A quiet stream does not
+        // walk the entire projectile table (or copy every key) on each tick.
+        private struct ReflectionPublication
+        {
+            internal Guid stream;
+            internal bool complete;
+            internal ulong revision;
+            internal Dictionary<uint, ulong> versions;
+        }
+        private readonly ReflectionPublication[] reflectionPublications = new ReflectionPublication[4];
+        private readonly Dictionary<uint, HostProjectileReflection> reflectionSnapshotSources =
+            new Dictionary<uint, HostProjectileReflection>();
+        private ulong reflectionSnapshotRevision;
+
+        private void NoteReflectionSnapshot(HostProjectileReflection entry)
+        {
+            reflectionSnapshotSources[entry.id] = entry;
+            reflectionSnapshotRevision++;
+        }
+
+        private void RetireReflectionSnapshot(uint id)
+        {
+            if (!reflectionSnapshotSources.Remove(id)) return;
+            for (int i = 0; i < reflectionPublications.Length; i++)
+                if (reflectionPublications[i].versions != null) reflectionPublications[i].versions.Remove(id);
+        }
+
         private void PublishProjectileReflectionSnapshots(ProjectileReflectionMessageDelivery channel,
             Dictionary<uint, ulong> published)
         {
             if (!hosting || IsClient || channel == null || channel.Closed) return;
-            foreach (uint id in new List<uint>(published.Keys))
-                if (!hostProjectiles.ContainsKey(id)) published.Remove(id);
+            int slot = channel.Route.Remote.Slot;
+            ReflectionPublication cursor = reflectionPublications[slot];
+            if (cursor.complete && cursor.stream == channel.Route.Stream && ReferenceEquals(cursor.versions, published)
+                && cursor.revision == reflectionSnapshotRevision) return;
+            cursor.stream = channel.Route.Stream;
+            cursor.versions = published;
+            cursor.revision = reflectionSnapshotRevision;
+            cursor.complete = false;
+            reflectionPublications[slot] = cursor;
+            if (channel.OutboxCount >= ProjectileReflectionDeliveryChannel.Window) return;
             int queued = 0;
-            foreach (HostProjectileReflection entry in hostProjectileReflections.Values)
+            foreach (HostProjectileReflection entry in reflectionSnapshotSources.Values)
             {
                 if (!HostReflectionCurrent(entry) || entry.pendingCaller != null
                     || entry.authority.Phase != ProjectileReflectionPhase.Stable
@@ -29,24 +64,34 @@ namespace EtgMultiplayer
                 ProjectileReflectionLease lease = entry.authority.CurrentLease;
                 ulong previous;
                 if (published.TryGetValue(entry.id, out previous) && previous >= lease.Version) continue;
+                if (channel.OutboxCount >= ProjectileReflectionDeliveryChannel.Window) return;
                 ProjectileReflectionReplicaState snapshot = ProjectileReflectionReplicaState.Create(
                     lease, entry.authority.Holder, entry.appliedWorldSequence, entry.applied.encoded);
                 ulong sequence;
                 if (snapshot == null || !channel.TryEnqueue(
-                    ProjectileReflectionMessageCodec.CreateSnapshot(snapshot), out sequence)) break;
+                    ProjectileReflectionMessageCodec.CreateSnapshot(snapshot), out sequence)) return;
                 published[entry.id] = lease.Version;
                 reflectionSnapshotsPublished++;
-                if (++queued == 4) break;
+                if (++queued == 4) return;
             }
+            // Backpressure or the four-item budget must leave the stream dirty.
+            reflectionPublications[slot].complete = true;
         }
+
+        private readonly List<KeyValuePair<uint, ProjectileReflectionReplicaState>> pendingReflectionScratch =
+            new List<KeyValuePair<uint, ProjectileReflectionReplicaState>>(ProjectileReflectionDeliveryChannel.Window);
 
         private void ApplyPendingProjectileReflectionSnapshots(ReflectionTransportPeer peer)
         {
             if (peer == null || peer.pendingReflections.Count == 0) return;
-            foreach (KeyValuePair<uint, ProjectileReflectionReplicaState> pair in
-                new List<KeyValuePair<uint, ProjectileReflectionReplicaState>>(peer.pendingReflections))
+            // Only the outer transport tick drains pending metadata.
+            pendingReflectionScratch.Clear();
+            foreach (KeyValuePair<uint, ProjectileReflectionReplicaState> pair in peer.pendingReflections)
+                pendingReflectionScratch.Add(pair);
+            foreach (KeyValuePair<uint, ProjectileReflectionReplicaState> pair in pendingReflectionScratch)
                 if (ApplyProjectileReflectionSnapshot(pair.Value, peer.delivery.Route, peer.delivery))
                     peer.pendingReflections.Remove(pair.Key);
+            pendingReflectionScratch.Clear();
         }
 
         private bool HandleProjectileReflectionSnapshot(ReflectionTransportPeer peer,
@@ -131,8 +176,8 @@ namespace EtgMultiplayer
             }
             // Even a non-host snapshot may supersede a previously usable lease.
             LeaseSnapshotChanged(state, channel);
-            // #13: Only abort optimistic prediction if host lease advanced past it and is NOT our own in-flight grant.
-            if (state.reflectionPrediction.Active
+            // Converging is visual only: a successful grant still owns the next delivery ordinal.
+            if (state.reflectionPrediction.Predicting
                 && snapshot.Lease.Version > state.reflectionPrediction.ExpectedLeaseVersion
                 && (snapshot.Lease.Version > state.reflectionPrediction.ExpectedLeaseVersion + 1UL
                     || !HasPendingClientReflectionFor(state.id, state.reflectionPrediction.ExpectedLeaseVersion)))
@@ -193,7 +238,7 @@ namespace EtgMultiplayer
             {
                 if (!IsProjectileSampleNewer(state.sequence, state.reflection.WorldSequence))
                 {
-                    projectile.collidesWithPlayer = observation.PlayerCollision;
+                    projectile.collidesWithPlayer = !state.reflectionPrediction.Predicting && observation.PlayerCollision;
                     projectile.collidesWithEnemies = observation.EnemyCollision;
                     projectile.collidesWithProjectiles = observation.ProjectileCollision;
                     SetProjectileBlackBullet(projectile, observation.Black);
@@ -218,7 +263,7 @@ namespace EtgMultiplayer
                     projectile.LastVelocity = new Vector2(observation.LastVelocityX, observation.LastVelocityY);
                     projectile.AdditionalScaleMultiplier = observation.AdditionalScale;
                     body.Velocity = new Vector2(observation.VelocityX, observation.VelocityY);
-                    projectile.collidesWithPlayer = observation.PlayerCollision;
+                    projectile.collidesWithPlayer = !state.reflectionPrediction.Predicting && observation.PlayerCollision;
                     projectile.collidesWithEnemies = observation.EnemyCollision;
                     projectile.collidesWithProjectiles = observation.ProjectileCollision;
                     SetProjectileBlackBullet(projectile, observation.Black);

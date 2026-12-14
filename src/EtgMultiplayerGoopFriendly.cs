@@ -54,10 +54,8 @@ namespace EtgMultiplayer
             }
         }
 
-        private bool goopPostSettleBaselineNeeded;
         private bool goopHostHadActiveCells;
         private float goopZeroCheckAt;
-        private long goopLastZeroCheckSettleMarkers;
         private long goopLastZeroCheckProactiveOffers;
 
         internal void RunWithFriendlyGoopAuthor(Action action)
@@ -86,10 +84,8 @@ namespace EtgMultiplayer
             goopApplyingFriendly = false;
             friendlyGoopCells.Clear();
             friendlyGoopDoers.Clear();
-            goopPostSettleBaselineNeeded = false;
             goopHostHadActiveCells = false;
             goopZeroCheckAt = 0f;
-            goopLastZeroCheckSettleMarkers = goopSettleMarkersSent;
             goopLastZeroCheckProactiveOffers = goopBaselineProactiveOffers;
         }
 
@@ -97,18 +93,6 @@ namespace EtgMultiplayer
         {
             if (!hosting || !sessionStarted || peers.Count == 0) return;
             float now = Time.unscaledTime;
-            if (goopPostSettleBaselineNeeded
-                && goopCutStage == GoopCutStageIdle
-                && !goopProactiveCutPending
-                && now - goopBaselineProactiveAt >= GoopBaselineProactiveSeconds)
-            {
-                goopPostSettleBaselineNeeded = false;
-                goopBaselineProactiveAt = now;
-                goopBaselineProactiveOffers++;
-                LogBoth("Goop post-settle convergence: offering real cells to every peer");
-                QueueGoopProactiveCutOffer();
-                return;
-            }
             if (now < goopZeroCheckAt) return;
             goopZeroCheckAt = now + 1f;
             int activeCells = DeadlyDeadlyGoopManager.allGoopPositionMap == null
@@ -120,14 +104,12 @@ namespace EtgMultiplayer
             }
             if (!goopHostHadActiveCells) return;
             goopHostHadActiveCells = false;
-            if ((goopSettleMarkersSent != goopLastZeroCheckSettleMarkers
-                || goopBaselineProactiveOffers != goopLastZeroCheckProactiveOffers)
+            if (goopBaselineProactiveOffers != goopLastZeroCheckProactiveOffers
                 && goopCutStage == GoopCutStageIdle
                 && !goopProactiveCutPending
                 && goopBatch.Count == 0
                 && now - goopBaselineProactiveAt >= GoopBaselineProactiveSeconds)
             {
-                goopLastZeroCheckSettleMarkers = goopSettleMarkersSent;
                 goopLastZeroCheckProactiveOffers = goopBaselineProactiveOffers;
                 goopBaselineProactiveAt = now;
                 goopBaselineProactiveOffers++;
@@ -136,40 +118,35 @@ namespace EtgMultiplayer
             }
         }
 
-        private void SetFriendlyGoopCell(DeadlyDeadlyGoopManager manager, IntVector2 cell, bool friendly)
+        private bool SetFriendlyGoopCell(DeadlyDeadlyGoopManager manager, IntVector2 cell, bool friendly)
         {
-            if (manager == null) return;
-            if (friendly)
+            if (manager == null) return false;
+            HashSet<IntVector2> set;
+            if (!friendlyGoopCells.TryGetValue(manager, out set))
             {
-                HashSet<IntVector2> set;
-                if (!friendlyGoopCells.TryGetValue(manager, out set))
-                {
-                    set = new HashSet<IntVector2>(GoopCellComparer);
-                    friendlyGoopCells[manager] = set;
-                }
-                set.Add(cell);
+                if (!friendly) return false;
+                set = new HashSet<IntVector2>(GoopCellComparer);
+                friendlyGoopCells[manager] = set;
             }
-            else
-            {
-                HashSet<IntVector2> set;
-                if (friendlyGoopCells.TryGetValue(manager, out set))
-                    set.Remove(cell);
-            }
+            return friendly ? set.Add(cell) : set.Remove(cell);
         }
 
         private void TrackFriendlyGoopCellAdd(DeadlyDeadlyGoopManager manager, IntVector2 cell)
         {
-            if (!sessionStarted || manager == null || goopNativeInstalling) return;
+            if (!sessionStarted || goopNativeInstalling) return;
+            var map = GoopNativeCells(manager);
+            DeadlyDeadlyGoopManager.GoopPositionData resident;
+            if (map == null || !map.TryGetValue(cell, out resident) || resident == null
+                || (goopAddObservation.refreshed != null && !ReferenceEquals(resident, goopAddObservation.refreshed))) return;
             bool friendly = hosting ? goopFriendlyAuthorDepth > 0 : goopApplyingFriendly;
-            SetFriendlyGoopCell(manager, cell, friendly);
+            goopAddObservation.ownershipChanged = SetFriendlyGoopCell(manager, cell, friendly);
         }
 
         private void TrackFriendlyGoopCellRemove(DeadlyDeadlyGoopManager manager, IntVector2 cell)
         {
-            if (manager == null) return;
             HashSet<IntVector2> set;
-            if (friendlyGoopCells.TryGetValue(manager, out set))
-                set.Remove(cell);
+            if (manager != null && friendlyGoopCells.TryGetValue(manager, out set)
+                && !GoopNativeCellExists(manager, cell)) set.Remove(cell);
         }
 
         private bool ShouldSuppressFriendlyGoopDamage(DeadlyDeadlyGoopManager manager, GameActor actor)

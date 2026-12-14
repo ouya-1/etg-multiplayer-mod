@@ -58,6 +58,15 @@ namespace EtgMultiplayer
             internal bool stageActivated;
             internal int attachFrame;
             internal int destroyedBehaviours;
+            internal GunderfuryController gunderfury;
+            // Keep the authored inputs separate from the disposable clone.
+            internal GunderfuryController sourceController;
+            internal tk2dSpriteAnimator sourceAnimator;
+            internal GameObject sourceObject;
+            internal tk2dBaseSprite sourceSprite;
+            internal int failedProbes;
+            internal float cloneRetryAt, cloneRetryDelay;
+            internal string cloneName;
             internal tk2dSpriteAnimator idleAnimator;
             internal tk2dBaseSprite idleSprite;
             internal string idleClip = "";
@@ -128,9 +137,22 @@ namespace EtgMultiplayer
                 }
                 RemoteGunChildPresentation record;
                 remoteGunChildPresentations.TryGetValue(slot, out record);
+                if (record != null && record.kind == RemoteGunChildKindGunderfury
+                    && record.root == null && record.failures != 0 && record.template != null
+                    && record.gunId == peer.remoteGunId && record.anchor == visual.go
+                    && GunderfuryAttachmentUnchanged(record, peer))
+                {
+                    // Missing authored input waits for repair. A failed clone of
+                    // valid input gets another chance even with identical assets.
+                    if (record.cloneRetryDelay <= 0f || Time.unscaledTime < record.cloneRetryAt) return;
+                    AttachRemoteGunChild(peer, visual, record.template, record);
+                    if (record.root == null) return;
+                }
                 Gun template;
                 byte kind;
-                if (record != null && record.templateKnown && record.templateGunId == peer.remoteGunId)
+                if (record != null && record.templateKnown && record.templateGunId == peer.remoteGunId
+                    && record.template != null
+                    && (record.kind != RemoteGunChildKindGunderfury || record.gunderfury != null))
                 {
                     template = record.template;
                     kind = record.kind;
@@ -166,7 +188,8 @@ namespace EtgMultiplayer
                 }
                 if (kind == RemoteGunChildKindNone) return;
                 bool rebuild = record == null || record.anchor != visual.go
-                    || record.gunId != peer.remoteGunId || record.kind != kind;
+                    || record.gunId != peer.remoteGunId || record.kind != kind || record.template != template
+                    || (kind == RemoteGunChildKindGunderfury && record.gunderfury == null);
                 if (rebuild)
                 {
                     RetireRemoteGunChildPresentation(slot);
@@ -190,6 +213,26 @@ namespace EtgMultiplayer
                 remoteGunChildTicks++;
             }
             catch (Exception e) { LogGunVfxFailure("child", e); }
+        }
+
+        private bool GunderfuryAttachmentUnchanged(RemoteGunChildPresentation record, Peer peer)
+        {
+            // Source repair is visible even on a live controller. Revalidate the more
+            // expensive catalog/component identities periodically, without cloning.
+            GunderfuryController controller = record.sourceController;
+            tk2dSpriteAnimator source = controller != null ? controller.idleVFX : null;
+            if (controller != null && (source != record.sourceAnimator
+                || (source != null && source.gameObject != record.sourceObject)))
+                return false;
+            // Never retry against a stale template merely because its periodic
+            // identity probe would have fallen a few ticks after the deadline.
+            bool retryDue = record.cloneRetryDelay > 0f && Time.unscaledTime >= record.cloneRetryAt;
+            if (++record.failedProbes < 32 && !retryDue) return true;
+            record.failedProbes = 0;
+            if (GunTemplateFor(peer) != record.template) return false;
+            GunderfuryController current = record.template.GetComponent<GunderfuryController>();
+            return current == null || (current == controller
+                && (source == null || source.gameObject == null || source.sprite == record.sourceSprite));
         }
 
         private static byte RemoteGunChildKindFor(Gun template, out bool classified)
@@ -252,6 +295,14 @@ namespace EtgMultiplayer
                 record.failures++;
                 RetireRemoteGunChildRecord(record, "attach-failed");
             }
+            if (record.kind != RemoteGunChildKindGunderfury) return;
+            if (record.root != null || record.sourceObject == null || record.sourceSprite == null)
+            {
+                record.cloneRetryDelay = record.cloneRetryAt = 0f;
+                return;
+            }
+            record.cloneRetryDelay = record.cloneRetryDelay == 0f ? 0.25f : Math.Min(4f, record.cloneRetryDelay * 2f);
+            record.cloneRetryAt = Time.unscaledTime + record.cloneRetryDelay;
         }
 
         private void AttachRemoteGunChildIdle(RemoteGunChildPresentation record, RemoteGunVisual visual, Gun template)
@@ -264,6 +315,10 @@ namespace EtgMultiplayer
                 {
                     controller = template.GetComponent<GunderfuryController>();
                     if (controller != null) source = controller.idleVFX;
+                    record.sourceController = controller;
+                    record.sourceAnimator = source;
+                    record.sourceObject = source != null ? source.gameObject : null;
+                    record.sourceSprite = record.sourceObject != null ? source.sprite : null;
                 }
                 else
                 {
@@ -281,8 +336,9 @@ namespace EtgMultiplayer
             }
             GameObject root;
             int destroyed;
+            if (record.cloneName == null) record.cloneName = "EtgmRemoteGunChild_" + record.slot;
             if (!TryCreateRenderOnlyChild(source.gameObject, visual.go.transform,
-                    "EtgmRemoteGunChild_" + record.slot, out root, out destroyed))
+                    record.cloneName, out root, out destroyed))
             {
                 remoteGunChildFailures++;
                 record.failures++;
@@ -303,6 +359,8 @@ namespace EtgMultiplayer
             }
             EtgmRemoteGunChildFollower follower = root.AddComponent<EtgmRemoteGunChildFollower>();
             follower.gunSprite = visual.sprite;
+            follower.gunRenderer = visual.sprite != null ? visual.sprite.renderer : null;
+            follower.idleRenderer = record.idleSprite.renderer;
             follower.idleAnimator = record.idleAnimator;
             follower.idleSprite = record.idleSprite;
             follower.idleTransform = root.transform;
@@ -311,6 +369,7 @@ namespace EtgMultiplayer
                 : EtgmRemoteGunChildFollower.ModeIdleVfx;
             if (controller != null)
             {
+                record.gunderfury = controller;
                 // Data-driven tier table: form gun ids come from the controller, frame sprite ids
                 // from the shared form animation clips.  No sprite-id constants are hard-coded.
                 record.tierSpriteMap = BuildGunderfuryTierSpriteMap(controller, template, record);
@@ -370,6 +429,7 @@ namespace EtgMultiplayer
             }
             EtgmRemoteGunChildFollower follower = root.AddComponent<EtgmRemoteGunChildFollower>();
             follower.gunSprite = visual.sprite;
+            follower.gunRenderer = visual.sprite != null ? visual.sprite.renderer : null;
             follower.mode = EtgmRemoteGunChildFollower.ModeParticles;
             follower.particles = record.particles;
             follower.particleRenderer = record.particleRenderer;
@@ -433,7 +493,7 @@ namespace EtgMultiplayer
             try
             {
                 if (!record.root.activeSelf) record.root.SetActive(true);
-                record.idleAnimator.enabled = true;
+                if (!record.idleAnimator.enabled) record.idleAnimator.enabled = true;
                 if (!record.idleAnimator.IsPlaying(record.idleAnimator.DefaultClip))
                     record.idleAnimator.Play();
             }
@@ -447,9 +507,7 @@ namespace EtgMultiplayer
         private void TickRemoteGunChildGunderfury(RemoteGunChildPresentation record, Gun template, RemoteGunVisual visual)
         {
             if (record.root == null || record.idleAnimator == null) return;
-            GunderfuryController controller = null;
-            try { controller = template.GetComponent<GunderfuryController>(); }
-            catch (Exception) { controller = null; }
+            GunderfuryController controller = record.gunderfury;
             if (controller == null) return;
             if (record.tierSpriteMap == null)
                 record.tierSpriteMap = BuildGunderfuryTierSpriteMap(controller, template, record);
@@ -472,8 +530,11 @@ namespace EtgMultiplayer
             }
             else
             {
-                record.tier = tier;
-                record.tierKnown = true;
+                if (!record.tierKnown || record.tier != tier)
+                {
+                    record.tier = tier;
+                    record.tierKnown = true;
+                }
             }
             ApplyGunderfuryTier(record, controller, tier);
         }
@@ -491,51 +552,37 @@ namespace EtgMultiplayer
             if (clip.Length == 0)
             {
                 bool changed = clip != record.idleClip;
-                record.idleClip = clip;
+                if (changed) record.idleClip = clip;
                 try { if (record.root != null && record.root.activeSelf) record.root.SetActive(false); }
                 catch (Exception) { remoteGunChildFailures++; }
-                if (changed) LogRemoteGunChild(record, "tier" + tier + "-no-idlevfx");
+                if (changed && verboseLogs) LogRemoteGunChild(record, "tier" + tier + "-no-idlevfx");
                 return;
             }
-            if (clip == record.idleClip)
-            {
-                if (clip.Length > 0 && record.root != null && record.root.activeSelf
-                    && record.idleAnimator != null)
-                {
-                    try
-                    {
-                        record.idleAnimator.enabled = true;
-                        if (!record.idleAnimator.IsPlaying(clip)) record.idleAnimator.Play(clip);
-                    }
-                    catch (Exception)
-                    {
-                        remoteGunChildFailures++;
-                        record.failures++;
-                    }
-                }
-                return;
-            }
-            record.idleClip = clip;
             try
             {
-                if (record.root != null && !record.root.activeSelf) record.root.SetActive(true);
-                record.idleAnimator.enabled = true;
-                if (record.idleAnimator.GetClipByName(clip) == null)
+                // Check the live values too: animation completion or an external hide
+                // must be repaired even if the tier and clip name have not changed.
+                if (clip != record.idleClip)
                 {
-                    // The clone's own idleVFX library is expected to carry every tier clip; a
-                    // missing clip is recorded instead of silently showing the wrong form.
-                    record.failures++;
-                    remoteGunChildFailures++;
-                    LogRemoteGunChild(record, "tier" + tier + "-clip-missing");
-                    return;
+                    if (record.idleAnimator.GetClipByName(clip) == null)
+                    {
+                        if (record.root.activeSelf) record.root.SetActive(false);
+                        record.failures++;
+                        remoteGunChildFailures++;
+                        if (verboseLogs) LogRemoteGunChild(record, "tier" + tier + "-clip-missing");
+                        return;
+                    }
+                    record.idleClip = clip;
                 }
-                record.idleAnimator.Play(clip);
+                if (!record.root.activeSelf) record.root.SetActive(true);
+                if (!record.idleAnimator.enabled) record.idleAnimator.enabled = true;
+                if (!record.idleAnimator.IsPlaying(clip)) record.idleAnimator.Play(clip);
             }
             catch (Exception)
             {
                 remoteGunChildFailures++;
                 record.failures++;
-                LogRemoteGunChild(record, "tier" + tier + "-play-failed");
+                if (verboseLogs) LogRemoteGunChild(record, "tier" + tier + "-play-failed");
             }
         }
 
@@ -716,6 +763,7 @@ namespace EtgMultiplayer
             record.root = null;
             record.stageActivated = false;
             record.idleAnimator = null;
+            record.gunderfury = null;
             record.idleSprite = null;
             record.particles = null;
             record.particleRenderer = null;
@@ -860,6 +908,7 @@ namespace EtgMultiplayer
         internal const byte ModeParticles = 3;
 
         internal tk2dBaseSprite gunSprite;
+        internal Renderer gunRenderer, idleRenderer;
         internal byte mode;
         internal tk2dSpriteAnimator idleAnimator;
         internal tk2dBaseSprite idleSprite;
@@ -873,28 +922,32 @@ namespace EtgMultiplayer
         {
             try
             {
-                if (gunSprite == null || gunSprite.renderer == null) return;
-                bool visible = gunSprite.renderer.enabled;
+                if (gunSprite == null || gunRenderer == null) return;
+                bool visible = gunRenderer.enabled;
                 bool flip = gunSprite.FlipY;
-                if (mode == ModeIdleVfx && idleSprite != null && idleTransform != null)
+                if ((mode == ModeIdleVfx || mode == ModeFlipOnly) && idleSprite != null)
                 {
-                    idleSprite.FlipY = flip;
-                    Vector3 local = idleTransform.localPosition;
-                    local.y = Mathf.Abs(local.y) * (flip ? -1f : 1f);
-                    idleTransform.localPosition = local;
-                    if (idleSprite.renderer != null) idleSprite.renderer.enabled = visible;
-                }
-                else if (mode == ModeFlipOnly && idleSprite != null)
-                {
-                    idleSprite.FlipY = flip;
-                    if (idleSprite.renderer != null) idleSprite.renderer.enabled = visible;
+                    if (idleSprite.FlipY != flip) idleSprite.FlipY = flip;
+                    if (mode == ModeIdleVfx && idleTransform != null)
+                    {
+                        Vector3 local = idleTransform.localPosition;
+                        float y = Mathf.Abs(local.y) * (flip ? -1f : 1f);
+                        if (local.y != y)
+                        {
+                            local.y = y;
+                            idleTransform.localPosition = local;
+                        }
+                    }
+                    if (idleRenderer != null && idleRenderer.enabled != visible) idleRenderer.enabled = visible;
                 }
                 else if (mode == ModeParticles && particleTransform != null)
                 {
                     Vector3 local = particleBaseLocal;
-                    if (flip) local.y = particleBaseLocal.y * -1f;
-                    particleTransform.localPosition = local;
-                    if (particleRenderer != null) particleRenderer.enabled = visible;
+                    if (flip) local.y = -local.y;
+                    Vector3 current = particleTransform.localPosition;
+                    if (current.x != local.x || current.y != local.y || current.z != local.z)
+                        particleTransform.localPosition = local;
+                    if (particleRenderer != null && particleRenderer.enabled != visible) particleRenderer.enabled = visible;
                 }
             }
             catch (Exception) { }
