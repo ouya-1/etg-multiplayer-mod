@@ -68,6 +68,9 @@ $world = @(
     'public partial class EtgMultiplayerPlugin {'
     (Slice $a 'const int PacketSize=' 'class AdrenalineRoomState').Replace('class Peer {','class Peer { public byte claimedSlot,charIdentity; public bool hasIdentity,transportRecoveryPending,contentVerified;')
     Slice $a 'Dictionary<PeerHandle,Peer> peers=' 'void ClearSlotVitalsEquipment('
+    Slice (Source Combat) 'private const byte MsgEnemyHitAck =' 'private const byte MsgRunStats ='
+    Method Combat 'private sealed class HitHistory'
+    'readonly Dictionary<Peer,HitHistory> hitHistories=new Dictionary<Peer,HitHistory>();'
     Slice $a 'class Ready {' 'readonly string[] hitSourceBySlot'
     Slice $a 'static int checks;' 'void Receive(byte[] data,PeerHandle source)'
     Slice $a 'static byte[] Hole(' 'void Holes(bool client)'
