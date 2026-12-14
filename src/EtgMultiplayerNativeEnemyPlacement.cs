@@ -22,6 +22,9 @@ namespace EtgMultiplayer
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "QuarantinedPlacementFinalizer"));
             harmony.Patch(AccessTools.Method(typeof(RoomHandler), "RegisterEnemy"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "QuarantinedEnemyRegisterPrefix"));
+            TryInstallStartupHook("AIActor.OnPlayerEntered", () => harmony.Patch(
+                AccessTools.Method(typeof(AIActor), "OnPlayerEntered", new Type[] { typeof(PlayerController) }),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "QuarantinedEnemyPlayerEnteredPrefix")));
             InstallBossLightHooks(harmony);
             InstallHelicopterSnowHooks(harmony);
         }
@@ -42,6 +45,15 @@ namespace EtgMultiplayer
             if (enemy.GetComponent<NativeEnemyQuarantine>() == null) return true;
             __instance.EverHadEnemies = true;
             return false;
+        }
+
+        public static bool QuarantinedEnemyPlayerEnteredPrefix(AIActor __instance)
+        {
+            // Placement subscribes even when RegisterEnemy was suppressed. Do not let the
+            // room-entry callback initialize physics or move a quarantined body back into play.
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin == null || !plugin.IsClient || __instance == null
+                || __instance.GetComponent<NativeEnemyQuarantine>() == null;
         }
 
         private static NativeEnemyQuarantine ExiledPlacementOwner(Component placed)
