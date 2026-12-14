@@ -7,6 +7,18 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
+    internal sealed partial class CompatPickupWireMap
+    {
+        // Older C402 hosts ignore unknown Hello bits. Both Hello and SlotAssign
+        // already require an exact online layout, distinct from the saved catalog.
+        internal void BindBlankAckLayout()
+        {
+            // 0x84, layout 1: requester binding. This mix flips the low bit
+            // for any prior stamp, so identical content cannot match layout 0.
+            LayoutStamp = CompatCatalogHello.Mix(LayoutStamp, 0x8401);
+        }
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         [StructLayout(LayoutKind.Explicit)]
@@ -42,6 +54,7 @@ namespace EtgMultiplayer
         }
 
         private const byte MsgHello = 0x09;
+        private const byte HelloRequesterBoundBlankAck = 1 << 3;
         // 15: enemy snapshots carry a per-entity sample sequence (B1, plan 6.1).
         // A 14 client cannot be mixed into a 15 session: the enemy record grew
         // from 12 to 16 bytes, so an old decoder would read the sequence bytes
@@ -332,7 +345,8 @@ namespace EtgMultiplayer
             }
             byte[] packet = new byte[ContentManifest.HelloSize + CompatCatalogHello.TrailerBytes];
             Array.Copy(BuildPacket(MsgHello, mySlot, Vector3.zero, ProtocolRevision), packet, PacketSize);
-            packet[7] = 1 | 2 | 4; // bit 0: checkpoint deflate; bit 1: 0x77 visual shells; bit 2: stable transmogrify VFX tokens.
+            // Bits 0..2: checkpoint deflate, 0x77 visual shells, stable transmogrify VFX tokens.
+            packet[7] = 1 | 2 | 4 | HelloRequesterBoundBlankAck;
             Array.Copy(participantId.ToByteArray(), 0, packet, 8, 16);
             Array.Copy(connectionProcessId.ToByteArray(), 0, packet, 24, 16);
             IdentityWireBits.Write(packet, ContentManifest.HelloFingerprintOffset, content);
@@ -401,6 +415,7 @@ namespace EtgMultiplayer
                         {
                             for (int i = 0; i < guns.Count; i++) guns[i] = pickupWireMap.ToWirePickupId(guns[i], true);
                             pickupWireMap.BindShadowGuns(pickupDb.Objects, stockShadowGuns, catalog, CompatApi.ShadowSafeGunIds);
+                            pickupWireMap.BindBlankAckLayout();
                             CompatApi.InstalledPickups = catalog;
                         }
                         else
@@ -479,6 +494,7 @@ namespace EtgMultiplayer
         {
             if (IsClient || !hosting) return;
             if (packet[6] != ProtocolRevision || packet.Length != ContentManifest.HelloSize + CompatCatalogHello.TrailerBytes
+                || (packet[7] & HelloRequesterBoundBlankAck) == 0
                 || BitConverter.ToInt32(packet, ContentManifest.HelloCompatibilityOffset)
                     != WireProtocol.CompatibilityRevision)
             {
