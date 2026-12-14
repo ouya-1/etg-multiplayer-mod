@@ -660,7 +660,7 @@ namespace EtgMultiplayer
 
         // One hit from the connection whose turn it is; empty queues leave the
         // rotation immediately so an idle connection never costs a slot.
-        private DeferredHostHit DequeueFairHit()
+        private bool DequeueFairHit(out DeferredHostHit hit)
         {
             int scanned = 0;
             int total = deferredHostHitQueues.Count;
@@ -670,20 +670,21 @@ namespace EtgMultiplayer
                 DeferredHostHitQueue queue = deferredHostHitQueues[deferredHostHitCursor];
                 if (queue.hits.Count > 0)
                 {
-                    DeferredHostHit hit = queue.hits.Dequeue();
+                    hit = queue.hits.Dequeue();
                     deferredHostHitCount--;
                     deferredHostHitCursor++;
                     if (deferredHostHitCursor >= deferredHostHitQueues.Count) deferredHostHitCursor = 0;
-                    return hit;
+                    return true;
                 }
                 deferredHostHitQueues.RemoveAt(deferredHostHitCursor);
                 if (deferredHostHitCursor >= deferredHostHitQueues.Count) deferredHostHitCursor = 0;
                 scanned++;
             }
-            return null;
+            hit = default(DeferredHostHit);
+            return false;
         }
 
-        private sealed class DeferredHostHit
+        private struct DeferredHostHit
         {
             public uint sequence;
             public int id;
@@ -995,6 +996,9 @@ namespace EtgMultiplayer
             public bool explicitCause;
         }
 
+        // Borrowed until postfix returns, so nested damage has independent state.
+        private DamageObservation spareDamageObservation;
+
         // ShaderProjModifier.Start registers OnHitEnemy, invoked after damage in
         // Projectile.OnRigidbodyCollision. Scope the earlier hit to its exact target;
         // a target's sticky HasBeenGlittered is not evidence about a later shot.
@@ -1110,49 +1114,60 @@ namespace EtgMultiplayer
             // postfix 一次都没进（实测 `20260918-141344-304`）。
             Instance.damagePostfixCalls++;
             if (observation == null) { Instance.damagePostfixNoState++; return; }
-            float applied = Mathf.Max(0f, observation.healthBefore - __instance.GetCurrentHealth());
-            if (Instance.verboseLogs)
+            EtgMultiplayerPlugin plugin = Instance;
+            try { plugin.AfterEnemyDamage(__instance, observation); }
+            finally
             {
-                Instance.damagePostfixLastSeen = "slot=" + observation.slot + " before="
-                    + observation.healthBefore.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)
-                    + " now=" + __instance.GetCurrentHealth().ToString("0.##",
-                        System.Globalization.CultureInfo.InvariantCulture);
+                observation.enemy = null;
+                plugin.spareDamageObservation = observation;
             }
-            if (applied <= 0f) { Instance.damagePostfixZeroApplied++; return; }
-            Instance.NoteEnemyDeathCredit(__instance, observation);
-            if (observation.devolverErasure) return;
-            // Both local and remote damage reach this postfix. Keep the room share
-            // on the same observation as the total, including nested native damage.
-            Instance.RecordRoomHit(__instance, applied, observation.slot);
-            // R11（计划 14.2.4）：归属不到的伤害进 world/unknown，不进任何参与者的账，
-            // 也不为 slot -1 造一条会被广播出去的 runStats 记录。
-            if (observation.slot < 0)
+        }
+
+        private void AfterEnemyDamage(HealthHaver health, DamageObservation observation)
+        {
+            float applied = Mathf.Max(0f, observation.healthBefore - health.GetCurrentHealth());
+            if (verboseLogs)
             {
-                Instance.worldUnknownDamage += applied;
-                Instance.worldUnknownDamageEvents++;
+                damagePostfixLastSeen = "slot=" + observation.slot + " before="
+                    + observation.healthBefore.ToString("0.##", CultureInfo.InvariantCulture)
+                    + " now=" + health.GetCurrentHealth().ToString("0.##", CultureInfo.InvariantCulture);
+            }
+            if (applied <= 0f) { damagePostfixZeroApplied++; return; }
+            // Status ticks have no live seat claim. Resolve their captured GUID in
+            // the current ledger or its retired copy, never through the replacement.
+            PlayerRunStats stats = observation.slot >= 0 && ParticipantForSlot(observation.slot) == observation.participantId
+                ? GetRunStats(observation.slot) : FindRecordedParticipant(observation.participantId);
+            if (stats == null) observation.participantId = Guid.Empty;
+            NoteEnemyDeathCredit(health, observation);
+            if (observation.devolverErasure) return;
+            RecordRoomHit(health, applied, stats);
+            if (stats == null)
+            {
+                worldUnknownDamage += applied;
+                worldUnknownDamageEvents++;
                 return;
             }
-            PlayerRunStats stats = Instance.GetRunStats(observation.slot);
             // 归属诊断：主机把这一发算到了谁的头上、算了多少。判据读的是 `runStats[slot].damageDealt`，
             // 所以"谁"错了比"多少"错了更难看出来（实测 `20260918-141230-282`：伤害落地、
             // `hh` 全绿，`authoritative damage by B` 仍然四端同红）。
-            Instance.hostAttributionSlot = observation.slot;
-            Instance.hostAttributionTotal += applied;
-            if (Instance.verboseLogs)
+            hostAttributionSlot = stats.retired ? -1 : stats.slot;
+            hostAttributionTotal += applied;
+            if (verboseLogs)
             {
-                Instance.hostAttributionLast = "slot=" + observation.slot + " applied="
+                hostAttributionLast = "slot=" + hostAttributionSlot + " applied="
                     + applied.ToString("0.##", CultureInfo.InvariantCulture)
                     + " explicit=" + (observation.explicitCause ? 1 : 0);
             }
             stats.damageDealt += applied;
             stats.revision++;
+            if (stats.retired) statsRetiredDirty = true;
             if (observation.explicitCause)
             {
-                Instance.effectAttributedDamage += applied;
-                Instance.effectAttributedDamageEvents++;
+                effectAttributedDamage += applied;
+                effectAttributedDamageEvents++;
             }
-            Instance.statsRevision++;
-            Instance.MarkStatsBroadcastDirty();
+            statsRevision++;
+            MarkStatsBroadcastDirty();
         }
 
         private bool BeforeEnemyDamage(HealthHaver health, float damage, Vector2 direction, string source,
@@ -1200,7 +1215,7 @@ namespace EtgMultiplayer
                 return false;
             }
             if (settlementFinalized || (settlementPending && applyingHitSlot < 0)) return false;
-            int slot = healthEffectDamageSlot.HasValue ? healthEffectDamageSlot.Value : nativeOwner.HasValue ? nativeOwner.Value
+            int slot = statusDamageParticipant.HasValue ? -1 : nativeOwner.HasValue ? nativeOwner.Value
                 : applyingHitSlot >= 0 ? applyingHitSlot
                 : applyingEffectAttributionSlot >= 0 ? applyingEffectAttributionSlot
                 : localPlayerDamage ? 0 : -1;
@@ -1208,8 +1223,8 @@ namespace EtgMultiplayer
             // profile 的同步伤害）在 `applyingEffectSlot` 里带着自己的 slot 与 cause，
             // 这类伤害归到那个参与者——而不是下面那条"最近 4 秒谁按过 Blank / 谁提过环境请求"
             // 的窗口启发式（计划 14.2.4：归属不到就进 world/unknown，不能塞给最近按 Blank 的人）。
-            bool explicitCause = nativeOwner.HasValue && slot >= 0 && !healthEffectDamageSlot.HasValue;
-            if (slot < 0 && !nativeOwner.HasValue && !healthEffectDamageSlot.HasValue && applyingEffectSlot >= 0)
+            bool explicitCause = nativeOwner.HasValue && slot >= 0;
+            if (slot < 0 && !nativeOwner.HasValue && !statusDamageParticipant.HasValue && applyingEffectSlot >= 0)
             {
                 slot = applyingEffectSlot;
                 explicitCause = true;
@@ -1217,14 +1232,16 @@ namespace EtgMultiplayer
             // Unattributed native damage inside a fresh environment window
             // (explosions chained from a player's break or blank request)
             // belongs to that player.
-            if (slot < 0 && !nativeOwner.HasValue && !healthEffectDamageSlot.HasValue) slot = EnvironmentAttributionSlot();
-            // 归属不到（含 `slot == -1`）的伤害也要观察：它进 world/unknown 桶，不进任何人的账。
+            if (slot < 0 && !nativeOwner.HasValue && !statusDamageParticipant.HasValue) slot = EnvironmentAttributionSlot();
+            // 状态伤害只认原参与者，不认座位。无法归属的伤害进 world/unknown 桶。
             // 这正是计划 14.2 那条恒等式的第二项，少了它 sum(participants) 会被当成全部伤害。
             if (hosting && sessionStarted && enemy.floor == hostFloorCounter)
             {
-                DamageObservation state = new DamageObservation();
+                DamageObservation state = spareDamageObservation ?? new DamageObservation();
+                spareDamageObservation = null;
                 state.slot = slot;
-                state.participantId = slot >= 0 && slot <= MaxPeers ? ParticipantForSlot(slot) : Guid.Empty;
+                state.participantId = statusDamageParticipant
+                    ?? (slot >= 0 && slot <= MaxPeers ? ParticipantForSlot(slot) : Guid.Empty);
                 state.enemy = enemy;
                 state.healthBefore = health.GetCurrentHealth();
                 state.wasDead = health.IsDead;
@@ -1584,13 +1601,20 @@ namespace EtgMultiplayer
             public Peer peer;
             public PeerHandle source;
             public byte[] bytes;
+            public uint waiting, binding;
         }
         private readonly List<CollectedHitAck> hitReplies = new List<CollectedHitAck>(32);
         private bool collectingHitReplies;
-        private void ReplyToEnemyHit(byte[] ack, PeerHandle source, Peer peer)
+        private void ReplyToEnemyHit(byte[] ack, PeerHandle source, Peer peer, uint waiting = 0)
         {
-            if (!collectingHitReplies || peer == null) SendWorldPacket(ack, source);
-            else hitReplies.Add(new CollectedHitAck { peer = peer, source = source, bytes = ack });
+            if (waiting == 0 && (!collectingHitReplies || peer == null))
+            {
+                SendWorldPacket(ack, source);
+                return;
+            }
+            hitReplies.Add(new CollectedHitAck { peer = peer, source = source, bytes = ack,
+                waiting = waiting, binding = peer.originBinding });
+            if (!collectingHitReplies) FlushHitReplies();
         }
 
         private void FlushHitReplies()
@@ -1601,22 +1625,39 @@ namespace EtgMultiplayer
                 while (hitReplies.Count > 0)
                 {
                     CollectedHitAck first = hitReplies[0];
+                    bool waiting = first.waiting != 0;
                     int count = 0;
                     for (int i = 0; i < hitReplies.Count; i++)
-                        if (hitReplies[i].peer == first.peer) count++;
-                    if (count == 1 || count > 64 || !HitBatchEnabled())
+                        if (hitReplies[i].peer == first.peer && hitReplies[i].binding == first.binding
+                            && (hitReplies[i].waiting != 0) == waiting) count++;
+                    if (!waiting && (count == 1 || count > 64 || !HitBatchEnabled()))
                     {
                         hitReplies.RemoveAt(0);
                         SendWorldPacket(first.bytes, first.source);
                         continue;
                     }
-                    byte[] data = NewHitBatch(WireProtocol.MsgEnemyHitBatchAck, 0, count, 8 + 14 * count);
+                    // A 402 reader retires *every* nonzero ACK, even zero damage.
+                    // Use a separate 0x21 with no ticket (seq=0, both floats=0);
+                    // its extension carries requester binding, floor and N sequences.
+                    // Never put a waiting entry in a terminal 0x3A batch.
+                    byte[] data = waiting ? NewHitBatch(MsgEnemyHitAck, 0, count, 28 + 4 * count)
+                        : NewHitBatch(WireProtocol.MsgEnemyHitBatchAck, 0, count, 8 + 14 * count);
                     int p = 8;
+                    if (waiting)
+                    {
+                        Array.Clear(data, 8, 12);
+                        WriteCombatUInt32(data, 20, first.binding);
+                        WriteCombatUInt32(data, 24, (uint)hostFloorCounter);
+                        p = 28;
+                    }
                     for (int i = 0; i < hitReplies.Count; )
                     {
-                        if (hitReplies[i].peer != first.peer) { i++; continue; }
-                        Buffer.BlockCopy(hitReplies[i].bytes, 8, data, p, 14);
-                        p += 14;
+                        CollectedHitAck reply = hitReplies[i];
+                        if (reply.peer != first.peer || reply.binding != first.binding
+                            || (reply.waiting != 0) != waiting) { i++; continue; }
+                        if (waiting) WriteCombatUInt32(data, p, reply.waiting);
+                        else Buffer.BlockCopy(reply.bytes, 8, data, p, 14);
+                        p += waiting ? 4 : 14;
                         hitReplies.RemoveAt(i);
                     }
                     try { SendWorldPacket(data, first.source); }
@@ -1762,11 +1803,8 @@ namespace EtgMultiplayer
             int age = history.hasHighest ? unchecked((int)(history.highest - sequence)) : -1;
             if ((history.hasHighest && age >= history.seen.Length) || history.seen[sequence % 2048] == sequence)
             {
-                // A retry of an accepted-but-unapplied request is still in
-                // flight: stay silent so the client keeps retrying until the
-                // deferred application produces its real acknowledgement.
-                if (history.queued.Contains(sequence)) return;
-                ReplyToEnemyHit(BuildHitAck(sequence, id, 0f, 0f), source, connection);
+                if (history.queued.Contains(sequence)) ReplyToEnemyHit(null, source, connection, sequence);
+                else ReplyToEnemyHit(BuildHitAck(sequence, id, 0f, 0f), source, connection);
                 return;
             }
             float applied = 0f;
@@ -1837,6 +1875,7 @@ namespace EtgMultiplayer
                     history.queued.Add(sequence);
                     hostHitsDeferred++;
                     if (deferredHostHitCount > hostHitsQueueMax) hostHitsQueueMax = deferredHostHitCount;
+                    ReplyToEnemyHit(null, source, connection, sequence);
                     return;
                 }
                 history.seen[sequence % 2048] = sequence;
@@ -1880,11 +1919,7 @@ namespace EtgMultiplayer
                 // 的兜底，它会再发一个 `applied=0` 的确认并把真实结果覆盖掉（存储槽是同一个
                 // sequence）。实测 `20260918-140813-414`：主机血 60→54→48→42，伤害确实落地，
                 // 客户端却始终收到"打了 0 点"，`authoritative damage by B (shots=3)` 四端同红。
-                byte[] appliedAck = BuildHitAck(sequence, id, applied, remaining);
-                history.acknowledgements[sequence] = appliedAck;
-                history.order.Enqueue(sequence);
-                while (history.order.Count > 2048) history.acknowledgements.Remove(history.order.Dequeue());
-                ReplyToEnemyHit(appliedAck, source, connection);
+                ReplyFinalHit(history, sequence, id, applied, remaining, source, connection);
                 // P1-1: the index/query half is the whole handler minus the native call.
                 double inlineTotalMs = ProfileSeconds(profileClock.ElapsedTicks - combatHitStart) * 1000.0;
                 double inlineIndexMs = inlineTotalMs - inlineApplyMs;
@@ -1920,11 +1955,7 @@ namespace EtgMultiplayer
             if (!history.hasHighest || unchecked((int)(sequence - history.highest)) > 0)
                 history.highest = sequence;
             history.hasHighest = true;
-            byte[] ack = BuildHitAck(sequence, id, applied, remaining);
-            history.acknowledgements[sequence] = ack;
-            history.order.Enqueue(sequence);
-            while (history.order.Count > 2048) history.acknowledgements.Remove(history.order.Dequeue());
-            ReplyToEnemyHit(ack, source, connection);
+            ReplyFinalHit(history, sequence, id, applied, remaining, source, connection);
         }
 
         // Drains queued hit applications under the same per-frame allowance, so a
@@ -1943,8 +1974,8 @@ namespace EtgMultiplayer
         {
             while (budget > 0 && deferredHostHitCount > 0)
             {
-                DeferredHostHit hit = DequeueFairHit();
-                if (hit == null) return;
+                DeferredHostHit hit;
+                if (!DequeueFairHit(out hit)) return;
                 budget--;
                 hostHitsAppliedDeferred++;
                 long deferredStart = profileClock.ElapsedTicks;
@@ -1952,7 +1983,7 @@ namespace EtgMultiplayer
                 EnemyState enemy;
                 float applied = 0f;
                 float remaining = 0f;
-                HitHistory history;
+                HitHistory history = null;
                 bool nativePlayerExplosion = (hit.flags & 0xFC) == EnemyHitNativePlayerExplosion;
                 bool nativePlayerChainLightning = (hit.flags & 0xFC) == EnemyHitNativePlayerChainLightning;
                 bool nativePlayerLifeOrbBurst = (hit.flags & 0xFC) == EnemyHitNativePlayerLifeOrbBurst;
@@ -2018,15 +2049,9 @@ namespace EtgMultiplayer
                     // 延后应用的那一批同样算"业已提交"：冻结发生在它们之前就必须标不完整。
                     appliedHitOrdinal++;
                 }
-                byte[] ack = BuildHitAck(hit.sequence, hit.id, applied, remaining);
                 if (hit.connection != null && hitHistories.TryGetValue(hit.connection, out history))
-                {
                     history.queued.Remove(hit.sequence);
-                    history.acknowledgements[hit.sequence] = ack;
-                    history.order.Enqueue(hit.sequence);
-                    while (history.order.Count > 2048) history.acknowledgements.Remove(history.order.Dequeue());
-                }
-                ReplyToEnemyHit(ack, hit.source, hit.connection);
+                ReplyFinalHit(history, hit.sequence, hit.id, applied, remaining, hit.source, hit.connection);
                 // ApplyDamage is the expensive part of a hit request and it runs
                 // here, outside the pump: its wall time joins the receive
                 // distribution and the transaction's own queue latency.
@@ -2068,9 +2093,31 @@ namespace EtgMultiplayer
             }
         }
 
-        private static byte[] BuildHitAck(uint sequence, int id, float applied, float remaining)
+        private void ReplyFinalHit(HitHistory history, uint sequence, int id, float applied, float remaining,
+            PeerHandle source, Peer connection)
         {
-            byte[] packet = BuildPacket(MsgEnemyHitAck, 0, Vector3.zero);
+            byte[] packet = null;
+            if (history != null && history.order.Count == history.seen.Length)
+            {
+                uint oldest = history.order.Dequeue();
+                packet = history.acknowledgements[oldest];
+                history.acknowledgements.Remove(oldest);
+                // An earlier retry in this same batch may still own the evicted reply.
+                for (int i = 0; i < hitReplies.Count; i++)
+                    if (hitReplies[i].bytes == packet) { packet = null; break; }
+            }
+            packet = BuildHitAck(sequence, id, applied, remaining, packet);
+            if (history != null)
+            {
+                history.acknowledgements[sequence] = packet;
+                history.order.Enqueue(sequence);
+            }
+            ReplyToEnemyHit(packet, source, connection);
+        }
+
+        private static byte[] BuildHitAck(uint sequence, int id, float applied, float remaining, byte[] packet = null)
+        {
+            if (packet == null) packet = BuildPacket(MsgEnemyHitAck, 0, Vector3.zero);
             WriteCombatUInt32(packet, 8, sequence);
             WriteCombatSingle(packet, 12, applied);
             WriteCombatSingle(packet, 16, remaining);
@@ -2083,7 +2130,28 @@ namespace EtgMultiplayer
         // instead of a fixture-side dictionary removal.
         private void HandleEnemyHitAck(byte[] data)
         {
-            RetireIfCurrent(currentHitAck);
+            if (currentHitAck.sequence != 0)
+            {
+                RetireIfCurrent(currentHitAck);
+                return;
+            }
+            // Queue receipts have no terminal owner, including in the three
+            // Harmony observers. A retry renews only still-live, sent tickets.
+            if (data.Length < 32 || data[4] != MsgEnemyHitAck || data[5] != 0
+                || data[6] > 32 || data[7] != ProtocolRevision || data.Length != 28 + 4 * data[6]
+                || BitConverter.ToUInt32(data, 8) != 0 || BitConverter.ToUInt32(data, 12) != 0
+                || BitConverter.ToUInt32(data, 16) != 0 || BitConverter.ToUInt32(data, 20) != LocalOriginBinding()
+                || BitConverter.ToInt32(data, 24) != myFloor) return;
+            // 3 x 256 / 4 at 30 Hz = 6.4 s. One receipt covers that tail;
+            // slower hosts keep renewing it through the normal retry loop.
+            float expires = Time.unscaledTime + 8f;
+            for (int p = 28; p < data.Length; p += 4)
+            {
+                PendingEnemyHit hit;
+                if (pendingEnemyHits.TryGetValue(BitConverter.ToUInt32(data, p), out hit)
+                    && !hit.held && hit.initialIndex < 0 && HitSessionMatches(hit))
+                    hit.expires = expires;
+            }
         }
 
         private void TickCombat(float dt)
@@ -2164,7 +2232,7 @@ namespace EtgMultiplayer
         }
 
         // 一条记录的主人换了人（或者记录要离开现役表）：把它的数字放进历史表，按**身份**存。
-        // 历史是只读快照（克隆），所以之后谁改现役记录都不会动到已经归档的那些数字。
+        // 独立克隆：座位新主人的改动不影响历史，原身份的延迟伤害仍可入账。
         private void RetireParticipantStats(int slot, PlayerRunStats stats)
         {
             if (stats == null || stats.participantId == Guid.Empty) return;
@@ -2299,7 +2367,7 @@ namespace EtgMultiplayer
             LogBoth(text.ToString());
         }
 
-        private void RecordRoomHit(HealthHaver health, float applied, int slot)
+        private void RecordRoomHit(HealthHaver health, float applied, PlayerRunStats stats)
         {
             if (applied <= 0f) return;
             string room = RoomLedgerKey(health);
@@ -2307,9 +2375,9 @@ namespace EtgMultiplayer
             RoomLedgerFor(room).damage += applied;
             // The caller owns this hit's attribution; ambient slots may already
             // belong to a nested hit or have been restored by the remote handler.
-            if (slot >= 0 && slot <= MaxPeers)
+            if (stats != null)
             {
-                RoomLedgerShare share = RoomShareFor(GetRunStats(slot), room);
+                RoomLedgerShare share = RoomShareFor(stats, room);
                 share.damage += applied;
                 if (health.IsBoss) share.bossDamage += applied;
             }
@@ -2485,9 +2553,8 @@ namespace EtgMultiplayer
             MirrorParticipantHistory();
             // R11（计划 14.3.1）：只发**自上次发送以来变过**的记录；每 `StatsFullRefreshEvery` 拍
             // 或槽位集合变化时来一次全量。变化过的记录一条不落（不然丢包会让某一格永远停在旧值）。
-            // R12（计划 14.3.2）：除了 4 张椅子，还要把历史里**已经不在场上的参与者**一起带走，
-            // 否则"一局里来过的人比座位多"只在主机自己的内存里成立。这些记录只会在整拍里跟，
-            // 它们本身不再变化。
+            // R12（计划 14.3.2）：除了 4 张椅子，还要把历史里**已经不在场上的参与者**一起带走。
+            // 退场记录也可能因延迟状态伤害再次变更，整拍或有变更时一并发送。
             statsSnapshotTick++;
             // 诊断：广播真跑了多少次、这一拍判定为"变化过"的记录有几条。
             // `post/attr` 都对而客户端仍读不到，就只可能是这一层没发出去（实测路径：
@@ -3022,6 +3089,9 @@ namespace EtgMultiplayer
         private void ResetCombatSession()
         {
             DelayedCombatOwnerPatch.ClearRecordedBuffOwners();
+            healthEffectOwners.Clear();
+            freezeHitOwners.Clear();
+            statusDamageParticipant = null;
             ClearPitSweepSessionState();
             ResetLocalWeaponSendState();
             ResetCoopSession();

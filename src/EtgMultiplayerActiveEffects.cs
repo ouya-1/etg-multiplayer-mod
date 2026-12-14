@@ -4955,6 +4955,9 @@ namespace EtgMultiplayer
         private uint lifeOrbAckEpoch = 0;
         private static MethodInfo lifeOrbDealtHandler;
         private static bool lifeOrbDealtHandlerResolved;
+        private delegate void DeliverOrbHit(LifeOrbGunModifier modifier, PlayerController player, float damage,
+            bool fatal, HealthHaver target);
+        private static DeliverOrbHit deliverOrbHit;
 
         // The extra member is the footer state byte's bit6 (soul level); it is written/cleared by
         // these two observations only.  An older receiver only masks 16|32, so it reads bit6 as
@@ -5044,10 +5047,9 @@ namespace EtgMultiplayer
             catch (Exception) { }
         }
 
-        // The confirmed-hit half of A2a.  Layout is BuildHitAck (Combat.cs:783-791): sequence u32@8,
-        // applied f32@12, remaining f32@16, target id u16@20.  The delivery is one reflective call
-        // of the modifier's own private handler (momus PASS plan wording): the same argument triple
-        // the native context would have carried, with the local player as the source argument.
+        // Terminal ACK: sequence u32@8, applied f32@12, remaining f32@16, target id u16@20.
+        // Bind the native handler once, as with Punchout; fall back on older runtimes
+        // that cannot open a delegate to the private method.
         private void ConfirmLifeOrbHit(byte[] data)
         {
             uint sequence = BitConverter.ToUInt32(data, 8);
@@ -5089,7 +5091,8 @@ namespace EtgMultiplayer
             }
             try
             {
-                handler.Invoke(modifier, new object[] { local, applied, fatal, target });
+                if (deliverOrbHit != null) deliverOrbHit(modifier, local, applied, fatal, target);
+                else handler.Invoke(modifier, new object[] { local, applied, fatal, target });
                 lifeOrbConfirmDelivered++;
                 if (lifeOrbHookLogs++ < 40)
                     LogBoth("lifeorb confirmed hit delivered: seq=" + sequence + " applied=" + applied
@@ -5135,6 +5138,11 @@ namespace EtgMultiplayer
                     new Type[] { typeof(PlayerController), typeof(float), typeof(bool), typeof(HealthHaver) });
             }
             catch (Exception) { lifeOrbDealtHandler = null; }
+            if (lifeOrbDealtHandler != null)
+            {
+                try { deliverOrbHit = (DeliverOrbHit)Delegate.CreateDelegate(typeof(DeliverOrbHit), lifeOrbDealtHandler); }
+                catch (Exception) { deliverOrbHit = null; }
+            }
             return lifeOrbDealtHandler;
         }
     }

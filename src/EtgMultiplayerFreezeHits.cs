@@ -10,13 +10,8 @@ namespace EtgMultiplayer
         private const byte EnemyHitFreeze = 0x2C;
         private const byte DirectGunStatus = 9; // Ordinary projectile's authored charm or cheese.
         private int applyingFreezeHitSlot = -1;
-        private readonly Dictionary<RuntimeGameActorEffectData, FreezeHitOwner> freezeHitOwners =
-            new Dictionary<RuntimeGameActorEffectData, FreezeHitOwner>();
-
-        private sealed class FreezeHitOwner
-        {
-            public int slot;
-        }
+        private readonly Dictionary<RuntimeGameActorEffectData, Guid> freezeHitOwners =
+            new Dictionary<RuntimeGameActorEffectData, Guid>();
 
         private sealed class FreezeHitAction
         {
@@ -59,25 +54,25 @@ namespace EtgMultiplayer
         public static void FreezeHitAppliedPostfix(RuntimeGameActorEffectData effectData)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.hosting || !plugin.sessionStarted) return;
-            int slot = plugin.applyingFreezeHitSlot >= 0 ? plugin.applyingFreezeHitSlot
-                : plugin.devolverScope != null ? 0 : -1;
-            if (slot >= 0) plugin.freezeHitOwners.Add(effectData, new FreezeHitOwner { slot = slot });
+            if (plugin == null || !plugin.hosting || !plugin.sessionStarted || !(effectData.actor is AIActor)) return;
+            Guid owner = plugin.CaptureStatusParticipant(plugin.applyingFreezeHitSlot);
+            if (owner != Guid.Empty) plugin.freezeHitOwners.Add(effectData, owner);
         }
 
-        public static void FreezeHitRemovedPrefix(RuntimeGameActorEffectData effectData, ref object __state)
+        public static void FreezeHitRemovedPrefix(RuntimeGameActorEffectData effectData, ref Guid? __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            FreezeHitOwner owner;
-            if (plugin == null || !plugin.freezeHitOwners.TryGetValue(effectData, out owner)) return;
-            __state = plugin.applyingEffectAttributionSlot;
-            plugin.applyingEffectAttributionSlot = owner.slot;
-            plugin.freezeHitOwners.Remove(effectData);
+            if (plugin == null) return;
+            __state = plugin.statusDamageParticipant;
+            if (!plugin.hosting || !plugin.sessionStarted || !(effectData.actor is AIActor)) return;
+            Guid owner;
+            if (plugin.freezeHitOwners.TryGetValue(effectData, out owner)) plugin.freezeHitOwners.Remove(effectData);
+            plugin.statusDamageParticipant = owner;
         }
 
-        public static void FreezeHitRemovedFinalizer(object __state)
+        public static void FreezeHitRemovedFinalizer(Guid? __state)
         {
-            if (__state != null) Instance.applyingEffectAttributionSlot = (int)__state;
+            if (Instance != null) Instance.statusDamageParticipant = __state;
         }
 
         public static void FreezeHitDamagePrefix(Projectile __instance, ref object __state)
