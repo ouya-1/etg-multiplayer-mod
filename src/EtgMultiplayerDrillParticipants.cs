@@ -222,35 +222,35 @@ namespace EtgMultiplayer
             PlayerController player = gm != null ? gm.PrimaryPlayer : null;
             CameraController camera = gm != null ? gm.MainCameraController : null;
             bool restoring = value.Operation == DrillRoomOperation.ParticipantRestore;
-            if (restoring)
+            bool entering = value.Operation == DrillRoomOperation.ParticipantEnter;
+            bool returning = value.Operation == DrillRoomOperation.ParticipantReturn;
+            if (entering || returning || restoring)
             {
-                bool participating = (value.ParticipantState & DrillParticipantState.InTarget) != 0;
-                bool drilling = participating && (value.ChestFlags & DrillChestFlags.Locked) != 0;
-                if (!context.LocalParticipating && drilling && gm != null)
+                if (entering && localDowned) return;
+                bool participating = entering || restoring && (value.ParticipantState & DrillParticipantState.InTarget) != 0;
+                // Host-local events omit chest flags; the native transition owns its stop.
+                bool drilling = IsClient ? participating && (value.ChestFlags & DrillChestFlags.Locked) != 0
+                    : entering && context.RemoteRequested;
+                if (!drilling) StopClientDrillLoop(context, gm);
+                else if (!context.ClientLoopPlaying && gm != null)
+                {
+                    if (IsClient) context.ClientLoopPlaying = true;
+                    if (entering) AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_start_01", gm.gameObject);
                     AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_loop_01", gm.gameObject);
+                }
+                if (returning && IsClient && context.Operation == DrillRoomOperation.Duplicate && gm != null)
+                    AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_end_01", gm.gameObject);
                 if (player != null)
                 {
                     player.WarpToPoint(new Vector2(value.PlayerX, value.PlayerY));
-                    player.WarpFollowersToPlayer();
-                    player.WarpCompanionsToPlayer();
+                    if (restoring)
+                    {
+                        player.WarpFollowersToPlayer();
+                        player.WarpCompanionsToPlayer();
+                    }
                 }
                 context.LocalParticipating = participating;
-                context.LocalEntered = true;
-            }
-            if (value.Operation == DrillRoomOperation.ParticipantEnter || value.Operation == DrillRoomOperation.ParticipantReturn)
-            {
-                if (value.Operation == DrillRoomOperation.ParticipantEnter && localDowned) return;
-                if (value.Operation == DrillRoomOperation.ParticipantEnter && (IsClient || context.RemoteRequested) && gm != null)
-                {
-                    AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_start_01", gm.gameObject);
-                    AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_loop_01", gm.gameObject);
-                }
-                if (value.Operation == DrillRoomOperation.ParticipantReturn && IsClient
-                    && context.Operation == DrillRoomOperation.Duplicate && gm != null)
-                    AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_end_01", gm.gameObject);
-                if (player != null) player.WarpToPoint(new Vector2(value.PlayerX, value.PlayerY));
-                context.LocalParticipating = value.Operation == DrillRoomOperation.ParticipantEnter;
-                if (context.LocalParticipating) context.LocalEntered = true;
+                if (!returning) context.LocalEntered = true;
             }
             if (value.Operation == DrillRoomOperation.ParticipantFollowers && player != null)
             {
