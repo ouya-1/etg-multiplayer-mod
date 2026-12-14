@@ -62,6 +62,10 @@ namespace UnityEngine {
         public float sqrMagnitude { get {return x*x+y*y;} }
         public float magnitude { get {return (float)Math.Sqrt(sqrMagnitude);} }
         public static Vector2 operator -(Vector2 a,Vector2 b){return new Vector2(a.x-b.x,a.y-b.y);}
+        public static bool operator ==(Vector2 a,Vector2 b){return (a-b).sqrMagnitude<1e-10f;}
+        public static bool operator !=(Vector2 a,Vector2 b){return !(a==b);}
+        public override bool Equals(object obj){return obj is Vector2 && x.Equals(((Vector2)obj).x) && y.Equals(((Vector2)obj).y);}
+        public override int GetHashCode(){return x.GetHashCode()^(y.GetHashCode()<<2);}
         public static Vector2 operator /(Vector2 a,float b){return new Vector2(a.x/b,a.y/b);}
         public static implicit operator Vector3(Vector2 a){return new Vector3();}
         public int ToIntVector2(){return 0;}
@@ -198,7 +202,8 @@ Member (Source World) 'private bool IsWorldSessionEnvelopeReady('
 foreach ($prefix in 'private static bool IsFinite(', 'private bool ActiveHit(', 'private static uint EncodeEnemyHitEffects(',
     'private void QueueEnemyHit(', 'private sealed class DamageObservation', 'private sealed class NativeCombatOwner',
     'private NativeCombatOwner CaptureNativeCombatOwner(', 'private int? NativeCombatOwnerSlot(',
-    'public static bool NetworkDamagePrefix(', 'public static void NetworkDamagePostfix(', 'private bool BeforeEnemyDamage(') {
+    'public static bool NetworkDamagePrefix(', 'public static void NetworkDamagePostfix(',
+    'private void AfterEnemyDamage(', 'private bool BeforeEnemyDamage(') {
     Member $c $prefix
 }
 Span $c '        private int hostAttributionSlot' '        // R11（计划 14.3.1）'
@@ -210,17 +215,27 @@ Span $c '            private static void Wrap(ref IEnumerator __result)' '      
         EnemyHitNativePlayerFrozenRoll=16,EnemyHitWolf=20,EnemyHitNativeBlueGuon=24;
     const int MaxPeers=3; const string MineCartCrushSource="Minecart";
     int applyingEffectAttributionSlot=-1,applyingHitSlot=-1,applyingFreezeHitSlot=-1,environment=-1;
-    int? healthEffectDamageSlot;
+    Guid? statusDamageParticipant;
+    DamageObservation spareDamageObservation;
     int statsRevision,sentHits,freezeHits; long enemyHitsReported,pendingEnemyHitsDroppedNoSession;
     uint nextHitSequence,lastOrigin;byte lastSlot;
     bool verboseLogs;
     readonly Dictionary<uint,PendingEnemyHit> pendingEnemyHits=new Dictionary<uint,PendingEnemyHit>(HitCapacity);
     class PlayerDamageObservation {}
-    class PlayerRunStats {public int revision;public double damageDealt;}
+    bool statsRetiredDirty;
+    class PlayerRunStats {public int slot,revision;public double damageDealt;public bool retired;public Guid participantId;}
     readonly PlayerRunStats[] stats={new PlayerRunStats(),new PlayerRunStats(),new PlayerRunStats()};
-    PlayerRunStats GetRunStats(int slot){return stats[slot];}
+    PlayerRunStats GetRunStats(int slot){
+        stats[slot].slot=slot;
+        stats[slot].participantId=ParticipantForSlot(slot);
+        return stats[slot];
+    }
+    PlayerRunStats FindRecordedParticipant(Guid id){
+        if(id!=Guid.Empty)foreach(var record in stats)if(record.participantId==id)return record;
+        return null;
+    }
     void MarkStatsBroadcastDirty(){}
-    void RecordRoomHit(HealthHaver h,float d,int s){}
+    void RecordRoomHit(HealthHaver h,float d,PlayerRunStats s){}
     void NoteEnemyDeathCredit(HealthHaver h,DamageObservation o){}
     void AfterPlayerDamage(HealthHaver h,PlayerDamageObservation o){}
     bool BeforePlayerDamage(HealthHaver h,ref object o){return false;}
@@ -309,6 +324,8 @@ Span $receive '            bool ackPending = false;' '                // A first
 '            } if(ackPending && ackOwnerSlot==mySlot) SendActiveItemReceipt(ackFrom,1); }'
 @'
     readonly Dictionary<uint,TeleporterUse> teleporterUses=new Dictionary<uint,TeleporterUse>();
+    class DrillTransitionContext { public bool LocalEntered; public Vector2 OriginalChestPosition; }
+    readonly Dictionary<int,DrillTransitionContext> drillClientRooms=new Dictionary<int,DrillTransitionContext>();
     const byte TeleporterDestinationMask=15,TeleporterRoom=1;
     byte pendingTeleporterResult;
     readonly CorpseExplodeActiveItem template=new CorpseExplodeActiveItem();
@@ -468,7 +485,7 @@ Span $receive '            bool ackPending = false;' '                // A first
         h.Strike(2).MoveNext();
         Check(h.stats[0].damageDealt==7,"explicit native owner wins");
         nativeCombatOwner=null;
-        h.healthEffectDamageSlot=2;a.MoveNext();h.healthEffectDamageSlot=null;
+        h.statusDamageParticipant=h.ParticipantForSlot(2);a.MoveNext();h.statusDamageParticipant=null;
         Check(h.stats[2].damageDealt==14,"explicit health owner wins");
         h.environment=2;Damage(h.target.actor.healthHaver);
         Check(h.stats[2].damageDealt==21 && h.effectAttributedDamage==28,"separate environment fallback remains");

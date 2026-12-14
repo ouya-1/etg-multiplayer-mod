@@ -76,8 +76,6 @@ public class EtgMultiplayerPlugin {
     readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
     readonly Dictionary<Guid,Peer> participants=new Dictionary<Guid,Peer>();
     bool hosting,IsClient,sessionStarted=true,verboseLogs;
-    class DrillTransitionContext { public bool LocalEntered; public Vector2 OriginalChestPosition; }
-    readonly Dictionary<int,DrillTransitionContext> drillClientRooms=new Dictionary<int,DrillTransitionContext>();
     byte mySlot;
     int manualPeer=1,applyingEffectSlot=-1;
     string applyingEffectCause="none";
