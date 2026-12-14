@@ -94,7 +94,7 @@ namespace EtgMultiplayer
                 public int slot;
                 public ulong stamp, sentVersion, attemptedFrameVersion;
                 public bool retired, birthSent;
-                public float nextFrameAt, lastFrameSentAt;
+                public float nextFrameAt, lastFrameSentAt, birthQueuedAt;
                 public Peer peer { get { return destination.peer; } }
             }
 
@@ -206,7 +206,8 @@ namespace EtgMultiplayer
                 if (target == null || target.slot < 0 || target.slot > MaxPeers
                     || targetCount >= MaxPeers || nextDeliveryStamp == ulong.MaxValue) return false;
                 int index = targetCount++;
-                SetTarget(index, new Delivery { destination = target, slot = target.slot, stamp = ++nextDeliveryStamp });
+                SetTarget(index, new Delivery { destination = target, slot = target.slot,
+                    stamp = ++nextDeliveryStamp, birthQueuedAt = Time.unscaledTime });
                 return true;
             }
 
@@ -219,7 +220,8 @@ namespace EtgMultiplayer
                     if (current.slot != accepted.slot) continue;
                     if (!current.retired && SamePlayerShotTarget(current.destination, accepted)) return true;
                     if (nextDeliveryStamp == ulong.MaxValue) return false;
-                    SetTarget(i, new Delivery { destination = accepted, slot = accepted.slot, stamp = ++nextDeliveryStamp });
+                    SetTarget(i, new Delivery { destination = accepted, slot = accepted.slot,
+                        stamp = ++nextDeliveryStamp, birthQueuedAt = Time.unscaledTime });
                     return true;
                 }
                 return AddTarget(accepted);
@@ -519,6 +521,7 @@ namespace EtgMultiplayer
             {
                 if (entry.local == null || entry.ended || entry.modelPending) continue;
                 float due = float.PositiveInfinity;
+                bool waiting = false;
                 for (int i = 0; i < entry.TargetCount; i++)
                 {
                     var target = entry.GetTarget(i);
@@ -528,12 +531,16 @@ namespace EtgMultiplayer
                     if (!target.birthSent)
                     {
                         if (target.attemptedFrameVersion != 0) continue;
-                        due = float.NegativeInfinity;
+                        // Use the same relative order as the flush so new births cannot
+                        // displace older renewals from the fresh-sample window.
+                        waiting = true;
+                        if (target.birthQueuedAt < due) due = target.birthQueuedAt;
                         continue;
                     }
                     if (target.lastFrameSentAt < due) due = target.lastFrameSentAt;
                 }
-                if (now - due < PlayerShotRenewAge || (count == ready.Length && due >= ready[count - 1].due)) continue;
+                if ((!waiting && now - due < PlayerShotRenewAge)
+                    || (count == ready.Length && due >= ready[count - 1].due)) continue;
                 // Fill across distinct deadlines, keeping ties in production order.
                 int at = Math.Min(count, ready.Length - 1);
                 if (count < ready.Length) count++;
@@ -1423,6 +1430,7 @@ namespace EtgMultiplayer
             // with repeats. Rotate up to one spare per peer even under full load.
             int retries;
             bool havePoses = window.Count != 0;
+            bool crowded = localPlayerShots.Count > PlayerShotProductionScanBudget;
             int pass = FlushPlayerShotEnds(havePoses ? PlayerShotSendBudget - poseReserve : PlayerShotSendBudget,
                 havePoses, 0, out retries);
             int poseLimit = retries == 0 ? PlayerShotSendBudget : Math.Max(pass + poseReserve, PlayerShotSendBudget - MaxPeers);
@@ -1445,7 +1453,13 @@ namespace EtgMultiplayer
                         // Failed attempts throttle retries but never renew a recipient's lease.
                         bool live = target.birthSent && !entry.ended;
                         float due = live ? target.lastFrameSentAt : target.nextFrameAt;
-                        int tier = live && selectionTime - due >= PlayerShotRenewAge ? 4
+                        // At capacity a complete fan-out takes longer than the renewal lead time.
+                        // Age unattempted local births alongside renewals, not behind every new
+                        // wave. A failed send still gets neither birth credit nor a fresh lease.
+                        bool waiting = crowded && !target.birthSent && target.attemptedFrameVersion == 0
+                            && entry.local != null && !entry.ended;
+                        if (waiting) due = target.birthQueuedAt;
+                        int tier = (live || waiting) && selectionTime - due >= PlayerShotRenewAge ? 4
                             : target.birthSent ? 0 : (target.attemptedFrameVersion == 0 ? 3 : 1);
                         if (tier < bestTier || (tier == bestTier && due >= earliest)) continue;
                         if (!PlayerShotTargetCurrent(entry, target)) continue;
