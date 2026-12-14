@@ -59,7 +59,7 @@ namespace EtgMultiplayer
         static DifficultyBossRegistry()
         {
             DifficultyBossCatalog.RegisterFloor1To3Bosses();
-            // M6b and M6c: register each additional catalog here.
+            DifficultyBossCatalog.RegisterExtraBosses();
         }
 
         // GlobalDungeonData.ValidTilesets is a flags enum, but encounters require one exact floor.

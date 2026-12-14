@@ -2,6 +2,15 @@ namespace EtgMultiplayer
 {
     internal static partial class DifficultyBossCatalog
     {
+        static partial void RegisterFloor4To6Bosses();
+        static partial void RegisterSecretBosses();
+
+        internal static void RegisterExtraBosses()
+        {
+            RegisterFloor4To6Bosses();
+            RegisterSecretBosses();
+        }
+
         internal static void RegisterFloor1To3Bosses()
         {
             const int castle = 2, gungeon = 1, mine = 16;
