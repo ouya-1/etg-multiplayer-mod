@@ -53,6 +53,7 @@ namespace EtgMultiplayer
             }
         }
         private readonly SlotEndedShots[] endedTeammateShotsBySlot = CreateEndedTeammateShotsBySlot();
+        private readonly HashSet<uint> scratchShotEndIds = new HashSet<uint>();
         private readonly Queue<GameObject> deferredShotDestroyQueue = new Queue<GameObject>();
         private const int DeferredShotDestroysPerFrame = 16;
 
@@ -1689,20 +1690,14 @@ namespace EtgMultiplayer
             PlayerShotOwnerLease lease;
             if (!TryPlayerShotOwner(packet, out lease)) return false;
             int count = packet[6];
+            // Admit against the pre-packet latch. Only the mask survives into the
+            // commit pass, where FIFO eviction and reentrant callbacks can occur.
+            scratchShotEndIds.Clear();
             for (int i = 0; i < count; i++)
             {
                 uint id = BitConverter.ToUInt32(packet, PlayerShotHeaderSize + i * 4);
                 if (id == 0 || IsTeammateShotEnded(slot, id)) continue;
-                bool dup = false;
-                for (int j = 0; j < i; j++)
-                {
-                    if (acceptedRows.Test(j) && BitConverter.ToUInt32(packet, PlayerShotHeaderSize + j * 4) == id)
-                    {
-                        dup = true;
-                        break;
-                    }
-                }
-                if (!dup) acceptedRows.Set(i);
+                if (scratchShotEndIds.Add(id)) acceptedRows.Set(i);
             }
             for (int i = 0; i < count; i++)
             {
