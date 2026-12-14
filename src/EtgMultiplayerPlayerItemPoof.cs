@@ -33,13 +33,34 @@ namespace EtgMultiplayer
         // 反射扫字段的缓存：per itemId → (字段名, FieldInfo)。物品类型是固定的，扫一次就够。
         private static readonly Dictionary<int, KeyValuePair<string, FieldInfo>[]> playerItemPoofFields
             = new Dictionary<int, KeyValuePair<string, FieldInfo>[]>();
+        // KeyValuePair 的默认 ValueType 比较会在每次命中时装箱。
+        private sealed class PlayerItemPoofComparer : IEqualityComparer<KeyValuePair<int, string>>
+        {
+            public bool Equals(KeyValuePair<int, string> x, KeyValuePair<int, string> y)
+            {
+                return x.Key == y.Key && x.Value == y.Value;
+            }
+
+            public int GetHashCode(KeyValuePair<int, string> key) { return key.Key ^ key.Value.GetHashCode(); }
+        }
+
+        private static readonly PlayerItemPoofComparer playerItemPoofComparer = new PlayerItemPoofComparer();
         private static readonly Dictionary<KeyValuePair<int, string>, GameObject> playerItemPoofPrefabs
-            = new Dictionary<KeyValuePair<int, string>, GameObject>();
+            = new Dictionary<KeyValuePair<int, string>, GameObject>(playerItemPoofComparer);
         private static readonly Dictionary<KeyValuePair<int, string>, string> playerItemPoofLookupFailure
-            = new Dictionary<KeyValuePair<int, string>, string>();
+            = new Dictionary<KeyValuePair<int, string>, string>(playerItemPoofComparer);
 
         private readonly Queue<PlayerItemPoofWire.Record> playerItemPoofQueue
             = new Queue<PlayerItemPoofWire.Record>();
+        private readonly Dictionary<int, PlayerVfxWindow> playerItemPoofSeen = new Dictionary<int, PlayerVfxWindow>();
+        // GunSoul 的普通广播队列只保存内包，释放时会改用主机绑定。
+        private struct HeldPlayerItemPoof
+        {
+            internal byte[] Packet;
+            internal uint Binding;
+            internal GunSoulResetWire.Frame Reset;
+        }
+        private readonly Queue<HeldPlayerItemPoof> heldPlayerItemPoofs = new Queue<HeldPlayerItemPoof>();
         private uint playerItemPoofNextSeq;
         private long playerItemPoofCaptured, playerItemPoofUnidentified, playerItemPoofQueueFull;
         private long playerItemPoofSent, playerItemPoofSendFailed, playerItemPoofSendNotConnected;
@@ -261,6 +282,18 @@ namespace EtgMultiplayer
         // 每帧：有队列就发一包（≤MaxRecords 条）。无 ACK、不重传，失败如实计数。
         private void TickPlayerItemPoof()
         {
+            while (heldPlayerItemPoofs.Count > 0)
+            {
+                HeldPlayerItemPoof held = heldPlayerItemPoofs.Peek();
+                bool current = hosting && !IsClient && IsWorldSessionEnvelopeReady()
+                    && gunSoulReset != null && ReferenceEquals(gunSoulReset.frame, held.Reset);
+                if (current && gunSoulReset.frame.phase < 3) break;
+                heldPlayerItemPoofs.Dequeue();
+                Peer origin = current ? FindPeerBySlot(held.Packet[6]) : null;
+                if (origin != null && origin.originBinding == held.Binding)
+                    RelayWrappedPoseForOrigin(held.Packet, (ushort)hostFloorCounter, origin);
+                else playerItemPoofSendNotConnected += held.Packet[5];
+            }
             if (playerItemPoofQueue.Count == 0) return;
             if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty
                 || (IsClient && (mySlot <= 0 || !HasManualPeer)))
@@ -323,10 +356,17 @@ namespace EtgMultiplayer
                 playerItemPoofOwnSlot += records.Length;
                 return;
             }
-            PlayerItemPoofReplay(records, ownerSlot);
+            Peer player;
+            if (currentEnvelopeBinding == 0 || !remotePlayers.TryGetValue(ownerSlot, out player)
+                || player.originBinding != currentEnvelopeBinding)
+            {
+                playerItemPoofRejected++;
+                return;
+            }
+            PlayerItemPoofReplay(records, ownerSlot, currentEnvelopeBinding);
         }
 
-        // 主机收客机上行：本地先播，再广播给其余客机（保留源槽位）。
+        // 主机收客机上行：本地先播，再按原绑定转发给其余客机。
         private void HandlePlayerItemPoofUplink(byte[] data, Peer connection)
         {
             if (!hosting || IsClient || connection == null) return;
@@ -337,38 +377,43 @@ namespace EtgMultiplayer
                 playerItemPoofRejected++;
                 return;
             }
-            if (ownerSlot != connection.assignedSlot)
+            uint binding = currentEnvelopeBinding;
+            if (ownerSlot != connection.assignedSlot || binding == 0 || binding != connection.originBinding)
             {
                 playerItemPoofRejected++;
                 return;
             }
-            PlayerItemPoofReplay(records, ownerSlot);
-            if (!BroadcastWorldPacket(data)) playerItemPoofSendNotConnected += records.Length;
+            PlayerItemPoofReplay(records, ownerSlot, binding);
+            if (!IsWorldSessionEnvelopeReady() || connection.originBinding != binding)
+                playerItemPoofSendNotConnected += records.Length;
+            else if (gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3)
+            {
+                if (heldPlayerItemPoofs.Count == PlayerItemPoofQueueLimit)
+                    playerItemPoofQueueFull += heldPlayerItemPoofs.Dequeue().Packet[5];
+                heldPlayerItemPoofs.Enqueue(new HeldPlayerItemPoof { Packet = (byte[])data.Clone(),
+                    Binding = binding, Reset = gunSoulReset.frame });
+            }
+            else RelayWrappedPoseForOrigin(data, (ushort)hostFloorCounter, connection);
         }
 
-        // 收到过的最高 eventSeq。上行被重发、或主机把同一包转发两次时，只播一次。
-        private readonly Dictionary<int, uint> playerItemPoofSeen = new Dictionary<int, uint>();
-
-        private void PlayerItemPoofReplay(PlayerItemPoofWire.Record[] records, byte ownerSlot)
+        private void PlayerItemPoofReplay(PlayerItemPoofWire.Record[] records, byte ownerSlot, uint binding)
         {
             if (records == null) return;
             for (int i = 0; i < records.Length; i++)
             {
                 PlayerItemPoofWire.Record record = records[i];
                 playerItemPoofReceived++;
-                uint highest;
-                if (playerItemPoofSeen.TryGetValue(ownerSlot, out highest)
-                    && unchecked((int)(record.eventSeq - highest)) <= 0)
+                if (!AcceptPlayerVfxEvent(playerItemPoofSeen, ownerSlot, binding, record.eventSeq))
                 {
                     playerItemPoofDuplicate++;
                     continue;
                 }
-                playerItemPoofSeen[ownerSlot] = record.eventSeq;
                 int localId = pickupWireMap != null ? pickupWireMap.FromWirePickupId((int)record.itemId) : -1;
                 GameObject prefab = localId > 0 ? PlayerItemPoofPrefab(localId, record.field) : null;
                 if (prefab == null)
                 {
                     playerItemPoofPrefabMissing++;
+                    if (playerItemPoofLogLines >= PlayerItemPoofLogLimit) continue;
                     string failure;
                     PlayerItemPoofLog("prefab missing item=" + record.itemId + " field=" + record.field
                         + " reason=" + (playerItemPoofLookupFailure.TryGetValue(
@@ -380,9 +425,10 @@ namespace EtgMultiplayer
                     GameObject instance = SpawnManager.SpawnVFX(prefab);
                     instance.transform.position = new Vector3(record.x, record.y, record.z);
                     playerItemPoofReplayed++;
-                    PlayerItemPoofLog("replay item=" + record.itemId + " field=" + record.field
-                        + " seq=" + record.eventSeq + " at=" + record.x.ToString("0.000") + ","
-                        + record.y.ToString("0.000"));
+                    if (playerItemPoofLogLines < PlayerItemPoofLogLimit)
+                        PlayerItemPoofLog("replay item=" + record.itemId + " field=" + record.field
+                            + " seq=" + record.eventSeq + " at=" + record.x.ToString("0.000") + ","
+                            + record.y.ToString("0.000"));
                 }
                 catch (Exception e)
                 {

@@ -1096,7 +1096,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private bool TryGetClientWorldSender(PeerHandle source, byte opcode, out Peer connection, byte claimedSlot = 0)
+        private bool TryGetClientWorldSender(PeerHandle source, byte opcode, out Peer connection, byte[] packet = null)
         {
             connection = null;
             if (!hosting || !peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0)
@@ -1108,8 +1108,10 @@ namespace EtgMultiplayer
             // Rebinding can reuse the handle, slot and hit history. Check the
             // sender before refreshing liveness or looking up a cached answer.
             bool hit = opcode == 0x20 /* MsgEnemyHit */ || opcode == WireProtocol.MsgEnemyHitBatch;
-            if (hit && claimedSlot != connection.assignedSlot) return false;
-            if ((hit || opcode == MsgActiveItemUse || opcode == MsgGoopBaselineApplied)
+            // BurnBurst / ItemPoof carry a count at [5] and the owner at [6].
+            bool playerVfx = opcode == 0xD7 || opcode == 0xD8;
+            if ((hit || playerVfx) && (packet == null || packet[playerVfx ? 6 : 5] != connection.assignedSlot)) return false;
+            if ((hit || playerVfx || opcode == MsgActiveItemUse || opcode == MsgGoopBaselineApplied)
                 && (currentEnvelopeBinding == 0u || currentEnvelopeBinding != connection.originBinding)) return false;
             connection.lastRx = 0f;
             return true;
@@ -1118,7 +1120,7 @@ namespace EtgMultiplayer
         private void HandleClientWorldPacket(byte[] packet, PeerHandle source)
         {
             Peer connection;
-            if (!TryGetClientWorldSender(source, packet[4], out connection, packet[5])) return;
+            if (!TryGetClientWorldSender(source, packet[4], out connection, packet)) return;
             if (packet[4] == CrestOfferingWire.Message
                 && (packet[6] == (byte)CrestOfferingCommand.Ack
                     || packet[6] == (byte)CrestOfferingCommand.Query
