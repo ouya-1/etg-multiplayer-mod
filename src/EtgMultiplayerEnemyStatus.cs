@@ -207,7 +207,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const byte MsgEnemyStatus = 0x8B;
-        private const int EnemyStatusRecordSize = 16;
+        private const int EnemyStatusRecordSize = 17; // [0..15] 原状态；[16] EliteKind
         private const float EnemyStatusSendInterval = 0.1f;
         // 有状态在身时的采样间隔：受击闪光只有 0.04 秒宽（见 `TickEnemyStatus` 的说明）。
         private const float EnemyStatusFastInterval = 0.033f;
@@ -246,6 +246,7 @@ namespace EtgMultiplayer
 
         private sealed class EnemyStatusSample
         {
+            public byte eliteKind;
             public byte flags;
             public Color tint;
             public byte flashSeq;
@@ -255,6 +256,7 @@ namespace EtgMultiplayer
         // 实体定义还没到就收到的记录（新生成实体的定义比状态晚一个往返）。
         private sealed class PendingEnemyStatus
         {
+            public byte eliteKind;
             public byte flags;
             public Color tint;
             public byte flashSeq;
@@ -304,6 +306,7 @@ namespace EtgMultiplayer
         private readonly byte[] enemyStatusRecordScratch = new byte[8 + EnemyStatusSendLimit * EnemyStatusRecordSize];
         private float enemyStatusPendingTimer;
         private float enemyStatusRefreshTimer;
+        private readonly uint[] enemyStatusBaselineBindings = new uint[MaxPeers + 1];
         private float enemyStatusTimer;
         private float enemyStatusErrorLogAt;
         // 上一拍是否还有敌人带着状态在身：决定这一拍用 10 Hz 还是 30 Hz（见 `TickEnemyStatus`）。
@@ -385,15 +388,115 @@ namespace EtgMultiplayer
             }
         }
 
+        // 两张独立像素精灵按楼层共享，不加入身体的染色、闪白或黑化材质栈。
+        private readonly Sprite[] enemyEliteSprites = new Sprite[3];
+        private readonly Dictionary<int, SpriteRenderer> enemyEliteMarkers = new Dictionary<int, SpriteRenderer>();
+
+        private Sprite EnemyEliteSprite(byte kind)
+        {
+            if (enemyEliteSprites[kind] != null) return enemyEliteSprites[kind];
+            bool swift = kind == (byte)DifficultyEliteKind.Swift;
+            string[] rows = swift
+                ? new[] { "....ooo....", "...o###o...", "..o#####o..", ".o###o###o.", "o###o.o###o",
+                          ".ooo###ooo.", "..o#####o..", ".o###o###o.", "o###ooo###o", ".ooo...ooo." }
+                : new[] { "....ooo....", ".ooo###ooo.", "o#########o", "o##ooooo##o", "o##ooooo##o",
+                          "o##ooooo##o", ".o##ooo##o.", "..o#####o..", "...o###o...", "....ooo...." };
+            Color color = swift ? Color.cyan : new Color(1f, 0.78f, 0.12f);
+            Texture2D texture = new Texture2D(11, 10, TextureFormat.RGBA32, false);
+            texture.filterMode = FilterMode.Point;
+            texture.wrapMode = TextureWrapMode.Clamp;
+            for (int y = 0; y < rows.Length; y++)
+                for (int x = 0; x < rows[y].Length; x++)
+                    texture.SetPixel(x, 9 - y, rows[y][x] == '#' ? color : rows[y][x] == 'o' ? Color.black : Color.clear);
+            texture.Apply();
+            return enemyEliteSprites[kind] = Sprite.Create(texture, new Rect(0, 0, 11, 10), new Vector2(0.5f, 0.5f), 16f);
+        }
+
+        private static void PositionEnemyEliteMarker(AIActor actor, SpriteRenderer marker)
+        {
+            tk2dBaseSprite body = actor.sprite;
+            marker.enabled = body != null && body.renderer != null && body.renderer.enabled
+                && !actor.IsGone && !actor.IsBlackPhantom;
+            if (!marker.enabled) return;
+            Vector2 top = body.WorldTopCenter;
+            marker.transform.position = new Vector3(top.x, top.y + 0.75f, body.transform.position.z - 0.5f);
+        }
+
+        private void SyncEnemyEliteMarker(int id, AIActor actor, byte eliteKind)
+        {
+            if (eliteKind == 0 || !actor.gameObject.activeInHierarchy || actor.healthHaver == null || actor.healthHaver.IsDead)
+            {
+                DropEnemyEliteMarker(id);
+                return;
+            }
+            SpriteRenderer marker;
+            if (!enemyEliteMarkers.TryGetValue(id, out marker) || marker == null)
+            {
+                GameObject icon = new GameObject("ETGM_Elite");
+                icon.layer = actor.gameObject.layer;
+                marker = icon.AddComponent<SpriteRenderer>();
+                enemyEliteMarkers[id] = marker;
+            }
+            if (marker.transform.parent != actor.transform) marker.transform.parent = actor.transform;
+            Sprite sprite = EnemyEliteSprite(eliteKind);
+            if (marker.sprite != sprite) marker.sprite = sprite;
+            PositionEnemyEliteMarker(actor, marker);
+        }
+
+        private void TickEnemyEliteMarkers()
+        {
+            if (enemyEliteMarkers.Count == 0) return;
+            enemyStatusVfxScratch.Clear();
+            foreach (KeyValuePair<int, SpriteRenderer> pair in enemyEliteMarkers)
+            {
+                EnemyState state;
+                if (pair.Value == null || !enemyStates.TryGetValue(pair.Key, out state) || state.actor == null
+                    || pair.Value.transform.parent != state.actor.transform || !state.actor.gameObject.activeInHierarchy
+                    || state.actor.healthHaver == null || state.actor.healthHaver.IsDead)
+                    enemyStatusVfxScratch.Add(pair.Key);
+                else PositionEnemyEliteMarker(state.actor, pair.Value);
+            }
+            foreach (int id in enemyStatusVfxScratch) DropEnemyEliteMarker(id);
+        }
+
+        private void DropEnemyEliteMarker(int id)
+        {
+            SpriteRenderer marker;
+            if (!enemyEliteMarkers.TryGetValue(id, out marker)) return;
+            if (marker != null)
+            {
+                marker.enabled = false;
+                UnityEngine.Object.Destroy(marker.gameObject);
+            }
+            enemyEliteMarkers.Remove(id);
+        }
+
+        private void ResetEnemyEliteMarkers()
+        {
+            enemyStatusVfxScratch.Clear();
+            enemyStatusVfxScratch.AddRange(enemyEliteMarkers.Keys);
+            foreach (int id in enemyStatusVfxScratch) DropEnemyEliteMarker(id);
+            for (int i = 1; i < enemyEliteSprites.Length; i++)
+            {
+                Sprite sprite = enemyEliteSprites[i];
+                if (sprite == null) continue;
+                UnityEngine.Object.Destroy(sprite.texture);
+                UnityEngine.Object.Destroy(sprite);
+                enemyEliteSprites[i] = null;
+            }
+        }
+
         private void TickEnemyStatus(float dt)
         {
             if (!sessionStarted)
             {
                 // 楼层/会话结束：待定记录和上次发过的样本都不该跟着进下一层。
-                if (enemyStatusPending.Count > 0 || enemyStatusLastSent.Count > 0)
+                if (enemyStatusPending.Count > 0 || enemyStatusLastSent.Count > 0 || enemyEliteMarkers.Count > 0
+                    || enemyEliteSprites[1] != null || enemyEliteSprites[2] != null)
                     ResetEnemyStatusState();
                 return;
             }
+            TickEnemyEliteMarkers();
             if (!hosting)
             {
                 // 客户端也要在这里走一拍：待定记录会过期（实体一直没来），闪光时间线按本端帧跑。
@@ -454,6 +557,15 @@ namespace EtgMultiplayer
             if (enemyStatusTimer < interval) return;
             enemyStatusTimer = 0f;
             bool refresh = enemyStatusRefreshTimer >= EnemyStatusRefreshInterval;
+            // 新接入/重连席位完成楼层回放后，下一拍直接发全量基线；丢包仍由每秒刷新修复。
+            foreach (Peer peer in peers.Values)
+            {
+                int slot = peer.assignedSlot;
+                if (slot < 1 || slot > MaxPeers) continue;
+                uint binding = peer.floorReplayedFloor == hostFloorCounter ? peer.originBinding : 0u;
+                if (binding != 0 && enemyStatusBaselineBindings[slot] != binding) refresh = true;
+                enemyStatusBaselineBindings[slot] = binding;
+            }
             if (refresh) enemyStatusRefreshTimer = 0f;
             if (enemyStates.Count == 0 && enemyStatusLastSent.Count == 0) return;
 
@@ -470,11 +582,14 @@ namespace EtgMultiplayer
                     byte flags;
                     Color tint;
                     ReadEnemyStatus(actor, out flags, out tint);
+                    byte eliteKind = GetAuthoritativeEnemyEliteKind(actor);
+                    SyncEnemyEliteMarker(kv.Key, actor, eliteKind);
                     if (flags != 0) sawStatus = true;
                     int flashCollider;
                     byte flashSeq = FlashSeqOf(kv.Key, out flashCollider);
                     EnemyStatusSample last;
                     bool changed = !enemyStatusLastSent.TryGetValue(kv.Key, out last)
+                        || last.eliteKind != eliteKind
                         || last.flashSeq != flashSeq
                         || last.flashCollider != flashCollider
                         || last.flags != flags
@@ -492,6 +607,7 @@ namespace EtgMultiplayer
                             + "," + tint.b.ToString("F2") + "," + tint.a.ToString("F2"));
                     }
                     EnemyStatusSample sample = last ?? new EnemyStatusSample();
+                    sample.eliteKind = eliteKind;
                     sample.flags = flags;
                     sample.tint = tint;
                     sample.flashSeq = flashSeq;
@@ -511,6 +627,7 @@ namespace EtgMultiplayer
                     if (++enemyStatusSequence == 0) enemyStatusSequence++;
                     ProjectileWire.WriteUInt32(packet, off + 8, enemyStatusSequence);
                     ProjectileWire.WriteUInt32(packet, off + 12, unchecked((uint)flashCollider));
+                    packet[off + 16] = eliteKind;
                     count++;
                 }
                 catch (Exception error)
@@ -563,7 +680,10 @@ namespace EtgMultiplayer
                 && data.Length == 8 + data[6] * EnemyStatusRecordSize;
             if (!valid) return false;
             for (int index = 0; index < data[6]; index++)
-                if (data.ReadInt32(8 + index * EnemyStatusRecordSize + 12) < -1) return false;
+            {
+                int off = 8 + index * EnemyStatusRecordSize;
+                if (data.ReadInt32(off + 12) < -1 || data[off + 16] > 2) return false;
+            }
             return true;
         }
 
@@ -584,6 +704,7 @@ namespace EtgMultiplayer
                 byte flashSeq = data[off + 7];
                 uint sequence = BitConverter.ToUInt32(data, off + 8);
                 int flashCollider = BitConverter.ToInt32(data, off + 12);
+                byte eliteKind = data[off + 16];
                 enemyStatusReceived++;
                 uint seen;
                 if (enemyStatusSequenceSeen.TryGetValue(id, out seen)
@@ -597,7 +718,7 @@ namespace EtgMultiplayer
                     // 3 条）。**先存下来**，等镜像建出来再落上去：直接丢的话，颜色不再变化的
                     // 稳态状态在这一端就永远不显示（上一版就是直接丢，计数 `miss=3`）。
                     enemyStatusMissing++;
-                    DeferEnemyStatus(id, flags, tint, flashSeq, flashCollider);
+                    DeferEnemyStatus(id, flags, tint, flashSeq, flashCollider, eliteKind);
                     if (enemyStatusPending.ContainsKey(id)) enemyStatusSequenceSeen[id] = sequence;
                     continue;
                 }
@@ -606,7 +727,7 @@ namespace EtgMultiplayer
                 // 闪光序号变了就按**原生时间线**在本地闪一下：0.04 秒里由本端的帧把材质拉到白，
                 // 到点再放回稳态色。这样闪的时长不受采样时点影响（§11.82 第 8 节那条未决项）。
                 ReceiveEnemyFlashSequence(id, flashSeq, flashCollider);
-                ApplyEnemyStatusToActor(id, actor, flags, tint);
+                ApplyEnemyStatusToActor(id, actor, flags, tint, eliteKind);
             }
         }
 
@@ -837,9 +958,10 @@ namespace EtgMultiplayer
             if (actor != null) actor.OverrideColorOverridden = false;
         }
 
-        // 把一条状态记录落到某一端的镜像上：只动原生覆盖色栈，不跑 effect。
-        private void ApplyEnemyStatusToActor(int id, AIActor actor, byte flags, Color tint)
+        // 镜像只同步标识、覆盖色与 VFX，不跑 effect。
+        private void ApplyEnemyStatusToActor(int id, AIActor actor, byte flags, Color tint, byte eliteKind)
         {
+            SyncEnemyEliteMarker(id, actor, eliteKind);
             // 与 `StatusIdentifiers` 一一对应（Revision 65 起 5 项：四个原生标识符 + 合成 key）。
             for (int b = 0; b < StatusIdentifiers.Length; b++)
             {
@@ -1234,6 +1356,8 @@ namespace EtgMultiplayer
         // 挂在它下面的对象会跟着走，但登记表不能留下已销毁的条目。
         private void DropEnemyStatusVfx(int id)
         {
+            DropEnemyEliteMarker(id);
+            enemyStatusPending.Remove(id);
             EnemyStatusVfx entry;
             if (!enemyStatusVfxByEntity.TryGetValue(id, out entry)) return;
             for (int i = 0; i < entry.objects.Count; i++)
@@ -1260,9 +1384,10 @@ namespace EtgMultiplayer
         // 实体定义还没到就收到的状态记录：按 id 存起来，等镜像建出来再落上去。
         // 上限与寿命都是硬的（一个越界的 id 不会把内存拖住），过期只是少显示一次状态，
         // 不会留下错误的颜色。
-        private void DeferEnemyStatus(int id, byte flags, Color tint, byte flashSeq, int flashCollider = -1)
+        private void DeferEnemyStatus(int id, byte flags, Color tint, byte flashSeq, int flashCollider, byte eliteKind)
         {
             PendingEnemyStatus pending = new PendingEnemyStatus();
+            pending.eliteKind = eliteKind;
             pending.flags = flags;
             pending.tint = tint;
             pending.flashSeq = flashSeq;
@@ -1297,7 +1422,7 @@ namespace EtgMultiplayer
                 return;
             }
             ReceiveEnemyFlashSequence(id, pending.flashSeq, pending.flashCollider);
-            ApplyEnemyStatusToActor(id, actor, pending.flags, pending.tint);
+            ApplyEnemyStatusToActor(id, actor, pending.flags, pending.tint, pending.eliteKind);
             enemyStatusDeferredApplied++;
             if (enemyStatusDeferLogged < 8)
             {
@@ -1330,6 +1455,8 @@ namespace EtgMultiplayer
             enemyStatusPending.Clear();
             enemyStatusPendingTimer = 0f;
             enemyStatusLastSent.Clear();
+            Array.Clear(enemyStatusBaselineBindings, 0, enemyStatusBaselineBindings.Length);
+            ResetEnemyEliteMarkers();
             enemyStatusRefreshTimer = 0f;
             enemyStatusSequence = 0;
             enemyStatusSequenceSeen.Clear();

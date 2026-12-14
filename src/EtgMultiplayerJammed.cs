@@ -451,7 +451,7 @@ namespace EtgMultiplayer
                 "CheckForBlackPhantomness", "JammedDecisionPrefix", null);
             // ② 发布点：所有"真的 Jam 了"的路径最终都走 `BecomeBlackPhantom`（含布局强制/召唤）。
             InstallPatch(harmony, "AIActor.BecomeBlackPhantom", typeof(AIActor), "BecomeBlackPhantom",
-                null, "JammedBecomePostfix");
+                "JammedBecomePrefix", "JammedBecomePostfix");
             InstallPatch(harmony, "AIActor.UnbecomeBlackPhantom", typeof(AIActor), "UnbecomeBlackPhantom",
                 null, "JammedUnbecomePostfix");
             ApplyJammedGlobalRules();
@@ -468,6 +468,13 @@ namespace EtgMultiplayer
                 plugin.LogBoth("jammed decision failed: " + e.Message);
                 return !plugin.sessionStarted;
             }
+        }
+
+        // Remove the elite factor before M3 records the pre-jam maximum for unjamming.
+        [HarmonyPriority(Priority.First)]
+        public static void JammedBecomePrefix(AIActor __instance)
+        {
+            if (Instance != null) Instance.RevokeEliteForJam(__instance);
         }
 
         public static void JammedBecomePostfix(AIActor __instance)
@@ -1252,6 +1259,7 @@ namespace EtgMultiplayer
 
         private void ClearJammedSessionEpochs(string reason)
         {
+            ResetDifficultyEliteState();
             jammedResetReason = reason;
             ClearJammedMirrors(reason);
             jammedDecisions.Clear();
@@ -1276,6 +1284,7 @@ namespace EtgMultiplayer
                 ClearJammedSessionEpochs(reason);
                 return;
             }
+            ResetDifficultyEliteState();
             jammedResetReason = reason;
             ClearJammedMirrors(reason);
             jammedDecisions.Clear();
