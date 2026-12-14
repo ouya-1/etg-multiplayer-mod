@@ -4,11 +4,13 @@
 
 ## 最新下载
 
-[v0.402.0 正式发布 · 2026-12-14](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.402.0)。兼容代升级至 **`402`**（**不与 `v0.401.x` 及更早版本互通，请全队统一升级**；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.401.0` 相同）。
+[v0.403.0 正式发布 · 2026-12-14](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.403.0)。兼容代升级至 **`403`**（**不与 `v0.402.x` 及更早版本互通，请全队统一升级**；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.402.0` 相同）。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.402.0/EtG-Multiplayer-v0.402.0-full-20261214.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.402.0/EtG-Multiplayer-v0.402.0.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
-- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.402.0/ouya_1-EtgMultiplayerMod-0.402.0.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.403.0/EtG-Multiplayer-v0.403.0-full-20261214.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.403.0/EtG-Multiplayer-v0.403.0.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
+- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.403.0/ouya_1-EtgMultiplayerMod-0.403.0.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
+
+[本版大白话说明](docs/current/RELEASE-v0.403.0.md)汇总自 `v0.402.0` 以来的全部 **4 项最新实机联机问题定向修复 + 连续 40 轮全仓深度稳定性与流畅度加固**（修复客机首次进房已隔离原生怪触发进房回调刷红字并被拽回、水桶滚动期间 20Hz 反复注销刷红字、电钻钻完宝箱或提前离开后循环音效响到下一层、子弹蝙蝠等短循环动画敌人客机进房生成后停帧，并覆盖主动道具/玩家弹幕公平排队与满表分类去重/激光与延时弹幕/地面液体/空响弹与反弹/同伴与特殊房间 40 轮全仓加固；**已完成全量编译、Harmony 静态契约 405 组 / 17,539 成员引用 0 错 0 警告、协议同步 9/9、版本角标 42/42、全部 93 项离线全量回归与 4 项新增实机问题专项离线单测；未部署、实机未验、未用 WINDOW，N/T 不适用**），累计内容延续 `v0.402.0` / `v0.401.0` / `v0.398.0` / `v0.397.0` / `v0.396.1` / `v0.396.0` / `v0.395.0` / `v0.394.x` / `v0.393.0` / `v0.392.x` / `v0.391.x` / `v0.390.x`：
 
 [本版大白话说明](docs/current/RELEASE-v0.402.0.md)（[上一版 v0.401.0 说明](docs/current/RELEASE-v0.401.0.md)）汇总自 `v0.401.0` 以来的全部 **7 项实机联机核心修复 + 4 项大规模团战流畅度与内存优化（共 11 项）**（修复大房间开图传送扫描卡顿、硬币拒收后贴脸乱转圈与吸住不放、老鼠宝箱散件按人保留不再整队误删、客机弱网收包积压越拖越慢、括号钥匙清房与增援校验确认、激光/光束密集交火热帧缓冲零分配复用、并行老鼠拳击赛帧级耗时与长帧诊断，以及地面液体分帧让步与对象池、玩家射击队列对象池化、客机反射弹幕零遍历就绪队列与敌方命中重试精准槽位复用；**已完成全量编译、Harmony 静态契约 390 组 / 17,205 成员引用 0 错 0 警告与全套专项离线回归；未部署、实机未验、未用 WINDOW，N/T 不适用**），累计内容延续 `v0.401.0` / `v0.398.0` / `v0.397.0` / `v0.396.1` / `v0.396.0` / `v0.395.0` / `v0.394.x` / `v0.393.0` / `v0.392.x` / `v0.391.x` / `v0.390.x`：
 - **4 人实机联机 16 项修复（v0.398.0）**：客机丢弃枪支/道具、联机开大地图移动、火焰旋转机关、4 层传送点判空、枪龙二阶段、陆战队员过去关 Boss 弹幕与着色器、激光/过去关网格 GC 优化、吞枪兽独立喂枪领奖与拾取/分享、教徒过去对决受击方权威判定。

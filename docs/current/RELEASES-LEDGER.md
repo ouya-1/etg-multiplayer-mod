@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-14 v0.403.0 正式发行
+
+- 覆盖自 `v0.402.0` 以来合入的全部 **连续 40 轮全仓深度稳定性与流畅度排查修复**（R1–R40，Gitea `#2368`～`#2378`）以及 **4 项最新实机联机问题定向修复**（`20261214-1`，Gitea `#2386`～`#2389`：已隔离原生怪 `AIActor.OnPlayerEntered` 越界与拽回、水桶滚动 20Hz 重复 `ForceDeregister`、电钻循环音效 `PlayingID`/枪魂复位停音、子弹蝙蝠/副本根回放离屏更新与 `Once` 停帧恢复）。产品 `0.403.0` / `compat=403` / `wire=255`（**不与 `v0.402.x` 及更早版本互通**）；tag `v0.403.0` 固定 `ad05db88f50d181ae34e4e56b998be32edb3782d`，[大白话发布说明](RELEASE-v0.403.0.md)。
+- 沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.uild_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `7,724,544` B，SHA256 `DE8FF86334A9B9EF8B1A6B0C65030BAEA052F37EBB7B0F4F0F7E46DC61F0E6A0`）；`check_harmony_contracts`（405 组补丁 / 17,539 成员引用 0 错 0 警告）、`test_protocol_revision_sync`（9/9）、`test_version_badge`（42/42）、全部 93 项离线全量回归与 4 项新增实机问题专项离线单测均通过（`未部署、实机未验、未用 WINDOW，N/T 不适用`）；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=75` 上传 asset 197（`EtG-Multiplayer-v0.403.0.zip`，`3,337,858` B，SHA256 `E0CB6D6E618A6D90B5A54BCF0D7296ACEC399FFBD3E428990CB9463A1CA0F09B`）、asset 198（`EtG-Multiplayer-v0.403.0-full-20261214.zip`，`3,933,632` B，SHA256 `487366D63531D35D85D5305FCEC4DA5F959B7F9252F7C8098AEA807EC249BA23`）与 asset 199（`ouya_1-EtgMultiplayerMod-0.403.0.zip`，`3,475,628` B，SHA256 `7CF8FBBA5926356237767B52F6AB44D8BC1F5BAF31C7E2D56EAE8A75D0C657C8`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=481829824`，脱敏提交 `d0a6a7c5`，增量同步 Gitea 已关闭 Issue 15 条至 GitHub `#2008`～`#2022`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.403.0`（`is_active=true`）。
+
 ## 2026-12-14 v0.402.0 正式发行
 
 - 覆盖自 `v0.401.0` 以来合入的全部 **11 项实机联机核心修复与大规模团战流畅度/内存优化**（`WD-G1` 地面液体分帧让步与对象池、`WF-4` 玩家射击条目对象池化、`WF-5` 客机反射弹幕就绪队列、`WF-6` 客机敌方命中重试精准槽位池与批确认票据，以及 `#2360` 地图传送点缓存退避、`#2361` 硬币拒收纠偏与超时释放、`#2362` 老鼠宝箱散件按受益人保留、`#2363` UDP 饱和收包有界追赶、`#2364` 括号钥匙清房与增援校验、`#2365` 光束热帧中继与网格缓冲复用、`#2366` 并行老鼠拳赛帧级耗时与长帧诊断）。产品 `0.402.0` / `compat=402` / `wire=255`（**不与 `v0.401.x` 及更早版本互通**）；tag `v0.402.0` 固定 `31a7f1480056b11518e70306712b75b04555be59`，[大白话发布说明](RELEASE-v0.402.0.md)。
