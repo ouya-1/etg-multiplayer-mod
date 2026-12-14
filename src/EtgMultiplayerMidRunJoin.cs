@@ -56,12 +56,12 @@ namespace EtgMultiplayer
             if (floorNumber <= 1)
                 return new MidRunCatchUpPackage { Guns = 0, Passives = 0, GunQualityIndex = 0, PassiveQualityIndex = 0, Shells = 0, Keys = 0 };
             if (floorNumber == 2)
-                return new MidRunCatchUpPackage { Guns = 1, Passives = 0, GunQualityIndex = 1, PassiveQualityIndex = 1, Shells = 0, Keys = 1 };
+                return new MidRunCatchUpPackage { Guns = 1, Passives = 0, GunQualityIndex = 1, PassiveQualityIndex = 1, Shells = 0, Keys = 0 };
             if (floorNumber == 3)
-                return new MidRunCatchUpPackage { Guns = 1, Passives = 1, GunQualityIndex = 2, PassiveQualityIndex = 1, Shells = 0, Keys = 1 };
+                return new MidRunCatchUpPackage { Guns = 1, Passives = 1, GunQualityIndex = 2, PassiveQualityIndex = 1, Shells = 0, Keys = 0 };
             if (floorNumber == 4)
-                return new MidRunCatchUpPackage { Guns = 1, Passives = 1, GunQualityIndex = 3, PassiveQualityIndex = 2, Shells = 0, Keys = 2 };
-            return new MidRunCatchUpPackage { Guns = 1, Passives = 2, GunQualityIndex = 3, PassiveQualityIndex = 2, Shells = 0, Keys = 2 };
+                return new MidRunCatchUpPackage { Guns = 1, Passives = 1, GunQualityIndex = 3, PassiveQualityIndex = 2, Shells = 0, Keys = 0 };
+            return new MidRunCatchUpPackage { Guns = 1, Passives = 2, GunQualityIndex = 3, PassiveQualityIndex = 2, Shells = 0, Keys = 0 };
         }
     }
 
@@ -767,7 +767,7 @@ namespace EtgMultiplayer
             RewardManager rewards = gm != null ? gm.RewardManager : null;
             if (host == null || rewards == null) return;
 
-            int totalDirect = pkg.Guns + pkg.Passives + pkg.Keys;
+            int totalDirect = pkg.Guns + pkg.Passives;
             if (totalDirect > 0 && !HasHostPickupCapacity(totalDirect))
             {
                 midRunCatchUpOwnerBySlot[slot] = winner;
@@ -809,22 +809,11 @@ namespace EtgMultiplayer
                         passivesGranted++;
                 }
 
-                int keysGranted = 0;
-                if (pkg.Keys > 0 && PickupObjectDatabase.HasInstance)
-                {
-                    PickupObject keyPrefab = PickupObjectDatabase.GetById(67);
-                    if (keyPrefab != null)
-                    {
-                        for (int k = 0; k < pkg.Keys; k++)
-                            if (CommitDirectHostPickup(keyPrefab, (byte)slot, anchorPos))
-                                keysGranted++;
-                    }
-                }
 
                 LogBoth("MIDRUN-CATCHUP: slot=" + slot + " floor=" + floorNumber
                     + " guns=" + gunsGranted + "/" + pkg.Guns + " (direct)"
                     + " passives=" + passivesGranted + "/" + pkg.Passives + " (direct)"
-                    + " keys=" + keysGranted + "/" + pkg.Keys + " (direct)");
+                    + " keys=0 (shared)");
             }
             catch (Exception error)
             {

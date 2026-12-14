@@ -447,7 +447,9 @@ namespace EtgMultiplayer
                         prefab = PickupObjectDatabase.GetById(pickupId);
                         string failReason;
                         bool key = slot < MinigameAuthorityWire.MaxParallelKeys;
-                        acquired = TryCapturePickupStateForSweep(prefab, out state, out failReason)
+                        acquired = IsOrdinarySharedKey(prefab)
+                            ? CreditSharedKeyPickup(nextPickupNetId++, (KeyBulletPickup)prefab)
+                            : TryCapturePickupStateForSweep(prefab, out state, out failReason)
                             && hostPlayer != null && (key || (sweptHost + sweptRemote < PitSweepImmediateQuota
                             && CanHostAcceptSweptPickup(hostPlayer, prefab, state)))
                             && TryAcquireSharedPickup(state, null, hostPlayer);
@@ -515,6 +517,15 @@ namespace EtgMultiplayer
                         if (activeHostRatThefts.ContainsKey(entry.netId) || pickup.IsBeingEyedByRat)
                             NotifyHostPickupClaimedForRatTheft(entry, 0);
 
+                        // No recipient, quota, or personal carryover for a shared key. The
+                        // normal winner path retires the object and credits its netId once.
+                        if (IsOrdinarySharedKey(pickup))
+                        {
+                            CommitHostPickup(entry, 0);
+                            if (entry.claimed) { sweptHost++; RecordHostSweepReportItem(pickup); }
+                            else skipped++;
+                            continue;
+                        }
                         byte targetSlot;
                         Guid targetGuid;
                         bool immediateOk = SelectPitSweepRecipient(entry, hostPlayer,
@@ -1081,6 +1092,13 @@ namespace EtgMultiplayer
             {
                 string failReason;
                 if (!TryCapturePickupStateForSweep(prefab, out payload.state, out failReason)) return false;
+            }
+            if (IsOrdinarySharedKey(prefab))
+            {
+                if (!CreditSharedKeyPickup(nextPickupNetId++, (KeyBulletPickup)prefab)) return false;
+                pitSweepCarryoverDeliveredThisFrame++;
+                RecordHostSweepReportItem(prefab);
+                return true;
             }
             GameManager gm = pitSweepCarryoverGm;
             if (entry.targetParticipantId == participantId)

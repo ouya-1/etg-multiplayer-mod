@@ -197,6 +197,7 @@ namespace EtgMultiplayer
         {
             if (!HasLiveBosses) bossPartsSendTimer = bossSendTimer = 0f;
             hostBossCandidates[id] = state;
+            UpdateHostBlankBossCapEncounter();
         }
 
         private void RemoveHostBossCandidate(int id)
@@ -205,6 +206,7 @@ namespace EtgMultiplayer
             DropBossActorVisual(id);
             if (!bossChildrenRetirements.ContainsKey(id)) DropBossChildren(id, true);
             if (!HasLiveBosses) bossSendTimer = 0f;
+            UpdateHostBlankBossCapEncounter();
         }
 
         private void ClearHostBossState()
@@ -913,6 +915,8 @@ namespace EtgMultiplayer
 
         private void TickHostBossSync(float dt)
         {
+            // Seals may change after the last actor has left hostBossCandidates.
+            UpdateBlankBossCapTick();
             if (HasLiveBosses || bossChildrenRetirements.Count != 0)
             {
                 bossPartsSendTimer -= dt;

@@ -575,7 +575,7 @@ namespace EtgMultiplayer
                     ApplyTransformGunSynergyAmmo(gun, inventory.guns[i].state.ammo);
                     gun.HasEverBeenAcquiredByPlayer = (inventory.guns[i].state.flags & 8) != 0;
                 }
-                player.carriedConsumables.KeyBullets = inventory.keys;
+                if (Instance == null || !Instance.sessionStarted) player.carriedConsumables.KeyBullets = inventory.keys;
                 player.carriedConsumables.Currency = inventory.currency;
                 player.Blanks = inventory.blanks;
                 player.carriedConsumables.ResourcefulRatKeys = inventory.ratKeys;

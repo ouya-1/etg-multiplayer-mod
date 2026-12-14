@@ -264,7 +264,9 @@ namespace EtgMultiplayer
             float margin = 12f * scale;
             float panelWidth = 160f * scale;
             float badgeHeight = hasLockedFloorDifficulty ? 21f * scale : 0f;
-            float totalHeight = badgeHeight + visibleRows * 42f * scale;
+            string blankCapText = GetBlankBossCapHudText();
+            float blankCapHeight = string.IsNullOrEmpty(blankCapText) ? 0f : 19f * scale;
+            float totalHeight = badgeHeight + blankCapHeight + visibleRows * 42f * scale;
             string dock = cfgTeamHudDock != null ? cfgTeamHudDock.Value : "TopLeft";
             float offsetX = (cfgTeamHudOffsetX != null ? cfgTeamHudOffsetX.Value : 0f) * scale;
             float offsetY = (cfgTeamHudOffsetY != null ? cfgTeamHudOffsetY.Value : 0f) * scale;
@@ -332,6 +334,11 @@ namespace EtgMultiplayer
                 }
                 GUI.Label(new Rect(startX, y, panelWidth, badgeHeight), teamBadgeText, teamNameStyle);
                 y += badgeHeight;
+            }
+            if (blankCapHeight > 0f)
+            {
+                GUI.Label(new Rect(startX, y, panelWidth, blankCapHeight), blankCapText, teamNameStyle);
+                y += blankCapHeight;
             }
 
             for (int slot = 0; slot <= MaxPeers; slot++)

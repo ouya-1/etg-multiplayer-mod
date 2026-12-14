@@ -120,6 +120,11 @@ namespace EtgMultiplayer
                 case MsgPlayerMeshEnds:
                     valid = count > 0 && count <= 240 && revision == ProtocolRevision && length == 8 + count * 4;
                     return true;
+                case MsgBlankBossCap:
+                    // Only validate the outer shape here. Decode BBC1 after verifying the host.
+                    valid = length == WireProtocol.BlankBossCapPacketSize && revision == ProtocolRevision
+                        && data[offset + 5] == 0 && count == 0;
+                    return true;
                 case MsgBlankUsed:
                     valid = length >= BlankDatagramSize && revision == ProtocolRevision
                         && length == Math.Max(BlankDatagramSize,

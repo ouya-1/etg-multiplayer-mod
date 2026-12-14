@@ -147,7 +147,8 @@ namespace EtgMultiplayer
         // 0.392.13 = #2244（PR #2245 彻底关闭联机复活宝箱，队友倒地后统一由长按救援、击杀 Boss 复活与切层复活承担，不再把普通宝箱变成复活宝箱），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件与 test_version_badge 验证。
         // 0.392.14 = 三轮静态+实机对抗审查确认的 25 项深层缺陷修复（11 项 P1 + 14 项 P2：闪烁消弹/吊灯机关/主机幽灵态切层门控/未握手包静默丢弃/Steam 主机离房与重连守卫/拾取回退清理/复活协程恢复/钻头房断连释放/诅咒版本单调递增/英雄献祭暂停守卫/迷你锁与原版锁同步/老鼠光束多目标与怪物穿墙视线/盾徽传送幽灵拦截/影分身与幽灵清理/高频热路径零分配与缓存加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线套件与隔离实机 EtG.exe 12/12 PASS 验证。
         // 0.392.15 = #2246（PR #2247 恢复房主权威资源鼠偷取、资源鼠戒指团队每层 1 次换货与客机动画/纸条同步）+ #2248（PR #2249 客机同步累加被老鼠偷取次数以支持前 5 张老鼠纸条解锁）+ #2250（PR #2251 修复客机嘲讽纸条预制体提取导致纸条不落地），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线线协议与版本徽章单测、以及双端隔离实机验证（S1+S2+S3 100% PASS）。
-        public const string PluginVersion = "0.404.0";
+        public const string PluginVersion = "0.405.0";
+        private const byte MsgBlankBossCap = WireProtocol.MsgBlankBossCap;
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -1902,6 +1903,9 @@ namespace EtgMultiplayer
                 // 每端各有一只本地原生实体，客户端只按主机裁决生/灭）。
                 try { InstallLordOfTheJammedHooks(h); }
                 catch (Exception e) { LogBoth("Lord of the Jammed hooks failed: " + e); }
+                ConfigureBlankBossCapRoute(MsgBlankBossCap);
+                TryInstallStartupHook("InstallSharedKeysHooks", () => InstallSharedKeysHooks(h));
+                TryInstallStartupHook("InstallBlankBossCapHooks", () => InstallBlankBossCapHooks(h));
                 // 门锁（本批判定④）：`DungeonDoorController`/`InteractableLock` 的解锁入口。
                 try { InstallDoorLockHooks(h); }
                 catch (Exception e) { LogBoth("Door lock hooks failed: " + e); }
@@ -4522,7 +4526,7 @@ namespace EtgMultiplayer
             // already advertising, so live peers are not invalidated mid-flight;
             // a new host process mints a new one).
             EnsureWireSession();
-            runId = Guid.NewGuid();
+            runId = GameplayRunId();
             runBranchId = Guid.Empty;
             BeginRecoveryBarrier("session-start", 1);
             TickRecoveryBarrier();
@@ -4540,6 +4544,8 @@ namespace EtgMultiplayer
             lobbyLoadDeadline = Time.unscaledTime + 120f;
             lobbyLoadStartedAt = Time.unscaledTime;
             hostFloorCounter = 0;
+            ResetSharedKeysForNewRun();
+            ResetBlankBossCapForNewRun();
             EnsureHostDeathHooks();
             sessionStarted = true;
             lobbyStage = 0;
@@ -8652,6 +8658,13 @@ namespace EtgMultiplayer
             if (frameReceiveMs > 2.5) perfSlowReceiveFrames++;
         }
 
+        private bool CurrentConsumableHost(PeerHandle from)
+        {
+            Peer host;
+            return IsClient && sessionStarted && from.Equals(manualPeer) && currentEnvelopeBinding != 0
+                && remotePlayers.TryGetValue(0, out host) && RemoteIdentityAdmitted(0, currentEnvelopeBinding, host);
+        }
+
         private void HandleWorldPacket(byte[] data, PeerHandle from)
         {
             // R6-P12: entry counter for the baseline chunk type - the dispatcher is the
@@ -8894,6 +8907,12 @@ namespace EtgMultiplayer
             else if (type == MsgEnvironmentState) { if (IsClient) HandleEnvironmentState(data); }
             else if (type == CrestOfferingWire.Message) { if (IsClient) HandleCrestOfferingPacket(data, from); }
             else if (type == MsgGenAuthority) { if (IsClient) HandleGenAuthorityChunk(data); }
+            else if (type == MsgBlankBossCap)
+            {
+                // DispatchWorldEnvelope has already sliced out the inner frame, so its header starts at 0.
+                if (CurrentConsumableHost(from) && data.Length == 8 + BlankBossCapWire.WireByteLength)
+                    TryHandleBlankBossCapPacketFromHost(data, 8, BlankBossCapWire.WireByteLength);
+            }
             else if (type == MsgBlankUsed) { if (IsClient) HandleBlankRelay(data); }
             // R9.2: the host's answer to a submitted active-item strike, for every peer (the owner
             // stops retransmitting, everyone plays the item's own effect at the accepted point).
@@ -8980,7 +8999,14 @@ namespace EtgMultiplayer
             else if (type == CompanionsWire.MsgEnds) { if (IsClient || hosting) HandleCompanionEnds(data); }
             else if (type == CompanionPetWire.Message) { if (IsClient) HandleCompanionPet(data); }
             // 门锁（判定④）：主机权威状态（客户端据此在本地开/关同一扇门）。
-            else if (type == DoorLockWire.MsgDoorLockState) { if (IsClient) HandleDoorLockState(data); }
+            else if (type == DoorLockWire.MsgDoorLockState)
+            {
+                if (data.Length == SharedKeyWire.Size)
+                {
+                    if (CurrentConsumableHost(from)) TryHandleSharedKeyPacketFromHost(data, 0, data.Length);
+                }
+                else if (IsClient && data.Length == DoorLockWire.StateSize) HandleDoorLockState(data);
+            }
             // P5-19：主机对"我缓存了哪几口箱"的回执与权威移除（客户端据此停下重发 / 撤掉本地副本）。
             else if (type == ChestCarryWire.MsgChestCarryAck) { if (IsClient) HandleChestCarryAck(data); }
             else if (type == ChestCarryWire.MsgChestCarryRemove) { if (IsClient) HandleChestCarryRemove(data); }
@@ -9480,12 +9506,13 @@ namespace EtgMultiplayer
                     return CompanionsWire.IsEndsShape(data, ProtocolRevision);
                 case CompanionPetWire.Message:
                     return CompanionPetWire.Valid(data, ProtocolRevision);
-                // 门锁（判定④"任一人解锁即对全队开启"）：请求 32 字节 / 权威状态 32 字节。
-                // 形状校验的真源在 `DoorLockWire`（Unity-free）。
+                // A0/A1: shared-key frames and native door frames have disjoint lengths.
                 case DoorLockWire.MsgDoorLockRequest:
-                    return DoorLockWire.ValidateRequest(data);
+                    return data.Length == SharedKeyWire.Size
+                        ? SharedKeyWire.IsSharedKeyPacket(data, 0, data.Length) : DoorLockWire.ValidateRequest(data);
                 case DoorLockWire.MsgDoorLockState:
-                    return DoorLockWire.ValidateState(data);
+                    return data.Length == SharedKeyWire.Size
+                        ? SharedKeyWire.IsSharedKeyPacket(data, 0, data.Length) : DoorLockWire.ValidateState(data);
                 // P5-7（路线 B，从而零升版）：神龛使用请求 28 字节 / 权威状态 18 字节（兼作 ACK）。
                 // 形状校验的真源在 `ShrineRules`（Unity-free，离线夹具断言的正是这两个函数）。
                 case ShrineRules.MsgUse:
@@ -9519,6 +9546,9 @@ namespace EtgMultiplayer
                     return data.Length >= PacketSize;
                 case MsgRestartFoyer:
                     return data.Length >= PacketSize;
+                case MsgBlankBossCap:
+                    return data.Length == WireProtocol.BlankBossCapPacketSize && data[7] == ProtocolRevision
+                        && data[5] == 0 && data[6] == 0;
                 case MsgBlankUsed:
                     // Capability count determines the complete datagram length beyond the original minimum.
                     return data.Length >= BlankDatagramSize && data[7] == ProtocolRevision
@@ -10060,6 +10090,9 @@ namespace EtgMultiplayer
             hosting = false;
             sessionStarted = false;
             sessionEpoch = 0;
+            runId = Guid.Empty;
+            ResetSharedKeysForNewRun();
+            ResetBlankBossCapForNewRun();
             OnCultistSessionLeftInFoyer();
             ResetIncomeState();
             ResetHeartStorageSession();
