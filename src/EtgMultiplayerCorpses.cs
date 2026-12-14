@@ -149,7 +149,21 @@ namespace EtgMultiplayer
             public uint sequence;
         }
         private readonly Dictionary<int, CorpseStamp> corpseStamps = new Dictionary<int, CorpseStamp>();
-        private readonly Dictionary<int, float> corpseRefreshAt = new Dictionary<int, float>();
+        // 踢动后跟踪最后一个权威坐标。只有在该位置静默后问过、再收到同位置，才算补查完成。
+        private struct CorpseRefresh
+        {
+            public Vector2 at;
+            public float due;
+            public bool queried;
+
+            public CorpseRefresh(Vector2 at)
+            {
+                this.at = at;
+                due = Time.unscaledTime + CorpseKickRepeatSeconds;
+                queried = false;
+            }
+        }
+        private readonly Dictionary<int, CorpseRefresh> corpseRefreshAt = new Dictionary<int, CorpseRefresh>();
         // 权威端：实体 id -> 已绑定的那一具（踢动输入要按实体 id 找回对象）
         private readonly Dictionary<int, GameObject> corpseObjectByEntity = new Dictionary<int, GameObject>();
         // 慢速位移从上次对齐或成功上报的位置起算；静默时间只认权威对齐。
@@ -194,6 +208,7 @@ namespace EtgMultiplayer
             CorpseFollower follower = new CorpseFollower { body = corpse, debris = corpse.GetComponent<DebrisObject>() };
             corpseFollowers[entityId] = follower;
             corpseFollowerReportedAt.Remove(entityId);
+            corpseRefreshAt.Remove(entityId);
             PendingCorpsePosition pending;
             if (ReadPendingCorpsePosition(entityId, out pending))
             {
@@ -693,12 +708,19 @@ namespace EtgMultiplayer
                 }
             }
             catch (Exception) { }
+            // 中途样本照常清速、对齐，但位置变化要重新等静默；相同坐标的补发不推迟查询。
+            CorpseRefresh refresh;
+            if (corpseRefreshAt.TryGetValue(entityId, out refresh))
+            {
+                if (refresh.at.x != at.x || refresh.at.y != at.y)
+                    corpseRefreshAt[entityId] = new CorpseRefresh(at);
+                else if (refresh.queried) corpseRefreshAt.Remove(entityId);
+            }
             SetCorpseKickBaseline(entityId, at);
         }
 
         private void SetCorpseKickBaseline(int id, Vector2 at)
         {
-            corpseRefreshAt.Remove(id);
             corpseKickOrigin[id] = at;
             corpseFollowerAlignedAt[id] = Time.unscaledTime;
             corpseFollowerLastPos[id] = at;
@@ -730,14 +752,19 @@ namespace EtgMultiplayer
             {
                 if (kv.Value.body == null) { corpseKickScratch.Add(kv.Key); continue; }
                 // Sent 不是回执。只问当前位置，不重放已经可能施加的冲量。
-                float due;
-                if (corpseRefreshAt.TryGetValue(kv.Key, out due) && now >= due)
+                CorpseRefresh refresh;
+                bool refreshing = corpseRefreshAt.TryGetValue(kv.Key, out refresh);
+                if (refreshing && now >= refresh.due)
                 {
                     // 即使长帧跨过整个重试窗口，恢复时也至少发出这次查询。
+                    refresh.queried |= SendCorpseInput(corpseKickPacketScratch, kv.Key, 0, 0);
                     if (now - corpseFollowerReportedAt[kv.Key] >= PendingCorpseSeconds)
                         corpseRefreshAt.Remove(kv.Key);
-                    else corpseRefreshAt[kv.Key] = now + CorpseKickRepeatSeconds;
-                    SendCorpseInput(corpseKickPacketScratch, kv.Key, 0, 0);
+                    else
+                    {
+                        refresh.due = now + CorpseKickRepeatSeconds;
+                        corpseRefreshAt[kv.Key] = refresh;
+                    }
                 }
                 Vector2 at = kv.Value.body.transform.position;
                 Vector2 lastPos;
@@ -780,7 +807,7 @@ namespace EtgMultiplayer
                 if (SendCorpseKick(kv.Key, report))
                 {
                     corpseKicksReported++;
-                    corpseRefreshAt[kv.Key] = now + CorpseKickRepeatSeconds;
+                    corpseRefreshAt[kv.Key] = new CorpseRefresh(refreshing ? refresh.at : corpseKickOrigin[kv.Key]);
                     // 即使回程对齐迟到，已经上报过的同一段位移也不能再折成第二脚。
                     corpseKickOrigin[kv.Key] = at;
                     if (hasPeak)
