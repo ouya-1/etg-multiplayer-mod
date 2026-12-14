@@ -13,20 +13,46 @@ namespace EtgMultiplayer
         private readonly List<AIActor> playerProjectileTargets = new List<AIActor>();
         private readonly List<AIActor> playerMeleeTargets = new List<AIActor>();
 
+        // List-returning hooks keep their scratch until the native consumer exits. A chain
+        // or melee callback can synchronously start another query, even for the same room.
+        private static int playerTargetCallDepth;
+        private readonly List<List<AIActor>> playerTargetResults = new List<List<AIActor>>();
+
+        private static void BeginPlayerTargetCall() { ++playerTargetCallDepth; }
+
+        private static void EndPlayerTargetCall()
+        {
+            int index = --playerTargetCallDepth;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && index < plugin.playerTargetResults.Count) plugin.playerTargetResults[index].Clear();
+        }
+
+        private List<AIActor> PlayerTargetResult(List<AIActor> fallback)
+        {
+            if (playerTargetCallDepth == 0) return fallback;
+            while (playerTargetResults.Count < playerTargetCallDepth) playerTargetResults.Add(new List<AIActor>());
+            return playerTargetResults[playerTargetCallDepth - 1];
+        }
+
         private void InstallPlayerProjectileTargetHooks(Harmony harmony)
         {
+            HarmonyMethod begin = new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BeginPlayerTargetCall");
+            HarmonyMethod end = new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EndPlayerTargetCall");
+            HarmonyMethod replace = new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler");
             harmony.Patch(AccessTools.Method(typeof(HomingModifier), "ModifyVelocity"),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler"));
+                prefix: begin, transpiler: replace, finalizer: end);
             harmony.Patch(AccessTools.Method(typeof(CerebralBoreProjectile), "AcquireTarget"),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler"));
+                prefix: begin, transpiler: replace, finalizer: end);
             harmony.Patch(AccessTools.Method(typeof(SpawnProjModifier), "Update"),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler"));
+                prefix: begin, transpiler: replace, finalizer: end);
             harmony.Patch(AccessTools.Method(typeof(ChainBulletsModifier), "DoChain"),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler"));
-            harmony.Patch(AccessTools.Method(typeof(InstantlyDamageAllProjectile), "Move"),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler"));
+                prefix: begin, transpiler: replace, finalizer: end);
+            harmony.Patch(AccessTools.Method(typeof(InstantlyDamageAllProjectile), "Move"), transpiler: replace);
             harmony.Patch(AccessTools.Method(typeof(Gun), "DealDamageToEnemiesInArc"),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler"));
+                prefix: begin, transpiler: replace, finalizer: end);
+            // InstantSingleTranspiler also redirects GetActiveEnemies to PlayerProjectileRoomTargets.
+            harmony.Patch(AccessTools.Method(typeof(InstantDamageOneEnemyProjectile), "Move"), prefix: begin, finalizer: end);
+            harmony.Patch(AccessTools.Method(typeof(InstantDamageOneEnemyProjectile), "ProcessEnemy"), prefix: begin, finalizer: end);
             harmony.Patch(AccessTools.Method(typeof(TargetPlayerBehavior), "Update"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CompanionTargetsTranspiler"));
         }
@@ -82,15 +108,25 @@ namespace EtgMultiplayer
                 return;
             }
 
-            List<AIActor> targets = PlayerProjectileRoomTargets(room, RoomHandler.ActiveEnemyType.All, projectile);
-            float squaredRadius = radius * radius;
-            for (int index = 0; index < targets.Count; index++)
+            // Damage callbacks can re-enter the query, remove actors or even clear the floor.
+            List<AIActor> targets = plugin.RentReplicaTargetList();
+            try
             {
-                AIActor actor = targets[index];
-                if (!actor) continue;
-                Vector2 offset = actor.CenterPosition - position;
-                if (radius < 0f || offset.sqrMagnitude < squaredRadius)
-                    action(actor, offset.magnitude);
+                plugin.PlayerReplicaRoomTargets(room, targets);
+                float squaredRadius = radius * radius;
+                for (int index = 0; index < targets.Count; index++)
+                {
+                    AIActor actor = targets[index];
+                    if (!actor) continue;
+                    Vector2 offset = actor.CenterPosition - position;
+                    if (radius < 0f || offset.sqrMagnitude < squaredRadius)
+                        action(actor, offset.magnitude);
+                }
+            }
+            finally
+            {
+                targets.Clear();
+                plugin.freeReplicaTargetLists.Push(targets);
             }
         }
 
@@ -138,7 +174,7 @@ namespace EtgMultiplayer
                 || projectile.Owner != GameManager.Instance.PrimaryPlayer)
                 return room.GetActiveEnemies(type);
 
-            return plugin.PlayerReplicaRoomTargets(room, plugin.playerProjectileTargets);
+            return plugin.PlayerReplicaRoomTargets(room, plugin.PlayerTargetResult(plugin.playerProjectileTargets));
         }
 
         public static List<AIActor> PlayerMeleeRoomTargets(RoomHandler room,
@@ -150,22 +186,51 @@ namespace EtgMultiplayer
                 || gun.CurrentOwner != GameManager.Instance.PrimaryPlayer)
                 return room.GetActiveEnemies(type);
 
-            return plugin.PlayerReplicaRoomTargets(room, plugin.playerMeleeTargets);
+            return plugin.PlayerReplicaRoomTargets(room, plugin.PlayerTargetResult(plugin.playerMeleeTargets));
+        }
+
+        private List<AIActor> RentReplicaTargetList()
+        {
+            return freeReplicaTargetLists.Count == 0 ? new List<AIActor>() : freeReplicaTargetLists.Pop();
         }
 
         private List<AIActor> PlayerReplicaRoomTargets(RoomHandler room, List<AIActor> targets)
         {
             targets.Clear();
-            DungeonData dungeon = GameManager.Instance.Dungeon.data;
-            foreach (EnemyState state in enemyStates.Values)
+            Dungeon level = GameManager.Instance.Dungeon;
+            DungeonData dungeon = level == null ? null : level.data;
+            if (dungeon == null)
             {
-                AIActor actor = state.actor;
-                if (state.floor != myFloor || actor == null || !IsNetworkEnemyReplica(actor)) continue;
-                Vector2 position = actor.CenterPosition;
-                IntVector2 cell = new IntVector2(Mathf.FloorToInt(position.x), Mathf.FloorToInt(position.y));
-                if (dungeon.CheckInBoundsAndValid(cell) && dungeon.GetAbsoluteRoomFromPosition(cell) == room)
-                    targets.Add(actor);
+                ClearReplicaTargetRooms();
+                return targets;
             }
+            int frame = Time.frameCount;
+            List<AIActor> bucket;
+            if (replicaTargetFrame != frame || replicaTargetFloor != myFloor
+                || !ReferenceEquals(replicaTargetDungeon, dungeon) || replicaMovementDepth != 0)
+            {
+                ClearReplicaTargetRooms();
+                foreach (EnemyState state in enemyStates.Values)
+                {
+                    AIActor actor = state.actor;
+                    if (state.floor != myFloor || actor == null || !IsNetworkEnemyReplica(actor)) continue;
+                    Vector2 position = actor.CenterPosition;
+                    IntVector2 cell = new IntVector2(Mathf.FloorToInt(position.x), Mathf.FloorToInt(position.y));
+                    if (!dungeon.CheckInBoundsAndValid(cell)) continue;
+                    object key = (object)dungeon.GetAbsoluteRoomFromPosition(cell) ?? dungeon;
+                    if (!replicaTargetRooms.TryGetValue(key, out bucket))
+                        replicaTargetRooms.Add(key, bucket = RentReplicaTargetList());
+                    bucket.Add(actor);
+                }
+                replicaTargetFloor = myFloor;
+                replicaTargetDungeon = dungeon;
+                replicaTargetFrame = frame;
+            }
+
+            // Never hand the cached list to native code: some callers mutate their results.
+            if (replicaTargetRooms.TryGetValue((object)room ?? dungeon, out bucket))
+                foreach (AIActor actor in bucket)
+                    if (actor != null) targets.Add(actor);
             return targets;
         }
     }

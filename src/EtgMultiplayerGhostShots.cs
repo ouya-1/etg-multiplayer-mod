@@ -34,7 +34,7 @@ namespace EtgMultiplayer
         {
             public Guid identity;
             public int episode;
-            public uint requestSequence;
+            public uint originBinding, requestSequence;
         }
 
         private readonly Dictionary<uint, GhostShot> ghostShots = new Dictionary<uint, GhostShot>();
@@ -44,10 +44,12 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, GhostShotEmitter> ghostShotEmitters = new Dictionary<int, GhostShotEmitter>();
         private readonly List<GhostShot> scratchGhostShots = new List<GhostShot>();
         private readonly List<GhostShotFrame> scratchGhostShotFrames = new List<GhostShotFrame>();
+        private readonly byte[][] ghostShotStatePackets = new byte[GhostShotWire.MaxStateRecords + 1][];
         private readonly List<GhostShot> scratchGhostShotClear = new List<GhostShot>();
         private uint nextGhostShotId, localGhostShotSequence, ghostShotSampleSequence, receivedGhostShotSequence;
         private bool receivedGhostShotSequenceKnown;
         private float ghostShotTime, nextLocalGhostShotAt, ghostShotSendTimer;
+        private int ghostShotStateFrame = -1;
         private long ghostShotIntents, ghostShotHits, ghostShotBlocked;
 
         private void TickGhostShots(float deltaTime)
@@ -62,7 +64,8 @@ namespace EtgMultiplayer
             float gameDelta = BraveTime.DeltaTime;
             ghostShotTime += gameDelta;
             scratchGhostShots.Clear();
-            scratchGhostShots.AddRange(ghostShots.Values);
+            // Framework List.AddRange(ValueCollection) allocates a temporary reference array.
+            foreach (GhostShot active in ghostShots.Values) scratchGhostShots.Add(active);
             int floor = IsClient ? myFloor : hostFloorCounter;
             foreach (GhostShot shot in scratchGhostShots)
             {
@@ -96,7 +99,7 @@ namespace EtgMultiplayer
                 shot.sprite.UpdateZDepth();
             }
             scratchGhostShots.Clear();
-            // Charge elapsed time before local input can start a fresh broadcast interval.
+            // Receive and local input both make the next snapshot due in this tick.
             if (!IsClient && hosting) ghostShotSendTimer -= deltaTime;
             PlayerController player = manager.PrimaryPlayer;
             BraveInput input;
@@ -129,14 +132,18 @@ namespace EtgMultiplayer
                     nextLocalGhostShotAt = ghostShotTime + GhostShotInterval;
                     ghostShotIntents++;
                     if (IsClient) SendWorldPacket(GhostShotWire.BuildIntent(ProtocolRevision, intent), manualPeer);
-                    else AcceptGhostShotIntent(0, intent);
+                    else AcceptGhostShotIntent(0, intent, LocalOriginBinding());
                 }
             }
-            if (!IsClient && hosting && ghostShotSendTimer <= 0f && ghostShots.Count > 0)
+            if (!IsClient && hosting && ghostShotSendTimer <= 0f && ghostShots.Count > 0
+                && ghostShotStateFrame != Time.frameCount)
+            {
+                ghostShotStateFrame = Time.frameCount;
                 BroadcastGhostShotState();
+            }
         }
 
-        private void AcceptGhostShotIntent(int slot, GhostShotIntent intent)
+        private void AcceptGhostShotIntent(int slot, GhostShotIntent intent, uint originBinding)
         {
             CoopLife life;
             Vector2 position;
@@ -147,9 +154,9 @@ namespace EtgMultiplayer
                 || life.anchorFloor != hostFloorCounter || !TryCoopPosition(slot, out position)) return;
             GhostShotEmitter emitter;
             if (!ghostShotEmitters.TryGetValue(slot, out emitter)
-                || emitter.identity != life.identity || emitter.episode != intent.Episode)
+                || emitter.originBinding != originBinding || emitter.identity != life.identity || emitter.episode != intent.Episode)
             {
-                emitter = new GhostShotEmitter { identity = life.identity, episode = intent.Episode };
+                emitter = new GhostShotEmitter { identity = life.identity, episode = intent.Episode, originBinding = originBinding };
                 ghostShotEmitters[slot] = emitter;
             }
             if (!SourceTickCodec.IsNewer(intent.RequestSequence, emitter.requestSequence)) return;
@@ -162,7 +169,7 @@ namespace EtgMultiplayer
             CreateGhostShotView(shot, true);
             ghostShots.Add(shot.frame.Id, shot);
             ghostShotBodies.Add(shot.body, shot);
-            BroadcastGhostShotState();
+            ghostShotSendTimer = 0f; // Dirty: flush once after the receive burst, not once per birth.
         }
 
         private void CreateGhostShotView(GhostShot shot, bool physical)
@@ -277,22 +284,20 @@ namespace EtgMultiplayer
         private void BroadcastGhostShotState()
         {
             uint sequence = ++ghostShotSampleSequence;
+            ghostShotSendTimer = 0.05f;
             scratchGhostShotFrames.Clear();
-            foreach (GhostShot shot in ghostShots.Values)
+            foreach (GhostShot shot in ghostShots.Values) scratchGhostShotFrames.Add(shot.frame);
+            for (int start = 0; start < scratchGhostShotFrames.Count; start += GhostShotWire.MaxStateRecords)
             {
-                scratchGhostShotFrames.Add(shot.frame);
-                if (scratchGhostShotFrames.Count == GhostShotWire.MaxStateRecords)
-                {
-                    BroadcastWorldPacket(GhostShotWire.BuildState(ProtocolRevision, sequence, scratchGhostShotFrames));
-                    scratchGhostShotFrames.Clear();
-                }
+                int count = Math.Min(GhostShotWire.MaxStateRecords, scratchGhostShotFrames.Count - start);
+                byte[] packet = ghostShotStatePackets[count];
+                if (packet == null)
+                    ghostShotStatePackets[count] = packet = new byte[GhostShotWire.StateHeaderSize + count * GhostShotWire.StateRecordSize];
+                GhostShotWire.WriteState(packet, ProtocolRevision, sequence, scratchGhostShotFrames, start, count);
+                // The world path copies into the coalescer, reset queue or envelope before returning.
+                BroadcastWorldPacket(packet);
             }
-            if (scratchGhostShotFrames.Count > 0)
-            {
-                BroadcastWorldPacket(GhostShotWire.BuildState(ProtocolRevision, sequence, scratchGhostShotFrames));
-                scratchGhostShotFrames.Clear();
-            }
-            if (hosting && !IsClient && ghostShots.Count > 0) ghostShotSendTimer = 0.05f;
+            scratchGhostShotFrames.Clear();
         }
 
         private void HandleGhostShotState(byte[] packet)
@@ -388,6 +393,7 @@ namespace EtgMultiplayer
             if (slot < 0)
             {
                 ghostShotEmitters.Clear();
+                ghostShotStateFrame = -1;
                 scratchGhostShots.Clear();
                 clientEndedGhostShotSeq.Clear();
                 clientSlotClearedSeq.Clear();
@@ -395,7 +401,9 @@ namespace EtgMultiplayer
             }
             else
             {
-                ghostShotEmitters.Remove(slot);
+                // A pose/seat refresh alone is not a new stream. Keep one watermark per
+                // remote seat until its binding, identity or episode changes (or full reset).
+                if (slot == 0 || IsClient) ghostShotEmitters.Remove(slot);
                 if (IsClient && receivedGhostShotSequenceKnown) clientSlotClearedSeq[slot] = receivedGhostShotSequence;
             }
             if (slot < 0 || slot == (IsClient ? mySlot : 0)) nextLocalGhostShotAt = 0f;
