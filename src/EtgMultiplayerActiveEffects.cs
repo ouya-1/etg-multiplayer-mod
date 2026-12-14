@@ -778,7 +778,7 @@ namespace EtgMultiplayer
                     if (delivery.sent != 0)
                     {
                         activeItemAnswerResends += delivery.sent;
-                        LogBoth("Active-item unconfirmed answer re-sent: ordinal " + pair.Key);
+                        if (verboseLogs) LogBoth("Active-item unconfirmed answer re-sent: ordinal " + pair.Key);
                     }
                     if (!delivery.complete) break;
                     entry.nextResendAt = now + ActiveItemAnswerResendInterval;
@@ -848,7 +848,7 @@ namespace EtgMultiplayer
                     continue;
                 }
                 activeItemAnswerWouldBlock++;
-                LogBoth("Active-item answer for ordinal " + ordinal + " was refused by the transport for slot "
+                if (!retry || verboseLogs) LogBoth("Active-item answer for ordinal " + ordinal + " was refused by the transport for slot "
                     + peer.assignedSlot + " (" + sent + "); the record is kept and re-sent");
             }
             if (!ownerOnly) entry.resumeAtPeer = 0;
@@ -2376,12 +2376,17 @@ namespace EtgMultiplayer
                 activeItemAckRejected++;
                 return;
             }
-            Dictionary<uint, ActiveItemAnswer> table = ActiveItemAnswerTable(ownerSlot, incarnation);
+            // A delayed receipt is a lookup, never an admission or a slot rebind.
+            Guid boundOwner;
+            Dictionary<uint, ActiveItemAnswer> table;
             ActiveItemAnswer entry;
-            if (!table.TryGetValue(ordinal, out entry) || entry.generation != activeItemAnswerGeneration)
+            if (!activeItemAnswerIncarnation.TryGetValue(ownerSlot, out boundOwner) || boundOwner != incarnation
+                || !activeItemAnswers.TryGetValue(incarnation, out table)
+                || !table.TryGetValue(ordinal, out entry) || entry.ownerSlot != ownerSlot
+                || entry.generation != activeItemAnswerGeneration)
             {
                 activeItemAckRejected++;
-                LogBoth("Active-item receipt rejected: ordinal " + ordinal
+                if (verboseLogs) LogBoth("Active-item receipt rejected: ordinal " + ordinal
                     + " is not a recorded result of slot " + ownerSlot);
                 return;
             }
@@ -4162,13 +4167,6 @@ namespace EtgMultiplayer
             }
             bool ordinaryRejection = packet[5] == ActiveItemResultRejected
                 && packet[6] >= ActiveItemReasonUnknownItem && packet[6] <= ActiveItemReasonProfile;
-            if (profile == ActiveProfileDrill && packet[5] == ActiveItemResultExecuted)
-            {
-                bool entered = false;
-                foreach (DrillTransitionContext context in drillClientRooms.Values)
-                    if (context.LocalEntered && context.OriginalChestPosition == new Vector2(x, y)) entered = true;
-                if (!entered && !oldOwnResult) return;
-            }
             // Shared answers reach other peers, but only the named owner may retire a pending
             // request: byte 25 is the slot the
             // authority wrote from its own view of the requesting connection.  Without that check a
@@ -4203,9 +4201,9 @@ namespace EtgMultiplayer
                         bool namesThisResult = BitConverter.ToInt32(replayedReceipt, 8) == wireId
                             && replayedReceipt[ActiveItemProfileOffset] == profile
                             && replayedReceipt[6] == expectedKind
-                            && (profile != ActiveProfileGoopLine || (replayedReceipt[27] == packet[27]
-                                && (replayedReceipt[ActiveItemRequestFlagsOffset] & ~ActiveItemRequestFlagsReceipt)
-                                    == packet[ActiveItemRequestFlagsOffset]))
+                            && (replayedReceipt[ActiveItemRequestFlagsOffset] & ~ActiveItemRequestFlagsReceipt)
+                                == packet[ActiveItemRequestFlagsOffset]
+                            && (profile != ActiveProfileGoopLine || replayedReceipt[27] == packet[27])
                             && replayedReceipt[25] == packet[25];
                         if (namesThisResult)
                         {
@@ -4225,6 +4223,19 @@ namespace EtgMultiplayer
                     }
                 }
                 if (oldOwnResult) return;
+                // A lost drill receipt can be replayed after the room has closed.
+                // Only the first application still needs proof of local entry.
+                if (profile == ActiveProfileDrill && packet[5] == ActiveItemResultExecuted)
+                {
+                    bool entered = false;
+                    foreach (DrillTransitionContext context in drillClientRooms.Values)
+                        if (context.LocalEntered && context.OriginalChestPosition == new Vector2(x, y))
+                        {
+                            entered = true;
+                            break;
+                        }
+                    if (!entered) return;
+                }
                 bool terminal = ordinaryRejection || packet[5] == ActiveItemResultExecuted
                     || (packet[5] == ActiveItemResultRejected && packet[6] == ActiveItemReasonIndeterminate);
                 int liveCount = packet[25] != (byte)mySlot ? 0 : activeItemPending.Count;
@@ -4253,8 +4264,8 @@ namespace EtgMultiplayer
                     // A mismatched answer must not fall through to a synthetic late
                     // receipt. Deferred carries no aim; every terminal line result does.
                     if (pending.itemId != itemId || pending.profile != profile) return;
-                    if (terminal && profile == ActiveProfileGoopLine
-                        && (packet[ActiveItemRequestFlagsOffset] != pending.flags || packet[27] != pending.lineAimLow))
+                    if (terminal && (packet[ActiveItemRequestFlagsOffset] != pending.flags
+                        || (profile == ActiveProfileGoopLine && packet[27] != pending.lineAimLow)))
                         return;
                     if (!terminal && (retired || packet[5] != ActiveItemResultRejected
                         || packet[6] != ActiveItemReasonDeferred)) return;
