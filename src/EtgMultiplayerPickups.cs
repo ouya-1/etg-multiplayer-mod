@@ -655,6 +655,12 @@ namespace EtgMultiplayer
                 if (!PersistClientRecovery()) return;
                 drop.durable = true;
             }
+            // 0x56 回显请求 binding；重连后的 escrow 换用新连接，保留原 floor、operation 和 txn。
+            if (drop.packet[4] == WireProtocol.MsgWorldEnvelope)
+            {
+                if (localOriginBinding == 0 || mySlot == 0) return;
+                IdentityWireBits.Write(drop.packet, WireProtocol.OffsetOriginBinding, localOriginBinding);
+            }
             SendTo(drop.packet, manualPeer);
         }
 
@@ -1694,59 +1700,83 @@ namespace EtgMultiplayer
             Peer connection;
             if (!hosting || IsClient || !peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0)
                 return;
+            uint binding = currentEnvelopeBinding;
             int operation;
             Vector2 position;
             PickupState state = ReadPickupMessage(packet, out operation, out position);
             if (state == null || operation == int.MaxValue) return;
+            bool heartDrop = IsHeartStorageDrop(state);
+            Dictionary<uint, int> ledger = null;
+            uint transaction = 0;
+            if (heartDrop)
+            {
+                // 掉落是 run 包，付款是 floor 事务。先验当前进程的付款，不能由历史 operation 代答。
+                if (!HeartStorageOn() || BitConverter.ToUInt16(packet, 5) != hostFloorCounter
+                    || packet[22] != connection.assignedSlot || ReadParticipantId(packet, 24) != connection.participantId) return;
+                ledger = HeartLedger(connection, binding);
+                transaction = unchecked((uint)(int)state.extra[1]);
+                int result;
+                if (ledger == null || !ledger.TryGetValue(transaction, out result) || result < HeartDropPaid) return;
+                if (result >= 0)
+                {
+                    SendPickupDropReceipt(operation, result, source, binding);
+                    return;
+                }
+            }
             DropReceiptWindow window;
             if (!dropReceiptWindows.TryGetValue(connection.participantId, out window))
             {
                 if (dropReceiptWindows.Count == DropReceiptPeerCapacity)
                 {
-                    SendPickupDropReceipt(operation, 0, source);
+                    if (!heartDrop) SendPickupDropReceipt(operation, 0, source, binding);
                     return;
                 }
                 window = new DropReceiptWindow();
                 dropReceiptWindows.Add(connection.participantId, window);
             }
-            if (operation <= window.highest - DropReceiptWindowSize) return;
             int netId;
-            if (window.TryGet(operation, out netId))
+            bool old = operation <= window.highest - DropReceiptWindowSize;
+            bool recorded = window.TryGet(operation, out netId);
+            if (!heartDrop)
             {
-                connection.lastDropOperation = Math.Max(connection.lastDropOperation, window.highest);
-                SendPickupDropReceipt(operation, netId, source);
-                return;
-            }
-            bool heartDrop = IsHeartStorageDrop(state);
-            ulong heartSource = 0;
-            int heartNetId = -1;
-            if (heartDrop)
-            {
-                if (!HeartStorageOn()) return;
-                uint transaction = unchecked((uint)(int)state.extra[1]);
-                heartSource = ((ulong)(byte)connection.assignedSlot << 32) | transaction;
-                if (!heartStoragePaidDrops.TryGetValue(heartSource, out heartNetId)) return;
+                if (old) return;
+                if (recorded)
+                {
+                    connection.lastDropOperation = Math.Max(connection.lastDropOperation, window.highest);
+                    SendPickupDropReceipt(operation, netId, source, binding);
+                    return;
+                }
             }
             if (!CanCreateEnemyDummies() && hostCheckpointBarrier == null) return;
             PickupObject template = PickupObjectDatabase.GetById(state.pickupId);
             bool valid = template != null && EquipmentKind(template) == state.kind
-                && ((state.flags & 1) != 0 || (heartDrop && template is HealthPickup))
+                && (heartDrop ? template is HealthPickup : (state.flags & 1) != 0)
                 && BitConverter.ToUInt16(packet, 5) == hostFloorCounter;
             DungeonData data = GameManager.Instance.Dungeon.data;
             int cellX = Mathf.FloorToInt(position.x), cellY = Mathf.FloorToInt(position.y);
             valid &= data.CheckInBoundsAndValid(cellX, cellY) && (data[cellX, cellY].type == CellType.FLOOR
                 || (data[cellX, cellY].type == CellType.PIT && data[cellX, cellY].fallingPrevented));
             NetPickup created = null;
-            if (heartDrop && heartNetId >= 0) netId = heartNetId;
-            else if (valid && HasHostPickupCapacity())
+            if (valid && HasHostPickupCapacity())
             {
+                if (heartDrop)
+                {
+                    if (ledger[transaction] != HeartDropPaid) return;
+                    ledger[transaction] = HeartDropCreating;
+                }
                 int id = nextPickupNetId++;
-                created = CreateOwnedSharedPickup(id, state, position, connection.participantId);
+                try { created = CreateOwnedSharedPickup(id, state, position, connection.participantId); }
+                finally
+                {
+                    // 原生创建可能重入；已经登记的掉落即使后续抛错也不能再兑一次。
+                    if (heartDrop) ledger[transaction] = created != null || netPickupsById.ContainsKey(id)
+                        ? id : HeartDropPaid;
+                }
                 netId = created != null ? id : 0;
             }
             else netId = 0;
-            if (heartDrop) heartStoragePaidDrops[heartSource] = netId;
-            window.Record(operation, netId);
+            if (heartDrop && netId == 0) return; // 尚未建成，保留已付凭据交给原请求重试。
+            if (!old && !recorded) window.Record(operation, netId);
             connection.lastDropOperation = Math.Max(connection.lastDropOperation, window.highest);
             if (created != null)
             {
@@ -1770,14 +1800,15 @@ namespace EtgMultiplayer
                 if (sellCell != null) sellCell.AttemptSellItem(created.pickup);
                 PublishPickupDefinition(created);
             }
-            SendPickupDropReceipt(operation, netId, source);
+            SendPickupDropReceipt(operation, netId, source, binding);
         }
 
-        private void SendPickupDropReceipt(int operation, int netId, PeerHandle source)
+        // 普通掉落与取心共用 operation，0x56 未带种类，两者都要回显当前接收者 binding。
+        private void SendPickupDropReceipt(int operation, int netId, PeerHandle source, uint binding)
         {
             byte[] receipt = BuildPickupControl(MsgPickupDropAck, operation);
             PickupWireBytes.Write(receipt, 12, netId);
-            SendRunPacket(receipt, source);
+            SendTo(EnvelopeCodec.Write(receipt, WireProtocol.ScopeRun, 0, sessionEpoch, wireSessionId, binding), source);
         }
 
         private void HandlePickupDropAck(byte[] packet)
@@ -1785,7 +1816,18 @@ namespace EtgMultiplayer
             int operation = BitConverter.ToInt32(packet, 8);
             PendingDrop pending;
             if (!pendingDrops.TryGetValue(operation, out pending) || pending.retractNetId > 0) return;
-            if (BitConverter.ToInt32(packet, 12) <= 0) { pending.rejected = true; return; }
+            if (!CurrentHeartOrDropReceipt()) return;
+            if (BitConverter.ToInt32(packet, 12) <= 0)
+            {
+                if (!IsHeartStorageDrop(pending.state)) pending.rejected = true;
+                else
+                {
+                    // 空槽拒绝取出：不是丢弃已有装备，不能在本地补发一颗未付款的心。
+                    pendingDrops.Remove(operation);
+                    DestroyGroundPickup(pending.escrow.pickup, "heart-withdraw-denied");
+                }
+                return;
+            }
             // The host now owns a shared copy, so the local object is normally destroyed to leave
             // one authoritative copy.  It must not be destroyed when the local player's own game
             // has (re-)taken it: a thrown gun that comes back to its thrower is that player's live
