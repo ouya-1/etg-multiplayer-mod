@@ -619,8 +619,8 @@ namespace EtgMultiplayer
         private readonly object[] readPrefabScratch
             = new object[CompatAttachedVfxWire.MaxRecords];
 
-        private readonly uint[] highestSeenSeq = new uint[CompatAttachedVfxWire.MaxOwnerSlot + 1];
-        private readonly bool[] hasSeenSeq = new bool[CompatAttachedVfxWire.MaxOwnerSlot + 1];
+        private readonly CompatProjectileImpactVfxRules.EventWindow[] seenEvents =
+            new CompatProjectileImpactVfxRules.EventWindow[CompatAttachedVfxWire.MaxOwnerSlot + 1];
 
         private ICompatAttachedVfxResolver resolverOverride;
         private uint nextEventSeq;
@@ -678,19 +678,14 @@ namespace EtgMultiplayer
             nextEventSeq = 0;
             replayDepth = 0;
             existingChannelDepth = 0;
-            for (int i = 0; i < hasSeenSeq.Length; i++)
-            {
-                hasSeenSeq[i] = false;
-                highestSeenSeq[i] = 0;
-            }
+            Array.Clear(seenEvents, 0, seenEvents.Length);
             for (int i = 0; i < readPrefabScratch.Length; i++) readPrefabScratch[i] = null;
         }
 
         public void ResetSlot(int slot)
         {
-            if (slot < 0 || slot >= hasSeenSeq.Length) return;
-            hasSeenSeq[slot] = false;
-            highestSeenSeq[slot] = 0;
+            if (slot < 0 || slot >= seenEvents.Length) return;
+            seenEvents[slot] = default(CompatProjectileImpactVfxRules.EventWindow);
         }
 
         public bool TryCapture(byte ownerSlot, int sourceWireItemId, object effectPrefab,
@@ -863,14 +858,11 @@ namespace EtgMultiplayer
                 object prefab = readPrefabScratch[i];
                 ReceivedCount++;
 
-                if (hasSeenSeq[ownerSlot]
-                    && unchecked((int)(record.eventSeq - highestSeenSeq[ownerSlot])) <= 0)
+                if (!seenEvents[ownerSlot].TryMark(record.eventSeq))
                 {
                     SuppressedDuplicateSeq++;
                     continue;
                 }
-                hasSeenSeq[ownerSlot] = true;
-                highestSeenSeq[ownerSlot] = record.eventSeq;
 
                 if (prefab == null || string.IsNullOrEmpty(record.effectKey))
                 {
