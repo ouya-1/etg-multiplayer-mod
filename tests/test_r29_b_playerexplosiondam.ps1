@@ -304,7 +304,7 @@ Span $handle '            MarkActiveItemRetired(connection.assignedSlot, ordinal
 '        }'
 $receive = Member $a 'private void HandleActiveItemUsed('
 Span $receive '        private void HandleActiveItemUsed(' '            if (HandleActiveItemShieldEndResult'
-Span $receive '            bool ordinaryRejection =' '            float x = BitConverter'
+Span $receive '            bool ordinaryRejection =' '            // Shared answers reach other peers'
 Span $receive '            bool ackPending = false;' '                // A first answer can also arrive'
 '            } if(ackPending && ackOwnerSlot==mySlot) SendActiveItemReceipt(ackFrom,1); }'
 @'

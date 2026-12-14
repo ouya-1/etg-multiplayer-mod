@@ -309,7 +309,8 @@ class EtgMultiplayerPlugin {
     readonly DeadlyDeadlyGoopManager a=new DeadlyDeadlyGoopManager(),b=new DeadlyDeadlyGoopManager();
     void PrepareInstall(int mode,int slots,ushort life=50,ushort charge=100,ushort freeze=0,bool active=true){
         DeadlyDeadlyGoopManager.allGoopPositionMap.Clear();
-        Time.frameCount=15;Time.realtimeSinceStartup=10;
+        Time.frameCount=15;Time.realtimeSinceStartup=80;
+        BraveTime.ScaledTimeSinceStartup=clientGoopBaselineSampleAt=10;
         goopDefinitions.Add(a.goopDefinition);goopDefinitions.Add(b.goopDefinition);
         Add(a,X);Add(a,Y);
         a.m_goopedCells[X].eternal=mode!=6;a.m_goopedCells[X].frameGooped=990;
@@ -344,8 +345,8 @@ class EtgMultiplayerPlugin {
                 && !friendlyGoopCells[a].Contains(X) && friendlyGoopCells[b].Contains(X),"A.Y kept, B.X restored "+mode);
             Check(Near(goopBaselineClaim[b][X],12.5f),"charged coverage deadline");
             if((mode==4 || mode==5) && b.m_goopedCells.ContainsKey(X))b.RemoveGoopedPosition(X);
-            if(mode==4)Time.realtimeSinceStartup=11f;
-            if(mode==5)Time.realtimeSinceStartup=12.5f;
+            if(mode==4)BraveTime.ScaledTimeSinceStartup=11f;
+            if(mode==5)BraveTime.ScaledTimeSinceStartup=12.5f;
         }else{
             Check(clientGoopBaselineInstallSeen==count-1 && clientGoopBaselineInstallWritten==count-1
                 && clientGoopBaselineInstallDropped==1 && goopBaselineClaim[b][X]<0,"short write ledger "+mode);
