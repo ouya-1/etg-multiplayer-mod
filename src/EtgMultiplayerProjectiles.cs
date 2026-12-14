@@ -85,7 +85,9 @@ namespace EtgMultiplayer
         private readonly HashSet<Projectile> watchedProjectiles = new HashSet<Projectile>();
         private readonly Dictionary<AIShooter, Action<Projectile>> projectileShooterHooks = new Dictionary<AIShooter, Action<Projectile>>();
         private readonly HashSet<string> unknownProjectileTemplates = new HashSet<string>();
-        private readonly HashSet<Projectile> unresolvedEnemyProjectiles = new HashSet<Projectile>();
+        private const int EnemyRescanVisitBudget = 256;
+        private const int EnemyRescanLookupBudget = 32;
+        private int enemyRescanFrame = -1, enemyRescanCursor, enemyRescanVisits, enemyRescanLookups;
         // Reused by the per-tick sync pass instead of allocating every cycle.
         private readonly List<uint> scratchRemovedProjectiles = new List<uint>();
         private readonly List<NetworkProjectile> scratchLiveProjectiles = new List<NetworkProjectile>();
@@ -1382,20 +1384,22 @@ namespace EtgMultiplayer
             return CachedCorpseCollection(key, state.spriteId);
         }
 
-        private void CaptureEnemyProjectile(Projectile projectile)
+        private void CaptureEnemyProjectile(Projectile projectile, bool rescan = false)
         {
             if (projectile == null || hostProjectileIds.ContainsKey(projectile) || remoteProjectileIds.ContainsKey(projectile)
-                || projectile.GetComponent<BeamController>() != null) return;
+                || unresolvedEnemyProjectiles.Contains(projectile)) return;
             // 不变量：本地玩家弹道通道（`localPlayerShots`）已认领的对象属于 0x77 通道，敌方弹道通道
             // 不得再认领。否则会铸出新的敌方网络 id、写进 `hostProjectileIds`，随后池复用时的
             // `ForgetLocalPlayerShot` 又丢掉玩家通道条目，对象被两条通道各复制一次且都不落定。
             if (localPlayerShots.ContainsKey(projectile)) return;
-            if (unresolvedEnemyProjectiles.Contains(projectile)) return;
+            if (projectile.GetComponent<BeamController>() != null) return;
             AIActor actor = projectile.Owner as AIActor;
             if (actor == null && projectile.Owner == null && projectile.Shooter != null)
                 actor = projectile.Shooter.aiActor;
             int owner;
-            if (actor == null || actor.CompanionOwner != null || !TryFindEnemyActor(actor, out owner)) return;
+            if (actor == null || actor.CompanionOwner != null) return;
+            if (rescan) enemyRescanLookups++;
+            if (!TryFindEnemyActor(actor, out owner)) return;
             AIBulletBank bank = actor.bulletBank;
             if (bank != null)
             {
@@ -1419,10 +1423,35 @@ namespace EtgMultiplayer
                     return;
                 }
             }
-            if (unresolvedEnemyProjectiles.Count < 256) unresolvedEnemyProjectiles.Add(projectile);
-            string key = actor.EnemyGuid + ":" + projectile.name;
-            if (unknownProjectileTemplates.Count < 20 && unknownProjectileTemplates.Add(key))
-                LogBoth("Projectile template unresolved: " + key);
+            unresolvedEnemyProjectiles.Add(projectile);
+            if (unknownProjectileTemplates.Count < 20)
+            {
+                string key = actor.EnemyGuid + ":" + projectile.name;
+                if (unknownProjectileTemplates.Add(key)) LogBoth("Projectile template unresolved: " + key);
+            }
+        }
+
+        // Only the periodic fallback shares this budget. Shooter and reflection hooks
+        // need synchronous capture. Resume after the last visit even if a lookup failed.
+        private void RescanEnemyProjectiles()
+        {
+            int frame = Time.frameCount;
+            if (enemyRescanFrame != frame)
+            {
+                enemyRescanFrame = frame;
+                enemyRescanVisits = enemyRescanLookups = 0;
+            }
+            var all = StaticReferenceManager.AllProjectiles;
+            int remaining = all.Count;
+            while (remaining-- > 0 && all.Count != 0 && enemyRescanVisits < EnemyRescanVisitBudget
+                && enemyRescanLookups < EnemyRescanLookupBudget)
+            {
+                if (enemyRescanCursor >= all.Count) enemyRescanCursor = 0;
+                Projectile projectile = all[enemyRescanCursor++];
+                enemyRescanVisits++;
+                if (projectile != null && projectile.gameObject.activeInHierarchy)
+                    CaptureEnemyProjectile(projectile, true);
+            }
         }
 
         private static bool ProjectileMatches(Projectile prefab, Projectile live, bool nameOnly)
@@ -1493,6 +1522,9 @@ namespace EtgMultiplayer
             MarkHostProjectileSent(state, Time.unscaledTime);
         }
 
+        // One miss per live borrow. Release at pool boundaries, native destruction
+        // (including unwatched shots) and floor teardown, not at a fixed shot count.
+        private readonly HashSet<Projectile> unresolvedEnemyProjectiles = new HashSet<Projectile>();
         private Action<Projectile> cachedOnNetworkProjectileDestroyed;
 
         private Action<Projectile> NetworkProjectileDestroyedHandler()
@@ -1518,6 +1550,7 @@ namespace EtgMultiplayer
         {
             // Player post-processing can uncap a shot before capture decides not to watch it.
             RestoreProjectileRange(projectile);
+            unresolvedEnemyProjectiles.Remove(projectile);
             if (!watchedProjectiles.Remove(projectile)) return;
             if (cachedOnNetworkProjectileDestroyed != null)
                 projectile.OnDestruction -= cachedOnNetworkProjectileDestroyed;
@@ -2055,8 +2088,7 @@ namespace EtgMultiplayer
                     birthGroupScanCapture = true;
                     try
                     {
-                        foreach (Projectile projectile in StaticReferenceManager.AllProjectiles)
-                            if (projectile != null && projectile.gameObject.activeInHierarchy) CaptureEnemyProjectile(projectile);
+                        RescanEnemyProjectiles();
                     }
                     finally { birthGroupScanCapture = false; }
                 }
@@ -3829,6 +3861,8 @@ namespace EtgMultiplayer
             remoteProjectiles.Clear();
             remoteProjectileIds.Clear();
             unresolvedEnemyProjectiles.Clear();
+            enemyRescanFrame = -1;
+            enemyRescanCursor = enemyRescanVisits = enemyRescanLookups = 0;
             ClearMeduziProjectileVisuals();
             loopCache.Clear(); hostLoopAnimSuppressedResends = 0;
             foreach (Projectile projectile in hostProjectileIds.Keys) ClearHostReflectionFlags(projectile);
