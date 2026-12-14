@@ -82,8 +82,11 @@ namespace EtgMultiplayer
             if (frozen)
             {
                 if (freeze == float.MaxValue || elapsed < freeze) return remaining;
-                remaining = Math.Min(remaining, fade);
-                elapsed -= freeze;
+                float tail = Math.Min(remaining, fade) - (elapsed - freeze);
+                // 143/50f - 93/50f can leave a false sliver of a one-second fade.
+                // Clamp only float roundoff, not the last live tick.
+                const float relativePrecision = 1f / (1 << 23);
+                return tail > elapsed * relativePrecision ? tail : 0f;
             }
             return Math.Max(0f, remaining - elapsed);
         }
@@ -426,7 +429,10 @@ namespace EtgMultiplayer
                 }
                 // fireTimer drives VFX, not the lifetime of the burn itself.
                 if (cell.electrifiedTime == 0) clear |= GoopCellFlags.Electrified;
-                if (cell.freezeTimer == 0) clear |= GoopCellFlags.Frozen;
+                // Native keeps the frozen tint through the finite fade, including
+                // a sample already inside it. Eternal cells have no such tail.
+                if (cell.freezeTimer == 0 && (cell.remainingLife == 0 || cell.remainingLife == ushort.MaxValue))
+                    clear |= GoopCellFlags.Frozen;
                 cell.stateFlags = (byte)(cell.stateFlags & ~clear);
                 return cell;
             }
