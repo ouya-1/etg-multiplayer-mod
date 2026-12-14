@@ -67,6 +67,10 @@ namespace EtgMultiplayer
                 case StateFrameCoalesceWire.Message:
                     valid = StateFrameCoalesceWire.IsValidPacket(data, offset, length);
                     return true;
+                case WireProtocol.MsgPlayerPoseBatch:
+                    valid = length <= WireProtocol.MaxInnerPayload
+                        && ValidatePlayerPoseBatchPacket(CompletePacketScratch.Copy(data, offset, length));
+                    return true;
                 case MsgPlayerState:
                     RoomFootprint footprint;
                     valid = length == PlayerStatePacketSize && data[offset + WeaponFooterOffset] == ProtocolRevision

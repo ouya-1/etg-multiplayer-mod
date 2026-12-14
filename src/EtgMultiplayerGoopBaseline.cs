@@ -2098,7 +2098,6 @@ namespace EtgMultiplayer
                 index = (index + 1) % slots;
                 int bit = 1 << streamPeer;
                 if ((ready & bit) == 0) continue;
-                goopBaselineNextStream = index;
                 BaselineTransferTracker.Transfer transfer;
                 BaselineTransferTracker.Verdict verdict = tracker.Peek(streamPeer, out transfer, now);
                 bool probe = verdict == BaselineTransferTracker.Verdict.Probe;
@@ -2130,6 +2129,8 @@ namespace EtgMultiplayer
                 long started = profileClock.ElapsedTicks;
                 byte[] packet = probe ? transfer.datagrams[transfer.cursor - 1] : GoopBeginForSend(transfer.Current);
                 SendResult result = TrySendWorldPacketToPeer(packet, transfer.handle);
+                // Only an attempted send spends a turn, even when the transport would block.
+                goopBaselineNextStream = index;
                 workGovernor.SettleWork(FrameWorkGovernor.WorkClassBaseline, estimate,
                     ProfileSeconds(profileClock.ElapsedTicks - started) * 1000.0);
                 budget--;
