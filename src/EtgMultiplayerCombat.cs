@@ -110,6 +110,8 @@ namespace EtgMultiplayer
             public uint epoch;
             public Guid session, participant;
             public bool relayOnClient;
+            public uint effectOrigin;
+            public Guid effectIncarnation;
         }
 
         private int LocalCombatOwnerSlot(GameActor owner)
@@ -526,9 +528,36 @@ namespace EtgMultiplayer
 
             private static void Wrap(ref IEnumerator __result)
             {
-                if (nativeCombatOwner != null && __result != null)
-                    __result = new ScopedNativeIterator<NativeCombatOwner>(__result, nativeCombatOwner,
-                        delegate { return nativeCombatOwner; }, delegate(NativeCombatOwner value) { nativeCombatOwner = value; }, null);
+                if (__result == null) return;
+                NativeCombatOwner owner = nativeCombatOwner;
+                EtgMultiplayerPlugin plugin = Instance;
+                // HandleExplosion yields before applying damage. Only inherit the current
+                // activation when the native call chain has no more specific owner.
+                if (owner == null && plugin != null && plugin.hosting && !plugin.IsClient
+                    && plugin.sessionStarted && plugin.applyingEffectSlot > 0)
+                {
+                    owner = plugin.CaptureNativeCombatOwner(plugin.applyingEffectSlot, false);
+                    Peer peer;
+                    if (plugin.TryPeerBySlot(owner.slot, out peer) && peer.originBinding != 0
+                        && peer.incarnationId != Guid.Empty)
+                    {
+                        owner.effectOrigin = peer.originBinding;
+                        owner.effectIncarnation = peer.incarnationId;
+                    }
+                    else owner.slot = -1;
+                }
+                if (owner != null)
+                    __result = new ScopedNativeIterator<NativeCombatOwner>(__result, owner,
+                        delegate { return nativeCombatOwner; }, delegate(NativeCombatOwner value) {
+                            // A retired owner stays unknown, never a fallback to a newer activation.
+                            Peer peer;
+                            if (value != null && value.effectOrigin != 0 && value.slot > 0
+                                && (!value.plugin.TryPeerBySlot(value.slot, out peer)
+                                    || peer.participantId != value.participant || peer.originBinding != value.effectOrigin
+                                    || peer.incarnationId != value.effectIncarnation))
+                                value.slot = -1;
+                            nativeCombatOwner = value;
+                        }, null);
             }
         }
         // 正在替客户端落地一发命中。这个窗口里的嵌套 `ApplyDamage`（就是落地本身）
@@ -545,14 +574,6 @@ namespace EtgMultiplayer
         // 所以它描述的是"这一笔伤害确实由这个参与者的这次激活引起"，而不是时间窗口里的猜测。
         private int applyingEffectSlot = -1;
         private string applyingEffectCause = "none";
-        // 原生爆炸的伤害**不是同步的**：`Exploder.HandleExplosion` 是协程，先做表现、再
-        // `yield return new WaitForSeconds(data.explosionDelay)`（默认 0.1 秒），然后才遍历
-        // `StaticReferenceManager.AllHealthHavers` 施加伤害（`decompiled/Exploder.cs:553-560`）。
-        // 所以"这一炸是谁造成的"必须带过一个有界窗口，而不是只在同步调用栈里有效。
-        // 窗口很短（0.6 秒）、只由一次**被接纳的激活**打开，且优先于那条 4 秒的 Blank/环境窗口。
-        private const float EffectCauseSeconds = 0.6f;
-        private int effectCauseSlot = -1;
-        private float effectCauseUntil = -1f;
         // 显式因果归到参与者账上的伤害（与窗口启发式分开计数，便于逐端对照）。
         private double effectAttributedDamage;
         private long effectAttributedDamageEvents;
@@ -1191,12 +1212,6 @@ namespace EtgMultiplayer
             if (slot < 0 && !nativeOwner.HasValue && !healthEffectDamageSlot.HasValue && applyingEffectSlot >= 0)
             {
                 slot = applyingEffectSlot;
-                explicitCause = true;
-            }
-            // 有界因果窗口：这次激活自己那条**延后**的原生伤害链（爆炸协程等）。
-            if (slot < 0 && !nativeOwner.HasValue && !healthEffectDamageSlot.HasValue && effectCauseSlot >= 0 && Time.unscaledTime <= effectCauseUntil)
-            {
-                slot = effectCauseSlot;
                 explicitCause = true;
             }
             // Unattributed native damage inside a fresh environment window
@@ -3060,8 +3075,6 @@ namespace EtgMultiplayer
             // R11：因果上下文与两个归属桶都属于这一段会话，不能跨层/跨会话留下。
             applyingEffectSlot = -1;
             applyingEffectCause = "none";
-            effectCauseSlot = -1;
-            effectCauseUntil = -1f;
             effectAttributedDamage = 0d;
             effectAttributedDamageEvents = 0;
             worldUnknownDamage = 0d;
