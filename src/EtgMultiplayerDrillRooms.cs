@@ -25,6 +25,7 @@ namespace EtgMultiplayer
             public readonly Dictionary<int, DrillParticipant> Participants = new Dictionary<int, DrillParticipant>();
             public bool ParticipantsInTarget;
             public bool LocalParticipating;
+            public bool ClientLoopPlaying;
             public bool LocalEntered;
             public bool LocalShrink;
             public bool LocalCameraHeld;
@@ -470,6 +471,8 @@ namespace EtgMultiplayer
                         inTarget ? context.Source : target, inTarget ? target : context.Source });
 
             context.LastChestState = value;
+            // Replay can unlock the chest before the local entity exists.
+            if ((value.ChestFlags & DrillChestFlags.Locked) == 0) StopClientDrillLoop(context, manager);
             if (context.Chest != null) ApplyDrillChest(context, wasInTarget);
             else if (!pendingDrillChests.Contains(context) && !BindDrillChest(context))
             {
@@ -507,6 +510,13 @@ namespace EtgMultiplayer
                 || dungeon.data.GetAbsoluteRoomFromPosition(origin) != room) return null;
             pendingDrillTarget = null;
             return room;
+        }
+
+        private static void StopClientDrillLoop(DrillTransitionContext context, GameManager manager)
+        {
+            if (!context.ClientLoopPlaying || manager == null) return;
+            context.ClientLoopPlaying = false;
+            AkSoundEngine.PostEvent("Stop_OBJ_paydaydrill_loop_01", manager.gameObject);
         }
 
         private bool BindDrillChest(DrillTransitionContext context)
@@ -580,10 +590,7 @@ namespace EtgMultiplayer
                         context.DrillVfx = null;
                     }
                     if (context.LocalParticipating)
-                    {
-                        AkSoundEngine.PostEvent("Stop_OBJ_paydaydrill_loop_01", GameManager.Instance.gameObject);
                         AkSoundEngine.PostEvent("Play_OBJ_item_spawn_01", GameManager.Instance.gameObject);
-                    }
                 }
             }
             if (moved)
@@ -608,16 +615,15 @@ namespace EtgMultiplayer
                 activeDrillTransition = null;
                 drillReplayCreation = null;
                 bool hadCameraHold = false;
-                bool hadParticipating = false;
+                GameManager gm = GameManager.Instance;
                 foreach (DrillTransitionContext context in drillClientRooms.Values)
                 {
                     context.LocalShrink = false;
                     if (context.LocalCameraHeld) hadCameraHold = true;
-                    if (context.LocalParticipating) hadParticipating = true;
+                    StopClientDrillLoop(context, gm);
                     context.LocalCameraHeld = false;
                     context.LocalParticipating = false;
                 }
-                GameManager gm = GameManager.Instance;
                 if (gm.PrimaryPlayer != null)
                     gm.PrimaryPlayer.ClearInputOverride("shrinkage");
                 if (hadCameraHold && gm.MainCameraController != null
@@ -627,8 +633,6 @@ namespace EtgMultiplayer
                 {
                     gm.MainCameraController.SetManualControl(false, false);
                 }
-                if (hadParticipating)
-                    AkSoundEngine.PostEvent("Stop_OBJ_paydaydrill_loop_01", gm.gameObject);
                 return;
             }
             ClearDrillRooms();
@@ -653,7 +657,8 @@ namespace EtgMultiplayer
                     Participant = participantId
                 }, context);
                 if (context.DrillVfx != null) UnityEngine.Object.Destroy(context.DrillVfx);
-                if (context.LocalParticipating && GameManager.HasInstance && GameManager.Instance != null)
+                if (IsClient) StopClientDrillLoop(context, GameManager.HasInstance ? GameManager.Instance : null);
+                else if (context.LocalParticipating && GameManager.HasInstance && GameManager.Instance != null)
                     AkSoundEngine.PostEvent("Stop_OBJ_paydaydrill_loop_01", GameManager.Instance.gameObject);
             }
             foreach (DrillTransitionIterator transition in new List<DrillTransitionIterator>(drillTransitions))
