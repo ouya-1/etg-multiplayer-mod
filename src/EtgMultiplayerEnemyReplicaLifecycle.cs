@@ -15,6 +15,8 @@ namespace EtgMultiplayer
 
         private void OnDestroy()
         {
+            EtgMultiplayerPlugin plugin = EtgMultiplayerPlugin.Instance;
+            if (plugin != null) plugin.ClearReplicaTargetRooms();
             if (rootPlayback != null) rootPlayback.Restore();
         }
     }
@@ -43,6 +45,25 @@ namespace EtgMultiplayer
             foreach (string method in new string[] { "ForceDeath", "HandleRewards" })
                 harmony.Patch(AccessTools.Method(typeof(AIActor), method),
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ReplicaDeathAuthorityPrefix"));
+
+            // Frozen replicas move in these passes, possibly between two queries in one Unity frame.
+            foreach (string method in new string[] { "TickEnemyGhosts", "ApplyPendingEnemyPoseAfterSpawn", "HandleEnemyRemove" })
+                harmony.Patch(AccessTools.Method(typeof(EtgMultiplayerPlugin), method),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BeginReplicaMovement"),
+                    finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EndReplicaMovement"));
+        }
+
+        private int replicaMovementDepth;
+
+        private static void BeginReplicaMovement(EtgMultiplayerPlugin __instance)
+        {
+            __instance.replicaMovementDepth++;
+        }
+
+        private static void EndReplicaMovement(EtgMultiplayerPlugin __instance)
+        {
+            __instance.replicaMovementDepth--;
+            __instance.replicaTargetFrame = -1;
         }
 
         public static bool ReplicaRootDeltaTimePrefix(tk2dSpriteAnimator __instance, ref float __result)

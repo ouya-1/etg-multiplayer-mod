@@ -45,6 +45,7 @@ namespace EtgMultiplayer
                 || innerType == 0x10    // MsgEnemySnap
                 || innerType == 0x31    // MsgProjectileRemove
                 || innerType == 0x86    // MsgGoopBaselineApplied/Refused: decoded synchronously, never retained
+                || innerType == 0xE2    // MsgGhostShotIntent: decoded to a value before any view callbacks
                 || innerType == MsgVitalsReport || innerType == MsgVitalsSnapshot
                 || innerType == MsgBossState || innerType == MsgRoomState || innerType == MsgSpectrePhase
                 || innerType == MsgRunStats || innerType == EnemyHealthWire.Message
@@ -276,7 +277,24 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<AIActor, EnemyState> enemyStatesByActor =
             new Dictionary<AIActor, EnemyState>(new EnemyActorIdentity());
+        // A valid cell without a room uses the dungeon itself as its key (Dictionary disallows null).
+        private readonly Dictionary<object, List<AIActor>> replicaTargetRooms = new Dictionary<object, List<AIActor>>();
+        private readonly Stack<List<AIActor>> freeReplicaTargetLists = new Stack<List<AIActor>>();
+        private object replicaTargetDungeon;
+        private int replicaTargetFrame = -1, replicaTargetFloor;
         private readonly Dictionary<int, byte[]> enemyDefinitionsById = new Dictionary<int, byte[]>();
+
+        internal void ClearReplicaTargetRooms()
+        {
+            replicaTargetFrame = -1;
+            replicaTargetDungeon = null;
+            foreach (List<AIActor> list in replicaTargetRooms.Values)
+            {
+                list.Clear();
+                freeReplicaTargetLists.Push(list);
+            }
+            replicaTargetRooms.Clear();
+        }
 
         private void UnindexEnemyActor(EnemyState st)
         {
@@ -291,6 +309,7 @@ namespace EtgMultiplayer
             if (enemyStates.TryGetValue(id, out old)) UnindexEnemyActor(old);
             st.wireId = (ushort)id;
             enemyStates[id] = st;
+            replicaTargetFrame = -1;
             if (st.actor != null) enemyStatesByActor[st.actor] = st;
         }
 
@@ -298,6 +317,7 @@ namespace EtgMultiplayer
         {
             UnindexEnemyActor(st);
             st.actor = newActor;
+            replicaTargetFrame = -1;
             if (newActor != null) enemyStatesByActor[newActor] = st;
         }
 
@@ -306,6 +326,7 @@ namespace EtgMultiplayer
             EnemyState st;
             if (!enemyStates.TryGetValue(id, out st)) return false;
             UnindexEnemyActor(st);
+            replicaTargetFrame = -1;
             return enemyStates.Remove(id);
         }
 
@@ -313,6 +334,7 @@ namespace EtgMultiplayer
         {
             enemyStatesByActor.Clear();
             enemyStates.Clear();
+            ClearReplicaTargetRooms();
         }
 
         private bool TryGetEnemyStateByActor(AIActor actor, out EnemyState state)
@@ -1111,7 +1133,8 @@ namespace EtgMultiplayer
             // BurnBurst / ItemPoof carry a count at [5] and the owner at [6].
             bool playerVfx = opcode == 0xD7 || opcode == 0xD8;
             if ((hit || playerVfx) && (packet == null || packet[playerVfx ? 6 : 5] != connection.assignedSlot)) return false;
-            if ((hit || playerVfx || opcode == MsgActiveItemUse || opcode == MsgGoopBaselineApplied)
+            if ((hit || playerVfx || opcode == MsgActiveItemUse || opcode == MsgGoopBaselineApplied
+                || opcode == 0xE2 /* MsgGhostShotIntent */)
                 && (currentEnvelopeBinding == 0u || currentEnvelopeBinding != connection.originBinding)) return false;
             connection.lastRx = 0f;
             return true;
@@ -1292,7 +1315,7 @@ namespace EtgMultiplayer
             else if (packet[4] == MsgPickupShare) HandlePickupShare(packet, source);
             else if (packet[4] == MsgPlayerShots) RelayPlayerShotPacket(packet, source, false);
             else if (packet[4] == GhostShotWire.MsgGhostShotIntent)
-                AcceptGhostShotIntent(connection.assignedSlot, GhostShotWire.ReadIntent(packet));
+                AcceptGhostShotIntent(connection.assignedSlot, GhostShotWire.ReadIntent(packet), connection.originBinding);
             // P5-12/P5-13：同伴/Guon 的上报由主机中继给其余端（持有端 → 主机 → 全体）。
             else if (packet[4] == CompanionsWire.MsgState) RelayCompanionPacket(packet, source, false);
             else if (packet[4] == CompanionsWire.MsgEnds) RelayCompanionPacket(packet, source, true);
