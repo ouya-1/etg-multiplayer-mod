@@ -29,6 +29,8 @@ namespace EtgMultiplayer
         private tk2dSpriteAnimator cheeseSourceAnimator;
         private uint cheeseInstance, cheeseSequence;
         private float cheeseNextSample, cheeseEndUntil;
+        private readonly PoseBufferSlot cheeseStateSend = new PoseBufferSlot(PlayerCheeseWire.StateSize);
+        private readonly PoseBufferSlot cheeseEndSend = new PoseBufferSlot(PlayerCheeseWire.HeaderSize);
         private const int CheeseSuckPoolSize = 8;
         private const int CheeseSuckMaxPerFrame = 4;
         private const float CheeseSuckDuration = 0.25f;
@@ -276,12 +278,13 @@ namespace EtgMultiplayer
                     if (now - view.At >= PlayerCheeseLeaseSeconds
                         || view.Session != wireSessionId || view.Epoch != sessionEpoch
                         || view.Floor != (IsClient ? myFloor : hostFloorCounter)
-                        || !ReferenceEquals(view.Owner, PlayerShotPeer(slot)) || view.Owner.originBinding != view.Binding)
+                        || !RemoteIdentityAdmitted(slot, view.Binding, view.Owner))
                     {
                         RetirePlayerCheeseGhost(slot);
                         continue;
                     }
-                    ApplyPlayerCheese(view);
+                    // Pose/ghost creation can lag the frame. Keep its lease, never the wrong graphic.
+                    if (!TryApplyPlayerCheese(view)) ReleasePlayerCheeseVisual(view);
                 }
             }
             else ClearPlayerCheeseGhosts();
@@ -290,55 +293,76 @@ namespace EtgMultiplayer
             if (cheeseSource != null && cheeseOwner != GameManager.Instance.PrimaryPlayer) EndPlayerCheeseSource();
             cheeseNextSample = now + ProjectileSnapshotInterval;
             if (++cheeseSequence == 0) ++cheeseSequence;
-            PlayerCheeseWire.Frame frame = new PlayerCheeseWire.Frame {
-                Slot = IsClient ? mySlot : (byte)0, Sequence = cheeseSequence,
-                SourceTick = unchecked((uint)Environment.TickCount)
-            };
-            if (cheeseSource != null)
+            // The world sender wraps or copies before returning, including coalescing and reset queues.
+            bool live = cheeseSource != null;
+            PoseBufferSlot send = live ? cheeseStateSend : cheeseEndSend;
+            byte[] packet = send.Rent(live ? PlayerCheeseWire.StateSize : PlayerCheeseWire.HeaderSize);
+            try
             {
-                tk2dSprite sprite = cheeseSourceSprite;
-                tk2dSpriteCollectionData collection = sprite.Collection.inst;
-                tk2dSpriteAnimator animator = cheeseSourceAnimator;
-                tk2dSpriteAnimationClip clip = animator.CurrentClip;
-                Transform transform = cheeseSource.transform;
-                Vector3 position = transform.localPosition, scale = transform.localScale, spriteScale = sprite.scale;
-                Renderer renderer = sprite.renderer;
-                Color32 color = sprite.color;
-                frame.Instance = cheeseInstance;
-                frame.Clip = clip == null ? PlayerCheeseWire.NoClip : (ushort)animator.GetClipIdByName(clip.name);
-                frame.AnimationFrame = clip == null ? (ushort)0 : (ushort)Mathf.Min(animator.CurrentFrame, clip.frames.Length - 1);
-                frame.Sprite = (ushort)sprite.spriteId;
-                frame.Flags = (byte)((renderer.enabled && cheeseSource.activeInHierarchy ? PlayerCheeseWire.Visible : 0)
-                    | (sprite.FlipX ? PlayerCheeseWire.FlipX : 0) | (sprite.FlipY ? PlayerCheeseWire.FlipY : 0)
-                    | (sprite.IsPerpendicular ? PlayerCheeseWire.Perpendicular : 0));
-                frame.Color = (uint)(color.r | color.g << 8 | color.b << 16 | color.a << 24);
-                frame.Layer = (byte)cheeseSource.layer;
-                frame.SortingLayer = renderer.sortingLayerID;
-                frame.SortingOrder = renderer.sortingOrder;
-                frame.X = position.x; frame.Y = position.y; frame.Z = position.z;
-                frame.Rotation = transform.localEulerAngles.z;
-                frame.ScaleX = scale.x; frame.ScaleY = scale.y; frame.ScaleZ = scale.z;
-                frame.Height = sprite.HeightOffGround;
-                frame.SpriteScaleX = spriteScale.x; frame.SpriteScaleY = spriteScale.y; frame.SpriteScaleZ = spriteScale.z;
-                frame.Material = (ushort)Array.IndexOf(collection.materialInsts, renderer.sharedMaterial);
+                ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
+                packet[4] = PlayerCheeseWire.Message;
+                packet[5] = IsClient ? mySlot : (byte)0;
+                packet[6] = 0;
+                packet[7] = ProtocolRevision;
+                ProjectileWire.WriteUInt32(packet, 8, cheeseSequence);
+                ProjectileWire.WriteUInt32(packet, 12, live ? cheeseInstance : 0u);
+                ProjectileWire.WriteUInt32(packet, 16, unchecked((uint)Environment.TickCount));
+                if (live) WritePlayerCheeseState(packet);
+                if (IsClient) SendWorldPacket(packet, manualPeer);
+                else BroadcastWorldPacket(packet);
             }
-            byte[] packet = PlayerCheeseWire.Encode(frame, ProtocolRevision);
-            if (IsClient) SendWorldPacket(packet, manualPeer);
-            else BroadcastWorldPacket(packet);
+            finally { send.Return(packet); }
+        }
+
+        // Sample straight into the 0x65 state layout; PlayerCheeseWire.Encode is the byte oracle.
+        private void WritePlayerCheeseState(byte[] packet)
+        {
+            tk2dSprite sprite = cheeseSourceSprite;
+            tk2dSpriteCollectionData collection = sprite.Collection.inst;
+            tk2dSpriteAnimator animator = cheeseSourceAnimator;
+            tk2dSpriteAnimationClip clip = animator.CurrentClip;
+            Transform transform = cheeseSource.transform;
+            Vector3 position = transform.localPosition, scale = transform.localScale, spriteScale = sprite.scale;
+            Renderer renderer = sprite.renderer;
+            Color32 color = sprite.color;
+            packet[6] = (byte)((renderer.enabled && cheeseSource.activeInHierarchy ? PlayerCheeseWire.Visible : 0)
+                | (sprite.FlipX ? PlayerCheeseWire.FlipX : 0) | (sprite.FlipY ? PlayerCheeseWire.FlipY : 0)
+                | (sprite.IsPerpendicular ? PlayerCheeseWire.Perpendicular : 0));
+            ProjectileWire.WriteUInt16(packet, 20, clip == null ? PlayerCheeseWire.NoClip : (ushort)animator.GetClipIdByName(clip.name));
+            ProjectileWire.WriteUInt16(packet, 22, clip == null ? (ushort)0 : (ushort)Mathf.Min(animator.CurrentFrame, clip.frames.Length - 1));
+            ProjectileWire.WriteUInt16(packet, 24, (ushort)sprite.spriteId);
+            packet[26] = (byte)cheeseSource.layer;
+            ProjectileWire.WriteUInt32(packet, 27, (uint)(color.r | color.g << 8 | color.b << 16 | color.a << 24));
+            ProjectileWire.WriteUInt32(packet, 31, unchecked((uint)renderer.sortingLayerID));
+            ProjectileWire.WriteUInt32(packet, 35, unchecked((uint)renderer.sortingOrder));
+            ProjectileWire.WriteSingle(packet, 39, position.x);
+            ProjectileWire.WriteSingle(packet, 43, position.y);
+            ProjectileWire.WriteSingle(packet, 47, position.z);
+            ProjectileWire.WriteSingle(packet, 51, transform.localEulerAngles.z);
+            ProjectileWire.WriteSingle(packet, 55, scale.x);
+            ProjectileWire.WriteSingle(packet, 59, scale.y);
+            ProjectileWire.WriteSingle(packet, 63, scale.z);
+            ProjectileWire.WriteSingle(packet, 67, sprite.HeightOffGround);
+            ProjectileWire.WriteSingle(packet, 71, spriteScale.x);
+            ProjectileWire.WriteSingle(packet, 75, spriteScale.y);
+            ProjectileWire.WriteSingle(packet, 79, spriteScale.z);
+            ProjectileWire.WriteUInt16(packet, 83, (ushort)Array.IndexOf(collection.materialInsts, renderer.sharedMaterial));
         }
 
         private void HandlePlayerCheeseUplink(byte[] packet, Peer connection)
         {
             PlayerCheeseWire.Frame frame = PlayerCheeseWire.ReadValidated(packet);
-            if (frame.Slot != connection.assignedSlot || !AcceptPlayerCheese(frame)) return;
+            if (frame.Slot != connection.assignedSlot || connection.originBinding != currentEnvelopeBinding
+                || !AcceptPlayerCheese(frame)) return;
             RelayWrappedPoseForOrigin(packet, (ushort)hostFloorCounter, connection);
         }
 
         private bool AcceptPlayerCheese(PlayerCheeseWire.Frame frame)
         {
-            if (frame.Slot == (IsClient ? mySlot : 0)) return false;
-            Peer owner = PlayerShotPeer(frame.Slot);
-            if (owner == null || owner.originBinding != currentEnvelopeBinding || currentEnvelopeBinding == 0) return false;
+            // On the host the connection authenticates the sender, but only the slot pose has a floor.
+            Peer owner;
+            if (frame.Slot == (IsClient ? mySlot : 0) || !remotePlayers.TryGetValue(frame.Slot, out owner)
+                || !RemoteIdentityAdmitted(frame.Slot, currentEnvelopeBinding, owner)) return false;
             int floor = IsClient ? myFloor : hostFloorCounter;
             CheeseView view = cheeseViews[frame.Slot];
             if (view == null || !ReferenceEquals(view.Owner, owner) || view.Binding != currentEnvelopeBinding
@@ -350,34 +374,35 @@ namespace EtgMultiplayer
                 cheeseViews[frame.Slot] = view;
             }
             else if (unchecked((int)(frame.Sequence - view.Frame.Sequence)) <= 0) return false;
-            if (view.Frame.Instance != frame.Instance) RetirePlayerCheeseGhost(frame.Slot);
+            else if (view.Frame.Instance != frame.Instance) RetirePlayerCheeseGhost(frame.Slot);
             view.Frame = frame;
             view.At = Time.unscaledTime;
             return true;
         }
 
-        private void ApplyPlayerCheese(CheeseView view)
+        private bool TryApplyPlayerCheese(CheeseView view)
         {
             PlayerCheeseWire.Frame frame = view.Frame;
             GameObject ghost;
-            if (!ghosts.TryGetValue(frame.Slot, out ghost) || ghost == null || view.Owner.floor != view.Floor) return;
+            if (!view.Owner.hasPos || view.Owner.floor != view.Floor
+                || !ghosts.TryGetValue(frame.Slot, out ghost) || ghost == null) return false;
             if (cheeseTemplate == null)
             {
                 CheeseWheelItem item = PickupObjectDatabase.GetById(PlayerCheeseWire.ItemId) as CheeseWheelItem;
-                if (item == null || item.TransformationVFX == null) return;
+                if (item == null || item.TransformationVFX == null) return false;
                 cheeseTemplate = item.TransformationVFX.GetComponent<tk2dSpriteAnimator>();
-                if (cheeseTemplate == null) return;
+                if (cheeseTemplate == null) return false;
             }
             tk2dSpriteCollectionData collection = cheeseTemplate.Sprite.Collection.inst;
             if (frame.Clip != PlayerCheeseWire.NoClip)
             {
                 tk2dSpriteAnimationClip[] clips = cheeseTemplate.Library.clips;
-                if (frame.Clip >= clips.Length || frame.AnimationFrame >= clips[frame.Clip].frames.Length) return;
+                if (frame.Clip >= clips.Length || frame.AnimationFrame >= clips[frame.Clip].frames.Length) return false;
                 collection = clips[frame.Clip].frames[frame.AnimationFrame].spriteCollection.inst;
             }
-            if (frame.Sprite >= collection.spriteDefinitions.Length || frame.Material >= collection.materialInsts.Length) return;
-            if (view.Ghost != ghost && view.Sprite != null) SpawnManager.Despawn(view.Sprite.gameObject);
-            if (view.Sprite == null || view.Ghost != ghost)
+            if (frame.Sprite >= collection.spriteDefinitions.Length || frame.Material >= collection.materialInsts.Length) return false;
+            if (view.Ghost != ghost) ReleasePlayerCheeseVisual(view);
+            if (view.Sprite == null)
             {
                 GameObject visual = new GameObject("EtgmCheeseWheel_" + frame.Slot);
                 visual.transform.SetParent(ghost.transform, false);
@@ -407,6 +432,7 @@ namespace EtgMultiplayer
             sprite.renderer.sharedMaterial = collection.materialInsts[frame.Material];
             sprite.renderer.enabled = (frame.Flags & PlayerCheeseWire.Visible) != 0;
             sprite.ForceRotationRebuild();
+            return true;
         }
 
         private void RetirePlayerCheeseGhost(int slot)
@@ -414,14 +440,18 @@ namespace EtgMultiplayer
             if (slot < 0) return;
             CheeseView view = cheeseViews[slot];
             if (view == null) return;
-            if (view.Sprite != null)
-            {
-                view.Sprite.renderer.enabled = false;
-                SpawnManager.Despawn(view.Sprite.gameObject);
-            }
+            view.Frame.Instance = 0;
+            ReleasePlayerCheeseVisual(view);
+        }
+
+        private static void ReleasePlayerCheeseVisual(CheeseView view)
+        {
+            tk2dSprite sprite = view.Sprite;
             view.Sprite = null;
             view.Ghost = null;
-            view.Frame.Instance = 0;
+            if (sprite == null) return;
+            sprite.renderer.enabled = false;
+            SpawnManager.Despawn(sprite.gameObject);
         }
 
         private void ClearPlayerCheeseGhosts()
