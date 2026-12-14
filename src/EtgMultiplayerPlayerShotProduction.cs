@@ -475,6 +475,7 @@ namespace EtgMultiplayer
             localPlayerShots.Clear();
             pendingPlayerShotReplays.Clear();
             pendingPlayerShotEnds.Clear();
+            playerShotEndRetrySlot = 0;
             foreach (var queue in playerShotEndQueues)
                 if (queue != null) queue.Clear();
             playerShotProductionHead = playerShotProductionTail = playerShotProductionCursor = null;
@@ -1210,6 +1211,7 @@ namespace EtgMultiplayer
 
         private readonly PlayerShotEndQueue[] playerShotEndQueues = new PlayerShotEndQueue[MaxPeers + 1];
         private readonly int[] playerShotEndIndices = new int[240];
+        private int playerShotEndRetrySlot;
 
         private bool PlayerShotEndOwnerCurrent(PendingPlayerShotEnd row)
         {
@@ -1269,13 +1271,16 @@ namespace EtgMultiplayer
             // next tick. Leave room for a full pose fan-out, even under end pressure.
             int limit = havePoses ? PlayerShotSendBudget - MaxPeers : PlayerShotSendBudget;
             int active = (1 << playerShotEndQueues.Length) - 1;
-            int attempts = 0;
+            int attempts = 0, retries = 0;
+            bool retrying = false;
             float now = Time.unscaledTime;
             var context = playerShotProductionContext;
-            for (int round = 0; active != 0; round++)
+            while (active != 0)
             {
-                for (int slot = 0; slot < playerShotEndQueues.Length; slot++)
+                int start = retrying ? playerShotEndRetrySlot : 0;
+                for (int offset = 0; offset < playerShotEndQueues.Length; offset++)
                 {
+                    int slot = (start + offset) % playerShotEndQueues.Length;
                     int bit = 1 << slot;
                     if ((active & bit) == 0) continue;
                     active &= ~bit;
@@ -1291,13 +1296,26 @@ namespace EtgMultiplayer
                     for (int i = 0; i < rows.Count; i++)
                     {
                         var row = rows[i];
-                        if (row.nextAttemptAt > now || (row.sent && havePoses && round > 0)) continue;
+                        if (row.nextAttemptAt > now) continue;
                         if (first < 0 || (row.sent != rows[first].sent ? !row.sent : row.nextAttemptAt < rows[first].nextAttemptAt))
                             first = i;
                     }
                     if (first < 0 || !PlayerShotEndOwnerCurrent(rows[first])) continue;
+                    // Under the pose cap, finish first sends across all targets before
+                    // using spare packets for the oldest due groups. Rotate even one spare.
+                    if (havePoses && !retrying && rows[first].sent)
+                    {
+                        retries |= bit;
+                        continue;
+                    }
+                    if (retrying) playerShotEndRetrySlot = (slot + 1) % playerShotEndQueues.Length;
                     if (SendPlayerShotEndBatch(queue, first, now)) active |= bit;
                     if (++attempts >= limit) return attempts;
+                }
+                if (active == 0 && !retrying)
+                {
+                    active = retries;
+                    retrying = true;
                 }
             }
             return attempts;
