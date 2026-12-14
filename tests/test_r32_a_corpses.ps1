@@ -99,6 +99,8 @@ $code=@(
         Link l=links[target.id];
         if(l==null)return SendResult.NotConnected;
         int n=e.InnerLength,o=e.InnerOffset;
+        // Ignore the extra echo offer without overwriting the retained base offer.
+        if(n==8&&packet[o+4]==0x89&&packet[o+5]==(mySlot|128)&&packet[o+6]==0)return SendResult.Sent;
         byte[] inner=l.buffers[n];
         if(inner==null)inner=l.buffers[n]=new byte[n];
         Buffer.BlockCopy(packet,o,inner,0,n);
@@ -131,7 +133,7 @@ $code=@(
         }
         if(l.remote!=null){
             l.remote.currentEnvelopeBinding=e.OriginBindingId;
-            if(state)l.remote.HandleCorpseState(inner);else l.remote.HandleCorpseKick(inner);
+            if(state)l.remote.HandleCorpseState(inner);else l.remote.HandleCorpseKick(inner,l.remote.peers[new PeerHandle{id=mySlot}]);
         }
         return l.result;
     }
@@ -147,14 +149,14 @@ $code=@(
         Check(old.firstRows==60&&old.states==6&&old.legacy==6&&old.rows==360,"old 402 peer keeps 60+60 without repeat flood");
         for(int i=0;i<120;i++)Check(fresh.hits[i]==6&&old.hits[i]==3,"all ids, no metadata as entity");
         h.currentEnvelopeBinding=92;
-        h.HandleCorpseKick(up.lastPacket);h.Tick(4);
+        h.HandleCorpseKick(up.lastPacket,h.peers[new PeerHandle{id=1}]);h.Tick(4);
         Check(fresh.states==15,"duplicate offer does not wake quiet bodies");
         Peer peer=h.peers[new PeerHandle{id=1}];
         peer.connectionGeneration++;fresh.remote=null;h.Tick(4);
         Check(fresh.legacy==12&&!h.corpseDeliveries[1].sequenced,"reused slot starts legacy");
-        peer.originBinding++;h.HandleCorpseKick(up.lastPacket);h.Tick(4);
+        peer.originBinding++;h.HandleCorpseKick(up.lastPacket,h.peers[new PeerHandle{id=1}]);h.Tick(4);
         Check(!h.corpseDeliveries[1].sequenced&&fresh.legacy==18,"old binding cannot upgrade replacement");
-        h.currentEnvelopeBinding=peer.originBinding;h.HandleCorpseKick(up.lastPacket);h.Tick(4);
+        h.currentEnvelopeBinding=peer.originBinding;h.HandleCorpseKick(up.lastPacket,h.peers[new PeerHandle{id=1}]);h.Tick(4);
         Check(fresh.tagged==18&&old.tagged==0,"matched origin only");
         h.ResetCorpseState("floor");
         Check(!h.corpseDeliveries[1].sequenced&&h.corpseDeliveries[1].last.Count==0,"reset capability");
@@ -243,14 +245,14 @@ $code=@(
         float changedAt=Time.unscaledTime;
         CorpseRefresh refresh;
         Check(up.kicks==2&&up.queries==3&&hostBody.debris.applies==1&&Near(copy.transform.position.x,2.5f)
-            &&c.corpseRefreshAt.TryGetValue(0,out refresh)&&!refresh.queried&&Near(refresh.at.x,2.5f)
+            &&c.corpseRefreshAt.TryGetValue(0,out refresh)&&!refresh.legacyQueried&&Near(refresh.at.x,2.5f)
             &&Near(refresh.due,changedAt+.5f),"changed correction starts a new quiet wait");
         h.Tick(4);
         Time.unscaledTime=changedAt+.49f;c.TickCorpseSync(.09f);
-        Check(up.queries==3&&c.corpseRefreshAt.TryGetValue(0,out refresh)&&!refresh.queried
+        Check(up.queries==3&&c.corpseRefreshAt.TryGetValue(0,out refresh)&&!refresh.legacyQueried
             &&Near(refresh.due,changedAt+.5f),"equal repeats neither settle nor postpone the quiet query");
         Time.unscaledTime=changedAt+.5f;c.TickCorpseSync(.01f);
-        Check(up.queries==4&&c.corpseRefreshAt.TryGetValue(0,out refresh)&&refresh.queried
+        Check(up.queries==4&&c.corpseRefreshAt.TryGetValue(0,out refresh)&&refresh.legacyQueried
             &&!h.corpseDeliveries[1].last.ContainsKey(0)&&h.corpseDeliveries[1].last.ContainsKey(65535),
             "at 0.5s query only the moved body and wait for its echo");
         h.Tick(1);

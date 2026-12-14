@@ -236,6 +236,8 @@ public partial class EtgMultiplayerPlugin {
             ||e.Floor!=CurrentWorldFloor()||e.SessionEpoch!=sessionEpoch||e.WireSessionId!=wireSessionId
             ||e.OriginBindingId!=LocalOriginBinding())throw new Exception("envelope "+reason);
         int n=e.InnerLength,o=e.InnerOffset,count=packet[o+6],type=packet[o+4];
+        // Pre-echo receiver ignores the additional offer, not an impulse or a send error.
+        if(type==0x89&&count==0&&n==8&&packet[o+5]==(mySlot|128))return SendResult.Sent;
         if(n!=8+6*count||count>60||BitConverter.ToUInt32(packet,o)!=WireProtocol.Magic
             ||packet[o+7]!=255||(type==0x87?count<1||packet[o+5]!=0:type!=0x89||count>1||packet[o+5]!=mySlot))
             throw new Exception("corpse packet shape");
@@ -265,7 +267,7 @@ public partial class EtgMultiplayerPlugin {
             if(count==0)s.offers++;
             else if(control)s.queries++;
             else {s.kickX=BitConverter.ToInt16(inner,10);s.kickY=BitConverter.ToInt16(inner,12);}
-            if(s.receiver!=null)s.receiver.HandleCorpseKick(inner);
+            if(s.receiver!=null)s.receiver.HandleCorpseKick(inner,s.receiver.peers[new PeerHandle{id=mySlot}]);
         }
         return s.result;
     }

@@ -276,7 +276,20 @@ __MEMBERS__
     byte[] BorrowEnvelopeInnerBuffer(int n){throw new Exception();}
     void DispatchClientWorldPacket(byte[] p,PeerHandle h){ReceiveBlackHole(p);}
     int relays,replies;byte lastReply;float lastDamage;byte[] relay;
-    void SendWorldPacket(byte[] b,PeerHandle h){replies++;lastReply=b[4];lastDamage=BitConverter.ToSingle(b,12);}
+    int pendingNotices;
+    void SendWorldPacket(byte[] b,PeerHandle h){
+        // A zero-ticket waiting notice confirms receipt, not damage or completion.
+        if(b[4]==MsgEnemyHitAck&&BitConverter.ToUInt32(b,8)==0){
+            if(b[6]==0||b.Length!=28+4*b[6]||BitConverter.ToUInt64(b,12)!=0
+                ||BitConverter.ToUInt32(b,20)!=peers[h].originBinding||BitConverter.ToUInt32(b,24)!=hostFloorCounter)
+                throw new Exception("invalid pending notice");
+            for(int i=0;i<b[6];i++)
+                if(!hitHistories[peers[h]].queued.Contains(BitConverter.ToUInt32(b,28+4*i)))
+                    throw new Exception("unknown queued ticket");
+            pendingNotices++;return;
+        }
+        replies++;lastReply=b[4];lastDamage=BitConverter.ToSingle(b,12);
+    }
     void RelayWrappedPoseForOrigin(byte[] p,ushort f,Peer c){relays++;relay=p;}
     void SendWrappedPoseForOrigin(byte[] p,ushort f,uint b,PeerHandle h){throw new Exception();}
     void BroadcastWorldPacket(byte[] p){throw new Exception();}
@@ -426,7 +439,7 @@ __MEMBERS__
             HandleClientWorldPacket(wait,c.handle);
         });
         Check(c.lastRx==0&&replies==2+2*(N+256)&&hp.calls==3&&deferredHostHitCount==2&&
-            history.queued.Count==2&&hostHitRequestsReceived==5,"dedup and pending silence");
+            history.queued.Count==2&&hostHitRequestsReceived==5&&pendingNotices==1+N+256,"dedup and pending silence");
         DrainDeferredHostHits(2);
         Check(history.queued.Count==0&&hp.hp==85&&hp.calls==5&&deferredHostHitCount==0,"live batch drained once");
     }

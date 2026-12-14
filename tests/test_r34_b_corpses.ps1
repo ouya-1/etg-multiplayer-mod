@@ -73,6 +73,8 @@ $code=@(
             if(b[4]!=0x87||b[5]>1||b[6]<=b[5]||b[6]>60)throw new Exception("state");
             l.rows+=b[6]-b[5];l.tagged+=b[5];
         }else{
+            // This fixture covers pre-echo 402; R36 exercises negotiated replies.
+            if(b[4]==0x89&&b[5]==(mySlot|128)&&b[6]==0)return SendResult.Sent;
             if(b[4]!=0x89||b[5]!=mySlot||b[6]>1)throw new Exception("input");
             if(b[6]==0){if(l.ignoreOffers)return SendResult.Sent;}
             else if(BitConverter.ToUInt32(b,10)==0)l.queries++;
@@ -82,7 +84,7 @@ $code=@(
         if(l.lost>0){l.lost--;return l.result;}
         if(l.remote!=null){
             l.remote.currentEnvelopeBinding=e.OriginBindingId;
-            if(hosting)l.remote.HandleCorpseState(b);else l.remote.HandleCorpseKick(b);
+            if(hosting)l.remote.HandleCorpseState(b);else l.remote.HandleCorpseKick(b,l.remote.peers[new PeerHandle{id=mySlot}]);
         }
         return l.result;
     }
