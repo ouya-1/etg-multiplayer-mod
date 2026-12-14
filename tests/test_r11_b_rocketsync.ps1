@@ -14,7 +14,7 @@ foreach ($p in @($src, $protocol) + $inputs) {
     if ((Get-Item -Force -LiteralPath $p).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { throw "Unexpected link: $p" }
 }
 $wire = [IO.File]::ReadAllText($protocol)
-if ($wire -notmatch 'const byte Revision = 255;' -or $wire -notmatch 'const int CompatibilityRevision = 402;') {
+if ($wire -notmatch 'const byte Revision = 255;' -or $wire -notmatch 'const int CompatibilityRevision = 403;') {
     throw 'Protocol changed'
 }
 $fixture = @'
@@ -647,7 +647,7 @@ namespace EtgMultiplayer
             Codec(); Host(); Client(); Missing();
             long bytes=Warm();
             return "R11B PASS checks="+checks+" failures=0 warmIterations=8192 allocatedBytes="+bytes+
-                " missingSettled=1024 wire=255 compat=402 nativeUnityExecution=false";
+                " missingSettled=1024 wire=255 compat=403 nativeUnityExecution=false";
         }
     }
 }

@@ -41,7 +41,7 @@ $members['EtgMultiplayerInstantSlow.cs'] = @('RadialSlowProgram','SlowTargetAliv
 $members['EtgMultiplayerMasteryHiddenFloorRules.cs'] = @('ShouldAllowClientEmptyBottleSoulUse','ShouldSendClientEmptyBottleSoulDamage')
 
 $protocol = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerProtocol.cs')
-if ($protocol -notmatch 'const byte Revision = 255;' -or $protocol -notmatch 'const int CompatibilityRevision = 402;') {
+if ($protocol -notmatch 'const byte Revision = 255;' -or $protocol -notmatch 'const int CompatibilityRevision = 403;') {
     throw 'wire pin'
 }
 $spans = foreach ($name in $members.Keys) {
@@ -381,7 +381,7 @@ $checks = @'
         while(registrations.MoveNext()){}
         Assert(room.OnEnemyRegistered==null,"late listener removed");
         Console.WriteLine("PASS Time Slow: moving and late targets, phase, composition and cleanup");
-        Console.WriteLine("SUMMARY checks="+checks+" failures=0 wire=255 compat=402 nativeUnityExecution=false");
+        Console.WriteLine("SUMMARY checks="+checks+" failures=0 wire=255 compat=403 nativeUnityExecution=false");
     }
 }}
 '@

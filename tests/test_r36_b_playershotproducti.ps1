@@ -202,7 +202,7 @@ $cs+=@'
         Require(p.firstPose==3,"old success behind new births");
     }
     public static int Main(){
-        Require(PlayerShotSendBudget==12&&MaxPeers==3&&WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==402,"contract");
+        Require(PlayerShotSendBudget==12&&MaxPeers==3&&WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==403,"contract");
         Case("continuous distinct end sequences",delegate{Stream(1,Warm);});
         Case("two distinct end sequences/tick",delegate{Stream(2,512);});
         Case("isolated blocked destination",Blocked);
@@ -381,7 +381,7 @@ $body=@(
         Check(bytes==0,"warm allocation");
     }
     public static int Main(){
-        Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==402,"protocol");
+        Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==403,"protocol");
         Correlation();Delivery();Legacy(false);Legacy(true);Measure();
         Console.WriteLine("R36B corpses checks={0} failures={1} wire={2} compat={3} nativeUnity=false transport=fixture",
             checks,failures,WireProtocol.Revision,WireProtocol.CompatibilityRevision);

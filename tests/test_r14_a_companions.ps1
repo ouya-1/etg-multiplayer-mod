@@ -385,14 +385,14 @@ $tests=@'
             }
         }
         public static void RunR14A(){
-            Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==402,"wire and compatibility");
+            Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403,"wire and compatibility");
             var enemy=new GameObject();
             var ai=enemy.Add(new AIActor());enemy.Add(new DraGunController{aiActor=ai});
             GameManager.Instance.Dungeon.room.enemies.Add(ai);
             prefab=Baby(20);
             PickupObjectDatabase.item=new PlayerOrbitalItem{OrbitalPrefab=prefab.GetComponent<PlayerOrbital>()};
             NoBaby();Equipment(false);Equipment(true);Rage();Warm();
-            Console.WriteLine("PASS R14A checks={0} failures=0 wire=255 compat=402 offline=true",checks);
+            Console.WriteLine("PASS R14A checks={0} failures=0 wire=255 compat=403 offline=true",checks);
         }
         public static int Main(){
             try{RunR14A();return 0;}

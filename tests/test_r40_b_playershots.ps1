@@ -262,7 +262,7 @@ $cs += @'
         Check(bytes == 0, "send allocated");
     }
     public static void Run() {
-        Check(Revision == 255 && CompatibilityRevision == 402, "protocol drift");
+        Check(Revision == 255 && CompatibilityRevision == 403, "protocol drift");
         new R40B().NestedAdmission();
         new R40B().RepeatedQueue();
         new R40B().Outgoing();

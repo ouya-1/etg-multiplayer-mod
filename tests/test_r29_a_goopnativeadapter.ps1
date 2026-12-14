@@ -544,7 +544,7 @@ public partial class EtgMultiplayerPlugin {
         catch(Exception e){Console.WriteLine("FAIL "+e);return 1;}
     }
     static int Run(){
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==402,"protocol");
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
         var sim=new EtgMultiplayerPlugin();
         sim.Terrain();sim.Freeze();
         long cells=Measure(sim.WarmCell);
@@ -553,7 +553,7 @@ public partial class EtgMultiplayerPlugin {
         long blocked=new EtgMultiplayerPlugin().Blocked();
         new EtgMultiplayerPlugin().Budget();
         Check(cells==0 && replay==0 && blocked==0,"warm bytes");
-        Console.WriteLine("R29A checks={0} failures={1} iterations={2} cellBytes={3} replayBytes={4} blockedBytes={5} allocatedBytes={6} wire=255 compat=402 native=false",
+        Console.WriteLine("R29A checks={0} failures={1} iterations={2} cellBytes={3} replayBytes={4} blockedBytes={5} allocatedBytes={6} wire=255 compat=403 native=false",
             checks,failures,N,cells,replay,blocked,cells+replay+blocked);
         return failures==0?0:1;
     }

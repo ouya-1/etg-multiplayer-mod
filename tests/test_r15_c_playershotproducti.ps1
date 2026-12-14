@@ -285,7 +285,7 @@ $cs += @'
             Check(total == 0, "blocked allocation");
         }
         public static int Run() {
-            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 402
+            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 403
                 && PlayerShotProductionScanBudget == 256 && PlayerShotSendBudget == 12, "protocol/budget");
             int failures = 0, checks = 0;
             foreach (int fps in new int[] {20, 60, 30, 45, 59, 120, 144, 19, 18, 17}) {

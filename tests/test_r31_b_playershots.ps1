@@ -271,7 +271,7 @@ namespace EtgMultiplayer {
                 "warm delivery or allocation");
         }
         public static int Run() {
-            Require(ProtocolRevision == 255 && WireProtocol.CompatibilityRevision == 402 && PlayerShotRecordSize == 52
+            Require(ProtocolRevision == 255 && WireProtocol.CompatibilityRevision == 403 && PlayerShotRecordSize == 52
                 && PlayerShotHeaderSize == 24 && !SourceClock.Legacy && !PlayerShotModel.Legacy, "contract");
             Case("sparse charge / final / beam",Sparse);
             Case("pooled names",Names);

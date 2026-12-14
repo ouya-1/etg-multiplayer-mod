@@ -454,7 +454,7 @@ $fixture = @'
             return bytes;
         }
         public static string Run(){
-            Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==402,"protocol");
+            Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
             Delivery();Relay();CharacterRecovery();Lifecycle();Presentation();long bytes=Warm();
             return "R19B PASS checks="+checks+" failures=0 warm="+N+" allocatedBytes="+bytes
                 +" wire="+WireProtocol.Revision+" compat="+WireProtocol.CompatibilityRevision+" nativeUnityExecution=false";

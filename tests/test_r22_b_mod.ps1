@@ -584,7 +584,7 @@ $tests = @'
             return bytes;
         }
         public static string Run(){
-            Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==402,"wire revision");
+            Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403,"wire revision");
             Live();Mixed();Carry();DelayedCharacter();long bytes=Warm();
             return "R22B PASS checks="+checks+" failures=0 warm="+N+" allocatedBytes="+bytes
                 +" legacy=023f45f6 wire="+WireProtocol.Revision+" compat="+WireProtocol.CompatibilityRevision

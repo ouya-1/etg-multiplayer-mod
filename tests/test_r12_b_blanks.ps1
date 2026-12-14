@@ -149,7 +149,7 @@ $cs+=@'
             c.TickParticipantHello(0); oc.OldTickParticipantHello(0);
             byte[] now=c.sent[0], old=oc.sent[0];
             Check(now.Length==80 && old.Length==80 && now[4]==MsgHello && now[6]==255
-                && BitConverter.ToInt32(now,60)==402 && BitConverter.ToInt32(old,60)==402,"Hello shape");
+                && BitConverter.ToInt32(now,60)==403 && BitConverter.ToInt32(old,60)==403,"Hello shape");
             Check(c.contentFingerprint==oc.contentFingerprint && c.pickupWireMap.CatalogStamp==oc.pickupWireMap.CatalogStamp,
                 "content/catalog changed");
             h.Gate(now,false,0); oh.Gate(old,true,0);
@@ -182,7 +182,7 @@ $cs+=@'
             Check(!c.TryAdmitSlotAssignment(slot) && c.assignedAdmissionAttempt==Guid.Empty,"unstamped assignment admitted");
             h.StampSessionOffer(slot);
             Check(slot.Length==68 && TeamEntryWire.Valid(slot,255) && TeamEntryWire.Valid(oldSlot,255)
-                && BitConverter.ToInt32(slot,48)==402 && BitConverter.ToInt32(oldSlot,48)==402,"assignment shape");
+                && BitConverter.ToInt32(slot,48)==403 && BitConverter.ToInt32(oldSlot,48)==403,"assignment shape");
             Check(!c.TryAdmitSlotAssignment(oldSlot) && c.assignedAdmissionAttempt==Guid.Empty,
                 "legacy assignment pinned a new client");
             oc.OldSlot(slot); Check(!oc.oldAdmitted,"new assignment entered old client");
@@ -239,7 +239,7 @@ $cs+=@'
                 Check(h.passedGate-before==n && c.retries-retries==n && c.blankAcksReceived-acks==n,"warm path skipped");
             }
             Check(delta==0,"warm bytes: "+delta);
-            Console.WriteLine("R12_B_BLANKS checks={0} failures=0 old=6c75d684 mixedRejected=2/2 warm=10000 allocatedBytes={1} wire=255 compat=402 native=false network=false",checks,delta);
+            Console.WriteLine("R12_B_BLANKS checks={0} failures=0 old=6c75d684 mixedRejected=2/2 warm=10000 allocatedBytes={1} wire=255 compat=403 native=false network=false",checks,delta);
         }
         static int Main() {
             try { Matrix(); return 0; }

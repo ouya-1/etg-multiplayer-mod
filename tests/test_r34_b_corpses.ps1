@@ -240,7 +240,7 @@ $code=@(
     }
 
     public static int Main(){
-        Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==402,"protocol");
+        Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==403,"protocol");
         LostTail(false);LostTail(true);InFlight();Retry();Lifecycle();
         long bytes=Warm();
         Console.WriteLine("R34B {0} checks={1} failures={2} warm={3} allocatedBytes={4} wire={5} compat={6} nativeUnityExecution=false network=false",

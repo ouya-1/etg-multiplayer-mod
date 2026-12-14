@@ -70,7 +70,7 @@ public static class Test {
         Check(bytes==0, label);
     }
     public static int Run() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==402
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403
             && WireProtocol.MaxInnerPayload==1164, "wire constants");
         Case("Duplicate + delayed index + Gun Soul history", delegate { Drill.Client.Topology(DrillRoomOperation.Duplicate); });
         Case("Fallback + delayed index + Gun Soul history", delegate { Drill.Client.Topology(DrillRoomOperation.Fallback); });

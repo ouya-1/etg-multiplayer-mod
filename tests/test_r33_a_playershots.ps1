@@ -270,7 +270,7 @@ $cs += @'
         return p.aborted==0 && p.grace==0 && state.reflectionPrediction.Phase==ClientReflectionPredictionPhase.Converging;
     }
     public static int Run(bool scopedOnly) {
-        Require(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==402 && !SourceClock.Legacy,"wire/clock");
+        Require(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403 && !SourceClock.Legacy,"wire/clock");
         Case("client silence and resume",delegate { Resume(false); });
         Case("host silence and resume",delegate { Resume(true); });
         Case("end while hidden",HiddenEnd);

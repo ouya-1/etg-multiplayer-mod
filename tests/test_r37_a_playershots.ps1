@@ -149,7 +149,7 @@ $cs += @'
         Check(bytes == 0, "warm path allocated");
     }
     public static void Run() {
-        Check(Revision == 255 && CompatibilityRevision == 402, "protocol drift");
+        Check(Revision == 255 && CompatibilityRevision == 403, "protocol drift");
         new R37A().MaximumPacket();
         new R37A().Warm();
         Console.WriteLine("R37A failures=0 wire={0} compat={1} maxRows=240 admitted=235", Revision, CompatibilityRevision);

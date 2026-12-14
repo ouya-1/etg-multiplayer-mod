@@ -499,7 +499,7 @@ public class EtgMultiplayerPlugin {
         return dup+shots+misses;
     }
     public static int Run(){
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==402 && WeaponDescriptorSize==58
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403 && WeaponDescriptorSize==58
             && WeaponFooterSize==42,"wire");
         new EtgMultiplayerPlugin().SharedShots();new EtgMultiplayerPlugin().Authority();
         new EtgMultiplayerPlugin().Hands();new EtgMultiplayerPlugin().Prune();

@@ -696,7 +696,7 @@ namespace EtgMultiplayer {
         }
         public static int Main(){
             try{
-                Check(Revision==255&&CompatibilityRevision==402,"protocol");
+                Check(Revision==255&&CompatibilityRevision==403,"protocol");
                 Ordinals();Admission();var file=Snapshot();Damage(file);Reconnect(file);
                 Console.WriteLine("R26A PASS checks={0} failures=0 warm={1} allocatedBytes=0 wire={2} compat={3} nativeUnityExecution=false network=false",
                     checks,N,Revision,CompatibilityRevision);

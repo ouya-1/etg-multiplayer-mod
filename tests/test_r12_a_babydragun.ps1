@@ -591,14 +591,14 @@ namespace EtgMultiplayer {
             catch(Exception error){Console.Error.WriteLine(error);return 1;}
         }
         static void Run(){
-            Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==402,"protocol");
+            Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
             var enemy=new GameObject();
             var ai=enemy.Add(new AIActor());enemy.Add(new DraGunController{aiActor=ai});
             GameManager.Instance.Dungeon.room.enemies.Add(ai);
             prefab=Baby(20);
             PickupObjectDatabase.item=new PlayerOrbitalItem{OrbitalPrefab=prefab.GetComponent<PlayerOrbital>()};
             Cancellation();Paging();Delivery();Warm();
-            Console.WriteLine("PASS R12A checks={0} failures=0 wire=255 compat=402 offline=true",checks);
+            Console.WriteLine("PASS R12A checks={0} failures=0 wire=255 compat=403 offline=true",checks);
         }
 '@
 $code = $fixture + "`n" + ($parts -join "`n") + "`n    }`n}`n" + ($wire -join "`n")

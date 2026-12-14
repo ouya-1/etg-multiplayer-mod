@@ -488,9 +488,9 @@ __MEMBERS__
     }
     public static int Main(){
         try {
-            Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==402,"protocol");
+            Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==403,"protocol");
             new Mod().Holes(false);new Mod().Holes(true);new Mod().Rebind();new Mod().Floors();
-            Console.WriteLine("R13A checks={0} failures=0 wire=255 compat=402 nativeUnityExecution=false network=false",checks);
+            Console.WriteLine("R13A checks={0} failures=0 wire=255 compat=403 nativeUnityExecution=false network=false",checks);
             return 0;
         }catch(Exception e){Console.Error.WriteLine("R13A checks={0} failures=1: {1}",checks,e);return 1;}
     }

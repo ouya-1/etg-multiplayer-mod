@@ -421,7 +421,7 @@ $cs += @'
             Console.WriteLine("MODEL asymmetric WouldBlock / no false renewal / shared decision=None / independent retry PASS");
         }
         public static int Run() {
-            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 402
+            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 403
                 && PlayerShotProductionScanBudget == 256 && PlayerShotSendBudget == 12 && Warm >= 5000,"protocol/budget");
             registry.Register(LongKey,new object()); registry.Register(MidKey,new object()); registry.Register("v:q",new object());
             int tests=0, failures=0;

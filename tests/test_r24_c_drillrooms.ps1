@@ -359,7 +359,7 @@ public partial class Client {
         catch(Exception ex) {failures++; Console.WriteLine("{0} FAIL: {1}",name,ex.Message);}
     }
     public static int Run() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==402,"wire");
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403,"wire");
         Case("Late enter",delegate{Late(Op.Duplicate,false);});
         Case("Late restore",delegate{Late(Op.Fallback,true);});
         Case("Locked return",delegate{Exit(false);});

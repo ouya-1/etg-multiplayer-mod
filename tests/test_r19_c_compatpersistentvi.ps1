@@ -517,11 +517,11 @@ __WORLD__
         Check(h.chargeOwners.Count==0 && c.chargeReplay.Values.Count==0,"session cleanup");
     }
     public static void Run() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==402
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403
             && WireProtocol.MaxInnerPayload==1164 && W.MaxPages==11,"limits");
         Check(CompatApi.RegisterPersistentVisualAsset(Key,Asset),"registry");
         Incarnations(); Paging(); Codec(); Charge();
-        Console.WriteLine("R19C checks={0} failures=0 allocatedBytes=0 wire=255 compat=402 nativeUnityExecution=false transport=fixture",checks);
+        Console.WriteLine("R19C checks={0} failures=0 allocatedBytes=0 wire=255 compat=403 nativeUnityExecution=false transport=fixture",checks);
     }
 }}
 '@

@@ -194,7 +194,7 @@ $cs += @'
                 "warm allocation or retry coverage");
         }
         public static int Run() {
-            Require(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==402 && PlayerShotSendBudget==12
+            Require(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403 && PlayerShotSendBudget==12
                 && MaxPeers==3 && PlayerShotEndRepeatWindow==1f && Warm>=5000,"contract");
             Case("unique sequences plus lost first copy",Continuous);
             Case("single spare rotates across targets",OneSpare);

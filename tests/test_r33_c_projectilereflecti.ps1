@@ -321,7 +321,7 @@ namespace EtgMultiplayer {
         }
     }
     static int Main() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==402,"protocol");
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
         new Probe().Rounds("result-first/flying",.25f,false,true);
         new Probe().Rounds("result-first/hitstop-boundary",.05f,true,true);
         new Probe().Rounds("snapshot-first/clamped",3f,false,false);

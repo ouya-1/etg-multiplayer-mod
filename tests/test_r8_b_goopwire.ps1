@@ -3,8 +3,8 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $wire = Join-Path $root 'src/EtgMultiplayerGoopWire.cs'
 $protocol = Get-Content (Join-Path $root 'src/EtgMultiplayerProtocol.cs') -Raw
-if ($protocol -notmatch 'const byte Revision\s*=\s*255;' -or $protocol -notmatch 'const int CompatibilityRevision\s*=\s*402;') {
-    throw 'Expected wire=255 compat=402'
+if ($protocol -notmatch 'const byte Revision\s*=\s*255;' -or $protocol -notmatch 'const int CompatibilityRevision\s*=\s*403;') {
+    throw 'Expected wire=255 compat=403'
 }
 $probe = @'
 using System;
@@ -207,7 +207,7 @@ public static class R8BGoopWire
     public static int Run()
     {
         Definitions(); Baseline(); Ops();
-        Console.WriteLine("R8B checks={0} failures={1} iterations={2} warmBytes={3} wire=255 compat=402 CLR={4}",
+        Console.WriteLine("R8B checks={0} failures={1} iterations={2} warmBytes={3} wire=255 compat=403 CLR={4}",
             checks, failures, N, warmBytes, Environment.Version);
         return failures;
     }

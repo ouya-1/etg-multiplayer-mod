@@ -285,7 +285,7 @@ namespace EtgMultiplayer {
             // Identity writes unbound offers (as in 019f7d0d). Only the new SendTo stamps them.
             byte[] oldHello=c.Hello(),offer=c.Hello(),oldSlot=h.BuildSlotAssignment(p),slot=h.BuildSlotAssignment(p);
             c.SendTo(offer,c.manualPeer);h.SendTo(slot,p.handle);
-            Check(BitConverter.ToInt32(oldHello,60)==402 && BitConverter.ToInt32(offer,60)==402
+            Check(BitConverter.ToInt32(oldHello,60)==403 && BitConverter.ToInt32(offer,60)==403
                 && TeamEntryWire.Valid(slot,255) && TeamEntryWire.Valid(oldSlot,255),"same C402 shapes");
             h.HandleSessionHello(oldHello,p.handle);
             Check(h.admitted==0&&h.protocolMismatchRejects==1&&h.Sent[6]==RejectReasonProtocol,"old client refused before seat");
@@ -457,7 +457,7 @@ namespace EtgMultiplayer {
             Check(h.pendingBossFlagProgress.Count==0,"equal-size nested progress did not overwrite caller");
         }
         public static string Run(){
-            Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==402,"revisions");
+            Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==403,"revisions");
             Admission();
             AchievementPath(true,false,false);AchievementPath(false,false,false);
             AchievementPath(true,true,false);AchievementPath(false,true,false);AchievementPath(true,true,true);

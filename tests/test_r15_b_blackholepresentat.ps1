@@ -153,7 +153,7 @@ $holes = @(
     }
     public static int Main() {
         try {
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==402,"protocol");
+            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
             new Mod().Holes(false); new Mod().Holes(true);
             Console.WriteLine("R15B black-hole checks={0} failures=0",checks); return 0;
         } catch(Exception e) { Console.Error.WriteLine("R15B black-hole failures=1: "+e); return 1; }
@@ -346,7 +346,7 @@ $cheese = @(
         }
     }
     public static int Main() {
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==402,"protocol");
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
         PickupObjectDatabase.item=new CheeseWheelItem{TransformationVFX=Source()};
         Node(false).Exercise(); Node(true).Exercise(); Warm(false); Warm(true); WarmDetach();
         Console.WriteLine("R15B cheese checks={0} failures={1}",checks,failures);
@@ -391,4 +391,4 @@ try {
     Probe 'Cheese' $cheese @('EtgMultiplayerPlayerCheese','EtgMultiplayerPlayerCheeseWire','EtgMultiplayerProjectileWire','PoseBufferSlot')
 } catch { Write-Warning $_; $failed++ }
 if ($failed) { throw "R15B failed probes=$failed" }
-'R15B failures=0 allocatedBytes=0 wire=255 compat=402 nativeUnityExecution=false network=false'
+'R15B failures=0 allocatedBytes=0 wire=255 compat=403 nativeUnityExecution=false network=false'

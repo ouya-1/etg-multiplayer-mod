@@ -6,7 +6,7 @@ try {
     [Console]::SetOut([IO.TextWriter]::Null)
     . (Join-Path $PSScriptRoot 'test_r3_active_remaining_sync.ps1')
 } finally { [Console]::SetOut($stdout) }
-if ($protocol -notmatch 'const byte Revision = 255;' -or $protocol -notmatch 'const int CompatibilityRevision = 402;') {
+if ($protocol -notmatch 'const byte Revision = 255;' -or $protocol -notmatch 'const int CompatibilityRevision = 403;') {
     throw 'Unexpected protocol revision'
 }
 $raw = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerActiveEffects.cs')
@@ -256,7 +256,7 @@ $cases = @'
         Cheese();
         Replays();
         Check(allocated==0,"waiter and skipped replay polling allocated "+allocated);
-        Console.WriteLine("SUMMARY checks="+checks+" failures=0 allocatedBytes="+allocated+" wire=255 compat=402 nativeUnityExecution=false");
+        Console.WriteLine("SUMMARY checks="+checks+" failures=0 allocatedBytes="+allocated+" wire=255 compat=403 nativeUnityExecution=false");
     }
 }}}
 '@

@@ -264,7 +264,7 @@ $fixture += @'
     }
 #endif
     public static int Main() {
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==402,"wire unchanged");
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"wire unchanged");
 #if CONTROL
         var h=Burst();
         Console.WriteLine("2f293803 dropped Applied: lastLive={0} cursor={1} coveredClient={2}",h.live,h.goopDeferredLiveFrom,h.good.GoopCut());

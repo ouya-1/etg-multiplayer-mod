@@ -200,7 +200,7 @@ $cs += @'
             Console.WriteLine("PASS WouldBlock: no false renewal; independent retry with shared decision=None");
         }
         public static int Run() {
-            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 402
+            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 403
                 && PlayerShotProductionScanBudget == 256 && PlayerShotSendBudget == 12 && Warm >= 5000, "contract");
             catalog.DefaultModule.projectiles.Add(new Projectile());
             int checks = 0, failures = 0;

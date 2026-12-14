@@ -20,7 +20,7 @@ for ($dir = Get-Item $PSScriptRoot; $dir; $dir = $dir.Parent) { CheckPath $dir.F
 CheckPath $src
 $proto = ReadText "$src/EtgMultiplayerProtocol.cs"
 if ($proto -notmatch 'public const byte Revision\s*=\s*255;' -or
-    $proto -notmatch 'public const int CompatibilityRevision\s*=\s*402;') { throw 'Expected wire 255/402' }
+    $proto -notmatch 'public const int CompatibilityRevision\s*=\s*403;') { throw 'Expected wire 255/402' }
 $constants = [regex]::Matches($proto, '(?m)^ +public const (?:int|byte|uint) (?:Revision|EnvelopeSize|DatagramBudget|MaxInnerPayload|Magic|ScopeFloor) = [^;]+;').Value -join [Environment]::NewLine
 $m = ReadText "$src/EtgMultiplayerPlayerMeshes.cs"
 $s = ReadText "$src/EtgMultiplayerCompatShadowGuns.cs"
@@ -327,7 +327,7 @@ class EtgMultiplayerPlugin {
             new EtgMultiplayerPlugin().Meshes(3,bytes);
             new EtgMultiplayerPlugin().Meshes(1,bytes);
             new EtgMultiplayerPlugin().Events(bytes);
-            Console.WriteLine("R17C checks="+checks+" failures=0 allocatedBytes=0 wire="+ProtocolRevision+" compat=402");
+            Console.WriteLine("R17C checks="+checks+" failures=0 allocatedBytes=0 wire="+ProtocolRevision+" compat=403");
             return 0;
         } catch(Exception ex) { Console.Error.WriteLine("R17C failures=1 "+ex); return 1; }
     }

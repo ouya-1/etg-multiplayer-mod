@@ -418,7 +418,7 @@ namespace EtgMultiplayer {
             var p=h.Join(1);p.participantId=c.participantId;
             byte[] oldHello=c.Hello(),offer=c.Hello(),oldSlot=h.BuildSlotAssignment(p),assignment=h.BuildSlotAssignment(p);
             c.SendTo(offer,c.manualPeer);h.SendTo(assignment,p.handle);
-            Check(offer.Length==80&&(offer[7]&31)==31&&BitConverter.ToInt32(offer,60)==402
+            Check(offer.Length==80&&(offer[7]&31)==31&&BitConverter.ToInt32(offer,60)==403
                 &&TeamEntryWire.Valid(assignment,255)&&assignment.Length==68,"C402 shape");
             Check(BitConverter.ToUInt64(offer,64)==BitConverter.ToUInt64(oldHello,64)
                 &&BitConverter.ToUInt64(offer,72)!=BitConverter.ToUInt64(oldHello,72),"online layout only");
@@ -555,7 +555,7 @@ namespace EtgMultiplayer {
             return bytes;
         }
         public static string Run(){
-            Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==402,"revision");
+            Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==403,"revision");
             long bytes=Poses()+Admission()+Rewards()+Fairness();
             return "R23A PASS checks="+checks+" failures=0 warm="+N+" allocatedBytes="+bytes+
                 " wire="+WireProtocol.Revision+" compat="+WireProtocol.CompatibilityRevision+" nativeUnityExecution=false";

@@ -7,7 +7,7 @@ try {
     [Console]::SetOut([IO.TextWriter]::Null)
     . (Join-Path $PSScriptRoot 'test_r3_active_remaining_sync.ps1')
 } finally { [Console]::SetOut($output) }
-if ($protocol -notmatch 'const byte Revision = 255;' -or $protocol -notmatch 'const int CompatibilityRevision = 402;') {
+if ($protocol -notmatch 'const byte Revision = 255;' -or $protocol -notmatch 'const int CompatibilityRevision = 403;') {
     throw 'Unexpected protocol revision'
 }
 # Inject a failure at the native line boundary, not in the production handlers.
@@ -130,7 +130,7 @@ $cases = @'
         Check(bytes==0,"grant and waiter polling allocated "+bytes);
         c.TestClearAnswerRecord();
         Check(c.activeItemFairyGrants==0,"no grant crosses a world reset");
-        Console.WriteLine("SUMMARY checks="+checks+" failures=0 allocatedBytes="+bytes+" wire=255 compat=402 nativeUnityExecution=false");
+        Console.WriteLine("SUMMARY checks="+checks+" failures=0 allocatedBytes="+bytes+" wire=255 compat=403 nativeUnityExecution=false");
     }
 }}}
 '@

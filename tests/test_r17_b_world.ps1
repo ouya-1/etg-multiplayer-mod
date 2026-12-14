@@ -438,7 +438,7 @@ public partial class EtgMultiplayerPlugin {
     }
     public static int Main(){
         try {
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==402,"version");
+            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"version");
             var star=new GameObject("star");
             Check(CompatApi.RegisterAttachedVfx(Key,star) && CompatApi.RegisterPersistentVisualAsset(Key,star)
                 && CompatApi.RegisterWorldPointVfx(CompatWorldPointVfxWire.DefaultItemPoofKey,star),"assets");
@@ -447,7 +447,7 @@ public partial class EtgMultiplayerPlugin {
                 new Mod().Visuals(false,op);new Mod().Visuals(true,op);
             }
             new Mod().BlackHoles();
-            Console.WriteLine("R17B checks={0} failures=0 allocatedBytes=0 wire=255 compat=402 nativeUnityExecution=false network=false",checks);
+            Console.WriteLine("R17B checks={0} failures=0 allocatedBytes=0 wire=255 compat=403 nativeUnityExecution=false network=false",checks);
             return 0;
         } catch(Exception e){Console.Error.WriteLine("R17B failures=1 "+e);return 1;}
     }

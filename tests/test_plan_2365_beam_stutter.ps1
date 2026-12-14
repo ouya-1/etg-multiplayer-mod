@@ -19,7 +19,7 @@ CheckPath $meshes
 CheckPath $proto
 $protocol = [IO.File]::ReadAllText($proto)
 if ($protocol -notmatch '(?m)^\s*public const byte Revision\s*=\s*255;' -or
-    $protocol -notmatch '(?m)^\s*public const int CompatibilityRevision\s*=\s*402;') {
+    $protocol -notmatch '(?m)^\s*public const int CompatibilityRevision\s*=\s*403;') {
     throw 'Expected wire 255 / compatibility 402'
 }
 $mesh = [IO.File]::ReadAllText($meshes)

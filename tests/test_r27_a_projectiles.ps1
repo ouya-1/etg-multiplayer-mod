@@ -16,7 +16,7 @@ function Part([string]$source, [string]$start, [string]$end) {
 $p = Read-Source Projectiles
 $wire = Read-Source Protocol
 if (!$wire.Contains('public const byte Revision = 255;') -or
-    !$wire.Contains('public const int CompatibilityRevision = 402;')) { throw 'Unexpected protocol' }
+    !$wire.Contains('public const int CompatibilityRevision = 403;')) { throw 'Unexpected protocol' }
 $members = @(
     Part $p 'private const byte MsgProjectileSnapshot =' 'private readonly Dictionary<AIBulletBank, int> enemyScriptOwners'
     Part $p 'private const int TrapOwnerFamily =' '//'
@@ -392,7 +392,7 @@ class Probe {
         long leaseBytes=failures==0 ? Measure(new Probe().LeaseStep) : -1;
         long allocated=hostBytes+cacheBytes+Math.Max(0L,leaseBytes);
         if(allocated!=0) failures++;
-        Console.WriteLine("R27A checks={0} failures={1} iterations={2} batchBytes={3} cacheBytes={4} leaseHookBytes={5} allocatedBytes={6} wire=255 compat=402 native=false",
+        Console.WriteLine("R27A checks={0} failures={1} iterations={2} batchBytes={3} cacheBytes={4} leaseHookBytes={5} allocatedBytes={6} wire=255 compat=403 native=false",
             checks,failures,Iterations,hostBytes,cacheBytes,leaseBytes,allocated);
         return failures==0 ? 0 : 1;
     }

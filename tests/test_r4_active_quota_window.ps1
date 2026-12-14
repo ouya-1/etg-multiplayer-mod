@@ -8,7 +8,7 @@ Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 $cs5 = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
     [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 $wire = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerProtocol.cs')
-if ($wire -notmatch 'const byte Revision = 255;' -or $wire -notmatch 'const int CompatibilityRevision = 402;') {
+if ($wire -notmatch 'const byte Revision = 255;' -or $wire -notmatch 'const int CompatibilityRevision = 403;') {
     throw 'Wire or compatibility changed'
 }
 
@@ -222,7 +222,7 @@ public partial class EtgMultiplayerPlugin {
         Resends();
         DeferredWindow();
         UnresolvedWindow();
-        Console.WriteLine("SUMMARY checks="+checks+" failures=0 wire=255 compat=402 nativeUnityExecution=false");
+        Console.WriteLine("SUMMARY checks="+checks+" failures=0 wire=255 compat=403 nativeUnityExecution=false");
     }
 '@
 $code = 'using System.Runtime.InteropServices;' + [Environment]::NewLine + $stub +

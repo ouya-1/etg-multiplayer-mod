@@ -498,10 +498,10 @@ public partial class EtgMultiplayerPlugin {
     }
     public static int Main(){
         try{
-            Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==402,"version");
+            Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==403,"version");
             Check(PlayerBurnBurstWireTests.Main()==0&&PlayerItemPoofWireTests.Main()==0&&PlayerDownwellAfterImageWireTests.Main()==0,"legacy");
             new Mod().Events();new Mod().Windows();new Mod().Trails();new Mod().Hot();
-            Console.WriteLine("R14B checks={0} failures=0 wire=255 compat=402 nativeUnityExecution=false network=false",checks);
+            Console.WriteLine("R14B checks={0} failures=0 wire=255 compat=403 nativeUnityExecution=false network=false",checks);
             return 0;
         }catch(Exception e){Console.Error.WriteLine("R14B checks={0} failures=1: {1}",checks,e);return 1;}
     }

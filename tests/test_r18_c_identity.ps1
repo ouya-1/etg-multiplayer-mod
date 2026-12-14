@@ -121,7 +121,7 @@ public class EtgMultiplayerPlugin
     void Check(bool ok, string why) { checks++; if (!ok) throw new Exception(why); }
     void Run() {
         Instance = this;
-        Check(ProtocolRevision == 255 && WireProtocol.CompatibilityRevision == 402 && MsgSpiceState == 0xEB, "protocol");
+        Check(ProtocolRevision == 255 && WireProtocol.CompatibilityRevision == 403 && MsgSpiceState == 0xEB, "protocol");
         Peer p = new Peer();
         peers.Add(source, p);
         uint old = BindPeerOrigin(p);

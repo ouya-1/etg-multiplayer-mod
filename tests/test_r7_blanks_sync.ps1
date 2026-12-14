@@ -351,7 +351,7 @@ namespace EtgMultiplayer
             Check(BitConverter.ToUInt32(next, 40) == 1 && BitConverter.ToUInt32(next, 44) == 401,
                 "host must repeat a stable cut for each slot");
             bool rangeValid;
-            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 402 && next.Length == 52
+            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 403 && next.Length == 52
                 && next[32] == 0 && BitConverter.ToUInt32(next,28) == 0 && Whole(next) && Range(next,0,next.Length,out rangeValid) && rangeValid,
                 "wire shape or revision");
             WireEnvelope envelope; string error;

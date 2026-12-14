@@ -619,7 +619,7 @@ Span $receive '            bool ackPending = false;' '                // A first
     }
     static int Main(){
         try{
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==402,"wire versions");
+            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"wire versions");
             LocalOwnership();Attribution();Contest();Warm();
         }catch(Exception e){failures++;Console.WriteLine(e);}
         Console.WriteLine("R29B checks="+checks+" failures="+failures+" wire="+ProtocolRevision+

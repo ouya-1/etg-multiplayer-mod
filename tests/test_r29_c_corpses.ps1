@@ -537,7 +537,7 @@ public partial class EtgMultiplayerPlugin {
     }
     public static int Main(){
         TransportOpcodePolicy p;
-        Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==402&&CorpseStateSendLimit==60,"wire constants");
+        Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==403&&CorpseStateSendLimit==60,"wire constants");
         Check(EtgMultiplayerTransportPolicy.TryGet(0x87,out p)&&p.Channel==ChannelId.State
             &&p.Delivery==DeliveryKind.UnreliableNoDelay,"replaceable state policy");
         Check(EtgMultiplayerTransportPolicy.TryGet(0x89,out p)&&p.Channel==ChannelId.Event

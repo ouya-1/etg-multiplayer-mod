@@ -17,7 +17,7 @@ foreach ($token in 'private const int MinigameActionCount = 7;', 'EndLocalPuncho
     if (!$auth.Contains($token)) { throw "Missing integration: $token" }
 }
 if ([regex]::Matches($auth,'BeginLocalPunchoutTrace\(\);').Count -ne 2) { throw 'Host/client entry' }
-if (!$wire.Contains('const byte Revision = 255;') -or !$wire.Contains('const int CompatibilityRevision = 402;')) {
+if (!$wire.Contains('const byte Revision = 255;') -or !$wire.Contains('const int CompatibilityRevision = 403;')) {
     throw 'Unexpected protocol'
 }
 $start = $auth.IndexOf('public static void MinigamePunchoutInputPostfix(')

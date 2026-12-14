@@ -124,7 +124,7 @@ $world = @(
         return cursor.player;
     }
     void Run(){
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==402,"protocol");
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
         Instance=this; IsClient=true; hosting=false; peers.Add(manualPeer,new Peer{handle=manualPeer});
         InstallBlackHoleAuthorityHooks(new Harmony()); PhysicsEngine.Instance.AllRigidbodies.Add(new GameObject().AddComponent<SpeculativeRigidbody>());
         var end=Hole(42,2,true); var start=Hole(42,1);
@@ -442,4 +442,4 @@ namespace EtgMultiplayer {
 '@
 ) -join [Environment]::NewLine
 Probe Active $active
-Write-Output 'R18A PASS failures=0 iterations=8192 allocatedBytes=0 wire=255 compat=402 nativeUnityExecution=false network=false'
+Write-Output 'R18A PASS failures=0 iterations=8192 allocatedBytes=0 wire=255 compat=403 nativeUnityExecution=false network=false'

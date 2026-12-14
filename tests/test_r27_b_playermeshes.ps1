@@ -22,7 +22,7 @@ for ($p = Get-Item -LiteralPath $PSScriptRoot; $null -ne $p; $p = $p.Parent) { C
 CheckPath $src
 $proto = ReadText (Join-Path $src 'EtgMultiplayerProtocol.cs')
 if ($proto -notmatch 'public const byte Revision\s*=\s*255;' -or
-    $proto -notmatch 'public const int CompatibilityRevision\s*=\s*402;') { throw 'Expected 255/402' }
+    $proto -notmatch 'public const int CompatibilityRevision\s*=\s*403;') { throw 'Expected 255/402' }
 $packet = Join-Path $src 'EtgMultiplayerPacketSlice.cs'
 $codec = Join-Path $src 'EtgMultiplayerCompatBeamRelay.cs'
 CheckPath $packet
@@ -324,7 +324,7 @@ class EtgMultiplayerPlugin {
             new EtgMultiplayerPlugin().RelayStress();
             new EtgMultiplayerPlugin().EndBursts();
             new EtgMultiplayerPlugin().Pool();
-            Console.WriteLine("R27B checks="+checks+" failures="+failures+" wire=255 compat=402 nativeUnityExecution=false");
+            Console.WriteLine("R27B checks="+checks+" failures="+failures+" wire=255 compat=403 nativeUnityExecution=false");
             return failures==0 ? 0 : 1;
         } catch(Exception e) { Console.Error.WriteLine(e); return 1; }
     }

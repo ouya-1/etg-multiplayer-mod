@@ -367,7 +367,7 @@ public sealed class Probe {
         return bytes;
     }
     public static string Run() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==402,"protocol");
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
         new Probe(false).Host();
         new Probe(true).Headers();
         new Probe(true).Generations();
@@ -375,7 +375,7 @@ public sealed class Probe {
         long host=new Probe(false).WarmHost();
         long full=new Probe(true).WarmFull();
         long batch=new Probe(true).WarmBatch();
-        return "R19A PASS checks="+checks+" failures=0 wire=255 compat=402 iterations="+N
+        return "R19A PASS checks="+checks+" failures=0 wire=255 compat=403 iterations="+N
             +" hostEdgeRetry="+host+" B max1024v1536i="+full+" B fragments="+(N*24)
             +" interleaved="+batch+" B runtime="+Environment.Version+" nativeUnityExecution=false";
     }
