@@ -242,7 +242,7 @@ namespace EtgMultiplayer {
 @'
     int ActiveItemWireId(int id){return id;}
     PlayerItem ReadActiveItem(int id){return PickupObjectDatabase.GetById(id) as PlayerItem;}
-    const int MaxPeers=3,PacketSize=24,PeerTimeout=10;
+    const int PacketSize=24,PeerTimeout=10;
     int myFloor=1;bool localDowned,settlementPending,settlementFinalized,clientRecoveryRequired;
     PlayerController cookieRevivingPlayer,heroSacrificePlayer,bossRevivingPlayer;
     class PlayerVitals {public int flags; public Vector2 hitboxOffset;}

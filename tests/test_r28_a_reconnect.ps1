@@ -99,6 +99,7 @@ function Session-Probe {
         Slice ActiveEffects '[StructLayout(LayoutKind.Explicit)]' 'private const int ActiveItemProfileOffset'
         Slice ActiveEffects 'private byte damageCreditGeneration' '// Diagnostic accessor for the fixtures'
         Slice ActiveEffects 'private uint activeItemUseOrdinal' 'private static long ActiveItemRateKey'
+        Slice ActiveEffects 'private readonly Dictionary<CheeseWheelItem, uint> activeItemLocalCheeses' 'private readonly List<int> cheeseEatSlotScratch'
         foreach ($sig in 'private void ClearActiveItemSlotReceipts(','private void RestoreActiveItemOrdinal(',
             'private void ClearLocalActiveItemBinding(','private void RetireActiveItemAnswersForRebind(',
             'private Dictionary<uint, ActiveItemAnswer> ActiveItemAnswerTable(', 'private bool TryPeerBySlot(',

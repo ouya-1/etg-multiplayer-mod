@@ -34,7 +34,8 @@ $members = @(
     Pick (Read-Plugin ActiveShield) @('activeItemLocalShields','ActiveItemRequestFlagsShieldEnded',
         'InstallActiveShieldBindingHooks','ClearLocalActiveShieldsPrefix','ActiveItemShieldEndPostfix',
         'ActiveItemShieldWindow','ApplyActiveItemShieldWindow')
-    Pick (Read-Plugin ActiveEffects) @('ClearLocalActiveItemBinding','RestoreActiveItemOrdinal','ActiveItemShieldPostfix')
+    Pick (Read-Plugin ActiveEffects) @('ClearLocalActiveItemBinding','RestoreActiveItemOrdinal','ActiveItemShieldPostfix',
+        'activeItemLocalCheeses')
     Pick $mastery @('KiPulseActivated','BuildKiPulseActivatedGetter','KiPulseActivateMethod','ClientKiPulseRollFramePostfix')
     Pick (Read-Plugin GunChildPresentation) @('RemoteGunChildPresentation','remoteGunChildPresentations',
         'RemoteGunChildLimit','RemoteGunChildKindNone','RemoteGunChildKindIdleVfx','RemoteGunChildKindGunderfury',
@@ -194,6 +195,7 @@ public class EtgMultiplayerPlugin {
     const byte ActiveProfileShield=5;
     const float ActiveItemGiveUpSeconds=3;
     readonly List<PendingActiveItemRequest> activeItemPending=new List<PendingActiveItemRequest>(),activeItemLate=new List<PendingActiveItemRequest>();
+    class CheeseWheelItem {}
     readonly List<int> activeItemAckPackets=new List<int>(),activeItemAckOrder=new List<int>(),activeItemHealAppliedKeys=new List<int>(),teleporterUses=new List<int>();
     object activeItemUseInFlightBatch;
     readonly byte[][] lastActiveItemRequestByProfile=new byte[6][];

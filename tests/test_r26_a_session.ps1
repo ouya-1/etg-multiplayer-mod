@@ -108,6 +108,7 @@ namespace EtgMultiplayer {
         public PlayerController stats{get{return this;}} public void RecalculateStats(PlayerController p){}
         public void WarpToPoint(Vector2 v,bool a,bool b){warps++;}
     }
+    class CheeseWheelItem : PlayerItem {}
     class PlayerItem {
         public int PickupObjectId;public float CurrentDamageCooldown;
         public void DidDamage(PlayerController p,float n){CurrentDamageCooldown=Math.Max(0,CurrentDamageCooldown-n);}
@@ -135,6 +136,7 @@ namespace EtgMultiplayer {
     Slice ActiveEffects '[StructLayout(LayoutKind.Explicit)]' 'private const int ActiveItemProfileOffset'
     Slice ActiveEffects 'private byte damageCreditGeneration' '// Diagnostic accessor for the fixtures'
     Slice ActiveEffects 'private uint activeItemUseOrdinal' 'private static long ActiveItemRateKey'
+    Slice ActiveEffects 'private readonly Dictionary<CheeseWheelItem, uint> activeItemLocalCheeses' 'private readonly List<int> cheeseEatSlotScratch'
     foreach ($sig in 'private void ClearActiveItemSlotReceipts(','private void RestoreActiveItemOrdinal(',
         'private void ClearLocalActiveItemBinding(','private void RetireActiveItemAnswersForRebind(',
         'private Dictionary<uint, ActiveItemAnswer> ActiveItemAnswerTable(', 'private bool TryPeerBySlot(',
