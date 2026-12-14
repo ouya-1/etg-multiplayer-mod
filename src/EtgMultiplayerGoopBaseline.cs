@@ -211,12 +211,21 @@ namespace EtgMultiplayer
         private string goopChunkGuardSample = string.Empty;
         private long goopBaselineInstalledCells, goopBaselineApplied, goopBaselineAppliedReports;
         private long goopBaselineRefusedReports, goopBaselineRetiredRefusals;
+        // Only the last successful install can answer a repeat End. Never
+        // reconstruct a receipt from the new assembly or publish its cut twice.
+        private byte[] goopBaselineAppliedReceipt;
+        private PeerHandle goopBaselineAppliedPeer;
+        private uint goopBaselineAppliedEpoch;
+        private float goopBaselineReplyAt;
+        private int goopBaselineRepliesLeft;
         private uint pendingGoopBaselineRefuseId;
         private ushort pendingGoopBaselineRefuseFloor;
         private uint pendingGoopBaselineRefuseHash;
 
         private void ClearPendingGoopBaselineRefusal()
         {
+            // TryAdmitSlotAssignment also calls this when the origin binding changes.
+            goopBaselineAppliedReceipt = null;
             pendingGoopBaselineRefuseId = 0u;
             pendingGoopBaselineRefuseFloor = 0;
             pendingGoopBaselineRefuseHash = 0u;
@@ -777,8 +786,7 @@ namespace EtgMultiplayer
             if (slot <= 0 || slot >= goopChargeRepairs.Length) return;
             ulong opCut = GoopWire.ReadUInt64(datagrams[0], 28);
             GoopLiveCoverage state = goopLiveCoverage[slot];
-            if (state.peer != peer || state.incarnation != peer.incarnationId)
-                state = new GoopLiveCoverage { peer = peer, incarnation = peer.incarnationId };
+            state.Bind(peer, GoopTransferFloor);
             state.offered = baselineId;
             state.offeredCut = opCut;
             goopLiveCoverage[slot] = state;
@@ -1483,9 +1491,18 @@ namespace EtgMultiplayer
                 for (int slot = 1; slot < goopChargeRepairs.Length; slot++)
                 {
                     GoopChargeRepair repair = GoopChargeRepairFor(slot);
-                    if (repair == null || repair.peer == requester || repair.through > opCut
-                        || !CanOpenBaselineTransfers(repair.peer)) continue;
-                    openedPeers += OpenBaselineTransfers(repair.peer, goopCutId, goopCutFloor, snapshot);
+                    Peer target = repair != null && repair.through <= opCut ? repair.peer : null;
+                    GoopLiveCoverage live = goopLiveCoverage[slot];
+                    bool coversGap = live.debtThrough != 0 && live.debtThrough <= opCut && live.floor == goopCutFloor
+                        && live.peer == FindPeerBySlot(slot) && live.incarnation == live.peer.incarnationId;
+                    if (coversGap) target = live.peer;
+                    if (target == null || target == requester || !CanOpenBaselineTransfers(target)
+                        || OpenBaselineTransfers(target, goopCutId, goopCutFloor, snapshot) == 0) continue;
+                    openedPeers++;
+                    GoopHostRequestWork work = goopHostRequests[slot];
+                    if (coversGap && work.hasBaseline && work.peer == target && work.incarnation == target.incarnationId
+                        && work.floor == goopCutFloor && work.cut <= opCut)
+                        ConsumeGoopHostRequest(slot, true, false, false);
                 }
             }
             if (openedPeers == 0)
@@ -1878,6 +1895,8 @@ namespace EtgMultiplayer
         private void ClearGoopBaselineSender()
         {
             if (baselineTransfers != null) baselineTransfers.AbandonAll();
+            Array.Clear(goopLiveCoverage, 0, goopLiveCoverage.Length);
+            goopLiveDebtPending = false;
             goopBaselineLastDatagrams.Clear();
             goopBaselineOutboxBytes = 0;
             goopBaselineNextStream = 0;
@@ -2056,14 +2075,14 @@ namespace EtgMultiplayer
             for (int streamPeer = 0; streamPeer < slots; streamPeer++)
             {
                 BaselineTransferTracker.Transfer transfer;
-                BaselineTransferTracker.Verdict verdict = tracker.Peek(streamPeer, out transfer);
+                BaselineTransferTracker.Verdict verdict = tracker.Peek(streamPeer, out transfer, now);
                 if (transfer != null && transfer.floorEpoch != GoopTransferFloor)
                 {
                     goopBaselineFloorBarrier++;
                     tracker.Abandon(streamPeer);
                     workGovernor.ClearStreamWaiting(FrameWorkGovernor.WorkClassBaseline, streamPeer);
                 }
-                else if (verdict == BaselineTransferTracker.Verdict.Send)
+                else if (verdict == BaselineTransferTracker.Verdict.Send || verdict == BaselineTransferTracker.Verdict.Probe)
                 {
                     ready |= 1 << streamPeer;
                     workGovernor.NoteStreamWaiting(FrameWorkGovernor.WorkClassBaseline, streamPeer, now * 1000.0);
@@ -2081,8 +2100,9 @@ namespace EtgMultiplayer
                 if ((ready & bit) == 0) continue;
                 goopBaselineNextStream = index;
                 BaselineTransferTracker.Transfer transfer;
-                BaselineTransferTracker.Verdict verdict = tracker.Peek(streamPeer, out transfer);
-                if (verdict != BaselineTransferTracker.Verdict.Send)
+                BaselineTransferTracker.Verdict verdict = tracker.Peek(streamPeer, out transfer, now);
+                bool probe = verdict == BaselineTransferTracker.Verdict.Probe;
+                if (!probe && verdict != BaselineTransferTracker.Verdict.Send)
                 {
                     // Idle / Suspended / Complete: no fragment is ready for this peer.
                     workGovernor.ClearStreamWaiting(FrameWorkGovernor.WorkClassBaseline, streamPeer);
@@ -2108,13 +2128,19 @@ namespace EtgMultiplayer
                     continue;
                 }
                 long started = profileClock.ElapsedTicks;
-                SendResult result = TrySendWorldPacketToPeer(GoopBeginForSend(transfer.Current), transfer.handle);
+                byte[] packet = probe ? transfer.datagrams[transfer.cursor - 1] : GoopBeginForSend(transfer.Current);
+                SendResult result = TrySendWorldPacketToPeer(packet, transfer.handle);
                 workGovernor.SettleWork(FrameWorkGovernor.WorkClassBaseline, estimate,
                     ProfileSeconds(profileClock.ElapsedTicks - started) * 1000.0);
                 budget--;
+                if (probe)
+                {
+                    tracker.NoteEndProbe(transfer, now);
+                    ready &= ~bit;
+                }
                 if (result == SendResult.Sent || result == SendResult.BufferConsumed)
                 {
-                    tracker.NoteAccepted(streamPeer, now);
+                    if (!probe) tracker.NoteAccepted(streamPeer, now);
                     goopBaselinePartsSent++;
                     continue;
                 }
@@ -2227,6 +2253,7 @@ namespace EtgMultiplayer
             // R1 (plan K2 ③): a new Begin is one of the four claim-release events; the claim
             // and every commit cursor die with the assembly they belonged to.
             GoopBaselineReleaseClaim();
+            ClearPendingGoopBaselineRefusal();
             ClearGoopChunkInboundQueue();
             clientGoopBaselineParts.Clear();
             clientGoopBaselineReceivedCells = 0;
@@ -2463,6 +2490,23 @@ namespace EtgMultiplayer
 
         private void HandleGoopBaselineEnd(byte[] packet)
         {
+            byte[] receipt = goopBaselineAppliedReceipt;
+            if (clientGoopBaselineId == 0 && receipt != null)
+            {
+                GoopWireError error;
+                if (goopBaselineRepliesLeft > 0 && Time.unscaledTime >= goopBaselineReplyAt
+                    && IsClient && HasManualPeer && manualPeer.Equals(goopBaselineAppliedPeer)
+                    && sessionEpoch == goopBaselineAppliedEpoch && myFloor == GoopWire.ReadUInt16(receipt, 10)
+                    && IsWorldSessionEnvelopeReady() && GoopWire.ValidateBaselineEnd(packet, ProtocolRevision,
+                        GoopWire.ReadUInt32(receipt, 6), GoopWire.ReadUInt32(receipt, 16), out error))
+                {
+                    goopBaselineRepliesLeft--;
+                    goopBaselineReplyAt = Time.unscaledTime + GoopReplayRequestSeconds;
+                    SendWorldPacket(receipt, manualPeer);
+                    goopBaselineAppliedReports++;
+                }
+                return;
+            }
             if (clientGoopBaselinePhase == GoopBaselinePhaseInstalling
                 || clientGoopBaselinePhase == GoopBaselinePhaseCommitting) return;
             uint baselineId = ReadGoopBaselineId(packet);
@@ -3561,8 +3605,13 @@ namespace EtgMultiplayer
             }
             // The baseline is published: report it so the host knows this receiver is at the
             // snapshot, and only then accept live deltas.
-            SendWorldPacket(GoopWire.BuildBaselineApplied(clientGoopBaselineId, (ushort)myFloor,
-                (int)clientGoopBaselineInstallExpected, clientGoopBaselineHash, ProtocolRevision), manualPeer);
+            goopBaselineAppliedReceipt = GoopWire.BuildBaselineApplied(clientGoopBaselineId, (ushort)myFloor,
+                (int)clientGoopBaselineInstallExpected, clientGoopBaselineHash, ProtocolRevision);
+            goopBaselineAppliedPeer = manualPeer;
+            goopBaselineAppliedEpoch = (uint)sessionEpoch;
+            goopBaselineReplyAt = Time.unscaledTime + GoopReplayRequestSeconds;
+            goopBaselineRepliesLeft = BaselineTransferTracker.MaxEndProbes;
+            SendWorldPacket(goopBaselineAppliedReceipt, manualPeer);
             goopBaselineApplied++;
             goopBaselineAppliedReports++;
             clientGoopBaselineHash = 0;
@@ -3751,8 +3800,12 @@ namespace EtgMultiplayer
                         {
                             GoopLiveCoverage state = goopLiveCoverage[slot];
                             if (state.peer == reporter && state.incarnation == reporter.incarnationId
-                                && state.offered == baselineId)
-                                goopLiveCoverage[slot].confirmed = Math.Max(state.confirmed, state.offeredCut);
+                                && state.floor == floor && state.offered == baselineId)
+                            {
+                                state.confirmed = Math.Max(state.confirmed, state.offeredCut);
+                                if (state.confirmed >= state.debtThrough) state.debtThrough = 0;
+                                goopLiveCoverage[slot] = state;
+                            }
                             GoopChargeRepair repair = GoopChargeRepairFor(slot);
                             if (repair != null && repair.peer == reporter && repair.offered == baselineId)
                                 goopChargeRepairs[slot] = null;

@@ -31,6 +31,7 @@ namespace EtgMultiplayer
         // path asks for a new snapshot anyway, so holding the window buys nothing.
         internal const double UnconfirmedRetireSeconds = 30.0;
         internal const int SubmitWindowBytes = 64 * 1024;
+        internal const int MaxEndProbes = 5;
 
         internal sealed class Snapshot
         {
@@ -45,7 +46,8 @@ namespace EtgMultiplayer
             Idle = 0,
             Send = 1,
             Suspended = 2,
-            Complete = 3
+            Complete = 3,
+            Probe = 4
         }
 
         internal sealed class Transfer
@@ -67,6 +69,13 @@ namespace EtgMultiplayer
             internal int nextToStage;
             internal int envelopeBytes;
             internal int stagedPendingBytes;
+            internal int endProbes;
+            internal double nextProbeSeconds;
+
+            internal bool ProbeDue(double nowSeconds)
+            {
+                return endProbes < MaxEndProbes && nowSeconds >= nextProbeSeconds;
+            }
 
             internal byte[] Current
             {
@@ -264,19 +273,25 @@ namespace EtgMultiplayer
             {
                 int bytes = transfer.datagrams[transfer.nextToStage].Length + transfer.envelopeBytes;
                 if (transfer.stagedPendingBytes + bytes > SubmitWindowBytes) break;
-                if (governor.PeerPendingPaused(transfer.streamPeer)
-                    || !governor.TryNotePeerPendingBytes(transfer.streamPeer, bytes, nowSeconds))
-                { refusedByPeerCap++; break; }
-                if (!governor.TryBeginBulkTransfer(bytes))
-                {
-                    governor.ReleasePeerPendingBytes(transfer.streamPeer, bytes);
-                    refusedByWindow++;
-                    break;
-                }
+                if (!StageBytes(transfer, bytes, nowSeconds)) break;
                 transfer.nextToStage++;
-                transfer.stagedPendingBytes += bytes;
             }
             return transfer.cursor < transfer.nextToStage;
+        }
+
+        private bool StageBytes(Transfer transfer, int bytes, double nowSeconds)
+        {
+            if (governor.PeerPendingPaused(transfer.streamPeer)
+                || !governor.TryNotePeerPendingBytes(transfer.streamPeer, bytes, nowSeconds))
+            { refusedByPeerCap++; return false; }
+            if (!governor.TryBeginBulkTransfer(bytes))
+            {
+                governor.ReleasePeerPendingBytes(transfer.streamPeer, bytes);
+                refusedByWindow++;
+                return false;
+            }
+            transfer.stagedPendingBytes += bytes;
+            return true;
         }
 
         internal bool CanOpen(PeerHandle handle, int streamPeer, int floorEpoch)
@@ -289,18 +304,20 @@ namespace EtgMultiplayer
         internal bool PrepareCurrent(int streamPeer, double nowSeconds)
         {
             Transfer transfer;
-            return byStreamPeer.TryGetValue(streamPeer, out transfer)
-                && !transfer.suspended && !transfer.Finished && StageWindow(transfer, nowSeconds);
+            if (!byStreamPeer.TryGetValue(streamPeer, out transfer) || transfer.suspended) return false;
+            if (!transfer.Finished) return StageWindow(transfer, nowSeconds);
+            return transfer.ProbeDue(nowSeconds) && (transfer.stagedPendingBytes != 0
+                || StageBytes(transfer, transfer.datagrams[transfer.cursor - 1].Length + transfer.envelopeBytes, nowSeconds));
         }
 
-        internal Verdict Peek(int streamPeer, out Transfer transfer)
+        internal Verdict Peek(int streamPeer, out Transfer transfer, double nowSeconds = 0.0)
         {
             transfer = null;
             Transfer found;
             if (!byStreamPeer.TryGetValue(streamPeer, out found)) return Verdict.Idle;
             transfer = found;
             if (found.suspended) return Verdict.Suspended;
-            if (found.Finished) return Verdict.Complete;
+            if (found.Finished) return found.ProbeDue(nowSeconds) ? Verdict.Probe : Verdict.Complete;
             return Verdict.Send;
         }
 
@@ -325,7 +342,21 @@ namespace EtgMultiplayer
             governor.ReleasePeerPendingBytes(streamPeer, wireBytes);
             governor.EndBulkTransfer(wireBytes);
             StageWindow(transfer, nowSeconds);
-            if (transfer.Finished) completed++;
+            if (transfer.Finished)
+            {
+                completed++;
+                transfer.nextProbeSeconds = nowSeconds + 1.0;
+            }
+        }
+
+        // A repeated End asks for the original receipt without reopening the
+        // snapshot, moving the cursor, or renewing its 30s credit. Even a blocked
+        // probe spends one attempt. Normal cadence: 1, 3, 7, 15, 23 seconds.
+        internal void NoteEndProbe(Transfer transfer, double nowSeconds)
+        {
+            ReleaseStaged(transfer);
+            transfer.endProbes++;
+            transfer.nextProbeSeconds = nowSeconds + Math.Min(8, 1 << transfer.endProbes);
         }
 
         internal void NoteWouldBlock(int streamPeer)
