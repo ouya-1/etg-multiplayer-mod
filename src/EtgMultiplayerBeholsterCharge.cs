@@ -13,6 +13,8 @@ namespace EtgMultiplayer
             public byte kind;
             public tk2dSprite sprite;
             public bool pending;
+            public tk2dSpriteCollectionData collection;
+            public readonly BeholsterChargeWire.Sprite sample = new BeholsterChargeWire.Sprite();
         }
         private sealed class ChargeOwner
         {
@@ -25,6 +27,60 @@ namespace EtgMultiplayer
             public float sentAt = -1000f, visibleAt = -1000f;
             public int meduziLastSprites = -1;
             public readonly List<ChargeSource> sources = new List<ChargeSource>();
+            private readonly List<ChargeSource> observed = new List<ChargeSource>();
+            private readonly List<tk2dSprite> children = new List<tk2dSprite>();
+            private readonly Action<GameObject> collect;
+            private byte discovering;
+
+            public ChargeOwner() { collect = Collect; }
+
+            public void Refresh()
+            {
+                observed.Clear();
+                if (controller != null)
+                {
+                    Discover(controller.chargeUpVfx, BeholsterChargeWire.Up);
+                    Discover(controller.chargeDownVfx, BeholsterChargeWire.Down);
+                }
+                Discover(cannonEyeFlashPool, BeholsterChargeWire.CannonEyeFlash);
+                Discover(cannonEyeLoopPool, BeholsterChargeWire.CannonEyeLoop);
+                Discover(mimicIntroPool, BeholsterChargeWire.MimicIntro);
+                // Retire objects that left the pool even if they were reused
+                // elsewhere and are still active. Keep IDs for surviving sources.
+                sources.Clear();
+                sources.AddRange(observed);
+                observed.Clear();
+            }
+
+            private void Discover(VFXPool pool, byte kind)
+            {
+                if (pool == null || pool.effects == null) return;
+                discovering = kind;
+                pool.ForEach(collect);
+            }
+
+            private void Collect(GameObject go)
+            {
+                if (go == null || !go.activeInHierarchy) return;
+                // Ask the pool for live objects every time: the same hierarchy
+                // can acquire a new sprite without changing its child count.
+                go.GetComponentsInChildren<tk2dSprite>(true, children);
+                foreach (tk2dSprite sprite in children)
+                {
+                    if (sprite == null || sprite.IsOutlineSprite || !sprite.gameObject.activeInHierarchy) continue;
+                    bool known = false;
+                    foreach (ChargeSource source in observed)
+                        if (source.sprite == sprite) { known = true; break; }
+                    if (known) continue;
+                    if (observed.Count >= BeholsterChargeWire.MaxSprites)
+                        throw new InvalidOperationException("Beholster charge source capacity");
+                    ChargeSource cached = null;
+                    foreach (ChargeSource source in sources)
+                        if (source.kind == discovering && source.sprite == sprite) { cached = source; break; }
+                    observed.Add(cached ?? new ChargeSource { id = NextChargeSourceId(this), kind = discovering, sprite = sprite });
+                }
+                children.Clear();
+            }
         }
         private sealed class ChargeTemplate
         {
@@ -42,6 +98,8 @@ namespace EtgMultiplayer
             public uint sequence;
             public readonly Dictionary<uint, tk2dSprite> sprites = new Dictionary<uint, tk2dSprite>();
             public readonly Dictionary<byte, ChargeTemplate> templates = new Dictionary<byte, ChargeTemplate>();
+            public readonly HashSet<uint> used = new HashSet<uint>();
+            public readonly List<uint> removed = new List<uint>();
         }
         private readonly Dictionary<int, ChargeOwner> chargeOwners = new Dictionary<int, ChargeOwner>();
         private readonly Dictionary<int, ChargeView> chargeViews = new Dictionary<int, ChargeView>();
@@ -68,7 +126,10 @@ namespace EtgMultiplayer
             }
         }
 
-        private ChargeSamples chargeSamples = new ChargeSamples();
+        private readonly ChargeSamples chargeSamples = new ChargeSamples();
+        private readonly BeholsterChargeWire.Frame chargeFrame = new BeholsterChargeWire.Frame();
+        private readonly List<byte[][]> chargeSendBuffers = new List<byte[][]>();
+        private int chargeSendDepth;
         private uint chargeSequence;
         private float chargeTimer;
         private int chargeErrors, chargeResourceErrors;
@@ -122,27 +183,6 @@ namespace EtgMultiplayer
             }
             throw new InvalidOperationException("Beholster charge identity capacity");
         }
-        private static void DiscoverChargeSources(ChargeOwner owner, VFXPool pool, byte kind)
-        {
-            if (pool == null || pool.effects == null) return;
-            // keepReferences is native: never spawn a VFX or drive its animator.
-            pool.ForEach(delegate(GameObject go)
-            {
-                if (go == null || !go.activeInHierarchy) return;
-                tk2dSprite[] sprites = go.GetComponentsInChildren<tk2dSprite>(true);
-                foreach (tk2dSprite sprite in sprites)
-                {
-                    if (sprite == null || sprite.IsOutlineSprite) continue;
-                    bool known = false;
-                    foreach (ChargeSource source in owner.sources)
-                        if (source.sprite == sprite) { known = true; break; }
-                    if (known) continue;
-                    if (owner.sources.Count >= BeholsterChargeWire.MaxSprites)
-                        throw new InvalidOperationException("Beholster charge source capacity");
-                    owner.sources.Add(new ChargeSource { id = NextChargeSourceId(owner), kind = kind, sprite = sprite });
-                }
-            });
-        }
         private void SampleBeholsterCharge(int id, ChargeOwner owner, bool edge)
         {
             EnemyState state;
@@ -152,25 +192,12 @@ namespace EtgMultiplayer
                 || state.floor != hostFloorCounter) return;
             float now = Time.unscaledTime;
             if (!edge && now - owner.sentAt < BeholsterChargeWire.SampleInterval) return;
-            owner.sources.RemoveAll(delegate(ChargeSource source) {
-                return source.sprite == null || !source.sprite.gameObject.activeInHierarchy;
-            });
             bool alive = owner.actor != null && owner.actor.healthHaver != null
                 && !owner.actor.healthHaver.IsDead && !owner.actor.IsGone
                 && (owner.controller != null || owner.meduziPool != null
                     || owner.cannonEyeFlashPool != null || owner.cannonEyeLoopPool != null
                     || owner.mimicIntroPool != null);
-            if (alive && owner.controller != null)
-            {
-                DiscoverChargeSources(owner, owner.controller.chargeUpVfx, BeholsterChargeWire.Up);
-                DiscoverChargeSources(owner, owner.controller.chargeDownVfx, BeholsterChargeWire.Down);
-            }
-            if (alive)
-            {
-                DiscoverChargeSources(owner, owner.cannonEyeFlashPool, BeholsterChargeWire.CannonEyeFlash);
-                DiscoverChargeSources(owner, owner.cannonEyeLoopPool, BeholsterChargeWire.CannonEyeLoop);
-                DiscoverChargeSources(owner, owner.mimicIntroPool, BeholsterChargeWire.MimicIntro);
-            }
+            if (alive) owner.Refresh();
             var sprites = chargeSamples.Items;
             sprites.Clear();
             foreach (ChargeSource source in owner.sources)
@@ -182,20 +209,37 @@ namespace EtgMultiplayer
                     || sprite.spriteId > ushort.MaxValue) continue;
                 Vector3 pos = sprite.transform.position, scale = sprite.transform.lossyScale;
                 Color32 color = sprite.color;
-                sprites.Add(new BeholsterChargeWire.Sprite { Id = source.id, Kind = source.kind,
-                    Collection = BossChildrenWire.Key(sprite.Collection.name), Frame = (ushort)sprite.spriteId,
-                    Flags = (byte)((sprite.FlipX ? 1 : 0) | (sprite.FlipY ? 2 : 0) | (sprite.IsPerpendicular ? 4 : 0)),
-                    X = pos.x, Y = pos.y, Z = pos.z, Angle = sprite.transform.eulerAngles.z,
-                    ScaleX = scale.x, ScaleY = scale.y, Height = sprite.HeightOffGround,
-                    R = color.r, G = color.g, B = color.b, A = color.a });
+                BeholsterChargeWire.Sprite part = source.sample;
+                if (!object.ReferenceEquals(source.collection, sprite.Collection))
+                {
+                    source.collection = sprite.Collection;
+                    part.Collection = BossChildrenWire.Key(source.collection.name);
+                }
+                part.Id = source.id; part.Kind = source.kind; part.Frame = (ushort)sprite.spriteId;
+                part.Flags = (byte)((sprite.FlipX ? 1 : 0) | (sprite.FlipY ? 2 : 0) | (sprite.IsPerpendicular ? 4 : 0));
+                part.X = pos.x; part.Y = pos.y; part.Z = pos.z; part.Angle = sprite.transform.eulerAngles.z;
+                part.ScaleX = scale.x; part.ScaleY = scale.y; part.Height = sprite.HeightOffGround;
+                part.R = color.r; part.G = color.g; part.B = color.b; part.A = color.a;
+                sprites.Add(part);
             }
             if (sprites.Count != 0) owner.visibleAt = now;
             if (!edge && sprites.Count == 0 && now - owner.visibleAt > BeholsterChargeWire.EndReplayFor) return;
             if (++chargeSequence == 0) chargeSequence++;
-            byte[] packet = BeholsterChargeWire.Encode(new BeholsterChargeWire.Frame {
-                Enemy = (ushort)id, Sequence = chargeSequence, Sprites = chargeSamples.Snapshot() }, ProtocolRevision);
+            chargeFrame.Enemy = (ushort)id;
+            chargeFrame.Sequence = chargeSequence;
+            chargeFrame.Sprites = chargeSamples.Snapshot();
             int sampledCount = sprites.Count;
-            if (packet != null && BroadcastWorldPacket(packet)) owner.sentAt = now;
+            // Broadcast copies or consumes the packet synchronously. A nested
+            // send must not overwrite bytes still in use by its caller.
+            if (chargeSendDepth == chargeSendBuffers.Count)
+                chargeSendBuffers.Add(new byte[BeholsterChargeWire.MaxSprites + 1][]);
+            byte[] packet = BeholsterChargeWire.Encode(chargeFrame, ProtocolRevision, chargeSendBuffers[chargeSendDepth]);
+            if (packet != null)
+            {
+                chargeSendDepth++;
+                try { if (BroadcastWorldPacket(packet)) owner.sentAt = now; }
+                finally { chargeSendDepth--; }
+            }
             if (owner.meduziPool != null && sampledCount != owner.meduziLastSprites)
             {
                 owner.meduziLastSprites = sampledCount;
@@ -204,10 +248,9 @@ namespace EtgMultiplayer
         }
         private void HandleBeholsterCharge(byte[] packet)
         {
-            if (!IsClient || !sessionStarted) return;
-            BeholsterChargeWire.Frame frame;
-            if (BeholsterChargeWire.TryRead(packet, ProtocolRevision, out frame))
-                chargeReplay.Accept(frame, Time.unscaledTime, IsEnemyTombstoned(frame.Enemy));
+            if (!IsClient || !sessionStarted || !BeholsterChargeWire.Valid(packet, ProtocolRevision)
+                || IsEnemyTombstoned(BitConverter.ToUInt16(packet, 12))) return;
+            chargeReplay.AcceptValidated(packet, Time.unscaledTime);
         }
         private static void AddChargeCollection(ChargeTemplate template, tk2dSpriteCollectionData collection)
         {
@@ -294,11 +337,11 @@ namespace EtgMultiplayer
                     return false;
                 }
             }
-            HashSet<uint> used = new HashSet<uint>();
+            view.used.Clear();
             foreach (BeholsterChargeWire.Sprite part in frame.Sprites)
             {
-                used.Add(part.Id);
-                ChargeTemplate template = GetChargeTemplate(view, part.Kind);
+                view.used.Add(part.Id);
+                ChargeTemplate template = view.templates[part.Kind];
                 tk2dSprite sprite;
                 if (!view.sprites.TryGetValue(part.Id, out sprite) || sprite == null)
                 {
@@ -326,8 +369,15 @@ namespace EtgMultiplayer
                 sprite.UpdateZDepthAttached(part.Z + part.Height, part.Y, sprite.IsPerpendicular);
                 sprite.renderer.enabled = true;
             }
-            foreach (uint key in new List<uint>(view.sprites.Keys))
-                if (!used.Contains(key)) { DestroyChargeSprite(view.sprites[key]); view.sprites.Remove(key); view.meshes.Remove(key); }
+            view.removed.Clear();
+            foreach (uint key in view.sprites.Keys)
+                if (!view.used.Contains(key)) view.removed.Add(key);
+            foreach (uint key in view.removed)
+            {
+                DestroyChargeSprite(view.sprites[key]);
+                view.sprites.Remove(key);
+                view.meshes.Remove(key);
+            }
             view.sequence = frame.Sequence;
             return true;
         }
@@ -379,15 +429,16 @@ namespace EtgMultiplayer
                 }
                 return;
             }
-            foreach (KeyValuePair<ushort, BeholsterChargeWire.Replay.Entry> pair in chargeReplay.Entries)
+            foreach (BeholsterChargeWire.Replay.Entry entry in chargeReplay.Values)
             {
+                int id = entry.Frame.Enemy;
                 EnemyState state;
-                if (!IsEnemyTombstoned(pair.Key) && BeholsterChargeWire.Fresh(pair.Value.At, Time.unscaledTime)
-                    && enemyStates.TryGetValue(pair.Key, out state) && state.floor == myFloor
+                if (!IsEnemyTombstoned(id) && BeholsterChargeWire.Fresh(entry.At, Time.unscaledTime)
+                    && enemyStates.TryGetValue(id, out state) && state.floor == myFloor
                     && state.visible && state.actor != null && state.actor.gameObject.activeInHierarchy
                     && !state.actor.IsGone && state.actor.healthHaver != null && !state.actor.healthHaver.IsDead)
-                    DrawBeholsterCharge(pair.Key, state.actor, pair.Value.Frame);
-                else DestroyChargeView(pair.Key);
+                    DrawBeholsterCharge(id, state.actor, entry.Frame);
+                else DestroyChargeView(id);
             }
         }
         private void DropBeholsterCharge(int id)

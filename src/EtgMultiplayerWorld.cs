@@ -1145,6 +1145,7 @@ namespace EtgMultiplayer
         // A relay arrives over the host link, but belongs to the original identity.
         // Reset sequence-only consumers together, never for an unverified binding.
         private readonly uint[] compatVisualBindings = new uint[MaxPeers + 1];
+        private int retiredVisualSlots;
 
         private bool AcceptCompatVisualOrigin(int slot, Peer sender)
         {
@@ -1159,17 +1160,22 @@ namespace EtgMultiplayer
             else if (!hosting || sender == null || slot == 0
                 || sender.assignedSlot != slot || sender.originBinding != binding) return false;
 
-            if (compatVisualBindings[slot] != binding)
-            {
-                if (compatVisualBindings[slot] != 0)
-                {
-                    ClearCompatAttachedVfxSlot(slot);
-                    ClearCompatWorldPointVfxSlot(slot);
-                    ClearCompatPersistentVisualSlot(slot);
-                }
-                compatVisualBindings[slot] = binding;
-            }
+            SetCompatVisualOrigin(slot, binding, true);
             return true;
+        }
+
+        // A completed host page replaces its own persistent records and history
+        // atomically; only reset the other visual consumers in that case.
+        private void SetCompatVisualOrigin(int slot, uint binding, bool clearPersistent)
+        {
+            if (compatVisualBindings[slot] == binding) return;
+            if (compatVisualBindings[slot] != 0)
+            {
+                ClearCompatAttachedVfxSlot(slot);
+                ClearCompatWorldPointVfxSlot(slot);
+                if (clearPersistent) ClearCompatPersistentVisualSlot(slot, false);
+            }
+            compatVisualBindings[slot] = binding;
         }
 
         private void RelayCompatVisual(byte[] packet, Peer sender, uint binding)
