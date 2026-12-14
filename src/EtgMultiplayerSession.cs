@@ -360,7 +360,7 @@ namespace EtgMultiplayer
                         && (!sessionStarted || clientRecoveryCompletedEpoch != sessionEpoch))
                         clientRecoveryRequired = true;
                     if (firstSlotAssignment || sessionChanged || bindingChanged || mySlot != data[5])
-                        ClearLocalActiveItemBinding(mySlot, data[5], sessionChanged || bindingChanged, true);
+                        ClearLocalActiveItemBinding(mySlot, data[5], sessionChanged, false);
                     if (mySlot != data[5])
                     {
                         mySlot = data[5];
