@@ -473,6 +473,13 @@ namespace EtgMultiplayer
             }
             if (type == MsgWorldEnvelope)
             {
+                // Reject late client audio (including Open and ACK) before dispatch refreshes liveness.
+                if (innerType == AuthoredAudioDeliveryWire.Message || innerType == AuthoredAudioDeliveryWire.AckMessage)
+                {
+                    Peer audioPeer;
+                    if (envelope.OriginBindingId == 0u || !peers.TryGetValue(from, out audioPeer)
+                        || envelope.OriginBindingId != audioPeer.originBinding) return;
+                }
                 DispatchWorldEnvelope(wireData, from, envelope, ownedInner, batchCount);
                 return;
             }
@@ -1689,7 +1696,13 @@ namespace EtgMultiplayer
             int slot = seat.assignedSlot;
             Guid identity = seat.participantId;
             ReleaseSteamParticipant(identity);
-            if (identity != Guid.Empty) participants.Remove(identity);
+            if (identity != Guid.Empty)
+            {
+                participants.Remove(identity);
+                // Unlike a timeout, a released seat can start again at drop operation 1.
+                dropReceiptWindows.Remove(identity);
+                seat.lastDropOperation = 0;
+            }
             if (slot > 0)
             {
                 ReleaseGhostMinimapForSlot(slot);
