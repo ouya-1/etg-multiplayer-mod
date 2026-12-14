@@ -134,12 +134,20 @@ namespace EtgMultiplayer
         private readonly Stack<GoopOp> goopFreeCells = new Stack<GoopOp>();
         private readonly byte[][] goopLiveBuffers = new byte[GoopWire.MaxOpsPerMessage + 1][];
         private ulong goopDeferredLiveFrom;
+        private bool goopLiveDebtPending;
         private struct GoopLiveCoverage
         {
             public Peer peer;
             public Guid incarnation;
+            public int floor;
             public uint offered;
-            public ulong offeredCut, confirmed;
+            public ulong offeredCut, confirmed, debtThrough;
+
+            public void Bind(Peer target, int currentFloor)
+            {
+                if (peer != target || incarnation != target.incarnationId || floor != currentFloor)
+                    this = new GoopLiveCoverage { peer = target, incarnation = target.incarnationId, floor = currentFloor };
+            }
         }
         private readonly GoopLiveCoverage[] goopLiveCoverage = new GoopLiveCoverage[GoopHostRequestSlots];
         private readonly List<GoopOp> goopBatch = new List<GoopOp>();
@@ -1548,9 +1556,8 @@ namespace EtgMultiplayer
             GoopOp record)
         {
             record.references = 1;
-            // Never evict an unsent head to admit a new op. Spill into the
-            // existing journal; the cursor also represents any older segment
-            // that must now be delivered by a confirmed authoritative cut.
+            // Never evict an unsent head to admit a new op. The journal
+            // cursor tracks live work; snapshot-only gaps belong to each peer.
             if (plugin.goopDeferredLiveFrom == 0)
             {
                 if (plugin.goopBatch.Count < GoopLiveLimit)
@@ -2409,30 +2416,34 @@ namespace EtgMultiplayer
             return goopCellSelfTestFloorAttempts == 1 || goopCellSelfTestFloorAttempts % 100 == 0;
         }
 
-        // The active recipients' common cut, not a local send or a single
-        // fast peer's receipt, retires unsent operations. A reused slot has
-        // no credit until its own matching transfer has been applied.
+        // Only a common receipt can trim retained ops. A gap BEFORE the
+        // journal is different: it is snapshot-only for each uncovered peer,
+        // not a reason to hold back the live suffix (even an Applied can be lost).
         private void PrepareGoopLiveBatch()
         {
             ulong common = ulong.MaxValue;
             ulong first = goopDeferredLiveFrom == 0 ? 0UL : goopJournal[0].opId;
+            ulong lostThrough = first > goopDeferredLiveFrom ? first - 1UL : 0UL;
+            goopLiveDebtPending = false;
             foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
             {
                 Peer peer = pair.Value;
                 int slot = peer.assignedSlot;
                 if (slot <= 0 || slot >= goopLiveCoverage.Length) continue;
                 GoopLiveCoverage state = goopLiveCoverage[slot];
-                ulong cut = state.peer == peer && state.incarnation == peer.incarnationId
-                    ? state.confirmed : 0UL;
-                common = Math.Min(common, cut);
-                // Once the journal rolls past a spill, its missing prefix is
-                // snapshot-only. Retain the debt across lost Applied, expiry,
-                // refusal, throttle and failed cuts, separately for every peer.
-                if (first > goopDeferredLiveFrom && cut + 1UL < first && goopNativeAdapterReady
-                    && goopCutStage == GoopCutStageIdle && !goopHostRequests[slot].hasBaseline
+                state.Bind(peer, GoopTransferFloor);
+                common = Math.Min(common, state.confirmed);
+                if (lostThrough > state.confirmed) state.debtThrough = Math.Max(state.debtThrough, lostThrough);
+                goopLiveCoverage[slot] = state;
+                if (state.debtThrough == 0) continue;
+                // Retry even on an otherwise quiet floor after refusal, expiry
+                // or a cut which was pinned too early to cover the whole gap.
+                goopLiveDebtPending = true;
+                if (goopNativeAdapterReady && goopCutStage == GoopCutStageIdle
+                    && (!goopHostRequests[slot].hasBaseline || !goopHostRequests[slot].freshCut)
                     && Time.unscaledTime - goopBaselineServedAt >= GoopBaselineServedWindowSeconds
                     && CanOpenBaselineTransfers(peer))
-                    NoteGoopHostRequest(peer, (ushort)GoopTransferFloor, (uint)Math.Min(cut, uint.MaxValue),
+                    NoteGoopHostRequest(peer, (ushort)GoopTransferFloor, (uint)Math.Min(state.confirmed, uint.MaxValue),
                         GoopWire.RequestWantBaseline, true, true, false, false);
             }
             if (common == ulong.MaxValue) common = 0;
@@ -2442,8 +2453,7 @@ namespace EtgMultiplayer
                 goopBatch[goopBatchSent++] = null;
             }
             if (goopDeferredLiveFrom == 0) return;
-            goopDeferredLiveFrom = Math.Max(goopDeferredLiveFrom, common + 1UL);
-            if (goopDeferredLiveFrom < first) return;
+            goopDeferredLiveFrom = Math.Max(first, Math.Max(goopDeferredLiveFrom, common + 1UL));
             if (goopDeferredLiveFrom < nextGoopOpId) goopFlushAt = Time.unscaledTime;
             // Refill from the exact uncovered suffix. Stop at the hard bound,
             // even if the cut journal temporarily holds twice its normal size.
@@ -2482,7 +2492,7 @@ namespace EtgMultiplayer
             if (hosting && sessionStarted)
             {
                 TickGoopWatermark();
-                if (goopBatch.Count != 0 || goopDeferredLiveFrom != 0) PrepareGoopLiveBatch();
+                if (goopBatch.Count != 0 || goopDeferredLiveFrom != 0 || goopLiveDebtPending) PrepareGoopLiveBatch();
             }
             bool flushDue = goopFlushAt >= 0f && Time.unscaledTime >= goopFlushAt;
             // A paced flush continues on the frames after it started: the batch's ids are already in
@@ -4012,6 +4022,7 @@ namespace EtgMultiplayer
             AbandonGoopBaselineAssembly();
             clientGoopBaselineNewestId = 0;
             clientGoopBaselineVerifiedIds.Clear();
+            goopBaselineAppliedReceipt = null;
             goopBaselineSentAggregates.Clear();
             goopBaselineSentOrder.Clear();
         }
@@ -4035,6 +4046,7 @@ namespace EtgMultiplayer
             appliedGoopOpIds.Clear();
             appliedGoopOpOrder.Clear();
             goopSequence = appliedGoopSequence = hostGoopBaselineId = 0;
+            goopBaselineAppliedReceipt = null;
             hasAppliedGoopSequence = false;
             goopRepairResidualPending = false;
         }
@@ -4146,7 +4158,6 @@ namespace EtgMultiplayer
             goopWatermarkAt = 0f;
             goopWatermarkPacket = null;
             goopDeferredLiveFrom = 0;
-            Array.Clear(goopLiveCoverage, 0, goopLiveCoverage.Length);
             goopClock.Reset();
             goopSelfTestFrame = 0;
             // The op-id space is *session* state and deliberately survives the floor.  Both ends clear
