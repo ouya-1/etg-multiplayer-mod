@@ -72,11 +72,8 @@ namespace EtgMultiplayer
             if (replica != null && plugin.enemyStates.TryGetValue(replica.wireId, out current)
                 && current.replica == replica && current.floor == plugin.myFloor)
             {
+                // Contact precedes damage resolution. Show the HUD mark, not a hit flash.
                 plugin.shooterContactCue.Show(collision.Contact, Time.unscaledTime);
-                int hitCollider = -1;
-                if (collision.OtherPixelCollider != null && body != null && body.PixelColliders != null)
-                    hitCollider = body.PixelColliders.IndexOf(collision.OtherPixelCollider);
-                plugin.TriggerLocalPredictedEnemyFlash(replica.wireId, hitCollider);
             }
         }
 
