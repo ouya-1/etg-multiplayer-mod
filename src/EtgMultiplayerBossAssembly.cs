@@ -488,6 +488,7 @@ namespace EtgMultiplayer
                 }
                 return false;
             }
+            plugin.BindDifficultyBossOnFirstActive(___m_aiActor);
             return true;
         }
 
@@ -1030,6 +1031,7 @@ namespace EtgMultiplayer
                     gate.phase = 2;
                     gate.door.DoUnseal(gate.room);
                 }
+            ClearDifficultyBossBindings();
             bossAssemblies.Clear();
             bossAssemblySequence = nextBossBoardingToken = 0;
             bossAssemblyTimer = 0f;

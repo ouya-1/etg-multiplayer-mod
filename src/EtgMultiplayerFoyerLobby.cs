@@ -59,6 +59,7 @@ namespace EtgMultiplayer
         private RunDifficultyRules lobbyDifficulty = RunDifficultyRules.CreateNormal();
         private uint lobbyConfigRevision;
         private bool lobbyDifficultyKnown;
+        private uint challengeCommitEpoch, challengeCommitStartId;
         // 同角色策略的逐席位"角色 ID + 1"读数（0 = 未知/空位）与最近一次算出的冲突掩码。
         private readonly byte[] lobbyCharacterMask = new byte[MaxPeers + 1];
         private byte lobbyConflictMask;
@@ -154,6 +155,7 @@ namespace EtgMultiplayer
         {
             ResetFoyerRushEntry();
             lobbyEpoch = lobbyRevision = lobbyStartId = lobbySeenRevision = 0;
+            challengeCommitEpoch = challengeCommitStartId = 0;
             lobbyMembers = lobbyReady = lobbyAcks = lobbyStage = lobbyFoyerMask = 0;
             lobbyRules = FoyerLobbyRules.DefaultRules;
             lobbyDifficulty = RunDifficultyRules.CreateNormal();
@@ -796,6 +798,142 @@ namespace EtgMultiplayer
             SendLobbyState();
         }
 
+        private readonly dfButton[] lobbyChallengeChoices = new dfButton[3];
+
+        // Reuse the challenge row and the board's native focus/visibility list.
+        // Clients keep the read-only label. No separate full-screen overlay.
+        private static void LayoutLobbyChallengeChoices(EtgMultiplayerPlugin __instance)
+        {
+            EtgMultiplayerPlugin p = __instance;
+            if (p.IsClient || !p.hosting)
+            {
+                foreach (dfButton choice in p.lobbyChallengeChoices)
+                    if (choice != null) choice.IsVisible = false;
+                return;
+            }
+            p.ruleChallenge.IsVisible = false;
+            GameStatsManager stats = GameStatsManager.Instance;
+            bool rescued = stats.GetFlag(GungeonFlags.DAISUKE_ACTIVE_IN_FOYER);
+            bool complete = stats.GetFlag(GungeonFlags.DAISUKE_CHALLENGE_COMPLETE);
+            byte paid = (byte)ChallengeManager.ChallengeModeType;
+            if (paid == (byte)ChallengeModeType.GunslingKingTemporary) paid = 0;
+            int attempts = (int)stats.GetPlayerStatValue(TrackedStats.CHALLENGE_MODE_ATTEMPTS);
+            Vector3 position = p.ruleChallenge.RelativePosition;
+            Vector2 size = p.ruleChallenge.Size;
+            for (byte i = 0; i < p.lobbyChallengeChoices.Length; ++i)
+            {
+                byte mode = i;
+                dfButton button = p.lobbyChallengeChoices[i];
+                if (button == null)
+                {
+                    button = p.CreateNetworkMenuButton("EtgmChallenge" + mode, 0, delegate
+                    {
+                        RunDifficultyRules next = p.lobbyDifficulty;
+                        next.ChallengeMode = mode;
+                        p.TryCommitHostLobbyDifficulty(next);
+                    });
+                    button.TextAlignment = TextAlignment.Center;
+                    p.networkLobbyNavigation.BoardActions.Add(button);
+                    p.lobbyChallengeChoices[i] = button;
+                }
+                bool unlocked = DifficultyModesPolicy.IsChallengeModeUnlocked(mode, rescued, complete);
+                bool allowed = DifficultyModesPolicy.CanLobbyOverrideAlreadyPaidChallenge(mode, paid);
+                int cost = DifficultyModesPolicy.ComputeChallengeModeCost(mode, paid, attempts);
+                button.IsVisible = true;
+                button.IsEnabled = p.CanLocalHostEditLobbyDifficulty() && unlocked && allowed;
+                button.Tooltip = !allowed ? MenuText("Already paid at Daisuke.", "已在大助处付款。")
+                    : !unlocked ? (!rescued ? MenuText("The host must rescue Daisuke.", "房主尚未解救大助")
+                        : MenuText("The host must defeat the Dragun in Challenge Mode.", "房主须先在挑战模式击败枪龙"))
+                    : MenuText("Challenge Mode · Hegemony Credits: ", "挑战模式 · 霸权币：") + cost;
+                button.Text = (p.lobbyDifficulty.ChallengeMode == mode ? "✓ " : "")
+                    + (mode == 0 ? MenuText("Off", "关闭") : mode == 1 ? MenuText("Standard", "标准") : MenuText("Double", "双倍"))
+                    + (cost == 0 ? "" : " " + cost);
+                float width = size.x * (i == 0 ? 0.22f : 0.39f);
+                button.RelativePosition = position;
+                button.Size = new Vector2(width, size.y);
+                position.x += width;
+            }
+        }
+
+        private bool CommitLobbyChallengeStart()
+        {
+            if (challengeCommitEpoch == lobbyEpoch && challengeCommitStartId == lobbyStartId) return false;
+            challengeCommitEpoch = lobbyEpoch;
+            challengeCommitStartId = lobbyStartId;
+            GameStatsManager stats = GameStatsManager.Instance;
+            byte requested = lobbyDifficulty.ChallengeMode;
+            byte paid = (byte)ChallengeManager.ChallengeModeType;
+            if (paid == (byte)ChallengeModeType.GunslingKingTemporary) paid = 0;
+            int balanceBefore = 0, cost = 0;
+            bool debitStarted = false;
+            try
+            {
+                bool rescued = stats.GetFlag(GungeonFlags.DAISUKE_ACTIVE_IN_FOYER);
+                bool complete = stats.GetFlag(GungeonFlags.DAISUKE_CHALLENGE_COMPLETE);
+                if (!DifficultyModesPolicy.IsChallengeModeUnlocked(requested, rescued, complete))
+                {
+                    NoteLobbyEvent(!rescued ? MenuText("The host must rescue Daisuke.", "房主尚未解救大助")
+                        : MenuText("The host must defeat the Dragun in Challenge Mode.", "房主须先在挑战模式击败枪龙"));
+                    return false;
+                }
+                if (!DifficultyModesPolicy.CanLobbyOverrideAlreadyPaidChallenge(requested, paid))
+                {
+                    NoteLobbyEvent(MenuText("Keep the challenge already paid for at Daisuke.", "请保留已在大助处付款的挑战档位。"));
+                    return false;
+                }
+                if (foyerRushFrozen && DifficultyModesPolicy.IsConflictWithBossRush(requested, foyerRushFrozen,
+                    foyerRushSelection.Value.IsBossRush, foyerRushSelection.Value.IsSuperBossRush))
+                {
+                    NoteLobbyEvent(MenuText("Challenge Mode conflicts with Boss Rush.", "挑战模式与 Boss 连战互斥。"));
+                    return false;
+                }
+                cost = DifficultyModesPolicy.ComputeChallengeModeCost(requested, paid,
+                    (int)stats.GetPlayerStatValue(TrackedStats.CHALLENGE_MODE_ATTEMPTS));
+                if (cost > 0)
+                {
+                    balanceBefore = (int)stats.GetPlayerStatValue(TrackedStats.META_CURRENCY);
+                    if (!stats.IsInSession || balanceBefore < cost)
+                    {
+                        NoteLobbyEvent(MenuText("Cannot pay Hegemony Credits: ", "无法支付霸权币：") + cost);
+                        return false;
+                    }
+                    debitStarted = true;
+                    stats.RegisterStatChange(TrackedStats.META_CURRENCY, -cost);
+                    if (balanceBefore - (int)stats.GetPlayerStatValue(TrackedStats.META_CURRENCY) != cost)
+                        return false;
+                }
+                if (SteamHasLobby) SetSteamRoomJoinable(false, "in_run");
+                lobbyDifficulty.SetFlag(RunDifficultyRules.FlagTurbo, GameManager.IsTurboMode);
+                LockRunDifficultyOnSessionStart(FoyerLobbyRules.Count(lobbyMembers));
+                StartSession();
+            }
+            finally
+            {
+                if (!sessionStarted)
+                {
+                    if (debitStarted)
+                    {
+                        int refund = DifficultyModesPolicy.ComputeRollbackRefund(balanceBefore,
+                            (int)stats.GetPlayerStatValue(TrackedStats.META_CURRENCY), cost);
+                        if (refund > 0) stats.RegisterStatChange(TrackedStats.META_CURRENCY, refund);
+                    }
+                    ResetRunDifficultyState();
+                    CancelLobbyStart();
+                    ResetLobbyReadiness();
+                    SendLobbyState();
+                }
+                else if (cost > 0)
+                {
+                    // Create the host's new root only after the irreversible session boundary.
+                    ChallengeManager.ChallengeModeType = (ChallengeModeType)requested;
+                    GameUIRoot.Instance.UpdatePlayerConsumables(GameManager.Instance.PrimaryPlayer.carriedConsumables);
+                    stats.MoveSessionStatsToSavedSessionStats();
+                    if (!GameStatsManager.Save()) LogBoth("Challenge credit save failed.");
+                }
+            }
+            return sessionStarted;
+        }
+
         private void RequestLobbyStart()
         {
             // 按钮、热键和 tick 都会进入这里；拒绝原因共用每秒最多一行的限流。
@@ -1002,9 +1140,7 @@ namespace EtgMultiplayer
                             && (lobbyFoyerMask & lobbyMembers) == lobbyMembers
                             && FoyerAssemblyMask() == lobbyMembers))
                     {
-                        if (SteamHasLobby) SetSteamRoomJoinable(false, "in_run");
-                        LockRunDifficultyOnSessionStart(FoyerLobbyRules.Count(lobbyMembers));
-                        StartSession();
+                        if (!CommitLobbyChallengeStart()) return;
                         if (foyerRushFrozen && (foyerRushSelection.Value.IsBossRush || foyerRushSelection.Value.IsSuperBossRush))
                             foyerRushElevator.StartCoroutine(foyerRushElevator.TriggerShortcut());
                         BroadcastSessionState();

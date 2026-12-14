@@ -514,6 +514,12 @@ namespace EtgMultiplayer
                 challengeSnapshotTimer = 0f;
             }
             int mode = CaptureRecoveryChallengeMode();
+            byte persistent = activeFloorDifficultyRules.ChallengeMode;
+            if (hasLockedFloorDifficulty && !DifficultyModesPolicy.ShouldAcceptChallengeSnapshot(persistent, (byte)mode))
+            {
+                ChallengeManager.ChallengeModeType = (ChallengeModeType)persistent;
+                return;
+            }
             if (mode == (int)ChallengeModeType.None && challengeRoomGroups.Count == 0
                 && (IsClient ? localNpcGunslingTarget == null : !challengeSnapshotWasActive)) return;
             if (!CanCreateEnemyDummies()) return;
@@ -708,7 +714,17 @@ namespace EtgMultiplayer
 
         public static bool RoomChallengeManagerStartPrefix(ChallengeManager __instance, ref IEnumerator __result)
         {
-            if (Instance == null || !Instance.challengeManagerBindings.ContainsKey(__instance)) return true;
+            if (Instance == null) return true;
+            if (!Instance.challengeManagerBindings.ContainsKey(__instance))
+            {
+                // Start runs after instantiation: mark the actual root, never a room clone
+                // or a previous root still waiting for Unity's end-of-frame destruction.
+                if (Instance.sessionStarted && (Instance.IsClient || Instance.hostContinuationPending)
+                    && __instance.ChallengeMode != ChallengeModeType.GunslingKingTemporary
+                    && (byte)__instance.ChallengeMode == Instance.lockedRunDifficultyRules.ChallengeMode)
+                    Instance.MarkChallengeRootSkipAttemptIncrement(__instance);
+                return true;
+            }
             __result = new object[0].GetEnumerator();
             return false;
         }
@@ -740,6 +756,7 @@ namespace EtgMultiplayer
         public static bool RoomChallengeManagerDestroyPrefix(ChallengeManager __instance)
         {
             if (Instance == null) return true;
+            Instance.challengeRootsWithoutAttempt.Remove(__instance);
             if (Instance.challengeManagerBindings.Remove(__instance)) return false;
             if (Instance.sessionStarted) Instance.ClearNetworkChallengeRooms();
             return true;

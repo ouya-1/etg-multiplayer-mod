@@ -503,8 +503,25 @@ namespace EtgMultiplayer
                 AgdInjectionRunCounts = (int[])context.run.AgdInjectionRunCounts.Clone()
             };
             BaseShopController.LoadFromMidGameSave(context.shop);
-            GameStatsManager.Instance.isTurboMode = context.turbo;
-            if (!IsClient) GameStatsManager.Instance.rainbowRunToggled = context.rainbow;
+            if (IsClient)
+            {
+                challengeTurboMirror = context.turbo;
+                challengeTurboEpoch = sessionEpoch;
+            }
+            else
+            {
+                GameStatsManager.Instance.isTurboMode = context.turbo;
+                GameStatsManager.Instance.rainbowRunToggled = context.rainbow;
+            }
+            // HCP 19/20: restore the run's mode, never the player's journal.
+            ChallengeModeType mode = (ChallengeModeType)lockedRunDifficultyRules.ChallengeMode;
+            if (ChallengeManager.ChallengeModeType != mode)
+            {
+                ChallengeManager.ChallengeModeType = mode;
+                ChallengeManager root = ChallengeManager.Instance;
+                if (root != null && mode != ChallengeModeType.None && root.ChallengeMode == mode)
+                    MarkChallengeRootSkipAttemptIncrement(root);
+            }
         }
 
         private void RestoreCheckpointPlayer(CheckpointPlayer saved)

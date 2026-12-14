@@ -167,6 +167,9 @@ namespace EtgMultiplayer
             RunDifficultyRules rules = GetActiveFloorDifficultyRules();
             // Awake has already applied the floor and player coefficients. In this build the
             // UsesSimpleHealth exception is named healthIsNumberOfHits.
+            // RunDifficultyRules is a value type. Override only this actor's local HP coefficient.
+            if (health.IsBoss)
+                rules.BossHpBps = DifficultyBossRegistry.GetEffectiveBossHpBps(rules, DifficultyBossEncounter(actor));
             float maximum = health.GetMaxHealth();
             float target = DifficultyScalingPolicy.ComputeScaledHealthMaximum(maximum, 1f, 1f,
                 health.IsBoss, false, health.healthIsNumberOfHits, rules);
@@ -183,6 +186,7 @@ namespace EtgMultiplayer
             DifficultyActorState state = DifficultyStateFor(__instance);
             if (state == null || state.jammed) return;
             state.jammed = true;
+            Instance.ReleaseDifficultyBoss(__instance);
             HealthHaver health = __instance.healthHaver;
             state.beforeJam = health.GetMaxHealth() / state.hp;
             if (state.hp != 1f) health.SetHealthMaximum(state.beforeJam, null, true);
@@ -213,24 +217,16 @@ namespace EtgMultiplayer
 
         private static void DifficultyActorDestroyed(AIActor __instance)
         {
-            if (Instance != null) Instance.difficultyActors.Remove(__instance);
+            if (Instance == null) return;
+            Instance.ReleaseDifficultyBoss(__instance);
+            Instance.difficultyActors.Remove(__instance);
         }
 
-        // Section 5.2: only the Castle Gull opts into additional boss jam probability.
         private bool EligibleForDifficultyBossJam(AIActor actor)
         {
-            if (actor.EnemyGuid != "ec6b674e0acd4553b47ee94493d66422") return false;
-            GameManager gm = GameManager.Instance;
-            Dungeonator.Dungeon dungeon = gm.Dungeon;
-            return dungeon != null && dungeon.tileIndices != null
-                && dungeon.tileIndices.tilesetId == GlobalDungeonData.ValidTilesets.CASTLEGEON
-                && gm.CurrentLevelOverrideState == GameManager.LevelOverrideState.NONE
-                && !dungeon.IsGlitchDungeon && !dungeon.IsEndTimes && !dungeon.SetTutorialFlag && !gm.InTutorial
-                && !GameManager.IsGunslingerPast && !GameManager.IsCoopPast && !CoopPastDuelActive()
-                && gm.CurrentGameMode != GameManager.GameMode.BOSSRUSH
-                && gm.CurrentGameMode != GameManager.GameMode.SUPERBOSSRUSH
-                && !PunchoutController.IsActive && !IsParallelPunchoutActive()
-                && !(minigameAuthority.IsActive && minigameAuthority.Kind == MinigameKind.Punchout);
+            RunDifficultyRules rules = GetActiveFloorDifficultyRules();
+            return !rules.HasFlag(RunDifficultyRules.FlagTurbo) && rules.ChallengeMode == 0
+                && DifficultyBossRegistry.IsBossExtraJamAllowed(DifficultyBossEncounter(actor));
         }
     }
 }

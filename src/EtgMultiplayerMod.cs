@@ -1894,6 +1894,10 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Difficulty rewards hooks failed: " + e); }
                 try { RegisterDifficultyElitePatches(h); }
                 catch (Exception e) { LogBoth("Difficulty elite hooks failed: " + e); }
+                try { RegisterDifficultyBossPatches(h); }
+                catch (Exception e) { LogBoth("Difficulty boss hooks failed: " + e); }
+                try { RegisterDifficultyModesPatches(h); }
+                catch (Exception e) { LogBoth("Difficulty modes hooks failed: " + e); }
                 // P5-5：Lord of the Jammed（唯一触发点 `Dungeon.SpawnCurseReaper`；主机按四人均值裁决，
                 // 每端各有一只本地原生实体，客户端只按主机裁决生/灭）。
                 try { InstallLordOfTheJammedHooks(h); }
