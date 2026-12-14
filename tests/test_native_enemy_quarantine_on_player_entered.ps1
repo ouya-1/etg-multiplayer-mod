@@ -137,9 +137,17 @@ public static class Fixture {
         plugin.IsClient = true;
         enemy.Enter(patch); // Unmarked, including replica.
         Counts(enemy, 3);
+
+        plugin.sessionStarted = true;
+        var quarantined = new AIActor();
+        quarantined.gameObject.Marker = new NativeEnemyQuarantine {
+            gameObject = quarantined.gameObject, enabled = true, ExileOffset = new Vector3(500)
+        };
+        quarantined.Enter(patch);
+        Counts(quarantined, 0);
+
         var room = new RoomHandler();
         enemy.enabled = false;
-        plugin.sessionStarted = true;
         Check(!EtgMultiplayerPlugin.QuarantinedEnemyRegisterPrefix(room, enemy) && room.EverHadEnemies,
             "disabled-prefab quarantine fallback");
         var marker = enemy.gameObject.Marker;
