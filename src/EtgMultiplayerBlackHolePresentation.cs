@@ -164,8 +164,10 @@ namespace EtgMultiplayer
             BlackHolePresentationWire.Frame frame = BlackHolePresentationWire.ReadValidated(packet);
             if (frame.PlanetReport) return ReceiveBlackHolePlanetReport(frame);
             Peer owner = PlayerShotPeer(frame.Slot);
-            if (frame.Slot == (IsClient ? mySlot : 0) || owner == null || owner.originBinding != currentEnvelopeBinding
-                || !BlackHoleOwnerOnFloor(owner)) return false;
+            if (frame.Slot == (IsClient ? mySlot : 0) || owner == null
+                || currentEnvelopeBinding == 0 || owner.originBinding != currentEnvelopeBinding) return false;
+            // The envelope already matched this floor. End can precede FloorReady or the owner's pose.
+            if (!frame.Ended && !BlackHoleOwnerOnFloor(owner)) return false;
             ulong key = PlayerShotKey(frame.Slot, frame.Instance);
             BlackHoleView view;
             if (blackHoleViews.TryGetValue(key, out view) && view.Binding != currentEnvelopeBinding)
