@@ -350,6 +350,7 @@ namespace EtgMultiplayer
             Row(0x85, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnvironmentAck"),     // MsgEnvironmentAck
             // Control / ReliableNoNagle：安装确认，不是运输 ACK（§9.3 第 12 行）。
             Row(0x86, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgGoopBaselineApplied"),   // MsgGoopBaselineApplied
+            // 可替换的楼层位置；每端停稳补发由尸体同步计数，不把逐帧死亡演出塞入可靠队列。
             Row(0x87, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgCorpseState"),   // MsgCorpseState
             Row(0x88, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCorpseRemove"),     // MsgCorpseRemove
             Row(0x89, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCorpseKick"),     // MsgCorpseKick
