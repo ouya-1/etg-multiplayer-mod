@@ -1,16 +1,70 @@
 using System;
+#if !ETGM_DIFFICULTY_OFFLINE_TEST
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
 using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
+#endif
 
 namespace EtgMultiplayer
 {
+    // Speculation must not advance the host snapshot's sequence or invent an
+    // encounter id on the wire. A marked zero means "bind on the host".
+    internal static class BlankBossManualPolicy
+    {
+        internal static BlankBossEncounterState Pending(ref BlankBossEncounterState pending,
+            BlankBossEncounterState floor, string group, int cap)
+        {
+            if (cap <= 0 || string.IsNullOrEmpty(group) || floor.ActiveEncounterId != 0) return null;
+            if (pending == null || pending.RunId != floor.RunId || pending.FloorGeneration != floor.FloorGeneration)
+                pending = new BlankBossEncounterState(floor.RunId, floor.FloorGeneration);
+            pending.BeginOrContinueEncounter(group, cap);
+            return pending;
+        }
+
+        internal static bool Apply(BlankBossEncounterState floor, ref BlankBossEncounterState pending,
+            BlankBossCapPacket packet, Guid playerId)
+        {
+            int previousId = pending != null && !packet.Active ? floor.CreatePacket(Guid.Empty).EncounterId : 0;
+            if (!floor.ApplyHostSnapshot(packet, playerId)) return false;
+            if (pending == null) return true;
+            // An old inactive baseline can cross the first local input. A new
+            // authoritative end retires its uses even if we missed the begin.
+            if (!packet.Active && packet.EncounterId == previousId) return true;
+            if (packet.Active && pending.RunId == floor.RunId && pending.FloorGeneration == floor.FloorGeneration)
+                floor.RecordPlayerUse(playerId, packet.EncounterId, pending.GetPlayerUsedCount(playerId));
+            pending = null;
+            return true;
+        }
+
+        internal static bool CanReplay(BlankBossEncounterState state, bool present, int requested, Guid playerId)
+        {
+            return present && state != null && state.ActiveEncounterId > 0 && playerId != Guid.Empty
+                && (requested == 0 || requested == state.ActiveEncounterId)
+                && state.GetRemainingForPlayer(playerId) > 0;
+        }
+
+        internal static int? Consume(BlankBossEncounterState state, Guid playerId, bool pending)
+        {
+            if (!state.ConsumeLocalManualBlank(playerId)) return null;
+            return pending ? 0 : state.ActiveEncounterId;
+        }
+
+        internal static bool TakeManual(ref bool armed)
+        {
+            bool manual = armed;
+            armed = false;
+            return manual;
+        }
+    }
+
+#if !ETGM_DIFFICULTY_OFFLINE_TEST
     public partial class EtgMultiplayerPlugin
     {
         private BlankBossEncounterState blankBossCap;
+        private BlankBossEncounterState pendingBlankBossCap;
         private RoomHandler blankBossRoom;
         private string blankBossGroup;
         private bool blankBossPhasePending;
@@ -27,7 +81,7 @@ namespace EtgMultiplayer
 
         private void ResetBlankBossCapForNewRun()
         {
-            blankBossCap = null;
+            blankBossCap = pendingBlankBossCap = null;
             blankBossRoom = null;
             blankBossGroup = null;
             blankBossActor = null;
@@ -65,9 +119,10 @@ namespace EtgMultiplayer
                     gm.InTutorial || dungeon.SetTutorialFlag, punchout, roomCleared);
         }
 
-        private static bool IsLiveBlankBoss(AIActor actor, RoomHandler room, int tileset)
+        private static bool IsLiveBlankBoss(AIActor actor, RoomHandler room, int tileset, bool verifiedFrame = false)
         {
-            if (actor == null || actor.ParentRoom != room || actor.gameObject == null
+            if (actor == null || (actor.ParentRoom != room && !(verifiedFrame && actor.ParentRoom == null))
+                || actor.gameObject == null
                 || !actor.gameObject.activeInHierarchy || actor.IsHarmlessEnemy || (actor.IsGone && !room.IsSealed)
                 || actor.healthHaver == null || actor.healthHaver.IsDead || actor.healthHaver.IsSubboss)
                 return false;
@@ -94,6 +149,22 @@ namespace EtgMultiplayer
             if (actors != null)
                 for (int i = 0; i < actors.Count; i++)
                     if (IsLiveBlankBoss(actors[i], room, tileset)) return actors[i];
+            // Frozen client replicas may be absent from the room list, or have
+            // no ParentRoom. Only a fresh frame with a live, registered boss counts.
+            if (IsClient)
+            {
+                if (Time.unscaledTime - bossReceivedAt <= 3f)
+                    foreach (BossFrame frame in bossFrames.Values)
+                    {
+                        EnemyState state;
+                        if (frame.room == room.area.basePosition && frame.health > 0f
+                            && !IsEnemyTombstoned(frame.id) && !bossChildrenRetirements.ContainsKey(frame.id)
+                            && enemyStates.TryGetValue(frame.id, out state) && state != null && state.floor == myFloor
+                            && !state.clientTerminal && !state.deathObserved
+                            && IsLiveBlankBoss(state.actor, room, tileset, true)) return state.actor;
+                    }
+                return null;
+            }
             // Some formal bosses temporarily leave the room-clear list during attacks.
             if (room.IsSealed)
                 foreach (EnemyState state in hostBossCandidates.Values)
@@ -215,34 +286,54 @@ namespace EtgMultiplayer
                 || packet.FloorGeneration != myFloor || (packet.Active && packet.PerPlayerCap != BlankBossFloorCap()))
                 return false;
             ResetBlankBossCapForNewFloor(myFloor);
-            return blankBossCap.ApplyHostSnapshot(packet, participantId);
+            return BlankBossManualPolicy.Apply(blankBossCap, ref pendingBlankBossCap, packet, participantId);
         }
 
-        private bool LocalBlankBossCapActive(PlayerController player)
+        private bool LocalBlankBossCapActive(PlayerController player, out BlankBossEncounterState state)
         {
-            if (!sessionStarted || replayingBlank || participantId == Guid.Empty || !GameManager.HasInstance
+            state = null;
+            if (!sessionStarted || replayingBlank || participantId == Guid.Empty || runId == Guid.Empty
+                || !GameManager.HasInstance
                 || !IsLivingLocalRoomOccupant(player) || IsShadowPlayer(player)) return false;
             GameManager gm = GameManager.Instance;
             if (gm == null || player != gm.PrimaryPlayer) return false;
             RoomHandler room = player.CurrentRoom;
-            if (room == null || room.area == null || IsBlankBossMinibossRoom(room)
-                || blankBossCap == null || blankBossCap.RunId != runId
-                || blankBossCap.ActiveEncounterId == 0 || blankBossCap.FloorGeneration != (IsClient ? myFloor : hostFloorCounter)
+            if (room == null || room.area == null || IsBlankBossMinibossRoom(room)) return false;
+            // Use the frozen floor count, not the number still connected.
+            int floorCap = IsClient ? BlankBossFloorCap() : 0;
+            if (IsClient)
+            {
+                if (myFloor <= 0 || floorCap == 0) return false;
+                ResetBlankBossCapForNewFloor(myFloor);
+            }
+            state = blankBossCap;
+            if (state == null || state.RunId != runId || state.FloorGeneration != (IsClient ? myFloor : hostFloorCounter)
                 || !BlankBossContextAllowed(gm, IsNetworkRoomAuthoritativelyCleared(room))) return false;
-            if (!IsClient) return hosting && blankBossPresent && room == blankBossRoom;
+            if (!IsClient) return hosting && state.ActiveEncounterId != 0 && blankBossPresent && room == blankBossRoom;
+            if (state.ActiveEncounterId == 0)
+            {
+                AIActor boss = FindBlankBossInRoom(room, (int)gm.Dungeon.tileIndices.tilesetId);
+                if (boss == null) return false;
+                string group = BlankBossCapPolicy.ResolveEncounterGroupKey(boss.EnemyGuid, IsDifficultyKillPillar(boss),
+                    myFloor, NetworkRoomKey(room.area.basePosition));
+                state = BlankBossManualPolicy.Pending(ref pendingBlankBossCap, blankBossCap, group, floorCap);
+                return state != null;
+            }
             // An encounter broadcast does not put a teammate in a different room
             // into combat. Frozen replicas use the host's room and boss channels.
             return HasActiveBossFrameInRoom(room)
                 || (room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS
-                    && (room.IsSealed || IsNetworkRoomSealedOrOccupied(room)));
+                    && (room.IsSealed || IsNetworkRoomSealedOrOccupied(room)))
+                || FindBlankBossInRoom(room, (int)gm.Dungeon.tileIndices.tilesetId) != null;
         }
 
         private string GetBlankBossCapHudText()
         {
             PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            if (!LocalBlankBossCapActive(player)) return string.Empty;
-            return BlankBossEncounterState.FormatHudCapLabel(blankBossCap.GetRemainingForPlayer(participantId),
-                blankBossCap.PerPlayerCap, UiLanguageIsChinese());
+            BlankBossEncounterState state;
+            if (!LocalBlankBossCapActive(player, out state)) return string.Empty;
+            return BlankBossEncounterState.FormatHudCapLabel(state.GetRemainingForPlayer(participantId),
+                state.PerPlayerCap, UiLanguageIsChinese());
         }
 
         // Scope only the player-input call site, never ForceBlank itself. OnUsedPlayerItem
@@ -297,14 +388,15 @@ namespace EtgMultiplayer
         {
             if (!sessionStarted || replayingBlank || participantId == Guid.Empty) return true;
             if (!IsClient) UpdateHostBlankBossCapEncounter();
-            if (!LocalBlankBossCapActive(player)) return true;
+            BlankBossEncounterState state;
+            if (!LocalBlankBossCapActive(player, out state)) return true;
             int remaining;
-            if (!blankBossCap.CanLocalPlayerUseManualBlank(participantId, false, out remaining))
+            if (!state.CanLocalPlayerUseManualBlank(participantId, false, out remaining))
             {
                 ShowLayoutNotice(MenuText("No Boss Blanks left", "本场 Boss 空响次数已用完"), 1.15f);
                 return false;
             }
-            blankBossUse = new BlankBossUse { State = blankBossCap, Encounter = blankBossCap.ActiveEncounterId,
+            blankBossUse = new BlankBossUse { State = state, Encounter = state.ActiveEncounterId,
                 Player = player, Item = item, Armed = item == null };
             return true;
         }
@@ -346,33 +438,52 @@ namespace EtgMultiplayer
             if (use != null && use.Player == user && use.Item == __instance) use.Armed = true;
         }
 
-        // Called by the existing success observer, not by the input check. No
-        // native blank means no spend (e.g. cooldown, unavailable item, zero stock).
-        partial void ConsumeBlankBossCapOnSuccess(PlayerController player, ref int encounterId)
+        // Take the one-shot token before MINOR_BLANKABLES can call ForceBlank
+        // recursively. The input scope owns the ledger until its finally runs.
+        partial void TakeBlankBossUse(PlayerController player, ref bool manual)
         {
             BlankBossUse use = blankBossUse;
-            if (use == null || !use.Armed || use.Player != player || use.State != blankBossCap
-                || use.Encounter != blankBossCap.ActiveEncounterId) return;
-            blankBossUse = null;
-            if (blankBossCap.ConsumeLocalManualBlank(participantId)) encounterId = use.Encounter;
+            if (!replayingBlank && use != null && use.Player == player)
+                manual = BlankBossManualPolicy.TakeManual(ref use.Armed);
         }
 
-        // Only the committed, owner-checked head of the reliable transaction stream
-        // reaches this callback. Never trust the slot or any client-supplied Guid.
-        partial void ResolveBlankBossCapPlayer(PeerHandle source, int encounterId, ref Guid playerId)
+        partial void ConsumeBlankBossCapOnSuccess(PlayerController player, ref int? encounterId)
+        {
+            BlankBossUse use = blankBossUse;
+            if (use == null || use.Player != player || use.Encounter != use.State.ActiveEncounterId
+                || (use.State != blankBossCap && use.State != pendingBlankBossCap)) return;
+            blankBossUse = null;
+            encounterId = BlankBossManualPolicy.Consume(use.State, participantId, use.State == pendingBlankBossCap);
+        }
+
+        // Check only the causal head, immediately before replay. A marked zero
+        // can bind only to this connection's currently occupied, live boss room.
+        partial void ResolveBlankBossCapPlayer(PeerHandle source, int requested, ref Guid playerId, ref int encounterId)
+        {
+            if (IsClient || !hosting || !sessionStarted) return;
+            UpdateHostBlankBossCapEncounter();
+            Peer peer;
+            if (blankBossCap == null || blankBossCap.RunId != runId || blankBossCap.FloorGeneration != hostFloorCounter
+                || !peers.TryGetValue(source, out peer) || peer == null || peer.assignedSlot <= 0
+                || peer.floor != hostFloorCounter || IsCoopDown(peer.assignedSlot)
+                || !BlankBossManualPolicy.CanReplay(blankBossCap, blankBossPresent, requested, peer.participantId)
+                || (peer.remoteOccupiedRoom ?? (peer.hasPos ? peer.netPos.GetAbsoluteRoom() : null)) != blankBossRoom)
+                return;
+            playerId = peer.participantId;
+            encounterId = blankBossCap.ActiveEncounterId;
+        }
+
+        partial void RecordHostBlankBossCapUse(PeerHandle source, Guid playerId, int encounterId, bool pending)
         {
             Peer peer;
-            if (IsClient || !hosting || !sessionStarted || blankBossCap == null
-                || blankBossCap.RunId != runId || blankBossCap.FloorGeneration != hostFloorCounter
-                || encounterId != blankBossCap.ActiveEncounterId || !peers.TryGetValue(source, out peer)) return;
-            playerId = peer.participantId;
-        }
-
-        partial void RecordHostBlankBossCapUse(Guid playerId)
-        {
-            if (hosting && !IsClient && sessionStarted && blankBossCap != null && blankBossCap.RunId == runId
-                && blankBossCap.FloorGeneration == hostFloorCounter)
-                blankBossCap.RecordPlayerUse(playerId, blankBossCap.ActiveEncounterId);
+            if (!hosting || IsClient || !sessionStarted || blankBossCap == null || blankBossCap.RunId != runId
+                || blankBossCap.FloorGeneration != hostFloorCounter || !peers.TryGetValue(source, out peer)
+                || peer == null || peer.participantId != playerId) return;
+            // A client that missed the opening broadcast can now bind its
+            // provisional count to the authoritative id and cumulative usage.
+            if (blankBossCap.RecordPlayerUse(playerId, encounterId) && pending && blankBossCapOpcode != 0)
+                SendWorldPacket(BuildBlankBossCapPacket(playerId), source);
         }
     }
+#endif
 }

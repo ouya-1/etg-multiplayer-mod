@@ -97,6 +97,95 @@ internal static class SharedKeysTests
         Check(l.SharedKeyCount == 0 && l.TotalReserved == 0 && l.TryCreditPickup(1, 1), "new run");
     }
 
+    private static void ShopAndBottleReceipts()
+    {
+        SharedKeyLedger ledger = new SharedKeyLedger();
+        ledger.ResetForNewRun(A, 0);
+        Check(ledger.TryCreditShopPurchase(A, 19, 2, 0, 1), "granted ordinary key");
+        Check(!ledger.TryCreditShopPurchase(A, 19, 2, 0, 1), "duplicate grant at same shelf");
+        Check(ledger.TryCreditShopPurchase(B, 19, 2, 0, 1), "other participant's same index");
+        Check(ledger.TryCreditShopPurchase(A, 19, 2, 1, 1), "restocked shelf");
+        SharedKeyPacket drink = new SharedKeyPacket {
+            MessageCode = SharedKeyWire.Request, RunId = A, FloorGeneration = 1,
+            Phase = SharedKeyPhase.Credit, PlayerId = B, TxId = 91, TargetId = (1L << 32) | 12L,
+            Reason = SharedKeyReason.Direct, Category = SharedKeyCategory.Direct, Flags = 1, Amount = 1
+        };
+        SharedKeyPacket decoded;
+        Check(SharedKeyWire.TryDecode(SharedKeyWire.Encode(drink), out decoded) && decoded.Equals(drink),
+            "bottle receipt wire roundtrip");
+        Check(ledger.TryCreditDirect(decoded.PlayerId, decoded.TxId, 1, decoded.Reason)
+            && !ledger.TryCreditDirect(decoded.PlayerId, decoded.TxId, 1, decoded.Reason)
+            && ledger.SharedKeyCount == 4 && ledger.Version == 4, "one key per drink");
+        SharedKeyLedger restored = new SharedKeyLedger();
+        restored.ImportCheckpoint(ledger.ExportCheckpoint());
+        Check(!restored.TryCreditDirect(B, 91, 1, SharedKeyReason.Direct)
+            && !restored.TryCreditShopPurchase(A, 19, 2, 0, 1), "receipt replay after restore");
+    }
+
+#if ETGM_SHARED_KEY_SETTLEMENT_TEST
+    // Include src/EtgMultiplayerSharedKeys.cs too for the Unity-free runtime decisions.
+    private static void Settlement()
+    {
+        Check(SharedKeySettlement.CurrentFloor(3, 3, 3, 3), "peer loaded floor");
+        Check(!SharedKeySettlement.CurrentFloor(0, 3, 3, 3), "unloaded peer");
+        Check(!SharedKeySettlement.CurrentFloor(2, 3, 3, 3), "stale peer");
+        Check(!SharedKeySettlement.CurrentFloor(3, 3, 2, 3), "stale packet");
+        Check(!SharedKeySettlement.CurrentFloor(3, 3, 3, 2), "stale ledger");
+        Check(SharedKeySettlement.UseAuthority(false, true, true), "ordinary lock or shrine despite legacy flag");
+        Check(!SharedKeySettlement.UseAuthority(false, true, false), "unrelated legacy target remains off");
+        Check(!SharedKeySettlement.UseAuthority(false, false, true), "single player unchanged");
+        Check(SharedKeySettlement.UseAuthority(true, false, false), "legacy enabled unchanged");
+        Check(SharedKeySettlement.ValidShopAmounts(false, 0, 1), "ordinary credit exactly one");
+        Check(!SharedKeySettlement.ValidShopAmounts(false, 0, 2)
+            && !SharedKeySettlement.ValidShopAmounts(false, 1, 1), "wrong amount or mixed payment");
+        for (int cost = 0; cost <= 4; cost++)
+            Check(SharedKeySettlement.ValidShopAmounts(true, cost, 0) == (cost >= 1 && cost <= 3), "Flynt price " + cost);
+        Check(SharedKeySettlement.SettleShop(true, true, true, false), "paid grant");
+        Check(SharedKeySettlement.SettleShop(true, true, false, false), "free, stolen or ForceSteal grant");
+        Check(!SharedKeySettlement.SettleShop(true, false, false, false), "failed theft or ForceOutOfStock");
+        Check(!SharedKeySettlement.SettleShop(true, false, true, false), "payment is not a grant");
+        Check(!SharedKeySettlement.SettleShop(true, true, false, true), "failed interaction");
+        Check(!SharedKeySettlement.SettleShop(false, true, false, false), "no Flynt debit on theft");
+        Check(SharedKeySettlement.SettleShop(false, false, true, false), "paid Flynt");
+        Check(!SharedKeySettlement.SettleShop(false, false, true, true), "Flynt exception releases reservation");
+
+        SharedKeyLedger ledger = new SharedKeyLedger();
+        ledger.ResetForNewRun(A, 0);
+        SharedKeyBottleBook book = new SharedKeyBottleBook();
+        SharedKeyPacket store = new SharedKeyPacket {
+            MessageCode = SharedKeyWire.Request, Phase = SharedKeyPhase.Credit, RunId = A,
+            FloorGeneration = 1, PlayerId = B, TxId = 123, TargetId = SharedKeyBottleBook.Source(1, 4),
+            Amount = 1, Category = SharedKeyCategory.Direct, Reason = SharedKeyReason.Direct
+        };
+        int retirements = 0;
+        Predicate<int> retire = delegate(int id) { retirements++; return id == 4; };
+        bool credited;
+        Check(!book.Apply(store, ledger, id => false, out credited) && !credited, "no verified source");
+        Check(book.Apply(store, ledger, retire, out credited) && !credited
+            && ledger.SharedKeyCount == 0, "fill retires but does not credit");
+        Check(book.Apply(store, ledger, retire, out credited) && !credited && retirements == 1, "fill retry");
+        SharedKeyPacket drink = store;
+        drink.Flags = SharedKeyBottleBook.Drink;
+        drink.Amount = 2;
+        Check(!book.Apply(drink, ledger, retire, out credited), "drink amount bound");
+        drink.Amount = 1;
+        drink.PlayerId = A;
+        Check(!book.Apply(drink, ledger, retire, out credited), "bound holder");
+        drink.PlayerId = B;
+        drink.TxId++;
+        Check(!book.Apply(drink, ledger, retire, out credited), "bound receipt");
+        drink.TxId--;
+        ledger.AdvanceFloor(2);
+        Check(!book.Apply(drink, ledger, retire, out credited), "reject stale packet");
+        drink.FloorGeneration = 2;
+        Check(book.Apply(drink, ledger, retire, out credited) && credited, "carry to next floor and drink");
+        Check(book.Apply(drink, ledger, retire, out credited) && !credited && retirements == 1
+            && ledger.SharedKeyCount == 1, "retry ACK without new credit");
+        book.Clear();
+        Check(!book.Apply(drink, ledger, retire, out credited) && retirements == 1, "expired source cannot be reused");
+    }
+#endif
+
     private static void Spend()
     {
         SharedKeyLedger l = new SharedKeyLedger();
@@ -282,6 +371,10 @@ internal static class SharedKeysTests
     {
         Policy();
         Credits();
+        ShopAndBottleReceipts();
+#if ETGM_SHARED_KEY_SETTLEMENT_TEST
+        Settlement();
+#endif
         Spend();
         Race(true);
         Race(false);

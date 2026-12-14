@@ -1,3 +1,4 @@
+#if !ETGM_DIFFICULTY_OFFLINE_TEST
 // EtG Multiplayer Mod v0.7.0
 // Transport: UDP direct connect, host-authoritative C/S model.
 //   - Only the HOST needs a reachable IP (public IP / port forward / DMZ).
@@ -4518,9 +4519,7 @@ namespace EtgMultiplayer
             if (baseSeed <= 0) baseSeed &= 0x7FFFFFFF;
 
             hostSeed = baseSeed;
-            uint nextEpoch = unchecked((uint)Environment.TickCount);
-            sessionEpoch = nextEpoch == sessionEpoch ? nextEpoch + 1 : nextEpoch;
-            if (sessionEpoch == 0) sessionEpoch = 1;
+            sessionEpoch = NextSessionEpoch(sessionEpoch, unchecked((uint)Environment.TickCount));
             // R2: a new run is a new branch.  The wire session is ensured (a
             // host that opened its lobby before the run keeps the session it is
             // already advertising, so live peers are not invalidated mid-flight;
@@ -11768,4 +11767,20 @@ namespace EtgMultiplayer
         }
     }
 
+}
+#endif
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        // A restored epoch may be ahead of this boot's tick counter. Use the
+        // receiver's serial-number ordering; zero is never a session.
+        internal static uint NextSessionEpoch(uint sessionEpoch, uint candidate)
+        {
+            if (sessionEpoch != 0 && unchecked((int)(candidate - sessionEpoch)) <= 0)
+                candidate = unchecked(sessionEpoch + 1u);
+            return candidate == 0 ? 1u : candidate;
+        }
+    }
 }

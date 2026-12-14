@@ -78,7 +78,20 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         // 开关（默认开；由 `Config.Bind("Gameplay","ShrineAuthorityV2",true,…)` 控制）。
-        public static bool ShrineAuthorityEnabled = true;
+        private static bool configuredShrineAuthority = true;
+        // CaptureShrineLease snapshots this value as well as ShrineAuthorityOn().
+        // Keep both gates open for shared keys, without rewriting the saved preference.
+        public static bool ShrineAuthorityEnabled
+        {
+            get { return configuredShrineAuthority || (Instance != null && Instance.SharedKeysActive); }
+            set { configuredShrineAuthority = value; }
+        }
+
+        private bool UseShrineAuthority(Component shrine)
+        {
+            return sessionStarted && SharedKeySettlement.UseAuthority(configuredShrineAuthority,
+                SharedKeysActive, !configuredShrineAuthority && DescribeSharedShrine(shrine) != null);
+        }
 
         private const byte MsgShrineUse = ShrineRules.MsgUse;
         private const byte MsgShrineState = ShrineRules.MsgState;
@@ -480,6 +493,7 @@ namespace EtgMultiplayer
             if (plugin == null || shrine == null) return true;
             try
             {
+                if (!plugin.UseShrineAuthority(shrine)) return true;
                 if (!plugin.GateShrineTransaction(shrine, player, false, out state)) return false;
                 ShrineNativeInvocation local = state as ShrineNativeInvocation;
                 if (local != null && local.transaction != null && plugin.SharedKeysActive)
@@ -528,7 +542,7 @@ namespace EtgMultiplayer
         public static void ShrineConversationPostfix(Component __instance, ref IEnumerator __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.ShrineAuthorityOn() && __result != null)
+            if (plugin != null && __result != null && plugin.UseShrineAuthority(__instance))
                 __result = new ShrineConversationIterator(plugin, __instance, __result);
         }
 
@@ -537,7 +551,7 @@ namespace EtgMultiplayer
         {
             __state = null;
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || __instance == null || !__instance.IsBlankShrine) return true;
+            if (plugin == null || __instance == null || !__instance.IsBlankShrine || !configuredShrineAuthority) return true;
             try
             {
                 return plugin.GateShrineTransaction(__instance,
@@ -934,6 +948,7 @@ namespace EtgMultiplayer
                 shrineLedger.Decide(failed);
             }
             Component shrine = exists ? transaction.shrine : kind == ShrineUseKind.Consumption ? FindShrine(fields.shrineId) : null;
+            if (!exists && kind == ShrineUseKind.Consumption && !UseShrineAuthority(shrine)) return;
             ShrineKind shrineKind = shrine != null ? ShrineRules.Classify(ShrineMarkersOf(shrine)) : ShrineKind.Unknown;
             ShrineRule rule = ShrineRules.RuleOf(shrineKind);
             bool hostRoll = (fields.flags & ShrineRules.UseFlagHostRollRequested) != 0;
@@ -1040,7 +1055,7 @@ namespace EtgMultiplayer
             ShrineLease lease;
             ShrineStateFields fields;
             if (!TryShrineHostLease(out lease) || !ShrineRules.ReadState(data, ProtocolRevision, out fields)) return;
-            if (fields.donationRevision > shrineLedger.beholsterDonationRevision)
+            if (configuredShrineAuthority && fields.donationRevision > shrineLedger.beholsterDonationRevision)
             {
                 shrineLedger.beholsterDonationMask = fields.donationMask;
                 shrineLedger.beholsterDonationRevision = fields.donationRevision;
@@ -1337,6 +1352,7 @@ namespace EtgMultiplayer
 
         private void InitializeBeholsterRecipe()
         {
+            if (!configuredShrineAuthority) return;
             ApplyRestoredShrineMeta();
             if (IsClient || shrineLedger.beholsterDonationRevision != 0 || !GameStatsManager.HasInstance) return;
             for (byte slot = 1; slot <= ShrineRules.DonationSlotCount; slot++)
@@ -1349,7 +1365,7 @@ namespace EtgMultiplayer
         public static bool BeholsterRecipeReadyPrefix(ref bool __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.ShrineAuthorityOn()) return true;
+            if (plugin == null || !configuredShrineAuthority || !plugin.ShrineAuthorityOn()) return true;
             plugin.InitializeBeholsterRecipe();
             if (plugin.shrineLedger.beholsterDonationRevision != 0) return true;
             __result = false;
@@ -1359,7 +1375,7 @@ namespace EtgMultiplayer
         public static bool BeholsterReadFlag(GameStatsManager stats, GungeonFlags flag, BeholsterShrineController shrine)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.ShrineAuthorityOn()) return stats.GetFlag(flag);
+            if (plugin == null || !configuredShrineAuthority || !plugin.ShrineAuthorityOn()) return stats.GetFlag(flag);
             plugin.InitializeBeholsterRecipe();
             byte mask;
             if (!plugin.beholsterCompletionMasks.TryGetValue(shrine, out mask))
@@ -1374,7 +1390,7 @@ namespace EtgMultiplayer
         public static void BeholsterCompletionPostfix(BeholsterShrineController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.ShrineAuthorityOn())
+            if (plugin != null && configuredShrineAuthority && plugin.ShrineAuthorityOn())
             {
                 plugin.beholsterCompletionMasks[__instance] = ShrineMeta.DonationMaskAll;
                 InvokeNoArg(__instance, typeof(BeholsterShrineController), "UpdateSpriteVisibility");
@@ -1553,7 +1569,7 @@ namespace EtgMultiplayer
                 if (!IsClient && hosting)
                 {
                     PruneStaleShrineReservations(now);
-                    if (shrineLedger.beholsterDonationRevision != 0 && now >= beholsterRecipeSendAt)
+                    if (configuredShrineAuthority && shrineLedger.beholsterDonationRevision != 0 && now >= beholsterRecipeSendAt)
                     {
                         beholsterRecipeSendAt = now + ShrineStateRepeatSeconds;
                         byte[] recipe = ShrineRules.BuildState(ProtocolRevision, 0, 0, ShrineVerdict.Recipe, 0, 0, 0,

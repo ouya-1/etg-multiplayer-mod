@@ -3,6 +3,54 @@ using System;
 
 namespace EtgMultiplayer
 {
+    // Compile the production BlankBossCap, Blanks and Mod files alongside
+    // BlankBossCapCore, DifficultyRules and DifficultyBoss + its catalog.
+    // Stand in only for the engine and transport around the real hook pair.
+    public partial class EtgMultiplayerPlugin
+    {
+        public struct Vector2 { }
+        public sealed class PlayerController
+        {
+            public bool IsGhost { get; set; }
+            public bool IsDead { get; set; }
+            public PlayerController healthHaver { get { return this; } }
+            public Vector2 CenterPosition { get { return new Vector2(); } }
+        }
+
+        internal static EtgMultiplayerPlugin Instance;
+        private bool sessionStarted = true, replayingBlank = false, localDowned = false;
+        internal bool Armed;
+        internal int Emits;
+        internal byte[] Last;
+        internal BlankBossEncounterState State;
+        internal Guid Player;
+
+        private static bool IsShadowPlayer(PlayerController player) { return false; }
+        private static float ArgFloat(object[] args, int i, float fallback) { return fallback; }
+        private static bool ArgBool(object[] args, int i, bool fallback)
+        {
+            return args != null && i < args.Length && args[i] is bool ? (bool)args[i] : fallback;
+        }
+
+        private void TakeBlankBossUse(PlayerController player, ref bool manual)
+        {
+            manual = BlankBossManualPolicy.TakeManual(ref Armed);
+        }
+
+        private void ConsumeBlankBossCapOnSuccess(PlayerController player, ref int? id)
+        {
+            id = BlankBossManualPolicy.Consume(State, Player, true);
+        }
+
+        private void EmitLocalBlank(Vector2 center, float radius, float time, bool silent,
+            bool walls, bool objects, string source, int? id)
+        {
+            Emits++;
+            Last = new byte[52];
+            WriteBlankBossMarker(Last, silent, id);
+        }
+    }
+
     internal static class BlankBossCapTests
     {
         private static readonly Guid Run = new Guid("00112233-4455-6677-8899-aabbccddeeff");
@@ -26,6 +74,10 @@ namespace EtgMultiplayer
                 ManualAndPassiveUses();
                 Reconnect();
                 WireContract();
+                EarlyManualUse();
+                HostManualGate();
+                ForceBlankScope();
+                EpochOrder();
             }
             catch (Exception ex)
             {
@@ -34,7 +86,7 @@ namespace EtgMultiplayer
                 if (ex.InnerException != null) Console.Error.WriteLine(ex.InnerException.Message);
                 return 1;
             }
-            Console.WriteLine("BlankBossCapTests: PASS ({0} checks, 6 suites)", checks);
+            Console.WriteLine("BlankBossCapTests: PASS ({0} checks, 10 suites)", checks);
             return 0;
         }
 
@@ -220,6 +272,152 @@ namespace EtgMultiplayer
             Check(client.ApplyHostSnapshot(RoundTrip(host.CreatePacket(Guid.Empty)), A)
                 && client.GetRemainingForPlayer(A) == 1, "new fight");
             Check(!client.ApplyHostSnapshot(end, A) && client.ActiveEncounterId == id + 1, "late old end");
+        }
+
+        private static void EarlyManualUse()
+        {
+            foreach (RunDifficultyRules rules in new RunDifficultyRules[] {
+                RunDifficultyRules.CreateHard(), RunDifficultyRules.CreateHell() })
+            {
+                for (int players = 2; players <= 4; players++)
+                {
+                    int cap = BlankBossCapPolicy.GetPerPlayerBossBlankCap(rules, players);
+                    BlankBossEncounterState host = new BlankBossEncounterState(Run, 3);
+                    BlankBossEncounterState client = new BlankBossEncounterState(Run, 3);
+                    BlankBossEncounterState pending = null;
+                    BlankBossCapPacket baseline = host.CreatePacket(A);
+                    Check(BlankBossManualPolicy.Pending(ref pending, client, null, cap) == null
+                        && BlankBossManualPolicy.Pending(ref pending, client, "twins", 0) == null,
+                        "no inferred fight without a formal group and frozen cap");
+                    BlankBossEncounterState early = BlankBossManualPolicy.Pending(ref pending, client, "twins", cap);
+                    Check(early.PerPlayerCap == (players == 2 ? 2 : 1) && client.ActiveEncounterId == 0,
+                        "pending does not guess a host id");
+                    Check(BlankBossManualPolicy.Consume(early, A, true) == 0
+                        && early.GetRemainingForPlayer(A) == cap - 1, "first success before BBC1");
+                    int left;
+                    Check(early.CanLocalPlayerUseManualBlank(A, false, out left) == (cap > 1)
+                        && left == cap - 1, "early limit is immediate");
+                    Check(BlankBossManualPolicy.Apply(client, ref pending, baseline, A) && pending == early,
+                        "delayed inactive baseline cannot refund");
+                    host.BeginOrContinueEncounter("missed", cap);
+                    host.EndEncounter();
+                    int active = host.BeginOrContinueEncounter("twins", cap);
+                    Check(!BlankBossManualPolicy.Apply(client, ref pending, host.CreatePacket(B), A)
+                        && pending == early, "unrelated snapshot cannot consume pending state");
+                    Check(BlankBossManualPolicy.Apply(client, ref pending, host.CreatePacket(Guid.Empty), A)
+                        && pending == null && client.ActiveEncounterId == active && client.GetPlayerUsedCount(A) == 1,
+                        "authoritative id replaces pending without refund");
+                    host.RecordPlayerUse(A, active);
+                    Check(BlankBossManualPolicy.Apply(client, ref pending, host.CreatePacket(A), A)
+                        && client.GetPlayerUsedCount(A) == 1, "matching snapshot never double charges");
+                    if (cap == 2) Check(BlankBossManualPolicy.Consume(client, A, false) == active, "known id");
+                    Check(!BlankBossManualPolicy.Consume(client, A, false).HasValue, "ceiling after sync");
+                    host.EndEncounter();
+                    Check(BlankBossManualPolicy.Apply(client, ref pending, host.CreatePacket(Guid.Empty), A)
+                        && client.ActiveEncounterId == 0 && client.CanLocalPlayerUseManualBlank(A, false, out left),
+                        "ordinary room unrestricted after end");
+                }
+            }
+
+            BlankBossEncounterState floor = new BlankBossEncounterState(Run, 4);
+            BlankBossEncounterState waiting = null;
+            BlankBossEncounterState remote = new BlankBossEncounterState(Run, 4);
+            BlankBossManualPolicy.Pending(ref waiting, floor, "rat", 2);
+            Check(BlankBossManualPolicy.Consume(waiting, A, true) == 0
+                && BlankBossManualPolicy.Pending(ref waiting, floor, "rat", 2).GetRemainingForPlayer(A) == 1
+                && BlankBossManualPolicy.Consume(waiting, A, true) == 0, "two early successes across phases");
+            int current = remote.BeginOrContinueEncounter("rat", 2);
+            remote.RecordPlayerUse(A, current);
+            Check(BlankBossManualPolicy.Apply(floor, ref waiting, remote.CreatePacket(A), A)
+                && floor.GetPlayerUsedCount(A) == 2, "late lower count cannot refund a second early use");
+            remote.EndEncounter();
+            BlankBossManualPolicy.Apply(floor, ref waiting, remote.CreatePacket(Guid.Empty), A);
+            BlankBossManualPolicy.Pending(ref waiting, floor, "next", 2);
+            BlankBossManualPolicy.Consume(waiting, A, true);
+            current = remote.BeginOrContinueEncounter("next", 2);
+            remote.RecordPlayerUse(A, current, 2);
+            Check(BlankBossManualPolicy.Apply(floor, ref waiting, remote.CreatePacket(A), A)
+                && floor.GetPlayerUsedCount(A) == 2, "higher authoritative count wins");
+            remote.EndEncounter();
+            BlankBossManualPolicy.Apply(floor, ref waiting, remote.CreatePacket(Guid.Empty), A);
+            BlankBossManualPolicy.Pending(ref waiting, floor, "third", 2);
+            BlankBossManualPolicy.Consume(waiting, A, true);
+            Check(BlankBossManualPolicy.Pending(ref waiting, floor, "fourth", 2).GetPlayerUsedCount(A) == 0,
+                "different local group starts fresh");
+            BlankBossManualPolicy.Consume(waiting, A, true);
+            remote.BeginOrContinueEncounter("fourth", 2);
+            remote.EndEncounter();
+            Check(BlankBossManualPolicy.Apply(floor, ref waiting, remote.CreatePacket(Guid.Empty), A)
+                && waiting == null && floor.ActiveEncounterId == 0, "end without begin clears pending uses");
+        }
+
+        private static void HostManualGate()
+        {
+            BlankBossEncounterState host = new BlankBossEncounterState(Run, 2);
+            Check(!BlankBossManualPolicy.CanReplay(host, true, 0, A), "pending requires an active encounter");
+            int id = host.BeginOrContinueEncounter("lich", 1);
+            Check(!BlankBossManualPolicy.CanReplay(host, false, id, A)
+                && !BlankBossManualPolicy.CanReplay(host, true, id + 1, A)
+                && !BlankBossManualPolicy.CanReplay(host, true, 0, Guid.Empty), "phase gap, stale id, absent identity");
+            Check(BlankBossManualPolicy.CanReplay(host, true, 0, A)
+                && host.GetPlayerUsedCount(A) == 0, "preflight is not a charge");
+            Check(host.RecordPlayerUse(A, id) && !BlankBossManualPolicy.CanReplay(host, true, 0, A)
+                && !BlankBossManualPolicy.CanReplay(host, true, id, A)
+                && BlankBossManualPolicy.CanReplay(host, true, id, B), "host enforces per-connection quota");
+            host.EndEncounter();
+            host.BeginOrContinueEncounter("next", 1);
+            Check(!host.RecordPlayerUse(A, id) && host.GetRemainingForPlayer(A) == 1, "commit pinned to original fight");
+            byte[] data = new byte[52];
+            data[6] = 0x26;
+            EtgMultiplayerPlugin.WriteBlankBossMarker(data, false, null);
+            Check(!EtgMultiplayerPlugin.ReadBlankBossMarker(data).HasValue && data[6] == 0x26, "passive unmarked");
+            EtgMultiplayerPlugin.WriteBlankBossMarker(data, false, 0x123456);
+            Check(data[6] == 0x36 && data[33] == 0x56 && data[34] == 0x34 && data[35] == 0x12
+                && EtgMultiplayerPlugin.ReadBlankBossMarker(data) == 0x123456, "known encounter marker round-trip");
+        }
+
+        private static void ForceBlankScope()
+        {
+            EtgMultiplayerPlugin plugin = EtgMultiplayerPlugin.Instance = new EtgMultiplayerPlugin();
+            EtgMultiplayerPlugin.PlayerController player = new EtgMultiplayerPlugin.PlayerController();
+            plugin.Player = A;
+            plugin.State = new BlankBossEncounterState(Run, 1);
+            plugin.State.BeginOrContinueEncounter("twins", 1);
+            bool outer, inner;
+            plugin.Armed = true;
+            EtgMultiplayerPlugin.BlankExecutedPrefix(player, out outer);
+            EtgMultiplayerPlugin.BlankExecutedPostfix(player, null, false, outer);
+            Check(outer && !plugin.Armed && plugin.Emits == 0 && plugin.State.GetPlayerUsedCount(A) == 0,
+                "skipped original neither emits nor spends");
+            plugin.Armed = true;
+            EtgMultiplayerPlugin.BlankExecutedPrefix(player, out outer);
+            EtgMultiplayerPlugin.BlankExecutedPrefix(player, out inner);
+            Check(outer && !inner, "nested MINOR_BLANKABLES cannot steal manual status");
+            EtgMultiplayerPlugin.BlankExecutedPostfix(player, null, true, inner);
+            Check(plugin.Emits == 1 && !EtgMultiplayerPlugin.ReadBlankBossMarker(plugin.Last).HasValue
+                && plugin.State.GetPlayerUsedCount(A) == 0, "nested passive still replicated");
+            EtgMultiplayerPlugin.BlankExecutedPostfix(player, null, true, outer);
+            Check(plugin.Emits == 2 && EtgMultiplayerPlugin.ReadBlankBossMarker(plugin.Last) == 0
+                && plugin.State.GetPlayerUsedCount(A) == 1, "outer first manual replicated and charged once");
+            EtgMultiplayerPlugin.BlankExecutedPostfix(player, new object[] { null, null, true }, true, false);
+            Check(plugin.Emits == 3 && !EtgMultiplayerPlugin.ReadBlankBossMarker(plugin.Last).HasValue
+                && plugin.State.GetPlayerUsedCount(A) == 1, "silent passive remains unrestricted");
+            EtgMultiplayerPlugin.BlankExecutedPostfix(player, null, false, false);
+            Check(plugin.Emits == 3, "skipped passive never broadcasts");
+            EtgMultiplayerPlugin.Instance = null;
+        }
+
+        private static void EpochOrder()
+        {
+            Check(EtgMultiplayerPlugin.NextSessionEpoch(0u, 0u) == 1u
+                && EtgMultiplayerPlugin.NextSessionEpoch(0u, uint.MaxValue) == uint.MaxValue, "fresh epoch");
+            Check(EtgMultiplayerPlugin.NextSessionEpoch(500u, 100u) == 501u
+                && EtgMultiplayerPlugin.NextSessionEpoch(500u, 500u) == 501u, "restored epoch cannot regress or repeat");
+            Check(EtgMultiplayerPlugin.NextSessionEpoch(500u, 900u) == 900u
+                && EtgMultiplayerPlugin.NextSessionEpoch(0xfffffff0u, 7u) == 7u, "forward including wrap");
+            Check(EtgMultiplayerPlugin.NextSessionEpoch(uint.MaxValue, uint.MaxValue) == 1u
+                && EtgMultiplayerPlugin.NextSessionEpoch(uint.MaxValue, 0u) == 1u, "skip zero on wrap");
+            Check(EtgMultiplayerPlugin.NextSessionEpoch(1u, 0x80000001u) == 2u, "half-range is not forward");
         }
 
         private static void Reject(byte[] data, int offset, byte value)

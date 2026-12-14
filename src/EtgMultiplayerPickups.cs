@@ -946,6 +946,33 @@ namespace EtgMultiplayer
             SendWorldPacket(packet, manualPeer);
         }
 
+        // Bottle suction has a five-unit reach. Require the live, host-owned
+        // pickup plus a fresh holder snapshot before consuming the ground key.
+        private bool RetireSharedBottleKey(Peer connection, int id)
+        {
+            int slot = connection.assignedSlot;
+            NetPickup entry;
+            PlayerVitals vitals;
+            Vector2 position;
+            if (!netPickupsById.TryGetValue(id, out entry) || entry.claimed || entry.pedestalVariant != 0
+                || entry.pickup == null || entry.pickup.IsBeingSold || !IsOrdinarySharedKey(entry.pickup)
+                || (entry.owner != Guid.Empty && entry.owner != connection.participantId)
+                || !TryCoopPosition(slot, out position)
+                || !((position - (Vector2)entry.pickup.transform.position).sqrMagnitude < 25f)
+                || !PickupObjectDatabase.HasInstance || !playerVitals.TryGetValue(slot, out vitals)
+                || (vitals.flags & 1) != 0 || Time.unscaledTime - vitals.lastPacket > 3f
+                || string.IsNullOrEmpty(vitals.equipText)) return false;
+            foreach (string part in vitals.equipText.Split(','))
+            {
+                int itemId;
+                if (!int.TryParse(part, out itemId) || itemId <= 0
+                    || !(PickupObjectDatabase.GetById(itemId) is EmptyBottleItem)) continue;
+                CommitHostPickup(entry, byte.MaxValue);
+                return entry.claimed;
+            }
+            return false;
+        }
+
         private bool ClaimIsInReach(int slot, NetPickup entry)
         {
             if (entry.pedestalVariant != 0) return PedestalClaimInReach(slot, entry);

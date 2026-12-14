@@ -136,8 +136,14 @@ namespace EtgMultiplayer
         private readonly Dictionary<string, float> doorLockLogLast = new Dictionary<string, float>();
         private long doorLockLogSuppressed;
 
-        // 功能开关（默认开；关掉时两个前置钩子一律放行 = 裁定前的"各付各的"行为）。
+        // 旧开关仍控制鼠锁和撬锁同步；共享池激活时，普通钥匙的扣费和状态回放不可关闭。
         private static bool doorLockSyncEnabled = true;
+
+        private bool SyncDoorMode(byte lockMode)
+        {
+            return SharedKeySettlement.UseAuthority(doorLockSyncEnabled, SharedKeysActive,
+                lockMode == DoorLockWire.LockModeNormal);
+        }
 
         private int LocalDoorSlot { get { return IsClient ? mySlot : 0; } }
 
@@ -319,7 +325,7 @@ namespace EtgMultiplayer
         // 前缀共用的门禁：只有"会话中 + 客户端 + 非回放 + 本端玩家 + 手上有钥匙"才拦。
         private static bool DoorLockInterceptAllowed(EtgMultiplayerPlugin plugin, PlayerController interactor)
         {
-            return plugin != null && plugin.SharedKeysActive && !plugin.applyingDoorState && doorLockSyncEnabled
+            return plugin != null && plugin.SharedKeysActive && !plugin.applyingDoorState
                 && GameManager.HasInstance && interactor == GameManager.Instance.PrimaryPlayer
                 && interactor.carriedConsumables != null;
         }
@@ -585,7 +591,8 @@ namespace EtgMultiplayer
             if (!DoorLockWire.ReadRequest(packet, out txn, out slotClaim, out doorClass, out id, out x, out y,
                 out lockMode)) return;
             byte want = packet[DoorLockWire.WantOffset];
-            if (want > DoorLockWire.WantBusted) return;
+            if (want > DoorLockWire.WantBusted || !SyncDoorMode(lockMode)
+                || (!doorLockSyncEnabled && want != DoorLockWire.WantKey)) return;
             doorLockRequests++;
             Vector2 position = new Vector2(x, y);
             // 与 0x7D 共用一本每连接台账：重发的请求只被回答一次，绝不重复解锁。
@@ -820,13 +827,13 @@ namespace EtgMultiplayer
 
         private void HandleDoorLockState(byte[] packet)
         {
-            if (!IsClient || !sessionStarted || !doorLockSyncEnabled) return;
+            if (!IsClient || !sessionStarted) return;
             byte doorClass, state, unlockedBy, lockMode, revision, flags;
             int id;
             uint txn;
             float x, y;
             if (!DoorLockWire.ReadState(packet, out doorClass, out state, out id, out txn, out x, out y,
-                out unlockedBy, out lockMode, out revision, out flags)) return;
+                out unlockedBy, out lockMode, out revision, out flags) || !SyncDoorMode(lockMode)) return;
             // 鼠锁 LOCKED：txn == 0 为周期性快照，维持 #1495 忽略策略；txn != 0 且匹配本机在途
             // WantUnlocked 请求时为主机明确拒绝，回锁并按退款标记退回钥匙，不污染 revision。
             if (state == DoorLockWire.StateLocked
@@ -1303,7 +1310,7 @@ namespace EtgMultiplayer
 
         private void ReplayDoorLockSnapshotsTo(PeerHandle target)
         {
-            if (IsClient || !sessionStarted || !doorLockSyncEnabled) return;
+            if (IsClient || !sessionStarted || !SyncDoorMode(DoorLockWire.LockModeNormal)) return;
             if (!DoorLockSceneReady()) return;
             doorReplayTargets.Clear();
             CollectDoorSnapshotTargetsInto(doorReplayTargets);
@@ -1313,7 +1320,7 @@ namespace EtgMultiplayer
                 if (!IsDoorObjectLive(item)) continue;
                 byte doorClass, lockMode;
                 Vector2 position;
-                if (!DescribeDoor(item, out doorClass, out lockMode, out position)) continue;
+                if (!DescribeDoor(item, out doorClass, out lockMode, out position) || !SyncDoorMode(lockMode)) continue;
                 int id = DoorIdFor(doorClass, lockMode, position);
                 if (id <= 0) continue;
                 byte state = DoorIsBusted(item) ? DoorLockWire.StateBusted
@@ -1338,7 +1345,7 @@ namespace EtgMultiplayer
         {
             byte doorClass, lockMode;
             Vector2 position;
-            if (!DescribeDoor(target, out doorClass, out lockMode, out position)) return;
+            if (!DescribeDoor(target, out doorClass, out lockMode, out position) || !SyncDoorMode(lockMode)) return;
             int id = DoorIdFor(doorClass, lockMode, position);
             if (id <= 0) return;
             byte state = DoorIsBusted(target) ? DoorLockWire.StateBusted
@@ -1577,7 +1584,7 @@ namespace EtgMultiplayer
         private void TickDoorLock(float dt)
         {
             TickSharedKeys();
-            if (!sessionStarted || !doorLockSyncEnabled) return;
+            if (!sessionStarted || !SyncDoorMode(DoorLockWire.LockModeNormal)) return;
             bool sceneReady = DoorLockSceneReady();
             if (IsClient)
             {
