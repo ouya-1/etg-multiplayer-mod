@@ -209,8 +209,8 @@ namespace EtgMultiplayer {
         static Mod Instance;
         bool IsClient,sessionStarted=true,ClientRecoveryBlocked,hosting=true;
         int myFloor=1,hostFloorCounter=1,manualPeer,applyingEffectAttributionSlot;
-        byte mySlot=3; uint currentEnvelopeBinding=11;
-        class Peer {public uint originBinding; public int floor=1,assignedSlot=1,handle;}
+        byte mySlot=3; uint currentEnvelopeBinding=11,sessionEpoch=1; System.Guid wireSessionId=System.Guid.Empty;
+        class Peer {public uint originBinding; public int floor=1,loadedFloor=1,assignedSlot=1,handle;}
         readonly Peer[] peers={new Peer(),new Peer{originBinding=11},new Peer{originBinding=12},new Peer()};
         Peer PlayerShotPeer(int slot){return peers[slot];}
         static ulong PlayerShotKey(int slot,uint id){return ((ulong)slot<<32)|id;}
@@ -312,9 +312,9 @@ namespace EtgMultiplayer {
             currentEnvelopeBinding=peers[1].originBinding=42;
             Check(Receive(Hole(10,uint.MaxValue)) && Receive(Hole(10,0)),"binding / sequence wrap");
             currentEnvelopeBinding=11; Check(!Receive(Hole(10,1)),"stale binding");
-            currentEnvelopeBinding=42; peers[1].floor=2; TickBlackHolePresentation();
+            currentEnvelopeBinding=42; peers[1].floor=peers[1].loadedFloor=2; TickBlackHolePresentation();
             Check(!Receive(Hole(10,1)),"wrong floor");
-            peers[1].floor=1; ClearBlackHolePresentationSlot(1);
+            peers[1].floor=peers[1].loadedFloor=1; ClearBlackHolePresentationSlot(1);
             Check(Receive(Hole(uint.MaxValue,1,true)) && Receive(Hole(1,2)) && !Receive(Hole(uint.MaxValue,2)),"instance wrap");
             ClearBlackHolePresentation();
             Check(Receive(Hole(1,2)),"namespace reset");

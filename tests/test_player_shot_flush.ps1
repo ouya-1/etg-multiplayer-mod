@@ -1,7 +1,7 @@
 #requires -Version 7.0
 # 8dfc11ca introduced five-tier priority. Keep the exact TRACE oracle against
 # that pre-pool scheduler: bc40264b grouped mixed-window retries differently.
-param([string]$OutputDirectory, [string]$BaselineRevision = '8dfc11ca')
+param([string]$OutputDirectory, [string]$BaselineRevision = '994fd833')
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $project 'src'

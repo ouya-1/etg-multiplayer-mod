@@ -345,18 +345,20 @@ __MEMBERS__
         Check(blackHoleActive.Count==0&&relays==0,"foreign binding");
         if(client)pose.floor=2;else c.loadedFloor=0;
         Receive(Wrap(start,c.originBinding),source);
-        Receive(Wrap(end,c.originBinding),source);
-        Check(blackHoleActive.Count==0&&relays==0,"wrong floor state/end");
+        Check(blackHoleActive.Count==0&&relays==0,"wrong floor state");
+        var earlyEnd=Hole(9,2,true);
+        Receive(Wrap(earlyEnd,c.originBinding),source);
+        Check(blackHoleActive.Count==0&&relays==(client?0:1),"wrong floor early end");
         pose.floor=c.loadedFloor=1;
         Receive(Wrap(start,c.originBinding),source);
         TickBlackHolePresentation();
         int before=BlackHoleDoer.calls;TickBlackHoleAuthority();
         Check(blackHoleActive.Count==1&&blackHoleNativeFields.Count==1&&BlackHoleDoer.calls==before+1&&
-            Pixelator.Instance.passes==1&&relays==(client?0:1),"ready live field");
+            Pixelator.Instance.passes==1&&relays==(client?0:2),"ready live field");
         var field=blackHoleActive[0].NativeField;
         Receive(Wrap(end,c.originBinding),source);
         Check(blackHoleActive.Count==0&&!field.gameObject.activeSelf&&Pixelator.Instance.passes==0&&
-            relays==(client?0:2)&&(client||relay[4]==MsgBlackHoleEnd),"end retires and relays");
+            relays==(client?0:3)&&(client||relay[4]==MsgBlackHoleEnd),"end retires and relays");
         var p=Hole(11,1);Receive(Wrap(p,c.originBinding),source);
         before=BlackHoleDoer.calls;
         Measure(client?"black-hole client pose":"black-hole host uplink",delegate(int i){
@@ -365,7 +367,7 @@ __MEMBERS__
             TickBlackHolePresentation();TickBlackHoleAuthority();
         });
         Check(blackHoleActive.Count==1&&blackHoleActive[0].Sequence==N+257&&
-            BlackHoleDoer.calls==before+N+256&&relays==(client?0:3+N+256),"every warm state applied");
+            BlackHoleDoer.calls==before+N+256&&relays==(client?0:4+N+256),"every warm state applied");
         before=BlackHoleDoer.calls;
         if(client){pose.floor=2;pose.loadedFloor=1;}else{c.loadedFloor=2;c.floor=1;}
         TickBlackHoleAuthority();TickBlackHolePresentation();

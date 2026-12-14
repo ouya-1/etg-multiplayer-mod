@@ -18,6 +18,7 @@ function Members($source, [string[]]$names) {
     }
 }
 $motion = Read-Source 'ProjectileMotion'
+$lease = Read-Source 'PlayerShotLease'
 $weapons = Read-Source 'Weapons'
 $loop = Read-Source 'GunPresentation'
 $child = Read-Source 'GunChildPresentation'
@@ -39,6 +40,7 @@ foreach ($pair in @(@($weapons, 'LogBoth\("\[casing\]', 'TakeRemoteReloadLog\(\)
     }
 }
 $members = @(
+    Members $lease @('PlayerShotOwnerLease')
     Members $weapons @('RemoteChargeState','RemoteChargeLevel','remoteChargeStates','UpdateRemoteChargeVisual',
         'RetireRemoteCharge','ReleaseRemoteCharge','EnsureRemoteChargeAnchor','FlipRemoteChargeAnchor',
         'LevelIndexOf','SpawnRemoteChargeLevel','DestroyRemoteChargeLevel','RemoteGunOperation',
@@ -91,6 +93,7 @@ namespace UnityEngine {
 }
 namespace EtgMultiplayer {
     using UnityEngine;
+    public struct PeerHandle {}
     class tk2dBaseSprite {
         bool flip; public bool FlipY {get{return flip;} set{Probe.Writes++;flip=value;}}
     }
@@ -129,7 +132,13 @@ namespace EtgMultiplayer {
 '@
 $fixture = @'
     public class R3 {
-        const byte PhaseCharge=3;
+        const byte PhaseFire=1,PhaseCharge=3;
+        bool PlayerShotOwnerCurrent(PlayerShotOwnerLease lease) { return true; }
+        bool LatchRemoteGunShot(PlayerShot shot, RemoteGunOperation probe = null) {
+            return shot != null && shot.frame != null && probe != null
+                && shot.frame.owner == probe.slot && shot.firstSeen <= probe.fireDeadline
+                && shot.firstSeen >= probe.fireStartedAt - RemoteGunFireSampleWindow;
+        }
         const ushort NoRemoteGun=65535;
         bool verboseLogs;
         class Peer {public int assignedSlot;public uint originBinding;public byte remotePhase,remoteOperationFlags; public ushort remoteGunId,remoteOperationId,remoteGunAngle;}
