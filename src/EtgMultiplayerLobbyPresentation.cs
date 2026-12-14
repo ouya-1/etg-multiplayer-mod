@@ -394,6 +394,8 @@ namespace EtgMultiplayer
             if (button == networkSteamBrowseButton) return browser ? LobbyButtonKind.Quiet : LobbyButtonKind.Primary;
             if (button == networkMidRunJoinButton)
                 return allowMidRunJoin ? LobbyButtonKind.Selected : LobbyButtonKind.Secondary;
+            if (button == rulePrevious || button == ruleNext || Array.IndexOf(ruleChecks, button) >= 0)
+                return LobbyButtonKind.Secondary;
             if (button == networkFriendlyGoopButton)
                 return FoyerLobbyRules.FriendlyGoopDamageAllowed(lobbyRules)
                     ? LobbyButtonKind.Selected : LobbyButtonKind.Secondary;
@@ -506,19 +508,12 @@ namespace EtgMultiplayer
             LobbyPlace(menuGateCaption, w - 412, 494, 368, 36, s);
             menuGateCaption.Text = MenuText("ASSEMBLY FOYER", "集结前厅");
             LobbyHeading(menuGateCaption, 24);
-            if (board)
-            {
-                networkMenuTitle.Text = MenuText("TEAM ROOM", "集结队伍");
-                // #365（2026-10-29 实机看板）：房主自己看到「等待房主开始游戏」等于让自己等自己；房主一侧改成行动提示。
-                menuGateCaption.Text = hosting && !IsClient
-                    ? MenuText("START WHEN READY", "队员到齐后开始游戏")
-                    : MenuText("WAITING FOR HOST", "等待房主开始游戏");
-            }
+            if (board) networkMenuTitle.Text = MenuText("TEAM ROOM", "集结队伍");
             menuFieldTitle.IsVisible = create || join || choose;
             menuVisibilityTitle.IsVisible = create;
             menuFacts.IsVisible = create || choose;
-            menuGateCaption.IsVisible = !browser;
-            menuGate.IsVisible = true;
+            menuGateCaption.IsVisible = !browser && !board;
+            menuGate.IsVisible = !board;
             menuIpTab.IsVisible = choose || browser;
             menuRoomIdButton.IsVisible = browser;
             networkSteamButton.IsVisible = false;

@@ -68,6 +68,8 @@ namespace EtgMultiplayer
             public long incomeCumulative;
             public byte[] npcTransactions = new byte[0];
             public byte lobbyRules = 3;
+            public RunDifficultyRules DifficultyRules = RunDifficultyRules.CreateNormal();
+            public bool DifficultyMigratedFromLegacy;
             // Runtime-only wire images of this frozen restore; cursors and retry timing belong to each peer.
             public byte[] restoreRaw, restorePreferred, restoreDigest;
             public readonly Dictionary<int, CheckpointPlayer> players = new Dictionary<int, CheckpointPlayer>();
@@ -507,14 +509,23 @@ namespace EtgMultiplayer
                     writer.Write(0x3152424Cu); // "LBR1"
                     writer.Write(checkpoint.lobbyRules);
                 }
+                DifficultyContinuationWire.WriteDif1Block(writer, checkpoint.DifficultyRules);
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Host checkpoint is too large.");
                 return stream.ToArray();
             }
         }
 
+        // Raw 0x0E transfers always use the current layout. Only a versioned disk file can migrate.
         private static HostCheckpoint DecodeHostCheckpoint(byte[] payload)
         {
+            return DecodeHostCheckpointBody(payload, HostCheckpointFormatVersion);
+        }
+
+        private static HostCheckpoint DecodeHostCheckpointBody(byte[] payload, ushort version)
+        {
             if (payload == null || payload.Length > MaxRecoveryBytes) return null;
+            bool legacy = version == 16 || version == 17 || version == 18;
+            if (!legacy && version != HostCheckpointFormatVersion && version != HostCheckpointStableFormatVersion) return null;
             try
             {
                 using (MemoryStream stream = new MemoryStream(payload, false))
@@ -546,7 +557,6 @@ namespace EtgMultiplayer
                         RequireRecovery(ValidRatSolution(checkpoint.floor.ratSolution), "Invalid resourceful rat solution.");
                     }
                     checkpoint.native = ReadCheckpointNativeContext(reader);
-                    checkpoint.floor.rainbow = checkpoint.native.rainbow;
                     int count = reader.ReadByte();
                     RequireRecovery(count >= 1 && count <= MaxPeers + 1, "Invalid checkpoint roster size.");
                     for (int i = 0; i < count; i++)
@@ -580,24 +590,33 @@ namespace EtgMultiplayer
                     else
                         foreach (var entry in checkpoint.stats)
                             ApplyCardItemsText(entry.Value, checkpoint.players[entry.Key].vitals.equipText);
-                    if (stream.Position < stream.Length)
+                    long optionalEnd = stream.Length - (legacy ? 0 : DifficultyContinuationWire.Dif1BlockLength);
+                    if (stream.Position < optionalEnd && BitConverter.ToUInt32(payload, (int)stream.Position) == 0x314B4643u)
                     {
-                        uint tailTag = reader.ReadUInt32();
-                        if (tailTag == 0x314B4643u)
-                        {
-                            checkpoint.floor.customFloorKey = ReadCheckpointString(reader, CompatCustomFloorCatalog.MaxKeyBytes);
-                            RequireRecovery(CompatCustomFloorCatalog.IsValidKey(checkpoint.floor.customFloorKey),
-                                "Invalid host checkpoint custom floor key.");
-                            tailTag = stream.Position < stream.Length ? reader.ReadUInt32() : 0u;
-                        }
-                        if (tailTag != 0u)
-                        {
-                            RequireRecovery(tailTag == 0x3152424Cu, "Invalid host checkpoint tail.");
-                            byte rules = reader.ReadByte();
-                            RequireRecovery(rules < 3, "Invalid host checkpoint lobby rules.");
-                            checkpoint.lobbyRules = rules;
-                        }
+                        reader.ReadUInt32(); // CFK1
+                        checkpoint.floor.customFloorKey = ReadCheckpointString(reader, CompatCustomFloorCatalog.MaxKeyBytes);
+                        RequireRecovery(CompatCustomFloorCatalog.IsValidKey(checkpoint.floor.customFloorKey),
+                            "Invalid host checkpoint custom floor key.");
                     }
+                    if (stream.Position < optionalEnd)
+                    {
+                        RequireRecovery(reader.ReadUInt32() == 0x3152424Cu, "Invalid host checkpoint tail.");
+                        checkpoint.lobbyRules = reader.ReadByte();
+                        RequireRecovery(checkpoint.lobbyRules < 3, "Invalid host checkpoint lobby rules.");
+                    }
+                    if (legacy)
+                    {
+                        checkpoint.DifficultyRules = DifficultyContinuationWire.CreateLegacyMigratedRules(count, checkpoint.native.rainbow);
+                        checkpoint.DifficultyMigratedFromLegacy = true;
+                    }
+                    else
+                    {
+                        string reason;
+                        if (!DifficultyContinuationWire.TryReadDif1Block(reader, out checkpoint.DifficultyRules, out reason))
+                            return null;
+                    }
+                    checkpoint.floor.difficultyRules = checkpoint.DifficultyRules;
+                    checkpoint.floor.rainbow = checkpoint.native.rainbow = checkpoint.DifficultyRules.HasFlag(RunDifficultyRules.FlagRainbow);
                     checkpoint.floor.noFriendlyGoopDamage = (checkpoint.lobbyRules & 2) == 0;
                     RequireRecovery(stream.Position == stream.Length, "Unexpected host checkpoint suffix.");
                     EncodeHostCheckpoint(checkpoint, refs);

@@ -147,7 +147,7 @@ namespace EtgMultiplayer
         // 0.392.13 = #2244（PR #2245 彻底关闭联机复活宝箱，队友倒地后统一由长按救援、击杀 Boss 复活与切层复活承担，不再把普通宝箱变成复活宝箱），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件与 test_version_badge 验证。
         // 0.392.14 = 三轮静态+实机对抗审查确认的 25 项深层缺陷修复（11 项 P1 + 14 项 P2：闪烁消弹/吊灯机关/主机幽灵态切层门控/未握手包静默丢弃/Steam 主机离房与重连守卫/拾取回退清理/复活协程恢复/钻头房断连释放/诅咒版本单调递增/英雄献祭暂停守卫/迷你锁与原版锁同步/老鼠光束多目标与怪物穿墙视线/盾徽传送幽灵拦截/影分身与幽灵清理/高频热路径零分配与缓存加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线套件与隔离实机 EtG.exe 12/12 PASS 验证。
         // 0.392.15 = #2246（PR #2247 恢复房主权威资源鼠偷取、资源鼠戒指团队每层 1 次换货与客机动画/纸条同步）+ #2248（PR #2249 客机同步累加被老鼠偷取次数以支持前 5 张老鼠纸条解锁）+ #2250（PR #2251 修复客机嘲讽纸条预制体提取导致纸条不落地），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线线协议与版本徽章单测、以及双端隔离实机验证（S1+S2+S3 100% PASS）。
-        public const string PluginVersion = "0.403.0";
+        public const string PluginVersion = "0.404.0";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -646,6 +646,7 @@ namespace EtgMultiplayer
         private long turboForceApplied;
         private ConfigEntry<bool> cfgGodMode;
         // P5-7/P5-8 与 P5-11 的 feature gate（默认关；见各自的 Config.Bind 注释）。
+        private ConfigEntry<string> cfgHostDifficultyV1;
         private ConfigEntry<bool> cfgShrineAuthority;
         private ConfigEntry<bool> cfgHeartStorageAuthority;
         // 门锁与 P5-19 宝箱传送器的开关（默认开；见各自的 Config.Bind 注释）。
@@ -1543,6 +1544,8 @@ namespace EtgMultiplayer
             cfgGodMode = Config.Bind("Debug", "GodMode", true,
                 "Debug-only local invulnerability. Ignored when debug mode is disabled.");
             // P5-7/P5-8：默认开启神龛主机权威（包括客机与 Challenge Shrine / Blank 神龛交互）。
+            cfgHostDifficultyV1 = Config.Bind("Gameplay", "HostDifficultyV1", "",
+                "Difficulty preference for new locally hosted rooms.");
             cfgShrineAuthority = Config.Bind("Gameplay", "ShrineAuthorityV2", true,
                 "P5-7/P5-8：神龛的消耗登记与收益由主机裁决（默认开，确保客机交互挑战神龛等由主机权威执行）。");
             ShrineAuthorityEnabled = cfgShrineAuthority.Value;
@@ -1885,6 +1888,16 @@ namespace EtgMultiplayer
                 // P5-26：Jammed 判定（主机用四人 Curse 均值掷一次 + 广播；客户端只重放）。
                 try { InstallJammedHooks(h); }
                 catch (Exception e) { LogBoth("Jammed hooks failed: " + e); }
+                try { RegisterDifficultyScalingPatches(h); }
+                catch (Exception e) { LogBoth("Difficulty scaling hooks failed: " + e); }
+                try { RegisterDifficultyRewardsPatches(h); }
+                catch (Exception e) { LogBoth("Difficulty rewards hooks failed: " + e); }
+                try { RegisterDifficultyElitePatches(h); }
+                catch (Exception e) { LogBoth("Difficulty elite hooks failed: " + e); }
+                try { RegisterDifficultyBossPatches(h); }
+                catch (Exception e) { LogBoth("Difficulty boss hooks failed: " + e); }
+                try { RegisterDifficultyModesPatches(h); }
+                catch (Exception e) { LogBoth("Difficulty modes hooks failed: " + e); }
                 // P5-5：Lord of the Jammed（唯一触发点 `Dungeon.SpawnCurseReaper`；主机按四人均值裁决，
                 // 每端各有一只本地原生实体，客户端只按主机裁决生/灭）。
                 try { InstallLordOfTheJammedHooks(h); }
@@ -2103,6 +2116,18 @@ namespace EtgMultiplayer
             fileLogDirty = false;
             try { writer.Close(); }
             catch (IOException error) { Log.LogWarning("File log close failed: " + error.Message); }
+        }
+
+        private RunDifficultyRules LoadLocalHostDifficultyPreference()
+        {
+            RunDifficultyRules rules;
+            return RunDifficultyRules.TryParseConfigString(cfgHostDifficultyV1.Value, out rules)
+                ? rules : RunDifficultyRules.CreateNormal();
+        }
+
+        private void SaveLocalHostDifficultyPreference(RunDifficultyRules rules)
+        {
+            cfgHostDifficultyV1.Value = rules.ToConfigString();
         }
 
         private void ParseArgs()
@@ -4504,7 +4529,11 @@ namespace EtgMultiplayer
             hostCommittedRecoveryJournals.Clear();
             ResetParticipantRun();
             ResetCombatSession();
+            RunDifficultyRules startingRules = lockedRunDifficultyRules;
             ResetFloorDescriptors();
+            if (nativeRestart) LockRunDifficultyOnSessionStart(FoyerLobbyRules.Count(startingMembers));
+            else lockedRunDifficultyRules = activeFloorDifficultyRules = startingRules;
+            LockOrGetFloorDifficulty(sessionEpoch, 1u);
             ClearTimedOutFloorGate();
             lobbyLoadMembers = startingMembers;
             if (FoyerLobbyRules.Count(lobbyLoadMembers) < 2) lobbyLoadMembers = 0;
@@ -8641,7 +8670,7 @@ namespace EtgMultiplayer
 
             if (type == MsgSessionStart || type == MsgFloorSync)
             {
-                if (currentFloorDescriptor == null) AcceptSessionControl(data);
+                // Legacy 0x04/0x05 cannot supply authoritative run rules. Only 0x0B starts a floor.
                 return;
             }
 
@@ -9057,12 +9086,13 @@ namespace EtgMultiplayer
                     return ValidateEnemyHitBatchAckPacket(data);
                 case MsgIdentity:
                     return IsCompleteIdentityPacket(data);
+                case MsgSessionStart:
+                case MsgFloorSync:
+                    return false;
                 case MsgHeartbeat:
                 // V-1②：心跳判的是 `>= PacketSize` 而不是 `==`（尾部 [24..27] 是本端累计发送数，
                 // 旧格式的 24 字节心跳仍然合法）。**禁止**收紧成 `==`：那会让新旧心跳互相拒收，
                 // `lastRx` 不刷新 ⇒ 广播跳过该 peer，对端被判离线。
-                case MsgSessionStart:
-                case MsgFloorSync:
                 case MsgRoomSeal:
                 case MsgEnemyHitAck:
                 case MsgFloorReady:
@@ -11093,6 +11123,9 @@ namespace EtgMultiplayer
                             if (lobbyStage != 0) CancelLobbyStart(); else OnSessionStartPressed();
                         }
                         GUI.enabled = true;
+                        if (!Foyer.DoMainMenu && LocalFoyerReady() && !lobbyReturning && !hostContinuationPending
+                            && GUILayout.Button(MenuText("Return to team to edit rules", "返回组队修改"), GUILayout.Height(30)))
+                            ReturnTeamToLobbyForRuleEdit();
                         GUILayout.Label(MenuText(
                             "Host and teammates must gather at the start gate; host confirms departure.",
                             "房主与队员须到出发入口集结；出发由房主统一裁决。"));

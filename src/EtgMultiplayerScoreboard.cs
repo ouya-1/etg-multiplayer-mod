@@ -4,10 +4,66 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using System.Net;
+#if !ETGM_DIFFICULTY_OFFLINE_TEST
 using UnityEngine;
+#endif
 
 namespace EtgMultiplayer
 {
+    public static class DifficultySettlementFormat
+    {
+        public const byte ModeBitRainbow = 1 << 0;
+        public const byte ModeBitTurbo = 1 << 1;
+        public const byte ModeBitChallengeStandard = 1 << 2;
+        public const byte ModeBitChallengeDouble = 1 << 3;
+        public const byte ModeBitBlessedHint = 1 << 4;
+
+        public static byte PackModesMask(RunDifficultyRules rules)
+        {
+            byte mask = 0;
+            if (rules.HasFlag(RunDifficultyRules.FlagRainbow)) mask |= ModeBitRainbow;
+            if (rules.HasFlag(RunDifficultyRules.FlagTurbo)) mask |= ModeBitTurbo;
+            if (rules.ChallengeMode == 1) mask |= ModeBitChallengeStandard;
+            else if (rules.ChallengeMode == 2) mask |= ModeBitChallengeDouble;
+            if (rules.HasFlag(RunDifficultyRules.FlagBlessedHint)) mask |= ModeBitBlessedHint;
+            return mask;
+        }
+
+        public static string FormatPresetLabel(byte presetId, bool chinese)
+        {
+            switch ((DifficultyPresetId)presetId)
+            {
+                case DifficultyPresetId.Normal: return chinese ? "普通" : "Normal";
+                case DifficultyPresetId.Hard: return chinese ? "困难" : "Hard";
+                case DifficultyPresetId.Hell: return chinese ? "地狱" : "Hell";
+                case DifficultyPresetId.Custom: return chinese ? "自定义" : "Custom";
+                default: return chinese ? "未知" : "Unknown";
+            }
+        }
+
+        public static string FormatSettlementBadge(byte presetId, byte modesMask, bool chinese)
+        {
+            string preset = FormatPresetLabel(presetId, chinese);
+            if (modesMask == 0) return preset;
+            var text = new System.Text.StringBuilder(preset, 72);
+            if ((modesMask & ModeBitRainbow) != 0) AppendMode(text, preset.Length, chinese ? "彩虹" : "Rainbow");
+            if ((modesMask & ModeBitTurbo) != 0) AppendMode(text, preset.Length, chinese ? "涡轮" : "Turbo");
+            if ((modesMask & ModeBitChallengeStandard) != 0)
+                AppendMode(text, preset.Length, chinese ? "标准挑战" : "Challenge");
+            if ((modesMask & ModeBitChallengeDouble) != 0)
+                AppendMode(text, preset.Length, chinese ? "双倍挑战" : "Double Challenge");
+            if ((modesMask & ModeBitBlessedHint) != 0)
+                AppendMode(text, preset.Length, chinese ? "祝福提示" : "Blessed (hint)");
+            return text.ToString();
+        }
+
+        private static void AppendMode(System.Text.StringBuilder text, int presetLength, string mode)
+        {
+            text.Append(text.Length == presetLength ? " · " : " / ").Append(mode);
+        }
+    }
+
+#if !ETGM_DIFFICULTY_OFFLINE_TEST
     public partial class EtgMultiplayerPlugin
     {
         private const byte MsgSettlement = 0x54;
@@ -40,8 +96,10 @@ namespace EtgMultiplayer
         //   72..74  未确认/缺席槽位掩码；74..76保留
         //   76..84  主机冻结的首领身体总数（64位）
         //   84..88  主机首次冻结的本局用时（float秒）
-        //   88..    记录（4 × StatsRecordSize）
-        private const int SettlementHeaderSize = 88;
+        //   88..90  首次冻结的难度档位、特殊玩法掩码
+        //   90..92  保留零
+        //   92..    记录（4 × StatsRecordSize）
+        private const int SettlementHeaderSize = 92;
         private const int SettlementChecksumOffset = 16;
         private const int SettlementProtocolOffset = 13;
         private const int SettlementIntegrityOffset = 14;
@@ -53,6 +111,8 @@ namespace EtgMultiplayer
         private const int SettlementBacklogOffset = 68;
         private const int SettlementBossesOffset = 76;
         private const int SettlementDurationOffset = 84;
+        private const int SettlementDifficultyPresetOffset = 88;
+        private const int SettlementDifficultyModesOffset = 89;
         // R11（计划 14.3.4/14.4）：两张逐端位掩码——**谁没确认最终状态**、**哪几个座位缺端**。
         // §11.94 把它们留在主机的字段和日志里，接收端只能看见一位"不完整"：既说不出缺的是哪一端，
         // 也说不清是"没确认"还是"人不在"（实测 `20260918-083911-662`：缺端那一档四端读到的
@@ -86,6 +146,8 @@ namespace EtgMultiplayer
         private long settlementCommitCut;
         private long settlementBossesKilled;
         private float settlementDurationSeconds = -1f;
+        private byte FrozenDifficultyPresetId;
+        private byte FrozenDifficultyModesMask;
         private uint settlementMembershipRevision;
         private byte settlementIntegrity;
         private long settlementIncompleteBacklog;
@@ -173,6 +235,7 @@ namespace EtgMultiplayer
             public string titleLine = "";
             public string scopeLine = "";
             public string detailLine = "";
+            public string difficultyBadge;
             // 结算页顶栏三枚摘要（与 titleLine 同一份读数，拆开是为了分格排版）。
             public string summaryDamage = "-";
             public string summaryDuration = "-";
@@ -669,6 +732,10 @@ namespace EtgMultiplayer
             // `20260918-151524-966`：实时报告 `items=4`，冻结表 `items=0`，断言读冻结表所以一直红。
             RefreshCardData();
             settlementDurationSeconds = RunDurationSeconds();
+            // 与用时一起只冻结一次；补正统计或重发时不再读取大厅配置。
+            RunDifficultyRules rules = GetLockedRunDifficultyRules();
+            FrozenDifficultyPresetId = rules.PresetId;
+            FrozenDifficultyModesMask = DifficultySettlementFormat.PackModesMask(rules);
             settlementFreezeTick = sessionTick;
             settlementCommitCut = appliedHitOrdinal;
             settlementIntegrity = SettlementIntegrityNow(out settlementIncompleteBacklog);
@@ -801,6 +868,9 @@ namespace EtgMultiplayer
             packet[SettlementMissingOffset] = settlementMissingSlots;
             WriteSettlementValue(packet, SettlementBossesOffset, settlementBossesKilled);
             WriteSettlementValue(packet, SettlementDurationOffset, settlementDurationSeconds);
+            packet[SettlementDifficultyPresetOffset] = FrozenDifficultyPresetId;
+            packet[SettlementDifficultyModesOffset] = FrozenDifficultyModesMask;
+            // 新建的 packet[90..92) 保持为零。
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 int offset = SettlementHeaderSize + slot * SettlementRecordSize;
@@ -853,6 +923,12 @@ namespace EtgMultiplayer
             uint revision = BitConverter.ToUInt32(packet, 8);
             float duration = BitConverter.ToSingle(packet, SettlementDurationOffset);
             if (!IsFinite(duration) || (duration < 0f && duration != -1f)) return;
+            byte preset = packet[SettlementDifficultyPresetOffset];
+            byte modes = packet[SettlementDifficultyModesOffset];
+            const byte challenges = DifficultySettlementFormat.ModeBitChallengeStandard
+                | DifficultySettlementFormat.ModeBitChallengeDouble;
+            if (preset > (byte)DifficultyPresetId.Custom || (modes & ~31) != 0
+                || (modes & challenges) == challenges || packet[90] != 0 || packet[91] != 0) return;
             if (revision == 0) return;
             if (finalSettlementPacket != null)
             {
@@ -904,6 +980,8 @@ namespace EtgMultiplayer
             settlementCommitCut = BitConverter.ToInt64(packet, SettlementCommitCutOffset);
             settlementBossesKilled = BitConverter.ToInt64(packet, SettlementBossesOffset);
             settlementDurationSeconds = duration;
+            FrozenDifficultyPresetId = preset;
+            FrozenDifficultyModesMask = modes;
             settlementMembershipRevision = BitConverter.ToUInt32(packet, SettlementMembershipOffset);
             settlementId = ReadParticipantId(packet, SettlementIdOffset);
             settlementBranch = ReadParticipantId(packet, SettlementBranchOffset);
@@ -1268,6 +1346,8 @@ namespace EtgMultiplayer
             settlementCommitCut = settlementIncompleteBacklog = 0;
             settlementBossesKilled = 0;
             settlementDurationSeconds = -1f;
+            FrozenDifficultyPresetId = 0;
+            FrozenDifficultyModesMask = 0;
             settlementIntegrity = 0;
             settlementMissingSlots = settlementUnconfirmedSlots = 0;
             settlementDrainStarted = -1f;
@@ -2440,8 +2520,16 @@ namespace EtgMultiplayer
         {
             // 不能只依赖 deathSummaryPage：原生页是异步生成的，而 settlementVisible 可能早一帧
             // 就已被打开。owner 标志一旦置上，整个自绘结算入口立即失效，直到下一局 ResetSettlement。
+            if (deathSummaryPage != null)
+            {
+                if (settlementFinalized && deathSummaryBound)
+                {
+                    SettlementEnsureView();
+                    DrawDeathSummaryDifficulty(settlementView);
+                }
+                return;
+            }
             if (!settlementVisible || (!settlementPending && !settlementFinalized)) return;
-            if (deathSummaryPage != null) return;
             // Scale changes invalidate every cached style. Do this before creating any of
             // them, including the very first frame (scale starts at -1), not inside an
             // assignment whose next statement dereferences an invalidated field.
@@ -2484,4 +2572,5 @@ namespace EtgMultiplayer
         }
 
     }
+#endif
 }

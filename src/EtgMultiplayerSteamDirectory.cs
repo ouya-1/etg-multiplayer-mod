@@ -42,6 +42,8 @@ namespace EtgMultiplayer
         private const float DirectoryRefreshSeconds = 15f;
         private readonly SteamDirectoryLocations directoryLocations = new SteamDirectoryLocations();
         private float directoryMarkerAt;
+        private float steamDifficultyRetryAt;
+        private byte steamPublishedDifficulty = byte.MaxValue;
         private int directoryGeneration;
         private float directoryDeadline, directoryRefreshAt, directoryNextClick;
         private string directoryError = "", directoryJoinTarget = "";
@@ -240,6 +242,12 @@ namespace EtgMultiplayer
                 if (SteamIsHostSide()) directoryLocations.Publish(steamLobbyId,
                     steamRoomVisibility == SteamRoomVisibility.Public, SteamSocketsBridgeRoot());
             }
+            // 仅改难度时不重开准入，也不必等下一次房间阶段变化。
+            if (SteamHasLobby && Time.unscaledTime >= steamDifficultyRetryAt && SteamIsHostSide())
+            {
+                byte preset = GetAuthoritativeLobbyDifficultyPresetCode();
+                if (preset != steamPublishedDifficulty) PublishSteamDifficulty(preset);
+            }
             if (!steamRoomPublicationPending || Time.unscaledTime < steamRoomPublicationAt
                 || !SteamHasLobby || !SteamIsHostSide()) return;
             // Retry the current gameplay phase, not a failed transition that may
@@ -272,7 +280,25 @@ namespace EtgMultiplayer
             };
             for (int i = 0; i < fields.GetLength(0); i++)
                 if (!SteamMatchmaking.SetLobbyData(steamLobbyId, fields[i, 0], fields[i, 1])) return false;
+            PublishSteamDifficulty(GetAuthoritativeLobbyDifficultyPresetCode());
             return true;
+        }
+
+        private void PublishSteamDifficulty(byte preset)
+        {
+            if (preset == byte.MaxValue) return; // 建房草稿阶段可能还没有权威档位。
+            try
+            {
+                if (SteamMatchmaking.SetLobbyData(steamLobbyId, SteamLobbyMetadata.DifficultyKey,
+                    preset.ToString(CultureInfo.InvariantCulture)))
+                {
+                    steamPublishedDifficulty = preset;
+                    steamDifficultyRetryAt = 0f;
+                    return;
+                }
+            }
+            catch (Exception) { } // 与延迟标记一样，展示键失败不能阻止建房或加入。
+            steamDifficultyRetryAt = Time.unscaledTime + 1f;
         }
 
         private bool SetSteamRoomJoinable(bool joinable, string phase)
@@ -433,6 +459,8 @@ namespace EtgMultiplayer
             uint content = LocalContentFingerprint();
             bool compatible = content != 0 && meta.MatchesCapabilities(WireProtocol.CompatibilityRevision, RecoveryFormat,
                 content.ToString("X8"), ActiveSteamTransportCapability);
+            string difficulty = SteamMatchmaking.GetLobbyData(lobby, SteamLobbyMetadata.DifficultyKey);
+            if (difficulty != "0" && difficulty != "1" && difficulty != "2" && difficulty != "3") difficulty = "";
             return new SteamRoomListing {
                 Id = id.ToString(CultureInfo.InvariantCulture),
                 Name = SteamRoomText.Clean(SteamMatchmaking.GetLobbyData(lobby, "etgm_name"), 64),
@@ -440,6 +468,7 @@ namespace EtgMultiplayer
                 Members = combinedCount, Capacity = cap, Phase = phase, Visibility = visibility, Proto = meta.Protocol,
                 Recovery = meta.Recovery, Backend = meta.TransportCapability, PredictedMs = directoryLocations.Estimate(lobby, visibility),
                 Mode = SteamRoomText.Clean(SteamMatchmaking.GetLobbyData(lobby, "etgm_mode"), 16),
+                DifficultyCode = difficulty,
                 Compatible = compatible,
                 Joinable = compatible && SteamTransportCapabilities.SupportsVisibility(meta.TransportCapability, visibility)
                     && SteamRejoinRules.CanJoin(meta.Joinable, phase,
@@ -607,7 +636,8 @@ namespace EtgMultiplayer
         {
             steamParticipantBindings.Clear();
             steamRoomPublicationPending = false;
-            steamRoomPublicationAt = directoryMarkerAt = 0f;
+            steamRoomPublicationAt = directoryMarkerAt = steamDifficultyRetryAt = 0f;
+            steamPublishedDifficulty = byte.MaxValue;
             try { steamRoomPresence.Clear(); }
             catch (Exception e) { steamError = e.Message; }
         }

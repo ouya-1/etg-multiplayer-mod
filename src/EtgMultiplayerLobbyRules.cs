@@ -91,6 +91,12 @@ namespace EtgMultiplayer
                 && (loadedMembers & frozenMembers) == frozenMembers;
         }
 
+        // Ready packets have already passed ValidateShape.
+        public static bool ReadyMatchesConfig(byte[] packet, uint currentRevision)
+        {
+            return BitConverter.ToUInt32(packet, 16) == currentRevision;
+        }
+
         // Called after the shared magic check. Exact lengths prevent tail data
         // from becoming a second interpretation of the same control datagram.
         public static bool ValidateShape(byte[] data, byte revision)
@@ -103,7 +109,7 @@ namespace EtgMultiplayer
                         && data[6] <= 1 && BitConverter.ToUInt32(data, 8) != 0
                         && BitConverter.ToUInt32(data, 12) != 0;
                 case 0xA6: // full snapshot（尾部追加规则字节 [144]，[145] 为 Steam 起源掩码且必须为成员子集，[146..147] 保留为 0）
-                    if (data.Length != 148 || data[5] != 0 || (data[6] & 1) == 0
+                    if (data.Length != 184 || data[5] != 0 || (data[6] & 1) == 0
                         || (data[6] & 0xF0) != 0 || (data[16] & ~data[6]) != 0
                         || data[17] > 2 || data[18] > 3
                         || (data[19] & ~data[6]) != 0
@@ -115,7 +121,8 @@ namespace EtgMultiplayer
                         || BitConverter.ToUInt32(data, 8) == 0) return false;
                     for (int i = 0; i < 4; i++)
                         if (data[24 + 25 * i] > 24) return false;
-                    return true;
+                    // Framing only. AcceptLobbyState validates the complete rules before applying any state.
+                    return data[148] == 1 && data[149] == 32 && data[153] == 0;
                 case 0xA7: // prepare acknowledgement
                     return data.Length == 24 && data[5] >= 1 && data[5] <= 3
                         && BitConverter.ToUInt32(data, 8) != 0

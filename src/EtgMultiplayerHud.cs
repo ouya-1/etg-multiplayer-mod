@@ -127,6 +127,10 @@ namespace EtgMultiplayer
         }
 
         private float teamVitalsBottom;
+        private byte teamBadgePreset;
+        private int teamBadgeCount;
+        private bool teamBadgeChinese;
+        private string teamBadgeText;
 
         // Native controls use tile scaling and animated motion groups. Their
         // actual IMGUI-space bounds include the rows below the hearts too.
@@ -259,14 +263,16 @@ namespace EtgMultiplayer
 
             float margin = 12f * scale;
             float panelWidth = 160f * scale;
-            float totalHeight = visibleRows * 42f * scale;
+            float badgeHeight = hasLockedFloorDifficulty ? 21f * scale : 0f;
+            float totalHeight = badgeHeight + visibleRows * 42f * scale;
             string dock = cfgTeamHudDock != null ? cfgTeamHudDock.Value : "TopLeft";
             float offsetX = (cfgTeamHudOffsetX != null ? cfgTeamHudOffsetX.Value : 0f) * scale;
             float offsetY = (cfgTeamHudOffsetY != null ? cfgTeamHudOffsetY.Value : 0f) * scale;
 
             float baseX;
             float baseY;
-            if (string.Equals(dock, "TopRight", System.StringComparison.OrdinalIgnoreCase))
+            bool topRight = string.Equals(dock, "TopRight", System.StringComparison.OrdinalIgnoreCase);
+            if (topRight)
             {
                 baseX = viewport.xMax - margin - panelWidth;
                 baseY = viewport.y + margin;
@@ -294,8 +300,39 @@ namespace EtgMultiplayer
             float maxStartX = Mathf.Max(viewport.x, viewport.xMax - panelWidth);
             float maxStartY = Mathf.Max(viewport.y, viewport.yMax - totalHeight);
             float startX = Mathf.Clamp(baseX + offsetX, viewport.x, maxStartX);
-            float y = Mathf.Clamp(baseY + offsetY, viewport.y, maxStartY);
+            float requestedY = baseY + offsetY;
+            if (topRight)
+            {
+                // 时钟和版本角标用屏幕像素；按偏移、钳制后的实际横向位置避让，不再乘 HUD 缩放。
+                float cornerLeft = Screen.width - HudClockLeftInset;
+                if (VersionBadgePlacement() == VersionBadgeTopRight)
+                    cornerLeft = Mathf.Min(cornerLeft, Screen.width - VersionBadgeRightMargin - versionBadgeWidth);
+                if (startX + panelWidth > cornerLeft && startX < Screen.width)
+                {
+                    float cornerBottom = HudClockTop + hudCornerShift + HudClockHeight + HudBadgeGap + HudBadgeHeight;
+                    requestedY = Mathf.Max(requestedY, cornerBottom + HudCornerGap);
+                }
+            }
+            float y = Mathf.Clamp(requestedY, viewport.y, maxStartY);
             float startY = y;
+
+            if (hasLockedFloorDifficulty)
+            {
+                byte presetId = GetActiveFloorDifficultyRules().PresetId;
+                int playerCount = GetActiveFloorPlayerCount();
+                bool chinese = UiLanguageIsChinese();
+                if (teamBadgeText == null || teamBadgePreset != presetId
+                    || teamBadgeCount != playerCount || teamBadgeChinese != chinese)
+                {
+                    teamBadgePreset = presetId;
+                    teamBadgeCount = playerCount;
+                    teamBadgeChinese = chinese;
+                    teamBadgeText = DifficultySettlementFormat.FormatPresetLabel(presetId, chinese)
+                        + " · " + playerCount.ToString() + (chinese ? "人" : "P");
+                }
+                GUI.Label(new Rect(startX, y, panelWidth, badgeHeight), teamBadgeText, teamNameStyle);
+                y += badgeHeight;
+            }
 
             for (int slot = 0; slot <= MaxPeers; slot++)
             {

@@ -304,6 +304,8 @@ namespace EtgMultiplayer
             public bool restart;
             public bool resume;
             public bool rainbow;
+            public RunDifficultyRules difficultyRules;
+            public byte[] pendingDifficultyPacket;
             public bool noFriendlyGoopDamage;
             public byte lobbyMembers;
             public byte bossRushMode;
@@ -759,6 +761,13 @@ namespace EtgMultiplayer
 
         private FloorDescriptor DescribeNativeDestination(string custom, bool next)
         {
+            FloorDescriptor floor = PreviewNativeDestination(custom, next);
+            if (floor != null) floor.difficultyRules = LockOrGetFloorDifficulty(floor.epoch, (uint)floor.generation);
+            return floor;
+        }
+
+        private FloorDescriptor PreviewNativeDestination(string custom, bool next)
+        {
             GameManager gm = GameManager.Instance;
             if (gm == null || gm.dungeonFloors == null || gm.dungeonFloors.Count == 0 || NativeNextFloor == null) return null;
             int index = (int)NativeNextFloor.GetValue(gm);
@@ -870,7 +879,7 @@ namespace EtgMultiplayer
             // `DelayedLoadBossrushFloor`，挂的是另一个前缀）。
             byte gameMode = (byte)gm.CurrentGameMode;
             if (gameMode == BossRushRoutes.Normal || gameMode == BossRushRoutes.Super) return;
-            FloorDescriptor floor = DescribeNativeDestination(next ? null : custom, next);
+            FloorDescriptor floor = PreviewNativeDestination(next ? null : custom, next);
             // 世代 1 带着大厅冻结掩码，而 `lobbyMembers` 只有 `BeginHostFloor` 才填（本文件 :613），
             // 前移会把首层的屏障语义改掉 ⇒ 首层永远不前移。
             if (floor == null || floor.generation < 2) return;
@@ -903,7 +912,7 @@ namespace EtgMultiplayer
         {
             int sent = 0;
             if (!hosting || IsClient || floor == null) return 0;
-            floor.rainbow = GameStatsManager.Instance.rainbowRunToggled;
+            floor.difficultyRules = LockOrGetFloorDifficulty(floor.epoch, (uint)floor.generation);
             floor.noFriendlyGoopDamage = !FoyerLobbyRules.FriendlyGoopDamageAllowed(lobbyRules);
             byte[] template;
             if (!TryBuildFloorDescriptor(floor, "SendEarlyFloorDescriptor", out template)) return 0;
@@ -1021,7 +1030,8 @@ namespace EtgMultiplayer
         private void BeginHostFloor(FloorDescriptor floor)
         {
             RequireRecovery(FlushRecoveryWrites(), "Cannot begin host floor before recovery writes complete.");
-            floor.rainbow = GameStatsManager.Instance.rainbowRunToggled;
+            floor.difficultyRules = LockOrGetFloorDifficulty(floor.epoch, (uint)floor.generation);
+            floor.rainbow = floor.difficultyRules.HasFlag(RunDifficultyRules.FlagRainbow);
             floor.noFriendlyGoopDamage = !FoyerLobbyRules.FriendlyGoopDamageAllowed(lobbyRules);
             RequireRatSolution(floor);
             pendingArkReset = 0;
@@ -1031,6 +1041,7 @@ namespace EtgMultiplayer
             ClearEnemies();
             ResetMapTeleportPending();
             currentFloorDescriptor = floor;
+            ApplyAuthoritativeFloorDifficulty(floor.difficultyRules);
             teamCloneSlot = 0;
             if (floor.generation == 1)
                 floor.lobbyMembers = FoyerLobbyRules.Count(lobbyLoadMembers) >= 2 ? lobbyLoadMembers : (byte)0;
@@ -1090,7 +1101,7 @@ namespace EtgMultiplayer
                 out wireDestination, out customDestination))
                 throw new InvalidOperationException("Invalid custom floor destination: " + floor.scene);
             byte[] scene = Encoding.ASCII.GetBytes(wireDestination);
-            byte[] packet = new byte[28 + scene.Length + (!customDestination && floor.scene == ResourcefulRatScene ? RatSolutionBytes : 0)];
+            byte[] packet = new byte[CompatCustomFloorWire.HeaderBytes + scene.Length + (!customDestination && floor.scene == ResourcefulRatScene ? RatSolutionBytes : 0)];
             WriteFloorsWire(packet, 0, Magic);
             packet[4] = MsgFloorDescriptor;
             packet[5] = floor.cloneSlot;
@@ -1101,15 +1112,16 @@ namespace EtgMultiplayer
             WriteFloorsWire(packet, 12, floor.generation);
             WriteFloorsWire(packet, 16, floor.seed);
             WriteFloorsWire(packet, 20, floor.nextIndex);
-            packet[24] = (byte)((floor.restart ? 1 : 0) | (floor.rainbow ? 2 : 0)
+            packet[24] = (byte)((floor.restart ? 1 : 0) | (floor.difficultyRules.HasFlag(RunDifficultyRules.FlagRainbow) ? 2 : 0)
                 | (customDestination ? CompatCustomFloorWire.FlagCustomDestination : 0)
                 | (floor.noFriendlyGoopDamage ? CompatCustomFloorWire.FlagNoFriendlyGoopDamage : 0));
             packet[25] = floor.resume ? (byte)1 : (byte)0;
             packet[26] = floor.resume ? (byte)0 : floor.lobbyMembers;
             packet[27] = floor.bossRushMode;
-            Array.Copy(scene, 0, packet, 28, scene.Length);
+            DifficultyRulesWire.Write(packet, 28, floor.difficultyRules);
+            Array.Copy(scene, 0, packet, CompatCustomFloorWire.HeaderBytes, scene.Length);
             if (!customDestination && floor.scene == ResourcefulRatScene)
-                Array.Copy(floor.ratSolution, 0, packet, 28 + scene.Length, RatSolutionBytes);
+                Array.Copy(floor.ratSolution, 0, packet, CompatCustomFloorWire.HeaderBytes + scene.Length, RatSolutionBytes);
             return packet;
         }
 
@@ -1145,7 +1157,7 @@ namespace EtgMultiplayer
             floor.scene = resolvedScene;
             floor.customFloorKey = resolvedCustomKey;
             floor.restart = (packet[24] & 1) != 0;
-            floor.rainbow = (packet[24] & 2) != 0;
+            floor.pendingDifficultyPacket = packet;
             floor.noFriendlyGoopDamage = (packet[24] & CompatCustomFloorWire.FlagNoFriendlyGoopDamage) != 0;
             floor.resume = packet[25] == 1;
             floor.lobbyMembers = packet[26];
@@ -1157,9 +1169,9 @@ namespace EtgMultiplayer
             floor.firstShortcutFloor = (packet[7] & 128) != 0;
             if (!isCustomDestination && floor.scene == ResourcefulRatScene)
             {
-                if (packet.Length != 28 + floor.scene.Length + RatSolutionBytes) return;
+                if (packet.Length != CompatCustomFloorWire.HeaderBytes + floor.scene.Length + RatSolutionBytes) return;
                 floor.ratSolution = new byte[RatSolutionBytes];
-                Array.Copy(packet, 28 + floor.scene.Length, floor.ratSolution, 0, RatSolutionBytes);
+                Array.Copy(packet, CompatCustomFloorWire.HeaderBytes + floor.scene.Length, floor.ratSolution, 0, RatSolutionBytes);
                 if (!ValidRatSolution(floor.ratSolution)) return;
             }
             if (floor.epoch == 0 || floor.generation < 1 || floor.generation > ushort.MaxValue
@@ -1291,6 +1303,8 @@ namespace EtgMultiplayer
             if (!newSession && floor.generation < myFloor) return;
             if (pendingRecoveryFloor != null && (unchecked((int)(floor.epoch - pendingRecoveryFloor.epoch)) < 0
                 || (floor.epoch == pendingRecoveryFloor.epoch && floor.generation <= pendingRecoveryFloor.generation))) return;
+            // The transport may reuse its receive buffer while recovery writes drain.
+            floor.pendingDifficultyPacket = (byte[])floor.pendingDifficultyPacket.Clone();
             pendingRecoveryFloor = floor;
             pendingRecoveryFloorWire = wireSessionId;
             pendingRecoveryFloorPeer = manualPeer;
@@ -1315,6 +1329,12 @@ namespace EtgMultiplayer
 
         private void ApplyRecoveryFloor(FloorDescriptor floor)
         {
+            string reason;
+            if (!DifficultyRulesWire.TryRead(floor.pendingDifficultyPacket, 28, DifficultyRulesWire.ByteLength,
+                true, out floor.difficultyRules, out reason)) return;
+            floor.rainbow = floor.difficultyRules.HasFlag(RunDifficultyRules.FlagRainbow);
+            if (floor.rainbow != ((floor.pendingDifficultyPacket[24] & CompatCustomFloorWire.FlagRainbow) != 0)) return;
+            floor.pendingDifficultyPacket = null;
             GameManager gm = GameManager.Instance;
             bool newSession = !sessionStarted || floor.epoch != sessionEpoch;
             bool lobbyFirstLoad = newSession && floor.lobbyMembers != 0;
@@ -1374,6 +1394,7 @@ namespace EtgMultiplayer
             ClearEnemies();
             ResetMapTeleportPending();
             currentFloorDescriptor = floor;
+            ApplyAuthoritativeFloorDifficulty(floor.difficultyRules);
             // Capture the outgoing character while the restart input lock still owns it.
             if (newSession) RefreshBossFlagProgressRun();
             if (floor.noFriendlyGoopDamage)
@@ -2417,6 +2438,7 @@ namespace EtgMultiplayer
 
         private void ResetFloorDescriptors()
         {
+            ResetRunDifficultyState();
             recoveryReceiveQueue.Clear();
             pendingRecoveryFloor = null;
             ClearNativeGenerationTrace();

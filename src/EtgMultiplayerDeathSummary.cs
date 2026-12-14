@@ -206,6 +206,17 @@ namespace EtgMultiplayer
             }
         }
 
+        // 单独放在书页上沿，不把长模式名挤进原版楼层纸带；换队友、翻页共用冻结视图。
+        private void DrawDeathSummaryDifficulty(SettlementViewModel view)
+        {
+            if (view.difficultyBadge == null)
+                view.difficultyBadge = DifficultySettlementFormat.FormatSettlementBadge(
+                    FrozenDifficultyPresetId, FrozenDifficultyModesMask, UiLanguageIsChinese());
+            float s = PanelLayoutScale(new Vector2(Screen.width, Screen.height));
+            UiTheme.ShadowedLabel(new Rect(0f, 8f * s, Screen.width, 28f * s), view.difficultyBadge,
+                SettlementPx(17, s), UiTheme.BrassBright, TextAnchor.MiddleCenter, true, s);
+        }
+
         private void ApplyDeathSummaryNumbersPage(AmmonomiconDeathPageController page, PlayerRunStats stats,
             string who, List<int> slots, string kills, string deaths)
         {

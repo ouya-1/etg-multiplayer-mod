@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using Dungeonator;
+using EtgMultiplayerMod;
 using HarmonyLib;
 using UnityEngine;
 
@@ -450,7 +451,7 @@ namespace EtgMultiplayer
                 "CheckForBlackPhantomness", "JammedDecisionPrefix", null);
             // ② 发布点：所有"真的 Jam 了"的路径最终都走 `BecomeBlackPhantom`（含布局强制/召唤）。
             InstallPatch(harmony, "AIActor.BecomeBlackPhantom", typeof(AIActor), "BecomeBlackPhantom",
-                null, "JammedBecomePostfix");
+                "JammedBecomePrefix", "JammedBecomePostfix");
             InstallPatch(harmony, "AIActor.UnbecomeBlackPhantom", typeof(AIActor), "UnbecomeBlackPhantom",
                 null, "JammedUnbecomePostfix");
             ApplyJammedGlobalRules();
@@ -463,10 +464,17 @@ namespace EtgMultiplayer
             try { return !plugin.JammedDecide(__instance); }
             catch (Exception e)
             {
-                // 出错就退回原版判定：宁可四端分叉，也不静默吞掉一次 Jam。
+                // 联机时不能因异常再掷一次，也不能让客机回退到本地判定。
                 plugin.LogBoth("jammed decision failed: " + e.Message);
-                return true;
+                return !plugin.sessionStarted;
             }
+        }
+
+        // Remove the elite factor before M3 records the pre-jam maximum for unjamming.
+        [HarmonyPriority(Priority.First)]
+        public static void JammedBecomePrefix(AIActor __instance)
+        {
+            if (Instance != null) Instance.RevokeEliteForJam(__instance);
         }
 
         public static void JammedBecomePostfix(AIActor __instance)
@@ -477,10 +485,27 @@ namespace EtgMultiplayer
             catch (Exception e) { plugin.LogBoth("jammed become note failed: " + e.Message); }
         }
 
+        private static void RestoreOverwrittenJamCooldown(AIActor actor, float beforeJam)
+        {
+            BehaviorSpeculator behavior = actor.behaviorSpeculator;
+            if (behavior == null) return;
+            // Native unjam multiplies by the inverse jam rate. If freeze or thaw replaced
+            // the jammed scale outright, undo just that extra multiply, not the slow.
+            float multiplier = actor.BlackPhantomProperties.CooldownMultiplier;
+            float observed = behavior.CooldownScale / multiplier;
+            float freezeScale = actor.IsFrozen ? 0f : Mathf.Clamp01((100f - actor.FreezeAmount) / 100f);
+            if (Mathf.Approximately(observed, freezeScale))
+                behavior.CooldownScale = freezeScale;
+            else if (!Mathf.Approximately(behavior.CooldownScale, beforeJam))
+                behavior.CooldownScale = observed;
+        }
+
         public static void JammedUnbecomePostfix(AIActor __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __instance == null) return;
+            // Restore before capturing healthAfter for the authoritative assignment.
+            plugin.RestoreDifficultyAfterJam(__instance);
             try { plugin.NoteJammedBecame(__instance, false); }
             catch (Exception e) { plugin.LogBoth("jammed unbecome note failed: " + e.Message); }
         }
@@ -514,9 +539,13 @@ namespace EtgMultiplayer
             bool boss = haver != null && haver.IsBoss;
             // 强制分支：`ForceBlackPhantom` 是布局/召唤类路径的共同开关（Double Lich 第二只、
             // `SummonEnemyBehavior.cs:227` 等）。按计划要求，房间对象取不到时记 fallback。
-            bool forced = actor.ForceBlackPhantom;
+            RunDifficultyRules rules = GetActiveFloorDifficultyRules();
+            bool eligibleForBossJam = boss && !haver.IsSubboss && EligibleForDifficultyBossJam(actor);
+            bool forced = actor.ForceBlackPhantom
+                || DifficultyScalingPolicy.ShouldForceJamBoss(eligibleForBossJam, rules);
             int curseMean = JammedMeanCurse();
-            float chance = JamChanceForCurse(curseMean, boss);
+            float chance = DifficultyScalingPolicy.ComputeEffectiveJamChance(
+                JamChanceForCurse(curseMean, boss), boss, eligibleForBossJam, rules);
             float roll = -1f;      // -1 = 没有掷（强制分支）：`||` 短路保持原生同一条随机数序列
             bool jam;
             if (forced)
@@ -537,7 +566,7 @@ namespace EtgMultiplayer
             else
             {
                 roll = UnityEngine.Random.value;
-                jam = roll < chance;
+                jam = chance >= 1f || roll < chance;
             }
 
             jammedRolls++;
@@ -661,7 +690,7 @@ namespace EtgMultiplayer
             BlackPhantomProperties rules = actor != null ? actor.BlackPhantomProperties : null;
             if (rules != null && (!Mathf.Approximately(rules.BonusHealthPercentIncrease, 0f)
                 || !Mathf.Approximately(rules.BonusHealthFlatIncrease, 0f))) return;
-            float expected = JammedRules.ExpectedHealthAfter(boss, before, AIActor.BaseLevelHealthModifier);
+            float expected = JammedRules.ExpectedHealthAfter(boss, before, DifficultyLevelHealthModifier(actor));
             jammedHealthFormulaChecks++;
             if (Mathf.Abs(expected - after) > 0.05f) jammedHealthFormulaMismatches++;
         }
@@ -953,7 +982,11 @@ namespace EtgMultiplayer
                     // 写回去，客机看到的上限始终等于主机，而不是"主机读数 × 本地 Jam 倍率"。
                     ReapplyEnemyHealthMirror(id, actor);
                 }
-                else if (!jammed && actor.IsBlackPhantom) actor.UnbecomeBlackPhantom();
+                else if (!jammed && actor.IsBlackPhantom)
+                {
+                    actor.UnbecomeBlackPhantom();
+                    ReapplyEnemyHealthMirror(id, actor);
+                }
                 if (actor.IsBlackPhantom != jammed || !MirrorJammedShader(actor, jammed, mirror)) return;
             }
             catch (Exception e)
@@ -1241,6 +1274,7 @@ namespace EtgMultiplayer
 
         private void ClearJammedSessionEpochs(string reason)
         {
+            ResetDifficultyEliteState();
             jammedResetReason = reason;
             ClearJammedMirrors(reason);
             jammedDecisions.Clear();
@@ -1259,11 +1293,13 @@ namespace EtgMultiplayer
         // 楼层/会话复位（由 `ClearEnemies` 调用）：镜像表、判定上下文与重发环一起作废。
         private void ResetJammedState(string reason)
         {
+            difficultyActors.Clear();
             if (!sessionStarted)
             {
                 ClearJammedSessionEpochs(reason);
                 return;
             }
+            ResetDifficultyEliteState();
             jammedResetReason = reason;
             ClearJammedMirrors(reason);
             jammedDecisions.Clear();

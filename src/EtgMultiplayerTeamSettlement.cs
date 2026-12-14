@@ -66,6 +66,14 @@ namespace EtgMultiplayer
                 : MenuText("ENTER THE GUNGEON  ·  CO-OP SUMMARY", "ENTER THE GUNGEON  ·  四人联机结算");
             UiTheme.Label(SettlementRect(o, s, 58, 70, 620, 22), subtitle,
                 SettlementPx(13, s), UiTheme.Muted, TextAnchor.MiddleLeft, false);
+            if (settlementFinalized)
+            {
+                if (view.difficultyBadge == null)
+                    view.difficultyBadge = DifficultySettlementFormat.FormatSettlementBadge(
+                        FrozenDifficultyPresetId, FrozenDifficultyModesMask, UiLanguageIsChinese());
+                UiTheme.Label(SettlementRect(o, s, 58, 92, 536, 22), view.difficultyBadge,
+                    SettlementPx(14, s), UiTheme.BrassBright, TextAnchor.MiddleLeft, false);
+            }
 
             DrawSettlementSummary(SettlementRect(o, s, 790, 26, 140, 62), MenuText("Team Damage", "团队伤害"), view.summaryDamage, s);
             DrawSettlementSummary(SettlementRect(o, s, 942, 26, 140, 62), MenuText("Time", "用时"), view.summaryDuration, s);

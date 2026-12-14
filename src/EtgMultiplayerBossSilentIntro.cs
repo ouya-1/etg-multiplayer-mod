@@ -266,6 +266,7 @@ namespace EtgMultiplayer
                         LogBoth("Silent boss intro OnIntroFinished error: " + ex.Message);
                     }
                 }
+                BindDifficultyBossOnFirstActive(actor);
                 LogBoth("Silent boss intro woke " + (actor != null ? actor.name : intro.name)
                     + " without pulling host camera (room=" + room.GetRoomName() + ").");
             }

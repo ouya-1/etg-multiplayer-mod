@@ -1,0 +1,48 @@
+#requires -Version 7.0
+$ErrorActionPreference = 'Stop'
+$project = Split-Path -Parent $PSScriptRoot
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$sources = @(
+    (Join-Path $project 'src\EtgMultiplayerDifficultyRules.cs')
+    (Join-Path $project 'src\EtgMultiplayerDifficultyBoss.cs')
+    (Join-Path $project 'src\EtgMultiplayerDifficultyBossF1To3.cs')
+    (Join-Path $PSScriptRoot 'DifficultyBossF1To3Tests.cs')
+)
+$out = Join-Path $project ('build\DifficultyBossF1To3-' + [guid]::NewGuid())
+$null = New-Item -ItemType Directory -Path $out
+$exe = Join-Path $out 'DifficultyBossF1To3Tests.exe'
+try {
+    & $csc /nologo /codepage:65001 /langversion:5 /define:ETGM_DIFFICULTY_OFFLINE_TEST /target:exe "/out:$exe" @sources
+    if ($LASTEXITCODE -ne 0) { throw 'DIFFICULTY_BOSS_F1_F3 compilation failed.' }
+    & $exe
+    if ($LASTEXITCODE -ne 0) { throw 'DIFFICULTY_BOSS_F1_F3 tests failed.' }
+}
+finally {
+    if (Test-Path -LiteralPath $exe) { Remove-Item -LiteralPath $exe }
+    [IO.Directory]::Delete($out)
+}
+
+# Verify catalog registration and Unity-only wiring separately from the offline policy tests.
+$boss = (Get-Content -LiteralPath $sources[1] -Raw) -replace '//[^\r\n]*|(?s:/\*.*?\*/)', ''
+$catalog = (Get-Content -LiteralPath $sources[2] -Raw) -replace '//[^\r\n]*|(?s:/\*.*?\*/)', ''
+if ($boss -cnotmatch '\bstatic\s+DifficultyBossRegistry\s*\(\s*\)\s*\{[^}]*\bDifficultyBossCatalog\.RegisterFloor1To3Bosses\s*\(\s*\)\s*;' -or
+    $catalog -cnotmatch '\binternal\s+static\s+partial\s+class\s+DifficultyBossCatalog\b' -or
+    $catalog -cnotmatch '\bDifficultyBossRegistry\.RegisterEntry\s*\(') {
+    throw 'The registry must initialize the floor 1-3 catalog.'
+}
+if ($boss -cnotmatch '\bDifficultyBossRegistry\.IsCombatContextEligible\s*\(' -or
+    $boss -cnotmatch '\bDifficultyBossRegistry\.TryGetEntryForEncounter\s*\(' -or
+    $boss -cnotmatch '\.TryGetLeafRule\s*\(') {
+    throw 'Runtime boss selection must use the combat, encounter and leaf policies.'
+}
+if ($boss -cnotmatch '\bRegisterDifficultyBossPatches\s*\(' -or
+    $boss -cnotmatch 'typeof\s*\(\s*BasicAttackBehavior\s*\)\s*,\s*"UpdateCooldowns"[^;]*\bpostfix\s*:' -or
+    $boss -cnotmatch '\.rollStats\.GetModifiedTime\s*\(' -or
+    $boss -cnotmatch '\bDifficultyBossRegistry\.ComputeSafeAttackCooldown\s*\(' -or
+    $boss -cnotmatch '\bspeculator\.AttackCooldown\s*=(?!=)') {
+    throw 'Missing BasicAttackBehavior.UpdateCooldowns hook or safe attack cooldown application.'
+}
+if (($boss + $catalog) -cmatch '\.\s*(CooldownScale|GlobalCooldown|GroupCooldown|Cooldown)\s*[-+*/]?=(?!=)') {
+    throw 'Boss difficulty must not write native cooldown scales, groups or leaf templates.'
+}
+Write-Output 'DIFFICULTY_BOSS_F1_F3 static wiring passed'
