@@ -86,7 +86,7 @@ namespace EtgMultiplayer
             public float firstSentAt;
         }
 
-        private sealed class CorpseClaim
+        private struct CorpseClaim
         {
             public ushort entityId;
             public Vector2 at;
@@ -129,18 +129,43 @@ namespace EtgMultiplayer
             public bool sequenced, echo;
             public readonly Dictionary<ushort, CorpseSample> last = new Dictionary<ushort, CorpseSample>();
             public readonly Dictionary<ushort, uint> queries = new Dictionary<ushort, uint>();
+            public readonly List<CorpseKickEvent> kicks = new List<CorpseKickEvent>();
+
+            public bool DuplicateKick(ushort id, uint motion, float now)
+            {
+                bool duplicate = false;
+                for (int i = kicks.Count - 1; i >= 0; i--)
+                {
+                    CorpseKickEvent prior = kicks[i];
+                    if (now - prior.at >= CorpseKickRepeatSeconds)
+                    {
+                        kicks[i] = kicks[kicks.Count - 1];
+                        kicks.RemoveAt(kicks.Count - 1);
+                    }
+                    else if (prior.id == id && prior.motion == motion) duplicate = true;
+                }
+                return duplicate;
+            }
 
             public void Reset()
             {
                 last.Clear();
                 queries.Clear();
+                kicks.Clear();
                 sequenced = echo = false;
             }
         }
         private readonly CorpseDelivery[] corpseDeliveries = new CorpseDelivery[MaxPeers + 1];
         private readonly List<CorpseSample> corpsePositions = new List<CorpseSample>();
         private readonly CorpseSample[] corpseBatch = new CorpseSample[CorpseStateSendLimit];
-        private readonly List<GameObject> corpseScan = new List<GameObject>();
+        private struct CorpseCandidate
+        {
+            public GameObject body;
+            public Vector2 at;
+            public int instance, next;
+        }
+        private readonly List<CorpseCandidate> corpseScan = new List<CorpseCandidate>();
+        private readonly Dictionary<long, int> corpseBuckets = new Dictionary<long, int>();
         private readonly HashSet<int> corpseScanInstances = new HashSet<int>();
         private struct CorpseFollower
         {
@@ -192,10 +217,14 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, Vector2> corpseKickPeak = new Dictionary<int, Vector2>();
         private readonly Dictionary<int, float> corpseKickPeakUntil = new Dictionary<int, float>();
         private readonly List<int> corpseKickScratch = new List<int>();
-        // 权威端：实体 id -> 最近一次施加的输入（同一个速度在重报间隔内的重复上报只施加一次；
-        // 实测 `r1-20260917-210842-264`：三个客户端各报 2 次 = 6 次，全部照施加就是两次冲量）
-        private readonly Dictionary<int, Vector2> corpseKickLastApplied = new Dictionary<int, Vector2>();
-        private readonly Dictionary<int, float> corpseKickLastAppliedAt = new Dictionary<int, float>();
+        // 402 has no kick nonce. Compare exact wire motion and entity within a single
+        // origin's repeat window, not approximate velocity across unrelated players.
+        private struct CorpseKickEvent
+        {
+            public ushort id;
+            public uint motion;
+            public float at;
+        }
 
         private float corpseSendTimer;
         private float corpseRemovalResendTimer;
@@ -266,8 +295,7 @@ namespace EtgMultiplayer
             corpseEntityByInstance.Clear();
             corpseBoundObjects.Clear();
             corpseObjectByEntity.Clear();
-            corpseKickLastApplied.Clear();
-            corpseKickLastAppliedAt.Clear();
+            corpseBuckets.Clear();
             corpseRemovals.Clear();
             corpseRemovalJournal.Clear();
             corpseRemovalResendTimer = 0f;
@@ -342,22 +370,15 @@ namespace EtgMultiplayer
                     CorpseClaim claim = corpseClaims[c];
                     if (Time.unscaledTime > claim.expireAt) { corpseClaims.RemoveAt(c); continue; }
                     if (nativeCorpseOwners.ContainsKey(claim.entityId)) continue;
-                    for (int i = 0; i < corpseScan.Count; i++)
-                    {
-                        GameObject go = corpseScan[i];
-                        int instance = go.GetInstanceID();
-                        if (corpseEntityByInstance.ContainsKey(instance)) continue;
-                        DebrisObject debris = go.GetComponent<DebrisObject>();
-                        if (debris == null || !debris.IsCorpse) continue;
-                        if (((Vector2)go.transform.position - claim.at).sqrMagnitude > 1f) continue;
-                        corpseEntityByInstance[instance] = claim.entityId;
-                        corpseBoundObjects[instance] = go;
-                        corpseObjectByEntity[claim.entityId] = go;
-                        RegisterGullOutroSource(claim.entityId, go);
-                        corpseClaims.RemoveAt(c);
-                        corpseClaimsBound++;
-                        break;
-                    }
+                    int index = TakeCorpseCandidate(claim.at);
+                    if (index < 0) continue;
+                    CorpseCandidate match = corpseScan[index];
+                    corpseEntityByInstance[match.instance] = claim.entityId;
+                    corpseBoundObjects[match.instance] = match.body;
+                    corpseObjectByEntity[claim.entityId] = match.body;
+                    RegisterGullOutroSource(claim.entityId, match.body);
+                    corpseClaims.RemoveAt(c);
+                    corpseClaimsBound++;
                 }
             }
             // 移除：绑定的那一具"没了"（被销毁，或被移出注册表）就排队一条移除发给其余端。
@@ -383,6 +404,8 @@ namespace EtgMultiplayer
                             if (delivery == null) continue;
                             delivery.last.Remove(entityId);
                             delivery.queries.Remove(entityId);
+                            for (int k = delivery.kicks.Count - 1; k >= 0; k--)
+                                if (delivery.kicks[k].id == entityId) delivery.kicks.RemoveAt(k);
                         }
                         bool known = false;
                         for (int j = 0; j < corpseRemovalJournal.Count; j++)
@@ -442,10 +465,10 @@ namespace EtgMultiplayer
             {
                 for (int i = 0; i < corpseScan.Count; i++)
                 {
-                    GameObject go = corpseScan[i];
+                    CorpseCandidate sample = corpseScan[i];
                     ushort id;
-                    if (go != null && corpseEntityByInstance.TryGetValue(go.GetInstanceID(), out id))
-                        corpsePositions.Add(new CorpseSample(id, go.transform.position, false));
+                    if (sample.body != null && corpseEntityByInstance.TryGetValue(sample.instance, out id))
+                        corpsePositions.Add(new CorpseSample(id, sample.at, false));
                 }
             }
             if (corpsePositions.Count == 0) return;
@@ -493,21 +516,89 @@ namespace EtgMultiplayer
             }
         }
 
+        private static long CorpseCell(int x, int y)
+        {
+            // Int64 hashes its halves with XOR. Mix one axis so diagonal cells
+            // do not all collide; odd multiplication keeps the packed key unique.
+            return ((long)unchecked(x * 397) << 32) | unchecked((uint)y);
+        }
+
         private void FillCorpseScan()
         {
             corpseScan.Clear();
             corpseScanInstances.Clear();
+            corpseBuckets.Clear();
             try
             {
                 List<GameObject> corpses = StaticReferenceManager.AllCorpses;
                 for (int i = 0; i < corpses.Count; i++)
-                    if (corpses[i] != null)
+                {
+                    GameObject go = corpses[i];
+                    if (go == null) continue;
+                    int instance = go.GetInstanceID();
+                    if (!corpseScanInstances.Add(instance)) continue;
+                    try
                     {
-                        corpseScan.Add(corpses[i]);
-                        corpseScanInstances.Add(corpses[i].GetInstanceID());
+                        if (!corpseEntityByInstance.ContainsKey(instance))
+                        {
+                            if (corpseClaims.Count == 0) continue;
+                            DebrisObject debris = go.GetComponent<DebrisObject>();
+                            if (debris == null || !debris.IsCorpse) continue;
+                        }
+                        corpseScan.Add(new CorpseCandidate { body = go, instance = instance, at = go.transform.position });
                     }
+                    catch (Exception) { } // An invalid component must not truncate the removal scan.
+                }
             }
             catch (Exception) { }
+            if (corpseClaims.Count == 0) return;
+            // Prepend in reverse so each bucket retains native registry order.
+            for (int i = corpseScan.Count - 1; i >= 0; i--)
+            {
+                CorpseCandidate item = corpseScan[i];
+                if (corpseEntityByInstance.ContainsKey(item.instance)) continue;
+                long key = CorpseCell((int)Math.Floor(item.at.x), (int)Math.Floor(item.at.y));
+                if (!corpseBuckets.TryGetValue(key, out item.next)) item.next = -1;
+                corpseScan[i] = item;
+                corpseBuckets[key] = i;
+            }
+        }
+
+        private int TakeCorpseCandidate(Vector2 at)
+        {
+            int x = (int)Math.Floor(at.x), y = (int)Math.Floor(at.y);
+            int best = corpseScan.Count, previous = -1;
+            long cell = 0;
+            for (int dx = -1; dx <= 1; dx++)
+                for (int dy = -1; dy <= 1; dy++)
+                {
+                    long key = CorpseCell(x + dx, y + dy);
+                    int i, prev = -1;
+                    if (!corpseBuckets.TryGetValue(key, out i)) continue;
+                    while (i >= 0 && i < best)
+                    {
+                        CorpseCandidate item = corpseScan[i];
+                        if ((item.at - at).sqrMagnitude <= 1f && item.body != null)
+                        {
+                            best = i;
+                            previous = prev;
+                            cell = key;
+                            break;
+                        }
+                        prev = i;
+                        i = item.next;
+                    }
+                }
+            if (best == corpseScan.Count) return -1;
+            // Unlink immediately, even for a pile of bodies in one cell.
+            if (previous < 0) corpseBuckets[cell] = corpseScan[best].next;
+            else
+            {
+                CorpseCandidate prev = corpseScan[previous];
+                prev.next = corpseScan[best].next;
+                corpseScan[previous] = prev;
+            }
+            return best;
         }
 
         // 移除是一张小包：count 个 2 字节的实体 id。
@@ -921,9 +1012,16 @@ namespace EtgMultiplayer
 
         // 权威端：把客户端上报的那一脚用**同一个原生入口**施加到自己那一份尸体上；之后
         // 既有的运动采样（`MsgCorpseState`）会把结果带回所有端，四端因此收敛到同一位置。
-        private void HandleCorpseKick(byte[] data)
+        private void HandleCorpseKick(byte[] data, Peer sender = null)
         {
+            // The client-only dispatcher's one-argument route has no authenticated source.
+            if (!hosting || sender == null || data == null || data.Length < 8
+                || sender.assignedSlot <= 0 || sender.assignedSlot > MaxPeers
+                || (data[5] & ~CorpseEchoOffer) != sender.assignedSlot
+                || currentEnvelopeBinding == 0u || currentEnvelopeBinding != sender.originBinding
+                || data.Length != 8 + data[6] * CorpseKickRecordSize) return;
             int count = data[6];
+            CorpseDelivery delivery = CorpseDeliveryFor(sender);
             // 只给该连接补发。零速度在旧主机上也没有原生副作用，不能当作能力声明。
             bool echo = (data[5] & CorpseEchoOffer) != 0;
             if (echo || count == 0 || (count == 1 && BitConverter.ToUInt32(data, 10) == 0))
@@ -936,27 +1034,18 @@ namespace EtgMultiplayer
                     query = (uint)BitConverter.ToUInt16(data, 14) | ((uint)BitConverter.ToUInt16(data, 20) << 16);
                     if (query == 0) return;
                 }
-                int slot = data[5] & ~CorpseEchoOffer;
-                if (slot <= 0 || slot > MaxPeers || currentEnvelopeBinding == 0u) return;
-                foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+                if ((echo && !delivery.echo) || (count == 0 && !delivery.sequenced))
                 {
-                    Peer peer = pair.Value;
-                    if (peer.assignedSlot != slot || peer.originBinding != currentEnvelopeBinding) continue;
-                    CorpseDelivery delivery = CorpseDeliveryFor(peer);
-                    if ((echo && !delivery.echo) || (count == 0 && !delivery.sequenced))
-                    {
-                        delivery.echo |= echo;
-                        delivery.sequenced = true;
-                        delivery.last.Clear();
-                    }
-                    if (query != 0)
-                    {
-                        ushort id = BitConverter.ToUInt16(data, 8);
-                        if (corpseObjectByEntity.ContainsKey(id)) delivery.queries[id] = query;
-                    }
-                    else if (count == 1) delivery.last.Remove(BitConverter.ToUInt16(data, 8));
-                    break;
+                    delivery.echo |= echo;
+                    delivery.sequenced = true;
+                    delivery.last.Clear();
                 }
+                if (query != 0)
+                {
+                    ushort id = BitConverter.ToUInt16(data, 8);
+                    if (corpseObjectByEntity.ContainsKey(id)) delivery.queries[id] = query;
+                }
+                else if (count == 1) delivery.last.Remove(BitConverter.ToUInt16(data, 8));
                 return;
             }
             for (int i = 0; i < count; i++)
@@ -973,12 +1062,8 @@ namespace EtgMultiplayer
                 if (speed > CorpseKickMaxSpeed) velocity = velocity * (CorpseKickMaxSpeed / speed);
                 GameObject corpse;
                 if (!corpseObjectByEntity.TryGetValue(entityId, out corpse) || corpse == null) continue;
-                Vector2 lastVelocity;
-                float lastAt;
-                if (corpseKickLastApplied.TryGetValue(entityId, out lastVelocity)
-                    && corpseKickLastAppliedAt.TryGetValue(entityId, out lastAt)
-                    && Time.unscaledTime - lastAt < CorpseKickRepeatSeconds
-                    && (lastVelocity - velocity).sqrMagnitude < 0.25f)
+                uint motion = BitConverter.ToUInt32(data, off + 2);
+                if (delivery.DuplicateKick((ushort)entityId, motion, Time.unscaledTime))
                 {
                     corpseKicksDeduped++;
                     continue;
@@ -988,8 +1073,7 @@ namespace EtgMultiplayer
                 try
                 {
                     debris.ApplyVelocity(velocity);
-                    corpseKickLastApplied[entityId] = velocity;
-                    corpseKickLastAppliedAt[entityId] = Time.unscaledTime;
+                    delivery.kicks.Add(new CorpseKickEvent { id = (ushort)entityId, motion = motion, at = Time.unscaledTime });
                     corpseKicksApplied++;
                 }
                 catch (Exception) { }
