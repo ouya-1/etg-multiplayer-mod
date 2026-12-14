@@ -537,7 +537,7 @@ namespace EtgMultiplayer
             public bool canBePet;
             public Vector2 petBodyOffset, petHitboxOffset;
             public int slot;
-            public uint key;
+            public uint key, lastStateSequence;
             public byte kind;
             public string guid = "";
             public int itemId;
@@ -1726,6 +1726,18 @@ namespace EtgMultiplayer
             CompanionCursor cursor = companionCursors[slot];
             uint sequence = BitConverter.ToUInt32(data, 8);
             int count = data[6];
+            // Only an empty State covers the whole slot. A newer page may already be here.
+            Dictionary<uint, CompanionProxy> map;
+            if (count == 0 && companionProxies.TryGetValue(slot, out map))
+            {
+                companionScratchKeys.Clear();
+                foreach (var pair in map)
+                    if (unchecked((int)(pair.Value.lastStateSequence - sequence)) <= 0)
+                        companionScratchKeys.Add(pair.Key);
+                foreach (uint key in companionScratchKeys)
+                    DestroyCompanionProxy(map, key, map[key], "empty owner state");
+                if (map.Count == 0) companionProxies.Remove(slot);
+            }
             int at = CompanionsWire.StateHeader;
             for (int i = 0; i < count; i++)
             {
@@ -1873,6 +1885,7 @@ namespace EtgMultiplayer
                 proxy.positionClock.Reset();
                 proxy.positionHistory.Clear();
             }
+            proxy.lastStateSequence = BitConverter.ToUInt32(data, 8);
             // M2：kind=4 在定义块**之前**独立分派 —— 它的 12B definition 是姿态载荷，
             // 不是 Actor GUID / Orbital 物品 id，绝不能落入下面的分支（也不能计 rejected）。
             if (kind == CompanionKindHover)
@@ -1896,7 +1909,7 @@ namespace EtgMultiplayer
             float worldX = BitConverter.ToSingle(data, defOffset - CompanionsWire.RecordHeaderSize + 10);
             float worldY = BitConverter.ToSingle(data, defOffset - CompanionsWire.RecordHeaderSize + 14);
             proxy.latestPositionTime = proxy.positionClock.Observe(BitConverter.ToUInt32(data, 22), Time.unscaledTime);
-            proxy.positionHistory.Add(proxy.latestPositionTime, BitConverter.ToUInt32(data, 8),
+            proxy.positionHistory.Add(proxy.latestPositionTime, proxy.lastStateSequence,
                 new PlayoutFrame { x = worldX, y = worldY });
             if (proxy.go == null) proxy.pos = new Vector2(worldX, worldY);
             Vector2 anchor;
@@ -2491,7 +2504,7 @@ namespace EtgMultiplayer
             if (proxy.go != null)
             {
                 // Destroy is deferred. Exclude an ownerless orbital from the very next Boss poll.
-                if (proxy.babyAnimations != null) proxy.go.SetActive(false);
+                if (proxy.sineMotion || proxy.babyAnimations != null) proxy.go.SetActive(false);
                 UnityEngine.Object.Destroy(proxy.go);
                 companionDestroyed++;
             }

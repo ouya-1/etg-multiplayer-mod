@@ -27,10 +27,26 @@ namespace EtgMultiplayer
             internal float NextSample;
         }
 
+        private const float PlayerRageFaceLeaseSeconds = 0.75f;
+        private const int RageFaceHistoryLimit = 64;
+
+        private struct RageFaceWatermark
+        {
+            internal uint Sequence, EventSequence;
+            internal bool HasEvent;
+        }
+
+        private sealed class RageFaceCursor
+        {
+            internal uint Binding, Retired;
+            internal bool HasRetired;
+            internal readonly Dictionary<uint, RageFaceWatermark> Latest = new Dictionary<uint, RageFaceWatermark>();
+        }
+
         private sealed class RageFaceView
         {
             internal uint Binding;
-            internal uint Applied;
+            internal float At;
             internal PlayerRageFaceWire.Frame Frame;
             internal readonly PlayerRageFaceVisual Visual = new PlayerRageFaceVisual();
         }
@@ -59,7 +75,7 @@ namespace EtgMultiplayer
         private readonly List<ulong> rageFaceViewsScratch = new List<ulong>();
         private readonly List<RageFacePendingSend> rageFaceSends = new List<RageFacePendingSend>();
         private readonly List<PeerHandle> rageFaceBlockedPeers = new List<PeerHandle>();
-        private readonly uint[] rageFaceEventWatermarks = new uint[4];
+        private readonly RageFaceCursor[] rageFaceCursors = new RageFaceCursor[MaxPeers + 1];
         private uint rageFaceInstance, rageFaceSequence;
         private tk2dSprite rageFaceTemplate;
 
@@ -243,30 +259,54 @@ namespace EtgMultiplayer
             PlayerRageFaceWire.Frame frame = PlayerRageFaceWire.ReadValidated(packet);
             Peer owner = PlayerShotPeer(frame.Slot);
             if (frame.Slot == (IsClient ? mySlot : 0) || owner == null || owner.originBinding != currentEnvelopeBinding) return false;
-            bool lifecycle = packet[4] == MsgPlayerRageFaceEvent;
-            if (!lifecycle && unchecked((int)(frame.Sequence - rageFaceEventWatermarks[frame.Slot])) <= 0) return false;
-            if (lifecycle)
+            RageFaceCursor cursor = rageFaceCursors[frame.Slot];
+            if (cursor == null || cursor.Binding != currentEnvelopeBinding)
             {
-                uint watermark = rageFaceEventWatermarks[frame.Slot];
-                if (unchecked((int)(frame.Sequence - watermark)) <= 0) return false;
-                rageFaceEventWatermarks[frame.Slot] = frame.Sequence;
-                relayEvent = true;
+                if (cursor != null) ClearPlayerRageFaceSlot(frame.Slot);
+                cursor = rageFaceCursors[frame.Slot] = new RageFaceCursor { Binding = currentEnvelopeBinding };
             }
-            ulong key = ((ulong)frame.Slot << 32) | frame.Instance;
+            ulong prefix = (ulong)frame.Slot << 32;
+            ulong key = prefix | frame.Instance;
+            RageFaceWatermark mark;
+            bool known = cursor.Latest.TryGetValue(frame.Instance, out mark);
+            if (!known)
+            {
+                // Compact only inactive instances. A delayed end for a live face must still pass.
+                if (cursor.HasRetired && unchecked((int)(frame.Sequence - cursor.Retired)) <= 0) return false;
+                if (cursor.Latest.Count == RageFaceHistoryLimit)
+                {
+                    uint oldest = 0, cutoff = frame.Sequence;
+                    foreach (var pair in cursor.Latest)
+                        if (unchecked((int)(pair.Value.Sequence - cutoff)) < 0 && !rageFaceViews.ContainsKey(prefix | pair.Key))
+                        { oldest = pair.Key; cutoff = pair.Value.Sequence; }
+                    if (oldest == 0) return false;
+                    cursor.Latest.Remove(oldest);
+                    if (!cursor.HasRetired || unchecked((int)(cutoff - cursor.Retired)) > 0) cursor.Retired = cutoff;
+                    cursor.HasRetired = true;
+                }
+            }
             RageFaceView view;
-            if (!rageFaceViews.TryGetValue(key, out view) || view.Binding != currentEnvelopeBinding)
+            rageFaceViews.TryGetValue(key, out view);
+            bool alive = (frame.Flags & PlayerRageFaceWire.Alive) != 0;
+            bool apply = !known || unchecked((int)(frame.Sequence - mark.Sequence)) > 0;
+            // A newer pose can overtake a reliable birth. Forward that event once, without
+            // rolling back presentation or renewing the lease of a closed/expired instance.
+            relayEvent = packet[4] == MsgPlayerRageFaceEvent && (apply || (alive && view != null
+                && (!mark.HasEvent || unchecked((int)(frame.Sequence - mark.EventSequence)) > 0)));
+            if (!apply && !relayEvent) return false;
+            if (relayEvent) { mark.EventSequence = frame.Sequence; mark.HasEvent = true; }
+            if (apply) mark.Sequence = frame.Sequence;
+            cursor.Latest[frame.Instance] = mark;
+            if (!apply) return false;
+            if (!alive)
             {
-                if (view != null) view.Visual.Clear();
-                view = new RageFaceView { Binding = currentEnvelopeBinding };
-                rageFaceViews[key] = view;
+                if (view != null) { view.Visual.Clear(); rageFaceViews.Remove(key); }
+                return true;
             }
-            if (view.Applied != 0 && unchecked((int)(frame.Sequence - view.Applied)) <= 0) return false;
+            if (view == null)
+                view = rageFaceViews[key] = new RageFaceView { Binding = currentEnvelopeBinding };
             view.Frame = frame;
-            view.Applied = frame.Sequence;
-            if ((frame.Flags & PlayerRageFaceWire.Alive) == 0)
-            {
-                view.Visual.Clear(); rageFaceViews.Remove(key);
-            }
+            view.At = Time.unscaledTime;
             return true;
         }
 
@@ -287,7 +327,8 @@ namespace EtgMultiplayer
             {
                 RageFaceView view = pair.Value;
                 Peer owner = PlayerShotPeer(view.Frame.Slot);
-                if (owner == null || owner.originBinding != view.Binding || owner.floor != (IsClient ? myFloor : hostFloorCounter))
+                if (Time.unscaledTime - view.At >= PlayerRageFaceLeaseSeconds
+                    || owner == null || owner.originBinding != view.Binding || owner.floor != (IsClient ? myFloor : hostFloorCounter))
                 { view.Visual.Clear(); rageFaceViewsScratch.Add(pair.Key); continue; }
                 GameObject ghost;
                 PlayerVitals vitals;
@@ -296,7 +337,6 @@ namespace EtgMultiplayer
                 { view.Visual.Clear(); continue; }
                 tk2dBaseSprite body = BodySpriteFor(view.Frame.Slot, ghost);
                 if (body == null) { view.Visual.Clear(); continue; }
-                if ((view.Frame.Flags & PlayerRageFaceWire.Alive) == 0) continue;
                 if (rageFaceTemplate == null)
                     rageFaceTemplate = ((RagePassiveItem)PickupObjectDatabase.GetById(PlayerRageFaceWire.ItemId)).OverheadVFX.GetComponent<tk2dSprite>();
                 view.Visual.Apply(view.Frame, ghost.transform, body, rageFaceTemplate);
@@ -310,8 +350,8 @@ namespace EtgMultiplayer
             foreach (var pair in rageFaceViews)
                 if ((int)(pair.Key >> 32) == slot) { pair.Value.Visual.Clear(); rageFaceViewsScratch.Add(pair.Key); }
             foreach (ulong key in rageFaceViewsScratch) rageFaceViews.Remove(key);
-            if (slot >= 0 && slot < rageFaceEventWatermarks.Length)
-                rageFaceEventWatermarks[slot] = 0;
+            if (slot >= 0 && slot < rageFaceCursors.Length)
+                rageFaceCursors[slot] = null;
             for (int index = rageFaceSends.Count - 1; index >= 0; index--)
             {
                 RageFacePendingSend pending = rageFaceSends[index];
@@ -334,7 +374,7 @@ namespace EtgMultiplayer
             rageFaceSourcesScratch.Clear(); rageFaceSends.Clear(); rageFaceBlockedPeers.Clear();
             foreach (RageFaceView view in rageFaceViews.Values) view.Visual.Clear();
             rageFaceViews.Clear();
-            Array.Clear(rageFaceEventWatermarks, 0, rageFaceEventWatermarks.Length);
+            Array.Clear(rageFaceCursors, 0, rageFaceCursors.Length);
         }
     }
 }
