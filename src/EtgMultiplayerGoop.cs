@@ -2817,7 +2817,7 @@ namespace EtgMultiplayer
                 // could explain exactly that (it called an id applied because a *higher* id had been
                 // applied earlier).  Bounded to the first few, carrying the numbers that decide it, so
                 // one run names the mechanism instead of leaving it inferred.
-                if (goopUnresolvedOpIds.Contains(op.opId) && goopUnresolvedDuplicateLogs < 8)
+                if (goopUnresolvedDuplicateLogs < 8 && goopUnresolvedAsks.ContainsKey(op.opId))
                 {
                     goopUnresolvedDuplicateLogs++;
                     LogBoth("Goop replay duplicate for a hole: opId=" + op.opId
@@ -3561,9 +3561,9 @@ namespace EtgMultiplayer
         private void MarkGoopOpApplied(ulong opId)
         {
             if (opId > goopCutApplied) goopCutApplied = opId;
-            if (goopUnresolvedOpIds.Count > 0 && goopUnresolvedOpIds.Remove(opId))
+            if (goopUnresolvedOpIds.Count > 0 && goopUnresolvedAsks.Remove(opId))
             {
-                goopUnresolvedAsks.Remove(opId);
+                goopUnresolvedOpIds.Remove(opId);
                 if (goopUnresolvedOpIds.Count == 0) GoopRepairSettled();
             }
             if (opId <= appliedGoopOpPrefix) return;
@@ -3589,6 +3589,9 @@ namespace EtgMultiplayer
                 goopInvalidDrops++;
                 return;
             }
+            // A late inner request must not replace the current slot or arm a
+            // definition resend / settlement before the outbox checks its floor.
+            if (floor != (ushort)GoopTransferFloor) { goopHostRequestFloorDrops++; return; }
             goopRequestsReceived++;
             // #256: this handler only parses, applies the arrival-time gates and records the work.
             // The snapshot cut, the definition-table build, the replay/settle datagrams and every
@@ -3690,7 +3693,7 @@ namespace EtgMultiplayer
             int slot = connection.assignedSlot;
             if (slot <= 0 || slot >= goopHostRequests.Length) return;
             GoopHostRequestWork work = goopHostRequests[slot];
-            if (work.peer != connection)
+            if (work.peer != connection || work.incarnation != connection.incarnationId || work.floor != floor)
             {
                 work = new GoopHostRequestWork();
                 work.peer = connection;
@@ -3702,8 +3705,9 @@ namespace EtgMultiplayer
             }
             work.lastAt = Time.unscaledTime;
             work.arrivals++;
-            work.floor = floor;
-            work.bandFirst = connection.goopBandFirst;
+            // Baseline-only arrivals cannot narrow an outstanding settle band.
+            if (hasSettle)
+                work.bandFirst = work.hasSettle ? Math.Min(work.bandFirst, cut + 1UL) : cut + 1UL;
             if (hasReplay)
                 work.cut = work.hasReplay ? Math.Min(work.cut, cut) : cut;
             else if (!work.hasReplay && cut > work.cut) work.cut = cut;
@@ -3764,8 +3768,10 @@ namespace EtgMultiplayer
         private bool StartGoopReplayJob()
         {
             if (goopReplayJobActive) return false;
-            for (int slot = 1; slot < goopHostRequests.Length; slot++)
+            // A peer can already have another request by the time its job finishes.
+            for (int offset = 0; offset < goopHostRequests.Length - 1; offset++)
             {
+                int slot = 1 + (goopReplayJobSlot + offset) % (goopHostRequests.Length - 1);
                 GoopHostRequestWork work = goopHostRequests[slot];
                 if (work.peer == null || !work.hasReplay) continue;
                 Peer peer = FindPeerBySlot(slot);
@@ -3787,12 +3793,13 @@ namespace EtgMultiplayer
                     work.hasReplay = false;
                     work.hasBaseline = true;
                     work.freshCut = true;
+                    work.bandFirst = work.hasSettle ? Math.Min(work.bandFirst, work.cut + 1UL) : work.cut + 1UL;
                     work.hasSettle = true;
                     goopHostRequests[slot] = work;
                     goopUncoverableReroutes++;
                     continue;
                 }
-                List<GoopOp> valid = new List<GoopOp>();
+                List<GoopOp> valid = goopReplayJobValid;
                 ulong markerFirst = 0UL, markerLast = 0UL;
                 long markers = 0;
                 for (int i = 0; i < goopJournal.Count; i++)
@@ -3826,21 +3833,31 @@ namespace EtgMultiplayer
                 goopReplayJobIncarnation = work.incarnation;
                 goopReplayJobFloor = work.floor;
                 goopReplayJobCut = work.cut;
-                goopReplayJobValid = valid;
                 goopReplayJobIndex = 0;
                 goopReplayJobs++;
-                LogBoth("Goop journal resend queued: " + valid.Count + " ops after cut " + work.cut
-                    + " for slot " + slot + " (floor " + work.floor + ")"
-                    + (markers > 0 ? ", " + markers + " of them settle markers for ids " + markerFirst
-                        + ".." + markerLast + " (journal " + goopJournal[0].opId + ".."
-                        + goopJournal[goopJournal.Count - 1].opId + ")" : ""));
+                // This job owns just the pinned suffix. A later request (even
+                // for the same peer) may need an earlier cut or a new tail.
+                ConsumeGoopHostRequest(slot, false, true, false);
+                if (verboseLogs)
+                    LogBoth("Goop journal resend queued: " + valid.Count + " ops after cut " + work.cut
+                        + " for slot " + slot + " (floor " + work.floor + ")"
+                        + (markers > 0 ? ", " + markers + " of them settle markers for ids " + markerFirst
+                            + ".." + markerLast + " (journal " + goopJournal[0].opId + ".."
+                            + goopJournal[goopJournal.Count - 1].opId + ")" : ""));
                 return true;
             }
             return false;
         }
 
-        private int BuildGoopReplayDatagrams(int slots)
+        private int BuildGoopReplayDatagrams(int slots, byte[][][] sendBuffers = null)
         {
+            if (goopReplayJobActive && (goopReplayJobFloor != (ushort)GoopTransferFloor
+                || !GoopResendJobSlotOwned(goopReplayJobSlot, goopReplayJobPeer, goopReplayJobIncarnation)))
+            {
+                goopHostRequestStale++;
+                FinishGoopReplayJob();
+                return slots;
+            }
             while (slots > 0 && goopReplayJobActive)
             {
                 int count = Math.Min(GoopWire.MaxOpsPerMessage, goopReplayJobValid.Count - goopReplayJobIndex);
@@ -3849,10 +3866,8 @@ namespace EtgMultiplayer
                 // A replay keeps the original op ids (plan 7.3): the receiver deduplicates on them
                 // instead of refreshing lifespans.
                 bool needsCut;
-                Peer requester = GoopResendJobSlotOwned(goopReplayJobSlot, goopReplayJobPeer, goopReplayJobIncarnation)
-                    ? goopReplayJobPeer : null;
                 byte[] packet = BuildGoopOps(goopReplayJobValid, goopReplayJobIndex, count, goopSequence,
-                    true, out needsCut, requester);
+                    true, out needsCut, goopReplayJobPeer, sendBuffers == null ? null : sendBuffers[goopResendQueue.Count]);
                 if (packet != null)
                 {
                     goopResendQueue.Enqueue(packet);
@@ -3866,25 +3881,19 @@ namespace EtgMultiplayer
 
         private void FinishGoopReplayJob()
         {
-            // #256 review P3: a multi-frame job can outlive its requester (the slot may be reused by
-            // a reconnect).  Only the same peer/incarnation may be consumed; otherwise the job ends
-            // and the new request stays queued.
-            int slot = goopReplayJobSlot;
-            bool owned = GoopResendJobSlotOwned(slot, goopReplayJobPeer, goopReplayJobIncarnation);
             goopReplayJobActive = false;
             for (int i = 0; i < goopReplayJobValid.Count; i++) goopReplayJobValid[i].Release(goopFreeCells);
-            goopReplayJobValid = null;
+            goopReplayJobValid.Clear();
             goopReplayJobPeer = null;
             goopReplayJobIncarnation = Guid.Empty;
-            if (owned) ConsumeGoopHostRequest(slot, false, true, false);
-            else if (slot > 0) goopHostRequestStale++;
         }
 
         private bool StartGoopSettleJob()
         {
             if (goopSettleJobActive) return false;
-            for (int slot = 1; slot < goopHostRequests.Length; slot++)
+            for (int offset = 0; offset < goopHostRequests.Length - 1; offset++)
             {
+                int slot = 1 + (goopSettleJobSlot + offset) % (goopHostRequests.Length - 1);
                 GoopHostRequestWork work = goopHostRequests[slot];
                 if (work.peer == null || !work.hasSettle) continue;
                 Peer peer = FindPeerBySlot(slot);
@@ -3892,6 +3901,12 @@ namespace EtgMultiplayer
                 {
                     goopHostRequests[slot] = new GoopHostRequestWork();
                     goopHostRequestStale++;
+                    continue;
+                }
+                if (work.floor != (ushort)GoopTransferFloor)
+                {
+                    goopHostRequests[slot] = new GoopHostRequestWork();
+                    goopHostRequestFloorDrops++;
                     continue;
                 }
                 if (!hosting || goopJournal.Count == 0) return false;
@@ -3914,12 +3929,14 @@ namespace EtgMultiplayer
                 goopSettleJobSlot = slot;
                 goopSettleJobPeer = work.peer;
                 goopSettleJobIncarnation = work.incarnation;
+                goopSettleJobFloor = work.floor;
                 goopSettleJobFirst = first;
                 goopSettleJobCount = count;
                 goopSettleJobSent = 0;
                 goopSettleJobSpan = span;
                 goopSettleJobJournalFirst = goopJournal[0].opId;
                 goopSettleJobs++;
+                ConsumeGoopHostRequest(slot, false, false, true);
                 return true;
             }
             return false;
@@ -3927,14 +3944,29 @@ namespace EtgMultiplayer
 
         private int BuildGoopSettleDatagrams(int slots)
         {
+            if (goopSettleJobActive && (goopSettleJobFloor != (ushort)GoopTransferFloor
+                || !GoopResendJobSlotOwned(goopSettleJobSlot, goopSettleJobPeer, goopSettleJobIncarnation)))
+            {
+                goopHostRequestStale++;
+                FinishGoopSettleJob();
+                return slots;
+            }
             while (slots > 0 && goopSettleJobActive)
             {
                 int remaining = goopSettleJobCount - goopSettleJobSent;
                 if (remaining <= 0) { FinishGoopSettleJob(); break; }
                 int chunk = Math.Min(GoopWire.MaxOpsPerMessage, remaining);
                 goopSequence++;
-                goopResendQueue.Enqueue(GoopWire.BuildSettleMarkers(goopSettleJobFirst + (ulong)goopSettleJobSent, chunk,
-                    goopSequence, goopHostTick, ProtocolRevision));
+                // Same records as BuildSettleMarkers, through the reusable ops encoder.
+                uint tick = goopHostTick;
+                goopOpWireScratch.Clear();
+                for (int i = 0; i < chunk; i++)
+                    goopOpWireScratch.Add(new GoopOpWire {
+                        opId = goopSettleJobFirst + (ulong)(goopSettleJobSent + i), tick = tick,
+                        remainingTicks = GoopWire.MissingRemainingTicks, kind = GoopWire.OpCircle,
+                        sourceCauseId = GoopWire.EncodeSourceCause(GoopWire.SourceCauseNone), bx = 1f });
+                goopResendQueue.Enqueue(GoopWire.BuildOps(goopOpWireScratch, goopSequence, tick, true,
+                    ProtocolRevision, goopResendBuffers[goopResendQueue.Count]));
                 goopSettleJobSent += chunk;
                 goopSettleMarkersBuilt += chunk;
                 slots--;
@@ -3945,9 +3977,9 @@ namespace EtgMultiplayer
         private void FinishGoopSettleJob()
         {
             int slot = goopSettleJobSlot;
-            bool owned = GoopResendJobSlotOwned(slot, goopSettleJobPeer, goopSettleJobIncarnation);
             ulong first = goopSettleJobFirst;
-            int count = goopSettleJobCount;
+            // A disconnected owner's partial band already reached other peers.
+            int count = goopSettleJobFloor == (ushort)GoopTransferFloor ? goopSettleJobSent : 0;
             ulong span = goopSettleJobSpan;
             ulong journalFirst = goopSettleJobJournalFirst;
             goopSettleJobActive = false;
@@ -3955,12 +3987,11 @@ namespace EtgMultiplayer
             goopSettleJobIncarnation = Guid.Empty;
             goopSettleMarkersSent += count;
             if (count > 0) goopPostSettleBaselineNeeded = true;
-            LogBoth("Goop settle band sent: ids " + first + ".."
-                + (first + (ulong)count - 1UL) + " ("
-                + count + " of " + span + ") for slot " + slot
-                + ", journalFirst=" + journalFirst);
-            if (owned) ConsumeGoopHostRequest(slot, false, false, true);
-            else if (slot > 0) goopHostRequestStale++;
+            if (verboseLogs && count > 0)
+                LogBoth("Goop settle band sent: ids " + first + ".."
+                    + (first + (ulong)count - 1UL) + " ("
+                    + count + " of " + span + ") for slot " + slot
+                    + ", journalFirst=" + journalFirst);
         }
 
         private bool GoopResendJobSlotOwned(int slot, Peer peer, Guid incarnation)
@@ -3975,20 +4006,16 @@ namespace EtgMultiplayer
         // the old floor's ops/settle markers and broadcast them into the new floor.
         private void ClearGoopResendJobs()
         {
-            goopReplayJobActive = false;
-            goopReplayJobPeer = null;
-            goopReplayJobIncarnation = Guid.Empty;
+            FinishGoopReplayJob();
             goopReplayJobSlot = 0;
             goopReplayJobFloor = 0;
             goopReplayJobCut = 0U;
-            if (goopReplayJobValid != null)
-                for (int i = 0; i < goopReplayJobValid.Count; i++) goopReplayJobValid[i].Release(goopFreeCells);
-            goopReplayJobValid = null;
             goopReplayJobIndex = 0;
             goopSettleJobActive = false;
             goopSettleJobPeer = null;
             goopSettleJobIncarnation = Guid.Empty;
             goopSettleJobSlot = 0;
+            goopSettleJobFloor = 0;
             goopSettleJobFirst = 0UL;
             goopSettleJobCount = 0;
             goopSettleJobSent = 0;
@@ -3999,14 +4026,20 @@ namespace EtgMultiplayer
             goopResendQueue.Clear();
         }
 
+        // One exact-size cache per simultaneous queue position, separate from
+        // live. Broadcast wraps/copies synchronously; never refill a partial queue.
+        private readonly byte[][][] goopResendBuffers = {
+            new byte[GoopWire.MaxOpsPerMessage + 1][], new byte[GoopWire.MaxOpsPerMessage + 1][] };
+
         private void TickGoopResend()
         {
             if (!hosting) return;
-            int buildSlots = 2 - goopResendQueue.Count;
+            int buildSlots = goopResendQueue.Count == 0 ? goopResendBuffers.Length : 0;
             if (buildSlots > 0 && !goopReplayJobActive) StartGoopReplayJob();
-            if (buildSlots > 0 && goopReplayJobActive) buildSlots = BuildGoopReplayDatagrams(buildSlots);
+            if (buildSlots > 0 && goopReplayJobActive) buildSlots = BuildGoopReplayDatagrams(buildSlots, goopResendBuffers);
             if (buildSlots > 0 && !goopSettleJobActive) StartGoopSettleJob();
-            if (buildSlots > 0 && goopSettleJobActive) BuildGoopSettleDatagrams(Math.Max(0, 2 - goopResendQueue.Count));
+            if (buildSlots > 0 && goopSettleJobActive)
+                BuildGoopSettleDatagrams(goopResendBuffers.Length - goopResendQueue.Count);
             // Two journal messages per frame keep a reconnect rebuild bounded.
             for (int i = 0; i < 2 && goopResendQueue.Count > 0; i++)
                 BroadcastWorldPacket(goopResendQueue.Dequeue());
@@ -4416,13 +4449,14 @@ namespace EtgMultiplayer
         private int goopReplayJobSlot;
         private ushort goopReplayJobFloor;
         private uint goopReplayJobCut;
-        private List<GoopOp> goopReplayJobValid;
+        private readonly List<GoopOp> goopReplayJobValid = new List<GoopOp>();
         private int goopReplayJobIndex;
         private long goopReplayJobs, goopReplayBuilt;
         private bool goopSettleJobActive;
         private Peer goopSettleJobPeer;
         private Guid goopSettleJobIncarnation;
         private int goopSettleJobSlot;
+        private ushort goopSettleJobFloor;
         private ulong goopSettleJobFirst;
         private int goopSettleJobCount;
         private int goopSettleJobSent;
@@ -4628,8 +4662,8 @@ namespace EtgMultiplayer
         // it, and the cut can move past it.
         private void SettleGoopOp(ulong opId)
         {
-            if (!goopUnresolvedOpIds.Remove(opId)) return;
-            goopUnresolvedAsks.Remove(opId);
+            if (!goopUnresolvedAsks.Remove(opId)) return;
+            goopUnresolvedOpIds.Remove(opId);
             goopExpiredReplaySettled++;
             // A settle is new information: the host has just said this id needs no delivery, so the
             // covered prefix can move and the next request can ask for a cut the journal now covers.
@@ -4719,15 +4753,25 @@ namespace EtgMultiplayer
             // 用 `IsGoopOpApplied` 过滤掉：把一个已应用的 id 记成缺口，等于让 cut 永远停在它下面
             // （它的重放只会被判重），那种洞谁也填不上。
             if (!stamped && opId <= goopCutApplied) return;
-            if (goopUnresolvedOpIds.Count >= GoopUnresolvedCapacity)
+            // The ask ledger already indexes every tracked hole. Check duplicates
+            // before capacity, including repeated refusals while the window is full.
+            if (!goopUnresolvedAsks.ContainsKey(opId))
             {
-                goopUnresolvedDropped++;
-                return;
+                if (goopUnresolvedOpIds.Count >= GoopUnresolvedCapacity)
+                {
+                    goopUnresolvedDropped++;
+                    // Several small gaps or a dependent op after exactly 512
+                    // holes can overflow without tripping the single-gap gate.
+                    if (!goopSnapshotRequired)
+                    {
+                        goopSnapshotRequired = true;
+                        RequestGoopBaseline("unresolved-capacity");
+                    }
+                    return;
+                }
+                goopUnresolvedOpIds.Add(opId);
+                goopUnresolvedAsks.Add(opId, 0);
             }
-            if (!goopUnresolvedOpIds.Contains(opId)) goopUnresolvedOpIds.Add(opId);
-            // D1: a new unresolved id starts its own ask count; the episode's progress counter is
-            // reset by the signature change the new id produces in TickGoopRepair.
-            if (!goopUnresolvedAsks.ContainsKey(opId)) goopUnresolvedAsks[opId] = 0;
             goopRepairPending = true;
             if (string.IsNullOrEmpty(goopRepairReason)) goopRepairReason = "new-gap";
         }
@@ -4978,6 +5022,9 @@ namespace EtgMultiplayer
         // refused one, and the host never replays at or below the cut.
         private uint GoopCut()
         {
+            // A dropped hole is not in the list. Until the host replaces the
+            // terrain, only the proved prefix can be advertised as covered.
+            if (goopSnapshotRequired) return (uint)Math.Min(appliedGoopOpPrefix, uint.MaxValue);
             ulong newest = goopCutApplied;
             if (goopUnresolvedOpIds.Count > 0)
             {
