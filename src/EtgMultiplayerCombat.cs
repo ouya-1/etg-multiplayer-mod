@@ -2025,11 +2025,23 @@ namespace EtgMultiplayer
             }
         }
 
+        // Enemy IDs restart on each floor. Retain the run's dedup and reply
+        // history, but no deferred work or outstanding claims on the old IDs.
+        private void ClearDeferredHostHits()
+        {
+            foreach (HitHistory history in hitHistories.Values) history.queued.Clear();
+            deferredHostHitQueues.Clear();
+            deferredHostHitCount = 0;
+            deferredHostHitCursor = 0;
+        }
+
         // Drops a departing connection's deferred hit queue.  The pending hits
         // belong to that peer's authority window; applying them after the peer
         // is gone would damage enemies without a requester (review P1-02).
         private void DiscardHostHitQueue(Peer connection)
         {
+            HitHistory history;
+            if (hitHistories.TryGetValue(connection, out history)) history.queued.Clear();
             for (int i = deferredHostHitQueues.Count - 1; i >= 0; i--)
             {
                 if (deferredHostHitQueues[i].connection != connection) continue;
@@ -3013,14 +3025,8 @@ namespace EtgMultiplayer
                 peer.cloverSequence = 0;
             }
             ClearPendingEnemyHits();
+            ClearDeferredHostHits();
             hitHistories.Clear();
-            // Review P1-02: the deferred host-hit queues are part of the combat
-            // session and must not survive a floor change, reconnect or a new
-            // session - a queued hit from the previous generation must never be
-            // applied to a new world.
-            deferredHostHitQueues.Clear();
-            deferredHostHitCount = 0;
-            deferredHostHitCursor = 0;
             runStats.Clear();
             cardRefreshDiag.Length = 0;
             // 计划 14.4：HUD 作用域也要跟着会话走——换局/退出时重新采样原生可见性。
