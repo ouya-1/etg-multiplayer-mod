@@ -6868,7 +6868,7 @@ namespace EtgMultiplayer
                         // owns) is released while the body still exists, not after a destroy.
                         ReleasePresentation(p.assignedSlot);
                         DestroyShadowPeer(p.assignedSlot);
-                        RetirePlayerCheeseGhost(p.assignedSlot);
+                        DetachPlayerCheeseGhost(p.assignedSlot);
                         RetirePlayerCardboardGhost(p.assignedSlot);
                         ghostBodies.Remove(kv.Key);
                         DrawSmoothing.Clear(go.transform);
@@ -7002,10 +7002,12 @@ namespace EtgMultiplayer
                 ghostIdentity.Remove(dead[i]);
                 // The outline and the material this mod created for that body go with it.
                 int orphanSlot = PeerSlotForKey(dead[i]);
-                if (orphanSlot < 0) orphanSlot = dead[i];
+                bool orphan = orphanSlot < 0;
+                if (orphan) orphanSlot = dead[i];
                 ReleasePresentation(orphanSlot);
                 DestroyShadowPeer(orphanSlot);
-                RetirePlayerCheeseGhost(orphanSlot);
+                if (orphan) RetirePlayerCheeseGhost(orphanSlot);
+                else DetachPlayerCheeseGhost(orphanSlot);
                 RetirePlayerCardboardGhost(orphanSlot);
                 ghostBodies.Remove(dead[i]);
                 ghostCostumes.Remove(dead[i]);

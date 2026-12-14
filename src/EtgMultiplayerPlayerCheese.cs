@@ -435,6 +435,13 @@ namespace EtgMultiplayer
             return true;
         }
 
+        // A pose gap or body swap does not end the sample. TickPlayerCheese
+        // checks its original deadline, identity and floor before reattaching.
+        private void DetachPlayerCheeseGhost(int slot)
+        {
+            if (slot >= 0 && cheeseViews[slot] != null) ReleasePlayerCheeseVisual(cheeseViews[slot]);
+        }
+
         private void RetirePlayerCheeseGhost(int slot)
         {
             if (slot < 0) return;
