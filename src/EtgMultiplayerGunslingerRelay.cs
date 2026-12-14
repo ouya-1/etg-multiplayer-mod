@@ -8,7 +8,10 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private bool gunslingerRelayPending;
+        private const float GunslingerRelayAckSeconds = 3f;
+        private bool gunslingerRelayPending, gunslingerRelayStarting;
+        private WireSessionKey gunslingerRelayRun;
+        private float gunslingerRelayDeadline;
         private QuickRestartOptions gunslingerRelayOptions;
 
         private void InstallGunslingerRelayHooks(Harmony harmony)
@@ -42,23 +45,43 @@ namespace EtgMultiplayer
                 manager.QuickRestart(options);
                 return;
             }
-            if (plugin.IsClient || !plugin.hosting || plugin.gunslingerRelayPending) return;
+            if (plugin.IsClient || !plugin.hosting || plugin.gunslingerRelayPending || plugin.gunslingerRelayStarting) return;
+            plugin.RefreshBossFlagProgressRun();
+            plugin.gunslingerRelayRun = plugin.bossFlagProgressRun;
+            plugin.gunslingerRelayDeadline = UnityEngine.Time.unscaledTime + GunslingerRelayAckSeconds;
             plugin.gunslingerRelayOptions = options;
             plugin.gunslingerRelayPending = true;
         }
 
         private void TickGunslingerRelay()
         {
-            if (!gunslingerRelayPending || !sessionStarted || IsClient || !hosting
-                || !GameManager.HasInstance || GameManager.Instance.IsLoadingLevel
-                || pendingBossFlagProgress.Count != 0) return;
+            if (!gunslingerRelayPending) return;
+            if (!sessionStarted || IsClient || !hosting
+                || !gunslingerRelayRun.Equals(new WireSessionKey(wireSessionId, sessionEpoch)))
+            {
+                gunslingerRelayPending = false;
+                return;
+            }
+            if (!GameManager.HasInstance || GameManager.Instance.IsLoadingLevel) return;
+            if (pendingGunslingerProgress.Count != 0)
+            {
+                if (UnityEngine.Time.unscaledTime < gunslingerRelayDeadline) return;
+                LogBoth("Gunslinger relay ACK timeout; recovering " + pendingGunslingerProgress.Count
+                    + " unconfirmed progress event(s) after restart.");
+            }
             GameManager manager = GameManager.Instance;
             QuickRestartOptions options = gunslingerRelayOptions;
             gunslingerRelayPending = false;
             ReleaseRecoveryProtection();
             ClearEnemies();
             ResetNpcContributions();
-            StartSession(true);
+            gunslingerRelayStarting = true;
+            try
+            {
+                StartSession(true);
+                RefreshBossFlagProgressRun();
+            }
+            finally { gunslingerRelayStarting = false; }
             nextFloorRestartsRun = true;
             if (manager.CurrentGameMode == GameManager.GameMode.SUPERBOSSRUSH)
                 manager.CurrentGameMode = GameManager.GameMode.NORMAL;
