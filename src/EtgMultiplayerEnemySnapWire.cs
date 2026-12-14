@@ -69,7 +69,8 @@ namespace EtgMultiplayer
             if (QuantizeHeight(height) != 0) mask |= OptHeight;
             if (!gunPose.IsEmpty) mask |= OptGunPose;
             if (beamHold != 0) mask |= OptBeamHold;
-            if (Math.Abs(clipFps) > 0.0001f || float.IsNaN(clipFps) || float.IsInfinity(clipFps))
+            // Zero selects authored FPS; even a tiny positive override can hold the clock.
+            if (clipFps != 0f)
                 mask |= OptClipFps;
             if (Math.Abs(timeScale - DefaultTimeScale) > 0.001f || float.IsNaN(timeScale) || float.IsInfinity(timeScale))
                 mask |= OptTimeScale;
@@ -296,6 +297,8 @@ namespace EtgMultiplayer
                 || shadowSprite != prevShadow
                 || beamHold != prevBeamHold
                 || Math.Abs(height - prevHeight) > 0.001f
+                || (clipFps > 0f && clipFps <= 0.001f) != (prevClipFps > 0f && prevClipFps <= 0.001f)
+                || (timeScale == 0f) != (prevTimeScale == 0f)
                 || Math.Abs(clipFps - prevClipFps) > 0.01f
                 || Math.Abs(timeScale - prevTimeScale) > 0.001f
                 || gunPose.flags != prevGunPose.flags

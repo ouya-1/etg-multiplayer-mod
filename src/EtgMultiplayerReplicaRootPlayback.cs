@@ -10,7 +10,8 @@ namespace EtgMultiplayer
             new Dictionary<AIActor, ReplicaRootPlayback>();
         private readonly tk2dSpriteAnimator animator;
         private readonly AIActor actor;
-        private readonly bool muteAudio, playAutomatically;
+        private readonly bool muteAudio, playAutomatically, alwaysUpdateOffscreen;
+        private bool restored;
         private readonly Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip> onPlay, onCompleted;
         private readonly Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip, int> onFrame;
         private bool entryOutline, appliedOutline;
@@ -20,6 +21,8 @@ namespace EtgMultiplayer
         {
             this.animator = animator;
             this.actor = actor;
+            alwaysUpdateOffscreen = animator.alwaysUpdateOffscreen;
+            animator.alwaysUpdateOffscreen = true;
             muteAudio = animator.MuteAudio;
             playAutomatically = animator.playAutomatically;
             onPlay = animator.OnPlayAnimationCalled;
@@ -39,6 +42,10 @@ namespace EtgMultiplayer
             deltaTime = 0f;
             AIActor owner = animator.aiActor;
             if (owner == null || !active.TryGetValue(owner, out playback)) return false;
+            if (!ReferenceEquals(playback.animator, animator)) return false;
+            // ClipFps is already resolved by tk2d (zero override means authored FPS).
+            if (playback.timeScale == 0f || (animator.CurrentClip != null && animator.ClipFps <= 0.001f))
+                return true;
             deltaTime = BraveTime.DeltaTime * playback.timeScale;
             if (playback.actor.IsBlackPhantom)
                 deltaTime *= playback.actor.BlackPhantomProperties.LocalTimeScaleMultiplier;
@@ -47,6 +54,11 @@ namespace EtgMultiplayer
             if (animator.maximumDeltaOneFrame && animator.CurrentClip != null)
                 deltaTime = Mathf.Min(deltaTime, 1f / animator.CurrentClip.fps);
             return true;
+        }
+
+        internal bool Owns(tk2dSpriteAnimator candidate)
+        {
+            return !restored && ReferenceEquals(animator, candidate);
         }
 
         internal void BeginClip()
@@ -85,7 +97,12 @@ namespace EtgMultiplayer
 
         internal void Restore()
         {
-            if (!active.Remove(actor) || animator == null) return;
+            if (restored) return;
+            restored = true;
+            ReplicaRootPlayback current;
+            if (active.TryGetValue(actor, out current) && ReferenceEquals(current, this)) active.Remove(actor);
+            if (animator == null) return;
+            animator.alwaysUpdateOffscreen = alwaysUpdateOffscreen;
             animator.MuteAudio = muteAudio;
             animator.playAutomatically = playAutomatically;
             animator.OnPlayAnimationCalled += onPlay;
