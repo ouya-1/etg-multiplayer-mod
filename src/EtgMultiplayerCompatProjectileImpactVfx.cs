@@ -75,6 +75,30 @@ namespace EtgMultiplayer
         internal const byte ValidFlagsMask = 0x0F;
         internal const byte TerminalMaskBit = 0x80;
 
+        // Independent impact and attached events may arrive out of order. Bit 0 is the
+        // newest sequence; each channel owns a separate window for every sender.
+        internal struct EventWindow
+        {
+            private uint latest;
+            private ulong seen;
+
+            internal bool TryMark(uint sequence)
+            {
+                int advance = seen == 0 ? 64 : unchecked((int)(sequence - latest));
+                if (advance > 0)
+                {
+                    seen = advance >= 64 ? 1UL : (seen << advance) | 1UL;
+                    latest = sequence;
+                    return true;
+                }
+                if (advance <= -64) return false;
+                ulong bit = 1UL << -advance;
+                if ((seen & bit) != 0) return false;
+                seen |= bit;
+                return true;
+            }
+        }
+
         // Strictly deduplicates per projectile instance / stable event key:
         // - The same event kind can fire at most once per projectile.
         // - Once any death event (DieInAir / DieInAirEarly / ProjectileDeath) or a terminal
@@ -334,8 +358,7 @@ namespace EtgMultiplayer
         private struct SlotSequenceState
         {
             internal uint OriginBinding;
-            internal uint LastSequence;
-            internal bool HasBinding;
+            internal CompatProjectileImpactVfxRules.EventWindow Window;
         }
 
         private readonly SlotSequenceState[] slotStates =
@@ -357,12 +380,10 @@ namespace EtgMultiplayer
             if (ev.Slot == localSlot || ev.Slot > CompatProjectileImpactVfxWire.MaxSlot) return false;
             if (!CompatProjectileImpactVfxWire.IsEventValid(ref ev)) return false;
 
+            if (slotStates[ev.Slot].OriginBinding != originBinding) ClearSlot(ev.Slot);
             SlotSequenceState slotState = slotStates[ev.Slot];
-            if (slotState.HasBinding && slotState.OriginBinding == originBinding
-                && unchecked((int)(ev.Sequence - slotState.LastSequence)) <= 0)
-            {
-                return false;
-            }
+            // Publish the updated window only after the projectile's own rules accept.
+            if (!slotState.Window.TryMark(ev.Sequence)) return false;
 
             ulong key = MakeKey(ev.Slot, ev.ProjectileEventKey);
             byte mask;
@@ -382,9 +403,7 @@ namespace EtgMultiplayer
             }
             seenMasks[key] = mask;
 
-            slotState.HasBinding = true;
             slotState.OriginBinding = originBinding;
-            slotState.LastSequence = ev.Sequence;
             slotStates[ev.Slot] = slotState;
             return true;
         }

@@ -85,10 +85,24 @@ namespace EtgMultiplayer
         public const int MaxPacketBytes = HeaderSize + ChunkVertices * VertexSize;
         public const int VertexPendingBytes = 24;
 
-        public const int MaxPendingFrames = 384;
-        public const int MaxActiveBeams = 256;
+        public const int MaxLocalMeshes = 128;
+        public const int MaxActiveBeams = 3 * MaxLocalMeshes;
+        public const int MaxPendingFrames = MaxActiveBeams;
         public const int MaxPendingBytes = 4 * 1024 * 1024;
         public const int MaxRejectedEntries = 256;
+
+        // Keep the original two-sender budget for overlapping IDs when ends are lost.
+        // Only a source below its own live limit can use the extra sender's worth of slots.
+        // Count on new admissions under pressure only, never on active refreshes.
+        internal static bool CanAdmit<T>(Dictionary<ulong, T> active, int slot)
+        {
+            if (active.Count < 2 * MaxLocalMeshes) return true;
+            if (active.Count >= MaxActiveBeams) return false;
+            int owned = 0;
+            foreach (KeyValuePair<ulong, T> entry in active)
+                if ((int)(entry.Key >> 32) == slot && ++owned >= MaxLocalMeshes) return false;
+            return true;
+        }
 
         public const float PendingReassemblySeconds = 0.25f;
         public const float ActiveStaleSeconds = 1.25f;
@@ -881,15 +895,16 @@ namespace EtgMultiplayer
                     return true;
                 }
 
+                if (!hasActive && !CompatBeamMeshWire.CanAdmit(active, header.Slot))
+                {
+                    FramesRejected++;
+                    return false;
+                }
+
                 // Single-chunk fast path: commit directly without allocating pending arrays.
                 int totalChunks = CompatBeamMeshCodec.ChunkCount(total);
                 if (totalChunks == 1)
                 {
-                    if (!hasActive && active.Count >= CompatBeamMeshWire.MaxActiveBeams)
-                    {
-                        FramesRejected++;
-                        return false;
-                    }
                     if (pSlot != null) ReleasePendingSlot(key, false);
                     if (sSlot != null) ReleasePendingSlot(key, true);
                     CommitDirectSingleChunk(key, existingActive, ref header, packet, straightQuad, count, now);
@@ -897,8 +912,7 @@ namespace EtgMultiplayer
                     return true;
                 }
 
-                if (pending.Count >= CompatBeamMeshWire.MaxPendingFrames
-                    || (!hasActive && active.Count >= CompatBeamMeshWire.MaxActiveBeams))
+                if (pending.Count >= CompatBeamMeshWire.MaxPendingFrames)
                 {
                     FramesRejected++;
                     return false;
@@ -1013,7 +1027,7 @@ namespace EtgMultiplayer
 
             if (target == null)
             {
-                if (active.Count >= CompatBeamMeshWire.MaxActiveBeams)
+                if (!CompatBeamMeshWire.CanAdmit(active, header.Slot))
                 {
                     ReturnPendingSlot(stored, true);
                     FramesRejected++;

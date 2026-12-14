@@ -1198,7 +1198,7 @@ namespace EtgMultiplayer
             int activeVertices;
             if (mesh.vertexCount % 4 != 0 || mesh.subMeshCount != 1
                 || !ReadQuadPattern(mesh, out pattern, out activeVertices)
-                || activeVertices > MaxPlayerMeshVertices || localPlayerMeshes.Count >= 128) return;
+                || activeVertices > MaxPlayerMeshVertices || localPlayerMeshes.Count >= CompatBeamMeshWire.MaxLocalMeshes) return;
             tk2dBaseSprite bodySprite = projectile != null ? PlayerShotSprite(projectile) : null;
             if (description == null && (tracked == null || !tracked.resolvedOnce) && bodySprite != null && bodySprite.Collection != null)
             {
@@ -2143,7 +2143,8 @@ namespace EtgMultiplayer
                 if (newest != 0u && unchecked((int)(h.sequence - newest)) < 0) return true;
                 if (pending == null && superseded == null && hasRendered
                     && unchecked((int)(h.sequence - rendered.frame.shot.sequence)) <= 0) return true;
-                if (pendingPlayerMeshes.Count >= 384 || (!hasRendered && teammateMeshes.Count >= CompatBeamMeshWire.MaxActiveBeams)) return false;
+                if (pendingPlayerMeshes.Count >= CompatBeamMeshWire.MaxPendingFrames
+                    || (!hasRendered && !CompatBeamMeshWire.CanAdmit(teammateMeshes, slot))) return false;
                 int frameBytes = h.total * PlayerMeshVertexBytes;
                 if (pendingPlayerMeshBytes + supersededPlayerMeshBytes + frameBytes > MaxPendingPlayerMeshBytes) return false;
 
@@ -2266,7 +2267,7 @@ namespace EtgMultiplayer
             {
                 // A partial reserves reassembly bytes, not a rendered slot. Another
                 // ID may have taken the last slot; do not relay this completion.
-                if (teammateMeshes.Count >= CompatBeamMeshWire.MaxActiveBeams)
+                if (!CompatBeamMeshWire.CanAdmit(teammateMeshes, slot))
                 {
                     ReturnPlayerMeshFrame(frame);
                     return false;
@@ -3029,7 +3030,6 @@ namespace EtgMultiplayer
             localBeamRegistry.Clear();
             recycledBeamMeshes.Clear();
             liveBeamSprites.Clear();
-            forcedMeshRelayBeams.Clear();
             localPlayerTrails.Clear();
             firedShotSources.Clear();
             foreach (PlayerMeshFrame pendingFrame in pendingPlayerMeshes.Values) ReturnPlayerMeshFrame(pendingFrame);

@@ -1227,13 +1227,14 @@ namespace EtgMultiplayer
         {
             ForgetShadowProjectile(__instance);
             if (Instance == null) return;
+            // Retire this borrow's source, including the forced-relay sentinel.
+            Instance.firedShotSources.Remove(__instance);
             if (__instance != null)
             {
                 if (Instance.cachedOnNetworkProjectileDestroyed != null)
                     __instance.OnDestruction -= Instance.cachedOnNetworkProjectileDestroyed;
                 Instance.watchedProjectiles.Remove(__instance);
             }
-            Instance.firedShotSources.Remove(__instance);
             Instance.RetireProjectileReflectionLease(__instance);
             Instance.RetireHostProjectileReflection(__instance, false);
             // The pool may already have moved this object to its next spawn.
