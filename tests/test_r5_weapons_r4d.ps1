@@ -29,7 +29,8 @@ $members = @(
     Pick $weapons @('RemoteGunOperation','remoteGunOperations','RemoteGunFireSampleWindow',
         'IngestRemoteGunOperation','BeginRemoteGunOperation','CloseRemoteGunReload','LatchRemoteGunShot',
         'ConsumeRemoteGunOperation','ResolveRemoteGunFire','RemoteGunShotSeen')
-    Pick $shots 'DestroyTeammateShot'
+    Pick $shots @('TeammateShotCapacity','SlotEndedShots','CreateEndedTeammateShotsBySlot',
+        'endedTeammateShotsBySlot','DestroyTeammateShot')
 ) -join [Environment]::NewLine
 $handle = $shots.Members | Where-Object { $_.Identifier.ValueText -ceq 'HandlePlayerShots' }
 $arrival = @($handle.DescendantNodes() | Where-Object {
@@ -149,6 +150,7 @@ public class R5 {
     void Arrive(PlayerShot shot, bool existing) {
         int slot=shot.frame.owner;
         teammateShots[1]=shot;
+        endedTeammateShotsBySlot[slot].visible++;
         $($arrival[0].ToString())
         DestroyTeammateShot(1);
     }

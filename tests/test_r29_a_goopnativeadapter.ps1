@@ -39,7 +39,7 @@ $plugin = @(
     Pick $units.GoopNativeAdapter @'
 GoopNativeCell GoopNativeLightCell GoopNativeTryReadLight GoopNativeLightToWire GoopNativeToWire QuantizeSeconds
 GoopNativeCells GoopNativeWrite GoopNativeChunkKey GoopNativeRestoreBatch GoopNativeAddRefresh GoopReadAddRefresh
-GoopNativeCellState GoopNativeCellExists GoopReplayCellAdd MarkGoopCellDirty
+GoopNativeCellState GoopNativeCellExists GoopNativeRemoveCell GoopReplayCellAdd MarkGoopCellDirty
 '@
     Pick $units.GoopBaseline @'
 GoopCutSample GoopAgeCountdown GoopBaselineElapsed GoopBaselineClaimDeadline GoopWireCellToNative GoopDecodeCountdown
@@ -311,8 +311,11 @@ public partial class EtgMultiplayerPlugin {
         goopBaselineKeep=new Dictionary<DeadlyDeadlyGoopManager,HashSet<IntVector2>>();
         goopBaselineCommitChunks=new List<GoopBaselineChunk>{
             new GoopBaselineChunk{partCount=1,partCells=new[]{new List<GoopCellRecord>{decoded}}}};
-        Check(GoopBaselineCommitStep() && GoopInstallQueued==1 && Near(goopBaselineClaim[a][origin],3.8f),
-            "commit: coverage expires after thaw plus capped fade");
+        Check(GoopBaselineCommitStep() && GoopInstallQueued==1 && goopBaselineClaim[a][origin]==-1f
+            && !a.m_goopedCells.ContainsKey(origin),"commit reserves a cell, not a write receipt");
+        var queued=goopBaselineInstall[goopBaselineInstallHead].Value;
+        Check(Near(GoopBaselineClaimDeadline(0f,queued.remainingLifespan,0f,queued.isFrozen,
+            queued.remainingFreezeTimer,a.goopDefinition.fadePeriod),3.8f),"coverage includes thaw plus capped fade");
         Time.frameCount=12;
         clientGoopBaselineSnapshotTick=110;clientGoopBaselineBeginTick=120;
         GoopBaselineDrainStep();
@@ -352,8 +355,8 @@ public partial class EtgMultiplayerPlugin {
     }
     void Freeze(){
         clientGoopBaselineBeginTick=clientGoopBaselineSnapshotTick=0;
-        foreach(int pin in new[]{0,10,149,150,151,175,200,225})
-        foreach(int lag in new[]{0,1,10,25,50,100,150,190,230}){
+        foreach(int pin in new[]{0,10,149,150,151,175,199,200,225})
+        foreach(int lag in new[]{0,1,10,25,49,50,100,150,190,230}){
             var cell=sample.At((uint)(100+pin),1f);
             GoopNativeCell native;
             Check(GoopWireCellToNative(cell,out native),"decode freeze");
@@ -361,8 +364,12 @@ public partial class EtgMultiplayerPlugin {
             GoopNativeWrite(scratch,native,a,origin,true);
             float age=(pin+lag)/50f;
             float expected=age<3 ? 1.1f : Math.Max(0f,4f-age);
-            Check(scratch.IsFrozen==(age<3) && Near(scratch.remainingFreezeTimer,Math.Max(0f,3f-age))
-                && Near(scratch.remainingLifespan,expected),"split freeze/thaw/expire");
+            // R32C: the three-second timer starts the one-second frozen tint fade.
+            Check(((cell.stateFlags & GoopCellFlags.Frozen)!=0)==(pin<200) && cell.freezeTimer==Math.Max(0,150-pin)
+                && cell.remainingLife==(pin<150?55:Math.Max(0,200-pin)),"pinned freeze/fade/expire");
+            Check(scratch.IsFrozen==(age<4) && Near(scratch.remainingFreezeTimer,Math.Max(0f,3f-age))
+                && Near(scratch.remainingLifespan,expected) && (age<4 || scratch.remainingLifespan==0f),
+                "split freeze/fade/expire pin="+pin+" lag="+lag);
         }
         var t=sample; t.sampleTick=uint.MaxValue-4;
         var wrapped=t.At(5,1f);
@@ -371,7 +378,9 @@ public partial class EtgMultiplayerPlugin {
         Check(t.At(75,1f).freezeTimer==75 && t.At(75,1f).remainingLife==20
             && t.At(160,1f).remainingLife==10,"thaw never expands short life");
         t.wire.remainingLife=ushort.MaxValue;
-        Check(t.At(350,1f).remainingLife==ushort.MaxValue && t.At(350,1f).freezeTimer==0,"eternal sentinel");
+        var eternal=t.At(350,1f);
+        Check(eternal.remainingLife==ushort.MaxValue && eternal.freezeTimer==0
+            && (eternal.stateFlags & GoopCellFlags.Frozen)==0,"eternal sentinel has no finite fade");
         t.wire.remainingLife=55;t.wire.freezeTimer=ushort.MaxValue;
         Check(t.At(99999,1f).remainingLife==55 && t.At(99999,1f).freezeTimer==ushort.MaxValue,"endless freeze");
         t.wire.stateFlags=0;

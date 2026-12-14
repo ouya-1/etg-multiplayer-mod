@@ -243,14 +243,15 @@ public class ShotsR4 {
         Check(shot.trailZonePrefab.reads == 1 && teammateTrailZoneLogTruncated && lines == 5, "bounded formatting");
         Check(shot.trailZoneSpawns == 4 && teammateTrailZonesFailed == 0, "logging never gates visuals");
     }
-    void Samples() {
+    void Samples(bool terminal) {
         var state = new Frame(); var shot = new PlayerShot();
         float x, y, z, spawnX, spawnY, spawnZ;
         $samples
     }
     public static int Run() {
         Instance = new ShotsR4(); checks = 0;
-        Instance.Lifetimes(); Instance.Casings(); Instance.Logs(); Instance.Samples();
+        Instance.Lifetimes(); Instance.Casings(); Instance.Logs();
+        Instance.Samples(false); Instance.Samples(true);
         return checks;
     }
 }

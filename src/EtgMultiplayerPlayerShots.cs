@@ -1688,16 +1688,28 @@ namespace EtgMultiplayer
             if (slot > MaxPeers || slot == (IsClient ? mySlot : 0)) return false;
             PlayerShotOwnerLease lease;
             if (!TryPlayerShotOwner(packet, out lease)) return false;
-            for (int i = 0; i < packet[6]; i++)
+            int count = packet[6];
+            for (int i = 0; i < count; i++)
+            {
+                uint id = BitConverter.ToUInt32(packet, PlayerShotHeaderSize + i * 4);
+                if (id == 0 || IsTeammateShotEnded(slot, id)) continue;
+                bool dup = false;
+                for (int j = 0; j < i; j++)
+                {
+                    if (acceptedRows.Test(j) && BitConverter.ToUInt32(packet, PlayerShotHeaderSize + j * 4) == id)
+                    {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) acceptedRows.Set(i);
+            }
+            for (int i = 0; i < count; i++)
             {
                 if (!PlayerShotOwnerCurrent(lease)) return false;
+                if (!acceptedRows.Test(i)) continue;
                 uint id = BitConverter.ToUInt32(packet, PlayerShotHeaderSize + i * 4);
-                if (id == 0) continue;
                 ulong key = PlayerShotKey(slot, id);
-                // 第 26 轮：`SHOT-LIFE-FAIL`（`charge` 副本在 B 端只活 ~0.3s、host 端却活 ~3.4s）的定向读数。
-                // 结束包到达时，若该 id 的副本**在本端已存在**，打印"从首帧到结束的存活时长 + 结束时
-                // 有没有建出 visual + 累计收到过几帧"——这三点足以在下一跑区分"结束包早到（乱序）"与
-                // "本端压根没拿到重放帧"。有界：每端最多 30 条。
                 PlayerShot ending;
                 if ((verboseLogs || PlayerShotModel.Trace) && teammateShots.TryGetValue(key, out ending) && shotEndArrivalLogs < 30)
                 {
@@ -1706,8 +1718,6 @@ namespace EtgMultiplayer
                     LogBoth("[shots-end] slot=" + slot + " id=" + id + " livedMs=" + Mathf.RoundToInt(lived)
                         + " visual=" + (ending.visual != null ? 1 : 0) + " lastSeq=" + (ending.frame != null ? ending.frame.sequence : 0));
                 }
-                if (IsTeammateShotEnded(slot, id)) continue;
-                acceptedRows.Set(i);
                 MarkTeammateShotEnded(slot, id);
                 DestroyTeammateShot(key);
             }

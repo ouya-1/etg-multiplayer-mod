@@ -287,7 +287,7 @@ $selected = [Collections.Generic.List[string]]::new()
 $fields = [Collections.Generic.List[object]]::new()
 $found = @{}
 foreach ($part in 'Goop','GoopBaseline','GoopFriendly','GoopNativeAdapter','GoopCausality','Identity','Mod') {
-    $code = if ($BeforeR12C -and $part -in 'Goop','GoopBaseline') { Before $part } else { [IO.File]::ReadAllText((Source $part)) }
+    $code = if ($BeforeR12C -and $part -in 'Goop','GoopBaseline','GoopNativeAdapter') { Before $part } else { [IO.File]::ReadAllText((Source $part)) }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code,$cs5)
     foreach ($err in $tree.GetDiagnostics()) { if ($err.Severity -eq 'Error') { throw "$part $err" } }
     $plugin = $tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }

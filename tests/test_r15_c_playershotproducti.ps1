@@ -17,6 +17,7 @@ function Member($source, $start) {
     (Slice $source $start ([char]10 + '        }')) + [char]10 + '        }' + [char]10
 }
 $s = Read 'src/EtgMultiplayerPlayerShots.cs'
+$mod = Read 'src/EtgMultiplayerMod.cs'
 $l = Read 'src/EtgMultiplayerPlayerShotLease.cs'
 $r = Read 'src/EtgMultiplayerReconnect.cs'
 $wire = Read 'src/EtgMultiplayerProtocol.cs'
@@ -34,7 +35,8 @@ $cs = $cs.Replace('ClientRecoveryBlocked, clientTransportReady', 'clientTranspor
 $cs = $cs.Replace('float unscaledTime =', 'float timeScale = 1f, unscaledTime =')
 $cs += Slice $stub 'private static Peer Member(' 'private static Projectile Shot('
 $cs += Member $r 'private bool ClientRecoveryBlocked'
-$cs += Slice $s 'private const byte MsgPlayerShots' 'private const int EndedShotsPerSlotCapacity'
+$cs += Slice $s 'private const byte MsgPlayerShots' 'private void MarkTeammateShotEnded('
+$cs += (Slice $mod 'private readonly Dictionary<PeerHandle, Peer> pendingTransportRecovery' ';') + ';' + [char]10
 $cs += Slice $s 'private const float PlayerShotReplayWindow' 'private float playerShotModelDiagAt'
 $cs += Slice $s 'private const float PlayerShotModelKeepaliveSeconds' 'private static class PlayerShotModel'
 $cs += Slice $s 'private enum PlayerShotSendDecision' 'private static readonly Dictionary<Type, System.Reflection.FieldInfo> playerShotOverrideMotionFields'

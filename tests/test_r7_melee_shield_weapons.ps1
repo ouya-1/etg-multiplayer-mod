@@ -47,7 +47,8 @@ $members = @(
         'NoRemoteGun','FromWireGunId')
     Pick (Read-Plugin PlayerShotLease) @('PlayerShotOwnerLease','playerShotOwners','playerShotLifetime',
         'PlayerShotPeer','PlayerShotOwnerContextCurrent','PlayerShotOwnerCurrent')
-    Pick $shots 'DestroyTeammateShot'
+    Pick $shots @('TeammateShotCapacity','SlotEndedShots','CreateEndedTeammateShotsBySlot',
+        'endedTeammateShotsBySlot','DestroyTeammateShot')
 ) -join [Environment]::NewLine
 $rule = Pick (Read-Plugin MasteryHiddenFloorRules) 'ShouldCheckClientOwnerlessKiPulse'
 $fixture = @"
@@ -398,6 +399,7 @@ public class EtgMultiplayerPlugin {
         shot.ownerLease=playerShotOwners[1]; shot.frame.template=gun; shot.shell=shell;
         int slot=shot.frame.owner;
         teammateShots[1]=shot;
+        endedTeammateShotsBySlot[slot].visible++;
         $($arrival[0].ToString())
         DestroyTeammateShot(1);
     }

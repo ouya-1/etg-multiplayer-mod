@@ -208,11 +208,12 @@ public partial class EtgMultiplayerPlugin {
 @'
     // Synchronous adapter: "lost" is an accepted packet lost after the send,
     // "result"/"refuse" are local failures. Reuse receive buffers by exact length.
+    uint currentEnvelopeBinding;
     sealed class Sink {
         public EtgMultiplayerPlugin receiver;
         public SendResult result;
         public int attempts,accepted,delivered,records,refuse,lost,first,last,firstCount,lastCount;
-        public int kickX,kickY;
+        public int kickX,kickY,offers,queries;
         public readonly int[] hits=new int[256];
         public readonly byte[][] buffers=new byte[WireProtocol.MaxInnerPayload+1][];
     }
@@ -220,6 +221,8 @@ public partial class EtgMultiplayerPlugin {
     Sink Connect(int slot,EtgMultiplayerPlugin receiver){
         PeerHandle key=new PeerHandle{id=slot};
         if(hosting)peers[key]=new Peer{assignedSlot=slot,originBinding=(uint)slot,connectionGeneration=7};
+        else if(receiver!=null)receiver.peers[new PeerHandle{id=mySlot}]=new Peer{
+            assignedSlot=mySlot,originBinding=LocalOriginBinding(),connectionGeneration=7};
         return sinks[slot]=new Sink{receiver=receiver};
     }
     int removals;
@@ -233,19 +236,22 @@ public partial class EtgMultiplayerPlugin {
             ||e.Floor!=CurrentWorldFloor()||e.SessionEpoch!=sessionEpoch||e.WireSessionId!=wireSessionId
             ||e.OriginBindingId!=LocalOriginBinding())throw new Exception("envelope "+reason);
         int n=e.InnerLength,o=e.InnerOffset,count=packet[o+6],type=packet[o+4];
-        if(n!=8+6*count||count<1||count>60||BitConverter.ToUInt32(packet,o)!=WireProtocol.Magic
-            ||packet[o+7]!=255||(type==0x87?packet[o+5]!=0:type!=0x89||count!=1||packet[o+5]!=mySlot))
+        if(n!=8+6*count||count>60||BitConverter.ToUInt32(packet,o)!=WireProtocol.Magic
+            ||packet[o+7]!=255||(type==0x87?count<1||packet[o+5]!=0:type!=0x89||count>1||packet[o+5]!=mySlot))
             throw new Exception("corpse packet shape");
         Sink s=sinks[target.id];
-        s.attempts++;
-        if(s.refuse==s.attempts)return SendResult.WouldBlock;
+        if(s==null)return SendResult.NotConnected;
+        // Offers and zero-velocity queries share 0x89 but aren't impulse attempts.
+        bool control=type==0x89&&(count==0||BitConverter.ToUInt32(packet,o+10)==0);
+        if(!control&&++s.attempts==s.refuse)return SendResult.WouldBlock;
         if(s.result!=SendResult.Sent&&s.result!=SendResult.BufferConsumed)return s.result;
-        s.accepted++;
+        if(!control)s.accepted++;
         if(s.lost>0){s.lost--;return s.result;}
         byte[] inner=s.buffers[n];
         if(inner==null)inner=s.buffers[n]=new byte[n];
         Buffer.BlockCopy(packet,o,inner,0,n);
-        s.delivered++;
+        if(!control)s.delivered++;
+        if(s.receiver!=null)s.receiver.currentEnvelopeBinding=e.OriginBindingId;
         if(type==0x87){
             if(s.delivered==1){s.firstCount=count;s.first=BitConverter.ToUInt16(inner,8);}
             s.lastCount=count;
@@ -256,7 +262,9 @@ public partial class EtgMultiplayerPlugin {
             }
             if(s.receiver!=null)s.receiver.HandleCorpseState(inner);
         }else{
-            s.kickX=BitConverter.ToInt16(inner,10);s.kickY=BitConverter.ToInt16(inner,12);
+            if(count==0)s.offers++;
+            else if(control)s.queries++;
+            else {s.kickX=BitConverter.ToInt16(inner,10);s.kickY=BitConverter.ToInt16(inner,12);}
             if(s.receiver!=null)s.receiver.HandleCorpseKick(inner);
         }
         return s.result;
@@ -440,6 +448,8 @@ public partial class EtgMultiplayerPlugin {
         Check(!c.corpseKickPeak.ContainsKey(3)&&!c.corpseKickPeakUntil.ContainsKey(3),"alignment cancels held peak and deadline");
         Time.unscaledTime=1.6f;c.TickCorpseSync(.016f);
         Check(sink.attempts==1&&!c.corpseKickPeak.ContainsKey(3),"authority correction not mistaken for fresh push");
+        Check(sink.offers==2&&sink.queries==1&&h.corpseDeliveries[1].sequenced&&h.corpseKicksReceived==1,
+            "bound offers and quiet refresh reach the host without replaying the impulse");
         copy.transform.position=new Vector3(3.1f,1.7f,0);Time.unscaledTime=1.62f;c.TickCorpseSync(.02f);
         Time.unscaledTime=1.7f;c.HandleCorpseState(State(3,24,16));
         Time.unscaledTime=1.95f;c.TickCorpseSync(.25f);

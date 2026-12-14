@@ -49,7 +49,8 @@ $cs = $cs.Replace('float unscaledTime =', 'float timeScale = 1f, unscaledTime ='
 $cs = $cs.Replace('public class Projectile : Component' + [char]10 + '{', 'public class Projectile : Component { public void GetComponents<T>(List<T> result) { result.Clear(); }')
 $cs += Slice $stub 'private static Peer Member(' 'private static Projectile Shot('
 $cs += Member $r 'private bool ClientRecoveryBlocked'
-$cs += Slice $s 'private const byte MsgPlayerShots' 'private const int EndedShotsPerSlotCapacity'
+$cs += Slice $s 'private const byte MsgPlayerShots' 'private void MarkTeammateShotEnded('
+$cs += (Slice $mod 'private readonly Dictionary<PeerHandle, Peer> pendingTransportRecovery' ';') + ';' + [char]10
 $cs += Slice $s 'private const float PlayerShotReplayWindow' 'private float playerShotModelDiagAt'
 $cs += Slice $s 'private const float PlayerShotModelKeepaliveSeconds' 'private static class PlayerShotModel'
 $cs += Slice $s 'private enum PlayerShotSendDecision' 'private bool PlayerShotModelModuleCharged('

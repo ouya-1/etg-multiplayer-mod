@@ -20,6 +20,7 @@ function Member($source, $start) {
     (Slice $source $start ([char]10 + '        }')) + [char]10 + '        }' + [char]10
 }
 $s = Read 'src/EtgMultiplayerPlayerShots.cs'
+$mod = Read 'src/EtgMultiplayerMod.cs'
 $l = Read 'src/EtgMultiplayerPlayerShotLease.cs'
 $net = Read 'src/EtgMultiplayerProjectiles.cs'
 $wire = Read 'src/EtgMultiplayerProtocol.cs'
@@ -42,7 +43,8 @@ $cs = $cs.Replace('public class Projectile : Component' + [char]10 + '{',
 $cs = $cs.Replace('public CoreDamageTypes damageTypes;', 'public CoreDamageTypes damageTypes;' +
     (Slice $net 'public float silence;' 'public bool relocateFrame;'))
 $cs += Slice $stub 'private static Peer Member(' 'private static Projectile Shot('
-$cs += Slice $s 'private const byte MsgPlayerShots' 'private const int EndedShotsPerSlotCapacity'
+$cs += Slice $s 'private const byte MsgPlayerShots' 'private void MarkTeammateShotEnded('
+$cs += (Slice $mod 'private readonly Dictionary<PeerHandle, Peer> pendingTransportRecovery' ';') + ';' + [char]10
 $cs += Slice $s 'private const float PlayerShotReplayWindow' 'private float playerShotModelDiagAt'
 $cs += Slice $s 'private const float PlayerShotModelKeepaliveSeconds' 'private static class PlayerShotModel'
 $cs += Slice $s 'private enum PlayerShotSendDecision' 'private void PlayerShotModelDiagLog('

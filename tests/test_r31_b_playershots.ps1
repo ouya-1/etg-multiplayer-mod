@@ -23,6 +23,7 @@ function Slice($s,$a,$b) {
     $s.Substring($i,$j-$i)
 }
 $shots = Read 'src/EtgMultiplayerPlayerShots.cs'
+$mod = Read 'src/EtgMultiplayerMod.cs'
 if ($Baseline) {
     $env:GIT_NO_LAZY_FETCH = '1'
     $before = git --no-pager --no-optional-locks -c core.fsmonitor=false -C $root show --no-ext-diff --no-textconv HEAD:src/EtgMultiplayerPlayerShots.cs
@@ -42,6 +43,7 @@ $cs += Slice $stub 'private void LogBoth(' 'private Projectile Capture('
 $cs = $cs.Replace('private void NoteTeammateAuthoritativeShot(int slot, PlayerShot shot) { }',
     'private void NoteTeammateAuthoritativeShot(int slot, PlayerShot shot) { notes++; }')
 $cs += Slice $shots 'private const byte MsgPlayerShots' 'private void InstallPlayerShotHooks('
+$cs += (Slice $mod 'private readonly Dictionary<PeerHandle, Peer> pendingTransportRecovery' ';') + ';' + [char]10
 $cs += Slice $shots 'private static ulong PlayerShotKey(' 'private struct RemoteCasingTrigger'
 $cs += $shots.Substring($shots.IndexOf('private void RelayPlayerShotPacket('))
 $cs += Slice $wire 'namespace EtgMultiplayer' 'public struct WireSessionKey'

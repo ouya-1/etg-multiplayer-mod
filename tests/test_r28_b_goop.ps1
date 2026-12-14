@@ -23,13 +23,14 @@ $members = @'
 GoopOp GoopTickClock goopHostTick GoopHostRequestWork HandleGoopRequest NoteGoopHostRequest
 GoopAddObservation GoopAddObservationHook
 ConsumeGoopHostRequest ClearGoopHostRequestSlots StartGoopReplayJob BuildGoopReplayDatagrams
-FinishGoopReplayJob StartGoopSettleJob BuildGoopSettleDatagrams FinishGoopSettleJob
+FinishGoopReplayJob GoopLiveCoverage
 GoopResendJobSlotOwned ClearGoopResendJobs TickGoopResend BuildGoopOps RemainingTicks
 HandleGoopOps LogGoopOpsAreaOutOfRange PendingGoopOp DrainReceivedGoopOps ApplyGoopOp
 IsGoopOpApplied MarkGoopOpApplied IsGoopIgniteKind IsGoopTransformKind SettleGoopOp
 NoteGoopUnresolved MinGoopUnresolved GoopCut GoopRepairSettled RequestGoopReplay RequestGoopBaseline
 GoopDefinitionWant NoteGoopDefinitionNeed GoopBaselineWantAllowed TickGoopRepair PublishGoopBaselineCut
 '@ -split '\s+'
+if ($BeforeR28B) { $members += 'StartGoopSettleJob','BuildGoopSettleDatagrams','FinishGoopSettleJob' }
 $fixture = @'
 using System;
 using System.Collections.Generic;
@@ -102,7 +103,7 @@ class EtgMultiplayerPlugin {
     SendResult TrySendWorldPacketToPeer(byte[] packet,int peer) { repair=packet; return SendResult.Sent; }
     readonly List<GoopOpWire> decoded = new List<GoopOpWire>();
     readonly List<byte[]> copies = new List<byte[]>();
-    int packets;
+    int packets, expiredSent;
     bool capture=true;
     ulong first,last;
     byte[] prev;
@@ -113,6 +114,7 @@ class EtgMultiplayerPlugin {
             || packet[GoopWire.OpsFlagsOffset]!=GoopWire.OpsFlagReplay) throw new Exception("bad replay");
         if(packets==0) first=decoded[0].opId;
         else good &= !object.ReferenceEquals(prev,packet) && last+1==decoded[0].opId;
+        foreach(var op in decoded) if(op.remainingTicks==GoopWire.MissingRemainingTicks) expiredSent++;
         prev=packet; packets++;
         last=decoded[decoded.Count-1].opId;
         if(capture) copies.Add((byte[])packet.Clone());
@@ -126,6 +128,23 @@ class EtgMultiplayerPlugin {
         for(int i=0;i<n;i++) h.goopJournal.Add(new GoopOp {op=GoopWire.OpForceClearCell,
             opId=(ulong)(firstId+i), references=1, lifespanSeconds=float.MaxValue});
         return h;
+    }
+    // R34A: only a journaled op with an elapsed lifetime can produce a
+    // settlement. Missing journal entries require a covering baseline instead.
+    static EtgMultiplayerPlugin Expired(int n,int live=0) {
+        var h=Host(1,live+n);
+        for(int i=live;i<h.goopJournal.Count;i++) {
+            var op=h.goopJournal[i];
+            op.op=GoopWire.OpCircle; op.bx=1f;
+            op.sourceCauseId=GoopWire.EncodeSourceCause(GoopWire.SourceCauseNone);
+            op.lifespanSeconds=.5f; // recorded at t=0; replay at t=1
+        }
+        return h;
+    }
+    byte[] ExpiredWire(ulong firstId,int n,uint sequence) {
+        var packet=GoopWire.BuildSettleMarkers(firstId,n,sequence,0,ProtocolRevision);
+        GoopWire.WriteUInt32(packet,12,goopHostTick); // current send tick, original op ticks
+        return packet;
     }
     static byte[] Request(uint cut, byte want=GoopWire.RequestWantReplay,ushort floor=1) {
         return GoopWire.BuildRequest(floor,cut,want,ProtocolRevision);
@@ -195,20 +214,27 @@ class EtgMultiplayerPlugin {
         h.HandleGoopRequest(Request(14),h.connected[1]);
         h.HandleGoopRequest(Request(0),h.connected[2]);
         h.TickGoopResend();
-        Check(h.packets==2 && Equal(h.copies[0],h.BuildGoopOps(h.goopJournal,0,14,1,true))
-            && Equal(h.copies[1],GoopWire.BuildSettleMarkers(1,14,2,h.goopHostTick,ProtocolRevision)),
-            "same-size replay and settle must not alias");
+        Check(h.packets==1 && Equal(h.copies[0],h.BuildGoopOps(h.goopJournal,0,14,1,true))
+            && h.goopLiveDebtPending && h.goopLiveCoverage[2].debtThrough==14 && h.goopLiveCoverage[1].debtThrough==0
+            && h.goopHostRequests[2].freshCut && h.goopHostRequests[2].hasBaseline && !h.goopHostRequests[2].hasReplay,
+            "missing prefix is per-peer debt, not a broadcast expiry");
+        h=Expired(14,14);
+        h.HandleGoopRequest(Request(0),h.connected[1]); h.TickGoopResend();
+        Check(h.packets==2 && h.good && Equal(h.copies[0],h.BuildGoopOps(h.goopJournal,0,14,1,true))
+            && Equal(h.copies[1],h.ExpiredWire(15,14,2)),"same-size replay and settle must not alias");
 
         h=Host(1,30); p=h.connected[1];
         h.HandleGoopRequest(Request(0),p);
         h.HandleGoopRequest(Request(28,GoopWire.RequestWantBaseline),p);
         h.goopJournal.RemoveRange(0,12);
         h.TickGoopResend();
-        Check(h.packets==1 && h.first==1 && h.last==12 && h.goopHostRequests[1].hasBaseline,
-            "journal rolled before replay: settle original missing band");
+        var w=h.goopHostRequests[1];
+        Check(h.packets==0 && h.goopUncoverableReroutes==1 && w.hasBaseline && w.freshCut && !w.hasReplay
+            && h.goopLiveDebtPending && h.goopLiveCoverage[1].debtThrough==12 && h.goopLiveCoverage[1].confirmed==0,
+            "journal rolled before replay: require a covering cut, never settle the missing band");
     }
     static void Settlement() {
-        var h=Host(41,1); var p=h.connected[1];
+        var h=Expired(40); var p=h.connected[1];
         h.HandleGoopRequest(Request(10),p);
         h.HandleGoopRequest(Request(23),p);
         h.HandleGoopRequest(Request(40,GoopWire.RequestWantBaseline),p);
@@ -216,22 +242,29 @@ class EtgMultiplayerPlugin {
         Check(h.first==11 && h.last==38 && h.packets==2 && h.good,"settle lower band overwritten");
         h.HandleGoopRequest(Request(2),p);
         h.TickGoopResend();
-        Check(h.last==40 && h.goopHostRequests[1].hasSettle && h.goopHostRequests[1].hasBaseline,"lost new settle");
+        Check(h.last==40 && h.goopHostRequests[1].hasReplay && h.goopHostRequests[1].cut==2
+            && h.goopHostRequests[1].hasBaseline,"lost new settle");
         h.packets=0; h.TickGoopResend();
         Check(h.first==3 && h.last==30,"requeued settle starts at right cut");
         p.incarnationId=Guid.NewGuid(); h.packets=0; h.TickGoopResend();
-        Check(h.packets==0 && !h.goopSettleJobActive && h.goopSettleMarkersSent==58
-            && h.goopPostSettleBaselineNeeded,"old sender continued or partial convergence lost");
-        h=Host(41,1); p=h.connected[1]; h.HandleGoopRequest(Request(0),p);
+        Check(h.packets==0 && !h.goopReplayJobActive && h.goopReplayBuilt==5 && h.expiredSent==58
+            && h.goopHostRequests[1].hasBaseline
+            && h.goopJournal.TrueForAll(o=>o.references==1) && Equal(h.copies[4],h.ExpiredWire(17,14,5)),
+            "old sender continued or partial convergence lost");
+        h=Expired(40); p=h.connected[1]; h.HandleGoopRequest(Request(0),p);
         h.GoopTransferFloor=2; h.TickGoopResend();
         Check(h.packets==0,"queued settlement crossed floors");
-        h=Host(41,1); p=h.connected[1]; h.HandleGoopRequest(Request(0),p);
+        h=Expired(40); p=h.connected[1]; h.HandleGoopRequest(Request(0),p);
         h.TickGoopResend(); h.GoopTransferFloor=2; h.TickGoopResend();
-        Check(h.packets==2 && !h.goopSettleJobActive,"active settlement crossed floors");
+        Check(h.packets==2 && !h.goopReplayJobActive && h.goopJournal.TrueForAll(o=>o.references==1),
+            "active settlement crossed floors");
         for(int n=1;n<=GoopWire.MaxOpsPerMessage;n++) {
-            h=Host(n+1,1); h.HandleGoopRequest(Request(0),h.connected[1]); h.TickGoopResend();
-            Check(h.packets==1 && Equal(h.copies[0],GoopWire.BuildSettleMarkers(1,n,1,h.goopHostTick,ProtocolRevision)),
+            h=Expired(n); h.HandleGoopRequest(Request(0),h.connected[1]); h.TickGoopResend();
+            Check(h.packets==1 && h.goopExpiredReplayMarkers==n && Equal(h.copies[0],h.ExpiredWire(1,n,1)),
                 "marker wire parity "+n);
+            h=Host(n+1,1); h.HandleGoopRequest(Request(0),h.connected[1]); h.TickGoopResend();
+            Check(h.packets==0 && h.goopLiveCoverage[1].debtThrough==(ulong)n && h.goopLiveCoverage[1].confirmed==0
+                && h.goopHostRequests[1].freshCut && h.goopHostRequests[1].hasBaseline,"evicted is not expired "+n);
         }
     }
     void Receive(byte[] packet) { HandleGoopOps(packet); DrainReceivedGoopOps(); }
@@ -262,18 +295,20 @@ class EtgMultiplayerPlugin {
             "stale live and older replay idempotence");
     }
     static long Warm() {
-        var r=Host(1,28); var s=Host(29,1);
+        var r=Host(1,28); var s=Expired(28); var gap=Host(29,1);
         var c=new EtgMultiplayerPlugin();
         var request=Request(0);
         byte[] clear=r.BuildGoopOps(r.goopJournal,1,1,2,true);
         byte[] expired=GoopWire.BuildSettleMarkers(1,1,1,0,ProtocolRevision);
-        r.capture=s.capture=false;
+        r.capture=s.capture=gap.capture=false;
         bool ok=true; long start=0;
         for(int i=-512;i<8192;i++) {
             if(i==0) start=GC.GetAllocatedBytesForCurrentThread();
             r.packets=s.packets=0;
             r.HandleGoopRequest(request,r.connected[1]); r.TickGoopResend(); r.TickGoopResend();
             s.HandleGoopRequest(request,s.connected[1]); s.TickGoopResend(); s.TickGoopResend();
+            gap.HandleGoopRequest(request,gap.connected[1]); gap.TickGoopResend();
+            ok &= gap.packets==0 && gap.goopLiveCoverage[1].debtThrough==28 && gap.goopHostRequests[1].freshCut;
             ok &= r.good && s.good && r.packets==2 && s.packets==2 && r.first==1 && r.last==28 && s.first==1 && s.last==28;
             // Each clear waits on a gap, then executes once despite a duplicate replay.
             ulong id=(ulong)(i+513)*2;
@@ -283,7 +318,8 @@ class EtgMultiplayerPlugin {
             ok &= c.GoopCut()==id && c.clears==i+513 && c.goopReplayDuplicates==i+513 && c.goopOpApplyFaults==0;
         }
         long bytes=GC.GetAllocatedBytesForCurrentThread()-start;
-        Check(ok && r.logs==0 && s.logs==0 && c.goopUnresolvedAsks.Count==0,"active warmed queue invariants");
+        Check(ok && r.logs==0 && s.logs==0 && gap.logs==0 && c.goopUnresolvedAsks.Count==0
+            && r.expiredSent==0 && s.expiredSent==28*(8192+512),"active warmed queue invariants");
         Check(bytes==0,"warm allocation");
         return bytes;
     }

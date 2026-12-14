@@ -239,15 +239,31 @@ $code=@(
         Check(up.kicks==2&&hostBody.debris.applies==1&&c.corpseRefreshAt.Count==1,"slow push consumed once");
         hostBody.transform.position=new Vector3(2.5f,0,0);down.lost=3;h.Tick(5);
         Check(Near(copy.transform.position.x,1.5f),"entire return sequence lost");
-        Time.unscaledTime+=.1f;c.TickCorpseSync(.1f);h.Tick(5);c.Tick(6);
+        Time.unscaledTime+=.1f;c.TickCorpseSync(.1f);h.Tick(1);
+        float changedAt=Time.unscaledTime;
+        CorpseRefresh refresh;
         Check(up.kicks==2&&up.queries==3&&hostBody.debris.applies==1&&Near(copy.transform.position.x,2.5f)
+            &&c.corpseRefreshAt.TryGetValue(0,out refresh)&&!refresh.queried&&Near(refresh.at.x,2.5f)
+            &&Near(refresh.due,changedAt+.5f),"changed correction starts a new quiet wait");
+        h.Tick(4);
+        Time.unscaledTime=changedAt+.49f;c.TickCorpseSync(.09f);
+        Check(up.queries==3&&c.corpseRefreshAt.TryGetValue(0,out refresh)&&!refresh.queried
+            &&Near(refresh.due,changedAt+.5f),"equal repeats neither settle nor postpone the quiet query");
+        Time.unscaledTime=changedAt+.5f;c.TickCorpseSync(.01f);
+        Check(up.queries==4&&c.corpseRefreshAt.TryGetValue(0,out refresh)&&refresh.queried
+            &&!h.corpseDeliveries[1].last.ContainsKey(0)&&h.corpseDeliveries[1].last.ContainsKey(65535),
+            "at 0.5s query only the moved body and wait for its echo");
+        h.Tick(1);
+        Check(c.corpseRefreshAt.Count==0&&Near(copy.transform.position.x,2.5f),"fresh equal echo settles the query");
+        h.Tick(4);c.Tick(6);
+        Check(up.kicks==2&&up.queries==4&&hostBody.debris.applies==1&&Near(copy.transform.position.x,2.5f)
             &&c.corpseRefreshAt.Count==0,"delivered push not re-applied past dedup period");
         up.lost=1;copy.transform.position=new Vector3(3,0,0);Time.unscaledTime+=.5f;c.TickCorpseSync(.5f);
         Time.unscaledTime+=8.25f;c.TickCorpseSync(8.25f);h.Tick(5);
-        Check(up.queries==4&&Near(copy.transform.position.x,2.5f)&&hostBody.debris.applies==1,"long frame cannot swallow sole query");
+        Check(up.queries==5&&Near(copy.transform.position.x,2.5f)&&hostBody.debris.applies==1,"long frame cannot swallow sole query");
         copy.transform.position=new Vector3(3,0,0);Time.unscaledTime+=.5f;c.TickCorpseSync(.5f);
         c.HandleCorpseRemove(Removal(0));c.Tick(10);
-        Check(c.corpseRefreshAt.Count==0&&up.queries==4&&c.corpseFollowers.Count==0,"removal stops retries");
+        Check(c.corpseRefreshAt.Count==0&&up.queries==5&&c.corpseFollowers.Count==0,"removal stops retries");
         c.RegisterCorpseFollower(0,copy);Time.unscaledTime+=.5f;copy.transform.position=new Vector3(3.5f,0,0);
         c.TickCorpseSync(.5f);c.sessionStarted=false;c.Tick(1);
         Check(c.corpseRefreshAt.Count==0&&c.corpseStamps.Count==0&&c.corpseFollowers.Count==0,"disconnect clears outstanding queries");

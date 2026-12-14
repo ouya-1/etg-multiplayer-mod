@@ -27,6 +27,7 @@ function Before([string]$part) {
 $members = @'
 GoopNativeCells GoopNativeCellExists GoopNativeCellState GoopNativeCell GoopNativeCollectCells GoopNativeRemoveCell
 GoopNativeAddRefresh GoopReadAddRefresh GoopReplayCellAdd GoopCellCreation
+GoopNativeRestoreBatch GoopNativeChunkKey MarkGoopCellDirty GoopLiveCoverage
 GoopCausalAddPrefix GoopHasNewerCellCreation
 GoopClientRemoveCellWritePrefix GoopClientRemoveListPrefix GoopClientRemoveListFinalizer IsClientGoopBaselineInstalling
 GoopBaselineChunk PendingGoopChunkPacket GoopBaselineBudgetMath GoopInstallQueued GoopBaselineElapsed GoopBaselinePin
@@ -52,6 +53,7 @@ GoopCellAuthorityHost GoopCellCaptureGate GoopRecord GoopRecordCell GoopPublishA
 GoopTickClock goopHostTick SanitizeGoopFadePeriod IsGoopIgniteKind IsGoopTransformKind GoopTransformLifespanSeconds
 NoteGoopUnjournaledMutation NoteGoopCutManagerMutation BuildGoopOps RemainingTicks
 '@ -split '\s+'
+if ($BeforeR8A) { $members = $members -cne 'GoopLiveCoverage' }
 $fixture = @'
 using System;
 using System.Collections.Generic;
@@ -119,6 +121,7 @@ public class DeadlyDeadlyGoopManager {
     public DeadlyDeadlyGoopManager() { goopDefinition.manager=this; }
     public static DeadlyDeadlyGoopManager GetGoopManagerForGoopType(GoopDefinition d) { return d.manager; }
     public int GetInstanceID() { return GetHashCode(); }
+    public void SetDirty(IntVector2 cell) {}
     public int removeMode, removes; public bool authorized=true, skip, change;
     public void RemoveGoopedPosition(IntVector2 cell) {
         if(!EtgMultiplayerPlugin.GoopClientRemoveCellWritePrefix()) { authorized=false; return; }
@@ -160,6 +163,7 @@ public partial class EtgMultiplayerPlugin {
     class Peer { public int assignedSlot=1; public PeerHandle handle=new PeerHandle { id=99 };
         public Guid incarnationId; public ulong goopBandFirst; public float goopFreshBaselineAt; }
     readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
+    Peer FindPeerBySlot(int slot) { foreach(var pair in peers) if(pair.Value.assignedSlot==slot)return pair.Value; return null; }
     readonly FrameWorkGovernor workGovernor=new FrameWorkGovernor();
     PeerHandle manualPeer; bool HasManualPeer { get { return true; } }
     bool IsWorldSessionEnvelopeReady(){ return true; }
@@ -177,13 +181,12 @@ public partial class EtgMultiplayerPlugin {
     void QueueGoopChargeRepair(GoopOp o,Peer p,bool provisional=false){ throw new NotSupportedException(); }
     GoopDefinition ResolveGoopDefinition(string key,ulong hash) { throw new NotSupportedException(); }
     GoopDefinitionKey VerifyGoopDefinitionForFrame(GoopDefinition d) { return new GoopDefinitionKey(d.name,GoopDefinitionFingerprint(d)); }
-    // World restore and transform coroutines are out of scope. The real
-    // staged receiver commits, drains, sweeps, covers and decides the receipt.
-    int GoopNativeRestoreBatch(DeadlyDeadlyGoopManager m,List<IntVector2> cells,List<GoopNativeCell> values,
-        bool authoritative,int x,int y,HashSet<IntVector2> keep,bool sweep) {
-        if(!applyingNetworkGoop || sweep) throw new InvalidOperationException();
-        foreach(var cell in cells) m.m_goopedCells[cell]=new DeadlyDeadlyGoopManager.GoopPositionData();
-        return cells.Count;
+    // Keep the production restore batch, owner readback and per-cell receipts.
+    // Only the engine's cell values and transform coroutines are out of scope.
+    void GoopNativeWrite(DeadlyDeadlyGoopManager.GoopPositionData data,GoopNativeCell value,
+        DeadlyDeadlyGoopManager m,IntVector2 pos,bool authoritative,float elapsed=-1f) {
+        if(!applyingNetworkGoop || !goopNativeInstalling || !authoritative) throw new InvalidOperationException();
+        data.remainingLifespan=value.remainingLifespan;
     }
     struct GoopTransformTiming {
         public DeadlyDeadlyGoopManager manager;
@@ -209,6 +212,7 @@ public partial class EtgMultiplayerPlugin {
     }
     static void Sweeps() {
         for(int mode=0; mode<=2; mode++) {
+            DeadlyDeadlyGoopManager.allGoopPositionMap.Clear();
             var p=New(false); var m=new DeadlyDeadlyGoopManager {removeMode=mode};
             var other=new DeadlyDeadlyGoopManager(); other.goopDefinition.name="other";
             p.GoopDefinitionIndexFor(m.goopDefinition); p.GoopDefinitionIndexFor(other.goopDefinition);
@@ -321,7 +325,13 @@ public partial class EtgMultiplayerPlugin {
                 p.EnqueueGoopInstall(cell,new GoopNativeCell(),1);
                 p.EnqueueGoopInstall(extra,new GoopNativeCell(),1);
                 p.goopBaselineInstallHead=1;
-                p.goopBaselineInstallManager.Add(1); p.goopBaselineClaimDefinitionTables=9;
+#if BEFORE_R8A
+                p.goopBaselineInstallManager.Add(1);
+#else
+                p.goopBaselineInstallManager.Add(m,new Dictionary<IntVector2,GoopNativeCell> {{cell,new GoopNativeCell()}});
+                p.goopBaselineDrainManagers.Add(m);
+#endif
+                p.goopBaselineClaimDefinitionTables=9;
                 p.goopBaselineSweepCurrent=m; p.goopBaselineManifestSweepManager=m;
                 p.goopBaselineCommitCellIndex=p.goopBaselineSweepKeyIndex=p.goopBaselineManifestSweepKeyIndex=p.goopBaselineCoverCellIndex=3;
                 p.goopBaselineCoverManagers=new List<DeadlyDeadlyGoopManager> {m};
@@ -336,6 +346,9 @@ public partial class EtgMultiplayerPlugin {
                     p.clientGoopBaselinePhase==GoopBaselinePhaseIdle && p.goopBaselineClaim==null && p.goopBaselineClaimManagers==null
                     && p.goopBaselineKeep==null && p.goopBaselineInstallHead==0 && p.goopBaselineInstallBaseline.Count==0
                     && p.goopBaselineInstallManager.Count==0 && p.goopBaselineClaimDefinitionTables==0
+#if !BEFORE_R8A
+                    && p.goopBaselineDrainManagers.Count==0
+#endif
                     && p.goopBaselineCommitChunks==null && p.goopBaselineCoverManagers==null && p.goopBaselineManifestSweepManager==null
                     && p.goopBaselineSweepCurrent==null && p.goopBaselineCommitCellIndex+p.goopBaselineCoverCellIndex+
                     p.goopBaselineManifestSweepKeyIndex+p.goopBaselineSweepKeyIndex==0 && p.goopRestoredBurns.Count==0,"release all stages");
@@ -539,6 +552,7 @@ try {
     if ($BeforeR8A) {
         [IO.File]::WriteAllText($beforeRegistry,(Before 'CompatCustomGoop'))
         $units[-1]=$beforeRegistry
+        $units += '/define:BEFORE_R8A'
     }
     [IO.File]::WriteAllText($source, ($fixture + [Environment]::NewLine + ($selected -join [Environment]::NewLine) + ' } }'))
     & $csc /nologo /noconfig /utf8output /optimize+ /langversion:5 /target:exe /nowarn:649,169,414 "/out:$exe" "/r:$framework\System.dll" "/r:$framework\System.Core.dll" $source @units

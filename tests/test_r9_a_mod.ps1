@@ -27,7 +27,7 @@ BeginWireSession AcceptWireSession ResetGoopWireSession ClearGoopState ClearGoop
 HandleGoopChunk TickGoopBaselineDrain ProcessGoopChunkNow GoopBaselineAllChunksReady
 ClearGoopResendJobs ClearGoopHostRequestSlots ClearFriendlyGoopFloorState ClearGoopBaselineSender
 MarkGoopOpApplied IsGoopOpApplied NoteGoopUnresolved HandleGoopOps DrainReceivedGoopOps LogGoopOpsAreaOutOfRange
-TickGoopWatermark HandleGoopWatermark TickGoop PrepareGoopLiveBatch GoopLiveBudget GoopLiveCoverage
+TickGoopWatermark HandleGoopWatermark TickGoop PrepareGoopLiveBatch GoopLiveBudget
 GoopCausalAddWritten GoopCausalRemovePrefix GoopCausalRemovePostfix
 GoopChargeRepair GoopChargeRepairFor NoteGoopChargeTransfer RememberSentBaselineAggregate
 ReleaseSentBaselineAggregate PruneSentBaselineAggregates HandleGoopBaselineApplied ConsumeGoopHostRequest
@@ -67,7 +67,6 @@ $fixture += @'
     void CheckGoopRepairResidual() {}
     bool GoopBaselineCutCollectStep() { throw new NotSupportedException("manual staging"); }
     void EnsurePeerHasGoopDefinitionsBeforeBaseline(Peer peer) {}
-    Peer FindPeerBySlot(int slot) { foreach(var pair in peers) if(pair.Value.assignedSlot==slot)return pair.Value; return null; }
     Peer AddPeer(int slot) {
         var peer=new Peer {assignedSlot=slot, handle=new PeerHandle{id=slot}, incarnationId=Guid.NewGuid()};
         peers.Add(peer.handle,peer);

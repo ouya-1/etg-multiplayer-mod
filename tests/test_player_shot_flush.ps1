@@ -1,7 +1,7 @@
 #requires -Version 7.0
 # 8dfc11ca introduced five-tier priority. Keep the exact TRACE oracle against
 # that pre-pool scheduler: bc40264b grouped mixed-window retries differently.
-param([string]$OutputDirectory, [string]$BaselineRevision = '994fd833')
+param([string]$OutputDirectory, [string]$BaselineRevision = '994fd833', [switch]$KeepScratch)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $project 'src'
@@ -15,7 +15,11 @@ try {
             'playerShotBatchScratch','playerShotTargetScratch','playerShotEndScratch','playerShotLocalScratch',
             'playerShotVersionScratch','playerShotBatchBuffer','playerShotPreviousBatchBuffer','playerShotPackedBuffer',
             'playerShotProductionWouldBlock','?PlayerShotTargetCurrent','PlayerShotTargetDue','SamePlayerShotTarget','BuildPlayerShotProductionBatch',
-            'FlushPlayerShotProduction','PlayerShotModelNextInterval')
+            'FlushPlayerShotProduction','PlayerShotModelNextInterval',
+            '?PendingPlayerShotRelayBirth','?UpdatePlayerShotDeliveries','?PendingPlayerShotEnd','?PlayerShotEndQueue',
+            '?playerShotEndQueues','?playerShotEndIndices','?playerShotEndRetrySlot','?PlayerShotEndOwnerCurrent',
+            '?PrunePlayerShotEnds','?QueuePlayerShotEnd','?FlushPlayerShotEnds','?SendPlayerShotEndBatch',
+            'playerShotProductionActive','playerShotProductionCapacityDrops')
         'EtgMultiplayerPlayerShots.cs' = @('MsgPlayerShots','MsgPlayerShotEnds','PlayerShotRecordSize',
             'PlayerShotTerminalReplay','PlayerShotSendDecision','PlayerShotModelKeepaliveSeconds','PlayerShotModelWarmupSeconds',
             'PlayerShotHighDensityHighThreshold','PlayerShotHighDensityHighInterval','PlayerShotHighDensityMidThreshold',
@@ -25,14 +29,18 @@ try {
         'EtgMultiplayerProjectiles.cs' = @('ProjectileSnapshotInterval')
     }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    foreach ($side in 'baseline','candidate') {
+    # R32B moved ends off the pose lease. Compare complete traces within each
+    # scheduler layout, keeping the old oracle and a pinned R34C queue oracle.
+    $revisions = @{baseline=$BaselineRevision; legacy='c7be9f94'; queued='e9717235'}
+    foreach ($side in 'baseline','legacy','queued','candidate') {
         $root = $source
-        if ($side -eq 'baseline') {
+        if ($side -ne 'candidate') {
             if (!$BaselineRevision) { continue }
+            $revision = $revisions[$side]
             $root = $run.Scratch
             foreach ($name in $members.Keys) {
-                $lines = git -C $project show "${BaselineRevision}:src/$name"
-                if ($LASTEXITCODE) { throw "Baseline missing $name" }
+                $lines = git -C $project show "${revision}:src/$name"
+                if ($LASTEXITCODE) { throw "$revision missing $name" }
                 [IO.File]::WriteAllLines((Join-Path $root $name), $lines)
             }
         }
@@ -42,6 +50,7 @@ try {
         $layout = if (Select-String -LiteralPath $slice -SimpleMatch 'void WritePlayerShotHeader(' -Quiet) { 'SCALAR_RELAY' } else { 'ARRAY_RELAY' }
         if (Select-String -LiteralPath $slice -SimpleMatch 'class PlayerShotRoute' -Quiet) { $layout += ',SHARED_ROUTE' }
         if (Select-String -LiteralPath $slice -SimpleMatch 'int TargetCount {' -Quiet) { $layout += ',INLINE_TARGETS' }
+        if (Select-String -LiteralPath $slice -SimpleMatch 'class PlayerShotEndQueue' -Quiet) { $layout += ',QUEUED_ENDS' }
         $compile = Invoke-OfflineFixtureProcess $run $compiler @('/nologo','/langversion:5','/utf8output','/optimize+',"/define:$layout",
             '/nowarn:0649,0414,0169',"/out:$exe",$slice,(Join-Path $source 'EtgMultiplayerProjectileWire.cs'),
             (Join-Path $PSScriptRoot 'PlayerShotFlushTests.cs')) "$side-compile"
@@ -52,13 +61,13 @@ try {
         $trace = @($test.Text -split '\r?\n' | Where-Object { $_ -like 'TRACE *' })
         $dense = [regex]::Matches($test.Text, 'DENSE ending=(\w+) attempts=(\d+) entryChecks=(\d+) identityChecks=(\d+)')
         if (!$trace.Count -or $dense.Count -ne 2) { throw "$side missing TRACE or DENSE results" }
-        if ($side -eq 'baseline') { $original = $trace; $before = $dense }
+        if ($side -in 'baseline','queued') { $original = $trace; $before = $dense; $reference = $revision }
         elseif ($BaselineRevision) {
             if ($trace.Count -ne $original.Count) { throw 'Different transmission counts' }
             for ($index = 0; $index -lt $trace.Count; $index++) {
                 if ($original[$index] -cne $trace[$index]) { throw "Order/outcome mismatch: $($original[$index]) vs $($trace[$index])" }
             }
-            "Transmission traces match: $($trace.Count) attempts"
+            "Transmission traces match: $($trace.Count) attempts ($reference vs $side)"
             foreach ($index in 0,1) {
                 if ($dense[$index].Groups[1].Value -cne $before[$index].Groups[1].Value -or
                     $dense[$index].Groups[2].Value -ne $before[$index].Groups[2].Value) { throw 'Different dense send cases' }
@@ -70,5 +79,5 @@ try {
         }
     }
 } finally {
-    Remove-OfflineFixtureScratch $run
+    if (!$KeepScratch) { Remove-OfflineFixtureScratch $run }
 }

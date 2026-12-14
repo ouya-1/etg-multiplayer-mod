@@ -49,11 +49,14 @@ $members = @(
     Pick (TypeOf Blanks) 'FindPeerBySlot'
     Pick (TypeOf PlayerShotLease) @('PlayerShotOwnerLease','playerShotOwners','playerShotLifetime',
         'PlayerShotPeer','PlayerShotOwnerContextCurrent','PlayerShotOwnerCurrent')
-    Pick $shots @('PlayerShotKey','DestroyTeammateShot','RemoteCasingWorldPosition')
-    'void Birth(PlayerShot shot, bool existing) { int slot=shot.frame.owner;'
+    Pick $shots @('PlayerShotKey','DestroyTeammateShot','RemoteCasingWorldPosition','PlayerShotTerminalReplay',
+        'TeammateShotCapacity','SlotEndedShots','CreateEndedTeammateShotsBySlot','endedTeammateShotsBySlot')
+    'void Birth(PlayerShot shot, bool existing) { int slot=shot.frame.owner; if(!existing) endedTeammateShotsBySlot[slot].visible++;'
     $birth[0].ToString()
     '}'
-    Pick (TypeOf ChallengeFriendlyFire) @('ChallengeFriendlyFireBlankPrefix','ChallengeFriendlyFireVisualEnded')
+    Pick (TypeOf ChallengeFriendlyFire) @('ChallengeFriendlyFireBlankPrefix','ChallengeFriendlyFireVisualEnded',
+        'ChallengeFriendlyFireGroup','ChallengeFriendlyFireVisualCurrent')
+    Pick (TypeOf ChallengeFriendlyFire ChallengeFriendlyFireWire) 'ShotData'
     Pick (TypeOf CoopPastDuel) @('ScanIncomingDuelTeammateShots','DuelRemoteShotState','DuelPendingHit',
         'CoopPastDuelHitboxHalfWidth','CoopPastDuelHitboxHalfHeight','CoopPastLocalSlot')
     'static class CoopPastDuelRules {'
@@ -246,12 +249,12 @@ public class EtgMultiplayerPlugin {
     void SpawnRemoteReloadClip(GameObject go,Vector3 p,float a){clips++;clipX=p.x;}
     void Finish(){foreach(IEnumerator e in routines) Check(!e.MoveNext(),"delay tick");routines.Clear();}
 
-    class Frame {public byte owner=1;public ushort template=7;}
+    class NetworkProjectile {public byte owner=1,kind=1,flags,module,variant; public ushort template=7;}
     class PlayerShot {
         public PlayerShotOwnerLease ownerLease;
         public bool shell;
         public float firstSeen;
-        public Frame frame=new Frame();
+        public NetworkProjectile frame=new NetworkProjectile();
         public tk2dBaseSprite visual=new tk2dBaseSprite();
     }
     class ShotTable : Dictionary<ulong,PlayerShot> {
@@ -261,7 +264,7 @@ public class EtgMultiplayerPlugin {
     readonly ShotTable teammateShots=new ShotTable();
     readonly PlayerShot shot=new PlayerShot();
     int authoritative,casing;
-    void ShotMakeLog(bool outgoing,Frame f){}
+    void ShotMakeLog(bool outgoing,NetworkProjectile f){}
     void NoteTeammateAuthoritativeShot(int slot,PlayerShot s){authoritative++;}
     void SpawnRemoteFireCasing(PlayerShot s){casing++;}
     void ReleaseTeammateShotToPool(PlayerShot s){s.firstSeen=0;s.ownerLease=null;}
@@ -280,7 +283,17 @@ public class EtgMultiplayerPlugin {
     bool TryGetDuelSlotPosition(int slot,out Vector2 p){p=Vector2.zero;return true;}
     void SendClientDuelAttackUplink(DuelPendingHit hit){throw new Exception("unexpected uplink");}
     class Projectile {public tk2dBaseSprite sprite;public bool ImmuneToBlanks,ForcePlayerBlankable;}
-    class ChallengeFriendlyFireArmedShot {public int OwnerSlot;public uint ShotId;public Projectile SourceProjectile;public bool VisualEnded;}
+    class ChallengeRoomGroup {public bool ForceStopped; public uint Generation;}
+    readonly Dictionary<int,ChallengeRoomGroup> challengeRoomGroups=new Dictionary<int,ChallengeRoomGroup>();
+    class ChallengeFriendlyFireArmedShot {
+        public int OwnerSlot,RoomKey;
+        public uint ShotId,Generation;
+        public Projectile SourceProjectile;
+        public bool VisualEnded;
+        public PlayerShotOwnerLease VisualOwner;
+        public float VisualFirstSeen;
+        public ShotData Source;
+    }
     readonly Dictionary<Projectile,PlayerShot> localPlayerShots=new Dictionary<Projectile,PlayerShot>();
     readonly Dictionary<ulong,ChallengeFriendlyFireArmedShot> challengeFriendlyFireArmed=new Dictionary<ulong,ChallengeFriendlyFireArmedShot>();
     readonly List<ChallengeFriendlyFireArmedShot> challengeFriendlyFireBlankCapture=new List<ChallengeFriendlyFireArmedShot>();
@@ -324,7 +337,9 @@ public class EtgMultiplayerPlugin {
         ulong key=PlayerShotKey(1,22);
         teammateShots[key]=shot; Birth(shot,false);
         Check(remoteGunOperations.ContainsKey(1) && remoteGunOperations[1].owner==body,"early host shot belongs to slot");
-        var armed=new ChallengeFriendlyFireArmedShot{OwnerSlot=1,ShotId=22};
+        challengeRoomGroups[3]=new ChallengeRoomGroup{Generation=2};
+        var armed=new ChallengeFriendlyFireArmedShot{OwnerSlot=1,ShotId=22,RoomKey=3,Generation=2,
+            Source=new ShotData{Template=shot.frame.template,Kind=shot.frame.kind}};
         challengeFriendlyFireArmed[key]=armed;
         ScanIncomingDuelTeammateShots(false);ScanIncomingDuelTeammateShots(false);
         ChallengeFriendlyFireBlankPrefix(Vector2.zero,1,true);
