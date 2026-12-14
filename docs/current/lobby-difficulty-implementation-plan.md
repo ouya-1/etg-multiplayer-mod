@@ -23,8 +23,8 @@
 | **Boss 霸权币奖励** | **困难 `+1`，地狱 `×2`**（基于原生无伤翻倍后的正数）；仅普通地牢正式 Boss 最终奖励生效，按 `(epoch, generation, encounterRoomKey)` 消费一次 | `decompiled/AIActor.cs:2550-2598,2608-2634,2968-2982`：`HandleLootPinata` 唯一 `SpawnCurrency(..., true, ...)` 处改值；`src/EtgMultiplayerWorldLoot.cs:376-386`、`src/EtgMultiplayerCurrency.cs:932-943` 已按币 ID 同步，禁挂 `Die` 或按人数重复发 |
 | **整层弹壳预算（`+10% / +20%`）** | 在 `Dungeon.AssignCurrencyDrops` 算出整层整数预算后、分池前做**一次**整数缩放 `(num * budgetBps + 5000) / 10000` | `decompiled/Dungeonator/Dungeon.cs:504,556-566,606-641`：避免按每只怪零散取整失真，不修改独立 +50 奖励或受伤扣钱逻辑 |
 | **自定义模式奖励资格** | **整档逐项达标判定**（纯函数 `EvaluateRewardTier`）：满足地狱全项下限享地狱收益，否则满足困难全项下限享困难收益，其余按普通收益 | 见第 4.4 节规则；防止调低血量（如 50%）白嫖高难收益，同时允许硬核自定义保留应得奖励 |
-| **逐个强化 Boss 首版名单与强黑名单** | 首版仅试点 **Gatling Gull（海鸥）** 与 **Bullet King（子弹王）**；**招式强化开关与地狱强制黑化白名单分离审批**，未审计 Boss 保持原招式、不强制黑化 | `decompiled/GatlingGullFanSpray.cs:63-67`、`decompiled/BulletKingHomingRing1.cs:33-46`、`src/EtgMultiplayerBossAssembly.cs:158-171`；原生多体/多阶段/特殊场地见第 5.2 节 |
-| **大厅挑战模式（`#2173` 边界）** | **首期大厅仅展示房主当前挑战状态，禁用绕过大助解锁/付费的免费直选**；待解锁与付费复验链路接通后再启用直选（仅映射 `None / ChallengeMode / ChallengeMegaMode`） | `decompiled/ChallengeModeType.cs:1-7`、`decompiled/ChallengeManager.cs:47-97`、`src/EtgMultiplayerNpcModeServices.cs:16-29`、`docs/current/special-modes-redteam-20261205.md:118-130,166-186` |
+| **全量 Boss 逐个强化与强黑裁决** | **一次性覆盖全部 17 场正式 Boss 战**（主线 1–6 层 + 隐藏层 + 门领主，共 22 个主体实体 + 四杀柱根调度器，零“暂缓”尾巴）；仅 **Gatling Gull** 允许地狱 `AllowForceJam=true`，其余 16 场均 `AllowForceJam=false`（且不吃额外黑化百分点）并配专属可无伤叶子收招缩短 + 地狱未黑化生命补偿 | 详见第 5.2 节全量 Boss 规格表（含全部精确 `EnemyGuid`、`decompiled/` 招式类行号、`safeMinCooldown` 及现有 Mod 同步隔离边界）；场地白名单扩展至 10 层（含 `HELLGEON / SEWERGEON / CATHEDRALGEON / RATGEON / OFFICEGEON`），战斗白名单与霸权币增奖名单分离 |
+| **大厅挑战模式完整直选（`#2173` 边界）** | **完整直选 `关闭 / 标准 / 双倍`**（映射 `None / ChallengeMode / ChallengeMegaMode`）；房主资格核验 `DAISUKE_ACTIVE_IN_FOYER` / `DAISUKE_CHALLENGE_COMPLETE`，费用按 `CHALLENGE_MODE_ATTEMPTS < 30` 为 6/12 币、`>= 30` 为 1/2 币（仅房主付、客机零扣），在 `CanCommit` 后/`StartSession` 前单次复验+可逆扣费+`try/finally` 失败回滚+`foyerRushFrozen` Boss Rush 互斥；镜像/冷续在 `ChallengeManager/<Start>c__Iterator0.MoveNext` 绕过 93–97 行防重复计次 | `decompiled/ChallengeModeType.cs:1-7`、`decompiled/GungeonFlags.cs:246-252`、`decompiled/AmmonomiconDeathPageController.cs:647-705`、`decompiled/ChallengeManager.cs:87-109`、`src/EtgMultiplayerFoyerLobby.cs:870-885`、`src/EtgMultiplayerFoyerBossRush.cs:540-595`、`src/EtgMultiplayerNpcModeServices.cs:8-29`（详见第 5.3 节） |
 | **旧版续局存档（HCP 16/17/18）** | 升 HCP 至 **19 / stable 20**（尾部追加 `DIF1` 36B 块）；旧 16/17/18 显式迁移为**普通档 + 存档参战席位数**并提示且保留原档，**绝不读取本地偏好**；新 19/20 缺损 `DIF1` 严格拒绝 | `src/EtgMultiplayerRecoveryState.cs:40-53,645-688`、`src/EtgMultiplayerHostCheckpointState.cs:500-510,583-603`、`src/EtgMultiplayerHostContinuation.cs:266-355` |
 
 ---
@@ -175,37 +175,77 @@ Steam 与 IP 直连已通过 `EtgMultiplayerTeamEntry.ShowTeamRoom` 共用同一
 
 ---
 
-## 5. 逐个强化 Boss 架构与 `#2173` 特殊模式边界
+## 5. 全量逐个强化 Boss 架构与 `#2173` 特殊模式完整规格
 
-### 5.1 逐个强化 Boss 注册表与生命周期
+### 5.1 逐个强化 Boss 公共框架与安全缩冷却规则
 
-严格遵守 `AGENTS.md` 不过度抽象原则：使用 C# 5 静态 `Dictionary<string, BossEnhancementEntry>`，键为 `AIActor.EnemyGuid`（`decompiled/AIActor.cs:78`），值仅含 3 项：`AllowPatternEnhancement`、`AllowForceJam`、`Action<AIActor, RunDifficultyRules> BindEntity`。
+严格遵守 `AGENTS.md` 不过度抽象原则：使用 C# 5 静态 `Dictionary<string, BossEnhancementEntry>`（键 `AIActor.EnemyGuid`，`decompiled/AIActor.cs:78`），**并在 GUID 查表前设一处 `BossStatuesController` 特判入口**（四杀柱四子体均走空 `EnemyGuid` 路径，`src/EtgMultiplayerEnemyResources.cs:9-10,35-54`，严禁填假 GUID）。每个条目包含：`AllowedTilesets`、`AllowPatternEnhancement`、`AllowForceJam`、`HellUnjammedHpBps`（地狱预设未黑化替代生命万分比，替换基础 `14000`）与 `Action<AIActor, RunDifficultyRules> BindEntity`。
 
-1. **出生分流（不等 Intro）**：在 `AIActor.Start` / `CheckForBlackPhantomness` 阶段按白名单决定是否加黑/强黑，按最终 `IsBlackPhantom` 分流（黑化不叠未黑化生命与普通招式强化）。
-2. **统一绑定入口**：将 `GenericIntroDoer.EndSequence`、静默 Intro `OnIntroFinished` 与海鸥独立 `GatlingGullIntroDoer.EndSequence` 汇入同一绑定入口（`src/EtgMultiplayerBossAssembly.cs:158-171,328-347`、`src/EtgMultiplayerBossSilentIntro.cs:261-263`、`decompiled/GenericIntroDoer.cs:784-796`、`decompiled/GatlingGullIntroDoer.cs:267-307`），在首次允许 `BehaviorSpeculator.Update` 前按实例一次性生效（绝不改 Prefab）；`OnPreDeath` 停改、`OnDeath`/卸层释放。
-3. **安全缩冷却**：仅在已绑定叶子 `BasicAttackBehavior.UpdateCooldowns` 写入正 `AttackCooldown` 后，置为 `Mathf.Max(safeMinCooldown, orig * BossIntervalBps / 10000f)`；保留预警时间、弹速、翻滚落脚时间与连续/并行组合原节拍。
+1. **出生分流（不等 Intro）**：主机在 `AIActor.Start` / `EtgMultiplayerJammed.cs:489-565` 单次掷点内按条目分流。`AllowForceJam == false` 的 Boss **同时禁吃困难 +25 pp 与地狱 +100 pp 额外黑化**（仅保留原版自然黑化与 `PreventBlackPhantom`），避免概率路径变相强黑；已黑化只留人数项，后天转黑前撤销普通难度生命与叶子绑定，解黑按基数恢复一次。
+2. **统一绑定与释放**：正常 `GenericIntroDoer.EndSequence`、静默 `OnIntroFinished`、`GatlingGullIntroDoer.EndSequence`、`AdvancedDraGunIntroDoer.EndIntro` 统一汇入 `EtgMultiplayerBossAssembly.cs:158-171,339-347` 首次放行 `BehaviorSpeculator.Update` 前的实例去重绑定（绝不改 Prefab）；`OnPreDeath` 停缩、`OnDeath`/销毁/卸层释放，换体静默退役不计击杀。
+3. **统一安全缩冷却（唯一钩子）**：仅沿普通选一 `AttackBehaviorGroup` 下钻匹配独立 `ShootBehavior.BulletScript.scriptTypeName`（遇串行 `SequentialAttackBehaviorGroup`、并行 `SimultaneousAttackBehaviorGroup`、无敌/位移/心脏组即止）。仅在完整自然结束、无同场残留威胁且叶子原值 `orig > safeMin` 时，在 `BasicAttackBehavior.UpdateCooldowns`（`decompiled/BasicAttackBehavior.cs:340-357`）原生写入后修改 `speculator.AttackCooldown = Mathf.Max(effectiveMin, orig * ratio)`（困难 `0.95`、地狱 `0.90`；`effectiveMin = Mathf.Max(tableSafeMin, maxActiveDodgeRollTime + 0.10f)`，依据 `decompiled/DodgeRollStats.cs:34-47`）；绝不回写叶子模板，不改 `CooldownScale`、`GlobalCooldown`、组冷却、预警或弹速。
 
-### 5.2 首版适配名单、暂缓名单与场地硬豁免
+### 5.2 全量 17 场正式 Boss 逐个强化规格表与 10 层场地白名单
 
-- **首版试点（仅此 2 个，招式与强黑分别审批）**：
-  1. **Gatling Gull（加特林海鸥）**：仅微调扇扫（`decompiled/GatlingGullFanSpray.cs:63-67`）收招节奏并保留预警与收招空档；
-  2. **Bullet King（子弹王）**：仅微调环形弹幕（`decompiled/BulletKingHomingRing1.cs:33-46`）波次后休息间隔并保留翻滚落脚窗口。
-- **明确暂缓 / 原样保留（不强黑、不套通用强化）**：
-  - 原生多体与特殊场地：Trigger Twins、Kill Pillars、Glitch Beholster、Wallmonger（挤压场地豁免，`src/EtgMultiplayerSpecialBosses.cs:273-333`）；
-  - 特殊行为需逐个单独 PR 评估：Beholster（黑化改连发）、Gorgun（潜水）、Ammoconda（分段）、Treadnaught（炮塔）、Cannonbalrog（暗室）、Mine Flayer（藏钟）；
-  - 多阶段/换体/特殊死亡链：High Priest、Dragun / Advanced Dragun、Lich、Resourceful Rat（含机甲与拳赛）、Old King、Agunim（`decompiled/DraGunController.cs:506`、`decompiled/LichDeathController.cs:181-236`、`decompiled/ResourcefulRatDeathController.cs:19-65`、`decompiled/MetalGearRatDeathController.cs:60-114`）。
-- **场地与模式硬豁免白名单**：
-  - 仅在普通主线 5 层启用逐 Boss 强化与霸权币增奖：`Dungeon.tileIndices.tilesetId` 属于 `CASTLEGEON / GUNGEON / MINEGEON / CATACOMBGEON / FORGEGEON`（`decompiled/GlobalDungeonData.cs:7-24`）。
-  - 显式排除：`IsGlitchDungeon`、`IsEndTimes`、`InTutorial`、`CHARACTER_PAST`、`TUTORIAL`、`END_TIMES`、`IsGunslingerPast`、`IsCoopPast / CoopPastDuelActive`（`src/EtgMultiplayerCoopPastDuel.cs:206-219`）以及 `CurrentGameMode == BOSSRUSH / SUPERBOSSRUSH`（`decompiled/GameManager.cs:22-45,503-523`）。严禁用 `overrideTileset != NONE` 粗判 Past（会误伤鼠层，见 `docs/current/special-modes-redteam-20261205.md:176-180`）。
+#### 完整场地白名单与硬豁免（战斗白名单 vs 霸权币增奖名单分离）
 
-### 5.3 `#2173` 特殊模式交互边界与防雷清单
+- **10 层战斗启用白名单**（对 `Dungeon.tileIndices.tilesetId` 做精确枚举 `switch`，拒绝组合值，`decompiled/GlobalDungeonData.cs:6-25`）：
+  `CASTLEGEON`、`GUNGEON`、`MINEGEON`、`CATACOMBGEON`、`FORGEGEON`、`HELLGEON`、`SEWERGEON`、`CATHEDRALGEON`（注：Abbey 枚举为 `CATHEDRALGEON = 8`，原版无 `ABBEYGEON`）、`RATGEON`、`OFFICEGEON`。
+- **必须同时满足的覆盖态与模式硬豁免**：
+  - `CurrentLevelOverrideState == NONE || (tileset == RATGEON && CurrentLevelOverrideState == RESOURCEFUL_RAT)`（严格排除 `CHARACTER_PAST / TUTORIAL / END_TIMES / FOYER / DEBUG_TEST`，严禁用 `override != NONE` 粗判 Past）；
+  - 任一 `d.IsGlitchDungeon || d.IsEndTimes || d.SetTutorialFlag || gm.InTutorial || GameManager.IsGunslingerPast || GameManager.IsCoopPast || CoopPastDuelActive()` 或 `CurrentGameMode == BOSSRUSH / SUPERBOSSRUSH`（`decompiled/GameManager.cs:22-45,503-524`、`src/EtgMultiplayerCoopPastDuel.cs:206-219`）一律硬豁免；
+  - 鼠王 P3 拳赛硬豁免：`PunchoutController.IsActive || IsParallelPunchoutActive() || (minigameAuthority.IsActive && minigameAuthority.Kind == MinigameKind.Punchout)`（`src/EtgMultiplayerMinigameAuthority.cs:99-182`），P2 拆体即停，绝不改拳赛帧窗/星星/输入/结算。
+- **霸权币增奖名单分离**：每场共用奖励键 `K = (epoch, generation, encounterRoomKey)`（多体/换体/鼠 P1→P2/双龙共用初始房键，续局保留已兑集合）。仅在主机最终正式主体 `AIActor.HandleLootPinata` 唯一正数 `SpawnCurrency(..., true, ...)` 处调整（困难 `+1`、地狱 `×2`）；**`HELLGEON`（巫妖三体）、`RATGEON` 原生基础币置零且 `SHORTCUT` 捷径禁增奖，最终 0 币不消费、不补币**（`decompiled/AIActor.cs:2550-2598,2608-2634`）。
 
-对照 `docs/current/special-modes-redteam-20261205.md`（R）与证据文档（E）：
+#### 全量 17 场正式 Boss 逐个施工表（零暂缓）
 
-1. **原版挑战模式（Challenge Mode）**：仅映射 `ChallengeModeType` 前三项（`None / ChallengeMode / ChallengeMegaMode`），不暴露 `GunslingKingTemporary`（`decompiled/ChallengeModeType.cs:1-7`）。首期大厅只读展示房主当前挑战状态；后续开放直选时必须在最终 `CanCommit` 后、`StartSession` 前单次复验房主原生解锁、霸权币付费与 Boss Rush 互斥（客机不付、失败直接取消、已付不重扣，严禁两跳 BFS 或假 Finish 取消，R:A8,A13-16）。
-2. **彩虹 / 涡轮 / 祝福独立**：选困难/地狱**绝不**自动开启彩虹、涡轮或祝福；彩虹下保持关闭复活箱（R:A9）；祝福保持个人保存不重删枪（R:A12）；涡轮在客机仅运行期镜像、**不覆写客机本地设置**（修复 `src/EtgMultiplayerHostContinuation.cs:485-486` 的无条件覆写隐患）。
-3. **高危叠加自动保护**：当本局同时开启 **Turbo（涡轮）** 或 **持续 Challenge Mode** 时，自动停用本方案新增的 Boss 强制黑化、逐 Boss 招式提速与精英生成（保留原版模式效果与人数血量平衡），避免多重加速导致普通翻滚无解。
-4. **旧红队禁踩坑**：严禁复刻旧稿的 `y=536` 坐标、`0x0B[25]` 借位、`0xA6[146]` 借位、Vitals Meter 借位或旧 `C391` 版本号（R:A1-3,§4.5）。
+> 下表 `D/`=`decompiled/`、`S/`=`src/EtgMultiplayer`；`AllowForceJam=false` 行的地狱未黑生命为**替代**基础 `1.40` 的预设系数（困难保持 `1.20`，自定义按锁定 `BossHpBps`），再乘本层人数基准一次。
+
+| 层 / 场地 | Boss 与精确 `EnemyGuid` | 绑定、阶段切换与现有 Mod 隔离边界 | 唯一准缩叶子与 `safeMin`（绝不缩项） | `AllowForceJam` 与地狱替代 |
+|---|---|---|---|---|
+| 1F `CASTLEGEON` | **Gatling Gull**<br>`ec6b674e0acd4553b47ee94493d66422` | 独立 `D/GatlingGullIntroDoer.cs:267-307` 绑定；跳跃落地不重绑，濒死保留清场；沿用 `S/GullIntroPresentation.cs`、`S/GullOutro.cs` | `D/GatlingGullFanSpray.cs:36-67` → **0.95s**（须计时自然耗尽；禁缩火箭/跳跃/近战/走射/濒死） | **`true`**（原生黑化，不叠未黑化倍率） |
+| 1F `CASTLEGEON` | **Bullet King**<br>`ffca09398635467da3b1f4a54bcfda80` | 通用开场只绑王（随从/权杖非换体）；沿用 `S/BulletKingPresentation.cs`、`S/BossDeath.cs:134` | `D/BulletKingHomingRing1.cs:19-63` → **1.25s**（整波完成；禁缩旋扫/砸地/吸附） | `false`；地狱未黑 **×1.50**（黑弹 600 tick 追踪叠压） |
+| 1F `CASTLEGEON` | **Trigger Twins**<br>Smiley `ea40fcc863d34b0088f490f4e57f8913`<br>Shades `c00390483f394a849c36143eb878998f` | 同房两 GUID 分别绑定、共用 K；首死预告起停缩，幸存者 `D/BroController.cs:159-216` 狂暴回血至 `maxHp×0.5` 不再乘血；沿用 `S/BossActorVisuals.cs` | `D/BulletBrosTridentAttack1.cs:8-17` **1.15s** / `D/BulletBrosSweepAttack1.cs:13-29` **1.20s**（仅双方未黑且同伴未出招；禁缩狂暴/跳射/换位/增援） | `false`；双方各 **×1.45**（双体独立黑化交错封路） |
+| 2F `GUNGEON` | **Beholster**<br>`4b992de5b4274168a8878ef9bf7ea36b` | 出生按房名排除同 GUID 的 `DoubleBeholsterRoom01`（漏洞双魔眼）；沿用 `S/BeholsterChildren.cs`、`S/BeholsterCharge.cs`、`S/MimicBeam.cs` | `D/BeholsterShootBehavior.cs:52-83` → `D/BeholsterWave1.cs:8-28` **1.25s**（激光/召唤弹/小眼均不在场；禁缩火箭/触手/激光） | `false`；地狱未黑 **×1.55**（黑化使火箭 `2→4` 齐射且子体强黑） |
+| 2F `GUNGEON` | **Gorgun (Meduzi)**<br>`c367f00240a64d5d9f3c26484dc35833` | `D/MeduziIntroDoer.cs:46` 绑定；潜入出水保留同实例禁重加血；沿用 `S/SpecialBosses.cs:67-106`、`S/MeduziCrawl.cs` | `D/MeduziSpinFire1.cs:14-24` → **1.10s**（仅水面独立旋射 29×6 结束；禁缩潜水/石化波/Scream1&2） | `false`；地狱未黑 **×1.50**（潜水换位+石化波挤压背身窗口） |
+| 2F `GUNGEON` | **Ammoconda**<br>`da797878d215453abba824ff902e21b4` | 只绑头（身节共享 `HealthHaver` 无独立 GUID），炮台独立阻黑不套 Boss 倍率；沿用 `S/ReplicaParts.cs`、`S/BashelliskDeathCapture.cs` | `D/BashelliskShootBehavior.cs:17-31` → `D/BashelliskCircleBursts1.cs:10-18` **1.30s**（单节且全身 `IsShooting` 清零；禁缩吞噬/buff 期/蛇形/侧波） | `false`；头 **×1.45**（吞噬加速 buff 与黑化叠压走位） |
+| 3F `MINEGEON` | **Treadnaught**<br>`fa76c8cfdf1c4a88b55173666b4bc7fb` | `D/TankTreaderIntroDoer.cs:52-67` 绑定本体（炮塔为部件，援兵 `47bdfec2...` 不入表）；沿用 `S/TreadnaughtPresentation.cs`、`S/EnvironmentColumns.cs` | `D/TankTreaderGuySpray1.cs:9-19` → **1.50s**（非召唤弹、42 发完且无存活援兵；禁缩跟踪导弹/散射/封区/冲锋） | `false`；地狱未黑 **×1.50**（炮塔+破柱+黑弹召唤强黑援兵） |
+| 3F `MINEGEON` | **Cannonbalrog**<br>`5e0af7f7d9de4755a68d2fd3bbc15df4` | `D/GiantPowderSkullIntroDoer.cs:62-83` 同体绑定；暗室 Mergo 隐身/传送不重绑；沿用 `S/CannonbalrogEyes.cs`、`S/RoomLighting.cs` | 仅明室 `D/GiantPowderSkullEyesSprinkler1.cs:6-23` → **1.35s**（禁缩 Mergo 暗室/滚撞反弹/CannonVolley） | `false`；地狱未黑 **×1.50**（暗室随机射点+复明碰撞叠加） |
+| 3F `MINEGEON` | **Mine Flayer**<br>`8b0dd96e2fe74ec7bebc1bc689c0008a` | 同体绑定；藏钟 `78a8ee40...` 与地雷 `566ecca5...` 不重绑不增奖；沿用 `S/MineFlayerVisuals.cs`、`S/MineFlayerTrailCapture.cs` | `D/MineFlayerShoot1.cs:19-51` → **1.75s**（5 轮完且无活钟/雷/残环；禁缩藏钟/MineCircle/MineSeeking/SoundWaves） | `false`；地狱未黑 **×1.50**（反射波+半血 12 雷封回程） |
+| 4F `CATACOMBGEON` | **Kill Pillars**<br>父 `BossStatuesController`（四子体空 GUID） | GUID 查表前按 `BossStatuesController + allStatues` 识别，根调度器仅绑一次；末柱变 Kali 补至 75% 不二次乘血；沿用 `S/StatueEye.cs`、`S/StatueTrail.cs` | 仅 4 体存活全落地队列空时缩根 `D/BossStatuesLineBehavior.cs:46-55` → **1.80s**（3/2/1 体与狂暴不缩；禁缩圆阵/踩踏/准星/Kali 螺旋） | `false`；各柱 **×1.45** 一次（四体已有强黑脉冲与末柱回血） |
+| 4F `CATACOMBGEON` | **High Priest**<br>`6c43fddfd401456c916089fdd1c99b1c` | `D/HighPriestIntroDoer.cs:44-75` 同体绑定（传送动画非换体）；不覆写 `S/ChallengeRooms.cs:336-353` 保存的 Mergo 冷却 | 仅明室 `D/HighPriestCrossSprinkler1.cs:6-17` → **1.50s**（无追踪/墙弹残留；禁缩 Mergo 暗室/墙弹/AmuletPulses/FaceShoot） | `false`；地狱未黑 **×1.50**（暗室双计时出弹与墙弹叠加） |
+| 4F `CATACOMBGEON` | **Wallmonger**<br>`f3b04a067a65492f8b279130323b41f0` | `D/DemonWallIntroDoer.cs:15-25` 同体绑定；沿用 `S/SpecialBosses.cs:273-435`、`S/DemonWallDeathSampler.cs` | 仅走廊前半程、无中线火/横墙残留时缩 `D/DemonWallBasicWaves1.cs:16-39` → **1.80s**（禁缩推进/铺火/全宽横墙/变速列） | `false`；**维持 ×1.40**（不额外加血以免压缩顶墙前输出窗） |
+| 5F `FORGEGEON` | **High Dragun**<br>`465da2bb086a4a88a803f79fe3a27677` | `D/DraGunIntroDoer.cs:105-118` 绑定；进入 `NearDeathTriggerHealth` 心脏阶段即停常规叶子且不重赋血；沿用 `S/DragunBridge.cs` | `D/DraGunFlameBreath1.cs:9-17` → **1.25s**（排除 `DraGunHeadShootBehavior`；禁缩飞刀/火箭/扫息/心脏负空间） | `false`；地狱未黑 **×1.45**（飞刀实体+火箭残弹挤压落脚） |
+| 5F `FORGEGEON` | **Advanced Dragun**<br>`05b8afe0b6cc4fffa9dc6036fa24c8ec` | 幼龙金化时旧体静默退役解绑、新体 `D/AdvancedDraGunIntroDoer.cs:106-120` 独立绑定（`isAdvanced` 无普通心脏）；两龙共用龙房 K | `D/DraGunFlameBreath2.cs:16-73` → **1.60s**（慢弹消退后；禁缩 `DraGunRocket2`/刀炎/Mac10/BigNoseShot2） | `false`；地狱未黑 **×1.50**（二型插波缺口防后招占用） |
+| 6F `HELLGEON` | **Lich Ⅰ / Megalich Ⅱ / Infinilich Ⅲ**<br>Ⅰ `cd88c3ce60c442e9aa5b3904d31652bc`<br>Ⅱ `68a238ed6a82467ea85474c595c49c6e`<br>Ⅲ `7c5d5f09911e49b78ae644d2b50ff3bf` | 枪手过去双体整支排除；Ⅰ→`LichRoom02`→Ⅱ→`LichRoom03`→Ⅲ 各体 `IntroDoer` 独立绑定、前两体死亡拆组件不结奖、**三体均不增奖**；沿用 `S/LichCosmic.cs`、`S/BossDeath.cs:284-294` | Ⅰ：`D/LichNormalShoot1.cs:9-24` **1.10s**<br>Ⅱ：`D/MegalichSpew1.cs:25-84` **1.60s**（尾弹已清）<br>Ⅲ：`D/InfinilichBasicSwingLeft1/Right1.cs:11-26` 各 **1.25s**（禁缩快拔追踪/烟环/砸击/负空间扇区/转束/链墙/变形） | `false`；Ⅰ **×1.45** / Ⅱ **×1.50** / Ⅲ **×1.45** |
+| 隐藏 `SEWERGEON` | **Blobulord**<br>`1b5810fafbec445d89921a4efb4e42b7` | `D/BlobulordIntroDoer.cs:44-50` 绑定；死后爬行体 `d1c9781f...` 不绑不计奖；沿用 `S/BlobulordPresentation.cs` | `D/BlobulordFirehose1.cs:19-42` → **1.25s**（210 发喷完；禁缩分裂/移动喷洒/反弹环/四波砸地） | `false`；地狱未黑 **×1.50**（移动加成与残弹压退路） |
+| 隐藏 `CATHEDRALGEON` | **Old King**<br>`5729c8b5ffa7415bb3d01205663a33ef` | 同体绑定，侍从 `02a14dec...` 不另绑；沿用 `S/OldKingPresentation.cs`、`S/Bosses.cs:1869-1887`（禁按共享控制器套普通王） | `D/BulletKingQuadShotHard1.cs:4` → **2.20s**（留 30+90 tick 偏转消隐余量；禁缩旋扫/砸地/吸附/追踪环/酒杯） | `false`；地狱未黑 **×1.45**（已有高速分支与强制黑弹追踪环） |
+| 隐藏 `RATGEON` | **Resourceful Rat P1 / Metal Gear Rat P2**<br>P1 `6868795625bd46f3ae3e4377adce288b`<br>P2 `4d164ba3f62648809a4a82c90fc22cae` | P1 钻地解绑不结奖，P2 `D/MetalGearRatIntroDoer.cs:132-149` 独立绑定（Tailgun/Radome 不另加血），两房共用 P1 房键（`RATGEON` 零基础币不补币）；**P3 拳赛拆体即停硬豁免**；沿用 `S/RatBossRooms.cs` | P1：`D/ResourcefulRatQuickDaggers1.cs:21-84` **1.30s**（独立单轮；禁缩多段飞刀/陷阱/奶酪轮/鼠尾）<br>P2：`D/MetalGearRatIconStomp1.cs:33-109` **1.60s**（双部件破损后静止独立叶子；禁缩位移/光束/导弹/转轮/尾炮） | `false`；P1 **×1.45** / P2 **×1.45**（跨陷阱落位与破件残弹窗） |
+| 遭遇 `2F/3F/4F` | **Door Lord**<br>`9189f46c47564ed588b9108965f975c9` | 仅原生 `OverrideBosses` 命中，`D/BossDoorMimicIntroDoer.cs:81-112` 绑定、传送不重绑；沿用 `S/DoorLordScene.cs` | `D/BossDoorMimicWaves1.cs:14-31` → **1.10s**（7 波全完；禁缩传送回旋/多波/喷火/激光） | `false`；地狱未黑 **×1.50**（传送落点与挡门空间受限） |
+| 隐藏 `OFFICEGEON` | **R&G Agunim (Helicopter)**<br>`41ee1c8538e8474a82a74c4aff99c712` | 并核 `D/HelicopterDeathController.cs:23-110` 与 `D/HelicopterIntroDoer.cs:29-49`；**严格排除 Past Agunim `2ccaa1b7...` 与 Cannon `39dca963...`**；沿用 `S/HelicopterDeath.cs` | `D/HelicopterRandomSimple1.cs:16-65` → **1.35s**（两轮完；禁缩连发/长驻火焰/递归闪电/追位） | `false`；地狱未黑 **×1.50**（追位叠火焰+递归闪电侵占落脚点） |
+
+### 5.3 大厅原版挑战模式完整直选规格与 `#2173` 防雷清单
+
+对照 `docs/current/special-modes-redteam-20261205.md`（R）与证据文档（E），彻底清除挑战模式暂缓项：
+
+1. **大厅挑战模式（`关闭 / 标准 / 双倍`）完整直选与扣费规格**：
+   - **房主原生解锁核验**（读房主 `GameStatsManager.Instance`，`decompiled/GungeonFlags.cs:246-252`）：
+     - 标准（`ChallengeModeType.ChallengeMode`）：`GetFlag(GungeonFlags.DAISUKE_ACTIVE_IN_FOYER)`（56505，不可用 `DAISUKE_IS_UNLOCKABLE` 56520 替代）；未解锁置灰提示「房主尚未解救大助 / The host must rescue Daisuke.」。
+     - 双倍（`ChallengeModeType.ChallengeMegaMode`）：同时满足 `DAISUKE_ACTIVE_IN_FOYER && GetFlag(GungeonFlags.DAISUKE_CHALLENGE_COMPLETE)`（56515，不以 `ITEM_UNLOCK` 替代）；未通关置灰提示「房主须先在挑战模式击败枪龙 / The host must defeat the Dragun in Challenge Mode.」。
+   - **霸权币价格与零重复扣费**：
+     - 采用原版快速重开阶梯（`decompiled/AmmonomiconDeathPageController.cs:647-705`）：按购买前 `n = GetPlayerStatValue(TrackedStats.CHALLENGE_MODE_ATTEMPTS)` 计价，`n < 30` 为标准 **6 币 / 双倍 12 币总价**，`n >= 30` 为标准 **1 币 / 双倍 2 币总价**（注：无“通关即 1 币”源码依据；仅房主付费，客机零扣）。
+     - 若房主已在前厅大助处付款开启同档持续挑战，应付为 `0` 且禁止大厅免费覆盖已付档；当大厅已选非零档自动结算时，`EtgMultiplayerNpcModeServices.cs:8-29` 在大助 `Take Metas / Take Metas 2` 前发 `RESTART → Idle/EndConversation` 防二次扣费（严禁两跳 BFS 或假 Finish）。
+   - **唯一提交点、互斥与可逆回滚**（`src/EtgMultiplayerFoyerLobby.cs:870-885`）：
+     - 仅在 `CanCommit` 通过后（L877）、`StartSession`（L880）前按 `(lobbyEpoch, lobbyStartId)` 主线程一次性提交；严禁在 ACK、倒计时、Early 或 `StartSession(true)` 扣费。
+     - 互斥检查：读取 `foyerRushFrozen && (foyerRushSelection.Value.IsBossRush || foyerRushSelection.Value.IsSuperBossRush)`（`src/EtgMultiplayerFoyerBossRush.cs:540-595`，不能只看会被重置的 `gm.CurrentGameMode`）；与持续挑战冲突时拒绝启动并保留已付状态。
+     - 可逆扣费与回滚：仅当房主 `IsInSession && balance >= cost > 0` 时调用 `RegisterStatChange(TrackedStats.META_CURRENCY, -cost)` 并回读差额，用局部 `try/finally` 包裹扣款、冻结规则与 `StartSession`；若未越过 `sessionStarted = true` 中止，立即补回实扣差额一次并 `CancelLobbyStart` + 清准备；成功后刷新 `GameUIRoot.Instance.UpdatePlayerConsumables(...)` 并调用 `MoveSessionStatsToSavedSessionStats() → GameStatsManager.Save()`。
+   - **零重复计次与恢复权威**：
+     - 仅在房主大厅新购首次创建 root 时让原生 `ChallengeManager.Start` 计一次尝试；**客机镜像、热加入、重连与 HCP 19/20 冷续**按具体 root 实例标注，在 `ChallengeManager/<Start>c__Iterator0.MoveNext` 仅绕过 L93–97 计次与阈值解锁块（保留 L89、92、98–109，`decompiled/ChallengeManager.cs:87-109`）。
+     - 改造 `src/EtgMultiplayerChallengeRoomTransport.cs:63-85` 丢弃持续档不符快照（仅全局关闭允许枪王临时 `3`）；移除 `src/EtgMultiplayerRecoveryState.cs:551` 全局回写，联机屏蔽 `decompiled/MidGameSaveData.cs:132-143` 全局 setter。
+2. **彩虹 / 涡轮 / 祝福独立与高危叠加保护**：
+   - 选困难/地狱**绝不**自动开启彩虹、涡轮或祝福；彩虹下保持关闭复活箱（R:A9）；祝福保持个人保存不重删枪（R:A12）；涡轮客机改运行期镜像、**不覆写客机本地设置**（修复 `src/EtgMultiplayerHostContinuation.cs:485-486`）。
+   - 当本局开启 **Turbo（涡轮）** 或 **持续 Challenge Mode** 时，自动停用本方案新增的 Boss 强制黑化、逐 Boss 招式提速与精英生成（保留原版模式效果与人数血量平衡）。
+   - 严禁复刻旧红队禁踩坑：`y=536` 坐标、`0x0B[25]` 借位、`0xA6[146]` 借位、Vitals Meter 借位与旧 `C391` 版本号（R:A1-3,§4.5）。
 
 ---
 
@@ -217,7 +257,7 @@ Steam 与 IP 直连已通过 `EtgMultiplayerTeamEntry.ShowTeamRoom` 共用同一
 - **Harmony 契约门禁**：`pwsh -NoProfile -File tools/check_harmony_contracts.ps1`（临时编译 `tools/HarmonyContractChecker.cs` 经 Mono.Cecil 核验显式 `Harmony.Patch` 注册的目标方法、重载 `Type[]`、static 补丁、`__instance`/`__result`/`___字段` 与参数名匹配；**不扫描 `[HarmonyPatch]` 特性**，新补丁必须走 `EtgMultiplayerMod.cs` 显式安装器，且需核查未解析计数为 0，不能只看 exit 0）。
 - **离线单测规范**：新建 `tests/Difficulty<X>Tests.cs` + `tests/test_plan_2367_<x>.ps1`，在独立 `build/` 子目录用 `csc /langversion:5` 直接同编无 Unity 依赖的真实产品策略/编解码文件（参照 `tests/BirthGroupPolicyTests.cs`）；既有回归入口保留 `tests/test_foyer_lobby.ps1`、`tests/test_protocol_revision_sync.ps1`、`tests/test_version_badge.ps1`（勿使用已退役的 `tools/run_contract_tests.ps1`）。
 
-### 6.2 渐进式 7 里程碑拆分（DAG：`M1 → M2 → M3 / M4 → M5 → M6 → M7`）
+### 6.2 渐进式 9 里程碑拆分（DAG：`M1 → M2 → M3 / M4 → M5 → M6a → M6b / M6c → M7`）
 
 每个里程碑均具备独立文件边界、可独立编测合入，并支持后续用 Magpie Dot 按无写冲突分组并发施工（公共注册与版本变更由主协调者串行收口）：
 
@@ -228,19 +268,23 @@ Steam 与 IP 直连已通过 `EtgMultiplayerTeamEntry.ShowTeamRoom` 共用同一
 | **M3：人数平衡、攻速与独立黑化概率** | 依赖 **M2**；替换现行四人特例、落地 1–4 人生命与 Boss DPS 上限、小怪移速/攻频、无诅咒副作用黑化与黑化不叠乘 | `src/EtgMultiplayerDifficultyScaling.cs`<br>`tests/DifficultyScalingTests.cs`<br>`tests/test_plan_2367_scaling.ps1` | `src/EtgMultiplayerEnemyStatus.cs`<br>`src/EtgMultiplayerJammed.cs`<br>`src/EtgMultiplayerMod.cs`（补丁注册）<br>`tests/FourPlayerJammedScenario.cs` | 1–4 人与关闭开关算例（四人困难 `1.725 / 1.80`）；无 DPS 上限 Boss 不增上限；后天转黑撤销与解除恢复；`check_harmony_contracts.ps1` 核验 `AIActor.Awake/Start`、`HealthHaver.Start`、`BecomeBlackPhantom` | 3 路并发：`[DifficultyScaling纯算法]` / `[EnemyStatus+Jammed接线]` / `[单测]`（可与 **M4** 跨票并发） |
 | **M4：分档救援、战后复活、弹壳与霸权币奖励** | 依赖 **M2**（可与 **M3** 并行）；落地 2人/3–4人读条、拉起与战后心甲（排除热加入复活）、整层弹壳一次缩放、Boss 霸权币 `+1 / ×2` 与自定义奖励资格 | `src/EtgMultiplayerDifficultyRewards.cs`<br>`tests/DifficultyRescueRewardsTests.cs`<br>`tests/test_plan_2367_rescue_rewards.ps1` | `src/EtgMultiplayerLifecycle.cs`<br>`src/EtgMultiplayerBossRevival.cs`<br>`src/EtgMultiplayerMod.cs`（补丁注册）<br>`tests/test_plan_2311_w1_g4_dual_rescue.ps1` | 双人/多人读条、中断、机器人心甲、排除 `LifeReasonMidRunWait`；`AssignCurrencyDrops` 单次整除；`HandleLootPinata` 跨阶段不重发；`EvaluateRewardTier` 全边界矩阵；契约核验 `Dungeon.AssignCurrencyDrops`、`AIActor.HandleLootPinata`、`PlayerController.ResurrectFromBossKill` | 3 路并发：`[Lifecycle+BossRevival]` / `[DifficultyRewards+经济]` / `[单测]` |
 | **M5：精英敌人（疾行/坚韧）与 `0x8B` 同步** | 依赖 **M3 + M4**；落地主机每房 0–1 精英抽取、互斥黑化、疾行/坚韧修饰与 `0x8B` 状态同步+客机头顶标识 | `src/EtgMultiplayerDifficultyElite.cs`<br>`tests/DifficultyEliteTests.cs`<br>`tests/test_plan_2367_elite.ps1` | `src/EtgMultiplayerEnemyStatus.cs`<br>`src/EtgMultiplayerJammed.cs`<br>`src/EtgMultiplayerProtocol.cs`<br>`src/EtgMultiplayerMod.cs` | 抽取权重与每房上限；与黑化互斥及后天转黑撤销；`0x8B` 扩展包迟到/重连基线/回收测试；`check_harmony_contracts.ps1` 零未解析 | 3 路并发：`[Elite策略]` / `[0x8B协议+表现]` / `[单测]` |
-| **M6：逐个强化 Boss 框架、海鸥/子弹王试点与 `#2173` 特殊模式边界** | 依赖 **M5**；落地 `BossEnhancementEntry` 静态注册表、安全缩 `AttackCooldown`、海鸥与子弹王试点、主线 5 层场地白名单与 `#2173` 特殊模式护栏 | `src/EtgMultiplayerDifficultyBoss.cs`<br>`src/EtgMultiplayerDifficultyModes.cs`<br>`tests/DifficultyBossModesTests.cs`<br>`tests/test_plan_2367_boss_modes.ps1` | `src/EtgMultiplayerBossAssembly.cs`<br>`src/EtgMultiplayerBossSilentIntro.cs`<br>`src/EtgMultiplayerChallengeRooms.cs`<br>`src/EtgMultiplayerHostContinuation.cs`<br>`src/EtgMultiplayerMod.cs` | 未注册 Boss 自动回退；Past/Tutorial/CoopPastDuel/BossRush 硬豁免；Turbo/Challenge 叠加自动降级；涡轮不覆写客机本地设置；契约核验 `BasicAttackBehavior.UpdateCooldowns`、`GenericIntroDoer.EndSequence`、`GatlingGullIntroDoer.EndSequence` | 3 路并发：`[Boss框架+海鸥/子弹王]` / `[Modes边界+Turbo镜像]` / `[单测]` |
-| **M7：HUD 徽标、结算 `0x54` 与全量回归收口** | 依赖 **M6**；落地局内 HUD 档位人数徽标、结算页 `0x54` 与原生死亡页展示、全量离线测试与版本契约收口 | `tests/DifficultySettlementTests.cs`<br>`tests/test_plan_2367_settlement.ps1` | `src/EtgMultiplayerHud.cs`<br>`src/EtgMultiplayerScoreboard.cs`<br>`src/EtgMultiplayerTeamSettlement.cs`<br>`src/EtgMultiplayerDeathSummary.cs`<br>`tests/test_scoreboard_wire_alloc.ps1` | `0x54` 冻结快照编解码、新局重置、中英文双语布局；全量 `build_and_run.ps1 -BuildOnly` + `check_harmony_contracts.ps1` + 所有 `test_plan_2367_*.ps1` 绿灯（实机验证单列登记） | 3 路并发：`[HUD徽标]` / `[Scoreboard+Settlement]` / `[回归套件]` |
+| **M6a：Boss 公共框架、1–3 层全量 Boss 与 `#2173` 挑战直选** | 依赖 **M5**；落地 10 层场地白名单、静态注册表、`AttackCooldown` 安全钩子、1–3 层 9 场全量 Boss 与大厅挑战完整直选/扣费回滚/零重复计次 | `src/EtgMultiplayerDifficultyBoss.cs`<br>`src/EtgMultiplayerDifficultyBossF1To3.cs`<br>`src/EtgMultiplayerDifficultyModes.cs`<br>`tests/DifficultyBossF1To3Tests.cs`<br>`tests/DifficultyModesTests.cs`<br>`tests/test_plan_2367_boss_f1_f3.ps1`<br>`tests/test_plan_2367_modes.ps1` | `src/EtgMultiplayerBossAssembly.cs`<br>`src/EtgMultiplayerBossSilentIntro.cs`<br>`src/EtgMultiplayerFoyerLobby.cs`<br>`src/EtgMultiplayerNpcModeServices.cs`<br>`src/EtgMultiplayerChallengeRooms.cs`<br>`src/EtgMultiplayerChallengeRoomTransport.cs`<br>`src/EtgMultiplayerHostContinuation.cs`<br>`src/EtgMultiplayerRecoveryState.cs`<br>`src/EtgMultiplayerMod.cs` | 1–3 层 9 场 Boss 绑定与 `safeMin`；挑战资格/计价/Rush 互斥/失败回滚/冷续零重复计次；契约核验 `UpdateCooldowns`、`EndSequence`、`ChallengeManager/<Start>c__Iterator0.MoveNext`、`MidGameSaveData.InitializePlayerData`、`TakeConsumable.OnEnter`、`SetExoticPlayerFlag.OnEnter` | 4 路并发：`[Boss框架+1-3层]` / `[挑战直选+扣费回滚]` / `[Boss单测]` / `[Modes单测]`，`Mod.cs` 串行收口 |
+| **M6b：4–6 层全量 Boss 逐个强化** | 依赖 **M6a**（可与 **M6c** 并行）；落地四杀柱、大祭司、墙王、高阶/高级枪龙、巫妖 Ⅰ/Ⅱ/Ⅲ | `src/EtgMultiplayerDifficultyBossF4To6.cs`<br>`tests/DifficultyBossF4To6Tests.cs`<br>`tests/test_plan_2367_boss_f4_f6.ps1` | `src/EtgMultiplayerDifficultyBoss.cs`（仅追加 1 行注册挂载） | 四杀柱 `BossStatuesController` 识别、墙王前半程与 `1.40` 上限、双龙金化退役、巫妖三体跨房换体与零增奖、枪手过去整支排除；`check_harmony_contracts.ps1` 零未解析 | 2 路并发：`[4-6层Boss实现]` / `[4-6层单测]`（与 **M6c** 跨票并发，零写冲突） |
+| **M6c：隐藏层与遭遇全量 Boss 逐个强化** | 依赖 **M6a**（可与 **M6b** 并行）；落地 Blobulord、Old King、鼠王 P1/P2（P3 拳赛硬豁免）、Door Lord、R&G 直升机 | `src/EtgMultiplayerDifficultyBossSecret.cs`<br>`tests/DifficultyBossSecretTests.cs`<br>`tests/test_plan_2367_boss_secret.ps1` | `src/EtgMultiplayerDifficultyBoss.cs`（仅追加 1 行注册挂载） | 6 主体 GUID 正例与错层、`CATHEDRALGEON`、Past Agunim/Cannon、Glitch 双魔眼、Rat Punch-Out P3 拒绝例；鼠 P1/P2 共键与零基础币；`check_harmony_contracts.ps1` 零未解析 | 2 路并发：`[隐藏层Boss实现]` / `[隐藏层单测]`（与 **M6b** 跨票并发，零写冲突） |
+| **M7：HUD 徽标、结算 `0x54` 与全量回归收口** | 依赖 **M6a + M6b + M6c**；落地局内 HUD 档位人数徽标、结算页 `0x54` 与原生死亡页展示、全量离线测试与版本契约收口 | `tests/DifficultySettlementTests.cs`<br>`tests/test_plan_2367_settlement.ps1` | `src/EtgMultiplayerHud.cs`<br>`src/EtgMultiplayerScoreboard.cs`<br>`src/EtgMultiplayerTeamSettlement.cs`<br>`src/EtgMultiplayerDeathSummary.cs`<br>`tests/test_scoreboard_wire_alloc.ps1` | `0x54` 冻结快照编解码、新局重置、中英文双语布局；全量 `build_and_run.ps1 -BuildOnly` + `check_harmony_contracts.ps1` + 所有 `test_plan_2367_*.ps1` 绿灯（实机验证单列登记） | 3 路并发：`[HUD徽标]` / `[Scoreboard+Settlement]` / `[回归套件]` |
 
 ---
 
 ## 7. 关联 Gitea 实施 Issues
 
-本蓝图已拆分为 7 张可独立推进的里程碑实施票（均关联 `refs #2367` 与 `#2173`），按 `M1 → M2 → M3 / M4 → M5 → M6 → M7` 顺序推进；后续新增其他 Boss 强化时，按“每个 Boss 一张独立 PR/Issue”的方式挂载到 `EtgMultiplayerDifficultyBoss.cs` 静态注册表即可：
+本蓝图已拆分为 9 张可独立推进的里程碑实施票（均关联 `refs #2367` 与 `#2173`），按 `M1 → M2 → M3 / M4 → M5 → M6a → M6b / M6c → M7` 顺序推进，全部 17 场正式 Boss 战与大厅挑战模式直选均已纳入当前完整施工计划：
 
 - **M1**：[#2379](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2379) `[大厅难度·M1] 规则数据结构、主菜单地牢规则 UI、Steam 列表展示与协议升级（C403）`
 - **M2**：[#2380](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2380) `[大厅难度·M2] 开局锁定、每层人数同步（0x0B）、HCP 19/20 续局与返回组队修改`（依赖 `#2379`）
 - **M3**：[#2381](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2381) `[大厅难度·M3] 人数动态平衡、小怪移速攻频与零诅咒副作用黑化机制`（依赖 `#2380`，可与 `#2382` 并行）
 - **M4**：[#2382](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2382) `[大厅难度·M4] 分档救援读条、Boss 战后复活、整层弹壳与霸权币奖励资格`（依赖 `#2380`，可与 `#2381` 并行）
 - **M5**：[#2383](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2383) `[大厅难度·M5] 精英敌人首版（疾行/坚韧）主机判定与 0x8B 状态同步表现`（依赖 `#2381`、`#2382`）
-- **M6**：[#2384](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2384) `[大厅难度·M6] 逐个强化 Boss 框架、海鸥/子弹王试点与 #2173 特殊模式边界`（依赖 `#2383`）
-- **M7**：[#2385](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2385) `[大厅难度·M7] 局内 HUD 徽标、结算页 0x54 展示与全量离线回归收口`（依赖 `#2384`）
+- **M6a**：[#2384](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2384) `[大厅难度·M6a] 逐个强化 Boss 公共框架、1–3 层全量 Boss 与 #2173 大厅挑战模式完整直选`（依赖 `#2383`）
+- **M6b**：[#2390](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2390) `[大厅难度·M6b] 4–6 层全量 Boss 逐个强化（四杀柱、大祭司、墙王、双枪龙、巫妖三阶段）`（依赖 `#2384`，可与 `#2391` 并行）
+- **M6c**：[#2391](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2391) `[大厅难度·M6c] 隐藏层与随机遭遇全量 Boss 逐个强化（史莱姆领主、老王、鼠王双阶段、门领主、R&G直升机）`（依赖 `#2384`，可与 `#2390` 并行）
+- **M7**：[#2385](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2385) `[大厅难度·M7] 局内 HUD 徽标、结算页 0x54 展示与全量离线回归收口`（依赖 `#2384`、`#2390`、`#2391`）
