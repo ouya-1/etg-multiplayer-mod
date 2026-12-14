@@ -54,10 +54,8 @@ namespace EtgMultiplayer
             }
         }
 
-        private bool goopPostSettleBaselineNeeded;
         private bool goopHostHadActiveCells;
         private float goopZeroCheckAt;
-        private long goopLastZeroCheckSettleMarkers;
         private long goopLastZeroCheckProactiveOffers;
 
         internal void RunWithFriendlyGoopAuthor(Action action)
@@ -86,10 +84,8 @@ namespace EtgMultiplayer
             goopApplyingFriendly = false;
             friendlyGoopCells.Clear();
             friendlyGoopDoers.Clear();
-            goopPostSettleBaselineNeeded = false;
             goopHostHadActiveCells = false;
             goopZeroCheckAt = 0f;
-            goopLastZeroCheckSettleMarkers = goopSettleMarkersSent;
             goopLastZeroCheckProactiveOffers = goopBaselineProactiveOffers;
         }
 
@@ -97,18 +93,6 @@ namespace EtgMultiplayer
         {
             if (!hosting || !sessionStarted || peers.Count == 0) return;
             float now = Time.unscaledTime;
-            if (goopPostSettleBaselineNeeded
-                && goopCutStage == GoopCutStageIdle
-                && !goopProactiveCutPending
-                && now - goopBaselineProactiveAt >= GoopBaselineProactiveSeconds)
-            {
-                goopPostSettleBaselineNeeded = false;
-                goopBaselineProactiveAt = now;
-                goopBaselineProactiveOffers++;
-                LogBoth("Goop post-settle convergence: offering real cells to every peer");
-                QueueGoopProactiveCutOffer();
-                return;
-            }
             if (now < goopZeroCheckAt) return;
             goopZeroCheckAt = now + 1f;
             int activeCells = DeadlyDeadlyGoopManager.allGoopPositionMap == null
@@ -120,14 +104,12 @@ namespace EtgMultiplayer
             }
             if (!goopHostHadActiveCells) return;
             goopHostHadActiveCells = false;
-            if ((goopSettleMarkersSent != goopLastZeroCheckSettleMarkers
-                || goopBaselineProactiveOffers != goopLastZeroCheckProactiveOffers)
+            if (goopBaselineProactiveOffers != goopLastZeroCheckProactiveOffers
                 && goopCutStage == GoopCutStageIdle
                 && !goopProactiveCutPending
                 && goopBatch.Count == 0
                 && now - goopBaselineProactiveAt >= GoopBaselineProactiveSeconds)
             {
-                goopLastZeroCheckSettleMarkers = goopSettleMarkersSent;
                 goopLastZeroCheckProactiveOffers = goopBaselineProactiveOffers;
                 goopBaselineProactiveAt = now;
                 goopBaselineProactiveOffers++;
