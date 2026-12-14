@@ -123,6 +123,7 @@ namespace EtgMultiplayer
         {
             entry = null;
             if (!IsAllowedCombatTileset(tilesetId)) return false;
+            if (isKillPillars && !string.IsNullOrEmpty(enemyGuid)) return false;
             BossEnhancementEntry candidate = killPillars;
             if (!isKillPillars && !TryGetEntry(enemyGuid, out candidate)) return false;
             if (candidate == null || !candidate.IsAllowedTileset(tilesetId)
@@ -133,8 +134,7 @@ namespace EtgMultiplayer
 
         public static ushort GetEffectiveBossHpBps(RunDifficultyRules rules, BossEnhancementEntry entry)
         {
-            if (entry != null && !entry.AllowForceJam && entry.HellUnjammedHpBps > 0
-                && rules.ClassifyPreset() == DifficultyPresetId.Hell) return entry.HellUnjammedHpBps;
+            // Only unjammed actors use this multiplier. The locked floor rules are authoritative.
             return rules.BossHpBps;
         }
 
@@ -163,6 +163,21 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DifficultyBossShootPostfix"));
         }
 
+        private static bool IsDifficultyBossActor(AIActor actor)
+        {
+            // A pillar is a child actor; the controller owns the encounter and shared attack.
+            return actor.healthHaver != null && (actor.healthHaver.IsBoss || IsDifficultyKillPillar(actor));
+        }
+
+        private static bool IsDifficultyKillPillar(AIActor actor)
+        {
+            if (!string.IsNullOrEmpty(actor.EnemyGuid)) return false;
+            BossStatueController statue = actor.GetComponent<BossStatueController>();
+            if (statue == null) return false;
+            BossStatuesController parent = actor.GetComponentInParent<BossStatuesController>();
+            return parent != null && parent.allStatues != null && parent.allStatues.Contains(statue);
+        }
+
         private BossEnhancementEntry DifficultyBossEncounter(AIActor actor)
         {
             GameManager gm = GameManager.Instance;
@@ -178,8 +193,7 @@ namespace EtgMultiplayer
                     || (minigameAuthority.IsActive && minigameAuthority.Kind == MinigameKind.Punchout)))
                 return null;
 
-            BossStatuesController statues = actor.GetComponentInParent<BossStatuesController>();
-            bool pillars = statues != null && statues.allStatues.Contains(actor.GetComponent<BossStatueController>());
+            bool pillars = IsDifficultyKillPillar(actor);
             RoomHandler room = actor.ParentRoom;
             string roomName = room != null && room.area != null ? room.area.PrototypeRoomName : null;
             BossEnhancementEntry entry;

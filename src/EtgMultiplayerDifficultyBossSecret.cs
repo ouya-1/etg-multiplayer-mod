@@ -17,27 +17,27 @@ namespace EtgMultiplayer
 
             const int gungeon = 1, sewer = 4, cathedral = 8, mine = 16, catacombs = 32, office = 2048;
             RegisterSecretBoss("Blobulord", "1b5810fafbec445d89921a4efb4e42b7",
-                "BlobulordFirehose1", 1.25f, 15000, sewer);
+                "BlobulordFirehose1", 1.25f, sewer);
             RegisterSecretBoss("Old King", "5729c8b5ffa7415bb3d01205663a33ef",
-                "BulletKingQuadShotHard1", 2.20f, 14500, cathedral);
+                "BulletKingQuadShotHard1", 2.20f, cathedral);
             RegisterSecretBoss("Resourceful Rat P1", "6868795625bd46f3ae3e4377adce288b",
-                "ResourcefulRatQuickDaggers1", 1.30f, 14500, DifficultyBossSecretPolicy.Ratgeon);
+                "ResourcefulRatQuickDaggers1", 1.30f, DifficultyBossSecretPolicy.Ratgeon);
             RegisterSecretBoss("Metal Gear Rat P2", "4d164ba3f62648809a4a82c90fc22cae",
-                "MetalGearRatIconStomp1", 1.60f, 14500, DifficultyBossSecretPolicy.Ratgeon);
+                "MetalGearRatIconStomp1", 1.60f, DifficultyBossSecretPolicy.Ratgeon);
             RegisterSecretBoss("Door Lord", "9189f46c47564ed588b9108965f975c9",
-                "BossDoorMimicWaves1", 1.10f, 15000, gungeon, mine, catacombs);
+                "BossDoorMimicWaves1", 1.10f, gungeon, mine, catacombs);
             RegisterSecretBoss("R&G Agunim (Helicopter)", "41ee1c8538e8474a82a74c4aff99c712",
-                "HelicopterRandomSimple1", 1.35f, 15000, office);
+                "HelicopterRandomSimple1", 1.35f, office);
         }
 
         private static void RegisterSecretBoss(string name, string guid, string script, float minimum,
-            ushort hellHp, params int[] floors)
+            params int[] floors)
         {
             DifficultyBossRegistry.RegisterEntry(new BossEnhancementEntry
             {
                 EnemyGuid = guid, DisplayName = name, AllowedTilesetIds = floors,
-                AllowPatternEnhancement = true, AllowForceJam = false,
-                HellUnjammedHpBps = hellHp,
+                AllowPatternEnhancement = true, AllowForceJam = true,
+                HellUnjammedHpBps = 0,
                 LeafRules = new BossLeafCooldownRule[] { new BossLeafCooldownRule(script, minimum) }
             });
         }

@@ -22,7 +22,7 @@ namespace EtgMultiplayer
             Castle, Gungeon, Mines, Catacombs, Forge, Hell, Sewer, Cathedral, Rat, Office
         };
 
-        private static void Boss(string name, string guid, ushort hellHp, string script, float safeMin,
+        private static void Boss(string name, string guid, string script, float safeMin,
             params int[] floors)
         {
             BossEnhancementEntry entry, found;
@@ -31,7 +31,7 @@ namespace EtgMultiplayer
             Check(!DifficultyBossSecretPolicy.IsExplicitlyExcludedNonBossOrPastGuid(guid), name + " not excluded");
             if (entry == null) return;
             Check(entry.AllowPatternEnhancement, name + " patterns");
-            Check(!entry.AllowForceJam && !DifficultyBossRegistry.IsBossExtraJamAllowed(entry), name + " no extra jam");
+            Check(entry.AllowForceJam && DifficultyBossRegistry.IsBossExtraJamAllowed(entry), name + " extra jam");
             Check(entry.AllowedTilesetIds.Length == floors.Length, name + " exact floor count");
             foreach (int floor in CombatFloors)
             {
@@ -42,9 +42,9 @@ namespace EtgMultiplayer
             }
             Check(!DifficultyBossRegistry.TryGetEntryForEncounter(guid, floors[0] | Castle, "BossRoom", false, out found),
                 name + " combined tileset");
-            Check(entry.HellUnjammedHpBps == hellHp &&
-                DifficultyBossRegistry.GetEffectiveBossHpBps(RunDifficultyRules.CreateHell(), entry) == hellHp,
-                name + " hell replacement HP");
+            Check(entry.HellUnjammedHpBps == 0 &&
+                DifficultyBossRegistry.GetEffectiveBossHpBps(RunDifficultyRules.CreateHell(), entry) == 14000,
+                name + " locked hell HP");
             Check(DifficultyBossRegistry.GetEffectiveBossHpBps(RunDifficultyRules.CreateHard(), entry) == 12000,
                 name + " hard HP");
             BossLeafCooldownRule leaf;
@@ -61,13 +61,13 @@ namespace EtgMultiplayer
 
         private static void Catalog()
         {
-            Boss("Blobulord", "1b5810fafbec445d89921a4efb4e42b7", 15000, "BlobulordFirehose1", 1.25f, Sewer);
-            Boss("Old King", "5729c8b5ffa7415bb3d01205663a33ef", 14500, "BulletKingQuadShotHard1", 2.20f, Cathedral);
-            Boss("Rat P1", "6868795625bd46f3ae3e4377adce288b", 14500, "ResourcefulRatQuickDaggers1", 1.30f, Rat);
-            Boss("Rat P2", "4d164ba3f62648809a4a82c90fc22cae", 14500, "MetalGearRatIconStomp1", 1.60f, Rat);
-            Boss("Door Lord", "9189f46c47564ed588b9108965f975c9", 15000, "BossDoorMimicWaves1", 1.10f,
+            Boss("Blobulord", "1b5810fafbec445d89921a4efb4e42b7", "BlobulordFirehose1", 1.25f, Sewer);
+            Boss("Old King", "5729c8b5ffa7415bb3d01205663a33ef", "BulletKingQuadShotHard1", 2.20f, Cathedral);
+            Boss("Rat P1", "6868795625bd46f3ae3e4377adce288b", "ResourcefulRatQuickDaggers1", 1.30f, Rat);
+            Boss("Rat P2", "4d164ba3f62648809a4a82c90fc22cae", "MetalGearRatIconStomp1", 1.60f, Rat);
+            Boss("Door Lord", "9189f46c47564ed588b9108965f975c9", "BossDoorMimicWaves1", 1.10f,
                 Gungeon, Mines, Catacombs);
-            Boss("R&G Helicopter", "41ee1c8538e8474a82a74c4aff99c712", 15000, "HelicopterRandomSimple1", 1.35f, Office);
+            Boss("R&G Helicopter", "41ee1c8538e8474a82a74c4aff99c712", "HelicopterRandomSimple1", 1.35f, Office);
 
             Excluded("Past Agunim", "2ccaa1b7ae10457396a1796decda9cf6");
             Excluded("Cannon", "39dca963ae2b4688b016089d926308ab");

@@ -44,7 +44,7 @@ namespace EtgMultiplayerMod
         {
             float chance = Math.Min(1f, Math.Max(0f, baseChance));
             if (!isBoss) chance += rules.MobJamPp / 100f;
-            else if (eligibleForBossJam)
+            else if (eligibleForBossJam && AllowsBossJamExtras(rules))
             {
                 if (ShouldForceJamBoss(eligibleForBossJam, rules)) return 1f;
                 chance += rules.BossJamPp / 100f;
@@ -52,9 +52,15 @@ namespace EtgMultiplayerMod
             return Math.Min(1f, Math.Max(0f, chance));
         }
 
+        public static bool AllowsBossJamExtras(RunDifficultyRules rules)
+        {
+            return !rules.HasFlag(RunDifficultyRules.FlagTurbo) && rules.ChallengeMode == 0;
+        }
+
         public static bool ShouldForceJamBoss(bool eligibleForBossJam, RunDifficultyRules rules)
         {
-            return eligibleForBossJam && (rules.HasFlag(RunDifficultyRules.FlagForceJamEligibleBoss)
+            return eligibleForBossJam && AllowsBossJamExtras(rules)
+                && (rules.HasFlag(RunDifficultyRules.FlagForceJamEligibleBoss)
                 || rules.BossJamPp >= 100);
         }
     }
@@ -170,18 +176,16 @@ namespace EtgMultiplayer
             RunDifficultyRules rules = GetActiveFloorDifficultyRules();
             // Awake has already applied the floor and player coefficients. In this build the
             // UsesSimpleHealth exception is named healthIsNumberOfHits.
-            // RunDifficultyRules is a value type. Override only this actor's local HP coefficient.
-            if (health.IsBoss)
-                rules.BossHpBps = DifficultyBossRegistry.GetEffectiveBossHpBps(rules, DifficultyBossEncounter(actor));
+            bool boss = IsDifficultyBossActor(actor);
             float maximum = health.GetMaxHealth();
             // DisplaceBehavior.SpawnImage copies the already scaled host maximum.
             float target = actor.GetComponent<DisplacedImageController>() != null ? maximum
                 : DifficultyScalingPolicy.ComputeScaledHealthMaximum(maximum, 1f, 1f,
-                    health.IsBoss, false, health.healthIsNumberOfHits, rules);
+                    boss, false, health.healthIsNumberOfHits, rules);
             state.hp = maximum > 0f ? target / maximum : 1f;
             if (target != maximum) health.SetHealthMaximum(target, null, true);
-            state.move = DifficultyScalingPolicy.ComputeMobMoveSpeedScale(health.IsBoss, false, rules);
-            state.rate = DifficultyScalingPolicy.ComputeMobAttackRateScale(health.IsBoss, false, rules);
+            state.move = DifficultyScalingPolicy.ComputeMobMoveSpeedScale(boss, false, rules);
+            state.rate = DifficultyScalingPolicy.ComputeMobAttackRateScale(boss, false, rules);
             state.baseMove = actor.MovementSpeed;
             actor.MovementSpeed = state.baseMove * state.move;
         }
@@ -234,7 +238,8 @@ namespace EtgMultiplayer
             float ___m_deltaTime, ref float ___m_cooldownTimer)
         {
             // TimedAttackBehavior calls both base.Upkeep() and its child's Upkeep().
-            if (__instance is TimedAttackBehavior || ___m_cooldownTimer <= 0f || ___m_aiActor == null || Instance == null) return;
+            if (__instance is TimedAttackBehavior || ___m_cooldownTimer <= 0f || ___m_aiActor == null
+                || ___m_aiActor.IsBlackPhantom || Instance == null) return;
             DifficultyActorState state;
             if (Instance.difficultyActors.TryGetValue(___m_aiActor, out state) && state.rate != 1f)
                 ___m_cooldownTimer -= ___m_deltaTime * ___m_aiActor.behaviorSpeculator.CooldownScale * (state.rate - 1f);
@@ -247,10 +252,13 @@ namespace EtgMultiplayer
             Instance.difficultyActors.Remove(__instance);
         }
 
-        private bool EligibleForDifficultyBossJam(AIActor actor)
+        private bool EligibleForDifficultyBossJam(AIActor actor, RunDifficultyRules rules)
         {
-            RunDifficultyRules rules = GetActiveFloorDifficultyRules();
-            return !rules.HasFlag(RunDifficultyRules.FlagTurbo) && rules.ChallengeMode == 0
+            // Spawned copies can retain a host GUID. Keep their native Prevent/host rules intact.
+            return DifficultyScalingPolicy.AllowsBossJamExtras(rules)
+                && actor.GetComponent<MirrorImageController>() == null
+                && actor.GetComponent<DisplacedImageController>() == null
+                && actor.GetComponent<BashelliskBodyPickupController>() == null
                 && DifficultyBossRegistry.IsBossExtraJamAllowed(DifficultyBossEncounter(actor));
         }
     }
