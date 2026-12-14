@@ -29,6 +29,7 @@ namespace EtgMultiplayer
             internal ProjectileReflectionMessageDelivery delivery;
             internal Func<byte[], bool> cachedSendCallback;
             internal readonly Dictionary<uint, ulong> publishedReflections = new Dictionary<uint, ulong>();
+            internal readonly Queue<ProjectileReflectionLease> grantRetries = new Queue<ProjectileReflectionLease>();
             internal readonly Dictionary<uint, PendingReflectionLeaseQuery> leaseQueries =
                 new Dictionary<uint, PendingReflectionLeaseQuery>();
             internal readonly Dictionary<uint, ProjectileReflectionReplicaState> pendingReflections =
@@ -96,6 +97,7 @@ namespace EtgMultiplayer
             ReleaseLeaseChannel(peer, peer.delivery);
             if (peer.delivery != null) peer.delivery.Close();
             peer.publishedReflections.Clear();
+            peer.grantRetries.Clear();
             peer.leaseQueries.Clear();
             peer.pendingReflections.Clear();
             ReflectionTransportPeer current;
@@ -380,6 +382,7 @@ namespace EtgMultiplayer
                     ReleaseLeaseChannel(peer, peer.delivery);
                     if (peer.delivery != null) peer.delivery.Close();
                     peer.publishedReflections.Clear();
+                    peer.grantRetries.Clear();
                     peer.leaseQueries.Clear();
                     peer.pendingReflections.Clear();
                     peer.leaseQueryCursor = 0;
@@ -412,6 +415,7 @@ namespace EtgMultiplayer
                     ReleaseLeaseChannel(peer, peer.delivery);
                     if (peer.delivery != null) peer.delivery.Close();
                     peer.publishedReflections.Clear();
+                    peer.grantRetries.Clear();
                     peer.leaseQueries.Clear();
                     peer.pendingReflections.Clear();
                     peer.leaseQueryCursor = 0;

@@ -314,6 +314,7 @@ namespace EtgMultiplayer
                 damageCreditJoinWorld = activeItemAnswerGeneration;
             }
             damageCreditJoinTotals[slot] = damageCreditLedgerTotal;
+            damageCreditDirtySlots &= ~(1 << slot);
             RetireActiveItemAnswersForRebind(slot, Guid.Empty);
             LogBoth("MIDRUN-ADMIT: slot=" + slot + " floor=" + hostFloorCounter);
         }

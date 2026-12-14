@@ -1217,6 +1217,7 @@ namespace EtgMultiplayer
         private struct RemoteCasingTrigger
         {
             internal PlayerShotOwnerLease Owner;
+            internal Peer Body;
             internal ushort Gun, Operation;
             internal int Equipment, Floor;
             internal bool Secondary, Active;
@@ -1226,7 +1227,8 @@ namespace EtgMultiplayer
 
             internal bool SameHand(RemoteCasingTrigger other)
             {
-                return ReferenceEquals(Owner, other.Owner) && Floor == other.Floor && Gun == other.Gun
+                return ReferenceEquals(Owner, other.Owner) && ReferenceEquals(Body, other.Body)
+                    && Floor == other.Floor && Gun == other.Gun
                     && Equipment == other.Equipment && Operation == other.Operation && Secondary == other.Secondary
                     && Active == other.Active && ReferenceEquals(Mount, other.Mount);
             }
@@ -1235,20 +1237,24 @@ namespace EtgMultiplayer
         private RemoteCasingTrigger CaptureCasingTrigger(PlayerShotOwnerLease owner, ushort gunId)
         {
             int slot = owner.slot;
+            // The authenticated shot owner is the transport peer on the host;
+            // accepted poses and both hands belong to the slot peer instead.
+            Peer body = WeaponOwnerForSlot(slot);
+            if (body == null || body.originBinding != owner.binding) return default(RemoteCasingTrigger);
             RemoteWeaponDescriptor descriptor = DescriptorFor(slot);
-            bool secondary = owner.owner.remoteGunId != gunId && descriptor != null
+            bool secondary = body.remoteGunId != gunId && descriptor != null
                 && (descriptor.secondaryFlags & 1) != 0 && descriptor.secondaryGunId == gunId;
             RemoteSecondarySample sample;
-            bool sampled = remoteSecondarySamples.TryGetValue(slot, out sample) && sample.present;
+            bool sampled = remoteSecondarySamples.TryGetValue(slot, out sample) && sample.Matches(descriptor);
             RemoteGunVisual visual;
             GameObject mount;
             if ((secondary ? remoteSecondaryGunVisuals : remoteGunVisuals).TryGetValue(slot, out visual)
                 && visual.go != null && visual.gunId == gunId) mount = visual.go;
             else ghosts.TryGetValue(slot, out mount); // The fallback body can also be replaced during the wait.
             return new RemoteCasingTrigger {
-                Owner = owner, Floor = owner.floor, Gun = gunId, Secondary = secondary,
-                Active = secondary ? sampled : owner.owner.remoteGunId == gunId,
-                Operation = secondary ? sample.operationId : owner.owner.remoteOperationId,
+                Owner = owner, Body = body, Floor = owner.floor, Gun = gunId, Secondary = secondary,
+                Active = secondary ? sampled : body.remoteGunId == gunId,
+                Operation = secondary ? sample.operationId : body.remoteOperationId,
                 Equipment = descriptor != null ? descriptor.equipmentRevision : -1,
                 Mount = mount != null ? mount : null
             };
@@ -1426,10 +1432,10 @@ namespace EtgMultiplayer
             GameObject ghost;
             if (ghosts.TryGetValue(slot, out ghost) && ghost != null)
             {
-                Peer peer = PeerForSlot(slot);
+                Peer peer = WeaponOwnerForSlot(slot);
                 Vector2 offset = peer != null ? peer.remoteGunOffset : Vector2.zero;
                 RemoteSecondarySample sample;
-                if (secondaryHand == true && remoteSecondarySamples.TryGetValue(slot, out sample) && sample.present)
+                if (secondaryHand == true && remoteSecondarySamples.TryGetValue(slot, out sample) && sample.Matches(DescriptorFor(slot)))
                     offset = sample.offset;
                 Vector3 rootPosition = ghost.transform.position + new Vector3(offset.x, offset.y, 0f);
                 position = rootPosition + Quaternion.Euler(0f, 0f, aimAngle) * local;

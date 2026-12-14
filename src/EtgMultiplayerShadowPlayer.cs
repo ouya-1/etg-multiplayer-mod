@@ -1880,14 +1880,12 @@ namespace EtgMultiplayer
 
             ushort secondaryGunId = NoRemoteGun;
             RemoteSecondarySample secSample = default(RemoteSecondarySample);
-            bool hasSecSample = remoteSecondarySamples.TryGetValue(slot, out secSample) && secSample.present;
-            if (hasSecSample && desc != null && desc.secondaryGunId != NoRemoteGun
-                && (secSample.state & (16 | 32)) == 0 && secSample.phase != PhaseThrownOut)
-                secondaryGunId = desc.secondaryGunId;
+            bool hasSecSample = remoteSecondarySamples.TryGetValue(slot, out secSample) && secSample.Matches(desc);
+            if (hasSecSample) secondaryGunId = desc.secondaryGunId;
             if (rig.secondaryGunId != secondaryGunId)
                 EquipShadowGun(rig, secondaryGunId, true);
             rig.secondaryFireHeld = secondaryGunId != NoRemoteGun && hasSecSample && (secSample.state & 1) != 0;
-            if (rig.secondaryGun != null)
+            if (hasSecSample && rig.secondaryGun != null && rig.secondaryGunId == secondaryGunId)
             {
                 Vector2 offset = secSample.offset.sqrMagnitude < 1e-6f && desc != null
                     ? desc.secondaryHandAnchor : secSample.offset;

@@ -159,7 +159,26 @@ namespace EtgMultiplayer
         // here (Weapons-owned) instead of on Peer so the pose path in Mod.cs stays unchanged.
         private struct RemoteSecondarySample
         {
-            public bool present;
+            public const byte Versioned = 0x80;
+            public const byte PrimaryOverride = FlagFireCaptured | FlagFinalPool | FlagCriticalPool;
+            public bool present, versioned;
+            public ushort equipmentRevision, gunId;
+            public uint sourceTick, binding, epoch;
+            public Guid wire;
+            public int floor;
+            public Peer owner;
+
+            public bool Matches(RemoteWeaponDescriptor descriptor)
+            {
+                if (!present || descriptor == null || !descriptor.present || (descriptor.secondaryFlags & 1) == 0
+                    || descriptor.kind != WeaponDescriptorKindGun || !ReferenceEquals(owner, descriptor.owner)
+                    || binding != descriptor.originBinding || wire != descriptor.wireSession
+                    || epoch != descriptor.epoch || floor != descriptor.floor) return false;
+                // An untagged 402 sample (including primary override) has no
+                // equipment witness except a descriptor from the exact same tick.
+                return versioned ? equipmentRevision == descriptor.equipmentRevision && gunId == descriptor.secondaryGunId
+                    : sourceTick == descriptor.sourceTick;
+            }
             public ushort spriteId;
             public ushort angle;
             public byte state;
@@ -954,9 +973,22 @@ namespace EtgMultiplayer
             }
             // A descriptor rides the same equipment change that starts a new gun: the receiver
             // cannot draw before it arrives, so it must not be left to a slow periodic tick alone.
+            bool overrideActive = (phaseFlags & RemoteSecondarySample.PrimaryOverride) == RemoteSecondarySample.PrimaryOverride;
             if (channelReady && primarySampled && secondarySampled
-                && (Time.unscaledTime >= descriptorResendAt || gunSwitchedThisSample || secondarySwitchedThisSample))
-                SendWeaponDescriptor();
+                && (Time.unscaledTime >= descriptorResendAt || gunSwitchedThisSample || secondarySwitchedThisSample
+                    || (secondaryPresent && overrideActive)))
+                SendWeaponDescriptor(BitConverter.ToUInt32(pkt, 28));
+
+            // 402 reads only presence bit 0 and ignores 70..73 unless the primary
+            // override flags are all set. A tagged pose uses that idle word only;
+            // an actual override keeps the complete address and pairs by source tick.
+            // BuildWeaponDescriptor may advance the revision, so tag after it returns.
+            if (channelReady && secondaryPresent && !overrideActive)
+            {
+                pkt[WeaponSecondaryOffset] |= RemoteSecondarySample.Versioned;
+                ProjectileWire.WriteUInt16(pkt, WeaponMuzzleOverrideOffset, localEquipmentRevision);
+                ProjectileWire.WriteUInt16(pkt, WeaponMuzzleOverrideOffset + 2, secondaryGunId);
+            }
         }
 
         private void LogWeaponFailure(string operation, Exception error)
@@ -1388,7 +1420,7 @@ namespace EtgMultiplayer
             return pkt;
         }
 
-        private void SendWeaponDescriptor()
+        private void SendWeaponDescriptor(uint? poseTick = null)
         {
             if (!IsWorldSessionEnvelopeReady()) return;
             ushort previousRevision = localEquipmentRevision;
@@ -1400,7 +1432,9 @@ namespace EtgMultiplayer
             descriptorResendAt = now + backoff;
             try
             {
-                if (BroadcastWorldPacket(BuildWeaponDescriptor()))
+                byte[] descriptor = BuildWeaponDescriptor();
+                if (poseTick.HasValue) ProjectileWire.WriteUInt32(descriptor, 28, poseTick.Value);
+                if (BroadcastWorldPacket(descriptor))
                 {
                     if (weaponDescriptorHadFailure)
                     {
@@ -1852,6 +1886,20 @@ namespace EtgMultiplayer
             if (secondary.present)
             {
                 remoteSecondarySamplesReceived++;
+                secondary.owner = peer;
+                secondary.binding = peer.originBinding;
+                secondary.epoch = sessionEpoch;
+                secondary.wire = wireSessionId;
+                secondary.floor = IsClient ? myFloor : hostFloorCounter;
+                secondary.sourceTick = BitConverter.ToUInt32(data, 28);
+                secondary.versioned = (data[WeaponSecondaryOffset] & RemoteSecondarySample.Versioned) != 0;
+                if (secondary.versioned)
+                {
+                    if ((peer.remoteOperationFlags & RemoteSecondarySample.PrimaryOverride) == RemoteSecondarySample.PrimaryOverride)
+                        secondary.present = false;
+                    secondary.equipmentRevision = BitConverter.ToUInt16(data, WeaponMuzzleOverrideOffset);
+                    secondary.gunId = FromWireGunId(BitConverter.ToUInt16(data, WeaponMuzzleOverrideOffset + 2));
+                }
                 secondary.spriteId = BitConverter.ToUInt16(data, WeaponSecondaryOffset + 1);
                 secondary.angle = BitConverter.ToUInt16(data, WeaponSecondaryOffset + 3);
                 secondary.state = data[WeaponSecondaryOffset + 5];
@@ -2096,7 +2144,7 @@ namespace EtgMultiplayer
             public uint binding, epoch;
             public Guid wire;
             public int floor;
-            public ushort primaryOp, secondaryOp, primaryGun, secondaryGun;
+            public ushort primaryOp, secondaryOp, primaryGun, secondaryGun, secondaryRevision;
         }
         private readonly RemoteReloadOrigin[] remoteReloadOrigins = new RemoteReloadOrigin[MaxPeers + 1];
         private const int RemoteReloadLogLimit = 60;
@@ -2128,7 +2176,7 @@ namespace EtgMultiplayer
         // starts a new reload without an idle sample in between), so a routine locked to the
         // previous operation id has to retire instead of racing the new one.
         private bool RemoteReloadRoutineCurrent(int slot, RemoteReloadOrigin origin,
-            ushort gunId, ushort operation, bool secondary)
+            ushort gunId, ushort operation, bool secondary, ushort revision)
         {
             Peer peer = origin.owner;
             if (!ReferenceEquals(remoteReloadOrigins[slot], origin)
@@ -2139,9 +2187,9 @@ namespace EtgMultiplayer
             {
                 RemoteSecondarySample sample;
                 RemoteWeaponDescriptor descriptor = DescriptorFor(slot);
-                return descriptor != null && descriptor.secondaryGunId == gunId
+                return descriptor != null && descriptor.secondaryGunId == gunId && descriptor.equipmentRevision == revision
                     && origin.secondaryOp == operation && origin.secondaryGun == gunId
-                    && remoteSecondarySamples.TryGetValue(slot, out sample) && sample.present
+                    && remoteSecondarySamples.TryGetValue(slot, out sample) && sample.Matches(descriptor)
                     && sample.phase == PhaseReload && sample.operationId == operation;
             }
             return origin.primaryOp == operation && origin.primaryGun == gunId
@@ -2168,7 +2216,13 @@ namespace EtgMultiplayer
             }
             if (secondary)
             {
-                if (origin.secondaryOp == operation && origin.secondaryGun == gunId) return;
+                RemoteWeaponDescriptor descriptor = DescriptorFor(slot);
+                RemoteSecondarySample sample;
+                if (!remoteSecondarySamples.TryGetValue(slot, out sample) || !sample.Matches(descriptor)
+                    || descriptor.secondaryGunId != gunId || sample.operationId != operation) return;
+                if (origin.secondaryOp == operation && origin.secondaryGun == gunId
+                    && origin.secondaryRevision == descriptor.equipmentRevision) return;
+                origin.secondaryRevision = descriptor.equipmentRevision;
                 origin.secondaryOp = operation;
                 origin.secondaryGun = gunId;
             }
@@ -2222,12 +2276,12 @@ namespace EtgMultiplayer
                     + " fpsFallback=" + (fpsFallback ? "true" : "false"));
             StartCoroutine(RemoteReloadCasingRoutine(slot, origin, gunId, operation,
                 shellPrefab, wantShell ? shellCount : 0, shellFrame, shellDelay,
-                clipPrefab, wantClip ? clipCount : 0, clipFrame, clipDelay, secondary));
+                clipPrefab, wantClip ? clipCount : 0, clipFrame, clipDelay, secondary, origin.secondaryRevision));
         }
 
         private IEnumerator RemoteReloadCasingRoutine(int slot, RemoteReloadOrigin origin, ushort gunId, ushort operation,
             GameObject shellPrefab, int shellCount, int shellFrame, float shellDelay,
-            GameObject clipPrefab, int clipCount, int clipFrame, float clipDelay, bool secondary = false)
+            GameObject clipPrefab, int clipCount, int clipFrame, float clipDelay, bool secondary, ushort revision)
         {
             Peer peer = origin.owner;
             bool shellDone = shellPrefab == null || shellCount <= 0;
@@ -2241,7 +2295,7 @@ namespace EtgMultiplayer
                 elapsed += BraveTime.DeltaTime;
                 RemoteSecondarySample secSample = default(RemoteSecondarySample);
                 if (secondary) remoteSecondarySamples.TryGetValue(slot, out secSample);
-                if (!RemoteReloadRoutineCurrent(slot, origin, gunId, operation, secondary))
+                if (!RemoteReloadRoutineCurrent(slot, origin, gunId, operation, secondary, revision))
                 {
                     remoteReloadCancelSkips++;
                     if (TakeRemoteReloadLog())
@@ -2632,12 +2686,15 @@ namespace EtgMultiplayer
             RemoteSecondarySample sample;
             bool sampled = remoteSecondarySamples.TryGetValue(slot, out sample) && sample.present;
             RemoteWeaponDescriptor descriptor = DescriptorFor(slot);
-            if (!sampled || descriptor == null || !descriptor.present
-                || descriptor.kind != WeaponDescriptorKindGun || (descriptor.secondaryFlags & 1) == 0)
+            if (!sampled || !sample.Matches(descriptor))
             {
                 // A sample that names a second gun without a current descriptor naming it is waited
                 // for, counted, and never drawn from a guess.
-                if (sampled && IsWorldSessionEnvelopeReady()) remoteSecondaryAwaitingDescriptor++;
+                if (sampled && IsWorldSessionEnvelopeReady())
+                {
+                    remoteSecondaryAwaitingDescriptor++;
+                    RequestWeaponDescriptor(peer);
+                }
                 if (exists) DisposeRemoteSecondaryGunVisual(slot, sampled ? "no-descriptor" : "sample-absent");
                 return;
             }
@@ -2677,8 +2734,8 @@ namespace EtgMultiplayer
                 return;
             }
             if (!exists || visual.gunId != descriptor.secondaryGunId
-                || !object.ReferenceEquals(visual.body, ghost)
-                || !WeaponDescriptorOriginCurrent(peer, visual.origin))
+                || !object.ReferenceEquals(visual.body, ghost) || !WeaponDescriptorOriginCurrent(peer, visual.origin)
+                || visual.origin.equipmentRevision != descriptor.equipmentRevision)
             {
                 if (exists) DisposeRemoteSecondaryGunVisual(slot, "switch");
                 visual = CreateRemoteSecondaryGunVisual(slot, ghost, descriptor, resource, sample.spriteId);
@@ -4674,7 +4731,7 @@ namespace EtgMultiplayer
                 RemoteGunVisual visual;
                 if (!remoteSecondaryGunVisuals.TryGetValue(slot, out visual) || visual.go == null || visual.body == null) return;
                 RemoteSecondarySample sample;
-                if (!remoteSecondarySamples.TryGetValue(slot, out sample) || !sample.present) return;
+                if (!remoteSecondarySamples.TryGetValue(slot, out sample) || !sample.Matches(DescriptorFor(slot))) return;
                 int leaseKey = ~slot;
                 RemoteGunVfxLease lease = RemoteGunVfxLeaseFor(leaseKey, visual.go);
                 if (lease == null) return;

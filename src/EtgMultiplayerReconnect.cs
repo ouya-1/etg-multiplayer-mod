@@ -1070,7 +1070,9 @@ namespace EtgMultiplayer
                 CoopLife life;
                 if (!clientRecoveryApplied || !worldReady
                     || !coopLives.TryGetValue(mySlot, out life) || life.identity != participantId) return;
-                if (!ClientJournalRestoreCommitted(pendingClientJournal) && !TryRebindClientJournal(pendingClientJournal))
+                // Between sends only the live owner/world can change the receipt.
+                // Installation, rebind, handshake send and ACK still compare the frozen payload.
+                if (!ClientJournalRestoreCommitted(pendingClientJournal, false) && !TryRebindClientJournal(pendingClientJournal))
                 {
                     clientRecoveryApplied = false;
                     SetRecoveryError("Client recovery receipt no longer belongs to this owner.");
