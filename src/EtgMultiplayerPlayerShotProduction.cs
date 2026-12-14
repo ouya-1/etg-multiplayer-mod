@@ -13,6 +13,9 @@ namespace EtgMultiplayer
         private const int PlayerShotSendBudget = 12;
         private const int PlayerShotProductionBatchCapacity = PlayerShotHeaderSize + 20 * PlayerShotRecordSize;
         private const float PlayerShotQueuedPoseLifetime = 0.75f;
+        // Start priority renewal one nominal sweep (four ticks at capacity) before expiry.
+        private const float PlayerShotRenewAge = PlayerShotQueuedPoseLifetime
+            - ProjectileSnapshotInterval * (PlayerShotLocalCapacity / PlayerShotProductionScanBudget);
         private const float PlayerShotEndRepeatWindow = 1f;
 
         private sealed class PlayerShotProductionContext
@@ -475,7 +478,7 @@ namespace EtgMultiplayer
             localPlayerShots.Clear();
             pendingPlayerShotReplays.Clear();
             pendingPlayerShotEnds.Clear();
-            playerShotEndRetrySlot = 0;
+            playerShotEndFirstSlot = playerShotEndRetrySlot = 0;
             foreach (var queue in playerShotEndQueues)
                 if (queue != null) queue.Clear();
             playerShotProductionHead = playerShotProductionTail = playerShotProductionCursor = null;
@@ -508,13 +511,10 @@ namespace EtgMultiplayer
         // Revisit the oldest outstanding fan-out before advancing the regular scan. Only
         // inspect managed delivery metadata here; the selected entries are freshly sampled
         // inside the same 256-entry budget, never re-stamped from an old pose.
-        private int CollectPlayerShotContinuations(float now)
+        private int CollectPlayerShotContinuations(float now, out int poseReserve)
         {
-            int count = 0;
+            int count = 0, deliveries = 0;
             var ready = playerShotResumeScratch;
-            // Start renewal one nominal sweep (four ticks at capacity) before expiry.
-            float renewAge = PlayerShotQueuedPoseLifetime
-                - ProjectileSnapshotInterval * (PlayerShotLocalCapacity / PlayerShotProductionScanBudget);
             for (var entry = playerShotProductionHead; entry != null; entry = entry.orderNext)
             {
                 if (entry.local == null || entry.ended || entry.modelPending) continue;
@@ -522,17 +522,18 @@ namespace EtgMultiplayer
                 for (int i = 0; i < entry.TargetCount; i++)
                 {
                     var target = entry.GetTarget(i);
-                    if (target.retired || now < target.nextFrameAt || target.peer.recoveryRequired
-                        || target.peer.transportRecoveryPending) continue;
+                    if (target.retired || target.peer.recoveryRequired || target.peer.transportRecoveryPending) continue;
+                    deliveries++;
+                    if (now < target.nextFrameAt) continue;
                     if (!target.birthSent)
                     {
                         if (target.attemptedFrameVersion != 0) continue;
                         due = float.NegativeInfinity;
-                        break;
+                        continue;
                     }
                     if (target.lastFrameSentAt < due) due = target.lastFrameSentAt;
                 }
-                if (now - due < renewAge || (count == ready.Length && due >= ready[count - 1].due)) continue;
+                if (now - due < PlayerShotRenewAge || (count == ready.Length && due >= ready[count - 1].due)) continue;
                 // Fill across distinct deadlines, keeping ties in production order.
                 int at = Math.Min(count, ready.Length - 1);
                 if (count < ready.Length) count++;
@@ -544,6 +545,10 @@ namespace EtgMultiplayer
                 ready[at].ticket = entry.Ticket;
                 ready[at].due = due;
             }
+            // Count the current tick plus the ticks up to priority renewal. At 50 ms
+            // this leaves three ticks for scheduling jitter and at least one End slot.
+            const int rows = 20 * (1 + (int)(PlayerShotRenewAge / ProjectileSnapshotInterval + 0.5f));
+            poseReserve = Math.Min(PlayerShotSendBudget - 1, Math.Max(MaxPeers, (deliveries + rows - 1) / rows));
             return count;
         }
 
@@ -1211,7 +1216,7 @@ namespace EtgMultiplayer
 
         private readonly PlayerShotEndQueue[] playerShotEndQueues = new PlayerShotEndQueue[MaxPeers + 1];
         private readonly int[] playerShotEndIndices = new int[240];
-        private int playerShotEndRetrySlot;
+        private int playerShotEndFirstSlot, playerShotEndRetrySlot;
 
         private bool PlayerShotEndOwnerCurrent(PendingPlayerShotEnd row)
         {
@@ -1265,19 +1270,19 @@ namespace EtgMultiplayer
                 sequence = sequence, sampleMillis = sampleMillis, neutralShell = neutralShell, nextAttemptAt = Time.unscaledTime });
         }
 
-        private int FlushPlayerShotEnds(bool havePoses)
+        private int FlushPlayerShotEnds(int limit, bool firstOnly, int retryMask, out int retries)
         {
-            // One batch per destination per round. A failed destination waits for the
-            // next tick. Leave room for a full pose fan-out, even under end pressure.
-            int limit = havePoses ? PlayerShotSendBudget - MaxPeers : PlayerShotSendBudget;
-            int active = (1 << playerShotEndQueues.Length) - 1;
-            int attempts = 0, retries = 0;
-            bool retrying = false;
+            // A failed route is not eligible for a second attempt in this tick.
+            // Even a single End slot rotates across destinations.
+            bool retrying = retryMask != 0;
+            int active = retrying ? retryMask : (1 << playerShotEndQueues.Length) - 1;
+            int attempts = 0;
+            retries = 0;
             float now = Time.unscaledTime;
             var context = playerShotProductionContext;
             while (active != 0)
             {
-                int start = retrying ? playerShotEndRetrySlot : 0;
+                int start = retrying ? playerShotEndRetrySlot : playerShotEndFirstSlot;
                 for (int offset = 0; offset < playerShotEndQueues.Length; offset++)
                 {
                     int slot = (start + offset) % playerShotEndQueues.Length;
@@ -1301,21 +1306,20 @@ namespace EtgMultiplayer
                             first = i;
                     }
                     if (first < 0 || !PlayerShotEndOwnerCurrent(rows[first])) continue;
-                    // Under the pose cap, finish first sends across all targets before
-                    // using spare packets for the oldest due groups. Rotate even one spare.
-                    if (havePoses && !retrying && rows[first].sent)
+                    if (firstOnly && rows[first].sent)
                     {
                         retries |= bit;
                         continue;
                     }
                     if (retrying) playerShotEndRetrySlot = (slot + 1) % playerShotEndQueues.Length;
+                    else playerShotEndFirstSlot = (slot + 1) % playerShotEndQueues.Length;
                     if (SendPlayerShotEndBatch(queue, first, now)) active |= bit;
-                    if (++attempts >= limit) return attempts;
-                }
-                if (active == 0 && !retrying)
-                {
-                    active = retries;
-                    retrying = true;
+                    if (++attempts >= limit)
+                    {
+                        // A sparse model window can give back unused pose slots.
+                        if (firstOnly) retries |= active;
+                        return attempts;
+                    }
                 }
             }
             return attempts;
@@ -1388,7 +1392,7 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private void FlushPlayerShotProduction(List<PlayerShotProductionEntry.EntryTicket> window)
+        private void FlushPlayerShotProduction(List<PlayerShotProductionEntry.EntryTicket> window, int poseReserve = MaxPeers)
         {
             // Each recipient still gets its own header/sequence, admission and send outcome.
             // Reuse only the encoded body of an identical fan-out batch in this flush.
@@ -1400,7 +1404,14 @@ namespace EtgMultiplayer
             var sendTickets = playerShotTargetScratch;
             var previousTickets = playerShotPreviousBatchEntries;
             var previousVersions = playerShotVersionScratch;
-            for (int pass = FlushPlayerShotEnds(window.Count != 0); pass < PlayerShotSendBudget; pass++)
+            // Charge actual first sends, then send due poses before filling the slack
+            // with repeats. Rotate up to one spare per peer even under full load.
+            int retries;
+            bool havePoses = window.Count != 0;
+            int pass = FlushPlayerShotEnds(havePoses ? PlayerShotSendBudget - poseReserve : PlayerShotSendBudget,
+                havePoses, 0, out retries);
+            int poseLimit = retries == 0 ? PlayerShotSendBudget : Math.Max(pass + poseReserve, PlayerShotSendBudget - MaxPeers);
+            for (; pass < poseLimit; pass++)
             {
                 int firstIndex = -1;
                 PlayerShotProductionTarget recipient = null;
@@ -1416,10 +1427,11 @@ namespace EtgMultiplayer
                     {
                         var target = entry.GetTarget(targetIndex);
                         if (!PlayerShotTargetDue(entry, target, selectionTime)) continue;
-                        int tier = target.birthSent ? 0 : (target.attemptedFrameVersion == 0 ? 3 : 1);
                         // Failed attempts throttle retries but never renew a recipient's lease.
-                        float due = target.birthSent && !entry.ended && entry.local != null
-                            ? target.lastFrameSentAt : target.nextFrameAt;
+                        bool live = target.birthSent && !entry.ended;
+                        float due = live ? target.lastFrameSentAt : target.nextFrameAt;
+                        int tier = live && selectionTime - due >= PlayerShotRenewAge ? 4
+                            : target.birthSent ? 0 : (target.attemptedFrameVersion == 0 ? 3 : 1);
                         if (tier < bestTier || (tier == bestTier && due >= earliest)) continue;
                         if (!PlayerShotTargetCurrent(entry, target)) continue;
                         bestTier = tier;
@@ -1589,6 +1601,8 @@ namespace EtgMultiplayer
                 }
                 if (!canFanOut) return;
             }
+            if (retries != 0 && pass < PlayerShotSendBudget)
+                FlushPlayerShotEnds(PlayerShotSendBudget - pass, false, retries, out retries);
         }
 
         // ===== #247 hybrid-player-linear：发送端模型弹（资格首采样判定 / 稀疏决策 / 计数） =====
@@ -1782,7 +1796,8 @@ namespace EtgMultiplayer
                     if (queue != null && queue.destination != null) PrunePlayerShotEnds(queue, now);
                 var window = playerShotWindowScratch;
                 int scans = Math.Min(PlayerShotProductionScanBudget, playerShotProduction.Count);
-                if (crowded) resume = CollectPlayerShotContinuations(now);
+                int poseReserve = MaxPeers;
+                if (crowded) resume = CollectPlayerShotContinuations(now, out poseReserve);
                 for (int i = 0; i < scans && playerShotProductionHead != null; i++)
                 {
                     PlayerShotProductionEntry.EntryTicket ticket;
@@ -1815,7 +1830,7 @@ namespace EtgMultiplayer
                     finally { if (!retained) productionPool.Unpin(ticket); }
                 }
                 if (scanStart != 0L) playerShotModelScanTicks += System.Diagnostics.Stopwatch.GetTimestamp() - scanStart;
-                FlushPlayerShotProduction(window);
+                FlushPlayerShotProduction(window, poseReserve);
             }
             finally
             {
