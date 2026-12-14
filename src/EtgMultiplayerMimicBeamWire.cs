@@ -310,22 +310,7 @@ namespace EtgMultiplayer
             int startIndex = BitConverter.ToUInt16(data, 88);
             int vertexCount = BitConverter.ToUInt16(data, 90);
             int indexCount = BitConverter.ToUInt16(data, 92);
-            int nameLength = 0;
-            while (nameLength < SortingLayerNameSize && data[50 + nameLength] != 0) nameLength++;
-            Frame value = new Frame {
-                Flags = data[5], Sequence = BitConverter.ToUInt32(data, 8),
-                EnemyId = BitConverter.ToUInt16(data, 12), EmitterSlot = data[81],
-                SpriteId = BitConverter.ToUInt16(data, 14),
-                Collection = BitConverter.ToUInt32(data, 16),
-                X = BitConverter.ToSingle(data, 20), Y = BitConverter.ToSingle(data, 24),
-                Z = BitConverter.ToSingle(data, 28), Radius = BitConverter.ToSingle(data, 32),
-                ScaleX = BitConverter.ToSingle(data, 36), ScaleY = BitConverter.ToSingle(data, 40),
-                ScaleZ = BitConverter.ToSingle(data, 44),
-                Layer = data[48], Shader = data[49],
-                SortingLayerName = System.Text.Encoding.ASCII.GetString(data, 50, nameLength),
-                SortingOrder = BitConverter.ToInt16(data, 74),
-                ColorR = data[76], ColorG = data[77], ColorB = data[78], ColorA = data[79],
-            };
+            Frame value = HeaderOnly(data);
             if ((value.Flags & Visible) == 0)
             {
                 value.Vertices = new MimicBeamVertex[0]; value.Indices = new ushort[0];
@@ -498,7 +483,15 @@ namespace EtgMultiplayer
         {
             startVertex = vertexCount = startIndex = indexCount = 0;
             if (target == null || !ValidFragment(data, revision)) return false;
-            if (!SameHeader(HeaderOnly(data), target)) return false;
+            return ReadValidatedSlice(data, target, out startVertex, out vertexCount, out startIndex, out indexCount, compareOnly);
+        }
+
+        // The live reassembler already validated the packet before admission.
+        internal static bool ReadValidatedSlice(byte[] data, Frame target,
+            out int startVertex, out int vertexCount, out int startIndex, out int indexCount, bool compareOnly)
+        {
+            startVertex = vertexCount = startIndex = indexCount = 0;
+            if (!SameHeader(data, target)) return false;
             if ((data[5] & Visible) == 0)
                 return (target.Vertices == null || target.Vertices.Length == 0)
                     && (target.Indices == null || target.Indices.Length == 0);
@@ -513,15 +506,27 @@ namespace EtgMultiplayer
             return DecodeSlice(data, target, startVertex, vertexCount, startIndex, indexCount, compareOnly);
         }
 
-        private static bool SameHeader(Frame a, Frame b)
+        private static bool SameHeader(byte[] data, Frame frame)
         {
-            return a.BeamId == b.BeamId && a.Sequence == b.Sequence && a.Flags == b.Flags
-                && a.Collection == b.Collection && a.SpriteId == b.SpriteId
-                && a.X == b.X && a.Y == b.Y && a.Z == b.Z && a.Radius == b.Radius
-                && a.ScaleX == b.ScaleX && a.ScaleY == b.ScaleY && a.ScaleZ == b.ScaleZ
-                && a.Layer == b.Layer && a.Shader == b.Shader && a.SortingOrder == b.SortingOrder
-                && a.SortingLayerName == b.SortingLayerName
-                && a.ColorR == b.ColorR && a.ColorG == b.ColorG && a.ColorB == b.ColorB && a.ColorA == b.ColorA;
+            return frame.Flags == data[5] && frame.Sequence == BitConverter.ToUInt32(data, 8)
+                && frame.EnemyId == BitConverter.ToUInt16(data, 12) && frame.EmitterSlot == data[81]
+                && frame.SpriteId == BitConverter.ToUInt16(data, 14) && frame.Collection == BitConverter.ToUInt32(data, 16)
+                && frame.X == BitConverter.ToSingle(data, 20) && frame.Y == BitConverter.ToSingle(data, 24)
+                && frame.Z == BitConverter.ToSingle(data, 28) && frame.Radius == BitConverter.ToSingle(data, 32)
+                && frame.ScaleX == BitConverter.ToSingle(data, 36) && frame.ScaleY == BitConverter.ToSingle(data, 40)
+                && frame.ScaleZ == BitConverter.ToSingle(data, 44)
+                && frame.Layer == data[48] && frame.Shader == data[49] && frame.SortingOrder == BitConverter.ToInt16(data, 74)
+                && SameLayerName(data, frame.SortingLayerName)
+                && frame.ColorR == data[76] && frame.ColorG == data[77] && frame.ColorB == data[78] && frame.ColorA == data[79];
+        }
+
+        // ValidFragment already checked ASCII and all zero padding.
+        internal static bool SameLayerName(byte[] data, string name)
+        {
+            if (name == null || name.Length > SortingLayerNameSize) return false;
+            for (int i = 0; i < name.Length; i++)
+                if (data[50 + i] == 0 || name[i] != data[50 + i]) return false;
+            return name.Length == SortingLayerNameSize || data[50 + name.Length] == 0;
         }
 
         // A header-only frame (no geometry) preserving the renderer identity, used as
@@ -531,20 +536,23 @@ namespace EtgMultiplayer
             if (data == null || data.Length < HeaderSize) return null;
             int nameLength = 0;
             while (nameLength < SortingLayerNameSize && data[50 + nameLength] != 0) nameLength++;
-            return new Frame {
-                Flags = data[5], Sequence = BitConverter.ToUInt32(data, 8),
-                EnemyId = BitConverter.ToUInt16(data, 12), EmitterSlot = data[81],
-                SpriteId = BitConverter.ToUInt16(data, 14),
-                Collection = BitConverter.ToUInt32(data, 16),
-                X = BitConverter.ToSingle(data, 20), Y = BitConverter.ToSingle(data, 24),
-                Z = BitConverter.ToSingle(data, 28), Radius = BitConverter.ToSingle(data, 32),
-                ScaleX = BitConverter.ToSingle(data, 36), ScaleY = BitConverter.ToSingle(data, 40),
-                ScaleZ = BitConverter.ToSingle(data, 44),
-                Layer = data[48], Shader = data[49],
-                SortingLayerName = System.Text.Encoding.ASCII.GetString(data, 50, nameLength),
-                SortingOrder = BitConverter.ToInt16(data, 74),
-                ColorR = data[76], ColorG = data[77], ColorB = data[78], ColorA = data[79],
-            };
+            Frame frame = new Frame { SortingLayerName = System.Text.Encoding.ASCII.GetString(data, 50, nameLength) };
+            ReadHeaderFields(data, frame);
+            return frame;
+        }
+
+        // SortingLayerName is decoded once for a new leader, or matched on rent.
+        internal static void ReadHeaderFields(byte[] data, Frame frame)
+        {
+            frame.Flags = data[5]; frame.Sequence = BitConverter.ToUInt32(data, 8);
+            frame.EnemyId = BitConverter.ToUInt16(data, 12); frame.EmitterSlot = data[81];
+            frame.SpriteId = BitConverter.ToUInt16(data, 14); frame.Collection = BitConverter.ToUInt32(data, 16);
+            frame.X = BitConverter.ToSingle(data, 20); frame.Y = BitConverter.ToSingle(data, 24);
+            frame.Z = BitConverter.ToSingle(data, 28); frame.Radius = BitConverter.ToSingle(data, 32);
+            frame.ScaleX = BitConverter.ToSingle(data, 36); frame.ScaleY = BitConverter.ToSingle(data, 40);
+            frame.ScaleZ = BitConverter.ToSingle(data, 44);
+            frame.Layer = data[48]; frame.Shader = data[49]; frame.SortingOrder = BitConverter.ToInt16(data, 74);
+            frame.ColorR = data[76]; frame.ColorG = data[77]; frame.ColorB = data[78]; frame.ColorA = data[79];
         }
 
         public static bool CanDraw(Frame frame, float receivedAt, float now,
@@ -567,6 +575,7 @@ namespace EtgMultiplayer
 
             private readonly Dictionary<int, Entry> frames = new Dictionary<int, Entry>();
             public IEnumerable<KeyValuePair<int, Entry>> Entries { get { return frames; } }
+            public Dictionary<int, Entry>.Enumerator GetEnumerator() { return frames.GetEnumerator(); }
             public int Count { get { return frames.Count; } }
 
             public bool CanAcceptSequence(int beamId, uint sequence)
@@ -583,9 +592,22 @@ namespace EtgMultiplayer
 
             public bool Accept(Frame frame, float now, bool tombstoned)
             {
+                Frame previous;
+                return Accept(frame, now, tombstoned, out previous);
+            }
+
+            internal bool Accept(Frame frame, float now, bool tombstoned, out Frame previous)
+            {
+                previous = null;
                 if (!ValidFrame(frame) || tombstoned || float.IsNaN(now) || float.IsInfinity(now)
                     || !CanAcceptSequence(frame.BeamId, frame.Sequence)) return false;
-                frames[frame.BeamId] = new Entry { Frame = frame, Sequence = frame.Sequence, ReceivedAt = now };
+                Entry entry;
+                if (!frames.TryGetValue(frame.BeamId, out entry))
+                    frames[frame.BeamId] = entry = new Entry();
+                previous = entry.Frame;
+                entry.Frame = frame;
+                entry.Sequence = frame.Sequence;
+                entry.ReceivedAt = now;
                 return true;
             }
 
