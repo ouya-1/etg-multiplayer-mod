@@ -1136,7 +1136,7 @@ namespace EtgMultiplayer
             bool checkOwner = hit || batchVfx || opcode == 0x3D || opcode == 0x3E;
             if (checkOwner && (packet == null || packet[batchVfx ? 6 : 5] != connection.assignedSlot)) return false;
             if ((checkOwner || opcode == MsgActiveItemUse || opcode == MsgGoopBaselineApplied
-                || opcode == 0xE2 /* MsgGhostShotIntent */)
+                || opcode == 0xE2 /* MsgGhostShotIntent */ || opcode == 0xEB /* MsgSpiceState */)
                 && (currentEnvelopeBinding == 0u || currentEnvelopeBinding != connection.originBinding)) return false;
             connection.lastRx = 0f;
             return true;
