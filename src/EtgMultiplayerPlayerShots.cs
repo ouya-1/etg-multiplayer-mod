@@ -20,6 +20,31 @@ namespace EtgMultiplayer
         {
             public readonly HashSet<uint> ids = new HashSet<uint>();
             public readonly Queue<uint> order = new Queue<uint>();
+
+            // Silence retires a visual, not the source shot. Keep the last accepted
+            // identity until a newer sample resumes it, independently of real ends.
+            public struct Timeout
+            {
+                public uint sequence;
+                public ushort template;
+                public byte module, variant, kind;
+                public bool shell;
+                public float firstSeen;
+            }
+            public readonly Dictionary<uint, Timeout> silent = new Dictionary<uint, Timeout>();
+            public readonly Queue<KeyValuePair<uint, uint>> timeouts = new Queue<KeyValuePair<uint, uint>>();
+
+            public void Remember(uint id, Timeout sample)
+            {
+                if (timeouts.Count == EndedShotsPerSlotCapacity)
+                {
+                    var old = timeouts.Dequeue();
+                    Timeout prior;
+                    if (silent.TryGetValue(old.Key, out prior) && prior.sequence == old.Value) silent.Remove(old.Key);
+                }
+                silent[id] = sample;
+                timeouts.Enqueue(new KeyValuePair<uint, uint>(id, sample.sequence));
+            }
         }
         private readonly SlotEndedShots[] endedTeammateShotsBySlot = CreateEndedTeammateShotsBySlot();
         private readonly Queue<GameObject> deferredShotDestroyQueue = new Queue<GameObject>();
@@ -43,6 +68,7 @@ namespace EtgMultiplayer
             if (slot < 0 || slot >= endedTeammateShotsBySlot.Length || id == 0) return;
             SlotEndedShots table = endedTeammateShotsBySlot[slot];
             if (!table.ids.Add(id)) return;
+            table.silent.Remove(id);
             table.order.Enqueue(id);
             while (table.order.Count > EndedShotsPerSlotCapacity)
             {
@@ -56,15 +82,14 @@ namespace EtgMultiplayer
             if (slot < 0 || slot >= endedTeammateShotsBySlot.Length) return;
             endedTeammateShotsBySlot[slot].ids.Clear();
             endedTeammateShotsBySlot[slot].order.Clear();
+            endedTeammateShotsBySlot[slot].silent.Clear();
+            endedTeammateShotsBySlot[slot].timeouts.Clear();
         }
 
         private void ClearAllEndedTeammateShots()
         {
             for (int i = 0; i < endedTeammateShotsBySlot.Length; i++)
-            {
-                endedTeammateShotsBySlot[i].ids.Clear();
-                endedTeammateShotsBySlot[i].order.Clear();
-            }
+                ClearEndedTeammateShotsForSlot(i);
         }
 
         private void EnqueueDeferredShotDestroy(GameObject go)
@@ -90,14 +115,30 @@ namespace EtgMultiplayer
             public int GunId;
             public int CollectionId;
             public int SpriteId;
-            public string ProjName;
+            private string name;
+            private int nameLength;
+
+            public void SetName(string value)
+            {
+                name = value;
+                nameLength = name == null ? -1 : name.Length;
+                // Match only PrefabPool's positive (Clone)### suffix, as in
+                // ProjectileMatches. Compare the prefix without allocating a substring.
+                int i = nameLength;
+                bool positive = false;
+                while (i > 0 && name[i - 1] >= '0' && name[i - 1] <= '9')
+                    if (name[--i] != '0') positive = true;
+                if (positive && nameLength - i >= 3 && i >= 7
+                    && string.CompareOrdinal(name, i - 7, "(Clone)", 0, 7) == 0) nameLength = i;
+            }
 
             public bool Equals(ShotTemplateKey other)
             {
                 return GunId == other.GunId
                     && CollectionId == other.CollectionId
                     && SpriteId == other.SpriteId
-                    && string.Equals(ProjName, other.ProjName, StringComparison.Ordinal);
+                    && nameLength == other.nameLength
+                    && (nameLength <= 0 || string.CompareOrdinal(name, 0, other.name, 0, nameLength) == 0);
             }
 
             public override bool Equals(object obj)
@@ -113,7 +154,7 @@ namespace EtgMultiplayer
                     h = h * 31 + GunId;
                     h = h * 31 + CollectionId;
                     h = h * 31 + SpriteId;
-                    h = h * 31 + (ProjName != null ? StringComparer.Ordinal.GetHashCode(ProjName) : 0);
+                    for (int i = 0; i < nameLength; i++) h = h * 31 + name[i];
                     return h;
                 }
             }
@@ -554,11 +595,15 @@ namespace EtgMultiplayer
         {
             if (kind == 1)
             {
-                if (variant < module.projectiles.Count) return module.projectiles[variant];
-                return variant == module.projectiles.Count ? module.finalProjectile : null;
+                int count = module.projectiles == null ? 0 : module.projectiles.Count;
+                if (variant < count) return module.projectiles[variant];
+                return variant == count ? module.finalProjectile : null;
             }
             if (kind == 2 && module.chargeProjectiles != null && variant < module.chargeProjectiles.Count)
-                return module.chargeProjectiles[variant].Projectile;
+            {
+                var charge = module.chargeProjectiles[variant];
+                return charge == null ? null : charge.Projectile;
+            }
             return null;
         }
 
@@ -587,7 +632,7 @@ namespace EtgMultiplayer
                 {
                     int kind = module.shootStyle == ProjectileModule.ShootStyle.Charged
                         ? (pass == 0 ? 2 : 1) : (pass == 0 ? 1 : 2);
-                    int count = kind == 1 ? module.projectiles.Count + (module.finalProjectile != null ? 1 : 0)
+                    int count = kind == 1 ? (module.projectiles == null ? 0 : module.projectiles.Count) + (module.finalProjectile != null ? 1 : 0)
                         : module.chargeProjectiles != null ? module.chargeProjectiles.Count : 0;
                     for (int variant = 0; variant < count && variant < 256; variant++)
                     {
@@ -661,7 +706,7 @@ namespace EtgMultiplayer
             key.GunId = gun != null ? gun.PickupObjectId : -1;
             key.CollectionId = projSprite.Collection.GetInstanceID();
             key.SpriteId = projSprite.spriteId;
-            key.ProjName = projectile.name;
+            key.SetName(projectile.name);
 
             NetworkProjectile description;
             if (playerShotTemplates.TryGetValue(key, out description)) return description;
@@ -1125,9 +1170,11 @@ namespace EtgMultiplayer
                 }
                 PlayerShot shot;
                 bool existing = teammateShots.TryGetValue(key, out shot);
-                if (existing)
+                SlotEndedShots.Timeout prior = default(SlotEndedShots.Timeout);
+                bool resumed = !existing && endedTeammateShotsBySlot[slot].silent.TryGetValue(id, out prior);
+                if (existing || resumed)
                 {
-                    if (unchecked((int)(sequence - shot.frame.sequence)) <= 0)
+                    if (unchecked((int)(sequence - (existing ? shot.frame.sequence : prior.sequence))) <= 0)
                     {
                         // 第 22 轮：乱序/重复包在这一发上被丢 —— 此前无计数器。
                         shotStaleSequenceDrops++;
@@ -1138,16 +1185,18 @@ namespace EtgMultiplayer
                     bool maskedShell = i < 32 && (unknownTemplateMask & (1u << i)) != 0u;
                     bool expectedShell = maskedShell || wireKind == CompatShotShell.Kind;
                     byte expectedArtKind = maskedShell ? CompatShotShell.Kind : CompatShotShell.ArtKind(wireKind, template, packet[o + 9]);
-                    if (shot.frame.template != template || shot.shell != expectedShell
-                        || shot.frame.kind != expectedArtKind
-                        || shot.frame.module != packet[o + 6] || shot.frame.variant != packet[o + 7])
+                    if ((existing ? shot.frame.template : prior.template) != template
+                        || (existing ? shot.shell : prior.shell) != expectedShell
+                        || (existing ? shot.frame.kind : prior.kind) != expectedArtKind
+                        || (existing ? shot.frame.module : prior.module) != packet[o + 6]
+                        || (existing ? shot.frame.variant : prior.variant) != packet[o + 7])
                     {
                         // 第 22 轮：同一个 id 的描述变了（本不该发生：描述在捕获时定死）—— 此前无计数器。
                         shotDescriptionDrops++;
                         continue;
                     }
                 }
-                else if (teammateShots.Count >= 1024)
+                if (!existing && teammateShots.Count >= 1024)
                 {
                     shotCapacityDrops++;
                     if (TakeShotDropLog())
@@ -1188,6 +1237,12 @@ namespace EtgMultiplayer
                 // #247：首条记录=创建描述（建模型候选）；后续记录=可变更新（安全门/退模观察）。
                 UpdateTeammateShotModel(shot, existing, mappedSource);
                 teammateShots[key] = shot;
+                if (resumed)
+                {
+                    endedTeammateShotsBySlot[slot].silent.Remove(id);
+                    shot.firstSeen = prior.firstSeen;
+                    continue;
+                }
                 // A brand-new teammate shot id is one trigger pull, which is
                 // exactly when the native gun ejects its casing.
                 if (!existing)
@@ -1644,7 +1699,16 @@ namespace EtgMultiplayer
                 DestroyTeammateShot(key, shot);
                 return;
             }
-            if (shot.frame.AdvanceSilence(BraveTime.DeltaTime, Time.frameCount) > 0.75f) { DestroyTeammateShot(key, shot); return; }
+            if (shot.frame.AdvanceSilence(BraveTime.DeltaTime, Time.frameCount) > 0.75f)
+            {
+                var frame = shot.frame;
+                endedTeammateShotsBySlot[frame.owner].Remember(frame.id, new SlotEndedShots.Timeout {
+                    sequence = frame.sequence, template = frame.template, module = frame.module, variant = frame.variant,
+                    kind = frame.kind, shell = shot.shell, firstSeen = shot.firstSeen
+                });
+                DestroyTeammateShot(key, shot);
+                return;
+            }
             bool refreshColliders = false;
             tk2dBaseSprite afterImageSource = null;
             if (shot.visual == null)
@@ -1678,6 +1742,7 @@ namespace EtgMultiplayer
                 teammateShotsCreated++;
             }
             tk2dSprite sprite = shot.visual;
+            bool terminal = (shot.frame.flags & PlayerShotTerminalReplay) != 0;
             float x, y, z;
             Vector3 displayed;
             if (!SourceClock.Legacy && BraveTime.DeltaTime <= 0f)
@@ -1691,7 +1756,7 @@ namespace EtgMultiplayer
                 shot.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay,
                     BraveTime.DeltaTime > 0f ? Time.unscaledDeltaTime : 0f);
                 byte mode;
-                if (shot.modelLinear && !PlayerShotModel.Legacy && shot.clock.DisplayTime > shot.motion.NewestTime)
+                if (!terminal && shot.modelLinear && !PlayerShotModel.Legacy && shot.clock.DisplayTime > shot.motion.NewestTime)
                 {
                     // #247：已确认线性弹在稀疏修正之间按最近一条权威记录本地匀速续算。上限 0.35s（保活
                     // 250ms+tick 量化扣 Delay 后仍有余量），超限 HOLD，绝不回拉；0x77 无 RELOCATE 位。
@@ -1703,7 +1768,8 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    mode = shot.clock.SampleTarget(ref shot.motion, SourceSampleClock.ExtrapolationLimit,
+                    // Even a zero-velocity frame can extrapolate via the last secant.
+                    mode = shot.clock.SampleTarget(ref shot.motion, terminal ? 0f : SourceSampleClock.ExtrapolationLimit,
                         shot.frame.velocity.x, shot.frame.velocity.y, out x, out y, out z);
                 }
                 SourceClockCountMode(mode);
@@ -1790,7 +1856,7 @@ namespace EtgMultiplayer
             }
             shot.visualPrimed = true;
             if (afterImageSource != null) shot.afterImage = PlayerShotAfterImage.Create(afterImageSource, sprite);
-            TickTeammateTrailZone(shot, displayed);
+            if (!terminal) TickTeammateTrailZone(shot, displayed);
         }
 
         // #280 逃生门：默认关（未设/非 "1" ⇒ 复制开启）；仅关闭客机表现复制，
