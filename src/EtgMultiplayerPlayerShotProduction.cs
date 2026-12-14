@@ -90,8 +90,8 @@ namespace EtgMultiplayer
                 public PlayerShotProductionTarget destination;
                 public int slot;
                 public ulong stamp, sentVersion, attemptedFrameVersion;
-                public bool retired, birthSent, endSent;
-                public float nextFrameAt, nextEndAt, firstEndAt, lastFrameSentAt;
+                public bool retired, birthSent;
+                public float nextFrameAt, lastFrameSentAt;
                 public Peer peer { get { return destination.peer; } }
             }
 
@@ -101,7 +101,7 @@ namespace EtgMultiplayer
                 public PlayerShotProductionTarget destination;
                 public int index;
                 public ulong deliveryStamp, version;
-                public bool ending, wasReplay;
+                public bool wasReplay;
 
                 public bool Installed(EtgMultiplayerPlugin plugin)
                 {
@@ -113,8 +113,10 @@ namespace EtgMultiplayer
                 }
             }
 
-            public struct EndMask
+            public struct AdmittedRows
             {
+                public float receivedAt;
+                public uint neutralMask;
                 private ulong a, b, c, d;
                 public void Set(int index)
                 {
@@ -367,8 +369,8 @@ namespace EtgMultiplayer
         }
         private readonly PlayerShotContinuation[] playerShotResumeScratch =
             new PlayerShotContinuation[PlayerShotSendBudget * 20 / MaxPeers];
-        private readonly List<PlayerShotProductionEntry> playerShotBatchScratch = new List<PlayerShotProductionEntry>(240);
-        private readonly PlayerShotProductionEntry.SendTicket[] playerShotTargetScratch = new PlayerShotProductionEntry.SendTicket[240];
+        private readonly List<PlayerShotProductionEntry> playerShotBatchScratch = new List<PlayerShotProductionEntry>(20);
+        private readonly PlayerShotProductionEntry.SendTicket[] playerShotTargetScratch = new PlayerShotProductionEntry.SendTicket[20];
         private readonly List<uint> playerShotEndScratch = new List<uint>(240);
         private readonly List<PlayerShot> playerShotLocalScratch = new List<PlayerShot>(20);
         private readonly ulong[] playerShotVersionScratch = new ulong[20];
@@ -390,6 +392,7 @@ namespace EtgMultiplayer
         private PlayerShotProductionContext playerShotProductionContext;
         private PlayerShotIdNamespace playerShotIdNamespace;
         private int playerShotRescanCursor, playerShotLocalReserved;
+        private readonly int[] playerShotRelayCounts = new int[MaxPeers + 1];
         private int playerShotCaptureRemaining = PlayerShotCaptureBudget;
         private float playerShotCaptureBudgetAt = float.NaN;
         private float playerShotProductionTickAt = float.NaN;
@@ -472,6 +475,8 @@ namespace EtgMultiplayer
             localPlayerShots.Clear();
             pendingPlayerShotReplays.Clear();
             pendingPlayerShotEnds.Clear();
+            foreach (var queue in playerShotEndQueues)
+                if (queue != null) queue.Clear();
             playerShotProductionHead = playerShotProductionTail = playerShotProductionCursor = null;
             playerShotCaptureCandidates.Clear();
             queuedPlayerShotCaptures.Clear();
@@ -655,6 +660,15 @@ namespace EtgMultiplayer
                     : target.route.binding != 0 && ReferenceEquals(FindPeerBySlot(target.slot), target.peer));
         }
 
+        private PlayerShotProductionTarget PlayerShotRecipient(int slot, Peer except)
+        {
+            Peer peer = FindPeerBySlot(slot);
+            if (peer == null || ReferenceEquals(peer, except) || peer.recoveryRequired
+                || peer.transportRecoveryPending) return null;
+            var target = AcceptedPlayerShotTarget(peer) ?? CapturePlayerShotTarget(peer);
+            return PlayerShotTargetIdentityCurrent(target) ? target : null;
+        }
+
         private void CapturePlayerShotTargets(PlayerShotProductionEntry entry, Peer except)
         {
             if (IsClient)
@@ -666,12 +680,9 @@ namespace EtgMultiplayer
             }
             for (int slot = 1; slot <= MaxPeers; slot++)
             {
-                Peer peer = FindPeerBySlot(slot);
-                if (peer == null || ReferenceEquals(peer, except) || !entry.CanPresentTo(peer)
-                    || peer.recoveryRequired || peer.transportRecoveryPending) continue;
-                PlayerShotProductionTarget accepted = AcceptedPlayerShotTarget(peer);
-                PlayerShotProductionTarget target = accepted ?? CapturePlayerShotTarget(peer);
-                if (PlayerShotTargetIdentityCurrent(target) && !entry.AddTarget(target)) playerShotProductionCapacityDrops++;
+                var target = PlayerShotRecipient(slot, except);
+                if (target != null && entry.CanPresentTo(target.peer) && !entry.AddTarget(target))
+                    playerShotProductionCapacityDrops++;
             }
         }
 
@@ -706,6 +717,7 @@ namespace EtgMultiplayer
             else playerShotProductionTail.orderNext = entry;
             playerShotProductionTail = entry;
             if (shot != null) playerShotLocalReserved++;
+            else playerShotRelayCounts[entry.slot]++;
             productionPool.Publish(entry);
             return true;
         }
@@ -787,6 +799,7 @@ namespace EtgMultiplayer
                     entry.replayListIndex = -1;
                 }
             }
+            else playerShotRelayCounts[entry.slot]--;
             productionPool.Detach(entry);
         }
 
@@ -824,10 +837,8 @@ namespace EtgMultiplayer
             entry.sendDecision = PlayerShotSendDecision.Full;
             entry.replayUntil = Time.unscaledTime + PlayerShotReplayWindow;
             float endedAt = Time.unscaledTime;
-            // RF-4：终值/replay 帧恒为 50ms Full。模型弹最后一次发送可能把 nextFrameAt 推到 250ms，
-            // 必须拉回现在，否则 200ms replay 窗内一帧都不发、结束消息先到。nextEndAt 保持原值（0）：
-            // ending 到期条件本身已含 now>=replayUntil；先到 replay 后到 end 与 RetireWithoutReplay 的
-            // "立即结束"路径都依赖它不被推迟。
+            // The model may have scheduled a 250 ms keepalive. Wake it for the
+            // 200 ms final-pose replay before handing off the end to each recipient.
             entry.WakeTargets(endedAt);
             shot.replayUntil = entry.replayUntil;
             pendingPlayerShotEnds[shot.frame.id] = entry.replayUntil;
@@ -842,7 +853,7 @@ namespace EtgMultiplayer
         }
 
         private void EnqueuePlayerShotRelay(byte[] packet, PlayerShotOwnerLease owner,
-            PlayerShotProductionTarget sourceIdentity, bool ending, PlayerShotProductionEntry.EndMask acceptedRows)
+            PlayerShotProductionTarget sourceIdentity, bool ending, PlayerShotProductionEntry.AdmittedRows acceptedRows)
         {
             if (!PreparePlayerShotProduction() || !PlayerShotOwnerCurrent(owner)
                 || !PlayerShotTargetIdentityCurrent(sourceIdentity) || !ReferenceEquals(sourceIdentity.peer, owner.owner)) return;
@@ -856,10 +867,8 @@ namespace EtgMultiplayer
                 uint id = BitConverter.ToUInt32(packet, offset);
                 if (id == 0 || !acceptedRows.Test(i)) continue;
                 ulong key = PlayerShotKey(owner.slot, id);
-                PlayerShot remote = null;
-                if (!ending && (!teammateShots.TryGetValue(key, out remote)
-                    || !ReferenceEquals(remote.ownerLease, owner) || remote.frame.sequence != sequence)) continue;
-                float observedAt = ending ? Time.unscaledTime : remote.frame.lastPacket;
+                if (!ending && IsTeammateShotEnded(owner.slot, id)) continue;
+                float observedAt = ending ? Time.unscaledTime : acceptedRows.receivedAt;
                 float age = Time.unscaledTime - observedAt;
                 if (!ending && (!IsFinite(age) || age < 0 || age >= PlayerShotQueuedPoseLifetime))
                 { playerShotProductionExpired++; continue; }
@@ -878,6 +887,20 @@ namespace EtgMultiplayer
                 bool creating = entry == null;
                 if (creating)
                 {
+                    if (ending)
+                    {
+                        // No outstanding pose: a stand-alone end needs no production slot.
+                        for (int slot = 1; slot <= MaxPeers; slot++)
+                        {
+                            var target = PlayerShotRecipient(slot, origin);
+                            if (target != null) QueuePlayerShotEnd(target, owner, sourceIdentity, id,
+                                sequence, sampleMillis, false);
+                        }
+                        continue;
+                    }
+                    // One source cannot consume the three other shares (including local capture).
+                    if (playerShotRelayCounts[owner.slot] >= PlayerShotLocalCapacity)
+                    { playerShotProductionCapacityDrops++; continue; }
                     entry = productionPool.Reserve(key, false);
                     if (entry == null) { playerShotProductionCapacityDrops++; continue; }
                 }
@@ -898,7 +921,7 @@ namespace EtgMultiplayer
                         entry.owner = owner;
                         entry.origin = sourceIdentity;
                         entry.observedAt = observedAt;
-                        entry.neutralShell = remote != null && remote.frame.kind == CompatShotShell.Kind;
+                        entry.neutralShell = (acceptedRows.neutralMask & (1u << i)) != 0;
                         CapturePlayerShotTargets(entry, origin);
                     }
                     if (ending)
@@ -1004,7 +1027,7 @@ namespace EtgMultiplayer
                     || PlayerShotTrackedByWorld(projectile)))
                 {
                     RetireLocalPlayerShotWithoutReplay(ticket, now);
-                    return true;
+                    return UpdatePlayerShotDeliveries(ticket, now);
                 }
                 if (projectile == null || !projectile.gameObject.activeInHierarchy
                     || (entry.local.frame.kind != CompatShotShell.Kind && PlayerShotSprite(projectile) == null))
@@ -1025,12 +1048,12 @@ namespace EtgMultiplayer
                         ShotDropLog("production-frame", error.Message);
                     }
                     if (!ticket.Matches(this) || !PlayerShotProductionEntryCurrent(entry)) return false;
-                    if (entry.ended) return true;
+                    if (entry.ended) return UpdatePlayerShotDeliveries(ticket, now);
                     if (!valid || projectile == null || projectile.Owner != entry.context.player || PlayerShotTrackedByWorld(projectile))
                     {
                         playerShotProductionInvalidFrames++;
                         RetireLocalPlayerShotWithoutReplay(ticket, now);
-                        return true;
+                        return UpdatePlayerShotDeliveries(ticket, now);
                     }
                     entry.observedAt = now;
                     // #246：与上面的 ReadLocalPlayerShot 同一 tick 打戳；重放帧沿用该值，不重打。
@@ -1051,16 +1074,31 @@ namespace EtgMultiplayer
             if (!ticket.Matches(this) || !PlayerShotProductionEntryCurrent(entry)) return false;
             if (!entry.ended && (now < entry.observedAt || now - entry.observedAt >= PlayerShotQueuedPoseLifetime))
             { RemovePlayerShotProduction(ticket); playerShotProductionExpired++; return false; }
-            bool complete = entry.ended && now >= entry.replayUntil;
+            return UpdatePlayerShotDeliveries(ticket, now);
+        }
+
+        private bool UpdatePlayerShotDeliveries(PlayerShotProductionEntry.EntryTicket ticket, float now)
+        {
+            var entry = ticket.entry;
+            bool due = entry.ended && now >= entry.replayUntil;
+            bool complete = due;
             for (int targetIndex = 0; targetIndex < entry.TargetCount; targetIndex++)
             {
                 var target = entry.GetTarget(targetIndex);
                 if (!PlayerShotTargetIdentityCurrent(target.destination) || !target.birthSent
                     && (target.peer.recoveryRequired || target.peer.transportRecoveryPending)) target.retired = true;
                 if (!target.retired && entry.neutralShell && !target.peer.playerShotShell) target.retired = true;
+                if (due && !target.retired)
+                {
+                    if (PendingPlayerShotRelayBirth(entry, target, now)) complete = false;
+                    else
+                    {
+                        QueuePlayerShotEnd(target.destination, entry.owner, entry.origin, entry.id,
+                            entry.endSequence, entry.endSampleMillis, entry.neutralShell);
+                        target.retired = true;
+                    }
+                }
                 entry.SetTarget(targetIndex, target);
-                if (!target.retired && (!target.endSent || now - target.firstEndAt < PlayerShotEndRepeatWindow))
-                    complete = false;
             }
             if (complete) { RemovePlayerShotProduction(ticket); return false; }
             return true;
@@ -1085,17 +1123,19 @@ namespace EtgMultiplayer
                 && !target.peer.recoveryRequired && !target.peer.transportRecoveryPending;
         }
 
-        private static bool PlayerShotTargetDue(PlayerShotProductionEntry entry, PlayerShotProductionEntry.Delivery target,
-            float now, out bool ending)
+        private static bool PendingPlayerShotRelayBirth(PlayerShotProductionEntry entry,
+            PlayerShotProductionEntry.Delivery target, float now)
         {
-            bool pendingRelayBirth = entry.local == null && entry.ended && entry.hasRecord
+            return entry.local == null && entry.ended && entry.hasRecord
                 && (entry.record[9] & PlayerShotTerminalReplay) != 0 && !target.birthSent
                 && now >= entry.observedAt && now - entry.observedAt < PlayerShotQueuedPoseLifetime;
-            ending = entry.ended && !pendingRelayBirth && now >= entry.replayUntil;
-            if (ending)
-                return now >= target.nextEndAt && (!target.endSent || now - target.firstEndAt < PlayerShotEndRepeatWindow);
+        }
+
+        private static bool PlayerShotTargetDue(PlayerShotProductionEntry entry, PlayerShotProductionEntry.Delivery target,
+            float now)
+        {
             if (entry.local == null && entry.ended)
-                return pendingRelayBirth && now >= target.nextFrameAt;
+                return PendingPlayerShotRelayBirth(entry, target, now) && now >= target.nextFrameAt;
             if (!entry.ended && entry.modelLinear)
                 // The shared model anchor can be newer than this recipient's last success.
                 // Corrections bypass the timer; a given sample still gets only one attempt.
@@ -1117,42 +1157,217 @@ namespace EtgMultiplayer
                 && left.identityBinding == right.identityBinding && left.identityParticipant == right.identityParticipant);
         }
 
-        private byte[] BuildPlayerShotProductionBatch(List<PlayerShotProductionEntry> entries, bool ending,
+        private byte[] BuildPlayerShotProductionBatch(List<PlayerShotProductionEntry> entries,
             bool acceptsShell, byte[] packet)
         {
-            if (entries == null || entries.Count == 0 || entries.Count > (ending ? 240 : 20)) return null;
+            if (entries == null || entries.Count == 0 || entries.Count > 20) return null;
             PlayerShotProductionEntry first = entries[0];
             if (first.local != null)
             {
-                if (ending)
-                {
-                    List<uint> ids = playerShotEndScratch;
-                    ids.Clear();
-                    foreach (PlayerShotProductionEntry entry in entries) ids.Add(entry.id);
-                    return BuildPlayerShotEndsPacket(ids, first.owner, packet);
-                }
                 List<PlayerShot> shots = playerShotLocalScratch;
                 shots.Clear();
                 foreach (PlayerShotProductionEntry entry in entries) shots.Add(entry.local);
                 // #246：整批共用 first 的源采样时刻；同批已由 Flush 分组保证 sampleMillis 相同。
                 return BuildPlayerShotPacket(shots, 0, shots.Count, first.sampleMillis, acceptsShell, packet);
             }
-            WritePlayerShotHeader(packet, ending ? MsgPlayerShotEnds : MsgPlayerShots, entries.Count, first.owner,
-                ending ? first.endSequence : first.relaySequence, ending ? first.endSampleMillis : first.sampleMillis);
+            WritePlayerShotHeader(packet, MsgPlayerShots, entries.Count, first.owner, first.relaySequence, first.sampleMillis);
             for (int i = 0; i < entries.Count; i++)
-                if (ending) ProjectileWire.WriteUInt32(packet, PlayerShotHeaderSize + i * 4, entries[i].id);
-                else
+            {
+                if (!entries[i].hasRecord) return null;
+                int at = PlayerShotHeaderSize + i * PlayerShotRecordSize;
+                Array.Copy(entries[i].record, 0, packet, at, PlayerShotRecordSize);
+                if (!acceptsShell && packet[at + 8] == CompatShotShell.Kind)
                 {
-                    if (!entries[i].hasRecord) return null;
-                    int at = PlayerShotHeaderSize + i * PlayerShotRecordSize;
-                    Array.Copy(entries[i].record, 0, packet, at, PlayerShotRecordSize);
-                    if (!acceptsShell && packet[at + 8] == CompatShotShell.Kind)
-                    {
-                        packet[at + 8] = CompatShotShell.ArtKind(packet[at + 8], BitConverter.ToUInt16(packet, at + 4), packet[at + 9]);
-                        packet[at + 9] &= unchecked((byte)~CompatShotShell.ChargedArt);
-                    }
+                    packet[at + 8] = CompatShotShell.ArtKind(packet[at + 8], BitConverter.ToUInt16(packet, at + 4), packet[at + 9]);
+                    packet[at + 9] &= unchecked((byte)~CompatShotShell.ChargedArt);
                 }
+            }
             return packet;
+        }
+
+        // Once the replay is over, an end owns only an ID and its original route,
+        // never a production lease, a Projectile, or a pooled PlayerShot.
+        private struct PendingPlayerShotEnd
+        {
+            public PlayerShotOwnerLease owner;
+            public PlayerShotProductionTarget origin;
+            public uint id, sequence, sampleMillis;
+            public bool neutralShell, sent;
+            public float firstSentAt, nextAttemptAt;
+        }
+
+        private sealed class PlayerShotEndQueue
+        {
+            public PlayerShotProductionTarget destination;
+            public readonly List<PendingPlayerShotEnd> rows = new List<PendingPlayerShotEnd>(PlayerShotProductionCapacity);
+
+            public void Clear()
+            {
+                destination = null;
+                rows.Clear();
+            }
+        }
+
+        private readonly PlayerShotEndQueue[] playerShotEndQueues = new PlayerShotEndQueue[MaxPeers + 1];
+        private readonly int[] playerShotEndIndices = new int[240];
+
+        private bool PlayerShotEndOwnerCurrent(PendingPlayerShotEnd row)
+        {
+            return row.origin == null ? ReferenceEquals(row.owner, localPlayerShotOwner)
+                : PlayerShotOwnerCurrent(row.owner) && PlayerShotTargetIdentityCurrent(row.origin);
+        }
+
+        private void PrunePlayerShotEnds(PlayerShotEndQueue queue, float now)
+        {
+            if (!PlayerShotTargetIdentityCurrent(queue.destination))
+            {
+                queue.Clear();
+                return;
+            }
+            var rows = queue.rows;
+            int keep = 0;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                var row = rows[i];
+                if ((row.sent && now - row.firstSentAt >= PlayerShotEndRepeatWindow)
+                    || (row.neutralShell && !queue.destination.peer.playerShotShell)
+                    || !PlayerShotEndOwnerCurrent(row)) continue;
+                if (keep != i) rows[keep] = row;
+                keep++;
+            }
+            if (keep < rows.Count) rows.RemoveRange(keep, rows.Count - keep);
+            if (keep == 0) queue.destination = null;
+        }
+
+        private void QueuePlayerShotEnd(PlayerShotProductionTarget destination, PlayerShotOwnerLease owner,
+            PlayerShotProductionTarget origin, uint id, uint sequence, uint sampleMillis, bool neutralShell)
+        {
+            var peer = destination.peer;
+            if (peer.transportRecoveryPending) return;
+            var queue = playerShotEndQueues[destination.slot];
+            if (queue == null) playerShotEndQueues[destination.slot] = queue = new PlayerShotEndQueue();
+            if (queue.destination != null && !SamePlayerShotTarget(queue.destination, destination)) queue.Clear();
+            if (queue.rows.Count == PlayerShotProductionCapacity && !playerShotProductionActive)
+                PrunePlayerShotEnds(queue, Time.unscaledTime);
+            if (queue.rows.Count == PlayerShotProductionCapacity)
+            {
+                // Use the existing between-ticks recovery path for this exact connection.
+                playerShotProductionCapacityDrops++;
+                peer.transportRecoveryPending = true;
+                pendingTransportRecovery[destination.handle] = peer;
+                queue.Clear();
+                return;
+            }
+            if (queue.destination == null) queue.destination = destination;
+            queue.rows.Add(new PendingPlayerShotEnd { owner = owner, origin = origin, id = id,
+                sequence = sequence, sampleMillis = sampleMillis, neutralShell = neutralShell, nextAttemptAt = Time.unscaledTime });
+        }
+
+        private int FlushPlayerShotEnds(bool havePoses)
+        {
+            // One batch per destination per round. A failed destination waits for the
+            // next tick. Leave room for a full pose fan-out, even under end pressure.
+            int limit = havePoses ? PlayerShotSendBudget - MaxPeers : PlayerShotSendBudget;
+            int active = (1 << playerShotEndQueues.Length) - 1;
+            int attempts = 0;
+            float now = Time.unscaledTime;
+            var context = playerShotProductionContext;
+            for (int round = 0; active != 0; round++)
+            {
+                for (int slot = 0; slot < playerShotEndQueues.Length; slot++)
+                {
+                    int bit = 1 << slot;
+                    if ((active & bit) == 0) continue;
+                    active &= ~bit;
+                    var queue = playerShotEndQueues[slot];
+                    if (queue == null || queue.destination == null) continue;
+                    if (!ReferenceEquals(context, playerShotProductionContext) || !PlayerShotProductionContextCurrent(context))
+                        return attempts;
+                    var recipient = queue.destination;
+                    if (!PlayerShotTargetIdentityCurrent(recipient) || recipient.peer.recoveryRequired
+                        || recipient.peer.transportRecoveryPending) continue;
+                    var rows = queue.rows;
+                    int first = -1;
+                    for (int i = 0; i < rows.Count; i++)
+                    {
+                        var row = rows[i];
+                        if (row.nextAttemptAt > now || (row.sent && havePoses && round > 0)) continue;
+                        if (first < 0 || (row.sent != rows[first].sent ? !row.sent : row.nextAttemptAt < rows[first].nextAttemptAt))
+                            first = i;
+                    }
+                    if (first < 0 || !PlayerShotEndOwnerCurrent(rows[first])) continue;
+                    if (SendPlayerShotEndBatch(queue, first, now)) active |= bit;
+                    if (++attempts >= limit) return attempts;
+                }
+            }
+            return attempts;
+        }
+
+        private bool SendPlayerShotEndBatch(PlayerShotEndQueue queue, int first, float now)
+        {
+            var context = playerShotProductionContext;
+            var recipient = queue.destination;
+            var rows = queue.rows;
+            var head = rows[first];
+            var ids = playerShotEndScratch;
+            ids.Clear();
+            for (int i = 0; i < rows.Count && ids.Count < playerShotEndIndices.Length; i++)
+            {
+                int index = (first + i) % rows.Count;
+                var row = rows[index];
+                if (row.nextAttemptAt > now || !ReferenceEquals(row.owner, head.owner)
+                    || !ReferenceEquals(row.origin, head.origin) || row.sequence != head.sequence
+                    || row.sampleMillis != head.sampleMillis || (row.neutralShell && !recipient.peer.playerShotShell)) continue;
+                playerShotEndIndices[ids.Count] = index;
+                ids.Add(row.id);
+                row.nextAttemptAt = now + ProjectileSnapshotInterval;
+                rows[index] = row;
+            }
+            if (ids.Count == 0) return false;
+            var inner = playerShotBatchBuffer;
+            if (head.origin == null)
+            {
+                if (BuildPlayerShotEndsPacket(ids, head.owner, inner) == null) return false;
+            }
+            else
+            {
+                WritePlayerShotHeader(inner, MsgPlayerShotEnds, ids.Count, head.owner, head.sequence, head.sampleMillis);
+                for (int i = 0; i < ids.Count; i++)
+                    ProjectileWire.WriteUInt32(inner, PlayerShotHeaderSize + i * 4, ids[i]);
+            }
+            var packet = EnvelopeCodec.RentForSend(inner, PlayerShotHeaderSize + ids.Count * 4, WireProtocol.ScopeFloor,
+                (ushort)head.owner.floor, head.owner.epoch, head.owner.session, head.owner.binding);
+            SendResult result;
+            try { result = TrySendTo(packet, recipient.handle); }
+            catch (Exception error)
+            {
+                playerShotProductionSendFailures++;
+                ShotDropLog("production-end", error.Message);
+                return false;
+            }
+            finally { EnvelopeCodec.ReturnAfterSend(packet); }
+            if (result != SendResult.Sent)
+            {
+                if (result == SendResult.WouldBlock || result == SendResult.NotConnected) playerShotProductionWouldBlock++;
+                else playerShotProductionSendFailures++;
+                return false;
+            }
+            playerShotEndsSent += ids.Count;
+            // A synchronous callback may have retired the session, route or source.
+            if (!ReferenceEquals(context, playerShotProductionContext) || !PlayerShotProductionContextCurrent(context)
+                || !ReferenceEquals(recipient, queue.destination) || !PlayerShotTargetIdentityCurrent(recipient)
+                || recipient.peer.recoveryRequired || recipient.peer.transportRecoveryPending
+                || !PlayerShotEndOwnerCurrent(head)) return false;
+            for (int i = 0; i < ids.Count; i++)
+            {
+                int index = playerShotEndIndices[i];
+                var row = rows[index];
+                if (row.sent) continue;
+                row.sent = true;
+                row.firstSentAt = now;
+                rows[index] = row;
+            }
+            return true;
         }
 
         private void FlushPlayerShotProduction(List<PlayerShotProductionEntry.EntryTicket> window)
@@ -1167,11 +1382,10 @@ namespace EtgMultiplayer
             var sendTickets = playerShotTargetScratch;
             var previousTickets = playerShotPreviousBatchEntries;
             var previousVersions = playerShotVersionScratch;
-            for (int pass = 0; pass < PlayerShotSendBudget; pass++)
+            for (int pass = FlushPlayerShotEnds(window.Count != 0); pass < PlayerShotSendBudget; pass++)
             {
                 int firstIndex = -1;
                 PlayerShotProductionTarget recipient = null;
-                bool ending = false;
                 int bestTier = -1;
                 float earliest = float.PositiveInfinity;
                 float selectionTime = Time.unscaledTime;
@@ -1180,27 +1394,21 @@ namespace EtgMultiplayer
                     var ticket = window[index];
                     if (!ticket.Matches(this)) continue;
                     var entry = ticket.entry;
-                    if (bestTier == 4 && !entry.ended) continue;
                     for (int targetIndex = 0; targetIndex < entry.TargetCount; targetIndex++)
                     {
                         var target = entry.GetTarget(targetIndex);
-                        bool targetEnding;
-                        if (!PlayerShotTargetDue(entry, target, selectionTime, out targetEnding)) continue;
-                        // 首次结束(4) > 未尝试首帧(3) > 结束重发(2) > 阻塞重试首帧(1) > 姿态刷新(0)；同级按到期时间。
-                        int tier = targetEnding ? (target.endSent ? 2 : 4) : (target.birthSent ? 0 : (target.attemptedFrameVersion == 0 ? 3 : 1));
+                        if (!PlayerShotTargetDue(entry, target, selectionTime)) continue;
+                        int tier = target.birthSent ? 0 : (target.attemptedFrameVersion == 0 ? 3 : 1);
                         // Failed attempts throttle retries but never renew a recipient's lease.
-                        float due = targetEnding ? target.nextEndAt
-                            : target.birthSent && !entry.ended && entry.local != null
-                                ? target.lastFrameSentAt : target.nextFrameAt;
+                        float due = target.birthSent && !entry.ended && entry.local != null
+                            ? target.lastFrameSentAt : target.nextFrameAt;
                         if (tier < bestTier || (tier == bestTier && due >= earliest)) continue;
                         if (!PlayerShotTargetCurrent(entry, target)) continue;
                         bestTier = tier;
                         firstIndex = index;
                         recipient = target.destination;
-                        ending = targetEnding;
                         earliest = due;
                     }
-                    if (bestTier == 4 && earliest == 0f) break;
                 }
                 if (firstIndex < 0) break;
                 var firstTicket = window[firstIndex];
@@ -1214,31 +1422,29 @@ namespace EtgMultiplayer
                     var entry = ticket.entry;
                     if (entry.slot != first.slot || !ReferenceEquals(entry.owner, first.owner)
                         || (entry.local == null) != (first.local == null)
-                        || (!ending && entry.local == null && (!entry.hasRecord || entry.relaySequence != first.relaySequence))
+                        || (entry.local == null && (!entry.hasRecord || entry.relaySequence != first.relaySequence))
                         // #246：本地条目按源采样时刻同包（跨帧积压拆多包）；中继条目已由同 sequence 隐含同批。
-                        || (!ending && entry.local != null && entry.sampleMillis != first.sampleMillis)) continue;
+                        || (entry.local != null && entry.sampleMillis != first.sampleMillis)) continue;
                     for (int targetIndex = 0; targetIndex < entry.TargetCount; targetIndex++)
                     {
                         var target = entry.GetTarget(targetIndex);
-                        bool targetEnding;
-                        if (!SamePlayerShotTarget(target.destination, recipient) || !PlayerShotTargetDue(entry, target, selectionTime, out targetEnding)
-                            || targetEnding != ending || !PlayerShotTargetCurrent(entry, target)) continue;
+                        if (!SamePlayerShotTarget(target.destination, recipient) || !PlayerShotTargetDue(entry, target, selectionTime)
+                            || !PlayerShotTargetCurrent(entry, target)) continue;
                         sendTickets[batch.Count] = new PlayerShotProductionEntry.SendTicket {
                             entry = ticket, destination = target.destination, index = targetIndex,
                             deliveryStamp = target.stamp, version = entry.version,
-                            ending = ending, wasReplay = entry.ended && !ending
+                            wasReplay = entry.ended
                         };
                         batch.Add(entry);
                         break;
                     }
-                    if (batch.Count >= (ending ? 240 : 20)) break;
+                    if (batch.Count >= 20) break;
                 }
                 if (batch.Count == 0 || !ReferenceEquals(batch[0], first)) return;
                 long encodeStart = PlayerShotModel.Diag ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
                 bool acceptsShell = recipient.peer.playerShotShell;
-                int innerLength = PlayerShotHeaderSize + batch.Count * (ending ? 4 : PlayerShotRecordSize);
-                bool cacheable = !ending && batch.Count <= 20;
-                bool reuse = cacheable && batch.Count == previousBatchCount && acceptsShell == previousAcceptsShell
+                int innerLength = PlayerShotHeaderSize + batch.Count * PlayerShotRecordSize;
+                bool reuse = batch.Count == previousBatchCount && acceptsShell == previousAcceptsShell
                     && previousFullLength == innerLength;
                 for (int i = 0; reuse && i < batch.Count; i++)
                     reuse = ReferenceEquals(batch[i], previousTickets[i].entry)
@@ -1266,31 +1472,28 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    inner = BuildPlayerShotProductionBatch(batch, ending, acceptsShell, batchBuffer);
+                    inner = BuildPlayerShotProductionBatch(batch, acceptsShell, batchBuffer);
                     if (inner == null || !PlayerShotProductionEntryCurrent(first)) return;
-                    if (cacheable)
+                    batchBuffer = previousFull;
+                    previousFull = inner;
+                    previousFullLength = innerLength;
+                    previousBatchCount = batch.Count;
+                    previousAcceptsShell = acceptsShell;
+                    for (int i = 0; i < batch.Count; i++)
                     {
-                        batchBuffer = previousFull;
-                        previousFull = inner;
-                        previousFullLength = innerLength;
-                        previousBatchCount = batch.Count;
-                        previousAcceptsShell = acceptsShell;
-                        for (int i = 0; i < batch.Count; i++)
+                        previousTickets[i] = sendTickets[i].entry;
+                        previousVersions[i] = sendTickets[i].version;
+                    }
+                    previousPackedLength = 0;
+                    if (batch.Count >= ProjectileWire.MinPackRecords)
+                    {
+                        int mask;
+                        previousPackedLength = ProjectileWire.GetPackedRecordsLength(inner, PlayerShotHeaderSize, out mask);
+                        if (previousPackedLength != 0)
                         {
-                            previousTickets[i] = sendTickets[i].entry;
-                            previousVersions[i] = sendTickets[i].version;
-                        }
-                        previousPackedLength = 0;
-                        if (batch.Count >= ProjectileWire.MinPackRecords)
-                        {
-                            int mask;
-                            previousPackedLength = ProjectileWire.GetPackedRecordsLength(inner, PlayerShotHeaderSize, out mask);
-                            if (previousPackedLength != 0)
-                            {
-                                ProjectileWire.PackRecordsInto(inner, PlayerShotHeaderSize, mask, playerShotPackedBuffer, previousPackedLength);
-                                inner = playerShotPackedBuffer;
-                                innerLength = previousPackedLength;
-                            }
+                            ProjectileWire.PackRecordsInto(inner, PlayerShotHeaderSize, mask, playerShotPackedBuffer, previousPackedLength);
+                            inner = playerShotPackedBuffer;
+                            innerLength = previousPackedLength;
                         }
                     }
                 }
@@ -1308,14 +1511,10 @@ namespace EtgMultiplayer
                         var sent = sendTickets[i];
                         if (!sent.Installed(this)) return;
                         var delivery = batch[i].GetTarget(sent.index);
-                        if (ending) delivery.nextEndAt = now + ProjectileSnapshotInterval;
-                        else
-                        {
-                            delivery.attemptedFrameVersion = sent.version;
-                            // A blocked model renewal gets a retry tick, not a new keepalive lease.
-                            delivery.nextFrameAt = now + (batch[i].modelLinear ? ProjectileSnapshotInterval
-                                : PlayerShotModelNextInterval(batch[i], localPlayerShots.Count));
-                        }
+                        delivery.attemptedFrameVersion = sent.version;
+                        // A blocked model renewal gets a retry tick, not a new keepalive lease.
+                        delivery.nextFrameAt = now + (batch[i].modelLinear ? ProjectileSnapshotInterval
+                            : PlayerShotModelNextInterval(batch[i], localPlayerShots.Count));
                         batch[i].SetTarget(sent.index, delivery);
                     }
                     try { result = TrySendTo(packet, recipient.handle); }
@@ -1332,10 +1531,7 @@ namespace EtgMultiplayer
                 finally { EnvelopeCodec.ReturnAfterSend(packet); }
 
                 // Physical acceptance is distinct from credit to the current payload and delivery.
-                if (result == SendResult.Sent)
-                {
-                    if (ending) playerShotEndsSent += batch.Count; else playerShotFramesSent += batch.Count;
-                }
+                if (result == SendResult.Sent) playerShotFramesSent += batch.Count;
                 else if (result == SendResult.WouldBlock || result == SendResult.NotConnected) playerShotProductionWouldBlock++;
                 else playerShotProductionSendFailures++;
                 bool canFanOut = firstTicket.Matches(this) && PlayerShotProductionEntryCurrent(first)
@@ -1360,20 +1556,12 @@ namespace EtgMultiplayer
                     }
                     else if (!PlayerShotTargetCurrent(entry, entry.GetTarget(sent.index)) || !sent.Installed(this)) continue;
                     var delivery = entry.GetTarget(sent.index);
-                    if (sent.ending)
-                    {
-                        if (!delivery.endSent) delivery.firstEndAt = now;
-                        delivery.endSent = true;
-                    }
-                    else
-                    {
-                        delivery.birthSent = true;
-                        delivery.lastFrameSentAt = now;
-                        if (entry.modelLinear) delivery.nextFrameAt = now + PlayerShotModelNextInterval(entry, localPlayerShots.Count);
-                        delivery.sentVersion = sent.version;
-                        if (sent.wasReplay) playerShotReplayFramesSent++;
-                        batch[credited++] = entry;
-                    }
+                    delivery.birthSent = true;
+                    delivery.lastFrameSentAt = now;
+                    if (entry.modelLinear) delivery.nextFrameAt = now + PlayerShotModelNextInterval(entry, localPlayerShots.Count);
+                    delivery.sentVersion = sent.version;
+                    if (sent.wasReplay) playerShotReplayFramesSent++;
+                    batch[credited++] = entry;
                     entry.SetTarget(sent.index, delivery);
                 }
                 if (credited > 0)
@@ -1572,6 +1760,8 @@ namespace EtgMultiplayer
                 if (!ReferenceEquals(context, playerShotProductionContext) || !PlayerShotProductionContextCurrent(context)) return;
                 RescanPlayerShotCandidates();
                 if (!ReferenceEquals(context, playerShotProductionContext) || !PlayerShotProductionContextCurrent(context)) return;
+                foreach (var queue in playerShotEndQueues)
+                    if (queue != null && queue.destination != null) PrunePlayerShotEnds(queue, now);
                 var window = playerShotWindowScratch;
                 int scans = Math.Min(PlayerShotProductionScanBudget, playerShotProduction.Count);
                 if (crowded) resume = CollectPlayerShotContinuations(now);
