@@ -944,7 +944,7 @@ namespace EtgMultiplayer
                     finished.Add(pair.Key);
                     blankRequestFailures++;
                     LogBoth("Blank request txn=" + pending.txn + " was never acknowledged after "
-                        + pending.attempts + " attempts (" + BlankRequestDeadline + "s); the host did not run it");
+                        + pending.attempts + " attempts (" + BlankRequestDeadline + "s); host outcome unknown");
                     continue;
                 }
                 SendWorldPacket(pending.packet, manualPeer);
