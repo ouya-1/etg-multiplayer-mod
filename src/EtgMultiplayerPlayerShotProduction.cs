@@ -511,7 +511,7 @@ namespace EtgMultiplayer
                 - ProjectileSnapshotInterval * (PlayerShotLocalCapacity / PlayerShotProductionScanBudget);
             for (var entry = playerShotProductionHead; entry != null; entry = entry.orderNext)
             {
-                if (entry.local == null || entry.ended || entry.modelLinear || entry.modelPending) continue;
+                if (entry.local == null || entry.ended || entry.modelPending) continue;
                 float due = float.PositiveInfinity;
                 for (int i = 0; i < entry.TargetCount; i++)
                 {
@@ -1097,10 +1097,13 @@ namespace EtgMultiplayer
             if (entry.local == null && entry.ended)
                 return pendingRelayBirth && now >= target.nextFrameAt;
             if (!entry.ended && entry.modelLinear)
-                // #247：模型弹只在有创建/预热/修正/保活决策时发；nextFrameAt 即逐目标的 nextDueAt。
-                // 即时修正可越过保活定时器；同目标同一采样只尝试一次，不论是否 Sent。
-                return (entry.sendDecision == PlayerShotSendDecision.Correction && entry.version != target.attemptedFrameVersion)
-                    || (now >= target.nextFrameAt && (!target.birthSent || entry.sendDecision != PlayerShotSendDecision.None));
+                // The shared model anchor can be newer than this recipient's last success.
+                // Corrections bypass the timer; a given sample still gets only one attempt.
+                return entry.version != target.attemptedFrameVersion
+                    && (entry.sendDecision == PlayerShotSendDecision.Correction
+                        || (now >= target.nextFrameAt && (!target.birthSent
+                            || entry.sendDecision != PlayerShotSendDecision.None
+                            || now - target.lastFrameSentAt >= PlayerShotModelKeepaliveSeconds)));
             return (!entry.ended || now < entry.replayUntil) && now >= target.nextFrameAt
                 && (!target.birthSent || entry.version != target.sentVersion || entry.ended);
         }
@@ -1187,7 +1190,7 @@ namespace EtgMultiplayer
                         int tier = targetEnding ? (target.endSent ? 2 : 4) : (target.birthSent ? 0 : (target.attemptedFrameVersion == 0 ? 3 : 1));
                         // Failed attempts throttle retries but never renew a recipient's lease.
                         float due = targetEnding ? target.nextEndAt
-                            : target.birthSent && !entry.ended && entry.local != null && !entry.modelLinear
+                            : target.birthSent && !entry.ended && entry.local != null
                                 ? target.lastFrameSentAt : target.nextFrameAt;
                         if (tier < bestTier || (tier == bestTier && due >= earliest)) continue;
                         if (!PlayerShotTargetCurrent(entry, target)) continue;
@@ -1309,7 +1312,9 @@ namespace EtgMultiplayer
                         else
                         {
                             delivery.attemptedFrameVersion = sent.version;
-                            delivery.nextFrameAt = now + PlayerShotModelNextInterval(batch[i], localPlayerShots.Count);
+                            // A blocked model renewal gets a retry tick, not a new keepalive lease.
+                            delivery.nextFrameAt = now + (batch[i].modelLinear ? ProjectileSnapshotInterval
+                                : PlayerShotModelNextInterval(batch[i], localPlayerShots.Count));
                         }
                         batch[i].SetTarget(sent.index, delivery);
                     }
@@ -1364,6 +1369,7 @@ namespace EtgMultiplayer
                     {
                         delivery.birthSent = true;
                         delivery.lastFrameSentAt = now;
+                        if (entry.modelLinear) delivery.nextFrameAt = now + PlayerShotModelNextInterval(entry, localPlayerShots.Count);
                         delivery.sentVersion = sent.version;
                         if (sent.wasReplay) playerShotReplayFramesSent++;
                         batch[credited++] = entry;
@@ -1510,13 +1516,13 @@ namespace EtgMultiplayer
         private void PlayerShotModelNoteSent(PlayerShotProductionEntry entry, float now)
         {
             playerShotModelFramesSent++;
-            if (entry.sendDecision == PlayerShotSendDecision.None) return;
             if (entry.modelHasSentSnapshot && entry.modelSentVersion == entry.version) return;
             PlayerShot shot = entry.local;
             bool first = !entry.modelHasSentSnapshot;
             if (first) playerShotModelCreated++;
             else if (entry.sendDecision == PlayerShotSendDecision.Warmup) playerShotModelWarmups++;
-            else if (entry.sendDecision == PlayerShotSendDecision.Keepalive) playerShotModelKeepalives++;
+            else if (entry.sendDecision == PlayerShotSendDecision.Keepalive
+                || entry.sendDecision == PlayerShotSendDecision.None) playerShotModelKeepalives++;
             else if (entry.sendDecision == PlayerShotSendDecision.Correction)
             {
                 if (entry.modelCorrectionVisual) playerShotModelCorrectionsVisual++;
