@@ -2355,6 +2355,10 @@ namespace EtgMultiplayer
             reconnectWait.Tick(this);
             if (gunSoulReset != null && gunSoulReset.frame.phase < 3)
             {
+                // The normal room tick is below this return. Only pump the ordered
+                // topology dependency here, not room observations or gameplay.
+                if (IsClient ? drillRoomAppliedSequence < gunSoulReset.frame.topologyCut : gunSoulReset.waitingForTopology)
+                    TickDrillRooms();
                 TickNativeSessionExit();
                 TickNativeSessionExitTeardown();
                 TickPeerMaintenance(dt);
@@ -8611,7 +8615,7 @@ namespace EtgMultiplayer
             }
             else if (type == MsgBossFlagProgress)
             {
-                if (IsClient) HandleBossFlagProgress(data);
+                if (IsClient) DispatchBossFlagProgress(data);
             }
             else if (type == MsgEnemySnap)
             {
