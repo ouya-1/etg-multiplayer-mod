@@ -37,7 +37,7 @@ public class tk2dBaseSprite {
  public Obj gameObject;
  public int spriteId;
  public tk2dSpriteCollectionData Collection;
- public void SetSprite(object c,int i){}
+ public void SetSprite(tk2dSpriteCollectionData c,int i){Collection=c;spriteId=i;}
 }
 public class tk2dSpriteCollectionData { public int[] spriteDefinitions=new int[1]; }
 public class tk2dSpriteAnimationFrame {
@@ -77,7 +77,27 @@ public class tk2dSpriteAnimator {
     plays++; if(!silent || !alwaysUpdateOffscreen || !MuteAudio)events++;
     CurrentClip=c;ClipFps=f;Playing=c.wrapMode!=W.Single && c.wrapMode!=W.RandomFrame;
  }
- public void SetFrame(int i,bool fire){seeks++;if(fire)events++;}
+ void Display(int i){
+    var frame=CurrentClip.frames[i];
+    aiActor.sprite.SetSprite(frame.spriteCollection,frame.spriteId);
+ }
+ public void SetFrame(int i,bool fire){seeks++;if(fire)events++;Display(i);}
+ // Native tk2dSpriteAnimator: LateUpdate still dispatches UpdateAnimation(0).
+ // Its PingPong branch reflects the period, not the phase used by CurrentFrame.
+ public void LateUpdate(){
+    float dt;
+    if(!ReplicaRootPlayback.TryGetDeltaTime(this,out dt))throw new Exception("unowned animator");
+    UpdateAnimation(dt);
+ }
+ void UpdateAnimation(float dt){
+    if(!Playing||Paused||g_Paused)return;
+    clipTime+=dt*ClipFps;
+    if(CurrentClip.wrapMode!=W.PingPong)return;
+    int n=CurrentClip.frames.Length;
+    int frame=n>1?2*n-2:0;
+    if(frame>=n)frame=2*n-2-frame;
+    Display(frame);
+ }
 }
 public class EnemyState {
  public AIActor actor=new AIActor();
@@ -108,7 +128,8 @@ class Probe {
     a=s.animator;a.aiActor=s.actor;a.Library=a;
     a.gameObject=s.actor.sprite.gameObject=s.actor.gameObject;
     c=new tk2dSpriteAnimationClip{wrapMode=w,frames=new tk2dSpriteAnimationFrame[n]};
-    for(int i=0;i<n;i++)c.frames[i]=new tk2dSpriteAnimationFrame();
+    var collection=new tk2dSpriteCollectionData{spriteDefinitions=new int[n]};
+    for(int i=0;i<n;i++)c.frames[i]=new tk2dSpriteAnimationFrame{spriteCollection=collection,spriteId=i};
     a.clips=new[]{c};a.CurrentClip=c;a.ClipFps=0;
  }
  static bool Dirty(float f,float p,float t,float u){
@@ -122,6 +143,42 @@ class Probe {
         out h,out gun,out beam,out r,out t,out v,out u)&&v&&r==f&&off==end&&end==(f==0?10:14),"wire");
     bool freeze=f>0 && f<=.001f;
     Check(Dirty(f,0,1,1)==freeze && Dirty(0,f,1,1)==freeze,"fps transition");
+ }
+ void FrozenPingPong(bool startFrozen){
+    Init(W.PingPong,2);
+    if(!startFrozen)Tick();
+    s.frameIndex=1;
+    if(startFrozen)s.clipFps=.001f;else s.rootTimeScale=0;
+    Tick();
+    int seeks=a.seeks;
+    Check(a.CurrentFrame==1&&s.actor.sprite.spriteId==1,"PingPong seek");
+    for(int i=0;i<100;i++){
+        a.LateUpdate();
+        Check(a.CurrentFrame==1&&s.actor.sprite.spriteId==1,"PingPong frozen LateUpdate");
+        Tick();
+    }
+    Check(a.plays==1&&a.seeks==seeks&&a.events==0,"PingPong stable hold");
+    s.rootTimeScale=1;s.clipFps=0;Tick();
+    Check(a.Playing&&!a.Paused&&a.plays==1&&a.seeks==seeks,"PingPong thaw");
+    // Negative control: confirm the native quirk is observable without a pause.
+    s.rootPlayback.timeScale=0;
+    a.LateUpdate();
+    Check(a.CurrentFrame==1&&s.actor.sprite.spriteId==0,"native zero-delta reflection");
+    s.rootPlayback.timeScale=1;s.rootTimeScale=0;Tick();
+    s.rootPlayback.Restore();
+    Check(!a.Paused,"freeze pause cleanup");
+ }
+ void StoppedOnce(){
+    Init(W.Once);s.frameIndex=5;Tick();a.Stop();a.clipTime=13;
+    s.rootTimeScale=0;Tick(100);
+    Check(!s.bodyFrameRewound&&!a.Playing&&a.plays==1,"Once invented rewind");
+    s.rootTimeScale=1;Tick(100);
+    Check(!a.Playing&&a.plays==1&&a.resumes==0,"stopped Once thaw replay");
+    s.rootTimeScale=0;Tick();s.frameIndex=2;s.bodyFrameRewound=true;Tick(100);
+    Check(!a.Playing&&a.plays==1&&s.bodyFrameRewound,"lost frozen host rewind");
+    s.rootTimeScale=1;Tick(100);
+    Check(a.Playing&&a.plays==2&&a.CurrentFrame==2&&!s.bodyFrameRewound,"Once real rewind");
+    s.rootPlayback.Restore();
  }
  void Run(){
     foreach(float f in new[]{0f,.00001f,.0001f,.001f,.00101f})Wire(f);
@@ -168,6 +225,9 @@ class Probe {
     Init();s.actor.HasHealthBar=true;Tick();s.actor.HasHealthBar=false;s.guid="med";Tick();
     s.guid=null;s.actor.companion=true;Tick();s.actor.companion=false;s.replica=null;Tick();
     Check(a.plays==0&&a.seeks==0&&s.rootPlayback==null&&!ReplicaRootPlayback.TryGetDeltaTime(a,out dt),"special");
+    StoppedOnce();
+    FrozenPingPong(false);FrozenPingPong(true);
+    Console.WriteLine("PASS stopped Once thaw and frozen PingPong LateUpdate");
     Init();Tick(5000);long start=GC.GetAllocatedBytesForCurrentThread();
     Tick(100000);long bytes=GC.GetAllocatedBytesForCurrentThread()-start;
     Console.WriteLine("Healthy 100000 ticks: {0} B",bytes);Check(bytes==0,"alloc");

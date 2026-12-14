@@ -11,7 +11,7 @@ namespace EtgMultiplayer
         private readonly tk2dSpriteAnimator animator;
         private readonly AIActor actor;
         private readonly bool muteAudio, playAutomatically, alwaysUpdateOffscreen;
-        private bool restored;
+        private bool restored, pausedForFreeze;
         private readonly Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip> onPlay, onCompleted;
         private readonly Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip, int> onFrame;
         private bool entryOutline, appliedOutline;
@@ -61,6 +61,23 @@ namespace EtgMultiplayer
             return !restored && ReferenceEquals(animator, candidate);
         }
 
+        // tk2d still reflects PingPong to frame zero in UpdateAnimation(0).
+        // Release only a pause we introduced, including on a clip change or teardown.
+        internal void SetFreezePause(bool hold)
+        {
+            if (hold)
+            {
+                if (!animator.Playing || animator.Paused) return;
+                animator.Pause();
+                pausedForFreeze = true;
+            }
+            else if (pausedForFreeze)
+            {
+                pausedForFreeze = false;
+                if (animator.Paused) animator.Resume();
+            }
+        }
+
         internal void BeginClip()
         {
             entryOutline = actor.procedurallyOutlined && SpriteOutlineManager.HasOutline(actor.sprite);
@@ -102,6 +119,7 @@ namespace EtgMultiplayer
             ReplicaRootPlayback current;
             if (active.TryGetValue(actor, out current) && ReferenceEquals(current, this)) active.Remove(actor);
             if (animator == null) return;
+            SetFreezePause(false);
             animator.alwaysUpdateOffscreen = alwaysUpdateOffscreen;
             animator.MuteAudio = muteAudio;
             animator.playAutomatically = playAutomatically;

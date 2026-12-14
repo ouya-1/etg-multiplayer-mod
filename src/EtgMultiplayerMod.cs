@@ -6110,30 +6110,22 @@ namespace EtgMultiplayer
                             if (first) root.BeginClip();
                             if (replay && !first && once) liveAnim.Stop();
                             liveAnim.Play(clip, 0f, st.clipFps, true);
-                            EnemyChildPlayback.Seek(liveAnim, frameIndex, false);
-                            if (running && liveAnim.Paused) liveAnim.Resume();
                         }
-                        else
+                        else if (liveAnim.ClipFps != fps) liveAnim.ClipFps = st.clipFps;
+                        root.SetFreezePause(frozen && clip.frames.Length > 1
+                            && clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.PingPong);
+                        if (running && liveAnim.Playing && liveAnim.Paused) liveAnim.Resume();
+                        // Freeze entry seeks once, but only a host rewind can restart a stopped Once.
+                        if (!first && !replay && !(frozen && !wasFrozen))
                         {
-                            if (liveAnim.ClipFps != fps) liveAnim.ClipFps = st.clipFps;
-                            if (frozen && !wasFrozen)
-                            {
-                                // Defer a stopped Once re-entry until thaw.
-                                if (once && !liveAnim.Playing && frameIndex < clip.frames.Length - 1)
-                                    st.bodyFrameRewound = true;
-                            }
-                            else
-                            {
-                                if (!running || !liveAnim.Playing) return;
-                                if (liveAnim.Paused) liveAnim.Resume();
-                                if (EnemyChildPlayback.Drift(EnemyChildPlayback.ReadFrame(liveAnim), frameIndex, clip)
-                                    <= ReplicaFrameDriftMax || Time.unscaledTime - st.replicaFrameNudgeAt
-                                    < ReplicaFrameNudgeSeconds) return;
-                                st.replicaFrameNudgeAt = Time.unscaledTime;
-                                replicaFrameNudges++;
-                            }
-                            EnemyChildPlayback.Seek(liveAnim, frameIndex, true);
+                            if (!running || !liveAnim.Playing) return;
+                            if (EnemyChildPlayback.Drift(EnemyChildPlayback.ReadFrame(liveAnim), frameIndex, clip)
+                                <= ReplicaFrameDriftMax || Time.unscaledTime - st.replicaFrameNudgeAt
+                                < ReplicaFrameNudgeSeconds) return;
+                            st.replicaFrameNudgeAt = Time.unscaledTime;
+                            replicaFrameNudges++;
                         }
+                        EnemyChildPlayback.Seek(liveAnim, frameIndex, !first && !replay);
                         root.RestoreOutlineAt(clip, frameIndex);
                         return;
                     }
