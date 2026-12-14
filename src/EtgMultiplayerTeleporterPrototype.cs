@@ -81,6 +81,10 @@ namespace EtgMultiplayer
                 if (use.Moved && HasManualPeer)
                 {
                     SendActiveItemReceipt(pending, 1);
+                    // Sending may synchronously retire a binding. Never consume a
+                    // replacement use that happens to have the same ordinal.
+                    if (!teleporterUses.TryGetValue(pending.ordinal, out current) || !ReferenceEquals(current, use))
+                        yield break;
                     if (ActiveItemAckLookup(mySlot, pending.ordinal) != null)
                     {
                         teleporterUses.Remove(pending.ordinal);

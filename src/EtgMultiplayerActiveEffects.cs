@@ -3539,6 +3539,11 @@ namespace EtgMultiplayer
             if (!TryPeerBySlot(slot, out owner)) yield break;
             Guid incarnation = owner.incarnationId;
             int generation = activeItemAnswerGeneration;
+            // Admission created the table before starting the effect. Bind to that
+            // exact ledger, not a future reuse of the same slot and ordinal.
+            Dictionary<uint, ActiveItemAnswer> admitted;
+            if (!activeItemAnswers.TryGetValue(incarnation, out admitted)) yield break;
+            ActiveItemAnswer pending = null;
             // The answer is recorded just after the effect starts. Its pending bit pins it
             // until both independent proofs arrive, even during a pause or lost receipt.
             yield return null;
@@ -3549,14 +3554,25 @@ namespace EtgMultiplayer
                 ActiveItemAnswer answer;
                 if (generation != activeItemAnswerGeneration
                     || !activeItemAnswers.TryGetValue(incarnation, out answers)
-                    || !answers.TryGetValue(ordinal, out answer) || !answer.escapeWorldPending)
+                    || !ReferenceEquals(answers, admitted)
+                    || !answers.TryGetValue(ordinal, out answer) || !answer.escapeWorldPending
+                    || (pending != null && !ReferenceEquals(answer, pending)))
                     yield break;
+                pending = answer;
                 if (TryPeerBySlot(slot, out owner))
                 {
                     if (owner.incarnationId != incarnation) yield break;
                     Vector2 at;
+                    // A temporarily unavailable world is not cancellation. Keep
+                    // the observed arrival even if the owner has since walked on.
+                    var manager = GameManager.Instance;
+                    if (manager == null || manager.Dungeon == null || manager.Dungeon.data == null)
+                    {
+                        yield return null;
+                        continue;
+                    }
                     if (!arrived && TryCoopPosition(slot, out at) && at != Vector2.zero)
-                        arrived = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(at.ToIntVector2()) == to;
+                        arrived = manager.Dungeon.data.GetAbsoluteRoomFromPosition(at.ToIntVector2()) == to;
                     if (arrived && answer.ownerAcked)
                     {
                         // Claim once before any callback can re-enter.
@@ -3753,15 +3769,37 @@ namespace EtgMultiplayer
 
         private IEnumerator HostRopeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal)
         {
-            int generation = activeItemAnswerGeneration;
-            uint epoch = sessionEpoch;
+            // Snapshot values now, before the first MoveNext. A connection can
+            // be rebound in place, and remotePlayers owns a separate pose record.
+            Peer owner;
+            bool found = TryPeerBySlot(slot, out owner);
+            return AwaitRopeArrival(from, to, slot, ordinal, activeItemAnswerGeneration, sessionEpoch,
+                found ? owner.incarnationId : Guid.Empty, found ? owner.originBinding : 0u);
+        }
+
+        private bool RopeOwnerCurrent(int slot, Guid incarnation, uint binding)
+        {
+            Peer owner, pose;
+            Guid admitted;
+            return incarnation != Guid.Empty && binding != 0u
+                && activeItemAnswerIncarnation.TryGetValue(slot, out admitted) && admitted == incarnation
+                && TryPeerBySlot(slot, out owner) && owner.incarnationId == incarnation
+                && owner.originBinding == binding
+                && remotePlayers.TryGetValue(slot, out pose) && pose != null && pose.originBinding == binding
+                && RemoteIdentityAdmitted(slot, binding, pose);
+        }
+
+        private IEnumerator AwaitRopeArrival(RoomHandler from, RoomHandler to, int slot, uint ordinal,
+            int generation, uint epoch, Guid incarnation, uint binding)
+        {
             float deadline = Time.unscaledTime + 6f;
             bool arrived = false;
             while (Time.unscaledTime < deadline)
             {
                 GameManager manager = GameManager.Instance;
                 if (!sessionStarted || generation != activeItemAnswerGeneration || epoch != sessionEpoch
-                    || manager == null || manager.Dungeon == null || manager.Dungeon.data == null) yield break;
+                    || manager == null || manager.Dungeon == null || manager.Dungeon.data == null
+                    || !RopeOwnerCurrent(slot, incarnation, binding)) yield break;
                 Vector2 at;
                 if (TryCoopPosition(slot, out at) && at != Vector2.zero)
                 {
@@ -3775,7 +3813,7 @@ namespace EtgMultiplayer
             GameManager landedManager = GameManager.Instance;
             arrived = sessionStarted && generation == activeItemAnswerGeneration && epoch == sessionEpoch
                 && landedManager != null && landedManager.Dungeon != null && landedManager.Dungeon.data != null;
-            if (!arrived) yield break;
+            if (!arrived || !RopeOwnerCurrent(slot, incarnation, binding)) yield break;
             bool eligible = from != null
                 && from != GameManager.Instance.Dungeon.data.Entrance
                 && (from.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear) || !from.EverHadEnemies);
@@ -3787,6 +3825,8 @@ namespace EtgMultiplayer
                     LogBoth("Escape-rope room reset for " + RoomName(from) + " failed: " + error.Message);
                 }
             }
+            // Reset may run game callbacks that retire the original seat.
+            if (!RopeOwnerCurrent(slot, incarnation, binding)) yield break;
             ReadOnlyCollection<Projectile> live = EscapeWorldProjectiles(from,
                 PlayerController.EscapeSealedRoomStyle.ESCAPE_SPIN);
             for (int index = live.Count - 1; index >= 0; index--)
