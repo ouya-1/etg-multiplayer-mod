@@ -140,6 +140,16 @@ class CompatPickupWireMap {
     internal int ToWirePickupId(int i){return i;}
 }
 public partial class EtgMultiplayerPlugin {
+    sealed class PoseBufferSlot {
+        byte[] b; public PoseBufferSlot(int n){b=new byte[n];}
+        public byte[] Rent(int n){return b!=null&&b.Length==n?b:new byte[n];}
+        public void Return(byte[] a){}
+    }
+    const byte MsgBossFlagProgress=0xE9,MsgBossFlagProgressAck=0xEA;
+    const int CharacterRelaySize=25;
+    readonly PoseBufferSlot bossProgressReceive=new PoseBufferSlot(20),
+        bossCharacterReceive=new PoseBufferSlot(CharacterRelaySize),
+        bossAckReceive=new PoseBufferSlot(12);
     class Source {public PlayerController player;}
     static Source activePlayerExplosionSource,pendingPlayerExplosionSource;
     static List<object> shadowEffectFrames=new List<object>();
@@ -298,7 +308,7 @@ public partial class EtgMultiplayerPlugin {
                 Deliver(CompatPersistentVisualWire.EncodeSnapshot(new[]{Record(1,81)},32,ProtocolRevision),10);
                 var pages=new byte[1][];
                 Check(CompatPersistentVisualWire.EncodePages(new List<CompatPersistentVisualRecord>(),0,
-                    new uint[]{1,2,0,0},33,ProtocolRevision,pages)==1,"one empty host page");
+                    new uint[]{1,2,0,0},33,ProtocolRevision,pages,new uint[]{10,72,0,0})==1,"one empty host page");
                 Deliver(pages[0],72);
                 Check(Active(1,81) && Active(0,92),"foreign empty page cannot clear");
                 Deliver(pages[0],10);
