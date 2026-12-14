@@ -6118,12 +6118,22 @@ namespace EtgMultiplayer
                         // Freeze entry seeks once, but only a host rewind can restart a stopped Once.
                         if (!first && !replay && !(frozen && !wasFrozen))
                         {
-                            if (!running || !liveAnim.Playing) return;
-                            if (EnemyChildPlayback.Drift(EnemyChildPlayback.ReadFrame(liveAnim), frameIndex, clip)
-                                <= ReplicaFrameDriftMax || Time.unscaledTime - st.replicaFrameNudgeAt
-                                < ReplicaFrameNudgeSeconds) return;
-                            st.replicaFrameNudgeAt = Time.unscaledTime;
-                            replicaFrameNudges++;
+                            if (!running) return;
+                            int currentFrame = EnemyChildPlayback.ReadFrame(liveAnim);
+                            if (!liveAnim.Playing)
+                            {
+                                // A stopped Once cannot catch up on its own after thaw.
+                                if (!once || (currentFrame == frameIndex && spr.spriteId == frame.spriteId
+                                    && spr.Collection == collection)) return;
+                            }
+                            else
+                            {
+                                if (EnemyChildPlayback.Drift(currentFrame, frameIndex, clip)
+                                    <= ReplicaFrameDriftMax || Time.unscaledTime - st.replicaFrameNudgeAt
+                                    < ReplicaFrameNudgeSeconds) return;
+                                st.replicaFrameNudgeAt = Time.unscaledTime;
+                                replicaFrameNudges++;
+                            }
                         }
                         EnemyChildPlayback.Seek(liveAnim, frameIndex, !first && !replay);
                         root.RestoreOutlineAt(clip, frameIndex);

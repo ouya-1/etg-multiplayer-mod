@@ -169,11 +169,22 @@ class Probe {
     Check(!a.Paused,"freeze pause cleanup");
  }
  void StoppedOnce(){
-    Init(W.Once);s.frameIndex=5;Tick();a.Stop();a.clipTime=13;
+    Init(W.Once,14);s.frameIndex=5;Tick();
+    a.clipTime=13;a.SetFrame(13,false);a.Stop();
     s.rootTimeScale=0;Tick(100);
+    Check(a.CurrentFrame==5&&s.actor.sprite.spriteId==5,"Once delayed freeze");
     Check(!s.bodyFrameRewound&&!a.Playing&&a.plays==1,"Once invented rewind");
     s.rootTimeScale=1;Tick(100);
     Check(!a.Playing&&a.plays==1&&a.resumes==0,"stopped Once thaw replay");
+    int seeks=a.seeks;
+    for(byte frame=6;frame<=13;frame++){
+        s.frameIndex=frame;Tick();
+        Check(a.CurrentFrame==frame&&s.actor.sprite.spriteId==frame,"stopped Once host advance");
+    }
+    Tick(5000);long start=GC.GetAllocatedBytesForCurrentThread();
+    Tick(100000);long bytes=GC.GetAllocatedBytesForCurrentThread()-start;
+    Check(!a.Playing&&a.plays==1&&a.resumes==0&&a.events==0&&a.seeks==seeks+8,"stopped Once hold");
+    Console.WriteLine("Stopped Once 100000 ticks: {0} B",bytes);Check(bytes==0,"Once alloc");
     s.rootTimeScale=0;Tick();s.frameIndex=2;s.bodyFrameRewound=true;Tick(100);
     Check(!a.Playing&&a.plays==1&&s.bodyFrameRewound,"lost frozen host rewind");
     s.rootTimeScale=1;Tick(100);
@@ -220,8 +231,8 @@ class Probe {
     Check(ReplicaRootPlayback.TryGetDeltaTime(a,out dt),"rebind");s.rootPlayback.Restore();s.rootPlayback.Restore();
     a.AnimationCompleted(a,c);a.AnimationEventTriggered(a,c,0);a.OnPlayAnimationCalled(a,c);
     Check(callbacks==3,"callbacks");
-    Init(W.Once);Tick();a.Stop();a.clipTime=13;Tick(100);Check(a.plays==1&&a.seeks==1,"terminal");
-    s.bodyFrameRewound=true;Tick(100);Check(a.plays==2&&a.seeks==2,"rewound");
+    Init(W.Once);s.frameIndex=13;Tick();a.Stop();Tick(100);Check(a.plays==1&&a.seeks==1,"terminal");
+    s.frameIndex=0;s.bodyFrameRewound=true;Tick(100);Check(a.plays==2&&a.seeks==2,"rewound");
     Init();s.actor.HasHealthBar=true;Tick();s.actor.HasHealthBar=false;s.guid="med";Tick();
     s.guid=null;s.actor.companion=true;Tick();s.actor.companion=false;s.replica=null;Tick();
     Check(a.plays==0&&a.seeks==0&&s.rootPlayback==null&&!ReplicaRootPlayback.TryGetDeltaTime(a,out dt),"special");
