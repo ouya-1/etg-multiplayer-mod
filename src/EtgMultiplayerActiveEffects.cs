@@ -608,6 +608,7 @@ namespace EtgMultiplayer
             teleporterUses.Clear();
             PendingActiveUseBatch.armed.Clear();
             activeItemFairyGrants = 0;
+            activeItemLocalCheeses.Clear();
             activeItemUseOrdinal = Math.Max(activeItemUseOrdinal, reservedThrough);
             activeItemRestoredOrdinal = activeItemUseOrdinal;
         }
@@ -642,6 +643,8 @@ namespace EtgMultiplayer
             teleporterUses.Clear();
             PendingActiveUseBatch.armed.Clear();
             activeItemRetryCursor = 0;
+            // A delayed end callback must not close a lease in the new ordinal space.
+            activeItemLocalCheeses.Clear();
             activeItemFairyGrants = 0;
             lastActiveItemRequestPacket = null;
             Array.Clear(lastActiveItemRequestByProfile, 0, lastActiveItemRequestByProfile.Length);
@@ -958,10 +961,9 @@ namespace EtgMultiplayer
             if (answer.packet == null) return;
             if (profile == ActiveProfileGoopLine || profile == ActiveProfileRadialControl)
                 answer.packet[27] = detail;
-            // A late receipt has no pending request to echo. Keep both aim bytes even
-            // for a terminal unknown; the host will validate them against this record.
-            if (!unknown || profile == ActiveProfileGoopLine)
-                answer.packet[ActiveItemRequestFlagsOffset] = flags;
+            // Late receipts are reconstructed from the result. Even terminal unknowns
+            // need the original flags (including corpse synergies) to match the record.
+            answer.packet[ActiveItemRequestFlagsOffset] = flags;
             if (!unknown && result == ActiveItemResultExecuted)
             {
                 if (profile == ActiveProfileEscape)
@@ -2478,10 +2480,19 @@ namespace EtgMultiplayer
 
         private void HandleActiveItemUse(byte[] packet, PeerHandle source)
         {
-            if (IsClient || !hosting || packet.Length < ActiveItemUseDatagramSize) return;
-            if (packet[7] != ProtocolRevision) { activeItemUseInvalid++; return; }
+            if (IsClient || !hosting || !sessionStarted || packet == null
+                || packet.Length != ActiveItemUseDatagramSize) return;
             Peer connection;
-            if (!peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0) return;
+            if (!peers.TryGetValue(source, out connection) || connection == null
+                || connection.assignedSlot <= 0 || connection.assignedSlot > MaxPeers) return;
+            // Validate before receipts, lease ends or answer admission can change state.
+            if (packet[4] != MsgActiveItemUse || packet[7] != ProtocolRevision
+                || packet[5] != connection.assignedSlot || BitConverter.ToUInt32(packet, 12) == 0
+                || !IsFinite(BitConverter.ToSingle(packet, 16)) || !IsFinite(BitConverter.ToSingle(packet, 20)))
+            {
+                activeItemUseInvalid++;
+                return;
+            }
             PlayerItem item = ReadActiveItem(BitConverter.ToInt32(packet, 8));
             if (item == null) { activeItemUseInvalid++; return; }
             int itemId = item.PickupObjectId;
@@ -2565,13 +2576,6 @@ namespace EtgMultiplayer
                 LogBoth("Active-item activation deferred: the answer record of slot "
                     + connection.assignedSlot + " is full of unconfirmed results");
                 AnswerActiveItemDeferred(connection, itemId, ordinal, profile, point);
-                return;
-            }
-            if (!IsFinite(point.x) || !IsFinite(point.y))
-            {
-                activeItemUseInvalid++;
-                RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonRange,
-                    "point is not finite", detail);
                 return;
             }
             // The item has to exist in this build and really have the capability this profile is
@@ -4122,8 +4126,19 @@ namespace EtgMultiplayer
 
         private void HandleActiveItemUsed(byte[] packet)
         {
-            if (!sessionStarted || packet.Length < ActiveItemUseDatagramSize) return;
-            if (packet[7] != ProtocolRevision) { activeItemUseInvalid++; return; }
+            if (!sessionStarted || !IsClient || packet == null || packet.Length != ActiveItemUseDatagramSize) return;
+            // Do not settle a pending use (or run a special result) on an invalid answer.
+            float x = BitConverter.ToSingle(packet, 16), y = BitConverter.ToSingle(packet, 20);
+            if (packet[4] != MsgActiveItemUsed || packet[7] != ProtocolRevision
+                || packet[25] > MaxPeers || (packet[25] == 0 && packet[ActiveItemProfileOffset] != ActiveProfileHeal)
+                || BitConverter.ToUInt32(packet, 12) == 0 || !IsFinite(x) || !IsFinite(y)
+                || (packet[5] == ActiveItemResultExecuted ? packet[6] != ActiveItemReasonNone
+                    : packet[5] != ActiveItemResultRejected || packet[6] < ActiveItemReasonUnknownItem
+                        || packet[6] > ActiveItemReasonIndeterminate))
+            {
+                activeItemUseInvalid++;
+                return;
+            }
             int wireId = BitConverter.ToInt32(packet, 8);
             PlayerItem item = ReadActiveItem(wireId);
             if (item == null) { activeItemUseInvalid++; return; }
@@ -4147,7 +4162,6 @@ namespace EtgMultiplayer
             }
             bool ordinaryRejection = packet[5] == ActiveItemResultRejected
                 && packet[6] >= ActiveItemReasonUnknownItem && packet[6] <= ActiveItemReasonProfile;
-            float x = BitConverter.ToSingle(packet, 16), y = BitConverter.ToSingle(packet, 20);
             if (profile == ActiveProfileDrill && packet[5] == ActiveItemResultExecuted)
             {
                 bool entered = false;
@@ -4199,13 +4213,15 @@ namespace EtgMultiplayer
                             {
                                 SendWorldPacket(replayedReceipt, manualPeer);
                                 activeItemAnswerReacks++;
-                                LogBoth("Active-item result of ordinal " + ordinal
+                                if (verboseLogs) LogBoth("Active-item result of ordinal " + ordinal
                                     + " was already confirmed; the receipt is sent again");
                             }
                             return;
                         }
-                        LogBoth("Active-item answer reuses ordinal " + ordinal
-                            + " for a different activation; the recorded receipt is not repeated for it");
+                        // A conflicting replay is not a new activation. In particular, it
+                        // must not fall through to a second shared effect or presentation.
+                        activeItemUseInvalid++;
+                        return;
                     }
                 }
                 if (oldOwnResult) return;
@@ -4360,7 +4376,6 @@ namespace EtgMultiplayer
                 }
             }
             if (packet[5] != ActiveItemResultExecuted) return;
-            if (!IsFinite(x) || !IsFinite(y)) return;
             int initiatorSlot = packet[25];
             activeItemUseLastAccepted = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal
                 + " slot=" + initiatorSlot + " point=(" + x + ", " + y + ")";
@@ -4824,7 +4839,8 @@ namespace EtgMultiplayer
             uint ordinal;
             if (!activeItemLocalCheeses.TryGetValue(item, out ordinal)) return;
             activeItemLocalCheeses.Remove(item);
-            if (!IsClient || !sessionStarted) return;
+            if (!IsClient || !sessionStarted || ordinal <= activeItemRestoredOrdinal
+                || ordinal > activeItemUseOrdinal) return;
             PendingActiveItemRequest pending = new PendingActiveItemRequest();
             pending.itemId = item.PickupObjectId;
             pending.ordinal = ordinal;
