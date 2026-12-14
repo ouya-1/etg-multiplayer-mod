@@ -1374,6 +1374,8 @@ namespace EtgMultiplayer
             ClearEnemies();
             ResetMapTeleportPending();
             currentFloorDescriptor = floor;
+            // Capture the outgoing character while the restart input lock still owns it.
+            if (newSession) RefreshBossFlagProgressRun();
             if (floor.noFriendlyGoopDamage)
                 lobbyRules = (byte)(lobbyRules & ~FoyerLobbyRules.RuleFriendlyGoopDamage);
             else

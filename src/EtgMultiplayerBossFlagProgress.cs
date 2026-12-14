@@ -34,6 +34,8 @@ namespace EtgMultiplayer
         // requests the old ID scope and requires its echo; legacy peers reject
         // it rather than applying an unacknowledged stat again in a new run.
         private const byte BossFlagRelayRetry = 1;
+        // Only a carried character event appends the original epoch and character.
+        private const int CharacterRelaySize = 25;
         private const byte NormalLichParadoxProgress = 11;
         private const byte CoopPastCultistRewardProgress = 12;
         private readonly HashSet<uint> pendingCoopPastRewardEvents = new HashSet<uint>();
@@ -70,6 +72,7 @@ namespace EtgMultiplayer
         private sealed class BossFlagProgressRecipient
         {
             public uint binding, characterEpoch;
+            public byte character;
             public byte[] packet;
             public float nextSend;
         }
@@ -85,6 +88,7 @@ namespace EtgMultiplayer
         private WireSessionKey bossFlagProgressRun;
         private WireSessionKey normalLichParadoxRun;
         private uint bossFlagProgressEvent;
+        private uint relayPreviousEpoch;
         private PlayableCharacters? relayPreviousCharacter;
         private bool relayPreviousTemporaryEevee;
 
@@ -110,6 +114,7 @@ namespace EtgMultiplayer
             bossFlagRelayClient = relay && IsClient;
             if (bossFlagRelayClient && networkRestartLockedPlayer != null)
             {
+                relayPreviousEpoch = bossFlagProgressRun.SessionEpoch;
                 relayPreviousCharacter = networkRestartLockedPlayer.characterIdentity;
                 relayPreviousTemporaryEevee = networkRestartLockedPlayer.IsTemporaryEeveeForUnlock;
             }
@@ -129,7 +134,26 @@ namespace EtgMultiplayer
                 // remain ordinary 402 packets, including directed Cultist rewards.
                 foreach (Dictionary<PeerHandle, BossFlagProgressRecipient> pending in pendingBossFlagProgress.Values)
                     foreach (BossFlagProgressRecipient recipient in pending.Values)
+                    {
+                        if (recipient.packet[6] == BossFlagRelayRetry) continue;
+                        if (recipient.characterEpoch != 0u)
+                        {
+                            if (recipient.character == byte.MaxValue)
+                            {
+                                // No admitted identity at publication: keep the unresolved
+                                // receipt, never infer a beneficiary from the new roster.
+                                recipient.nextSend = float.PositiveInfinity;
+                                LogBoth("Retained unconfirmed character progress without original identity.");
+                                continue;
+                            }
+                            byte[] retry = new byte[CharacterRelaySize];
+                            Array.Copy(recipient.packet, retry, 20);
+                            new BossFlagProgressBytes { Word = recipient.characterEpoch }.Put32(retry, 20);
+                            retry[24] = recipient.character;
+                            recipient.packet = retry;
+                        }
                         recipient.packet[6] = BossFlagRelayRetry;
+                    }
             }
             bossFlagProgressRun = current;
         }
@@ -351,9 +375,15 @@ namespace EtgMultiplayer
                 new BossFlagProgressBytes { Word = eventId }.Put32(packet, 8);
                 new BossFlagProgressBytes { Word = peer.originBinding }.Put32(packet, 12);
                 new BossFlagProgressBytes { Word = unchecked((uint)(flag)) }.Put32(packet, 16);
+                bool personal = UsesCurrentBossProgressCharacter(kind);
+                Peer player;
+                byte character = personal && remotePlayers.TryGetValue(peer.assignedSlot, out player)
+                    && RemoteIdentityAdmitted(peer.assignedSlot, peer.originBinding, player)
+                    ? player.charIdentity : byte.MaxValue;
                 recipients.Add(connection.Key, new BossFlagProgressRecipient {
                     binding = peer.originBinding,
-                    characterEpoch = UsesCurrentBossProgressCharacter(kind) ? sessionEpoch : 0u,
+                    characterEpoch = personal ? sessionEpoch : 0u,
+                    character = character,
                     packet = packet,
                     nextSend = Time.unscaledTime + BossFlagProgressRetryInterval
                 });
@@ -465,7 +495,9 @@ namespace EtgMultiplayer
             if (data.Length < 12 || data[7] != ProtocolRevision || data[5] > CoopPastCultistRewardProgress
                 || data[6] > BossFlagRelayRetry || data.ReadUInt32(8) == 0u) return false;
             if (data[4] == MsgBossFlagProgressAck) return data.Length == 12;
-            if (data[4] != MsgBossFlagProgress || data.Length != 20) return false;
+            bool personalRelay = data[6] == BossFlagRelayRetry && UsesCurrentBossProgressCharacter(data[5]);
+            if (data[4] != MsgBossFlagProgress || data.Length != (personalRelay ? CharacterRelaySize : 20)) return false;
+            if (personalRelay && (data.ReadUInt32(20) == 0u || data[24] == byte.MaxValue)) return false;
             int payload = data.ReadInt32(16);
             return data.ReadUInt32(12) != 0u
                 && (data[5] == 0 ? sharedBossFlags.Contains((GungeonFlags)payload)
@@ -497,13 +529,16 @@ namespace EtgMultiplayer
             if (BitConverter.ToUInt32(packet, 12) != localOriginBinding) return;
             uint eventId = BitConverter.ToUInt32(packet, 8);
             bool carry = packet[6] == BossFlagRelayRetry;
+            bool personalRelay = carry && UsesCurrentBossProgressCharacter(packet[5]);
+            // A run-scoped retry can arrive after leaving the restart floor.
+            if (personalRelay && (!relayPreviousCharacter.HasValue
+                || BitConverter.ToUInt32(packet, 20) != relayPreviousEpoch
+                || packet[24] != (int)relayPreviousCharacter.Value)) return;
             HashSet<uint> receipts = carry ? carriedBossFlagProgress : appliedBossFlagProgress;
             if (!receipts.Contains(eventId))
             {
-                if (carry && UsesCurrentBossProgressCharacter(packet[5]))
+                if (personalRelay)
                 {
-                    // A run-scoped retry can arrive after leaving the restart floor.
-                    if (!relayPreviousCharacter.HasValue) return;
                     if (packet[5] == NormalLichParadoxProgress)
                     {
                         if (relayPreviousTemporaryEevee)
@@ -599,11 +634,9 @@ namespace EtgMultiplayer
                         continue;
                     }
                     if (Time.unscaledTime < target.Value.nextSend) continue;
-                    // The restart descriptor identifies the old character only on generation 1.
-                    // Keep any unresolved receipt, but never relabel it as a later run's credit.
+                    // A verified carry survives floor changes, not a second restart.
                     uint source = target.Value.characterEpoch;
-                    if (source != 0u && source != sessionEpoch
-                        && (source != gunslingerRelayRun.SessionEpoch || hostFloorCounter > 1))
+                    if (source != 0u && source != sessionEpoch && source != gunslingerRelayRun.SessionEpoch)
                     {
                         target.Value.nextSend = float.PositiveInfinity;
                         LogBoth("Retained unconfirmed character progress after relay window: event=" + pending.Key);

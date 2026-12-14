@@ -10100,6 +10100,7 @@ namespace EtgMultiplayer
             TransportSendPolicy policy;
             SendResult? rejection = RejectSendTo(pkt, to, out policy);
             if (rejection.HasValue) return rejection.Value;
+            if (pkt[4] == MsgHello || pkt[4] == MsgSlotAssign) StampSessionOffer(pkt);
             return CompleteSendTo(pkt, to, policy, activeTransport.TrySend(to, policy, pkt, 0, pkt.Length));
         }
 

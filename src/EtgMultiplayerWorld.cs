@@ -55,6 +55,7 @@ namespace EtgMultiplayer
                 || innerType == MsgEnemyHitAck || innerType == MsgPlayerShotEnds
                 || innerType == MsgBlankAck // synchronous, never queued or retained
                 || innerType == WireProtocol.MsgEnemyHitBatchAck
+                || innerType == WireProtocol.MsgPlayerPoseBatch // synchronous, copies each entry before ingestion
                 || innerType == MsgPlayerViewport || innerType == MsgEnvironmentState
                 || innerType == MsgEnemyStatus || innerType == EnemyFormWire.Message
                 || innerType == EnemyVfxWire.Message || innerType == EnemySubPartsWire.Message
