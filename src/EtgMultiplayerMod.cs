@@ -9203,8 +9203,7 @@ namespace EtgMultiplayer
                 case MsgPlayerViewport:
                     return IsCompletePlayerViewport(data);
                 case MsgBossState:
-                    return data.Length >= 12 && data[6] <= 12 && data[7] == ProtocolRevision
-                        && data.Length == 12 + data[6] * BossRecordSize;
+                    return IsCompleteBossState(data.Length, data[6], data[7]);
                 case BossDialogueWire.Message:
                     return BossDialogueWire.Valid(data, ProtocolRevision);
                 case BossPartsWire.MsgBossParts:

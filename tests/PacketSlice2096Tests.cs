@@ -24,6 +24,14 @@ public static class PacketSlice2096Tests
         return data;
     }
 
+    private static byte[] BossState(byte revision, byte count)
+    {
+        byte[] packet = Packet(0x70, 0, 12 + count * 104);
+        packet[6] = count;
+        packet[7] = revision;
+        return packet;
+    }
+
     private static byte[] Change(byte[] packet, int index, byte value)
     {
         byte[] changed = (byte[])packet.Clone();
@@ -63,9 +71,21 @@ public static class PacketSlice2096Tests
             state[start] = (byte)(record + 1);
             state[start + 8] = state[start + 12] = 1;
         }
-        byte[][] valid = { coin, request, verdict, intent, state, end };
+        byte[] emptyBoss = BossState(revision, 0), fullBoss = BossState(revision, 11);
+        int maxInner = (int)wire.GetField("MaxInnerPayload", StaticMembers).GetRawConstantValue();
+        if (fullBoss.Length > maxInner) throw new InvalidOperationException("11 Boss records must fit the envelope");
+        foreach (byte count in new byte[] { 12, 13 })
+        {
+            byte[] raw = BossState(revision, count);
+            bool expected = count == 12;
+            if (raw.Length <= maxInner || oldShape(raw) != expected || newShape(raw) != expected
+                || range(Pad(raw), Start, raw.Length) != expected)
+                throw new InvalidOperationException("Raw Boss record limit: " + count);
+        }
+        byte[][] valid = { coin, request, verdict, intent, state, end, emptyBoss, fullBoss };
         byte[][] invalid = { Change(coin, 20, 1), Change(request, 31, 1), Change(verdict, 6, 255),
-            Change(intent, 12, 0), Change(state, 67, 0x7F), Change(end, 19, 1) };
+            Change(intent, 12, 0), Change(state, 67, 0x7F), Change(end, 19, 1),
+            Change(emptyBoss, 6, 1), Change(fullBoss, 7, 0) };
         invalid[4][66] = 0x80;
         int parity = 0;
         for (int sample = 0; sample < valid.Length; sample++)
