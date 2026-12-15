@@ -110,6 +110,95 @@ def counts(rows, field):
     return dict(sorted(collections.Counter(label(row[field]) for row in rows).items()))
 
 
+SYN = dict(index=int, nameKey=str, activationStatus=str, mandatoryGunIds=[int],
+           optionalGunIds=[int], mandatoryItemIds=[int], optionalItemIds=[int],
+           numberObjectsRequired=int, activeWhenGunUnequipped=bool,
+           requiresAtLeastOneGunAndOneItem=bool, ignoreLichEyeBullets=bool,
+           bonusSynergies=[str], statModifierCount=int)
+PROC = dict(ownerPickupId=int, ownerName=str, ownerKind=str, source=str,
+            typeName=str, synergyTypes=[str], targetGunIds=[int])
+TAGS = {n + "SynergyProcessor": tag for tag, names in {
+    "transform_gun": "TransformGun", "dual_wield": "DualWield",
+    "gun_forme": "GunForme", "gun_merge": "GunMerge", "hovering_gun": "HoveringGun",
+    "beam_synergy": "FireSubBeam ModifyBeam", "reload_trigger": "FireOnReload",
+    "companion_or_orbital": "Companion Orbital MultiTemporaryOrbital",
+    "projectile_or_gun_mod": "ModifyProjectile GunExtraSetting AlphabetSoup Exotic ReloadSwitch"
+}.items() for n in names.split()}
+
+
+def add_synergies(raw, content, stats, warnings, anomalies):
+    if "synergies" not in raw and "synergyProcessors" not in raw:
+        return
+
+    def clean(v, t, path):
+        if isinstance(t, list) and type(v) is list:
+            items = [clean(x, t[0], path) for x in v]
+            return sorted(items if path.endswith(("GunIds", "ItemIds")) and
+                          not path.endswith("targetGunIds") else set(items))
+        if type(v) is not t or (t is int and v < 0):
+            raise ValueError(path)
+        if t is str:
+            v = text(v)
+            if not v and not path.endswith((".nameKey", ".ownerName")):
+                raise ValueError(path)
+        return v
+
+    def rows(key, schema, identity):
+        if key not in raw:
+            warnings.append("未导出: " + key)
+            return []
+        if type(raw[key]) is not list:
+            raise ValueError(key)
+        out = []
+        for i, row in enumerate(raw[key]):
+            path = f"{key}[{i}]"
+            if type(row) is not dict:
+                raise ValueError(path)
+            r = {k: clean(row.get(k), t, path + "." + k) for k, t in schema.items()}
+            if schema is PROC and (
+                r["ownerKind"] not in ("gun", "active", "passive", "other") or
+                r["source"] not in ("pickup", "child", "projectile")):
+                raise ValueError(path)
+            out.append(r)
+        content[key] = dedup(out, identity, key, warnings, anomalies)
+        return content[key]
+
+    entries = rows("synergies", SYN, lambda r: r["index"])
+    procs = rows("synergyProcessors", PROC, lambda p: (
+        p["ownerPickupId"], p["source"], p["typeName"],
+        tuple(p["synergyTypes"]), tuple(p["targetGunIds"])))
+    guns = {g["pickupObjectId"] for g in content["guns"]}
+    for e in entries:
+        ids = set(e["mandatoryGunIds"] + e["optionalGunIds"])
+        bonus = set(e["bonusSynergies"])
+        hits = [p for p in procs if bonus.intersection(p["synergyTypes"])]
+        types = sorted({p["typeName"] for p in hits})
+        owners = sorted({p["ownerPickupId"] for p in hits if p["ownerKind"] == "gun"})
+        direct = sorted(ids & guns)
+        related = bool(direct or owners)
+        tags = {TAGS.get(t.split(".")[-1], "other_processor") for t in types}
+        if related and not hits:
+            tags.add("stat_or_code_only")
+        e.update(directGunIds=direct, linkedProcessorTypes=types,
+                 linkedGunProcessorOwners=owners, involvesGun=related,
+                 mechanisms=sorted(tags))
+
+    g = [e for e in entries if e["involvesGun"]]
+
+    def histogram(field):
+        return dict(sorted(collections.Counter(v for e in g for v in e[field]).items()))
+
+    n = sum(bool(e["directGunIds"]) for e in g)
+    stats["synergies"] = dict(
+        total=len(entries),
+        byActivationStatus=counts(entries, "activationStatus"),
+        directGunEntries=n, processorOnlyGunEntries=len(g) - n,
+        totalGunRelatedEntries=len(g), activeGunRelatedEntries=sum(
+            e["activationStatus"] not in ("DO_NOT_ACTIVATE", "INACTIVE") for e in g),
+        processorTypeCounts=histogram("linkedProcessorTypes"),
+        mechanismCounts=histogram("mechanisms"))
+
+
 def build(raw):
     if not isinstance(raw, dict) or type(raw.get("schemaVersion")) is not int or raw["schemaVersion"] != 1:
         raise ValueError("不支持的 schemaVersion")
@@ -163,6 +252,7 @@ def build(raw):
              "quality": counts(picks, "quality"), "excludedEnemyEncounterLinks": linked}
     for field in ("gunClass", "shootStyle", "isAudioLoop"):
         stats[field] = counts(groups["guns"], field)
+    add_synergies(raw, content, stats, warnings, anomalies)
     return {
         **content, "catalogHash": hashlib.sha256(canonical(content).encode("utf-8")).hexdigest(),
         "source": {k: raw.get(k) for k in ("exportedAtUtc", "unityVersion", "graphicsDeviceType")},
@@ -191,6 +281,18 @@ def markdown(catalog):
     lines.extend(["", "## Boss 列表", "", "| 名称 | GUID | 路径 |", "|---|---|---|"])
     for boss in catalog["bosses"]:
         lines.append(f"| {escape(boss['name'])} | {escape(boss['myGuid'] or boss['unityGuid'])} | {escape(boss['path'])} |")
+    if "synergies" in stats:
+        s = stats["synergies"]
+        lines.extend(["", "## 枪械协同与处理器汇总", "",
+                      "按条目计，多标签不互斥；可用不等于已触发。"])
+        for name, data in (
+            ("指标", [(k, v) for k, v in s.items() if type(v) is int]),
+            ("激活状态", s["byActivationStatus"].items()),
+            ("机制", s["mechanismCounts"].items()),
+            ("处理器 Top 15", sorted(s["processorTypeCounts"].items(),
+                                    key=lambda x: (-x[1], x[0]))[:15])):
+            lines.extend(["", f"| {name} | 条目数 |", "|---|---:|"])
+            lines.extend([f"| {escape(k)} | {v} |" for k, v in data] or ["| 无记录 | 0 |"])
     for field, title in (("anomalies", "结构异常"), ("warnings", "导出告警")):
         values = catalog[field]
         lines.extend(["", f"## {title}（{len(values)}）", ""])

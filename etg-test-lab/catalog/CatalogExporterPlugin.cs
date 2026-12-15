@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using BepInEx;
 using HarmonyLib;
@@ -272,6 +273,143 @@ public sealed class CatalogExporterPlugin : BaseUnityPlugin
             "proxyEncounterGuid", e.ProxyEncounterGuid);
     }
 
+    static List<string> IntList(List<int> a)
+    {
+        return (a ?? new List<int>()).ConvertAll(x => x.ToString(Inv));
+    }
+
+    static List<string> StrList(List<string> a)
+    {
+        return (a ?? new List<string>()).ConvertAll(Quote);
+    }
+
+    void Attempt(string key, System.Action read)
+    {
+        try { read(); }
+        catch (Exception e) { Warn(key + ": " + e.Message); }
+    }
+
+    List<string> SynergyRows()
+    {
+        var rows = new List<string>();
+        Attempt("synergies", delegate {
+            var a = GameManager.Instance.SynergyManager.synergies;
+            if (a == null || a.Length == 0) { Warn("Empty synergies"); return; }
+            for (int i = 0; i < a.Length; i++)
+            {
+                var s = a[i];
+                if (s == null) continue;
+                Attempt("synergy " + i.ToString(Inv), delegate {
+                    rows.Add(Obj("index", i, "nameKey", s.NameKey ?? "",
+                        "activationStatus", s.ActivationStatus,
+                        "mandatoryGunIds", IntList(s.MandatoryGunIDs),
+                        "mandatoryItemIds", IntList(s.MandatoryItemIDs),
+                        "optionalGunIds", IntList(s.OptionalGunIDs),
+                        "optionalItemIds", IntList(s.OptionalItemIDs),
+                        "numberObjectsRequired", s.NumberObjectsRequired,
+                        "activeWhenGunUnequipped", s.ActiveWhenGunUnequipped,
+                        "requiresAtLeastOneGunAndOneItem", s.RequiresAtLeastOneGunAndOneItem,
+                        "ignoreLichEyeBullets", s.IgnoreLichEyeBullets,
+                        "bonusSynergies", StrList(s.bonusSynergies == null ? null :
+                            s.bonusSynergies.ConvertAll(x => x.ToString())),
+                        "statModifierCount", s.statModifiers == null ? 0 : s.statModifiers.Count));
+                });
+            }
+        });
+        return rows;
+    }
+
+    string Processor(PickupObject p, MonoBehaviour c, string src)
+    {
+        var names = new HashSet<string>();
+        var ids = new HashSet<int>();
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public |
+            BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+        for (Type t = c.GetType(); t != null && t != typeof(MonoBehaviour); t = t.BaseType)
+        {
+            foreach (var f in t.GetFields(flags))
+            {
+                Type k = f.FieldType;
+                if (k == typeof(CustomSynergyType)) names.Add(f.GetValue(c).ToString());
+                else if (k == typeof(List<CustomSynergyType>) || k == typeof(CustomSynergyType[]))
+                {
+                    var a = (IEnumerable<CustomSynergyType>)f.GetValue(c);
+                    if (a != null) foreach (var v in a) names.Add(v.ToString());
+                }
+                else if (k == typeof(int))
+                {
+                    string n = f.Name.ToLowerInvariant();
+                    if (!n.Contains("gunid") && !n.Contains("armoredid")) continue;
+                    int id = (int)f.GetValue(c);
+                    if (id >= 0) ids.Add(id);
+                }
+            }
+        }
+        var g = c as GunFormeSynergyProcessor;
+        if (g != null && g.Formes != null)
+        {
+            foreach (var x in g.Formes)
+            {
+                if (x == null) continue;
+                if (x.FormeID >= 0) ids.Add(x.FormeID);
+                if (x.RequiresSynergy) names.Add(x.RequiredSynergy.ToString());
+            }
+        }
+        var ns = new List<string>(names); ns.Sort(StringComparer.Ordinal);
+        var gs = new List<int>(ids); gs.Sort();
+        return Obj("ownerPickupId", p.PickupObjectId, "ownerName", p.name ?? "",
+            "ownerKind", p is Gun ? "gun" : p is PlayerItem ? "active" :
+                p is PassiveItem ? "passive" : "other",
+            "source", src, "typeName", c.GetType().Name,
+            "synergyTypes", StrList(ns), "targetGunIds", IntList(gs));
+    }
+
+    void Scan(PickupObject p, GameObject root, bool shot, List<string> rows)
+    {
+        foreach (var c in root.GetComponentsInChildren<MonoBehaviour>(true))
+        {
+            if (!c) continue;
+            string n = c.GetType().Name;
+            if (!n.Contains("Synergy") && n != "ArmoredGunModifier") continue;
+            Attempt(n + " on " + p.PickupObjectId.ToString(Inv), delegate {
+                rows.Add(Processor(p, c, shot ? "projectile" :
+                    c.gameObject == root ? "pickup" : "child"));
+            });
+        }
+    }
+
+    List<string> ProcessorRows(List<PickupObject> items)
+    {
+        var rows = new List<string>();
+        foreach (var p in items)
+        {
+            if (!p) continue;
+            string key = "processors " + p.PickupObjectId.ToString(Inv);
+            Attempt(key, delegate { Scan(p, p.gameObject, false, rows); });
+            Gun g = p as Gun;
+            if (!g) continue;
+            var seen = new HashSet<int>();
+            System.Action<Projectile> visit = q => Attempt(key + " projectile", delegate {
+                if (q && seen.Add(q.gameObject.GetInstanceID()))
+                    Scan(p, q.gameObject, true, rows);
+            });
+            System.Action<ProjectileModule> scan = m => {
+                if (m == null) return;
+                if (m.projectiles != null) foreach (var q in m.projectiles) visit(q);
+                if (m.chargeProjectiles != null)
+                    foreach (var x in m.chargeProjectiles) if (x != null) visit(x.Projectile);
+            };
+            Attempt(key + " volley", delegate {
+                var v = g.RawSourceVolley;
+                if (v != null && v.projectiles != null)
+                    foreach (var m in v.projectiles) scan(m);
+            });
+            Attempt(key + " single", delegate { scan(g.singleModule); });
+            Attempt(key + " default", delegate { scan(g.DefaultModule); });
+        }
+        return rows;
+    }
+
     string Export()
     {
         var p = PickupObjectDatabase.Instance;
@@ -282,8 +420,11 @@ public sealed class CatalogExporterPlugin : BaseUnityPlugin
         var pickups = Rows("pickups", p.Objects, Pickup);
         var enemies = Rows("enemies", e.Entries, Enemy);
         var encounters = Rows("encounters", c.Entries, Encounter);
+        var synergies = SynergyRows();
+        var synergyProcessors = ProcessorRows(p.Objects);
         return Obj("schemaVersion", 1, "exportedAtUtc", DateTime.UtcNow.ToString("o", Inv),
             "unityVersion", Application.unityVersion, "graphicsDeviceType", SystemInfo.graphicsDeviceType,
-            "pickups", pickups, "enemies", enemies, "encounters", encounters, "warnings", warnings);
+            "pickups", pickups, "enemies", enemies, "encounters", encounters,
+            "synergies", synergies, "synergyProcessors", synergyProcessors, "warnings", warnings);
     }
 }

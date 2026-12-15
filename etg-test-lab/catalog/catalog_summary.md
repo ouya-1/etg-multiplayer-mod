@@ -1,6 +1,6 @@
 # ETG 运行时目录汇总
 
-目录 SHA-256：07b99d543a24b1726be4e507c55fd3f8c8ef9d22362303c9fb8976b4047d2978
+目录 SHA-256：0e28c35beeb1fc3f9494f2635b35424e5d50a039b8bbb529013c39411ae1f52e
 
 | 分类 | 数量 |
 |---|---:|
@@ -108,11 +108,60 @@ Boss 按 isInBossTab 分类。NPC/遭遇为候选集合，不等于纯 NPC 数�
 | TutorialKnightBeastMode | fc809bd43a4d41738a62d7565456622c | Assets/Data/Enemies/TutorialKnightBeastMode.prefab |
 | BulletKing | ffca09398635467da3b1f4a54bcfda80 | Assets/Data/Enemies/Bosses/BulletKing.prefab |
 
+## 枪械协同与处理器汇总
+
+按条目计，多标签不互斥；可用不等于已触发。
+
+| 指标 | 条目数 |
+|---|---:|
+| total | 440 |
+| directGunEntries | 351 |
+| processorOnlyGunEntries | 1 |
+| totalGunRelatedEntries | 352 |
+| activeGunRelatedEntries | 323 |
+
+| 激活状态 | 条目数 |
+|---|---:|
+| ACTIVE | 365 |
+| ACTIVE_UNBOOSTED | 35 |
+| INACTIVE | 40 |
+
+| 机制 | 条目数 |
+|---|---:|
+| beam_synergy | 5 |
+| companion_or_orbital | 8 |
+| dual_wield | 13 |
+| gun_forme | 12 |
+| hovering_gun | 10 |
+| other_processor | 47 |
+| projectile_or_gun_mod | 43 |
+| reload_trigger | 9 |
+| stat_or_code_only | 163 |
+| transform_gun | 76 |
+
+| 处理器 Top 15 | 条目数 |
+|---|---:|
+| TransformGunSynergyProcessor | 76 |
+| ModifyProjectileSynergyProcessor | 38 |
+| DualWieldSynergyProcessor | 13 |
+| GunFormeSynergyProcessor | 12 |
+| VolleyReplacementSynergyProcessor | 11 |
+| HoveringGunSynergyProcessor | 10 |
+| FireOnReloadSynergyProcessor | 9 |
+| OnKilledEnemySynergyProcessor | 9 |
+| AmmoRegenSynergyProcessor | 6 |
+| OrbitalSynergyProcessor | 5 |
+| FireSubBeamSynergyProcessor | 4 |
+| AmbientProjectileSynergyProcessor | 3 |
+| ExoticSynergyProcessor | 3 |
+| MachoBraceSynergyProcessor | 3 |
+| OnActiveItemUsedSynergyProcessor | 3 |
+
 ## 结构异常（0）
 
 无。
 
-## 导出告警（136）
+## 导出告警（143）
 
 - pickups[101]: Null entry
 - pickups[103]: Null entry
@@ -250,3 +299,10 @@ Boss 按 isInBossTab 分类。NPC/遭遇为候选集合，不等于纯 NPC 数�
 - pickups[803]: Null entry
 - pickups[804]: Null entry
 - pickups[805]: Null entry
+- synergyProcessors ID=(100, 'projectile', 'OnKilledEnemySynergyProcessor', ('LUXIN_UNICORN',), ()): 合并 1 条重复记录
+- synergyProcessors ID=(476, 'projectile', 'OnKilledEnemySynergyProcessor', ('MERCH_MASTER',), ()): 合并 6 条重复记录
+- synergyProcessors ID=(597, 'projectile', 'SubprojectileSynergyProcessor', ('ORRERY',), ()): 合并 7 条重复记录
+- synergyProcessors ID=(599, 'projectile', 'ModifyProjectileSynergyProcessor', ('SEAFOAM',), ()): 合并 2 条重复记录
+- synergyProcessors ID=(622, 'projectile', 'ModifyProjectileSynergyProcessor', ('SEAFOAM',), ()): 合并 2 条重复记录
+- synergyProcessors ID=(658, 'projectile', 'OnKilledEnemySynergyProcessor', ('GHOST_PROTONS',), ()): 合并 1 条重复记录
+- synergyProcessors ID=(661, 'pickup', 'OrbitalSynergyProcessor', ('BATTLE_MODE',), ()): 合并 2 条重复记录
