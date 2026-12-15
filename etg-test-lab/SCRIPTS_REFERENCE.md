@@ -10,6 +10,8 @@
 | 枪械协同扫测（440） | `sweep/run_synergy_sweep.ps1` | `sweep/analyze_synergy_sweep.py` |
 | 主动/被动道具、同伴与环绕物扫测 | `sweep/run_item_sweep.ps1` | `sweep/analyze_item_sweep.py` |
 | 常规敌人与 Boss 扫测 | `sweep/run_enemy_sweep.ps1` | `sweep/analyze_enemy_sweep.py` |
+| YV、Glass 神龛双端交易 | `sweep/run_shrine_pair_sweep.ps1` | `sweep/analyze_shrine_pair_sweep.py` |
+| 普通 C 锁箱与共享钥匙 | `sweep/run_chest_key_sweep.ps1` | `sweep/analyze_chest_key_sweep.py` |
 | 运行时实体目录导出 | `catalog/export_catalog.ps1` | `catalog/summarize_catalog.py` |
 | 静态 IL 审计 | `etg-audit/run_audit.ps1` | `etg-audit/test_audit_baseline.ps1` |
 | 显式工具链静态审计 | `etg-audit/build_and_run_audit.ps1` | 不启动游戏 |
@@ -42,7 +44,7 @@ python .\compare\test_compare_self.py
 ```
 
 - **单场景（`-Scenario`）**：`foyer`（大厅同步）、`kickable`（踢桶滚动）、`quarantine`（客机原生怪隔离）、`drill`（电钻循环音效清理）、`bullat`（子弹蝙蝠动画）。
-- **扫测场景**：`gun_sweep`、`synergy_sweep`、`item_sweep`、`enemy_sweep` 需要环境变量注入目标列表，请通过下方对应 `sweep\run_*.ps1` 入口调用。
+- **扫测场景**：`gun_sweep`、`synergy_sweep`、`item_sweep`、`enemy_sweep` 的目标列表由 `sweep\run_*.ps1` 注入；`pickup_sweep`、`shrine_sell_sweep`、`shrine_pair_sweep`、`chest_key_sweep` 也用各自入口与专用分析器。
 - **`compare_run.py`**：仅用于上述 5 个单场景，退出码 `0=PASS`、`1=FAIL`、`2=INVALID`。`test_compare_self.py` 为合成日志离线自测。
 
 ## 2. 枪械扫测（`sweep/run_sweep.ps1`）
@@ -139,6 +141,48 @@ pwsh -NoProfile -File .\etg-test-lab\sweep\run_shrine_sell_sweep.ps1 -ValidateOn
 ```
 
 - `analyze_shrine_sell_sweep.py` 自动输出 `shrine_sell_sweep_summary.json` 与 `shrine_sell_sweep_report.md`（证据完整且无违规为 GREEN，缺证据为 YELLOW，重复结算/视图或外壳残留/运行异常为 RED）。
+
+## 5.7 YV 与 Glass 神龛（`shrine_pair_sweep`）
+
+`sweep/run_shrine_pair_sweep.ps1` 在隔离房间依次跑 `yv_case`、`glass_case`。YV 核对 9 壳拒付、10 壳支付及在途重入去重，两端报价 `10→20→30`、仅付款人扣费和获得属性。Glass 核对一次授予、双方已用且碎裂、客机 +3/主机 +0，以及主机三个不同 `#565` 环绕代理的 0x9E kind 2 定义、创建、0x9F 移除与同实例销毁。不作 UI 或渲染验收。
+
+```powershell
+# 从 etg-test-lab/ 执行。仅校验，不启动：
+pwsh -NoProfile -File .\sweep\run_shrine_pair_sweep.ps1 -ValidateOnly
+# 接线就绪后，无头双开：
+$sp = ".\runs\${tag}_shrine_pair_sweep"
+pwsh -NoProfile -File .\sweep\run_shrine_pair_sweep.ps1 -OutDir $sp
+# 已有归档离线重算（会覆写该目录下同名报告）：
+python -I -S -B .\sweep\analyze_shrine_pair_sweep.py --run-dir $sp
+```
+
+`sweep/analyze_shrine_pair_sweep.py` 同时报用例与聚合结论，输出 `shrine_pair_sweep_summary.json`、`shrine_pair_sweep_report.md`。两例断言 GREEN 不代表整套必绿；例如 `20261216_004850_845_shrine_pair_sweep` 原归档因客机 Glass 原生 `new orbital tier` 调试日志未列入白名单，聚合仍 YELLOW。
+
+## 5.8 普通 C 锁箱与共享钥匙（`chest_key_sweep`）
+
+`sweep/run_chest_key_sweep.ps1` 在双端同格放置普通 C 锁箱，由客机近身双次原生 `Chest.Interact` 验证同 txn 去重、主机一次开箱和公共钥匙 `1→0`、版本 `v→v+1`。校验 0x7D 请求/Opened、0x85 Applied 与 0xA1 Snapshot，无强制下行包顺序；两端 `IsOpen/pickedUp`、交互注销、托管清零，客机仅重放开箱、不重抽掉落。
+
+```powershell
+pwsh -NoProfile -File .\sweep\run_chest_key_sweep.ps1 -ValidateOnly -Mode headless
+$ck = ".\runs\${tag}_chest_key_sweep"
+pwsh -NoProfile -File .\sweep\run_chest_key_sweep.ps1 -TimeoutSec 300 -Seed 892748981 -OutDir $ck
+python -I -S -B .\sweep\analyze_chest_key_sweep.py --run-dir $ck --launcher-exit 0
+```
+
+`sweep/analyze_chest_key_sweep.py` 输出 `chest_key_sweep_summary.json`、`chest_key_sweep_report.md`。示例 `--launcher-exit 0` 仅适用于已核实 launcher 成功退出的归档；不知道则省略，不要填假值。
+
+**两套共用参数与退出码**：
+
+| 参数 | 用法 |
+|---|---|
+| `-Mode` | `headless`（默认）或 `desktop` |
+| `-TimeoutSec` / `-Seed` | 默认 `300` / `892748981`；范围分别为 `1–3600` / `1–2147483647` |
+| `-CandidateDll` | 仓库内已有 DLL；默认 `..\build\EtgMultiplayerMod.dll` |
+| `-OutDir` | `runs\` 下全新、不经重解析点的直接子目录；名称 2–100 个 ASCII 字母、数字、下划线或连字符。省略时使用时间戳和场景名 |
+| `-ValidateOnly` | 检查路径、launcher 场景/独占输出标记、Driver 分派、Probe 就绪事件及分析器；输出 JSON 计划，不创建运行目录、不启动。接线完整退出 0，仅指预检通过；接线缺失退出 2 |
+| `--run-dir` / `--launcher-exit` | 分析器必填已有归档路径、可选 launcher 实际退出码（整数）；只读 `run.json` 与双端事件，写同目录报告。用 `--help` 查看字段契约 |
+
+实跑/分析器退出 **0=GREEN**（证据完整且无违规）、**1=RED**（实际违规或残留）、**2=YELLOW**（缺证、判定未完成或接线未就绪）；有证据的 RED 优先于 YELLOW。两个入口都走 `run_e2e_duo.ps1 -SkipCompare`，不用通用比较器。参数绑定或路径非法会直接报错，不是运行结论。
 
 ## 6. 多分片串行模板
 

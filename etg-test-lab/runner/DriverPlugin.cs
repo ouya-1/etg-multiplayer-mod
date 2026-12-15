@@ -138,7 +138,8 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             role = Env("ROLE"); scenario = Env("SCENARIO");
             string run = Env("RUN_ID");
             if ((role != "host" && role != "client") || !IsRunId(run)
-                || Array.IndexOf(new string[] { "foyer", "kickable", "quarantine", "drill", "bullat", "gun_sweep", "synergy_sweep", "item_sweep", "enemy_sweep", "pickup_sweep", "shrine_sell_sweep" }, scenario) < 0)
+                || Array.IndexOf(new string[] { "foyer", "kickable", "quarantine", "drill", "bullat", "gun_sweep", "synergy_sweep", "item_sweep", "enemy_sweep", "pickup_sweep", "shrine_sell_sweep",
+                    "shrine_pair_sweep", "chest_key_sweep" }, scenario) < 0)
                 throw new InvalidOperationException("Invalid role/run/scenario.");
             shared = CheckedPath(Path.Combine(Environment.GetEnvironmentVariable("TEMP"), "etg-test-lab-" + run.ToLowerInvariant()));
             output = Path.Combine(shared, role);
@@ -417,7 +418,8 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 if (scenario == "item_sweep") { ItemSweep(mod, player); return; }
                 if (scenario == "enemy_sweep") { EnemySweep(mod, player); return; }
                 if (scenario == "pickup_sweep") { PickupSweep(mod, player); return; }
-                if (scenario == "shrine_sell_sweep") { ShrineSellSweep(mod, player); return; }
+                if (scenario == "shrine_sell_sweep" || scenario == "shrine_pair_sweep" || scenario == "chest_key_sweep")
+                { ShrineSellSweep(mod, player); return; }
                 if (scenario == "drill") Drill(mod, player);
                 else Enemy(mod, player);
                 return;
@@ -1728,14 +1730,18 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 Done();
                 return;
             }
-            if (shrineSellRun == null) shrineSellRun = ShrineSellCases(mod, p);
+            bool legacy = scenario == "shrine_sell_sweep";
+            if (shrineSellRun == null) shrineSellRun = legacy ? ShrineSellCases(mod, p) : NpcCases(mod, p).GetEnumerator();
+            else if (!legacy && SynNow > sweepDeadline)
+                throw new TimeoutException("NPC sweep deadline: " + (shrineSellCaseFields ?? "readiness"));
             if (!shrineSellRun.MoveNext()) { StopShrineSell(); Done(); }
         }
         catch (TimeoutException e)
         {
             SSEnd("incomplete");
             StopShrineSell();
-            EmitEvent("shrine_sell_incomplete", "{\"detail\":" + Quote(e.Message) + "}");
+            EmitEvent(scenario == "shrine_sell_sweep" ? "shrine_sell_incomplete" : "npc_incomplete",
+                "{\"detail\":" + Quote(e.Message) + "}");
             OwnFile(role + "-shrine-sell-stop", "incomplete");
             Done();
         }
@@ -1752,7 +1758,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         IDisposable run = shrineSellRun as IDisposable;
         shrineSellRun = null;
         try { if (run != null) run.Dispose(); }
-        finally { PickupProbe("SSDisarm"); Release(); }
+        finally { if (scenario == "shrine_sell_sweep") PickupProbe("SSDisarm"); Release(); }
     }
 
     static GameObject SSRetrieve(string guid, string name, string path)
@@ -1798,6 +1804,506 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         IntVector2 cell = at.ToIntVector2();
         return dungeon.data.CheckInBoundsAndValid(cell) && dungeon.data[cell].type == CellType.FLOOR
             && dungeon.GetRoomFromPosition(cell) == room;
+    }
+
+    // The probe owns packet/effect evidence. The driver supplies only fixture,
+    // interaction and live state observations, separated by two-sided barriers.
+    sealed class NpcFixture
+    {
+        public EtgMultiplayerPlugin mod;
+        public PlayerController player;
+        public RoomHandler room;
+        public object connection;
+        public int slot, id;
+        public uint binding;
+        public string tag, fields;
+        public IntVector2 cell;
+
+        public string Location()
+        {
+            return ",\"cellX\":" + cell.x + ",\"cellY\":" + cell.y
+                + ",\"clientSlot\":" + slot + ",\"binding\":" + binding;
+        }
+    }
+
+    IEnumerable NpcBarrier(string name, string value)
+    {
+        OwnFile(role + "-" + name, value);
+        string other = (role == "host" ? "client-" : "host-") + name;
+        while (!SweepSignal(other, value)) yield return null;
+    }
+
+    IEnumerable NpcCases(EtgMultiplayerPlugin mod, PlayerController p)
+    {
+        bool pair = scenario == "shrine_pair_sweep", host = role == "host";
+        double warm = SynNow + 2.5;
+        sweepDeadline = SynNow + 20;
+        while (SynNow < warm || !(bool)PickupProbe(pair ? "ShrinePairReady" : "ChestKeyReady")) yield return null;
+
+        NpcFixture f = new NpcFixture { mod = mod, player = p, room = p.CurrentRoom };
+        SSSafeRoom(p, f.room);
+        foreach (object wait in NpcBarrier("npc-room", Floor() + "|" + SSRoomKey(f.room))) yield return wait;
+        if (!host) OwnFile("npc-slot", ((byte)Member(mod, "mySlot")).ToString(Invariant));
+        string line;
+        while ((line = PickupRead("npc-slot")) == null) yield return null;
+        f.slot = Int32.Parse(line, Invariant);
+        if (f.slot < 1 || f.slot > 3) throw new TimeoutException("Missing client slot.");
+        f.connection = host ? AccessTools.Method(typeof(EtgMultiplayerPlugin), "FindPeerBySlot")
+            .Invoke(mod, new object[] { f.slot }) : mod;
+        if (f.connection == null) throw new TimeoutException("Client is not connected.");
+        f.binding = (uint)Member(f.connection, host ? "originBinding" : "localOriginBinding");
+        Guid owner = (Guid)Member(f.connection, "participantId");
+        if (owner == Guid.Empty || f.binding == 0 || owner != (Guid)AccessTools.Method(typeof(EtgMultiplayerPlugin),
+            "ParticipantForSlot").Invoke(mod, new object[] { f.slot }))
+            throw new TimeoutException("Unbound client participant.");
+        foreach (object wait in NpcBarrier("npc-owner", owner.ToString("N") + "|" + f.slot + "|" + f.binding))
+            yield return wait;
+
+        IntVector2? previous = null;
+        int previousId = 0;
+        foreach (string tag in pair ? new[] { "yv_case", "glass_case" } : new[] { "chest_key_case" })
+        {
+            sweepDeadline = SynNow + 30;
+            SSSafeRoom(p, f.room);
+            f.tag = tag;
+            f.fields = "{\"caseId\":" + Quote(tag) + ",\"floor\":" + Floor();
+            SSBegin(f.fields);
+            if (host)
+            {
+                IntVector2? site = null;
+                foreach (Vector2 dir in PickupDirections)
+                {
+                    IntVector2? at = f.room.GetNearestAvailableCell(p.CenterPosition + dir * 5f,
+                        new IntVector2(4, 4), CellTypes.FLOOR);
+                    if (!at.HasValue) continue;
+                    IntVector2 candidate = at.Value + IntVector2.One;
+                    if ((candidate.ToVector2() - p.CenterPosition).sqrMagnitude < 9f
+                        || (previous.HasValue && candidate.Equals(previous.Value))) continue;
+                    site = candidate;
+                    break;
+                }
+                if (!site.HasValue) throw new TimeoutException("No separate safe fixture cell: " + tag);
+                OwnFile(tag + "-cell", SSPosition(site.Value.ToVector2()));
+            }
+            while ((line = PickupRead(tag + "-cell")) == null) yield return null;
+            f.cell = SSParsePosition(line).ToIntVector2();
+            for (int x = -1; x <= 2; x++)
+            for (int y = -1; y <= 2; y++)
+            {
+                IntVector2 q = f.cell + new IntVector2(x, y);
+                if (!SSFloor(f.room, q.ToVector2()) || GameManager.Instance.Dungeon.data[q].isOccupied)
+                    throw new TimeoutException("Peer fixture footprint unavailable: " + tag);
+            }
+            foreach (object wait in NpcBarrier(tag + "-site", f.Location())) yield return wait;
+            foreach (object wait in pair ? PairShrine(f, previousId) : KeyChest(f)) yield return wait;
+            previous = f.cell;
+            previousId = f.id;
+            yield return null; // Unity deferred destruction before closing or starting the next case.
+            SSEnd("ok");
+        }
+    }
+
+    bool NpcNear(NpcFixture f, IPlayerInteractable target)
+    {
+        return f.player.CurrentRoom == f.room && f.room.IsRegistered(target)
+            && target.GetDistanceToPoint(f.player.CenterPosition) < 1f;
+    }
+
+    IEnumerable NpcApproach(NpcFixture f, IPlayerInteractable target, Vector2 center)
+    {
+        while (!NpcNear(f, target))
+        {
+            SSSafeRoom(f.player, f.room);
+            Move(f.player, center);
+            yield return null;
+        }
+        Release();
+        yield return null;
+        SSSafeRoom(f.player, f.room);
+        if (!NpcNear(f, target)) throw new TimeoutException("Lost interaction range: " + f.tag);
+    }
+
+    IEnumerable NpcClientRange(NpcFixture f, IPlayerInteractable target, SpeculativeRigidbody body)
+    {
+        if (role == "client")
+        {
+            foreach (object wait in NpcApproach(f, target, body.UnitCenter)) yield return wait;
+            OwnFile(f.tag + "-near", "yes");
+            while (!SweepSignal(f.tag + "-range", "yes")) yield return null;
+        }
+        else
+        {
+            while (!SweepSignal(f.tag + "-near", "yes")) yield return null;
+            Vector2 site = ((Component)target).transform.position;
+            if (target is Chest)
+            {
+                MethodInfo pose = AccessTools.Method(typeof(EtgMultiplayerPlugin), "TryCoopPosition");
+                object[] args = { f.slot, Vector2.zero };
+                while (!(bool)pose.Invoke(f.mod, args) || ((Vector2)args[1] - site).sqrMagnitude > 36f)
+                    yield return null;
+            }
+            else
+            {
+                MethodInfo range = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ShrineRequesterInRange");
+                while (!(bool)range.Invoke(f.mod, new object[] { f.slot, site })) yield return null;
+            }
+            OwnFile(f.tag + "-range", "yes");
+        }
+    }
+
+    static int GlassItems(PlayerController p)
+    { return p.passiveItems.Count(x => x != null && x.PickupObjectId == 565); }
+
+    static GameObject[] GlassViews(NpcFixture f)
+    {
+        IDictionary map = ((IDictionary)Member(f.mod, "companionProxies"))[f.slot] as IDictionary;
+        if (map == null) return new GameObject[0];
+        return map.Values.Cast<object>().Where(x => (byte)Member(x, "kind") == 2
+                && (bool)Member(x, "hasDefinition") && (int)Member(x, "itemId") == 565)
+            .Select(x => Member(x, "go") as GameObject).Where(x => x != null).Distinct().ToArray();
+    }
+
+    static uint PairPending(NpcFixture f, AdvancedShrineController shrine)
+    {
+        foreach (object pending in ((IDictionary)Member(f.mod, "pendingShrineUses")).Values)
+            if (ReferenceEquals(Member(pending, "shrine"), shrine) && (int)Member(pending, "shrineId") == f.id)
+                return (uint)Member(pending, "txn");
+        return 0;
+    }
+
+    bool PairSpent(NpcFixture f)
+    {
+        if (role == "host") return ((ShrineUseLedger)Member(f.mod, "shrineLedger")).IsSpent(f.id);
+        object state = ((IDictionary)Member(f.mod, "appliedSpentShrineStates"))[f.id];
+        return state != null && (bool)Member(state, "stateDone");
+    }
+
+    uint PairAttempt(NpcFixture f, AdvancedShrineController shrine, string action)
+    {
+        SSSafeRoom(f.player, f.room);
+        bool near = NpcNear(f, shrine);
+        if (!near) throw new TimeoutException("Shrine out of reach: " + action);
+        MethodInfo effect = AccessTools.Method(typeof(AdvancedShrineController), "DoShrineEffect",
+            new[] { typeof(PlayerController) });
+        if (effect == null) throw new TimeoutException("Missing native shrine effect.");
+        // This boundary arms the probe's step before the synchronous host application.
+        EmitEvent("shrine_attempt", f.fields + ",\"step\":" + Quote(action) + ",\"near\":" + SynBool(near)
+            + ",\"native\":true,\"pendingTxn\":" + PairPending(f, shrine)
+            + ",\"wallet\":" + f.player.carriedConsumables.Currency + "}");
+        effect.Invoke(shrine, new object[] { f.player });
+        return PairPending(f, shrine);
+    }
+
+    IEnumerable PairStage(NpcFixture f, AdvancedShrineController shrine, string phase)
+    {
+        bool host = role == "host";
+        string data = f.fields + ",\"phase\":" + Quote(phase) + ",\"wallet\":" + f.player.carriedConsumables.Currency
+            + ",\"modifiers\":" + f.player.ownerlessStatModifiers.Count + ",\"spent\":" + SynBool(PairSpent(f));
+        if (host) data += ",\"ledger\":" + ((ShrineUseLedger)Member(f.mod, "shrineLedger")).Grants;
+        if (f.tag == "yv_case")
+        {
+            data += ",\"price\":" + shrine.Costs[0].cost;
+            if (!host && phase == "poor") data += ",\"requests\":" + (int)PickupProbe("ShrinePairRequests");
+        }
+        else data += ",\"used\":" + SynBool((int)Member(shrine, "m_useCount") > 0)
+            + ",\"broken\":" + SynBool(!shrine.ShatterSpriteDisable.renderer.enabled)
+            + ",\"item565\":" + GlassItems(f.player);
+        EmitEvent("shrine_stage", data + "}");
+        foreach (object wait in NpcBarrier(f.tag + "-" + phase, f.fields)) yield return wait;
+    }
+
+    IEnumerable PairShrine(NpcFixture f, int previousId)
+    {
+        bool yv = f.tag == "yv_case", host = role == "host";
+        string name = yv ? "Shrine_YV" : "Shrine_Glass";
+        GameObject prefab = SSRetrieve(yv ? "9cb67cc26e234fadb825c005c255f56d" : "b69a0989b9ff49d8af6afc003dd095f0",
+            name, "Assets/Data/Prefabs/Interactable Objects/Shrines/" + name + ".prefab");
+        PlayerController p = f.player;
+        int wallet = p.carriedConsumables.Currency;
+        int modifiers = p.ownerlessStatModifiers.Count;
+        if (prefab == null || (!yv && (GlassItems(p) != 0 || (host && GlassViews(f).Length != 0))))
+            throw new TimeoutException("Missing prefab or pre-existing Glass items.");
+        AdvancedShrineController shrine = null;
+        GameObject root = UnityEngine.Object.Instantiate(prefab, new Vector3(f.cell.x, f.cell.y, f.cell.y),
+            Quaternion.identity) as GameObject;
+        try
+        {
+            shrine = root.GetComponentsInChildren<AdvancedShrineController>().SingleOrDefault();
+            if (shrine == null || shrine.specRigidbody == null || !shrine.isActiveAndEnabled)
+                throw new TimeoutException("No active shrine controller with collider.");
+            AccessTools.Field(typeof(AdvancedShrineController), "m_parentRoom").SetValue(shrine, f.room);
+            f.room.RegisterInteractable(shrine);
+            yield return null;
+            f.id = (int)AccessTools.Method(typeof(EtgMultiplayerPlugin), "ShrineIdOf")
+                .Invoke(null, new object[] { shrine });
+            if (f.id <= 0 || f.id == previousId) throw new TimeoutException("Missing or repeated shrine identity.");
+            f.fields += ",\"shrineId\":" + f.id;
+            bool authority = (bool)AccessTools.Method(typeof(EtgMultiplayerPlugin), "ShrineAuthorityOn")
+                .Invoke(f.mod, null);
+            string data = f.fields + f.Location() + ",\"authority\":" + SynBool(authority)
+                + ",\"reusable\":" + SynBool(shrine.CanBeReused);
+            if (!authority || shrine.CanBeReused != yv || shrine.Benefits == null || shrine.IsRNGShrine)
+                throw new TimeoutException("Unexpected shrine authority or fixture: " + name);
+            if (yv)
+            {
+                if (!shrine.IncrementMoneyCostEachUse || shrine.Costs.Count != 1
+                    || shrine.Costs[0].costType != ShrineCost.CostType.MONEY || shrine.Costs[0].cost != 10
+                    || shrine.IncrementMoneyCostAmount != 10 || shrine.Benefits.Count != 1
+                    || shrine.Benefits[0].benefitType != ShrineBenefit.BenefitType.STATS
+                    || shrine.Benefits[0].statMods.Length != 1)
+                    throw new TimeoutException("Expected a native YV 10/+10 stat shrine.");
+                data += ",\"costType\":" + Quote(shrine.Costs[0].costType.ToString())
+                    + ",\"firstPrice\":" + shrine.Costs[0].cost + ",\"priceStep\":" + shrine.IncrementMoneyCostAmount
+                    + ",\"benefit\":" + Quote(shrine.Benefits[0].benefitType.ToString());
+                p.carriedConsumables.Currency = host ? 20 : 9;
+            }
+            else
+            {
+                // Glass uses a particle system and hides the intact sprite, not a tk2d animation clip.
+                bool canBreak = shrine.ShattersOnUse && shrine.ShatterSpriteDisable != null
+                    && shrine.ShatterSpriteDisable.renderer != null && shrine.ShatterSystem != null
+                    && shrine.ShatterSystem.GetComponent("ParticleSystem") != null;
+                int rewards = shrine.Benefits.Count(b => b.benefitType == ShrineBenefit.BenefitType.SPECIFIC_ITEM
+                    && b.targetItemID == 565);
+                if (!shrine.IsGlassShrine || !canBreak || rewards != 3 || rewards != shrine.Benefits.Count)
+                    throw new TimeoutException("Expected breakable Glass shrine with three #565 grants.");
+                data += ",\"glass\":" + SynBool(shrine.IsGlassShrine) + ",\"hasBreakAnimator\":" + SynBool(canBreak)
+                    + ",\"rewardItemId\":" + shrine.Benefits[0].targetItemID + ",\"rewardCount\":" + rewards;
+            }
+            // A miss arms a scan cooldown. Do not start a second fixture while the old index is still hot.
+            while (Time.unscaledTime < (float)Member(f.mod, "shrineScanAgainAt")) yield return null;
+            EmitEvent("shrine_fixture", data + "}");
+            foreach (object wait in PairStage(f, shrine, "initial")) yield return wait;
+            foreach (object wait in NpcClientRange(f, shrine, shrine.specRigidbody)) yield return wait;
+            ShrineUseLedger ledger = (ShrineUseLedger)Member(f.mod, "shrineLedger");
+            long grants = ledger.Grants;
+            if (yv)
+            {
+                if (!host)
+                {
+                    if (p.carriedConsumables.Currency != 9) throw new TimeoutException("Missing 9-shell fixture.");
+                    PairAttempt(f, shrine, "poor");
+                    OwnFile("yv-poor-tried", "yes");
+                }
+                while (!SweepSignal("yv-poor-tried", "yes")) yield return null;
+                double settled = SynNow + 0.5;
+                while (SynNow < settled) yield return null;
+                bool clean = p.carriedConsumables.Currency == (host ? 20 : 9) && shrine.Costs[0].cost == 10
+                    && p.ownerlessStatModifiers.Count == modifiers && !PairSpent(f) && PairPending(f, shrine) == 0
+                    && (host ? ledger.Grants == grants : (int)PickupProbe("ShrinePairRequests") == 0);
+                foreach (object wait in PairStage(f, shrine, "poor")) yield return wait;
+                SSProduct(clean, "Unaffordable YV interaction had side effects.");
+                if (!host)
+                {
+                    p.carriedConsumables.Currency = 10;
+                    uint txn = PairAttempt(f, shrine, "client_pay");
+                    if (txn == 0 || PairAttempt(f, shrine, "client_repeat") != txn)
+                        throw new TimeoutException("YV repeat did not retain the pending transaction.");
+                }
+                while (shrine.Costs[0].cost != 20 || PairPending(f, shrine) != 0 || (host && ledger.Grants == grants))
+                    yield return null;
+                foreach (object wait in PairStage(f, shrine, "client_paid")) yield return wait;
+                if (host)
+                {
+                    foreach (object wait in NpcApproach(f, shrine, shrine.specRigidbody.UnitCenter)) yield return wait;
+                    if (shrine.Costs[0].cost != 20 || p.carriedConsumables.Currency != 20)
+                        throw new TimeoutException("YV host quote or wallet changed.");
+                    PairAttempt(f, shrine, "host_pay");
+                }
+                while (shrine.Costs[0].cost != 30 || (host && ledger.Grants < grants + 2)) yield return null;
+                foreach (object wait in PairStage(f, shrine, "host_paid")) yield return wait;
+            }
+            else
+            {
+                if (!host && PairAttempt(f, shrine, "client_use") == 0)
+                    throw new TimeoutException("Glass use did not start a transaction.");
+                while (!PairSpent(f) || (int)Member(shrine, "m_useCount") == 0 || shrine.ShatterSpriteDisable.renderer.enabled
+                    || PairPending(f, shrine) != 0 || (!host && GlassItems(p) != 3)) yield return null;
+                GameObject[] views = null;
+                if (host) while ((views = GlassViews(f)).Length != 3) yield return null;
+                foreach (object wait in PairStage(f, shrine, "client_used")) yield return wait;
+                if (host)
+                {
+                    foreach (object wait in NpcApproach(f, shrine, shrine.specRigidbody.UnitCenter)) yield return wait;
+                    PairAttempt(f, shrine, "host_retry");
+                    OwnFile("glass-retried", "yes");
+                }
+                while (!SweepSignal("glass-retried", "yes")) yield return null;
+                yield return null;
+                foreach (object wait in PairStage(f, shrine, "host_retry")) yield return wait;
+                if (!host)
+                {
+                    int before = GlassItems(p);
+                    if (before != 3) throw new TimeoutException("Glass inventory changed before cleanup.");
+                    for (int i = 0; i < before; i++) p.RemovePassiveItem(565);
+                    EmitEvent("shrine_remove", f.fields + ",\"itemId\":565,\"count\":" + (before - GlassItems(p)) + "}");
+                    OwnFile("glass-removed", "yes");
+                }
+                while (!SweepSignal("glass-removed", "yes")) yield return null;
+                if (host)
+                {
+                    while (views.Any(go => go != null) || GlassViews(f).Length != 0) yield return null;
+                    OwnFile("glass-destroyed", "yes");
+                }
+                while (!SweepSignal("glass-destroyed", "yes")) yield return null;
+                foreach (object wait in PairStage(f, shrine, "cleanup")) yield return wait;
+            }
+        }
+        finally
+        {
+            Release();
+            if (yv)
+            {
+                p.carriedConsumables.Currency = wallet;
+                // STATS adds the clone's modifier references directly to the ownerless list.
+                if (shrine != null && shrine.Benefits != null && shrine.Benefits.Count == 1
+                    && shrine.Benefits[0].statMods != null)
+                {
+                    foreach (StatModifier m in shrine.Benefits[0].statMods)
+                        while (p.ownerlessStatModifiers.Remove(m)) { }
+                    p.stats.RecalculateStats(p, false, false);
+                }
+            }
+            else for (int i = GlassItems(p); i > 0; i--) p.RemovePassiveItem(565);
+            if (shrine != null && f.room.IsRegistered(shrine)) f.room.DeregisterInteractable(shrine);
+            if (root != null) UnityEngine.Object.Destroy(root);
+        }
+    }
+
+    static uint ChestOperation(IDictionary escrows, int id)
+    {
+        uint txn = 0;
+        foreach (DictionaryEntry e in escrows)
+        {
+            if ((int)Member(e.Value, "id") != id) continue;
+            if (txn != 0) throw new TimeoutException("Multiple pending operations for one chest.");
+            txn = (uint)e.Key;
+        }
+        return txn;
+    }
+
+    static string ChestStateFields(NpcFixture f, Chest box)
+    {
+        return ",\"runId\":" + Quote(((Guid)Member(f.mod, "sharedKeyRun")).ToString("D"))
+            + ",\"keyVersion\":" + (long)Member(f.mod, "sharedKeyVersion")
+            + ",\"balance\":" + (int)Member(f.mod, "sharedKeyBalance")
+            + ",\"isOpen\":" + SynBool(box.IsOpen) + ",\"pickedUp\":" + SynBool(box.pickedUp)
+            + ",\"registered\":" + SynBool(f.room.IsRegistered(box));
+    }
+
+    IEnumerable KeyChest(NpcFixture f)
+    {
+        bool host = role == "host";
+        PlayerController p = f.player;
+        EtgMultiplayerPlugin mod = f.mod;
+        IDictionary escrows = (IDictionary)Member(mod, "chestKeyEscrows");
+        IDictionary states = (IDictionary)Member(mod, "environmentStates");
+        SharedKeyLedger keys = (SharedKeyLedger)Member(mod, "sharedKeyLedger");
+        // The normal run starts with one team key. Never write a mirror, grant keys or reset the ledger.
+        while (!(bool)Member(mod, "SharedKeysActive") || (Guid)Member(mod, "sharedKeyRun") == Guid.Empty
+            || (int)Member(mod, "sharedKeyFloor") != Floor() || (long)Member(mod, "sharedKeyVersion") < 0
+            || (int)Member(mod, "sharedKeyBalance") != 1 || p.carriedConsumables.KeyBullets != 1)
+            yield return null;
+        RewardManager rewards = GameManager.Instance.RewardManager;
+        if (rewards == null || rewards.C_Chest == null) throw new TimeoutException("Missing native C chest.");
+        Chest box = null;
+        List<CellData> occupied = new List<CellData>();
+        try
+        {
+            box = Chest.Spawn(rewards.C_Chest, f.cell, f.room, true);
+            if (box == null) throw new TimeoutException("C chest spawn failed.");
+            // Chest.Initialize marks its collider cells occupied; the site was empty before spawn.
+            IntVector2 lo = box.specRigidbody.UnitBottomLeft.ToIntVector2(VectorConversions.Floor);
+            IntVector2 hi = box.specRigidbody.UnitTopRight.ToIntVector2(VectorConversions.Floor);
+            for (int x = lo.x; x <= hi.x; x++)
+            for (int y = lo.y; y <= hi.y; y++)
+                if (x >= f.cell.x - 1 && x <= f.cell.x + 2 && y >= f.cell.y - 1 && y <= f.cell.y + 2)
+                    occupied.Add(GameManager.Instance.Dungeon.data[new IntVector2(x, y)]);
+            while (box.TemporarilyUnopenable || !f.room.IsRegistered(box)
+                || (!host && !(bool)Member(mod, "ChestRequestConnectionReady"))) yield return null;
+            SSSafeRoom(p, f.room);
+            f.id = (int)AccessTools.Method(typeof(EtgMultiplayerPlugin), "EnvironmentId",
+                new[] { typeof(byte), typeof(Component) }).Invoke(null, new object[] { (byte)5, box });
+            if (f.id <= 0 || states.Contains(f.id) || escrows.Count != 0)
+                throw new TimeoutException("Chest has no fresh environment identity.");
+            f.fields += ",\"envId\":" + f.id;
+            Guid run = (Guid)Member(mod, "sharedKeyRun");
+            long version = (long)Member(mod, "sharedKeyVersion");
+            bool infinite = p.carriedConsumables.InfiniteKeys
+                || (bool)AccessTools.Method(typeof(EtgMultiplayerPlugin), "IsLocalPlayerHoldingInfiniteKey")
+                    .Invoke(null, new object[] { p })
+                || (host && (bool)AccessTools.Method(typeof(EtgMultiplayerPlugin), "HostVerifiedInfiniteKey")
+                    .Invoke(mod, new object[] { f.slot }));
+            bool visible = box.LockAnimator != null && box.LockAnimator.renderer != null && box.LockAnimator.renderer.enabled;
+            bool ordinary = box.ChestIdentifier == Chest.SpecialChestIdentifier.NORMAL && !box.IsMimic
+                && !box.IsGlitched && !box.IsRainbowChest && !box.IsMirrorChest && !box.IsTruthChest
+                && !box.IsSealed && !box.IsBroken && !box.IsLockBroken && !box.lootTable.CompletesSynergy;
+            PickupObject.ItemQuality quality = rewards.GetQualityFromChest(box);
+            EmitEvent("chest_fixture", f.fields + f.Location() + ChestStateFields(f, box)
+                + ",\"quality\":" + Quote(quality.ToString()) + ",\"ordinary\":" + SynBool(ordinary)
+                + ",\"locked\":" + SynBool(box.IsLocked) + ",\"visibleLock\":" + SynBool(visible)
+                + ",\"infiniteKeys\":" + SynBool(infinite) + "}");
+            if (infinite || !ordinary || quality != PickupObject.ItemQuality.C || !visible || !box.IsLocked
+                || box.IsOpen || box.pickedUp || (int)Member(mod, "sharedKeyBalance") != 1
+                || (host && (keys.RunId != run || keys.FloorGeneration != Floor() || keys.SharedKeyCount != 1
+                    || keys.Version != version || keys.TotalReserved != 0)))
+                throw new TimeoutException("Need an ordinary visible locked C chest and one unreserved key.");
+            foreach (object wait in NpcBarrier("chest-fixture", f.fields + "|" + run.ToString("D") + "|" + version))
+                yield return wait;
+            foreach (object wait in NpcClientRange(f, box, box.specRigidbody)) yield return wait;
+            uint txn = 0;
+            if (!host)
+            {
+                // No yield between native entries: read the real escrow before and after each call.
+                for (int attempt = 1; attempt <= 2; attempt++)
+                {
+                    bool near = NpcNear(f, box);
+                    if (!near) throw new TimeoutException("Chest is out of reach.");
+                    uint before = ChestOperation(escrows, f.id);
+                    box.Interact(p);
+                    uint after = ChestOperation(escrows, f.id);
+                    EmitEvent("chest_interact", f.fields + ",\"attempt\":" + attempt + ",\"near\":" + SynBool(near)
+                        + ",\"native\":true,\"alreadyPending\":" + SynBool(before != 0) + ",\"txn\":" + after + "}");
+                    if (after == 0 || before != txn || (attempt == 2 && after != txn))
+                        throw new TimeoutException("Chest did not retain the first pending operation.");
+                    txn = after;
+                }
+                OwnFile("chest-txn", txn.ToString(Invariant));
+            }
+            else
+            {
+                string raw;
+                while ((raw = PickupRead("chest-txn")) == null) yield return null;
+                txn = UInt32.Parse(raw, Invariant);
+                EnvironmentTransactionLedger ledger = (EnvironmentTransactionLedger)Member(f.connection, "environmentLedger");
+                while (ledger.StatusOf(txn) != 1) yield return null;
+            }
+            while (!states.Contains(f.id) || (byte)Member(states[f.id], "lastStatus") != 3
+                || (uint)Member(states[f.id], "revision") == 0 || !box.IsOpen || !box.pickedUp
+                || f.room.IsRegistered(box) || escrows.Count != 0 || (long)Member(mod, "sharedKeyVersion") <= version
+                || (int)Member(mod, "sharedKeyBalance") != 0 || p.carriedConsumables.KeyBullets != 0)
+                yield return null;
+            foreach (object wait in NpcBarrier("chest-settled", f.id + "|" + txn)) yield return wait;
+            // Let PresentItem finish its scaled-time animation and retire its own temporary VFX.
+            float settle = BraveTime.ScaledTimeSinceStartup + 1f;
+            while (BraveTime.ScaledTimeSinceStartup < settle) yield return null;
+            uint revision = (uint)Member(states[f.id], "revision");
+            EmitEvent("chest_terminal", f.fields + ChestStateFields(f, box) + ",\"txn\":" + txn
+                + ",\"revision\":" + revision + ",\"pendingEscrow\":" + escrows.Count
+                + ",\"lootRolls\":" + (int)PickupProbe("ChestKeyLootRolls") + "}");
+            foreach (object wait in NpcBarrier("chest-terminal", f.id + "|" + txn + "|" + revision)) yield return wait;
+        }
+        finally
+        {
+            Release();
+            if (box != null)
+            {
+                if (f.room.IsRegistered(box)) f.room.DeregisterInteractable(box);
+                box.DeregisterChestOnMinimap();
+                UnityEngine.Object.Destroy(box.gameObject);
+            }
+            foreach (CellData cell in occupied) cell.isOccupied = false;
+        }
     }
 
     IEnumerator ShrineSellCases(EtgMultiplayerPlugin mod, PlayerController p)
@@ -3127,6 +3633,24 @@ public sealed class EtgLabDriver : BaseUnityPlugin
     const string EnemyDoorMimic = "9189f46c47564ed588b9108965f975c9";
     const string EnemyBunker = "8817ab9de885424d9ba83455ead5ffef";
 
+    // Only these eight fixtures bypass death in addition to Door Mimic.
+    // catalog.json: placeableWidth (x), placeableHeight (y), not field order.
+    static IntVector2 EnemyProtectedBossSize(string guid)
+    {
+        switch (guid)
+        {
+            case "880bbe4ce1014740ba6b4e2ea521e49d": // BossFinalRobot
+            case "8b913eea3d174184be1af362d441910d": // BossFinalConvict
+            case "2ccaa1b7ae10457396a1796decda9cf6": return new IntVector2(2, 2); // Agunim
+            case "39dca963ae2b4688b016089d926308ab": return new IntVector2(3, 3); // Gunon
+            case "6868795625bd46f3ae3e4377adce288b": return new IntVector2(1, 2); // ResourcefulRat
+            case "8d441ad4e9924d91b6070d5b3438d066": return new IntVector2(6, 6); // BossFinalGuide
+            case "4d164ba3f62648809a4a82c90fc22cae": return new IntVector2(10, 10); // MetalGearRat
+            case "41ee1c8538e8474a82a74c4aff99c712": return new IntVector2(10, 12); // Helicopter
+            default: return IntVector2.Zero;
+        }
+    }
+
     static float EnemyFootprintDistance(IntVector2 origin, IntVector2 size, Vector2 at)
     {
         Vector2 closest = new Vector2(Mathf.Clamp(at.x, origin.x, origin.x + size.x),
@@ -3134,47 +3658,111 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         return (at - closest).sqrMagnitude;
     }
 
-    // Match DungeonPlaceableUtility: the uninitialized prefab's cached Clearance
-    // may be zero, but Spawn aligns its manual Ground collider in pixel units.
-    static IntVector2 EnemyManualFootprint(AIActor prefab)
+    static IntVector2 EnemyFixtureClearance(AIActor prefab, string guid, IntVector2 bossSize,
+        out bool zeroFootprintFallback, out string source)
     {
+        zeroFootprintFallback = false;
+        source = "missingCollider";
         AIActorDummy dummy = prefab as AIActorDummy;
         GameObject real = dummy == null ? prefab.gameObject : dummy.realPrefab;
-        SpeculativeRigidbody body = real == null ? null : real.GetComponent<SpeculativeRigidbody>();
-        PixelCollider ground = body == null || body.PixelColliders == null || body.PixelColliders.Count == 0
-            ? null : body.GetPixelCollider(ColliderType.Ground);
-        if (ground == null || ground.ColliderGenerationMode != PixelCollider.PixelColliderGeneration.Manual
-            || ground.ManualWidth <= 0 || ground.ManualHeight <= 0) return IntVector2.Zero;
-        return PhysicsEngine.PixelToUnit(new IntVector2(ground.ManualWidth, ground.ManualHeight))
-            .ToIntVector2(VectorConversions.Ceil);
+        AIActor actor = real == null ? null : real.GetComponent<AIActor>();
+        SpeculativeRigidbody body = actor == null ? null : actor.specRigidbody;
+        if (body == null || body.PrimaryPixelCollider == null) return IntVector2.Zero;
+        bool mimic = guid == EnemyDoorMimic;
+        IntVector2 cached = mimic ? IntVector2.Zero : actor.Clearance;
+        zeroFootprintFallback = !mimic && cached.x == 0 && cached.y == 0;
+        bool protectedBoss = bossSize.x > 0;
+        if (guid == EnemyBunker) bossSize = new IntVector2(7, 9);
+        if (!mimic && !zeroFootprintFallback && bossSize.x == 0)
+        {
+            source = "cached";
+            return cached;
+        }
+
+        // Spawn aligns the real prefab's Ground collider, falling back to Primary.
+        // Catalog sizes bound the rectangle but cannot replace a missing native anchor.
+        if (body.PixelColliders.Any(c => c == null)) return IntVector2.Zero;
+        PixelCollider ground = body.GroundPixelCollider;
+        source = "ground";
+        if (ground == null && (mimic || protectedBoss))
+        {
+            ground = body.PrimaryPixelCollider;
+            source = "primary";
+        }
+        if (ground == null || ground.ColliderGenerationMode != PixelCollider.PixelColliderGeneration.Manual)
+        {
+            source += "NotManual";
+            return IntVector2.Zero;
+        }
+        if (ground.ManualWidth <= 0 || ground.ManualHeight <= 0)
+        {
+            if (!protectedBoss) return IntVector2.Zero;
+            source += "+catalog";
+        }
+        IntVector2 pixels = new IntVector2(ground.ManualWidth, ground.ManualHeight);
+        IntVector2 size = PhysicsEngine.PixelToUnit(pixels).ToIntVector2(VectorConversions.Ceil);
+        return new IntVector2(Math.Max(cached.x, Math.Max(size.x, bossSize.x)),
+            Math.Max(cached.y, Math.Max(size.y, bossSize.y)));
     }
 
-    static IntVector2? FindSafeEnemyCell(RoomHandler room, Vector2 playerPos, Vector2 peerPos, IntVector2 clearance)
+    static IEnumerable<IntVector2> EnemyCellOrigins(RoomHandler room, Vector2 playerPos,
+        IntVector2 clearance, bool exhaustive)
     {
-        Dungeon dungeon = GameManager.Instance.Dungeon;
-        if (room == null || dungeon == null || clearance.x < 1 || clearance.y < 1
-            || clearance.x > 32 || clearance.y > 32 || !IsFiniteVec(playerPos) || !IsFiniteVec(peerPos)) return null;
+        if (exhaustive)
+        {
+            IntVector2 last = room.area.dimensions - clearance;
+            for (int y = 0; y <= last.y; y++)
+            for (int x = 0; x <= last.x; x++)
+                yield return room.area.basePosition + new IntVector2(x, y);
+            yield break;
+        }
         foreach (float radius in new[] { 8f, 10f, 12f, 6f, 4.5f })
         foreach (Vector2 dir in PickupDirections)
         {
             IntVector2? candidate = room.GetNearestAvailableCell(playerPos + dir * radius, clearance, CellTypes.FLOOR);
-            if (!candidate.HasValue) continue;
-            IntVector2 at = candidate.Value;
-            if (EnemyFootprintDistance(at, clearance, playerPos) < 9f
-                || EnemyFootprintDistance(at, clearance, peerPos) < 9f) continue;
+            if (candidate.HasValue) yield return candidate.Value;
+        }
+    }
+
+    static IntVector2? FindSafeEnemyCell(RoomHandler room, Vector2 playerPos, Vector2 peerPos,
+        IntVector2 clearance, bool exhaustive, out string scan)
+    {
+        scan = "";
+        Dungeon dungeon = GameManager.Instance.Dungeon;
+        if (room == null || dungeon == null || !IsFiniteVec(playerPos) || !IsFiniteVec(peerPos)) return null;
+        int tested = 0, host = 0, peer = 0, floor = 0, door = 0, trap = 0, path = 0, valid = 0;
+        IntVector2? best = null;
+        float bestScore = float.MaxValue;
+        foreach (IntVector2 at in EnemyCellOrigins(room, playerPos, clearance, exhaustive))
+        {
+            // Count one rejection per origin. Distance is to the whole footprint, not its center.
+            tested++;
+            if (EnemyFootprintDistance(at, clearance, playerPos) < 9f) { host++; continue; }
+            if (EnemyFootprintDistance(at, clearance, peerPos) < 9f) { peer++; continue; }
             bool good = true;
             for (int y = 0; y < clearance.y && good; y++)
             for (int x = 0; x < clearance.x && good; x++)
             {
                 IntVector2 q = at + new IntVector2(x, y);
-                if (!dungeon.data.CheckInBoundsAndValid(q)) { good = false; break; }
-                CellData cell = dungeon.data[q];
-                good = cell != null && cell.parentRoom == room && cell.IsPassable
-                    && !cell.isExitCell && !cell.isDoorFrameCell && !cell.containsTrap && !cell.isOccludedByTopWall;
+                CellData cell = dungeon.data.CheckInBoundsAndValid(q) ? dungeon.data[q] : null;
+                if (cell == null || cell.parentRoom != room) { floor++; good = false; }
+                else if (cell.isExitCell || cell.isDoorFrameCell) { door++; good = false; }
+                else if (cell.containsTrap || (exhaustive && cell.IsTrapZone)) { trap++; good = false; }
+                else if (!cell.IsPassable || cell.isOccludedByTopWall) { floor++; good = false; }
             }
-            if (good) return at;
+            if (!good) continue;
+            if (!exhaustive) return at;
+            if (!Pathfinding.Pathfinder.Instance.IsPassable(at, clearance, CellTypes.FLOOR)) { path++; continue; }
+            valid++;
+            // Keep the original first probe as a preference, never as an admission filter.
+            float score = (at.ToVector2() + clearance.ToVector2() * 0.5f - (playerPos + Vector2.right * 8f)).sqrMagnitude;
+            if (score < bestScore) { best = at; bestScore = score; }
         }
-        return null;
+        if (exhaustive)
+            scan = ",\"rectangles\":" + tested + ",\"rejectHost\":" + host + ",\"rejectPeer\":" + peer
+                + ",\"rejectFloor\":" + floor + ",\"rejectDoor\":" + door + ",\"rejectTrap\":" + trap
+                + ",\"rejectPath\":" + path + ",\"validRectangles\":" + valid;
+        return best;
     }
 
     static bool EnemyRoomObject(Dungeon dungeon, RoomHandler room, Component item)
@@ -3237,11 +3825,13 @@ public sealed class EtgLabDriver : BaseUnityPlugin
 
     // Only an unowned, non-interactive decoration and its own mesh may be
     // classified as cosmetic. Never discard an actor, projectile, body or pickup.
-    static bool EnemyCosmetic(Component c, bool bunker)
+    static bool EnemyCosmetic(Component c, string guid)
     {
         if (!(c is DebrisObject) && !(c is MeshRenderer)) return false;
         GameObject go = c.gameObject;
-        if (go.name != "candle_knocked_over_01(Clone)" && !(bunker && go.name == "VFX_Bunker_Shard_Small(Clone)"))
+        if (go.name != "candle_knocked_over_01(Clone)"
+            && !(guid == EnemyBunker && go.name == "VFX_Bunker_Shard_Small(Clone)")
+            && !(guid == "c00390483f394a849c36143eb878998f" && go.name == "VFX_BulletBros_ShadesShades(Clone)"))
             return false;
         DebrisObject debris = go.GetComponent<DebrisObject>();
         return debris != null && !debris.IsCorpse && !debris.IsPickupObject
@@ -3254,7 +3844,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
 
     static string EnemyResidueFields(Dungeon dungeon, RoomHandler room, IDictionary states,
         Dictionary<string,Component> baseline, HashSet<AIActor> baseActors, Dictionary<int,string> background,
-        AIActor specimen, bool spawnedForCase, int caseWire, bool sealedBefore, bool bunker,
+        AIActor specimen, bool spawnedForCase, int caseWire, bool sealedBefore, string guid,
         Dictionary<AIActor,Transform> dormant, out bool clean, out bool attributed,
         List<Component> blockers = null)
     {
@@ -3290,7 +3880,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 && nativeParent != null && actor.transform.parent == nativeParent && !EnemyRoomObject(dungeon, room, actor)
                 && EnemyFootprintDistance(room.area.basePosition, room.area.dimensions, actor.transform.position) > 9f;
             string origin = !spawnedForCase ? "no_fixture_spawned" : owned ? "fixture" : foreign ? "preexisting_host_wire"
-                : remote ? "preexisting_remote_native" : actor == null && wire < 0 && EnemyCosmetic(c, bunker)
+                : remote ? "preexisting_remote_native" : actor == null && wire < 0 && EnemyCosmetic(c, guid)
                 ? "cosmetic_debris" : "unknown";
             if (origin == "fixture" || origin == "unknown")
             {
@@ -3411,12 +4001,31 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         return active == null || !active.Any(x => ReferenceEquals(x, actor));
     }
 
-    static bool RetireEnemyFixture(RoomHandler room, AIActor actor, bool protectedMimic)
+    static bool RetireEnemyFixture(EtgMultiplayerPlugin mod, IDictionary states, RoomHandler room,
+        AIActor actor, string guid, int wireId, out bool silent)
     {
+        silent = false;
         if (actor == null) return false;
-        if (!protectedMimic) { actor.EraseFromExistence(true); return false; }
-        room.DeregisterEnemy(actor, true);  // suppressClearChecks: no fabricated room clear or boss death.
-        UnityEngine.Object.Destroy(actor.gameObject);
+        bool boss = EnemyProtectedBossSize(guid).x > 0;
+        if (!boss && guid != EnemyDoorMimic) { actor.EraseFromExistence(true); return false; }
+        try
+        {
+            // Mark only this live Group A binding. The regular host sweep and compensation
+            // then both use DeathFlagsSilentRetire, before corpse FX or Past retention.
+            object state = boss && wireId >= 0 ? states[wireId] : null;
+            if (state != null && ReferenceEquals(Member(state, "actor"), actor)
+                && (ushort)Member(state, "wireId") == wireId
+                && (int)Member(state, "floor") == (int)Member(mod, "hostFloorCounter")
+                && String.Equals(actor.EnemyGuid, guid, StringComparison.OrdinalIgnoreCase)
+                && String.Equals((string)Member(state, "guid"), guid, StringComparison.OrdinalIgnoreCase)
+                && actor.PreventAutoKillOnBossDeath && actor.healthHaver != null && !actor.healthHaver.IsDead)
+            {
+                ((TombstoneLedger)Member(mod, "silentRetiredEnemyIds")).Add(wireId);
+                silent = true;
+            }
+            room.DeregisterEnemy(actor, true); // suppressClearChecks: no fabricated room clear or boss death.
+        }
+        finally { UnityEngine.Object.Destroy(actor.gameObject); }
         return true;
     }
 
@@ -3443,7 +4052,9 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             for (int i = 0; i < guids.Length; i++)
             {
                 string guid = guids[i], f = i.ToString(Invariant);
-                bool mimic = guid == EnemyDoorMimic, bunker = guid == EnemyBunker;
+                bool mimic = guid == EnemyDoorMimic;
+                IntVector2 bossSize = EnemyProtectedBossSize(guid);
+                bool nonlethal = mimic || bossSize.x > 0;
                 string j = "{\"caseId\":" + Quote("enemy_" + guid) + ",\"guid\":" + Quote(guid)
                     + ",\"index\":" + f + ",\"total\":" + guids.Length.ToString(Invariant);
                 double start = SynNow;
@@ -3528,7 +4139,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                     bool clean, attributed;
                     List<Component> blockers = mimic ? new List<Component>() : null;
                     string left = EnemyResidueFields(dungeon, room, states, baseline, baseActors, background,
-                        replica, hostSpawned, wire, sealedBefore, bunker, dormant, out clean, out attributed, blockers);
+                        replica, hostSpawned, wire, sealedBefore, guid, dormant, out clean, out attributed, blockers);
                     List<GameObject> waitFx = !clean && mimic && guids.Length == 1 && matched
                         && wireRetired && objectDestroyed && unregistered && p.CurrentRoom == room
                         && GameManager.Instance.Dungeon == dungeon && room.IsSealed == sealedBefore
@@ -3553,7 +4164,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                         bool destroyed = !waitFx.Exists(x => x != null);
                         bool registryClear = !waitFx.Exists(obj => deathFx.Exists(x => ReferenceEquals(x, obj)));
                         left = EnemyResidueFields(dungeon, room, states, baseline, baseActors, background,
-                            replica, hostSpawned, wire, sealedBefore, bunker, dormant, out clean, out attributed);
+                            replica, hostSpawned, wire, sealedBefore, guid, dormant, out clean, out attributed);
                         bool scanClean = clean;
                         clean = scanClean && inBudget && destroyed && registryClear && p.CurrentRoom == room;
                         wireRetired = !states.Contains(wire);
@@ -3597,10 +4208,10 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 bool matchingRoom = pos[0] + "|" + pos[1] == SSRoomKey(room) && pos[4] == "open";
                 AIActor prefab = null, spawned = null;
                 IntVector2 clearance = IntVector2.Zero;
-                bool zeroFootprintFallback = false;
+                bool zeroFootprintFallback = false, silent = false;
                 bool spawnedOk = false, noCell = false, protectedMimic = false, direct = false, retirementStarted = false;
                 int wireId = -1;
-                string detail = "";
+                string detail = "", footprintSource = "", scan = "";
                 try
                 {
                     if (mimic && guids.Length != 1) detail = "REQUIRES_ISOLATED_PROCESS";
@@ -3611,25 +4222,21 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                         if (prefab == null) detail = "PREFAB_UNAVAILABLE";
                         else
                         {
-                            clearance = mimic ? EnemyManualFootprint(prefab) : prefab.Clearance;
-                            if (bunker) clearance = new IntVector2(Math.Max(7, clearance.x), Math.Max(9, clearance.y));
-                            else if (!mimic && clearance.x == 0 && clearance.y == 0)
-                            {
-                                zeroFootprintFallback = true;
-                                clearance = EnemyManualFootprint(prefab);
-                                if (clearance.x == 0 && clearance.y == 0) clearance = IntVector2.One;
-                            }
-                            IntVector2? cell = FindSafeEnemyCell(room, p.CenterPosition, peerAt, clearance);
-                            if (!cell.HasValue) { noCell = true; detail = "NO_SAFE_CELL"; }
+                            clearance = EnemyFixtureClearance(prefab, guid, bossSize, out zeroFootprintFallback, out footprintSource);
+                            bool verified = clearance.x > 0 && clearance.y > 0 && clearance.x <= 32 && clearance.y <= 32;
+                            IntVector2? cell = verified ? FindSafeEnemyCell(room, p.CenterPosition, peerAt, clearance,
+                                bossSize.x >= 10, out scan) : null;
+                            if (!verified) detail = "FOOTPRINT_UNVERIFIED";
+                            else if (!cell.HasValue) { noCell = true; detail = "NO_SAFE_CELL"; }
                             else
                             {
                                 // No built-in wall correction: it could shift a verified footprint to an unchecked position.
                                 spawned = AIActor.Spawn(prefab, cell.Value, room, false);
                                 spawnedOk = spawned != null;
-                                if (spawnedOk && mimic)
+                                if (spawnedOk && nonlethal)
                                 {
                                     spawned.PreventAutoKillOnBossDeath = true;
-                                    protectedMimic = spawned.PreventAutoKillOnBossDeath;
+                                    protectedMimic = mimic && spawned.PreventAutoKillOnBossDeath;
                                 }
                                 double bindUntil = SynNow + 3.0;
                                 while (spawnedOk && wireId < 0 && SynNow < bindUntil)
@@ -3650,7 +4257,8 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                         double observe = SynNow + 0.65;
                         while (SynNow < observe) yield return null;
                         retirementStarted = true;
-                        direct = RetireEnemyFixture(room, spawned, mimic);
+                        direct = RetireEnemyFixture(mod, states, room, spawned, guid, wireId, out silent);
+                        if (bossSize.x > 0 && !silent) detail = "SILENT_RETIRE_UNVERIFIED";
                         double retiring = SynNow + 4.0;
                         while (SynNow < retiring && (spawned != null || (wireId >= 0 && states.Contains(wireId))))
                             yield return null;
@@ -3658,7 +4266,8 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 }
                 finally
                 {
-                    if (!retirementStarted && spawned != null) RetireEnemyFixture(room, spawned, mimic);
+                    if (!retirementStarted && spawned != null)
+                        RetireEnemyFixture(mod, states, room, spawned, guid, wireId, out silent);
                 }
                 OwnFile("enemy-end-" + f, guid);
                 string clientDisposition;
@@ -3668,11 +4277,11 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 while (SynNow < tail) yield return null;
                 bool hostClean, hostAttributed;
                 string residual = EnemyResidueFields(dungeon, room, states, baseline, baseActors, background,
-                    spawned, spawnedOk, wireId, sealedBefore, bunker, dormant, out hostClean, out hostAttributed);
+                    spawned, spawnedOk, wireId, sealedBefore, guid, dormant, out hostClean, out hostAttributed);
                 bool objectGone = spawnedOk && spawned == null;
                 bool roomGone = spawnedOk && EnemyRoomUnregistered(room, spawned);
                 bool wireGone = wireId >= 0 && !states.Contains(wireId);
-                bool removedOk = objectGone && roomGone && wireGone && hostClean;
+                bool removedOk = objectGone && roomGone && wireGone && hostClean && (bossSize.x == 0 || silent);
                 EmitEvent("case_end", j + ",\"status\":" + Quote(!hostClean ? (hostAttributed ? "error" : "incomplete")
                     : wireId < 0 ? "incomplete" : removedOk ? "ok" : "error")
                     + ",\"spawned\":" + SynBool(spawnedOk) + ",\"noSafeCell\":" + SynBool(noCell)
@@ -3681,6 +4290,8 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                     + ",\"wireRetired\":" + SynBool(wireGone)
                     + ",\"clearanceX\":" + clearance.x.ToString(Invariant) + ",\"clearanceY\":" + clearance.y.ToString(Invariant)
                     + ",\"zeroFootprintFallback\":" + SynBool(zeroFootprintFallback)
+                    + ",\"footprintSource\":" + Quote(footprintSource) + ",\"silentRetireMarked\":" + SynBool(silent)
+                    + ",\"roomWidth\":" + room.area.dimensions.x + ",\"roomHeight\":" + room.area.dimensions.y + scan
                     + ",\"protectedMimic\":" + SynBool(protectedMimic) + ",\"directDeregister\":" + SynBool(direct)
                     + ",\"detail\":" + Quote(detail) + residual + "}");
                 bool safeNext = hostClean && (!spawnedOk || removedOk) && clientDisposition == guid + ":continue";

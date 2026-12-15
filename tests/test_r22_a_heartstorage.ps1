@@ -176,7 +176,8 @@ $cs += @'
         bool capacity=true, failSpawn, throwAfterTrack;
         object hostCheckpointBarrier;
         Action nestedSpawn, onCapacity, onSend;
-        void DestroyGroundPickup(PickupObject o,string reason){destroyed++;}
+        void DestroyGroundPickup(PickupObject o,string reason){DestroyGroundPickup(o,reason,null);}
+        void DestroyGroundPickup(PickupObject o,string reason,DebrisObject debris){destroyed++;}
         bool CanCreateEnemyDummies(){return true;}
         bool HasHostPickupCapacity(){
             if(onCapacity!=null){Action a=onCapacity; onCapacity=null; a();}
@@ -194,6 +195,7 @@ $cs += @'
         void HandleNpcRewardGrounded(PickupObject p,DebrisObject d,ref bool b){}
         void TraceNpcRewardOrigin(PickupObject p,string s,DebrisObject d){} void FlushNpcRewardReceipt(PickupObject p){}
         bool IsPersonalBossDrop(PickupObject p,PickupState s){return false;}
+        static bool IsOrdinarySharedKey(PickupObject item){return false;}
         void RegisterOwnedHostPickup(int i,PickupObject p,Guid g){} void RegisterPersonalWorldLoot(PickupObject p,PickupState s,bool b){}
         bool PersistClientRecovery(){return true;} void DetachPickupInteraction(PickupObject p){}
         bool LocalGameReclaimed(PickupObject p){return false;} void MarkClientRecoveryDirty(){}
@@ -533,10 +535,10 @@ $cs += @'
             Check(c.pendingHeartRequests.Count==0 && c.heartColdCount==0,"deposits still expire");
         }
         public static string Run() {
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
+            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==408,"protocol");
             Restart(); SharedReceiptChannel(); long bytes=Loss(); Bounds();
             return "R22A PASS checks="+checks+" failures=0 warmIterations=8192 allocatedBytes="+bytes+
-                " wire=255 compat=403 coldBudget=4 debtCap=255 nativeUnityExecution=false";
+                " wire=255 compat=408 coldBudget=4 debtCap=255 nativeUnityExecution=false";
         }
     }
 }

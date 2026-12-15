@@ -2227,7 +2227,7 @@ namespace EtgMultiplayer
             ClearPickupAcquisitions();
             ResetPersonalLootRunHistory();
             foreach (PendingDrop drop in pendingDrops.Values)
-                DestroyGroundPickup(drop.escrow.pickup, "session-teardown");
+                DestroyGroundPickup(drop.escrow.pickup, "session-teardown", drop.escrow.debris);
             pendingDrops.Clear();
             pendingDropCursor = 0;
             foreach (PickupOutcome outcome in pickupOutcomes.Values)

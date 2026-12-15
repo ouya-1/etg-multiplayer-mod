@@ -223,6 +223,16 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         });
         Install("audio_event", InstallAudio);
         string labScenario = Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO");
+        if (labScenario == "shrine_pair_sweep")
+        {
+            Install("shrine_pair_sync", InstallShrinePair);
+            return;
+        }
+        if (labScenario == "chest_key_sweep")
+        {
+            Install("chest_key_sync", InstallChestKey);
+            return;
+        }
         if (labScenario == "shrine_sell_sweep")
         {
             Install("shrine_sell_sync", InstallShrineSale);
@@ -245,6 +255,530 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     }
 
 
+
+    // These two sweeps only observe the driver and game. In particular, they never arm
+    // the Cleanse fault probe or hold a reply. Keep transport rows separate from effects.
+    sealed class NpcCase
+    {
+        internal string name, step;
+        internal int id, requests, lootRolls, endsAdmission;
+        internal Guid run;
+        internal uint applyingChestTxn;
+        internal Chest observedChest;
+        internal ShrineApplication application;
+        internal readonly List<GlassProxy> glass = new List<GlassProxy>();
+    }
+
+    NpcCase npc;
+    FieldInfo npcInstance;
+    bool shrinePairReady, chestKeyReady;
+    public static bool ShrinePairReady() { return active != null && active.shrinePairReady; }
+    public static bool ChestKeyReady() { return active != null && active.chestKeyReady; }
+    public static int ShrinePairRequests() { return ShrinePairReady() && active.npc != null ? active.npc.requests : -1; }
+    public static int ChestKeyLootRolls() { return ChestKeyReady() && active.npc != null ? active.npc.lootRolls : -1; }
+
+    Type InstallNpcWire()
+    {
+        Type mod = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
+        Type driver = AccessTools.TypeByName("EtgLabDriver");
+        if (mod == null || driver == null || (npcInstance = AccessTools.Field(mod, "Instance")) == null)
+            throw new MissingMemberException("Lab driver / multiplayer plugin");
+        Patch(AccessTools.Method(driver, "EmitEvent", new[] { typeof(string), typeof(string) }), "NpcDriverEvent", null);
+        Patch(AccessTools.Method(mod, "TrySendWorldPacketToPeer"), null, "NpcTrySend");
+        return mod;
+    }
+
+    void InstallShrinePair()
+    {
+        Type mod = InstallNpcWire();
+        if (role == "host")
+        {
+            Type ledger = AccessTools.TypeByName("EtgMultiplayer.ShrineUseLedger");
+            Type request = AccessTools.TypeByName("EtgMultiplayer.ShrineUseRequest");
+            if (ledger == null || request == null) throw new MissingMemberException("ShrineUseLedger");
+            Patch(AccessTools.Method(ledger, "Decide", new[] { request, typeof(float) }), null, "PairLedger");
+            Patch(AccessTools.Method(mod, "HandleShrineUsePacket"), "NpcReceive", null);
+            Patch(AccessTools.Method(mod, "ApplyCompanionRecord"), null, "PairOrbital");
+            Patch(AccessTools.Method(mod, "TryAcceptCompanionPacket"), null, "PairEndsAdmitted");
+            Patch(AccessTools.Method(mod, "HandleCompanionEnds"), "PairEndsBefore", "PairEnds");
+            Patch(AccessTools.Method(mod, "DestroyCompanionProxy"), null, "PairRetire");
+        }
+        else
+        {
+            Patch(AccessTools.Method(mod, "HandleShrineStatePacket"), "NpcReceive", null);
+            Patch(AccessTools.Method(mod, "HandleShrineUseRelayPacket"), "NpcReceive", null);
+        }
+        Patch(AccessTools.Method(typeof(ShrineCost), "ApplyCost", new[] { typeof(PlayerController) }),
+            "PairNativeBefore", "PairNativeAfter");
+        Patch(AccessTools.Method(typeof(ShrineBenefit), "ApplyBenefit", new[] { typeof(PlayerController) }),
+            "PairNativeBefore", "PairNativeAfter");
+        Patch(AccessTools.Method(mod, "EndShrineNative"), null, "PairNativeEnd");
+        shrinePairReady = true;
+        Add("shrine_pair_sweep_probe_ready", "{\"ok\":true}");
+    }
+
+    void InstallChestKey()
+    {
+        Type mod = InstallNpcWire();
+        Patch(AccessTools.Method(mod, "SendWorldPacket"), null, "ChestSend");
+        Patch(AccessTools.Method(mod, "EnvironmentId"), null, "ChestIdentity");
+        if (role == "host")
+        {
+            Type ledger = AccessTools.TypeByName("EtgMultiplayer.SharedKeyLedger");
+            if (ledger == null) throw new MissingMemberException("SharedKeyLedger");
+            Patch(AccessTools.Method(mod, "BroadcastWorldPacket"), null, "ChestBroadcast");
+            Patch(AccessTools.Method(mod, "HandleEnvironmentRequest"), "NpcReceive", null);
+            Patch(AccessTools.Method(mod, "ApplyEnvironmentRequest"), "ChestApplyBefore", "ChestApplyAfter");
+            Patch(AccessTools.Method(ledger, "CommitReservation"), "ChestCommitBefore", "ChestCommitAfter");
+        }
+        else
+        {
+            Patch(AccessTools.Method(mod, "HandleEnvironmentState"), "NpcReceive", null);
+            Patch(AccessTools.Method(mod, "HandleEnvironmentAck"), "NpcReceive", null);
+            Patch(AccessTools.Method(mod, "TryHandleSharedKeyPacketFromHost"), null, "ChestSnapshotReceived");
+        }
+        Patch(AccessTools.Method(typeof(Chest), "Open", new[] { typeof(PlayerController) }), null, "ChestNativeOpen");
+        Patch(AccessTools.Method(typeof(Chest), "DetermineContents"), null, "ChestLoot");
+        chestKeyReady = true;
+        Add("chest_key_sweep_probe_ready", "{\"ok\":true}");
+    }
+
+    public static void NpcDriverEvent(string __0, string __1)
+    {
+        var p = active;
+        if (p == null || !(p.shrinePairReady || p.chestKeyReady)) return;
+        try
+        {
+            // EmitEvent flushes the probe before writing the driver's next boundary.
+            if (p.npc != null && p.npc.glass.Count != 0) p.PollGlass();
+            if (__0 == "case_begin")
+                p.npc = new NpcCase { name = ParseJsonString(__1, "\"caseId\":") };
+            if (p.npc == null) return;
+            if (__0 == "case_end" || __0 == "chest_terminal") p.npc = null;
+            else if (__0 == "chest_fixture" && p.chestKeyReady)
+            {
+                p.npc.run = new Guid(ParseJsonString(__1, "\"runId\":"));
+                p.npc.id = ParseJsonInt(__1, "\"envId\":");
+            }
+            else if (__0 == "shrine_fixture" && p.shrinePairReady)
+                p.npc.id = ParseJsonInt(__1, "\"shrineId\":");
+            else if (__0 == "shrine_attempt" && ParseJsonInt(__1, "\"pendingTxn\":") == 0)
+                p.npc.step = ParseJsonString(__1, "\"step\":");
+        }
+        catch (Exception e) { p.Warn(p.chestKeyReady ? "chest_fixture" : "shrine_fixture", e); }
+    }
+
+    string NpcIdentity(int worldFloor)
+    {
+        return "{\"caseId\":" + Quote(npc.name) + ",\"floor\":" + Num(worldFloor)
+            + (chestKeyReady ? ",\"envId\":" : ",\"shrineId\":") + Num(npc.id);
+    }
+
+    int NpcFloor(object mod)
+    { return (int)PickupField(mod, role == "host" ? "hostFloorCounter" : "myFloor"); }
+
+    public static void NpcTrySend(object __instance, byte[] __0, object __result, bool __runOriginal)
+    {
+        if (!__runOriginal || active == null || active.npc == null || __result == null || __0 == null || __0.Length < 8) return;
+        byte code = __0[4];
+        if (code != 0x96 && code != 0x97 && code != 0x7D && code != 0x85 && code != 0xA1) return;
+        string result = __result.ToString();
+        if (result == "Sent" || result == "BufferConsumed") active.NpcPacket(__instance, __0, "send");
+    }
+
+    public static void NpcReceive(object __instance, byte[] __0)
+    {
+        if (active != null) active.NpcPacket(__instance, __0, "recv");
+    }
+
+    // "send" is the product send/queue path, "recv" is handler dispatch, not settlement.
+    void NpcPacket(object mod, byte[] b, string direction)
+    {
+        if (npc == null || npc.id <= 0 || b == null || b.Length < 8) return;
+        try
+        {
+            int code = b[4];
+            if (shrinePairReady)
+            {
+                bool use = code == 0x96;
+                if (!(use && b.Length == 32 || code == 0x97 && b.Length == 31)
+                    || BitConverter.ToInt32(b, 8) != npc.id) return;
+                int slot = b[use ? 5 : 17];
+                uint binding = BitConverter.ToUInt32(b, use ? 28 : 18);
+                uint txn = BitConverter.ToUInt32(b, use ? 12 : 13);
+                uint value = use ? BitConverter.ToUInt32(b, 24) : b[12];
+                if (use && value == 1 && direction == "send" && role == "client") npc.requests++;
+                // A host use has no uplink. A spent-state repeat is not a new transaction.
+                string type = txn == UInt32.MaxValue ? "shrine_repeat_packet"
+                    : slot == 0 ? "shrine_host_packet" : "shrine_packet";
+                Add(type, PairIdentity(NpcFloor(mod), slot, binding, txn)
+                    + ",\"code\":" + Num(code) + ",\"bytes\":" + Num(b.Length) + ",\"direction\":" + Quote(direction)
+                    + ",\"flags\":" + Num(b[6]) + (use ? ",\"mode\":" + Num(value)
+                        : ",\"verdict\":" + Num(value) + ",\"spent\":" + Yes((b[6] & 0x80) != 0)) + "}");
+                return;
+            }
+            if (code == 0xA1) { ChestSnapshot(mod, b, 0, b.Length, direction); return; }
+            if (b.Length != 40 || (code != 0x7D && code != 0x85)
+                || BitConverter.ToInt32(b, code == 0x85 ? 12 : 8) != npc.id) return;
+            string payload = NpcIdentity(NpcFloor(mod)) + ",\"code\":" + Num(code) + ",\"direction\":" + Quote(direction);
+            if (code == 0x85)
+                Add("chest_packet", payload + ",\"status\":" + Num(b[6]) + ",\"txn\":" + Num(BitConverter.ToUInt32(b, 8))
+                    + ",\"reason\":" + Num(b[20]) + ",\"resolvedId\":" + Num(BitConverter.ToInt32(b, 21)) + "}");
+            else if (b[25] == 5 && (b[24] == 4 || b[24] == 3))
+            {
+                uint serial = BitConverter.ToUInt32(b, 12);
+                string fields = b[24] == 3 ? ",\"revision\":" + Num(serial)
+                    : ",\"txn\":" + Num(serial) + ",\"slot\":" + Num(b[5]) + ",\"paidKey\":" + Yes(b[6] != 0)
+                        + ",\"binding\":" + Num((uint)PickupField(mod, role == "host" ? "currentEnvelopeBinding" : "localOriginBinding"));
+                Add("chest_packet", payload + ",\"kind\":5,\"status\":" + Num(b[24]) + fields + "}");
+            }
+        }
+        catch (Exception e) { Warn(chestKeyReady ? "chest_packet" : "shrine_packet", e); }
+    }
+
+    string PairIdentity(int worldFloor, int slot, uint binding, uint txn)
+    {
+        return NpcIdentity(worldFloor) + ",\"slot\":" + Num(slot) + ",\"binding\":" + Num(binding)
+            + ",\"txn\":" + Num(txn);
+    }
+
+    // The two-argument overload is the common decision point for local and remote uses,
+    // including duplicate requests, denied retries and host-only reservations.
+    public static void PairLedger(object __instance, object __0, object __result, bool __runOriginal)
+    {
+        var p = active;
+        if (!__runOriginal || p == null || p.npc == null || p.npc.id <= 0) return;
+        try
+        {
+            object mod = p.npcInstance.GetValue(null);
+            int id = (int)PickupField(__0, "shrineId");
+            if (id != p.npc.id || !ReferenceEquals(__instance, PickupField(mod, "shrineLedger"))) return;
+            int uses;
+            ((Dictionary<int, int>)PickupField(__instance, "uses")).TryGetValue(id, out uses);
+            p.Add("shrine_ledger", p.PairIdentity(p.NpcFloor(mod), (int)PickupField(__0, "requesterSlot"),
+                (uint)PickupField(__0, "requesterBinding"), (uint)PickupField(__0, "txn"))
+                + ",\"requestKind\":" + Num(Convert.ToInt32(PickupField(__0, "kind")))
+                + ",\"verdict\":" + Num(Convert.ToInt32(PickupField(__result, "verdict")))
+                + ",\"flags\":" + Num((byte)PickupField(__result, "stateFlags"))
+                + ",\"duplicate\":" + Yes((bool)PickupField(__result, "duplicate"))
+                + ",\"uses\":" + Num(uses) + ",\"grants\":" + Num((long)PickupField(__instance, "Grants"))
+                + ",\"reserved\":" + Yes(((IDictionary)PickupField(__instance, "reservations")).Contains(id))
+                + ",\"spent\":" + Yes(((HashSet<int>)PickupField(__instance, "spent")).Contains(id)) + "}");
+        }
+        catch (Exception e) { p.Warn("shrine_ledger", e); }
+    }
+
+    sealed class ShrineApplication
+    {
+        internal object invocation;
+        internal string identity;
+        internal int modifiers, stones, calls;
+    }
+
+    static int GlassCount(PlayerController player)
+    { return player.passiveItems.Count(x => x != null && x.PickupObjectId == 565); }
+
+    public static void PairNativeBefore(PlayerController __0, out int[] __state)
+    {
+        __state = null;
+        var p = active;
+        if (p == null || p.npc == null || p.npc.id <= 0 || __0 == null) return;
+        try
+        {
+            object mod = p.npcInstance.GetValue(null);
+            object invocation = PickupField(mod, "shrineNativeInvocation");
+            if (invocation == null || !ReferenceEquals(PickupField(invocation, "player"), __0)) return;
+            if (p.npc.application == null || !ReferenceEquals(p.npc.application.invocation, invocation))
+            {
+                object lease = PickupField(invocation, "lease");
+                object transaction = PickupField(invocation, "transaction");
+                object request = transaction == null ? null : PickupField(transaction, "request");
+                // A deferred client invocation carries its exact pending lease, not a host transaction.
+                if (request == null)
+                    foreach (object pending in ((IDictionary)PickupField(mod, "pendingShrineUses")).Values)
+                        if (ReferenceEquals(PickupField(pending, "lease"), lease)
+                            && ReferenceEquals(PickupField(pending, "shrine"), PickupField(invocation, "shrine")))
+                        { request = pending; break; }
+                if (request == null || (int)PickupField(request, "shrineId") != p.npc.id) return;
+                p.npc.application = new ShrineApplication { invocation = invocation,
+                    identity = p.PairIdentity((int)PickupField(lease, "floor"), (int)PickupField(lease, "localSlot"),
+                        (uint)PickupField(lease, "localBinding"), (uint)PickupField(request, "txn"))
+                        + ",\"step\":" + Quote(p.npc.step) };
+            }
+            __state = new[] { __0.carriedConsumables.Currency, __0.ownerlessStatModifiers.Count, GlassCount(__0) };
+        }
+        catch (Exception e) { p.Warn("shrine_native_before", e); }
+    }
+
+    public static void PairNativeAfter(object __instance, PlayerController __0, int[] __state, bool __runOriginal)
+    {
+        var p = active;
+        if (!__runOriginal || __state == null || p == null || p.npc == null || p.npc.application == null) return;
+        try
+        {
+            ShrineApplication a = p.npc.application;
+            ShrineCost cost = __instance as ShrineCost;
+            if (cost != null)
+            {
+                int delta = __0.carriedConsumables.Currency - __state[0];
+                if (delta != 0) p.Add("shrine_effect", a.identity + ",\"effect\":\"cost\",\"walletDelta\":" + Num(delta)
+                    + ",\"costType\":" + Quote(cost.costType.ToString()) + ",\"amount\":" + Num(cost.cost) + "}");
+            }
+            else
+            {
+                a.modifiers += __0.ownerlessStatModifiers.Count - __state[1];
+                a.stones += GlassCount(__0) - __state[2];
+                a.calls++;
+            }
+        }
+        catch (Exception e) { p.Warn("shrine_native_after", e); }
+    }
+
+    // One invocation can execute several SPECIFIC_ITEM benefits. Report their measured
+    // deltas together, never infer a reward from a Reserved or Granted packet.
+    public static void PairNativeEnd(object __0)
+    {
+        var p = active;
+        if (p == null || p.npc == null) return;
+        ShrineApplication a = p.npc.application;
+        if (a == null || !ReferenceEquals(a.invocation, __0)) return;
+        p.npc.application = null;
+        if (a.modifiers != 0 || a.stones != 0)
+            p.Add("shrine_effect", a.identity + ",\"effect\":\"benefit\",\"calls\":" + Num(a.calls)
+                + ",\"modifierDelta\":" + Num(a.modifiers) + ",\"item565Delta\":" + Num(a.stones) + "}");
+    }
+
+    sealed class GlassProxy
+    {
+        internal int slot, worldFloor, instanceId;
+        internal uint binding, key, sequence;
+        internal object proxy;
+        internal GameObject view;
+        internal string reason;
+        internal bool retiring, destroyed;
+        internal int retiredByEnds; // Local admission number, never the reusable wire sequence.
+    }
+
+    void GlassEvent(GlassProxy w, string phase, int code, uint seq, int wireItemId = 0, bool endsAccepted = false)
+    {
+        Add("shrine_orbital", NpcIdentity(w.worldFloor) + ",\"ownerSlot\":" + Num(w.slot)
+            + ",\"binding\":" + Num(w.binding) + ",\"key\":" + Num(w.key) + ",\"phase\":" + Quote(phase)
+            + ",\"kind\":2,\"itemId\":565,\"wireSeq\":" + Num(seq)
+            + (code == 0 ? "" : ",\"code\":" + Num(code))
+            + (code == 0x9E ? ",\"wireItemId\":" + Num(wireItemId) : "")
+            + (code == 0x9F ? ",\"endsAccepted\":" + Yes(endsAccepted) : "")
+            + (w.instanceId == 0 ? "" : ",\"instanceId\":" + Num(w.instanceId))
+            + (w.reason == null && phase != "destroyed" ? "" : ",\"reason\":" + Quote(w.reason)) + "}");
+    }
+
+    public static void PairOrbital(object __instance, int __0, uint __1, byte __2, byte __3,
+        byte[] __7, int __8, int __9, bool __runOriginal)
+    {
+        var p = active;
+        if (!__runOriginal || p == null || p.npc == null || p.npc.id <= 0 || p.npc.name != "glass_case"
+            || __3 != 2 || __7 == null || __7.Length < 26 || __7[4] != 0x9E) return;
+        try
+        {
+            var map = ((IDictionary)PickupField(__instance, "companionProxies"))[__0] as IDictionary;
+            object proxy = map == null ? null : map[__1];
+            uint seq = BitConverter.ToUInt32(__7, 8), binding = BitConverter.ToUInt32(__7, 16);
+            int floor = BitConverter.ToInt32(__7, 12);
+            if (proxy == null || (uint)PickupField(proxy, "lastStateSequence") != seq
+                || (byte)PickupField(proxy, "kind") != 2 || !(bool)PickupField(proxy, "hasDefinition")
+                || (int)PickupField(proxy, "itemId") != 565) return;
+            GlassProxy w = p.npc.glass.Find(x => x.slot == __0 && x.binding == binding && x.worldFloor == floor
+                && x.key == __1 && ReferenceEquals(x.proxy, proxy) && !x.retiring);
+            if (w == null)
+            {
+                w = new GlassProxy { worldFloor = floor, slot = __0, binding = binding, key = __1, proxy = proxy };
+                p.npc.glass.Add(w);
+            }
+            w.sequence = seq;
+            if ((__2 & 1) != 0 && __9 >= 4 && __8 >= 26 && __8 <= __7.Length - __9)
+                p.GlassEvent(w, "definition", 0x9E, seq, BitConverter.ToInt32(__7, __8));
+            GameObject view = PickupField(proxy, "go") as GameObject;
+            if (view == null || w.instanceId != 0) return;
+            w.view = view;
+            w.instanceId = view.GetInstanceID();
+            p.GlassEvent(w, "created", 0, seq);
+        }
+        catch (Exception e) { p.Warn("companion_glass", e); }
+    }
+
+    // Packet admission precedes cursor.Accept(key). Only report after the key loop.
+    public static void PairEndsBefore(out int __state)
+    {
+        var p = active;
+        __state = p == null || p.npc == null ? 0 : p.npc.endsAdmission;
+    }
+
+    public static void PairEndsAdmitted(byte[] __0, bool __result, bool __runOriginal)
+    {
+        var p = active;
+        if (!__runOriginal || !__result || p == null || p.npc == null || p.npc.glass.Count == 0
+            || __0 == null || __0.Length < 20 || __0[4] != 0x9F || __0.Length != 20 + 4 * __0[6]) return;
+        p.npc.endsAdmission++;
+    }
+
+    public static void PairEnds(byte[] __0, int __state, bool __runOriginal)
+    {
+        var p = active;
+        if (!__runOriginal || p == null || p.npc == null || p.npc.endsAdmission == __state) return;
+        uint seq = BitConverter.ToUInt32(__0, 8), binding = BitConverter.ToUInt32(__0, 16);
+        int floor = BitConverter.ToInt32(__0, 12);
+        for (int at = 20; at < __0.Length; at += 4)
+        {
+            uint key = BitConverter.ToUInt32(__0, at);
+            GlassProxy w = p.npc.glass.FindLast(x => x.slot == __0[5] && x.binding == binding
+                && x.worldFloor == floor && x.key == key);
+            if (w == null) continue;
+            bool accepted = w.retiredByEnds == p.npc.endsAdmission;
+            w.retiredByEnds = 0; // A duplicate key in this packet cannot retire the same proxy twice.
+            p.GlassEvent(w, "ends", 0x9F, seq, endsAccepted: accepted);
+        }
+    }
+
+    public static void PairRetire(object __2, string __3, bool __runOriginal)
+    {
+        var p = active;
+        if (!__runOriginal || p == null || p.npc == null || p.npc.glass.Count == 0) return;
+        foreach (GlassProxy w in p.npc.glass)
+            if (!w.retiring && ReferenceEquals(w.proxy, __2))
+            {
+                w.retiring = true;
+                w.reason = __3;
+                if (__3 == "owner said gone") w.retiredByEnds = p.npc.endsAdmission;
+            }
+    }
+
+    void PollGlass()
+    {
+        foreach (GlassProxy w in npc.glass)
+        {
+            if (!w.retiring || w.destroyed || w.instanceId == 0 || w.view != null) continue;
+            w.destroyed = true; // Unity's deferred Destroy has now completed on this same object.
+            GlassEvent(w, "destroyed", 0, w.sequence);
+        }
+    }
+
+    public static void ChestSend(object __instance, byte[] __0, bool __runOriginal)
+    { if (__runOriginal && active != null) active.NpcPacket(__instance, __0, "send"); }
+
+    public static void ChestBroadcast(object __instance, byte[] __0, bool __result, bool __runOriginal)
+    { if (__result) ChestSend(__instance, __0, __runOriginal); }
+
+    public static void ChestSnapshotReceived(object __instance, byte[] __0, int __1, int __2, bool __result, bool __runOriginal)
+    {
+        var p = active;
+        if (!__runOriginal || !__result || p == null || p.npc == null || p.npc.id <= 0) return;
+        try { p.ChestSnapshot(__instance, __0, __1, __2, "recv"); }
+        catch (Exception e) { p.Warn("shared_key_snapshot", e); }
+    }
+
+    // 0xA1 is shared with door locks. A snapshot has no chest id or chest txn;
+    // envId is a fixture association only, after matching the actual run and floor.
+    void ChestSnapshot(object mod, byte[] b, int at, int length, string direction)
+    {
+        if (b == null || length != 104 || at < 0 || at > b.Length - length
+            || b[at + 4] != 0xA1 || b[at + 5] != (byte)'K' || b[at + 6] != 8) return;
+        byte[] bytes = new byte[16];
+        Array.Copy(b, at + 8, bytes, 0, bytes.Length);
+        Guid run = new Guid(bytes);
+        int worldFloor = BitConverter.ToInt32(b, at + 24);
+        if (run == Guid.Empty || run != npc.run || run != (Guid)PickupField(mod, "sharedKeyRun")
+            || worldFloor != NpcFloor(mod) || worldFloor != (int)PickupField(mod, "sharedKeyFloor")) return;
+        Add("chest_packet", NpcIdentity(worldFloor) + ",\"code\":161,\"direction\":" + Quote(direction)
+            + ",\"phase\":8,\"runId\":" + Quote(run.ToString("D"))
+            + ",\"keyVersion\":" + Num(BitConverter.ToInt64(b, at + 60))
+            + ",\"balance\":" + Num(BitConverter.ToInt32(b, at + 68)) + "}");
+    }
+
+    // This scope exists only during the actual synchronous host operation. The
+    // environment transaction and shared-key transaction have independent counters.
+    public static void ChestApplyBefore(byte[] __0, uint __2, out uint __state)
+    {
+        __state = 0;
+        var p = active;
+        if (p == null || p.npc == null) return;
+        __state = p.npc.applyingChestTxn;
+        p.npc.applyingChestTxn = __0 != null && __0.Length == 40 && __0[4] == 0x7D
+            && __0[25] == 5 && __0[24] == 4 && BitConverter.ToInt32(__0, 8) == p.npc.id ? __2 : 0u;
+    }
+
+    public static void ChestApplyAfter(uint __state)
+    { if (active != null && active.npc != null) active.npc.applyingChestTxn = __state; }
+
+    public static void ChestCommitBefore(object __instance, out long[] __state)
+    {
+        __state = null;
+        var p = active;
+        if (p == null || p.npc == null || p.npc.applyingChestTxn == 0) return;
+        try
+        {
+            if (ReferenceEquals(__instance, PickupField(p.npcInstance.GetValue(null), "sharedKeyLedger")))
+                __state = new long[] { (long)PickupField(__instance, "Version"), (int)PickupField(__instance, "SharedKeyCount") };
+        }
+        catch (Exception e) { p.Warn("shared_key_before", e); }
+    }
+
+    public static void ChestCommitAfter(object __instance, object __result, long[] __state, bool __runOriginal)
+    {
+        var p = active;
+        if (!__runOriginal || __state == null || p == null || p.npc == null) return;
+        try
+        {
+            long version = (long)PickupField(__result, "Version");
+            if (version <= __state[0] || Convert.ToInt32(PickupField(__result, "Phase")) != 4
+                || Convert.ToInt32(PickupField(__result, "Category")) != 2
+                || (long)PickupField(__result, "TargetId") != ((2L << 32) | (uint)p.npc.id)
+                || (Guid)PickupField(__instance, "RunId") != p.npc.run) return;
+            p.Add("chest_effect", p.NpcIdentity((int)PickupField(__instance, "FloorGeneration"))
+                + ",\"txn\":" + Num(p.npc.applyingChestTxn) + ",\"effect\":\"key_commit\""
+                + ",\"keyTxn\":" + Num((long)PickupField(__result, "TxId"))
+                + ",\"balanceBefore\":" + Num(__state[1]) + ",\"balanceAfter\":" + Num((int)PickupField(__result, "Balance"))
+                + ",\"versionBefore\":" + Num(__state[0]) + ",\"versionAfter\":" + Num(version) + "}");
+        }
+        catch (Exception e) { p.Warn("shared_key_commit", e); }
+    }
+
+    // A newly spawned chest may not be frozen until the next scene index rebuild.
+    // Observe the product's lookup; calling EnvironmentId ourselves would alter counters.
+    public static void ChestIdentity(byte __0, object __1, int __result, bool __runOriginal)
+    {
+        var p = active;
+        if (__runOriginal && __0 == 5 && __result > 0 && p != null && p.npc != null && __result == p.npc.id)
+            p.npc.observedChest = __1 as Chest;
+    }
+
+    bool ObservedChest(Chest chest)
+    {
+        if (chest == null) return false;
+        if (ReferenceEquals(chest, npc.observedChest)) return true;
+        int id;
+        var frozen = (Dictionary<int, int>)PickupField(npcInstance.GetValue(null), "chestFrozenIdByInstance");
+        return frozen.TryGetValue(chest.GetInstanceID(), out id) && id == npc.id;
+    }
+
+    public static void ChestNativeOpen(Chest __instance, bool __runOriginal)
+    {
+        var p = active;
+        if (!__runOriginal || p == null || p.npc == null || p.npc.id <= 0) return;
+        try
+        {
+            if (p.ObservedChest(__instance) && (__instance.IsOpen || __instance.pickedUp))
+                p.Add("chest_effect", p.NpcIdentity(p.NpcFloor(p.npcInstance.GetValue(null)))
+                    + ",\"txn\":" + Num(p.npc.applyingChestTxn) + ",\"effect\":\"native_open\"}");
+        }
+        catch (Exception e) { p.Warn("chest_native_open", e); }
+    }
+
+    public static void ChestLoot(Chest __instance, bool __runOriginal)
+    {
+        var p = active;
+        if (!__runOriginal || p == null || p.npc == null || p.npc.id <= 0) return;
+        try { if (p.ObservedChest(__instance)) p.npc.lootRolls++; }
+        catch (Exception e) { p.Warn("chest_loot", e); }
+    }
 
     sealed class Clone820Witness
     {
@@ -2105,6 +2639,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     {
         if (!running) return;
         frame = Time.frameCount;
+        if (npc != null && npc.glass.Count != 0) PollGlass();
         if (wwiseLoops.Count > 0 && Time.unscaledTime >= wwiseNext)
         {
             wwiseNext = Time.unscaledTime + 0.05f;

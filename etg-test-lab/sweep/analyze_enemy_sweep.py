@@ -22,6 +22,7 @@ def load_ndjson(path):
 
 DOOR_MIMIC = "9189f46c47564ed588b9108965f975c9"
 BUNKER = "8817ab9de885424d9ba83455ead5ffef"
+BULLET_BROS_SHADES = "c00390483f394a849c36143eb878998f"
 CRITTER01 = "95ea1a31fc9e4415a5f271b9aedf9b15"
 ERROR_TYPES = {"exception", "driver_error", "error", "runtime_exception", "log_error",
                "unity_error", "bepinex_error", "probe_drop", "probe_overflow"}
@@ -75,6 +76,8 @@ def grade_enemy(guid, host, client, rows, errors, healthy):
                 names = {"candle_knocked_over_01(Clone)"}
                 if guid == BUNKER:
                     names.add("VFX_Bunker_Shard_Small(Clone)")
+                if guid == BULLET_BROS_SHADES:
+                    names.add("VFX_BulletBros_ShadesShades(Clone)")
                 if (rec.get("name") not in names or rec.get("type") not in ("DebrisObject", "UnityEngine.MeshRenderer")
                         or rec.get("root") != "_SpawnManager" or rec.get("parent") != "Debris"
                         or rec.get("actorGuid") is not None or rec.get("ownerWire") != -1):
