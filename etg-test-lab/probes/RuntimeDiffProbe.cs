@@ -232,6 +232,13 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     MemberInfo syncLast;
     FieldInfo sf, sv, sp, sa, ss, sn, so, st, si;
     bool syncReady;
+    int diagCaseId = -1;
+    int diagEmitted, diagCapped, diagDriveCalls, diagDriveWrongGun, diagDriveFireBits;
+    int diagAfterNull, diagAfterSame, diagAfterForeign, diagShot77Other, diagShot77Filtered;
+    int diagAttackSuccess, diagAttackCooldown, diagAttackOther;
+    readonly HashSet<int> diagObservedGuns = new HashSet<int>();
+    readonly HashSet<int> diagShot77Ids = new HashSet<int>();
+    static Gun diagAttackTarget;
 
     static MethodInfo SyncMethod(Type t, string n, Type ret, bool stat, params Type[] args)
     {
@@ -292,8 +299,80 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         Patch(drive, "SyncBefore", "SyncAfter");
         Patch(tick, null, "SyncShot");
         Patch(mesh, null, "SyncMesh");
+        Type drv = AccessTools.TypeByName("EtgLabDriver");
+        if (drv != null)
+        {
+            MethodInfo emitEv = AccessTools.Method(drv, "EmitEvent", new[] { typeof(string), typeof(string) });
+            if (emitEv != null) Patch(emitEv, "SyncDriverEvent", null);
+        }
+        MethodInfo gunAtk = AccessTools.Method(typeof(Gun), "Attack", new[] { typeof(ProjectileData), typeof(GameObject) });
+        if (gunAtk != null) Patch(gunAtk, null, "SyncGunAttack");
         syncReady = true;
         Add("client_sync_capability", "{\"version\":1,\"shadow\":true,\"shot77\":true,\"mesh79\":true}");
+    }
+
+    public static void SyncDriverEvent(string __0, string __1)
+    {
+        var p = active;
+        if (p == null || !p.syncReady || __0 == null) return;
+        if (__0 == "case_begin")
+        {
+            p.syncCounts.Clear();
+            p.syncSeen.Clear();
+            p.diagCaseId = ParseJsonInt(__1, "\"pickupObjectId\":");
+            p.diagEmitted = p.diagCapped = p.diagDriveCalls = p.diagDriveWrongGun = p.diagDriveFireBits = 0;
+            p.diagAfterNull = p.diagAfterSame = p.diagAfterForeign = p.diagShot77Other = p.diagShot77Filtered = 0;
+            p.diagAttackSuccess = p.diagAttackCooldown = p.diagAttackOther = 0;
+            p.diagObservedGuns.Clear();
+            p.diagShot77Ids.Clear();
+        }
+        else if (__0 == "case_end" && p.diagCaseId >= 0)
+        {
+            if (p.diagEmitted == 0 || Environment.GetEnvironmentVariable("ETG_LAB_SYNC_DIAG") == "1")
+            {
+                StringBuilder sb = new StringBuilder();
+                sb.Append("{\"pickupObjectId\":").Append(Num(p.diagCaseId))
+                  .Append(",\"emitted\":").Append(Num(p.diagEmitted))
+                  .Append(",\"capped\":").Append(Num(p.diagCapped))
+                  .Append(",\"driveCalls\":").Append(Num(p.diagDriveCalls))
+                  .Append(",\"driveWrongGun\":").Append(Num(p.diagDriveWrongGun))
+                  .Append(",\"driveFireBits\":").Append(Num(p.diagDriveFireBits))
+                  .Append(",\"atkOk\":").Append(Num(p.diagAttackSuccess))
+                  .Append(",\"atkCd\":").Append(Num(p.diagAttackCooldown))
+                  .Append(",\"atkOther\":").Append(Num(p.diagAttackOther))
+                  .Append(",\"afterNull\":").Append(Num(p.diagAfterNull))
+                  .Append(",\"afterSame\":").Append(Num(p.diagAfterSame))
+                  .Append(",\"afterForeign\":").Append(Num(p.diagAfterForeign))
+                  .Append(",\"shot77Other\":").Append(Num(p.diagShot77Other))
+                  .Append(",\"shot77Filtered\":").Append(Num(p.diagShot77Filtered))
+                  .Append(",\"driveGuns\":[");
+                bool first = true;
+                foreach (int gid in p.diagObservedGuns) { if (!first) sb.Append(','); sb.Append(Num(gid)); first = false; }
+                sb.Append("],\"shot77Guns\":[");
+                first = true;
+                foreach (int gid in p.diagShot77Ids) { if (!first) sb.Append(','); sb.Append(Num(gid)); first = false; }
+                sb.Append("]}");
+                p.Add("client_sync_diag", sb.ToString());
+            }
+            p.diagCaseId = -1;
+        }
+    }
+
+    static int ParseJsonInt(string json, string key)
+    {
+        if (string.IsNullOrEmpty(json)) return -1;
+        int idx = json.IndexOf(key, StringComparison.Ordinal);
+        if (idx < 0) return -1;
+        idx += key.Length;
+        int val = 0;
+        bool any = false;
+        while (idx < json.Length && json[idx] >= '0' && json[idx] <= '9')
+        {
+            val = val * 10 + (json[idx] - '0');
+            any = true;
+            idx++;
+        }
+        return any ? val : -1;
     }
 
     void SyncFault(Exception e) { syncReady = false; Warn("client_sync", e); }
@@ -310,33 +389,53 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         if (!syncReady || !syncIds.Contains(gun) || entity == 0 || visual == 0) return;
         int n;
         syncCounts.TryGetValue(gun, out n);
-        if (n >= 16 || !syncSeen.Add(Num(gun) + ":" + route + ":" + Num(entity))) return;
+        if (n >= 16) { if (diagCaseId == gun) diagCapped++; return; }
+        if (!syncSeen.Add(Num(gun) + ":" + route + ":" + Num(entity))) return;
         syncCounts[gun] = n + 1;
+        if (diagCaseId == gun) diagEmitted++;
         Add("client_sync_witness", "{\"version\":1,\"remoteSlot\":0,\"caseId\":" + Quote("gun_" + Num(gun))
             + ",\"pickupObjectId\":" + Num(gun) + ",\"route\":" + Quote(route)
             + ",\"entityId\":" + Num(entity) + ",\"visualId\":" + Num(visual) + "}");
     }
 
     public struct SyncState { internal bool valid, beam; internal Projectile previous; internal int id; }
-    public static void SyncBefore(int __0, Gun __2, out SyncState __state)
+    public static void SyncBefore(int __0, Gun __2, ushort __6, byte __8, out SyncState __state)
     {
         __state = default(SyncState);
         var p = active;
         if (p == null || !p.syncReady || __0 != 0 || __2 == null) return;
         try
         {
+            if (p.diagCaseId >= 0)
+            {
+                p.diagDriveCalls++;
+                if (p.diagObservedGuns.Count < 8) p.diagObservedGuns.Add(__2.PickupObjectId);
+                if (__2.PickupObjectId != p.diagCaseId) p.diagDriveWrongGun++;
+                else if ((__8 & 0x81) != 0) p.diagDriveFireBits++;
+            }
             if (!p.syncIds.Contains(__2.PickupObjectId) || __2.CurrentOwner == null
                 || !(bool)p.syncShadow.Invoke(null, new object[] { __2.CurrentOwner })) return;
             __state.id = __2.PickupObjectId;
             __state.previous = Read(p.syncLast, __2) as Projectile;
             __state.beam = (bool)p.syncLive.Invoke(null, new object[] { __2 });
             __state.valid = true;
+            if (__2.PickupObjectId == p.diagCaseId) diagAttackTarget = __2;
         }
         catch (Exception e) { p.SyncFault(e); }
     }
 
+    public static void SyncGunAttack(Gun __instance, Gun.AttackResult __result, bool __runOriginal)
+    {
+        var p = active;
+        if (p == null || !p.syncReady || !__runOriginal || diagAttackTarget == null || !ReferenceEquals(__instance, diagAttackTarget)) return;
+        if (__result == Gun.AttackResult.Success) p.diagAttackSuccess++;
+        else if (__result == Gun.AttackResult.OnCooldown) p.diagAttackCooldown++;
+        else p.diagAttackOther++;
+    }
+
     public static void SyncAfter(int __0, Gun __2, bool __runOriginal, SyncState __state)
     {
+        diagAttackTarget = null;
         var p = active;
         if (p == null || !p.syncReady || !__runOriginal || !__state.valid || __0 != 0 || __2 == null) return;
         try
@@ -346,6 +445,12 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             var v = Read(p.syncLast, __2) as Projectile;
             if (v != null && !ReferenceEquals(v, __state.previous) && ReferenceEquals(v.Owner, __2.CurrentOwner))
                 p.SyncEmit(__state.id, "shadow_projectile", v.GetInstanceID(), v.GetInstanceID());
+            else if (__state.id == p.diagCaseId)
+            {
+                if (v == null) p.diagAfterNull++;
+                else if (ReferenceEquals(v, __state.previous)) p.diagAfterSame++;
+                else if (!ReferenceEquals(v.Owner, __2.CurrentOwner)) p.diagAfterForeign++;
+            }
             if (!__state.beam && (bool)p.syncLive.Invoke(null, new object[] { __2 }))
                 p.SyncEmit(__state.id, "shadow_beam", __2.GetInstanceID(), __2.GetInstanceID());
         }
@@ -358,16 +463,27 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         if (p == null || !p.syncReady || !__runOriginal || __1 == null) return;
         try
         {
-            if ((bool)p.ss.GetValue(__1) || (bool)p.sn.GetValue(__1) ||
-                !(bool)p.sp.GetValue(__1) || !(bool)p.sa.GetValue(__1)) return;
             var f = p.sf.GetValue(__1);
+            int mapped = f != null ? p.SyncGun(__instance, (ushort)p.st.GetValue(f)) : -1;
+            if (p.diagCaseId >= 0 && mapped >= 0 && p.diagShot77Ids.Count < 8) p.diagShot77Ids.Add(mapped);
+            if ((bool)p.ss.GetValue(__1) || (bool)p.sn.GetValue(__1) ||
+                !(bool)p.sp.GetValue(__1) || !(bool)p.sa.GetValue(__1))
+            {
+                if (p.diagCaseId >= 0 && mapped == p.diagCaseId) p.diagShot77Filtered++;
+                return;
+            }
             if (f == null || (int)p.so.GetValue(f) != 0) return;
             uint id = (uint)p.si.GetValue(f);
             if (id == 0 || __0 != (ulong)id ||
                 !(bool)p.syncCurrent.Invoke(__instance, new object[] { __0, __1 })) return;
             var v = p.sv.GetValue(__1) as tk2dSprite;
-            if (v == null || v.renderer == null || !v.renderer.enabled || !v.gameObject.activeInHierarchy) return;
-            p.SyncEmit(p.SyncGun(__instance, (ushort)p.st.GetValue(f)), "shot77", id, v.GetInstanceID());
+            if (v == null || v.renderer == null || !v.renderer.enabled || !v.gameObject.activeInHierarchy)
+            {
+                if (p.diagCaseId >= 0 && mapped == p.diagCaseId) p.diagShot77Filtered++;
+                return;
+            }
+            if (p.diagCaseId >= 0 && mapped != p.diagCaseId) p.diagShot77Other++;
+            p.SyncEmit(mapped, "shot77", id, v.GetInstanceID());
         }
         catch (Exception e) { p.SyncFault(e); }
     }
