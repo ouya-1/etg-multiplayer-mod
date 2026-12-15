@@ -2,17 +2,61 @@
 [CmdletBinding()]
 param(
     [string]$Specs = '',
+    [ValidateSet('Golden12','DualWield','GunForme','Hovering','Reload','Beam','Transform','CoreMechanisms')]
+    [string]$Suite = 'Golden12',
+    [ValidateRange(0,99)][int]$ShardIndex = 0,
+    [ValidateRange(1,100)][int]$ShardCount = 1,
     [string]$OutDir = '',
     [ValidateRange(1,3600)][int]$TimeoutSec = 180
 )
 $ErrorActionPreference = 'Stop'
+if ($ShardIndex -ge $ShardCount) { throw "ShardIndex ($ShardIndex) must be < ShardCount ($ShardCount)." }
 $lab = Split-Path -Parent $PSScriptRoot
 $runs = Join-Path $lab 'runs'
 $launcher = Join-Path $lab 'run_e2e_duo.ps1'
 $catalog = Join-Path $lab 'catalog\catalog.json'
 $analyzer = Join-Path $PSScriptRoot 'analyze_synergy_sweep.py'
 if (!$Specs) {
-    $Specs = '65:365:111,39:327:209,204:347:407,200:360:406,14:181:182,202:20:475,76:10:402,40:22:35,43:143:379,134:41:295,228:14:176,8:153:298'
+    if ($Suite -eq 'Golden12') {
+        $Specs = '65:365:111,39:327:209,204:347:407,200:360:406,14:181:182,202:20:475,76:10:402,40:22:35,43:143:379,134:41:295,231:55:58,8:153:298'
+    } else {
+        $procMap = @{
+            DualWield      = @('DualWieldSynergyProcessor')
+            GunForme       = @('GunFormeSynergyProcessor')
+            Hovering       = @('HoveringGunSynergyProcessor')
+            Reload         = @('FireOnReloadSynergyProcessor')
+            Beam           = @('FireSubBeamSynergyProcessor','ModifyBeamSynergyProcessor')
+            Transform      = @('TransformGunSynergyProcessor')
+            CoreMechanisms = @('DualWieldSynergyProcessor','GunFormeSynergyProcessor','HoveringGunSynergyProcessor','FireOnReloadSynergyProcessor','FireSubBeamSynergyProcessor','ModifyBeamSynergyProcessor')
+        }
+        $wanted = $procMap[$Suite]
+        $catObj = Get-Content -Raw -LiteralPath $catalog | ConvertFrom-Json
+        $gen = [Collections.Generic.List[string]]::new()
+        $usedIdx = [Collections.Generic.HashSet[int]]::new()
+        foreach ($s in $catObj.synergies) {
+            if ($s.activationStatus -eq 'INACTIVE') { continue }
+            $hit = $false
+            foreach ($p in $s.linkedProcessorTypes) { if ($wanted -contains $p) { $hit = $true; break } }
+            if (!$hit) { continue }
+            $reqG = @($s.mandatoryGunIds); $reqI = @($s.mandatoryItemIds)
+            $optG = @($s.optionalGunIds);  $optI = @($s.optionalItemIds)
+            $pair = $null
+            if ($reqG.Count -eq 2 -and $reqI.Count -eq 0) { $pair = @($reqG[0], $reqG[1]) }
+            elseif ($reqG.Count -eq 1 -and $reqI.Count -eq 1) { $pair = @($reqG[0], $reqI[0]) }
+            elseif ($reqG.Count -eq 1 -and $reqI.Count -eq 0 -and ($optG.Count -gt 0 -or $optI.Count -gt 0)) {
+                $pair = @($reqG[0], $(if ($optG.Count -gt 0) { $optG[0] } else { $optI[0] }))
+            }
+            elseif ($reqG.Count -eq 0 -and $reqI.Count -eq 1 -and $optG.Count -gt 0) { $pair = @($optG[0], $reqI[0]) }
+            if ($null -eq $pair -or $pair[0] -eq $pair[1]) { continue }
+            if ($usedIdx.Add([int]$s.index)) { $gen.Add("$($s.index):$($pair[0]):$($pair[1])") }
+        }
+        $sliced = [Collections.Generic.List[string]]::new()
+        for ($i = 0; $i -lt $gen.Count; $i++) {
+            if (($i % $ShardCount) -eq $ShardIndex) { $sliced.Add($gen[$i]) }
+        }
+        if ($sliced.Count -eq 0) { throw "No specs selected for Suite=$Suite Shard=$ShardIndex/$ShardCount" }
+        $Specs = $sliced -join ','
+    }
 }
 $seen = [Collections.Generic.HashSet[int]]::new()
 $specsArray = @(foreach ($s in $Specs.Split(',')) {

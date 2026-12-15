@@ -129,7 +129,9 @@ def check(r, h, o, types):
         yellow.append("NO_HOST_SECONDARY")
     if "TransformGun" in types and a == b:
         yellow.append("NO_HOST_TRANSFORM")
-    if hc != cc:
+    if hc > 0 and cc == 0:
+        red.append(f"HOVER_MISSING:{hc}/{cc}")
+    elif hc != cc:
         yellow.append(f"HOVER:{hc}/{cc}")
     if "HoveringGun" in types and not hc:
         yellow.append("NO_HOST_HOVER")
@@ -137,9 +139,12 @@ def check(r, h, o, types):
         yellow.append("NO_HOST_FIRE")
     if b not in proj | beam | relay:
         yellow.append("UNATTRIBUTED_MESH" if mesh else "NO_MATCHING_FIRE")
+    shot77_total = sum(o["shot77Guns"].values())
     if a == b and any(t in types for t in
                       ("ModifyProjectile", "VolleyReplacement", "FireOnReload")):
-        if b in proj and not (beam or relay or mesh):
+        if b in relay or shot77_total > 0:
+            pass
+        elif b in proj and not (beam or relay or mesh):
             yellow.append("SAME_ID_SHADOW_ONLY")
         else:
             yellow.append("SYNERGY_DELTA_UNPROVEN")

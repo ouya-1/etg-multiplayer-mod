@@ -54,6 +54,53 @@ namespace EtgMultiplayer
         // -1 forces relay for added modules and non-shadow sub-beams. Keep it in the source
         // entry itself so a new firing or pool return cannot leave a second, stale flag.
         private readonly Dictionary<Projectile, int> firedShotSources = new Dictionary<Projectile, int>(256);
+        private readonly List<VolleyReplacementSynergyProcessor> synVolleyScratch = new List<VolleyReplacementSynergyProcessor>();
+        private readonly List<ModifyProjectileSynergyProcessor> synModScratch = new List<ModifyProjectileSynergyProcessor>();
+
+        internal static int EncodeForcedRelaySource(int localId)
+        {
+            return localId >= 0 ? -2 - localId : -1;
+        }
+
+        internal static int DecodeShotSourceId(int raw)
+        {
+            return raw <= -2 ? -2 - raw : raw;
+        }
+
+        internal static bool IsShadowEligibleSource(int raw)
+        {
+            return raw >= 0;
+        }
+
+        private bool NeedsSynergyRelay(Gun g, PlayerController owner, Projectile p, int id)
+        {
+            if (!ShadowPlayerGunsEnabled || g == null || owner == null || p == null || pickupWireMap == null
+                || EffectiveGunPickupId(g) != id || p.GetComponent<BeamController>() != null)
+                return false;
+            Gun stock = pickupWireMap.ShadowGun(id);
+            if (stock == null) return false;
+            if (g.RawSourceVolley != null && g.RawSourceVolley != stock.RawSourceVolley)
+            {
+                synVolleyScratch.Clear();
+                g.GetComponents<VolleyReplacementSynergyProcessor>(synVolleyScratch);
+                for (int i = 0; i < synVolleyScratch.Count; i++)
+                {
+                    VolleyReplacementSynergyProcessor v = synVolleyScratch[i];
+                    if (v != null && v.isActiveAndEnabled && v.SynergyVolley != null
+                        && owner.HasActiveBonusSynergy(v.RequiredSynergy))
+                        return true;
+                }
+            }
+            synModScratch.Clear();
+            p.GetComponents<ModifyProjectileSynergyProcessor>(synModScratch);
+            for (int i = 0; i < synModScratch.Count; i++)
+            {
+                ModifyProjectileSynergyProcessor m = synModScratch[i];
+                if (m != null && m.isActiveAndEnabled && owner.HasActiveBonusSynergy(m.SynergyToCheck))
+                    return true;
+            }
+            return false;
+        }
 
         // Observe the native getter's *cold* bundle load, before it returns the mutable
         // list to content adapters. If some plugin loaded it before us there is no trusted
@@ -127,6 +174,8 @@ namespace EtgMultiplayer
             {
                 Projectile lastProj = gun.LastProjectile;
                 int source = module.IsDuctTapeModule || module.isExternalAddedModule ? -1 : gun.PickupObjectId;
+                if (source >= 0 && plugin.NeedsSynergyRelay(gun, player, lastProj, source))
+                    source = EncodeForcedRelaySource(source);
                 plugin.firedShotSources[lastProj] = source;
                 // A setter in the native volley is evidence of a discharge, not a held trigger.
                 if (source < 0 || plugin.pickupWireMap == null || plugin.pickupWireMap.ShadowGun(source) == null
@@ -158,15 +207,17 @@ namespace EtgMultiplayer
         private int PlayerShotSourceId(Projectile projectile)
         {
             int localId;
-            return firedShotSources.TryGetValue(projectile, out localId) ? localId : -1;
+            if (!firedShotSources.TryGetValue(projectile, out localId)) return -1;
+            return DecodeShotSourceId(localId);
         }
 
         private bool ShadowDrawsPlayerShot(PlayerController player, Projectile projectile)
         {
             if (!ShadowPlayerGunsEnabled || player == null || player is PlayerSpaceshipController
                 || projectile == null || pickupWireMap == null) return false;
-            int source = PlayerShotSourceId(projectile);
-            return source >= 0 && pickupWireMap.ShadowGun(source) != null
+            int source;
+            if (!firedShotSources.TryGetValue(projectile, out source)) return false;
+            return IsShadowEligibleSource(source) && pickupWireMap.ShadowGun(source) != null
                 && !ShadowShotRequiresAuthoritativeRelay(projectile);
         }
     }

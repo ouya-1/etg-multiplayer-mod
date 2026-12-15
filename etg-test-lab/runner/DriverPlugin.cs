@@ -1563,8 +1563,18 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                     sweepHoldGun = null;
                     g.CeaseAttack(true);
                     if (secGun != null) secGun.CeaseAttack(true);
+                    bool hasReloadSyn = phase == 1 && (g.GetComponent<FireOnReloadSynergyProcessor>() != null
+                        || (pi != null && pi.GetComponent<FireOnReloadSynergyProcessor>() != null));
+                    if (hasReloadSyn && g.ClipShotsRemaining > 0)
+                    {
+                        g.ClipShotsRemaining = 0;
+                    }
                     g.Reload();
-                    due = SynNow + 0.35;
+                    if (hasReloadSyn && g.IsReloading && g.OnReloadPressed != null)
+                    {
+                        g.OnReloadPressed(p, g, true);
+                    }
+                    due = SynNow + (phase == 1 ? 0.5 : 0.35);
                     while (SynNow < due) yield return null;
                     if (phase == 0) baseCount = synProj;
                 }

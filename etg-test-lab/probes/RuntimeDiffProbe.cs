@@ -368,10 +368,22 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
 
     readonly bool synMode = Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "synergy_sweep";
     int synIndex = -1, synPrimary = -1, synMeshes;
+    long synHoverStart;
+    MemberInfo syncModInst;
+    FieldInfo syncHoverProxy;
     bool synObserving;
     readonly HashSet<int> synPrim = new HashSet<int>(), synSecond = new HashSet<int>();
     readonly Dictionary<int, int> synSpj = new Dictionary<int, int>(),
         synSbm = new Dictionary<int, int>(), synS77 = new Dictionary<int, int>();
+
+    long ReadClientHoverProxies()
+    {
+        if (syncModInst == null || syncHoverProxy == null) return 0;
+        object inst = Read(syncModInst, null);
+        if (inst == null) return 0;
+        object v = syncHoverProxy.GetValue(inst);
+        return v is long ? (long)v : 0;
+    }
 
     static string SynArray(HashSet<int> a)
     {
@@ -393,6 +405,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             synObserving = false;
             synPrim.Clear(); synSecond.Clear(); synSpj.Clear(); synSbm.Clear(); synS77.Clear();
             syncSeen.Clear(); synMeshes = 0;
+            synHoverStart = ReadClientHoverProxies();
         }
         else if (kind == "syn_action")
         {
@@ -402,6 +415,8 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         else if (kind == "case_end" && synObserving)
         {
             synObserving = false;
+            long hoverDelta = ReadClientHoverProxies() - synHoverStart;
+            int hoverCount = hoverDelta > 0 ? (int)hoverDelta : UnityEngine.Object.FindObjectsOfType<HoveringGunController>().Length;
             Add("client_synergy_obs", "{\"synergyIndex\":" + Num(synIndex)
                 + ",\"primaryGunId\":" + Num(synPrimary)
                 + ",\"observedPrimaryGuns\":" + SynArray(synPrim)
@@ -410,7 +425,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
                 + ",\"shadowBeamGuns\":" + SynMap(synSbm)
                 + ",\"shot77Guns\":" + SynMap(synS77)
                 + ",\"mesh79Count\":" + Num(synMeshes)
-                + ",\"clientHoverCount\":" + Num(UnityEngine.Object.FindObjectsOfType<HoveringGunController>().Length) + "}");
+                + ",\"clientHoverCount\":" + Num(hoverCount) + "}");
             synIndex = -1;
         }
     }
@@ -431,6 +446,8 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         }
         Type t = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
         if (t == null) throw new TypeLoadException("EtgMultiplayerPlugin");
+        syncModInst = Member(t, "Instance");
+        syncHoverProxy = t.GetField("companionHoverProxyCreated", BindingFlags.NonPublic | BindingFlags.Instance);
         Type rig = t.GetNestedType("ShadowPeerRig", BindingFlags.NonPublic);
         Type shot = t.GetNestedType("PlayerShot", BindingFlags.NonPublic);
         Type frameType = t.GetNestedType("NetworkProjectile", BindingFlags.NonPublic);
