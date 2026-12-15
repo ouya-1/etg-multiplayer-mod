@@ -710,6 +710,15 @@ namespace EtgMultiplayer
         private const int MaxHitAckRecords = 64;
         private const int MaxHitAckDepth = 32;
 
+        // One native collision spans HandleDamage, then HandleHitEffectsEnemy.
+        // Bind the published ticket here, never the most recent hit on that enemy.
+        private sealed class SharkHitBinding
+        {
+            public int projectileId, enemyId;
+            public HitTicket ticket;
+        }
+        [ThreadStatic] private static SharkHitBinding currentSharkHit;
+
         // Main-thread ownership. A slot owns both sizes permanently; its selected
         // packet is never lent to transport or an effect serializer.
         private sealed class PendingEnemyHit
@@ -734,6 +743,7 @@ namespace EtgMultiplayer
             // Nested callbacks can evict this sequence from both ACK rings before removal.
             public bool lifeOrbObserved;
             public bool confirmedCallbacksObserved;
+            public Action<byte[]> confirmSharkImpact;
 
             public PendingEnemyHit(int index)
             {
@@ -819,6 +829,7 @@ namespace EtgMultiplayer
             hit.previousRetry = hit.nextRetry = null;
             hit.packet = null;
             hit.punchoutController = null;
+            hit.confirmSharkImpact = null;
             hit.lifeOrbObserved = hit.confirmedCallbacksObserved = hit.punchoutObserved = false;
             hit.nextSend = hit.retryInterval = hit.expires = 0f;
             hit.sequence = hit.epoch = hit.origin = 0;
@@ -1081,9 +1092,31 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(Projectile), "HandleDamage"),
                 prefix: new HarmonyMethod(typeof(GlitterProjectileHit), "Prefix"),
                 finalizer: new HarmonyMethod(typeof(GlitterProjectileHit), "Finalizer"));
+            harmony.Patch(AccessTools.Method(typeof(Projectile), "OnRigidbodyCollision"),
+                prefix: new HarmonyMethod(typeof(SharkHitScope), "Prefix"),
+                finalizer: new HarmonyMethod(typeof(SharkHitScope), "Finalizer"));
             InstallRollDamageHooks(harmony);
             InstallDevolverHooks(harmony);
             InstallWolfHitHooks(harmony);
+        }
+
+        // Separate patch owner: Harmony keys __state by the declaring type.
+        private static class SharkHitScope
+        {
+            public static void Prefix(Projectile __instance, CollisionData __0, out SharkHitBinding __state)
+            {
+                __state = currentSharkHit;
+                currentSharkHit = null;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (!(__instance is SharkProjectile) || plugin == null || !plugin.IsClient || !plugin.sessionStarted
+                    || __0 == null || __0.OtherRigidbody == null) return;
+                int id;
+                EnemyState enemy;
+                if (plugin.TryFindEnemy(__0.OtherRigidbody.healthHaver, out id, out enemy))
+                    currentSharkHit = new SharkHitBinding { projectileId = __instance.GetInstanceID(), enemyId = id };
+            }
+
+            public static void Finalizer(SharkHitBinding __state) { currentSharkHit = __state; }
         }
 
         public static bool NetworkDamagePrefix(HealthHaver __instance, float damage, Vector2 direction,
@@ -1365,6 +1398,9 @@ namespace EtgMultiplayer
                     && !HoldDevolverHit(id, packet, ticket)) return;
                 PublishHit(pending);
                 published = true;
+                if (nativePlayerDamageFlags == 0 && currentSharkHit != null
+                    && currentSharkHit.enemyId == id && currentSharkHit.ticket.owner == null)
+                    currentSharkHit.ticket = ticket;
             }
             finally
             {
@@ -2132,6 +2168,8 @@ namespace EtgMultiplayer
         {
             if (currentHitAck.sequence != 0)
             {
+                PendingEnemyHit owner = currentHitAck.owner;
+                if (owner != null && owner.confirmSharkImpact != null) owner.confirmSharkImpact(data);
                 RetireIfCurrent(currentHitAck);
                 return;
             }

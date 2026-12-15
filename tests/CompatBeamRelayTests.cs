@@ -1275,7 +1275,7 @@ namespace EtgMultiplayer
             Check("neg/unaligned-chunk-start", !recv.IngestPacket(bad, bad.Length, Magic, ProtocolRevision, MaxPeers, 1, mod.pickupWireMap, 60f, out outSlot, out outId, out committed));
             bad = (byte[])validBase.Clone(); bad[55] = 1;
             Check("neg/nonzero-reserved-byte", !recv.IngestPacket(bad, bad.Length, Magic, ProtocolRevision, MaxPeers, 1, mod.pickupWireMap, 60f, out outSlot, out outId, out committed));
-            bad = (byte[])validBase.Clone(); bad[22] = 0x10;
+            bad = (byte[])validBase.Clone(); bad[22] = 0x20;
             Check("neg/invalid-flags", !recv.IngestPacket(bad, bad.Length, Magic, ProtocolRevision, MaxPeers, 1, mod.pickupWireMap, 60f, out outSlot, out outId, out committed));
             bad = (byte[])validBase.Clone(); bad[23] = 3;
             Check("neg/invalid-shader", !recv.IngestPacket(bad, bad.Length, Magic, ProtocolRevision, MaxPeers, 1, mod.pickupWireMap, 60f, out outSlot, out outId, out committed));

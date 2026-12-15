@@ -63,7 +63,10 @@ namespace EtgMultiplayer
                 foreach (BeamController b in shadowBeamSourceGunIds.Keys)
                     if (b == null) shadowDeadBeamsScratch.Add(b);
                 for (int i = 0; i < shadowDeadBeamsScratch.Count; i++)
+                {
+                    RestoreShadowPrimaryBeam(shadowDeadBeamsScratch[i]);
                     shadowBeamSourceGunIds.Remove(shadowDeadBeamsScratch[i]);
+                }
                 shadowDeadBeamsScratch.Clear();
             }
             if (shadowRootTransforms.Count > 0) shadowRootTransforms.RemoveWhere(IsDeadShadowTransform);
@@ -118,6 +121,121 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, ShadowPeerRig> shadowPeers =
             new Dictionary<int, ShadowPeerRig>();
         private readonly HashSet<int> shadowDriveErrorGunIds = new HashSet<int>();
+
+        // One reference per rendered mesh ID, shared by the standard and generic paths.
+        // Low 8 bits: controller type. Next 16: local (not wire) gun ID. High word: peer.
+        private readonly Dictionary<ulong, HashSet<uint>> primaryBeamMeshes =
+            new Dictionary<ulong, HashSet<uint>>();
+        private struct HiddenShadowPrimaryBeam
+        {
+            public ulong group;
+            public Renderer renderer;
+        }
+        private static readonly Dictionary<BeamController, HiddenShadowPrimaryBeam> hiddenShadowPrimaryBeams =
+            new Dictionary<BeamController, HiddenShadowPrimaryBeam>();
+
+        private static ulong PrimaryBeamKey(int slot, int gunId, byte beamType)
+        {
+            return ((ulong)(uint)slot << 32) | ((uint)gunId << 8) | beamType;
+        }
+
+        private void UpdatePrimaryBeamMesh(ref ulong group, int slot, uint meshId, ushort wireGunId,
+            byte beamType, byte flags, Renderer renderer)
+        {
+            const byte required = PlayerMeshFlagPrimaryBeam | CompatBeamMeshWire.FlagVisible;
+            ulong next = 0;
+            if ((flags & required) == required && beamType != 0 && renderer.enabled
+                && renderer.gameObject.activeInHierarchy && renderer.sharedMaterial != null)
+            {
+                int gunId = FromWireGunId(wireGunId);
+                if (gunId != NoRemoteGun) next = PrimaryBeamKey(slot, gunId, beamType);
+            }
+            if (next == group) return;
+            ReleasePrimaryBeamMesh(ref group, meshId);
+            if (next == 0) return;
+            HashSet<uint> ids;
+            if (!primaryBeamMeshes.TryGetValue(next, out ids))
+                primaryBeamMeshes.Add(next, ids = new HashSet<uint>());
+            group = next;
+            if (ids.Add(meshId) && ids.Count == 1) SyncShadowPrimaryBeams(slot);
+        }
+
+        private void ReleasePrimaryBeamMesh(ref ulong group, uint meshId)
+        {
+            if (group == 0) return;
+            ulong key = group;
+            group = 0;
+            HashSet<uint> ids;
+            if (primaryBeamMeshes.TryGetValue(key, out ids) && ids.Remove(meshId) && ids.Count == 0)
+            {
+                primaryBeamMeshes.Remove(key);
+                // The native beam may already have left ActiveBeams when its final mesh expires.
+                shadowDeadBeamsScratch.Clear();
+                foreach (KeyValuePair<BeamController, HiddenShadowPrimaryBeam> pair in hiddenShadowPrimaryBeams)
+                    if (pair.Value.group == key) shadowDeadBeamsScratch.Add(pair.Key);
+                for (int i = 0; i < shadowDeadBeamsScratch.Count; i++)
+                    RestoreShadowPrimaryBeam(shadowDeadBeamsScratch[i]);
+                shadowDeadBeamsScratch.Clear();
+            }
+        }
+
+        private void SyncShadowPrimaryBeams(int slot)
+        {
+            ShadowPeerRig rig;
+            if (primaryBeamMeshes.Count == 0 || !shadowPeers.TryGetValue(slot, out rig) || rig == null) return;
+            SyncShadowGunPrimaryBeams(slot, rig.activeGun);
+            SyncShadowGunPrimaryBeams(slot, rig.secondaryGun);
+        }
+
+        private void SyncShadowGunPrimaryBeams(int slot, Gun gun)
+        {
+            if (gun == null || gun.ActiveBeams == null) return;
+            for (int i = 0; i < gun.ActiveBeams.Count; i++)
+            {
+                ModuleShootData data = gun.ActiveBeams[i];
+                BeamController beam = data != null ? data.beam : null;
+                byte beamType = PrimaryBeamType(beam);
+                if (beam == null || beamType == 0) continue;
+                int gunId;
+                if (!shadowBeamSourceGunIds.TryGetValue(beam, out gunId) || gunId < 0)
+                    gunId = gun.PickupObjectId;
+                ulong group = PrimaryBeamKey(slot, gunId, beamType);
+                if (!primaryBeamMeshes.ContainsKey(group))
+                {
+                    RestoreShadowPrimaryBeam(beam);
+                    continue;
+                }
+                // Only the controller's own tiled sprite, never impact/muzzle descendants.
+                tk2dBaseSprite body = ResolveBeamMainSprite(beam);
+                Renderer renderer = body != null ? body.renderer : null;
+                HiddenShadowPrimaryBeam previous;
+                if (hiddenShadowPrimaryBeams.TryGetValue(beam, out previous)
+                    && (previous.renderer != renderer || previous.group != group))
+                    RestoreShadowPrimaryBeam(beam);
+                if (renderer == null || !renderer.enabled) continue;
+                hiddenShadowPrimaryBeams[beam] = new HiddenShadowPrimaryBeam { group = group, renderer = renderer };
+                renderer.enabled = false;
+            }
+        }
+
+        private static void RestoreShadowPrimaryBeam(BeamController beam)
+        {
+            HiddenShadowPrimaryBeam hidden;
+            if (!hiddenShadowPrimaryBeams.TryGetValue(beam, out hidden)) return;
+            hiddenShadowPrimaryBeams.Remove(beam);
+            // Only renderers that were originally enabled were ever registered.
+            if (hidden.renderer != null) hidden.renderer.enabled = true;
+        }
+
+        private static void RestoreShadowGunPrimaryBeams(Gun gun)
+        {
+            if (hiddenShadowPrimaryBeams.Count == 0 || gun == null || gun.ActiveBeams == null) return;
+            for (int i = 0; i < gun.ActiveBeams.Count; i++)
+            {
+                ModuleShootData data = gun.ActiveBeams[i];
+                if (data != null && data.beam != null) RestoreShadowPrimaryBeam(data.beam);
+            }
+        }
 
         internal static bool IsShadowPlayer(GameActor actor)
         {
@@ -179,7 +297,11 @@ namespace EtgMultiplayer
             if (p.gameObject != null && p.gameObject.transform != null)
                 shadowEntityTransforms.Remove(p.gameObject.transform);
             BeamController beam = p.GetComponent<BeamController>();
-            if (beam != null) shadowBeams.Remove(beam);
+            if (beam != null)
+            {
+                RestoreShadowPrimaryBeam(beam);
+                shadowBeams.Remove(beam);
+            }
         }
 
         private void InstallShadowPlayerHooks(Harmony harmony)
@@ -826,6 +948,7 @@ namespace EtgMultiplayer
         private static void SwapShadowTrickGunForm(ShadowPeerRig rig, Gun gun, bool wantAlt, ref bool currentAlt, ref bool wasFiring)
         {
             if (gun == null || !gun.IsTrickGun || wantAlt == currentAlt) return;
+            RestoreShadowGunPrimaryBeams(gun);
             gun.CeaseAttack(false, null);
             wasFiring = false;
             List<BeamController> activeBeamSnapshot = null;
@@ -1295,6 +1418,7 @@ namespace EtgMultiplayer
         private static void ForceDestroyShadowBeamRecursive(BeamController beam)
         {
             if (beam == null || !shadowDestroyBeamVisited.Add(beam)) return;
+            RestoreShadowPrimaryBeam(beam);
             BasicBeamController basic = beam as BasicBeamController;
             if (basic != null && BasicBeamReflectedBeamField != null)
             {
@@ -1709,6 +1833,7 @@ namespace EtgMultiplayer
                         if (wasFiring && shot && (!held
                             || (gun.DefaultModule != null && gun.DefaultModule.shootStyle == ProjectileModule.ShootStyle.SemiAutomatic)))
                         {
+                            RestoreShadowGunPrimaryBeams(gun);
                             gun.CeaseAttack(false, null);
                             wasFiring = false;
                         }
@@ -1760,6 +1885,7 @@ namespace EtgMultiplayer
                             if (StepSemiAutoHoldTimer(true, sustainedHold, isSemiAuto, isCharged,
                                 BraveTime.DeltaTime, fakeCooldown, ref timer))
                             {
+                                RestoreShadowGunPrimaryBeams(gun);
                                 gun.CeaseAttack(false, null);
                                 if (gun.Attack(null, null) == Gun.AttackResult.Success) timer = 0f;
                             }
@@ -1907,6 +2033,8 @@ namespace EtgMultiplayer
                 }
                 finally { shadowActionDepth--; }
             }
+            // A shadow beam can start after its mesh, including on a replaced gun.
+            SyncShadowPrimaryBeams(slot);
         }
 
         private void DestroyShadowPeer(int slot)
@@ -1949,6 +2077,9 @@ namespace EtgMultiplayer
 
         private void ClearShadowPlayers()
         {
+            foreach (HiddenShadowPrimaryBeam hidden in hiddenShadowPrimaryBeams.Values)
+                if (hidden.renderer != null) hidden.renderer.enabled = true;
+            hiddenShadowPrimaryBeams.Clear();
             primaryShot = secondaryShot = default(ShadowShotPulse);
             shadowDriveErrorGunIds.Clear();
             if (!sessionStarted)

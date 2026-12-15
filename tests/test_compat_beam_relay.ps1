@@ -101,7 +101,8 @@ if (-not $isBaseline) {
         'OnGenericBeamDirty','RentRemotePlayerMesh','RecycleOrDestroyPlayerMeshVisual',
         'ModifyProjChainLinkVfxField','LocalBasicBeamSpriteField','LocalRaidenBeamSpriteField','LocalReverseBeamSpriteField',
         'ResolveDefaultChainLightningVfxSprite','GunContainsSpriteCollection',
-        'RegisterLocalBeamImmediate','ResolveBeamMainSprite'
+        'RegisterLocalBeamImmediate','ResolveBeamMainSprite',
+        'PlayerMeshFlagPrimaryBeam','PrimaryBeamType'
     )
 }
 
@@ -119,7 +120,11 @@ $members = @(
         'shadowEffectDepth','ShadowPeerRig','shadowPeers',
         'IsShadowPlayer','IsShadowProjectile','IsShadowBeam',
         'ForceDestroyShadowBeamRecursive','ForceDestroyShadowGunBeams',
-        'ShadowBeamEffectEnter','ShadowBeamEffectExit','TickShadowPlayer','EquipShadowGun'
+        'ShadowBeamEffectEnter','ShadowBeamEffectExit','TickShadowPlayer','EquipShadowGun',
+        'primaryBeamMeshes','HiddenShadowPrimaryBeam','hiddenShadowPrimaryBeams','shadowDeadBeamsScratch',
+        'PrimaryBeamKey','UpdatePrimaryBeamMesh','ReleasePrimaryBeamMesh',
+        'SyncShadowPrimaryBeams','SyncShadowGunPrimaryBeams',
+        'RestoreShadowPrimaryBeam','RestoreShadowGunPrimaryBeams'
     )
     Get-Members 'EtgMultiplayerProjectiles.cs' @('ProjectileMatches')
     Get-Members 'EtgMultiplayerPlayerShots.cs' @('ShotTemplateKey','UnresolvedShotNegativeCacheTtlSeconds','MaxPlayerShotTemplatesEntries','MaxUnresolvedShotNegativeCacheEntries','unresolvedPlayerShotKeys','PlayerShotSprite','DescribePlayerShot','DescribeGunShot','PlayerShotFrameMatches','TryGunShotModule','GunShotProjectileAt','ResolvePlayerShotPrefab','PlayerShotKey')

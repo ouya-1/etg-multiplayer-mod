@@ -221,15 +221,6 @@ namespace EtgMultiplayer
         private const int OwnedClientBlinkIteratorCapacity = 64;
         private static readonly HashSet<object> ownedClientBlinkIterators = new HashSet<object>();
 
-        private sealed class BleedCarrierEntry
-        {
-            public Projectile projectile;
-            public float expiresAt;
-        }
-        private readonly Dictionary<int, BleedCarrierEntry> clientBleedCarriers =
-            new Dictionary<int, BleedCarrierEntry>();
-        private readonly List<int> clientBleedCarrierExpiredScratch = new List<int>();
-
         private sealed class ClientBulletContactState
         {
             public uint id;
@@ -472,7 +463,16 @@ namespace EtgMultiplayer
         private int clientStatusEffectFloor = int.MinValue;
         private readonly Dictionary<int, float> clientCharmStatusLastSentAt = new Dictionary<int, float>();
         private readonly Dictionary<int, float> clientSpeedStatusLastSentAt = new Dictionary<int, float>();
-        private readonly Dictionary<int, float> clientBleedStatusLastSentAt = new Dictionary<int, float>();
+        private const float ClientBleedBatchSeconds = 0.25f;
+        private const float ClientBleedMaxAmount = 4f;
+        private struct ClientBleedBatch
+        {
+            public double amount;
+            public float due;
+        }
+        private readonly Dictionary<long, ClientBleedBatch> clientBleedBatches = new Dictionary<long, ClientBleedBatch>();
+        private readonly List<long> clientBleedDue = new List<long>();
+        private readonly Queue<long> clientBleedSentinels = new Queue<long>();
         private readonly Dictionary<int, float> clientCheeseStatusLastSentAt = new Dictionary<int, float>();
         private float clientEmergencyCrateNextSentAt;
         private int clientBeamTransmogFloor = int.MinValue;
@@ -2524,27 +2524,7 @@ namespace EtgMultiplayer
         {
             if (IsClient && sessionStarted && activeItemFairyGrants != 0)
                 CompleteFairyCapture(null);
-            if (clientBleedCarriers.Count > 0)
-            {
-                float now = Time.unscaledTime;
-                clientBleedCarrierExpiredScratch.Clear();
-                foreach (KeyValuePair<int, BleedCarrierEntry> pair in clientBleedCarriers)
-                {
-                    if (pair.Value == null || pair.Value.projectile == null || now >= pair.Value.expiresAt)
-                        clientBleedCarrierExpiredScratch.Add(pair.Key);
-                }
-                for (int i = 0; i < clientBleedCarrierExpiredScratch.Count; i++)
-                {
-                    int expiredSlot = clientBleedCarrierExpiredScratch[i];
-                    BleedCarrierEntry entry;
-                    if (clientBleedCarriers.TryGetValue(expiredSlot, out entry))
-                    {
-                        if (entry != null && entry.projectile != null && entry.projectile.gameObject != null)
-                            UnityEngine.Object.Destroy(entry.projectile.gameObject);
-                        clientBleedCarriers.Remove(expiredSlot);
-                    }
-                }
-            }
+            TickClientBleed(Time.unscaledTime);
             if (!hosting || !sessionStarted || IsClient) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.IsFoyer || gm.IsLoadingLevel || gm.Dungeon == null || gm.Dungeon.data == null) return;
@@ -3314,10 +3294,6 @@ namespace EtgMultiplayer
             sleepingGunslingNextEmptyScanAt = 0f;
             ClearGunslingNpcCache();
             ownedClientBlinkIterators.Clear();
-            foreach (BleedCarrierEntry entry in clientBleedCarriers.Values)
-                if (entry != null && entry.projectile != null && entry.projectile.gameObject != null)
-                    UnityEngine.Object.Destroy(entry.projectile.gameObject);
-            clientBleedCarriers.Clear();
             ClearMasteryTemplates();
             localMasteryCreditedFloors.Clear();
             localForgeClearCreditedFloors.Clear();
@@ -3367,7 +3343,7 @@ namespace EtgMultiplayer
             clientStatusEffectFloor = int.MinValue;
             clientCharmStatusLastSentAt.Clear();
             clientSpeedStatusLastSentAt.Clear();
-            clientBleedStatusLastSentAt.Clear();
+            ClearClientBleed();
             clientCheeseStatusLastSentAt.Clear();
             clientCheesePartialAccum.Clear();
             clientEmergencyCrateNextSentAt = 0f;
@@ -7881,7 +7857,8 @@ namespace EtgMultiplayer
                 ProjectileWire.WriteUInt32(packet, 32, unchecked((uint)sourceWire));
             DispatchEnvironmentRequest(packet, customId, txn);
             // Dispatch may reject a terminal request before registering it or pacing it.
-            if (direction == SupplyDropTrapAction || direction == RemoteMineDetonateTrapAction)
+            if (direction == SupplyDropTrapAction || direction == RemoteMineDetonateTrapAction
+                || direction == ClientBleedStatusTrapAction)
                 return pendingEnvironmentRequests.ContainsKey(txn) || pendingEnvironmentSends.Contains(packet);
             return true;
         }
@@ -12223,7 +12200,7 @@ namespace EtgMultiplayer
                 plugin.clientStatusEffectFloor = plugin.myFloor;
                 plugin.clientCharmStatusLastSentAt.Clear();
                 plugin.clientSpeedStatusLastSentAt.Clear();
-                plugin.clientBleedStatusLastSentAt.Clear();
+                plugin.ClearClientBleed();
                 plugin.clientCheeseStatusLastSentAt.Clear();
                 plugin.clientCheesePartialAccum.Clear();
             }
@@ -12279,17 +12256,9 @@ namespace EtgMultiplayer
             GameActorBleedEffect bleed = __0 as GameActorBleedEffect;
             if (bleed != null)
             {
-                // Native Projectile.HandleDamage passes -1; keep the legacy request for that path.
-                // Empty or non-finite samples must not become a full legacy charge.
-                if (!IsFinite(__1) || (__1 <= 0f && __1 != -1f)) return;
-                if (cachedStandardBleedEffect == null) cachedStandardBleedEffect = bleed;
-                float lastBleedAt;
-                if (!plugin.clientBleedStatusLastSentAt.TryGetValue(enemyId, out lastBleedAt)) lastBleedAt = -999f;
-                if (now - lastBleedAt >= 0.25f)
-                {
-                    plugin.clientBleedStatusLastSentAt[enemyId] = now;
-                    plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, ClientBleedStatusTrapAction);
-                }
+                Gun gun = __2 != null ? __2.PossibleSourceGun : null;
+                plugin.ObserveClientBleed(enemyId, gun != null ? plugin.ToWireGunId(gun.PickupObjectId) : NoRemoteGun,
+                    __1, now);
                 return;
             }
             GameActorCheeseEffect cheese = __0 as GameActorCheeseEffect;
@@ -12318,30 +12287,168 @@ namespace EtgMultiplayer
             }
         }
 
-        private static GameActorBleedEffect cachedStandardBleedEffect;
+        private static bool IsValidClientBleedAmount(float amount)
+        {
+            return amount == -1f || (amount > 0f && amount <= ClientBleedMaxAmount);
+        }
+
+        private void ObserveClientBleed(int enemyId, ushort wireGun, float amount, float now)
+        {
+            if (!IsValidClientBleedAmount(amount)) return;
+            long key = ((long)enemyId << 32) | wireGun;
+            if (amount == -1f)
+            {
+                if (!SendCustomEnvironmentTrapRequest(enemyId, new Vector2(amount, wireGun), ClientBleedStatusTrapAction))
+                    clientBleedSentinels.Enqueue(key);
+                return;
+            }
+            ClientBleedBatch batch;
+            if (!clientBleedBatches.TryGetValue(key, out batch)) batch.due = now + ClientBleedBatchSeconds;
+            batch.amount += amount;
+            clientBleedBatches[key] = batch;
+        }
+
+        private void ClearClientBleed()
+        {
+            clientBleedBatches.Clear();
+            clientBleedDue.Clear();
+            clientBleedSentinels.Clear();
+        }
+
+        private void TickClientBleed(float now)
+        {
+            if (clientBleedBatches.Count == 0 && clientBleedSentinels.Count == 0) return;
+            if (!IsClient || !sessionStarted || clientStatusEffectFloor != myFloor) ClearClientBleed();
+            else FlushClientBleed(now);
+        }
+
+        private void FlushClientBleed(float now)
+        {
+            while (clientBleedSentinels.Count > 0)
+            {
+                long key = clientBleedSentinels.Peek();
+                if (!SendCustomEnvironmentTrapRequest((int)(key >> 32), new Vector2(-1f, (ushort)key),
+                    ClientBleedStatusTrapAction)) break;
+                clientBleedSentinels.Dequeue();
+            }
+            clientBleedDue.Clear();
+            foreach (KeyValuePair<long, ClientBleedBatch> pair in clientBleedBatches)
+                if (now >= pair.Value.due) clientBleedDue.Add(pair.Key);
+            for (int i = 0; i < clientBleedDue.Count; i++)
+            {
+                long key = clientBleedDue[i];
+                ClientBleedBatch batch;
+                if (!clientBleedBatches.TryGetValue(key, out batch)) continue;
+                bool fragment = batch.amount > ClientBleedMaxAmount;
+                float amount = fragment ? ClientBleedMaxAmount : (float)batch.amount;
+                if (!SendCustomEnvironmentTrapRequest((int)(key >> 32), new Vector2(amount, (ushort)key),
+                    ClientBleedStatusTrapAction)) continue;
+                if (!fragment) clientBleedBatches.Remove(key);
+                else
+                {
+                    batch.amount -= ClientBleedMaxAmount;
+                    clientBleedBatches[key] = batch;
+                }
+            }
+            clientBleedDue.Clear();
+        }
+
+        private static bool TryReadClientBleed(Vector2 position, out float amount)
+        {
+            amount = 0f;
+            if (!IsValidClientBleedAmount(position.x) || !IsFinite(position.y)
+                || position.y < 0f || position.y > NoRemoteGun || position.y != (ushort)position.y) return false;
+            // Preserve the existing full charge for the native projectile sentinel.
+            amount = position.x == -1f ? 1f : position.x;
+            return true;
+        }
+
+        private const string ClientBleedRuntimeIdentifier = "etgmp_client_bleed";
+        private static GameActorBleedEffect cachedStandardBleedTemplate;
         private static GameActorCheeseEffect cachedStandardCheeseEffect;
 
-        private static GameActorBleedEffect ResolveStandardBleedEffect()
+        private static bool IsValidStandardBleedTemplate(GameActorBleedEffect template)
         {
-            if (cachedStandardBleedEffect != null) return cachedStandardBleedEffect;
-            PickupObjectDatabase db = PickupObjectDatabase.Instance;
-            if (db != null)
+            return template != null && template.vfxChargingReticle != null && template.vfxExplosion != null
+                && template.vfxExplosion.GetComponent<HammerOfDawnController>() == null;
+        }
+
+        private static GameActorBleedEffect GetClientBleedRuntimeEffect(GameActor actor, GameActorBleedEffect template)
+        {
+            if (template == null || template.vfxChargingReticle == null || template.vfxExplosion == null) return null;
+            // Native accumulation calls the incoming effect, while ticks/removal use the stored effect.
+            // Keep both on this actor's instance, separate from any native host-local bleed effect.
+            GameActorBleedEffect active = actor.GetEffect(ClientBleedRuntimeIdentifier) as GameActorBleedEffect;
+            if (active != null)
+                return active.vfxChargingReticle != null && active.vfxExplosion != null ? active : null;
+            return new GameActorBleedEffect
             {
-                for (int i = 0; i < db.Objects.Count; i++)
+                effectIdentifier = ClientBleedRuntimeIdentifier,
+                AffectsPlayers = template.AffectsPlayers,
+                AffectsEnemies = template.AffectsEnemies,
+                resistanceType = template.resistanceType,
+                stackMode = template.stackMode,
+                duration = template.duration,
+                maxStackedDuration = template.maxStackedDuration,
+                AppliesTint = template.AppliesTint,
+                TintColor = template.TintColor,
+                AppliesDeathTint = template.AppliesDeathTint,
+                DeathTintColor = template.DeathTintColor,
+                AppliesOutlineTint = template.AppliesOutlineTint,
+                OutlineTintColor = template.OutlineTintColor,
+                OverheadVFX = template.OverheadVFX,
+                PlaysVFXOnActor = template.PlaysVFXOnActor,
+                ChargeAmount = template.ChargeAmount,
+                ChargeDispelFactor = template.ChargeDispelFactor,
+                vfxChargingReticle = template.vfxChargingReticle,
+                vfxExplosion = template.vfxExplosion
+            };
+        }
+
+        private static GameActorBleedEffect ResolveStandardBleedTemplate()
+        {
+            if (cachedStandardBleedTemplate != null && cachedStandardBleedTemplate.vfxChargingReticle != null
+                && cachedStandardBleedTemplate.vfxExplosion != null) return cachedStandardBleedTemplate;
+            cachedStandardBleedTemplate = null;
+            PickupObjectDatabase db = PickupObjectDatabase.Instance;
+            var objects = db == null ? null : db.Objects;
+            if (objects == null) return null;
+            for (int i = 0; i < objects.Count; i++)
+            {
+                Gun gun = objects[i] as Gun;
+                if (gun == null) continue;
+                // Volley already prefers the modified volley over RawSourceVolley.
+                // Match DefaultModule's tier and single-module rules without indexing an empty list.
+                ProjectileVolleyData volley = gun.Volley;
+                ProjectileModule module = gun.singleModule;
+                if (volley != null)
                 {
-                    Gun gun = db.Objects[i] as Gun;
-                    if (gun != null && gun.DefaultModule != null && gun.DefaultModule.projectiles != null)
+                    var modules = volley.projectiles;
+                    if (modules == null || modules.Count == 0) continue;
+                    module = modules[0];
+                    if (volley.ModulesAreTiers)
                     {
-                        for (int p = 0; p < gun.DefaultModule.projectiles.Count; p++)
+                        int tier = gun.CurrentStrengthTier;
+                        for (int m = 0; m < modules.Count; m++)
                         {
-                            Projectile proj = gun.DefaultModule.projectiles[p];
-                            if (proj != null && proj.AppliesBleed && proj.bleedEffect != null)
+                            ProjectileModule candidate = modules[m];
+                            if (candidate != null && (candidate.CloneSourceIndex < 0 ? m : candidate.CloneSourceIndex) == tier)
                             {
-                                cachedStandardBleedEffect = proj.bleedEffect;
-                                return cachedStandardBleedEffect;
+                                module = candidate;
+                                break;
                             }
                         }
                     }
+                }
+                var projectiles = module == null ? null : module.projectiles;
+                if (projectiles == null) continue;
+                for (int p = 0; p < projectiles.Count; p++)
+                {
+                    Projectile proj = projectiles[p];
+                    GameActorBleedEffect bleed = proj != null && proj.AppliesBleed ? proj.bleedEffect : null;
+                    // The unverified source may not start a gun-specific native controller.
+                    if (IsValidStandardBleedTemplate(bleed))
+                        return cachedStandardBleedTemplate = bleed;
                 }
             }
             return null;
@@ -12383,47 +12490,23 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            GameActorEffect effect = direction == ClientBleedStatusTrapAction
-                ? (GameActorEffect)ResolveStandardBleedEffect()
-                : (GameActorEffect)ResolveStandardCheeseEffect();
-            if (effect != null)
+            if (direction == ClientBleedStatusTrapAction)
             {
-                Projectile sourceProj = null;
-                if (direction == ClientBleedStatusTrapAction)
+                float amount;
+                GameActorBleedEffect effect;
+                // The gun ID is a hint, not host evidence of the peer's source.
+                if (!TryReadClientBleed(position, out amount)
+                    || (effect = GetClientBleedRuntimeEffect(state.actor, ResolveStandardBleedTemplate())) == null)
                 {
-                    if (StaticReferenceManager.AllProjectiles != null)
-                    {
-                        System.Collections.ObjectModel.ReadOnlyCollection<Projectile> allProj = StaticReferenceManager.AllProjectiles;
-                        for (int i = allProj.Count - 1; i >= 0; i--)
-                        {
-                            Projectile candidate = allProj[i];
-                            if (candidate != null && candidate.AppliesBleed && candidate.bleedEffect != null
-                                && candidate.Owner is PlayerController)
-                            {
-                                sourceProj = candidate;
-                                break;
-                            }
-                        }
-                    }
-                    if (sourceProj == null && GameManager.HasInstance && GameManager.Instance != null
-                        && GameManager.Instance.PrimaryPlayer != null)
-                    {
-                        BleedCarrierEntry entry;
-                        if (!__instance.clientBleedCarriers.TryGetValue(slot, out entry)
-                            || entry == null || entry.projectile == null)
-                        {
-                            GameObject carrierGo = new GameObject("EtgMpClientBleedCarrier_" + slot);
-                            carrierGo.SetActive(false);
-                            Projectile carrier = carrierGo.AddComponent<Projectile>();
-                            entry = new BleedCarrierEntry { projectile = carrier };
-                            __instance.clientBleedCarriers[slot] = entry;
-                        }
-                        entry.projectile.Owner = GameManager.Instance.PrimaryPlayer;
-                        entry.expiresAt = Time.unscaledTime + 1.5f;
-                        sourceProj = entry.projectile;
-                    }
+                    __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                    return false;
                 }
-                state.actor.ApplyEffect(effect, 1f, sourceProj);
+                state.actor.ApplyEffect(effect, amount, null);
+            }
+            else
+            {
+                GameActorCheeseEffect effect = ResolveStandardCheeseEffect();
+                if (effect != null) state.actor.ApplyEffect(effect, 1f, null);
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;

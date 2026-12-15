@@ -121,6 +121,7 @@ namespace EtgMultiplayer
         private readonly CompatBeamVertex[] genericBeamEncodeScratch =
             new CompatBeamVertex[CompatBeamMeshWire.ChunkVertices];
         private readonly CompatBeamVertex[] straightQuad = new CompatBeamVertex[4];
+        private const byte PlayerMeshFlagPrimaryBeam = 16;
         // Shared across wire kinds. An end can precede even the first generic receiver.
         private readonly HashSet<ulong> endedPlayerMeshes = new HashSet<ulong>();
         private CompatBeamMeshReceiver genericBeamReceiver;
@@ -306,6 +307,7 @@ namespace EtgMultiplayer
         {
             public NetworkProjectile shot = new NetworkProjectile();
             public byte part, flags, shader, layer;
+            public bool primaryBeam; // Capture role, not derived from part, atlas or material.
             public ushort pattern;
             public int order;
             public float emission, blackBullet, emissiveColorPower;
@@ -402,6 +404,8 @@ namespace EtgMultiplayer
             public uint generation;
             public uint uploadedGeneration;
             public bool isPersistentBeam;
+            public byte beamType;
+            public ulong primaryBeamGroup;
         }
 
         private sealed class PlayerTrailSource
@@ -760,7 +764,15 @@ namespace EtgMultiplayer
                 tk2dBaseSprite s = LocalReverseBeamSpriteField.GetValue(rev) as tk2dBaseSprite;
                 if (s != null) return s;
             }
+            if (PrimaryBeamType(beam) != 0) return beam.GetComponent<tk2dTiledSprite>();
             return beam.GetComponent<tk2dBaseSprite>();
+        }
+
+        private static byte PrimaryBeamType(BeamController beam)
+        {
+            if (beam is RaidenBeamController) return 1;
+            if (beam is ReverseBeamController) return 2;
+            return 0;
         }
 
         private void RegisterLocalBeamImmediate(BeamController beam, bool isSubBeam)
@@ -795,6 +807,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin mod = Instance;
             if (mod == null || __instance == null) return;
+            RestoreShadowPrimaryBeam(__instance);
             mod.localBeamRegistry.Remove(__instance);
             if (__instance.projectile != null)
                 mod.ForgetReusedPlayerMeshes(__instance.projectile);
@@ -1081,7 +1094,8 @@ namespace EtgMultiplayer
                     localBeamPruneScratch.Add(beam);
                     continue;
                 }
-                if (ShadowDrawsPlayerShot(player, tracked.projectile)) continue;
+                // These two controllers need the owner's geometry even on shadow-safe guns.
+                if (PrimaryBeamType(beam) == 0 && ShadowDrawsPlayerShot(player, tracked.projectile)) continue;
                 if (tracked.bodySprite == null) tracked.bodySprite = ResolveBeamMainSprite(beam);
                 ReconcileBeamSprites(tracked);
             }
@@ -1128,16 +1142,18 @@ namespace EtgMultiplayer
                 for (int pi = 0; pi < allProj.Count; pi++)
                 {
                     Projectile projectile = allProj[pi];
-                    if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.Owner != player
-                        || ShadowDrawsPlayerShot(player, projectile)) continue;
+                    if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.Owner != player) continue;
                     BeamController beam = projectile.GetComponent<BeamController>();
+                    if (PrimaryBeamType(beam) == 0 && ShadowDrawsPlayerShot(player, projectile)) continue;
                     if (beam != null)
                     {
                         // A late Start hook must not bypass either the child bound or retirement.
                         if (!localBeamRegistry.ContainsKey(beam) && beam.Owner == player && !IsShadowProjectile(projectile))
                         {
                             TrackedLocalBeam tracked = new TrackedLocalBeam { beam = beam, projectile = projectile,
-                                bodySprite = ResolveBeamMainSprite(beam) ?? PlayerShotSprite(projectile) };
+                                bodySprite = ResolveBeamMainSprite(beam) };
+                            if (tracked.bodySprite == null && PrimaryBeamType(beam) == 0)
+                                tracked.bodySprite = PlayerShotSprite(projectile);
                             localBeamRegistry.Add(beam, tracked);
                             ReconcileBeamSprites(tracked);
                         }
@@ -1183,6 +1199,8 @@ namespace EtgMultiplayer
             MeshFilter filter = sprite.GetComponent<MeshFilter>();
             Mesh mesh = filter != null ? filter.sharedMesh : null;
             if (mesh == null || mesh.vertexCount == 0) return;
+            bool primaryBeam = isBeam && !isSubSprite && tracked != null && !tracked.isSubBeam
+                && tracked.bodySprite == sprite && PrimaryBeamType(tracked.beam) != 0;
             LocalPlayerMesh previous;
             if (localPlayerMeshes.TryGetValue(filter, out previous))
             {
@@ -1193,6 +1211,7 @@ namespace EtgMultiplayer
                     {
                         previous.seenOnBeam = true;
                         previous.isSubSprite = isSubSprite;
+                        previous.frame.primaryBeam = primaryBeam;
                     }
                     return;
                 }
@@ -1212,7 +1231,14 @@ namespace EtgMultiplayer
             // Resolve before allocating: an unsupported child is probed again next scan.
             Projectile prefab = description == null ? null : ResolveProjectilePrefab(description, null);
             bool useGenericBeam = prefab == null;
-            if (prefab != null && part != 33)
+            // A collection-only template match is a texture hint, not beam ownership.
+            if (primaryBeam && prefab != null)
+            {
+                int gunId = ResolveLocalBeamGunIdTracked(projectile, sprite, tracked);
+                useGenericBeam = description.template != CompatBeamRelayPolicy.ResolveStableWireGunId(pickupWireMap, gunId)
+                    || PrimaryBeamType(prefab.GetComponent<BeamController>()) != PrimaryBeamType(tracked.beam);
+            }
+            if (!useGenericBeam && part != 33)
             {
                 tk2dBaseSprite root = PlayerShotSprite(prefab);
                 if (root == null || root.Collection != sprite.Collection)
@@ -1265,6 +1291,7 @@ namespace EtgMultiplayer
             captured.projectile = projectile;
             captured.sprite = sprite;
             captured.collection = sprite.Collection;
+            frame.primaryBeam = primaryBeam;
             captured.frame = frame;
             captured.isBeam = isBeam || part == 33 || useGenericBeam;
             captured.trackedBeam = tracked;
@@ -1317,6 +1344,7 @@ namespace EtgMultiplayer
             }
             frame.shot.spriteId = (ushort)sprite.spriteId;
             frame.flags = (byte)(1 | (meshRenderer.sortingLayerName == "Player" ? 2 : 0));
+            if (frame.primaryBeam) frame.flags |= PlayerMeshFlagPrimaryBeam;
             frame.order = meshRenderer.sortingOrder;
             frame.layer = (byte)sprite.gameObject.layer;
             Material material = meshRenderer.sharedMaterial;
@@ -1924,6 +1952,9 @@ namespace EtgMultiplayer
             public MeshRenderer Renderer;
             public MaterialPropertyBlock PropBlock;
             public int CachedVertexCount;
+            public uint MeshId;
+            public byte BeamType;
+            public ulong PrimaryBeamGroup;
             public int CachedPattern = -1;
         }
 
@@ -1936,6 +1967,36 @@ namespace EtgMultiplayer
                 plugin = owner;
             }
 
+            // Even on one gun, different beam types can share the same atlas.
+            // Suppress the native beam only if this gun has one primary type.
+            private byte GenericPrimaryBeamType(ushort wireGunId)
+            {
+                Gun gun = plugin.ResolveWireGun(wireGunId);
+                if (gun == null) return 0;
+                byte unique = 0;
+                for (int index = 0; index < 256; index++)
+                {
+                    ProjectileModule module;
+                    if (!TryGunShotModule(gun, index, out module)) break;
+                    if (module == null) continue;
+                    for (int kind = 1; kind <= 2; kind++)
+                    {
+                        int count = kind == 1 ? (module.projectiles == null ? 0 : module.projectiles.Count) + 1
+                            : module.chargeProjectiles == null ? 0 : module.chargeProjectiles.Count;
+                        for (int v = 0; v < count; v++)
+                        {
+                            Projectile p = GunShotProjectileAt(module, kind, v);
+                            if (p == null) continue;
+                            byte type = PrimaryBeamType(p.GetComponent<BeamController>());
+                            if (type == 0) continue;
+                            if (unique == 0) unique = type;
+                            else if (unique != type) unique = byte.MaxValue;
+                        }
+                    }
+                }
+                return unique == byte.MaxValue ? (byte)0 : unique;
+            }
+
             public object Apply(object existingHandle, CompatBeamMeshFrame frame)
             {
                 if (!plugin.CanCreateEnemyDummies() || frame == null || frame.VertexCount <= 0)
@@ -1944,11 +2005,14 @@ namespace EtgMultiplayer
                 GenericBeamVisualHandle handle = existingHandle as GenericBeamVisualHandle;
                 if (handle == null || handle.Renderer == null)
                 {
-                    if (handle != null && handle.Mesh != null)
-                        UnityEngine.Object.Destroy(handle.Mesh);
+                    if (handle != null)
+                    {
+                        plugin.ReleasePrimaryBeamMesh(ref handle.PrimaryBeamGroup, handle.MeshId);
+                        if (handle.Mesh != null) UnityEngine.Object.Destroy(handle.Mesh);
+                    }
                     GameObject visual = new GameObject("EtgmGenericBeamMesh_"
                         + frame.Header.Slot + "_" + frame.Header.Id);
-                    handle = new GenericBeamVisualHandle();
+                    handle = new GenericBeamVisualHandle { MeshId = frame.Header.Id };
                     handle.Mesh = new Mesh();
                     handle.Mesh.name = visual.name;
                     handle.Mesh.hideFlags = HideFlags.DontSave;
@@ -2043,6 +2107,10 @@ namespace EtgMultiplayer
                     (frame.Header.Flags & CompatBeamMeshWire.FlagPlayerSortingLayer) != 0 ? "Player" : "Default";
                 handle.Renderer.sortingOrder = frame.Header.SortingOrder;
                 handle.Renderer.enabled = (frame.Header.Flags & CompatBeamMeshWire.FlagVisible) != 0;
+                if (handle.BeamType == 0 && (frame.Header.Flags & PlayerMeshFlagPrimaryBeam) != 0)
+                    handle.BeamType = GenericPrimaryBeamType(frame.Header.WireGunId);
+                plugin.UpdatePrimaryBeamMesh(ref handle.PrimaryBeamGroup, frame.Header.Slot, handle.MeshId,
+                    frame.Header.WireGunId, handle.BeamType, frame.Header.Flags, handle.Renderer);
                 return handle;
             }
 
@@ -2050,6 +2118,7 @@ namespace EtgMultiplayer
             {
                 GenericBeamVisualHandle handle = existingHandle as GenericBeamVisualHandle;
                 if (handle == null) return;
+                plugin.ReleasePrimaryBeamMesh(ref handle.PrimaryBeamGroup, handle.MeshId);
                 if (handle.Renderer != null) UnityEngine.Object.Destroy(handle.Renderer.gameObject);
                 if (handle.Mesh != null) UnityEngine.Object.Destroy(handle.Mesh);
             }
@@ -2136,7 +2205,7 @@ namespace EtgMultiplayer
             h.emissiveColorPower = BitConverter.ToSingle(packet, 60);
 
             if (h.id == 0 || h.sequence == 0 || h.kind < 1 || h.kind > 2 || h.part > 33
-                || (h.flags & ~15) != 0 || h.shader > 2 || !ValidQuadPattern(h.pattern)
+                || (h.flags & ~CompatBeamMeshWire.AllowedFlagsMask) != 0 || h.shader > 2 || !ValidQuadPattern(h.pattern)
                 || !IsFinite(h.position.x) || !IsFinite(h.position.y) || !IsFinite(h.position.z)
                 || h.position.sqrMagnitude > 1e10f || !IsFinite(h.emission) || Mathf.Abs(h.emission) > 50000f
                 || !IsFinite(h.blackBullet) || Mathf.Abs(h.blackBullet) > 50000f
@@ -2316,7 +2385,9 @@ namespace EtgMultiplayer
                 }
                 remote = RentRemotePlayerMesh();
                 Projectile prefab = ResolvePlayerShotPrefab(frame.shot);
-                remote.isPersistentBeam = frame.part == 33 || (prefab != null && prefab.GetComponent<BeamController>() != null);
+                BeamController beam = prefab != null ? prefab.GetComponent<BeamController>() : null;
+                remote.isPersistentBeam = frame.part == 33 || beam != null;
+                remote.beamType = frame.part == 33 ? (byte)0 : PrimaryBeamType(beam);
                 teammateMeshes[key] = remote;
             }
             else if (remote.frame != null && remote.frame != frame)
@@ -2446,6 +2517,8 @@ namespace EtgMultiplayer
                 : (source.renderer != null ? source.renderer.sortingLayerName : "Default");
             remote.renderer.sortingOrder = frame.order;
             remote.renderer.enabled = (frame.flags & 1) != 0;
+            UpdatePrimaryBeamMesh(ref remote.primaryBeamGroup, frame.shot.owner, frame.shot.id,
+                frame.shot.template, remote.beamType, frame.flags, remote.renderer);
         }
 
         private void RelayPlayerMeshPacket(byte[] packet, PeerHandle source, bool ending)
@@ -2628,6 +2701,7 @@ namespace EtgMultiplayer
             remote.generation = ++remoteMeshGenerationCounter;
             if (remote.frame != null)
             {
+                ReleasePrimaryBeamMesh(ref remote.primaryBeamGroup, remote.frame.shot.id);
                 ReturnPlayerMeshFrame(remote.frame);
                 remote.frame = null;
             }
@@ -3062,7 +3136,12 @@ namespace EtgMultiplayer
             for (int i = 0; i < scratchTeammateMeshSnapshot.Count; i++)
             {
                 RemotePlayerMesh r = scratchTeammateMeshSnapshot[i].Value;
-                if (r != null && r.frame != null) { ReturnPlayerMeshFrame(r.frame); r.frame = null; }
+                if (r != null && r.frame != null)
+                {
+                    ReleasePrimaryBeamMesh(ref r.primaryBeamGroup, r.frame.shot.id);
+                    ReturnPlayerMeshFrame(r.frame);
+                    r.frame = null;
+                }
                 DestroyPlayerMeshVisual(r);
             }
             while (remoteBeamVisualPool.Count > 0)
