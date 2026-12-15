@@ -106,8 +106,27 @@ namespace EtgMultiplayer
             Check(!DifficultyScalingPolicy.ShouldForceJamBoss(true, hard), "hard not forced");
             Check(DifficultyScalingPolicy.ShouldForceJamBoss(true, hell), "hell forced");
             Check(!DifficultyScalingPolicy.ShouldForceJamBoss(false, hell), "ineligible boss not forced");
+            foreach (byte mode in new byte[] { 0, 1, 2 })
+            {
+                RunDifficultyRules excluded = hell;
+                excluded.ChallengeMode = mode;
+                excluded.SetFlag(RunDifficultyRules.FlagTurbo, mode == 0);
+                Check(!DifficultyScalingPolicy.ShouldForceJamBoss(true, excluded), "mode veto " + mode);
+                Near(0.2f, DifficultyScalingPolicy.ComputeEffectiveJamChance(0.2f, true, true, excluded),
+                    "native boss chance only " + mode);
+            }
+            Near(0.25f, DifficultyScalingPolicy.ComputeEffectiveJamChance(0f, true, true, hard),
+                "hard eligible boss at zero curse");
             hell.SetFlag(RunDifficultyRules.FlagForceJamEligibleBoss, false);
             Check(DifficultyScalingPolicy.ShouldForceJamBoss(true, hell), "100pp alone");
+            hell.BossJamPp = 0;
+            hell.BossHpBps = 16000;
+            Check(!DifficultyScalingPolicy.ShouldForceJamBoss(true, hell), "custom force and 100pp disabled");
+            Near(0f, DifficultyScalingPolicy.ComputeEffectiveJamChance(0f, true, true, hell), "custom no jam");
+            Near(24f, DifficultyScalingPolicy.ComputeScaledHealthMaximum(10f, 1f, 1.5f, true, false, false, hell),
+                "custom unjammed uses locked boss HP");
+            Near(15f, DifficultyScalingPolicy.ComputeScaledHealthMaximum(10f, 1f, 1.5f, true, true, false, hell),
+                "custom jammed omits boss HP");
             hard.SetFlag(RunDifficultyRules.FlagForceJamEligibleBoss, true);
             Check(DifficultyScalingPolicy.ShouldForceJamBoss(true, hard), "force flag alone");
             Near(1f, DifficultyScalingPolicy.ComputeEffectiveJamChance(0f, true, true, hard), "flag overrides chance");

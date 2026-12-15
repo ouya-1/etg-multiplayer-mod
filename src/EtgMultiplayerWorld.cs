@@ -648,7 +648,7 @@ namespace EtgMultiplayer
                 || type == EtgMultiplayerHeartStorageWire.MsgStorage
                 || type == EtgMultiplayerHeartStorageWire.MsgDeposit
                 || type == EtgMultiplayerHeartStorageWire.MsgWithdraw
-                || type == MsgBlankUsed || type == MsgBlankAck || type == MsgEnvironmentAck
+                || type == MsgBlankUsed || type == MsgBlankAck || type == MsgBlankBossCap || type == MsgEnvironmentAck
                 // R9.2 (plan 12.3): the first active-item profile's submission and its answer are
                 // floor state like the blank family next to them - both carry the aim point in the
                 // floor the use happened in.
@@ -1158,7 +1158,10 @@ namespace EtgMultiplayer
             bool batchVfx = opcode == 0xD7 || opcode == 0xD8 || opcode == 0x3B || opcode == 0x3F;
             bool checkOwner = hit || batchVfx || opcode == 0x3D || opcode == 0x3E;
             if (checkOwner && (packet == null || packet[batchVfx ? 6 : 5] != connection.assignedSlot)) return false;
-            if ((checkOwner || corpseInput || opcode == MsgActiveItemUse || opcode == MsgGoopBaselineApplied
+            // Shared keys put 'K', not the slot, in byte 5. Authenticate the binding here;
+            // the ledger handler checks participant, floor and transaction after the recovery gates.
+            bool keyRequest = opcode == DoorLockWire.MsgDoorLockRequest && packet != null && packet.Length == SharedKeyWire.Size;
+            if ((checkOwner || corpseInput || keyRequest || opcode == MsgActiveItemUse || opcode == MsgGoopBaselineApplied
                 || opcode == 0xE2 /* MsgGhostShotIntent */ || opcode == 0xEB /* MsgSpiceState */)
                 && (currentEnvelopeBinding == 0u || currentEnvelopeBinding != connection.originBinding)) return false;
             connection.lastRx = 0f;
@@ -1389,7 +1392,13 @@ namespace EtgMultiplayer
             else if (packet[4] == CompanionsWire.MsgEnds) RelayCompanionPacket(packet, source, true);
             else if (packet[4] == CompanionPetWire.Message) HandleCompanionPetUplink(packet, connection);
             // 门锁：客户端请求 → 主机裁决（槽位取连接的分配结果，不信包内自称）。
-            else if (packet[4] == DoorLockWire.MsgDoorLockRequest) HandleDoorLockRequest(packet, connection);
+            else if (packet[4] == DoorLockWire.MsgDoorLockRequest)
+            {
+                if (packet.Length == SharedKeyWire.Size)
+                    TryHandleSharedKeyPacketFromClient(packet, 0, packet.Length, connection);
+                else if (packet.Length == DoorLockWire.RequestSize)
+                    HandleDoorLockRequest(packet, connection);
+            }
             // P5-19：客户端宣告"我缓存了哪几口箱"（主机登记后负责换层时生成与权威移除）。
             else if (packet[4] == ChestCarryWire.MsgChestCarry) HandleChestCarry(packet, connection);
             // P5-19①（Revision 65）：客户端的地图点选传送请求（主机校验目标房存在性后回裁决；

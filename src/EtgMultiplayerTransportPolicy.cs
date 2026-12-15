@@ -378,6 +378,7 @@ namespace EtgMultiplayer
             Row(0x9F, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnds"),     // MsgEnds (Companions)
             Row(0xA0, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgDoorLockRequest"),   // MsgDoorLockRequest
             Row(0xA1, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgDoorLockState"),   // MsgDoorLockState
+            Row(0xFF, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgBlankBossCap"),
             Row(0xA2, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMapTeleportRequest"),   // MsgMapTeleportRequest
             Row(0xA3, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMapTeleportVerdict"),   // MsgMapTeleportVerdict
             Row(0xA4, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgDeathAck"),     // MsgDeathAck

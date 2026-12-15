@@ -66,6 +66,7 @@ namespace EtgMultiplayer
             public Guid incomeBranch;
             public ulong incomeCommit;
             public long incomeCumulative;
+            public SharedKeyCheckpoint sharedKeys;
             public byte[] npcTransactions = new byte[0];
             public byte lobbyRules = 3;
             public RunDifficultyRules DifficultyRules = RunDifficultyRules.CreateNormal();
@@ -404,6 +405,79 @@ namespace EtgMultiplayer
             return context;
         }
 
+        // Optional KEY1 before LBR1/DIF1: HCP 19/20 without a key ledger still decode.
+        // The barrier captures the departing floor. BeginHostFloor advances the imported
+        // ledger exactly once, retiring its per-floor receipts but retaining the balance.
+        private const uint SharedKeyCheckpointMagic = 0x3159454Bu;
+
+        private static void WriteSharedKeyCheckpoint(BinaryWriter writer, SharedKeyCheckpoint keys)
+        {
+            writer.Write(SharedKeyCheckpointMagic);
+            writer.Write(keys.RunId.ToByteArray());
+            writer.Write(keys.FloorGeneration); writer.Write(keys.SharedKeyCount);
+            writer.Write(keys.Version); writer.Write(keys.LastToken); writer.Write(keys.OublietteWaiverUsed);
+            writer.Write(keys.Pickups.Length); writer.Write(keys.Purchases.Length); writer.Write(keys.Settled.Length);
+            foreach (int pickup in keys.Pickups) writer.Write(pickup);
+            foreach (SharedKeyPurchase purchase in keys.Purchases)
+            {
+                writer.Write(purchase.PlayerId.ToByteArray());
+                writer.Write(purchase.ShopId); writer.Write(purchase.SlotIndex); writer.Write(purchase.StockGen);
+            }
+            foreach (SharedKeyTxOutcome tx in keys.Settled)
+            {
+                writer.Write(tx.PlayerId.ToByteArray());
+                writer.Write(tx.TxId); writer.Write(tx.TargetId); writer.Write(tx.Token); writer.Write(tx.Version);
+                writer.Write(tx.ReservedCost); writer.Write(tx.Balance);
+                writer.Write((byte)tx.Phase); writer.Write((byte)tx.Category); writer.Write((byte)tx.Reason);
+            }
+        }
+
+        private static SharedKeyCheckpoint ReadSharedKeyCheckpoint(BinaryReader reader, long optionalEnd, int destination)
+        {
+            RequireRecovery(reader.ReadUInt32() == SharedKeyCheckpointMagic, "Invalid shared key checkpoint tag.");
+            SharedKeyCheckpoint keys = new SharedKeyCheckpoint {
+                RunId = new Guid(ReadCheckpointBytes(reader, 16)),
+                FloorGeneration = reader.ReadInt32(), SharedKeyCount = reader.ReadInt32(),
+                Version = reader.ReadInt64(), LastToken = reader.ReadInt64(), OublietteWaiverUsed = ReadCheckpointBool(reader)
+            };
+            int pickups = reader.ReadInt32(), purchases = reader.ReadInt32(), settled = reader.ReadInt32();
+            RequireRecovery(keys.FloorGeneration >= 1 && keys.FloorGeneration <= destination
+                && keys.FloorGeneration >= destination - 1 && keys.Version != long.MaxValue
+                && pickups >= 0 && purchases >= 0 && settled >= 0
+                && 4L * pickups + 28L * purchases + 59L * settled <= optionalEnd - reader.BaseStream.Position,
+                "Invalid shared key checkpoint floor or record sizes.");
+            keys.Pickups = new int[pickups];
+            keys.Purchases = new SharedKeyPurchase[purchases];
+            keys.Settled = new SharedKeyTxOutcome[settled];
+            for (int i = 0; i < pickups; i++) keys.Pickups[i] = reader.ReadInt32();
+            for (int i = 0; i < purchases; i++)
+            {
+                SharedKeyPurchase purchase = new SharedKeyPurchase {
+                    PlayerId = new Guid(ReadCheckpointBytes(reader, 16)), ShopId = reader.ReadInt32(),
+                    SlotIndex = reader.ReadInt32(), StockGen = reader.ReadInt32()
+                };
+                RequireRecovery(purchase.PlayerId != Guid.Empty && purchase.SlotIndex >= 0 && purchase.StockGen >= 0,
+                    "Invalid shared key purchase.");
+                keys.Purchases[i] = purchase;
+            }
+            for (int i = 0; i < settled; i++)
+            {
+                SharedKeyTxOutcome tx = new SharedKeyTxOutcome {
+                    PlayerId = new Guid(ReadCheckpointBytes(reader, 16)),
+                    TxId = reader.ReadInt64(), TargetId = reader.ReadInt64(), Token = reader.ReadInt64(),
+                    Version = reader.ReadInt64(), ReservedCost = reader.ReadInt32(), Balance = reader.ReadInt32(),
+                    Phase = (SharedKeyPhase)reader.ReadByte(), Category = (SharedKeyCategory)reader.ReadByte(),
+                    Reason = (SharedKeyReason)reader.ReadByte()
+                };
+                RequireRecovery(tx.ReservedCost >= 0 && tx.Category <= SharedKeyCategory.Direct
+                    && tx.Reason <= SharedKeyReason.OublietteWaiver, "Invalid shared key receipt.");
+                keys.Settled[i] = tx;
+            }
+            // Reuse the ledger's version, token and settled-transaction invariants without mutating live state.
+            new SharedKeyLedger().ImportCheckpoint(keys);
+            return keys;
+        }
+
         private static byte[] EncodeHostCheckpoint(HostCheckpoint checkpoint, RecoveryPickupRefs refs = null)
         {
             ValidateNpcTradeCheckpoint(checkpoint);
@@ -504,6 +578,7 @@ namespace EtgMultiplayer
                     writer.Write(0x314B4643u); // "CFK1"
                     WriteCheckpointString(writer, checkpoint.floor.customFloorKey, CompatCustomFloorCatalog.MaxKeyBytes);
                 }
+                if (checkpoint.sharedKeys != null) WriteSharedKeyCheckpoint(writer, checkpoint.sharedKeys);
                 if (checkpoint.lobbyRules != 3)
                 {
                     writer.Write(0x3152424Cu); // "LBR1"
@@ -598,6 +673,9 @@ namespace EtgMultiplayer
                         RequireRecovery(CompatCustomFloorCatalog.IsValidKey(checkpoint.floor.customFloorKey),
                             "Invalid host checkpoint custom floor key.");
                     }
+                    if (!legacy && optionalEnd - stream.Position >= 4
+                        && BitConverter.ToUInt32(payload, (int)stream.Position) == SharedKeyCheckpointMagic)
+                        checkpoint.sharedKeys = ReadSharedKeyCheckpoint(reader, optionalEnd, checkpoint.floor.generation);
                     if (stream.Position < optionalEnd)
                     {
                         RequireRecovery(reader.ReadUInt32() == 0x3152424Cu, "Invalid host checkpoint tail.");

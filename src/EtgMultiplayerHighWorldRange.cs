@@ -7,10 +7,14 @@ namespace EtgMultiplayer
             switch (opcode)
             {
                 case DoorLockWire.MsgDoorLockRequest:
-                    valid = DoorLockWire.ValidateRequestRange(data, offset, length);
+                    valid = length == SharedKeyWire.Size
+                        ? SharedKeyWire.IsSharedKeyPacket(data, offset, length)
+                        : DoorLockWire.ValidateRequestRange(data, offset, length);
                     return true;
                 case DoorLockWire.MsgDoorLockState:
-                    valid = DoorLockWire.ValidateStateRange(data, offset, length);
+                    valid = length == SharedKeyWire.Size
+                        ? SharedKeyWire.IsSharedKeyPacket(data, offset, length)
+                        : DoorLockWire.ValidateStateRange(data, offset, length);
                     return true;
                 case BossPartsWire.MsgBossParts:
                     valid = BossPartsWire.ValidRange(data, offset, length, ProtocolRevision);

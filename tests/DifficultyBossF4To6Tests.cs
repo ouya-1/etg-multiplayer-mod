@@ -29,7 +29,7 @@ namespace EtgMultiplayer
             Check(!entry.TryGetLeafRule(script + "Other", out leaf), entry.DisplayName + " unknown leaf");
         }
 
-        private static void Boss(string name, string guid, int floor, ushort hellHp,
+        private static void Boss(string name, string guid, int floor,
             string script, float minimum, string secondScript = null)
         {
             bool pillars = guid == "";
@@ -42,6 +42,10 @@ namespace EtgMultiplayer
                 Check(!DifficultyBossRegistry.TryGetEntry("", out found), "no empty GUID key");
                 Check(!DifficultyBossRegistry.TryGetEntryForEncounter("", Catacombs, "BossRoom", false, out found),
                     "empty GUID without BossStatuesController");
+                Check(DifficultyBossRegistry.TryGetEntryForEncounter(null, Catacombs, "BossRoom", true, out found)
+                    && found == entry, "null GUID pillar");
+                Check(!DifficultyBossRegistry.TryGetEntryForEncounter("unknown", Catacombs, "BossRoom", true, out found),
+                    "unrelated actor cannot use pillar match");
             }
             else
                 Check(DifficultyBossRegistry.TryGetEntry(guid, out found) && found == entry, name + " GUID");
@@ -54,11 +58,11 @@ namespace EtgMultiplayer
                     name + " wrong floor " + id);
             }
             Check(entry.AllowPatternEnhancement, name + " patterns");
-            Check(!entry.AllowForceJam && !DifficultyBossRegistry.IsBossExtraJamAllowed(entry), name + " no extra jam");
-            Check(entry.HellUnjammedHpBps == hellHp, name + " replacement HP");
+            Check(entry.AllowForceJam && DifficultyBossRegistry.IsBossExtraJamAllowed(entry), name + " extra jam");
+            Check(entry.HellUnjammedHpBps == 0, name + " no replacement HP");
             Check(DifficultyBossRegistry.GetEffectiveBossHpBps(RunDifficultyRules.CreateHard(), entry) == 12000,
                 name + " hard HP");
-            Check(DifficultyBossRegistry.GetEffectiveBossHpBps(RunDifficultyRules.CreateHell(), entry) == hellHp,
+            Check(DifficultyBossRegistry.GetEffectiveBossHpBps(RunDifficultyRules.CreateHell(), entry) == 14000,
                 name + " hell HP");
 
             Check(entry.LeafRules.Length == (secondScript == null ? 1 : 2), name + " leaf count");
@@ -68,7 +72,7 @@ namespace EtgMultiplayer
 
         private static void Floor4()
         {
-            Boss("Kill Pillars", "", Catacombs, 14500, "BossStatuesLineBehavior", 1.80f);
+            Boss("Kill Pillars", "", Catacombs, "BossStatuesLineBehavior", 1.80f);
             Check(DifficultyBossF4To6Policy.CanShortenKillPillarsCooldown(4, true, true), "four grounded pillars");
             for (int alive = 3; alive >= 1; alive--)
                 Check(!DifficultyBossF4To6Policy.CanShortenKillPillarsCooldown(alive, true, true), "pillars alive=" + alive);
@@ -77,8 +81,8 @@ namespace EtgMultiplayer
             Check(!DifficultyBossF4To6Policy.CanShortenKillPillarsCooldown(4, false, true), "pillar airborne");
             Check(!DifficultyBossF4To6Policy.CanShortenKillPillarsCooldown(4, true, false), "pillar attack queued");
 
-            Boss("High Priest", "6c43fddfd401456c916089fdd1c99b1c", Catacombs, 15000, "HighPriestCrossSprinkler1", 1.50f);
-            Boss("Wallmonger", "f3b04a067a65492f8b279130323b41f0", Catacombs, 14000, "DemonWallBasicWaves1", 1.80f);
+            Boss("High Priest", "6c43fddfd401456c916089fdd1c99b1c", Catacombs, "HighPriestCrossSprinkler1", 1.50f);
+            Boss("Wallmonger", "f3b04a067a65492f8b279130323b41f0", Catacombs, "DemonWallBasicWaves1", 1.80f);
             Check(DifficultyBossF4To6Policy.CanShortenWallmongerCooldown(0f, false), "wall start");
             Check(DifficultyBossF4To6Policy.CanShortenWallmongerCooldown(0.49f, false), "wall first half");
             Check(DifficultyBossF4To6Policy.CanShortenWallmongerCooldown(0.49999f, false), "wall just before midpoint");
@@ -92,19 +96,19 @@ namespace EtgMultiplayer
 
         private static void Floor5()
         {
-            Boss("High Dragun", "465da2bb086a4a88a803f79fe3a27677", Forge, 14500, "DraGunFlameBreath1", 1.25f);
+            Boss("High Dragun", "465da2bb086a4a88a803f79fe3a27677", Forge, "DraGunFlameBreath1", 1.25f);
             Check(DifficultyBossF4To6Policy.CanShortenHighDragunCooldown(false, false), "ordinary Dragun attack");
             Check(!DifficultyBossF4To6Policy.CanShortenHighDragunCooldown(true, false), "Dragun heart phase");
             Check(!DifficultyBossF4To6Policy.CanShortenHighDragunCooldown(false, true), "DraGunHeadShootBehavior");
             Check(!DifficultyBossF4To6Policy.CanShortenHighDragunCooldown(true, true), "Dragun head in heart phase");
-            Boss("Advanced Dragun", "05b8afe0b6cc4fffa9dc6036fa24c8ec", Forge, 15000, "DraGunFlameBreath2", 1.60f);
+            Boss("Advanced Dragun", "05b8afe0b6cc4fffa9dc6036fa24c8ec", Forge, "DraGunFlameBreath2", 1.60f);
         }
 
         private static void Floor6()
         {
-            Boss("Lich I", "cd88c3ce60c442e9aa5b3904d31652bc", Hell, 14500, "LichNormalShoot1", 1.10f);
-            Boss("Megalich II", "68a238ed6a82467ea85474c595c49c6e", Hell, 15000, "MegalichSpew1", 1.60f);
-            Boss("Infinilich III", "7c5d5f09911e49b78ae644d2b50ff3bf", Hell, 14500,
+            Boss("Lich I", "cd88c3ce60c442e9aa5b3904d31652bc", Hell, "LichNormalShoot1", 1.10f);
+            Boss("Megalich II", "68a238ed6a82467ea85474c595c49c6e", Hell, "MegalichSpew1", 1.60f);
+            Boss("Infinilich III", "7c5d5f09911e49b78ae644d2b50ff3bf", Hell,
                 "InfinilichBasicSwingLeft1", 1.25f, "InfinilichBasicSwingRight1");
 
             Check(DifficultyBossF4To6Policy.IsLichZeroBonusRewardFloor(Hell), "Lich no bonus");
