@@ -12279,6 +12279,9 @@ namespace EtgMultiplayer
             GameActorBleedEffect bleed = __0 as GameActorBleedEffect;
             if (bleed != null)
             {
+                // Native Projectile.HandleDamage passes -1; keep the legacy request for that path.
+                // Empty or non-finite samples must not become a full legacy charge.
+                if (!IsFinite(__1) || (__1 <= 0f && __1 != -1f)) return;
                 if (cachedStandardBleedEffect == null) cachedStandardBleedEffect = bleed;
                 float lastBleedAt;
                 if (!plugin.clientBleedStatusLastSentAt.TryGetValue(enemyId, out lastBleedAt)) lastBleedAt = -999f;

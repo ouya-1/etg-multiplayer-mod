@@ -97,6 +97,7 @@ namespace EtgMultiplayer
 
             public Vector2 position;
             public float hitPoints;
+            public Vector2? majorBreakDirection;
             public int tableSourceWire;
             public FlippableCover tablePrefab;
             public float lastPublished;
@@ -2951,14 +2952,25 @@ namespace EtgMultiplayer
             plugin.CaptureKickableBreak(__instance);
         }
 
-        public static void MajorBreakPostfix(MajorBreakable __instance)
+        public static void MajorBreakPostfix(MajorBreakable __instance, Vector2 __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
             if (plugin.IsExcludedMajorBreakable(__instance)) return;
             Chest chest = __instance.GetComponent<Chest>();
             if (chest != null && plugin.IsChestCarrySourceTerminal(EnvironmentId(EnvironmentChest, chest))) return;
-            plugin.PublishBreakable(__instance, EnvironmentMajor, true, 0f);
+            plugin.PublishBreakable(__instance, EnvironmentMajor, true, 0f, ClampMajorBreakDirection(__0));
+        }
+
+        private static Vector2? ClampMajorBreakDirection(Vector2 direction)
+        {
+            if (!IsFinite(direction.x) || !IsFinite(direction.y)) return null;
+            // Square in double so even extreme finite inputs retain their heading.
+            const float maxSpeed = 256f;
+            double x = direction.x, y = direction.y;
+            double speed = Math.Sqrt(x * x + y * y);
+            if (speed > maxSpeed) direction *= (float)(maxSpeed / speed);
+            return direction;
         }
 
         public static bool MajorDamagePrefix(MajorBreakable __instance, float __0, Vector2 __1, bool __2,
@@ -6269,7 +6281,8 @@ namespace EtgMultiplayer
             plugin.PublishBreakable(__instance, EnvironmentMajor, false, __instance.HitPoints);
         }
 
-        private void PublishBreakable(Component component, byte kind, bool destroyed, float hitPoints)
+        private void PublishBreakable(Component component, byte kind, bool destroyed, float hitPoints,
+            Vector2? majorBreakDirection = null)
         {
             if (component == null || !sessionStarted || IsClient) return;
             if (IsNpcPersonalReward(component)) return;
@@ -6289,6 +6302,7 @@ namespace EtgMultiplayer
             state.kind = kind;
             state.position = component.transform.position;
             state.hitPoints = hitPoints;
+            if (destroyed) state.majorBreakDirection = majorBreakDirection;
             Chest chest = component.GetComponent<Chest>();
             state.coopChest = chest != null
                 && chest.overrideOpenAnimName == "coop_chest_open";
@@ -6343,6 +6357,13 @@ namespace EtgMultiplayer
                 packet[32] = 1;
                 ProjectileWire.WriteSingle(packet, 36,
                     Mathf.Clamp(state.fuseEndsAt - BraveTime.ScaledTimeSinceStartup, 0f, ChestFuseDuration));
+            }
+            else if (state.kind == EnvironmentMajor && status == EnvironmentBroken && state.majorBreakDirection.HasValue)
+            {
+                // Major/Broken only: @26 distinguishes explicit zero velocity from a legacy packet.
+                packet[26] = 1;
+                ProjectileWire.WriteSingle(packet, 32, state.majorBreakDirection.Value.x);
+                ProjectileWire.WriteSingle(packet, 36, state.majorBreakDirection.Value.y);
             }
             // Table births use @32 for their stable pickup source, never the environment ID at @8.
             else if (state.kind == EnvironmentTableSpawn && status == EnvironmentSpawned)
@@ -6796,11 +6817,15 @@ namespace EtgMultiplayer
                 else if (kind == EnvironmentMajor)
                 {
                     MajorBreakable major = (MajorBreakable)target;
+                    if (major.IsDestroyed) return true;
                     Chest chest = major.GetComponent<Chest>();
                     if (BossRewardChestSpawning(chest)) return false;
                     if (chest != null && ChangeCoopChest(chest, environmentStates[id].coopChest).routine != null) return false;
                     replayingCoopChestBreak = chest != null && environmentStates[id].chestRevival;
-                    major.Break(position - (Vector2)target.transform.position);
+                    Vector2? direction = null;
+                    if (packet[24] == EnvironmentBroken && packet[26] == 1)
+                        direction = ClampMajorBreakDirection(new Vector2(BitConverter.ToSingle(packet, 32), BitConverter.ToSingle(packet, 36)));
+                    major.Break(direction ?? position - (Vector2)target.transform.position);
                     return major.IsDestroyed;
                 }
                 else if (kind == EnvironmentObject)
