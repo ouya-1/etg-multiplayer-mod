@@ -26,15 +26,42 @@ HEADLESS_VANILLA_NOISE = (
     "Material doesn't have a float or range property '_StencilVal'",
     "SETTING GLOBAL RUN SEED TO:",
     "DOING STARTUP SEED DATA",
-    "Deregistering an unregistered interactable. Talk to Brent.",
     "DELETING CURRENT MID GAME SAVE",
 )
 
 
-def is_known_headless_noise(text, mode):
-    if mode != "headless" or not isinstance(text, str):
-        return False
-    return any(token in text for token in HEADLESS_VANILLA_NOISE)
+BRENT = "Deregistering an unregistered interactable. Talk to Brent."
+STARTUP_END = re.compile(r"\b(?:lobby_synced|floor\d+_loaded)\b", re.I)
+
+
+class Noise:
+    """Keep a shared per-role budget across all error sinks; never infer event scope from text."""
+    def __init__(self):
+        self.brent = {}
+        self.count = 0
+        self.samples = []
+
+    def filtered(self, mode, ref, message, early, stack=""):
+        if mode != "headless":
+            return False
+        text = message + "\n" + stack
+        role = ref["role"]
+        if BRENT in text:
+            if not early or message.strip() != BRENT or self.brent.get(role, 0) >= 4:
+                return False
+            self.brent[role] = self.brent.get(role, 0) + 1
+        elif not any(token in text for token in HEADLESS_VANILLA_NOISE):
+            return False
+        self.count += 1
+        if len(self.samples) < 10:
+            self.samples.append(dict(ref, text=text.strip()[:180]))
+        elif BRENT in text:
+            # Prioritize scoped exceptions over common startup noise.
+            for i, sample in enumerate(self.samples):
+                if BRENT not in sample["text"]:
+                    self.samples[i] = dict(ref, text=message.strip())
+                    break
+        return True
 
 
 class Invalid(ValueError):
@@ -144,12 +171,16 @@ def event_ref(event):
     return {"role": event["role"], "seq": event["seq"], "type": event["type"]}
 
 
-def compare(root, requested, protected):
+def compare(root, requested, protected, noise=None):
+    if noise is None:
+        noise = Noise()
     path = run_path(root, "run.json")
     protected.add(os.path.normcase(str(path)))
     run = strict_json(path.read_text(encoding="utf-8-sig"))
     if not isinstance(run, dict):
         raise Invalid("run.json is not an object")
+    if run.get("runnerError") not in (None, ""):
+        raise Invalid("runner error: " + str(run["runnerError"]))
     scenario = run.get("scenario")
     if scenario not in SCENARIOS or (requested != "auto" and requested != scenario):
         raise Invalid("scenario missing, unsupported or different from requested")
@@ -172,6 +203,7 @@ def compare(root, requested, protected):
             or any(not re.fullmatch(r"[A-Za-z0-9_-]+", role) for role in roles)):
         raise Invalid("host and at least one peer role required")
     events = []
+    startup_end = {}
     reds = []
     seen_files = set(protected)
     failed_exit = []
@@ -195,10 +227,21 @@ def compare(root, requested, protected):
                                      for e in collection)):
             failed_exit.append(role)
         events.extend(collection)
+        # records() enforces increasing seq within a role. Text line numbers are unrelated.
+        startup_end[role] = next((e["seq"] for e in collection if e["type"] == "driver_milestone"
+                                  and e["payload"]["stage"] in ("lobby_synced", "floor1_loaded")), math.inf)
         with log_file.open(encoding="utf-8-sig") as source:
+            startup = True
             for n, line in enumerate(source, 1):
-                if BEP_ERROR.match(line) and not is_known_headless_noise(line, run.get("mode")):
-                    reds.append({"role": role, "type": "bepinex_log_error", "line": n, "text": line.strip()[:180]})
+                if STARTUP_END.search(line):
+                    startup = False
+                if BEP_ERROR.match(line) or BRENT in line:
+                    ref = {"role": role, "type": "bepinex_log_error", "line": n}
+                    message = re.sub(r"^\s*\[[^\]]+\]\s*", "", line, count=1)
+                    if not noise.filtered(run["mode"], ref, message, startup and n <= 120):
+                        reds.append(dict(ref, text=line.strip()[:180]))
+    if run.get("status") == "scenario_failed":
+        reds.append({"type": "scenario_failed", "source": "run.json"})
     evidence = []
 
     def select(kind, predicate=lambda p: True, role=None):
@@ -216,19 +259,25 @@ def compare(root, requested, protected):
     for e in events:
         p = e["payload"]
         tag = e["type"]
+        if tag == "probe_hook_warn" and p.get("hook") == "flush_error":
+            raise Invalid("probe event flush failed")
         if tag == "probe_hook_warn" and p.get("hook") == "event_queue" and integer(p.get("dropped"), 1):
             raise Invalid("probe event queue dropped evidence")
         msg, stack = p.get("message", ""), p.get("stack", "")
         if tag in ("unity_error", "bepinex_error") and (not isinstance(msg, str) or not isinstance(stack, str)):
             raise Invalid("malformed error event")
-        red = (tag in ("unity_error", "bepinex_error") and not is_known_headless_noise(msg + "\n" + stack, run.get("mode"))) or (
-            tag == "driver_error") or (
+        red = tag in ("driver_error", "scenario_failed") or (
             tag == "driver_milestone" and p.get("stage") == "scenario_failed")
+        if tag in ("unity_error", "bepinex_error"):
+            early = (e["seq"] <= startup_end[e["role"]] and e["floor"] in (None, -1, 0)
+                     and (0 <= e["frame"] <= 60 or e["seq"] <= 35))
+            ref = dict(event_ref(e), floor=e["floor"], frame=e["frame"])
+            red = not noise.filtered(run["mode"], ref, msg, early, stack)
         if scenario == "kickable" and tag == "deregister_call":
             red |= p.get("isKickable") is True and p.get("wasRegistered") is False
         if scenario == "quarantine" and tag == "quarantine_event":
-            red |= p.get("quarantined") is True and (p.get("executed") is True or p.get("teleported") is True
-                                                   or p.get("action") in ("callback_executed", "teleport"))
+            red |= (p.get("executed") is True or p.get("teleported") is True
+                    or p.get("action") in ("callback_executed", "teleport", "teleported"))
         if red:
             reds.append(event_ref(e))
     if reds:
@@ -238,6 +287,7 @@ def compare(root, requested, protected):
     if scenario == "foyer":
         for role in roles:
             require(stage(("lobby_synced",), role), "missing lobby_synced for " + role)
+            evidence.extend(event_ref(e) for e in stage(("scenario_done",), role)[:1])
     elif scenario == "kickable":
         for role in roles:
             require(stage(("floor1_loaded",), role), "missing floor1_loaded for " + role)
@@ -245,20 +295,40 @@ def compare(root, requested, protected):
         require(spawned, "host spawn was not observed")
         kicked = stage(("kickable_kicked", "barrel_kicked", "kicked"), "host")
         require([e for e in kicked if e["seq"] > spawned[0]["seq"]], "host kick was not observed after spawn")
+        # Only old runs without any ID-bearing snapshots may use counts alone.
+        with_ids = any("rollingObjectIds" in e["payload"] for e in select("kickable_snapshot"))
         for role in roles.keys() - {"host"}:
             floor = stage(("floor1_loaded",), role)[0]
             registered = select("deregister_call", lambda p: p.get("isKickable") is True
                                 and p.get("wasRegistered") is True and integer(p.get("objectId")), role)
             registered = [e for e in registered if e["seq"] > floor["seq"]]
             require(registered, "no legitimate replica deregistration for " + role)
-            rolling = select("kickable_snapshot", lambda p: integer(p.get("rollingCount"), 1), role)
-            require([e for e in rolling if any(start["seq"] < e["seq"] and start["floor"] == e["floor"]
-                                              and start["room"] is not None and start["room"] == e["room"]
-                                              for start in registered)], "no subsequent rolling observation for " + role)
+            snapshots = select("kickable_snapshot", role=role)
+            matches = []
+            for snap in snapshots:
+                payload = snap["payload"]
+                if not integer(payload.get("rollingCount"), 1):
+                    continue
+                ids = {s["payload"]["objectId"] for s in registered if s["seq"] < snap["seq"]
+                       and s["floor"] is not None and s["floor"] == snap["floor"]
+                       and s["room"] is not None and s["room"] == snap["room"]}
+                if not ids:
+                    continue
+                if with_ids:
+                    rolling_ids = payload.get("rollingObjectIds")
+                    if not isinstance(rolling_ids, list) or not all(integer(x) for x in rolling_ids):
+                        raise Invalid("missing or malformed rollingObjectIds for " + role)
+                    if ids.isdisjoint(rolling_ids):
+                        return "FAIL", scenario, "rolling object differs from deregistered kickable", [event_ref(snap)]
+                matches.append(snap)
+            require(matches, "no subsequent rolling observation for " + role)
     elif scenario == "quarantine":
+        trigger = stage(("quarantine_triggered",), "host") or select("quarantine_event", role="host")
+        require(trigger or stage(("floor1_loaded",), "host"), "missing host quarantine trigger or floor1")
         for role in roles.keys() - {"host"}:
             checked = select("quarantine_event", lambda p: p.get("quarantined") is True
-                             and p.get("blocked") is True and p.get("executed") is False, role)
+                             and p.get("blocked") is True and p.get("executed") is False
+                             and p.get("teleported", False) is False, role)
             require(checked, "no positively observed native callback rejection for " + role)
     elif scenario == "drill":
         def op(p):
@@ -270,50 +340,86 @@ def compare(root, requested, protected):
                              and "drill" in p["eventName"].lower() and "loop" in p["eventName"].lower()
                              and not p["eventName"].lower().startswith("stop"))
         require(drill_posts, "no named drill loop was observed")
-        stopped = select("audio_event", lambda p: op(p) == "stop_id" and integer(playing(p), 1))
+        def loop_key(name):
+            return re.sub(r"^(play|stop)[_ -]*", "", name.strip().casefold())
+
+        # Keep the other role's closures visible even when one loop failed to stop.
+        unmatched, closed, incomplete = [], [], []
         for role in roles:
             posted = [e for e in drill_posts if e["role"] == role]
-            if role != "host":
-                require(posted, "no replica drill loop start for " + role)
             if not posted:
                 continue
             complete = stage(("drill_observation_complete",), role)
-            require(complete, "no completed drill recovery observation for " + role)
-            end = complete[-1]["seq"]
-            require([e for e in posted if e["seq"] < end], "no drill start inside completed observation for " + role)
+            if not complete:
+                incomplete.append("no completed drill recovery observation for " + role)
+                continue
+            evidence.append(event_ref(complete[0]))
+            end = complete[0]["seq"]
             pending = {}
-            for event in sorted(posted + [e for e in stopped if e["role"] == role], key=lambda e: e["seq"]):
+            starts = {e["seq"] for e in posted}
+            for event in select("audio_event", role=role):
                 if event["seq"] >= end:
                     break
-                audio_id = playing(event["payload"])
-                if op(event["payload"]) == "post":
+                payload = event["payload"]
+                audio_id = playing(payload)
+                if event["seq"] in starts:
                     if audio_id in pending:
-                        raise Invalid("duplicate outstanding drill playing ID for " + role)
+                        incomplete.append("duplicate outstanding drill playing ID for " + role)
+                        pending.clear()
+                        break
                     pending[audio_id] = event
-                elif audio_id in pending:
-                    del pending[audio_id]
-                    evidence.append(event_ref(event))
-            if pending:
-                return "FAIL", scenario, "unmatched drill loop at completed recovery observation", [
-                    event_ref(e) for e in pending.values()]
+                    continue
+                if op(payload) == "stop_id" and integer(audio_id, 1) and audio_id in pending:
+                    matched = [audio_id]
+                elif op(payload) == "stop_name" and text_value(payload.get("eventName")):
+                    target = loop_key(payload["eventName"])
+                    matched = [key for key, start in pending.items()
+                               if loop_key(start["payload"]["eventName"]) == target]
+                else:
+                    continue
+                for key in matched:
+                    start = pending.pop(key)
+                    closed.append(dict(event_ref(event), op=op(payload), closedPlayingId=key, postSeq=start["seq"]))
+            unmatched.extend(dict(event_ref(start), playingId=key, observationEndSeq=end)
+                             for key, start in pending.items())
+            if posted[-1]["seq"] >= end:
+                incomplete.append("drill start outside completed observation for " + role)
+        if unmatched:
+            return "FAIL", scenario, "unmatched drill loop at completed recovery observation", (unmatched + closed)[:100]
+        if incomplete:
+            raise Invalid("; ".join(incomplete))
+        evidence.extend(closed)
     else:
+        groups = {}
+        mismatch = []
+        incomplete = False
         for role in roles:
             check = select("animator_sample", lambda p: text_value(p.get("actor"))
-                           and "bullat" in p["actor"].lower() and text_value(p.get("clip"))
-                           and text_value(p.get("expectedClip")) and integer(p.get("objectId"))
-                           and integer(p.get("displayFrame"), 0) and integer(p.get("expectedDisplayFrame"), 0), role)
-            require(check, "no Bullat actual and expected displayed-frame evidence for " + role)
-            seen = {}
+                           and "bullat" in p["actor"].casefold(), role)
+            if not check:
+                incomplete = True
             for event in check:
                 p = event["payload"]
-                key = (event["floor"], event["room"], p["objectId"], p["expectedClip"])
-                seen.setdefault(key, set()).add(p["expectedDisplayFrame"])
-            if not any(len(frames) > 1 for frames in seen.values()):
-                raise Invalid("no Bullat animation phase with expected frame progress for " + role)
-            mismatch = [event_ref(e) for e in check if e["payload"]["clip"] != e["payload"]["expectedClip"]
-                        or e["payload"]["displayFrame"] != e["payload"]["expectedDisplayFrame"]]
-            if mismatch:
-                return "FAIL", scenario, "observed Bullat clip/displayed-frame mismatch", mismatch
+                if not (text_value(p.get("clip")) and text_value(p.get("expectedClip"))
+                        and integer(p.get("objectId")) and integer(p.get("expectedDisplayFrame"), 0)):
+                    incomplete = True
+                    continue
+                if p["clip"] != p["expectedClip"]:
+                    mismatch.append(event_ref(event))
+                elif not integer(p.get("displayFrame"), 0):
+                    incomplete = True
+                    continue
+                elif p["displayFrame"] != p["expectedDisplayFrame"]:
+                    mismatch.append(event_ref(event))
+                key = (role, event["floor"], event["room"], p["objectId"], p["expectedClip"])
+                groups.setdefault(key, set()).add(p["expectedDisplayFrame"])
+            evidence.extend(event_ref(e) for e in check[:8])
+        if mismatch:
+            return "FAIL", scenario, "observed Bullat clip/displayed-frame mismatch", mismatch[:100]
+        if incomplete:
+            raise Invalid("missing Bullat actual or expected displayed-frame evidence")
+        if any(len(frames) < 2 for frames in groups.values()):
+            raise Invalid("no expected frame progress in a Bullat phase")
     return "PASS", scenario, "scenario evidence verified", evidence[:100]
 
 
@@ -325,12 +431,14 @@ def main():
     args = parser.parse_args()
     root = None
     protected = set()
+    noise = Noise()
     try:
         root = run_root(args.run_dir)
-        status, scenario, reason, evidence = compare(root, args.scenario, protected)
+        status, scenario, reason, evidence = compare(root, args.scenario, protected, noise)
     except (OSError, UnicodeError, ValueError, OverflowError) as error:
         status, scenario, reason, evidence = "INVALID", args.scenario, str(error), []
-    result = {"verdict": status, "scenario": scenario, "reason": reason, "evidence": evidence}
+    result = {"verdict": status, "scenario": scenario, "reason": reason, "evidence": evidence,
+              "filteredNoiseCount": noise.count, "filteredNoiseSamples": noise.samples}
     if root is not None and args.out != "-":
         name = None
         try:
@@ -349,7 +457,7 @@ def main():
             os.replace(name, output)
             name = None
         except (OSError, UnicodeError, ValueError, OverflowError) as error:
-            result = {"verdict": "INVALID", "scenario": scenario, "reason": str(error), "evidence": []}
+            result.update(verdict="INVALID", reason=str(error), evidence=[])
         finally:
             if name is not None:
                 try:

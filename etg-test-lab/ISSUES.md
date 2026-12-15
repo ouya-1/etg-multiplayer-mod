@@ -2,18 +2,42 @@
 
 | ID | 优先级 | 状态 | 模块 | 一句话摘要 |
 |---|---|---|---|---|
-| ISS-001 | P1 | Open | 场景编排 | `quarantine`、`drill`、`bullat` 已有判据，尚未接入双端自动运行。 |
+| ISS-001 | P1 | Mitigated | 场景编排 | 三个新增场景均有 PASS 记录，仅覆盖已采样路径，强化判据后待复验。 |
 | ISS-002 | P1 | Mitigated | Headless 启动 | NullGfx 下分辨率列表为空会触发越界，已在驱动层加保护。 |
-| ISS-003 | P1 | Mitigated | Kickable 探针 | 客户端回放停止动画后，原生滚动判定可能因空引用中断采样。 |
-| ISS-004 | P2 | Open | 日志比对 | 交互对象注销告警的豁免范围过宽，可能掩盖无关的重复注销。 |
-| ISS-005 | P2 | Open | 启动入口与文档 | 旧版 `runner` 脚本及说明仍可能误导使用者。 |
-| ISS-006 | P2 | Open | `etg-audit` | 审计只有单次结果，无法按条目识别相对基线的变化。 |
-| ISS-007 | P2 | Open | 运行隔离与产物管理 | 双端任务只能串行运行，`runs/` 尚无自动保留策略。 |
+| ISS-003 | P1 | Mitigated | Kickable 探针 | 124825 已有同房间、同对象的客户端滚动证据；保留早先缺证记录。 |
+| ISS-004 | P2 | Mitigated | 日志比对 | Brent 仅限无头早期精确匹配，每端最多 4 条；仍需复核对象关联。 |
+| ISS-005 | P2 | Mitigated | 启动入口与文档 | 旧 runner 已废弃，只使用实验室根入口；旧文件仍待标注。 |
+| ISS-006 | P2 | Mitigated | `etg-audit` | 已支持逐项基线差异与离线自测；差异为零不代表审计全通过。 |
+| ISS-007 | P2 | Mitigated | 运行隔离与产物管理 | 已有独占锁、就绪及残留硬门；未实施自动保留策略。 |
 | ISS-008 | P2 | Known Limitation | Headless 覆盖范围 | 无图形运行无法验证画面、Shader、UI 显示及 Wwise 实际听感。 |
 
 ## 证据与判定约定
 
-以下均为历史记录，不代表本次重新运行。已验证的双端场景仅有 `foyer` 和 `kickable`。
+### v0.406.0 五场景基线（2026-12-15）
+
+逐目录核对已有 `run.json`、`result.json`、双端 BepInEx 加载版本及事件流。五次均为 headless、种子 `892748981`、host/client 退出码 `0/0`、`residualEtgCount=0`。候选快照 `modSha256` 均为 `47C8E4A2696DB4A9691D9C73895EC650689361C6C5CD4A60CB96AD6626090BB0`。以下是留存判定，不是最新代码的复跑；相同候选哈希不代表驱动、探针或比较器版本相同。
+
+| 运行目录 | 留存判定 | 耗时 | 过滤数 | 证据（seq 仅在各端内有序） |
+|---|---|---:|---:|---|
+| `runs/20261215_122322_foyer` | PASS | 72.71 s | 44 | host 156、client 27 大厅同步，165 / 35 完成。 |
+| `runs/20261215_124825_kickable` | PASS | 100.89 s | 70 | 桶 859399114；host 246、client 109 合法注销，client 111–120 在 Castle_Normal_pit_island 连续 10 次滚动包含 -92224；两端均为 broken。 |
+| `runs/20261215_122615_quarantine` | PASS | 92.56 s | 70 | wireId 29；host 227 为触发里程碑，client 101 记录对象 -59244 被阻断，236 / 110 观察结束。 |
+| `runs/20261215_123937_drill` | PASS | 93.94 s | 70 | host 229 播放 74、241 同名停止；client 103 播放 76、114 同名停止；清房取消后 248 / 122 观察结束。 |
+| `runs/20261215_125007_bullat` | PASS | 95.45 s | 70 | host 231 原生补生，wireId 53；host 234–250、client 109–125 各 9 条 idle 采样，均为 end=window。 |
+
+过滤数取 `filteredNoiseCount`，不等于原始错误数。上述记录不证明本次改动后的回归通过、未采样路径无缺陷或桌面画面及听感正常。
+
+### 先前未通过的记录（保留原判定）
+
+| 运行目录 | 判定 | 关键证据（seq 按各端独立编号） |
+|---|---|---|
+| `runs/20261215_122436_kickable` | INVALID | client 101 注销对象 -92270；103–119 快照在另一房间，滚动数均为 0。 |
+| `runs/20261215_122748_drill` | FAIL | host 230 的播放 69 到 248 未闭合；client 106 的播放 78 已于 118 按名称闭合。 |
+| `runs/20261215_122923_bullat` | FAIL | host 564 报第 6 步超时，client 436 报对端失败；没有 Bullat 动画样本，不能推断帧错位。 |
+
+### 更早的历史记录
+
+保留不同时间的运行记录，不能用后续 PASS 抹去先前失败或缺证。
 
 | 运行目录 | 结果 | 耗时 | 双端退出码 | 残留进程数 |
 |---|---|---:|---|---:|
@@ -21,20 +45,26 @@
 | `runs/20261215_113821_kickable` | PASS | 84.78 s | 0 / 0 | 0 |
 
 - `compare_run.py` 退出码：`0` = PASS，`1` = FAIL，`2` = INVALID。缺少必要证据不得判为 PASS。
-- 比对器历史自测：7 项测试、18 次故障注入，耗时 1.08 s。自测不能替代双端实跑。
+- 比对器历史自测：7 项测试、18 次合成调用（含正常及缺证样本），耗时 1.08 s。自测不能替代双端实跑。
 - Headless 分辨率兼容处理仅限 `DriverPlugin.cs` 的 NullGfx 空列表保护。不得为绕过实验室问题修改产品的 `src/`、`tests/` 或 `tools/`。
 - 不触碰 `.codex/` 或 Steam 存档。双端任务结束后须核验残留进程数为 `0`。
 
-## ISS-001：三个场景尚未接入双端自动运行
+## ISS-001：新增场景已接入，分开验收覆盖范围
 
-**优先级：** P1　**状态：** Open  
+**优先级：** P1　**状态：** Mitigated
+
+**基线复核：** `quarantine`、`drill`、`bullat` 在上表均有双端 PASS。以下结论限于对应记录，不能推断旧故障已修复。
 **影响范围：** `quarantine`、`drill`、`bullat` 的端到端覆盖。
 
-**现象与证据：** `compare_run.py` 和 `RuntimeDiffProbe.cs` 已包含对应判据，但 `DriverPlugin.cs` 和 `run_e2e_duo.ps1` 尚未实现相应的场景编排。现有判据不能证明场景已被触发或通过。
+**原始问题：** `compare_run.py` 和 `RuntimeDiffProbe.cs` 已包含对应判据，但 `DriverPlugin.cs` 和 `run_e2e_duo.ps1` 尚未实现相应的场景编排。现有判据不能证明场景已被触发或通过。
 
-**临时处理：** 仅将 `foyer`、`kickable` 列为已验证场景。其余三个场景标注为未接入，不计入通过数。
+**证据边界：**
 
-**后续修复：** 逐个接入双端启动、场景触发、证据采集、结束及清理流程，沿用现有判据。
+- `quarantine`：客端 101 记录 `blocked=true`、`executed=false`、`teleported=false`。旧记录不能独立证明主机原方法执行或整个观察窗内没有位移，需按目标复核。
+- `drill`：123937 覆盖 `ClearDrillRooms` 清房取消，按各端原播放 ID 或循环名独立配对。命名停止返回值不是原播放 ID。自然战斗结束及 `ParticipantReturn` 另验，不能用清房 PASS 关闭 122748 的漏停问题。
+- `bullat`：125007 为主机原生补生、两端本地 sprite 与动画参考帧匹配。没有验证两端动画阶段同步、自然生成或自毁分支。详见指南第 7 节。
+
+**待复核：** 判据改动后，用新输出目录逐场复跑并保留正例、反例及缺证结果；已有 PASS 不替代新门槛。
 
 **验收标准：** 三个场景均能从实验室根目录入口独立运行，留下可复核的双端证据；正常样本通过，违反判据的样本为 FAIL，缺少必要证据的样本不得通过。逐次核验残留进程数为 `0`。
 
@@ -56,7 +86,9 @@
 **优先级：** P1　**状态：** Mitigated  
 **影响范围：** `kickable` 客户端回放及 `RuntimeDiffProbe.cs` 滚动状态采样。
 
-**现象与证据：** 客户端 `ReplayKickable` 会停止 `spriteAnimator`。此时直接调用原生 `IsRollAnimation` 可能触发空引用，导致探针采样中断。历史运行 `runs/20261215_113821_kickable` 中，`GENAUTH` 为 `30/30`，楼层为 `CASTLEGEON`，桶 ID 为 `859399114`；客户端连续 8 次采样满足 `rollingCount >= 1`。
+**现象与证据：** 客户端 `ReplayKickable` 会停止 `spriteAnimator`。此时直接调用原生 `IsRollAnimation` 可能触发空引用，导致探针采样中断。历史运行 `runs/20261215_113821_kickable` 中，不以旧说明的 `GENAUTH 30/30` 作为验收，楼层为 `CASTLEGEON`，桶 ID 为 `859399114`；客户端连续 8 次采样满足 `rollingCount >= 1`。
+
+**基线对照：** 122436 的 client 在 `Castle_Normal_pit_island` 注销 -92270，之后只在 `Gungeon Entrance` 采样，故为 INVALID。124825 的 client 107 已在目标房间，109 合法注销 -92224，111–120 连续 10 次记录该对象滚动，121 记录破碎。单独的 `kickable_kicked` 里程碑不能代替快照。
 
 **临时处理：** 使用安全的动画状态检查，并以位移平方 `sqrMagnitude > 0.0025f` 补充识别滚动，避免无保护地调用原生判定。
 
@@ -66,10 +98,11 @@
 
 ## ISS-004：交互对象注销告警的豁免范围过宽
 
-**优先级：** P2　**状态：** Open  
-**影响范围：** `compare_run.py` 的 `HEADLESS_VANILLA_NOISE` 规则。
+**优先级：** P2　**状态：** Mitigated
 
-**现象与证据：** 当前规则对以下告警的豁免范围过宽：
+**实现：** `compare_run.py` 中的 `Noise.filtered` 对 Brent 单独判断，不走通用噪声豁免。仅 headless 的启动早期、去掉首尾空白后全文一致时可过滤；同一角色跨事件与日志共享 4 条额度。桌面模式、超限或非早期不豁免。`filteredNoiseCount` 统计全部豁免，`filteredNoiseSamples` 最多保留 10 条。
+
+**现象与证据：** 旧规则对以下告警的豁免范围过宽：
 
 ```text
 Deregistering an unregistered interactable. Talk to Brent.
@@ -79,13 +112,15 @@ Deregistering an unregistered interactable. Talk to Brent.
 
 **临时处理：** 遇到该告警时，结合对象 ID 和 `deregister_call` 记录复核，不以告警文本相同作为放行依据。
 
-**后续修复：** 将豁免收窄到有证据支持的桶相关噪声，保留对无关对象重复注销的失败判定。
+**仍需复核：** 过滤限额不是对象关联。核对各端原始日志、事件顺序和 `objectId`；踢桶场景的 `wasRegistered:false` 不能由文本豁免抵消。
 
 **验收标准：** 已确认的桶噪声样本仍通过；注入无关对象的重复注销时返回 FAIL；缺少必要关联证据时不得因文本命中豁免而通过。
 
 ## ISS-005：旧版运行脚本和说明仍可能被误用
 
-**优先级：** P2　**状态：** Open  
+**优先级：** P2　**状态：** Mitigated
+
+**本轮源码进展：** 旧 runner 已废弃，只使用实验室根入口；旧文件仍待标注。
 **影响范围：** `runner/Invoke-Duo.ps1`、`runner/README.md` 及实验室启动说明。
 
 **现象与证据：** 旧脚本和说明已过时，当前双端运行入口为实验室根目录的 `run_e2e_duo.ps1`。
@@ -96,22 +131,28 @@ Deregistering an unregistered interactable. Talk to Brent.
 
 **验收标准：** 所有有效启动示例均指向根目录入口；若保留旧文件，使用者能在执行前看到废弃说明和替代路径。
 
-## ISS-006：审计缺少可追踪的基线差异
+## ISS-006：审计基线差异已接入，仍需核验回归范围
 
-**优先级：** P2　**状态：** Open  
+**优先级：** P2　**状态：** Mitigated
+
+**离线自测：** 从实验室根目录运行 `pwsh -NoProfile -File .\etg-audit\test_audit_baseline.ps1`。默认读取游戏目录的 `EtG_Data\Managed`，也可用 `-NativeDir` 指向含原版 `Assembly-CSharp.dll` 的目录。自测不启动游戏。 自测还覆盖基线 ID、计数与退出码类型校验，以及保存冲突时原基线不变。
 **影响范围：** `etg-audit` 结果复核及跨版本回归判断。
 
 **现象与证据：** 历史单次审计退出码为 `0`，耗时 `780 ms`，结果为 `VERIFIED 601`、`LEAD 646`、`FAIL 0`、`UNKNOWN 930`。没有基线差异，无法判断哪些条目新增、消失或改变状态。`FAIL 0` 不代表所有条目均已验证。
 
-**临时处理：** 按四类状态分别报告。`LEAD` 作为待核实线索，`UNKNOWN` 作为尚无结论的条目，不计入 `VERIFIED`。
+**复核要求：** `LEAD` 是待核实线索，`UNKNOWN` 尚无结论，均不计入 `VERIFIED`。扫描或输入错误记 `ERROR`，退出 3，不能当作无回归。
 
-**后续修复：** 为审计条目定义稳定标识，保存可复核的基线，按标识输出新增、移除和状态变化。
+**当前实现：** `-SaveBaseline` 新建基线，`-Baseline` 校验格式、规则集与规则版本后按 `findingId` 及出现次数比较。新增 FAIL/ERROR 或丢失 VERIFIED 记回归；新增 UNKNOWN/LEAD 另列。差异样本最多 50 条，完整复核应对照两份报告。
+
+**仍需复核：** 同输入、条目重排、同总数下状态变化、重复项和无效输入分别验收。自测脚本已接入不等于本次执行通过；L2 的五条 PASS 也不替代 L0 验收。
 
 **验收标准：** 相同输入重复比较不产生虚假差异；条目顺序变化不影响匹配；可定位新增、移除及状态变化的具体条目，即使分类总数未变也能识别变化。
 
 ## ISS-007：双端运行受全局进程保护限制，产物缺少保留策略
 
-**优先级：** P2　**状态：** Open  
+**优先级：** P2　**状态：** Mitigated
+
+**当前保护：** 同一 TEMP 独占锁；输出目录以 `CreateNew` 独占创建 `.lab-claim`，结束后留作认领记录。启动主机前再次检查 EtG。等待最多 60 秒，需同时满足日志 `link=Listening`、驱动 `ready=true` 和 `stage=host_ready`，且主机仍存活。超时不启动客户端。保留残留检查；未实施自动保留策略。
 **影响范围：** `run_e2e_duo.ps1` 的任务调度、进程隔离及 `runs/` 管理。
 
 **现象与证据：** 检测到任何 `EtG.exe` 正在运行时，启动器都会拒绝启动。当前不支持多组双端任务并行运行，`runs/` 也没有自动保留策略。

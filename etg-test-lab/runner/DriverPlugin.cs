@@ -5,7 +5,9 @@ using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 using BepInEx;
+using Dungeonator;
 using EtgMultiplayer;
 using HarmonyLib;
 using UnityEngine;
@@ -25,6 +27,12 @@ public sealed class EtgLabDriver : BaseUnityPlugin
     double dwell, lastMotion;
     bool finished, moved, ready, quitSent;
     KickableObject barrel;
+    MinorBreakable barrelMinor;
+    HealthHaver bullatHealth;
+    int localObjectId;
+    double bullatStart, suicideAt = -1;
+    bool boundBreak;
+    string pendingEnd;
     Vector2 barrelAt, lastAt;
     PlayerController walking;
 
@@ -64,6 +72,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
     }
     void Mark(string stage, string detail)
     {
+        FlushProbe();
         GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
         PlayerController player = gm == null ? null : gm.PrimaryPlayer;
         string room = player == null || player.CurrentRoom == null ? null : player.CurrentRoom.GetRoomName();
@@ -89,25 +98,75 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             throw new InvalidOperationException("Output file escapes the owned role directory.");
         return full;
     }
+    static string CheckedPath(string path)
+    {
+        string full = Path.GetFullPath(path).TrimEnd('\\', '/');
+        foreach (string part in full.ToLowerInvariant().Split('\\', '/'))
+            if (part == ".codex" || part == "steam" || part == "steamapps" || part == "userdata" || part == "steamcloud")
+                throw new InvalidOperationException("Forbidden Steam or .codex path.");
+        return full;
+    }
+    static void RequirePath(string actual, string expected)
+    {
+        string path = CheckedPath(actual);
+        if (!String.Equals(path, expected, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Target escapes isolated runtime: " + path);
+        for (string p = path; !String.IsNullOrEmpty(p); p = Path.GetDirectoryName(p))
+            if ((File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException("Unsafe redirected target.");
+    }
+    static void FlushProbe()
+    {
+        Type probe = AccessTools.TypeByName("RuntimeDiffProbe");
+        MethodInfo flush = probe == null ? null : probe.GetMethod("FlushNow", Static);
+        if (flush != null) flush.Invoke(null, null);
+    }
+    static bool IsRunId(string value)
+    {
+        if (value == null || value.Length != 32) return false;
+        foreach (char c in value)
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+                return false;
+        return true;
+    }
     void Awake()
     {
         try
         {
             role = Env("ROLE"); scenario = Env("SCENARIO");
-            if ((role != "host" && role != "client") || (scenario != "foyer" && scenario != "kickable"))
-                throw new InvalidOperationException("Invalid ETG_LAB_ROLE/SCENARIO.");
-            output = Path.GetFullPath(Env("OUT_DIR"));
-            shared = Path.GetDirectoryName(output);
-            if (Path.GetFileName(output) != role || !File.Exists(Path.Combine(shared, "lab-owned.txt"))
-                || !File.Exists(Path.Combine(output, "save-preloader.txt"))
-                || !String.Equals(Path.GetFullPath(Paths.BepInExRootPath), Path.Combine(output, "BepInEx"), StringComparison.OrdinalIgnoreCase)
-                || !String.Equals(Path.GetFullPath(SaveManager.SavePath), Path.Combine(output, "save"), StringComparison.OrdinalIgnoreCase)
-                || (!String.Equals(Path.GetFullPath(SaveManager.OldSavePath), Path.Combine(output, "save-legacy"), StringComparison.OrdinalIgnoreCase)
-                    && !String.Equals(Path.GetFullPath(SaveManager.OldSavePath), Path.Combine(output, "save"), StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidOperationException("Missing isolated runtime/save preloader.");
+            string run = Env("RUN_ID");
+            if ((role != "host" && role != "client") || !IsRunId(run)
+                || Array.IndexOf(new string[] { "foyer", "kickable", "quarantine", "drill", "bullat" }, scenario) < 0)
+                throw new InvalidOperationException("Invalid role/run/scenario.");
+            shared = CheckedPath(Path.Combine(Environment.GetEnvironmentVariable("TEMP"), "etg-test-lab-" + run.ToLowerInvariant()));
+            output = Path.Combine(shared, role);
+            RequirePath(Env("OUT_DIR"), output);
+            RequirePath(File.ReadAllText(Path.Combine(shared, "lab-owned.txt")), shared);
+            RequirePath(File.ReadAllText(Path.Combine(output, "generation-probe-owned.txt")), shared);
             events = OutputFile(Env("EVENTS_FILE"), "events.ndjson");
             state = OutputFile(Env("DRIVER_STATE_FILE"), "driver-state.json");
-            key = string.Intern("etg.testlab.events:" + Path.GetFullPath(events).ToUpperInvariant());
+            if (events != Path.Combine(output, "events.ndjson") || state != Path.Combine(output, "driver-state.json"))
+                throw new InvalidOperationException("Unexpected evidence target.");
+            key = string.Intern("etg.testlab.events:" + events.ToUpperInvariant());
+            string save = Path.Combine(output, "save");
+            RequirePath(Paths.BepInExRootPath, Path.Combine(output, "BepInEx"));
+            RequirePath(File.ReadAllText(Path.Combine(output, "save-preloader.txt")), save);
+            RequirePath(File.ReadAllText(Path.Combine(output, "save-patch.txt")), save);
+            RequirePath(SaveManager.SavePath, save);
+            RequirePath(SaveManager.OldSavePath, Path.Combine(output, "save-legacy"));
+        }
+        catch (Exception e)
+        {
+            try
+            {
+                Logger.LogError("driver_error: " + e.Message);
+                if (key != null) Mark("driver_error", e.Message);
+            }
+            finally { Environment.Exit(99); }
+            return;
+        }
+        try
+        {
             seed = Int32.Parse(Env("SEED") ?? "892748981", Invariant);
             timeout = Int32.Parse(Env("TIMEOUT_SEC") ?? "120", Invariant);
             if (seed < 1 || timeout < 1) throw new InvalidOperationException("Invalid seed/timeout.");
@@ -225,11 +284,15 @@ public sealed class EtgLabDriver : BaseUnityPlugin
     {
         if (finished)
         {
-            if (!quitSent && shared != null && PeerFile("host-done.ok") && PeerFile("client-done.ok"))
-            { quitSent = true; Application.Quit(); }
+            if (!quitSent && shared != null && ((PeerFile("host-done.ok") && PeerFile("client-done.ok"))
+                || PeerFile("host-failed.ok") || PeerFile("client-failed.ok")))
+            { quitSent = true; FlushProbe(); Application.Quit(); }
             return;
         }
-        try { Advance(); }
+        try {
+            if (PeerFile("host-failed.ok") || PeerFile("client-failed.ok")) throw new InvalidOperationException("Peer failed.");
+            Advance();
+        }
         catch (Exception e) { Failed(e); }
     }
     void Advance()
@@ -245,6 +308,16 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 + " dungeon=" + (g != null && g.Dungeon != null ? g.Dungeon.tileIndices.tilesetId.ToString() : "null")
                 + " room=" + (g != null && g.PrimaryPlayer != null && g.PrimaryPlayer.CurrentRoom != null ? g.PrimaryPlayer.CurrentRoom.GetRoomName() : "null");
             throw new TimeoutException("Milestone timeout at step " + step + " (" + diag + ")");
+        }
+        if (pendingEnd != null)
+        {
+            string other = (role == "host" ? "client" : "host") + "-observed.txt";
+            if (!PeerFile(other)) return;
+            if (File.ReadAllText(Path.Combine(shared, other)) != pendingEnd)
+                throw new InvalidOperationException("Peer observed a different target or terminal state: " + pendingEnd);
+            Mark(scenario + "_observation_complete", pendingEnd + " objectId=" + localObjectId);
+            Done();
+            return;
         }
         if (mod == null || !GameManager.HasInstance) return;
         GameManager gm = GameManager.Instance;
@@ -319,6 +392,14 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         if (step == 6)
         {
             if (!PeerFile("host-floor.ok") || !PeerFile("client-floor.ok")) return;
+            if (scenario != "kickable")
+            {
+                if (player == null || player.CurrentRoom == null || gm.IsLoadingLevel || Floor() != 1) return;
+                if ((bool)Member(mod, "IsClient") != (role == "client")) throw new InvalidOperationException("Role changed.");
+                if (scenario == "drill") Drill(mod, player);
+                else Enemy(mod, player);
+                return;
+            }
             string barrelKey = Path.Combine(shared, "barrel-id.txt");
             if (role == "client" && !File.Exists(barrelKey)) return;
             int wanted = role == "host" ? 0 : Int32.Parse(File.ReadAllText(barrelKey), Invariant);
@@ -326,7 +407,13 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             if (barrel == null) return;
             if (role == "host") OwnFile("barrel-id.txt", barrelId.ToString(Invariant));
             barrelAt = lastAt = barrel.transform.position;
+            localObjectId = barrel.GetInstanceID();
+            barrelMinor = barrel.GetComponent<MinorBreakable>();
+            if (barrelMinor == null || barrelMinor.IsBroken)
+                throw new InvalidOperationException("Bound kickable is missing its intact breakable.");
+            barrelMinor.OnBreakContext += OnBoundBreak;
             Mark("kickable_spawned", "native bound barrel id=" + barrelId);
+            sampleStart = File.ReadAllLines(events).Length;
             OwnFile(role + "-barrel.ok", barrelId.ToString(Invariant));
             step = 7;
         }
@@ -334,20 +421,38 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         {
             if (barrel == null) throw new InvalidOperationException("Native barrel lost before interaction.");
             if (!PeerFile("host-barrel.ok") || !PeerFile("client-barrel.ok")) return;
+            if (player == null || player.IsInputOverridden || barrel.specRigidbody == null) return;
+            Vector2 centre = barrel.specRigidbody.UnitCenter;
+            RoomHandler nativeRoom = gm.Dungeon.GetRoomFromPosition(centre.ToIntVector2());
+            if (nativeRoom == null || !nativeRoom.IsRegistered(barrel)) return;
             if (role == "client")
             {
-                if (player == null || player.IsInputOverridden) return;
-                if (barrel.GetDistanceToPoint(player.CenterPosition) > 5f)
+                // Distance alone can be small on the opposite side of a wall.
+                // Enter a passable cell in the barrel's actual room before the kick.
+                if (player.CurrentRoom != nativeRoom
+                    || gm.Dungeon.GetRoomFromPosition(player.CenterPosition.ToIntVector2()) != nativeRoom
+                    || barrel.GetDistanceToPoint(player.CenterPosition) > 5f)
                 {
-                    player.WarpToPoint((Vector2)barrel.transform.position + Vector2.right * 1.8f, false, false);
+                    phase = 0;
+                    IntVector2? cell = nativeRoom.GetNearestAvailableCell(centre + Vector2.right * 2f,
+                        IntVector2.One * 2, CellTypes.FLOOR);
+                    if (!cell.HasValue) throw new InvalidOperationException("No safe floor near bound barrel.");
+                    Vector2 stand = cell.Value.ToVector2() + Vector2.one;
+                    if (barrel.GetDistanceToPoint(stand) > 5f)
+                        throw new InvalidOperationException("No nearby observation cell in barrel room.");
+                    player.WarpToPoint(stand + (Vector2)player.transform.position - player.CenterPosition, false, false);
                     return;
                 }
-                OwnFile("client-near-barrel.ok", "1");
+                // Let native room processing settle across two probe sampling periods.
+                if (phase == 0) { phase = 1; dwell = Time.unscaledTime + .55; return; }
+                if (Time.unscaledTime < dwell) return;
+                targetRoom = nativeRoom;
+                Mark("kickable_observer_ready", "id=" + barrelId + " objectId=" + barrel.GetInstanceID());
+                OwnFile("client-near-barrel.ok", barrelId.ToString(Invariant));
                 step = 8;
                 return;
             }
             if (!PeerFile("client-near-barrel.ok")) return;
-            if (player == null || player.IsInputOverridden) return;
             if (barrel.GetDistanceToPoint(player.CenterPosition) > 1.5f)
             {
                 if (barrel.GetDistanceToPoint(player.CenterPosition) > 4f)
@@ -356,16 +461,23 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                     Move(player, barrel.transform.position);
                 return;
             }
-            var nativeRoom = gm.Dungeon.GetRoomFromPosition(barrel.specRigidbody.UnitCenter.ToIntVector2());
-            if (nativeRoom == null || !nativeRoom.IsRegistered(barrel))
-                throw new InvalidOperationException("Native barrel is not registered for a normal kick.");
+            if (player.CurrentRoom != nativeRoom) return;
+            targetRoom = nativeRoom;
             Release();
             barrel.Interact(player);
             step = 8;
         }
         if (step == 8)
         {
-            if (barrel == null) throw new InvalidOperationException("Native barrel lost before settling.");
+            if (player == null || player.CurrentRoom != targetRoom || Floor() != 1 || gm.IsLoadingLevel)
+                throw new InvalidOperationException("Left the bound barrel room during observation.");
+            if (barrel == null || boundBreak)
+            {
+                if (!boundBreak || !moved)
+                    throw new InvalidOperationException("Barrel lost without observed post-kick break.");
+                FinishBarrel("broken");
+                return;
+            }
             Vector2 p = barrel.transform.position;
             double now = watch.Elapsed.TotalSeconds;
             if ((p - lastAt).sqrMagnitude > .0004f) { lastAt = p; lastMotion = now; }
@@ -373,9 +485,406 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             {
                 moved = true; lastMotion = now; Mark("kickable_kicked", "observed native displacement id=" + barrelId);
             }
-            if (moved && now - lastMotion >= 1.5) Done();
+            if (moved && now - lastMotion >= 1.5) FinishBarrel("settled");
         }
     }
+
+    void OnBoundBreak(MinorBreakable source)
+    {
+        // Both native Break overloads signal this before destroying the object.
+        if (step == 8 && moved && ReferenceEquals(source, barrelMinor) && source.IsBroken
+            && watch.Elapsed.TotalSeconds - lastMotion < 1.5)
+            boundBreak = true;
+    }
+
+    void PairEnd(string result)
+    {
+        pendingEnd = result;
+        OwnFile(role + "-observed.txt", result);
+    }
+
+    static bool RollingEvidence(string[] rows, int start, int localId, string roomName)
+    {
+        string room = "\"room\":" + Quote(roomName) + ",";
+        string id = localId.ToString(Invariant);
+        bool registered = false, kicked = false;
+        for (int i = start; i < rows.Length; i++)
+        {
+            string row = rows[i];
+            if (!row.Contains("\"floor\":1,") || !row.Contains(room)) continue;
+            if (row.Contains("\"type\":\"deregister_call\"") && row.Contains("\"isKickable\":true")
+                && row.Contains("\"wasRegistered\":true") && Regex.IsMatch(row, "\"objectId\":" + id + "[,}]"))
+                registered = true;
+            if (row.Contains("\"type\":\"driver_milestone\"") && row.Contains("\"stage\":\"kickable_kicked\""))
+                kicked = true;
+            if (!registered || !kicked || !row.Contains("\"type\":\"kickable_snapshot\"")
+                || !Regex.IsMatch(row, "\"rollingCount\":[1-9]")) continue;
+            Match ids = Regex.Match(row, "\"rollingObjectIds\":\\[([^\\]]*)\\]");
+            if (ids.Success && Array.IndexOf(ids.Groups[1].Value.Split(','), id) >= 0) return true;
+        }
+        return false;
+    }
+
+    void FinishBarrel(string end)
+    {
+        FlushProbe();
+        if (!RollingEvidence(File.ReadAllLines(events), sampleStart, localObjectId, targetRoom.GetRoomName()))
+            throw new InvalidOperationException("Missing post-kick rolling evidence for objectId=" + localObjectId);
+        Mark("kickable_" + end, "id=" + barrelId + " objectId=" + localObjectId);
+        PairEnd("kickable id=" + barrelId + " end=" + end);
+    }
+
+    int phase, wireId;
+    AIActor targetActor;
+    RoomHandler targetRoom;
+    string identity;
+    Chest chest;
+    object transition;
+    const string BullatGuid = "2feb50a6a40f4f50982e89fd276f6f15";
+    AIActor spawnedBullat;
+    bool spawnAttempted, triedNatural;
+    int sampleStart;
+
+    // Select the real floor object on the host. A client-native quarantined actor is
+    // NOT the network replica: match it by GUID and original placement instead.
+    void Enemy(EtgMultiplayerPlugin mod, PlayerController player)
+    {
+        bool client = role == "client", bullat = scenario == "bullat";
+        IDictionary states = (IDictionary)Member(mod, "enemyStates");
+        if (phase == 0)
+        {
+            if (client && !PeerFile("target.txt")) return;
+            if (client)
+            {
+                string[] parts = File.ReadAllLines(Path.Combine(shared, "target.txt"));
+                wireId = Int32.Parse(parts[0], Invariant);
+                if (!states.Contains(wireId)) return;
+                AIActor replica = Member(states[wireId], "actor") as AIActor;
+                if (replica == null || replica.EnemyGuid != parts[1]) return;
+                targetRoom = GameManager.Instance.Dungeon.GetRoomFromPosition(new IntVector2(
+                    Int32.Parse(parts[2], Invariant), Int32.Parse(parts[3], Invariant)));
+                if (targetRoom == null) return;
+                if (bullat)
+                {
+                    if (replica.EnemyGuid != BullatGuid) throw new InvalidOperationException("Unexpected Bullat identity.");
+                    if (GameManager.Instance.Dungeon.GetRoomFromPosition(((Vector2)replica.transform.position).ToIntVector2()) != targetRoom) return;
+                    targetActor = replica;
+                }
+                else
+                {
+                    Vector2 placed = new Vector2(Single.Parse(parts[4], Invariant), Single.Parse(parts[5], Invariant));
+                    foreach (NativeEnemyQuarantine tag in UnityEngine.Object.FindObjectsOfType<NativeEnemyQuarantine>())
+                    {
+                        AIActor local = tag.GetComponent<AIActor>();
+                        if (local == null || local.EnemyGuid != parts[1]) continue;
+                        Vector2 original = local.transform.position - tag.ExileOffset;
+                        if ((original - placed).sqrMagnitude > .25f) continue;
+                        targetActor = local;
+                        break;
+                    }
+                }
+                if (targetActor == null) return;
+            }
+            else
+            {
+                if (bullat && spawnAttempted && spawnedBullat == null)
+                    throw new InvalidOperationException("Spawned Bullat lost before network binding.");
+                foreach (DictionaryEntry entry in states)
+                {
+                    AIActor a = Member(entry.Value, "actor") as AIActor;
+                    if (a == null || !a.gameObject.activeInHierarchy || a.healthHaver == null || a.healthHaver.IsDead
+                        || a.GetComponent<NativeEnemyQuarantine>() != null || String.IsNullOrEmpty(a.EnemyGuid)) continue;
+                    if (bullat && (a.EnemyGuid != BullatGuid
+                        || (spawnAttempted && !ReferenceEquals(a, spawnedBullat)))) continue;
+                    Vector2 at = a.transform.position;
+                    RoomHandler room = GameManager.Instance.Dungeon.GetRoomFromPosition(at.ToIntVector2());
+                    if (room == null || room.GetRoomName() == null) continue;
+                    targetRoom = room; targetActor = a; wireId = (int)entry.Key;
+                    OwnFile("target.txt", String.Format(Invariant, "{0}\n{1}\n{2}\n{3}\n{4:R}\n{5:R}",
+                        wireId, a.EnemyGuid, room.Epicenter.x, room.Epicenter.y, at.x, at.y));
+                    break;
+                }
+                if (targetActor == null)
+                {
+                    if (!bullat || spawnAttempted || player.IsInputOverridden) return;
+                    // Wait for native placements first. Spawn only on the host, once;
+                    // OnEnemyEnabled and the product's normal spawn queue own replication.
+                    if (!triedNatural) { triedNatural = true; dwell = watch.Elapsed.TotalSeconds + 2; return; }
+                    if (watch.Elapsed.TotalSeconds < dwell) return;
+                    AIActor prefab = EnemyDatabase.GetOrLoadByGuid(BullatGuid);
+                    if (prefab == null || prefab.EnemyGuid != BullatGuid)
+                        throw new InvalidOperationException("Bullat prefab missing or GUID mismatch.");
+                    RoomHandler room = player.CurrentRoom;
+                    IntVector2? cell = room.GetNearestAvailableCell(player.CenterPosition + Vector2.right * 8f,
+                        prefab.Clearance, CellTypes.FLOOR);
+                    if (!cell.HasValue || (cell.Value.ToVector2() - player.CenterPosition).sqrMagnitude < 9f)
+                        throw new InvalidOperationException("No clear Bullat spawn cell away from player.");
+                    spawnAttempted = true;
+                    spawnedBullat = AIActor.Spawn(prefab, cell.Value, room, true);
+                    if (spawnedBullat == null || spawnedBullat.EnemyGuid != BullatGuid)
+                        throw new InvalidOperationException("Native Bullat spawn failed.");
+                    Mark("bullat_native_spawn", "guid=" + BullatGuid + " objectId=" + spawnedBullat.GetInstanceID());
+                    return;
+                }
+            }
+            localObjectId = targetActor.GetInstanceID();
+            identity = "wireId=" + wireId + " objectId=" + localObjectId + " guid=" + targetActor.EnemyGuid;
+            if (bullat)
+            {
+                AppDomain.CurrentDomain.SetData(key + ":bullatTargetId", localObjectId);
+                if (!client)
+                {
+                    bullatHealth = targetActor.healthHaver;
+                    bullatHealth.OnPreDeath += ObserveBullatDeath;
+                }
+            }
+            phase = 1;
+        }
+        if (bullat && phase == 3)
+        {
+            ObserveBullat(mod, player, states, client);
+            return;
+        }
+        if (targetActor == null || !targetActor.gameObject.activeInHierarchy)
+            throw new InvalidOperationException("Lost selected actor " + identity);
+        if (phase == 1)
+        {
+            if (bullat && player.CurrentRoom != targetRoom)
+            {
+                if (!player.IsInputOverridden) player.WarpToPoint(targetRoom.Epicenter.ToVector2(), false, false);
+                return;
+            }
+            Mark(scenario + "_target", identity);
+            OwnFile(role + "-target.ok", identity);
+            phase = 2;
+        }
+        if (!PeerFile("host-target.ok") || !PeerFile("client-target.ok")) return;
+        if (bullat)
+        {
+            if (player.CurrentRoom != targetRoom || !states.Contains(wireId)
+                || !ReferenceEquals(Member(states[wireId], "actor"), targetActor)
+                || targetActor.healthHaver == null || targetActor.healthHaver.IsDead
+                || GameManager.Instance.Dungeon.GetRoomFromPosition(((Vector2)targetActor.transform.position).ToIntVector2()) != targetRoom)
+                throw new InvalidOperationException("Bullat changed room/identity or died.");
+        }
+        if (phase == 2)
+        {
+            if (!bullat)
+            {
+                if ((targetActor.GetComponent<NativeEnemyQuarantine>() != null) != client)
+                    throw new InvalidOperationException("Expected native client quarantine and untagged host control.");
+                AccessTools.Method(typeof(AIActor), "OnPlayerEntered", new Type[] { typeof(PlayerController) })
+                    .Invoke(targetActor, new object[] { player });
+                Mark(client ? "quarantine_attempted" : "quarantine_triggered", identity);
+            }
+            else
+            {
+                FlushProbe();
+                sampleStart = File.ReadAllLines(events).Length;
+                bullatStart = watch.Elapsed.TotalSeconds;
+            }
+            dwell = watch.Elapsed.TotalSeconds + 2.0;
+            phase = 3;
+            return;
+        }
+        if (watch.Elapsed.TotalSeconds < dwell) return;
+        Mark("quarantine_observation_complete", identity);
+        Done();
+    }
+
+    void ObserveBullatDeath(Vector2 direction)
+    {
+        // SuicideShotBehavior reports this source before HealthHaver.OnPreDeath.
+        if (phase == 3 && bullatHealth.IsDead && bullatHealth.lastIncurredDamageSource == "Suicide Attack")
+            suicideAt = watch.Elapsed.TotalSeconds - bullatStart;
+    }
+
+    static int BullatSamples(string[] rows, int start, int localId, string roomName, out bool progressed, out bool charged)
+    {
+        string room = "\"room\":" + Quote(roomName) + ",";
+        string objectPattern = "\"objectId\":" + localId.ToString(Invariant) + "[,}]";
+        int samples = 0;
+        string phaseName = null, firstFrame = null;
+        progressed = charged = false;
+        for (int i = start; i < rows.Length; i++)
+        {
+            string row = rows[i];
+            if (!row.Contains("\"type\":\"animator_sample\"") || !row.Contains("\"floor\":1,")
+                || !row.Contains(room) || !Regex.IsMatch(row, objectPattern)) continue;
+            Match clip = Regex.Match(row, "\"expectedClip\":\"([^\"]+)\"");
+            Match frame = Regex.Match(row, "\"expectedDisplayFrame\":([0-9]+)");
+            if (!clip.Success || !frame.Success) continue;
+            string current = clip.Groups[1].Value;
+            if (current == "charge") charged = true;
+            if (current != phaseName)
+            {
+                phaseName = current;
+                firstFrame = frame.Groups[1].Value;
+                progressed = false;
+            }
+            else if (frame.Groups[1].Value != firstFrame) progressed = true;
+            samples++;
+        }
+        return samples;
+    }
+
+    void ObserveBullat(EtgMultiplayerPlugin mod, PlayerController player, IDictionary states, bool client)
+    {
+        double elapsed = watch.Elapsed.TotalSeconds - bullatStart;
+        if (player.CurrentRoom != targetRoom) throw new InvalidOperationException("Left Bullat room.");
+        object state = states[wireId];
+        if (state != null && !ReferenceEquals(Member(state, "actor"), targetActor))
+            throw new InvalidOperationException("Replaced Bullat binding: " + identity);
+        bool terminal = client
+            ? (string)((IDictionary)Member(mod, "deadEnemyGuids"))[wireId] == BullatGuid
+                || (state != null && (bool)Member(state, "clientTerminal"))
+            : suicideAt >= 0;
+        if (!terminal)
+        {
+            if (state == null || targetActor == null || !targetActor.gameObject.activeInHierarchy
+                || targetActor.healthHaver == null || targetActor.healthHaver.IsDead
+                || GameManager.Instance.Dungeon.GetRoomFromPosition(((Vector2)targetActor.transform.position).ToIntVector2()) != targetRoom)
+                throw new InvalidOperationException("Unexplained Bullat loss or room change: " + identity);
+            if (elapsed < 2.4) return;
+        }
+        else if ((client ? elapsed : suicideAt) < 1.5)
+            throw new InvalidOperationException("Premature Bullat death: " + identity);
+
+        FlushProbe();
+        bool progressed, charged;
+        int samples = BullatSamples(File.ReadAllLines(events), sampleStart, localObjectId, targetRoom.GetRoomName(),
+            out progressed, out charged);
+        // Allow just one extra probe interval for a clip starting at the 2.4 s boundary.
+        if (!terminal && samples > 0 && !progressed && elapsed < 2.75) return;
+        if (samples < 2 || !progressed || (terminal && !charged))
+            throw new InvalidOperationException("Insufficient Bullat phase evidence: " + samples + " " + identity);
+        string end = terminal ? "suicide" : "window";
+        Mark("bullat_observed", identity + " samples=" + samples + " end=" + end);
+        PairEnd("bullat wireId=" + wireId + " guid=" + BullatGuid + " end=" + end);
+    }
+
+    // Require actual probe output from this isolated drill run. This is a barrier,
+    // not a replacement for the offline comparator or a call into Wwise.
+    bool DrillStopObserved()
+    {
+        FlushProbe();
+        string id = null;
+        bool stopped = false;
+        foreach (string row in File.ReadAllLines(events))
+        {
+            if (!row.Contains("\"type\":\"audio_event\"")) continue;
+            if (row.Contains("\"op\":\"post\"") && row.Contains("\"eventName\":\"Play_OBJ_paydaydrill_loop_01\""))
+            {
+                int start = row.IndexOf("\"playingId\":", StringComparison.Ordinal);
+                if (start < 0) return false;
+                start += "\"playingId\":".Length;
+                int end = row.IndexOf('}', start);
+                if (end <= start) return false;
+                id = row.Substring(start, end - start);
+                stopped = false;
+            }
+            else if (id != null && id != "0"
+                && ((row.Contains("\"op\":\"stop_name\"") && row.Contains("\"eventName\":\"Stop_OBJ_paydaydrill_loop_01\""))
+                    || (row.Contains("\"op\":\"stop_id\"") && row.Contains("\"playingId\":" + id + "}"))))
+                stopped = true;
+        }
+        return stopped;
+    }
+
+    // Exercise the product's room-reset cancellation, not combat-wave victory.
+    void Drill(EtgMultiplayerPlugin mod, PlayerController player)
+    {
+        bool client = role == "client";
+        if (phase == 0)
+        {
+            if (client && !PeerFile("chest.txt")) return;
+            foreach (Chest found in StaticReferenceManager.AllChests)
+            {
+                if (found == null || !found.IsLocked || found.IsMimic || !found.gameObject.activeInHierarchy) continue;
+                Vector2 at = found.transform.position;
+                RoomHandler room = GameManager.Instance.Dungeon.GetRoomFromPosition(at.ToIntVector2());
+                if (room == null || !room.IsRegistered(found)) continue;
+                string keyName = String.Format(Invariant, "{0:F2},{1:F2}", at.x, at.y);
+                if (client && File.ReadAllText(Path.Combine(shared, "chest.txt")) != keyName) continue;
+                if (!client) OwnFile("chest.txt", keyName);
+                chest = found; targetRoom = room; phase = 1; break;
+            }
+            if (chest == null) return;
+        }
+        if (phase == 1)
+        {
+            if (player.CurrentRoom != targetRoom)
+            {
+                if (!player.IsInputOverridden) player.WarpToPoint((Vector2)chest.transform.position + Vector2.down, false, false);
+                return;
+            }
+            OwnFile(role + "-chest.ok", "ready");
+            phase = 2;
+        }
+        if (phase == 2)
+        {
+            if (!PeerFile("host-chest.ok") || !PeerFile("client-chest.ok")) return;
+            dwell = watch.Elapsed.TotalSeconds + 1.0;
+            phase = 3;
+        }
+        if (phase == 3)
+        {
+            if (watch.Elapsed.TotalSeconds < dwell) return;
+            PaydayDrillItem item = PickupObjectDatabase.GetById(625) as PaydayDrillItem;
+            if (item == null || !chest.IsLocked || player.CurrentRoom != targetRoom)
+                throw new InvalidOperationException("Missing live drill, room or locked chest.");
+            if (!client) typeof(EtgMultiplayerPlugin).GetMethod("StartRequestedDrill", Instance)
+                .Invoke(mod, new object[] { item, chest });
+            phase = 4;
+        }
+        if (phase == 4)
+        {
+            IDictionary rooms = (IDictionary)Member(mod, client ? "drillClientRooms" : "drillHostRooms");
+            foreach (object context in rooms.Values)
+                if (ReferenceEquals(Member(context, "Chest"), chest) && (bool)Member(context, "LocalParticipating")
+                    && (!client || (bool)Member(context, "ClientLoopPlaying"))) { transition = context; break; }
+            if (transition == null) return;
+            Mark("drill_participant_entered", "chestId=" + Member(transition, "ChestId"));
+            OwnFile(role + "-entered.ok", "entered");
+            phase = 5;
+        }
+        if (phase == 5)
+        {
+            if (!PeerFile("host-entered.ok") || !PeerFile("client-entered.ok")) return;
+            dwell = watch.Elapsed.TotalSeconds + 2.5;
+            phase = 6;
+        }
+        if (phase == 6)
+        {
+            if (watch.Elapsed.TotalSeconds < dwell) return;
+            // Do not force ParticipantReturn: that clears LocalParticipating before
+            // the host's native cancellation branch can stop the live loop.
+            if (client && !PeerFile("host-drill-stopped.ok")) return;
+            IDictionary rooms = (IDictionary)Member(mod, client ? "drillClientRooms" : "drillHostRooms");
+            if (rooms.Count != 1 || !(bool)Member(transition, "LocalParticipating"))
+                throw new InvalidOperationException("Expected one participating drill before room cleanup.");
+            typeof(EtgMultiplayerPlugin).GetMethod("ClearDrillRooms", Instance).Invoke(mod, null);
+            if (rooms.Count != 0 || (bool)Member(transition, "ClientLoopPlaying")
+                || (!client && (!(bool)Member(transition, "Detached")
+                    || (int)Member(Member(mod, "drillTransitions"), "Count") != 0)))
+                throw new InvalidOperationException("Product drill cancellation incomplete.");
+            if (!DrillStopObserved()) throw new InvalidOperationException("No matching drill stop in probe output.");
+            Mark("drill_cancelled", "ClearDrillRooms chestId=" + Member(transition, "ChestId"));
+            OwnFile(role + "-drill-stopped.ok", "cancelled");
+            phase = 7;
+        }
+        if (phase == 7)
+        {
+            if (!PeerFile("host-drill-stopped.ok") || !PeerFile("client-drill-stopped.ok")) return;
+            dwell = watch.Elapsed.TotalSeconds + 1.5;
+            phase = 8;
+        }
+        if (watch.Elapsed.TotalSeconds < dwell) return;
+        if (!DrillStopObserved()) throw new InvalidOperationException("Drill restarted during recovery.");
+        Mark("drill_observation_complete", "room-reset cancellation chestId=" + Member(transition, "ChestId"));
+        Done();
+    }
+
     void Move(PlayerController player, Vector2 goal)
     {
         if (player.IsInputOverridden || player.specRigidbody == null) return;
@@ -391,7 +900,13 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         if (walking != null) { walking.usingForcedInput = false; walking.forcedInput = Vector2.zero; }
         walking = null;
     }
-    void OnDestroy() { Release(); }
+    void OnApplicationQuit() { FlushProbe(); }
+    void OnDestroy()
+    {
+        if (barrelMinor != null) barrelMinor.OnBreakContext -= OnBoundBreak;
+        if (bullatHealth != null) bullatHealth.OnPreDeath -= ObserveBullatDeath;
+        Release();
+    }
     void Done()
     {
         Release();
@@ -406,8 +921,9 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         Logger.LogError(error);
         if (key != null)
         {
-            try { Mark("scenario_failed", error.GetBaseException().Message); }
+            try { Mark("scenario_failed", error.GetBaseException().Message); OwnFile(role + "-failed.ok", "failed"); }
             catch (Exception writeFailure) { Logger.LogError(writeFailure); }
+            finally { FlushProbe(); Application.Quit(); }
         }
     }
 }

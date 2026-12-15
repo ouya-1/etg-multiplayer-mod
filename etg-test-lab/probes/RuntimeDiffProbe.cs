@@ -20,10 +20,18 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     static RuntimeDiffProbe active;
     readonly object gate = new object();
     readonly Queue<Row> rows = new Queue<Row>(Capacity);
-    readonly List<Row> scratch = new List<Row>(Batch);
+    readonly List<Row> scratch = new List<Row>(Batch + 2);
+    // Consumer state is protected by the scratch lock, including FlushNow.
+    bool writeFailed;
+    string writeFailure;
     readonly List<Component> recentKickables = new List<Component>(64);
     readonly Dictionary<int, Vector3> kickablePos = new Dictionary<int, Vector3>(64);
-    readonly HashSet<uint> loops = new HashSet<uint>();
+    readonly Dictionary<uint, string> loops = new Dictionary<uint, string>();
+    const string BullatGuid = "2feb50a6a40f4f50982e89fd276f6f15";
+    readonly HashSet<int> sampledActors = new HashSet<int>();
+    string bullatTargetKey;
+    AIActor cachedBullat;
+    float nextBullatSearch;
     string role, path, key, roomName;
     object room;
     int frame, floor = -1, dropped;
@@ -31,9 +39,8 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     Harmony harmony;
     ILogListener listener;
     Type kickable, quarantine;
-    MemberInfo manager, managerReady, player, currentRoom, level, enemyName, animator, clip, clipName;
-    MethodInfo registered, interactables, rolling, enemies;
-    object enemyKind;
+    MemberInfo manager, managerReady, player, currentRoom, level, animator, clip;
+    MethodInfo registered, interactables, rolling, getRoomName;
     bool running;
 
     sealed class Row
@@ -74,34 +81,79 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
 
     void Add(string type, string payload)
     {
+        Add(type, payload, roomName);
+    }
+
+    void Add(string type, string payload, string eventRoom)
+    {
         lock (gate)
         {
             if (!running) return;
             if (rows.Count == Capacity) { if (dropped < int.MaxValue) dropped++; return; }
             rows.Enqueue(new Row { stamp = Stopwatch.GetTimestamp(), frame = frame, floor = floor,
-                room = roomName, type = type, payload = payload });
+                room = eventRoom, type = type, payload = payload });
         }
     }
 
-    void Flush()
+    public static void FlushNow()
     {
+        var p = active;
+        if (p != null) p.Flush(true);
+    }
+
+    void Flush(bool drain = false)
+    {
+        // Serialize consumers, but don't hold the producers' gate during file I/O.
+        lock (scratch)
+        {
+            int pending;
+            lock (gate) pending = rows.Count;
+            while (pending > 0 || writeFailed)
+            {
+                try { FlushBatch(); }
+                catch (Exception e)
+                {
+                    if (!writeFailed) writeFailure = e.GetType().Name;
+                    writeFailed = true;
+                    throw; // FlushNow must propagate I/O failure to the driver.
+                }
+                // The recovery warning must survive a failed write or Dispose.
+                writeFailed = false;
+                writeFailure = null;
+                if (!drain) break;
+                pending -= Batch;
+            }
+        }
+    }
+
+    void FlushBatch()
+    {
+        int count = 0, lost;
         lock (gate)
         {
             scratch.Clear();
-            if (dropped != 0)
-            {
+            if (writeFailed)
                 scratch.Add(new Row { stamp = Stopwatch.GetTimestamp(), frame = frame, floor = floor, room = roomName,
-                    type = "probe_hook_warn", payload = "{\"hook\":\"event_queue\",\"dropped\":" + Num(dropped) + "}" });
-                dropped = 0;
+                    type = "probe_hook_warn", payload = "{\"hook\":\"flush_error\",\"message\":" + Quote(writeFailure) + "}" });
+            lost = dropped;
+            if (lost != 0)
+                scratch.Add(new Row { stamp = Stopwatch.GetTimestamp(), frame = frame, floor = floor, room = roomName,
+                    type = "probe_hook_warn", payload = "{\"hook\":\"event_queue\",\"dropped\":" + Num(lost) + "}" });
+            // Only the flush consumer removes rows. Keep the batch pending until the writer closes.
+            foreach (Row row in rows)
+            {
+                scratch.Add(row);
+                if (++count == Batch) break;
             }
-            while (rows.Count != 0 && scratch.Count < Batch) scratch.Add(rows.Dequeue());
         }
         if (scratch.Count == 0) return;
         lock (string.Intern(key))
         {
             object stored = AppDomain.CurrentDomain.GetData(key + ":seq");
             long seq = stored is long ? (long)stored : 0;
-            using (var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+            // .NET 3.5 has no Flush(true). Use write-through for the recovery record.
+            using (var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite,
+                                               4096, writeFailed ? FileOptions.WriteThrough : FileOptions.None))
             using (var writer = new StreamWriter(stream, Utf8))
             {
                 foreach (Row row in scratch)
@@ -115,6 +167,11 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
                     AppDomain.CurrentDomain.SetData(key + ":seq", seq);
                 }
             }
+        }
+        lock (gate)
+        {
+            for (int i = 0; i < count; i++) rows.Dequeue();
+            dropped -= lost; // Preserve drops incurred while the file was open.
         }
         scratch.Clear();
     }
@@ -143,6 +200,8 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         catch (Exception) { return; }
         if (string.IsNullOrEmpty(role) || path == null) return;
         key = "etg.testlab.events:" + path.ToUpperInvariant();
+        if (Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "bullat")
+            bullatTargetKey = key + ":bullatTargetId";
         active = this;
         running = true;
         Add("probe_awake", "{}");
@@ -220,15 +279,14 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         kickable = AccessTools.TypeByName("KickableObject");
         manager = Member(gm, "Instance"); managerReady = Member(gm, "HasInstance"); player = Member(gm, "PrimaryPlayer");
         level = Member(gm, "CurrentFloor"); currentRoom = Member(pc, "CurrentRoom");
-        enemyName = Member(actor, "ActorName"); animator = Member(actor, "spriteAnimator");
-        clip = Member(anim, "CurrentClip"); clipName = Member(AccessTools.TypeByName("tk2dSpriteAnimationClip"), "name");
+        animator = Member(actor, "spriteAnimator");
+        clip = Member(anim, "CurrentClip");
         rolling = kickable == null ? null : AccessTools.Method(kickable, "IsRollAnimation", Type.EmptyTypes);
         registered = OneArg("Dungeonator.RoomHandler", "IsRegistered");
         if (rm != null)
         {
+            getRoomName = AccessTools.Method(rm, "GetRoomName", Type.EmptyTypes);
             interactables = AccessTools.Method(rm, "GetRoomInteractables", Type.EmptyTypes);
-            enemies = OneArg("Dungeonator.RoomHandler", "GetActiveEnemies");
-            if (enemies != null) enemyKind = Enum.Parse(enemies.GetParameters()[0].ParameterType, "All");
         }
         if (manager == null || managerReady == null || player == null || currentRoom == null || kickable == null || rolling == null
             || registered == null || interactables == null) throw new MissingMemberException("room / kickable sampling");
@@ -243,11 +301,12 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             var c = __0 as Component;
             if (c == null) return;
             bool was = (bool)p.registered.Invoke(__instance, new[] { __0 });
-            if (!p.recentKickables.Contains(c) && p.recentKickables.Count < 64)
-                p.recentKickables.Add(c);
-            int cid = c.GetInstanceID();
-            if (!p.kickablePos.ContainsKey(cid)) p.kickablePos[cid] = c.transform.position;
-            p.Add("deregister_call", "{\"isKickable\":true,\"wasRegistered\":" + Yes(was) + ",\"objectId\":" + Num(cid) + "}");
+            // A deregistration can precede the first periodic sample in a new room.
+            p.RefreshRoom();
+            bool here = ReferenceEquals(p.room, __instance);
+            if (here) p.RememberKickable(c);
+            p.Add("deregister_call", "{\"isKickable\":true,\"wasRegistered\":" + Yes(was)
+                + ",\"objectId\":" + Num(c.GetInstanceID()) + "}", here ? p.roomName : p.RoomLabel(__instance));
         }
         catch (Exception e) { p.Warn("deregister_call", e); }
     }
@@ -255,6 +314,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     public struct QuarantineState
     {
         internal bool tagged;
+        internal int objectId;
         internal Vector3 before;
     }
 
@@ -266,6 +326,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         try
         {
             if (__instance.GetComponent(p.quarantine) == null) return;
+            __state.objectId = __instance.GetInstanceID();
             __state.before = __instance.transform.position;
             __state.tagged = true;
         }
@@ -275,10 +336,13 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     public static void QuarantineAfter(Component __instance, bool __runOriginal, QuarantineState __state)
     {
         var p = active;
-        if (p == null || !__state.tagged || !__runOriginal) return;
-        bool moved = __instance != null && (__instance.transform.position - __state.before).sqrMagnitude > 0.01f;
-        p.Add("quarantine_event", "{\"quarantined\":true,\"executed\":true,\"teleported\":" + Yes(moved)
-            + ",\"action\":\"callback_executed\"}");
+        if (p == null || !__state.tagged) return;
+        bool moved = __instance != null
+            && (__instance.transform.position - __state.before).sqrMagnitude > 0.01f;
+        p.Add("quarantine_event", "{\"quarantined\":true,\"blocked\":" + Yes(!__runOriginal)
+            + ",\"executed\":" + Yes(__runOriginal) + ",\"teleported\":" + Yes(moved)
+            + ",\"action\":" + Quote(__runOriginal ? "callback_executed" : "callback_blocked")
+            + ",\"objectId\":" + Num(__state.objectId) + "}");
     }
 
     void InstallAudio()
@@ -301,12 +365,21 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     public static void AudioPost(string __0, uint __result)
     {
         var p = active;
-        if (p == null || __result == 0 || string.IsNullOrEmpty(__0)
-            || __0.IndexOf("loop", StringComparison.OrdinalIgnoreCase) < 0
-            || __0.StartsWith("stop", StringComparison.OrdinalIgnoreCase)) return;
+        if (p == null || string.IsNullOrEmpty(__0)) return;
+        bool loop = __0.IndexOf("loop", StringComparison.OrdinalIgnoreCase) >= 0;
+        if (__0.StartsWith("stop", StringComparison.OrdinalIgnoreCase))
+        {
+            // Wwise may return zero for a named stop; it is not the original playing ID.
+            if (loop || __0.IndexOf("drill", StringComparison.OrdinalIgnoreCase) >= 0)
+                p.Add("audio_event", "{\"op\":\"stop_name\",\"eventName\":" + Quote(__0)
+                    + ",\"playingId\":" + Num(__result) + "}");
+            return;
+        }
+        if (!loop || __result == 0) return;
         lock (p.gate)
         {
-            if (p.loops.Count >= 2048 || !p.loops.Add(__result)) return;
+            if (p.loops.Count >= 2048 || p.loops.ContainsKey(__result)) return;
+            p.loops.Add(__result, __0);
             p.Add("audio_event", "{\"op\":\"post\",\"eventName\":" + Quote(__0) + ",\"playingId\":" + Num(__result) + "}");
         }
     }
@@ -316,59 +389,170 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         var p = active;
         if (p == null) return;
         lock (p.gate)
-            if (p.loops.Remove(__0)) p.Add("audio_event", "{\"op\":\"stop_id\",\"playingId\":" + Num(__0) + "}");
+        {
+            string name;
+            if (!p.loops.TryGetValue(__0, out name)) return;
+            p.loops.Remove(__0);
+            p.Add("audio_event", "{\"op\":\"stop_id\",\"eventName\":" + Quote(name)
+                + ",\"playingId\":" + Num(__0) + "}");
+        }
     }
 
-    void Sample()
+    string RoomLabel(object target)
     {
-        if (!object.Equals(Read(managerReady, null), true)) return;
-        object gm = Read(manager, null);
+        if (target == null) return null;
+        if (getRoomName != null)
+        {
+            try
+            {
+                string name = getRoomName.Invoke(target, null) as string;
+                if (!string.IsNullOrEmpty(name)) return name;
+            }
+            catch (TargetInvocationException) { }
+        }
+        return target.ToString();
+    }
+
+    void RememberKickable(Component c)
+    {
+        if (recentKickables.Count >= RoomLimit || recentKickables.Contains(c)) return;
+        recentKickables.Add(c);
+        kickablePos[c.GetInstanceID()] = c.transform.position;
+    }
+
+    void RefreshRoom()
+    {
+        object gm = object.Equals(Read(managerReady, null), true) ? Read(manager, null) : null;
         object pc = gm == null ? null : Read(player, gm);
         object current = pc == null ? null : Read(currentRoom, pc);
         object value = gm == null ? null : Read(level, gm);
         int nextFloor = value is int ? (int)value : -1;
-        if (nextFloor != floor) { recentKickables.Clear(); kickablePos.Clear(); }
-        if (!ReferenceEquals(room, current)) room = current;
+        if (nextFloor == floor && ReferenceEquals(room, current)) return;
+        recentKickables.Clear();
+        kickablePos.Clear();
+        room = current;
         floor = nextFloor;
-        roomName = room == null ? null : room.ToString();
+        roomName = RoomLabel(current);
+    }
+
+    void Sample()
+    {
+        RefreshRoom();
         if (room == null) return;
         int total = 0, moving = 0, count = 0;
+        var rollingIds = new StringBuilder();
         var all = interactables == null ? null : interactables.Invoke(room, null) as IEnumerable;
         if (all != null)
             foreach (object o in all)
             {
                 if (++count > RoomLimit) break;
                 var c = o as Component;
-                if (c != null && kickable.IsInstanceOfType(c) && recentKickables.Count < 64 && !recentKickables.Contains(c))
-                {
-                    recentKickables.Add(c);
-                    int cid = c.GetInstanceID();
-                    if (!kickablePos.ContainsKey(cid)) kickablePos[cid] = c.transform.position;
-                }
+                if (c != null && kickable.IsInstanceOfType(c)) RememberKickable(c);
             }
         for (int i = recentKickables.Count - 1; i >= 0; i--)
         {
             Component c = recentKickables[i];
             if (c == null) { recentKickables.RemoveAt(i); continue; }
             total++;
-            if (IsKickableRolling(c)) moving++;
+            if (!IsKickableRolling(c)) continue;
+            if (moving != 0) rollingIds.Append(',');
+            rollingIds.Append(Num(c.GetInstanceID()));
+            moving++;
         }
-        if (all != null) Add("kickable_snapshot", "{\"count\":" + Num(total) + ",\"rollingCount\":" + Num(moving) + "}");
-        var actors = enemies == null ? null : enemies.Invoke(room, new[] { enemyKind }) as IEnumerable;
-        if (actors == null) return;
-        count = 0;
-        foreach (object o in actors)
+        if (all != null) Add("kickable_snapshot", "{\"count\":" + Num(total) + ",\"rollingCount\":" + Num(moving)
+            + ",\"rollingObjectIds\":[" + rollingIds + "]}");
+        SampleBullats((Dungeonator.RoomHandler)room);
+    }
+
+    void SampleBullats(Dungeonator.RoomHandler current)
+    {
+        // The driver selects the network pair. Only the local instance ID crosses
+        // this boundary; animation evidence always comes from live components.
+        int? target = null;
+        if (bullatTargetKey != null)
         {
-            if (++count > 48) break;
-            var c = o as Component;
-            if (c == null) continue;
-            string label = Read(enemyName, c) as string ?? c.name;
-            if (label.IndexOf("bullat", StringComparison.OrdinalIgnoreCase) < 0) continue;
-            object a = Read(animator, c);
-            object cur = a == null ? null : Read(clip, a);
-            Add("animator_sample", "{\"actor\":" + Quote(label) + ",\"clip\":" + Quote(cur == null ? null : Read(clipName, cur) as string)
-                + ",\"objectId\":" + Num(c.GetInstanceID()) + "}");
+            object id = AppDomain.CurrentDomain.GetData(bullatTargetKey);
+            if (!(id is int)) return;
+            target = (int)id;
         }
+        sampledActors.Clear();
+        var actors = current.GetActiveEnemies(Dungeonator.RoomHandler.ActiveEnemyType.All);
+        if (actors != null)
+            foreach (AIActor actor in actors)
+                if (SampleBullat(actor, target) && target.HasValue) return;
+
+        if (!target.HasValue) return;
+        // Replicas may be absent from the native room's active-enemy list.
+        var globalActors = StaticReferenceManager.AllEnemies;
+        if (globalActors != null)
+            foreach (AIActor actor in globalActors)
+                if (SampleBullat(actor, target)) return;
+
+        if (SampleBullat(cachedBullat, target) || Time.unscaledTime < nextBullatSearch) return;
+        nextBullatSearch = Time.unscaledTime + 1f;
+        foreach (UnityEngine.Object obj in UnityEngine.Object.FindObjectsOfType(typeof(AIActor)))
+        {
+            var actor = obj as AIActor;
+            if (!SampleBullat(actor, target)) continue;
+            cachedBullat = actor;
+            break;
+        }
+    }
+
+    bool SampleBullat(AIActor actor, int? target)
+    {
+        if (actor == null) return false;
+        int id = actor.GetInstanceID();
+        if ((target.HasValue && id != target.Value) || !sampledActors.Add(id)) return false;
+        if (!actor.gameObject.activeInHierarchy || actor.healthHaver == null || actor.healthHaver.IsDead) return false;
+        string label = actor.ActorName ?? actor.name;
+        if (string.IsNullOrEmpty(label) || label.IndexOf("bullat", StringComparison.OrdinalIgnoreCase) < 0)
+        {
+            if (actor.EnemyGuid != BullatGuid) return false;
+            label = "Bullat";
+        }
+
+        var gm = GameManager.Instance;
+        Vector2 pos = actor.transform.position;
+        // A known position wins over stale placement metadata. Distance is not
+        // evidence of room membership when either source identifies a room.
+        var actual = gm.Dungeon == null ? null : gm.Dungeon.GetRoomFromPosition(pos.ToIntVector2());
+        if (actual == null) actual = actor.ParentRoom;
+        if (actual != null)
+        {
+            if (!ReferenceEquals(actual, room)) return false;
+        }
+        else if (gm.PrimaryPlayer == null || (pos - gm.PrimaryPlayer.CenterPosition).sqrMagnitude > 30f * 30f)
+            return false;
+
+        var a = actor.spriteAnimator;
+        var cur = a == null ? null : a.CurrentClip;
+        if (cur == null || cur.frames == null || cur.frames.Length == 0) return false;
+        int expected = a.CurrentFrame;
+        int displayed = DisplayedFrame(actor.sprite, cur.frames, expected);
+        Add("animator_sample", "{\"actor\":" + Quote(label)
+            + ",\"clip\":" + Quote(displayed < 0 ? "sprite_mismatch" : cur.name)
+            + ",\"expectedClip\":" + Quote(cur.name) + ",\"objectId\":" + Num(id)
+            + ",\"displayFrame\":" + Num(displayed) + ",\"expectedDisplayFrame\":" + Num(expected) + "}");
+        return true;
+    }
+
+    static int DisplayedFrame(tk2dBaseSprite sprite, tk2dSpriteAnimationFrame[] frames, int expected)
+    {
+        if (sprite == null) return -1;
+        int id = sprite.spriteId;
+        var collection = sprite.Collection;
+        if (collection == null) return -1;
+        int first = -1;
+        for (int i = 0; i < frames.Length; i++)
+        {
+            var f = frames[i];
+            if (f == null || f.spriteId != id || f.spriteCollection != collection) continue;
+            // Repeated artwork is ambiguous: prefer the expected index only if it matched.
+            if (i == expected) return i;
+            if (first < 0) first = i;
+        }
+        return first;
     }
 
     bool IsKickableRolling(Component c)
@@ -412,7 +596,16 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         if (harmony != null) harmony.UnpatchSelf();
         active = null;
         lock (gate) running = false;
-        try { while (rows.Count != 0 || dropped != 0) Flush(); }
-        catch (Exception e) { Logger.LogWarning("ETG probe write failed: " + e.Message); }
+        try { Flush(true); }
+        catch (Exception)
+        {
+            // One final recovery attempt, including failures first seen during teardown.
+            try { Flush(true); }
+            catch (Exception e)
+            {
+                Logger.LogError("driver_error: probe flush_error: " + e.GetType().Name);
+                throw;
+            }
+        }
     }
 }
