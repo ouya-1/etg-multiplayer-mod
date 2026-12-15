@@ -29,7 +29,7 @@ CheckPath $relay
 CheckPath $packet
 $protocol = ReadText "$src/EtgMultiplayerProtocol.cs"
 if ($protocol -notmatch 'public const byte Revision\s*=\s*255;' -or
-    $protocol -notmatch 'public const int CompatibilityRevision\s*=\s*406;') { throw 'Expected wire 255 / compatibility 406' }
+    $protocol -notmatch 'public const int CompatibilityRevision\s*=\s*408;') { throw 'Expected wire 255 / compatibility 408' }
 $constants = [regex]::Matches($protocol, '(?m)^ +public const (?:int|byte|uint) (?:Revision|Magic|EnvelopeSize) = [^;]+;').Value -join [Environment]::NewLine
 $m = ReadText "$src/EtgMultiplayerPlayerMeshes.cs"
 $s = ReadText "$src/EtgMultiplayerShadowPlayer.cs"
@@ -66,7 +66,10 @@ $paths = @(
     '}'
     Slice $m 'private void ClearPlayerMeshState()' ([char]10 + '    }' + [char]10 + '}')
     Slice $s 'private static readonly HashSet<BeamController> shadowBeams' 'private static bool IsDeadShadowProjectile'
-    Slice $s 'private sealed class ShadowPeerRig' 'internal static bool IsShadowPlayer'
+    # Keep the rig and real beam state, but not the Peer input queue or ObservePrimary.
+    Slice $s 'private sealed class ShadowPeerRig' 'private struct PendingPrimary'
+    'private sealed class PrimaryInbox {}' # Type only for ShadowPeerRig.primarySource.
+    Slice $s 'private readonly Dictionary<int, ShadowPeerRig> shadowPeers' 'internal static bool IsShadowPlayer'
     Slice $s 'private static void ForceDestroyShadowBeamRecursive' 'private static bool HasLiveActiveBeam'
     Slice $guns 'private const ushort NoRemoteGun' '// 12 bytes:'
     Slice $shots 'private static ulong PlayerShotKey' 'private NetworkProjectile DescribeGunShot'

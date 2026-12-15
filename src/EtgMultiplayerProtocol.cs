@@ -725,7 +725,9 @@ namespace EtgMultiplayer
         // v0.404.0: #2367 lobby difficulty snapshot and revision-bound ready requests.
         // v0.405.0: A0/A1 also carry 104-byte 'K' frames; FF is a floor-scoped host BBC1 snapshot.
         // v0.406.0: #2400 PlayerMesh flags bit 0x10 marks primary beam mesh; #2401 0xB9 bleed request carries exact amount & source gun id.
-        public const int CompatibilityRevision = 406;
+        // v0.407.0: #820 companion kind 5 (Shadow Clone); wire byte remains 255.
+        // v0.408.0: #820 flags bit 0x40 in 0x77 identifies derived clone projectiles, not gun discharge.
+        public const int CompatibilityRevision = 408;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

@@ -64,6 +64,7 @@ namespace EtgMultiplayer
 
         internal static int DecodeShotSourceId(int raw)
         {
+            if (raw == CloneShotSource820) return -1; // no real gun discharge; resolve art from the projectile
             return raw <= -2 ? -2 - raw : raw;
         }
 

@@ -25,7 +25,7 @@ $mastery = Read-Source 'src/EtgMultiplayerMasteryHiddenFloor.cs'
 $environment = Read-Source 'src/EtgMultiplayerEnvironment.cs'
 $ledger = Plain (Join-Path $root 'src/EtgMultiplayerTransactionLedger.cs')
 $protocol = Read-Source 'src/EtgMultiplayerProtocol.cs'
-if ($protocol -notmatch 'CompatibilityRevision\s*=\s*406;') { throw 'Expected working compatibility 406' }
+if ($protocol -notmatch 'CompatibilityRevision\s*=\s*408;') { throw 'Expected working compatibility 408' }
 $batch = [regex]::Match($mastery, '(?m)^        private const float ClientBleedBatchSeconds[\s\S]*?^        private readonly Queue<long> clientBleedSentinels[^\r\n]*')
 $statusFields = [regex]::Matches($mastery, '(?m)^        private (?:const byte Client(?:Bleed|Cheese)StatusTrapAction|const string ClientBleedRuntimeIdentifier|static GameActor(?:Bleed|Cheese)Effect cachedStandard(?:BleedTemplate|CheeseEffect))\b[^;\r\n]*;')
 if ($statusFields.Count -ne 5) { throw 'Missing product status fields' }

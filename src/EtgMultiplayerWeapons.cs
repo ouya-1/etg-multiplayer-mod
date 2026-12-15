@@ -2049,7 +2049,7 @@ namespace EtgMultiplayer
         // same lease, shell, wire-to-local gun and segment checks.
         private bool LatchRemoteGunShot(PlayerShot shot, RemoteGunOperation probe = null)
         {
-            if (shot == null || shot.frame == null || shot.shell) return false;
+            if (shot == null || shot.frame == null || shot.shell || shot.derivedVisual) return false;
             PlayerShotOwnerLease lease = shot.ownerLease;
             int slot = shot.frame.owner;
             // Filter unrelated and old live frames before resolving the owner
