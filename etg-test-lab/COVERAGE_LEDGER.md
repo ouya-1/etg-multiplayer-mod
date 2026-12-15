@@ -43,9 +43,12 @@
   - **升级探针与夹具后复测（#2409，接入二段按键、`SendEnvironmentAck`、`SendBlankAck` 与 `-TargetMode enemy` 靶敌夹具）**：
     - 批次 1（20 项世界/投掷/瞄准/空响弹主动，run `20261215_194436_262`）：**14 GREEN / 6 YELLOW / 0 RED**（164.48s）
     - 批次 2（4 项带靶敌主动 `-TargetMode enemy`，run `20261215_194722_463`）：**4 GREEN / 0 YELLOW / 0 RED**（128.03s，`#448 Boomerang`、`#320 Ticket`、`#206 Charm Horn`、`#439 Bracket Key`）
-    - 批次 3（1 项带尸体主动 `-TargetMode corpse`，run `20261215_194932_470`）：`0 GREEN / 1 YELLOW / 0 RED`（`#403 Melted Rock`，尸体落地动画需延长等待）
-  - **累计已验证 GREEN（24 项）**：首轮 7 项（`#447`、`#201`、`#644`、`#65`、`#237`、`#411`、`#662`）+ 本轮新增 17 项（`#242 Napalm Strike`、`#252 Air Strike`、`#443 Big Boy`、`#66 Proximity Mine`、`#71 Decoy`、`#108 Bomb`、`#109 Ice Bomb`、`#206 Charm Horn`、`#234 iBomb Companion App`、`#308 Cluster Mine`、`#366 Molotov`、`#438 Explosive Decoy`、`#460 Chaff Grenade`、`#499 Elder Blank`、`#448 Boomerang`、`#320 Ticket`、`#439 Bracket Key`）。
-  - **剩余待复核项**：6 项需进一步查清同步通道/二段引爆（`#136 C4`、`#155 Singularity`、`#205 Poison Vial`、`#432 Jar of Bees`、`#820 Shadow Clone`、`#403 Melted Rock`）、3 项特殊条件 `can_use_false`（`#643 Daruma`、`#663 Resourceful Sack`、`#558 Bottle`），其余为纯本地数值/自回血/隐身/飞行 Buff 类。
+    - 批次 3（5 项终检 + 黑洞隔离复跑，runs `20261215_195552_588`、`20261215_195958_276`）：新增 **3 GREEN**（`#136 C4` 二段引爆 `envAck=1`、`#155 Singularity` `bhUplink=40`、`#205 Poison Vial` `envAck=1`），并在 `DriverPlugin.cs` 增加每项后 `BlackHoleDoer` 清理防止跨项串扰。
+  - **最终累计已验证 GREEN（27 项，#2409 已收口关闭）**：首轮 7 项（`#447`、`#201`、`#644`、`#65`、`#237`、`#411`、`#662`）+ 复测新增 20 项（`#242`、`#252`、`#443`、`#66`、`#71`、`#108`、`#109`、`#136`、`#155`、`#205`、`#206`、`#234`、`#308`、`#366`、`#438`、`#460`、`#499`、`#448`、`#320`、`#439`）。
+  - **最终盘点结论**：
+    - **真实剩余同步缺口（仅 2 项）**：`#432 Jar of Bees`（客机瓶碎生成本地蜜蜂未上行）与 `#820 Shadow Clone`（`IsKageBunshinItem` 在 `EtgMultiplayerActiveEffects.cs:1808` 显式排除，影分身仅在本地存在）。
+    - **已有钩子但需特殊实战条件（4 项）**：`#403 Melted Rock`（已接入 `ActiveProfileCorpseBlast`，待常规击杀落尸夹具）、`#643 Daruma`（闪避近弹）、`#663 Resourceful Sack`（吞弹充能）、`#558 Bottle`（房内拾取物）。
+    - **纯本地/其他状态包承载（20 项）**：自回血/护甲/数值 Buff/隐身/飞行等，以及 `#224 Blank`（进入 `player.Blanks`）。
 
 ### 5. 常规敌人（`enemies`：目录 189 / 151 项可执行 / 38 项排除）
 - **状态**：已完成全量 151 项 5 分片实测（Host `AIActor.Spawn` → `enemyStates` 绑定 → Client 副本可见性抽样 → `EraseFromExistence(true)` 清理与零残留校验）。
@@ -90,7 +93,7 @@
 | [#2407](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2407) | `closed` | 同伴与环绕物（22/22）全量扫测及 `PlayerOrbitalFollower` 同步修复 | 修复 `#232 Space Friend` / `#249 Owl`，复测 22/22 GREEN |
 | [#2408](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2408) | `closed` | 主动道具（54）、常规敌人（151）与通用 Boss 试点（6/6）双开扫测 | 主动 7G/46Y/1R；常规敌人 148G/3Y/0R；通用 Boss 试点 6/6 GREEN |
 | [#2412](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2412) | `closed` | 全量被动道具（`PassivesAll` 194/194 全绿）双开扫测与 Pilot 初始被动隔离 | 194/194 GREEN（0 YELLOW / 0 RED），补齐自毁地图与 Pilot 初始被动隔离 |
-| [#2409](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2409) | `open` | `[P1]` 主动道具 41 项 `client_local_only` 同步盘点与 5 项目标型道具带靶敌夹具 | 区分纯本地 Buff 与待接入世界效果；补带靶敌夹具 |
+| [#2409](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2409) | `closed` | `[P1]` 主动道具 41 项 `client_local_only` 同步盘点与 5 项目标型道具带靶敌夹具 | 已收口：累计 **27 GREEN**，真实剩余缺口仅 `#432 Jar of Bees` / `#820 Shadow Clone` |
 | [#2410](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2410) | `open` | `[P2]` 剩余 32 项特殊/多阶段 Boss 与 38 项特殊排除敌人专属夹具 | DraGun / Wallmonger / Rat / Lich 与 Mimic / 炮塔类专属夹具 |
 | [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | `open` | `[P3]` 其他目录实体（拾取物/NPC/机关）覆盖与遗留协同边界项收口 | `other_pickups`/`other_actors`/`npcs_and_encounters` 与协同 3R/7Y 收口 |
 
@@ -100,7 +103,6 @@
 
 | 优先级 | 关联 Issue | 类别 / 项目 | 规模 | 当前状态 | 建议推进方式 |
 |---|---|---|---:|---|---|
-| P1 | [#2409](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2409) | **主动道具 `client_local_only` 深化** | 41 项 YELLOW + 5 项 `can_use_false` | 已完成基线盘点 | 区分纯本地数值 Buff 与应跨端同步的世界效果/投掷物/召唤物；为目标依赖项建带靶敌夹具 |
 | P2 | [#2410](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2410) | **剩余特殊 Boss 与排除敌人** | 32 项 Boss + 38 项敌人 | 通用 6 Boss + 151 常规敌人已完成 | 为多阶段/脚本化 Boss（DraGun / Wallmonger / Rat / Lich）与 Mimic/炮塔建专属房间夹具 |
 | P3 | [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | **其他目录项与遗留协同边界项** | 110 项其他实体 + 协同 3 RED / 7 YELLOW | 已有目录与复现记录 | 按联机风险优先覆盖可交互拾取物/NPC/机关，并逐项收口协同边界项 |
 

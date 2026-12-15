@@ -378,7 +378,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     bool synObserving;
     bool itemObserving;
     int itemCaseId = -1, itemShot77, itemMesh79, itemShadowProj, itemShadowBeam;
-    int itemEnvAckApplied, itemEnvAckOther, itemBlankAckAccepted;
+    int itemEnvAckApplied, itemEnvAckOther, itemBlankAckAccepted, itemBlackHoleUplink, itemHostShotsReceived;
     string itemCaseKind = "", itemCaseKey = "";
     static readonly string[] ItemCounterNames = new string[] {
         "activeItemUseSent", "activeItemUseAccepted", "activeItemUseRejected", "activeItemUseExecuted",
@@ -387,7 +387,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         "activeItemRadialControlAccepted", "activeItemShieldAccepted", "activeItemHealAccepted", "activeItemHealApplied",
         "companionStatesSent", "companionStateReceived", "companionSpawned", "companionDestroyed",
         "companionHoverProxyCreated", "companionPrefabUnresolved", "companionStateRejected",
-        "environmentRequestCounter"
+        "environmentRequestCounter", "goopRequestsReceived"
     };
     FieldInfo[] itemCounterFields;
     long[] itemCounterBase;
@@ -481,7 +481,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             itemCaseKind = ParseJsonString(json, "\"kind\":");
             itemCaseKey = ParseJsonString(json, "\"caseId\":");
             itemShot77 = itemMesh79 = itemShadowProj = itemShadowBeam = 0;
-            itemEnvAckApplied = itemEnvAckOther = itemBlankAckAccepted = 0;
+            itemEnvAckApplied = itemEnvAckOther = itemBlankAckAccepted = itemBlackHoleUplink = itemHostShotsReceived = 0;
             syncSeen.Clear();
             if (itemCounterFields != null && itemCounterBase != null)
             {
@@ -503,7 +503,9 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
               .Append(",\"shadowBeam\":").Append(Num(itemShadowBeam))
               .Append(",\"envAckApplied\":").Append(Num(itemEnvAckApplied))
               .Append(",\"envAckOther\":").Append(Num(itemEnvAckOther))
-              .Append(",\"blankAckAccepted\":").Append(Num(itemBlankAckAccepted));
+              .Append(",\"blankAckAccepted\":").Append(Num(itemBlankAckAccepted))
+              .Append(",\"blackHoleUplink\":").Append(Num(itemBlackHoleUplink))
+              .Append(",\"hostShotsReceived\":").Append(Num(itemHostShotsReceived));
             if (itemCounterFields != null && itemCounterBase != null)
             {
                 for (int i = 0; i < ItemCounterNames.Length; i++)
@@ -531,6 +533,11 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         if (envAck != null) Patch(envAck, null, "HostEnvAckPost");
         MethodInfo blankAck = AccessTools.Method(t, "SendBlankAck");
         if (blankAck != null) Patch(blankAck, null, "HostBlankAckPost");
+        MethodInfo bhUplink = AccessTools.Method(t, "HandleBlackHoleUplink");
+        if (bhUplink != null) Patch(bhUplink, null, "HostBlackHolePost");
+        MethodInfo hostShots = t.GetMethods(BindingFlags.NonPublic | BindingFlags.Instance)
+            .FirstOrDefault(m => m.Name == "HandlePlayerShots" && m.GetParameters().Length == 2);
+        if (hostShots != null) Patch(hostShots, null, "HostShotPost");
         Type drv = AccessTools.TypeByName("EtgLabDriver");
         MethodInfo emitEv = drv == null ? null : AccessTools.Method(drv, "EmitEvent", new[] { typeof(string), typeof(string) });
         if (emitEv == null) throw new MissingMethodException("EtgLabDriver.EmitEvent");
@@ -549,6 +556,18 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     {
         if (active == null || !active.itemObserving) return;
         if (status == 1 || status == 2) active.itemBlankAckAccepted++;
+    }
+
+    public static void HostBlackHolePost()
+    {
+        if (active == null || !active.itemObserving) return;
+        active.itemBlackHoleUplink++;
+    }
+
+    public static void HostShotPost(bool __result)
+    {
+        if (active == null || !active.itemObserving) return;
+        if (__result) active.itemHostShotsReceived++;
     }
 
     void InstallClientSync()

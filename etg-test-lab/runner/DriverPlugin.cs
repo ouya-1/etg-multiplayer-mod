@@ -1721,7 +1721,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                     catch { }
                     if (targetDummy != null)
                     {
-                        double tWait = SynNow + 0.45;
+                        double tWait = SynNow + (targetMode == "corpse" ? 1.50 : 0.45);
                         while (SynNow < tWait) yield return null;
                     }
                 }
@@ -1813,7 +1813,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                                 float hpBefore = p.healthHaver != null ? p.healthHaver.GetCurrentHealth() : 0f;
                                 UseItemMethod.Invoke(p, null);
                                 used = true;
-                                if ((addedAct is TargetedAttackPlayerItem || addedAct is DirectionalAttackActiveItem)
+                                if ((addedAct is TargetedAttackPlayerItem || addedAct is DirectionalAttackActiveItem || addedAct is RemoteMineItem)
                                     && addedAct != null && addedAct.IsCurrentlyActive)
                                 {
                                     double aimWait = SynNow + 0.20;
@@ -1841,6 +1841,16 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                         double holdDue = SynNow + 0.45;
                         while (SynNow < holdDue) yield return null;
                         while (!SweepSignal("item-observed-" + f, key)) yield return null;
+                        try
+                        {
+                            BlackHoleDoer[] bhs = UnityEngine.Object.FindObjectsOfType<BlackHoleDoer>();
+                            if (bhs != null)
+                            {
+                                for (int bi = 0; bi < bhs.Length; bi++)
+                                    if (bhs[bi] != null) UnityEngine.Object.Destroy(bhs[bi].gameObject);
+                            }
+                        }
+                        catch { }
                     }
                     else
                     {

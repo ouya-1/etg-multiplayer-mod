@@ -129,6 +129,9 @@ def main():
             env_sent = int(cs.get("environmentRequestCounter", 0))
             env_ack = int(hs.get("envAckApplied", 0))
             blank_ack = int(hs.get("blankAckAccepted", 0))
+            goop_req = int(hs.get("goopRequestsReceived", 0))
+            bh_uplink = int(hs.get("blackHoleUplink", 0))
+            host_shots = int(hs.get("hostShotsReceived", 0))
 
             if not acquired or not cleaned:
                 verdict = "RED"
@@ -163,6 +166,15 @@ def main():
                     elif blank_ack > 0:
                         verdict = "GREEN"
                         reason = f"client_blank_synced(blankAck={blank_ack})"
+                    elif goop_req > 0:
+                        verdict = "GREEN"
+                        reason = f"client_goop_synced(goopReq={goop_req})"
+                    elif bh_uplink > 0:
+                        verdict = "GREEN"
+                        reason = f"client_blackhole_synced(bhUplink={bh_uplink})"
+                    elif host_shots > 0:
+                        verdict = "GREEN"
+                        reason = f"client_shot_synced(hostShots={host_shots})"
                     elif used and host_eff:
                         verdict = "YELLOW"
                         reason = f"client_local_only(sent={use_sent},acc={use_acc},exec={use_exec})"
