@@ -961,6 +961,10 @@ public sealed class EtgLabDriver : BaseUnityPlugin
     Gun[] sweepOriginal;
     Gun sweepGun;
     bool sweepAttacked, sweepFired, sweepCleaned;
+    int sweepEffective;
+    static readonly MethodInfo EffectiveMethod =
+        typeof(EtgMultiplayerPlugin).GetMethod("EffectiveGunPickupId",
+            Instance, null, new Type[] { typeof(Gun) }, null);
 
     void EmitEvent(string type, string payloadJson)
     {
@@ -1074,7 +1078,37 @@ public sealed class EtgLabDriver : BaseUnityPlugin
     void SweepProjectile(Projectile projectile)
     {
         // Actual native projectile callback, not AttackResult.Success alone.
-        if (projectile != null && sweepGun != null) sweepFired = true;
+        if (projectile == null || sweepGun == null) return;
+        sweepFired = true;
+        if (sweepEffective == -2) return;
+        try
+        {
+            PlayerController owner = sweepGun.CurrentOwner as PlayerController;
+            EtgMultiplayerPlugin mod = EtgMultiplayerPlugin.Instance;
+            if (owner == null || !OwnsSweepGun(owner)
+                || !ReferenceEquals(owner.CurrentGun, sweepGun)
+                || mod == null || EffectiveMethod == null
+                || EffectiveMethod.ReturnType != typeof(int))
+                throw new InvalidOperationException();
+
+            int id = (int)EffectiveMethod.Invoke(mod, new object[] { sweepGun });
+            if (id < 0 || id >= 65535)
+                throw new InvalidOperationException("eff_range:" + id);
+            if (id != sweepGun.PickupObjectId || (sweepEffective >= 0 && sweepEffective != id))
+            {
+                ArmoredGunModifier a = sweepGun.GetComponent<ArmoredGunModifier>();
+                if (sweepGun.PickupObjectId != 545 || id != 544
+                    || (sweepEffective >= 0 && sweepEffective != 545 && sweepEffective != 544)
+                    || a == null || a.ArmoredId != 545 || a.UnarmoredId != 544)
+                    throw new InvalidOperationException("eff_mismatch:" + sweepGun.PickupObjectId + ":" + sweepEffective + "->" + id);
+            }
+            sweepEffective = id;
+        }
+        catch (Exception ex)
+        {
+            sweepEffective = -2;
+            sweepNote = (sweepNote ?? "") + "; effErr=" + ex.GetBaseException().Message;
+        }
     }
 
     bool OwnsSweepGun(PlayerController player)
@@ -1112,6 +1146,8 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             + ",\"status\":" + Quote(client || String.IsNullOrEmpty(sweepError) ? "ok" : "error")
             + ",\"fired\":" + (!client && sweepFired ? "true" : "false")
             + ",\"cleaned\":" + (client || sweepCleaned ? "true" : "false")
+            + (client || sweepEffective == -1 ? "" : ",\"effectivePickupObjectId\":"
+                + (sweepEffective < 0 ? "null" : sweepEffective.ToString(Invariant)))
             + ",\"elapsedMs\":" + elapsed.ToString(Invariant)
             + ",\"detail\":" + Quote(detail) + "}");
     }
@@ -1158,6 +1194,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             sweepError = null;
             sweepNote = "";
             sweepFired = sweepAttacked = sweepCleaned = false;
+            sweepEffective = -1;
             if (!client) WriteSweepCheckpoint(false);
 
             Gun prefab = null;

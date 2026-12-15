@@ -393,7 +393,8 @@ def analyze(root, state):
                                 sync_faults.append(seq)
                             elif tag == "client_sync_witness":
                                 gun, stamp = p.get("pickupObjectId"), e.get("tMonoMs")
-                                if (p.get("version") == 1 and integer(gun) and gun in batch
+                                if (p.get("version") == 1 and integer(gun)
+                                        and (gun in batch or (current == 545 and gun == 544 and p.get("route") == "shadow_projectile"))
                                         and p.get("caseId") == "gun_" + str(gun)
                                         and type(p.get("remoteSlot")) is int and p["remoteSlot"] == 0
                                         and p.get("route") in routes
@@ -524,14 +525,27 @@ def analyze(root, state):
                     hi, finish = end_ms[i]
                     if (cap.get("version") == 1 and cap_seq < lo < hi and start <= finish
                             and all(cap.get(k) is True for k in ("shadow", "shot77", "mesh79"))):
+                        h = paired["host"][i][2]
+                        eff = h.get("effectivePickupObjectId", i)
+                        alias = (i == 545 and integer(eff) and eff == 544)
+                        valid = (integer(eff) and (eff == i or alias)
+                                 and h.get("status") == "ok"
+                                 and h.get("fired") is True and h.get("cleaned") is True)
                         hit = next(((s, tm, w) for s, tm, w in sync_hits
-                                    if w["pickupObjectId"] == i and max(prev[0], cap_seq) < s < hi
+                                    if valid and w["pickupObjectId"] == eff
+                                    and max(prev[0], cap_seq) < s < hi
                                     and max(prev[1], start - 150.0) <= tm <= finish
-                                    and ((s < lo and tm <= start) or (s > lo and tm >= start))), None)
+                                    and ((s < lo and tm <= start) or (s > lo and tm >= start))
+                                    and (not alias or (
+                                        w["route"] == "shadow_projectile"
+                                        and s > lo and tm >= start
+                                        and 544 not in batch[:j]))), None)
                         item["clientSynced"] = hit is not None
                         if hit:
                             s, tm, w = hit
-                            item["clientSyncEvidence"] = dict(w, shard=shard, seq=s, tMonoMs=tm)
+                            item["clientSyncEvidence"] = dict(
+                                w, shard=shard, seq=s, tMonoMs=tm,
+                                requestedId=i, effectiveId=eff)
                             reason = None
                         else:
                             reason = "no attributable client presentation witness in case window"

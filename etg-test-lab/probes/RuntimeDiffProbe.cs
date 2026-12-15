@@ -492,7 +492,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
 
     void SyncEmit(int gun, string route, long entity, int visual)
     {
-        if (!syncReady || !syncIds.Contains(gun) || entity == 0 || visual == 0) return;
+        if (!syncReady || (!syncIds.Contains(gun) && !(diagCaseId == 545 && gun == 544 && route == "shadow_projectile")) || entity == 0 || visual == 0) return;
         int n;
         syncCounts.TryGetValue(gun, out n);
         if (n >= 16) { if (diagCaseId == gun) diagCapped++; return; }
@@ -519,7 +519,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
                 if (__2.PickupObjectId != p.diagCaseId) p.diagDriveWrongGun++;
                 else if ((__8 & 0x81) != 0) p.diagDriveFireBits++;
             }
-            if (!p.syncIds.Contains(__2.PickupObjectId) || __2.CurrentOwner == null
+            if ((!p.syncIds.Contains(__2.PickupObjectId) && !(p.diagCaseId == 545 && __2.PickupObjectId == 544)) || __2.CurrentOwner == null
                 || !(bool)p.syncShadow.Invoke(null, new object[] { __2.CurrentOwner })) return;
             __state.id = __2.PickupObjectId;
             __state.previous = Read(p.syncLast, __2) as Projectile;
