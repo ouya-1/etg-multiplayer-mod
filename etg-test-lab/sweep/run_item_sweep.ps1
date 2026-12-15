@@ -4,6 +4,8 @@ param(
     [string]$Specs = '',
     [ValidateSet('Pilot','Actives','PassivesCompanions','PassivesAll')]
     [string]$Suite = 'Pilot',
+    [ValidateSet('Host','Client')]
+    [string]$ActorRole = 'Host',
     [ValidateRange(0,99)][int]$ShardIndex = 0,
     [ValidateRange(1,100)][int]$ShardCount = 1,
     [string]$OutDir = '',
@@ -68,7 +70,7 @@ $specsArray = @(foreach ($s in $Specs.Split(',')) {
 $Specs = $specsArray -join ','
 
 if (!$OutDir) {
-    $OutDir = Join-Path $runs ((Get-Date -Format yyyyMMdd_HHmmss_fff) + "_item_sweep_${Suite}_s${ShardIndex}of${ShardCount}")
+    $OutDir = Join-Path $runs ((Get-Date -Format yyyyMMdd_HHmmss_fff) + "_item_sweep_${Suite}_${ActorRole}_s${ShardIndex}of${ShardCount}")
 }
 $OutDir = [IO.Path]::GetFullPath($OutDir, $PWD.ProviderPath).TrimEnd('\')
 if ([IO.Path]::GetDirectoryName($OutDir) -ine $runs -or
@@ -76,15 +78,19 @@ if ([IO.Path]::GetDirectoryName($OutDir) -ine $runs -or
     (Test-Path -LiteralPath $OutDir)) { throw 'Use a fresh direct child of lab\runs.' }
 
 $prevSpec = $env:ETG_LAB_ITEM_SPEC
+$prevActor = $env:ETG_LAB_ITEM_ACTOR
 $env:ETG_LAB_ITEM_SPEC = $Specs
+$env:ETG_LAB_ITEM_ACTOR = $ActorRole.ToLowerInvariant()
 try {
     & $launcher -Scenario item_sweep -Mode headless -TimeoutSec $TimeoutSec -OutDir $OutDir -SkipCompare
     $launchExit = $LASTEXITCODE
 } finally {
     if ($null -eq $prevSpec) { Remove-Item Env:ETG_LAB_ITEM_SPEC -ErrorAction SilentlyContinue }
     else { $env:ETG_LAB_ITEM_SPEC = $prevSpec }
+    if ($null -eq $prevActor) { Remove-Item Env:ETG_LAB_ITEM_ACTOR -ErrorAction SilentlyContinue }
+    else { $env:ETG_LAB_ITEM_ACTOR = $prevActor }
 }
 
 Write-Host "Launcher exit=$launchExit OutDir=$OutDir"
-python $analyzer --run-dir $OutDir --catalog $catalog --specs $Specs --suite $Suite --shard-index $ShardIndex --shard-count $ShardCount
+python $analyzer --run-dir $OutDir --catalog $catalog --specs $Specs --suite $Suite --actor-role $ActorRole.ToLowerInvariant() --shard-index $ShardIndex --shard-count $ShardCount
 exit $LASTEXITCODE

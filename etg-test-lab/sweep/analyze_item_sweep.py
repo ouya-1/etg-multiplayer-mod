@@ -29,6 +29,7 @@ def main():
     ap.add_argument("--catalog", required=True)
     ap.add_argument("--specs", required=True)
     ap.add_argument("--suite", default="Pilot")
+    ap.add_argument("--actor-role", default="host", choices=["host", "client"])
     ap.add_argument("--shard-index", type=int, default=0)
     ap.add_argument("--shard-count", type=int, default=1)
     args = ap.parse_args()
@@ -46,6 +47,8 @@ def main():
     client_events = load_ndjson(os.path.join(args.run_dir, "client.events.ndjson"))
 
     host_end = {}
+    client_end = {}
+    host_sync = {}
     client_sync = {}
     host_errors = []
     client_errors = []
@@ -55,16 +58,22 @@ def main():
         p = ev.get("payload") or {}
         if t == "case_end" and p.get("caseId"):
             host_end[p["caseId"]] = p
+        elif t == "item_sync_end" and p.get("caseId"):
+            host_sync[p["caseId"]] = p
         elif t in ("exception", "driver_error", "error"):
             host_errors.append(ev)
 
     for ev in client_events:
         t = ev.get("type")
         p = ev.get("payload") or {}
-        if t == "item_sync_end" and p.get("caseId"):
+        if t == "case_end" and p.get("caseId"):
+            client_end[p["caseId"]] = p
+        elif t == "item_sync_end" and p.get("caseId"):
             client_sync[p["caseId"]] = p
         elif t in ("exception", "driver_error", "error"):
             client_errors.append(ev)
+
+    actor_end_map = client_end if args.actor_role == "client" else host_end
 
     roles = manifest.get("roles") or {}
     host_exit = (roles.get("host") or {}).get("exitCode")
@@ -83,39 +92,44 @@ def main():
         meta = item_meta.get((kind, pid), {})
         name = meta.get("displayName") or meta.get("name") or case_id
         itype = meta.get("type") or "unknown"
-        h = host_end.get(case_id)
-        c = client_sync.get(case_id)
+        a = actor_end_map.get(case_id)
+        hs = host_sync.get(case_id) or {}
+        cs = client_sync.get(case_id) or {}
+        obs_sync = hs if args.actor_role == "client" else cs
 
         verdict = "YELLOW"
         reason = ""
-        if not h or not c:
+        if not a or (not hs and not cs):
             verdict = "YELLOW" if not run_healthy else "RED"
-            reason = f"missing_events(host={bool(h)},client={bool(c)})"
+            reason = f"missing_events(actor={bool(a)},hostSync={bool(hs)},clientSync={bool(cs)})"
         else:
-            acquired = bool(h.get("acquired"))
-            cleaned = bool(h.get("cleaned"))
-            used = bool(h.get("used"))
-            host_eff = bool(h.get("hostEffect"))
-            can_use = bool(h.get("canUse"))
+            acquired = bool(a.get("acquired"))
+            cleaned = bool(a.get("cleaned"))
+            used = bool(a.get("used"))
+            host_eff = bool(a.get("hostEffect"))
+            can_use = bool(a.get("canUse"))
 
-            act_delta = sum(int(c.get(k, 0)) for k in (
+            use_sent = int(cs.get("activeItemUseSent", 0))
+            use_acc = int(hs.get("activeItemUseAccepted", 0))
+            use_exec = int(hs.get("activeItemUseExecuted", 0))
+            act_delta = sum(int(hs.get(k, 0)) + int(cs.get(k, 0)) for k in (
                 "activeItemShieldAccepted", "activeItemHealAccepted", "activeItemHealApplied",
                 "activeItemGoopCircleAccepted", "activeItemGoopLineAccepted",
                 "activeItemStrikeAccepted", "activeItemRadialControlAccepted",
                 "activeItemPresentationPlayed"
             ))
-            comp_spawn = int(c.get("companionSpawned", 0))
-            comp_destroy = int(c.get("companionDestroyed", 0))
-            comp_hover = int(c.get("companionHoverProxyCreated", 0))
-            comp_unres = int(c.get("companionPrefabUnresolved", 0))
-            comp_rej = int(c.get("companionStateRejected", 0))
-            act_fail = int(c.get("activeItemPresentationFailed", 0))
-            act_rej = int(c.get("activeItemUseRejected", 0))
-            proj_obs = int(c.get("shot77", 0)) + int(c.get("mesh79", 0)) + int(c.get("shadowProj", 0)) + int(c.get("shadowBeam", 0))
+            comp_spawn = int(obs_sync.get("companionSpawned", 0))
+            comp_destroy = int(obs_sync.get("companionDestroyed", 0))
+            comp_hover = int(obs_sync.get("companionHoverProxyCreated", 0))
+            comp_unres = int(hs.get("companionPrefabUnresolved", 0)) + int(cs.get("companionPrefabUnresolved", 0))
+            comp_rej = int(hs.get("companionStateRejected", 0)) + int(cs.get("companionStateRejected", 0))
+            act_fail = int(hs.get("activeItemPresentationFailed", 0)) + int(cs.get("activeItemPresentationFailed", 0))
+            act_rej = int(hs.get("activeItemUseRejected", 0)) + int(cs.get("activeItemUseRejected", 0))
+            proj_obs = int(cs.get("shot77", 0)) + int(cs.get("mesh79", 0)) + int(cs.get("shadowProj", 0)) + int(cs.get("shadowBeam", 0))
 
             if not acquired or not cleaned:
                 verdict = "RED"
-                reason = f"host_failed(acquired={acquired},cleaned={cleaned},detail={h.get('detail','')})"
+                reason = f"actor_failed(acquired={acquired},cleaned={cleaned},detail={a.get('detail','')})"
             elif act_fail > 0 or act_rej > 0 or comp_unres > 0 or comp_rej > 0:
                 verdict = "RED"
                 reason = f"mod_reject_or_fail(actFail={act_fail},actRej={act_rej},compUnres={comp_unres},compRej={comp_rej})"
@@ -128,20 +142,34 @@ def main():
                     reason = f"companion_spawned_no_destroy_delta(spawn={comp_spawn},destroy={comp_destroy})"
                 else:
                     verdict = "RED"
-                    reason = f"companion_not_spawned_on_client(hostCompDelta={h.get('hostCompDelta',0)})"
+                    reason = f"companion_not_spawned_on_observer(hostCompDelta={a.get('hostCompDelta',0)})"
             elif kind == "active":
                 if not can_use:
                     verdict = "YELLOW"
-                    reason = f"can_use_false({h.get('detail','')})"
-                elif used and host_eff and (act_delta > 0 or comp_spawn > 0 or comp_hover > 0 or proj_obs > 0):
-                    verdict = "GREEN"
-                    reason = f"active_synced(actDelta={act_delta},comp={comp_spawn},proj={proj_obs})"
-                elif used and host_eff:
-                    verdict = "YELLOW"
-                    reason = "host_used_no_client_effect_delta(local_or_unobserved)"
+                    reason = f"can_use_false({a.get('detail','')})"
+                elif args.actor_role == "client":
+                    if use_sent > 0 and use_acc > 0 and use_exec > 0:
+                        verdict = "GREEN"
+                        reason = f"client_active_synced(sent={use_sent},acc={use_acc},exec={use_exec},eff={act_delta},comp={comp_spawn})"
+                    elif act_delta > 0 or comp_spawn > 0 or comp_hover > 0:
+                        verdict = "GREEN"
+                        reason = f"client_active_effect_synced(eff={act_delta},comp={comp_spawn},hover={comp_hover})"
+                    elif used and host_eff:
+                        verdict = "YELLOW"
+                        reason = f"client_local_only(sent={use_sent},acc={use_acc},exec={use_exec})"
+                    else:
+                        verdict = "YELLOW"
+                        reason = f"client_active_no_effect(used={used},hostEff={host_eff})"
                 else:
-                    verdict = "YELLOW"
-                    reason = f"active_no_observable_effect(used={used},hostEff={host_eff})"
+                    if used and host_eff and (act_delta > 0 or comp_spawn > 0 or comp_hover > 0 or proj_obs > 0):
+                        verdict = "GREEN"
+                        reason = f"active_synced(actDelta={act_delta},comp={comp_spawn},proj={proj_obs})"
+                    elif used and host_eff:
+                        verdict = "YELLOW"
+                        reason = "host_used_no_client_effect_delta(local_or_unobserved)"
+                    else:
+                        verdict = "YELLOW"
+                        reason = f"active_no_observable_effect(used={used},hostEff={host_eff})"
             else:
                 if proj_obs > 0 or comp_spawn > 0 or comp_hover > 0:
                     verdict = "GREEN"
@@ -159,8 +187,10 @@ def main():
             "type": itype,
             "verdict": verdict,
             "reason": reason,
-            "host": h,
-            "client": c,
+            "actorRole": args.actor_role,
+            "actor": a,
+            "hostSync": hs,
+            "clientSync": cs,
         })
 
     summary = {

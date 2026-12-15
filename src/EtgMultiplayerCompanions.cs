@@ -129,6 +129,8 @@ namespace EtgMultiplayer
             typeof(PlayerOrbitalItem).GetField("m_extantOrbital", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         private static readonly System.Reflection.FieldInfo companionOrbitalUpgradeField =
             typeof(PlayerOrbitalItem).GetField("m_synergyUpgradeActive", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        private static readonly System.Reflection.FieldInfo companionOrbitalFollowerOwnerField =
+            typeof(PlayerOrbitalFollower).GetField("m_owner", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         // `OrbitalSynergyProcessor.m_extantOrbital`（`decompiled/OrbitalSynergyProcessor.cs:19`）是
         // 那条链留下的**唯一原生实例引用** —— 身份只能靠它与 orbital 的 `gameObject` 比对来定，
         // 不靠名字相似、也不靠"就近认领一个主人"。
@@ -760,6 +762,44 @@ namespace EtgMultiplayer
                 MarkLocalCompanion(orbital, kind, sourceVariant, sourceId, stamp);
             }
 
+            // 跟随型环绕体（PlayerOrbitalFollower，如 Space Friend #232、Owl #249）挂在 player.trailOrbitals
+            // 而非 player.orbitals；通过 PlayerOrbitalItem.m_extantOrbital 精确归属后复用 KindOrbital 通道。
+            List<PlayerOrbitalFollower> followers = player.trailOrbitals;
+            if (followers != null && player.passiveItems != null
+                && companionOrbitalInstanceField != null && companionOrbitalUpgradeField != null)
+            {
+                for (int i = 0; i < followers.Count; i++)
+                {
+                    PlayerOrbitalFollower follower = followers[i];
+                    if (follower == null || follower.gameObject == null) continue;
+                    PlayerOrbitalItem source = null;
+                    for (int pIdx = 0; pIdx < player.passiveItems.Count; pIdx++)
+                    {
+                        PlayerOrbitalItem poi = player.passiveItems[pIdx] as PlayerOrbitalItem;
+                        if (poi == null) continue;
+                        if (!ReferenceEquals(companionOrbitalInstanceField.GetValue(poi), follower.gameObject)) continue;
+                        if (source != null) { source = null; break; }
+                        source = poi;
+                    }
+                    if (source == null || source.PickupObjectId <= 0)
+                    {
+                        companionSkippedUnidentified++;
+                        continue;
+                    }
+                    int sourceId = source.PickupObjectId;
+                    byte kind = source.HasUpgradeSynergy && (bool)companionOrbitalUpgradeField.GetValue(source)
+                        ? CompanionKindOrbitalUpgrade : CompanionKindOrbital;
+                    string sourceVariant;
+                    if (!CompanionDecideVariant(CompanionItemPrefab(source, kind),
+                            CompanionLegacyTemplatePrefab(sourceId, kind), CompanionVariantItem, out sourceVariant))
+                    {
+                        companionVariantUnpublishable++;
+                        continue;
+                    }
+                    MarkLocalCompanion(follower, kind, sourceVariant, sourceId, stamp);
+                }
+            }
+
             List<AIActor> companions = player.companions;
             for (int i = 0; i < companions.Count; i++)
             {
@@ -951,6 +991,16 @@ namespace EtgMultiplayer
                     }
                     luteBuff = companionOrbitalLuteVfxField.GetValue(orbital) as GameObject != null;
                 }
+                else
+                {
+                    PlayerOrbitalFollower follower = entry.target as PlayerOrbitalFollower;
+                    if (follower != null)
+                    {
+                        entry.position = follower.transform.position;
+                        sprite = follower.sprite;
+                        animator = follower.spriteAnimator;
+                    }
+                }
             }
             if (animator != null && animator.Library != null && animator.Library.clips != null
                 && animator.CurrentClip != null)
@@ -1113,6 +1163,10 @@ namespace EtgMultiplayer
                 if (orbitalDestroy != null)
                     harmony.Patch(orbitalDestroy, prefix: new HarmonyMethod(
                         AccessTools.Method(typeof(EtgMultiplayerPlugin), "CompanionOrbitalDestroyPrefix")));
+                MethodInfo followerDestroy = AccessTools.Method(typeof(PlayerOrbitalFollower), "OnDestroy");
+                if (followerDestroy != null)
+                    harmony.Patch(followerDestroy, prefix: new HarmonyMethod(
+                        AccessTools.Method(typeof(EtgMultiplayerPlugin), "CompanionOrbitalFollowerDestroyPrefix")));
                 MethodInfo becomeEnemy = AccessTools.Method(typeof(BabyDragunController), "BecomeEnemy",
                     new Type[] { typeof(DraGunController) });
                 if (becomeEnemy != null)
@@ -1161,6 +1215,27 @@ namespace EtgMultiplayer
             catch (Exception error)
             {
                 plugin.LogBoth("COMPANION: replica orbital guard failed: " + error.Message);
+                return true;
+            }
+        }
+
+        private static bool CompanionOrbitalFollowerDestroyPrefix(PlayerOrbitalFollower __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || companionOrbitalFollowerOwnerField == null) return true;
+            try
+            {
+                if (companionOrbitalFollowerOwnerField.GetValue(__instance) != null) return true;
+                plugin.companionReplicaDestroyGuarded++;
+                if (plugin.companionReplicaDestroyGuarded <= 3)
+                    plugin.LogBoth("COMPANION: replica follower " + __instance.gameObject.name
+                        + " has no owner; native OnDestroy skipped ("
+                        + plugin.companionReplicaDestroyGuarded + ")");
+                return false;
+            }
+            catch (Exception error)
+            {
+                plugin.LogBoth("COMPANION: replica follower guard failed: " + error.Message);
                 return true;
             }
         }
@@ -2177,10 +2252,12 @@ namespace EtgMultiplayer
         private static GameObject CompanionItemPrefab(PlayerOrbitalItem item, byte kind)
         {
             if (item == null) return null;
-            // `UpgradeOrbitalPrefab` 是 `GameObject`，`OrbitalPrefab` 是 `PlayerOrbital`
-            // （`decompiled/PlayerOrbitalItem.cs`），两者都要按原样取，不做转换。
-            if (kind == CompanionKindOrbitalUpgrade) return item.UpgradeOrbitalPrefab;
-            return item.OrbitalPrefab != null ? item.OrbitalPrefab.gameObject : null;
+            // `UpgradeOrbitalPrefab`/`UpgradeOrbitalFollowerPrefab` 是 `GameObject`，
+            // `OrbitalPrefab`/`OrbitalFollowerPrefab` 是组件（`decompiled/PlayerOrbitalItem.cs`）。
+            if (kind == CompanionKindOrbitalUpgrade)
+                return item.UpgradeOrbitalPrefab != null ? item.UpgradeOrbitalPrefab : item.UpgradeOrbitalFollowerPrefab;
+            if (item.OrbitalPrefab != null) return item.OrbitalPrefab.gameObject;
+            return item.OrbitalFollowerPrefab != null ? item.OrbitalFollowerPrefab.gameObject : null;
         }
 
         private bool TryResolveCompanionPrefab(byte kind, string guid, int itemId, string variant, out GameObject prefab)

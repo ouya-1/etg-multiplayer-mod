@@ -1663,12 +1663,22 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         string raw = Env("ITEM_SPEC") ?? "";
         string[] specs = raw.Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
         CheckSyn(specs.Length > 0 && specs.Length <= 250, "Bad item specs count");
-        bool client = role == "client";
-        if (!client)
+        string actorRole = (Env("ITEM_ACTOR") ?? "host").Trim().ToLowerInvariant();
+        CheckSyn(actorRole == "host" || actorRole == "client", "Bad ITEM_ACTOR: " + actorRole);
+        bool isActor = role == actorRole;
+        StatModifier capMod = null;
+        if (isActor)
         {
+            capMod = new StatModifier();
+            capMod.statToBoost = PlayerStats.StatType.AdditionalItemCapacity;
+            capMod.modifyType = StatModifier.ModifyMethod.ADDITIVE;
+            capMod.amount = 2f;
+            p.ownerlessStatModifiers.Add(capMod);
+            p.stats.RecalculateStats(p, false, false);
             double warm = SynNow + 2.5;
             while (SynNow < warm) yield return null;
         }
+        try {
         for (int i = 0; i < specs.Length; i++)
         {
             string key = specs[i].Trim();
@@ -1679,17 +1689,18 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             string caseId = kind + "_" + id.ToString(Invariant);
             string f = i.ToString(Invariant);
             string j = "{\"caseId\":" + Quote(caseId) + ",\"kind\":" + Quote(kind)
+                + ",\"actorRole\":" + Quote(actorRole)
                 + ",\"pickupObjectId\":" + id.ToString(Invariant)
                 + ",\"index\":" + i.ToString(Invariant) + ",\"total\":" + specs.Length.ToString(Invariant);
             double start = SynNow;
             sweepDeadline = start + 30.0;
-            if (client)
+            if (!isActor)
             {
                 while (!SweepSignal("item-begin-" + f, key)) yield return null;
                 EmitEvent("case_begin", j + "}");
                 OwnFile("item-ready-" + f, key);
                 while (!SweepSignal("item-action-" + f, key)) yield return null;
-                double obsDue = SynNow + 0.55;
+                double obsDue = SynNow + 0.65;
                 while (SynNow < obsDue) yield return null;
                 OwnFile("item-observed-" + f, key);
                 while (!SweepSignal("item-end-" + f, key)) yield return null;
@@ -1849,6 +1860,15 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 + ",\"elapsedMs\":" + ((long)((SynNow - start) * 1000.0)).ToString(Invariant)
                 + ",\"detail\":" + Quote(detail) + "}");
             CheckSyn(cleaned, "Contaminated item shard after " + key);
+        }
+        }
+        finally
+        {
+            if (capMod != null && p != null && p.ownerlessStatModifiers != null)
+            {
+                p.ownerlessStatModifiers.Remove(capMod);
+                if (p.stats != null) p.stats.RecalculateStats(p, false, false);
+            }
         }
     }
 

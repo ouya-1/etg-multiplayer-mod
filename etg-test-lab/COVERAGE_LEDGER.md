@@ -1,0 +1,70 @@
+# EtgMultiplayerMod 自动化测试覆盖进度台账
+
+> 基准目录：`etg-test-lab/catalog/catalog.json`（SHA-256 `0e28c35beeb1fc3f9494f2635b35424e5d50a039b8bbb529013c39411ae1f52e`）
+> 所有已记录结果均来自无头双开 Host+Client 实测，且满足 `hostExit=0`、`clientExit=0`、`RESIDUAL_ETG=0`。
+
+---
+
+## 一、已完成情况
+
+### 1. 枪械（`guns`：目录 379）
+- **状态**：已完成全量基线扫描、Client 弹道/激光同步观测与复测修复。
+- **关键提交**：`775a0e8b`、`5ef427d5`、`d33f33ed`（含 `-Pilot10` 回归 `10/10 GREEN`）。
+- **结论**：379 把枪械基线与 Client 同步链路验证完成，核心问题已收敛。
+
+### 2. 枪械协同（`synergies`：目录 440 / `synergyProcessors`：386）
+- **状态**：已完成运行时协同目录导出、同 ID 协同 `0x77` 强制中继修复与三大核心套件实测。
+- **关键提交**：`3620d606`、`4274c5c3`、`81220a07`（`NeedsSynergyRelay` + `-2 - id` 强制中继编码）、`d33f33ed`。
+- **实测结果**：
+  - `Golden12`（12 项）：**12 GREEN / 0 YELLOW / 0 RED**
+  - `CoreMechanisms`（46 项：DualWield / GunForme / Hovering / Reload / Beam）：**39 GREEN / 6 YELLOW / 1 RED**
+  - `TransformGun`（73 项，3 分片）：**70 GREEN / 1 YELLOW / 2 RED**
+
+### 3. 同伴与环绕物（`PassivesCompanions`：22 项可执行 / 2 项隔离）
+- **状态**：已完成全量扫描，并完成 `PlayerOrbitalFollower` 同步缺口修复与全绿复测。
+- **隔离项**：`#451 Pig`（防死消耗型）、`#664 Baby Good Mimic`（需模仿目标夹具）。
+- **修复内容**（`src/EtgMultiplayerCompanions.cs`）：
+  - 在 `RefreshLocalCompanions()` 增加 `player.trailOrbitals`（`PlayerOrbitalFollower`）采集与 `m_extantOrbital` 精确归属。
+  - 在 `CompanionItemPrefab()` 增加 `OrbitalFollowerPrefab` / `UpgradeOrbitalFollowerPrefab` 解析。
+  - 在 `ReadLocalCompanionState()` 增加 `PlayerOrbitalFollower` 位置/贴图/动画读取。
+  - 在 `EnsureCompanionReplicaHooks()` 增加 `PlayerOrbitalFollower.OnDestroy` 无主副本保护前缀，防止销毁时 `m_owner` 空引用。
+- **实测结果**：
+  - 修复前：`20 GREEN / 0 YELLOW / 2 RED`（`#232 Space Friend`、`#249 Owl` 未在 Client 生成代理）。
+  - 修复后复测：**22 GREEN / 0 YELLOW / 0 RED**（153.24s，全部 `spawn=1, destroy=1`）。
+
+### 4. 主动道具（`active_items`：目录 71 / 54 项可执行 / 17 项隔离）
+- **状态**：已完成 Client→Host 反向触发模式（`-ActorRole Client`）与全量 54 项 3 分片实测。
+- **隔离项（17 项）**：楼层传送/换房/开箱/剧情/不可逆改背包类（`306, 449, 573, 625, 356, 239, 276, 485, 291, 637, 77, 525, 412, 351, 409, 272, 203`）。
+- **实测结果（3 分片，每片 18 项，耗时 133.7s–135.4s）**：
+  - 分片 0/3：`1 GREEN / 16 YELLOW / 1 RED`
+  - 分片 1/3：`2 GREEN / 16 YELLOW / 0 RED`
+  - 分片 2/3：`4 GREEN / 14 YELLOW / 0 RED`
+  - **合计 54 项**：**7 GREEN / 46 YELLOW / 1 RED**
+  - **7 GREEN**（完整走通 Client→Host→Client 同步）：`#447 Shield of the Maiden`、`#201 Portable Turret`、`#644 Portable Table Device`、`#65 Knife Shield`（8 把环绕飞刀同步）、`#237 Aged Bell`、`#411 Coolant Leak`、`#662 Partially-Eaten Cheese`。
+  - **1 RED**：`#224 Blank`（`SilencerItem` 拾取后直接进入 `player.Blanks` 计数而非 `activeItems` 列表，属于测试夹具判定口径差异，非 Mod 崩溃）。
+  - **46 YELLOW**：`41` 项为 `client_local_only`（未走主动道具网络请求通道或属纯本地 Buff/自回血/待接入同步项），`5` 项为 `can_use_false`（需要房间内敌人/尸体/箱子等目标）。
+
+### 5. 常规敌人（`enemies`：目录 189 / 151 项可执行 / 38 项排除）
+- **状态**：已完成全量 151 项 5 分片实测（Host `AIActor.Spawn` → `enemyStates` 绑定 → Client 副本可见性抽样 → `EraseFromExistence(true)` 清理与零残留校验）。
+- **排除项（38 项）**：宝箱怪（Mimic）、房控/机关炮塔（Turret/Pit/Phaser/GripMaster）及需特殊房间的敌人。
+- **实测结果（5 分片，每片 30–31 项，耗时 133.7s–135.1s）**：
+  - 分片 0/5：`28 GREEN / 3 YELLOW / 0 RED`
+  - 分片 1/5：`30 GREEN / 0 YELLOW / 0 RED`
+  - 分片 2/5：`30 GREEN / 0 YELLOW / 0 RED`
+  - 分片 3/5：`30 GREEN / 0 YELLOW / 0 RED`
+  - 分片 4/5：`30 GREEN / 0 YELLOW / 0 RED`
+  - **合计 151 项**：**148 GREEN / 3 YELLOW / 0 RED（98.0% GREEN，0 RED）**
+  - **3 YELLOW**：`FleshCubeGuy`、`GrenadeGuy`（生成后极快自爆/消亡，样本数为 0 但清理干净）、`BulletML_Mule_For_Dave`（开发测试占位体，无可见 Sprite）。
+
+---
+
+## 二、未完成情况与后续优先级
+
+| 优先级 | 类别 / 项目 | 规模 | 当前状态 | 建议推进方式 |
+|---|---|---:|---|---|
+| P1 | **剩余被动道具（`PassivesAll`）** | ~188 项（扣除同伴/环绕物 22 与隔离项） | runner 已就绪，尚未全量跑分片 | 按 6–8 分片运行 `run_item_sweep.ps1 -Suite PassivesAll`，重点筛查弹道修正、触发式生成物与库存还原异常 |
+| P1 | **主动道具 `client_local_only` 深化** | 41 项 YELLOW + 5 项 `can_use_false` | 已完成基线盘点 | 区分"纯本地合法项（如局部数值 Buff）"与"应跨端同步但尚未接入 `EtgMultiplayerActiveEffects` 的世界效果/投掷物/召唤物"；为目标依赖项（Charm Horn / Melted Rock / 尸体类）建带靶敌夹具 |
+| P2 | **Boss 实测（`bosses`）** | 38 项 | `BossesPilot` 已预留，尚未实测 | 先用独立房间/单 Boss 隔离分片验证通用型 Boss（Bullet King / Gatling Gull / Trigger Twins），多段/脚本化 Boss（DraGun / Wallmonger / Rat / Lich）需专属房间夹具 |
+| P2 | **特殊排除敌人（`enemies` 剩余 38 项）** | 38 项 | 已从 Floor-1 通用出生排除 | 分类补测：Mimic（箱子触发夹具）、分裂/自爆怪（提前抓首帧）、无贴图测试体剔除 |
+| P3 | **其他目录项** | `other_pickups` (18)、`other_actors` (30)、`npcs_and_encounters` (62) | 尚未建设专用 sweep | 按联机风险优先挑可交互拾取物、商店/NPC 同步与房间机关做定向场景 |
+| P3 | **遗留协同边界项** | `CoreMechanisms` 1 RED / 6 YELLOW、`TransformGun` 2 RED / 1 YELLOW | 已有复现记录 | 按需逐项排查是否为 Mod 同步缺陷或触发前置条件不足 |

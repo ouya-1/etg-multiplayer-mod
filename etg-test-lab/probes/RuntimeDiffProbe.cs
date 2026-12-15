@@ -226,6 +226,8 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             || Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "synergy_sweep"
             || Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "item_sweep"))
             Install("client_sync", InstallClientSync);
+        if (role == "host" && Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "item_sweep")
+            Install("host_item_sync", InstallHostItemSync);
         if (role == "host" && Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "gun_sweep"
             && Environment.GetEnvironmentVariable("ETG_LAB_SYNC_DIAG") == "1")
             Install("host_sync_diag", InstallHostSyncDiag);
@@ -505,6 +507,22 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             Add("item_sync_end", sb.ToString());
             itemCaseId = -1;
         }
+    }
+
+    void InstallHostItemSync()
+    {
+        Type t = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
+        if (t == null) throw new TypeLoadException("EtgMultiplayerPlugin");
+        syncModInst = Member(t, "Instance");
+        itemCounterFields = new FieldInfo[ItemCounterNames.Length];
+        itemCounterBase = new long[ItemCounterNames.Length];
+        for (int i = 0; i < ItemCounterNames.Length; i++)
+            itemCounterFields[i] = t.GetField(ItemCounterNames[i], BindingFlags.NonPublic | BindingFlags.Instance);
+        Type drv = AccessTools.TypeByName("EtgLabDriver");
+        MethodInfo emitEv = drv == null ? null : AccessTools.Method(drv, "EmitEvent", new[] { typeof(string), typeof(string) });
+        if (emitEv == null) throw new MissingMethodException("EtgLabDriver.EmitEvent");
+        Patch(emitEv, "SyncDriverEvent", null);
+        syncReady = true;
     }
 
     void InstallClientSync()
