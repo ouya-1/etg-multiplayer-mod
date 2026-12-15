@@ -246,6 +246,52 @@ def drive(root, args):
             settle(root, state, a)
 
 
+def audio_step(pending, p, case, seq):
+    op, play = p.get("op"), p.get("playingId")
+    if op not in ("post", "stop_id", "stop_name", "stop_all_go", "stop_all"):
+        return
+    if op == "stop_all":
+        if "emitterId" in p:
+            return "BAD_AUDIO_SCOPE"
+        pending.clear()
+        return
+    emitter = p.get("emitterId")
+    if "emitterId" in p and (type(emitter) is not int or not -2**31 <= emitter < 2**31):
+        return "BAD_AUDIO_EMITTER"
+    if op == "stop_all_go":
+        if emitter is None:
+            return "BAD_AUDIO_EMITTER"
+        if emitter:
+            for k, row in list(pending.items()):
+                if row[3] == emitter:
+                    del pending[k]
+        return
+    if type(play) is not int or not 0 <= play <= 0xffffffff or (play == 0 and op != "stop_name"):
+        return "BAD_AUDIO_ID"
+    if op == "stop_id":
+        pending.pop(play, None)
+        return
+    name = p.get("eventName")
+    if not isinstance(name, str) or not name:
+        return "BAD_AUDIO_NAME"
+    if op == "post":
+        if play in pending:
+            return "DUPLICATE_AUDIO_ID"
+        pending[play] = (case, seq, name, emitter)
+        return
+    stop = name.casefold()
+    if play == 0 or not stop.startswith("stop_"):
+        return
+    cue = "play_" + stop[5:]
+    hits = [k for k, row in pending.items() if row[2].casefold() == cue]
+    if emitter is None:
+        hits = hits if len(hits) == 1 and pending[hits[0]][3] is None else []
+    else:
+        hits = [k for k in hits if emitter != 0 and pending[k][3] == emitter]
+    for k in hits:
+        del pending[k]
+
+
 def analyze(root, state):
     cfg, ids = state["config"], state["config"]["ids"]
     if not ids or not all(map(integer, ids)) or len(set(ids)) != len(ids):
@@ -313,6 +359,7 @@ def analyze(root, state):
         for role in ROLES:
             current, last, pos, started = None, 0, 0, {}
             ends, pending = {}, {}
+            audio_valid, audio_done = True, False
             early, budget, awake = True, 0, False
 
             def noise(message, allowed):
@@ -382,7 +429,7 @@ def analyze(root, state):
                             if tag == "case_begin":
                                 if current is not None or pos >= len(batch) or batch[pos] != i or i in started:
                                     raise ValueError("duplicate or unordered case_begin")
-                                current, pending = i, {}
+                                current = i
                                 started[i] = seq
                             else:
                                 if current != i or i in ends:
@@ -396,9 +443,7 @@ def analyze(root, state):
                                         if p.get(key) is not True:
                                             issue(i, "RED" if p.get(key) is False else "YELLOW",
                                                   "HOST_" + key.upper(), shard, role, seq)
-                                for play, start in pending.items():
-                                    issue(i, "RED", "U6_UNCLOSED_LOOP", shard, role, start, f"playingId={play}")
-                                current, pending = None, {}
+                                current = None
                                 pos += 1
                             continue
                         if tag in ("unity_error", "bepinex_error"):
@@ -415,21 +460,29 @@ def analyze(root, state):
                                 issue(current, "RED", "U1_ERROR", shard, role, seq, msg)
                         if tag == "driver_error" or (tag == "driver_milestone" and p.get("stage") == "scenario_failed"):
                             issue(current, "RED", "DRIVER_ERROR", shard, role, seq, p)
-                        if current is not None and tag == "audio_event":
-                            op, play = p.get("op"), p.get("playingId")
-                            if op in ("post", "stop_id"):
-                                if type(play) is not int or not 0 < play <= 4294967295:
-                                    issue(current, "YELLOW", "BAD_AUDIO_ID", shard, role, seq)
-                                elif op == "post":
-                                    if play in pending:
-                                        issue(current, "YELLOW", "DUPLICATE_AUDIO_ID", shard, role, seq)
-                                    pending[play] = seq
-                                else:
-                                    pending.pop(play, None)
+                        if (tag == "driver_milestone" and p.get("stage") == "scenario_done"
+                                and current is None and pos == len(batch)):
+                            audio_done = True
+                        if tag == "probe_hook_warn" and p.get("hook") == "audio_event":
+                            audio_valid = False
+                            issue(current, "YELLOW", "AUDIO_PROBE", shard, role, seq, p)
+                        if tag == "audio_event" and audio_valid and not audio_done:
+                            problem = audio_step(pending, p, current, seq)
+                            if problem:
+                                issue(current, "YELLOW", problem, shard, role, seq, p)
+                                audio_valid = False
                 if not awake:
                     raise ValueError("probe_awake missing")
                 if current is not None and current != crash:
                     issue(current, "YELLOW", "U2_OPEN_CASE", shard, role, last)
+                if audio_valid:
+                    for play, (origin, start, name, emitter) in pending.items():
+                        if origin in ends:
+                            issue(origin, "RED", "U6_UNCLOSED_LOOP", shard, role, start,
+                                  f"eventName={name} playingId={play} emitterId={emitter}")
+                else:
+                    for i in ends:
+                        issue(i, "YELLOW", "AUDIO_EVIDENCE_UNAVAILABLE", shard, role)
                 paired[role] = ends
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as ex:
                 issue(None, "YELLOW", "EVENT_STREAM", shard, role, last, ex)

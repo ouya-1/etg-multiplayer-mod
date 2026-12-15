@@ -516,45 +516,53 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     {
         Type ak = AccessTools.TypeByName("AkSoundEngine");
         if (ak == null) throw new MissingMemberException("AkSoundEngine");
-        int post = 0, stop = 0;
-        foreach (MethodInfo m in ak.GetMethods(BindingFlags.Public | BindingFlags.Static))
+        int posts = 0, stops = 0, scoped = 0, global = 0;
+        foreach (MethodInfo m in ak.GetMethods(BindingFlags.Public |
+                                               BindingFlags.Static | BindingFlags.DeclaredOnly))
         {
             ParameterInfo[] a = m.GetParameters();
-            if (a.Length == 0) continue;
-            if (m.Name == "PostEvent" && m.ReturnType == typeof(uint) && a[0].ParameterType == typeof(string))
-            { Install("PostEvent/" + a.Length, delegate { Patch(m, null, "AudioPost"); }); post++; }
-            else if (m.Name == "StopPlayingID" && a[0].ParameterType == typeof(uint))
-            { Install("StopPlayingID/" + a.Length, delegate { Patch(m, null, "AudioStop"); }); stop++; }
+            if (m.Name == "PostEvent" && m.ReturnType == typeof(uint) &&
+                a.Length >= 2 && a[0].ParameterType == typeof(string) &&
+                a[1].ParameterType == typeof(GameObject))
+            { Patch(m, null, "AudioPost"); posts++; }
+            else if (m.Name == "StopPlayingID" && m.ReturnType == typeof(void) &&
+                     a.Length >= 1 && a[0].ParameterType == typeof(uint))
+            { Patch(m, null, "AudioStop"); stops++; }
+            else if (m.Name == "StopAll" && m.ReturnType == typeof(void))
+            {
+                if (a.Length == 1 && a[0].ParameterType == typeof(GameObject))
+                { Patch(m, null, "AudioStopAllGo"); scoped++; }
+                else if (a.Length == 0)
+                { Patch(m, null, "AudioStopAllGlobal"); global++; }
+            }
         }
-        if (post == 0 || stop == 0) throw new MissingMethodException("string PostEvent / uint StopPlayingID");
+        if (posts != 6 || stops != 3 || scoped != 1 || global != 1)
+            throw new MissingMethodException("Unexpected AkSoundEngine audio overload set");
     }
 
-    public static void AudioPost(string __0, uint __result)
+    static int AudioEmitter(GameObject go) { return go == null ? 0 : go.GetInstanceID(); }
+
+    public static void AudioPost(string __0, GameObject __1, uint __result, bool __runOriginal)
     {
         var p = active;
-        if (p == null || string.IsNullOrEmpty(__0)) return;
+        if (p == null || !__runOriginal || string.IsNullOrEmpty(__0)) return;
         bool loop = __0.IndexOf("loop", StringComparison.OrdinalIgnoreCase) >= 0;
-        if (__0.StartsWith("stop", StringComparison.OrdinalIgnoreCase))
-        {
-            // Wwise may return zero for a named stop; it is not the original playing ID.
-            if (loop || __0.IndexOf("drill", StringComparison.OrdinalIgnoreCase) >= 0)
-                p.Add("audio_event", "{\"op\":\"stop_name\",\"eventName\":" + Quote(__0)
-                    + ",\"playingId\":" + Num(__result) + "}");
-            return;
-        }
-        if (!loop || __result == 0) return;
+        bool stop = __0.StartsWith("stop", StringComparison.OrdinalIgnoreCase);
+        if (stop ? !loop && __0.IndexOf("drill", StringComparison.OrdinalIgnoreCase) < 0
+                 : !loop || __result == 0) return;
         lock (p.gate)
         {
-            if (p.loops.Count >= 2048 || p.loops.ContainsKey(__result)) return;
-            p.loops.Add(__result, __0);
-            p.Add("audio_event", "{\"op\":\"post\",\"eventName\":" + Quote(__0) + ",\"playingId\":" + Num(__result) + "}");
+            if (!stop) p.loops[__result] = __0;
+            p.Add("audio_event", "{\"op\":" + Quote(stop ? "stop_name" : "post")
+                + ",\"eventName\":" + Quote(__0) + ",\"playingId\":" + Num(__result)
+                + ",\"emitterId\":" + Num(AudioEmitter(__1)) + "}");
         }
     }
 
-    public static void AudioStop(uint __0)
+    public static void AudioStop(uint __0, bool __runOriginal)
     {
         var p = active;
-        if (p == null) return;
+        if (p == null || !__runOriginal) return;
         lock (p.gate)
         {
             string name;
@@ -563,6 +571,20 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             p.Add("audio_event", "{\"op\":\"stop_id\",\"eventName\":" + Quote(name)
                 + ",\"playingId\":" + Num(__0) + "}");
         }
+    }
+
+    public static void AudioStopAllGo(GameObject __0, bool __runOriginal)
+    {
+        var p = active;
+        if (p != null && __runOriginal)
+            p.Add("audio_event", "{\"op\":\"stop_all_go\",\"emitterId\":" + Num(AudioEmitter(__0)) + "}");
+    }
+
+    public static void AudioStopAllGlobal(bool __runOriginal)
+    {
+        var p = active;
+        if (p != null && __runOriginal)
+            p.Add("audio_event", "{\"op\":\"stop_all\"}");
     }
 
     string RoomLabel(object target)

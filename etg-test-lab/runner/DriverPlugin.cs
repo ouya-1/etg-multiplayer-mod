@@ -955,7 +955,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
 
     int[] sweepIds;
     int sweepIndex, sweepPhase;
-    double sweepStarted, sweepDue, sweepDeadline;
+    double sweepStarted, sweepDue, sweepDeadline, sweepWarmupUntil;
     string sweepCheckpoint, sweepFields, sweepError, sweepNote;
     GunInventory sweepInventory;
     Gun[] sweepOriginal;
@@ -1148,6 +1148,11 @@ public sealed class EtgLabDriver : BaseUnityPlugin
 
         if (sweepPhase == 0)
         {
+            if (!client && sweepIndex == 0)
+            {
+                if (sweepWarmupUntil <= 0.0) sweepWarmupUntil = now + 3.0;
+                if (now < sweepWarmupUntil) return;
+            }
             if (client && !SweepSignal(begin, textId)) return;
             sweepStarted = now;
             sweepError = null;
