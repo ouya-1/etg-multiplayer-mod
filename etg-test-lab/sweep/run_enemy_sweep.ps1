@@ -56,14 +56,8 @@ if (!$Guids) {
         if ($sliced.Count -eq 0) { throw "No guids selected for Suite=$Suite Shard=$ShardIndex/$ShardCount" }
         $Guids = $sliced -join ','
     } elseif ($Suite -eq 'BossesPilot') {
-        $bossNames = @('BulletKing','GatlingGull','TriggerTwins_Smiley')
-        $picked = [Collections.Generic.List[string]]::new()
-        foreach ($n in $bossNames) {
-            $m = $catObj.bosses | Where-Object { $_.name -match $n } | Select-Object -First 1
-            if ($m) { $picked.Add([string]$m.myGuid) }
-        }
-        if ($picked.Count -eq 0) { throw 'No bosses matched BossesPilot.' }
-        $Guids = $picked -join ','
+        # Pinned room-compatible boss GUIDs (Beholster, GatlingGull, BulletKing, Blobulord, Meduzi, GiantPowderskull)
+        $Guids = '4b992de5b4274168a8878ef9bf7ea36b,ec6b674e0acd4553b47ee94493d66422,ffca09398635467da3b1f4a54bcfda80,1b5810fafbec445d89921a4efb4e42b7,c367f00240a64d5d9f3c26484dc35833,5e0af7f7d9de4755a68d2fd3bbc15df4'
     }
 }
 

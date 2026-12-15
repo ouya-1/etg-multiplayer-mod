@@ -29,5 +29,7 @@ python ".\compare\test_compare_self.py"
 ```
 
 ## 文档索引
+- 所有测试脚本用途与命令行速查手册：[SCRIPTS_REFERENCE.md](./SCRIPTS_REFERENCE.md)
+- 各大类实测覆盖进度台账与 Gitea Issues 索引：[COVERAGE_LEDGER.md](./COVERAGE_LEDGER.md)
 - 完整使用说明与新场景接入指南：[TESTING_GUIDE.md](./TESTING_GUIDE.md)
 - 已知问题、限制与待办追踪表：[ISSUES.md](./ISSUES.md)

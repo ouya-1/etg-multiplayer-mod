@@ -24,7 +24,9 @@ $quarantineIds = @(
     306, 449, 573, 625, 356, # EscapeRope, TeleporterPrototype, ChestTeleporter, Drill, Lockpicks
     239, 276, 485, 291, 637, 77, 525, # DuctTape, Spice, Orange, MeatBun, GungeonEgg, SupplyDrop, LamentBox
     412, 351, 409, 272, 203, # FriendshipCookie, ArcaneGunpowder, Television, IronCoin, Cigarettes
-    311, 489, 451, 243, 244, 245, 246, 247, 248, 316, 467, 468, 469, 470, 471, 664 # Clone, GunSoul, Pig, RatNotes, RatKey, MasterRounds, BabyMimic
+    311, 489, 451, 243, 244, 245, 246, 247, 248, 316, 467, 468, 469, 470, 471, 664, # Clone, GunSoul, Pig, RatNotes, RatKey, MasterRounds, BabyMimic
+    137, 296, 418, 429, 497, 501, 575, 578, # Self-destructing maps/blueprints (Map, Blueprints) & Sprun
+    187, 473 # Pilot starter passives (Disarming Personality, Hidden Compartment) already owned by Host at spawn
 )
 
 if (!$Specs) {

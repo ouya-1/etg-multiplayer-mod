@@ -56,15 +56,49 @@
   - **合计 151 项**：**148 GREEN / 3 YELLOW / 0 RED（98.0% GREEN，0 RED）**
   - **3 YELLOW**：`FleshCubeGuy`、`GrenadeGuy`（生成后极快自爆/消亡，样本数为 0 但清理干净）、`BulletML_Mule_For_Dave`（开发测试占位体，无可见 Sprite）。
 
+### 6. 通用 Boss 试点（`BossesPilot`：6/6 项）
+- **状态**：已完成 6 个固定 GUID 通用 Boss 的 1 层安全地板双开实测（`20261215_190526_175_enemy_sweep_BossesPilot_s0of1`，103.57s）。
+- **覆盖对象**：`Beholster`、`GatlingGull`、`BulletKing`、`Blobulord`、`Meduzi`、`GiantPowderskull`。
+- **实测结果**：**6 GREEN / 0 YELLOW / 0 RED**（全部完成 Host `enemyStates` 绑定、Client 副本可见抽样与房间零残留清理）。
+
+### 7. 全量被动道具（`PassivesAll`：194 项可执行 / 25 项隔离）
+- **状态**：已完成全量 194 项可还原被动道具双开扫测（6 分片 + 补跑 Pilot 初始被动隔离后的 36 项）。
+- **隔离项补充（共 25 项）**：
+  - 剧情/防死/不可逆变更类（15 项）：`Clone`、`GunSoul`、`Pig`、`RatNotes`、`RatKey`、`MasterRounds`、`BabyGoodMimic` 等。
+  - 自毁型地图/蓝图与 Sprun（8 项）：`137, 296, 418, 429, 497, 501, 575, 578`。
+  - Pilot 初始自带被动（2 项）：`#187 Disarming Personality`、`#473 Hidden Compartment`（Host 默认角色自带，重复发放无法还原初始列表；发弹同步本身已实测正常）。
+- **实测结果**：
+  - 分片 0/6（`20261215_190721_513`）：`33 GREEN / 0 YELLOW / 0 RED`（186.61s）
+  - 分片 1/6（`20261215_191029_748`，#187 前）：`5 GREEN`
+  - 分片 2/6（`20261215_191223_945`，#473 前）：`23 GREEN`
+  - 分片 3/6（`20261215_191505_910`）：`33 GREEN / 0 YELLOW / 0 RED`（186.53s）
+  - 分片 4/6（`20261215_191814_007`）：`32 GREEN / 0 YELLOW / 0 RED`（181.97s）
+  - 分片 5/6（`20261215_192117_440`）：`32 GREEN / 0 YELLOW / 0 RED`（182.73s）
+  - 剩余 36 项补跑（`20261215_192514_524`）：`36 GREEN / 0 YELLOW / 0 RED`（195.13s）
+  - **合计 194 项**：**194 GREEN / 0 YELLOW / 0 RED（100% GREEN）**
+
 ---
 
-## 二、未完成情况与后续优先级
+## 二、Gitea Issues 进度索引
 
-| 优先级 | 类别 / 项目 | 规模 | 当前状态 | 建议推进方式 |
-|---|---|---:|---|---|
-| P1 | **剩余被动道具（`PassivesAll`）** | ~188 项（扣除同伴/环绕物 22 与隔离项） | runner 已就绪，尚未全量跑分片 | 按 6–8 分片运行 `run_item_sweep.ps1 -Suite PassivesAll`，重点筛查弹道修正、触发式生成物与库存还原异常 |
-| P1 | **主动道具 `client_local_only` 深化** | 41 项 YELLOW + 5 项 `can_use_false` | 已完成基线盘点 | 区分"纯本地合法项（如局部数值 Buff）"与"应跨端同步但尚未接入 `EtgMultiplayerActiveEffects` 的世界效果/投掷物/召唤物"；为目标依赖项（Charm Horn / Melted Rock / 尸体类）建带靶敌夹具 |
-| P2 | **Boss 实测（`bosses`）** | 38 项 | `BossesPilot` 已预留，尚未实测 | 先用独立房间/单 Boss 隔离分片验证通用型 Boss（Bullet King / Gatling Gull / Trigger Twins），多段/脚本化 Boss（DraGun / Wallmonger / Rat / Lich）需专属房间夹具 |
-| P2 | **特殊排除敌人（`enemies` 剩余 38 项）** | 38 项 | 已从 Floor-1 通用出生排除 | 分类补测：Mimic（箱子触发夹具）、分裂/自爆怪（提前抓首帧）、无贴图测试体剔除 |
-| P3 | **其他目录项** | `other_pickups` (18)、`other_actors` (30)、`npcs_and_encounters` (62) | 尚未建设专用 sweep | 按联机风险优先挑可交互拾取物、商店/NPC 同步与房间机关做定向场景 |
-| P3 | **遗留协同边界项** | `CoreMechanisms` 1 RED / 6 YELLOW、`TransformGun` 2 RED / 1 YELLOW | 已有复现记录 | 按需逐项排查是否为 Mod 同步缺陷或触发前置条件不足 |
+| Issue | 状态 | 标题 | 范围 / 结论 |
+|---|---|---|---|
+| [#2406](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2406) | `closed` | 枪械全量（379）与枪械协同双开扫测及 0x77 中继修复 | 枪械 379 + `Golden12` 12/12 + `CoreMechanisms` 39G/6Y/1R + `TransformGun` 70G/1Y/2R |
+| [#2407](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2407) | `closed` | 同伴与环绕物（22/22）全量扫测及 `PlayerOrbitalFollower` 同步修复 | 修复 `#232 Space Friend` / `#249 Owl`，复测 22/22 GREEN |
+| [#2408](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2408) | `closed` | 主动道具（54）、常规敌人（151）与通用 Boss 试点（6/6）双开扫测 | 主动 7G/46Y/1R；常规敌人 148G/3Y/0R；通用 Boss 试点 6/6 GREEN |
+| [#2412](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2412) | `closed` | 全量被动道具（`PassivesAll` 194/194 全绿）双开扫测与 Pilot 初始被动隔离 | 194/194 GREEN（0 YELLOW / 0 RED），补齐自毁地图与 Pilot 初始被动隔离 |
+| [#2409](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2409) | `open` | `[P1]` 主动道具 41 项 `client_local_only` 同步盘点与 5 项目标型道具带靶敌夹具 | 区分纯本地 Buff 与待接入世界效果；补带靶敌夹具 |
+| [#2410](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2410) | `open` | `[P2]` 剩余 32 项特殊/多阶段 Boss 与 38 项特殊排除敌人专属夹具 | DraGun / Wallmonger / Rat / Lich 与 Mimic / 炮塔类专属夹具 |
+| [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | `open` | `[P3]` 其他目录实体（拾取物/NPC/机关）覆盖与遗留协同边界项收口 | `other_pickups`/`other_actors`/`npcs_and_encounters` 与协同 3R/7Y 收口 |
+
+---
+
+## 三、未完成情况与后续优先级
+
+| 优先级 | 关联 Issue | 类别 / 项目 | 规模 | 当前状态 | 建议推进方式 |
+|---|---|---|---:|---|---|
+| P1 | [#2409](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2409) | **主动道具 `client_local_only` 深化** | 41 项 YELLOW + 5 项 `can_use_false` | 已完成基线盘点 | 区分纯本地数值 Buff 与应跨端同步的世界效果/投掷物/召唤物；为目标依赖项建带靶敌夹具 |
+| P2 | [#2410](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2410) | **剩余特殊 Boss 与排除敌人** | 32 项 Boss + 38 项敌人 | 通用 6 Boss + 151 常规敌人已完成 | 为多阶段/脚本化 Boss（DraGun / Wallmonger / Rat / Lich）与 Mimic/炮塔建专属房间夹具 |
+| P3 | [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | **其他目录项与遗留协同边界项** | 110 项其他实体 + 协同 3 RED / 7 YELLOW | 已有目录与复现记录 | 按联机风险优先覆盖可交互拾取物/NPC/机关，并逐项收口协同边界项 |
+
+> 全量脚本用途与命令行用法请参见 [SCRIPTS_REFERENCE.md](./SCRIPTS_REFERENCE.md)。

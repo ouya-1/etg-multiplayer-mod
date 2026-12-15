@@ -1,5 +1,7 @@
 # EtgMultiplayerMod 测试实验室问题清单
 
+> **全量扫测进度与 Gitea Issues 追踪**：已完成项（[#2406](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2406)、[#2407](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2407)、[#2408](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2408)、[#2412](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2412)）与剩余待办（[#2409](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2409)、[#2410](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2410)、[#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411)）详见 [COVERAGE_LEDGER.md](./COVERAGE_LEDGER.md)；所有测试脚本说明见 [SCRIPTS_REFERENCE.md](./SCRIPTS_REFERENCE.md)。
+
 | ID | 优先级 | 状态 | 模块 | 一句话摘要 |
 |---|---|---|---|---|
 | ISS-001 | P1 | Mitigated | 场景编排 | 三个新增场景均有 PASS 记录，仅覆盖已采样路径，强化判据后待复验。 |
