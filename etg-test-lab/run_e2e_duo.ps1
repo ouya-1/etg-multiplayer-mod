@@ -7,7 +7,7 @@
     .\run_e2e_duo.ps1 -Scenario kickable
 #>
 param(
-    [ValidateSet('foyer','kickable','quarantine','drill','bullat','gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep')][string]$Scenario = 'kickable',
+    [ValidateSet('foyer','kickable','quarantine','drill','bullat','gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep','shrine_sell_sweep')][string]$Scenario = 'kickable',
     [ValidateSet('headless','desktop')][string]$Mode = 'headless',
     [string]$CandidateDll = '',
     [ValidateRange(1,2147483647)][int]$Seed = 892748981,
@@ -37,6 +37,9 @@ function Assert-LocalPath([string]$Path) {
     }
 }
 $Scenario = $Scenario.ToLowerInvariant()
+if ($Scenario -eq 'shrine_sell_sweep' -and -not $SkipCompare) {
+    throw 'Run sweep\run_shrine_sell_sweep.ps1 for Cleanse and SellPit analysis.'
+}
 if ($Scenario -eq 'pickup_sweep') {
     if (-not $SkipCompare) { throw 'Run sweep\run_pickup_sweep.ps1 for pickup-specific analysis.' }
     if (-not $PickupIds) { $PickupIds = '67,68,73,120,78' }
@@ -179,7 +182,7 @@ function New-RoleRuntime([string]$RoleName) {
 }
 
 [IO.File]::WriteAllText((Join-Path $tempRun 'lab-owned.txt'), $tempRun)
-if ($Scenario -in @('gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep')) { Write-NewEvidence (Join-Path $tempRun 'sweep-output.txt') $OutDir }
+if ($Scenario -in @('gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep','shrine_sell_sweep')) { Write-NewEvidence (Join-Path $tempRun 'sweep-output.txt') $OutDir }
 $hostRt = New-RoleRuntime 'host'
 $cliRt  = New-RoleRuntime 'client'
 

@@ -1230,6 +1230,12 @@ namespace EtgMultiplayer
 
         private void DestroyGroundPickup(PickupObject pickup, string reason)
         {
+            if (pickup != null)
+                DestroyGroundPickup(pickup, reason, pickup.GetComponentInParent<DebrisObject>());
+        }
+
+        private void DestroyGroundPickup(PickupObject pickup, string reason, DebrisObject debris)
+        {
             if (pickup == null || LocalGameReclaimed(pickup)) return;
             TraceNpcRewardOrigin(pickup, "destroy:" + reason);
             npcRewardOrigins.Remove(pickup);
@@ -1244,8 +1250,15 @@ namespace EtgMultiplayer
             }
             retiredPickupObjects.Add(pickup.GetInstanceID());
             DetachPickupInteraction(pickup);
-            DebrisObject debris = pickup.GetComponentInParent<DebrisObject>();
-            GameObject root = debris != null ? debris.gameObject : pickup.gameObject;
+            // Escrow disables the shell. Check its current hierarchy even when inactive.
+            GameObject shell = debris != null ? debris.gameObject : null;
+            GameObject root = pickup.gameObject;
+            if (shell != null && (root == shell || pickup.transform.IsChildOf(shell.transform)))
+                root = shell;
+            if (reason == "pending-cancel")
+                LogBoth("drop ack: pickup=" + pickup.GetInstanceID()
+                    + " escrowRoot=" + (shell != null ? shell.GetInstanceID() : 0)
+                    + " destroyRoot=" + root.GetInstanceID());
             root.SetActive(false);
             UnityEngine.Object.Destroy(root);
         }
@@ -1917,7 +1930,7 @@ namespace EtgMultiplayer
                 SendPickupRetract(retractNetId, operation);
                 return;
             }
-            DestroyGroundPickup(pending.escrow.pickup, "pending-cancel");
+            DestroyGroundPickup(pending.escrow.pickup, "pending-cancel", pending.escrow.debris);
             pendingDrops.Remove(operation);
             MarkClientRecoveryDirty();
         }

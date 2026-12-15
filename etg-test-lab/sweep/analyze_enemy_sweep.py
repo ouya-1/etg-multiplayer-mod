@@ -20,6 +20,144 @@ def load_ndjson(path):
     return rows
 
 
+DOOR_MIMIC = "9189f46c47564ed588b9108965f975c9"
+BUNKER = "8817ab9de885424d9ba83455ead5ffef"
+CRITTER01 = "95ea1a31fc9e4415a5f271b9aedf9b15"
+ERROR_TYPES = {"exception", "driver_error", "error", "runtime_exception", "log_error",
+               "unity_error", "bepinex_error", "probe_drop", "probe_overflow"}
+
+
+def error_windows(events):
+    windows = {}
+    current = None
+    for ev in events:
+        kind, p = ev.get("type"), ev.get("payload") or {}
+        if kind == "case_begin":
+            current = p.get("guid", "").lower()
+        elif kind == "case_end":
+            current = None
+        elif current and (kind in ERROR_TYPES or (kind == "driver_milestone"
+                            and p.get("stage") in ("driver_error", "scenario_failed"))):
+            text = str(p.get("message", p.get("detail", "")))
+            relay = (text == "Peer failed." or text.startswith("System.InvalidOperationException: Peer failed.")
+                     or text.startswith(("Contaminated enemy observer; residuals left untouched:",
+                                         "System.InvalidOperationException: Contaminated enemy observer; residuals left untouched:")))
+            if not relay:
+                windows.setdefault(current, []).append(kind)
+            if kind == "driver_milestone":
+                current = None
+    return windows
+
+
+def grade_enemy(guid, host, client, rows, errors, healthy):
+    if errors:
+        return "RED", "runtime_error:" + ",".join(errors)
+    if not host or not client:
+        if client and (client.get("residualIds") or client.get("childrenLeft")):
+            return "YELLOW", ("missing peer terminal; observer residue attribution incomplete: "
+                             f"wire={client.get('wireId')}, objects={client.get('residualIds', [])}, "
+                             f"actors={client.get('childrenLeft')}")
+        return "YELLOW", f"missing_events(host={bool(host)},client={bool(client)})"
+    for role, result in (("host", host), ("client", client)):
+        remains, before, after = (result.get(k) for k in ("residualIds", "sealedBefore", "sealedAfter"))
+        count = result.get("childrenLeft")
+        if not isinstance(remains, list) or not all(isinstance(x, str) and ":" in x for x in remains) \
+                or type(before) is not bool or type(after) is not bool or type(count) is not int or count < 0 \
+                or type(result.get("sameDungeon")) is not bool:
+            return "YELLOW", role + ": missing strict room/cleanup baseline"
+        if before != after or not result["sameDungeon"]:
+            return "RED", f"{role}: arena changed sealed={before}/{after} sameDungeon={result['sameDungeon']}"
+        for rec in result.get("residueObserved", []):
+            origin = rec.get("origin")
+            if origin == "fixture":
+                return "RED", role + ": confirmed fixture residue"
+            if origin == "cosmetic_debris":
+                names = {"candle_knocked_over_01(Clone)"}
+                if guid == BUNKER:
+                    names.add("VFX_Bunker_Shard_Small(Clone)")
+                if (rec.get("name") not in names or rec.get("type") not in ("DebrisObject", "UnityEngine.MeshRenderer")
+                        or rec.get("root") != "_SpawnManager" or rec.get("parent") != "Debris"
+                        or rec.get("actorGuid") is not None or rec.get("ownerWire") != -1):
+                    return "YELLOW", role + ": ambiguous decoration"
+            elif origin == "preexisting_remote_native":
+                if rec.get("type") != "AIActor" or rec.get("ownerWire") != -1 or not rec.get("parent"):
+                    return "YELLOW", role + ": ambiguous remote actor"
+            elif origin not in ("preexisting_host_wire", "no_fixture_spawned") and not remains:
+                return "YELLOW", role + ": unexplained residue"
+        if remains or count:
+            grade = "RED" if result.get("attributedResidue") is True else "YELLOW"
+            note = "confirmed fixture residue" if grade == "RED" else "unattributed residue; preserved, shard held"
+            return grade, f"{role}: {note}: objects={remains} actors={count}"
+    if host.get("noSafeCell") is True:
+        return "YELLOW", f"NO_SAFE_CELL footprint={host.get('clearanceX')}x{host.get('clearanceY')}"
+    if host.get("detail") in ("REQUIRES_ISOLATED_PROCESS", "ARENA_NOT_READY", "PREFAB_UNAVAILABLE"):
+        return "YELLOW", host["detail"]
+    wire = host.get("wireId")
+    if host.get("spawned") is not True or type(wire) is not int or wire < 0:
+        return "YELLOW", "missing host spawn/binding"
+    if type(client.get("wireId")) is not int:
+        return "YELLOW", "missing client wire"
+    if client["wireId"] != wire:
+        return "RED", "wire ID mismatch"
+    if not healthy:
+        return "YELLOW", "invalid dual run"
+    if guid == DOOR_MIMIC:
+        if not all(type(host.get(k)) is int and 0 < host[k] <= 32 for k in ("clearanceX", "clearanceY")):
+            return "YELLOW", "missing DoorMimic ground footprint"
+        if host.get("total") != 1 or host.get("protectedMimic") is not True or host.get("directDeregister") is not True:
+            return "YELLOW", "missing isolated BossDoorMimic guard/direct retirement"
+    if guid == BUNKER:
+        a, b = host.get("clearanceX"), host.get("clearanceY")
+        if type(a) is not int or type(b) is not int or a < 7 or b < 9:
+            return "YELLOW", "missing verified 7x9 BunkerBoss footprint"
+    if client.get("seen") is not True:
+        return "YELLOW", "no replica bind witness"
+    if client.get("guidMatched") is not True:
+        return "RED", "wrong replica GUID"
+    for role, result in (("host", host), ("client", client)):
+        fields = ("objectDestroyed", "unregistered", "wireRetired", "removed")
+        if not all(type(result.get(k)) is bool for k in fields):
+            return "YELLOW", role + ": missing independent retire witnesses"
+        if not all(result[k] for k in fields):
+            return "RED", role + ": object, room registration or wire survived"
+    count = 0
+    child = changed = bind = False
+    last = -1
+    prev = {}
+    for row in rows:
+        o = row.get("ordinal")
+        if row.get("wireId") != wire or type(o) is not int or not last < o <= 5 \
+                or type(row.get("valid")) is not bool or not isinstance(row.get("nodes"), list):
+            return "YELLOW", "invalid replica sample stream"
+        last = o
+        if not row["valid"]:
+            continue
+        bind |= o == 0
+        count += 1
+        sample = {}
+        for node in row["nodes"]:
+            if not isinstance(node, dict) or type(node.get("nodeId")) is not int or not node["nodeId"] \
+                    or type(node.get("spriteId")) is not int or node["spriteId"] < 0 \
+                    or type(node.get("child")) is not bool:
+                return "YELLOW", "invalid renderer witness"
+            child |= node["child"]
+            anim, clip, frame = (node.get(k) for k in ("animatorId", "clip", "frame"))
+            if type(anim) is int and anim and isinstance(clip, str) and clip and type(frame) is int and frame >= 0:
+                if anim in sample and sample[anim] != (clip, frame):
+                    return "YELLOW", "ambiguous animator sample"
+                sample[anim] = (clip, frame)
+        changed |= any(anim in prev and value != prev[anim] for anim, value in sample.items())
+        prev.update(sample)
+    if not bind or client.get("bindSample") is not True or count != client.get("samples") \
+            or child is not client.get("childVisible") or changed is not client.get("frameChanged"):
+        return "YELLOW", "missing or conflicting bind/animation evidence"
+    if guid == CRITTER01 and count == 1:
+        return "YELLOW", "CRITTER_SHORT_LIVED_BIND_ONLY"
+    if count < 2 or not (child or changed):
+        return "YELLOW", f"weak replica evidence(samples={count},child={child},frameChanged={changed})"
+    return "GREEN", f"enemy_synced(wireId={wire},samples={count},child={child},frameChanged={changed})"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", required=True)
@@ -45,21 +183,26 @@ def main():
     client_sync = {}
     host_errors = []
     client_errors = []
+    samples = {}
+    host_case_errors = error_windows(host_events)
+    client_case_errors = error_windows(client_events)
 
     for ev in host_events:
         t = ev.get("type")
         p = ev.get("payload") or {}
         if t == "case_end" and p.get("guid"):
-            host_end[p["guid"]] = p
-        elif t in ("exception", "driver_error", "error"):
+            host_end[p["guid"].lower()] = p
+        elif t in ERROR_TYPES:
             host_errors.append(ev)
 
     for ev in client_events:
         t = ev.get("type")
         p = ev.get("payload") or {}
         if t == "enemy_sync_end" and p.get("guid"):
-            client_sync[p["guid"]] = p
-        elif t in ("exception", "driver_error", "error"):
+            client_sync[p["guid"].lower()] = p
+        elif t == "enemy_replica_sample" and p.get("guid"):
+            samples.setdefault(p["guid"].lower(), []).append(p)
+        elif t in ERROR_TYPES:
             client_errors.append(ev)
 
     roles = manifest.get("roles") or {}
@@ -68,7 +211,7 @@ def main():
     residual = manifest.get("residualEtgCount")
     run_healthy = (host_exit == 0 and client_exit == 0 and residual == 0 and not manifest.get("runnerError"))
 
-    guids = [g.strip() for g in args.guids.split(",") if g.strip()]
+    guids = [g.strip().lower() for g in args.guids.split(",") if g.strip()]
     results = []
     counts = {"GREEN": 0, "YELLOW": 0, "RED": 0}
 
@@ -78,40 +221,8 @@ def main():
         h = host_end.get(g)
         c = client_sync.get(g)
 
-        verdict = "YELLOW"
-        reason = ""
-        if not h or not c:
-            verdict = "YELLOW" if not run_healthy else "RED"
-            reason = f"missing_events(host={bool(h)},client={bool(c)})"
-        elif h.get("noSafeCell"):
-            verdict = "YELLOW"
-            reason = "NO_SAFE_CELL"
-        elif not h.get("spawned") or int(h.get("wireId", -1)) < 0:
-            verdict = "YELLOW"
-            reason = f"host_spawn_or_bind_failed(spawned={h.get('spawned')},wireId={h.get('wireId')},detail={h.get('detail','')})"
-        else:
-            seen = bool(c.get("seen"))
-            guid_ok = bool(c.get("guidMatched"))
-            active = bool(c.get("active"))
-            finite = bool(c.get("finitePos"))
-            samples = int(c.get("samples", 0))
-            moved = bool(c.get("moved"))
-            sprite_vis = bool(c.get("spriteVisible"))
-            c_removed = bool(c.get("removed"))
-            h_removed = bool(h.get("removed"))
-            children_left = int(h.get("childrenLeft", 0))
-
-            if not seen or not guid_ok or not c_removed or not h_removed or children_left > 0:
-                verdict = "RED"
-                reason = (f"sync_or_cleanup_failed(seen={seen},guidOk={guid_ok},"
-                          f"cRemoved={c_removed},hRemoved={h_removed},childrenLeft={children_left})")
-            elif active and finite and samples >= 2 and (moved or sprite_vis):
-                verdict = "GREEN"
-                reason = (f"enemy_synced(wireId={h.get('wireId')},bindMs={c.get('bindMs')},"
-                          f"retireMs={c.get('retireMs')},samples={samples},moved={moved},sprite={sprite_vis})")
-            else:
-                verdict = "YELLOW"
-                reason = f"weak_replica_evidence(active={active},finite={finite},samples={samples},moved={moved},sprite={sprite_vis})"
+        verdict, reason = grade_enemy(g, h, c, samples.get(g, []),
+                                      host_case_errors.get(g, []) + client_case_errors.get(g, []), run_healthy)
 
         counts[verdict] += 1
         results.append({

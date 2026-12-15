@@ -223,6 +223,11 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         });
         Install("audio_event", InstallAudio);
         string labScenario = Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO");
+        if (labScenario == "shrine_sell_sweep")
+        {
+            Install("shrine_sell_sync", InstallShrineSale);
+            return;
+        }
         if (labScenario == "pickup_sweep")
         {
             Install("pickup_sync", InstallPickupSync);
@@ -233,9 +238,584 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             Install("client_sync", InstallClientSync);
         if (role == "host" && labScenario == "item_sweep")
             Install("host_item_sync", InstallHostItemSync);
+        if (labScenario == "item_sweep") Install("clone820_sync", InstallClone820);
         if (role == "host" && labScenario == "gun_sweep"
             && Environment.GetEnvironmentVariable("ETG_LAB_SYNC_DIAG") == "1")
             Install("host_sync_diag", InstallHostSyncDiag);
+    }
+
+
+
+    sealed class Clone820Witness
+    {
+        internal int slot, objectId;
+        internal uint floor, binding, key, sequence;
+        internal GameObject view;
+        internal string reason;
+    }
+
+    string clone820Actor;
+    MethodInfo clone820Record;
+    bool clone820Ready;
+    int clone820Created, clone820Destroyed;
+    float clone820LastRecord;
+    readonly Dictionary<object, Clone820Witness> clone820Proxies = new Dictionary<object, Clone820Witness>();
+    readonly List<Clone820Witness> clone820Retiring = new List<Clone820Witness>();
+
+    void InstallClone820()
+    {
+        Type mod = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
+        Type wire = AccessTools.TypeByName("EtgMultiplayer.CompanionsWire");
+        if (mod == null || wire == null || AccessTools.Field(wire, "KindClone") == null)
+            throw new MissingMemberException("Candidate does not expose companion kind 5");
+        clone820Record = AccessTools.Method(wire, "TryReadRecord");
+        if (clone820Record == null) throw new MissingMethodException("CompanionsWire.TryReadRecord");
+        Patch(AccessTools.Method(mod, "ApplyCompanionRecord"), null, "Clone820Receive");
+        Patch(AccessTools.Method(mod, "DriveClone820"), null, "Clone820Drive");
+        Patch(AccessTools.Method(mod, "DestroyCompanionProxy"), null, "Clone820Retire");
+        Patch(AccessTools.Method(mod, role == "host" ? "BroadcastWorldPacket" : "SendWorldPacket"),
+            null, role == "host" ? "Clone820HostSend" : "Clone820ClientSend");
+        clone820Ready = true;
+    }
+
+    public static void Clone820Begin(string actor)
+    {
+        var p = active;
+        if (p == null || (actor != "host" && actor != "client")) return;
+        p.clone820Actor = actor;
+        p.clone820Created = p.clone820Destroyed = 0;
+        p.clone820LastRecord = Time.unscaledTime;
+        p.clone820Proxies.Clear();
+        p.clone820Retiring.Clear();
+        p.Add("clone820_probe", "{\"caseId\":\"active_820\",\"ready\":" + (p.clone820Ready ? "true" : "false")
+            + ",\"actorRole\":" + Quote(actor) + "}");
+    }
+
+    // Poll through deferred Unity Destroy; inactivity alone cannot prove retirement.
+    public static bool Clone820Settled()
+    {
+        var p = active;
+        if (p == null || !p.clone820Ready || p.clone820Actor == null) return false;
+        p.Clone820Poll();
+        if (Time.unscaledTime - p.clone820LastRecord < 2f) return false;
+        return p.role == p.clone820Actor || (p.clone820Created > 0
+            && p.clone820Created == p.clone820Destroyed && p.clone820Retiring.Count == 0
+            && !p.clone820Proxies.Values.Any(w => w.view != null));
+    }
+
+    public static bool Clone820End()
+    {
+        var p = active;
+        if (p == null || p.clone820Actor == null) return false;
+        p.Clone820Poll();
+        bool missing = p.clone820Proxies.Values.Any(w => w.view != null) || p.clone820Retiring.Count != 0;
+        bool settled = Clone820Settled();
+        p.Add("clone820_boundary", "{\"caseId\":\"active_820\",\"unretired\":" + (missing ? "true" : "false")
+            + ",\"settled\":" + (settled ? "true" : "false") + ",\"created\":" + Num(p.clone820Created)
+            + ",\"destroyed\":" + Num(p.clone820Destroyed) + ",\"pendingDestroy\":" + Num(p.clone820Retiring.Count)
+            + ",\"quietMs\":" + Num((long)((Time.unscaledTime - p.clone820LastRecord) * 1000f)) + "}");
+        p.clone820Actor = null;
+        p.clone820Proxies.Clear();
+        p.clone820Retiring.Clear();
+        return !missing && settled;
+    }
+
+    void Clone820Poll()
+    {
+        for (int i = clone820Retiring.Count - 1; i >= 0; --i)
+        {
+            Clone820Witness w = clone820Retiring[i];
+            if (w.view != null) continue; // Native Unity Object.Destroy must have actually completed.
+            Clone820Log("destroyed", w);
+            clone820Retiring.RemoveAt(i);
+        }
+    }
+
+    void Clone820Log(string phase, Clone820Witness w)
+    {
+        if (phase == "recv" || phase == "send") clone820LastRecord = Time.unscaledTime;
+        if (phase == "created") clone820Created++;
+        if (phase == "destroyed") clone820Destroyed++;
+        Add("clone820", "{\"caseId\":\"active_820\",\"phase\":" + Quote(phase) + ",\"kind\":5,\"slot\":" + Num(w.slot)
+            + ",\"floor\":" + Num(w.floor) + ",\"binding\":" + Num(w.binding) + ",\"key\":" + Num(w.key)
+            + ",\"wireSeq\":" + Num(w.sequence) + ",\"objectId\":" + Num(w.objectId)
+            + ",\"reason\":" + Quote(w.reason) + "}");
+    }
+
+    static Clone820Witness Clone820Wire(byte[] packet, uint key)
+    {
+        return new Clone820Witness { slot = packet[5], key = key, floor = BitConverter.ToUInt32(packet, 12),
+            binding = BitConverter.ToUInt32(packet, 16), sequence = BitConverter.ToUInt32(packet, 8) };
+    }
+
+    public static void Clone820HostSend(byte[] __0, bool __result)
+    { if (__result) Clone820Send(__0); }
+
+    public static void Clone820ClientSend(byte[] __0)
+    { Clone820Send(__0); }
+
+    static void Clone820Send(byte[] packet)
+    {
+        var p = active;
+        if (p == null || !p.clone820Ready || p.role != p.clone820Actor || packet == null
+            || packet.Length < 26 || packet[4] != 0x9e || (p.role == "host" ? packet[5] != 0 : packet[5] == 0)) return;
+        try
+        {
+            int at = 26;
+            var found = new List<Clone820Witness>();
+            object[] args = { packet, 0, 0, (byte)0, (byte)0, 0, 0, 0, 0, 0, 0 };
+            for (int n = 0; n < packet[6]; ++n)
+            {
+                args[1] = at;
+                if (!Equals(p.clone820Record.Invoke(null, args), true)) return;
+                at = (int)args[10];
+                if ((byte)args[4] == 5)
+                    found.Add(Clone820Wire(packet, unchecked((uint)(int)args[2])));
+            }
+            if (at != packet.Length) return;
+            foreach (Clone820Witness w in found) p.Clone820Log("send", w);
+        }
+        catch (Exception e) { p.Warn("clone820_send", e); }
+    }
+
+    public static void Clone820Receive(object __instance, int __0, uint __1, byte __3, byte[] __7, bool __runOriginal)
+    {
+        var p = active;
+        if (p == null || !p.clone820Ready || p.clone820Actor == null || p.role == p.clone820Actor
+            || !__runOriginal || __3 != 5 || __7 == null || __7.Length < 26
+            || (p.clone820Actor == "host" ? __0 != 0 : __0 == 0)) return;
+        try
+        {
+            var map = ((IDictionary)PickupField(__instance, "companionProxies"))[__0] as IDictionary;
+            object proxy = map == null ? null : map[__1];
+            if (proxy == null || (byte)PickupField(proxy, "kind") != 5
+                || (uint)PickupField(proxy, "lastStateSequence") != BitConverter.ToUInt32(__7, 8)) return;
+            Clone820Witness w = Clone820Wire(__7, __1), prior;
+            if (p.clone820Proxies.TryGetValue(proxy, out prior))
+            {
+                if (prior.binding != w.binding || prior.floor != w.floor || prior.slot != w.slot || prior.key != w.key)
+                { p.Warn("clone820_binding", new InvalidDataException("Companion identity changed")); return; }
+                prior.sequence = w.sequence;
+            }
+            else p.clone820Proxies.Add(proxy, w);
+            p.Clone820Log("recv", w);
+        }
+        catch (Exception e) { p.Warn("clone820_recv", e); }
+    }
+
+    public static void Clone820Drive(object __0)
+    {
+        var p = active;
+        Clone820Witness w;
+        if (p == null || p.clone820Actor == null || __0 == null || !p.clone820Proxies.TryGetValue(__0, out w)
+            || w.view != null) return;
+        try
+        {
+            var view = PickupField(__0, "go") as GameObject;
+            var sprite = PickupField(__0, "sprite") as tk2dBaseSprite;
+            if (view == null || !view.activeInHierarchy || sprite == null || sprite.renderer == null
+                || !sprite.renderer.enabled) return;
+            w.view = view;
+            w.objectId = view.GetInstanceID();
+            p.Clone820Log("created", w);
+        }
+        catch (Exception e) { p.Warn("clone820_create", e); }
+    }
+
+    public static void Clone820Retire(object __2, string __3)
+    {
+        var p = active;
+        Clone820Witness w;
+        if (p == null || p.clone820Actor == null || __2 == null || !p.clone820Proxies.TryGetValue(__2, out w)) return;
+        p.clone820Proxies.Remove(__2);
+        if (w.objectId == 0) return;
+        w.reason = __3;
+        p.clone820Retiring.Add(w);
+        p.Clone820Poll();
+    }
+
+    // Read-only witnesses, armed by the paired lab driver after its role/save barriers.
+    sealed class ShrineSaleTrace
+    {
+        internal int shrine, slot, operation, net, costs, sales, spawns, spawnAmount, uses;
+        internal uint binding, txn;
+        internal Guid owner;
+        internal int outcomeSends, ledgerReplays, suppressedGrants, viewId;
+        internal PickupObject saleView;
+        internal float grantHoldUntil;
+        internal bool granted, beginAck, removeAck, removed, dropReceipt, receivingDrop;
+        internal Vector2 seller;
+        internal readonly HashSet<uint> coins = new HashSet<uint>();
+    }
+
+    ShrineSaleTrace shrineSale;
+    bool shrineSaleReady;
+    public static bool SSReady() { return active != null && active.shrineSaleReady; }
+    public static void SSArm(int shrine, int slot, uint binding, Guid owner, int operation, Vector2 seller)
+    {
+        if (!SSReady()) throw new InvalidOperationException("Shrine/sale probe unavailable");
+        active.shrineSale = new ShrineSaleTrace { shrine = shrine, slot = slot, binding = binding,
+            operation = operation, seller = seller, owner = owner };
+    }
+    public static void SSDisarm() { if (active != null) active.shrineSale = null; }
+    public static long[] SSSnapshot()
+    {
+        ShrineSaleTrace t = SSActive();
+        if (t == null) throw new InvalidOperationException("Shrine/sale probe not armed");
+        return new long[] { t.txn,t.uses,t.granted ? 1 : 0,t.costs,t.net,
+            t.beginAck ? 1 : 0,t.removeAck ? 1 : 0,t.removed ? 1 : 0,
+            t.dropReceipt ? 1 : 0,t.sales,t.spawns,t.spawnAmount,t.outcomeSends,t.ledgerReplays,t.suppressedGrants };
+    }
+    static ShrineSaleTrace SSActive() { return active == null ? null : active.shrineSale; }
+
+    void InstallShrineSale()
+    {
+        Type mod = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
+        if (mod == null) throw new MissingMemberException("EtgMultiplayerPlugin");
+        Patch(AccessTools.Method(mod, "TrySendWorldPacketToPeer"), null, "SSTrySend");
+        Patch(AccessTools.Method(mod, "ApplyIncomeCommit"), "SSCreditBefore", "SSCreditAfter");
+        if (role == "host")
+        {
+            Patch(AccessTools.Method(mod, "HandleShrineUsePacket"), "SSUseBefore", "SSUseAfter");
+            Patch(AccessTools.Method(mod, "DecideShrineUse"), "SSDecideBefore", "SSDecideAfter");
+            Patch(AccessTools.Method(mod, "HandlePickupDrop"), "SSDropBefore", "SSDropAfter");
+            Patch(AccessTools.Method(mod, "SendPickupDropReceipt"), null, "SSDropReceipt");
+            Patch(AccessTools.Method(mod, "BroadcastWorldPacket"), null, "SSBroadcast");
+            Patch(AccessTools.Method(mod, "SendRunPacket"), null, "SSSend");
+            Patch(AccessTools.Method(mod, "HandleSellControl"), null, "SSReceivedAck");
+            Patch(AccessTools.Method(mod, "HandlePickupAck"), null, "SSReceivedAck");
+            Patch(AccessTools.Method(mod, "RegisterHostWorldCoin"), null, "SSRegisterCoin");
+            Patch(AccessTools.Method(typeof(LootEngine), "SpawnCurrency",
+                new Type[] { typeof(Vector2), typeof(int), typeof(bool) }), "SSSpawnBefore", "SSSpawnAfter");
+            Patch(AccessTools.Method(typeof(SellCellController), "AttemptSellItem",
+                new Type[] { typeof(PickupObject) }), "SSSellBefore", "SSSellAfter");
+        }
+        else
+        {
+            Patch(AccessTools.Method(mod, "HandleShrineStatePacket"), "SSStateBefore", "SSStateAfter");
+            Patch(AccessTools.Method(mod, "HandlePickupDropAck"), "SSClientReceiptBefore", "SSClientReceipt");
+            Patch(AccessTools.Method(mod, "HandleSellPickup"), null, "SSReceive");
+            Patch(AccessTools.Method(mod, "HandlePickupRemove"), null, "SSClientRemove");
+            Patch(AccessTools.Method(typeof(ShrineCost), "ApplyCost",
+                new Type[] { typeof(PlayerController) }), null, "SSCost");
+        }
+        shrineSaleReady = true;
+        Add("shrine_sell_probe_ready", "{}");
+    }
+
+    public static void SSCost(ShrineCost __instance, PlayerController __0, bool __runOriginal)
+    {
+        ShrineSaleTrace t = SSActive();
+        if (t != null && t.shrine > 0 && __runOriginal && __instance != null && __instance.cost == 5
+            && __instance.costType == ShrineCost.CostType.MONEY_PER_CURSE && GameManager.HasInstance
+            && __0 == GameManager.Instance.PrimaryPlayer) t.costs++;
+    }
+
+    static void SSLogPacket(int msg, string dir, int id, int kind, uint rev, uint bind, int op, bool sold,
+        float scale, bool accepted = false)
+    {
+        active.Add("sale_packet", "{\"message\":" + Num(msg) + ",\"direction\":" + Quote(dir)
+            + ",\"netId\":" + Num(id) + ",\"kind\":" + Num(kind) + ",\"revision\":" + Num(rev)
+            + ",\"binding\":" + Num(bind) + ",\"operation\":" + Num(op) + ",\"sold\":" + (sold ? "true" : "false")
+            + ",\"scale\":" + scale.ToString("R", CultureInfo.InvariantCulture)
+            + ",\"accepted\":" + (accepted ? "true" : "false") + "}");
+    }
+
+    static void SSObserve(byte[] packet, string dir)
+    {
+        ShrineSaleTrace t = SSActive();
+        if (t == null || packet == null || packet.Length < 24) return;
+        int type = packet[4], id = BitConverter.ToInt32(packet, 8);
+        if ((type == 0x96 || type == 0x97) && t.shrine > 0 && id == t.shrine)
+        {
+            bool use = type == 0x96;
+            if (packet.Length < (use ? 32 : 31)) return;
+            int slot = packet[use ? 5 : 17];
+            uint txn = BitConverter.ToUInt32(packet, use ? 12 : 13);
+            uint binding = BitConverter.ToUInt32(packet, use ? 28 : 18);
+            if (slot != t.slot || binding != t.binding || txn == 0 || txn == UInt32.MaxValue) return;
+            uint value = use ? BitConverter.ToUInt32(packet, 24) : packet[12];
+            if (use && value == 1)
+            {
+                if (t.txn == 0) t.txn = txn;
+                if (t.txn == txn) t.uses++;
+            }
+            if (use && value == 2 && txn == t.txn && dir == "send" && active.role == "client")
+                t.outcomeSends++;
+            if (!use && value == 0 && t.txn == txn) t.granted = true;
+            active.Add(use ? "shrine_use" : "shrine_state", "{\"shrineId\":" + Num(id)
+                + ",\"direction\":" + Quote(dir) + ",\"slot\":" + Num(slot) + ",\"binding\":" + Num(binding)
+                + ",\"txn\":" + Num(txn) + (use ? ",\"mode\":" : ",\"verdict\":") + Num(value) + "}");
+            return;
+        }
+        if (t.operation <= 0 || id <= 0) return;
+        if (type == 0x5D && packet.Length >= 48)
+        {
+            if (active.role == "host" && !(t.receivingDrop || t.net == id)) return;
+            if (active.role == "client" && t.net != 0 && t.net != id) return;
+            byte[] owner = new byte[16];
+            Array.Copy(packet, 24, owner, 0, owner.Length);
+            if (new Guid(owner) != t.owner) return;
+            int tail = 40 + BitConverter.ToUInt16(packet, 20);
+            if (tail + 8 != packet.Length) return;
+            float scale = BitConverter.ToSingle(packet, tail + 4);
+            if (Single.IsNaN(scale) || Single.IsInfinity(scale) || scale < 0f || scale > 1f) return;
+            SSLogPacket(type, dir, id, 0, BitConverter.ToUInt32(packet, tail), t.binding, t.operation, false, scale);
+        }
+        if (type == 0x53 && id == t.net && packet[23] == 1 && packet[22] == 255)
+            SSLogPacket(type, dir, id, 0, 0, t.binding, t.operation, true, 0f);
+    }
+
+    public static void SSTrySend(byte[] __0, object __result)
+    { if (__result != null && __result.ToString() == "Sent") SSObserve(__0, "send"); }
+    public static void SSBroadcast(byte[] __0, bool __result)
+    { if (__result) SSObserve(__0, "send"); }
+    public static void SSSend(byte[] __0) { SSObserve(__0, "send"); }
+
+    public static PickupObject SSSaleView() { return SSActive().saleView; }
+    public static int SSSaleViewId() { return SSActive().viewId; }
+    public static void SSReceive(object __instance, byte[] __0)
+    {
+        SSObserve(__0, "recv");
+        ShrineSaleTrace t = SSActive();
+        if (t == null || t.operation <= 0 || __0 == null || __0.Length < 48 || __0[4] != 0x5D) return;
+        int id = BitConverter.ToInt32(__0, 8);
+        if (id <= 0 || (t.net != 0 && t.net != id)) return;
+        object entry = ((IDictionary)PickupField(__instance, "netPickupsById"))[id];
+        PickupObject view = entry == null ? null : PickupField(entry, "pickup") as PickupObject;
+        if (view == null || view.PickupObjectId != 51 || !view.IsBeingSold) return;
+        t.saleView = view;
+        t.viewId = id;
+    }
+
+    static bool SSShrineKey(ShrineSaleTrace t, byte[] data, bool use)
+    {
+        return t != null && t.shrine > 0 && data != null && data.Length == (use ? 32 : 31)
+            && data[4] == (use ? 0x96 : 0x97)
+            && data[use ? 5 : 17] == t.slot && BitConverter.ToInt32(data, 8) == t.shrine
+            && BitConverter.ToUInt32(data, use ? 28 : 18) == t.binding;
+    }
+
+    static string SSShrineIdentity(ShrineSaleTrace t)
+    {
+        return "{\"shrineId\":" + Num(t.shrine) + ",\"slot\":" + Num(t.slot)
+            + ",\"binding\":" + Num(t.binding) + ",\"txn\":" + Num(t.txn);
+    }
+
+    public static void SSUseBefore(object __instance, byte[] __0, out int __state)
+    {
+        ShrineSaleTrace t = SSActive();
+        __state = SSShrineKey(t, __0, true)
+            ? ((ICollection)PickupField(__instance, "pendingHostShrineUses")).Count : -1;
+    }
+
+    public static void SSUseAfter(object __instance, byte[] __0, int __state)
+    {
+        if (__state >= 0 && ((ICollection)PickupField(__instance, "pendingHostShrineUses")).Count == __state + 1)
+            SSObserve(__0, "recv");
+    }
+
+    public static void SSDecideBefore(object __instance, object __0, out long __state)
+    {
+        __state = -1L;
+        ShrineSaleTrace t = SSActive();
+        if (t == null || t.shrine <= 0 || t.txn == 0 || __0 == null) return;
+        byte[] data = PickupField(__0, "packet") as byte[];
+        if (SSShrineKey(t, data, true) && BitConverter.ToUInt32(data, 12) == t.txn
+            && BitConverter.ToUInt32(data, 24) == 2)
+            __state = (long)PickupField(__instance, "shrineRequestsDuplicate");
+    }
+
+    public static void SSDecideAfter(object __instance, long __state, bool __runOriginal)
+    {
+        ShrineSaleTrace t = SSActive();
+        if (t == null || __state < 0L || !__runOriginal
+            || (long)PickupField(__instance, "shrineRequestsDuplicate") != __state + 1L) return;
+        t.ledgerReplays++;
+        active.Add("shrine_replay", SSShrineIdentity(t) + ",\"mode\":2,\"direction\":\"recv\",\"duplicate\":true}");
+    }
+
+    // Scenario-only fault: withhold the matching native terminal state just long enough for
+    // the client's own retry loop to resend its outcome. Never construct or inject a packet.
+    public static bool SSStateBefore(object __instance, byte[] __0, out object __state)
+    {
+        __state = null;
+        ShrineSaleTrace t = SSActive();
+        if (active == null || active.role != "client" || !SSShrineKey(t, __0, false)
+            || t.txn == 0 || BitConverter.ToUInt32(__0, 13) != t.txn || __0[12] != 0
+            || t.outcomeSends == 0) return true;
+        object pending = ((IDictionary)PickupField(__instance, "pendingShrineUses"))[t.txn];
+        if (pending == null || !(bool)PickupField(pending, "effectDone") || (bool)PickupField(pending, "cancelled")
+            || (bool)PickupField(pending, "committed") || (int)PickupField(pending, "shrineId") != t.shrine)
+            return true;
+        // Product dispatch has already checked the session, floor, and transport handle.
+        object host = ((IDictionary)PickupField(__instance, "remotePlayers"))[0];
+        if (host == null || (uint)PickupField(host, "originBinding")
+            != (uint)PickupField(__instance, "currentEnvelopeBinding")) return true;
+        if (t.suppressedGrants == 0)
+        {
+            t.grantHoldUntil = Time.unscaledTime + 1.1f;
+            t.suppressedGrants++;
+            active.Add("shrine_ack_suppressed", SSShrineIdentity(t) + ",\"verdict\":0,\"direction\":\"recv\"}");
+            return false;
+        }
+        if (t.outcomeSends < 2 && Time.unscaledTime < t.grantHoldUntil) return false;
+        __state = pending;
+        return true;
+    }
+
+    public static void SSStateAfter(byte[] __0, object __state, bool __runOriginal)
+    {
+        ShrineSaleTrace t = SSActive();
+        if (!__runOriginal || !SSShrineKey(t, __0, false)) return;
+        if (__0[12] == 0 && (__state == null || !(bool)PickupField(__state, "committed"))) return;
+        SSObserve(__0, "recv");
+    }
+
+    public static void SSDropBefore(object __instance, byte[] __0)
+    {
+        ShrineSaleTrace t = SSActive();
+        if (t == null || t.operation <= 0 || __0 == null || __0.Length < 40) return;
+        t.receivingDrop = __0[4] == 0x50 && __0[22] == t.slot
+            && BitConverter.ToInt32(__0, 8) == t.operation
+            && (uint)PickupField(__instance, "currentEnvelopeBinding") == t.binding;
+        if (t.receivingDrop) SSLogPacket(0x50, "recv", 0, 0, 0, t.binding, t.operation, false, 0f);
+    }
+
+    public static void SSDropAfter()
+    { ShrineSaleTrace t = SSActive(); if (t != null) t.receivingDrop = false; }
+
+    public static void SSDropReceipt(int __0, int __1, uint __3)
+    {
+        ShrineSaleTrace t = SSActive();
+        if (t == null || !t.receivingDrop || __0 != t.operation || __1 <= 0 || __3 != t.binding) return;
+        if (t.net != 0 && t.net != __1) { active.Warn("shrine_sell_drop", new InvalidOperationException("Drop rebound")); return; }
+        t.net = __1; t.dropReceipt = true;
+        SSLogPacket(0x56, "send", t.net, 0, 0, t.binding, t.operation, false, 0f);
+    }
+
+    public static void SSClientReceiptBefore(object __instance, byte[] __0, out bool __state)
+    {
+        ShrineSaleTrace t = SSActive();
+        __state = t != null && t.operation > 0 && __0 != null && __0.Length >= 16
+            && BitConverter.ToInt32(__0, 8) == t.operation
+            && (uint)PickupField(__instance, "currentEnvelopeBinding") == t.binding
+            && ((IDictionary)PickupField(__instance, "pendingDrops")).Contains(t.operation);
+    }
+
+    public static void SSClientReceipt(object __instance, byte[] __0, bool __state)
+    {
+        ShrineSaleTrace t = SSActive();
+        if (t == null || !__state) return;
+        int id = BitConverter.ToInt32(__0, 12);
+        if (id <= 0 || ((IDictionary)PickupField(__instance, "pendingDrops")).Contains(t.operation)) return;
+        if (t.net != 0 && t.net != id) { active.Warn("shrine_sell_drop", new InvalidOperationException("Receipt rebound")); return; }
+        t.net = id; t.dropReceipt = true;
+        SSLogPacket(0x56, "recv", id, 0, 0, t.binding, t.operation, false, 0f);
+    }
+
+    public static void SSClientRemove(object __instance, byte[] __0)
+    {
+        ShrineSaleTrace t = SSActive();
+        if (t == null || t.net <= 0 || __0 == null || __0.Length < 24 || __0[23] != 1
+            || BitConverter.ToInt32(__0, 8) != t.net || !((IDictionary)PickupField(__instance, "pickupOutcomes")).Contains(t.net)) return;
+        t.removed = true;
+        SSObserve(__0, "recv");
+    }
+
+    public static void SSReceivedAck(object __instance, byte[] __0)
+    {
+        ShrineSaleTrace t = SSActive();
+        if (t == null || t.net <= 0 || __0 == null || __0.Length < 24 || BitConverter.ToInt32(__0, 8) != t.net
+            || (uint)PickupField(__instance, "currentEnvelopeBinding") != t.binding) return;
+        if (__0[4] == 0x64 && __0[6] == 1 && BitConverter.ToUInt32(__0, 12) == 1 && !t.beginAck)
+        {
+            object sale = ((IDictionary)PickupField(__instance, "sellPickupPresentations"))[t.net];
+            if (sale == null || !((HashSet<uint>)PickupField(sale, "acknowledged")).Contains(t.binding)) return;
+            t.beginAck = true;
+            SSLogPacket(0x64, "recv", t.net, 1, 1, t.binding, t.operation, false, 0f, true);
+        }
+        if (__0[4] == 0x55 && !t.removeAck)
+        {
+            object outcome = ((IDictionary)PickupField(__instance, "pickupOutcomes"))[t.net];
+            if (outcome == null || !((HashSet<Guid>)PickupField(outcome, "acknowledged")).Contains(t.owner)) return;
+            t.removeAck = true;
+            SSLogPacket(0x55, "recv", t.net, 0, 0, t.binding, t.operation, true, 0f, true);
+        }
+    }
+
+    public static void SSSellBefore(SellCellController __instance, PickupObject __0, out bool __state)
+    {
+        ShrineSaleTrace t = SSActive();
+        __state = false;
+        if (t == null || t.operation <= 0 || __instance == null || __0 == null) return;
+        try
+        {
+            Type mod = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
+            PropertyInfo instance = AccessTools.Property(mod, "Instance");
+            FieldInfo field = AccessTools.Field(mod, "Instance");
+            object manager = instance != null ? instance.GetValue(null, null) : field != null ? field.GetValue(null) : null;
+            if (manager == null) return;
+            object entry = ((IDictionary)PickupField(manager, "netPickupsByObject"))[__0.GetInstanceID()];
+            if (entry == null || (Guid)PickupField(entry, "owner") != t.owner) return;
+            int net = (int)PickupField(entry, "netId");
+            if (!(t.receivingDrop || t.net == net)) return;
+            bool matched = ((Vector2)__instance.transform.position - t.seller).sqrMagnitude < 0.01f;
+            bool intact = !(bool)PickupField(__instance, "m_isExploded");
+            bool inside = __0.sprite != null && __instance.specRigidbody != null
+                && __instance.specRigidbody.ContainsPoint(__0.sprite.WorldCenter, Int32.MaxValue, true);
+            string gate = !matched ? "wrong_seller" : !intact ? "exploded" : !__0.CanBeSold ? "not_sellable"
+                : __0.IsBeingSold ? "already_selling" : !inside ? "sprite_outside_trigger" : "eligible";
+            Vector2 at = __0.sprite == null ? (Vector2)__0.transform.position : (Vector2)__0.sprite.WorldCenter;
+            active.Add("sale_native_gate", "{\"caseId\":\"sellpit_case\",\"operation\":" + Num(t.operation)
+                + ",\"binding\":" + Num(t.binding) + ",\"netId\":" + Num(net) + ",\"itemId\":" + Num(__0.PickupObjectId)
+                + ",\"gate\":" + Quote(gate) + ",\"sellerObjectId\":" + Num(__instance.GetInstanceID())
+                + ",\"itemObjectId\":" + Num(__0.GetInstanceID()) + ",\"x\":"
+                + at.x.ToString("R", CultureInfo.InvariantCulture) + ",\"y\":" + at.y.ToString("R", CultureInfo.InvariantCulture) + "}");
+            __state = matched && !__0.IsBeingSold;
+        }
+        catch (Exception e) { active.Warn("shrine_sell_native_gate", e); }
+    }
+
+    public static void SSSellAfter(PickupObject __0, bool __state, bool __runOriginal)
+    {
+        ShrineSaleTrace t = SSActive();
+        if (t != null && __state && __runOriginal && __0 != null && __0.IsBeingSold) t.sales++;
+    }
+
+    [ThreadStatic] static int saleSpawnDepth;
+    public static void SSSpawnBefore(Vector2 __0, int __1, bool __2, out bool __state)
+    {
+        ShrineSaleTrace t = SSActive();
+        __state = t != null && t.net > 0 && t.sales == 1 && !__2 && (__0 - t.seller).sqrMagnitude < 16f;
+        if (__state) { t.spawns++; t.spawnAmount += __1; saleSpawnDepth++; }
+    }
+    public static void SSSpawnAfter(bool __state) { if (__state) saleSpawnDepth--; }
+
+    public static void SSRegisterCoin(object __instance, CurrencyPickup __0)
+    {
+        ShrineSaleTrace t = SSActive();
+        if (t == null || saleSpawnDepth == 0 || __0 == null || __0.IsMetaCurrency) return;
+        object entry = ((IDictionary)PickupField(__instance, "coinIdByObject"))[__0.GetInstanceID()];
+        if (!(entry is uint) || !t.coins.Add((uint)entry)) return;
+        active.Add("sale_coin", "{\"coinId\":" + Num((uint)entry) + ",\"value\":" + Num(__0.currencyValue) + "}");
+    }
+
+    public static void SSCreditBefore(object __instance, out long __state)
+    {
+        ShrineSaleTrace t = SSActive();
+        __state = t != null && t.operation > 0 ? Convert.ToInt64(PickupField(__instance, "incomeAppliedDelta"))
+            : Int64.MinValue;
+    }
+
+    public static void SSCreditAfter(object __instance, object __0, long __state, bool __runOriginal)
+    {
+        ShrineSaleTrace t = SSActive();
+        if (t == null || __state == Int64.MinValue || !__runOriginal) return;
+        uint coin = (uint)PickupField(__0, "CoinId");
+        long delta = Convert.ToInt64(PickupField(__instance, "incomeAppliedDelta")) - __state;
+        if (coin == 0 || delta <= 0 || (active.role == "host" && !t.coins.Contains(coin))) return;
+        active.Add("sale_credit", "{\"coinId\":" + Num(coin) + ",\"delta\":" + Num(delta) + "}");
     }
 
     // The driver reads these witnesses; the probe never performs a pickup.
@@ -1191,10 +1771,119 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
 
     static int AudioEmitter(GameObject go) { return go == null ? 0 : go.GetInstanceID(); }
 
+    const string CerebralLoop = "Play_WPN_cerebralbore_loop_01";
+    sealed class WwiseLoop
+    {
+        internal int origin, emitter, frame;
+        internal uint playing, expectedEvent;
+        internal ulong expectedObject;
+        internal long serial;
+        internal bool baseline, reused;
+    }
+    readonly List<WwiseLoop> wwiseLoops = new List<WwiseLoop>();
+    readonly Dictionary<uint, WwiseLoop> wwisePids = new Dictionary<uint, WwiseLoop>();
+    int wwiseCase = -1;
+    long wwiseSerial;
+    bool wwiseOverflow;
+    float wwiseNext;
+
+    public static void SynAudioCase(int index)
+    {
+        var p = active;
+        if (p == null) return;
+        lock (p.gate) p.wwiseCase = index == 182 || index == 369 ? index : -1;
+    }
+
+    void WwisePost(string name, GameObject go, uint playing)
+    {
+        if (playing == 0 || (wwiseCase < 0 && wwisePids.Count == 0)) return;
+        bool target = String.Equals(name, CerebralLoop, StringComparison.OrdinalIgnoreCase);
+        WwiseLoop prior;
+        int emitter = AudioEmitter(go);
+        if (wwisePids.TryGetValue(playing, out prior))
+        {
+            if (target && prior.origin == wwiseCase && prior.emitter == emitter && prior.frame == frame) return;
+            prior.reused = true;
+        }
+        if (!target || wwiseCase < 0) return;
+        if (wwiseLoops.Count >= 96)
+        {
+            if (!wwiseOverflow)
+                Warn("synergy_wwise", new InvalidOperationException("Cerebral Bore evidence capacity exceeded"));
+            wwiseOverflow = true;
+            return;
+        }
+        var w = new WwiseLoop { origin = wwiseCase, emitter = emitter, frame = frame,
+            playing = playing, serial = ++wwiseSerial, reused = prior != null };
+        try
+        {
+            if (go != null && AkSoundEngine.IsInitialized())
+            {
+                w.expectedEvent = AkSoundEngine.GetIDFromString(name);
+                w.expectedObject = AkSoundEngine.GetAkGameObjectID(go);
+            }
+        }
+        catch (Exception e) { Warn("synergy_wwise", e); }
+        wwiseLoops.Add(w);
+        wwisePids[playing] = w;
+        WwiseLog(w, "post", 0, 0u, 0UL);
+        WwiseRead(w, 0);
+    }
+
+    void WwiseLog(WwiseLoop w, string stage, int round, uint eid, ulong go)
+    {
+        Add("synergy_wwise", "{\"synergyIndex\":" + Num(w.origin) + ",\"serial\":" + Num(w.serial)
+            + ",\"stage\":" + Quote(stage) + ",\"round\":" + Num(round)
+            + ",\"eventName\":" + Quote(CerebralLoop) + ",\"playingId\":" + Num(w.playing)
+            + ",\"emitterId\":" + Num(w.emitter) + ",\"expectedEvent\":" + Num(w.expectedEvent)
+            + ",\"expectedObject\":" + w.expectedObject.ToString(CultureInfo.InvariantCulture)
+            + ",\"eventId\":" + Num(eid) + ",\"akObjectId\":" + go.ToString(CultureInfo.InvariantCulture) + "}");
+    }
+
+    void WwiseRead(WwiseLoop w, int round)
+    {
+        uint eid = 0;
+        ulong go = 0;
+        string stage = "unknown";
+        try
+        {
+            if (!w.reused && w.expectedEvent != 0 && w.expectedObject != 0
+                && w.expectedObject != UInt64.MaxValue && AkSoundEngine.IsInitialized())
+            {
+                eid = AkSoundEngine.GetEventIDFromPlayingID(w.playing);
+                go = AkSoundEngine.GetGameObjectFromPlayingID(w.playing);
+                if (eid == w.expectedEvent && go == w.expectedObject) stage = round == 0 ? "baseline" : "active";
+                else if (eid == 0 && (go == 0 || go == UInt64.MaxValue)) stage = "gone";
+                else stage = "conflict";
+            }
+            else if (w.reused) stage = "reused";
+        }
+        catch (Exception e) { Warn("synergy_wwise", e); }
+        if (round == 0)
+        {
+            if (stage != "baseline") return;
+            w.baseline = true;
+        }
+        WwiseLog(w, stage, round, eid, go);
+    }
+
+    public static void SynAudioSample(int round)
+    {
+        var p = active;
+        if (p == null || (round != 1 && round != 2)) return;
+        lock (p.gate)
+        {
+            foreach (WwiseLoop w in p.wwiseLoops) p.WwiseRead(w, round);
+            p.Add("synergy_wwise_round", "{\"round\":" + Num(round)
+                + ",\"complete\":" + (p.wwiseOverflow ? "false" : "true") + "}");
+        }
+    }
+
     public static void AudioPost(string __0, GameObject __1, uint __result, bool __runOriginal)
     {
         var p = active;
         if (p == null || !__runOriginal || string.IsNullOrEmpty(__0)) return;
+        lock (p.gate) p.WwisePost(__0, __1, __result);
         bool loop = __0.IndexOf("loop", StringComparison.OrdinalIgnoreCase) >= 0;
         bool stop = __0.StartsWith("stop", StringComparison.OrdinalIgnoreCase);
         if (stop ? !loop && __0.IndexOf("drill", StringComparison.OrdinalIgnoreCase) < 0
@@ -1416,6 +2105,13 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     {
         if (!running) return;
         frame = Time.frameCount;
+        if (wwiseLoops.Count > 0 && Time.unscaledTime >= wwiseNext)
+        {
+            wwiseNext = Time.unscaledTime + 0.05f;
+            lock (gate)
+                foreach (WwiseLoop w in wwiseLoops)
+                    if (!w.baseline && !w.reused) WwiseRead(w, 0);
+        }
         if (Time.unscaledTime >= sampleAt)
         {
             sampleAt = Time.unscaledTime + 0.25f;

@@ -1,0 +1,112 @@
+# Offline PowerShell 7: exercise the real ACK and destroy methods with an in-memory hierarchy.
+$ErrorActionPreference = 'Stop'
+$source = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../src/EtgMultiplayerPickups.cs') -Raw -Encoding utf8
+function Read-Method([string]$signature) {
+    $m = [regex]::Match($source, '(?ms)^        private void ' + [regex]::Escape($signature) + '.*?^        \}')
+    if (!$m.Success) { throw "Missing method: $signature" }
+    return $m.Value
+}
+
+$ground = Read-Method 'GroundedLocalDrop('
+$ack = Read-Method 'HandlePickupDropAck('
+$destroy = Read-Method 'DestroyGroundPickup(PickupObject pickup, string reason, DebrisObject debris)'
+if ($ground -cnotmatch '(?s)pending\.escrow = drop;.*?drop\.debris\.gameObject\.SetActive\(false\);.*?SendPendingDrop\(pending\);') {
+    throw 'Expected the original shell to be held inactive until ACK'
+}
+if (!$ack.Contains('DestroyGroundPickup(pending.escrow.pickup, "pending-cancel", pending.escrow.debris);')) {
+    throw 'Positive ACK must pass its captured debris'
+}
+if ($destroy.Contains('GetComponentInParent')) { throw 'Do not rediscover an inactive or reparented shell' }
+
+$code = @'
+using System;
+using System.Collections.Generic;
+public class SellPit2411 {
+    class Transform {
+        public Transform parent;
+        public bool IsChildOf(Transform other) {
+            for (var t=parent; t!=null; t=t.parent) if (t==other) return true;
+            return false;
+        }
+    }
+    class GameObject {
+        public Transform transform = new Transform();
+        public bool active = true, destroyed = false;
+        int id;
+        public GameObject(int n) { id=n; }
+        public int GetInstanceID() { return id; }
+        public void SetActive(bool value) { active=value; }
+    }
+    class PickupObject {
+        public string name="test";
+        public int PickupObjectId=7;
+        public GameObject gameObject=new GameObject(11);
+        public Transform transform { get { return gameObject.transform; } }
+        public int GetInstanceID() { return 99; }
+    }
+    class DebrisObject { public GameObject gameObject=new GameObject(22); }
+    class LocalDrop { public PickupObject pickup=new PickupObject(); public DebrisObject debris=new DebrisObject(); }
+    class PendingDrop {
+        public LocalDrop escrow=new LocalDrop(); public object state=null;
+        public int retractNetId,retractAttempts; public float retractAt; public bool rejected;
+    }
+    static class UnityEngine {
+        public static class Object { public static void Destroy(GameObject go) { go.destroyed=true; } }
+    }
+    static class Time { public const float unscaledTime=0; }
+    const float PickupRetractResendInterval=1;
+    Dictionary<int,PendingDrop> pendingDrops=new Dictionary<int,PendingDrop>();
+    HashSet<PickupObject> npcRewardOrigins=new HashSet<PickupObject>();
+    HashSet<int> retiredPickupObjects=new HashSet<int>();
+    int groundPickupsDestroyed,groundDestroyLogCount,dropAckKeptLocal,retracts;
+    int[] groundDestroyByReason=new int[1];
+    bool reclaimed;
+    string log="";
+    bool CurrentHeartOrDropReceipt(){return true;}
+    bool IsHeartStorageDrop(object state){return false;}
+    bool LocalGameReclaimed(PickupObject p){return reclaimed;}
+    void LogBoth(string s){log+=s;}
+    int EquipmentKind(PickupObject p){return 1;}
+    int GroundDestroyReasonIndex(string s){return 0;}
+    void DetachPickupInteraction(PickupObject p){}
+    void TraceNpcRewardOrigin(PickupObject p,string s){}
+    void DestroyGroundPickup(PickupObject p,string s){throw new Exception("lost escrow");}
+    void SendPickupRetract(int id,int op){retracts++;}
+    void MarkClientRecoveryDirty(){}
+'@ + $ack + $destroy + @'
+    void RunCase(string scenario) {
+        var pending=new PendingDrop();
+        pendingDrops[1]=pending;
+        var pickup=pending.escrow.pickup;
+        var shell=pending.escrow.debris.gameObject;
+        shell.SetActive(false);
+        pickup.transform.parent=new Transform { parent=shell.transform };
+        if (scenario=="same") pickup.gameObject=shell;
+        if (scenario=="moved") pickup.transform.parent=new Transform();
+        if (scenario=="missing") pending.escrow.debris=null;
+        reclaimed=scenario=="reclaimed";
+        byte[] packet=new byte[16];
+        packet[8]=1;
+        if (scenario!="denied") packet[12]=3;
+        HandlePickupDropAck(packet);
+        if (reclaimed || scenario=="denied") {
+            if (shell.destroyed || pickup.gameObject.destroyed || pendingDrops.Count!=1
+                || (reclaimed ? retracts!=1 : !pending.rejected)) throw new Exception(scenario);
+            return;
+        }
+        bool useShell=scenario=="same" || scenario=="ancestor";
+        GameObject root=useShell ? shell : pickup.gameObject;
+        if (!root.destroyed || root.active || shell.destroyed!=useShell || pendingDrops.Count!=0
+            || (pickup.gameObject!=root && pickup.gameObject.destroyed)
+            || !log.Contains("escrowRoot="+(scenario=="missing"?0:22)+" destroyRoot="+root.GetInstanceID()))
+            throw new Exception(scenario);
+    }
+    public static void Run() {
+        foreach (string c in new[]{"ancestor","same","moved","missing","reclaimed","denied"})
+            new SellPit2411().RunCase(c);
+    }
+}
+'@
+Add-Type -TypeDefinition $code -Language CSharp -CompilerOptions '/langversion:5'
+[SellPit2411]::Run()
+'PASS: 3 source contracts; 6 ACK cases (inactive ancestor, same, moved, missing, reclaimed, denied)'

@@ -16,6 +16,8 @@ $runs = Join-Path $lab 'runs'
 $launcher = Join-Path $lab 'run_e2e_duo.ps1'
 $catalog = Join-Path $lab 'catalog\catalog.json'
 $analyzer = Join-Path $PSScriptRoot 'analyze_synergy_sweep.py'
+# Pin recipes whose real processor owner or full mandatory count is ambiguous in the catalog.
+$canonicalRecipes = @{ 228 = '228:176:14'; 229 = '229:225:98'; 326 = '326:377:39'; 347 = '347:57:467:468' }
 if (!$Specs) {
     if ($Suite -eq 'Golden12') {
         $Specs = '65:365:111,39:327:209,204:347:407,200:360:406,14:181:182,202:20:475,76:10:402,40:22:35,43:143:379,134:41:295,231:55:58,8:153:298'
@@ -55,6 +57,11 @@ if (!$Specs) {
                 }
             }
             elseif ($reqG.Count -eq 0 -and $reqI.Count -eq 1 -and $optG.Count -gt 0) { $pair = @($optG[0], $reqI[0]) }
+            $idx = [int]$s.index
+            if ($canonicalRecipes.ContainsKey($idx)) {
+                if ($usedIdx.Add($idx)) { $gen.Add($canonicalRecipes[$idx]) }
+                continue
+            }
             if ($null -eq $pair -or $pair[0] -eq $pair[1]) { continue }
             $owners = @($s.linkedGunProcessorOwners)
             if ($owners.Count -gt 0 -and ($owners -notcontains $pair[0]) -and ($owners -contains $pair[1])) {
@@ -73,11 +80,14 @@ if (!$Specs) {
 $seen = [Collections.Generic.HashSet[int]]::new()
 $specsArray = @(foreach ($s in $Specs.Split(',')) {
     $s = $s.Trim()
-    if ($s -notmatch '^(0|[1-9][0-9]*):(0|[1-9][0-9]*):(0|[1-9][0-9]*)$') {
+    if ($s -cne '347:57:467:468' -and $s -cnotmatch '\A(0|[1-9][0-9]*):(0|[1-9][0-9]*):(0|[1-9][0-9]*)\z') {
         throw "Invalid spec: $s"
     }
     $a = [int[]]$s.Split(':')
-    if (!$seen.Add($a[0]) -or $a[1] -eq $a[2]) { throw "Invalid/duplicate: $s" }
+    if ($canonicalRecipes.ContainsKey($a[0]) -and $s -cne $canonicalRecipes[$a[0]]) {
+        throw "Use canonical recipe $($canonicalRecipes[$a[0]]) instead of $s"
+    }
+    if (!$seen.Add($a[0]) -or @($a[1..($a.Length-1)] | Select-Object -Unique).Count -ne $a.Length - 1) { throw "Invalid/duplicate: $s" }
     $s
 })
 $Specs = $specsArray -join ','

@@ -127,6 +127,19 @@ pwsh -NoProfile -File .\etg-test-lab\sweep\run_pickup_sweep.ps1 -Ids "67,68,73"
 
 - `analyze_pickup_sweep.py` 自动输出 `pickup_sweep_summary.json` 与 `pickup_sweep_report.md`（缺证据为 YELLOW；重复/丢账、未清理残留或运行异常为 RED）。
 
+## 5.6 神龛与 SellPit 扫测（`sweep/run_shrine_sell_sweep.ps1` 与 `sweep/analyze_shrine_sell_sweep.py`）
+
+用于在 1 层隔离房间依次验证 **Cleanse Shrine（净化神龛）**（余额不足拒付、足够铜币清零诅咒、延迟终端 ACK 重放去重）与 **SellPit（售卖坑）**（客机丢枪托管、主机受理并产币、客机原始托管 `DebrisObject` 外壳与售卖视图共同退役、钱包入账校核）。
+
+```powershell
+# 默认无头双开执行 Cleanse Shrine + SellPit 全链路验证：
+pwsh -NoProfile -File .\etg-test-lab\sweep\run_shrine_sell_sweep.ps1
+# 仅静态校验前置接线不启动游戏：
+pwsh -NoProfile -File .\etg-test-lab\sweep\run_shrine_sell_sweep.ps1 -ValidateOnly
+```
+
+- `analyze_shrine_sell_sweep.py` 自动输出 `shrine_sell_sweep_summary.json` 与 `shrine_sell_sweep_report.md`（证据完整且无违规为 GREEN，缺证据为 YELLOW，重复结算/视图或外壳残留/运行异常为 RED）。
+
 ## 6. 多分片串行模板
 
 ```powershell

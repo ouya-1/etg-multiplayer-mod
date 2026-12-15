@@ -19,6 +19,7 @@
   - `Golden12`（12 项）：**12 GREEN / 0 YELLOW / 0 RED**
   - `CoreMechanisms`（46 项：DualWield / GunForme / Hovering / Reload / Beam）：**39 GREEN / 6 YELLOW / 1 RED**
   - `TransformGun`（73 项，3 分片）：**70 GREEN / 1 YELLOW / 2 RED**
+  - **协同 6 项专项复测（`20261215_231119_992_synergy_sweep` + `analyze_synergy_sweep.py` 修复后）**：**4 GREEN / 2 YELLOW / 0 RED**（`#347 #MASTER_CHIEF`、`#326 #BUSTERGUN`、`#229 #DESTINY`、`#228 #INSECTKINGDOM` 转 GREEN；`#182 #CRASHBUSTER` 与 `#369 #CEREBRAL_BROS` Host 侧 `playingId` 两轮干净耗尽、Client 侧为影子静音路径 `client:U6:no_post` 保留 YELLOW）。
 
 ### 3. 同伴与环绕物（`PassivesCompanions`：22 项可执行 / 2 项隔离）
 - **状态**：已完成全量扫描，并完成 `PlayerOrbitalFollower` 同步缺口修复与全绿复测。
@@ -45,8 +46,10 @@
     - 批次 2（4 项带靶敌主动 `-TargetMode enemy`，run `20261215_194722_463`）：**4 GREEN / 0 YELLOW / 0 RED**（128.03s，`#448 Boomerang`、`#320 Ticket`、`#206 Charm Horn`、`#439 Bracket Key`）
     - 批次 3（5 项终检 + 黑洞隔离复跑，runs `20261215_195552_588`、`20261215_195958_276`）：新增 **3 GREEN**（`#136 C4` 二段引爆 `envAck=1`、`#155 Singularity` `bhUplink=40`、`#205 Poison Vial` `envAck=1`），并在 `DriverPlugin.cs` 增加每项后 `BlackHoleDoer` 清理防止跨项串扰。
   - **最终累计已验证 GREEN（27 项，#2409 已收口关闭）**：首轮 7 项（`#447`、`#201`、`#644`、`#65`、`#237`、`#411`、`#662`）+ 复测新增 20 项（`#242`、`#252`、`#443`、`#66`、`#71`、`#108`、`#109`、`#136`、`#155`、`#205`、`#206`、`#234`、`#308`、`#366`、`#438`、`#460`、`#499`、`#448`、`#320`、`#439`）。
-  - **最终盘点结论**：
-    - **真实剩余同步缺口（仅 2 项）**：`#432 Jar of Bees`（客机瓶碎生成本地蜜蜂未上行）与 `#820 Shadow Clone`（`IsKageBunshinItem` 在 `EtgMultiplayerActiveEffects.cs:1808` 显式排除，影分身仅在本地存在）。
+  - **最终盘点结论与修复闭环**：
+    - **`#432 Jar of Bees`（#2416，已修复关单 `e0219ad0`）**：Client/Host 双端复测 GREEN（`hostShotsReceived: 0→52`、`shot77=16`，`#205/#366` 无回归）。
+    - **`#820 Shadow Clone`（#2417，已修复关单 `b96a283c`）**：新增 kind 5 视觉代理与 `CloneShotSource820` 派生弹幕同步，Client/Host 双端复测 GREEN（`paired_lifecycle=1`）。
+    - **已验证 GREEN 累计 29 项**（含 `#432` 与 `#820`），主线同步缺口已清零。
     - **已有钩子但需特殊实战条件（4 项）**：`#403 Melted Rock`（已接入 `ActiveProfileCorpseBlast`，待常规击杀落尸夹具）、`#643 Daruma`（闪避近弹）、`#663 Resourceful Sack`（吞弹充能）、`#558 Bottle`（房内拾取物）。
     - **纯本地/其他状态包承载（20 项）**：自回血/护甲/数值 Buff/隐身/飞行等，以及 `#224 Blank`（进入 `player.Blanks`）。
 
@@ -55,18 +58,26 @@
 - **常规 151 项（5 分片，每片 30–31 项，耗时 133.7s–135.1s）**：**148 GREEN / 3 YELLOW / 0 RED**
   - **3 YELLOW**：`FleshCubeGuy`、`GrenadeGuy`（生成后极快自爆/消亡，样本数为 0 但清理干净）、`BulletML_Mule_For_Dave`（开发测试占位体，无可见 Sprite）。
 - **原排除 38 项（#2410 实测，2 批）**：
-  - 非宝箱怪排除敌人 28 项（`20261215_200929_367_enemy_sweep_NormalEnemies_s0of1`，144.52s）：**27 GREEN / 1 YELLOW / 0 RED**（1 YELLOW 为 `BossFinalRobot_Critter01`）。
+  - 非宝箱怪排除敌人 28 项（`20261215_200929_367_enemy_sweep_NormalEnemies_s0of1`，144.52s）：**27 GREEN / 1 YELLOW / 0 RED**；后续 `BossFinalRobot_Critter01` 单跑复测（`20261215_233547_143_enemy_sweep_Pilot_s0of1`，90.44s）**GREEN**。
   - 宝箱怪与炮塔 10 项（`20261215_201155_926_enemy_sweep_NormalEnemies_s0of1`，127.55s）：**10 GREEN / 0 YELLOW / 0 RED**（6 类箱怪 + `PedestalMimic` + `WallMimic` + 2 类 `Tutorial_Gun_Turret` 全绿）。
-- **全量敌人合计（189 项）**：**185 GREEN / 4 YELLOW / 0 RED（97.9% GREEN，0 RED）**。
+- **全量敌人合计（189 项）**：**186 GREEN / 3 YELLOW / 0 RED（98.4% GREEN，0 RED）**。
 
-### 6. Boss 扫测（`bosses`：目录 38，已验证 18 项 GREEN）
+### 6. Boss 扫测（`bosses`：目录 38，已验证 20 项 GREEN）
 - **通用 Boss 试点（6/6 GREEN）**：`20261215_190526_175_enemy_sweep_BossesPilot_s0of1`（103.57s），覆盖 `Beholster`、`GatlingGull`、`BulletKing`、`Blobulord`、`Meduzi`、`GiantPowderskull`。
 - **标准竞技场 Boss 扩展批次（14 项，`20261215_200739_217_enemy_sweep_BossesPilot_s0of1`，108.41s）**：**11 GREEN / 1 YELLOW / 2 RED**
   - **+11 GREEN**：`Bashellisk`、`BulletBishop`、`BulletBrosSmiley`、`HighPriest`、`ManfredsRival`、`MineFlayer`、`OldBulletKing`、`Psychoman`、`TankTreader`、`TutorialKnightBeastMode`、`Shopkeep_Boss`。
-  - **1 YELLOW**：`BulletBrosShades`（5 次有效采样，未移动/未换帧）。
-  - **2 RED（夹具因素）**：`BossDoorMimic`（Client `wireId=65` 5 次采样且已移除，但 Host 销毁时触发 `BossDoorMimicDeathController.OnBossDeath` 空引用，导致 `hRemoved=False, childrenLeft=1` 并中断后续 `Lich`）。
-- **`Lich` 独立复测（`20261215_205510_512_enemy_sweep_Pilot_s0of1`，104.97s）**：**1 GREEN / 0 YELLOW / 0 RED**（`wireId=53, bindMs=429, samples=5, sprite=True`）。
-- **剩余 17 项**：`BunkerBoss`（需 7×9 净空单独试跑）、`BossDoorMimic`（非死亡退场复测）、`Megalich`/`Infinilich`、`DraGun`/`AdvancedDraGun`、`DemonWall`、`Helicopter`、`ResourcefulRat_Boss`/`MetalGearRat`、7 个 `BossFinal*` 过去关 Boss。
+  - **1 YELLOW**：`BulletBrosShades`（补齐 `0×0` footprint 回退后可正常刷出与同步，击杀后 Host 侧遗留碎片 `debris:-94476 / renderer:-94470` 待归因）。
+- **专项单跑补绿（+3 GREEN）**：
+  - `Lich`（`20261215_205510_512_enemy_sweep_Pilot_s0of1`，104.97s）：**GREEN**（`wireId=53, bindMs=429, samples=5, sprite=True`）。
+  - `BunkerBoss`（`20261215_230718_912_enemy_sweep_Pilot_s0of1`，103.06s）：**GREEN**（`wireId=53, samples=6, child=True`）。
+  - `BossDoorMimic`（`20261215_233403_487_enemy_sweep_Pilot_s0of1`，102.2s，接入非死亡退场与 `EtgmDeathFx_` 自然销毁等待）：**GREEN**。
+- **剩余 15 项原生房/过去关 Boss + `BulletBrosShades`**：`Megalich`/`Infinilich`、`DraGun`/`AdvancedDraGun`、`DemonWall`、`Helicopter`、`ResourcefulRat_Boss`/`MetalGearRat`、7 个 `BossFinal*` 过去关 Boss。
+
+### 8. 地面拾取物、神龛与 SellPit（#2411）
+- **`pickup_sweep`（`14/14 GREEN`）**：覆盖 `#67` 钥匙、`#68` 铜币、`#73` 半心、`#120` 护甲、`#78` 弹药及满容量不消耗对照。
+- **`shrine_sell_sweep`（`20261215_232918_008_shrine_sell_sweep`，108.52s，全绿）**：
+  - `shrine_case`（Cleanse Shrine 4 壳拒付、5 壳清诅咒、延迟 ACK 重放去重）：**GREEN**。
+  - `sellpit_case`（修复 `EtgMultiplayerPickups.cs` 正向 DropAck 未销毁非活动父壳 `DebrisObject` 缺陷后复测）：**GREEN**（`netId=1, operation=1, itemId=51, expected=16`）。
 
 ### 7. 全量被动道具（`PassivesAll`：194 项可执行 / 25 项隔离）
 - **状态**：已完成全量 194 项可还原被动道具双开扫测（6 分片 + 补跑 Pilot 初始被动隔离后的 36 项）。
@@ -95,9 +106,10 @@
 | [#2408](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2408) | `closed` | 主动道具（54）、常规敌人（151）与通用 Boss 试点（6/6）双开扫测 | 主动 7G/46Y/1R；常规敌人 148G/3Y/0R；通用 Boss 试点 6/6 GREEN |
 | [#2412](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2412) | `closed` | 全量被动道具（`PassivesAll` 194/194 全绿）双开扫测与 Pilot 初始被动隔离 | 194/194 GREEN（0 YELLOW / 0 RED），补齐自毁地图与 Pilot 初始被动隔离 |
 | [#2409](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2409) | `closed` | `[P1]` 主动道具 41 项 `client_local_only` 同步盘点与 5 项目标型道具带靶敌夹具 | 已收口：累计 **27 GREEN**，真实剩余缺口仅 `#432 Jar of Bees` / `#820 Shadow Clone` |
-| [#2410](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2410) | `open` | `[P2]` 剩余 32 项特殊/多阶段 Boss 与 38 项特殊排除敌人专属夹具 | 38 项排除敌人已收口（37G/1Y/0R）；Boss 18/38 GREEN（含 `Lich`）；余 17 项特殊/原房 Boss |
-| [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | `open` | `[P3]` 其他目录实体（拾取物/NPC/机关）覆盖与遗留协同边界项收口 | 首轮 `pickup_sweep` 5 项 14/14 GREEN；协同 3R/7Y 已审计定性；待测神龛/`SellPit` |
-| [#2416](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2416) | `open` | `[主动道具同步]` 客机使用 `#432 Jar of Bees` 砸碎后未在房主端生成同步蜜蜂 | 已修复并通过双端实机复测（客机 `hostShotsReceived: 0→52` GREEN、房主 `shot77=16` GREEN，`#205/#366` 无回归），待提交收口 |
+| [#2410](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2410) | `open` | `[P2]` 剩余 32 项特殊/多阶段 Boss 与 38 项特殊排除敌人专属夹具 | 38 项排除敌人 38/38 全绿（总敌人 186/189 GREEN, 0 RED）；Boss 20/38 GREEN（新增 `Lich`/`BunkerBoss`/`BossDoorMimic`）；余 15 原房/过去关 Boss + `BulletBrosShades` 碎片 |
+| [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | `open` | `[P3]` 其他目录实体（拾取物/NPC/机关）覆盖与遗留协同边界项收口 | `pickup_sweep` 14/14 GREEN；`shrine_sell_sweep` 全绿（含 `EtgMultiplayerPickups.cs` SellPit 托管壳修复）；协同 6 项 4G/2Y/0R |
+| [#2416](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2416) | `closed` | `[主动道具同步]` 客机使用 `#432 Jar of Bees` 砸碎后未在房主端生成同步蜜蜂 | 已修复关单（`e0219ad0`），客机/房主双端实机复测 GREEN |
+| [#2417](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2417) | `closed` | `[主动道具同步]` `#820 Shadow Clone`（影分身）在对端不可见与复制弹幕同步补齐 | 已修复关单（`b96a283c`），客机/房主双端实机复测 GREEN |
 
 ---
 
@@ -105,7 +117,7 @@
 
 | 优先级 | 关联 Issue | 类别 / 项目 | 规模 | 当前状态 | 建议推进方式 |
 |---|---|---|---:|---|---|
-| P2 | [#2410](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2410) | **剩余特殊 Boss 与排除敌人** | 余 18 项特殊 Boss（38 项排除敌人已 37G/1Y/0R） | 185/189 敌人 GREEN（0 RED），17/38 Boss GREEN | 先补测 `BunkerBoss`、`BossDoorMimic` 非死亡退场与 `Lich`，再按需覆盖原房/过去关 Boss |
-| P3 | [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | **其他目录项与遗留协同边界项** | 110 项其他实体 + 协同 3 RED / 7 YELLOW | 已有目录与复现记录 | 按联机风险优先覆盖可交互拾取物/NPC/机关，并逐项收口协同边界项 |
+| P2 | [#2410](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2410) | **剩余特殊 Boss** | 余 15 项原生房/过去关 Boss + `BulletBrosShades` | 186/189 敌人 GREEN（0 RED），20/38 Boss GREEN | 归因 `BulletBrosShades` 死亡碎片，再按需覆盖原生房/过去关 Boss |
+| P3 | [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | **其他可交互实体与协同音轨决策** | 其余 NPC/机关 + 协同 2 YELLOW（`#182`/`#369`） | `pickup_sweep` 与 `shrine_sell_sweep` 全绿，协同 4G/2Y/0R | 扩展商店/宝箱/NPC 交互扫测，并确认远端钻头弹音效策略 |
 
 > 全量脚本用途与命令行用法请参见 [SCRIPTS_REFERENCE.md](./SCRIPTS_REFERENCE.md)。

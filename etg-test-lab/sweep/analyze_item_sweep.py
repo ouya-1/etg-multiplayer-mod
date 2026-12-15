@@ -23,6 +23,101 @@ def load_ndjson(path):
     return rows
 
 
+def grade_clone820(logs, actor_role):
+    """Kind-5 witnesses, not generic companion counters or a view surviving until quit."""
+    observer = "host" if actor_role == "client" else "client"
+    phases = {}
+    for role in (actor_role, observer):
+        active = False
+        begin = end = 0
+        ready = boundary = local_done = False
+        phases[role] = []
+        last_seq = 0
+        for row in logs[role]:
+            payload = row.get("payload") or {}
+            kind = row.get("type")
+            seq = row.get("seq")
+            if payload.get("caseId") != "active_820":
+                if active and (kind in ("probe_overflow", "probe_drop", "unity_error", "bepinex_error")
+                    or (kind == "probe_hook_warn" and str(payload.get("hook", "")).startswith("clone820"))):
+                    return "YELLOW", f"{role}: incomplete #820 witness stream"
+                continue
+            if row.get("role") != role or type(seq) is not int or seq <= last_seq:
+                return "YELLOW", f"{role}: invalid #820 evidence sequence"
+            last_seq = seq
+            if kind == "case_begin":
+                begin += 1
+                active = True
+            elif kind == "case_end":
+                end += 1
+                active = False
+            elif not active:
+                return "YELLOW", f"{role}: out-of-window #820 evidence"
+            elif kind == "clone820_probe":
+                ready = payload.get("ready") is True and payload.get("actorRole") == actor_role
+            elif kind == "clone820_local_end":
+                local_done = payload.get("live") is False
+            elif kind == "clone820_boundary":
+                if payload.get("unretired") is True:
+                    return "YELLOW", f"{role}: #820 visual still live or pending Destroy at boundary; retirement not observed"
+                boundary = (payload.get("unretired") is False and payload.get("settled") is True
+                            and payload.get("pendingDestroy") == 0 and payload.get("quietMs", -1) >= 2000)
+            elif kind == "clone820":
+                phases[role].append((seq, payload))
+        if begin != 1 or end != 1 or not ready:
+            return "YELLOW", f"{role}: missing #820 hook or case window"
+        if not boundary or (role == actor_role and not local_done):
+            return "YELLOW", f"{role}: #820 lifetime/quiet interval not proven"
+
+    def identity(payload):
+        fields = tuple(payload.get(k) for k in ("slot", "floor", "binding", "key"))
+        if (payload.get("kind") != 5 or not all(type(n) is int for n in fields)
+                or not (fields[0] == 0 if actor_role == "host" else 0 < fields[0] <= 3)
+                or min(fields[1:]) <= 0 or max(fields[1:]) > 2**32 - 1):
+            return None
+        return fields
+
+    def wire(payload):
+        key, seq = identity(payload), payload.get("wireSeq")
+        return (key, seq) if key is not None and type(seq) is int and 0 < seq <= 2**32 - 1 else None
+
+    sent = {wire(row) for _, row in phases[actor_role] if row.get("phase") == "send"}
+    received = {}
+    created = {}
+    destroyed = {}
+    for seq, row in phases[observer]:
+        phase = row.get("phase")
+        key = wire(row)
+        if key is None:
+            return "YELLOW", f"observer: unidentified #820 {phase}"
+        if phase == "recv":
+            received.setdefault(key, seq)
+            continue
+        iid = row.get("objectId")
+        if phase not in ("created", "destroyed") or type(iid) is not int or iid == 0:
+            return "YELLOW", f"observer: missing #820 object identity for {phase}"
+        obj = key[0], iid
+        cohort = created if phase == "created" else destroyed
+        if obj in cohort:
+            return "RED", f"observer: duplicate #820 {phase} for the same native object"
+        cohort[obj] = seq, key, row.get("reason")
+
+    if not sent or not received or not created:
+        return "YELLOW", f"missing #820 kind-5 witness (sent={len(sent)}, recv={len(received)}, created={len(created)})"
+    if created.keys() != destroyed.keys():
+        return "YELLOW", "observer: #820 visual instances lack matching native retirement"
+    accepted = {"owner said gone", "empty owner state", "presentation suspended", "owner stopped reporting"}
+    for obj, (created_seq, key, _) in created.items():
+        end_seq, _, reason = destroyed[obj]
+        if key not in sent or key not in received or received[key] >= created_seq:
+            return "YELLOW", "observer: #820 visual creation lacks a prior paired kind-5 datagram"
+        if end_seq <= created_seq:
+            return "RED", "observer: #820 native lifecycle reversed"
+        if reason not in accepted:
+            return "YELLOW", "observer: #820 destroyed outside ordinary lifecycle"
+    return "GREEN", f"clone820_kind5(sent={len(sent)},recv={len(received)},paired_lifecycle={len(created)})"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", required=True)
@@ -139,6 +234,11 @@ def main():
             elif act_fail > 0 or act_rej > 0 or comp_unres > 0 or comp_rej > 0:
                 verdict = "RED"
                 reason = f"mod_reject_or_fail(actFail={act_fail},actRej={act_rej},compUnres={comp_unres},compRej={comp_rej})"
+            elif kind == "active" and pid == 820:
+                if not used or not can_use or not run_healthy:
+                    verdict, reason = "YELLOW", "missing healthy #820 activation evidence"
+                else:
+                    verdict, reason = grade_clone820({"host": host_events, "client": client_events}, args.actor_role)
             elif itype in COMPANION_TYPES:
                 if comp_spawn > 0 and comp_destroy > 0:
                     verdict = "GREEN"
