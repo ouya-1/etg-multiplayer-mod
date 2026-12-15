@@ -1318,6 +1318,12 @@ namespace EtgMultiplayer
                 + (wasDowned ? "" : " (already up)"));
         }
 
+        private void BeginLocalRecovery()
+        {
+            localLifePhase = LifePhaseRecovering;
+            localRecoveryStart = Time.unscaledTime;
+        }
+
         // R10.1: (visualEnd, invulnerableEnd) - the recovery window closes when this end's own
         // presentation window has elapsed *and* the native invulnerability the native revival path
         // grants has expired.  Both are native quantities of this process; the record does not carry

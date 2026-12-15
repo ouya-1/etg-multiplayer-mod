@@ -522,8 +522,7 @@ namespace EtgMultiplayer
                 localVitals.flags = (byte)(player.IsFalling ? 2 : 0);
                 localVitals.sequence++;
                 vitalsSendTimer = 0f;
-                localLifePhase = LifePhaseRecovering;
-                localRecoveryStart = Time.unscaledTime;
+                BeginLocalRecovery();
                 ProtectForRecovery();
             }
             if (latest != null)

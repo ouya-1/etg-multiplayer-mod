@@ -125,8 +125,7 @@ namespace EtgMultiplayer
                 while (native.MoveNext()) yield return native.Current;
                 cookieRevival = null;
                 RestoreCoopPlayer(false);
-                localLifePhase = LifePhaseRecovering;
-                localRecoveryStart = Time.unscaledTime;
+                BeginLocalRecovery();
                 BeginRevivalTraversalTrace();
                 LogBoth("Friendship Cookie native revival completed for slot " + mySlot);
             }

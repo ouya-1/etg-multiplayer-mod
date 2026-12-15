@@ -286,8 +286,7 @@ namespace EtgMultiplayer
                 }
                 bossRevival = null;
                 RestoreCoopPlayer(false);
-                localLifePhase = LifePhaseRecovering;
-                localRecoveryStart = Time.unscaledTime;
+                BeginLocalRecovery();
                 BeginRevivalTraversalTrace();
                 LogBoth("Boss native revival completed for slot " + mySlot);
             }

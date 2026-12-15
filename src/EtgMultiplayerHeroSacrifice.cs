@@ -201,8 +201,7 @@ namespace EtgMultiplayer
                 heroSacrificeRoutine = null;
                 RestoreCoopPlayer(false);
                 localHeroFinished = false;
-                localLifePhase = LifePhaseRecovering;
-                localRecoveryStart = Time.unscaledTime;
+                BeginLocalRecovery();
                 BeginRevivalTraversalTrace();
             }
             finally
