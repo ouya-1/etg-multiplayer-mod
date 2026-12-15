@@ -51,6 +51,7 @@ public sealed partial class RuntimeSmokeTests
             SetField(checkpoint, "id", Guid.NewGuid()); SetField(checkpoint, "host", host);
             SetField(checkpoint, "created", DateTime.UtcNow.Ticks); SetField(checkpoint, "epoch", 1234u);
             SetField(checkpoint, "hostSeed", 438270);
+            SetField(checkpoint, "incomeBranch", Guid.NewGuid());
             SetField(checkpoint, "layout", PickupStaticCall("CheckpointLayoutHash"));
             object floor = NewRecoveryObject("FloorDescriptor");
             SetField(floor, "epoch", 1234u); SetField(floor, "generation", 1); SetField(floor, "seed", 446189);
@@ -126,6 +127,8 @@ public sealed partial class RuntimeSmokeTests
             Check(PickupStaticCall("UnpackRecoveryFile", (byte)1, packed) == null,
                 "host checkpoint SHA256 rejects corrupted payloads before decoding or mutation");
 
+            TestLegacyCheckpointTurbo(decoded);
+
             GameStats generationStats = GateValue<GameStats>(context, "generationStats");
             generationStats.SetStat(TrackedStats.ENEMIES_KILLED, 314f);
             HashSet<GungeonFlags> flags = GateValue<HashSet<GungeonFlags>>(context, "flags");
@@ -146,6 +149,38 @@ public sealed partial class RuntimeSmokeTests
             session.SetValue(native, oldSession); saved.SetValue(native, oldSaved); synergies.SetValue(native, oldSynergies);
             SetField(mod, "checkpointGenerationContext", oldGeneration);
             SetField(GetModField("localVitals"), "sequence", oldSequence);
+        }
+    }
+
+    private void TestLegacyCheckpointTurbo(object checkpoint)
+    {
+        object context = GateValue<object>(checkpoint, "native");
+        foreach (bool turbo in new bool[] { true, false })
+        foreach (bool rainbow in new bool[] { false, true })
+        {
+            SetField(context, "turbo", turbo);
+            SetField(context, "rainbow", rainbow);
+            byte[] legacy = (byte[])PickupStaticCall("EncodeHostCheckpoint", checkpoint);
+            Array.Resize(ref legacy, legacy.Length - DifficultyContinuationWire.Dif1BlockLength);
+            for (ushort version = 16; version <= 18; version++)
+            {
+                string label = "HCP " + version + " turbo=" + turbo + " rainbow=" + rainbow;
+                object migrated = PickupStaticCall("DecodeHostCheckpointBody", legacy, version);
+                Check(migrated != null && GateValue<bool>(migrated, "DifficultyMigratedFromLegacy"), label + " migrates");
+                if (migrated == null) continue;
+                RunDifficultyRules rules = GateValue<RunDifficultyRules>(migrated, "DifficultyRules");
+                Check(rules.HasFlag(RunDifficultyRules.FlagTurbo) == turbo
+                    && rules.HasFlag(RunDifficultyRules.FlagRainbow) == rainbow && rules.ActiveFloorPlayerCount == 4
+                    && GateValue<RunDifficultyRules>(GateValue<object>(migrated, "floor"), "difficultyRules").Equals(rules),
+                    label + " preserves native modes in the checkpoint and floor rules");
+
+                byte[] current = (byte[])PickupStaticCall("EncodeHostCheckpoint", migrated);
+                object restored = PickupStaticCall("DecodeHostCheckpoint", current);
+                Check(restored != null && !GateValue<bool>(restored, "DifficultyMigratedFromLegacy")
+                    && GateValue<RunDifficultyRules>(restored, "DifficultyRules").Equals(rules)
+                    && GateValue<RunDifficultyRules>(GateValue<object>(restored, "floor"), "difficultyRules").Equals(rules),
+                    label + " preserves both rules on DIF1 reload without migrating again");
+            }
         }
     }
 

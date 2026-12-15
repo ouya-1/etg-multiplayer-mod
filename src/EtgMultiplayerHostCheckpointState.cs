@@ -607,6 +607,7 @@ namespace EtgMultiplayer
                     if (legacy)
                     {
                         checkpoint.DifficultyRules = DifficultyContinuationWire.CreateLegacyMigratedRules(count, checkpoint.native.rainbow);
+                        checkpoint.DifficultyRules.SetFlag(RunDifficultyRules.FlagTurbo, checkpoint.native.turbo);
                         checkpoint.DifficultyMigratedFromLegacy = true;
                     }
                     else

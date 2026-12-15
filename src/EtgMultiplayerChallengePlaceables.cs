@@ -169,9 +169,12 @@ namespace EtgMultiplayer
             bool trackedTimer = trap != null && !isProjectileTrap
                 && trap.triggerMethod == BasicTrapController.TriggerMethod.Timer;
             if (plugin == null || !plugin.sessionStarted || trap == null) return false;
+            // Let an already-triggered regular trap finish resetting even after players leave.
+            if (!trackedTimer && plugin.IsRegularBasicTrap(trap)
+                && Convert.ToInt32(ChallengeTrapPhase.GetValue(trap)) != 0) return true; // State.Ready = 0.
             if (plugin.IsClient)
-                return trackedTimer && trap.m_state != BasicTrapController.State.Ready
-                    && !plugin.challengeFlameTraps.ContainsKey(trap);
+                return trackedTimer && !plugin.challengeFlameTraps.ContainsKey(trap)
+                    && Convert.ToInt32(ChallengeTrapPhase.GetValue(trap)) != 0;
             // #2293: 主机侧 ProjectileTrapController（含 Rotating Fire 等投射机关）也需感知远端客机在房/邻房，
             // 否则主机不在附近时计时器不推进、TriggerTrap 不触发导致机关哑火。
             if (!plugin.challengeFlameTraps.ContainsKey(trap) && !trackedTimer && !isProjectileTrap)
