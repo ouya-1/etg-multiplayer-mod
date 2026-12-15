@@ -41,6 +41,8 @@ python -I -B -X utf8 tools/gitea_sync.py push
 
 `sync`仅支持main且拒已有暂存工作；先审diff，不为迁就入口清掉他人index。分支可明确路径提交、检查后正常PR合并，或合法快进main再用现役push。不强推、不整库暂存、不把二进制/个人数据带入Git；同步失败记UNSYNCED及待推commit。
 
+`check` 检查指定提交的完整文件树，`push` 对每个待推提交执行检查。#2418 已将 `etg-test-lab` 加入 `tools/gitea_sync.py` 的 `ROOT_DIRS`；实验室源码、脚本、文档和目录数据仍须通过通用路径、内容和大小检查。新增顶层目录时同步审查清单，运行 `python -I -B -X utf8 tests/test_gitea_sync.py` 和完整树检查。
+
 JSON写操作用助手的 `--body-file`；改标签使用专用 `PUT /issues/N/labels`，Issue PATCH的labels字段不可靠。API仅本仓库、凭据来自用户级安全存储，禁止写进URL/文件/报告；当前HTTP仅可信局域网使用。
 
 ## 发行、历史与收尾
