@@ -223,6 +223,112 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         Install("audio_event", InstallAudio);
         if (role == "client" && Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "gun_sweep")
             Install("client_sync", InstallClientSync);
+        if (role == "host" && Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "gun_sweep"
+            && Environment.GetEnvironmentVariable("ETG_LAB_SYNC_DIAG") == "1")
+            Install("host_sync_diag", InstallHostSyncDiag);
+    }
+
+    int hDiagId = -1;
+    int hRemCalls, hRemMatch, hRemNullShadow, hRemStyleSkip, hRemChargedBeam, hRemRelay, hSampleCalls, hSamplePulse;
+    readonly HashSet<int> hRemStyles = new HashSet<int>();
+    readonly HashSet<int> hSamplePhases = new HashSet<int>();
+    MethodInfo hShadowDraws;
+
+    void InstallHostSyncDiag()
+    {
+        Type t = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
+        if (t == null) throw new TypeLoadException("EtgMultiplayerPlugin");
+        Type drv = AccessTools.TypeByName("EtgLabDriver");
+        if (drv != null)
+        {
+            MethodInfo emitEv = AccessTools.Method(drv, "EmitEvent", new[] { typeof(string), typeof(string) });
+            if (emitEv != null) Patch(emitEv, "HostDiagDriverEvent", null);
+        }
+        MethodInfo rem = AccessTools.Method(t, "RememberFiredShot", new[] { typeof(Gun), typeof(ProjectileModule) });
+        if (rem != null) Patch(rem, null, "HostDiagRememberShot");
+        hShadowDraws = AccessTools.Method(t, "ShadowDrawsPlayerShot", new[] { typeof(PlayerController), typeof(Projectile) });
+        Type pulse = t.GetNestedType("ShadowShotPulse", BindingFlags.NonPublic);
+        if (pulse != null)
+        {
+            foreach (MethodInfo m in pulse.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            {
+                if (m.Name == "Sample") { Patch(m, null, "HostDiagSample"); break; }
+            }
+        }
+    }
+
+    public static void HostDiagDriverEvent(string __0, string __1)
+    {
+        var p = active;
+        if (p == null || __0 == null) return;
+        if (__0 == "case_begin")
+        {
+            p.hDiagId = ParseJsonInt(__1, "\"pickupObjectId\":");
+            p.hRemCalls = p.hRemMatch = p.hRemNullShadow = p.hRemStyleSkip = p.hRemChargedBeam = p.hRemRelay = p.hSampleCalls = p.hSamplePulse = 0;
+            p.hRemStyles.Clear();
+            p.hSamplePhases.Clear();
+        }
+        else if (__0 == "case_end" && p.hDiagId >= 0)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append("{\"pickupObjectId\":").Append(Num(p.hDiagId))
+              .Append(",\"remCalls\":").Append(Num(p.hRemCalls))
+              .Append(",\"remMatch\":").Append(Num(p.hRemMatch))
+              .Append(",\"nullShadow\":").Append(Num(p.hRemNullShadow))
+              .Append(",\"styleSkip\":").Append(Num(p.hRemStyleSkip))
+              .Append(",\"chargedBeam\":").Append(Num(p.hRemChargedBeam))
+              .Append(",\"relayReq\":").Append(Num(p.hRemRelay))
+              .Append(",\"sampleCalls\":").Append(Num(p.hSampleCalls))
+              .Append(",\"samplePulse\":").Append(Num(p.hSamplePulse))
+              .Append(",\"styles\":[");
+            bool first = true;
+            foreach (int st in p.hRemStyles) { if (!first) sb.Append(','); sb.Append(Num(st)); first = false; }
+            sb.Append("],\"phases\":[");
+            first = true;
+            foreach (int ph in p.hSamplePhases) { if (!first) sb.Append(','); sb.Append(Num(ph)); first = false; }
+            sb.Append("]}");
+            p.Add("host_sync_diag", sb.ToString());
+            p.hDiagId = -1;
+        }
+    }
+
+    public static void HostDiagRememberShot(Gun __0, ProjectileModule __1)
+    {
+        var p = active;
+        if (p == null || p.hDiagId < 0 || __0 == null) return;
+        p.hRemCalls++;
+        if (__0.PickupObjectId != p.hDiagId) return;
+        p.hRemMatch++;
+        if (__1 != null)
+        {
+            p.hRemStyles.Add((int)__1.shootStyle);
+            if (__1.shootStyle != ProjectileModule.ShootStyle.SemiAutomatic && __1.shootStyle != ProjectileModule.ShootStyle.Automatic)
+                p.hRemStyleSkip++;
+        }
+        if (__0.HasShootStyle(ProjectileModule.ShootStyle.Charged) || __0.HasShootStyle(ProjectileModule.ShootStyle.Beam))
+            p.hRemChargedBeam++;
+        try
+        {
+            PlayerController pc = __0.CurrentOwner as PlayerController;
+            Projectile lp = __0.LastProjectile;
+            Type plug = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
+            object inst = plug != null ? AccessTools.Property(plug, "Instance").GetValue(null, null) : null;
+            if (inst != null && p.hShadowDraws != null && pc != null && lp != null)
+            {
+                bool draws = (bool)p.hShadowDraws.Invoke(inst, new object[] { pc, lp });
+                if (!draws) p.hRemRelay++;
+            }
+        }
+        catch { }
+    }
+
+    public static void HostDiagSample(Gun __0, byte __1, byte __result)
+    {
+        var p = active;
+        if (p == null || p.hDiagId < 0 || __0 == null || __0.PickupObjectId != p.hDiagId) return;
+        p.hSampleCalls++;
+        p.hSamplePhases.Add(__1);
+        if ((__result & 0x80) != 0) p.hSamplePulse++;
     }
 
     readonly HashSet<int> syncIds = new HashSet<int>();
