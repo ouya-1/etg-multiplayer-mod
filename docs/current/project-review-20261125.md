@@ -1,5 +1,45 @@
 # 联机项目审查
 
+## 渐进重构（2026-12-15）
+
+起点 `15cba5bb`（C406 / wire255）。仅离线，未部署、未实机，未用 WINDOW，N/T 不适用。原功能票验收不变。
+
+- #2413：原 F3 在基线上 189 项通过；改为解码真实发出的请求、检查重发和迟到裁决后，同一产品 252 项通过。加入迟帧、拒绝重选和旧回执对照，不再读取待迁移的事务字段。仍用 Unity 替身。
+
+## 本体架构评估（#14，2026-12-15）
+
+**建议分阶段重构，保留单插件和现有网络栈。** 多个功能可以直接改同一份状态，改动时还得知道收包、帧更新和原生回调的顺序。先让一个功能自己管理状态，再按收益决定是否扩展。搬目录或继续拆 `partial` 文件不会改变谁能写入这些字段。
+
+基线 `75c4ef24`（源码 `0.406.0`，C406 / wire255），复核至 `36a6359f` 仅测试实验室变化。范围为 `src` 全量结构统计、代表路径源码复核和离线验证，不是逐行功能审计。#14 当前进度：已勾 0/0（本轮 +0）。未实施重构，不重启暂停的全仓功能审查。
+
+### 哪些边界已经有效
+
+- `EtgMultiplayerMod.cs:1464` 的 `Awake` 负责插件启动、配置和 Harmony 挂接。传输已用 `ITransport` 分隔 UDP、Steam 和混合主机（`EtgMultiplayerTransport.cs:226`）。接收从 `PumpReceive` 进入 `EtgMultiplayerSession.cs:131` 和 `EtgMultiplayerWorld.cs:721`，信封、会话和楼层准入、业务分派承担不同职责。
+- `EtgMultiplayerWorkScheduler.cs:83` 的帧预算、`EtgMultiplayerSharedKeysCore.cs:106` 的共享钥匙账本已能独立于 Unity 持有状态。后者自己处理开局、换层、预留和结账，插件在 `EtgMultiplayerSharedKeys.cs:210` 等处调用。新改造可沿用这种写法，无需引入全局事件总线。
+- 12 月 1 日至基线，`git log --since=2026-12-01T00:00:00+08:00 --no-merges 75c4ef24 --name-only -- src` 涉及 460 个提交，272 个只改 1–3 个产品文件。`EtgMultiplayerMod.cs` 出现 132 次，`EtgMultiplayerMasteryHiddenFloor.cs` 55 次。提交大小受拆票方式影响，只用于识别常改位置。
+
+### 维护风险
+
+| 位置 | 观察和影响 |
+|---|---|
+| 状态归属 | 749 个 C# 文件、352,099 行（含注释和空行），471 个文件声明同一个 `EtgMultiplayerPlugin`。7,267 个直接实例字段中，1,596 个在声明文件外被直接引用，485 个在至少两个文件有直接赋值或自增减。其余大部分字段没有跨文件引用，可以就近封装，不需要先改全局基础设施。 |
+| 复活 | `EtgMultiplayerLifecycle.cs:136` 的本地阶段和恢复起点各有 9 个文件写入。Boss、宝箱、友谊饼干、牺牲及两条枪魂路径都写 `Recovering` 和当前时间，例如 `EtgMultiplayerBossRevival.cs:289`、`EtgMultiplayerChestRevival.cs:341`。但换层可直接回到 `Alive`（`EtgMultiplayerLifecycle.cs:1311`），重连还会还原先前阶段。应统一状态转换，不合并不同原生动作。 |
+| 帧顺序 | `EtgMultiplayerMod.cs:2295` 的 `Update` 静态直接调用本类 222 个不同方法名，定义分布在 162 个文件，含诊断和互斥分支。收包前后及帧尾都有 `ProcessTransportRecovery`，`LateUpdate` 在出生组、状态合批之后才冲刷 Steam 发送。不能从调用数量推断每帧成本或随意换序。 |
+| 职责漂移 | `EtgMultiplayerMasteryHiddenFloor.cs` 共 14,479 行。除隐藏层和无伤外，`:2527` 推进流血状态、`:3056` 查地图传送点、`:6571` 同步商店状态。维护传送功能需要同时找 `Rooms`、`MapTeleport` 和此文件。 |
+| 协议校验 | 整包与切片分支有 231 个同名 `case` 标签，不等于 231 份重复实现。`MsgBossState` 确有两份版本、条数和长度公式（`EtgMultiplayerMod.cs:9205`、`EtgMultiplayerPacketValidation.cs:128`）。切片命中即可返回，实际风险是改格式时漏改另一处，不是每包必验两遍。 |
+
+统计方法：Roslyn 按 C# 5 解析 Git 跟踪的 `src/*.cs`，按符号归属统计直接成员及引用；赋值不含集合内部变更、反射或通过 `ref` 间接写入。Roslyn 在 `EtgMultiplayerBossActorVisuals.cs:14` 等处和 `EtgMultiplayerPickupSources.cs:41` 对 `AccessTools` 报 4 条名称解析错误；项目的 Framework 编译器编译成功，Cecil 复核产物中的调用指向 `HarmonyLib.AccessTools.Field`，实例字段数与 `Update` 方法名数一致。静态引用不是运行频率。
+
+### 建议顺序与验证
+
+1. **地图传送客户端事务先试。** `EtgMultiplayerMapTeleport.cs:31` 所在文件的 20 个插件实例字段未见其他文件直接引用。仅将请求编号、楼层、等待裁决、重试和过期判定交给独立 C# 对象，传入当前时间。Unity 房间和玩家、主机裁决、原生调用与到达观测留在原处。`TickMapTeleport` 和 `HandleMapTeleportVerdict` 共用到期规则。保留第六次发送后的完整 0.5 秒、截止帧先收包、换层取消、重复批准只执行一次、全员实际到达才计成功。
+2. **再合并一类包的格式规则。** 先给 `0x70` 补整包、非零偏移、截断、版本和条数边界对照，沿用 `tests/PacketSlice2096Tests.cs:34` 的基线与候选 DLL 对照方法。只合并包形判定，保留消息方向、信封容量和传输策略。验证行为一致且热路径无新增分配，再处理下一类。
+3. **最后处理跨功能状态。** 先对照不同复活来源，再收拢阶段和时间的写入。重连库存预恢复在断线时只清完成标志，主动重连还清准备记录（`EtgMultiplayerReconnect.cs:892`、`:1317`）；先验证已消费的原生安装不可重复、超时保座、显式离开释放，不能仅凭差异判定故障或统一清空。
+
+**试点是否值得扩展**：只改超时规则时，应只需修改一处决策代码，能在不启动 Unity 的情况下验证，并保持原适配层行为。若仍要传入完整插件、复制整套状态或绕过旧断言，暂停推广。`build_and_run.ps1:30` 只收顶层 `.cs`，`tests/test_plan_2359_f3_map_teleport.ps1:8` 等夹具按源码片段取样；迁移时先让其直接编译新类型，保留原行为断言，不做批量移动。
+
+本轮离线：隔离输出使用项目 Framework `csc`、当前 749 源和构建引用及资源，编译成功；Harmony 契约 0 错误、0 警告，768 个动态挂点未解析。`tests/test_plan_2359_f3_map_teleport.ps1` 189 项通过（Unity 替身）；`tests/test_packet_range_2096.ps1` 对本轮 DLL 123 项通过，不代表全部消息等价。未部署、未实机、未用 WINDOW，N/T 不适用。没有性能或产品验收结论。
+
 ## Batch H4（#2128，2026-12-04）
 
 独立基于 `c1f0a475`，不依赖 H1/H2/H3。C# 5 BuildOnly：0 错误、48 项既有警告；发行 18/18。协议/ABI 不变。未部署、未实机，未用 WINDOW。
