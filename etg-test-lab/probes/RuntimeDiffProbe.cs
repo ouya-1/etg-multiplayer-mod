@@ -378,6 +378,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     bool synObserving;
     bool itemObserving;
     int itemCaseId = -1, itemShot77, itemMesh79, itemShadowProj, itemShadowBeam;
+    int itemEnvAckApplied, itemEnvAckOther, itemBlankAckAccepted;
     string itemCaseKind = "", itemCaseKey = "";
     static readonly string[] ItemCounterNames = new string[] {
         "activeItemUseSent", "activeItemUseAccepted", "activeItemUseRejected", "activeItemUseExecuted",
@@ -385,7 +386,8 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         "activeItemGoopCircleAccepted", "activeItemGoopLineAccepted", "activeItemStrikeAccepted",
         "activeItemRadialControlAccepted", "activeItemShieldAccepted", "activeItemHealAccepted", "activeItemHealApplied",
         "companionStatesSent", "companionStateReceived", "companionSpawned", "companionDestroyed",
-        "companionHoverProxyCreated", "companionPrefabUnresolved", "companionStateRejected"
+        "companionHoverProxyCreated", "companionPrefabUnresolved", "companionStateRejected",
+        "environmentRequestCounter"
     };
     FieldInfo[] itemCounterFields;
     long[] itemCounterBase;
@@ -453,7 +455,10 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         object inst = Read(syncModInst, null);
         if (inst == null) return 0;
         object v = fi.GetValue(inst);
-        return v is long ? (long)v : 0;
+        if (v is long) return (long)v;
+        if (v is uint) return (long)(uint)v;
+        if (v is int) return (long)(int)v;
+        return 0;
     }
 
     static string ParseJsonString(string json, string key)
@@ -476,6 +481,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             itemCaseKind = ParseJsonString(json, "\"kind\":");
             itemCaseKey = ParseJsonString(json, "\"caseId\":");
             itemShot77 = itemMesh79 = itemShadowProj = itemShadowBeam = 0;
+            itemEnvAckApplied = itemEnvAckOther = itemBlankAckAccepted = 0;
             syncSeen.Clear();
             if (itemCounterFields != null && itemCounterBase != null)
             {
@@ -494,7 +500,10 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
               .Append(",\"shot77\":").Append(Num(itemShot77))
               .Append(",\"mesh79\":").Append(Num(itemMesh79))
               .Append(",\"shadowProj\":").Append(Num(itemShadowProj))
-              .Append(",\"shadowBeam\":").Append(Num(itemShadowBeam));
+              .Append(",\"shadowBeam\":").Append(Num(itemShadowBeam))
+              .Append(",\"envAckApplied\":").Append(Num(itemEnvAckApplied))
+              .Append(",\"envAckOther\":").Append(Num(itemEnvAckOther))
+              .Append(",\"blankAckAccepted\":").Append(Num(itemBlankAckAccepted));
             if (itemCounterFields != null && itemCounterBase != null)
             {
                 for (int i = 0; i < ItemCounterNames.Length; i++)
@@ -518,11 +527,28 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         itemCounterBase = new long[ItemCounterNames.Length];
         for (int i = 0; i < ItemCounterNames.Length; i++)
             itemCounterFields[i] = t.GetField(ItemCounterNames[i], BindingFlags.NonPublic | BindingFlags.Instance);
+        MethodInfo envAck = AccessTools.Method(t, "SendEnvironmentAck");
+        if (envAck != null) Patch(envAck, null, "HostEnvAckPost");
+        MethodInfo blankAck = AccessTools.Method(t, "SendBlankAck");
+        if (blankAck != null) Patch(blankAck, null, "HostBlankAckPost");
         Type drv = AccessTools.TypeByName("EtgLabDriver");
         MethodInfo emitEv = drv == null ? null : AccessTools.Method(drv, "EmitEvent", new[] { typeof(string), typeof(string) });
         if (emitEv == null) throw new MissingMethodException("EtgLabDriver.EmitEvent");
         Patch(emitEv, "SyncDriverEvent", null);
         syncReady = true;
+    }
+
+    public static void HostEnvAckPost(byte status)
+    {
+        if (active == null || !active.itemObserving) return;
+        if (status == 1) active.itemEnvAckApplied++;
+        else active.itemEnvAckOther++;
+    }
+
+    public static void HostBlankAckPost(byte status)
+    {
+        if (active == null || !active.itemObserving) return;
+        if (status == 1 || status == 2) active.itemBlankAckAccepted++;
     }
 
     void InstallClientSync()

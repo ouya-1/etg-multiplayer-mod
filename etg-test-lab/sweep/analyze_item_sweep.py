@@ -126,6 +126,9 @@ def main():
             act_fail = int(hs.get("activeItemPresentationFailed", 0)) + int(cs.get("activeItemPresentationFailed", 0))
             act_rej = int(hs.get("activeItemUseRejected", 0)) + int(cs.get("activeItemUseRejected", 0))
             proj_obs = int(cs.get("shot77", 0)) + int(cs.get("mesh79", 0)) + int(cs.get("shadowProj", 0)) + int(cs.get("shadowBeam", 0))
+            env_sent = int(cs.get("environmentRequestCounter", 0))
+            env_ack = int(hs.get("envAckApplied", 0))
+            blank_ack = int(hs.get("blankAckAccepted", 0))
 
             if not acquired or not cleaned:
                 verdict = "RED"
@@ -154,6 +157,12 @@ def main():
                     elif act_delta > 0 or comp_spawn > 0 or comp_hover > 0:
                         verdict = "GREEN"
                         reason = f"client_active_effect_synced(eff={act_delta},comp={comp_spawn},hover={comp_hover})"
+                    elif env_sent > 0 and env_ack > 0:
+                        verdict = "GREEN"
+                        reason = f"client_env_trap_synced(envSent={env_sent},envAck={env_ack})"
+                    elif blank_ack > 0:
+                        verdict = "GREEN"
+                        reason = f"client_blank_synced(blankAck={blank_ack})"
                     elif used and host_eff:
                         verdict = "YELLOW"
                         reason = f"client_local_only(sent={use_sent},acc={use_acc},exec={use_exec})"

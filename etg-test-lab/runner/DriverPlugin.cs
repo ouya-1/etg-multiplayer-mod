@@ -1665,6 +1665,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         CheckSyn(specs.Length > 0 && specs.Length <= 250, "Bad item specs count");
         string actorRole = (Env("ITEM_ACTOR") ?? "host").Trim().ToLowerInvariant();
         CheckSyn(actorRole == "host" || actorRole == "client", "Bad ITEM_ACTOR: " + actorRole);
+        string targetMode = (Env("ITEM_TARGET") ?? "").Trim().ToLowerInvariant();
         bool isActor = role == actorRole;
         StatModifier capMod = null;
         if (isActor)
@@ -1698,12 +1699,61 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             {
                 while (!SweepSignal("item-begin-" + f, key)) yield return null;
                 EmitEvent("case_begin", j + "}");
+                AIActor targetDummy = null;
+                if (role == "host" && (targetMode == "enemy" || targetMode == "corpse"))
+                {
+                    try
+                    {
+                        AIActor dummyPrefab = EnemyDatabase.GetOrLoadByGuid("01972dee89fc4404a5c408d50007dad5");
+                        Dungeonator.RoomHandler curRoom = p.CurrentRoom;
+                        if (dummyPrefab != null && curRoom != null)
+                        {
+                            IntVector2 cell = curRoom.GetCenteredVisibleClearSpot(2, 2);
+                            targetDummy = AIActor.Spawn(dummyPrefab, cell, curRoom, true, AIActor.AwakenAnimationType.Default, true);
+                            if (targetDummy != null)
+                            {
+                                if (targetDummy.behaviorSpeculator != null) targetDummy.behaviorSpeculator.enabled = false;
+                                if (targetMode == "corpse" && targetDummy.healthHaver != null)
+                                    targetDummy.healthHaver.ApplyDamage(9999f, Vector2.zero, "lab_corpse", CoreDamageTypes.None, DamageCategory.Unstoppable, true, null, true);
+                            }
+                        }
+                    }
+                    catch { }
+                    if (targetDummy != null)
+                    {
+                        double tWait = SynNow + 0.45;
+                        while (SynNow < tWait) yield return null;
+                    }
+                }
                 OwnFile("item-ready-" + f, key);
                 while (!SweepSignal("item-action-" + f, key)) yield return null;
-                double obsDue = SynNow + 0.65;
+                double obsDue = SynNow + 1.10;
                 while (SynNow < obsDue) yield return null;
                 OwnFile("item-observed-" + f, key);
                 while (!SweepSignal("item-end-" + f, key)) yield return null;
+                if (role == "host" && (targetMode == "enemy" || targetMode == "corpse"))
+                {
+                    try
+                    {
+                        if (targetDummy != null) targetDummy.EraseFromExistence(true);
+                        if (p.CurrentRoom != null)
+                        {
+                            List<AIActor> rem = p.CurrentRoom.GetActiveEnemies(Dungeonator.RoomHandler.ActiveEnemyType.All);
+                            if (rem != null)
+                            {
+                                for (int ri = rem.Count - 1; ri >= 0; ri--)
+                                    if (rem[ri] != null) rem[ri].EraseFromExistence(true);
+                            }
+                        }
+                        if (StaticReferenceManager.AllCorpses != null)
+                        {
+                            for (int ci = StaticReferenceManager.AllCorpses.Count - 1; ci >= 0; ci--)
+                                if (StaticReferenceManager.AllCorpses[ci] != null)
+                                    UnityEngine.Object.Destroy(StaticReferenceManager.AllCorpses[ci]);
+                        }
+                    }
+                    catch { }
+                }
                 double endDue = SynNow + 0.30;
                 while (SynNow < endDue) yield return null;
                 EmitEvent("case_end", j + ",\"status\":\"ok\",\"elapsedMs\":"
@@ -1763,7 +1813,16 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                                 float hpBefore = p.healthHaver != null ? p.healthHaver.GetCurrentHealth() : 0f;
                                 UseItemMethod.Invoke(p, null);
                                 used = true;
-                                double afterUse = SynNow + 0.25;
+                                if ((addedAct is TargetedAttackPlayerItem || addedAct is DirectionalAttackActiveItem)
+                                    && addedAct != null && addedAct.IsCurrentlyActive)
+                                {
+                                    double aimWait = SynNow + 0.20;
+                                    while (SynNow < aimWait) yield return null;
+                                    if (addedAct != null && addedAct.IsCurrentlyActive)
+                                        UseItemMethod.Invoke(p, null);
+                                }
+                                double waitSec = (addedAct is SpawnObjectPlayerItem && ((SpawnObjectPlayerItem)addedAct).tossForce > 0f) ? 0.90 : 0.25;
+                                double afterUse = SynNow + waitSec;
                                 while (SynNow < afterUse) yield return null;
                                 float hpAfter = p.healthHaver != null ? p.healthHaver.GetCurrentHealth() : 0f;
                                 hostEffect = addedAct == null || !p.activeItems.Contains(addedAct)

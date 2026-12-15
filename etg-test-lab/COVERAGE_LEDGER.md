@@ -39,10 +39,13 @@
   - 分片 0/3：`1 GREEN / 16 YELLOW / 1 RED`
   - 分片 1/3：`2 GREEN / 16 YELLOW / 0 RED`
   - 分片 2/3：`4 GREEN / 14 YELLOW / 0 RED`
-  - **合计 54 项**：**7 GREEN / 46 YELLOW / 1 RED**
-  - **7 GREEN**（完整走通 Client→Host→Client 同步）：`#447 Shield of the Maiden`、`#201 Portable Turret`、`#644 Portable Table Device`、`#65 Knife Shield`（8 把环绕飞刀同步）、`#237 Aged Bell`、`#411 Coolant Leak`、`#662 Partially-Eaten Cheese`。
-  - **1 RED**：`#224 Blank`（`SilencerItem` 拾取后直接进入 `player.Blanks` 计数而非 `activeItems` 列表，属于测试夹具判定口径差异，非 Mod 崩溃）。
-  - **46 YELLOW**：`41` 项为 `client_local_only`（未走主动道具网络请求通道或属纯本地 Buff/自回血/待接入同步项），`5` 项为 `can_use_false`（需要房间内敌人/尸体/箱子等目标）。
+  - **首轮基线（54 项）**：`7 GREEN / 46 YELLOW / 1 RED`。
+  - **升级探针与夹具后复测（#2409，接入二段按键、`SendEnvironmentAck`、`SendBlankAck` 与 `-TargetMode enemy` 靶敌夹具）**：
+    - 批次 1（20 项世界/投掷/瞄准/空响弹主动，run `20261215_194436_262`）：**14 GREEN / 6 YELLOW / 0 RED**（164.48s）
+    - 批次 2（4 项带靶敌主动 `-TargetMode enemy`，run `20261215_194722_463`）：**4 GREEN / 0 YELLOW / 0 RED**（128.03s，`#448 Boomerang`、`#320 Ticket`、`#206 Charm Horn`、`#439 Bracket Key`）
+    - 批次 3（1 项带尸体主动 `-TargetMode corpse`，run `20261215_194932_470`）：`0 GREEN / 1 YELLOW / 0 RED`（`#403 Melted Rock`，尸体落地动画需延长等待）
+  - **累计已验证 GREEN（24 项）**：首轮 7 项（`#447`、`#201`、`#644`、`#65`、`#237`、`#411`、`#662`）+ 本轮新增 17 项（`#242 Napalm Strike`、`#252 Air Strike`、`#443 Big Boy`、`#66 Proximity Mine`、`#71 Decoy`、`#108 Bomb`、`#109 Ice Bomb`、`#206 Charm Horn`、`#234 iBomb Companion App`、`#308 Cluster Mine`、`#366 Molotov`、`#438 Explosive Decoy`、`#460 Chaff Grenade`、`#499 Elder Blank`、`#448 Boomerang`、`#320 Ticket`、`#439 Bracket Key`）。
+  - **剩余待复核项**：6 项需进一步查清同步通道/二段引爆（`#136 C4`、`#155 Singularity`、`#205 Poison Vial`、`#432 Jar of Bees`、`#820 Shadow Clone`、`#403 Melted Rock`）、3 项特殊条件 `can_use_false`（`#643 Daruma`、`#663 Resourceful Sack`、`#558 Bottle`），其余为纯本地数值/自回血/隐身/飞行 Buff 类。
 
 ### 5. 常规敌人（`enemies`：目录 189 / 151 项可执行 / 38 项排除）
 - **状态**：已完成全量 151 项 5 分片实测（Host `AIActor.Spawn` → `enemyStates` 绑定 → Client 副本可见性抽样 → `EraseFromExistence(true)` 清理与零残留校验）。

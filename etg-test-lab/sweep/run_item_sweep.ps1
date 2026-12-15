@@ -6,6 +6,8 @@ param(
     [string]$Suite = 'Pilot',
     [ValidateSet('Host','Client')]
     [string]$ActorRole = 'Host',
+    [ValidateSet('','enemy','corpse')]
+    [string]$TargetMode = '',
     [ValidateRange(0,99)][int]$ShardIndex = 0,
     [ValidateRange(1,100)][int]$ShardCount = 1,
     [string]$OutDir = '',
@@ -81,8 +83,10 @@ if ([IO.Path]::GetDirectoryName($OutDir) -ine $runs -or
 
 $prevSpec = $env:ETG_LAB_ITEM_SPEC
 $prevActor = $env:ETG_LAB_ITEM_ACTOR
+$prevTarget = $env:ETG_LAB_ITEM_TARGET
 $env:ETG_LAB_ITEM_SPEC = $Specs
 $env:ETG_LAB_ITEM_ACTOR = $ActorRole.ToLowerInvariant()
+$env:ETG_LAB_ITEM_TARGET = $TargetMode.ToLowerInvariant()
 try {
     & $launcher -Scenario item_sweep -Mode headless -TimeoutSec $TimeoutSec -OutDir $OutDir -SkipCompare
     $launchExit = $LASTEXITCODE
@@ -91,6 +95,8 @@ try {
     else { $env:ETG_LAB_ITEM_SPEC = $prevSpec }
     if ($null -eq $prevActor) { Remove-Item Env:ETG_LAB_ITEM_ACTOR -ErrorAction SilentlyContinue }
     else { $env:ETG_LAB_ITEM_ACTOR = $prevActor }
+    if ($null -eq $prevTarget) { Remove-Item Env:ETG_LAB_ITEM_TARGET -ErrorAction SilentlyContinue }
+    else { $env:ETG_LAB_ITEM_TARGET = $prevTarget }
 }
 
 Write-Host "Launcher exit=$launchExit OutDir=$OutDir"

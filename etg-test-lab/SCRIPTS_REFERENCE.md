@@ -86,12 +86,15 @@ $i = ".\runs\${tag}_item_sweep"
 pwsh -NoProfile -File .\sweep\run_item_sweep.ps1 -Suite PassivesCompanions -TimeoutSec 240 -OutDir $i
 # Client 反向触发主动道具（分片 0/3）：
 pwsh -NoProfile -File .\sweep\run_item_sweep.ps1 -Suite Actives -ActorRole Client -ShardIndex 0 -ShardCount 3 -TimeoutSec 240
+# 带靶敌夹具触发目标型主动道具（如 Boomerang / Ticket / Charm Horn / Bracket Key）：
+pwsh -NoProfile -File .\sweep\run_item_sweep.ps1 -Suite Actives -ActorRole Client -TargetMode enemy -Specs 'active:448,active:320,active:206,active:439' -TimeoutSec 200
 # 离线重算报告：
 python .\sweep\analyze_item_sweep.py --run-dir $i --catalog $cat --specs 'active:64,active:63' --suite Actives --actor-role client
 ```
 
 - **`-Suite`**：`Pilot`（5 项冒烟）、`Actives`（54 项可执行主动道具）、`PassivesCompanions`（22 项同伴与环绕物）、`PassivesAll`（剩余可还原被动道具）。
-- **`-ActorRole`**：`Host`（默认）或 `Client`（反向触发主动道具同步链路）。
+- **`-ActorRole`**：`Host`（默认）或 `Client`（反向触发主动道具同步链路，支持二段按键瞄准与 `envAckApplied` / `blankAckAccepted` 观测）。
+- **`-TargetMode`**：`''`（默认）、`enemy`（Host 生成静止安全 BulletKin 靶敌并在每项后清理）、`corpse`（生成并击杀靶敌留尸）。
 - 输出 `item_sweep_summary.json` 与 `item_sweep_report.md`（退出码 `0=全绿`、`1=含RED或运行异常`、`2=含YELLOW`）。
 
 ## 5. 敌人与 Boss 扫测（`sweep/run_enemy_sweep.ps1`）
