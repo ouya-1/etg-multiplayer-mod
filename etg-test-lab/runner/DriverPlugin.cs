@@ -136,7 +136,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             role = Env("ROLE"); scenario = Env("SCENARIO");
             string run = Env("RUN_ID");
             if ((role != "host" && role != "client") || !IsRunId(run)
-                || Array.IndexOf(new string[] { "foyer", "kickable", "quarantine", "drill", "bullat" }, scenario) < 0)
+                || Array.IndexOf(new string[] { "foyer", "kickable", "quarantine", "drill", "bullat", "gun_sweep" }, scenario) < 0)
                 throw new InvalidOperationException("Invalid role/run/scenario.");
             shared = CheckedPath(Path.Combine(Environment.GetEnvironmentVariable("TEMP"), "etg-test-lab-" + run.ToLowerInvariant()));
             output = Path.Combine(shared, role);
@@ -195,6 +195,20 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         if (SteamManager.Initialized) return true;
         __result = StringTableManager.GungeonSupportedLanguages.ENGLISH;
         return false;
+    }
+    static bool sweepGuardInstalled;
+    static Gun sweepHoldGun;
+    static void InstallSweepGuard()
+    {
+        if (sweepGuardInstalled) return;
+        sweepGuardInstalled = true;
+        Harmony h = new Harmony("etg.testlab.driver.sweep");
+        MethodInfo m = AccessTools.Method(typeof(PlayerController), "HandleGunFiringInternal");
+        if (m != null) h.Patch(m, new HarmonyMethod(typeof(EtgLabDriver), "SweepSkipIdleCease"));
+    }
+    static bool SweepSkipIdleCease(Gun targetGun)
+    {
+        return sweepHoldGun == null || !ReferenceEquals(targetGun, sweepHoldGun);
     }
     static void PatchIteratorMoveNext(Harmony h, Type owner, string methodToken)
     {
@@ -396,6 +410,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             {
                 if (player == null || player.CurrentRoom == null || gm.IsLoadingLevel || Floor() != 1) return;
                 if ((bool)Member(mod, "IsClient") != (role == "client")) throw new InvalidOperationException("Role changed.");
+                if (scenario == "gun_sweep") { GunSweep(mod, player); return; }
                 if (scenario == "drill") Drill(mod, player);
                 else Enemy(mod, player);
                 return;
@@ -897,6 +912,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
     }
     void Release()
     {
+        sweepHoldGun = null;
         if (walking != null) { walking.usingForcedInput = false; walking.forcedInput = Vector2.zero; }
         walking = null;
     }
@@ -924,6 +940,406 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             try { Mark("scenario_failed", error.GetBaseException().Message); OwnFile(role + "-failed.ok", "failed"); }
             catch (Exception writeFailure) { Logger.LogError(writeFailure); }
             finally { FlushProbe(); Application.Quit(); }
+        }
+    }
+
+    // Insert inside EtgLabDriver. Add "gun_sweep" to Awake's scenario list.
+    // At step 6, after both floor barriers and role validation:
+    // if (scenario == "gun_sweep") { GunSweep(mod, player); return; }
+    //
+    // Runner: set ETG_LAB_SWEEP_IDS and ETG_LAB_SWEEP_CHECKPOINT for both roles.
+    // For a persistent <OutDir>\checkpoint.json, after claiming the empty OutDir:
+    // Write-NewEvidence (Join-Path $tempRun 'sweep-output.txt') $OutDir
+    // This marker must be written by the runner, never inferred from user input.
+    // Alternatively use <shared>\checkpoint.json and preserve it before cleanup.
+
+    int[] sweepIds;
+    int sweepIndex, sweepPhase;
+    double sweepStarted, sweepDue, sweepDeadline;
+    string sweepCheckpoint, sweepFields, sweepError, sweepNote;
+    GunInventory sweepInventory;
+    Gun[] sweepOriginal;
+    Gun sweepGun;
+    bool sweepAttacked, sweepFired, sweepCleaned;
+
+    void EmitEvent(string type, string payloadJson)
+    {
+        FlushProbe();
+        GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+        PlayerController pc = gm == null ? null : gm.PrimaryPlayer;
+        string room = pc == null || pc.CurrentRoom == null
+            ? null : pc.CurrentRoom.GetRoomName();
+        lock (key)
+        {
+            object previous = AppDomain.CurrentDomain.GetData(key + ":seq");
+            long seq = previous == null ? 1L : (long)previous + 1L;
+            double ticks = Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
+            File.AppendAllText(events, "{\"role\":" + Quote(role)
+                + ",\"seq\":" + seq.ToString(Invariant)
+                + ",\"tMonoMs\":" + ticks.ToString("F3", Invariant)
+                + ",\"frame\":" + Time.frameCount.ToString(Invariant)
+                + ",\"floor\":" + Floor().ToString(Invariant)
+                + ",\"room\":" + Quote(room)
+                + ",\"type\":" + Quote(type)
+                + ",\"payload\":" + payloadJson + "}\n", Utf8);
+            AppDomain.CurrentDomain.SetData(key + ":seq", seq);
+        }
+    }
+
+    void InitGunSweep()
+    {
+        string raw = Env("SWEEP_IDS");
+        if (String.IsNullOrEmpty(raw))
+            throw new InvalidOperationException("Missing ETG_LAB_SWEEP_IDS.");
+
+        string[] parts = raw.Split(',');
+        int[] ids = new int[parts.Length];
+        for (int i = 0; i < parts.Length; i++)
+        {
+            int id;
+            if (!Int32.TryParse(parts[i].Trim(), NumberStyles.None, Invariant, out id)
+                || id < 0 || Array.IndexOf(ids, id, 0, i) >= 0)
+                throw new InvalidOperationException("Invalid or duplicate sweep ID: " + parts[i]);
+            ids[i] = id; // ID 0 is valid.
+        }
+
+        string path = Env("SWEEP_CHECKPOINT");
+        if (String.IsNullOrEmpty(path) || !Regex.IsMatch(path, @"^[A-Za-z]:[\\/]"))
+            throw new InvalidOperationException("Absolute sweep checkpoint required.");
+        path = Path.GetFullPath(path);
+        string dir = Path.GetDirectoryName(path);
+        if (Path.GetFileName(path) != "checkpoint.json")
+            throw new InvalidOperationException("Unexpected checkpoint filename.");
+
+        RequirePath(shared, shared);
+        if (!String.Equals(dir, shared, StringComparison.OrdinalIgnoreCase))
+        {
+            string marker = Path.Combine(shared, "sweep-output.txt");
+            RequirePath(marker, marker);
+            string claimed = Path.GetFullPath(File.ReadAllText(marker).Trim());
+            string runs = Path.GetFullPath(Path.Combine(Application.dataPath,
+                @"..\multiplayer_mod\etg-test-lab\runs"));
+            if (!String.Equals(dir, claimed, StringComparison.OrdinalIgnoreCase)
+                || !String.Equals(Path.GetDirectoryName(dir), runs, StringComparison.OrdinalIgnoreCase)
+                || !Regex.IsMatch(Path.GetFileName(dir), @"^[A-Za-z0-9_-][A-Za-z0-9_.-]*[A-Za-z0-9_-]$")
+                || !File.Exists(Path.Combine(dir, ".lab-claim")))
+                throw new InvalidOperationException("Checkpoint outside claimed run.");
+            for (string p = dir; !String.IsNullOrEmpty(p); p = Path.GetDirectoryName(p))
+                if ((File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidOperationException("Redirected checkpoint directory.");
+        }
+
+        if (role == "host" && (File.Exists(path) || Directory.Exists(path)))
+            throw new InvalidOperationException("Refusing to reuse a checkpoint.");
+        sweepCheckpoint = path;
+        sweepIds = ids;
+        sweepDeadline = watch.Elapsed.TotalSeconds + 8.0;
+    }
+
+    void WriteSweepCheckpoint(bool committed)
+    {
+        int count = sweepIndex + (committed ? 1 : 0);
+        string stage = !committed ? "in_progress"
+            : count == sweepIds.Length ? "done" : "completed";
+        string phaseName = !committed ? "running"
+            : count == sweepIds.Length ? "done" : "between";
+        StringBuilder completed = new StringBuilder();
+        for (int i = 0; i < count; i++)
+        {
+            if (i != 0) completed.Append(',');
+            completed.Append(sweepIds[i].ToString(Invariant));
+        }
+        if (File.Exists(sweepCheckpoint)
+            && (File.GetAttributes(sweepCheckpoint) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidOperationException("Redirected checkpoint file.");
+        Put(sweepCheckpoint, "{\"currentIndex\":" + sweepIndex.ToString(Invariant)
+            + ",\"currentId\":" + sweepIds[sweepIndex].ToString(Invariant)
+            + ",\"completedIds\":[" + completed + "]"
+            + ",\"lastStage\":" + Quote(stage)
+            + ",\"phase\":" + Quote(phaseName) + "}");
+    }
+
+    bool SweepSignal(string file, string id)
+    {
+        if (watch.Elapsed.TotalSeconds > sweepDeadline)
+            throw new TimeoutException("Sweep handshake timeout: " + file);
+        if (!PeerFile(file)) return false;
+        string path = Path.Combine(shared, file);
+        RequirePath(path, path);
+        if (File.ReadAllText(path) != id)
+            throw new InvalidOperationException("Sweep ID mismatch: " + file);
+        return true;
+    }
+
+    void SweepProjectile(Projectile projectile)
+    {
+        // Actual native projectile callback, not AttackResult.Success alone.
+        if (projectile != null && sweepGun != null) sweepFired = true;
+    }
+
+    bool OwnsSweepGun(PlayerController player)
+    {
+        if (sweepGun == null || sweepInventory == null
+            || !ReferenceEquals(player.inventory, sweepInventory)
+            || !ReferenceEquals(sweepGun.CurrentOwner, player)
+            || sweepGun.PickupObjectId != sweepIds[sweepIndex]
+            || Array.IndexOf(sweepOriginal, sweepGun) >= 0) return false;
+
+        // Native DestroyGun resolves the first matching pickup ID.
+        int matches = 0;
+        foreach (Gun g in sweepInventory.AllGuns)
+        {
+            if (g == null || g.PickupObjectId != sweepGun.PickupObjectId) continue;
+            if (!ReferenceEquals(g, sweepGun)) return false;
+            matches++;
+        }
+        return matches == 1;
+    }
+
+    void SweepFailure(Exception error)
+    {
+        string message = error.GetBaseException().Message;
+        sweepError = String.IsNullOrEmpty(sweepError)
+            ? message : sweepError + "; " + message;
+    }
+
+    void EmitSweepEnd(bool client)
+    {
+        long elapsed = (long)((watch.Elapsed.TotalSeconds - sweepStarted) * 1000.0);
+        string detail = client ? "Protocol acknowledgement only; no client gun created."
+            : String.IsNullOrEmpty(sweepError) ? sweepNote : sweepError + "; " + sweepNote;
+        EmitEvent("case_end", "{" + sweepFields
+            + ",\"status\":" + Quote(client || String.IsNullOrEmpty(sweepError) ? "ok" : "error")
+            + ",\"fired\":" + (!client && sweepFired ? "true" : "false")
+            + ",\"cleaned\":" + (client || sweepCleaned ? "true" : "false")
+            + ",\"elapsedMs\":" + elapsed.ToString(Invariant)
+            + ",\"detail\":" + Quote(detail) + "}");
+    }
+
+    void NextSweepCase()
+    {
+        sweepIndex++;
+        sweepPhase = 0;
+        sweepGun = null;
+        sweepOriginal = null;
+        sweepInventory = null;
+        sweepDeadline = watch.Elapsed.TotalSeconds + 8.0;
+        if (sweepIndex == sweepIds.Length) Done();
+    }
+
+    void GunSweep(EtgMultiplayerPlugin mod, PlayerController player)
+    {
+        if (sweepIds == null) InitGunSweep();
+        if (sweepIndex >= sweepIds.Length) return;
+
+        bool client = role == "client";
+        if (player == null || player.inventory == null || player.CurrentRoom == null
+            || Floor() != 1 || !(bool)Member(mod, "sessionStarted")
+            || (bool)Member(mod, "IsClient") != client)
+            throw new InvalidOperationException("Sweep lost its live Floor 1 session.");
+
+        double now = watch.Elapsed.TotalSeconds;
+        int id = sweepIds[sweepIndex];
+        string textId = id.ToString(Invariant);
+        string suffix = sweepIndex.ToString(Invariant) + ".txt";
+        string begin = "sweep-begin-" + suffix;
+        string end = "sweep-end-" + suffix;
+        string ack = "client-end-" + suffix;
+
+        if (sweepPhase == 0)
+        {
+            if (client && !SweepSignal(begin, textId)) return;
+            sweepStarted = now;
+            sweepError = null;
+            sweepNote = "";
+            sweepFired = sweepAttacked = sweepCleaned = false;
+            if (!client) WriteSweepCheckpoint(false);
+
+            Gun prefab = null;
+            try { prefab = PickupObjectDatabase.GetById(id) as Gun; }
+            catch (Exception e) { SweepFailure(e); }
+
+            sweepFields = "\"caseId\":" + Quote("gun_" + textId)
+                + ",\"category\":\"guns\",\"id\":" + textId + ",\"pickupObjectId\":" + textId
+                + ",\"name\":" + Quote(prefab == null ? null : prefab.name)
+                + ",\"index\":" + sweepIndex.ToString(Invariant)
+                + ",\"total\":" + sweepIds.Length.ToString(Invariant);
+            EmitEvent("case_begin", "{" + sweepFields + "}");
+
+            if (client)
+            {
+                sweepPhase = 1;
+                sweepDeadline = now + 8.0;
+                return;
+            }
+
+            OwnFile(begin, textId);
+            sweepInventory = player.inventory;
+            sweepOriginal = sweepInventory.AllGuns.ToArray();
+            try
+            {
+                if (prefab == null || prefab.PickupObjectId != id)
+                    throw new InvalidOperationException("ID does not resolve to the requested Gun.");
+                if (sweepInventory.ContainsGun(id))
+                    throw new InvalidOperationException("Already owned; refusing to modify starter or existing gun.");
+                if (sweepInventory.maxGuns > 0
+                    && sweepInventory.GunCountModified >= sweepInventory.maxGuns)
+                    throw new InvalidOperationException("Inventory full; refusing to drop an existing gun.");
+
+                Gun added = sweepInventory.AddGunToInventory(prefab, true);
+                if (added == null || ReferenceEquals(added, prefab)
+                    || Array.IndexOf(sweepOriginal, added) >= 0)
+                    throw new InvalidOperationException("No new owned clone returned.");
+                sweepGun = added;
+                if (!OwnsSweepGun(player) || !ReferenceEquals(player.CurrentGun, sweepGun))
+                    throw new InvalidOperationException("Clone ownership or equip check failed.");
+                sweepGun.PostProcessProjectile += SweepProjectile;
+                sweepPhase = 1;
+            }
+            catch (Exception e)
+            {
+                SweepFailure(e);
+                sweepPhase = 3;
+                sweepDue = now;
+            }
+            return;
+        }
+
+        if (client)
+        {
+            if (sweepPhase == 1)
+            {
+                if (!SweepSignal(end, textId)) return;
+                sweepDue = now + .15;
+                sweepPhase = 2;
+                return;
+            }
+            if (now < sweepDue) return;
+            EmitSweepEnd(true);
+            OwnFile(ack, textId);
+            NextSweepCase();
+            return;
+        }
+
+        if (sweepPhase == 1 || sweepPhase == 2)
+        {
+            try
+            {
+                if (!OwnsSweepGun(player) || !ReferenceEquals(player.CurrentGun, sweepGun))
+                    throw new InvalidOperationException("Owned clone changed during attack.");
+                if (sweepPhase == 1)
+                {
+                    if (!sweepAttacked)
+                    {
+                        sweepAttacked = true;
+                        InstallSweepGuard();
+                        sweepHoldGun = sweepGun;
+                        Gun.AttackResult result = sweepGun.Attack();
+                        sweepNote = "Attack=" + result;
+                        double holdSec = .45;
+                        if (sweepGun.DefaultModule != null && sweepGun.DefaultModule.shootStyle == ProjectileModule.ShootStyle.Charged)
+                        {
+                            double need = 1.4;
+                            if (sweepGun.DefaultModule.chargeProjectiles != null)
+                            {
+                                float minCharge = float.MaxValue;
+                                for (int ci = 0; ci < sweepGun.DefaultModule.chargeProjectiles.Count; ci++)
+                                {
+                                    ProjectileModule.ChargeProjectile cp = sweepGun.DefaultModule.chargeProjectiles[ci];
+                                    if (cp != null && cp.Projectile != null && cp.ChargeTime < minCharge)
+                                        minCharge = cp.ChargeTime;
+                                }
+                                if (minCharge < float.MaxValue)
+                                    need = Math.Max(.6, Math.Min(4.5, minCharge + .35));
+                            }
+                            holdSec = need;
+                        }
+                        sweepDue = now + holdSec;
+                        return;
+                    }
+                    if (now < sweepDue)
+                    {
+                        sweepGun.ContinueAttack();
+                        if (!sweepFired && sweepGun.DefaultModule != null
+                            && sweepGun.DefaultModule.shootStyle == ProjectileModule.ShootStyle.Beam
+                            && UnityEngine.Object.FindObjectOfType<BeamController>() != null)
+                        {
+                            sweepFired = true;
+                        }
+                        return;
+                    }
+                    sweepPhase = 2;
+                }
+                sweepHoldGun = null;
+                sweepGun.CeaseAttack();
+                bool reload = sweepGun.Reload();
+                sweepNote += "; Reload=" + reload;
+                sweepDue = now + .45;
+                sweepPhase = 3;
+            }
+            catch (Exception e)
+            {
+                sweepHoldGun = null;
+                SweepFailure(e);
+                sweepPhase = 3;
+                sweepDue = now;
+            }
+            return;
+        }
+
+        if (sweepPhase == 3)
+        {
+            if (now < sweepDue) return;
+            if (!ReferenceEquals(sweepGun, null))
+            {
+                try
+                {
+                    if (!OwnsSweepGun(player))
+                        throw new InvalidOperationException("Clone lost or ownership ambiguous.");
+                    sweepGun.CeaseAttack(false);
+                }
+                catch (Exception e) { SweepFailure(e); }
+
+                try
+                {
+                    if (!OwnsSweepGun(player))
+                        throw new InvalidOperationException("Refusing to destroy an unverified gun.");
+                    sweepGun.PostProcessProjectile -= SweepProjectile;
+                    sweepInventory.DestroyGun(sweepGun);
+                }
+                catch (Exception e) { SweepFailure(e); }
+            }
+            sweepPhase = 4;
+            return; // Unity Destroy is deferred; verify on the next frame.
+        }
+
+        if (sweepPhase == 4)
+        {
+            sweepCleaned = sweepGun == null
+                && ReferenceEquals(player.inventory, sweepInventory)
+                && sweepInventory.AllGuns.Count == sweepOriginal.Length;
+            for (int i = 0; sweepCleaned && i < sweepOriginal.Length; i++)
+                sweepCleaned = sweepOriginal[i] != null
+                    && ReferenceEquals(sweepInventory.AllGuns[i], sweepOriginal[i]);
+
+            if (!sweepCleaned) SweepFailure(new InvalidOperationException("Inventory cleanup unverified."));
+            if (!sweepFired && String.IsNullOrEmpty(sweepError))
+                SweepFailure(new InvalidOperationException("No native projectile observed."));
+            EmitSweepEnd(false);
+            OwnFile(end, textId);
+            sweepDeadline = watch.Elapsed.TotalSeconds + 8.0;
+            sweepPhase = 5;
+            return;
+        }
+
+        if (sweepPhase == 5)
+        {
+            if (!SweepSignal(ack, textId)) return;
+            if (!sweepCleaned)
+                throw new InvalidOperationException("Unsafe inventory state; aborting shard.");
+            // Completed means both case_end records exist, not that the case passed.
+            WriteSweepCheckpoint(true);
+            NextSweepCase();
         }
     }
 }
