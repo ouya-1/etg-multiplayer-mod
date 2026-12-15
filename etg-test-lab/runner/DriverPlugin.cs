@@ -138,7 +138,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             role = Env("ROLE"); scenario = Env("SCENARIO");
             string run = Env("RUN_ID");
             if ((role != "host" && role != "client") || !IsRunId(run)
-                || Array.IndexOf(new string[] { "foyer", "kickable", "quarantine", "drill", "bullat", "gun_sweep", "synergy_sweep", "item_sweep", "enemy_sweep" }, scenario) < 0)
+                || Array.IndexOf(new string[] { "foyer", "kickable", "quarantine", "drill", "bullat", "gun_sweep", "synergy_sweep", "item_sweep", "enemy_sweep", "pickup_sweep" }, scenario) < 0)
                 throw new InvalidOperationException("Invalid role/run/scenario.");
             shared = CheckedPath(Path.Combine(Environment.GetEnvironmentVariable("TEMP"), "etg-test-lab-" + run.ToLowerInvariant()));
             output = Path.Combine(shared, role);
@@ -416,6 +416,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 if (scenario == "gun_sweep") { GunSweep(mod, player); return; }
                 if (scenario == "item_sweep") { ItemSweep(mod, player); return; }
                 if (scenario == "enemy_sweep") { EnemySweep(mod, player); return; }
+                if (scenario == "pickup_sweep") { PickupSweep(mod, player); return; }
                 if (scenario == "drill") Drill(mod, player);
                 else Enemy(mod, player);
                 return;
@@ -924,6 +925,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
     void OnApplicationQuit() { FlushProbe(); }
     void OnDestroy()
     {
+        if (pickupRun != null) StopPickupIterator();
         if (barrelMinor != null) barrelMinor.OnBreakContext -= OnBoundBreak;
         if (bullatHealth != null) bullatHealth.OnPreDeath -= ObserveBullatDeath;
         Release();
@@ -1632,6 +1634,515 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 + ",\"detail\":" + Quote(ok ? "" : "Activation or restoration failed") + "}");
             CheckSyn(clean, "Contaminated shard after " + key);
         }
+    }
+
+    IEnumerator pickupRun;
+    static readonly MethodInfo PickupOwner = AccessTools.Method(typeof(EtgMultiplayerPlugin),
+        "ParticipantForSlot", new[] { typeof(int) });
+    static readonly MethodInfo PickupRetire = AccessTools.Method(typeof(EtgMultiplayerPlugin), "CommitHostPickup");
+    static readonly MethodInfo CoinRetire = AccessTools.Method(typeof(EtgMultiplayerPlugin), "TryExpireWorldCoin");
+    static readonly MethodInfo OrdinaryPickupKey = AccessTools.Method(typeof(EtgMultiplayerPlugin),
+        "IsOrdinarySharedKey", new[] { typeof(PickupObject) });
+
+    sealed class PickupLabBinding
+    {
+        internal object Entry;
+        internal PickupObject View;
+        internal DebrisObject Debris;
+        internal int ObjectId;
+        internal bool Visible
+        {
+            get { return View != null && View.gameObject.activeInHierarchy && View.sprite != null
+                && View.sprite.renderer != null && View.sprite.renderer.enabled; }
+        }
+        internal bool Alive { get { return View != null || Debris != null; } }
+
+        internal static PickupLabBinding Read(object entry, int id)
+        {
+            PickupObject view = Member(entry, "pickup") as PickupObject;
+            CheckSyn(view != null && view.PickupObjectId == id, "Wrong native pickup object for ID " + id);
+            return new PickupLabBinding { Entry = entry, View = view, ObjectId = view.GetInstanceID(),
+                Debris = view.GetComponentInParent<DebrisObject>() };
+        }
+    }
+
+    sealed class PickupLabResource : IDisposable
+    {
+        readonly PlayerController player;
+        readonly string kind;
+        readonly bool actor;
+        readonly float savedHealth, savedArmor;
+        Gun oldGun, testGun;
+        int savedAmmo;
+        bool ownTestGun, restoreAmmo;
+        internal float Capacity = -1f;
+
+        internal PickupLabResource(PlayerController p, string kind, bool actor)
+        {
+            player = p; this.kind = kind; this.actor = actor;
+            savedHealth = p.healthHaver.GetCurrentHealth(); savedArmor = p.healthHaver.Armor;
+        }
+
+        internal void Prepare(float amount, bool full)
+        {
+            if (!actor) return;
+            if (kind == "heart")
+            {
+                Capacity = player.healthHaver.GetMaxHealth();
+                CheckSyn(!player.HealthAndArmorSwapped && Capacity > amount
+                    && !player.HasActiveBonusSynergy(CustomSynergyType.COIN_KING_OF_HEARTS),
+                    "Unsafe heart fixture");
+                // Cap health only in the isolated lab; never damage or kill the player.
+                player.healthHaver.ForceSetCurrentHealth(full ? Capacity : Capacity - amount);
+            }
+            else if (kind == "armor")
+                CheckSyn(!player.HealthAndArmorSwapped, "Unsafe armor fixture");
+            else if (kind == "ammo")
+            {
+                oldGun = player.CurrentGun;
+                GunInventory inv = player.inventory;
+                CheckSyn(inv != null && oldGun != null && !inv.DualWielding, "Unsafe ammo inventory");
+                testGun = oldGun;
+                if (!FiniteAmmoGun(testGun))
+                {
+                    const int labGunId = 51; // Regular Shotgun; no shots are fired by this scenario.
+                    Gun prefab = PickupObjectDatabase.GetById(labGunId) as Gun;
+                    CheckSyn(FiniteAmmoGun(prefab) && !player.HasPickupID(labGunId)
+                        && !inv.AllGuns.Any(x => x != null && x.PickupObjectId == labGunId)
+                        && (inv.maxGuns <= 0 || inv.GunCountModified < inv.maxGuns), "No safe finite-ammo gun");
+                    testGun = inv.AddGunToInventory(prefab, true);
+                    ownTestGun = testGun != null && testGun != prefab && testGun != oldGun
+                        && testGun.PickupObjectId == labGunId;
+                    CheckSyn(ownTestGun && testGun.CurrentOwner == player, "Finite-ammo fixture was not equipped");
+                }
+                CheckSyn(FiniteAmmoGun(testGun) && player.CurrentGun == testGun
+                    && testGun.AdjustedMaxAmmo > 1, "Invalid finite-ammo fixture");
+                savedAmmo = testGun.CurrentAmmo;
+                restoreAmmo = !ownTestGun;
+                Capacity = testGun.AdjustedMaxAmmo;
+                testGun.CurrentAmmo = (int)Capacity - (full ? 0 : Math.Min(5, (int)Capacity - 1));
+            }
+        }
+
+        static bool FiniteAmmoGun(Gun g)
+        {
+            return g != null && g.CanGainAmmo && !g.InfiniteAmmo && !g.RequiresFundsToShoot;
+        }
+
+        internal float Read()
+        {
+            if (kind == "key") return player.carriedConsumables.KeyBullets;
+            if (kind == "coin") return player.carriedConsumables.Currency;
+            if (kind == "heart") return player.healthHaver.GetCurrentHealth();
+            if (kind == "armor") return player.healthHaver.Armor;
+            if (actor) CheckSyn(testGun != null && player.CurrentGun == testGun, "Ammo fixture changed");
+            return player.CurrentGun == null ? -1f : player.CurrentGun.CurrentAmmo;
+        }
+
+        public void Dispose()
+        {
+            if (!actor || player == null || player.healthHaver == null) return;
+            if (kind == "armor") player.healthHaver.Armor = savedArmor;
+            else if (kind == "heart" && !player.healthHaver.IsDead)
+                player.healthHaver.ForceSetCurrentHealth(savedHealth);
+            else if (kind == "ammo")
+            {
+                if (restoreAmmo && testGun != null) testGun.CurrentAmmo = savedAmmo;
+                if (!ownTestGun || testGun == null) return;
+                GunInventory inv = player.inventory;
+                CheckSyn(inv != null && oldGun != null && inv.AllGuns.Contains(oldGun)
+                    && inv.AllGuns.Contains(testGun) && inv.AllGuns.Count(x =>
+                        x != null && x.PickupObjectId == testGun.PickupObjectId) == 1,
+                    "Ammo fixture ownership changed; refusing to remove any other gun");
+                inv.DestroyGun(testGun);
+                if (player.CurrentGun != oldGun)
+                {
+                    int from = inv.AllGuns.IndexOf(player.CurrentGun);
+                    int to = inv.AllGuns.IndexOf(oldGun);
+                    CheckSyn(from >= 0 && to >= 0, "Cannot restore former current gun");
+                    inv.ChangeGun(to - from);
+                }
+                CheckSyn(!inv.AllGuns.Contains(testGun) && player.CurrentGun == oldGun,
+                    "Ammo fixture not cleaned");
+            }
+        }
+    }
+
+    static object PickupProbe(string name, params object[] args)
+    {
+        Type type = AccessTools.TypeByName("RuntimeDiffProbe");
+        MethodInfo method = type == null ? null : type.GetMethod(name, Static);
+        if (method == null) throw new MissingMethodException("RuntimeDiffProbe", name);
+        return method.Invoke(null, args);
+    }
+
+    void PickupSweep(EtgMultiplayerPlugin mod, PlayerController player)
+    {
+        try
+        {
+            if (PeerFile("host-pickup-stop.txt") || PeerFile("client-pickup-stop.txt"))
+            {
+                StopPickupIterator();
+                Done();
+                return;
+            }
+            CheckSyn((bool)Member(mod, "sessionStarted") && !player.IsGhost && player.healthHaver != null
+                && !player.healthHaver.IsDead && player.carriedConsumables != null, "Lost pickup test player/session");
+            if (pickupRun == null) pickupRun = PickupCases(mod, player);
+            if (!pickupRun.MoveNext()) { StopPickupIterator(); Done(); }
+        }
+        catch (TimeoutException e)
+        {
+            StopPickupIterator();
+            EmitEvent("pickup_incomplete", "{\"detail\":" + Quote(e.Message) + "}");
+            OwnFile(role + "-pickup-stop.txt", "incomplete");
+            Done();
+        }
+    }
+
+    void StopPickupIterator()
+    {
+        IDisposable d = pickupRun as IDisposable;
+        pickupRun = null;
+        if (d != null) d.Dispose();
+        Release();
+    }
+
+    IEnumerator PickupCases(EtgMultiplayerPlugin mod, PlayerController player)
+    {
+        string[] tokens = (Env("PICKUP_IDS") ?? "").Split(',');
+        int[] ids = new int[tokens.Length];
+        CheckSyn(ids.Length > 0 && ids.Length <= 64, "Invalid pickup roster length");
+        var unique = new HashSet<int>();
+        for (int i = 0; i < ids.Length; i++)
+            CheckSyn(Int32.TryParse(tokens[i], NumberStyles.None, Invariant, out ids[i])
+                && unique.Add(ids[i]), "Invalid or repeated pickup ID: " + tokens[i]);
+        double warm = SynNow + 3.0;
+        while (SynNow < warm) yield return null;
+        if (!(bool)PickupProbe("PickupReady")) throw new TimeoutException("Pickup probe hooks are unavailable");
+        RoomHandler room = player.CurrentRoom;
+        for (int i = 0; i < ids.Length; i++)
+        {
+            string[] phases = ids[i] == 73 || ids[i] == 78
+                ? new[] { "host", "client", "full-host", "full-client" } : new[] { "host", "client" };
+            foreach (string phase in phases)
+            {
+                List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+                CheckSyn(player.CurrentRoom == room && !player.IsInputOverridden && !room.IsSealed
+                    && (enemies == null || enemies.Count == 0), "Pickup sweep requires the safe starting room");
+                IEnumerator item = PickupPhase(mod, player, room, ids[i], i, phase);
+                try { while (item.MoveNext()) yield return null; }
+                finally { IDisposable disposable = item as IDisposable; if (disposable != null) disposable.Dispose(); }
+            }
+        }
+    }
+
+    static string PickupNum(float value)
+    {
+        if (Single.IsNaN(value) || Single.IsInfinity(value)) throw new InvalidOperationException("Non-finite pickup resource");
+        return value.ToString("R", Invariant);
+    }
+
+    static bool ClosePickup(float a, float b) { return Mathf.Abs(a - b) < 0.001f; }
+
+    string PickupRead(string file)
+    {
+        if (SynNow > sweepDeadline) throw new TimeoutException("Pickup handshake timeout: " + file);
+        if (!PeerFile(file)) return null;
+        string path = Path.Combine(shared, file);
+        RequirePath(path, path);
+        return File.ReadAllText(path);
+    }
+
+    static readonly Vector2[] PickupDirections = { Vector2.right, Vector2.left, Vector2.up, Vector2.down,
+        new Vector2(1, 1).normalized, new Vector2(-1, 1).normalized,
+        new Vector2(1, -1).normalized, new Vector2(-1, -1).normalized };
+
+    static IEnumerable<Vector2> PickupCells(RoomHandler room, Vector2 center, float[] lengths)
+    {
+        foreach (float length in lengths)
+            foreach (Vector2 dir in PickupDirections)
+            {
+                IntVector2? cell = room.GetNearestAvailableCell(center + dir * length,
+                    new IntVector2(1, 1), CellTypes.FLOOR);
+                if (!cell.HasValue) continue;
+                Vector2 at = cell.Value.ToVector2() + new Vector2(0.5f, 0.5f);
+                if (GameManager.Instance.Dungeon.GetRoomFromPosition(at.ToIntVector2()) == room) yield return at;
+            }
+    }
+
+    static Vector2 PickupSpawnPoint(RoomHandler room, Vector2 actorPos, Vector2 observerPos, bool coin)
+    {
+        Vector2 center = coin ? actorPos : (actorPos + observerPos) * 0.5f;
+        foreach (Vector2 at in PickupCells(room, center, coin ? new[] { 5f, 4.5f, 4f } : new[] { 4f, 3f, 5f }))
+        {
+            float a = Vector2.Distance(at, actorPos), b = Vector2.Distance(at, observerPos);
+            // Keep a native moving coin away until both probes bind, then the
+            // designated actor approaches it. Don't touch the production magnet.
+            if (coin ? a >= 3.85f && a < 6f && b > a + 0.75f
+                : a >= 2.5f && b >= 2.5f && a < 7f && b < 7f) return at;
+        }
+        throw new TimeoutException("No safe ground cell away from both players");
+    }
+
+    static object PickupNetKey(bool coin, long id)
+    {
+        return coin ? (object)checked((uint)id) : (object)checked((int)id);
+    }
+
+    static bool PickupRetired(bool host, bool coin, IDictionary table, long id)
+    {
+        return host || coin ? !table.Contains(PickupNetKey(coin, id))
+            : (bool)PickupProbe("PickupRemoveSeen", checked((int)id));
+    }
+
+    void RetireLabPickup(EtgMultiplayerPlugin mod, IDictionary table, bool coin, long id, PickupLabBinding binding)
+    {
+        object current = table[PickupNetKey(coin, id)];
+        if (current == null) return;
+        CheckSyn(ReferenceEquals(current, binding.Entry), "Refusing to retire a different world object");
+        if (coin) CoinRetire.Invoke(mod, new object[] { current, true });
+        else PickupRetire.Invoke(mod, new object[] { current, Byte.MaxValue });
+    }
+
+    IEnumerator PickupPhase(EtgMultiplayerPlugin mod, PlayerController player, RoomHandler room,
+        int id, int index, string phase)
+    {
+        bool host = role == "host", full = phase.StartsWith("full-", StringComparison.Ordinal);
+        string actorRole = full ? phase.Substring(5) : phase;
+        bool actor = role == actorRole;
+        string tag = "pickup_" + id.ToString(Invariant) + "_" + phase;
+        string other = host ? "client" : "host";
+        string fields = "{\"caseId\":" + Quote(tag) + ",\"pickupObjectId\":" + id.ToString(Invariant)
+            + ",\"index\":" + index.ToString(Invariant) + ",\"phase\":" + Quote(phase);
+        PickupObject prefab = PickupObjectDatabase.GetById(id);
+        var keyPickup = prefab as KeyBulletPickup;
+        var money = prefab as CurrencyPickup;
+        var health = prefab as HealthPickup;
+        var ammo = prefab as AmmoPickup;
+        bool coin = money != null && !money.IsMetaCurrency && money.currencyValue > 0;
+        bool sharedKey = keyPickup != null && (bool)OrdinaryPickupKey.Invoke(null, new object[] { keyPickup });
+        string kind = sharedKey ? "key" : coin ? "coin" : health != null && health.armorAmount > 0
+            && health.healAmount <= 0f ? "armor" : health != null && health.healAmount > 0f && health.armorAmount == 0
+            ? "heart" : ammo != null && ammo.mode == AmmoPickup.AmmoPickupMode.FULL_AMMO ? "ammo" : null;
+        if (kind == null) throw new TimeoutException("Unsupported native pickup in sweep: " + id);
+        bool personal = kind != "key" && !coin;
+        float amount = sharedKey ? keyPickup.numberKeyBullets : coin ? money.currencyValue
+            : kind == "armor" ? health.armorAmount : kind == "heart" ? health.healAmount : 0f;
+        fields += ",\"kind\":" + Quote(kind) + ",\"actor\":" + Quote(actorRole)
+            + ",\"ownership\":" + Quote(personal ? "personal" : "shared");
+
+        IDictionary table = (IDictionary)Member(mod, coin ? "worldCoins" : "netPickupsById");
+        IDictionary reverse = (IDictionary)Member(mod, coin ? "coinIdByObject" : "netPickupsByObject");
+        Vector2 anchor = player.CenterPosition;
+        int slot = host ? 0 : (byte)Member(mod, "mySlot");
+        CheckSyn(host || slot > 0, "Missing client's assigned slot");
+        sweepDeadline = SynNow + 17.0;
+        using (var resource = new PickupLabResource(player, kind, actor))
+        {
+            resource.Prepare(amount, full);
+            // Health uses native collision, not the dispenser's Interact path.
+            int stockBefore = HeartDispenser.CurrentHalfHeartsStored;
+            if (coin)
+            {
+                if (actor)
+                    OwnFile(tag + ".collector", PickupNum(anchor.x) + "|" + PickupNum(anchor.y));
+                else
+                {
+                    string marker;
+                    while ((marker = PickupRead(tag + ".collector")) == null) yield return null;
+                    string[] coords = marker.Split('|');
+                    CheckSyn(coords.Length == 2, "Invalid coin collector position");
+                    Vector2 collectorAt = new Vector2(Single.Parse(coords[0], Invariant), Single.Parse(coords[1], Invariant));
+                    CheckSyn(IsFiniteVec(collectorAt), "Non-finite coin collector position");
+                    if ((player.CenterPosition - collectorAt).sqrMagnitude < 9f)
+                    {
+                        Vector2? sideline = null;
+                        foreach (Vector2 cell in PickupCells(room, collectorAt, new[] { 3.5f, 4.5f }))
+                            if ((cell - collectorAt).sqrMagnitude >= 9f && (cell - anchor).sqrMagnitude < 49f)
+                            { sideline = cell; break; }
+                        if (!sideline.HasValue) throw new TimeoutException("No safe coin observation position");
+                        double until = SynNow + 3.0;
+                        while ((player.CenterPosition - sideline.Value).sqrMagnitude > 0.20f)
+                        {
+                            if (SynNow > until) throw new TimeoutException("Could not reach coin observation position");
+                            Move(player, sideline.Value);
+                            yield return null;
+                        }
+                        Release();
+                        anchor = player.CenterPosition;
+                    }
+                }
+            }
+            float before = resource.Read(), expected = full || (personal && !actor) ? 0f
+                : kind == "ammo" ? resource.Capacity - before : amount;
+            CheckSyn(full || (personal && !actor) || expected > 0f, "Pickup setup failed to produce a deficit");
+            EmitEvent("case_begin", fields + "}");
+            OwnFile(tag + "." + role + ".ready", slot.ToString(Invariant) + "|" + PickupNum(anchor.x) + "|" + PickupNum(anchor.y));
+            string peer;
+            while ((peer = PickupRead(tag + "." + other + ".ready")) == null) yield return null;
+            string[] info = peer.Split('|');
+            int peerSlot = Int32.Parse(info[0], Invariant);
+            int clientSlot = host ? peerSlot : slot;
+            int actorSlot = actorRole == "host" ? 0 : clientSlot;
+            CheckSyn(info.Length == 3 && clientSlot > 0 && clientSlot < Byte.MaxValue
+                && (host || peerSlot == 0), "Wrong role slot in pickup handshake");
+            long hostId = 0, clientId = 0;
+            PickupLabBinding hostBinding = null, hostChild = null;
+            if (host)
+            {
+                Vector2 peerAt = new Vector2(Single.Parse(info[1], Invariant), Single.Parse(info[2], Invariant));
+                CheckSyn(IsFiniteVec(peerAt), "Invalid peer position");
+                Vector2 at = PickupSpawnPoint(room, actor ? anchor : peerAt, actor ? peerAt : anchor, coin);
+                DebrisObject spawned = LootEngine.SpawnItem(prefab.gameObject, at, Vector2.zero, 0f,
+                    true, false, true);
+                PickupObject original = spawned == null ? null : spawned.GetComponentInChildren<PickupObject>();
+                CheckSyn(original != null && original != prefab && original.PickupObjectId == id, "No real ground drop");
+                int originalId = original.GetInstanceID();
+                while (hostId == 0 || clientId == 0)
+                {
+                    if (SynNow > sweepDeadline) throw new TimeoutException("Native pickup did not receive all network IDs: " + id);
+                    object record = reverse[originalId];
+                    if (record != null)
+                    {
+                        hostId = coin ? (uint)record : (long)(int)Member(record, "netId");
+                        clientId = personal ? (int)PickupProbe("PickupChildNetId", originalId) : hostId;
+                        CheckSyn(clientId >= 0, "Ambiguous personal pickup origin");
+                    }
+                    if (hostId == 0 || clientId == 0) yield return null;
+                }
+                object hostEntry = table[PickupNetKey(coin, hostId)];
+                object clientEntry = table[PickupNetKey(coin, clientId)];
+                CheckSyn(hostEntry != null && clientEntry != null, "Prematurely missing native spawn");
+                hostBinding = PickupLabBinding.Read(hostEntry, id);
+                CheckSyn(ReferenceEquals(hostBinding.View, original), "Wrong host pickup instance");
+                if (personal)
+                {
+                    hostChild = PickupLabBinding.Read(clientEntry, id);
+                    Guid hostOwner = (Guid)PickupOwner.Invoke(mod, new object[] { 0 });
+                    Guid clientOwner = (Guid)PickupOwner.Invoke(mod, new object[] { clientSlot });
+                    CheckSyn(hostId != clientId && hostOwner != Guid.Empty && clientOwner != Guid.Empty
+                        && hostOwner != clientOwner && (Guid)Member(hostEntry, "owner") == hostOwner
+                        && (Guid)Member(clientEntry, "owner") == clientOwner && !hostChild.Visible,
+                        "Personal drop ownership does not match both participants");
+                }
+                else if (!coin) CheckSyn((Guid)Member(hostEntry, "owner") == Guid.Empty, "Key is not public");
+                OwnFile(tag + ".net", hostId.ToString(Invariant) + "|" + clientId.ToString(Invariant));
+            }
+            else
+            {
+                string marker;
+                while ((marker = PickupRead(tag + ".net")) == null) yield return null;
+                string[] pair = marker.Split('|');
+                hostId = Int64.Parse(pair[0], Invariant); clientId = Int64.Parse(pair[1], Invariant);
+                CheckSyn(pair.Length == 2 && hostId > 0 && clientId > 0 && personal == (hostId != clientId),
+                    "Invalid pickup network binding");
+            }
+            long localId = host ? hostId : clientId, target = actorRole == "host" ? hostId : clientId;
+            PickupLabBinding local = hostBinding;
+            while (local == null || !local.Visible || (local.Debris != null && !local.Debris.Static))
+            {
+                if (SynNow > sweepDeadline) throw new TimeoutException("Network pickup is not grounded/visible: " + localId);
+                object entry = table[PickupNetKey(coin, localId)];
+                if (!host && entry != null && Member(entry, "pickup") as PickupObject != null)
+                    local = PickupLabBinding.Read(entry, id);
+                yield return null;
+            }
+            CheckSyn(GameManager.Instance.Dungeon.GetRoomFromPosition(((Vector2)local.View.transform.position).ToIntVector2()) == room,
+                "Bound pickup is outside the test room");
+            if (!host && personal)
+                CheckSyn((Guid)Member(local.Entry, "owner") == (Guid)Member(mod, "participantId")
+                    && !table.Contains(PickupNetKey(false, hostId)), "Personal pickup visibility leaked");
+            string idsFields = fields + ",\"domain\":" + Quote(coin ? "coin" : "pickup")
+                + ",\"hostNetId\":" + hostId.ToString(Invariant) + ",\"clientNetId\":" + clientId.ToString(Invariant)
+                + ",\"netId\":" + localId.ToString(Invariant) + ",\"targetNetId\":" + target.ToString(Invariant)
+                + ",\"actorSlot\":" + actorSlot.ToString(Invariant) + ",\"objectId\":" + local.ObjectId.ToString(Invariant);
+            EmitEvent("pickup_bound", idsFields + ",\"visible\":true,\"before\":" + PickupNum(before)
+                + ",\"capacity\":" + PickupNum(resource.Capacity) + ",\"amount\":" + PickupNum(amount)
+                + ",\"heartStock\":" + stockBefore.ToString(Invariant) + "}");
+            OwnFile(tag + "." + role + ".bound", tag);
+            while (!SweepSignal(tag + "." + other + ".bound", tag)) yield return null;
+
+            bool contact = false, activity = false, lostView = false;
+            bool presentBefore = local.Visible;
+            if (actor)
+            {
+                EmitEvent("pickup_attempt", idsFields + "}");
+                bool interacted = false;
+                double moveUntil = SynNow + 4.0;
+                while (SynNow < moveUntil)
+                {
+                    contact = (bool)PickupProbe("PickupContactSeen", local.ObjectId);
+                    if (contact || !local.Visible) break;
+                    PickupObject view = local.View;
+                    Vector2 goal = view.specRigidbody != null ? view.specRigidbody.UnitCenter
+                        : (Vector2)view.sprite.WorldCenter;
+                    AmmoPickup box = view as AmmoPickup;
+                    if (box != null && !interacted && box.GetDistanceToPoint(player.CenterPosition) <= 0.85f
+                        && (room.IsRegistered(box) || RoomHandler.unassignedInteractableObjects.Contains(box)))
+                    {
+                        Release();
+                        box.Interact(player);
+                        interacted = true;
+                    }
+                    else if (!interacted) Move(player, goal);
+                    yield return null;
+                }
+                Release();
+                contact = (bool)PickupProbe("PickupContactSeen", local.ObjectId);
+                OwnFile(tag + ".attempted", tag);
+            }
+            else while (!SweepSignal(tag + ".attempted", tag)) yield return null;
+
+            double atLeast = SynNow + 1.5, last = SynNow + 4.0;
+            while (true)
+            {
+                float value = resource.Read();
+                bool retired = PickupRetired(host, coin, table, target);
+                activity |= !ClosePickup(value, before);
+                lostView |= !local.Visible;
+                bool done = (full || (retired && ClosePickup(value - before, expected)
+                    && (localId == target ? !local.Alive : local.Visible)));
+                if (SynNow >= atLeast && (done || SynNow >= last)) break;
+                yield return null;
+            }
+            EmitEvent("pickup_observed", idsFields + ",\"contact\":" + SynBool(contact)
+                + ",\"presentBefore\":" + SynBool(presentBefore) + ",\"visible\":" + SynBool(local.Visible)
+                + ",\"alive\":" + SynBool(local.Alive) + ",\"retired\":" + SynBool(PickupRetired(host, coin, table, target))
+                + ",\"value\":" + PickupNum(resource.Read()) + ",\"changed\":" + SynBool(activity)
+                + ",\"lostView\":" + SynBool(lostView) + ",\"heartStock\":"
+                + HeartDispenser.CurrentHalfHeartsStored.ToString(Invariant) + "}");
+            OwnFile(tag + "." + role + ".observed", tag);
+            while (!SweepSignal(tag + "." + other + ".observed", tag)) yield return null;
+
+            sweepDeadline = SynNow + 8.0;
+            if (host)
+            {
+                RetireLabPickup(mod, table, coin, hostId, hostBinding);
+                if (personal) RetireLabPickup(mod, table, false, clientId, hostChild);
+                OwnFile(tag + ".retired", tag);
+            }
+            else while (!SweepSignal(tag + ".retired", tag)) yield return null;
+
+            while ((table.Contains(PickupNetKey(coin, hostId)) || table.Contains(PickupNetKey(coin, clientId))
+                || local.Alive || (hostChild != null && hostChild.Alive)
+                || (!host && personal && (!(bool)PickupProbe("PickupRemoveSeen", checked((int)hostId))
+                    || !(bool)PickupProbe("PickupRemoveSeen", checked((int)clientId)))))
+                && SynNow < sweepDeadline - 3.0) yield return null;
+            bool clean = !table.Contains(PickupNetKey(coin, hostId)) && !table.Contains(PickupNetKey(coin, clientId))
+                && !local.Alive && (hostChild == null || !hostChild.Alive);
+            bool removalSeen = host || !personal || ((bool)PickupProbe("PickupRemoveSeen", checked((int)hostId))
+                && (bool)PickupProbe("PickupRemoveSeen", checked((int)clientId)));
+            EmitEvent("pickup_cleanup", idsFields + ",\"clean\":" + SynBool(clean)
+                + ",\"removalSeen\":" + SynBool(removalSeen) + ",\"value\":" + PickupNum(resource.Read())
+                + ",\"heartStock\":" + HeartDispenser.CurrentHalfHeartsStored.ToString(Invariant) + "}");
+            CheckSyn(clean, "Remaining case-owned pickup or debris: " + tag);
+            OwnFile(tag + "." + role + ".clean", tag);
+            while (!SweepSignal(tag + "." + other + ".clean", tag)) yield return null;
+        }
+        EmitEvent("case_end", fields + ",\"status\":\"ok\"}");
+        OwnFile(tag + "." + role + ".end", tag);
+        while (!SweepSignal(tag + "." + other + ".end", tag)) yield return null;
     }
 
     IEnumerator itemRun;

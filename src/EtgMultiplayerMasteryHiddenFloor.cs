@@ -9,6 +9,12 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
+    // Attached only to the local client's spawned jar, never to the pickup prefab.
+    internal sealed class ClientBeeJar : MonoBehaviour
+    {
+        internal bool Burst;
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         private static readonly FieldInfo MasteryCrestOpenField =
@@ -1136,7 +1142,7 @@ namespace EtgMultiplayer
                 new Type[] { typeof(DebrisObject) });
             if (thrownGoopBounce != null)
             {
-                harmony.Patch(thrownGoopBounce, prefix: new HarmonyMethod(hooks, "ClientItemAuthorityPrefix"),
+                harmony.Patch(thrownGoopBounce, prefix: new HarmonyMethod(hooks, "ClientThrownGoopBouncedPrefix"),
                     postfix: new HarmonyMethod(hooks, "ClientThrownGoopBouncedPostfix"));
             }
             MethodInfo passiveGoop = AccessTools.Method(typeof(PassiveGooperItem), "DoGoop", Type.EmptyTypes);
@@ -8241,8 +8247,47 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private static void ClientThrownGoopBouncedPostfix(ThrownGoopItem __instance, DebrisObject __0)
+        private static bool ClientThrownGoopBouncedPrefix(ThrownGoopItem __instance, DebrisObject __0, out bool __state)
         {
+            __state = false;
+            if (ClientItemAuthorityPrefix()) return true;
+            if (__instance == null || !__instance.CreatesProjectiles) return false;
+            ClientBeeJar jar = __instance.GetComponent<ClientBeeJar>();
+            if (jar == null) return false;
+
+            // OnHitGround can call OnBounced again. Claim both the burst and its goop request once.
+            if (jar.Burst) { __state = true; return false; }
+            if (__0 == null || __0.sprite == null) return false;
+            jar.Burst = true;
+            if (__instance.goop == null) return true;
+
+            // Mixed prefab: the host alone paints goop via the postfix. Mirror only the native burst.
+            PlayerController owner = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            int count = __instance.NumProjectiles;
+            if (owner == null || owner.specRigidbody == null || count <= 0) return false;
+            Projectile source = __instance.UsesSynergyOverrideProjectile && owner.HasActiveBonusSynergy(__instance.SynergyToCheck)
+                ? __instance.SynergyProjectile : __instance.SourceProjectile;
+            if (source == null) return false;
+            float step = 360f / count;
+            float start = UnityEngine.Random.Range(0f, step);
+            Vector2 center = __0.sprite.WorldCenter;
+            for (int i = 0; i < count; i++)
+            {
+                GameObject spawned = SpawnManager.SpawnProjectile(source.gameObject, center,
+                    Quaternion.Euler(0f, 0f, start + step * i));
+                Projectile bee = spawned != null ? spawned.GetComponent<Projectile>() : null;
+                if (bee == null) continue;
+                bee.Owner = owner;
+                bee.Shooter = owner.specRigidbody;
+                bee.collidesWithPlayer = false;
+                bee.collidesWithEnemies = true;
+            }
+            return false;
+        }
+
+        private static void ClientThrownGoopBouncedPostfix(ThrownGoopItem __instance, DebrisObject __0, bool __state)
+        {
+            if (__state) return;
             EtgMultiplayerPlugin plugin = Instance;
             if (__instance == null || plugin == null || __0 == null || __0.sprite == null) return;
             int spawnId = ResolveThrownGoopPickupId(__instance);
@@ -8523,6 +8568,9 @@ namespace EtgMultiplayer
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             bool isLocal = __0 != null && __0 == primary;
             if (!isLocal) return;
+            if (__instance.PickupObjectId == 432 && spawned.GetComponent<ThrownGoopItem>() != null
+                && spawned.GetComponent<ClientBeeJar>() == null)
+                spawned.AddComponent<ClientBeeJar>();
             if (spawned.GetComponent<ProximityMine>() != null)
             {
                 if (MasteryHiddenFloorRules.ShouldSendClientProximityMineSpawnRequest(

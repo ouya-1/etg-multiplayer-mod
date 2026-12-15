@@ -7,13 +7,14 @@
     .\run_e2e_duo.ps1 -Scenario kickable
 #>
 param(
-    [ValidateSet('foyer','kickable','quarantine','drill','bullat','gun_sweep','synergy_sweep','item_sweep','enemy_sweep')][string]$Scenario = 'kickable',
+    [ValidateSet('foyer','kickable','quarantine','drill','bullat','gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep')][string]$Scenario = 'kickable',
     [ValidateSet('headless','desktop')][string]$Mode = 'headless',
     [string]$CandidateDll = '',
     [ValidateRange(1,2147483647)][int]$Seed = 892748981,
     [ValidateRange(1,3600)][int]$TimeoutSec = 150,
     [string]$OutDir = '',
-    [switch]$SkipCompare
+    [switch]$SkipCompare,
+    [string]$PickupIds = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -36,6 +37,21 @@ function Assert-LocalPath([string]$Path) {
     }
 }
 $Scenario = $Scenario.ToLowerInvariant()
+if ($Scenario -eq 'pickup_sweep') {
+    if (-not $SkipCompare) { throw 'Run sweep\run_pickup_sweep.ps1 for pickup-specific analysis.' }
+    if (-not $PickupIds) { $PickupIds = '67,68,73,120,78' }
+    $orderedPickupIds = @($PickupIds.Split(',') | ForEach-Object {
+        $id = 0
+        if ($_ -cnotmatch '^(0|[1-9][0-9]{0,9})$' -or -not [int]::TryParse($_, [ref]$id)) {
+            throw "Invalid PickupObjectId: $_"
+        }
+        $id
+    })
+    if ($orderedPickupIds.Count -gt 64 -or @($orderedPickupIds | Select-Object -Unique).Count -ne $orderedPickupIds.Count) {
+        throw 'Supply 1–64 distinct PickupObjectIds in order.'
+    }
+} elseif ($PickupIds) { throw '-PickupIds is only valid for pickup_sweep.' }
+$previousPickupIds = $env:ETG_LAB_PICKUP_IDS
 $CandidateDll = [IO.Path]::GetFullPath($CandidateDll, $PWD.ProviderPath)
 Assert-LocalPath $CandidateDll
 if (-not $CandidateDll.StartsWith($modRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or
@@ -163,7 +179,7 @@ function New-RoleRuntime([string]$RoleName) {
 }
 
 [IO.File]::WriteAllText((Join-Path $tempRun 'lab-owned.txt'), $tempRun)
-if ($Scenario -in @('gun_sweep','synergy_sweep','item_sweep','enemy_sweep')) { Write-NewEvidence (Join-Path $tempRun 'sweep-output.txt') $OutDir }
+if ($Scenario -in @('gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep')) { Write-NewEvidence (Join-Path $tempRun 'sweep-output.txt') $OutDir }
 $hostRt = New-RoleRuntime 'host'
 $cliRt  = New-RoleRuntime 'client'
 
@@ -188,6 +204,7 @@ try {
     $env:ETG_LAB_SCENARIO = $Scenario
     $env:ETG_LAB_SEED = "$Seed"
     $env:ETG_LAB_TIMEOUT_SEC = "$TimeoutSec"
+    if ($Scenario -eq 'pickup_sweep') { $env:ETG_LAB_PICKUP_IDS = $orderedPickupIds -join ',' }
 
     $env:ETG_LAB_ROLE = 'host'
     $env:ETG_LAB_OUT_DIR = $hostRt.Rt
@@ -283,6 +300,7 @@ $runObj = [ordered]@{
     }
     residualEtgCount = $residual
 }
+if ($Scenario -eq 'pickup_sweep') { $runObj['pickupIds'] = $orderedPickupIds }
 $runJsonPath = Join-Path $OutDir 'run.json'
 Write-NewEvidence $runJsonPath ($runObj | ConvertTo-Json -Depth 5)
 
@@ -306,6 +324,10 @@ exit 0
 } finally {
     try {
         Remove-Item Env:ETG_LAB_RUN_ID, Env:ETG_LAB_ROLE, Env:ETG_LAB_SCENARIO, Env:ETG_LAB_OUT_DIR, Env:ETG_LAB_EVENTS_FILE, Env:ETG_LAB_DRIVER_STATE_FILE, Env:ETG_LAB_SEED, Env:ETG_LAB_TIMEOUT_SEC -ErrorAction SilentlyContinue
+        if ($Scenario -eq 'pickup_sweep') {
+            if ($null -eq $previousPickupIds) { Remove-Item Env:ETG_LAB_PICKUP_IDS -ErrorAction SilentlyContinue }
+            else { $env:ETG_LAB_PICKUP_IDS = $previousPickupIds }
+        }
         if ($tempRun -and $residual -eq 0) {
             Assert-LocalPath $tempRun
             if ([IO.File]::ReadAllText((Join-Path $tempRun 'lab-owned.txt')) -eq $tempRun) {

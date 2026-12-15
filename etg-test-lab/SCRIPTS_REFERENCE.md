@@ -114,6 +114,19 @@ pwsh -NoProfile -File .\sweep\run_enemy_sweep.ps1 -Guids '01972dee89fc4404a5c408
 
 - 输出 `enemy_sweep_summary.json` 与 `enemy_sweep_report.md`。
 
+## 5.5 地面拾取物扫测（`sweep/run_pickup_sweep.ps1` 与 `sweep/analyze_pickup_sweep.py`）
+
+用于在 1 层隔离房间生成真实地面拾取物，验证共享资源（钥匙/铜币双端共同退役）与个人消耗品（半心/护甲/弹药仅受益者入账、对端保留可见副本直至清理）及满容量不消耗对照。
+
+```powershell
+# 默认 5 项（#67 钥匙、#68 铜币、#73 半心、#120 护甲、#78 弹药，14 个阶段）：
+pwsh -NoProfile -File .\etg-test-lab\sweep\run_pickup_sweep.ps1
+# 指定自定义 ID 顺序：
+pwsh -NoProfile -File .\etg-test-lab\sweep\run_pickup_sweep.ps1 -Ids "67,68,73"
+```
+
+- `analyze_pickup_sweep.py` 自动输出 `pickup_sweep_summary.json` 与 `pickup_sweep_report.md`（缺证据为 YELLOW；重复/丢账、未清理残留或运行异常为 RED）。
+
 ## 6. 多分片串行模板
 
 ```powershell

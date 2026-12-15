@@ -222,17 +222,186 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
                 "QuarantineBefore", "QuarantineAfter");
         });
         Install("audio_event", InstallAudio);
-        if (role == "client" && (Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "gun_sweep"
-            || Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "synergy_sweep"
-            || Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "item_sweep"))
+        string labScenario = Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO");
+        if (labScenario == "pickup_sweep")
+        {
+            Install("pickup_sync", InstallPickupSync);
+            return;
+        }
+        if (role == "client" && (labScenario == "gun_sweep" || labScenario == "synergy_sweep"
+            || labScenario == "item_sweep"))
             Install("client_sync", InstallClientSync);
-        if (role == "host" && Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "item_sweep")
+        if (role == "host" && labScenario == "item_sweep")
             Install("host_item_sync", InstallHostItemSync);
-        if (role == "host" && Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "gun_sweep"
+        if (role == "host" && labScenario == "gun_sweep"
             && Environment.GetEnvironmentVariable("ETG_LAB_SYNC_DIAG") == "1")
             Install("host_sync_diag", InstallHostSyncDiag);
     }
 
+    // The driver reads these witnesses; the probe never performs a pickup.
+    readonly HashSet<int> pickupContacts = new HashSet<int>();
+    readonly HashSet<int> pickupRemovals = new HashSet<int>();
+    readonly Dictionary<int, int> pickupChildren = new Dictionary<int, int>();
+    [ThreadStatic] static int materializingPickup;
+    bool pickupReady;
+
+    public static bool PickupReady() { return active != null && active.pickupReady; }
+    public static bool PickupContactSeen(int objectId) { return active != null && active.pickupContacts.Contains(objectId); }
+    public static bool PickupRemoveSeen(int netId) { return active != null && active.pickupRemovals.Contains(netId); }
+    public static int PickupChildNetId(int objectId)
+    {
+        int netId;
+        return active != null && active.pickupChildren.TryGetValue(objectId, out netId) ? netId : 0;
+    }
+
+    void InstallPickupSync()
+    {
+        Patch(AccessTools.Method(typeof(KeyBulletPickup), "OnPreCollision"), "PickupTouch", null);
+        Patch(AccessTools.Method(typeof(CurrencyPickup), "OnPreCollision"), "PickupTouch", null);
+        Patch(AccessTools.Method(typeof(HealthPickup), "PrePickupLogic"), "PickupTouch", null);
+        Patch(AccessTools.Method(typeof(AmmoPickup), "Interact"), "PickupInteract", null);
+        Type mod = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
+        if (mod == null) throw new MissingMemberException("EtgMultiplayerPlugin");
+        if (role == "host")
+        {
+            Patch(AccessTools.Method(mod, "CommitHostPickup"), "PickupCommitBefore", "PickupCommit");
+            Patch(AccessTools.Method(mod, "FinishCoin"), "CoinCommitBefore", "CoinCommit");
+            Patch(AccessTools.Method(mod, "CreateOwnedSharedPickup"), null, "PickupCopy");
+            MethodInfo materialize = AccessTools.Method(mod, "MaterializePersonalLoot");
+            if (materialize == null) throw new MissingMethodException("MaterializePersonalLoot");
+            harmony.Patch(materialize,
+                prefix: new HarmonyMethod(typeof(RuntimeDiffProbe), "PickupMaterializeBefore"),
+                finalizer: new HarmonyMethod(typeof(RuntimeDiffProbe), "PickupMaterializeAfter"));
+        }
+        else
+            Patch(AccessTools.Method(mod, "HandlePickupRemove"), "PickupRemoveBefore", "PickupRemove");
+        pickupReady = true;
+        Add("pickup_probe_ready", "{}");
+    }
+
+    public static void PickupTouch(PickupObject __instance, SpeculativeRigidbody __0)
+    {
+        if (__0 != null) PickupInteract(__instance, __0.GetComponent<PlayerController>());
+    }
+
+    public static void PickupInteract(PickupObject __instance, PlayerController __0)
+    {
+        var p = active;
+        if (p == null || __instance == null || __0 == null || !GameManager.HasInstance
+            || __0 != GameManager.Instance.PrimaryPlayer) return;
+        int id = __instance.GetInstanceID();
+        if (p.pickupContacts.Add(id))
+            p.Add("pickup_contact", "{\"objectId\":" + Num(id)
+                + ",\"pickupObjectId\":" + Num(__instance.PickupObjectId)
+                + ",\"path\":" + Quote(__instance is AmmoPickup ? "interact" : "collision") + "}");
+    }
+
+    static object PickupField(object obj, string name)
+    {
+        MemberInfo m = Member(obj.GetType(), name);
+        if (m == null) throw new MissingMemberException(obj.GetType().FullName, name);
+        return Read(m, obj);
+    }
+
+    public static void PickupCommitBefore(object __0, out bool __state)
+    {
+        __state = false;
+        try { __state = __0 != null && !(bool)PickupField(__0, "claimed"); }
+        catch (Exception e) { if (active != null) active.Warn("pickup_commit", e); }
+    }
+
+    public static void PickupCommit(object __0, byte __1, bool __state, bool __runOriginal)
+    {
+        var p = active;
+        if (p == null || !__runOriginal || !__state || __0 == null) return;
+        try
+        {
+            if ((bool)PickupField(__0, "claimed"))
+                p.Add("pickup_commit", "{\"domain\":\"pickup\",\"netId\":" + Num((int)PickupField(__0, "netId"))
+                    + ",\"slot\":" + Num(__1) + "}");
+        }
+        catch (Exception e) { p.Warn("pickup_commit", e); }
+    }
+
+    public static void CoinCommitBefore(object __0, out bool __state)
+    {
+        __state = false;
+        try { __state = __0 != null && (byte)PickupField(__0, "phase") == 1; }
+        catch (Exception e) { if (active != null) active.Warn("pickup_commit", e); }
+    }
+
+    public static void CoinCommit(object __0, ulong __2, bool __state, bool __runOriginal)
+    {
+        var p = active;
+        if (p == null || !__runOriginal || !__state || __0 == null) return;
+        try
+        {
+            if ((byte)PickupField(__0, "phase") == 3)
+                p.Add("pickup_commit", "{\"domain\":\"coin\",\"netId\":" + Num((uint)PickupField(__0, "coinId"))
+                    + ",\"slot\":" + Num((byte)PickupField(__0, "collectorSlot"))
+                    + ",\"commitSeq\":" + __2.ToString(CultureInfo.InvariantCulture) + "}");
+        }
+        catch (Exception e) { p.Warn("pickup_commit", e); }
+    }
+
+    public static void PickupMaterializeBefore(object __0, out int __state)
+    {
+        __state = materializingPickup;
+        materializingPickup = 0;
+        try
+        {
+            var original = __0 == null ? null : PickupField(__0, "original") as PickupObject;
+            if (original != null) materializingPickup = original.GetInstanceID();
+        }
+        catch (Exception e) { if (active != null) active.Warn("pickup_materialize", e); }
+    }
+
+    public static void PickupMaterializeAfter(int __state) { materializingPickup = __state; }
+
+    public static void PickupCopy(object __result)
+    {
+        var p = active;
+        if (p == null || materializingPickup == 0 || __result == null) return;
+        try
+        {
+            int id = (int)PickupField(__result, "netId");
+            int previous;
+            if (p.pickupChildren.TryGetValue(materializingPickup, out previous) && previous != id)
+            {
+                p.pickupChildren[materializingPickup] = -1;
+                return;
+            }
+            p.pickupChildren[materializingPickup] = id;
+        }
+        catch (Exception e) { p.Warn("pickup_materialize", e); }
+    }
+
+    public static void PickupRemoveBefore(object __instance, byte[] __0, out int __state)
+    {
+        __state = 0;
+        if (__0 == null || __0.Length < 12 || active == null) return;
+        try
+        {
+            int id = BitConverter.ToInt32(__0, 8);
+            if (id > 0 && !((IDictionary)PickupField(__instance, "pickupOutcomes")).Contains(id))
+                __state = id;
+        }
+        catch (Exception e) { active.Warn("pickup_remove", e); }
+    }
+
+    public static void PickupRemove(object __instance, int __state, bool __runOriginal)
+    {
+        var p = active;
+        if (p == null || __state == 0 || !__runOriginal) return;
+        try
+        {
+            object outcome = ((IDictionary)PickupField(__instance, "pickupOutcomes"))[__state];
+            if (outcome == null || !p.pickupRemovals.Add(__state)) return;
+            p.Add("pickup_remove", "{\"netId\":" + Num(__state)
+                + ",\"slot\":" + Num((byte)PickupField(outcome, "slot")) + "}");
+        }
+        catch (Exception e) { p.Warn("pickup_remove", e); }
+    }
     int hDiagId = -1;
     int hRemCalls, hRemMatch, hRemNullShadow, hRemStyleSkip, hRemChargedBeam, hRemRelay, hSampleCalls, hSamplePulse;
     readonly HashSet<int> hRemStyles = new HashSet<int>();
