@@ -221,6 +221,173 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
                 "QuarantineBefore", "QuarantineAfter");
         });
         Install("audio_event", InstallAudio);
+        if (role == "client" && Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "gun_sweep")
+            Install("client_sync", InstallClientSync);
+    }
+
+    readonly HashSet<int> syncIds = new HashSet<int>();
+    readonly HashSet<string> syncSeen = new HashSet<string>();
+    readonly Dictionary<int, int> syncCounts = new Dictionary<int, int>();
+    MethodInfo syncMap, syncShadow, syncLive, syncCurrent;
+    MemberInfo syncLast;
+    FieldInfo sf, sv, sp, sa, ss, sn, so, st, si;
+    bool syncReady;
+
+    static MethodInfo SyncMethod(Type t, string n, Type ret, bool stat, params Type[] args)
+    {
+        if (t == null) throw new TypeLoadException(n);
+        var m = t.GetMethod(n, BindingFlags.Public | BindingFlags.NonPublic |
+            BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly,
+            null, args, null);
+        if (m == null || m.ReturnType != ret || m.IsStatic != stat)
+            throw new MissingMethodException(t.FullName, n);
+        return m;
+    }
+
+    static FieldInfo SyncField(Type t, string n, Type kind)
+    {
+        var f = t.GetField(n, BindingFlags.Public | BindingFlags.Instance);
+        if (f == null || f.FieldType != kind) throw new MissingMethodException(t.FullName, n);
+        return f;
+    }
+
+    void InstallClientSync()
+    {
+        string raw = Environment.GetEnvironmentVariable("ETG_LAB_SWEEP_IDS");
+        if (String.IsNullOrEmpty(raw)) throw new InvalidOperationException("Missing sweep IDs");
+        foreach (string s in raw.Split(','))
+        {
+            int id;
+            if (!Int32.TryParse(s.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out id)
+                || id < 0 || !syncIds.Add(id) || syncIds.Count > 500)
+                throw new InvalidOperationException("Invalid sweep IDs");
+        }
+        Type t = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
+        if (t == null) throw new TypeLoadException("EtgMultiplayerPlugin");
+        Type rig = t.GetNestedType("ShadowPeerRig", BindingFlags.NonPublic);
+        Type shot = t.GetNestedType("PlayerShot", BindingFlags.NonPublic);
+        Type frameType = t.GetNestedType("NetworkProjectile", BindingFlags.NonPublic);
+        Type c = AccessTools.TypeByName("UnityEngine.Collider");
+        if (rig == null || shot == null || frameType == null || c == null)
+            throw new TypeLoadException("Client presentation arguments");
+        syncMap = SyncMethod(t, "FromWireGunId", typeof(ushort), false, typeof(int));
+        syncShadow = SyncMethod(t, "IsShadowPlayer", typeof(bool), true, typeof(GameActor));
+        syncLive = SyncMethod(t, "HasLiveActiveBeam", typeof(bool), true, typeof(Gun));
+        syncCurrent = SyncMethod(t, "PlayerShotRenderCurrent", typeof(bool), false, typeof(ulong), shot);
+        sf = SyncField(shot, "frame", frameType); sv = SyncField(shot, "visual", typeof(tk2dSprite));
+        sp = SyncField(shot, "visualPrimed", typeof(bool)); sa = SyncField(shot, "appliedVisible", typeof(bool));
+        ss = SyncField(shot, "shell", typeof(bool)); sn = SyncField(shot, "neutralVisual", typeof(bool));
+        so = SyncField(frameType, "owner", typeof(int)); st = SyncField(frameType, "template", typeof(ushort));
+        si = SyncField(frameType, "id", typeof(uint));
+        syncLast = Member(typeof(Gun), "LastProjectile");
+        if (syncLast == null) throw new MissingMemberException("Gun.LastProjectile");
+        var drive = SyncMethod(t, "DriveShadowGun", typeof(void), false, typeof(int), rig,
+            typeof(Gun), typeof(bool).MakeByRefType(), typeof(ushort).MakeByRefType(),
+            typeof(Vector3), typeof(ushort), typeof(Vector2), typeof(byte), typeof(byte), typeof(ushort));
+        var tick = SyncMethod(t, "TickTeammateShot", typeof(void), false, typeof(ulong),
+            shot, typeof(float), typeof(List<>).MakeGenericType(c));
+        var mesh = SyncMethod(t, "UpdatePrimaryBeamMesh", typeof(void), false,
+            typeof(ulong).MakeByRefType(), typeof(int), typeof(uint), typeof(ushort),
+            typeof(byte), typeof(byte), typeof(Renderer));
+        Patch(drive, "SyncBefore", "SyncAfter");
+        Patch(tick, null, "SyncShot");
+        Patch(mesh, null, "SyncMesh");
+        syncReady = true;
+        Add("client_sync_capability", "{\"version\":1,\"shadow\":true,\"shot77\":true,\"mesh79\":true}");
+    }
+
+    void SyncFault(Exception e) { syncReady = false; Warn("client_sync", e); }
+
+    int SyncGun(object mod, ushort wire)
+    {
+        if (wire == UInt16.MaxValue) return -1;
+        ushort id = (ushort)syncMap.Invoke(mod, new object[] { (int)wire });
+        return id == UInt16.MaxValue ? -1 : id;
+    }
+
+    void SyncEmit(int gun, string route, long entity, int visual)
+    {
+        if (!syncReady || !syncIds.Contains(gun) || entity == 0 || visual == 0) return;
+        int n;
+        syncCounts.TryGetValue(gun, out n);
+        if (n >= 16 || !syncSeen.Add(Num(gun) + ":" + route + ":" + Num(entity))) return;
+        syncCounts[gun] = n + 1;
+        Add("client_sync_witness", "{\"version\":1,\"remoteSlot\":0,\"caseId\":" + Quote("gun_" + Num(gun))
+            + ",\"pickupObjectId\":" + Num(gun) + ",\"route\":" + Quote(route)
+            + ",\"entityId\":" + Num(entity) + ",\"visualId\":" + Num(visual) + "}");
+    }
+
+    public struct SyncState { internal bool valid, beam; internal Projectile previous; internal int id; }
+    public static void SyncBefore(int __0, Gun __2, out SyncState __state)
+    {
+        __state = default(SyncState);
+        var p = active;
+        if (p == null || !p.syncReady || __0 != 0 || __2 == null) return;
+        try
+        {
+            if (!p.syncIds.Contains(__2.PickupObjectId) || __2.CurrentOwner == null
+                || !(bool)p.syncShadow.Invoke(null, new object[] { __2.CurrentOwner })) return;
+            __state.id = __2.PickupObjectId;
+            __state.previous = Read(p.syncLast, __2) as Projectile;
+            __state.beam = (bool)p.syncLive.Invoke(null, new object[] { __2 });
+            __state.valid = true;
+        }
+        catch (Exception e) { p.SyncFault(e); }
+    }
+
+    public static void SyncAfter(int __0, Gun __2, bool __runOriginal, SyncState __state)
+    {
+        var p = active;
+        if (p == null || !p.syncReady || !__runOriginal || !__state.valid || __0 != 0 || __2 == null) return;
+        try
+        {
+            if (__2.PickupObjectId != __state.id || __2.CurrentOwner == null ||
+                !(bool)p.syncShadow.Invoke(null, new object[] { __2.CurrentOwner })) return;
+            var v = Read(p.syncLast, __2) as Projectile;
+            if (v != null && !ReferenceEquals(v, __state.previous) && ReferenceEquals(v.Owner, __2.CurrentOwner))
+                p.SyncEmit(__state.id, "shadow_projectile", v.GetInstanceID(), v.GetInstanceID());
+            if (!__state.beam && (bool)p.syncLive.Invoke(null, new object[] { __2 }))
+                p.SyncEmit(__state.id, "shadow_beam", __2.GetInstanceID(), __2.GetInstanceID());
+        }
+        catch (Exception e) { p.SyncFault(e); }
+    }
+
+    public static void SyncShot(object __instance, ulong __0, object __1, bool __runOriginal)
+    {
+        var p = active;
+        if (p == null || !p.syncReady || !__runOriginal || __1 == null) return;
+        try
+        {
+            if ((bool)p.ss.GetValue(__1) || (bool)p.sn.GetValue(__1) ||
+                !(bool)p.sp.GetValue(__1) || !(bool)p.sa.GetValue(__1)) return;
+            var f = p.sf.GetValue(__1);
+            if (f == null || (int)p.so.GetValue(f) != 0) return;
+            uint id = (uint)p.si.GetValue(f);
+            if (id == 0 || __0 != (ulong)id ||
+                !(bool)p.syncCurrent.Invoke(__instance, new object[] { __0, __1 })) return;
+            var v = p.sv.GetValue(__1) as tk2dSprite;
+            if (v == null || v.renderer == null || !v.renderer.enabled || !v.gameObject.activeInHierarchy) return;
+            p.SyncEmit(p.SyncGun(__instance, (ushort)p.st.GetValue(f)), "shot77", id, v.GetInstanceID());
+        }
+        catch (Exception e) { p.SyncFault(e); }
+    }
+
+    public static void SyncMesh(object __instance, int __1, uint __2, ushort __3,
+                                byte __5, Renderer __6, bool __runOriginal)
+    {
+        var p = active;
+        if (p == null || !p.syncReady || !__runOriginal || __1 != 0 || __2 == 0 || __6 == null) return;
+        try
+        {
+            bool generic = __6.gameObject.name.StartsWith("EtgmGenericBeamMesh_", StringComparison.Ordinal);
+            if ((__5 & 1) == 0 || (!generic && (__5 & 16) == 0) ||
+                !__6.enabled || !__6.gameObject.activeInHierarchy || __6.sharedMaterial == null) return;
+            var f = __6.GetComponent<MeshFilter>();
+            if (f != null && f.sharedMesh != null && f.sharedMesh.vertexCount > 0)
+                p.SyncEmit(p.SyncGun(__instance, __3), generic ? "mesh79_generic" : "mesh79_primary",
+                    __2, __6.GetInstanceID());
+        }
+        catch (Exception e) { p.SyncFault(e); }
     }
 
     void Install(string name, Action action)

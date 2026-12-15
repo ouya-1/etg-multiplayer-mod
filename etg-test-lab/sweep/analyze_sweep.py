@@ -259,6 +259,7 @@ def analyze(root, state):
         records[i] = dict(id=i, caseId="gun_" + str(i),
                           name=g.get("displayName") or g.get("name"), gunClass=g.get("gunClass"),
                           shootStyle=g.get("shootStyle"), isAudioLoop=g.get("isAudioLoop"),
+                          clientSynced=None, clientSyncEvidence=None,
                           attempts=[], issues=[])
     global_issues, filtered, signatures, windows = [], collections.Counter(), collections.Counter(), collections.Counter()
 
@@ -305,6 +306,9 @@ def analyze(root, state):
             for i in done:
                 issue(i, "YELLOW", "UNVERIFIED_BUILD", shard)
 
+        sync_caps, sync_hits, sync_faults = [], [], []
+        begin_ms, end_ms = {}, {}
+        routes = {"shadow_projectile", "shadow_beam", "shot77", "mesh79_generic", "mesh79_primary"}
         paired = {}
         for role in ROLES:
             current, last, pos, started = None, 0, 0, {}
@@ -335,6 +339,24 @@ def analyze(root, state):
                                 or type(e.get("frame")) is not int or "floor" not in e):
                             raise ValueError("bad role/sequence/event")
                         last = seq
+                        if role == "client":
+                            if tag == "client_sync_capability":
+                                sync_caps.append((seq, p))
+                            elif tag == "probe_hook_warn" and p.get("hook") == "client_sync":
+                                sync_faults.append(seq)
+                            elif tag == "client_sync_witness":
+                                gun, stamp = p.get("pickupObjectId"), e.get("tMonoMs")
+                                if (p.get("version") == 1 and integer(gun) and gun in batch
+                                        and p.get("caseId") == "gun_" + str(gun)
+                                        and type(p.get("remoteSlot")) is int and p["remoteSlot"] == 0
+                                        and p.get("route") in routes
+                                        and all(type(p.get(k)) is int and p[k] != 0
+                                                for k in ("entityId", "visualId"))
+                                        and type(stamp) in (int, float) and math.isfinite(stamp)
+                                        and 0 <= stamp and len(sync_hits) < 16 * len(batch)):
+                                    sync_hits.append((seq, stamp, p))
+                                else:
+                                    sync_faults.append(seq)
                         if tag == "probe_awake":
                             awake = True
                         if tag == "driver_milestone" and p.get("stage") in ("lobby_synced", "floor1_loaded"):
@@ -349,6 +371,14 @@ def analyze(root, state):
                                     or ("index" in p and p["index"] != pos)
                                     or ("total" in p and p["total"] != len(batch))):
                                 raise ValueError("invalid case identity/index")
+                            if role == "client":
+                                stamp = e.get("tMonoMs")
+                                if type(stamp) not in (int, float) or not math.isfinite(stamp) or stamp < 0:
+                                    sync_faults.append(seq)
+                                elif tag == "case_begin":
+                                    begin_ms[i] = (seq, stamp)
+                                else:
+                                    end_ms[i] = (seq, stamp)
                             if tag == "case_begin":
                                 if current is not None or pos >= len(batch) or batch[pos] != i or i in started:
                                     raise ValueError("duplicate or unordered case_begin")
@@ -428,6 +458,33 @@ def analyze(root, state):
             if windows[i] > 1:
                 issue(i, "YELLOW", "U2_DUPLICATE_COMPLETION", shard)
             item = records[i]
+            if paired["host"][i][2].get("fired") is True:
+                item["clientSynced"] = None
+                item["clientSyncEvidence"] = None
+                reason = "missing or unreliable presentation capability or case boundary"
+                j = batch.index(i)
+                prev = end_ms.get(batch[j - 1]) if j else (0, 0.0)
+                if (windows[i] == 1 and not sync_faults and len(sync_caps) == 1
+                        and i in begin_ms and i in end_ms and prev is not None):
+                    cap_seq, cap = sync_caps[0]
+                    lo, start = begin_ms[i]
+                    hi, finish = end_ms[i]
+                    if (cap.get("version") == 1 and cap_seq < lo < hi and start <= finish
+                            and all(cap.get(k) is True for k in ("shadow", "shot77", "mesh79"))):
+                        hit = next(((s, tm, w) for s, tm, w in sync_hits
+                                    if w["pickupObjectId"] == i and max(prev[0], cap_seq) < s < hi
+                                    and max(prev[1], start - 150.0) <= tm <= finish
+                                    and ((s < lo and tm <= start) or (s > lo and tm >= start))), None)
+                        item["clientSynced"] = hit is not None
+                        if hit:
+                            s, tm, w = hit
+                            item["clientSyncEvidence"] = dict(w, shard=shard, seq=s, tMonoMs=tm)
+                            reason = None
+                        else:
+                            reason = "no attributable client presentation witness in case window"
+                if reason:
+                    issue(i, "YELLOW", "CLIENT_SYNC_MISSING", shard, "client",
+                          paired["client"][i][1], reason)
             item["evidence"] = {role: {"shard": shard, "beginSeq": paired[role][i][0],
                                        "endSeq": paired[role][i][1]} for role in ROLES}
             ms = paired["host"][i][2].get("elapsedMs")
@@ -460,10 +517,14 @@ def analyze(root, state):
     md = ["# 枪械巡检", "", f"SHA256: {cfg['sha256']} · Seed: {cfg['seed']}", "",
           f"总数 {len(ids)}：GREEN {totals['GREEN']} / RED {totals['RED']} / YELLOW {totals['YELLOW']}。",
           f"分片总耗时 {timing['shardSeconds']} 秒；用例耗时中位数 {timing['medianCaseMs']} ms。", "",
-          "| ID | 名称 | 状态 | 分片数 | 耗时 ms | 问题 |", "|---:|---|---|---:|---:|---|"]
+          "| ID | 名称 | 状态 | 客端同步 | 分片数 | 耗时 ms | 问题 |", "|---:|---|---|---|---:|---:|---|"]
     for row in records.values():
         problems = ", ".join(sorted({x["code"] for x in row["issues"]}))
-        md.append(f"| {row['id']} | {esc(row['name'])} | {row['color']} | "
+        sync = {True: "已观察", False: "未观察", None: "未知"}[row["clientSynced"]]
+        witness = row.get("clientSyncEvidence")
+        if witness:
+            sync += " " + witness["route"] + " #" + str(witness["seq"])
+        md.append(f"| {row['id']} | {esc(row['name'])} | {row['color']} | {esc(sync)} | "
                   f"{len(row['attempts'])} | {row.get('elapsedMs', '-')} | {problems} |")
     md += ["", "## 聚合签名", ""]
     md.extend(f"- {n} × {esc(sig)}" for sig, n in signatures.most_common())
