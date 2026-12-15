@@ -44,10 +44,22 @@ if (!$Specs) {
             if ($reqG.Count -eq 2 -and $reqI.Count -eq 0) { $pair = @($reqG[0], $reqG[1]) }
             elseif ($reqG.Count -eq 1 -and $reqI.Count -eq 1) { $pair = @($reqG[0], $reqI[0]) }
             elseif ($reqG.Count -eq 1 -and $reqI.Count -eq 0 -and ($optG.Count -gt 0 -or $optI.Count -gt 0)) {
-                $pair = @($reqG[0], $(if ($optG.Count -gt 0) { $optG[0] } else { $optI[0] }))
+                $pickOptI = @($optI | Where-Object { $_ -ne 137 })
+                $itemChoice = if ($pickOptI.Count -gt 0) { $pickOptI[0] } elseif ($optI.Count -gt 0) { $optI[0] } else { $null }
+                if ($s.requiresAtLeastOneGunAndOneItem -and $null -ne $itemChoice) {
+                    $pair = @($reqG[0], $itemChoice)
+                } elseif ($optG.Count -gt 0) {
+                    $pair = @($reqG[0], $optG[0])
+                } else {
+                    $pair = @($reqG[0], $itemChoice)
+                }
             }
             elseif ($reqG.Count -eq 0 -and $reqI.Count -eq 1 -and $optG.Count -gt 0) { $pair = @($optG[0], $reqI[0]) }
             if ($null -eq $pair -or $pair[0] -eq $pair[1]) { continue }
+            $owners = @($s.linkedGunProcessorOwners)
+            if ($owners.Count -gt 0 -and ($owners -notcontains $pair[0]) -and ($owners -contains $pair[1])) {
+                $pair = @($pair[1], $pair[0])
+            }
             if ($usedIdx.Add([int]$s.index)) { $gen.Add("$($s.index):$($pair[0]):$($pair[1])") }
         }
         $sliced = [Collections.Generic.List[string]]::new()

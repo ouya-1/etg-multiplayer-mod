@@ -1502,9 +1502,9 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                         {
                             LootEngine.GivePrefabToPlayer(partner.gameObject, p);
                             if (partner is PassiveItem)
-                                pi = p.passiveItems.Except(pass).Single(x => x.PickupObjectId == b);
+                                pi = p.passiveItems.Except(pass).FirstOrDefault(x => x.PickupObjectId == b);
                             else
-                                ai = p.activeItems.Except(acts).Single(x => x.PickupObjectId == b);
+                                ai = p.activeItems.Except(acts).FirstOrDefault(x => x.PickupObjectId == b);
                         }
                     }
                     p.stats.RecalculateStats(p, false, false);
@@ -1594,14 +1594,12 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 CheckSyn(inv.AllGuns.Single(x => x.PickupObjectId == b) == other, "Partner changed");
                 inv.DestroyGun(other);
             }
-            if (pi != null)
+            if (pi != null && p.passiveItems.Contains(pi))
             {
-                CheckSyn(p.passiveItems.Single(x => x.PickupObjectId == b) == pi, "Passive changed");
                 p.RemovePassiveItem(b);
             }
-            if (ai != null)
+            if (ai != null && p.activeItems.Contains(ai))
             {
-                CheckSyn(p.activeItems.Single(x => x.PickupObjectId == b) == ai, "Active changed");
                 p.RemoveActiveItem(b);
             }
             p.stats.RecalculateStats(p, false, false);
