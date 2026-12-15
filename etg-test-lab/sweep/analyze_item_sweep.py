@@ -1,0 +1,210 @@
+import argparse
+import json
+import os
+import sys
+
+
+COMPANION_TYPES = {"CompanionItem", "PlayerOrbitalItem", "IounStoneOrbitalItem"}
+
+
+def load_ndjson(path):
+    rows = []
+    if not os.path.exists(path):
+        return rows
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rows.append(json.loads(line))
+            except Exception:
+                pass
+    return rows
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--catalog", required=True)
+    ap.add_argument("--specs", required=True)
+    ap.add_argument("--suite", default="Pilot")
+    ap.add_argument("--shard-index", type=int, default=0)
+    ap.add_argument("--shard-count", type=int, default=1)
+    args = ap.parse_args()
+
+    manifest_path = os.path.join(args.run_dir, "run.json")
+    manifest = json.load(open(manifest_path, "r", encoding="utf-8")) if os.path.exists(manifest_path) else {}
+    cat = json.load(open(args.catalog, "r", encoding="utf-8"))
+    item_meta = {}
+    for x in cat.get("active_items", []):
+        item_meta[("active", int(x["pickupObjectId"]))] = x
+    for x in cat.get("passive_items", []):
+        item_meta[("passive", int(x["pickupObjectId"]))] = x
+
+    host_events = load_ndjson(os.path.join(args.run_dir, "host.events.ndjson"))
+    client_events = load_ndjson(os.path.join(args.run_dir, "client.events.ndjson"))
+
+    host_end = {}
+    client_sync = {}
+    host_errors = []
+    client_errors = []
+
+    for ev in host_events:
+        t = ev.get("type")
+        p = ev.get("payload") or {}
+        if t == "case_end" and p.get("caseId"):
+            host_end[p["caseId"]] = p
+        elif t in ("exception", "driver_error", "error"):
+            host_errors.append(ev)
+
+    for ev in client_events:
+        t = ev.get("type")
+        p = ev.get("payload") or {}
+        if t == "item_sync_end" and p.get("caseId"):
+            client_sync[p["caseId"]] = p
+        elif t in ("exception", "driver_error", "error"):
+            client_errors.append(ev)
+
+    roles = manifest.get("roles") or {}
+    host_exit = (roles.get("host") or {}).get("exitCode")
+    client_exit = (roles.get("client") or {}).get("exitCode")
+    residual = manifest.get("residualEtgCount")
+    run_healthy = (host_exit == 0 and client_exit == 0 and residual == 0 and not manifest.get("runnerError"))
+
+    specs = [s.strip() for s in args.specs.split(",") if s.strip()]
+    results = []
+    counts = {"GREEN": 0, "YELLOW": 0, "RED": 0}
+
+    for spec in specs:
+        kind, id_str = spec.split(":")
+        pid = int(id_str)
+        case_id = f"{kind}_{pid}"
+        meta = item_meta.get((kind, pid), {})
+        name = meta.get("displayName") or meta.get("name") or case_id
+        itype = meta.get("type") or "unknown"
+        h = host_end.get(case_id)
+        c = client_sync.get(case_id)
+
+        verdict = "YELLOW"
+        reason = ""
+        if not h or not c:
+            verdict = "YELLOW" if not run_healthy else "RED"
+            reason = f"missing_events(host={bool(h)},client={bool(c)})"
+        else:
+            acquired = bool(h.get("acquired"))
+            cleaned = bool(h.get("cleaned"))
+            used = bool(h.get("used"))
+            host_eff = bool(h.get("hostEffect"))
+            can_use = bool(h.get("canUse"))
+
+            act_delta = sum(int(c.get(k, 0)) for k in (
+                "activeItemShieldAccepted", "activeItemHealAccepted", "activeItemHealApplied",
+                "activeItemGoopCircleAccepted", "activeItemGoopLineAccepted",
+                "activeItemStrikeAccepted", "activeItemRadialControlAccepted",
+                "activeItemPresentationPlayed"
+            ))
+            comp_spawn = int(c.get("companionSpawned", 0))
+            comp_destroy = int(c.get("companionDestroyed", 0))
+            comp_hover = int(c.get("companionHoverProxyCreated", 0))
+            comp_unres = int(c.get("companionPrefabUnresolved", 0))
+            comp_rej = int(c.get("companionStateRejected", 0))
+            act_fail = int(c.get("activeItemPresentationFailed", 0))
+            act_rej = int(c.get("activeItemUseRejected", 0))
+            proj_obs = int(c.get("shot77", 0)) + int(c.get("mesh79", 0)) + int(c.get("shadowProj", 0)) + int(c.get("shadowBeam", 0))
+
+            if not acquired or not cleaned:
+                verdict = "RED"
+                reason = f"host_failed(acquired={acquired},cleaned={cleaned},detail={h.get('detail','')})"
+            elif act_fail > 0 or act_rej > 0 or comp_unres > 0 or comp_rej > 0:
+                verdict = "RED"
+                reason = f"mod_reject_or_fail(actFail={act_fail},actRej={act_rej},compUnres={comp_unres},compRej={comp_rej})"
+            elif itype in COMPANION_TYPES:
+                if comp_spawn > 0 and comp_destroy > 0:
+                    verdict = "GREEN"
+                    reason = f"companion_synced(spawn={comp_spawn},destroy={comp_destroy})"
+                elif comp_spawn > 0:
+                    verdict = "YELLOW"
+                    reason = f"companion_spawned_no_destroy_delta(spawn={comp_spawn},destroy={comp_destroy})"
+                else:
+                    verdict = "RED"
+                    reason = f"companion_not_spawned_on_client(hostCompDelta={h.get('hostCompDelta',0)})"
+            elif kind == "active":
+                if not can_use:
+                    verdict = "YELLOW"
+                    reason = f"can_use_false({h.get('detail','')})"
+                elif used and host_eff and (act_delta > 0 or comp_spawn > 0 or comp_hover > 0 or proj_obs > 0):
+                    verdict = "GREEN"
+                    reason = f"active_synced(actDelta={act_delta},comp={comp_spawn},proj={proj_obs})"
+                elif used and host_eff:
+                    verdict = "YELLOW"
+                    reason = "host_used_no_client_effect_delta(local_or_unobserved)"
+                else:
+                    verdict = "YELLOW"
+                    reason = f"active_no_observable_effect(used={used},hostEff={host_eff})"
+            else:
+                if proj_obs > 0 or comp_spawn > 0 or comp_hover > 0:
+                    verdict = "GREEN"
+                    reason = f"passive_synced(proj={proj_obs},comp={comp_spawn},hover={comp_hover})"
+                else:
+                    verdict = "YELLOW"
+                    reason = "passive_no_client_proj_or_companion_obs"
+
+        counts[verdict] += 1
+        results.append({
+            "caseId": case_id,
+            "kind": kind,
+            "pickupObjectId": pid,
+            "name": name,
+            "type": itype,
+            "verdict": verdict,
+            "reason": reason,
+            "host": h,
+            "client": c,
+        })
+
+    summary = {
+        "suite": args.suite,
+        "shardIndex": args.shard_index,
+        "shardCount": args.shard_count,
+        "runDir": args.run_dir,
+        "runHealthy": run_healthy,
+        "hostExit": host_exit,
+        "clientExit": client_exit,
+        "residualEtgCount": residual,
+        "hostErrorCount": len(host_errors),
+        "clientErrorCount": len(client_errors),
+        "counts": counts,
+        "cases": results,
+    }
+    json_out = os.path.join(args.run_dir, "item_sweep_summary.json")
+    with open(json_out, "w", encoding="utf-8") as f:
+        json.dump(summary, f, ensure_ascii=False, indent=2)
+
+    md_lines = [
+        f"# Item Sweep 报告 ({args.suite} shard {args.shard_index}/{args.shard_count})",
+        "",
+        f"- 运行状态：`hostExit={host_exit}`, `clientExit={client_exit}`, `residualEtgCount={residual}`, `runHealthy={run_healthy}`",
+        f"- 结果统计：**GREEN={counts['GREEN']}**, **YELLOW={counts['YELLOW']}**, **RED={counts['RED']}** (总计 {len(results)})",
+        "",
+        "| Case | 名称 | 类型 | 判定 | 说明 |",
+        "|---|---|---|---|---|",
+    ]
+    for r in results:
+        md_lines.append(f"| `{r['caseId']}` | {r['name']} | `{r['type']}` | **{r['verdict']}** | {r['reason']} |")
+    md_out = os.path.join(args.run_dir, "item_sweep_report.md")
+    with open(md_out, "w", encoding="utf-8") as f:
+        f.write("\n".join(md_lines) + "\n")
+
+    print(f"ITEM_SWEEP_SUMMARY suite={args.suite} shard={args.shard_index}/{args.shard_count} "
+          f"GREEN={counts['GREEN']} YELLOW={counts['YELLOW']} RED={counts['RED']} "
+          f"hostExit={host_exit} clientExit={client_exit} residual={residual}")
+    if not run_healthy or counts["RED"] > 0:
+        sys.exit(1)
+    if counts["YELLOW"] > 0:
+        sys.exit(2)
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

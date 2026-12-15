@@ -138,7 +138,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             role = Env("ROLE"); scenario = Env("SCENARIO");
             string run = Env("RUN_ID");
             if ((role != "host" && role != "client") || !IsRunId(run)
-                || Array.IndexOf(new string[] { "foyer", "kickable", "quarantine", "drill", "bullat", "gun_sweep", "synergy_sweep" }, scenario) < 0)
+                || Array.IndexOf(new string[] { "foyer", "kickable", "quarantine", "drill", "bullat", "gun_sweep", "synergy_sweep", "item_sweep", "enemy_sweep" }, scenario) < 0)
                 throw new InvalidOperationException("Invalid role/run/scenario.");
             shared = CheckedPath(Path.Combine(Environment.GetEnvironmentVariable("TEMP"), "etg-test-lab-" + run.ToLowerInvariant()));
             output = Path.Combine(shared, role);
@@ -414,6 +414,8 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 if ((bool)Member(mod, "IsClient") != (role == "client")) throw new InvalidOperationException("Role changed.");
                 if (scenario == "synergy_sweep") { SynergySweep(mod, player); return; }
                 if (scenario == "gun_sweep") { GunSweep(mod, player); return; }
+                if (scenario == "item_sweep") { ItemSweep(mod, player); return; }
+                if (scenario == "enemy_sweep") { EnemySweep(mod, player); return; }
                 if (scenario == "drill") Drill(mod, player);
                 else Enemy(mod, player);
                 return;
@@ -1629,6 +1631,494 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 + ",\"elapsedMs\":" + ((long)((SynNow - start) * 1000.0)).ToString(Invariant)
                 + ",\"detail\":" + Quote(ok ? "" : "Activation or restoration failed") + "}");
             CheckSyn(clean, "Contaminated shard after " + key);
+        }
+    }
+
+    IEnumerator itemRun;
+    static readonly MethodInfo UseItemMethod = typeof(PlayerController).GetMethod("UseItem",
+        BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null, Type.EmptyTypes, null);
+    static readonly FieldInfo SelectedItemIndexField = typeof(PlayerController).GetField("m_selectedItemIndex",
+        BindingFlags.Instance | BindingFlags.NonPublic);
+
+    void ItemSweep(EtgMultiplayerPlugin mod, PlayerController p)
+    {
+        try
+        {
+            CheckSyn((bool)Member(mod, "sessionStarted") && p != null && p.inventory != null,
+                "Lost item_sweep session");
+            if (itemRun == null) itemRun = ItemCases(mod, p);
+            if (!itemRun.MoveNext()) Done();
+        }
+        catch (Exception e)
+        {
+            sweepHoldGun = null;
+            IDisposable d = itemRun as IDisposable;
+            if (d != null) d.Dispose();
+            Failed(e);
+        }
+    }
+
+    IEnumerator ItemCases(EtgMultiplayerPlugin mod, PlayerController p)
+    {
+        string raw = Env("ITEM_SPEC") ?? "";
+        string[] specs = raw.Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+        CheckSyn(specs.Length > 0 && specs.Length <= 250, "Bad item specs count");
+        bool client = role == "client";
+        if (!client)
+        {
+            double warm = SynNow + 2.5;
+            while (SynNow < warm) yield return null;
+        }
+        for (int i = 0; i < specs.Length; i++)
+        {
+            string key = specs[i].Trim();
+            CheckSyn(Regex.IsMatch(key, @"\A(active|passive):[0-9]+\z"), "Bad item spec: " + key);
+            string[] parts = key.Split(':');
+            string kind = parts[0];
+            int id = int.Parse(parts[1], Invariant);
+            string caseId = kind + "_" + id.ToString(Invariant);
+            string f = i.ToString(Invariant);
+            string j = "{\"caseId\":" + Quote(caseId) + ",\"kind\":" + Quote(kind)
+                + ",\"pickupObjectId\":" + id.ToString(Invariant)
+                + ",\"index\":" + i.ToString(Invariant) + ",\"total\":" + specs.Length.ToString(Invariant);
+            double start = SynNow;
+            sweepDeadline = start + 30.0;
+            if (client)
+            {
+                while (!SweepSignal("item-begin-" + f, key)) yield return null;
+                EmitEvent("case_begin", j + "}");
+                OwnFile("item-ready-" + f, key);
+                while (!SweepSignal("item-action-" + f, key)) yield return null;
+                double obsDue = SynNow + 0.55;
+                while (SynNow < obsDue) yield return null;
+                OwnFile("item-observed-" + f, key);
+                while (!SweepSignal("item-end-" + f, key)) yield return null;
+                double endDue = SynNow + 0.30;
+                while (SynNow < endDue) yield return null;
+                EmitEvent("case_end", j + ",\"status\":\"ok\",\"elapsedMs\":"
+                    + ((long)((SynNow - start) * 1000.0)).ToString(Invariant) + "}");
+                OwnFile("item-ack-" + f, key);
+                continue;
+            }
+
+            GunInventory inv = p.inventory;
+            Gun[] baseGuns = inv.AllGuns.ToArray();
+            PassiveItem[] basePass = p.passiveItems.ToArray();
+            PlayerItem[] baseActs = p.activeItems.ToArray();
+            Gun origGun = p.CurrentGun;
+            float origHp = p.healthHaver != null ? p.healthHaver.GetCurrentHealth() : 0f;
+            int baseComp = p.companions != null ? p.companions.Count : 0;
+
+            EmitEvent("case_begin", j + "}");
+            OwnFile("item-begin-" + f, key);
+            while (!SweepSignal("item-ready-" + f, key)) yield return null;
+
+            PickupObject prefab = PickupObjectDatabase.GetById(id);
+            bool acquired = false, canUse = false, used = false, hostEffect = false;
+            string detail = "";
+            PlayerItem addedAct = null;
+            PassiveItem addedPass = null;
+            int hostCompDelta = 0, hostProj = 0;
+
+            if (prefab == null)
+            {
+                detail = "Missing prefab";
+                OwnFile("item-action-" + f, key);
+                while (!SweepSignal("item-observed-" + f, key)) yield return null;
+            }
+            else
+            {
+                try
+                {
+                    LootEngine.GivePrefabToPlayer(prefab.gameObject, p);
+                    p.stats.RecalculateStats(p, false, false);
+                    double settle = SynNow + 0.35;
+                    while (SynNow < settle) yield return null;
+
+                    if (kind == "active")
+                    {
+                        addedAct = p.activeItems.Except(baseActs).FirstOrDefault(x => x != null && x.PickupObjectId == id);
+                        acquired = addedAct != null;
+                        if (acquired)
+                        {
+                            int idx = p.activeItems.IndexOf(addedAct);
+                            if (idx >= 0 && SelectedItemIndexField != null)
+                                SelectedItemIndexField.SetValue(p, idx);
+                            if (addedAct is HealPlayerItem && p.healthHaver != null && origHp > 1.0f)
+                                p.healthHaver.ForceSetCurrentHealth(origHp - 0.5f);
+                            canUse = p.CurrentItem == addedAct && addedAct.CanBeUsed(p);
+                            if (canUse && UseItemMethod != null)
+                            {
+                                float hpBefore = p.healthHaver != null ? p.healthHaver.GetCurrentHealth() : 0f;
+                                UseItemMethod.Invoke(p, null);
+                                used = true;
+                                double afterUse = SynNow + 0.25;
+                                while (SynNow < afterUse) yield return null;
+                                float hpAfter = p.healthHaver != null ? p.healthHaver.GetCurrentHealth() : 0f;
+                                hostEffect = addedAct == null || !p.activeItems.Contains(addedAct)
+                                    || addedAct.IsCurrentlyActive || addedAct.IsOnCooldown || hpAfter > hpBefore;
+                            }
+                            else
+                            {
+                                detail = canUse ? "Missing UseItemMethod" : "CanBeUsed=false";
+                            }
+                        }
+                        else
+                        {
+                            detail = "Active item not acquired";
+                        }
+                        OwnFile("item-action-" + f, key);
+                        double holdDue = SynNow + 0.45;
+                        while (SynNow < holdDue) yield return null;
+                        while (!SweepSignal("item-observed-" + f, key)) yield return null;
+                    }
+                    else
+                    {
+                        addedPass = p.passiveItems.Except(basePass).FirstOrDefault(x => x != null && x.PickupObjectId == id);
+                        acquired = addedPass != null;
+                        double waitComp = SynNow + 0.45;
+                        while (SynNow < waitComp) yield return null;
+                        hostCompDelta = (p.companions != null ? p.companions.Count : 0) - baseComp;
+                        Gun g = p.CurrentGun;
+                        if (g != null)
+                        {
+                            synProj = 0;
+                            g.PostProcessProjectile += SynProjectile;
+                            try
+                            {
+                                sweepHoldGun = g;
+                                double atkDue = SynNow + 1.5;
+                                Gun.AttackResult ar = g.Attack();
+                                while ((ar == Gun.AttackResult.OnCooldown || g.IsReloading) && SynNow < atkDue)
+                                {
+                                    yield return null;
+                                    ar = g.Attack();
+                                }
+                                double fireDue = SynNow + 0.35;
+                                while (SynNow < fireDue)
+                                {
+                                    g.ContinueAttack();
+                                    yield return null;
+                                }
+                                sweepHoldGun = null;
+                                g.CeaseAttack(true);
+                                hostProj = synProj;
+                            }
+                            finally
+                            {
+                                sweepHoldGun = null;
+                                g.PostProcessProjectile -= SynProjectile;
+                            }
+                        }
+                        hostEffect = acquired && (hostCompDelta > 0 || hostProj > 0);
+                        used = acquired;
+                        OwnFile("item-action-" + f, key);
+                        while (!SweepSignal("item-observed-" + f, key)) yield return null;
+                    }
+                }
+                finally
+                {
+                    sweepHoldGun = null;
+                }
+            }
+
+            if (addedAct != null && p.activeItems.Contains(addedAct)) p.RemoveActiveItem(id);
+            if (addedPass != null && p.passiveItems.Contains(addedPass)) p.RemovePassiveItem(id);
+            if (p.healthHaver != null && origHp > 0f) p.healthHaver.ForceSetCurrentHealth(origHp);
+            if (origGun != null && inv.AllGuns.Contains(origGun) && p.CurrentGun != origGun)
+                inv.ChangeGun(inv.AllGuns.IndexOf(origGun) - inv.AllGuns.IndexOf(p.CurrentGun));
+            p.stats.RecalculateStats(p, false, false);
+            double cleanDue = SynNow + 0.35;
+            while (SynNow < cleanDue) yield return null;
+
+            OwnFile("item-end-" + f, key);
+            while (!SweepSignal("item-ack-" + f, key)) yield return null;
+
+            bool cleaned = inv.AllGuns.SequenceEqual(baseGuns)
+                && p.passiveItems.SequenceEqual(basePass)
+                && p.activeItems.SequenceEqual(baseActs);
+            bool ok = acquired && cleaned;
+            EmitEvent("case_end", j + ",\"status\":" + Quote(ok ? "ok" : "error")
+                + ",\"acquired\":" + SynBool(acquired)
+                + ",\"canUse\":" + SynBool(canUse)
+                + ",\"used\":" + SynBool(used)
+                + ",\"hostEffect\":" + SynBool(hostEffect)
+                + ",\"hostCompDelta\":" + hostCompDelta.ToString(Invariant)
+                + ",\"hostProj\":" + hostProj.ToString(Invariant)
+                + ",\"cleaned\":" + SynBool(cleaned)
+                + ",\"elapsedMs\":" + ((long)((SynNow - start) * 1000.0)).ToString(Invariant)
+                + ",\"detail\":" + Quote(detail) + "}");
+            CheckSyn(cleaned, "Contaminated item shard after " + key);
+        }
+    }
+
+    IEnumerator enemyRun;
+
+    void EnemySweep(EtgMultiplayerPlugin mod, PlayerController p)
+    {
+        try
+        {
+            CheckSyn((bool)Member(mod, "sessionStarted") && p != null && p.CurrentRoom != null,
+                "Lost enemy_sweep session");
+            if (enemyRun == null) enemyRun = EnemyCases(mod, p);
+            if (!enemyRun.MoveNext()) Done();
+        }
+        catch (Exception e)
+        {
+            if (p != null && p.healthHaver != null) p.healthHaver.IsVulnerable = true;
+            IDisposable d = enemyRun as IDisposable;
+            if (d != null) d.Dispose();
+            Failed(e);
+        }
+    }
+
+    static bool IsFiniteVec(Vector2 v)
+    {
+        return !Single.IsNaN(v.x) && !Single.IsInfinity(v.x) && !Single.IsNaN(v.y) && !Single.IsInfinity(v.y);
+    }
+
+    static IntVector2? FindSafeEnemyCell(RoomHandler room, Vector2 playerPos, IntVector2 clearance)
+    {
+        Vector2[] dirs = new Vector2[] {
+            Vector2.right, Vector2.left, Vector2.up, Vector2.down,
+            new Vector2(1f, 1f).normalized, new Vector2(-1f, 1f).normalized,
+            new Vector2(1f, -1f).normalized, new Vector2(-1f, -1f).normalized
+        };
+        float[] dists = new float[] { 8f, 6f, 4.5f };
+        for (int d = 0; d < dists.Length; d++)
+        {
+            for (int k = 0; k < dirs.Length; k++)
+            {
+                IntVector2? cell = room.GetNearestAvailableCell(playerPos + dirs[k] * dists[d], clearance, CellTypes.FLOOR);
+                if (cell.HasValue && (cell.Value.ToVector2() - playerPos).sqrMagnitude >= 9f)
+                    return cell;
+            }
+        }
+        return null;
+    }
+
+    IEnumerator EnemyCases(EtgMultiplayerPlugin mod, PlayerController p)
+    {
+        string raw = Env("ENEMY_GUIDS") ?? "";
+        string[] guids = raw.Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+        CheckSyn(guids.Length > 0 && guids.Length <= 250, "Bad enemy guids count");
+        bool client = role == "client";
+        IDictionary states = (IDictionary)Member(mod, "enemyStates");
+        CheckSyn(states != null, "Missing enemyStates");
+        bool origVuln = p.healthHaver != null && p.healthHaver.IsVulnerable;
+        try
+        {
+            if (p.healthHaver != null) p.healthHaver.IsVulnerable = false;
+            if (!client)
+            {
+                double warm = SynNow + 2.0;
+                while (SynNow < warm) yield return null;
+            }
+            for (int i = 0; i < guids.Length; i++)
+            {
+                string guid = guids[i].Trim();
+                CheckSyn(Regex.IsMatch(guid, @"\A[0-9a-fA-F]{32}\z"), "Bad guid: " + guid);
+                string caseId = "enemy_" + guid;
+                string f = i.ToString(Invariant);
+                string j = "{\"caseId\":" + Quote(caseId) + ",\"guid\":" + Quote(guid)
+                    + ",\"index\":" + i.ToString(Invariant) + ",\"total\":" + guids.Length.ToString(Invariant);
+                double start = SynNow;
+                sweepDeadline = start + 30.0;
+
+                if (client)
+                {
+                    while (!SweepSignal("enemy-begin-" + f, guid)) yield return null;
+                    EmitEvent("case_begin", j + "}");
+                    OwnFile("enemy-ready-" + f, guid);
+
+                    string actionFile = Path.Combine(shared, "enemy-action-" + f);
+                    while (!PeerFile("enemy-action-" + f)) yield return null;
+                    string actionText = File.ReadAllText(actionFile).Trim();
+                    int wireId = -1;
+                    string[] ap = actionText.Split(':');
+                    if (ap.Length == 2 && ap[0] == guid) Int32.TryParse(ap[1], NumberStyles.Integer, Invariant, out wireId);
+
+                    bool seen = false, guidMatched = false, activeOk = false, finitePos = false, moved = false, spriteVisible = false, removed = false;
+                    int samples = 0;
+                    long bindMs = -1, retireMs = -1;
+                    AIActor replica = null;
+
+                    if (wireId >= 0)
+                    {
+                        double bindStart = SynNow;
+                        double bindDue = bindStart + 3.0;
+                        while (SynNow < bindDue)
+                        {
+                            if (states.Contains(wireId))
+                            {
+                                replica = Member(states[wireId], "actor") as AIActor;
+                                if (replica != null)
+                                {
+                                    seen = true;
+                                    guidMatched = replica.EnemyGuid == guid;
+                                    bindMs = (long)((SynNow - bindStart) * 1000.0);
+                                    break;
+                                }
+                            }
+                            yield return null;
+                        }
+                        OwnFile("enemy-seen-" + f, guid);
+                        if (seen && replica != null)
+                        {
+                            Vector2 firstPos = replica.transform.position;
+                            for (int s = 0; s < 5; s++)
+                            {
+                                double nextSample = SynNow + 0.10;
+                                while (SynNow < nextSample) yield return null;
+                                if (replica == null) break;
+                                Vector2 pos = replica.transform.position;
+                                if (IsFiniteVec(pos)) finitePos = true;
+                                if (replica.gameObject.activeInHierarchy) activeOk = true;
+                                if ((pos - firstPos).sqrMagnitude > 0.0025f) moved = true;
+                                if (replica.sprite != null && replica.sprite.renderer != null && replica.sprite.renderer.enabled)
+                                    spriteVisible = true;
+                                samples++;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        OwnFile("enemy-seen-" + f, guid);
+                    }
+
+                    while (!SweepSignal("enemy-end-" + f, guid)) yield return null;
+                    if (wireId >= 0)
+                    {
+                        double retStart = SynNow;
+                        double retDue = retStart + 3.0;
+                        while (SynNow < retDue)
+                        {
+                            bool gone = !states.Contains(wireId) || replica == null || !replica.gameObject.activeInHierarchy;
+                            if (gone)
+                            {
+                                removed = true;
+                                retireMs = (long)((SynNow - retStart) * 1000.0);
+                                break;
+                            }
+                            yield return null;
+                        }
+                    }
+                    else
+                    {
+                        removed = true;
+                    }
+
+                    EmitEvent("enemy_sync_end", j + ",\"wireId\":" + wireId.ToString(Invariant)
+                        + ",\"seen\":" + SynBool(seen) + ",\"guidMatched\":" + SynBool(guidMatched)
+                        + ",\"active\":" + SynBool(activeOk) + ",\"finitePos\":" + SynBool(finitePos)
+                        + ",\"samples\":" + samples.ToString(Invariant) + ",\"moved\":" + SynBool(moved)
+                        + ",\"spriteVisible\":" + SynBool(spriteVisible) + ",\"removed\":" + SynBool(removed)
+                        + ",\"bindMs\":" + bindMs.ToString(Invariant) + ",\"retireMs\":" + retireMs.ToString(Invariant) + "}");
+                    EmitEvent("case_end", j + ",\"status\":\"ok\",\"elapsedMs\":"
+                        + ((long)((SynNow - start) * 1000.0)).ToString(Invariant) + "}");
+                    OwnFile("enemy-ack-" + f, guid);
+                    continue;
+                }
+
+                // Host side
+                RoomHandler room = p.CurrentRoom;
+                HashSet<AIActor> baseActors = new HashSet<AIActor>(UnityEngine.Object.FindObjectsOfType<AIActor>());
+                EmitEvent("case_begin", j + "}");
+                OwnFile("enemy-begin-" + f, guid);
+                while (!SweepSignal("enemy-ready-" + f, guid)) yield return null;
+
+                AIActor prefab = EnemyDatabase.GetOrLoadByGuid(guid);
+                bool spawnedOk = false, noSafeCell = false, removedOk = false;
+                int hostWireId = -1, childrenLeft = 0;
+                string detail = "";
+                AIActor spawned = null;
+
+                if (prefab == null)
+                {
+                    detail = "Prefab not found";
+                    OwnFile("enemy-action-" + f, guid + ":-1");
+                    while (!SweepSignal("enemy-seen-" + f, guid)) yield return null;
+                }
+                else
+                {
+                    IntVector2? cell = FindSafeEnemyCell(room, p.CenterPosition, prefab.Clearance);
+                    if (!cell.HasValue)
+                    {
+                        noSafeCell = true;
+                        detail = "NO_SAFE_CELL";
+                        OwnFile("enemy-action-" + f, guid + ":-1");
+                        while (!SweepSignal("enemy-seen-" + f, guid)) yield return null;
+                    }
+                    else
+                    {
+                        spawned = AIActor.Spawn(prefab, cell.Value, room, true);
+                        spawnedOk = spawned != null;
+                        if (spawnedOk)
+                        {
+                            double bindDue = SynNow + 3.0;
+                            while (SynNow < bindDue && hostWireId < 0)
+                            {
+                                foreach (DictionaryEntry entry in states)
+                                {
+                                    AIActor a = Member(entry.Value, "actor") as AIActor;
+                                    if (ReferenceEquals(a, spawned))
+                                    {
+                                        hostWireId = (int)entry.Key;
+                                        break;
+                                    }
+                                }
+                                if (hostWireId < 0) yield return null;
+                            }
+                        }
+                        OwnFile("enemy-action-" + f, guid + ":" + hostWireId.ToString(Invariant));
+                        double seenDue = SynNow + 3.5;
+                        while (!SweepSignal("enemy-seen-" + f, guid) && SynNow < seenDue) yield return null;
+                        double tickDue = SynNow + 0.60;
+                        while (SynNow < tickDue) yield return null;
+
+                        if (spawned != null)
+                        {
+                            try { spawned.EraseFromExistence(true); } catch { }
+                        }
+                        for (int pass = 0; pass < 2; pass++)
+                        {
+                            foreach (AIActor extra in UnityEngine.Object.FindObjectsOfType<AIActor>())
+                            {
+                                if (extra != null && !baseActors.Contains(extra))
+                                {
+                                    try { extra.EraseFromExistence(true); } catch { }
+                                }
+                            }
+                            double cleanWait = SynNow + 0.25;
+                            while (SynNow < cleanWait) yield return null;
+                        }
+                    }
+                }
+
+                OwnFile("enemy-end-" + f, guid);
+                while (!SweepSignal("enemy-ack-" + f, guid)) yield return null;
+
+                foreach (AIActor rem in UnityEngine.Object.FindObjectsOfType<AIActor>())
+                {
+                    if (rem != null && !baseActors.Contains(rem) && rem.gameObject.activeInHierarchy)
+                        childrenLeft++;
+                }
+                removedOk = childrenLeft == 0;
+                bool ok = (spawnedOk && hostWireId >= 0 && removedOk) || noSafeCell;
+                EmitEvent("case_end", j + ",\"status\":" + Quote(ok ? "ok" : "error")
+                    + ",\"spawned\":" + SynBool(spawnedOk)
+                    + ",\"noSafeCell\":" + SynBool(noSafeCell)
+                    + ",\"wireId\":" + hostWireId.ToString(Invariant)
+                    + ",\"removed\":" + SynBool(removedOk)
+                    + ",\"childrenLeft\":" + childrenLeft.ToString(Invariant)
+                    + ",\"elapsedMs\":" + ((long)((SynNow - start) * 1000.0)).ToString(Invariant)
+                    + ",\"detail\":" + Quote(detail) + "}");
+                CheckSyn(removedOk, "Contaminated enemy shard after " + guid);
+            }
+        }
+        finally
+        {
+            if (p != null && p.healthHaver != null) p.healthHaver.IsVulnerable = origVuln;
         }
     }
 }

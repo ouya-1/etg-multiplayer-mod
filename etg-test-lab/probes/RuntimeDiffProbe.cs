@@ -223,7 +223,8 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         });
         Install("audio_event", InstallAudio);
         if (role == "client" && (Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "gun_sweep"
-            || Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "synergy_sweep"))
+            || Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "synergy_sweep"
+            || Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "item_sweep"))
             Install("client_sync", InstallClientSync);
         if (role == "host" && Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "gun_sweep"
             && Environment.GetEnvironmentVariable("ETG_LAB_SYNC_DIAG") == "1")
@@ -367,11 +368,25 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     }
 
     readonly bool synMode = Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "synergy_sweep";
+    readonly bool itemMode = Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "item_sweep";
     int synIndex = -1, synPrimary = -1, synMeshes;
     long synHoverStart;
     MemberInfo syncModInst;
     FieldInfo syncHoverProxy;
     bool synObserving;
+    bool itemObserving;
+    int itemCaseId = -1, itemShot77, itemMesh79, itemShadowProj, itemShadowBeam;
+    string itemCaseKind = "", itemCaseKey = "";
+    static readonly string[] ItemCounterNames = new string[] {
+        "activeItemUseSent", "activeItemUseAccepted", "activeItemUseRejected", "activeItemUseExecuted",
+        "activeItemPresentationPlayed", "activeItemPresentationFailed",
+        "activeItemGoopCircleAccepted", "activeItemGoopLineAccepted", "activeItemStrikeAccepted",
+        "activeItemRadialControlAccepted", "activeItemShieldAccepted", "activeItemHealAccepted", "activeItemHealApplied",
+        "companionStatesSent", "companionStateReceived", "companionSpawned", "companionDestroyed",
+        "companionHoverProxyCreated", "companionPrefabUnresolved", "companionStateRejected"
+    };
+    FieldInfo[] itemCounterFields;
+    long[] itemCounterBase;
     readonly HashSet<int> synPrim = new HashSet<int>(), synSecond = new HashSet<int>();
     readonly Dictionary<int, int> synSpj = new Dictionary<int, int>(),
         synSbm = new Dictionary<int, int>(), synS77 = new Dictionary<int, int>();
@@ -430,9 +445,71 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         }
     }
 
+    long ReadModLong(FieldInfo fi)
+    {
+        if (syncModInst == null || fi == null) return 0;
+        object inst = Read(syncModInst, null);
+        if (inst == null) return 0;
+        object v = fi.GetValue(inst);
+        return v is long ? (long)v : 0;
+    }
+
+    static string ParseJsonString(string json, string key)
+    {
+        if (String.IsNullOrEmpty(json)) return "";
+        int idx = json.IndexOf(key, StringComparison.Ordinal);
+        if (idx < 0) return "";
+        idx += key.Length;
+        if (idx >= json.Length || json[idx] != '"') return "";
+        idx++;
+        int end = json.IndexOf('"', idx);
+        return end > idx ? json.Substring(idx, end - idx) : "";
+    }
+
+    void ItemEvent(string kind, string json)
+    {
+        if (kind == "case_begin")
+        {
+            itemCaseId = ParseJsonInt(json, "\"pickupObjectId\":");
+            itemCaseKind = ParseJsonString(json, "\"kind\":");
+            itemCaseKey = ParseJsonString(json, "\"caseId\":");
+            itemShot77 = itemMesh79 = itemShadowProj = itemShadowBeam = 0;
+            syncSeen.Clear();
+            if (itemCounterFields != null && itemCounterBase != null)
+            {
+                for (int i = 0; i < itemCounterFields.Length; i++)
+                    itemCounterBase[i] = ReadModLong(itemCounterFields[i]);
+            }
+            itemObserving = itemCaseId >= 0;
+        }
+        else if (kind == "case_end" && itemObserving)
+        {
+            itemObserving = false;
+            StringBuilder sb = new StringBuilder();
+            sb.Append("{\"caseId\":").Append(Quote(itemCaseKey))
+              .Append(",\"kind\":").Append(Quote(itemCaseKind))
+              .Append(",\"pickupObjectId\":").Append(Num(itemCaseId))
+              .Append(",\"shot77\":").Append(Num(itemShot77))
+              .Append(",\"mesh79\":").Append(Num(itemMesh79))
+              .Append(",\"shadowProj\":").Append(Num(itemShadowProj))
+              .Append(",\"shadowBeam\":").Append(Num(itemShadowBeam));
+            if (itemCounterFields != null && itemCounterBase != null)
+            {
+                for (int i = 0; i < ItemCounterNames.Length; i++)
+                {
+                    long delta = ReadModLong(itemCounterFields[i]) - itemCounterBase[i];
+                    sb.Append(",\"").Append(ItemCounterNames[i]).Append("\":").Append(Num(delta));
+                }
+            }
+            sb.Append("}");
+            Add("item_sync_end", sb.ToString());
+            itemCaseId = -1;
+        }
+    }
+
     void InstallClientSync()
     {
-        if (!synMode)
+        if (!synMode && !itemMode)
         {
             string raw = Environment.GetEnvironmentVariable("ETG_LAB_SWEEP_IDS");
             if (String.IsNullOrEmpty(raw)) throw new InvalidOperationException("Missing sweep IDs");
@@ -448,6 +525,13 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         if (t == null) throw new TypeLoadException("EtgMultiplayerPlugin");
         syncModInst = Member(t, "Instance");
         syncHoverProxy = t.GetField("companionHoverProxyCreated", BindingFlags.NonPublic | BindingFlags.Instance);
+        if (itemMode)
+        {
+            itemCounterFields = new FieldInfo[ItemCounterNames.Length];
+            itemCounterBase = new long[ItemCounterNames.Length];
+            for (int i = 0; i < ItemCounterNames.Length; i++)
+                itemCounterFields[i] = t.GetField(ItemCounterNames[i], BindingFlags.NonPublic | BindingFlags.Instance);
+        }
         Type rig = t.GetNestedType("ShadowPeerRig", BindingFlags.NonPublic);
         Type shot = t.GetNestedType("PlayerShot", BindingFlags.NonPublic);
         Type frameType = t.GetNestedType("NetworkProjectile", BindingFlags.NonPublic);
@@ -478,7 +562,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         Patch(mesh, null, "SyncMesh");
         Type drv = AccessTools.TypeByName("EtgLabDriver");
         MethodInfo emitEv = drv == null ? null : AccessTools.Method(drv, "EmitEvent", new[] { typeof(string), typeof(string) });
-        if (synMode && emitEv == null) throw new MissingMethodException("EtgLabDriver.EmitEvent");
+        if ((synMode || itemMode) && emitEv == null) throw new MissingMethodException("EtgLabDriver.EmitEvent");
         if (emitEv != null) Patch(emitEv, "SyncDriverEvent", null);
         MethodInfo gunAtk = AccessTools.Method(typeof(Gun), "Attack", new[] { typeof(ProjectileData), typeof(GameObject) });
         if (gunAtk != null) Patch(gunAtk, null, "SyncGunAttack");
@@ -493,6 +577,12 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         if (p.synMode)
         {
             try { p.SynEvent(__0, __1); }
+            catch (Exception e) { p.SyncFault(e); }
+            return;
+        }
+        if (p.itemMode)
+        {
+            try { p.ItemEvent(__0, __1); }
             catch (Exception e) { p.SyncFault(e); }
             return;
         }
@@ -578,6 +668,16 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             map[gun] = n0 + 1;
             return;
         }
+        if (itemMode)
+        {
+            if (!syncReady || !itemObserving || gun < 0 || entity == 0 || visual == 0
+                || !syncSeen.Add(Num(gun) + ":" + route + ":" + Num(entity))) return;
+            if (route.StartsWith("mesh79_", StringComparison.Ordinal)) itemMesh79++;
+            else if (route == "shot77") itemShot77++;
+            else if (route == "shadow_beam") itemShadowBeam++;
+            else itemShadowProj++;
+            return;
+        }
         if (!syncReady || (!syncIds.Contains(gun) && !(diagCaseId == 545 && gun == 544 && route == "shadow_projectile")) || entity == 0 || visual == 0) return;
         int n;
         syncCounts.TryGetValue(gun, out n);
@@ -598,7 +698,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         if (p == null || !p.syncReady || __0 != 0 || __2 == null) return;
         try
         {
-            if (!p.synMode && p.diagCaseId >= 0)
+            if (!p.synMode && !p.itemMode && p.diagCaseId >= 0)
             {
                 p.diagDriveCalls++;
                 if (p.diagObservedGuns.Count < 8) p.diagObservedGuns.Add(__2.PickupObjectId);
@@ -606,7 +706,8 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
                 else if ((__8 & 0x81) != 0) p.diagDriveFireBits++;
             }
             if (p.synMode ? !p.synObserving
-                : (!p.syncIds.Contains(__2.PickupObjectId) && !(p.diagCaseId == 545 && __2.PickupObjectId == 544))) return;
+                : (p.itemMode ? !p.itemObserving
+                : (!p.syncIds.Contains(__2.PickupObjectId) && !(p.diagCaseId == 545 && __2.PickupObjectId == 544)))) return;
             if (__2.CurrentOwner == null
                 || !(bool)p.syncShadow.Invoke(null, new object[] { __2.CurrentOwner })) return;
             if (p.synMode && __1 != null)
