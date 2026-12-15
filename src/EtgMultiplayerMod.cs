@@ -4511,7 +4511,7 @@ namespace EtgMultiplayer
         {
             EndHostCheckpoint();
             ClearHostChestCarries();
-            byte startingMembers = nativeRestart ? LobbySeatReservationMask() : lobbyMembers;
+            byte startingMembers = lobbyMembers;
             GameManager gm = GameManager.Instance;
             int baseSeed = 0;
             try { if (gm != null) baseSeed = gm.CurrentRunSeed; } catch { }
@@ -4534,7 +4534,12 @@ namespace EtgMultiplayer
             ResetCombatSession();
             RunDifficultyRules startingRules = lockedRunDifficultyRules;
             ResetFloorDescriptors();
-            if (nativeRestart) LockRunDifficultyOnSessionStart(FoyerLobbyRules.Count(startingMembers));
+            if (nativeRestart)
+            {
+                // ResetParticipantRun rebuilt reservations from the remaining connections.
+                startingMembers = LobbySeatReservationMask();
+                LockRunDifficultyOnSessionStart(FoyerLobbyRules.Count(startingMembers));
+            }
             else lockedRunDifficultyRules = activeFloorDifficultyRules = startingRules;
             LockOrGetFloorDifficulty(sessionEpoch, 1u);
             ClearTimedOutFloorGate();

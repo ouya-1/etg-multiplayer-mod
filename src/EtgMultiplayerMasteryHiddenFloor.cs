@@ -10542,7 +10542,19 @@ namespace EtgMultiplayer
                 return false;
             }
             GameActorHealthEffect poison = ResolveSackKnightPoisonEffect();
-            if (poison != null) state.actor.ApplyEffect(poison);
+            if (poison != null)
+            {
+                int prevSlot = __instance.applyingHealthHitSlot;
+                __instance.applyingHealthHitSlot = slot;
+                try
+                {
+                    state.actor.ApplyEffect(poison);
+                }
+                finally
+                {
+                    __instance.applyingHealthHitSlot = prevSlot;
+                }
+            }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;
         }

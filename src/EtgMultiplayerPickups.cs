@@ -859,6 +859,16 @@ namespace EtgMultiplayer
             }
         }
 
+        private float pickupStateBlockLogAt;
+
+        private void LogPickupStateBlockThrottled(PickupObject pickup)
+        {
+            float now = Time.unscaledTime;
+            if (now < pickupStateBlockLogAt) return;
+            pickupStateBlockLogAt = now + 1f;
+            LogBoth("PICKUP-BLOCK reason=unmapped-or-uncapturable id=" + pickup.PickupObjectId);
+        }
+
         private bool FilterEquipmentPickup(PickupObject pickup, PlayerController player)
         {
             if (pickup == null || pickup.IsBeingSold || ClientRecoveryBlocked || CheckpointLocalBlocked)
@@ -902,7 +912,13 @@ namespace EtgMultiplayer
                 // A contact earlier than the ground registrar must still enter
                 // arbitration, not be mistaken for an already consumed drop.
                 if (ordinary && KeyPickedUpField != null) KeyPickedUpField.SetValue(pickup, false);
-                RegisterPersonalWorldLoot(pickup, CapturePickupState(pickup), false);
+                PickupState state = CapturePickupState(pickup);
+                if (state == null)
+                {
+                    LogPickupStateBlockThrottled(pickup);
+                    return false;
+                }
+                RegisterPersonalWorldLoot(pickup, state, false);
                 if (!netPickupsByObject.TryGetValue(instanceId, out entry)) return false;
             }
             if (entry.owner != Guid.Empty && entry.owner != participantId) return false;
