@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Text;
 using BepInEx;
@@ -221,7 +222,8 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
                 "QuarantineBefore", "QuarantineAfter");
         });
         Install("audio_event", InstallAudio);
-        if (role == "client" && Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "gun_sweep")
+        if (role == "client" && (Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "gun_sweep"
+            || Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "synergy_sweep"))
             Install("client_sync", InstallClientSync);
         if (role == "host" && Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "gun_sweep"
             && Environment.GetEnvironmentVariable("ETG_LAB_SYNC_DIAG") == "1")
@@ -364,16 +366,68 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         return f;
     }
 
+    readonly bool synMode = Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "synergy_sweep";
+    int synIndex = -1, synPrimary = -1, synMeshes;
+    bool synObserving;
+    readonly HashSet<int> synPrim = new HashSet<int>(), synSecond = new HashSet<int>();
+    readonly Dictionary<int, int> synSpj = new Dictionary<int, int>(),
+        synSbm = new Dictionary<int, int>(), synS77 = new Dictionary<int, int>();
+
+    static string SynArray(HashSet<int> a)
+    {
+        return "[" + String.Join(",", a.OrderBy(x => x).Select(x => Num(x)).ToArray()) + "]";
+    }
+
+    static string SynMap(Dictionary<int, int> a)
+    {
+        return "{" + String.Join(",", a.OrderBy(x => x.Key)
+            .Select(x => Quote(Num(x.Key)) + ":" + Num(x.Value)).ToArray()) + "}";
+    }
+
+    void SynEvent(string kind, string json)
+    {
+        if (kind == "case_begin")
+        {
+            synIndex = ParseJsonInt(json, "\"synergyIndex\":");
+            synPrimary = ParseJsonInt(json, "\"primaryGunId\":");
+            synObserving = false;
+            synPrim.Clear(); synSecond.Clear(); synSpj.Clear(); synSbm.Clear(); synS77.Clear();
+            syncSeen.Clear(); synMeshes = 0;
+        }
+        else if (kind == "syn_action")
+        {
+            synObserving = synIndex >= 0 && synPrimary >= 0
+                && synIndex == ParseJsonInt(json, "\"synergyIndex\":");
+        }
+        else if (kind == "case_end" && synObserving)
+        {
+            synObserving = false;
+            Add("client_synergy_obs", "{\"synergyIndex\":" + Num(synIndex)
+                + ",\"primaryGunId\":" + Num(synPrimary)
+                + ",\"observedPrimaryGuns\":" + SynArray(synPrim)
+                + ",\"observedSecondaryGuns\":" + SynArray(synSecond)
+                + ",\"shadowProjGuns\":" + SynMap(synSpj)
+                + ",\"shadowBeamGuns\":" + SynMap(synSbm)
+                + ",\"shot77Guns\":" + SynMap(synS77)
+                + ",\"mesh79Count\":" + Num(synMeshes)
+                + ",\"clientHoverCount\":" + Num(UnityEngine.Object.FindObjectsOfType<HoveringGunController>().Length) + "}");
+            synIndex = -1;
+        }
+    }
+
     void InstallClientSync()
     {
-        string raw = Environment.GetEnvironmentVariable("ETG_LAB_SWEEP_IDS");
-        if (String.IsNullOrEmpty(raw)) throw new InvalidOperationException("Missing sweep IDs");
-        foreach (string s in raw.Split(','))
+        if (!synMode)
         {
-            int id;
-            if (!Int32.TryParse(s.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out id)
-                || id < 0 || !syncIds.Add(id) || syncIds.Count > 500)
-                throw new InvalidOperationException("Invalid sweep IDs");
+            string raw = Environment.GetEnvironmentVariable("ETG_LAB_SWEEP_IDS");
+            if (String.IsNullOrEmpty(raw)) throw new InvalidOperationException("Missing sweep IDs");
+            foreach (string s in raw.Split(','))
+            {
+                int id;
+                if (!Int32.TryParse(s.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out id)
+                    || id < 0 || !syncIds.Add(id) || syncIds.Count > 500)
+                    throw new InvalidOperationException("Invalid sweep IDs");
+            }
         }
         Type t = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
         if (t == null) throw new TypeLoadException("EtgMultiplayerPlugin");
@@ -406,11 +460,9 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         Patch(tick, null, "SyncShot");
         Patch(mesh, null, "SyncMesh");
         Type drv = AccessTools.TypeByName("EtgLabDriver");
-        if (drv != null)
-        {
-            MethodInfo emitEv = AccessTools.Method(drv, "EmitEvent", new[] { typeof(string), typeof(string) });
-            if (emitEv != null) Patch(emitEv, "SyncDriverEvent", null);
-        }
+        MethodInfo emitEv = drv == null ? null : AccessTools.Method(drv, "EmitEvent", new[] { typeof(string), typeof(string) });
+        if (synMode && emitEv == null) throw new MissingMethodException("EtgLabDriver.EmitEvent");
+        if (emitEv != null) Patch(emitEv, "SyncDriverEvent", null);
         MethodInfo gunAtk = AccessTools.Method(typeof(Gun), "Attack", new[] { typeof(ProjectileData), typeof(GameObject) });
         if (gunAtk != null) Patch(gunAtk, null, "SyncGunAttack");
         syncReady = true;
@@ -421,6 +473,12 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     {
         var p = active;
         if (p == null || !p.syncReady || __0 == null) return;
+        if (p.synMode)
+        {
+            try { p.SynEvent(__0, __1); }
+            catch (Exception e) { p.SyncFault(e); }
+            return;
+        }
         if (__0 == "case_begin")
         {
             p.syncCounts.Clear();
@@ -492,6 +550,17 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
 
     void SyncEmit(int gun, string route, long entity, int visual)
     {
+        if (synMode)
+        {
+            if (!syncReady || !synObserving || gun < 0 || entity == 0 || visual == 0
+                || !syncSeen.Add(Num(gun) + ":" + route + ":" + Num(entity))) return;
+            if (route.StartsWith("mesh79_", StringComparison.Ordinal)) { synMeshes++; return; }
+            var map = route == "shot77" ? synS77 : (route == "shadow_beam" ? synSbm : synSpj);
+            int n0;
+            map.TryGetValue(gun, out n0);
+            map[gun] = n0 + 1;
+            return;
+        }
         if (!syncReady || (!syncIds.Contains(gun) && !(diagCaseId == 545 && gun == 544 && route == "shadow_projectile")) || entity == 0 || visual == 0) return;
         int n;
         syncCounts.TryGetValue(gun, out n);
@@ -505,22 +574,30 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     }
 
     public struct SyncState { internal bool valid, beam; internal Projectile previous; internal int id; }
-    public static void SyncBefore(int __0, Gun __2, ushort __6, byte __8, out SyncState __state)
+    public static void SyncBefore(int __0, object __1, Gun __2, ushort __6, byte __8, out SyncState __state)
     {
         __state = default(SyncState);
         var p = active;
         if (p == null || !p.syncReady || __0 != 0 || __2 == null) return;
         try
         {
-            if (p.diagCaseId >= 0)
+            if (!p.synMode && p.diagCaseId >= 0)
             {
                 p.diagDriveCalls++;
                 if (p.diagObservedGuns.Count < 8) p.diagObservedGuns.Add(__2.PickupObjectId);
                 if (__2.PickupObjectId != p.diagCaseId) p.diagDriveWrongGun++;
                 else if ((__8 & 0x81) != 0) p.diagDriveFireBits++;
             }
-            if ((!p.syncIds.Contains(__2.PickupObjectId) && !(p.diagCaseId == 545 && __2.PickupObjectId == 544)) || __2.CurrentOwner == null
+            if (p.synMode ? !p.synObserving
+                : (!p.syncIds.Contains(__2.PickupObjectId) && !(p.diagCaseId == 545 && __2.PickupObjectId == 544))) return;
+            if (__2.CurrentOwner == null
                 || !(bool)p.syncShadow.Invoke(null, new object[] { __2.CurrentOwner })) return;
+            if (p.synMode && __1 != null)
+            {
+                bool isSecondary = ReferenceEquals(__2, AccessTools.Field(__1.GetType(), "secondaryGun").GetValue(__1));
+                if (!isSecondary && !ReferenceEquals(__2, AccessTools.Field(__1.GetType(), "activeGun").GetValue(__1))) return;
+                (isSecondary ? p.synSecond : p.synPrim).Add(__2.PickupObjectId);
+            }
             __state.id = __2.PickupObjectId;
             __state.previous = Read(p.syncLast, __2) as Projectile;
             __state.beam = (bool)p.syncLive.Invoke(null, new object[] { __2 });

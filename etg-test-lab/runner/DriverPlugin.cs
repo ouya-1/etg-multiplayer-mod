@@ -1,8 +1,10 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -136,7 +138,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             role = Env("ROLE"); scenario = Env("SCENARIO");
             string run = Env("RUN_ID");
             if ((role != "host" && role != "client") || !IsRunId(run)
-                || Array.IndexOf(new string[] { "foyer", "kickable", "quarantine", "drill", "bullat", "gun_sweep" }, scenario) < 0)
+                || Array.IndexOf(new string[] { "foyer", "kickable", "quarantine", "drill", "bullat", "gun_sweep", "synergy_sweep" }, scenario) < 0)
                 throw new InvalidOperationException("Invalid role/run/scenario.");
             shared = CheckedPath(Path.Combine(Environment.GetEnvironmentVariable("TEMP"), "etg-test-lab-" + run.ToLowerInvariant()));
             output = Path.Combine(shared, role);
@@ -410,6 +412,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             {
                 if (player == null || player.CurrentRoom == null || gm.IsLoadingLevel || Floor() != 1) return;
                 if ((bool)Member(mod, "IsClient") != (role == "client")) throw new InvalidOperationException("Role changed.");
+                if (scenario == "synergy_sweep") { SynergySweep(mod, player); return; }
                 if (scenario == "gun_sweep") { GunSweep(mod, player); return; }
                 if (scenario == "drill") Drill(mod, player);
                 else Enemy(mod, player);
@@ -1382,6 +1385,242 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             // Completed means both case_end records exist, not that the case passed.
             WriteSweepCheckpoint(true);
             NextSweepCase();
+        }
+    }
+
+    IEnumerator synRun;
+    int synProj;
+    void SynProjectile(Projectile x) { if (x != null) synProj++; }
+    double SynNow { get { return watch.Elapsed.TotalSeconds; } }
+    static void CheckSyn(bool ok, string msg)
+    {
+        if (!ok) throw new InvalidOperationException(msg);
+    }
+    static string SynBool(bool b) { return b ? "true" : "false"; }
+
+    void SynergySweep(EtgMultiplayerPlugin mod, PlayerController p)
+    {
+        try
+        {
+            CheckSyn((bool)Member(mod, "sessionStarted") && p != null && p.inventory != null,
+                "Lost synergy session");
+            if (synRun == null) synRun = SynCases(mod, p);
+            if (!synRun.MoveNext()) Done();
+        }
+        catch (Exception e)
+        {
+            sweepHoldGun = null;
+            IDisposable d = synRun as IDisposable;
+            if (d != null) d.Dispose();
+            Failed(e);
+        }
+    }
+
+    IEnumerator SynCases(EtgMultiplayerPlugin mod, PlayerController p)
+    {
+        string raw = Env("SYNERGY_SPECS") ?? "";
+        string[] specs = raw.Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+        CheckSyn(specs.Length > 0 && specs.Length <= 500, "Bad synergy specs count");
+        var used = new HashSet<int>();
+        bool client = role == "client";
+        if (!client)
+        {
+            double warm = SynNow + 3.0;
+            while (SynNow < warm) yield return null;
+        }
+        for (int i = 0; i < specs.Length; i++)
+        {
+            string key = specs[i].Trim();
+            CheckSyn(Regex.IsMatch(key, @"\A[0-9]+:[0-9]+:[0-9]+\z"), "Bad spec: " + key);
+            int[] v = key.Split(':').Select(x => int.Parse(x, Invariant)).ToArray();
+            int s = v[0], a = v[1], b = v[2];
+            CheckSyn(used.Add(s) && a != b
+                && s < GameManager.Instance.SynergyManager.synergies.Length, "Bad IDs: " + key);
+            string f = i.ToString(Invariant) + ".txt";
+            string j = "{\"caseId\":\"syn_" + s.ToString(Invariant) + "\",\"category\":\"synergies\""
+                + ",\"synergyIndex\":" + s.ToString(Invariant) + ",\"primaryGunId\":" + a.ToString(Invariant)
+                + ",\"partnerId\":" + b.ToString(Invariant) + ",\"index\":" + i.ToString(Invariant)
+                + ",\"total\":" + specs.Length.ToString(Invariant);
+            double start = SynNow;
+            sweepDeadline = start + 25.0;
+            if (client)
+            {
+                while (!SweepSignal("syn-begin-" + f, key)) yield return null;
+                EmitEvent("case_begin", j + "}");
+                while (!SweepSignal("syn-action-" + f, key)) yield return null;
+                EmitEvent("syn_action", j + "}");
+                OwnFile("syn-ready-" + f, key);
+                while (!SweepSignal("syn-end-" + f, key)) yield return null;
+                double tail = SynNow + 0.15;
+                while (SynNow < tail) yield return null;
+                EmitEvent("case_end", j + ",\"status\":\"ok\"}");
+                OwnFile("syn-ack-" + f, key);
+                continue;
+            }
+
+            var inv = p.inventory;
+            var guns = inv.AllGuns.ToArray();
+            var pass = p.passiveItems.ToArray();
+            var acts = p.activeItems.ToArray();
+            var original = p.CurrentGun;
+            var oldSyn = p.ActiveExtraSynergies.OrderBy(x => x).ToArray();
+            Gun prefab = PickupObjectDatabase.GetById(a) as Gun;
+            PickupObject partner = PickupObjectDatabase.GetById(b);
+            CheckSyn(prefab != null && partner != null && original != null && !inv.DualWielding
+                && !p.HasPickupID(a) && !p.HasPickupID(b)
+                && (partner is Gun || partner is PassiveItem || partner is PlayerItem)
+                && (!(partner is PlayerItem) || acts.Length < p.maxActiveItemsHeld)
+                && (inv.maxGuns <= 0 || inv.GunCountModified + (partner is Gun ? 2 : 1) <= inv.maxGuns),
+                "Unsafe inventory for " + key);
+            EmitEvent("case_begin", j + "}");
+            OwnFile("syn-begin-" + f, key);
+            Gun g = inv.AddGunToInventory(prefab, true);
+            CheckSyn(g != null && g != prefab && !guns.Contains(g)
+                && g.PickupObjectId == a && p.CurrentGun == g, "Primary not owned");
+            Gun other = null;
+            PassiveItem pi = null;
+            PlayerItem ai = null;
+            bool baseline = false, activeSyn = false;
+            int baseId = -1, eff = -1, sec = -1, baseCount = 0, beams = 0, hover = 0;
+            double due;
+            InstallSweepGuard();
+            g.PostProcessProjectile += SynProjectile;
+            try
+            {
+                for (int phase = 0; phase < 2; phase++)
+                {
+                    if (phase == 1)
+                    {
+                        CheckSyn(!p.HasPickupID(b), "Partner already present");
+                        if (partner is Gun)
+                        {
+                            other = inv.AddGunToInventory((Gun)partner, false);
+                            CheckSyn(other != null && other != partner && !guns.Contains(other)
+                                && other.PickupObjectId == b, "Partner gun");
+                        }
+                        else
+                        {
+                            LootEngine.GivePrefabToPlayer(partner.gameObject, p);
+                            if (partner is PassiveItem)
+                                pi = p.passiveItems.Except(pass).Single(x => x.PickupObjectId == b);
+                            else
+                                ai = p.activeItems.Except(acts).Single(x => x.PickupObjectId == b);
+                        }
+                    }
+                    p.stats.RecalculateStats(p, false, false);
+                    due = SynNow + 0.35;
+                    while (SynNow < due || g.IsReloading) yield return null;
+                    if (phase == 1 && inv.DualWielding && other != null
+                        && p.CurrentSecondaryGun == g && p.CurrentGun == other)
+                    {
+                        inv.SwapDualGuns();
+                        yield return null;
+                    }
+                    CheckSyn(g != null && p.CurrentGun == g && g.CurrentOwner == p, "Primary changed");
+                    bool on = p.ActiveExtraSynergies != null && p.ActiveExtraSynergies.Contains(s);
+                    if (phase == 0)
+                    {
+                        baseline = on;
+                        baseId = (int)EffectiveMethod.Invoke(mod, new object[] { g });
+                    }
+                    else
+                    {
+                        activeSyn = on;
+                        if (g.GetComponent<GunFormeSynergyProcessor>() != null
+                            && g.ClipShotsRemaining == g.ClipCapacity
+                            && g.OnReloadPressed != null)
+                        {
+                            g.OnReloadPressed(p, g, true);
+                            yield return null;
+                        }
+                        eff = (int)EffectiveMethod.Invoke(mod, new object[] { g });
+                        sec = p.CurrentSecondaryGun != null ? p.CurrentSecondaryGun.PickupObjectId : -1;
+                        OwnFile("syn-action-" + f, key);
+                        while (!SweepSignal("syn-ready-" + f, key)) yield return null;
+                    }
+                    synProj = 0;
+                    sweepHoldGun = g;
+                    Gun secGun = (phase == 1 && inv.DualWielding) ? p.CurrentSecondaryGun : null;
+                    double atkDue = SynNow + 2.5;
+                    Gun.AttackResult ar = g.Attack();
+                    while ((ar == Gun.AttackResult.OnCooldown || g.IsReloading) && SynNow < atkDue)
+                    {
+                        yield return null;
+                        ar = g.Attack();
+                    }
+                    CheckSyn(ar == Gun.AttackResult.Success, "Attack " + ar);
+                    if (secGun != null) secGun.Attack();
+                    due = SynNow + (g.DefaultModule != null && g.DefaultModule.shootStyle == ProjectileModule.ShootStyle.Charged
+                        ? 1.4 : (phase == 0 ? 0.35 : 0.45));
+                    while (SynNow < due)
+                    {
+                        g.ContinueAttack();
+                        if (secGun != null) secGun.ContinueAttack();
+                        if (phase == 1 && g.ActiveBeams != null)
+                            beams = Math.Max(beams, g.ActiveBeams.Count);
+                        yield return null;
+                    }
+                    sweepHoldGun = null;
+                    g.CeaseAttack(true);
+                    if (secGun != null) secGun.CeaseAttack(true);
+                    g.Reload();
+                    due = SynNow + 0.35;
+                    while (SynNow < due) yield return null;
+                    if (phase == 0) baseCount = synProj;
+                }
+                hover = UnityEngine.Object.FindObjectsOfType<HoveringGunController>().Length;
+                OwnFile("syn-end-" + f, key);
+                while (!SweepSignal("syn-ack-" + f, key)) yield return null;
+            }
+            finally
+            {
+                sweepHoldGun = null;
+                if (g != null) g.PostProcessProjectile -= SynProjectile;
+            }
+
+            CheckSyn(p.inventory == inv, "Inventory changed");
+            if (other != null)
+            {
+                CheckSyn(inv.AllGuns.Single(x => x.PickupObjectId == b) == other, "Partner changed");
+                inv.DestroyGun(other);
+            }
+            if (pi != null)
+            {
+                CheckSyn(p.passiveItems.Single(x => x.PickupObjectId == b) == pi, "Passive changed");
+                p.RemovePassiveItem(b);
+            }
+            if (ai != null)
+            {
+                CheckSyn(p.activeItems.Single(x => x.PickupObjectId == b) == ai, "Active changed");
+                p.RemoveActiveItem(b);
+            }
+            p.stats.RecalculateStats(p, false, false);
+            yield return null;
+            yield return null;
+            CheckSyn(g != null && inv.AllGuns.Single(x => x.PickupObjectId == a) == g, "Primary changed");
+            inv.DestroyGun(g);
+            if (original != null && inv.AllGuns.Contains(original) && p.CurrentGun != original)
+                inv.ChangeGun(inv.AllGuns.IndexOf(original) - inv.AllGuns.IndexOf(p.CurrentGun));
+            p.stats.RecalculateStats(p, false, false);
+            due = SynNow + 0.25;
+            while (SynNow < due) yield return null;
+            bool off = p.ActiveExtraSynergies != null && !p.ActiveExtraSynergies.Contains(s);
+            bool clean = g == null && inv.AllGuns.SequenceEqual(guns)
+                && p.passiveItems.SequenceEqual(pass) && p.activeItems.SequenceEqual(acts)
+                && original != null && p.CurrentGun == original && !inv.DualWielding
+                && p.ActiveExtraSynergies != null
+                && p.ActiveExtraSynergies.OrderBy(x => x).SequenceEqual(oldSyn);
+            bool ok = !baseline && activeSyn && off && clean;
+            EmitEvent("case_end", j + ",\"status\":" + Quote(ok ? "ok" : "error")
+                + ",\"baselineActive\":" + SynBool(baseline) + ",\"synergyActive\":" + SynBool(activeSyn)
+                + ",\"deactivated\":" + SynBool(off) + ",\"cleaned\":" + SynBool(clean)
+                + ",\"baseEffId\":" + baseId.ToString(Invariant) + ",\"synEffId\":" + eff.ToString(Invariant)
+                + ",\"hostSecondaryId\":" + sec.ToString(Invariant)
+                + ",\"baseProjCount\":" + baseCount.ToString(Invariant) + ",\"synProjCount\":" + synProj.ToString(Invariant)
+                + ",\"hostBeamCount\":" + beams.ToString(Invariant) + ",\"hostHoverCount\":" + hover.ToString(Invariant)
+                + ",\"elapsedMs\":" + ((long)((SynNow - start) * 1000.0)).ToString(Invariant)
+                + ",\"detail\":" + Quote(ok ? "" : "Activation or restoration failed") + "}");
+            CheckSyn(clean, "Contaminated shard after " + key);
         }
     }
 }
