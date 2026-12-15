@@ -23,6 +23,7 @@ $clientLoop = Section $rooms 'private void TickNetworkRooms(' 'private void Clea
 $cs = @(
     'using System.Collections.Generic; using System.Runtime.InteropServices;'
     (Read-Unit MapTeleport)
+    (Read-Unit MapTeleportRequest)
     $wire.Substring($wire.IndexOf('namespace EtgMultiplayer'))
     @'
 namespace HarmonyLib {
@@ -681,11 +682,20 @@ namespace EtgMultiplayer {
                 "only the new grant dispatches");
         }
         static void TimingAndArrival() {
-            EtgMultiplayerPlugin p = SixAttempts(); p.Tick(3); p.Tick(4); p.Grant();
+            EtgMultiplayerPlugin p = SixAttempts(); p.Tick(3);
+            Check(p.mapTeleportTimeouts == 1 && p.sent.Count == 6, "timeout on deadline tick");
+            p.Tick(4); p.Grant();
             Check(p.mapTeleportTimeouts == 1 && p.sent.Count == 6
                 && p.mapTeleportStaleVerdicts == 1 && p.one.dispatches == 0, "timeout exactly once, no seventh request");
             p = SixAttempts(); Time.unscaledTime = 3; p.Grant();
             Check(p.mapTeleportTimeouts == 1 && p.one.dispatches == 0, "deadline verdict before tick");
+            p = Requested();
+            for (int retry = 0; retry < 5; retry++) p.Tick(1.25f + retry * .5f);
+            p.Tick(3.749f);
+            Check(p.sent.Count == 6 && p.mapTeleportTimeouts == 0, "late final send gets a full interval");
+            p.Tick(3.75f);
+            Check(p.sent.Count == 6 && p.mapTeleportTimeouts == 1, "late deadline tick expires immediately");
+            p.CheckRetired(1);
             p = Requested(); p.myFloor++; p.Grant();
             Check(p.mapTeleportStaleVerdicts == 1 && p.one.dispatches == 0, "wrong-floor verdict");
             p = Requested(); p.myFloor++; p.Tick(.01f);
