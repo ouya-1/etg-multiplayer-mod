@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
@@ -152,6 +153,10 @@ namespace EtgMultiplayer
             InstallPressureDoorBindingHooks(harmony);
             InstallPressureDoorStateHooks(harmony);
             Type hooks = typeof(EtgMultiplayerPlugin);
+            harmony.Patch(AccessTools.Method(typeof(DungeonDoorController), "OnExitRange", new[] { typeof(PlayerController) }),
+                prefix: new HarmonyMethod(hooks.GetMethod("DoorLockExitRangePrefix")));
+            harmony.Patch(AccessTools.Method(typeof(DungeonDoorController), "BecomeLockedDoor", Type.EmptyTypes),
+                transpiler: new HarmonyMethod(hooks.GetMethod("DoorLockBuildTranspiler")));
             harmony.Patch(AccessTools.Method(typeof(DungeonDoorController), "Start"),
                 postfix: new HarmonyMethod(hooks.GetMethod("DoorControllerStartPostfix")));
             harmony.Patch(AccessTools.Method(typeof(DungeonDoorController), "OnDestroy"),
@@ -993,28 +998,26 @@ namespace EtgMultiplayer
             {
                 if (state == DoorLockWire.StateUnlocked)
                 {
-                    if (DoorIsBusted(target)) RelockDoor(target);
+                    if (DoorIsBusted(target)) RelockDoor(target, forUnlock: true);
                     if (DoorIsLocked(target)) UnlockDoor(target);
-                }
-                else if (state == DoorLockWire.StateBusted)
-                {
-                    if (!DoorIsBusted(target))
-                    {
-                        if (!DoorIsLocked(target)) RelockDoor(target);
-                        BreakDoorLock(target);
-                    }
                 }
                 else
                 {
-                    // 反方向：权威说"锁着"，本端却开着（例如本端先前自己用过钥匙、或本地兜底开过）
-                    // ⇒ **以权威为准**，改回锁着。
-                    if (!DoorIsLocked(target) || DoorIsBusted(target))
+                    // 原生 Update 在坏锁分支会直接使用动画器，先恢复完整锁具。
+                    DungeonDoorController door = target as DungeonDoorController;
+                    bool busted = state == DoorLockWire.StateBusted;
+                    if (!DoorIsLocked(target) || (!busted && DoorIsBusted(target))
+                        || (door != null && (door.LockAnimator == null || door.ChainsAnimator == null)))
                     {
-                        RelockDoor(target);
-                        doorLockRelocks++;
-                        DoorLog("relock", "DOOR: relock by authority key=" + id + " class=" + doorClass
-                            + " rev=" + revision);
+                        if (!RelockDoor(target)) return false;
+                        if (!busted)
+                        {
+                            doorLockRelocks++;
+                            DoorLog("relock", "DOOR: relock by authority key=" + id + " class=" + doorClass
+                                + " rev=" + revision);
+                        }
                     }
+                    if (busted && !DoorIsBusted(target)) BreakDoorLock(target);
                 }
             }
             catch (Exception error)
@@ -1539,7 +1542,21 @@ namespace EtgMultiplayer
             // 走原生解锁（带动画 + `RoomHandler.unassignedInteractableObjects.Remove`），
             // 而不是自己改字段：四端看到的动画/交互表才与原生一致。
             DungeonDoorController door = target as DungeonDoorController;
-            if (door != null) { door.Unlock(); return; }
+            if (door != null)
+            {
+                if (door.LockAnimator != null && door.ChainsAnimator != null) door.Unlock();
+                else
+                {
+                    // 原生只判锁头；清除残件后走原生无动画解锁，不重建。
+                    try { DiscardDoorLockAnimators(door); }
+                    finally
+                    {
+                        door.Unlock();
+                        RemoveDoorRegistration(door);
+                    }
+                }
+                return;
+            }
             InteractableLock interactableLock = target as InteractableLock;
             if (interactableLock != null) interactableLock.ForceUnlock();
         }
@@ -1552,14 +1569,138 @@ namespace EtgMultiplayer
             if (interactableLock != null) interactableLock.BreakLock();
         }
 
-        private static void RelockDoor(object target)
+        public static bool DoorLockExitRangePrefix(DungeonDoorController __instance)
+        {
+            return __instance == null || __instance.LockAnimator != null;
+        }
+
+        private static void DetachDoorInteractionTargets(DungeonDoorController door)
+        {
+            if (!GameManager.HasInstance) return;
+            // RemoveBrokenInteractable 先调用 OnExitRange；丢弃残件时直接清除原生缓存，
+            // 不通过可能还没生成 Sprite 的锁头触发轮廓回调。
+            FieldInfo target = typeof(PlayerController).GetField("m_lastInteractionTarget",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            foreach (PlayerController player in GameManager.Instance.AllPlayers)
+                if (player != null && ReferenceEquals(player.GetLastInteractable(), door))
+                    target.SetValue(player, null);
+        }
+
+        private sealed class DoorLockBuild
+        {
+            [ThreadStatic] internal static DoorLockBuild current;
+            internal readonly DungeonDoorController door;
+            internal GameObject root;
+
+            internal DoorLockBuild(DungeonDoorController door) { this.door = door; }
+        }
+
+        public static GameObject InstantiateDoorLockRoot(GameObject prefab, DungeonDoorController door)
+        {
+            GameObject root = UnityEngine.Object.Instantiate(prefab);
+            DoorLockBuild build = DoorLockBuild.current;
+            if (build != null && ReferenceEquals(build.door, door)) build.root = root;
+            return root;
+        }
+
+        public static IEnumerable<CodeInstruction> DoorLockBuildTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            List<CodeInstruction> body = new List<CodeInstruction>();
+            MethodInfo instantiate = AccessTools.Method(typeof(EtgMultiplayerPlugin), "InstantiateDoorLockRoot");
+            int sites = 0;
+            foreach (CodeInstruction instruction in instructions)
+            {
+                MethodInfo method = instruction.operand as MethodInfo;
+                if (instruction.opcode == OpCodes.Call && method != null
+                    && method.DeclaringType == typeof(UnityEngine.Object) && method.Name == "Instantiate"
+                    && method.ReturnType == typeof(GameObject) && method.GetParameters().Length == 1)
+                {
+                    // 在原生设置父节点、读取动画器之前认领本次新建的精确实例，不扫描或删除已有子物件。
+                    var loadDoor = new CodeInstruction(OpCodes.Ldarg_0);
+                    loadDoor.labels.AddRange(instruction.labels);
+                    loadDoor.blocks.AddRange(instruction.blocks);
+                    body.Add(loadDoor);
+                    body.Add(new CodeInstruction(OpCodes.Call, instantiate));
+                    sites++;
+                }
+                else body.Add(instruction);
+            }
+            if (sites != 2) throw new InvalidOperationException("Unexpected DungeonDoorController lock prefab creation sites.");
+            return body;
+        }
+
+        private static void ResetDoorLockAnimator(tk2dSpriteAnimator animator, bool replace)
+        {
+            if (animator == null) return;
+            animator.AnimationCompleted = null;
+            if (replace) SpawnManager.Despawn(animator.gameObject);
+            else animator.StopAndResetFrameToDefault();
+        }
+
+        private static void DiscardDoorLockAnimators(DungeonDoorController door)
+        {
+            DetachDoorInteractionTargets(door);
+            tk2dSpriteAnimator chains = door.ChainsAnimator;
+            tk2dSpriteAnimator head = door.LockAnimator;
+            door.LockAnimator = door.ChainsAnimator = null;
+            try { ResetDoorLockAnimator(chains, true); }
+            finally { ResetDoorLockAnimator(head, true); }
+        }
+
+        private static void RemoveDoorRegistration(DungeonDoorController door)
+        {
+            RoomHandler.unassignedInteractableObjects.RemoveAll(item => ReferenceEquals(item, door));
+        }
+
+        private static bool RelockDoor(object target, bool forUnlock = false)
         {
             DungeonDoorController door = target as DungeonDoorController;
             if (door != null)
             {
-                door.lockIsBusted = false;
-                door.isLocked = true;
-                return;
+                if (forUnlock)
+                {
+                    // 只是为紧接着的 Unlock 清除坏锁标志，不重建锁具。
+                    door.lockIsBusted = false;
+                    door.isLocked = true;
+                    return true;
+                }
+
+                bool complete = false;
+                DoorLockBuild build = new DoorLockBuild(door);
+                try
+                {
+                    if (!door.isLocked || door.LockAnimator == null || door.ChainsAnimator == null)
+                        DiscardDoorLockAnimators(door);
+                    else
+                    {
+                        ResetDoorLockAnimator(door.ChainsAnimator, false);
+                        ResetDoorLockAnimator(door.LockAnimator, false);
+                    }
+                    door.lockIsBusted = false;
+                    door.isLocked = true;
+                    // ForceBecomeLockedDoor 无条件 Add，先移除旧登记。
+                    RemoveDoorRegistration(door);
+                    DoorLockBuild previousBuild = DoorLockBuild.current;
+                    DoorLockBuild.current = build;
+                    try { door.ForceBecomeLockedDoor(); }
+                    finally { DoorLockBuild.current = previousBuild; }
+                    complete = door.LockAnimator != null && door.ChainsAnimator != null;
+                    return complete;
+                }
+                finally
+                {
+                    if (!complete)
+                    {
+                        // 原生抛异常或只生成半套时都清理，留给权威状态重试。
+                        door.isLocked = door.lockIsBusted = false;
+                        RemoveDoorRegistration(door);
+                        GameObject unboundRoot = build.root;
+                        if (door.LockAnimator != null && door.LockAnimator.gameObject == unboundRoot)
+                            unboundRoot = null; // 由锁头清理路径释放同一根对象。
+                        try { DiscardDoorLockAnimators(door); }
+                        finally { if (unboundRoot != null) SpawnManager.Despawn(unboundRoot); }
+                    }
+                }
             }
             InteractableLock interactableLock = target as InteractableLock;
             if (interactableLock != null)
@@ -1576,6 +1717,7 @@ namespace EtgMultiplayer
                     interactableLock.spriteAnimator.StopAndResetFrameToDefault();
                 }
             }
+            return true;
         }
 
         // ------------------------------------------------------------------

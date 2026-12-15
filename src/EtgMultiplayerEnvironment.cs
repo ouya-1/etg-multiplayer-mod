@@ -16,6 +16,7 @@ namespace EtgMultiplayer
         private const byte MsgEnvironmentState = 0x7D;
         private const int TableFlipPacketSize = 32;
         private const int EnvironmentPacketSize = 40;
+        private const float ChestFuseDuration = 10f;
         private const byte EnvironmentMinor = 1;
         private const byte EnvironmentMajor = 2;
         private const byte EnvironmentObject = 3;
@@ -117,6 +118,7 @@ namespace EtgMultiplayer
             public bool bossRewardChestSpawned;
             public Chest bossRewardChestInstance;
             public Chest fuseChest;
+            public float fuseEndsAt;
             public float fuseKillRepublishUntil;
             public byte switchDirection;
         }
@@ -978,6 +980,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, int> hostBabyDragunEatenPublished = new Dictionary<int, int>();
         private readonly Dictionary<int, int> invisibleBridgeGeneration = new Dictionary<int, int>();
         private readonly Dictionary<int, float> invisibleBridgeRequestAt = new Dictionary<int, float>();
+        private EnvironmentState lightingClientChest;
         private bool replayingChestFuse;
         private float environmentSnapshotTimer;
 
@@ -1793,9 +1796,45 @@ namespace EtgMultiplayer
         public static void ChestFuseCountdownPostfix(Chest __instance, ref System.Collections.IEnumerator __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null
-                || __result == null || IsNpcPersonalReward(__instance)) return;
-            __result = plugin.ObserveHostChestFuse(__instance, __result);
+            if (plugin == null || !plugin.sessionStarted || __instance == null || __result == null) return;
+            if (plugin.IsClient)
+            {
+                // Keep the native prefab, but never advance its gameplay countdown on a network replay.
+                EnvironmentState state = plugin.lightingClientChest;
+                if (state != null && state.fuseChest == __instance)
+                    __result = PlayClientChestFuse(state, __instance.extantFuse);
+            }
+            else if (!IsNpcPersonalReward(__instance))
+                __result = plugin.ObserveHostChestFuse(__instance, __result);
+        }
+
+        private static System.Collections.IEnumerator PlayClientChestFuse(EnvironmentState state, ChestFuseController fuse)
+        {
+            Chest chest = state.fuseChest;
+            float length = 0f;
+            foreach (tk2dTiledSprite segment in fuse.fuseSegmentsInOrderOfAppearance)
+                length += segment.dimensions.x;
+            float previousEnd = float.PositiveInfinity;
+            while (state.ledger != null && chest != null && !chest.IsBroken && !chest.IsOpen
+                && !chest.PreventFuse && fuse != null && chest.extantFuse == fuse)
+            {
+                float remaining = state.fuseEndsAt - BraveTime.ScaledTimeSinceStartup;
+                float progress = Mathf.Clamp01(1f - remaining / ChestFuseDuration);
+                fuse.SetFuseCompletion(progress);
+                if (previousEnd != state.fuseEndsAt)
+                {
+                    // Native playback shortens segments gradually. A seek can skip whole trailing segments.
+                    float left = (1f - progress) * length;
+                    foreach (tk2dTiledSprite segment in fuse.fuseSegmentsInOrderOfAppearance)
+                    {
+                        if (left <= 0f) segment.dimensions = segment.dimensions.WithX(0f);
+                        else left -= segment.dimensions.x;
+                    }
+                    previousEnd = state.fuseEndsAt;
+                }
+                if (remaining <= 0f) yield break;
+                yield return null;
+            }
         }
 
         private System.Collections.IEnumerator ObserveHostChestFuse(Chest chest, System.Collections.IEnumerator inner)
@@ -4378,6 +4417,9 @@ namespace EtgMultiplayer
             state.kind = EnvironmentChest;
             state.position = chest.transform.position;
             state.fuseChest = chest;
+            // StartCoroutine has already consumed the first BraveTime.DeltaTime in TriggerCountdownTimer.
+            if (status == EnvironmentChestFuseLit)
+                state.fuseEndsAt = BraveTime.ScaledTimeSinceStartup - BraveTime.DeltaTime + ChestFuseDuration;
             state.revision++;
             if (state.revision == 0) state.revision = 1;
             if (status == EnvironmentChestFuseExploded) state.destroyed = true;
@@ -4412,7 +4454,10 @@ namespace EtgMultiplayer
                 if (chest.IsBroken || chest.IsOpen || chest.pickedUp) return true;
                 chest.m_hasBeenCheckedForFuses = true;
                 if (chest.extantFuse != null) return true;
-                chest.TriggerCountdownTimer();
+                lightingClientChest = environmentStates[id];
+                lightingClientChest.fuseChest = chest;
+                try { chest.TriggerCountdownTimer(); }
+                finally { lightingClientChest = null; }
                 AkSoundEngine.PostEvent("Play_OBJ_fuse_loop_01", chest.gameObject);
                 return true;
             }
@@ -6292,6 +6337,13 @@ namespace EtgMultiplayer
                 packet[EnvironmentFlipDirectionOffset] = state.chestCarrySlot;
                 ProjectileWire.WriteUInt32(packet, 32, state.chestCarryToken);
             }
+            else if (state.kind == EnvironmentChest && status == EnvironmentChestFuseLit)
+            {
+                // Lit-only extension inside the original 40 bytes. Legacy senders leave @32 zero.
+                packet[32] = 1;
+                ProjectileWire.WriteSingle(packet, 36,
+                    Mathf.Clamp(state.fuseEndsAt - BraveTime.ScaledTimeSinceStartup, 0f, ChestFuseDuration));
+            }
             // Table births use @32 for their stable pickup source, never the environment ID at @8.
             else if (state.kind == EnvironmentTableSpawn && status == EnvironmentSpawned)
                 ProjectileWire.WriteUInt32(packet, 32, unchecked((uint)state.tableSourceWire));
@@ -6413,6 +6465,16 @@ namespace EtgMultiplayer
             if (!IsFinite(position.x) || !IsFinite(position.y) || float.IsNaN(hitPoints) || float.IsInfinity(hitPoints)) return;
             EnvironmentState old;
             environmentStates.TryGetValue(id, out old);
+            float fuseEndsAt = 0f;
+            if (kind == EnvironmentChest && status == EnvironmentChestFuseLit)
+            {
+                float remaining = packet[32] == 1 ? BitConverter.ToSingle(packet, 36) : ChestFuseDuration;
+                fuseEndsAt = BraveTime.ScaledTimeSinceStartup
+                    + (float.IsNaN(remaining) ? ChestFuseDuration : Mathf.Clamp(remaining, 0f, ChestFuseDuration));
+                // Same-revision snapshots can advance an active or deferred fuse, never rewind or relight it.
+                if (old != null && old.kind == kind && old.lastStatus == status && old.revision == revision)
+                    old.fuseEndsAt = Mathf.Min(old.fuseEndsAt, fuseEndsAt);
+            }
             ShrineChestResult birth = hasBirth ? new ShrineChestResult {
                 prefab = packet[40], lootKind = packet[41], chestType = packet[42], identifier = packet[43],
                 flags = BitConverter.ToUInt16(packet, 44), x = position.x, y = position.y,
@@ -6431,7 +6493,7 @@ namespace EtgMultiplayer
                 DeferEnvironmentReplay(id, packet);
                 environmentStates[id] = new EnvironmentState {
                     id = id, kind = kind, revision = revision, position = position,
-                    hitPoints = hitPoints,
+                    hitPoints = hitPoints, fuseEndsAt = fuseEndsAt,
                     destroyed = status == EnvironmentBroken
                         || (kind == EnvironmentChest && (status == EnvironmentChestFuseExploded || status == EnvironmentChestMimicTransformed)),
                     lastStatus = status,
@@ -6442,7 +6504,7 @@ namespace EtgMultiplayer
                     bossRewardChestSpawned = old != null && old.bossRewardChestSpawned,
                     bossRewardChestInstance = old == null ? null : old.bossRewardChestInstance,
                     chestCarrySlot = packet[EnvironmentFlipDirectionOffset],
-                    chestCarryToken = BitConverter.ToUInt32(packet, 32)
+                    chestCarryToken = status == EnvironmentChestCarried ? BitConverter.ToUInt32(packet, 32) : 0u
                 };
                 return;
             }
@@ -6500,7 +6562,7 @@ namespace EtgMultiplayer
                         + " revision=" + revision + " pos=" + position);
             }
             EnvironmentState state = new EnvironmentState { id = id, kind = kind, revision = revision,
-                position = position, hitPoints = hitPoints,
+                position = position, hitPoints = hitPoints, fuseEndsAt = fuseEndsAt,
                 destroyed = status == EnvironmentBroken
                     || (kind == EnvironmentChest && (status == EnvironmentChestFuseExploded || status == EnvironmentChestMimicTransformed)),
                 lastStatus = status,
