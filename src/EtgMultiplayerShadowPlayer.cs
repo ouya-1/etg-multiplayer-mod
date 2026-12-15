@@ -114,8 +114,83 @@ namespace EtgMultiplayer
             public float secondaryBeamRestartNextAt;
             public float secondaryBeamRestartBackoff;
             public bool secondaryTrickAlternate;
+            public PrimaryInbox primarySource;
             public IntVector2 lastRoomCell;
             public bool hasRoomCell;
+        }
+
+        private struct PendingPrimary
+        {
+            public ushort op;
+            public float until;
+        }
+
+        private sealed class PrimaryInbox
+        {
+            public Peer peer;
+            public ulong resets;
+            public ushort gun = NoRemoteGun, floor, high;
+            public byte character;
+            public readonly Queue<PendingPrimary> q = new Queue<PendingPrimary>(8);
+
+            public void Trim(float now)
+            {
+                while (q.Count != 0 && now >= q.Peek().until)
+                    q.Dequeue();
+            }
+        }
+
+        private readonly PrimaryInbox[] primaryInbox = new PrimaryInbox[MaxPeers + 1];
+
+        private void ObservePrimary(Peer p, ushort floor)
+        {
+            if (p == null) return;
+            int s = p.assignedSlot;
+            if (s < 0 || s > MaxPeers) return;
+            PrimaryInbox b = primaryInbox[s];
+            ulong epoch = p.poseGate.Watermark.Resets;
+            if (b == null || !ReferenceEquals(b.peer, p)
+                || b.resets != epoch || b.character != p.charIdentity
+                || b.floor != floor)
+            {
+                b = new PrimaryInbox
+                {
+                    peer = p,
+                    resets = epoch,
+                    floor = floor,
+                    character = p.charIdentity
+                };
+                primaryInbox[s] = b;
+            }
+
+            ushort gun = p.remoteGunId;
+            if (b.gun != gun) { b.q.Clear(); b.gun = gun; }
+            if (!ShadowPlayerGunsEnabled || gun == NoRemoteGun
+                || (p.remoteGunState & (16 | 32)) != 0
+                || p.remotePhase == PhaseThrownOut
+                || floor != (IsClient ? myFloor : hostFloorCounter))
+            {
+                b.q.Clear();
+                return;
+            }
+
+            ushort op = p.remoteOperationId;
+            if (op == 0 || (p.remoteGunState & ShadowShotBit) == 0)
+                return;
+            RemoteGunOperation record;
+            if (!remoteGunOperations.TryGetValue(s, out record)
+                || !ReferenceEquals(record.owner, p)
+                || record.originBinding != p.originBinding
+                || record.epoch != sessionEpoch || record.wireSession != wireSessionId
+                || record.operationId != op) return;
+            if (b.high != 0 && unchecked((short)(op - b.high)) <= 0)
+                return;
+
+            float now = Time.unscaledTime;
+            b.Trim(now);
+            b.high = op;
+            if (b.q.Count == 8) b.q.Dequeue();
+            b.q.Enqueue(new PendingPrimary { op = op, until = now + 0.5f });
         }
 
         private readonly Dictionary<int, ShadowPeerRig> shadowPeers =
@@ -1998,10 +2073,32 @@ namespace EtgMultiplayer
             {
                 if (desc != null && desc.gunId == primaryGunId && primaryOffset.sqrMagnitude < 1e-6f)
                     primaryOffset = desc.handAnchor;
-                bool current = primaryGunId == p.remoteGunId;
+                bool current = primaryGunId == p.remoteGunId && rig.activeGunId == primaryGunId && !primaryOut;
+                byte state = current ? (byte)(p.remoteGunState & 0x7f) : (byte)0;
+                ushort op = p.remoteOperationId;
+                PrimaryInbox b = slot >= 0 && slot <= MaxPeers ? primaryInbox[slot] : null;
+                if (current && b != null && ReferenceEquals(b.peer, p)
+                    && b.resets == p.poseGate.Watermark.Resets
+                    && b.character == p.charIdentity && b.gun == primaryGunId
+                    && b.floor == p.floor && b.floor == (IsClient ? myFloor : hostFloorCounter))
+                {
+                    if (!ReferenceEquals(rig.primarySource, b))
+                    {
+                        rig.primarySource = b;
+                        rig.lastPrimaryShot = 0;
+                    }
+                    b.Trim(Time.unscaledTime);
+                    while (b.q.Count != 0 && b.q.Peek().op == rig.lastPrimaryShot)
+                        b.q.Dequeue();
+                    if (b.q.Count != 0)
+                    {
+                        op = b.q.Dequeue().op;
+                        state |= ShadowShotBit;
+                    }
+                }
                 DriveShadowGun(slot, rig, rig.activeGun, ref rig.wasFiring, ref rig.lastPrimaryShot,
-                    ghostPos, primaryAim, primaryOffset, current ? p.remoteGunState : (byte)0,
-                    current ? p.remotePhase : PhaseIdle, p.remoteOperationId);
+                    ghostPos, primaryAim, primaryOffset, state,
+                    current ? p.remotePhase : PhaseIdle, op);
             }
 
             ushort secondaryGunId = NoRemoteGun;
@@ -2080,6 +2177,7 @@ namespace EtgMultiplayer
             foreach (HiddenShadowPrimaryBeam hidden in hiddenShadowPrimaryBeams.Values)
                 if (hidden.renderer != null) hidden.renderer.enabled = true;
             hiddenShadowPrimaryBeams.Clear();
+            Array.Clear(primaryInbox, 0, primaryInbox.Length);
             primaryShot = secondaryShot = default(ShadowShotPulse);
             shadowDriveErrorGunIds.Clear();
             if (!sessionStarted)

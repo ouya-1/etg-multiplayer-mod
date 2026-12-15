@@ -1814,6 +1814,7 @@ namespace EtgMultiplayer
                 // separately) and show no gun rather than a wrong one.
                 remoteGunFooterMisses++;
                 peer.remoteGunId = NoRemoteGun;
+                ObservePrimary(peer, data != null && data.Length >= 24 ? BitConverter.ToUInt16(data, 22) : (ushort)0);
                 // #225: an invalid footer carries no trustworthy secondary block either.  The old
                 // pair must not stay on screen behind a refused sample, so it is dropped here
                 // instead of waiting for the next accepted footer.
@@ -1855,6 +1856,7 @@ namespace EtgMultiplayer
                 // Plan #215 C2.2: the same sample's phase/opId/flags feed the bounded operation
                 // record below.  Nothing is sent and no footer byte changes.
                 IngestRemoteGunOperation(peer);
+                ObservePrimary(peer, data != null && data.Length >= 24 ? BitConverter.ToUInt16(data, 22) : (ushort)0);
                 // #218: a reload operation is the only reliable reload event on the wire (the
                 // footer has no ammo or animation-frame fields), so latch it per slot: one new
                 // operation id in PhaseReload starts exactly one rebuild of the native shells

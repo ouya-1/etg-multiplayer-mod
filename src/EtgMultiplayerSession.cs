@@ -1296,6 +1296,7 @@ namespace EtgMultiplayer
 
         private void RemoveRemotePlayer(int slot)
         {
+            if (slot >= 0 && slot <= MaxPeers) primaryInbox[slot] = null;
             coopSignals.Remove(slot);
             ClearPlayerCigaretteSlot(slot);
             ClearPlayerDownwellAfterImageSlot(slot);
