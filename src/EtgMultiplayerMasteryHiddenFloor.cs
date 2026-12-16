@@ -330,9 +330,7 @@ namespace EtgMultiplayer
         private readonly HiddenFloorSceneCache hiddenFloorCache = HiddenFloorSceneCache.Shared;
         private bool hiddenFloorHadLivingRemote;
         private bool masteryHiddenFloorTransitionTriggered;
-        private readonly float[] abbeyRemoteDwell = new float[MaxPeers + 1];
-        private readonly float[] secretStairsRemoteDwell = new float[MaxPeers + 1];
-        private readonly float[] sellPitRemoteDwell = new float[MaxPeers + 1];
+        private readonly HiddenFloorEntryDwell hiddenFloorEntryDwell = new HiddenFloorEntryDwell(MaxPeers + 1);
         private const byte FireplaceExtinguishTrapAction = 0xFE;
         private readonly Dictionary<int, float> fireplaceExtinguishRequestAt = new Dictionary<int, float>();
         private const byte ChestFuseExtinguishTrapAction = 0xFD;
@@ -2209,12 +2207,7 @@ namespace EtgMultiplayer
             masteryTemplateEligibility.Clear();
             masteryTemplateTokens.Clear();
             masteryHiddenFloorTransitionTriggered = false;
-            for (int i = 0; i <= MaxPeers; i++)
-            {
-                abbeyRemoteDwell[i] = 0f;
-                secretStairsRemoteDwell[i] = 0f;
-                sellPitRemoteDwell[i] = 0f;
-            }
+            hiddenFloorEntryDwell.ClearAll();
         }
 
         public static void BossMasteryPerPlayerPrefix(RoomHandler __instance)
@@ -2628,9 +2621,7 @@ namespace EtgMultiplayer
             if (hiddenFloorHadLivingRemote)
             {
                 hiddenFloorHadLivingRemote = false;
-                Array.Clear(abbeyRemoteDwell, 0, abbeyRemoteDwell.Length);
-                Array.Clear(secretStairsRemoteDwell, 0, secretStairsRemoteDwell.Length);
-                Array.Clear(sellPitRemoteDwell, 0, sellPitRemoteDwell.Length);
+                hiddenFloorEntryDwell.ClearAll();
             }
         }
 
@@ -2773,9 +2764,7 @@ namespace EtgMultiplayer
                 || settlementPending || settlementFinalized
                 || HostResumeRosterPending || hostCheckpointBarrier != null || hostContinuationPending)
             {
-                Array.Clear(abbeyRemoteDwell, 0, abbeyRemoteDwell.Length);
-                Array.Clear(secretStairsRemoteDwell, 0, secretStairsRemoteDwell.Length);
-                Array.Clear(sellPitRemoteDwell, 0, sellPitRemoteDwell.Length);
+                hiddenFloorEntryDwell.ClearAll();
                 return;
             }
 
@@ -2800,8 +2789,7 @@ namespace EtgMultiplayer
                     if (MasteryHiddenFloorRules.ShouldTriggerRemoteStairsEntry(canTrigger, isOpen, isOpen, false, sqrDist, 2.56f))
                     {
                         abbeySeenMask |= (1u << slot);
-                        abbeyRemoteDwell[slot] += Time.unscaledDeltaTime;
-                        if (abbeyRemoteDwell[slot] >= 0.45f)
+                        if (hiddenFloorEntryDwell.AddAbbey(slot, Time.unscaledDeltaTime) >= 0.45f)
                         {
                             masteryHiddenFloorTransitionTriggered = true;
                             Pixelator.Instance.FadeToBlack(0.5f);
@@ -2813,10 +2801,7 @@ namespace EtgMultiplayer
                     }
                 }
             }
-            for (int slot = 1; slot <= MaxPeers; slot++)
-            {
-                if ((abbeySeenMask & (1u << slot)) == 0u) abbeyRemoteDwell[slot] = 0f;
-            }
+            hiddenFloorEntryDwell.ClearUnseenAbbey(abbeySeenMask);
 
             uint secretStairsSeenMask = 0u;
             for (int i = 0; i < hiddenFloorCache.SecretInteractables.Length; i++)
@@ -2843,11 +2828,11 @@ namespace EtgMultiplayer
                     if (MasteryHiddenFloorRules.ShouldTriggerRemoteStairsEntry(canTrigger, validForUse, hasOpened, isLoading, sqrDist, maxSqrDist))
                     {
                         secretStairsSeenMask |= (1u << slot);
-                        secretStairsRemoteDwell[slot] += Time.unscaledDeltaTime;
+                        float dwell = hiddenFloorEntryDwell.AddSecretStairs(slot, Time.unscaledDeltaTime);
                         PlayerVitals vitals;
                         bool falling = playerVitals.TryGetValue(slot, out vitals) && vitals != null && (vitals.flags & 2) != 0;
                         float requiredDwell = falling ? 0f : (secret.IsResourcefulRatPit ? 0.25f : 0.45f);
-                        if (secretStairsRemoteDwell[slot] >= requiredDwell)
+                        if (dwell >= requiredDwell)
                         {
                             masteryHiddenFloorTransitionTriggered = true;
                             if (MasterySecretLoadingField != null) MasterySecretLoadingField.SetValue(secret, true);
@@ -2859,10 +2844,7 @@ namespace EtgMultiplayer
                     }
                 }
             }
-            for (int slot = 1; slot <= MaxPeers; slot++)
-            {
-                if ((secretStairsSeenMask & (1u << slot)) == 0u) secretStairsRemoteDwell[slot] = 0f;
-            }
+            hiddenFloorEntryDwell.ClearUnseenSecretStairs(secretStairsSeenMask);
 
             if (dungeon.tileIndices != null && dungeon.tileIndices.tilesetId == GlobalDungeonData.ValidTilesets.CATACOMBGEON)
             {
@@ -2900,10 +2882,9 @@ namespace EtgMultiplayer
                             sellPitSeenMask |= (1u << slot);
                             if (!falling)
                             {
-                                sellPitRemoteDwell[slot] += Time.unscaledDeltaTime;
-                                if (sellPitRemoteDwell[slot] < 2.0f) continue;
+                                if (hiddenFloorEntryDwell.AddSellPit(slot, Time.unscaledDeltaTime) < 2.0f) continue;
                             }
-                            sellPitRemoteDwell[slot] = 0f;
+                            hiddenFloorEntryDwell.ClearSellPit(slot);
                             masteryHiddenFloorTransitionTriggered = true;
                             Pixelator.Instance.FadeToBlack(0.5f, false, 0.5f);
                             gm.DelayedLoadCustomLevel(0.5f, "tt_nakatomi");
@@ -2912,10 +2893,7 @@ namespace EtgMultiplayer
                         }
                     }
                 }
-                for (int slot = 1; slot <= MaxPeers; slot++)
-                {
-                    if ((sellPitSeenMask & (1u << slot)) == 0u) sellPitRemoteDwell[slot] = 0f;
-                }
+                hiddenFloorEntryDwell.ClearUnseenSellPit(sellPitSeenMask);
             }
 
             for (int i = 0; i < hiddenFloorCache.HellDragZones.Length; i++)
