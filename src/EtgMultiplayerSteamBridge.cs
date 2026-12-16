@@ -929,8 +929,7 @@ namespace EtgMultiplayer
             PrepareClientRecovery(target);
             ClearPeerState();
             ClearEnemies();
-            hosting = false;
-            sessionStarted = false;
+            sessionAuthority.PrepareJoin();
             SetManualPeer(target);
             // R05（细则 §6.1）：首次成功绑定记下"这一局认的 host/peer"，之后重连必须核验同一个 host。
             steamSocketsBoundHost = ev.RemoteSteamId;
@@ -1529,8 +1528,7 @@ namespace EtgMultiplayer
             PrepareClientRecovery(target);
             ClearPeerState();
             ClearEnemies();
-            hosting = false;
-            sessionStarted = false;
+            sessionAuthority.PrepareJoin();
             SetManualPeer(target);
             link = LinkState.Connecting;
             linkError = "";
@@ -1564,8 +1562,7 @@ namespace EtgMultiplayer
             ClearPeerState();
             ClearEnemies();
             ClearManualPeer();
-            sessionStarted = false;
-            hosting = true;
+            sessionAuthority.OpenHostLobby();
             link = LinkState.Listening;
             linkError = "";
             EnsureWireSession();

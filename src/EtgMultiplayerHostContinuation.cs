@@ -386,7 +386,8 @@ namespace EtgMultiplayer
                     if (SelectedSteamBackendKind() != SteamBackendKind.Sockets && steamTransport != null)
                         steamTransport.Authorize = IsSteamControlPeer;
                 }
-                sessionEpoch = epoch; hostSeed = checkpoint.hostSeed;
+                sessionAuthority.InstallEpoch(epoch);
+                hostSeed = checkpoint.hostSeed;
                 EnsureWireSession();
                 runId = GameplayRunId();
                 ResetBlankBossCapForNewRun();
@@ -405,10 +406,10 @@ namespace EtgMultiplayer
                         "旧版检查点已迁移为普通难度，原档已保留。存档参战人数：") + checkpoint.DifficultyRules.ActiveFloorPlayerCount);
                 lobbyRules = checkpoint.lobbyRules;
                 EnsureHostDeathHooks();
-                hosting = sessionStarted = true;
+                sessionAuthority.RestoreHost();
                 OnCultistSessionJoinedInFoyer();
-                hostFloorCounter = checkpoint.floor.generation - 1;
-                myFloor = 0; startLoadTimer = followLoadTimer = -1f; pendingStartSeen = false;
+                sessionAuthority.RestoreHostFloors(checkpoint.floor.generation);
+                startLoadTimer = followLoadTimer = -1f; pendingStartSeen = false;
                 ResetHeartStorageSession();
                 // C3/C-T7: the continuation rewinds the world to the checkpoint
                 // vintage, so the income generation advances: grants older than

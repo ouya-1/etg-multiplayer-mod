@@ -415,7 +415,7 @@ namespace EtgMultiplayer
                 ClearLocalActiveItemBinding(mySlot, data[5], sessionChanged, false);
             if (mySlot != data[5])
             {
-                mySlot = data[5];
+                sessionAuthority.AssignSlot(data[5]);
                 lastSentIdentity = 255;
                 RemoveRemotePlayer(mySlot);
                 LogBoth("Host assigned us slot " + mySlot);
@@ -1409,7 +1409,7 @@ namespace EtgMultiplayer
             hitHistories.Clear();
             ClearGhosts();
             ClearRemotePlayers();
-            mySlot = 0;
+            sessionAuthority.ReleaseSlot();
             lastSentIdentity = 255;
             hasRosterRevision = false;
             rosterRevision++;
@@ -1498,7 +1498,7 @@ namespace EtgMultiplayer
                 ResetCameraZoomLeases();
                 ClearBossMusicState();
                 ClearTreadnaughtPresentation();
-                mySlot = 0;
+                sessionAuthority.ReleaseSlot();
                 ClearPendingEnemyHits();
                 hasRosterRevision = false;
                 link = LinkState.Connecting;
@@ -1655,14 +1655,13 @@ namespace EtgMultiplayer
                 ResetClientRecoveryForEpoch(epoch);
                 ResetRemotePoseState("session-epoch");
                 ResetCombatSession();
-                sessionEpoch = epoch;
-                sessionStarted = true;
+                sessionAuthority.AcceptClientEpoch(epoch);
                 lobbyStage = 0;
                 lobbyAcks = 0;
                 lobbyReady = 0;
                 lobbySeconds = 0;
                 lobbyReadyPending = false;
-                myFloor = 0;
+                sessionAuthority.ResetLocalFloor();
                 ResetHeartStorageSession();
                 lastFollowedFloor = 0;
                 followLoadTimer = -1f;
@@ -1682,7 +1681,7 @@ namespace EtgMultiplayer
                 ResetHeartStorageFloor();
             }
             sessionSeedCache = seed;
-            myFloor = floor;
+            sessionAuthority.PublishClientFloor(floor);
             InvalidateRemoteFloorPosition();
             GameManager gm = GameManager.Instance;
             if (gm != null && gm.PrimaryPlayer != null && !gm.IsLoadingLevel)

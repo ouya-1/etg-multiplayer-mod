@@ -24,6 +24,18 @@ try {
     foreach ($assemblyName in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) {
         Add-Type -Path (Join-Path $RoslynDirectory ($assemblyName + '.dll'))
     }
+    . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
+    $authority = Get-SessionAuthorityProjection $Source
+    $order = @{
+        BeginHostContinuation = @('checkpoint.players[0].nativeSaveSlot==SaveManager.CurrentSaveSlot',
+            'ValidateHostCheckpointAssets(checkpoint);','PersistHostContinuationEpoch(checkpoint,epoch);',
+            'ClearPeerState();','sessionAuthority.InstallEpoch(epoch);','EnsureWireSession();',
+            'sessionAuthority.RestoreHost();','OnCultistSessionJoinedInFoyer();',
+            'sessionAuthority.RestoreHostFloors(checkpoint.floor.generation);','ResetHeartStorageSession();')
+        ResetLocalSessionState = @('RetireSessionRecovery();','ClearPeerState();','ClearManualPeer();',
+            'wireSessionId=Guid.Empty;','sessionAuthority.LeaveSessionFlags();','ResetHeartStorageSession();',
+            'sessionAuthority.ClearFloors();','sessionAuthority.ReleaseSlot();')
+    }
     $members = @{
         'EtgMultiplayerModSessionFloorBridge.cs' = @('ResetLocalSessionState')
         'EtgMultiplayerReconnect.cs' = @('InitializeRecovery','RecoverySaveSlotLoadedPostfix','RecoverySlotPath',
@@ -31,6 +43,7 @@ try {
             'RetireClientInventoryPreparation','ClientInventoryPreparationOwnerMatches','PrepareRecoveryForFloorLoad')
         'EtgMultiplayerRestart.cs' = @('RetireSessionRecovery')
         'EtgMultiplayerHostContinuation.cs' = @('InstallHostCheckpointHooks','InitializeHostCheckpoint',
+            'HostCheckpointSlotPath','NextHostContinuationEpoch','PersistHostContinuationEpoch',
             'BeginHostContinuation','EndHostCheckpoint','HandleHostRestoreChunk','ResetClientHostContinuation',
             'CheckpointGenerationFlagPrefix','CheckpointGenerationStatPrefix')
         'EtgMultiplayerCheckpointTransfer.cs' = @('ReleaseClientCheckpoint')
@@ -67,6 +80,15 @@ try {
                 $_.Parent.Identifier.ValueText -eq 'EtgMultiplayerPlugin'
             })
             if ($nodes.Count -ne 1) { throw "Expected one member: $fileName $memberName" }
+            if ($order.ContainsKey($memberName)) {
+                $body = ($nodes[0].Body.DescendantTokens() | ForEach-Object Text) -join ''
+                $at = 0
+                foreach ($step in $order[$memberName]) {
+                    $at = $body.IndexOf($step, $at, [StringComparison]::Ordinal)
+                    if ($at -lt 0) { throw "$memberName missing or out of order: $step" }
+                    $at += $step.Length
+                }
+            }
             $declarations.Add($nodes[0].ToFullString())
             $locations.Add([ordered]@{file=$fileName;member=$memberName;
                 line=$tree.GetLineSpan($nodes[0].Span).StartLinePosition.Line + 1})
@@ -75,7 +97,7 @@ try {
     $generated = 'using System; using System.Collections.Generic; using System.IO; using System.Net; using System.Text; '
     $generated += 'using System.Security.Cryptography; using System.Reflection; using UnityEngine; using BepInEx; using HarmonyLib; '
     $generated += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + "`n"
-    $generated += ($declarations -join "`n") + "`n} }"
+    $generated += $authority.Members + "`n" + ($declarations -join "`n") + "`n} }`n" + $authority.Core
     $sourceOutput = Join-Path $Out 'RecoverySaveSlotProduct.cs'
     [IO.File]::WriteAllText($sourceOutput, $generated, [Text.UTF8Encoding]::new($false))
     $result.members = $locations
@@ -83,7 +105,28 @@ try {
     foreach ($library in @('0Harmony.dll','Mono.Cecil.dll','MonoMod.RuntimeDetour.dll','MonoMod.Utils.dll')) {
         Copy-Item -LiteralPath (Join-Path $coreDirectory $library) -Destination (Join-Path $Out $library)
     }
-    $fixture = Join-Path $PSScriptRoot 'RecoverySaveSlotTests.cs'
+    # Adapt only the generated fixture copy. Keep slot/floor defaults and all cases,
+    # but stage them on the same authority that the projected product reads.
+    $fixtureSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'RecoverySaveSlotTests.cs'))
+    $setup = [ordered]@{
+        'private bool recoveryRuntimeEnabled = true, IsClient, listenFailed, hosting, sessionStarted;' = 'private bool recoveryRuntimeEnabled = true, IsClient, listenFailed;'
+        'private uint clientHostResumeCompletedEpoch, sessionEpoch;' = 'private uint clientHostResumeCompletedEpoch;'
+        'private int hostSeed, hostFloorCounter, myFloor = 1;' = 'private int hostSeed;'
+        'private byte mySlot = 1;' = ''
+        'EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();' = 'EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin(); plugin.SeedSessionAuthority(slot:1, floor:1);'
+        'plugin.sessionEpoch = 100;' = 'plugin.SeedSessionAuthority(epoch:100);'
+        'plugin.myFloor = 2;' = 'plugin.SeedSessionAuthority(floor:2);'
+        'plugin.IsClient = plugin.sessionStarted = true;' = 'plugin.IsClient = true; plugin.SeedSessionAuthority(started:true);'
+        'plugin.IsClient = plugin.sessionStarted = false;' = 'plugin.IsClient = false; plugin.SeedSessionAuthority(started:false);'
+        'plugin.sessionEpoch = remote.epoch;' = 'plugin.SeedSessionAuthority(epoch:remote.epoch);'
+        'plugin.sessionEpoch = ratRemote.epoch;' = 'plugin.SeedSessionAuthority(epoch:ratRemote.epoch);'
+    }
+    foreach ($old in $setup.Keys) {
+        if (!$fixtureSource.Contains($old)) { throw "Missing save-slot fixture setup: $old" }
+        $fixtureSource = $fixtureSource.Replace($old, $setup[$old])
+    }
+    $fixture = Join-Path $Out 'RecoverySaveSlotTests.cs'
+    [IO.File]::WriteAllText($fixture, $fixtureSource, [Text.UTF8Encoding]::new($false))
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $executable = Join-Path $Out 'RecoverySaveSlotTests.exe'
     $arguments = @('/nologo','/utf8output','/codepage:65001','/langversion:5','/optimize-',

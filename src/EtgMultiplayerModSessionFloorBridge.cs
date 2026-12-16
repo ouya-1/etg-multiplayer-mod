@@ -328,7 +328,7 @@ namespace EtgMultiplayer
             if (baseSeed <= 0) baseSeed &= 0x7FFFFFFF;
 
             hostSeed = baseSeed;
-            sessionEpoch = NextSessionEpoch(sessionEpoch, unchecked((uint)Environment.TickCount));
+            sessionAuthority.InstallEpoch(NextSessionEpoch(sessionEpoch, unchecked((uint)Environment.TickCount)));
             // R2: a new run is a new branch.  The wire session is ensured (a
             // host that opened its lobby before the run keeps the session it is
             // already advertising, so live peers are not invalidated mid-flight;
@@ -356,17 +356,17 @@ namespace EtgMultiplayer
             if (FoyerLobbyRules.Count(lobbyLoadMembers) < 2) lobbyLoadMembers = 0;
             lobbyLoadDeadline = Time.unscaledTime + 120f;
             lobbyLoadStartedAt = Time.unscaledTime;
-            hostFloorCounter = 0;
+            sessionAuthority.ResetHostFloorCounter();
             ResetSharedKeysForNewRun();
             ResetBlankBossCapForNewRun();
             EnsureHostDeathHooks();
-            sessionStarted = true;
+            sessionAuthority.PublishSessionStart();
             lobbyStage = 0;
             lobbyAcks = 0;
             lobbyReady = 0;
             lobbySeconds = 0;
             lobbyReadyPending = false;
-            myFloor = 0;
+            sessionAuthority.ResetLocalFloor();
             ResetHeartStorageSession();
             // R3: a new run starts a fresh income branch with all four wallets at
             // zero.  Only a checkpoint continuation carries a ledger forward, and
@@ -555,9 +555,7 @@ namespace EtgMultiplayer
             wireSessionId = Guid.Empty;
             ResetGoopWireSession();
             ResetIdentityAnnouncements();
-            hosting = false;
-            sessionStarted = false;
-            sessionEpoch = 0;
+            sessionAuthority.LeaveSessionFlags();
             runId = Guid.Empty;
             ResetSharedKeysForNewRun();
             ResetBlankBossCapForNewRun();
@@ -567,10 +565,10 @@ namespace EtgMultiplayer
             RefreshHuntProgressRun();
             RefreshEnemyKillProgressRun();
             RefreshBossFlagProgressRun();
-            hostFloorCounter = myFloor = 0;
+            sessionAuthority.ClearFloors();
             pendingStartSeen = false;
             followLoadTimer = startLoadTimer = -1f;
-            mySlot = 0;
+            sessionAuthority.ReleaseSlot();
             sinceLastRx = 999f;
             link = listenFailed ? LinkState.Idle : LinkState.Listening;
             // 规格 B：离开后本端不再属于任何会话 ⇒ 解除"原生保存退出"的停发表决（新会话可以正常收发）。

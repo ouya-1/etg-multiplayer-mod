@@ -53,7 +53,8 @@ function Assert-NoReparseAncestors([string]$Path) {
         $cursor = [IO.Path]::GetDirectoryName($cursor)
     }
 }
-. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+. (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
+$authority = Get-SessionAuthorityProjection $SourceDirectory
 $sourceFiles = @{}
 foreach ($file in Get-EtgmSourceFile $SourceDirectory) {
     if ($sourceFiles.ContainsKey($file.Name)) { throw "Ambiguous source basename: $($file.Name)" }
@@ -315,6 +316,7 @@ private sealed class GameStatsManager {
 }
 "@
 $members['FixtureNativeEndpoints'] = $fixtureEndpoints
+$members['SessionAuthority'] = $authority.Members
 $generated = @'
 using System;
 using System.Collections.Generic;
@@ -325,7 +327,7 @@ using System.Runtime.InteropServices;
 using UnityEngine;
 namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
 '@
-$generated += ($members.Values -join "`n") + "`n}}`n"
+$generated += ($members.Values -join "`n") + "`n}}`n" + $authority.Core + "`n"
 if ($SteamPendingSuite) {
     $capabilities = Read-Type (Source-File 'EtgMultiplayerTransport.cs') 'SteamTransportCapabilities'
     $generated = "using Steamworks;`n" + $generated + 'namespace EtgMultiplayer { internal static class SteamTransportCapabilities {' +
@@ -361,6 +363,13 @@ try {
     # The shared fixture has two declarations for the same flag. Normalize the
     # generated copy only; the field itself and all user-visible checks remain.
     $nativeFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CancelJoinRecoveryNativeStubs.cs'))
+    # Use one production core. Adapt only the isolated legacy fixture declarations and staging calls.
+    $nativeFixture = Replace-Once $nativeFixture 'private bool hosting, sessionStarted, HasManualPeer,' 'private bool HasManualPeer,'
+    $nativeFixture = Replace-Once $nativeFixture 'private byte mySlot, lastSentIdentity' 'private byte lastSentIdentity'
+    $nativeFixture = Replace-Once $nativeFixture 'private uint sessionEpoch, localOriginBinding,' 'private uint localOriginBinding,'
+    $nativeFixture = Replace-Once $nativeFixture 'private int hostFloorCounter, myFloor;' ''
+    $nativeFixture = Replace-Once $nativeFixture 'mySlot = 0;' 'sessionAuthority.ReleaseSlot();'
+    $nativeFixture = Replace-Once $nativeFixture 'sessionStarted = true;' 'sessionAuthority.PublishSessionStart();'
     $nativeFixture = Replace-Once $nativeFixture 'private bool recoverySavedPreventDamage, localDowned, DebugModeEnabled, DebugGodModeSelected;' 'private bool recoverySavedPreventDamage, DebugModeEnabled, DebugGodModeSelected;'
     $nativeFixture = Replace-Once $nativeFixture 'public uint binding = 17;' 'public uint binding = 17, originBinding = 17; public bool checkpointDeflate, playerShotShell, stablePoof; public Guid incarnationId; public int lastDropOperation;'
     $nativeFixture = Replace-Once $nativeFixture 'coopLives = new Dictionary<int, int>(), ' ''
@@ -380,9 +389,32 @@ try {
         $suiteSources += @($observedLobbyPath, (Source-File 'EtgMultiplayerSteamConnectFlow.cs'),
             (Source-File 'EtgMultiplayerSteamParticipantBindings.cs'),
             (Join-Path $PSScriptRoot 'SteamConnectionRoomPolicyStub.cs'),
-            (Join-Path $PSScriptRoot 'SteamPendingEntryNativeStubs.cs'), (Join-Path $PSScriptRoot 'SteamPendingEntryTests.cs'))
+            (Join-Path $PSScriptRoot 'SteamPendingEntryNativeStubs.cs'))
+        $fixtures = @{ SteamPendingEntryTests = @{
+            'plugin.hosting = role == "host"; plugin.sessionStarted = role == "session";' = 'plugin.SeedSessionAuthority(host:role == "host", started:role == "session");'
+        } }
     } else {
-        $suiteSources += @((Join-Path $PSScriptRoot 'CancelJoinRecoveryTests.cs'), (Join-Path $PSScriptRoot 'ReplaceStopSessionTests.cs'))
+        $fixtures = @{
+            CancelJoinRecoveryTests = @{
+                'hosting = true; Foyer.DoMainMenu' = 'SeedSessionAuthority(host:true); Foyer.DoMainMenu'
+                'new EtgMultiplayerPlugin { hosting = true, sessionStarted = inRun };' = 'new EtgMultiplayerPlugin(); host.SeedSessionAuthority(host:true, started:inRun);'
+                'client.hosting = !target; client.sessionStarted = true;' = 'client.SeedSessionAuthority(host:!target, started:true);'
+                'client.sessionStarted = true; client.SeedRecoveryWork();' = 'client.SeedSessionAuthority(started:true); client.SeedRecoveryWork();'
+                'client.mySlot = 1;' = 'client.SeedSessionAuthority(slot:1);'
+            }
+            ReplaceStopSessionTests = @{
+                'plugin.hosting = host; plugin.sessionStarted = started; plugin.sessionEpoch = 37;' = 'plugin.SeedSessionAuthority(host:host, started:started, epoch:37);'
+                'new EtgMultiplayerPlugin { hosting = true, sessionStarted = true };' = 'new EtgMultiplayerPlugin(); oldHost.SeedSessionAuthority(host:true, started:true);'
+            }
+        }
+    }
+    foreach ($name in $fixtures.Keys) {
+        $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$name.cs"))
+        foreach ($pair in $fixtures[$name].GetEnumerator()) { $text = Replace-Once $text $pair.Key $pair.Value }
+        $path = Join-Path $output "$name.cs"
+        $scratch += $path
+        [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
+        $suiteSources += $path
     }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',

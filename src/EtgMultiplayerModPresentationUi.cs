@@ -1428,7 +1428,7 @@ namespace EtgMultiplayer
                 {
                     ClearPeerState();
                     ClearEnemies();
-                    mySlot = 0;
+                    sessionAuthority.ReleaseSlot();
                     LogBoth("Peer table cleared.");
                 }
                 if (GUILayout.Button(MenuText("Loopback Test", "自测回环")) && !listenFailed)

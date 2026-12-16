@@ -247,10 +247,9 @@ namespace EtgMultiplayer
             catch (Exception e) { LogBoth("Foyer restart teardown failed: " + e); }
             RetireFoyerRecovery();
             RetireFoyerLobby();
-            sessionStarted = false;
-            sessionEpoch = 0;
+            sessionAuthority.RetireRunFlags();
             ResetHeartStorageSession();
-            hostFloorCounter = myFloor = 0;
+            sessionAuthority.ClearFloors();
             pendingStartSeen = false;
             followLoadTimer = startLoadTimer = -1f;
             hasPendingRoomSeal = false;

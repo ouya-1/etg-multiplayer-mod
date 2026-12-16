@@ -32,6 +32,15 @@ try {
         $types = @($tree.GetRoot().DescendantNodes() | Where-Object {
             $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $Name
         })
+        # Mod.cs contains two genuine partials; resolve a unique member across both.
+        if ($Name -ceq 'EtgMultiplayerPlugin' -and $types.Count -gt 1) {
+            foreach ($part in $types) {
+                if ($part.Parent.Name.ToString() -cne 'EtgMultiplayer' -or 'partial' -cnotin $part.Modifiers.Text) {
+                    throw "Unexpected plugin declaration in $File"
+                }
+            }
+            return $types
+        }
         if ($types.Count -ne 1) { throw "Expected one ${File}::$Name" }
         return $types[0]
     }
@@ -45,22 +54,59 @@ try {
         return $members[0].ToFullString()
     }
     $specifications = [ordered]@{
-        'EtgMultiplayerMod.cs' = @('Magic', 'MaxPeers', 'MsgIdentity', 'PacketSize', 'manualPeer', 'HasManualPeer',
-            'IsClient', 'SetManualPeer', 'ClearManualPeer', 'BuildPacket', 'WritePacketHeader', 'TransportKind')
+        'EtgMultiplayerMod.cs' = @('Magic', 'MaxPeers', 'MsgIdentity', 'PacketSize', 'BuildPacket', 'WritePacketHeader')
         'EtgMultiplayerSession.cs' = @('MsgRoster', 'PeerTimeout', 'MaxLobbyCharacterIdentity', 'remotePlayers', 'ReleaseDrillRoomsOnDisconnect',
-            'sessionEpoch', 'rosterRevision', 'lastRosterRevision', 'lastRosterEpoch', 'hasRosterRevision',
+            'rosterRevision', 'lastRosterRevision', 'lastRosterEpoch', 'hasRosterRevision',
             'RemoveRemotePlayer', 'ApplyRoster', 'BroadcastRoster')
         'EtgMultiplayerIdentity.cs' = @('ProtocolRevision', 'ReadParticipantId', 'BuildIdentityPacket', 'ParticipantForSlot')
         'EtgMultiplayerReconnect.cs' = @('ReconnectCurrentClient', 'ResetCurrentClientForReconnect', 'RebindSteamClientForReconnect')
         'EtgMultiplayerBlanks.cs' = @('FindPeerBySlot')
+    }
+    # -SourceRevision can still point to a pre-extraction or pre-authority tree.
+    $heartbeat = if ((Read-Product 'EtgMultiplayerMod.cs') -cmatch 'private\s+PeerHandle\s+manualPeer\s*;') {
+        'EtgMultiplayerMod.cs'
+    } else { 'EtgMultiplayerModNetworkHeartbeat.cs' }
+    $specifications[$heartbeat] += @('manualPeer', 'HasManualPeer', 'IsClient', 'SetManualPeer', 'ClearManualPeer', 'TransportKind')
+    if ((Read-Product 'EtgMultiplayerReconnect.cs').Contains('ResetUnstartedClientForRebind(')) {
+        $specifications['EtgMultiplayerReconnect.cs'] += 'ResetUnstartedClientForRebind'
+    }
+    $authority = $null
+    if ((Read-Product 'EtgMultiplayerSession.cs') -cmatch 'private\s+uint\s+sessionEpoch\b') {
+        $specifications['EtgMultiplayerSession.cs'] += 'sessionEpoch'
+    } else {
+        . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
+        $authorityRoot = $sourceRoot
+        if ($SourceRevision) {
+            $authorityRoot = $outputRoot
+            foreach ($file in 'EtgMultiplayerSessionAuthorityCore.cs','EtgMultiplayerSessionAuthorityAccess.cs') {
+                [IO.File]::WriteAllText((Join-Path $outputRoot $file), (Read-Product $file))
+            }
+        }
+        $authority = Get-SessionAuthorityProjection $authorityRoot
+    }
+    if ((Read-Product 'EtgMultiplayerSession.cs').Contains('struct SessionWireBits')) {
+        $specifications['EtgMultiplayerSession.cs'] += 'SessionWireBits'
+    }
+    if ((Read-Product 'EtgMultiplayerIdentity.cs').Contains('struct IdentityWireBits')) {
+        $specifications['EtgMultiplayerIdentity.cs'] += 'IdentityWireBits'
     }
     if ((Read-Product 'EtgMultiplayerSession.cs').Contains('ClearSlotVitalsEquipment(')) {
         $specifications['EtgMultiplayerVitals.cs'] = @('ClearSlotVitalsEquipment')
         $specifications['EtgMultiplayerPersonalLootDedup.cs'] = @('recordedSlotEquipment')
     }
     $generated = [Text.StringBuilder]::new()
-    $null = $generated.AppendLine('using System; using System.Collections.Generic; using System.Net; using UnityEngine;')
+    $null = $generated.AppendLine('using System; using System.Collections.Generic; using System.Net; using System.Runtime.InteropServices; using UnityEngine;')
+    if ($authority) { $null = $generated.AppendLine($authority.Core) }
     $null = $generated.AppendLine('namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
+    if ($authority) { $null = $generated.AppendLine($authority.Members) }
+    # Only native cleanup endpoints; retirement and roster logic remain product.
+    $null = $generated.AppendLine(@'
+    readonly object[] primaryInbox = new object[MaxPeers + 1];
+    readonly Dictionary<int, ulong> goopPeerSentDefFingerprints = new Dictionary<int, ulong>();
+    int coinAttractSnapshotFrame;
+    void CleanupSlotFromAllMineCarts(int slot) {}
+    void ClearPendingEnemyHits() { pendingEnemyHits.Clear(); }
+'@)
     foreach ($file in $specifications.Keys) {
         $declaration = Read-Type $file 'EtgMultiplayerPlugin'
         foreach ($name in $specifications[$file]) {
@@ -80,13 +126,31 @@ try {
     [IO.File]::WriteAllText($generatedPath, $generated.ToString(), [Text.UTF8Encoding]::new($false))
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $executable = Join-Path $outputRoot 'ReconnectIdentityRetirementTests.exe'
-    $sources = @($generatedPath, (Join-Path $PSScriptRoot 'ReconnectIdentityRetirementTests.cs'))
+    $fixturePath = Join-Path $PSScriptRoot 'ReconnectIdentityRetirementTests.cs'
+    if ($authority) {
+        # Keep historical inputs and every assertion intact. Change only staging in a generated copy.
+        $fixture = [IO.File]::ReadAllText($fixturePath)
+        $fixture = $fixture.Replace('private const int hostFloorCounter = 1;', 'private EtgMultiplayerPlugin() { SeedSessionAuthority(hostFloor:1); }')
+        $fixture = $fixture.Replace('private bool hosting, sessionStarted, recoveryRuntimeEnabled', 'private bool recoveryRuntimeEnabled')
+        $fixture = $fixture.Replace('private byte mySlot;', '')
+        $fixture = $fixture.Replace('host.hosting = host.sessionStarted = true;', 'host.SeedSessionAuthority(host:true, started:true);')
+        $fixture = $fixture.Replace('host.sessionEpoch = 7;', 'host.SeedSessionAuthority(epoch:7);')
+        $fixture = $fixture.Replace('client.sessionStarted = true;', 'client.SeedSessionAuthority(started:true);')
+        $fixture = $fixture.Replace('client.sessionEpoch = host.sessionEpoch;', 'client.SeedSessionAuthority(epoch:host.sessionEpoch);')
+        $fixture = $fixture.Replace('client.hosting = false;', 'client.SeedSessionAuthority(host:false);')
+        $fixture = $fixture.Replace('owner.mySlot = 1;', 'owner.SeedSessionAuthority(slot:1);')
+        $fixture = $fixture.Replace('client.mySlot = 2;', 'client.SeedSessionAuthority(slot:2);')
+        $fixture = $fixture.Replace('client.mySlot = 3;', 'client.SeedSessionAuthority(slot:3);')
+        $fixturePath = Join-Path $outputRoot 'ReconnectIdentityFixture.cs'
+        [IO.File]::WriteAllText($fixturePath, $fixture)
+    }
+    $sources = @($generatedPath, $fixturePath)
     foreach ($file in @('EtgMultiplayerIdentityAnnouncements.cs', 'EtgMultiplayerProjectileWire.cs')) {
         $path = Join-Path $outputRoot $file
         [IO.File]::WriteAllText($path, (Read-Product $file), [Text.UTF8Encoding]::new($false))
         $sources += $path
     }
-    $compileLog = @(& $compiler -noconfig -nologo -codepage:65001 -langversion:5 -target:exe -r:System.dll -r:System.Core.dll "-out:$executable" @sources 2>&1)
+    $compileLog = @(& $compiler -noconfig -nologo -utf8output -codepage:65001 -langversion:5 -target:exe -r:System.dll -r:System.Core.dll "-out:$executable" @sources 2>&1)
     $result.compileExit = $LASTEXITCODE
     $compileLog | Set-Content -LiteralPath (Join-Path $outputRoot 'compile.log') -Encoding utf8NoBOM
     if ($result.compileExit -ne 0) { throw "Fixture compile failed: $($compileLog -join [Environment]::NewLine)" }

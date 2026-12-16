@@ -1356,7 +1356,7 @@ namespace EtgMultiplayer
             ResetCameraZoomLeases();
             ClearBossMusicState();
             ClearTreadnaughtPresentation();
-            mySlot = 0;
+            sessionAuthority.ReleaseSlot();
             ClearPendingEnemyHits();
             hasRosterRevision = false;
             sinceLastRx = PeerTimeout;
@@ -1405,7 +1405,7 @@ namespace EtgMultiplayer
             foreach (int slot in new System.Collections.Generic.List<int>(remotePlayers.Keys)) RemoveRemotePlayer(slot);
             ClearGhosts();
             ResetMapTeleportPending();
-            mySlot = 0;
+            sessionAuthority.ReleaseSlot();
             hasRosterRevision = false;
             sinceLastRx = PeerTimeout;
             helloTimer = 0f;

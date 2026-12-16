@@ -1145,8 +1145,7 @@ namespace EtgMultiplayer
             else
                 ClearPeersAndEnemiesForEntry();
             PrepareClientRecovery(handle);
-            hosting = false;
-            sessionStarted = false;
+            sessionAuthority.PrepareJoin();
             clientTeamEntryGranted = false;
             SetManualPeer(handle);
             link = LinkState.Connecting;
@@ -1255,8 +1254,7 @@ namespace EtgMultiplayer
             }
             ClearPeersAndEnemiesForEntry();
             ClearManualPeer();
-            sessionStarted = false;
-            hosting = true;
+            sessionAuthority.OpenHostLobby();
             link = LinkState.Listening;
             linkError = "";
             LogBoth("Host session OPENED (" + source + ") on " + TransportName(activeTransportKind)

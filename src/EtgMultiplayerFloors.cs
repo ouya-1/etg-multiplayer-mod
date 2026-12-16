@@ -1054,7 +1054,7 @@ namespace EtgMultiplayer
             teamCloneSlot = 0;
             if (floor.generation == 1)
                 floor.lobbyMembers = FoyerLobbyRules.Count(lobbyLoadMembers) >= 2 ? lobbyLoadMembers : (byte)0;
-            hostFloorCounter = floor.generation;
+            sessionAuthority.PublishHostFloor(floor.generation);
             AdvanceSharedKeysFloor(hostFloorCounter);
             ResetBlankBossCapForNewFloor(hostFloorCounter);
             ResetPitSweepFloorState(true);
@@ -1373,14 +1373,13 @@ namespace EtgMultiplayer
                 ResetCombatSession();
                 ResetFloorDescriptors();
                 ResetSequentialPastQueue(true);
-                sessionEpoch = floor.epoch;
-                sessionStarted = true;
+                sessionAuthority.AcceptClientEpoch(floor.epoch);
                 runId = GameplayRunId();
                 ResetSharedKeysForNewRun();
                 ResetBlankBossCapForNewRun();
                 if (floor.restart) runBranchId = Guid.Empty;
                 if (floor.restart || !floor.resume) ResetIncomeState();
-                myFloor = 0;
+                sessionAuthority.ResetLocalFloor();
                 ResetHeartStorageSession();
                 // Entry checkpoints do not contain the current mutable world. Even the same
                 // destination and seed must pass through native generation and input readiness.
@@ -1434,7 +1433,7 @@ namespace EtgMultiplayer
                     + " via=descriptor gen=" + floor.generation + " beginSeen=" + lobbyGameplayBeginSeen);
             }
             HoldLobbyLoadInput();
-            myFloor = floor.generation;
+            sessionAuthority.PublishClientFloor(floor.generation);
             AdvanceSharedKeysFloor(myFloor);
             ResetBlankBossCapForNewFloor(myFloor);
             clientHotJoinWarpPending = newSession && !floor.restart && !floor.resume

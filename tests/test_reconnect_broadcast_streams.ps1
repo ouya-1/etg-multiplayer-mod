@@ -36,8 +36,14 @@ function Read-Plugin([string]$File) {
     $types = @($tree.GetRoot().DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
     })
-    if ($types.Count -ne 1) { throw "Plugin declaration missing or ambiguous: $File" }
-    return $types[0]
+    if (!$types.Count) { throw "Missing plugin declaration: $File" }
+    # Mod.cs has two partial declarations; Read-Member still rejects duplicate members.
+    foreach ($part in $types) {
+        if ($part.Parent.Name.ToString() -cne 'EtgMultiplayer' -or 'partial' -cnotin $part.Modifiers.Text) {
+            throw "Unexpected plugin declaration in $File"
+        }
+    }
+    return $types
 }
 function Read-Member($Type, [string]$Name) {
     $found = @($Type.Members | Where-Object {
@@ -49,10 +55,12 @@ function Read-Member($Type, [string]$Name) {
     return $found[0]
 }
 $specifications = [ordered]@{
-    'EtgMultiplayerReconnect.cs' = @('ReconnectCurrentClient', 'ResetCurrentClientForReconnect', 'RebindSteamClientForReconnect')
-    'EtgMultiplayerMenu.cs' = @('BeginClientConnection')
-    'EtgMultiplayerMod.cs' = @('IsClient', 'ParseConnectTarget', 'SetManualPeer', 'ClearManualPeer', 'DropDeferredPacketsFrom', 'DeferredDatagram',
-        'ClearDeathDescriptorResends', 'MsgLeaveSession', 'NativeLeaveSendCount', 'PacketSize', 'BuildPacket', 'WritePacketHeader')
+    'EtgMultiplayerReconnect.cs' = @('ReconnectCurrentClient', 'ResetCurrentClientForReconnect', 'ResetUnstartedClientForRebind', 'RebindSteamClientForReconnect')
+    'EtgMultiplayerMenu.cs' = @('BeginClientConnection', 'ClearPeersAndEnemiesForEntry')
+    'EtgMultiplayerModNetworkHeartbeat.cs' = @('IsClient', 'ParseConnectTarget', 'SetManualPeer', 'ClearManualPeer')
+    'EtgMultiplayerModReceivePump.cs' = @('DropDeferredPacketsFrom', 'DeferredDatagram')
+    'EtgMultiplayerModEnemyLifecycle.cs' = @('ClearDeathDescriptorResends')
+    'EtgMultiplayerMod.cs' = @('MsgLeaveSession', 'NativeLeaveSendCount', 'PacketSize', 'BuildPacket', 'WritePacketHeader')
     'EtgMultiplayerSession.cs' = @('DiscardConnectionWork', 'ReleaseDrillRoomsOnDisconnect')
     'EtgMultiplayerBlanks.cs' = @('MsgBlankUsed', 'BlankDatagramSize', 'BlankCapabilityRevisionOffset',
         'BlankCapabilityCountOffset', 'BlankCapabilityIdsOffset', 'BlankFlagSilent', 'BlankFlagBreaksWalls',
@@ -62,7 +70,10 @@ $specifications = [ordered]@{
         'blankPendingRequests', 'PendingBlankReplay', 'pendingBlankReplays', 'blankStreams', 'BlankNamespace',
         'BlankReceiverFor', 'BlankRelayReceiver', 'NormalizedBlankFloor', 'DropBlankFloorNamespaces',
         'BlankRelayGapGrace', 'blankRelayGapSince', 'blankRelayGapSeq', 'TickBlankRelayGap', 'BeginBlankFloorNamespace',
-        'BlankReceiverForPending', 'BlankIsCausalHead', 'AbortBlankTxn', 'BlankPayloadHash', 'BlankRelay', 'blankRelays',
+        'ResetBlankRelayGap', 'TickHostBlankGaps', 'IsCurrentBlankOwner', 'BlankEffectOutcome', 'ExecuteDeferredBlank',
+        'BlankFlagBossManual', 'ReadBlankBossMarker', 'BlankBaselineMarker', 'BlankAudience', 'blankAudience',
+        'blankServiceAt', 'blankServiceOrder', 'blankHostGapsAbandoned', 'lastBlankRequestPacket',
+        'BlankIsCausalHead', 'AbortBlankTxn', 'BlankPayloadHash', 'BlankRelay', 'blankRelays',
         'DescribeBlank', 'HandleBlankUsed', 'FindPeerBySlot', 'DiscardHostBlankQueue', 'HandleBlankRelay',
         'BroadcastBlankRelay', 'BuildBlankDatagram', 'TickBlankRelay', 'TickDeferredBlanks', 'ExecuteClientBlankReplay',
         'ClearBlankTransactions')
@@ -90,7 +101,8 @@ try {
     }
     $connectionEntry = Read-Member (Read-Plugin 'EtgMultiplayerMenu.cs') 'BeginClientConnection'
     if ($connectionEntry.ToString().Contains('LeaveNetworkSession(')) {
-        $specifications['EtgMultiplayerTeamEntry.cs'] = @('LeaveNetworkSession')
+        $specifications['EtgMultiplayerTeamEntry.cs'] = @('LeaveNetworkSession', 'ClearPendingSteamJoin')
+        $specifications['EtgMultiplayerSessionLeave.cs'] = @('NotifyManualPeerOfLeave')
     }
     $declarations = [Collections.Generic.List[string]]::new()
     foreach ($file in $specifications.Keys) {
@@ -99,11 +111,11 @@ try {
         foreach ($name in $specifications[$file]) {
             $node = Read-Member $type $name
             if (-not $seen.Add($node.SpanStart)) { continue }
-            $text = $node.ToFullString()
+            $text = $node.ToString() # omit surrounding partial guard trivia
             if ($NegativeControl -eq 'drop-all' -and $name -eq 'ResetCurrentClientForReconnect') {
                 $needle = 'ProtectForRecovery();'
                 if ([regex]::Matches($text, [regex]::Escape($needle)).Count -ne 1) { throw 'Reconnect mutation point missing or ambiguous.' }
-                $text = $text.Replace($needle, 'blankStreams.DropAll();' + "`n            " + $needle)
+                $text = $text.Replace($needle, 'blankStreams.Clear();' + "`n            " + $needle)
             }
             if ($NegativeControl -eq 'host-generation' -and $name -eq 'DiscardHostBlankQueue') {
                 $needle = 'if (pending.connectionGeneration != connection.connectionGeneration) continue;'
@@ -119,7 +131,46 @@ try {
             $result.members += "${file}::$name"
         }
     }
-    $clear = Read-Member (Read-Plugin 'EtgMultiplayerMod.cs') 'ClearEnemies'
+    . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
+    $authority = Get-SessionAuthorityProjection $source
+    $declarations.Add($authority.Members)
+    # Admission now pins the receiver. Keep the real codec and queue commit path.
+    $blank = Read-Plugin 'EtgMultiplayerBlanks.cs'
+    $declarations.Add((Read-Member $blank 'BlankWireBits').ToString())
+    foreach ($kind in 'int','uint','float') {
+        $writer = @($blank.Members | Where-Object { $_.Identifier.ValueText -ceq 'WriteBlankBits' -and
+            $_.ParameterList.Parameters[2].Type.ToString() -ceq $kind })
+        if ($writer.Count -ne 1) { throw "Missing or ambiguous WriteBlankBits($kind)" }
+        $declarations.Add($writer[0].ToString())
+    }
+    $declarations.Add(@'
+    private long blankExecutions;
+    private object remoteBlankTable;
+    private readonly HashSet<object> observingReflectiveBlanks = new HashSet<object>();
+    private readonly HashSet<int> cartRiders = new HashSet<int>(), cartDrivers = new HashSet<int>();
+    private readonly Dictionary<int,ulong> goopPeerSentDefFingerprints = new Dictionary<int,ulong>();
+    private int coinAttractSnapshotFrame;
+    private void ClearPendingEnemyHits() { pendingEnemyHits.Clear(); }
+    private void CleanupSlotFromAllMineCarts(int slot) {}
+    private void ReleaseLocalCartRole(object player) {}
+    private class GameManager {
+        public static bool HasInstance { get { return false; } }
+        public static GameManager Instance;
+        public object PrimaryPlayer;
+    }
+    private void ResolveBlankBossCapPlayer(PeerHandle source, int id, ref Guid player, ref int encounter) {
+        throw new NotSupportedException("No boss marker in this fixture");
+    }
+    private void RecordHostBlankBossCapUse(PeerHandle source, Guid player, int encounter, bool early) {
+        throw new NotSupportedException("No boss marker in this fixture");
+    }
+    private static BlankEffectOutcome ExecuteBlankEffect(Vector2 center, float radius, float duration, bool silent,
+        bool walls, bool objects, bool authoritative, object capability, byte slot, bool observe) {
+        ExecuteBlankEffect(center, radius, duration, silent, walls, objects, authoritative);
+        return BlankEffectOutcome.Executed;
+    }
+'@)
+    $clear = Read-Member (Read-Plugin 'EtgMultiplayerModEnemyLifecycle.cs') 'ClearEnemies'
     $selected = @($clear.Body.Statements | Where-Object {
         $_.ToString() -in @('ClearBlankTransactions();', 'ClearDeathDescriptorResends();')
     })
@@ -130,15 +181,42 @@ try {
     $generated = Join-Path $output 'ReconnectStreamMembers.cs'
     $exe = Join-Path $output 'ReconnectStreamTests.exe'
     $scratch.Add($generated); $scratch.Add($exe)
-    $product = "using System; using System.Collections.Generic; using System.Net; using System.Net.Sockets; using UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
-        ($declarations -join "`n") + "`n} }"
+    $product = "using System; using System.Collections.Generic; using System.Net; using System.Net.Sockets; using System.Runtime.InteropServices; using UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
+        ($declarations -join "`n") + "`n} }`n" + $authority.Core
     Write-NewText $generated $product
     $parsed = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($product)
     $parseErrors = @($parsed.GetDiagnostics() | Where-Object { $_.Severity.ToString() -eq 'Error' })
     if ($parseErrors.Count) { throw "Generated source parse failed: $parseErrors" }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    $compiled = @($generated, (Join-Path $PSScriptRoot 'ReconnectBroadcastStreamNativeStubs.cs'),
-        (Join-Path $PSScriptRoot 'ReconnectBroadcastStreamTests.cs')) +
+    # Only the scratch copies change: seed one real authority, retain every stream assertion.
+    $native = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ReconnectBroadcastStreamNativeStubs.cs'))
+    $native = $native.Replace('private bool hosting, sessionStarted = true, recoveryRuntimeEnabled', 'private bool recoveryRuntimeEnabled')
+    $native = $native.Replace('private byte mySlot = 1;', '').Replace('private int myFloor = 2, hostFloorCounter = 2;', '')
+    $native = $native.Replace('private uint sessionEpoch = 7, currentEnvelopeBinding', 'private uint currentEnvelopeBinding')
+    $native = $native.Replace('hosting = sessionStarted = false;', 'sessionAuthority.LeaveSessionFlags();').Replace('sessionEpoch = 0;', '')
+    $native = $native.Replace('hostFloorCounter = myFloor = 0;', 'sessionAuthority.ClearFloors();')
+    $native = $native.Replace('private readonly float[] blankServiceAt = new float[4];', '')
+    $native = $native.Replace('class BlankEffectSpec { }', 'class BlankEffectSpec { public bool reflectsEnemyBullets; }')
+    $native = $native.Replace('void ExecuteHostBlank(PendingBlankReplay pending) { hostExecutions++; }',
+        'BlankEffectOutcome ExecuteHostBlank(PendingBlankReplay pending) { hostExecutions++; throw new NotSupportedException("Host effects are not fixture inputs"); }')
+    $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ReconnectBroadcastStreamTests.cs'))
+    $fixture = $fixture.Replace('new EtgMultiplayerPlugin { hosting = host };',
+        'new EtgMultiplayerPlugin(); plugin.SeedSessionAuthority(host:host, started:true, slot:1, floor:2, hostFloor:2, epoch:7);')
+    $fixture = $fixture.Replace('plugin.mySlot = 0;', 'plugin.SeedSessionAuthority(slot:0);')
+    $fixture = $fixture.Replace('mySlot = 1;', 'SeedSessionAuthority(slot:1);').Replace('plugin.myFloor = 3;', 'plugin.SeedSessionAuthority(floor:3);')
+    $result.boundary += ' Client setup seeds the accepted stream cuts (Blank 7, Death 10); each host request uses its own admitted envelope binding. Initial stream admission is not exercised.'
+    # The synthetic relay stream starts at 7, like the seeded Death stream at 10.
+    # Preserve that initial cut across reconnects, never re-seed on retry or floor change.
+    $fixture = $fixture.Replace('plugin.DeathStreamReceiver().SetBase(10);',
+        'plugin.DeathStreamReceiver().SetBase(10); if (!host) plugin.BlankRelayReceiver(0).SetBase(7);')
+    $fixture = $fixture.Replace('otherRequest[5] = (byte)other.assignedSlot;',
+        'otherRequest[5] = (byte)other.assignedSlot; plugin.currentEnvelopeBinding = other.originBinding;')
+    $stubPath = Join-Path $output 'ReconnectStreamNative.cs'
+    $fixturePath = Join-Path $output 'ReconnectStreamFixture.cs'
+    $scratch.Add($stubPath); $scratch.Add($fixturePath)
+    Write-NewText $stubPath $native
+    Write-NewText $fixturePath $fixture
+    $compiled = @($generated, $stubPath, $fixturePath) +
         @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerDeathStreamWire.cs', 'EtgMultiplayerProjectileWire.cs' |
             ForEach-Object { Join-Path $source $_ })
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5',

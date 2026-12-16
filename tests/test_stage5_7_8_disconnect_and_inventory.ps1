@@ -2,7 +2,8 @@
 # Product control-flow C#5 slices with deterministic native callback seams, no game or transport.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-. (Join-Path $root 'tools/test_input_index.ps1')
+. (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
+$authority = Get-SessionAuthorityProjection (Join-Path $root 'src')
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $index = New-TestInputIndex -VirtualSource @(
     @{ Path = 'Signatures.cs'; Text = 'public class PlayerController {} namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private class Peer {} private class ClientRecoveryJournal {} } }' }
@@ -32,6 +33,7 @@ $fixture = @'
 using System;
 using System.IO;
 using System.Collections.Generic;
+using EtgMultiplayer;
 public sealed class Stage578 {
     /* PRODUCT */
     /* NOOPS */
@@ -80,14 +82,14 @@ public sealed class Stage578 {
     enum LinkState { Connecting, Connected }
     static Stage578 Instance;
     readonly Guid hostId = Guid.NewGuid(), participantId = Guid.NewGuid(), wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid();
-    uint sessionEpoch = 3, clientGunSoulRecoverySequence;
-    byte mySlot = 1, lobbyFoyerMask;
-    int myFloor = 8, heroSacrificeSlot, rosterRevision;
+    uint clientGunSoulRecoverySequence;
+    byte lobbyFoyerMask;
+    int heroSacrificeSlot, rosterRevision;
     const float PeerTimeout = 10f;
     float sinceLastRx, helloTimer, recoveryFlagSearchAt;
     object recoveryFlagSearchFoyer, recoveryFlagSearchJournal, clientRecoveryHandshake = new object(), gunSoulReset;
-    bool hosting, localDowned = true, localMidRunGhostWaiting = true, personalPauseActive;
-    bool IsClient = true, sessionStarted = true, recoveryRuntimeEnabled = true, clientRecoveryRequired = true;
+    bool localDowned = true, localMidRunGhostWaiting = true, personalPauseActive;
+    bool IsClient = true, recoveryRuntimeEnabled = true, clientRecoveryRequired = true;
     bool clientRecoveryApplied, clientHostResumeRequired, clientRecoveryInventoryPrepared, clientRecoveryArkFactoryReset;
     bool hasRosterRevision = true, HasManualPeer = true, ghostKept, recoveryProtected, bossLease = true, mechLease = true;
     ClientInventoryPreparation clientInventoryPreparation, clientInventoryPreparationInFlight;
@@ -111,6 +113,7 @@ public sealed class Stage578 {
     int restores, crest, shop, ark;
     Action native;
     Stage578(int floor) {
+        SeedSessionAuthority(started:true, slot:1, floor:8, epoch:3);
         Instance = this;
         GameManager.Instance = new GameManager();
         pendingClientJournal = new ClientRecoveryJournal {
@@ -176,6 +179,7 @@ public sealed class Stage578 {
             Object.ReferenceEquals(credential, p.clientInventoryPreparation) &&
             credential.phase == ClientInventoryPreparationPhase.Retired &&
             p.sessionStarted && Object.ReferenceEquals(journal, p.pendingClientJournal));
+        Check("detach releases only the local seat", p.mySlot == 0 && p.myFloor == 8 && p.sessionEpoch == 3);
         var target = new PeerHandle { id = 2 };
         p.steamSocketsTransport.actual = 8;
         Check("rebind rejects changed transport host", !p.RebindSteamClientForReconnect(target, 7) && p.manualPeer.id == 1);
@@ -185,6 +189,14 @@ public sealed class Stage578 {
             p.events.IndexOf("flush") < p.events.IndexOf("bind") && p.events.Contains("old:1") &&
             p.recoveryProtected && p.ghostKept && p.clientInventoryPreparation == null &&
             Object.ReferenceEquals(journal, p.pendingClientJournal));
+        p = new Stage578(7);
+        Check("running rebind releases seat, not run", p.RebindSteamClientForReconnect(target, 7) &&
+            p.mySlot == 0 && p.sessionStarted && p.myFloor == 8 && p.sessionEpoch == 3 && !p.hosting);
+        p = new Stage578(7);
+        p.SeedSessionAuthority(started:false);
+        Check("unstarted rebind keeps floor and epoch without recovery protection",
+            p.RebindSteamClientForReconnect(target, 7) && p.mySlot == 0 && !p.sessionStarted &&
+            p.myFloor == 8 && p.sessionEpoch == 3 && !p.recoveryProtected);
         p = new Stage578(7);
         bool nested = true;
         p.native = delegate { nested = p.PrepareRecoveryForFloorLoad(); };
@@ -236,5 +248,8 @@ public sealed class Stage578 {
 '@
 $noops = 'ResetRatMazeRecoveryBaseline BeginGunSoulWorldRecovery ClearBossRevival ClearChestRevival ClearCookieRevival ReleaseDrillRoomsOnDisconnect ClearBossAssemblies ClearHeroSacrifice ClearPastScene CancelLocalClone ClearPingSnapshot ClearPlayerShotState ClearCoopPastDuel ClearSuperhotClock ClearNetworkChallengeRooms ClearRoomChallengePlaceables ClearGhostCorpses ClearAuthoredAudioPlayback EndPersonalBook HandoffPersonalPause ClearGhosts ClearRemotePlayers ResetMapTeleportPending EndClientBossIntro ClearBossDeathView ResetCameraZoomLeases ClearBossMusicState ClearTreadnaughtPresentation ClearPendingEnemyHits ResetLobbyReadiness' -split ' '
 $noopCode = ($noops | ForEach-Object {"void $_() {}"}) -join [char]10
-Add-Type -TypeDefinition ($fixture.Replace('/* PRODUCT */', $projection.Code).Replace('/* NOOPS */', $noopCode)) -CompilerOptions '/langversion:5','/nowarn:0169,0414,0649'
+$projected = $projection.Code + [Environment]::NewLine + $authority.Members
+$code = $fixture.Replace('/* PRODUCT */', $projected).Replace('/* NOOPS */', $noopCode) +
+    [Environment]::NewLine + $authority.Core
+Add-Type -TypeDefinition $code -CompilerOptions ($projection.CompilerOptions + '/nowarn:0169,0414,0649')
 [Stage578]::Run()
