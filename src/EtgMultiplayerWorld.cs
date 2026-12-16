@@ -943,69 +943,9 @@ namespace EtgMultiplayer
         {
             int innerOffset = envelope.InnerOffset;
             byte innerType = packet[innerOffset + 4];
-            bool posePayload = innerType == MsgPlayerState;
-            // The epoch must always match.  A pose may arrive before the run
-            // starts (lobby/foyer), but any other world traffic still requires a
-            // live session - that is what keeps pre-Ready requests out.
-            // 闸门是"会话开没开"，不是"是不是姿态"：`MsgPlayerShots` 这类游戏内容打包也要求
-            // `sessionStarted`（实测 `20260918-140117-819`：开火时主机侧会话还没开，包裹成裸包
-            // 发出去、对端整包丢弃，子弹一朵都没落地）。姿态仍然照旧放行——大厅/前厅要靠它。
-            bool runPayload = posePayload || WireProtocol.IsRunScopedType(innerType);
-            if (envelope.SessionEpoch != sessionEpoch || (!runPayload && !sessionStarted))
-            {
-                TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.Epoch);
-                envelopeSessionRejects++;
-                // R6-P12: never-reset tallies for the diagnosis.  The product's own
-                // gate counters are cleared with the session, so a transfer refused
-                // during an earlier epoch left no trace at all - measured: 512 chunk
-                // datagrams read from the socket, 128 reaching the dispatcher, and
-                // every printed gate at zero.
-                if (innerType == MsgGoopChunk) envChunkEpochRejectsEver++;
-                else if (innerType == MsgGoopBaselineBegin) envBeginEpochRejectsEver++;
-                else if (innerType == MsgGoopBaselineEnd) envEndEpochRejectsEver++;
-                // E7 诊断（2026-09-19，只读）：死亡描述符是否就在这道门里被丢？按内层类型分类累计。
-                else if (innerType == MsgEnemyDeath) envDeathEpochRejectsEver++;
-                else if (innerType == MsgEnemyRemove) envRemoveEpochRejectsEver++;
-                // A live op that arrives while this end is not yet in the session is gone for good
-                // once the host's journal trims past it, so the family is counted separately.  Kept
-                // out of the chain above on purpose: an `if` in the middle of it would steal the
-                // remaining `else if` arms.
-                if (innerType == MsgGoopOps) envSessionGoopOpRejects++;
-                if (innerType == MsgPlayerViewport) ViewportGateRejected("world-envelope session/epoch", "epoch=" + envelope.SessionEpoch);
-                return;
-            }
-            // R2: the wire session is part of the identity.  A datagram minted by
-            // an earlier host process (or by a build that never learned this
-            // session) is refused before any handler sees it.
-            if (!envelope.WireSessionId.Equals(wireSessionId))
-            {
-                TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.Wire);
-                wireSessionRejects++;
-                if (innerType == MsgGoopChunk) envChunkWireRejectsEver++;
-                if (innerType == MsgGoopBaselineBegin) envBeginWireRejectsEver++;
-                if (innerType == MsgGoopBaselineEnd) envEndWireRejectsEver++;
-                if (innerType == MsgPlayerViewport) ViewportGateRejected("world-envelope wire-session", "wire=" + WireSessionKey.ShortId(envelope.WireSessionId));
-                return;
-            }
-            bool runScoped = envelope.Scope == WireProtocol.ScopeRun;
-            int floor = envelope.Floor;
-            // MsgEnemyHit (0x20) is run-scoped but carries the target's floor.
-            // A first delivery after ID reuse is not in the host's dedup history yet.
-            if ((!runScoped || innerType == 0x20) && floor != (IsClient ? myFloor : hostFloorCounter))
-            {
-                TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.Floor);
-                envelopeFloorRejects++;
-                if (innerType == MsgGoopChunk) envFloorRejectsChunk++;
-                if (innerType == MsgGoopChunk) envChunkFloorRejectsEver++;
-                if (innerType == MsgGoopBaselineBegin) envBeginFloorRejectsEver++;
-                if (innerType == MsgGoopBaselineEnd) envEndFloorRejectsEver++;
-                // Same reason as the session gate's: the family decides whether the loss is
-                // recoverable from the journal or has to be settled by a snapshot.
-                if (innerType == MsgGoopOps) envFloorGoopOpRejects++;
-                if (innerType == MsgPlayerViewport)
-                    ViewportGateRejected("world-envelope floor", "floor=" + floor + " local=" + (IsClient ? myFloor : hostFloorCounter));
-                return;
-            }
+            bool posePayload;
+            if (!AdmitWorldEnvelope(envelope, innerType, out posePayload)) return;
+
             currentEnvelopeBinding = envelope.OriginBindingId;
             if (posePayload)
             {
@@ -1038,25 +978,99 @@ namespace EtgMultiplayer
                     DispatchStateCoalescedBatch(packet, source, IsClient, batchCount);
                 return;
             }
+            DeliverWorldInner(packet, source, innerOffset, envelope.InnerLength, innerType, ownedInner);
+        }
+
+        private bool AdmitWorldEnvelope(WireEnvelope envelope, byte innerType, out bool posePayload)
+        {
+            posePayload = innerType == MsgPlayerState;
+            // The epoch must always match.  A pose may arrive before the run
+            // starts (lobby/foyer), but any other world traffic still requires a
+            // live session - that is what keeps pre-Ready requests out.
+            // 闸门是"会话开没开"，不是"是不是姿态"：`MsgPlayerShots` 这类游戏内容打包也要求
+            // `sessionStarted`（实测 `20260918-140117-819`：开火时主机侧会话还没开，包裹成裸包
+            // 发出去、对端整包丢弃，子弹一朵都没落地）。姿态仍然照旧放行——大厅/前厅要靠它。
+            bool runPayload = posePayload || WireProtocol.IsRunScopedType(innerType);
+            if (envelope.SessionEpoch != sessionEpoch || (!runPayload && !sessionStarted))
+            {
+                TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.Epoch);
+                envelopeSessionRejects++;
+                // R6-P12: never-reset tallies for the diagnosis.  The product's own
+                // gate counters are cleared with the session, so a transfer refused
+                // during an earlier epoch left no trace at all - measured: 512 chunk
+                // datagrams read from the socket, 128 reaching the dispatcher, and
+                // every printed gate at zero.
+                if (innerType == MsgGoopChunk) envChunkEpochRejectsEver++;
+                else if (innerType == MsgGoopBaselineBegin) envBeginEpochRejectsEver++;
+                else if (innerType == MsgGoopBaselineEnd) envEndEpochRejectsEver++;
+                // E7 诊断（2026-09-19，只读）：死亡描述符是否就在这道门里被丢？按内层类型分类累计。
+                else if (innerType == MsgEnemyDeath) envDeathEpochRejectsEver++;
+                else if (innerType == MsgEnemyRemove) envRemoveEpochRejectsEver++;
+                // A live op that arrives while this end is not yet in the session is gone for good
+                // once the host's journal trims past it, so the family is counted separately.  Kept
+                // out of the chain above on purpose: an `if` in the middle of it would steal the
+                // remaining `else if` arms.
+                if (innerType == MsgGoopOps) envSessionGoopOpRejects++;
+                if (innerType == MsgPlayerViewport) ViewportGateRejected("world-envelope session/epoch", "epoch=" + envelope.SessionEpoch);
+                return false;
+            }
+            // R2: the wire session is part of the identity.  A datagram minted by
+            // an earlier host process (or by a build that never learned this
+            // session) is refused before any handler sees it.
+            if (!envelope.WireSessionId.Equals(wireSessionId))
+            {
+                TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.Wire);
+                wireSessionRejects++;
+                if (innerType == MsgGoopChunk) envChunkWireRejectsEver++;
+                if (innerType == MsgGoopBaselineBegin) envBeginWireRejectsEver++;
+                if (innerType == MsgGoopBaselineEnd) envEndWireRejectsEver++;
+                if (innerType == MsgPlayerViewport) ViewportGateRejected("world-envelope wire-session", "wire=" + WireSessionKey.ShortId(envelope.WireSessionId));
+                return false;
+            }
+            bool runScoped = envelope.Scope == WireProtocol.ScopeRun;
+            int floor = envelope.Floor;
+            // MsgEnemyHit (0x20) is run-scoped but carries the target's floor.
+            // A first delivery after ID reuse is not in the host's dedup history yet.
+            if ((!runScoped || innerType == 0x20) && floor != (IsClient ? myFloor : hostFloorCounter))
+            {
+                TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.Floor);
+                envelopeFloorRejects++;
+                if (innerType == MsgGoopChunk) envFloorRejectsChunk++;
+                if (innerType == MsgGoopChunk) envChunkFloorRejectsEver++;
+                if (innerType == MsgGoopBaselineBegin) envBeginFloorRejectsEver++;
+                if (innerType == MsgGoopBaselineEnd) envEndFloorRejectsEver++;
+                // Same reason as the session gate's: the family decides whether the loss is
+                // recoverable from the journal or has to be settled by a snapshot.
+                if (innerType == MsgGoopOps) envFloorGoopOpRejects++;
+                if (innerType == MsgPlayerViewport)
+                    ViewportGateRejected("world-envelope floor", "floor=" + floor + " local=" + (IsClient ? myFloor : hostFloorCounter));
+                return false;
+            }
+            return true;
+        }
+
+        private void DeliverWorldInner(byte[] packet, PeerHandle source, int innerOffset, int innerLength,
+            byte innerType, byte[] ownedInner)
+        {
             byte[] inner = ownedInner;
             if (inner == null)
             {
-                if (ShotRecordLayout.IsPackedAt(packet, innerOffset, envelope.InnerLength, innerType))
+                if (ShotRecordLayout.IsPackedAt(packet, innerOffset, innerLength, innerType))
                 {
                     int expandedLength = ShotRecordLayout.ExpandedLengthAt(packet, innerOffset, innerType);
                     inner = BorrowEnvelopeInnerBuffer(expandedLength);
-                    ShotRecordLayout.ExpandIntoAt(packet, innerOffset, envelope.InnerLength, innerType, inner);
+                    ShotRecordLayout.ExpandIntoAt(packet, innerOffset, innerLength, innerType, inner);
                 }
                 else if (CanBorrowEnvelopeInner(innerType))
                 {
-                    inner = BorrowEnvelopeInnerBuffer(envelope.InnerLength);
+                    inner = BorrowEnvelopeInnerBuffer(innerLength);
                     Buffer.BlockCopy(packet, innerOffset, inner, 0, inner.Length);
                 }
                 else if (innerType == MsgBossFlagProgress || innerType == MsgBossFlagProgressAck)
                 {
                     PoseBufferSlot slot = innerType == MsgBossFlagProgressAck ? bossAckReceive
-                        : envelope.InnerLength == CharacterRelaySize ? bossCharacterReceive : bossProgressReceive;
-                    inner = slot.Rent(envelope.InnerLength);
+                        : innerLength == CharacterRelaySize ? bossCharacterReceive : bossProgressReceive;
+                    inner = slot.Rent(innerLength);
                     try
                     {
                         Buffer.BlockCopy(packet, innerOffset, inner, 0, inner.Length);
@@ -1066,7 +1080,7 @@ namespace EtgMultiplayer
                     finally { slot.Return(inner); }
                     return;
                 }
-                else inner = CopyPacket(packet, innerOffset, envelope.InnerLength);
+                else inner = CopyPacket(packet, innerOffset, innerLength);
             }
             if (IsClient) DispatchClientWorldPacket(inner, source);
             else HandleClientWorldPacket(inner, source);
