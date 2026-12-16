@@ -4,11 +4,13 @@
 
 ## 最新下载
 
-[v0.409.0 正式发布 · 2026-12-16](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.409.0)。兼容代升级至 **`409`**（**不与 `v0.403.0` 及更早版本互通，请全队统一升级**；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.403.0` 相同）。
+[v0.409.1 正式发布 · 2026-12-16](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.409.1)。兼容代保持 **`409`**（与 `v0.409.0` 协议互认，仍建议全队统一升级至 `v0.409.1`；不与 `v0.403.0` 及更早版本互通；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.409.0` 相同）。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.409.0/EtG-Multiplayer-v0.409.0-full-20261216.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.409.0/EtG-Multiplayer-v0.409.0.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
-- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.409.0/ouya_1-EtgMultiplayerMod-0.409.0.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.409.1/EtG-Multiplayer-v0.409.1-full-20261216.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.409.1/EtG-Multiplayer-v0.409.1.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
+- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.409.1/ouya_1-EtgMultiplayerMod-0.409.1.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
+
+[本版大白话说明](docs/current/RELEASE-v0.409.1.md)逐条汇总自 `v0.409.0` 以来的全部 **30 项改动**：联机大厅界面重设计与勾选框修复（`#2477`）、Boss 战空响弹配额豁免「远古空响弹」（`#2476`）、`#2419–#2473` 全阶段渐进重构与稳定性加固、以及新增重构实机验证套件 12/12 双开验收（`#2474`）与 `#2410/#2411` 尾项门禁加固（`#2475`）。
 
 [本版大白话说明](docs/current/RELEASE-v0.409.0.md)汇总自 `v0.403.0` 以来的全部 **全新联机难度与地牢规则系统（17 场全量 Boss 逐个强化、精英怪、地狱全 Boss 强制黑化、团队共享钥匙池、困难/地狱 Boss 战单人空响弹上限、大厅直选挑战模式与 17 项对抗打磨）+ 22 项战斗/武器/同伴/拾取物/机关/Boss 演出/续局同步缺陷逐条修复**（含影分身、蜜蜂罐、太空朋友/猫头鹰环绕同伴、同武器协同齐射、切枪瞬间防吞首枪、雷电/反向激光去重、客机流血精确同步、鲨鱼/老虎命中特效、大型可破坏物击飞速度、卖货坑残留清理、垃圾侠毒伤归属、铁钥匙并入共享钥匙池、水滩单格电化、分房陷阱复位、门回锁重建、宝箱引信剩余时间校准、大巫妖/无限巫妖登场宽限、阿古尼姆非过去守卫、运输骡阴影同步、枪手接力席位与涡轮模式迁移、第三方未映射掉落安全处理与传送/Boss 协议加固；**已完成全量编译、Harmony 静态契约 422 组 / 17,889 成员引用 0 错 0 警告、协议同步 9/9、版本角标 42/42、共享钥匙池 465 断言、全部 13 项同步专项离线单测及双端无头实机自动化测试实验室 189/189 普通敌人 + 37/37 可游玩 Boss + 194/194 被动 + 27/27 主动 + 10/10 历史协同 + 商店/神龛/木箱 Mimic/同伴/拾取物全链路实机联机扫测**），累计内容延续 `v0.403.0` / `v0.402.0` / `v0.401.0` / `v0.398.0` / `v0.397.0` / `v0.396.1` / `v0.396.0` / `v0.395.0` / `v0.394.x` / `v0.393.0` / `v0.392.x` / `v0.391.x` / `v0.390.x`：
 

@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-16 v0.409.1 正式发行
+
+- 覆盖自 `v0.409.0` 以来合入的全部 **53 个提交（30 项大白话改动）**：`#2419–#2473` 全阶段渐进重构（玩家倒地/复活/恢复、大地图传送与隐藏层入口、协议校验与收发心跳、共享环境事务、退出/回大厅/切房清理矩阵与核心模块拆分）、`#2474` 重构实机验证套件 12/12 双端实机验收、`#2475` `#2410/#2411` 尾项预检门禁加固与台账同步、`#2476` Boss 战空响弹配额豁免「远古空响弹」（`#499`）、`#2477` 联机大厅双栏重设计与勾选框修复。产品 `0.409.1` / `compat=409` / `wire=255`（与 `v0.409.0` 兼容代一致）；tag `v0.409.1` 固定 `662106c0ba68ffcdcba463f6f7c0f1288f5cec67`，[大白话发布说明](RELEASE-v0.409.1.md)。
+- 沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `7,889,920` B，SHA256 `E32AAC93F0619ACB158A7B2ADB279BCD1AB5664C34B344272BBD5136AF23E63F`）；`check_harmony_contracts`（422 组补丁 / 17,887 成员引用 0 错 0 警告）、`test_protocol_revision_sync`（9/9）、`test_version_badge`（42/42）、`BlankBossCapTests`（297/297）、Stage 5/6 离线回归均通过；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=77` 上传 asset 203（`EtG-Multiplayer-v0.409.1.zip`，`3,418,109` B，SHA256 `B01DC1B291CE7894F070FA3BD6D39381E3F123959601EDEB5C430B4CDF964947`）、asset 204（`EtG-Multiplayer-v0.409.1-full-20261216.zip`，`4,013,883` B，SHA256 `91A1180BA91EDCE8964AAB74E20D9332F3F92EA214317D408C7B5C41106313D7`）与 asset 205（`ouya_1-EtgMultiplayerMod-0.409.1.zip`，`3,544,691` B，SHA256 `C9FE3B7362B24FB43F1CCD5B2FB9349A26D514A22F6B7F8227FBE7E696A2B082`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=484623314`，脱敏提交 `5f2dee92`，三包资产 `889941735` / `889941865` / `889941953`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.409.1`（`is_active=true`）。
+
 ## 2026-12-16 v0.409.0 正式发行
 
 - 覆盖自 `v0.403.0` 以来合入的全部 **联机大厅难度与地牢规则大版本**（PR `#2392` / `#2405`，Gitea `#2367` / `#2173`）与 **22 项战斗/武器/同伴/拾取物/机关/Boss 演出/续局同步缺陷修复**（`#2393`～`#2404`、`#2413`～`#2418`、影分身 `#820`、蜜蜂罐 `#432`、环绕同伴 Space Friend/Owl、同 ID 协同齐射、切枪首枪锁存、卖货坑托管碎片清理、阿古尼姆非过去守卫、铁钥匙 `#147` 并入共享钥匙池、多阶段巫妖解停宽限、`BulletML_Mule_For_Dave` 阴影镜像），并完成双端无头实机自动化测试实验室全量扫测（关闭 `#2409`/`#2410`/`#2411`）。产品 `0.409.0` / `compat=409` / `wire=255`（**不与 `v0.403.0` 及更早版本互通**）；tag `v0.409.0` 固定 `8dfff15377236cfdb4073f346c3495eaebf441b5`，[大白话发布说明](RELEASE-v0.409.0.md)。

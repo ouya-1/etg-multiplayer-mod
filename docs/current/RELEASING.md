@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-16 v0.409.1正式发行
+
+- 覆盖自 `v0.409.0` 以来合入的全部 30 项改动：`#2419–#2473` 渐进重构、`#2474` 重构实机验证套件 12/12 双端验收、`#2475` `#2410/#2411` 尾项门禁加固与台账同步、`#2476` 远古空响弹（`#499`）豁免 Boss 空响配额、`#2477` 联机大厅双栏重设计与勾选框修复。兼容代保持 **409 / wire255**，tag `v0.409.1` 固定 `662106c0ba68ffcdcba463f6f7c0f1288f5cec67`。[发布说明（大白话版）](RELEASE-v0.409.1.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`；`EtgMultiplayerMod.dll` = `7,889,920` B，SHA256 `E32AAC93F0619ACB158A7B2ADB279BCD1AB5664C34B344272BBD5136AF23E63F`；Harmony 静态校验 422 组补丁 / 17,887 成员引用 0 错 0 警告；`Build` 470 项、本地 `Verify` 462 项、下载回读 `Verify` 462 项均通过。
+- Gitea Release `id=77`（asset `203`/`204`/`205`）、GitHub Release `id=484623314`（asset `889941735`/`889941865`/`889941953`，脱敏提交 `5f2dee92`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.409.1`（`is_active=true`）三平台同步完成。
+
 ## 2026-12-16 v0.409.0正式发行
 
 - 覆盖自 `v0.403.0` 以来合入的全部 **联机大厅难度与地牢规则大版本**（PR `#2392` / `#2405`，含难度预设、人数缩放、精英怪、17 场全量 Boss 逐个强化、地狱强制黑化、团队共享钥匙池、困难/地狱 Boss 战单人空响弹上限、`#2173` 大厅挑战模式直选与 17 项对抗审查修复）及 **22 项战斗/武器/同伴/拾取物/机关/Boss 演出/续局同步缺陷修复**（`#2393`～`#2404`、`#2413`～`#2418`、影分身/蜜蜂罐/太空朋友猫头鹰/协同齐射/切枪首枪/卖货坑残留/阿古尼姆非过去守卫/铁钥匙共享/多阶段巫妖解停宽限/运输骡阴影），并完成双端无头实机自动化扫测验收（关闭 `#2409`/`#2410`/`#2411`）。兼容代升级至 **409 / wire255**（不再与 `v0.403.0` 及更早版本互通），tag `v0.409.0` 固定 `8dfff15377236cfdb4073f346c3495eaebf441b5`。[发布说明（大白话版）](RELEASE-v0.409.0.md)。
