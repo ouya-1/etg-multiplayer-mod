@@ -22,13 +22,30 @@ function Member($source, $signature) {
     $matchesFound[0].Value
 }
 $world = ReadSource World
-function Route($first, $stop) {
-    $i = $world.IndexOf($first, [StringComparison]::Ordinal)
-    if ($i -lt 0) { throw "Missing: $first" }
-    $j = $world.IndexOf($stop, $i + $first.Length, [StringComparison]::Ordinal)
-    if ($j -lt 0) { throw "Missing: $stop" }
-    $world.Substring($i, $j-$i)
+# Project only complete top-level statements inside these two methods. Keep the
+# real sender, recovery, readiness and dispatch gates in their production order.
+$tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($world)
+function Route($signature) {
+    $method = @($tree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+        $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and
+        ($_.Identifier.ValueText + $_.ParameterList.ToString()) -ceq $signature
+    })
+    if ($method.Count -ne 1) { throw "Missing or ambiguous: $signature" }
+    $method[0]
 }
+$dispatch = Route 'HandleClientWorldPacket(byte[] packet, PeerHandle source)'
+$effects = Route 'TryUpAudioAndEffects(byte[] packet, PeerHandle source, Peer connection)'
+$throughEffects = @($dispatch.Body.Statements | Where-Object {
+    $_.Condition -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+    $_.Condition.Expression.ToString() -ceq 'TryUpAudioAndEffects'
+})
+if ($throughEffects.Count -ne 1) { throw 'Missing or duplicate effects dispatch' }
+$vfx = @($effects.Body.Statements | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+    $_.Condition.ToString() -cin 'packet[4] == PlayerBurnBurstWire.Message','packet[4] == PlayerItemPoofWire.Message'
+})
+if ($vfx.Count -ne 2) { throw 'Missing or duplicate VFX route' }
 $members = @(
     Member (ReadSource Blanks) 'private Peer FindPeerBySlot('
     Member (ReadSource PlayerShotLease) 'private Peer PlayerShotPeer('
@@ -42,13 +59,14 @@ $members = @(
     Member $world 'private void SendWorldPacket('
     Member $world 'private SendResult TrySendWorldPacketToPeer('
     Member $world 'private bool TryGetClientWorldSender('
-    Route 'private void HandleClientWorldPacket(' 'if (packet[4] == CrestOfferingWire.Message'
-    Route 'if (connection.recoveryRequired && packet[4] != MsgEnemyRequest)' '// #220'
-    Route 'if (packet[4] == PlayerBurnBurstWire.Message)' 'if (packet[4] == CompatAttachedVfxWire.Message)'
-    '}'
+    $world.Substring($dispatch.SpanStart, $throughEffects[0].Span.End - $dispatch.SpanStart) + '}'
+    $world.Substring($effects.SpanStart, $effects.Body.OpenBraceToken.Span.End - $effects.SpanStart)
+    $vfx | ForEach-Object { $_.ToString() }
+    'return false; }'
 )
 $inputs = @(
-    foreach ($name in 'Protocol','Transport','ReliableStream','PacketSlice','ProjectileWire','PlayerBurnBurst','PlayerBurnBurstWire',
+    foreach ($name in 'Protocol','Transport','ReliableStream','PacketSlice','DoorLockWire','SharedKeysCore','DifficultyRules',
+        'ProjectileWire','PlayerBurnBurst','PlayerBurnBurstWire',
         'PlayerItemPoof','PlayerItemPoofWire','PlayerDownwellAfterImage','PlayerDownwellAfterImageWire') {
         "$repo/src/EtgMultiplayer$name.cs"
     }
@@ -220,6 +238,8 @@ public partial class EtgMultiplayerPlugin {
     void LogBoth(string s){} void ViewportGateRejected(string a,string b){} void EnsureWireSession(){}
     bool PeerSendable(PeerHandle p){return true;}
     bool TryCoalesceWorldSend(byte[] b,PeerHandle p){return false;} bool TryCoalesceWorldBroadcast(byte[] b){return false;}
+    // Pre-recovery receipts are outside this VFX-only fixture.
+    bool TryUpBeforeRecovery(byte[] packet, PeerHandle source, Peer connection){return false;}
     __MEMBERS__
     static int checks;
     static void Check(bool ok,string label){checks++;if(!ok)throw new Exception(label);}
@@ -498,10 +518,10 @@ public partial class EtgMultiplayerPlugin {
     }
     public static int Main(){
         try{
-            Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==403,"version");
+            Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==409,"version");
             Check(PlayerBurnBurstWireTests.Main()==0&&PlayerItemPoofWireTests.Main()==0&&PlayerDownwellAfterImageWireTests.Main()==0,"legacy");
             new Mod().Events();new Mod().Windows();new Mod().Trails();new Mod().Hot();
-            Console.WriteLine("R14B checks={0} failures=0 wire=255 compat=403 nativeUnityExecution=false network=false",checks);
+            Console.WriteLine("R14B checks={0} failures=0 wire={1} compat={2} nativeUnityExecution=false network=false",checks,ProtocolRevision,WireProtocol.CompatibilityRevision);
             return 0;
         }catch(Exception e){Console.Error.WriteLine("R14B checks={0} failures=1: {1}",checks,e);return 1;}
     }

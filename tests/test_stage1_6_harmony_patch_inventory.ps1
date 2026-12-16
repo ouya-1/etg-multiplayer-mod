@@ -31,6 +31,7 @@ public static class Stage16PatchInventory
     sealed class Site
     {
         public string File, Receiver, Method;
+        public MethodDeclarationSyntax Owner;
         public int[] Slots;
         public bool InLoop, InLambda, Conditional;
     }
@@ -98,7 +99,7 @@ public static class Stage16PatchInventory
             }
             yield return new Site {
                 File = file, Receiver = Receiver(access), Slots = slots.ToArray(),
-                Method = PluginMethod(method) ? method.Identifier.ValueText : null,
+                Owner = method, Method = PluginMethod(method) ? method.Identifier.ValueText : null,
                 InLoop = call.Ancestors().Any(n => n is ForStatementSyntax || n is ForEachStatementSyntax ||
                     n is WhileStatementSyntax || n is DoStatementSyntax),
                 InLambda = call.Ancestors().Any(n => n is AnonymousFunctionExpressionSyntax),
@@ -136,10 +137,47 @@ public static class Stage16PatchInventory
         return matches[0];
     }
 
-    static void Entrypoints(CompilationUnitSyntax mod, CompilationUnitSyntax mastery, List<Site> sites)
+    // Only follow standalone calls forwarding the installer's Harmony instance.
+    // No name-prefix sweep: an uncalled method, lambda or foreign receiver is not wiring.
+    static HashSet<MethodDeclarationSyntax> Reachable(CompilationUnitSyntax root, string entry, out int finderCalls)
     {
-        var awake = Entry(mod, "Awake");
-        var calls = awake.Body.DescendantNodes().OfType<InvocationExpressionSyntax>()
+        var local = root.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Where(m => PluginMethod(m) && m.Body != null && m.ReturnType.ToString() == "void" &&
+                m.ParameterList.Parameters.Count > 0 && m.ParameterList.Parameters[0].Type.ToString() == "Harmony")
+            .ToLookup(m => m.Identifier.ValueText);
+        var seen = new HashSet<MethodDeclarationSyntax>();
+        var pending = new Stack<MethodDeclarationSyntax>();
+        pending.Push(Entry(root, entry));
+        finderCalls = 0;
+        while (pending.Count != 0)
+        {
+            var method = pending.Pop();
+            Require(seen.Add(method), "Duplicate or cyclic installer wiring: " + method.Identifier);
+            var harmony = method.Identifier.ValueText == "Awake" ? "h" : method.ParameterList.Parameters[0].Identifier.ValueText;
+            var direct = method.Body.DescendantNodes(n => n is BlockSyntax || n is TryStatementSyntax);
+            foreach (var statement in direct.OfType<ExpressionStatementSyntax>())
+            {
+                var call = statement.Expression as InvocationExpressionSyntax;
+                if (call == null) continue;
+                var name = call.Expression as IdentifierNameSyntax;
+                var access = call.Expression as MemberAccessExpressionSyntax;
+                if (access != null && access.Expression is ThisExpressionSyntax) name = access.Name as IdentifierNameSyntax;
+                var args = call.ArgumentList.Arguments;
+                if (name == null || args.Count == 0 || args[0].Expression.ToString() != harmony) continue;
+                var next = local[name.Identifier.ValueText].SingleOrDefault(m => m.ParameterList.Parameters.Count == args.Count);
+                if (next == null) continue;
+                if (name.Identifier.ValueText == Finder && args.Count == 4) finderCalls++;
+                else pending.Push(next);
+            }
+        }
+        return seen;
+    }
+
+    static Site[] Entrypoints(CompilationUnitSyntax mod, CompilationUnitSyntax mastery, List<Site> sites)
+    {
+        int finderCalls;
+        var awake = Reachable(mod, "Awake", out finderCalls);
+        var calls = awake.SelectMany(m => m.Body.DescendantNodes().OfType<InvocationExpressionSyntax>())
             .Where(c => c.Expression is IdentifierNameSyntax).ToArray();
         var hooks = new[] { "InstallCombatHooks", "InstallProjectileHooks", "InstallPlayerShotHooks",
             "InstallPlayerMeshHooks", "InstallGoopHooks", "InstallLifecycleHooks", "RegisterDifficultyScalingPatches",
@@ -157,18 +195,19 @@ public static class Stage16PatchInventory
             "TryInstallStartupHook does not call install");
         int wrapped = calls.Count(c => c.Expression.ToString() == "TryInstallStartupHook" && c.ArgumentList.Arguments.Count == 2 &&
             c.ArgumentList.Arguments[1].Expression is AnonymousFunctionExpressionSyntax);
-        Require(wrapped == 74 && sites.Count(s => s.File == Mod && s.Method == "Awake" && s.InLambda) == 43,
+        Require(wrapped == 74 && sites.Count(s => s.File == Mod && awake.Contains(s.Owner) && s.InLambda) == 43,
             "Awake startup wrappers or patch lambdas changed");
 
         // Distinguish 279 direct installer sites from one shared helper site.
         var file = sites.Where(s => s.File == Mastery);
-        var installer = Entry(mastery, Install);
-        var finderCalls = installer.Body.DescendantNodes().OfType<InvocationExpressionSyntax>()
-            .Count(c => c.Expression.ToString() == Finder && c.ArgumentList.Arguments.Count == 4 &&
-                c.ArgumentList.Arguments[0].Expression.ToString() == "harmony");
+        var reached = Reachable(mastery, Install, out finderCalls);
+        var installer = file.Where(s => reached.Contains(s.Owner)).ToArray();
+        var finder = Entry(mastery, Finder);
+        var detached = file.FirstOrDefault(s => s.Owner != finder && !reached.Contains(s.Owner));
+        if (detached != null) throw new InvalidOperationException("Unwired Mastery patch body: " + detached.Method);
         Require(finderCalls == 10, "Expected 10 finder call sites, saw " + finderCalls);
-        Check(Install, file.Where(s => s.Method == Install), 279, 279, 0, 210, 93, 1, 37, 0);
-        Check(Finder, file.Where(s => s.Method == Finder), 1, 1, 0, 0, 1, 0, 0, 0);
+        Check(Install, installer, 279, 279, 0, 210, 93, 1, 37, 0);
+        Check(Finder, file.Where(s => s.Owner == finder), 1, 1, 0, 0, 1, 0, 0, 0);
         Check(Mastery, file, 280, 280, 0, 210, 94, 1, 37, 0);
 
         var dynamicEntries = new Dictionary<string,int> {
@@ -183,6 +222,7 @@ public static class Stage16PatchInventory
             .Select(e => e.Key + "=" + e.Value)));
         Console.WriteLine("{0}: {1} harmony.Patch=279 + {2}=1 ({3} helper calls) -> file=280",
             Mastery, Install, Finder, finderCalls);
+        return installer;
     }
 
     public static void Run(string src)
@@ -196,6 +236,26 @@ public static class Stage16PatchInventory
                 h.Patch(x, finalizer: f, prefix: active ? p : null);
             }}";
         Check("AST fixture", Scan("fixture", Parse("fixture", fixture)), 1, 2, 2, 1, 0, 1, 1, 0);
+
+        // Cutting one direct edge must hide both the nested patch and its finder
+        // call, even with an uninvoked delegate and a foreign call of the same name.
+        const string chain = @"namespace EtgMultiplayer { class EtgMultiplayerPlugin {
+            void InstallMasteryAndHiddenFloorHooks(Harmony h) {
+                Link(h); Action later = () => Leaf(h); other.Leaf(h);
+            }
+            void Link(Harmony h) { this.Leaf(h); }
+            void Leaf(Harmony harmony) { harmony.Patch(x, p); PatchSleepingEnvFinder(harmony, t, a, b); }
+            void PatchSleepingEnvFinder(Harmony h, Type t, string a, string b) { h.Patch(x, null, p); }
+        }}";
+        foreach (bool wired in new[] { true, false })
+        {
+            var root = Parse("chain", wired ? chain : chain.Replace("this.Leaf(h);", ""));
+            int calls;
+            var reached = Reachable(root, Install, out calls);
+            int expected = wired ? 1 : 0;
+            Require(calls == expected && Scan("chain", root).Count(s => reached.Contains(s.Owner)) == expected,
+                "Installer reachability fixture failed: wired=" + wired);
+        }
 
         var paths = Directory.GetFiles(src, "*.cs", SearchOption.TopDirectoryOnly);
         Array.Sort(paths, StringComparer.Ordinal);
@@ -213,7 +273,7 @@ public static class Stage16PatchInventory
         var direct = sites.Where(s => s.Receiver == "harmony");
         Check("harmony.Patch", direct, 1465, 1465, 0, 877, 570, 195, 157, 1);
         Check("all receivers", sites, 1465, 1534, 0, 897, 590, 228, 158, 1);
-        Entrypoints(mod, mastery, sites);
+        var installer = Entrypoints(mod, mastery, sites);
         var files = sites.GroupBy(s => s.File).OrderBy(g => g.Key, StringComparer.Ordinal).ToArray();
         Require(files.Length == 240, "Changed file distribution: " + files.Length);
         Console.WriteLine("Static syntax only: src/*.cs={0} with sites={1} omitted zero={2}; no runtime expansion",
@@ -227,7 +287,7 @@ public static class Stage16PatchInventory
         Console.WriteLine("harmony.Patch all.Patch [HarmonyPatch] prefix postfix transpiler finalizer ilmanipulator | file");
         Console.WriteLine("{0} | harmony receiver", string.Join(" ", Counts(direct)));
         Console.WriteLine("{0} | TOTAL", string.Join(" ", Counts(sites)));
-        Console.WriteLine("{0} | {1} only", string.Join(" ", Counts(sites.Where(s => s.File == Mastery && s.Method == Install))), Install);
+        Console.WriteLine("{0} | {1} reachable (excluding finder)", string.Join(" ", Counts(installer)), Install);
         const string prefix = "EtgMultiplayer";
         Console.WriteLine("File key: +NAME = src/EtgMultiplayerNAME.cs; other names literal. Conditional slots included, literal null excluded.");
         foreach (var file in files)
