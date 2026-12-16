@@ -527,7 +527,7 @@ public sealed class Stage513
     }
 
     public static void Run() {
-        Check(Revision == 255 && CompatibilityRevision == 409 && PluginVersion == "0.409.0" &&
+        Check(Revision == 255 && CompatibilityRevision == 409 && PluginVersion == "0.409.1" &&
             PacketSize == 24 && NativeLeaveSendCount == 3, "protocol and send count");
         Exit(); WriteBarriers(); Rooms(); Restart();
         Console.WriteLine("STAGE5_13 checks=" + checks + " failures=0 wire=" + Revision + " compat=" +
