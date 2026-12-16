@@ -124,8 +124,10 @@ namespace EtgMultiplayer
     // 播放缓冲里的一帧：位置 + 与它同一采样时刻的离散表现状态（动画 clip/帧、姿态标志位、精灵锚点）。
     public struct PlayoutFrame
     {
+        // Memory only: 0 is a confirmed base costume, not an absent presentation tail.
+        public const byte UnknownOverrideAnimKind = byte.MaxValue;
         public float x, y, sprX;
-        public byte clip, frame, flags;
+        public byte clip, frame, flags, overrideAnimKind;
         // 首枪只缓冲几何；身份用于换枪时拒用另一把枪的旧角度/手部偏移。
         public ushort gunId, gunAngle;
         public float gunOffsetX, gunOffsetY;

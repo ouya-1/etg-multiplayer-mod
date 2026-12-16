@@ -282,7 +282,15 @@ $code = @(
     static class FloorWindowState { public static string PoseGate(bool a, bool b, bool c) { return null; } }
     bool ClientFloorEstablished() { return true; }
     bool GhostWantsShip() { return false; }
-    int ClassifyOverrideAnimationLibrary(PlayerController p) { return OverrideAnimNone; }
+    static byte ClassifyOverrideAnimationLibrary(PlayerController p, tk2dSpriteAnimation library) { return OverrideAnimNone; }
+    static bool PlayablePoseClip(tk2dSpriteAnimationClip clip) { return clip != null; }
+    static int PoseClipIndexByName(tk2dSpriteAnimationClip[] clips, string name) {
+        for (int i = 0; i < clips.Length; i++) if (clips[i] != null && clips[i].name == name) return i;
+        return -1;
+    }
+    static class EnemyChildPlayback {
+        public static int ReadFrame(tk2dSpriteAnimator animator) { return animator.CurrentFrame; }
+    }
     bool LocalMetalSkinActive(PlayerController p) { return false; }
     tk2dSpriteAnimation PilotPoseLibrary;
     bool ClientUplinkMuted, pendingStartSeen, verboseLogs;
@@ -291,7 +299,8 @@ $code = @(
     uint sessionEpoch;
     const ushort NoRemoteGun = 0;
     // Only the pose prefix is exercised. Footers and actual transport submission are seams.
-    const int OverrideAnimNone = 0, PlayerStatePacketSize = PacketSize + 8;
+    const byte OverrideAnimNone = 0;
+    const int PlayerStatePacketSize = PacketSize + 8;
     readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
     void WriteWeaponFooter(byte[] b) {} void WriteRoomFootprint(byte[] b) {}
     byte[] lastPose;

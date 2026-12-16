@@ -49,6 +49,28 @@ namespace EtgMultiplayer
         private const int PickupRetractResendCount = 3;
         private const float PickupRetractResendInterval = 0.5f;
 
+        private struct SharedKeyChimeClaim
+        {
+            public PlayerController collector;
+            public int scene, floor;
+            public uint epoch, binding;
+        }
+
+        private void RememberSharedKeyChimeClaim(NetPickup entry, PlayerController player)
+        {
+            if (!IsOrdinarySharedKey(entry.pickup)) return;
+            entry.chimeClaim = new SharedKeyChimeClaim { collector = player, scene = pickupOutcomeScene,
+                floor = myFloor, epoch = sessionEpoch, binding = localOriginBinding };
+        }
+
+        private bool IsCurrentSharedKeyChimeClaim(SharedKeyChimeClaim claim)
+        {
+            return claim.collector != null && claim.scene == pickupOutcomeScene && claim.floor == myFloor
+                && claim.epoch == sessionEpoch && claim.binding == localOriginBinding
+                && !ClientRecoveryBlocked && !CheckpointLocalBlocked && GameManager.HasInstance
+                && ReferenceEquals(claim.collector, GameManager.Instance.PrimaryPlayer);
+        }
+
         private sealed class NetPickup
         {
             public int netId;
@@ -59,6 +81,9 @@ namespace EtgMultiplayer
             public Vector2 position;
             public bool claimed;
             public bool pendingClaim;
+            public SharedKeyChimeClaim chimeClaim;
+            // A pedestal can win on an already-sent retry after the first reply rejects.
+            public SharedKeyChimeClaim pedestalChimeClaim;
             public float claimSentAt;
             public bool claimLogged;
             public bool rejectLogged;
@@ -111,6 +136,7 @@ namespace EtgMultiplayer
             public Guid winner;
             public byte slot;
             public PickupObject localPickup;
+            public SharedKeyChimeClaim chimeClaim;
             public float nextSend;
             public float retryAt, retryUntil, retryDelay;
             public readonly HashSet<Guid> beneficiaries = new HashSet<Guid>();
@@ -935,6 +961,7 @@ namespace EtgMultiplayer
             if (!entry.pendingClaim && mySlot > 0)
             {
                 entry.pendingClaim = true;
+                RememberSharedKeyChimeClaim(entry, player);
                 SendPickupClaim(entry);
             }
             return false;
@@ -1082,6 +1109,7 @@ namespace EtgMultiplayer
             if (slot != 0 && slot <= MaxPeers && entry.state.pickupId == 600) ApplySpreadAmmoTeammateShare();
             CommitNpcRewardPickup(entry.pickup);
             UnregisterPickup(entry, slot == 0 && shared == null);
+            if (slot == 0 && shared != null) PlaySharedGroundKeyPickupChime();
             foreach (Peer peer in peers.Values)
                 if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout) SendPickupOutcomePacket(outcome.packet, peer);
             if (slot <= MaxPeers) CommitRainbowChoice(entry);
@@ -1513,6 +1541,16 @@ namespace EtgMultiplayer
             if (netPickupsById.TryGetValue(id, out entry))
             {
                 outcome.localPickup = entry.pickup;
+                if (entry.state != null && entry.state.pickupId == state.pickupId)
+                {
+                    // An earlier rejection can clear pendingClaim while a retry is already
+                    // in flight. Only a pedestal's local intent may outlive that rejection.
+                    if (entry.pedestalVariant != 0 && entry.state.kind == 2 && state.kind == 2
+                        && outcome.slot == mySlot && outcome.winner == participantId)
+                        outcome.chimeClaim = entry.pedestalChimeClaim;
+                    else if (entry.pendingClaim)
+                        outcome.chimeClaim = entry.chimeClaim;
+                }
                 UnregisterPickup(entry, true);
             }
             pickupOutcomes[id] = outcome;
@@ -1649,6 +1687,7 @@ namespace EtgMultiplayer
                 if (sourceFloor < myFloor) mine = false;
             }
             bool granted = false;
+            bool playGroundKeyChime = mine;
             if (mine && OrdinarySharedKey(outcome.state, outcome.localPickup) != null)
             {
                 // The removal acknowledges the winner; only the host snapshot changes the balance.
@@ -1658,6 +1697,7 @@ namespace EtgMultiplayer
             }
             else if (mine)
             {
+                playGroundKeyChime = false; // Native acquisitions own their own sound.
                 if (!LocalVitalsReady() || mySlot == 0 || localDowned || settlementPending || settlementFinalized)
                 {
                     pickupOutcomeWaits++;
@@ -1700,11 +1740,15 @@ namespace EtgMultiplayer
             PickupOutcome current;
             if (!pickupOutcomes.TryGetValue(id, out current) || !ReferenceEquals(current, outcome)) return;
             outcome.localPickup = null;
-            completedPickupGrants.Add(id);
+            bool firstCompletion = completedPickupGrants.Add(id);
             pickupAcquisitions.Remove(outcome.state);
             LogBoth("PICKUP-FINISH net=" + id + " item=" + outcome.state.pickupId + " granted=" + granted + " floor=" + myFloor);
             pendingRecoveryPickupAcks.Add(id);
             MarkClientRecoveryDirty();
+            SharedKeyChimeClaim chime = outcome.chimeClaim;
+            outcome.chimeClaim = default(SharedKeyChimeClaim);
+            if (firstCompletion && granted && playGroundKeyChime && IsCurrentSharedKeyChimeClaim(chime))
+                PlaySharedGroundKeyPickupChime();
         }
 
         private void ApplySpreadAmmoTeammateShare()
@@ -1986,6 +2030,7 @@ namespace EtgMultiplayer
             if (netPickupsById.TryGetValue(BitConverter.ToInt32(packet, 8), out entry))
             {
                 entry.pendingClaim = false;
+                entry.chimeClaim = default(SharedKeyChimeClaim);
                 IPlayerInteractable interactable = entry.pickup as IPlayerInteractable;
                 if (interactable != null && !RoomHandler.unassignedInteractableObjects.Contains(interactable))
                     RoomHandler.unassignedInteractableObjects.Add(interactable);
@@ -2191,6 +2236,7 @@ namespace EtgMultiplayer
             {
                 PickupObject pickup = outcome.localPickup;
                 outcome.localPickup = null;
+                outcome.chimeClaim = default(SharedKeyChimeClaim);
                 DestroyGroundPickup(pickup, "outcome-teardown");
             }
         }

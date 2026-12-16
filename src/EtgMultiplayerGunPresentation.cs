@@ -246,8 +246,8 @@ namespace EtgMultiplayer
             catch (Exception) { }
             if (!hasBeamModule)
             {
-                // Non-beam guns are deliberately out of this ticket's scope: their per-shot muzzle
-                // flash is not a continuous loop the receiver has to retire.
+                // Non-Beam continuous roots belong to the captured per-hand VFX lease in Weapons.
+                // Starting a second loop here would give the same muzzle two owners.
                 record.ineligible++;
                 if (TakeRemoteGunPresentationLog(slot))
                     LogRemoteGunPresentation(slot, "skip non-beam gun=" + peer.remoteGunId + " op=" + operation);

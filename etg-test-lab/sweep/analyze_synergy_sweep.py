@@ -2,6 +2,11 @@ import argparse
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
+import sys
+
+# The lab launchers also use python -I -S.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sweep_gates import read_role, strict_json
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--run-dir", type=Path, required=True)
@@ -12,7 +17,7 @@ rows, issues = [], []
 
 
 def read(p):
-    return json.loads(p.read_text(encoding="utf-8-sig"))
+    return strict_json(p.read_text(encoding="utf-8-sig"))
 
 
 def require(ok, msg):
@@ -316,76 +321,74 @@ def scan(role, specs):
     proofs = {s[0]: defaultdict(list) for s in specs if s[0] in PROBE_RECIPES}
     native, posts, rounds, stop_all, suppressed = {}, [], [], [], {}
     done = False
-    with (root / (role + ".events.ndjson")).open(encoding="utf-8-sig") as f:
-        for line in f:
-            e = json.loads(line)
-            tag, p, seq = e["type"], e["payload"], e["seq"]
-            require(e["role"] == role and integer(seq) and seq > last,
-                    role + ": invalid sequence")
-            last = seq
-            if tag == "case_begin":
-                require(current is None and pos < len(specs), "unexpected begin")
-                current = specs[pos][0]
-                require(recipe_matches(p, specs[pos]), "wrong case/order or recipe")
-                if current in proofs:
-                    if p.get("index") != pos:
-                        records[current]["yellow"].append(role + ":WRONG_CASE_ORDINAL")
-                    proofs[current][tag].append((seq, dict(p, _floor=e.get("floor"))))
-            elif tag == "case_end":
-                require(current is not None and recipe_matches(p, specs[pos]), "unpaired end or wrong recipe")
-                if current in proofs:
-                    proofs[current][tag].append((seq, dict(p, _floor=e.get("floor"))))
-                ends[current] = p
-                pos += 1
-                current = None
-            elif tag == "syn_action" and current in proofs:
+    for e in events[role]:
+        tag, p, seq = e["type"], e["payload"], e["seq"]
+        require(e["role"] == role and integer(seq) and seq > last,
+                role + ": invalid sequence")
+        last = seq
+        if tag == "case_begin":
+            require(current is None and pos < len(specs), "unexpected begin")
+            current = specs[pos][0]
+            require(recipe_matches(p, specs[pos]), "wrong case/order or recipe")
+            if current in proofs:
+                if p.get("index") != pos:
+                    records[current]["yellow"].append(role + ":WRONG_CASE_ORDINAL")
                 proofs[current][tag].append((seq, dict(p, _floor=e.get("floor"))))
-            elif tag == "synergy_probe_ready":
-                if not integer(p.get("contract")) or p["contract"] != 1:
-                    for index in proofs:
-                        records[index]["yellow"].append(role + ":UNSUPPORTED_PROBE_CONTRACT")
-            elif tag.startswith("synergy_probe_") and not done:
-                # Destruction can be deferred past case_end. Only a retirement
-                # bearing the original identity may close a previous chain.
-                index = p.get("synergyIndex")
-                late = tag == "synergy_probe_hover" and p.get("phase") == "retired" and index in ends
-                owner = index if late else current
-                if owner in proofs:
-                    proofs[owner][tag[len("synergy_probe_"):]].append((seq, p))
-            elif tag == "client_synergy_obs":
-                require(role == "client" and current is not None
-                        and current not in obs and p["synergyIndex"] == current
-                        and p["primaryGunId"] == specs[pos][1], "bad observation")
-                obs[current] = p
-            elif tag in ("runtime_exception", "log_error", "driver_error"):
-                if current is not None:
-                    records[current]["red"].append(f"{role}:{tag}@{seq}")
-                elif tag == "driver_error":
-                    issues.append(role + ":driver_error")
-            elif tag == "probe_hook_warn":
-                issues.append(role + ":probe:" + str(p.get("hook")))
-            elif tag == "driver_milestone" and p.get("stage") == "scenario_done":
-                require(current is None and pos == len(specs), "early done")
-                done = True
-            elif tag == "shadow_wwise_suppressed" and role == "client" and current in CEREBRAL_CASES:
-                if shadow_suppressed(p, current):
-                    suppressed.setdefault(current, seq)
-            elif tag == "synergy_wwise" and not done:
-                if p.get("stage") == "post" and current in CEREBRAL_CASES and p.get("synergyIndex") != current:
-                    suppressed[current] = None
-                    records[current]["yellow"].append(f"{role}:U6:mislabeled post@{seq}")
-                native.setdefault(p.get("serial"), []).append((seq, p))
-            elif tag == "synergy_wwise_round" and not done:
-                valid = pos == len(specs) and p.get("complete") is True and integer(p.get("round"))
-                rounds.append((p["round"] if valid else None, seq))
-            elif tag in ("audio_event", "audio_stop") and not done:
-                if p.get("op") == "stop_all" and "emitterId" not in p:
-                    stop_all.append(seq)
-                target = p.get("eventName", "").casefold() == CEREBRAL
-                if target and p.get("op") == "post" and current in CEREBRAL_CASES:
-                    posts.append((seq, dict(p, origin=current)))
-                else:
-                    audio(pending, p, current)
+        elif tag == "case_end":
+            require(current is not None and recipe_matches(p, specs[pos]), "unpaired end or wrong recipe")
+            if current in proofs:
+                proofs[current][tag].append((seq, dict(p, _floor=e.get("floor"))))
+            ends[current] = p
+            pos += 1
+            current = None
+        elif tag == "syn_action" and current in proofs:
+            proofs[current][tag].append((seq, dict(p, _floor=e.get("floor"))))
+        elif tag == "synergy_probe_ready":
+            if not integer(p.get("contract")) or p["contract"] != 1:
+                for index in proofs:
+                    records[index]["yellow"].append(role + ":UNSUPPORTED_PROBE_CONTRACT")
+        elif tag.startswith("synergy_probe_") and not done:
+            # Destruction can be deferred past case_end. Only a retirement
+            # bearing the original identity may close a previous chain.
+            index = p.get("synergyIndex")
+            late = tag == "synergy_probe_hover" and p.get("phase") == "retired" and index in ends
+            owner = index if late else current
+            if owner in proofs:
+                proofs[owner][tag[len("synergy_probe_"):]].append((seq, p))
+        elif tag == "client_synergy_obs":
+            require(role == "client" and current is not None
+                    and current not in obs and p["synergyIndex"] == current
+                    and p["primaryGunId"] == specs[pos][1], "bad observation")
+            obs[current] = p
+        elif tag in ("runtime_exception", "log_error", "driver_error"):
+            if current is not None:
+                records[current]["red"].append(f"{role}:{tag}@{seq}")
+            elif tag == "driver_error":
+                issues.append(role + ":driver_error")
+        elif tag == "probe_hook_warn":
+            issues.append(role + ":probe:" + str(p.get("hook")))
+        elif tag == "driver_milestone" and p.get("stage") == "scenario_done":
+            require(current is None and pos == len(specs), "early done")
+            done = True
+        elif tag == "shadow_wwise_suppressed" and role == "client" and current in CEREBRAL_CASES:
+            if shadow_suppressed(p, current):
+                suppressed.setdefault(current, seq)
+        elif tag == "synergy_wwise" and not done:
+            if p.get("stage") == "post" and current in CEREBRAL_CASES and p.get("synergyIndex") != current:
+                suppressed[current] = None
+                records[current]["yellow"].append(f"{role}:U6:mislabeled post@{seq}")
+            native.setdefault(p.get("serial"), []).append((seq, p))
+        elif tag == "synergy_wwise_round" and not done:
+            valid = pos == len(specs) and p.get("complete") is True and integer(p.get("round"))
+            rounds.append((p["round"] if valid else None, seq))
+        elif tag in ("audio_event", "audio_stop") and not done:
+            if p.get("op") == "stop_all" and "emitterId" not in p:
+                stop_all.append(seq)
+            target = p.get("eventName", "").casefold() == CEREBRAL
+            if target and p.get("op") == "post" and current in CEREBRAL_CASES:
+                posts.append((seq, dict(p, origin=current)))
+            else:
+                audio(pending, p, current)
     require(done and pos == len(specs), role + ": incomplete run")
     for pid, (origin, name, em) in pending.items():
         if origin in records:
@@ -469,6 +472,11 @@ def check(r, h, o, types, streams=None):
         yellow.append("NO_BEAM_EVIDENCE")
 
 
+events, gate_errors = {}, []
+for role in ("host", "client"):
+    events[role], errors = read_role(root, role)
+    gate_errors.extend(errors)
+issues.extend(gate_errors)
 try:
     m = read(root / "run.json")
     manifest = read(root / "synergy_specs.json")
@@ -494,9 +502,11 @@ except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError) as
     issues.append(str(ex))
 
 for r in rows:
+    if gate_errors:
+        r["red"].append("DUO_VETO")
     r["status"] = "RED" if r["red"] else "YELLOW" if r["yellow"] or issues else "GREEN"
 counts = Counter(r["status"] for r in rows)
-code = 1 if counts["RED"] else 2 if issues or counts["YELLOW"] or not rows else 0
+code = 1 if counts["RED"] or gate_errors else 2 if issues or counts["YELLOW"] or not rows else 0
 summary = dict(total=len(rows), counts=dict(counts), issues=issues, exitCode=code)
 (root / "synergy_report.json").write_text(
     json.dumps(dict(summary=summary, cases=rows), ensure_ascii=False, indent=2),

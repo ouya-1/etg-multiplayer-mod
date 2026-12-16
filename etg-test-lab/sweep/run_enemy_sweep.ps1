@@ -7,7 +7,9 @@ param(
     [ValidateRange(0,99)][int]$ShardIndex = 0,
     [ValidateRange(1,100)][int]$ShardCount = 1,
     [string]$OutDir = '',
-    [ValidateRange(1,3600)][int]$TimeoutSec = 180
+    [ValidateRange(1,3600)][int]$TimeoutSec = 360,
+    [string]$CandidateDll = '',
+    [ValidateRange(1,2147483647)][int]$Seed = 892748981
 )
 $ErrorActionPreference = 'Stop'
 if ($ShardIndex -ge $ShardCount) { throw "ShardIndex ($ShardIndex) must be < ShardCount ($ShardCount)." }
@@ -81,7 +83,7 @@ if ([IO.Path]::GetDirectoryName($OutDir) -ine $runs -or
 $prevGuids = $env:ETG_LAB_ENEMY_GUIDS
 $env:ETG_LAB_ENEMY_GUIDS = $Guids
 try {
-    & $launcher -Scenario enemy_sweep -Mode headless -TimeoutSec $TimeoutSec -OutDir $OutDir -SkipCompare
+    & $launcher -Scenario enemy_sweep -Mode headless -TimeoutSec $TimeoutSec -OutDir $OutDir -SkipCompare -CandidateDll $CandidateDll -Seed $Seed
     $launchExit = $LASTEXITCODE
 } finally {
     if ($null -eq $prevGuids) { Remove-Item Env:ETG_LAB_ENEMY_GUIDS -ErrorAction SilentlyContinue }
@@ -89,5 +91,5 @@ try {
 }
 
 Write-Host "Launcher exit=$launchExit OutDir=$OutDir"
-python $analyzer --run-dir $OutDir --catalog $catalog --guids $Guids --suite $Suite --shard-index $ShardIndex --shard-count $ShardCount
+python $analyzer --run-dir $OutDir --catalog $catalog --guids $Guids --suite $Suite --shard-index $ShardIndex --shard-count $ShardCount --launcher-exit $launchExit --seed $Seed
 exit $LASTEXITCODE

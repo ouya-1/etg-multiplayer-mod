@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Text;
 using BepInEx;
 using BepInEx.Logging;
@@ -57,8 +58,14 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         internal ProbeListener(RuntimeDiffProbe owner) { this.owner = owner; }
         public void LogEvent(object sender, LogEventArgs log)
         {
-            if ((log.Level & (LogLevel.Error | LogLevel.Fatal)) != 0)
-                owner.Add("bepinex_error", "{\"message\":" + Quote(Convert.ToString(log.Data, CultureInfo.InvariantCulture)) + "}");
+            if ((log.Level & (LogLevel.Error | LogLevel.Fatal)) == 0) return;
+            // Keep the existing Unity mirror shape for paired analyzers. Never lose
+            // the origin of a plugin error or conflate a Fatal with that mirror.
+            string source = log.Source == null ? null : log.Source.SourceName;
+            string origin = log.Level == LogLevel.Error && source == "Unity Log" ? ""
+                : ",\"source\":" + Quote(source) + ",\"level\":" + Quote(log.Level.ToString());
+            owner.Add("bepinex_error", "{\"message\":" + Quote(Convert.ToString(log.Data, CultureInfo.InvariantCulture))
+                + origin + "}");
         }
         public void Dispose() { }
     }
@@ -252,6 +259,8 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             Install("shrine_sell_sync", InstallShrineSale);
             return;
         }
+        if (labScenario == "pickup_sweep" && Environment.GetEnvironmentVariable("ETG_LAB_REGRESSION_5BUGS") == "1")
+            Install("client_sync", InstallClientSync);
         if (labScenario == "pickup_sweep")
         {
             Install("pickup_sync", InstallPickupSync);
@@ -262,8 +271,8 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             return;
         }
         if (labScenario == "synergy_sweep") Install("synergy_proof", InstallSynergyProof);
-        if (role == "client" && (labScenario == "gun_sweep" || labScenario == "synergy_sweep"
-            || labScenario == "item_sweep"))
+        if (labScenario == "gun_sweep" || (role == "client" && (labScenario == "synergy_sweep"
+            || labScenario == "item_sweep")))
             Install("client_sync", InstallClientSync);
         if (role == "host" && labScenario == "item_sweep")
             Install("host_item_sync", InstallHostItemSync);
@@ -2224,6 +2233,202 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         return active != null && active.pickupChildren.TryGetValue(objectId, out netId) ? netId : 0;
     }
 
+    // #284: the passive may return without modifying a shot. Match the actual
+    // change to this player's gun birth, never a different homing source or HP loss.
+    sealed class HomingWatch
+    {
+        internal PlayerController player;
+        internal Gun gun;
+        internal HomingBulletsPassiveItem item;
+        internal AIActor normal, hidden;
+        internal Projectile pending, shot;
+        internal HomingModifier modifier;
+        internal int births, itemCalls, changes, id, modifierId, gathers, moves, first, hiddenQueued, unexpected;
+        internal float beforeRadius, chanceScalar;
+        internal bool owner, ended, hit, nearer, sawNormal, valid = true;
+
+        internal bool Retired { get { return ended && (shot == null || !shot.gameObject.activeInHierarchy); } }
+
+        internal void Trace(string stage, Projectile s, string extra)
+        {
+            active.Add("reg4_homing", "{\"tag\":\"homing-client\",\"stage\":" + Quote(stage)
+                + ",\"shotId\":" + Num(s.GetInstanceID()) + ",\"modifierId\":" + Num(modifierId) + extra + "}");
+        }
+
+        internal void Birth(Projectile s)
+        {
+            if (s == null || s.Owner != player || player.CurrentGun != gun) return;
+            births++;
+            if (id != 0 || !ReferenceEquals(s, pending) || s.GetType() != typeof(Projectile)) return;
+            shot = s;
+            id = s.GetInstanceID();
+            modifierId = modifier.GetInstanceID();
+            owner = gun.CurrentOwner == player;
+            shot.OnHitEnemy += Hit;
+            shot.OnDestruction += Destroyed;
+            Trace("proc", s, ",\"pickupId\":" + Num(item.PickupObjectId) + ",\"gunId\":" + Num(gun.PickupObjectId)
+                + ",\"beforeRadius\":" + Float(beforeRadius) + ",\"radius\":" + Float(modifier.HomingRadius));
+        }
+
+        internal void Hit(Projectile s, SpeculativeRigidbody body, bool killed)
+        {
+            if (ended || !ReferenceEquals(s, shot) || body == null) return;
+            if (ReferenceEquals(body.aiActor, hidden)) hiddenQueued++;
+            if (!hit && moves > 0 && s.Owner == player && ReferenceEquals(body.aiActor, normal))
+            {
+                hit = true;
+                Trace("hit", s, ",\"target\":" + Num(body.aiActor.GetInstanceID()));
+            }
+        }
+
+        internal void Destroyed(Projectile s)
+        {
+            if (ended || !ReferenceEquals(s, shot)) return;
+            ended = true;
+            Trace("destroy", s, "");
+        }
+
+        internal static string Float(float value) { return value.ToString("R", CultureInfo.InvariantCulture); }
+    }
+
+    static HomingWatch homing;
+    static bool homingSites;
+
+    // Called only on the five-bug client, after the mod has installed its target
+    // redirects and before the passive registers its player event delegate.
+    public static void InstallHoming()
+    {
+        active.Patch(AccessTools.Method(typeof(HomingBulletsPassiveItem), "PostProcessProjectile",
+            new[] { typeof(Projectile), typeof(float) }), "BeforeHomingItem", "AfterHomingItem");
+        active.harmony.Patch(AccessTools.Method(typeof(HomingModifier), "ModifyVelocity", new[] { typeof(Vector2) }),
+            transpiler: new HarmonyMethod(typeof(RuntimeDiffProbe), "ObserveHoming")
+                { priority = Priority.Last, after = new[] { "com.local.etg.multiplayer" } });
+    }
+
+    public static void BeginHoming(PlayerController player, Gun gun, HomingBulletsPassiveItem item, AIActor normal, AIActor hidden)
+    {
+        homing = new HomingWatch { player = player, gun = gun, item = item, normal = normal, hidden = hidden };
+        if (gun != null) gun.PostProcessProjectile += homing.Birth;
+    }
+
+    public static bool HomingBound() { return homing.id != 0; }
+    public static bool HomingRetired() { return homing.Retired; }
+
+    public static string HomingResult()
+    {
+        var w = homing;
+        return ",\"hooked\":" + Yes(homingSites) + ",\"births\":" + Num(w.births) + ",\"itemCalls\":" + Num(w.itemCalls)
+            + ",\"changes\":" + Num(w.changes) + ",\"activationChance\":" + (w.item == null ? "null" : HomingWatch.Float(w.item.ActivationChance))
+            + ",\"chanceScalar\":" + HomingWatch.Float(w.chanceScalar) + ",\"modifierId\":" + Num(w.modifierId)
+            + ",\"shotId\":" + Num(w.id) + ",\"owned\":" + Yes(w.owner)
+            + ",\"gathers\":" + Num(w.gathers) + ",\"moves\":" + Num(w.moves) + ",\"first\":" + Num(w.first)
+            + ",\"hiddenNearer\":" + Yes(w.nearer) + ",\"hiddenQueued\":" + Num(w.hiddenQueued)
+            + ",\"unexpected\":" + Num(w.unexpected) + ",\"normalHit\":" + Yes(w.hit)
+            + ",\"fixture\":" + Yes(w.valid) + ",\"retired\":" + Yes(w.Retired);
+    }
+
+    public static void EndHoming()
+    {
+        var w = homing;
+        homing = null;
+        if (w == null) return;
+        if (w.gun != null) w.gun.PostProcessProjectile -= w.Birth;
+        if (w.shot != null) { w.shot.OnHitEnemy -= w.Hit; w.shot.OnDestruction -= w.Destroyed; }
+    }
+
+    public static void BeforeHomingItem(HomingBulletsPassiveItem __instance, Projectile __0, out float __state)
+    {
+        __state = -1;
+        var w = homing;
+        if (w == null || w.id != 0 || !ReferenceEquals(__instance, w.item) || __0 == null || __0.Owner != w.player) return;
+        var m = __0.GetComponent<HomingModifier>();
+        __state = m == null ? 0 : m.HomingRadius;
+    }
+
+    public static void AfterHomingItem(Projectile __0, float __1, float __state, bool __runOriginal)
+    {
+        if (__state < 0 || !__runOriginal) return;
+        var w = homing;
+        w.itemCalls++;
+        w.pending = null;
+        w.chanceScalar = __1;
+        var m = __0.GetComponent<HomingModifier>();
+        if (m == null || !(m.HomingRadius > __state)) return;
+        w.changes++;
+        w.beforeRadius = __state;
+        w.pending = __0;
+        w.modifier = m;
+    }
+
+    // Observe the filtered list on the evaluation stack before the product's
+    // finalizer clears it. Read the native winner only on the successful radius
+    // AND non-null branch; never rerun the selector or change its result.
+    static IEnumerable<CodeInstruction> ObserveHoming(IEnumerable<CodeInstruction> source)
+    {
+        var code = source.ToList();
+        var query = AccessTools.Method(AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin"), "PlayerProjectileRoomTargets");
+        var radius = AccessTools.Field(typeof(HomingModifier), "HomingRadius");
+        var projectile = AccessTools.Field(typeof(HomingModifier), "m_projectile");
+        var nonNull = AccessTools.Method(typeof(UnityEngine.Object), "op_Inequality");
+        homingSites = false;
+        if (query == null || radius == null || projectile == null || nonNull == null) return code;
+        int gather = code.FindIndex(x => x.Calls(query)), winner = -1;
+        if (gather < 0) return code;
+        for (int i = gather + 2; i + 8 < code.Count; i++)
+        {
+            if (!code[i-2].LoadsField(radius) || (code[i-1].opcode != OpCodes.Bge_Un && code[i-1].opcode != OpCodes.Bge_Un_S)
+                || !code[i].IsLdloc() || code[i+1].opcode != OpCodes.Ldnull
+                || !code[i+2].Calls(nonNull) || (code[i+3].opcode != OpCodes.Brfalse && code[i+3].opcode != OpCodes.Brfalse_S)
+                || !code[i+7].LoadsField(radius) || code[i+8].opcode != OpCodes.Div) continue;
+            // HarmonyX allocates distinct labels even for branches to the same instruction.
+            if (winner >= 0) return code;
+            winner = i;
+        }
+        if (winner < 0) return code;
+        code.InsertRange(winner + 4, new[] {
+            new CodeInstruction(OpCodes.Ldarg_0), new CodeInstruction(OpCodes.Ldarg_0), new CodeInstruction(OpCodes.Ldfld, projectile),
+            code[winner].Clone(), new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(RuntimeDiffProbe), "HomingChoice")) });
+        code.InsertRange(gather + 1, new[] {
+            new CodeInstruction(OpCodes.Dup), new CodeInstruction(OpCodes.Ldarg_0),
+            new CodeInstruction(OpCodes.Ldarg_0), new CodeInstruction(OpCodes.Ldfld, projectile),
+            new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(RuntimeDiffProbe), "HomingQuery")) });
+        homingSites = true;
+        return code;
+    }
+
+    public static void HomingQuery(List<AIActor> targets, HomingModifier modifier, Projectile shot)
+    {
+        var w = homing;
+        if (w == null || w.ended || !ReferenceEquals(w.shot, shot) || !ReferenceEquals(w.modifier, modifier)) return;
+        w.owner &= shot.Owner == w.player;
+        w.gathers++;
+        w.valid &= w.hidden != null && !w.hidden.gameObject.activeInHierarchy && w.hidden.IsGone;
+        w.sawNormal = false;
+        if (targets == null) return;
+        foreach (AIActor target in targets)
+        {
+            if (ReferenceEquals(target, w.normal)) w.sawNormal = true;
+            if (ReferenceEquals(target, w.hidden)) w.hiddenQueued++;
+        }
+    }
+
+    public static void HomingChoice(HomingModifier modifier, Projectile shot, AIActor selected)
+    {
+        var w = homing;
+        if (w == null || w.ended || !ReferenceEquals(w.shot, shot) || !ReferenceEquals(w.modifier, modifier)) return;
+        if (ReferenceEquals(selected, w.hidden)) w.hiddenQueued++;
+        else if (!ReferenceEquals(selected, w.normal)) w.unexpected++;
+        w.valid &= w.sawNormal && w.normal != null && !w.normal.IsGone && w.normal.gameObject.activeInHierarchy;
+        if (++w.moves != 1 || selected == null || w.normal == null || w.hidden == null) return;
+        w.first = selected.GetInstanceID();
+        Vector2 pos = modifier.sprite != null ? modifier.sprite.WorldCenter : (Vector2)modifier.transform.position;
+        float near = (pos - w.hidden.CenterPosition).sqrMagnitude, far = (pos - w.normal.CenterPosition).sqrMagnitude;
+        w.nearer = near < far;
+        w.Trace("choice", shot, ",\"target\":" + Num(w.first) + ",\"query\":" + Num(w.gathers)
+            + ",\"normalPresent\":" + Yes(w.sawNormal) + ",\"hiddenDist2\":" + HomingWatch.Float(near)
+            + ",\"normalDist2\":" + HomingWatch.Float(far));
+    }
+
     void InstallPickupSync()
     {
         Patch(AccessTools.Method(typeof(KeyBulletPickup), "OnPreCollision"), "PickupTouch", null);
@@ -2256,7 +2461,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         var p = active;
         if (p == null || (__0 != "pickup_bound" && __0 != "pickup_observed")) return;
         int id = ParseJsonInt(__1, "\"pickupObjectId\":");
-        if (id != 600 && id != 727 && id != 297 && id != 147) return;
+        if (id != 600 && id != 727 && id != 297 && id != 147 && id != 67) return;
         try
         {
             PlayerController pc = GameManager.Instance.PrimaryPlayer;
@@ -2969,11 +3174,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         MethodInfo hostShots = t.GetMethods(BindingFlags.NonPublic | BindingFlags.Instance)
             .FirstOrDefault(m => m.Name == "HandlePlayerShots" && m.GetParameters().Length == 2);
         if (hostShots != null) Patch(hostShots, null, "HostShotPost");
-        Type drv = AccessTools.TypeByName("EtgLabDriver");
-        MethodInfo emitEv = drv == null ? null : AccessTools.Method(drv, "EmitEvent", new[] { typeof(string), typeof(string) });
-        if (emitEv == null) throw new MissingMethodException("EtgLabDriver.EmitEvent");
-        Patch(emitEv, "SyncDriverEvent", null);
-        syncReady = true;
+        InstallClientSync(); // host also observes reverse shot/mesh/shadow routes
     }
 
     public static void HostEnvAckPost(byte status)
@@ -3001,11 +3202,269 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         if (__result) active.itemHostShotsReceived++;
     }
 
+    // One native firing leg. A rendered object stays under observation after table
+    // removal, until it really stops rendering; Unity pool objects are never destroyed here.
+    int remoteSlot, gateId = -1;
+    string gateCase;
+    GameActor gateOwner;
+    Gun gateGun;
+    bool gateLocal, gateArmed, gateSeen, gateFlashSeen;
+    int gateSourceShot; // Native shot life and drawable muzzle are independent evidence.
+    readonly HashSet<Projectile> gateProjectiles = new HashSet<Projectile>();
+    readonly HashSet<GameObject> gateFlash = new HashSet<GameObject>();
+    readonly HashSet<Renderer> gateRenderers = new HashSet<Renderer>();
+    readonly HashSet<int> gateLive = new HashSet<int>();
+    readonly HashSet<int> gateDrawn = new HashSet<int>();
+
+    bool GateMatches(int id) { return gateId == id || (gateId == 545 && id == 544); }
+
+    public static void BeginGunGate(string tag, int id, int slot, bool local, Gun gun)
+    {
+        var p = active;
+        p.gateCase = tag;
+        p.gateId = id;
+        p.remoteSlot = local ? -1 : slot;
+        p.gateLocal = local;
+        p.gateArmed = p.gateSeen = p.gateFlashSeen = false;
+        p.gateSourceShot = 0;
+        p.gateGun = local ? gun : null;
+        p.gateOwner = local ? gun.CurrentOwner : null;
+        p.gateProjectiles.Clear();
+        p.gateRenderers.Clear();
+        p.gateFlash.Clear();
+        p.syncSeen.Clear();
+    }
+
+    public static void SetItemObserverSlot(int slot) { active.remoteSlot = slot; }
+    public static void GunGateFire() { active.gateArmed = true; }
+    public static void GunGateBirth(Projectile shot)
+    {
+        if (active != null && active.gateArmed && shot != null) active.gateProjectiles.Add(shot);
+    }
+
+    public static void EndGunGate()
+    {
+        active.gateId = -1;
+        active.gateCase = null;
+        active.gateArmed = false;
+        active.gateGun = null;
+        active.gateOwner = null;
+        active.gateProjectiles.Clear();
+        active.gateRenderers.Clear();
+        active.gateFlash.Clear();
+    }
+
+    static bool Visible(Renderer r) { return r != null && r.enabled && r.gameObject.activeInHierarchy; }
+
+    // All census members are fields. Property-first lookup produces Harmony warnings
+    // every frame, even on a successful field fallback. A missing field is a sync fault.
+    static object GateField(object obj, string name)
+    {
+        var f = AccessTools.Field(obj.GetType(), name);
+        if (f == null) throw new MissingFieldException(obj.GetType().FullName, name);
+        return f.GetValue(obj);
+    }
+
+    void TrackFlash(GameObject fx, GameObject hand, int operation, string route)
+    {
+        if (fx == null || !fx.activeInHierarchy) return;
+        gateFlash.Add(fx); // keep watching even after the table drops the root
+        if (!gateArmed || gateFlashSeen || hand == null || operation == 0) return;
+        Renderer r = fx.GetComponentsInChildren<Renderer>().FirstOrDefault(Visible);
+        if (r == null) return;
+        gateFlashSeen = true;
+        SyncEmit(gateGun.PickupObjectId, route, fx.GetInstanceID(), r.GetInstanceID(),
+            hand.GetInstanceID(), operation);
+    }
+
+    void WatchFlash(VFXPool pool, GameObject hand = null, int operation = 0)
+    {
+        if (pool == null || pool.effects == null) return;
+        foreach (var fx in pool.effects)
+        {
+            if (fx == null) continue;
+            var list = (List<GameObject>)GateField(fx, "m_spawnedObjects");
+            if (list != null)
+                foreach (var go in list) TrackFlash(go, hand, operation, "muzzle_beam");
+        }
+    }
+
+    // ShadowGunShootEffectsPrefix deliberately suppresses the shadow's native pool.
+    // The drawn primary hand owns captured non-beam roots (#217) or a beam wrapper
+    // pool (#222). Never use the off-hand key ~slot, a prefab or a counter as a hit.
+    int WatchRemoteFlash(object mod, object visual, GameObject hand, int operation)
+    {
+        int claims = 0;
+        bool firing = (byte)GateField(visual, "lastPhase") == 1 && operation != 0;
+        var lease = ((IDictionary)GateField(mod, "remoteGunVfxLeases"))[remoteSlot];
+        if (lease != null && ReferenceEquals(GateField(lease, "go"), hand))
+        {
+            claims = (int)GateField(lease, "continuousRoots");
+            bool current = firing && !(bool)GateField(lease, "muzzleEnded")
+                && (ushort)GateField(lease, "muzzleOperation") == operation;
+            var owners = (IDictionary)GateField(mod, "remoteGunVfxOwners");
+            foreach (object root in (IEnumerable)GateField(lease, "spawned"))
+            {
+                if (!(bool)GateField(root, "continuous")) continue;
+                var fx = (GameObject)GateField(root, "instance");
+                bool bound = current && fx != null && ReferenceEquals(owners[fx], lease);
+                TrackFlash(fx, hand, bound ? operation : 0, "muzzle_lease");
+            }
+        }
+        var beam = ((IDictionary)GateField(mod, "remoteGunPresentations"))[remoteSlot];
+        if (beam != null && (ushort)GateField(beam, "gunId") == gateGun.PickupObjectId
+            && (bool)GateField(beam, "active"))
+        {
+            claims++;
+            bool current = firing && (ushort)GateField(beam, "operationId") == operation;
+            WatchFlash((VFXPool)GateField(beam, "muzzlePool"), hand, current ? operation : 0);
+        }
+        return claims;
+    }
+
+    void WatchShot(Projectile s)
+    {
+        if (s == null || !s.gameObject.activeInHierarchy) return;
+        if ((gateOwner != null && ReferenceEquals(s.Owner, gateOwner)) ||
+            (gateGun != null && ReferenceEquals(s.PossibleSourceGun, gateGun)))
+            gateProjectiles.Add(s);
+    }
+
+    void WatchRenderer(Renderer r)
+    {
+        if (r != null) gateRenderers.Add(r);
+    }
+
+    // Called by the Driver every update, with no witness cap. A wire key is
+    // (slot << 32) | id, not an id. Counts are local, not cross-process IDs.
+    public static int[] GunGateCensus(string phase, int epoch, bool publish)
+    {
+        var p = active;
+        try { return p.Census(phase, epoch, publish); }
+        catch (Exception e) { p.SyncFault(e); return new int[9]; }
+    }
+
+    int[] Census(string phase, int epoch, bool publish)
+    {
+        if (!syncReady || syncModInst == null) return new int[9];
+        object mod = Read(syncModInst, null);
+        gateLive.Clear();
+        gateDrawn.Clear();
+        int shadow = 0, wire = 0, mesh = 0, hidden = 0, flashes = 0, example = 0;
+        foreach (Projectile s in StaticReferenceManager.AllProjectiles) WatchShot(s);
+        // Reconcile active orphans, even if both the native registry and sync table have already forgotten one.
+        if (publish) foreach (Projectile s in UnityEngine.Object.FindObjectsOfType<Projectile>()) WatchShot(s);
+        if (!gateLocal)
+        {
+            foreach (Projectile s in (IEnumerable)GateField(mod, "shadowProjectiles")) WatchShot(s);
+            foreach (BeamController b in (IEnumerable)GateField(mod, "shadowBeams"))
+                if (b != null && b.gameObject.activeInHierarchy && gateOwner != null
+                    && (ReferenceEquals(b.Owner, gateOwner) || ReferenceEquals(b.Gun, gateGun)))
+                    gateLive.Add(b.gameObject.GetInstanceID());
+            foreach (DictionaryEntry row in (IDictionary)GateField(mod, "teammateShots"))
+            {
+                ulong k = (ulong)row.Key;
+                if ((int)(k >> 32) != remoteSlot) continue;
+                object f = sf.GetValue(row.Value);
+                if (f == null || (int)so.GetValue(f) != remoteSlot || (uint)si.GetValue(f) != (uint)k)
+                    throw new InvalidOperationException("shot77 binding");
+                tk2dSprite s = sv.GetValue(row.Value) as tk2dSprite;
+                Renderer r = s == null ? null : s.renderer;
+                WatchRenderer(r);
+                if (Visible(r)) wire++;
+                else if ((bool)sa.GetValue(row.Value)) wire++;
+                else hidden++; // silent hide alone cannot prove retirement
+            }
+            foreach (DictionaryEntry row in (IDictionary)GateField(mod, "teammateMeshes"))
+            {
+                if ((int)((ulong)row.Key >> 32) != remoteSlot) continue;
+                Renderer r = GateField(row.Value, "renderer") as Renderer;
+                WatchRenderer(r);
+                if (Visible(r)) mesh++;
+            }
+            object receiver = GateField(mod, "genericBeamReceiver");
+            if (receiver != null)
+                foreach (DictionaryEntry row in (IDictionary)GateField(receiver, "active"))
+                    if ((int)((ulong)row.Key >> 32) == remoteSlot) mesh++;
+        }
+        else if (gateGun != null && (bool)syncLive.Invoke(null, new object[] { gateGun }))
+            gateLive.Add(gateGun.GetInstanceID());
+        foreach (Projectile s in gateProjectiles)
+        {
+            if (s == null || !s.gameObject.activeInHierarchy) continue;
+            if (s.Owner != null && gateOwner != null && !ReferenceEquals(s.Owner, gateOwner)) continue;
+            gateLive.Add(s.gameObject.GetInstanceID());
+            if (s.sprite != null) WatchRenderer(s.sprite.renderer);
+            if (!gateLocal)
+            {
+                shadow++;
+                if (gateArmed && gateSourceShot == 0 && gateGun != null
+                    && ReferenceEquals(s.Owner, gateOwner) && (ReferenceEquals(s.PossibleSourceGun, gateGun)
+                        || ReferenceEquals(s, Read(syncLast, gateGun))))
+                    gateSourceShot = s.GetInstanceID();
+                if (gateArmed && !gateSeen && s.sprite != null && Visible(s.sprite.renderer)
+                    && gateGun != null && ReferenceEquals(s.PossibleSourceGun, gateGun))
+                    SyncEmit(gateGun.PickupObjectId, "shadow_projectile", s.GetInstanceID(), s.sprite.GetInstanceID());
+            }
+        }
+        foreach (Renderer r in gateRenderers)
+            if (Visible(r)) gateDrawn.Add(r.gameObject.GetInstanceID());
+        gateLive.UnionWith(gateDrawn);
+        if (gateLive.Count != 0) example = gateLive.First();
+        bool continuous = gateGun != null && gateGun.usesContinuousMuzzleFlash;
+        if (continuous)
+        {
+            WatchFlash(gateGun.muzzleFlashEffects);
+            WatchFlash(gateGun.finalMuzzleFlashEffects);
+            WatchFlash(gateGun.CriticalMuzzleFlashEffects);
+        }
+        int operation = 0, claims = 0;
+        bool viewBound = false;
+        if (!gateLocal && gateGun != null && (gateId == 177 || gateId == 345))
+        {
+            object visual = ((IDictionary)GateField(mod, "remoteGunVisuals"))[remoteSlot];
+            if (visual != null && (ushort)GateField(visual, "gunId") == gateGun.PickupObjectId)
+            {
+                var hand = (GameObject)GateField(visual, "go");
+                viewBound = hand != null && hand.activeInHierarchy && (bool)GateField(visual, "drawReady");
+                if (viewBound) operation = (ushort)GateField(visual, "lastOperationId");
+                if (continuous && hand != null) claims = WatchRemoteFlash(mod, visual, hand, operation);
+            }
+        }
+        foreach (GameObject fx in gateFlash)
+        {
+            if (fx == null || !fx.activeInHierarchy) continue;
+            bool attached = gateGun != null && fx.transform.IsChildOf(gateGun.transform);
+            if (attached || fx.GetComponentsInChildren<Renderer>().Any(Visible))
+            { flashes++; example = fx.GetInstanceID(); }
+        }
+        bool lit = continuous && (bool)GateField(gateGun, "m_isContinuousMuzzleFlashOut");
+        // A stale boolean without a live attached/drawable object is not proof of a visible leak.
+        if ((lit || claims > 0) && flashes == 0) hidden++;
+        if (gateLocal && gateArmed && flashes > 0) gateFlashSeen = true;
+        // Missing visuals can never become a successful zero-vs-zero proof.
+        int live = Math.Max(gateLive.Count, Math.Max(wire, mesh));
+        if (publish)
+            Add("shot_census", "{\"caseId\":" + Quote(gateCase) + ",\"phase\":" + Quote(phase)
+                + ",\"epoch\":" + Num(epoch) + ",\"alive\":" + Num(live) + ",\"drawable\":" + Num(gateDrawn.Count)
+                + ",\"muzzle\":" + Num(flashes) + ",\"muzzleFlag\":" + Yes(lit) + ",\"continuous\":" + Yes(continuous)
+                + ",\"muzzleSeen\":" + Yes(gateFlashSeen) + ",\"gunBound\":" + Yes(gateGun != null)
+                + (gateLocal && gateId == 21 && gateGun != null ? ",\"reloading\":" + Yes(gateGun.IsReloading) : "")
+                + ",\"viewBound\":" + Yes(viewBound) + ",\"operationId\":" + Num(operation)
+                + ",\"muzzleClaims\":" + Num(claims) + ",\"sourceShot\":" + Num(gateSourceShot)
+                + ",\"shadow\":" + Num(shadow) + ",\"shot77\":" + Num(wire) + ",\"mesh79\":" + Num(mesh)
+                + ",\"hidden\":" + Num(hidden) + ",\"example\":" + Num(example)
+                + ",\"nativeFrame\":" + Num(Time.frameCount) + "}");
+        return new[] { live, flashes, gateSeen ? 1 : 0, 1, hidden, gateFlashSeen ? 1 : 0,
+            gateSourceShot, viewBound ? 1 : 0, gateDrawn.Count };
+    }
+
     void InstallClientSync()
     {
         if (!synMode && !itemMode)
         {
-            string raw = Environment.GetEnvironmentVariable("ETG_LAB_SWEEP_IDS");
+            string raw = Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "pickup_sweep"
+                ? "177,345,21" : Environment.GetEnvironmentVariable("ETG_LAB_SWEEP_IDS");
             if (String.IsNullOrEmpty(raw)) throw new InvalidOperationException("Missing sweep IDs");
             foreach (string s in raw.Split(','))
             {
@@ -3080,7 +3539,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             catch (Exception e) { p.SyncFault(e); }
             return;
         }
-        if (__0 == "case_begin")
+        if (__0 == "case_begin" || __0 == "gun_begin")
         {
             p.syncCounts.Clear();
             p.syncSeen.Clear();
@@ -3091,7 +3550,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             p.diagObservedGuns.Clear();
             p.diagShot77Ids.Clear();
         }
-        else if (__0 == "case_end" && p.diagCaseId >= 0)
+        else if ((__0 == "case_end" || __0 == "gun_end") && p.diagCaseId >= 0)
         {
             if (p.diagEmitted == 0 || Environment.GetEnvironmentVariable("ETG_LAB_SYNC_DIAG") == "1")
             {
@@ -3149,7 +3608,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         return id == UInt16.MaxValue ? -1 : id;
     }
 
-    void SyncEmit(int gun, string route, long entity, int visual)
+    void SyncEmit(int gun, string route, long entity, int visual, int hand = 0, int operation = 0)
     {
         if (synMode)
         {
@@ -3172,16 +3631,14 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             else itemShadowProj++;
             return;
         }
-        if (!syncReady || (!syncIds.Contains(gun) && !(diagCaseId == 545 && gun == 544 && route == "shadow_projectile")) || entity == 0 || visual == 0) return;
-        int n;
-        syncCounts.TryGetValue(gun, out n);
-        if (n >= 16) { if (diagCaseId == gun) diagCapped++; return; }
+        if (!syncReady || !gateArmed || gateLocal || !GateMatches(gun) || entity == 0 || visual == 0) return;
+        if (hand == 0) gateSeen = true; // a muzzle does not prove a projectile
         if (!syncSeen.Add(Num(gun) + ":" + route + ":" + Num(entity))) return;
-        syncCounts[gun] = n + 1;
-        if (diagCaseId == gun) diagEmitted++;
-        Add("client_sync_witness", "{\"version\":1,\"remoteSlot\":0,\"caseId\":" + Quote("gun_" + Num(gun))
+        diagEmitted++;
+        Add("client_sync_witness", "{\"version\":2,\"remoteSlot\":" + Num(remoteSlot) + ",\"caseId\":" + Quote(gateCase)
             + ",\"pickupObjectId\":" + Num(gun) + ",\"route\":" + Quote(route)
-            + ",\"entityId\":" + Num(entity) + ",\"visualId\":" + Num(visual) + "}");
+            + ",\"entityId\":" + Num(entity) + ",\"visualId\":" + Num(visual)
+            + (hand == 0 ? "" : ",\"handId\":" + Num(hand) + ",\"operationId\":" + Num(operation)) + "}");
     }
 
     public struct SyncState { internal bool valid, beam; internal Projectile previous; internal int id; }
@@ -3189,7 +3646,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     {
         __state = default(SyncState);
         var p = active;
-        if (p == null || !p.syncReady || __0 != 0 || __2 == null) return;
+        if (p == null || !p.syncReady || __0 != p.remoteSlot || __2 == null) return;
         try
         {
             if (!p.synMode && !p.itemMode && p.diagCaseId >= 0)
@@ -3204,6 +3661,11 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
                 : (!p.syncIds.Contains(__2.PickupObjectId) && !(p.diagCaseId == 545 && __2.PickupObjectId == 544)))) return;
             if (__2.CurrentOwner == null
                 || !(bool)p.syncShadow.Invoke(null, new object[] { __2.CurrentOwner })) return;
+            if (!p.itemMode && !p.synMode && p.GateMatches(__2.PickupObjectId))
+            {
+                p.gateGun = __2;
+                p.gateOwner = __2.CurrentOwner;
+            }
             if (p.synMode && __1 != null)
             {
                 bool isSecondary = ReferenceEquals(__2, AccessTools.Field(__1.GetType(), "secondaryGun").GetValue(__1));
@@ -3233,14 +3695,23 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     {
         diagAttackTarget = null;
         var p = active;
-        if (p == null || !p.syncReady || !__runOriginal || !__state.valid || __0 != 0 || __2 == null) return;
+        if (p == null || !p.syncReady || !__runOriginal || !__state.valid || __0 != p.remoteSlot || __2 == null) return;
         try
         {
             if (__2.PickupObjectId != __state.id || __2.CurrentOwner == null ||
                 !(bool)p.syncShadow.Invoke(null, new object[] { __2.CurrentOwner })) return;
             var v = Read(p.syncLast, __2) as Projectile;
             if (v != null && !ReferenceEquals(v, __state.previous) && ReferenceEquals(v.Owner, __2.CurrentOwner))
-                p.SyncEmit(__state.id, "shadow_projectile", v.GetInstanceID(), v.GetInstanceID());
+            {
+                if (p.gateArmed && p.GateMatches(__state.id))
+                {
+                    p.gateProjectiles.Add(v);
+                    if (p.gateSourceShot == 0 && ReferenceEquals(p.gateGun, __2) && v.gameObject.activeInHierarchy)
+                        p.gateSourceShot = v.GetInstanceID();
+                }
+                if (!p.gateArmed || v.GetComponentsInChildren<Renderer>().Any(Visible))
+                    p.SyncEmit(__state.id, "shadow_projectile", v.GetInstanceID(), v.GetInstanceID());
+            }
             else if (__state.id == p.diagCaseId)
             {
                 if (v == null) p.diagAfterNull++;
@@ -3268,9 +3739,9 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
                 if (p.diagCaseId >= 0 && mapped == p.diagCaseId) p.diagShot77Filtered++;
                 return;
             }
-            if (f == null || (int)p.so.GetValue(f) != 0) return;
+            if (f == null || (int)p.so.GetValue(f) != p.remoteSlot) return;
             uint id = (uint)p.si.GetValue(f);
-            if (id == 0 || __0 != (ulong)id ||
+            if (id == 0 || __0 != (((ulong)(uint)p.remoteSlot << 32) | id) ||
                 !(bool)p.syncCurrent.Invoke(__instance, new object[] { __0, __1 })) return;
             var v = p.sv.GetValue(__1) as tk2dSprite;
             if (v == null || v.renderer == null || !v.renderer.enabled || !v.gameObject.activeInHierarchy)
@@ -3282,6 +3753,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             if (p.proofAction && p.proofIndex == 437 && mapped == 593 && p.proofShots.Count < 128 && p.proofShots.Add(id))
                 p.Add("synergy_probe_shot77_visible", p.proofFields + ",\"ownerSlot\":0,\"messageCode\":119"
                     + ",\"gunId\":593,\"projectileWireId\":" + Num(id) + ",\"visualId\":" + Num(v.GetInstanceID()) + "}");
+            if (p.gateArmed && p.GateMatches(mapped)) p.WatchRenderer(v.renderer);
             p.SyncEmit(mapped, "shot77", id, v.GetInstanceID());
         }
         catch (Exception e) { p.SyncFault(e); }
@@ -3291,7 +3763,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
                                 byte __5, Renderer __6, bool __runOriginal)
     {
         var p = active;
-        if (p == null || !p.syncReady || !__runOriginal || __1 != 0 || __2 == 0 || __6 == null) return;
+        if (p == null || !p.syncReady || !__runOriginal || __1 != p.remoteSlot || __2 == 0 || __6 == null) return;
         try
         {
             bool generic = __6.gameObject.name.StartsWith("EtgmGenericBeamMesh_", StringComparison.Ordinal);
@@ -3303,6 +3775,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
                     + ",\"meshId\":" + Num(__2) + ",\"visualId\":" + Num(__6.GetInstanceID())
                     + ",\"wireGunId\":" + Num(__3) + ",\"flags\":" + Num(__5)
                     + ",\"vertices\":" + Num(f.sharedMesh.vertexCount) + ",\"rendererVisible\":true}");
+            if (p.gateArmed && p.GateMatches(p.SyncGun(__instance, __3))) p.WatchRenderer(__6);
             if (generic || (__5 & 16) != 0)
                 p.SyncEmit(p.SyncGun(__instance, __3), generic ? "mesh79_generic" : "mesh79_primary",
                     __2, __6.GetInstanceID());
@@ -3444,7 +3917,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             if (m.Name == "PostEvent" && m.ReturnType == typeof(uint) &&
                 a.Length >= 2 && a[0].ParameterType == typeof(string) &&
                 a[1].ParameterType == typeof(GameObject))
-            { Patch(m, null, "AudioPost"); posts++; }
+            { Patch(m, "AudioBefore", "AudioPost"); posts++; }
             else if (m.Name == "StopPlayingID" && m.ReturnType == typeof(void) &&
                      a.Length >= 1 && a[0].ParameterType == typeof(uint))
             { Patch(m, null, "AudioStop"); stops++; }
@@ -3458,6 +3931,8 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         }
         if (posts != 6 || stops != 3 || scoped != 1 || global != 1)
             throw new MissingMethodException("Unexpected AkSoundEngine audio overload set");
+        if (Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "pickup_sweep")
+            Add("pickup_audio_ready", "{\"version\":2,\"overloads\":" + posts + "}");
     }
 
     static int AudioEmitter(GameObject go) { return go == null ? 0 : go.GetInstanceID(); }
@@ -3636,10 +4111,27 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         }
     }
 
+    string audioFields;
+    [ThreadStatic] static int postDepth;
+    int postChain;
+
+    public static void BeginPickupAudio(string fields) { active.audioFields = fields; }
+    public static void EndPickupAudio() { active.audioFields = null; }
+    public static void AudioBefore() { postDepth++; }
+
     public static void AudioPost(string __0, GameObject __1, uint __result, bool __runOriginal)
     {
+        // Nested Wwise overload forwarding is one call. Two top-level calls are two,
+        // even when headless playback returns zero for both in the same frame.
+        bool outer = --postDepth == 0;
         var p = active;
-        if (p == null || !__runOriginal || string.IsNullOrEmpty(__0)) return;
+        if (p == null || string.IsNullOrEmpty(__0)) return;
+        if (outer && (__0 == "Play_OBJ_key_pickup_01" || __0.StartsWith("Play_OBJ_coin_", StringComparison.Ordinal)))
+            p.Add("pickup_audio", (p.audioFields == null ? "{" : p.audioFields + ",")
+                + "\"eventName\":" + Quote(__0) + ",\"playingId\":" + Num(__result)
+                + ",\"executedOriginal\":" + Yes(__runOriginal) + ",\"role\":" + Quote(p.role)
+                + ",\"callChain\":" + Num(++p.postChain) + ",\"emitterId\":" + Num(AudioEmitter(__1)) + "}");
+        if (!__runOriginal) return;
         lock (p.gate) p.WwisePost(__0, __1, __result);
         bool loop = __0.IndexOf("loop", StringComparison.OrdinalIgnoreCase) >= 0;
         bool stop = __0.StartsWith("stop", StringComparison.OrdinalIgnoreCase);
@@ -3811,8 +4303,13 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
 
         var a = actor.spriteAnimator;
         var cur = a == null ? null : a.CurrentClip;
-        if (cur == null || cur.frames == null || cur.frames.Length == 0) return false;
-        int expected = a.CurrentFrame;
+        int expected = cur != null && cur.frames != null && cur.frames.Length > 0 ? a.CurrentFrame : -1;
+        if (expected < 0)
+        {
+            // Pending poses are diagnostics, not animator_sample evidence for compare_run.
+            Add("animator_pending", "{\"objectId\":" + Num(id) + ",\"displayFrame\":-1,\"expectedDisplayFrame\":-1}");
+            return false;
+        }
         int displayed = DisplayedFrame(actor.sprite, cur.frames, expected);
         Add("animator_sample", "{\"actor\":" + Quote(label)
             + ",\"clip\":" + Quote(displayed < 0 ? "sprite_mismatch" : cur.name)
@@ -3895,6 +4392,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         if (!running) return;
         Application.logMessageReceivedThreaded -= UnityLog;
         if (listener != null) { BepInEx.Logging.Logger.Listeners.Remove(listener); listener.Dispose(); }
+        EndHoming();
         if (harmony != null) harmony.UnpatchSelf();
         active = null;
         lock (gate) running = false;

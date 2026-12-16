@@ -1311,8 +1311,9 @@ namespace EtgMultiplayer
             if (boomerangGather != null)
             {
                 harmony.Patch(boomerangGather,
-                    prefix: new HarmonyMethod(hooks, "ClientProjectileTargetsPrefix"),
-                    finalizer: new HarmonyMethod(hooks, "ClientProjectileTargetsScopeFinalizer"));
+                    prefix: new HarmonyMethod(hooks, "BeginPlayerTargetCall"),
+                    transpiler: new HarmonyMethod(hooks, "PlayerProjectileTargetsTranspiler"),
+                    finalizer: new HarmonyMethod(hooks, "EndPlayerTargetCall"));
             }
             MethodInfo bounceAdjustVector = AccessTools.Method(
                 typeof(BounceProjModifier),

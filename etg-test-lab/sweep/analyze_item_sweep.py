@@ -2,25 +2,15 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
+
+# The lab launchers also use python -I -S.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sweep_gates import read_role, strict_json, grade_ghost_library, validate_duo
 
 
 COMPANION_TYPES = {"CompanionItem", "PlayerOrbitalItem", "IounStoneOrbitalItem"}
 
-
-def load_ndjson(path):
-    rows = []
-    if not os.path.exists(path):
-        return rows
-    with open(path, "r", encoding="utf-8", errors="replace") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rows.append(json.loads(line))
-            except Exception:
-                pass
-    return rows
 
 
 def grade_clone820(logs, actor_role):
@@ -127,10 +117,12 @@ def main():
     ap.add_argument("--actor-role", default="host", choices=["host", "client"])
     ap.add_argument("--shard-index", type=int, default=0)
     ap.add_argument("--shard-count", type=int, default=1)
+    ap.add_argument("--launcher-exit", type=int)
+    ap.add_argument("--seed", type=int)
     args = ap.parse_args()
 
     manifest_path = os.path.join(args.run_dir, "run.json")
-    manifest = json.load(open(manifest_path, "r", encoding="utf-8")) if os.path.exists(manifest_path) else {}
+    manifest = strict_json(Path(manifest_path).read_text(encoding="utf-8-sig")) if os.path.exists(manifest_path) else {}
     cat = json.load(open(args.catalog, "r", encoding="utf-8"))
     item_meta = {}
     for x in cat.get("active_items", []):
@@ -138,15 +130,20 @@ def main():
     for x in cat.get("passive_items", []):
         item_meta[("passive", int(x["pickupObjectId"]))] = x
 
-    host_events = load_ndjson(os.path.join(args.run_dir, "host.events.ndjson"))
-    client_events = load_ndjson(os.path.join(args.run_dir, "client.events.ndjson"))
+    host_events, host_errors = read_role(args.run_dir, "host")
+    client_events, client_errors = read_role(args.run_dir, "client")
+    gate_errors = host_errors + client_errors
+    checks = validate_duo(manifest, {"host": host_events, "client": client_events},
+                          args.launcher_exit, "item_sweep", require_launcher=False)
+    gate_errors.extend(x["detail"] for x in checks if x["status"] == "RED")
+    gate_missing = [x["detail"] for x in checks if x["status"] == "YELLOW"]
+    if args.seed is not None and manifest.get("seed") != args.seed:
+        gate_missing.append("seed mismatch")
 
     host_end = {}
     client_end = {}
     host_sync = {}
     client_sync = {}
-    host_errors = []
-    client_errors = []
 
     for ev in host_events:
         t = ev.get("type")
@@ -155,8 +152,6 @@ def main():
             host_end[p["caseId"]] = p
         elif t == "item_sync_end" and p.get("caseId"):
             host_sync[p["caseId"]] = p
-        elif t in ("exception", "driver_error", "error"):
-            host_errors.append(ev)
 
     for ev in client_events:
         t = ev.get("type")
@@ -165,8 +160,6 @@ def main():
             client_end[p["caseId"]] = p
         elif t == "item_sync_end" and p.get("caseId"):
             client_sync[p["caseId"]] = p
-        elif t in ("exception", "driver_error", "error"):
-            client_errors.append(ev)
 
     actor_end_map = client_end if args.actor_role == "client" else host_end
 
@@ -174,7 +167,8 @@ def main():
     host_exit = (roles.get("host") or {}).get("exitCode")
     client_exit = (roles.get("client") or {}).get("exitCode")
     residual = manifest.get("residualEtgCount")
-    run_healthy = (host_exit == 0 and client_exit == 0 and residual == 0 and not manifest.get("runnerError"))
+    run_healthy = (host_exit == 0 and client_exit == 0 and residual == 0
+                   and not manifest.get("runnerError") and not gate_errors and not gate_missing)
 
     specs = [s.strip() for s in args.specs.split(",") if s.strip()]
     results = []
@@ -220,7 +214,7 @@ def main():
             comp_rej = int(hs.get("companionStateRejected", 0)) + int(cs.get("companionStateRejected", 0))
             act_fail = int(hs.get("activeItemPresentationFailed", 0)) + int(cs.get("activeItemPresentationFailed", 0))
             act_rej = int(hs.get("activeItemUseRejected", 0)) + int(cs.get("activeItemUseRejected", 0))
-            proj_obs = int(cs.get("shot77", 0)) + int(cs.get("mesh79", 0)) + int(cs.get("shadowProj", 0)) + int(cs.get("shadowBeam", 0))
+            proj_obs = sum(int(obs_sync.get(k, 0)) for k in ("shot77", "mesh79", "shadowProj", "shadowBeam"))
             env_sent = int(cs.get("environmentRequestCounter", 0))
             env_ack = int(hs.get("envAckApplied", 0))
             blank_ack = int(hs.get("blankAckAccepted", 0))
@@ -228,7 +222,12 @@ def main():
             bh_uplink = int(hs.get("blackHoleUplink", 0))
             host_shots = int(hs.get("hostShotsReceived", 0))
 
-            if not acquired or not cleaned:
+            if kind == "passive" and pid == 607:
+                verdict, reason = grade_ghost_library({"host": host_events, "client": client_events},
+                                                      args.actor_role, a.get("actorSlot"))
+                if not cleaned or act_fail or act_rej or comp_unres or comp_rej:
+                    verdict, reason = "RED", "MASK_CLEANUP_OR_SYNC_FAILED"
+            elif not acquired or not cleaned:
                 verdict = "RED"
                 reason = f"actor_failed(acquired={acquired},cleaned={cleaned},detail={a.get('detail','')})"
             elif act_fail > 0 or act_rej > 0 or comp_unres > 0 or comp_rej > 0:
@@ -299,6 +298,10 @@ def main():
                     verdict = "YELLOW"
                     reason = "passive_no_client_proj_or_companion_obs"
 
+        if gate_errors:
+            verdict, reason = "RED", f"duo veto: {gate_errors[0]}; case: {reason}"
+        elif not run_healthy and verdict == "GREEN":
+            verdict, reason = "YELLOW", "incomplete duo; " + reason
         counts[verdict] += 1
         results.append({
             "caseId": case_id,
@@ -325,6 +328,9 @@ def main():
         "residualEtgCount": residual,
         "hostErrorCount": len(host_errors),
         "clientErrorCount": len(client_errors),
+        "gateErrors": gate_errors,
+        "gateMissing": gate_missing,
+        "launcherExit": args.launcher_exit,
         "counts": counts,
         "cases": results,
     }
