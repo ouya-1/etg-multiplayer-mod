@@ -740,6 +740,15 @@ namespace EtgMultiplayer
             return count;
         }
 
+        // Recovery authority belongs to a role and a connection incarnation, not just a seat.
+        private bool RecoveryIdentityMatches(bool client, int slot, Guid wire, Guid run,
+            Guid participant, uint epoch, uint binding)
+        {
+            return sessionStarted && (client ? IsClient : hosting && !IsClient)
+                && slot == (client ? mySlot : 0) && wireSessionId == wire && runId == run
+                && participantId == participant && sessionEpoch == epoch && localOriginBinding == binding;
+        }
+
         private Guid ParticipantForSlot(int slot)
         {
             if (slot == (IsClient ? mySlot : 0)) return participantId;

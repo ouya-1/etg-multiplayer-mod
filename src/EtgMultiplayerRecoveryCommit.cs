@@ -217,15 +217,16 @@ namespace EtgMultiplayer
                 || !ReferenceEquals(restore.player.healthHaver, restore.health)
                 || clientHostResumeRequired != restore.hostResume || clientRecoveryRequired != restore.recoveryRequired
                 || !ReferenceEquals(pendingClientJournal, restore.pending)
-                || wireSessionId != restore.wire || runId != restore.run || participantId != restore.participant
-                || ParticipantForSlot(0) != restore.host || sessionEpoch != restore.epoch
-                || mySlot != restore.slot) return false;
+                || !RecoveryIdentityMatches(true, restore.slot, restore.wire, restore.run, restore.participant,
+                    restore.epoch, localOriginBinding) || ParticipantForSlot(0) != restore.host) return false;
             return true;
         }
 
         private bool ClientJournalRestoreIdentified(ClientJournalRestore restore)
         {
-            if (!ClientJournalOwnerCurrent(restore) || localOriginBinding != restore.binding
+            if (!ClientJournalOwnerCurrent(restore)
+                || !RecoveryIdentityMatches(true, restore.slot, restore.wire, restore.run, restore.participant,
+                    restore.epoch, restore.binding)
                 || !restore.connection.Equals(manualPeer)) return false;
             Peer current;
             if (!peers.TryGetValue(restore.connection, out current) || !ReferenceEquals(current, restore.transport)
@@ -507,6 +508,75 @@ namespace EtgMultiplayer
             }
         }
 
+        private void InstallClientJournalNative(ClientJournalRestore restore, bool appliedInventory)
+        {
+            PlayerController player = restore.player;
+            if (appliedInventory && restore.snapshot.shop != null)
+                RestoreNpcShopPersonal(player, restore.snapshot.shop.personal);
+            RequireRecoveryManagedInputs(restore);
+            StageClientRecoveryDrops(restore);
+            if (appliedInventory)
+                RestoreGunSoulRecoveryAppearance(player, restore.snapshot.gunSoul);
+            RequireRecoveryManagedInputs(restore);
+            if (restore.snapshot.floor == restore.floor)
+            {
+                RestoreNpcShopRecovery(restore);
+                Dungeonator.DungeonData data = GameManager.Instance.Dungeon.data;
+                int x = Mathf.FloorToInt(restore.snapshot.position.x), y = Mathf.FloorToInt(restore.snapshot.position.y);
+                if (data.CheckInBoundsAndValid(x, y) && data[x, y].type == Dungeonator.CellType.FLOOR)
+                    player.WarpToPoint(restore.snapshot.position, false, true);
+                else
+                {
+                    restore.positionPending = true;
+                    restore.positionBeforeRoomReplay = player.transform.position;
+                }
+                RestoreNpcOxItems(restore);
+                RestoreNpcJailRecovery(restore);
+                RestoreNpcOxSources(restore);
+                RestoreGunSoulPersonalSequence(restore.snapshot.gunSoul == null
+                    ? 0u : restore.snapshot.gunSoul.personalSequence);
+                gunSoulWorldOnlineStartSequence = restore.snapshot.gunSoulWorldSequence ?? 0u;
+                QueueGunSoulRecoveryWorld(restore.snapshot.gunSoul, restore.snapshot.floor, player);
+            }
+        }
+
+        // The installed receipt and its success log are published only after the live
+        // owner has survived native inventory, world and personal-state installation.
+        private void PublishClientJournalInstallation(ClientJournalRestore restore)
+        {
+            RequireRecoveryManagedInputs(restore);
+            InstallNpcContributionRecords(restore.contributions);
+            InstallLocalNpcTrades(restore.trades);
+            completedPickupGrants.Clear();
+            foreach (int id in restore.snapshot.grants) completedPickupGrants.Add(id);
+            pendingDrops.Clear();
+            foreach (KeyValuePair<int, PendingDrop> pair in restore.drops) pendingDrops.Add(pair.Key, pair.Value);
+            InstallRecoveryWallet(restore.wallet, restore.walletAfter);
+            incomeBaselineInstalled = true; incomeBaselineId = restore.wallet.PendingBaselineId;
+            incomeWalletRestored = true; incomeBranchAuthority = restore.snapshot.incomeBranch;
+            nextDropId = restore.snapshot.nextDrop; nextHitSequence = restore.snapshot.hitSequence;
+            localVitals = restore.vitals; restore.player.DeathsThisRun = localVitals.deaths;
+            RequireClientJournalRestore(restore);
+            RestoreNpcGunslingTasks(restore);
+            RequireClientJournalRestore(restore);
+            RestoreNpcWinchesterGames(restore);
+            RequireClientJournalRestore(restore);
+            RestoreActiveItemOrdinal(restore.snapshot.activeItemUseOrdinal);
+            // Install with the item cooldowns, never on receipt renewal. A later
+            // floor or a restarted host owns a different cumulative ledger.
+            if (restore.snapshot.floor == restore.floor && restore.snapshot.damageWire == restore.wire)
+            {
+                damageCreditAppliedGeneration = restore.snapshot.damageGeneration;
+                damageCreditAppliedTotal = activeItemDamageCreditAppliedTotal = restore.snapshot.damageApplied;
+                damageCreditAppliedSequence = restore.snapshot.damageSequence;
+            }
+            RequireClientJournalRestore(restore);
+            restore.completed = true;
+            if (restore.positionPending) pendingTeleporterJournalPosition = restore;
+            LogBoth("Client recovery inventory and operation journal restored: floor=" + restore.snapshot.floor
+                + " grants=" + restore.snapshot.grants.Count + " pendingDrops=" + restore.snapshot.drops.Count);
+        }
+
         private void RestoreClientJournalTransaction(ClientRecoveryJournal journal)
         {
             RequireRecovery(!clientJournalRestoreActive, "Client journal restoration is already in progress.");
@@ -557,69 +627,18 @@ namespace EtgMultiplayer
                 if (appliedInventory)
                 {
                     ApplyRecoveryInventory(player, restore.snapshot.inventory, restore.snapshot.gunSoul);
+                    RequireRecoveryManagedInputs(restore);
                     RestoreCrestRecovery(restore.snapshot.crest, player);
                 }
-                if (!clientRecoveryInventoryPrepared && restore.snapshot.shop != null)
-                    RestoreNpcShopPersonal(player, restore.snapshot.shop.personal);
-                RequireRecoveryManagedInputs(restore);
-                StageClientRecoveryDrops(restore);
-                if (appliedInventory)
-                    RestoreGunSoulRecoveryAppearance(player, restore.snapshot.gunSoul);
-                RequireRecoveryManagedInputs(restore);
-                if (restore.snapshot.floor == restore.floor)
-                {
-                    RestoreNpcShopRecovery(restore);
-                    Dungeonator.DungeonData data = GameManager.Instance.Dungeon.data;
-                    int x = Mathf.FloorToInt(restore.snapshot.position.x), y = Mathf.FloorToInt(restore.snapshot.position.y);
-                    if (data.CheckInBoundsAndValid(x, y) && data[x, y].type == Dungeonator.CellType.FLOOR)
-                        player.WarpToPoint(restore.snapshot.position, false, true);
-                    else
-                    {
-                        restore.positionPending = true;
-                        restore.positionBeforeRoomReplay = player.transform.position;
-                    }
-                    RestoreNpcOxItems(restore);
-                    RestoreNpcJailRecovery(restore);
-                    RestoreNpcOxSources(restore);
-                    RestoreGunSoulPersonalSequence(restore.snapshot.gunSoul == null
-                        ? 0u : restore.snapshot.gunSoul.personalSequence);
-                    gunSoulWorldOnlineStartSequence = restore.snapshot.gunSoulWorldSequence ?? 0u;
-                    QueueGunSoulRecoveryWorld(restore.snapshot.gunSoul, restore.snapshot.floor, player);
-                }
-                RequireRecoveryManagedInputs(restore);
-                InstallNpcContributionRecords(restore.contributions);
-                InstallLocalNpcTrades(restore.trades);
-                completedPickupGrants.Clear();
-                foreach (int id in restore.snapshot.grants) completedPickupGrants.Add(id);
-                pendingDrops.Clear();
-                foreach (KeyValuePair<int, PendingDrop> pair in restore.drops) pendingDrops.Add(pair.Key, pair.Value);
-                InstallRecoveryWallet(restore.wallet, restore.walletAfter);
-                incomeBaselineInstalled = true; incomeBaselineId = restore.wallet.PendingBaselineId;
-                incomeWalletRestored = true; incomeBranchAuthority = restore.snapshot.incomeBranch;
-                nextDropId = restore.snapshot.nextDrop; nextHitSequence = restore.snapshot.hitSequence;
-                localVitals = restore.vitals; player.DeathsThisRun = localVitals.deaths;
-                RestoreNpcGunslingTasks(restore);
-                RestoreNpcWinchesterGames(restore);
-                RestoreActiveItemOrdinal(restore.snapshot.activeItemUseOrdinal);
-                // Install with the item cooldowns, never on receipt renewal. A later
-                // floor or a restarted host owns a different cumulative ledger.
-                if (restore.snapshot.floor == restore.floor && restore.snapshot.damageWire == restore.wire)
-                {
-                    damageCreditAppliedGeneration = restore.snapshot.damageGeneration;
-                    damageCreditAppliedTotal = activeItemDamageCreditAppliedTotal = restore.snapshot.damageApplied;
-                    damageCreditAppliedSequence = restore.snapshot.damageSequence;
-                }
-                restore.completed = true;
-                if (restore.positionPending) pendingTeleporterJournalPosition = restore;
-                LogBoth("Client recovery inventory and operation journal restored: floor=" + restore.snapshot.floor
-                    + " grants=" + restore.snapshot.grants.Count + " pendingDrops=" + restore.snapshot.drops.Count);
+                InstallClientJournalNative(restore, appliedInventory);
+                PublishClientJournalInstallation(restore);
             }
             catch
             {
                 if (restore != null && !restore.completed)
                 {
                     restore.failed = true;
-                    RetainMountedCrestBindings(restore.player);
+                    if (ClientJournalOwnerCurrent(restore)) RetainMountedCrestBindings(restore.player);
                     CleanupNpcWinchesterRestore(restore);
                     CleanupNpcGunslingRestore(restore);
                     CleanupClientRecoveryStage(restore);
