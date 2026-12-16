@@ -3,6 +3,7 @@ namespace EtgMultiplayer
     internal sealed class MapTeleportRequest
     {
         internal enum Step { Wait, Retry, Timeout, Cancel }
+        internal enum Verdict { Stale, Reject, Grant }
 
         private const float RetryInterval = 0.5f;
         private const int MaxAttempts = 6;
@@ -34,6 +35,12 @@ namespace EtgMultiplayer
             if (floor != currentFloor) return Step.Cancel;
             if (awaitingArrival || now < nextSendAt) return Step.Wait;
             return Attempts >= MaxAttempts ? Step.Timeout : Step.Retry;
+        }
+
+        internal Verdict ClassifyVerdict(uint txn, bool hasTarget, bool awaitingArrival, bool granted)
+        {
+            if (txn != Id || !hasTarget || awaitingArrival) return Verdict.Stale;
+            return granted ? Verdict.Grant : Verdict.Reject;
         }
 
         internal void Clear()

@@ -185,13 +185,15 @@ namespace EtgMultiplayer
             }
             // Packets can be handled before the tick on the deadline frame.
             AdvanceMapTeleportRequest(Time.unscaledTime);
-            if (txn != mapTeleportRequest.Id || mapTeleportPendingRoom == null || mapTeleportArrival != null)
+            MapTeleportRequest.Verdict decision = mapTeleportRequest.ClassifyVerdict(txn,
+                mapTeleportPendingRoom != null, mapTeleportArrival != null, verdict == MapTeleportWire.VerdictGrant);
+            if (decision == MapTeleportRequest.Verdict.Stale)
             {
                 // Late, superseded or duplicate verdict: never dispatch twice.
                 mapTeleportStaleVerdicts++;
                 return;
             }
-            if (verdict != MapTeleportWire.VerdictGrant)
+            if (decision == MapTeleportRequest.Verdict.Reject)
             {
                 mapTeleportRejected++;
                 ResetMapTeleportPending();
