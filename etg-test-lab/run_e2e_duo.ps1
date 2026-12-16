@@ -367,7 +367,10 @@ $runObj = [ordered]@{
     }
     residualEtgCount = $residual
 }
-if ($Scenario -eq 'refactor_live_verify') { $runObj['refactorCase'] = $env:ETG_LAB_REFACTOR_CASE }
+if ($Scenario -eq 'refactor_live_verify') {
+    $runObj['refactorCase'] = $env:ETG_LAB_REFACTOR_CASE
+    $runObj['timeoutSec'] = $TimeoutSec
+}
 if ($Scenario -eq 'pickup_sweep') { $runObj['pickupIds'] = $orderedPickupIds }
 if ($Scenario -eq 'shop_sweep') { $runObj['shopCases'] = $orderedCases }
 if ($Scenario -eq 'companion_sweep') { $runObj['companionCases'] = $selectedCompanions }

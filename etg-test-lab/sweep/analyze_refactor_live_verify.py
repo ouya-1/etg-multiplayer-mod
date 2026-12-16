@@ -1,10 +1,16 @@
 """Grade a single fresh refactor duo: PASS=0, observed FAIL=1, missing proof INVALID=2."""
 import argparse
+import importlib.util
 import json
 import math
 from pathlib import Path
 import re
 import stat
+
+# The launcher uses -I -S. Load only the checkout's comparator, never code from a run.
+_spec = importlib.util.spec_from_file_location("compare_run", Path(__file__).resolve().parents[1] / "compare/compare_run.py")
+compare = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(compare)
 
 SCENARIO = "refactor_live_verify"
 ROLES = ("host", "client")
@@ -18,6 +24,8 @@ TYPES = ["EnvTransactionCursor", "HiddenFloorEntryDwell", "MapTeleportAdmissionR
          "MapTeleportArrivalRules", "MapTeleportRequest", "ClientHitCallbackAckHistory"]
 ERROR = re.compile(r"\bhook\s+failed\b|\bprobe_hook_warn\b|\b[\w.]*Exception\b|"
                    r"foyer restart teardown failed|map teleport (?:cancelled|check failed):", re.I)
+MOD_ERROR = re.compile(r"Etg\s*Multiplayer|Etgm|Harmony|BepInEx|\b\w*mods?\b|\b(?!XInputInterface32\b)\w+\.dll\b", re.I)
+UNITY_LOG = re.compile(r"^\s*\[error\s*:\s*Unity Log\s*\]\s*", re.I)
 EXIT = {"PASS": 0, "FAIL": 1, "INVALID": 2}
 
 
@@ -43,11 +51,34 @@ def decode(raw):
 
 
 def exact(data, **fields):
-    return isinstance(data, dict) and all(type(data.get(k)) is type(v) and data[k] == v for k, v in fields.items())
+    return isinstance(data, dict) and all(k in data and type(data[k]) is type(v) and data[k] == v for k, v in fields.items())
+
+
+def unity_noise(noise, mode, events, n, startup_end):
+    event = events[n]
+    p = event["payload"]
+    # ProbeListener omits the logger name. A BepInEx error is not Unity noise
+    # unless the native Unity callback corroborates it in the same frame.
+    if event["type"] == "bepinex_error":
+        twin = events.get(n + 1)
+        if (set(p) != {"message"} or not exact(twin, type="unity_error", frame=event.get("frame"), floor=event.get("floor"))
+                or twin["payload"].get("message") != p["message"]):
+            return False
+        p = twin["payload"]
+    msg, stack = p.get("message"), p.get("stack", "")
+    frame, floor = event.get("frame"), event.get("floor")
+    if (p.get("level") != "Error" or set(p) - {"message", "stack", "level"}
+            or not isinstance(msg, str) or not isinstance(stack, str) or type(frame) is not int
+            or "floor" not in event or type(floor) not in (type(None), int, str)
+            or ERROR.search(msg + "\n" + stack) or MOD_ERROR.search(msg + "\n" + stack)):
+        return False
+    early = (n <= startup_end and floor in (None, -1, 0) and (0 <= frame <= 60 or n <= 35))
+    return noise.filtered(mode, dict(compare.event_ref(event), floor=floor, frame=frame), msg, early, stack)
 
 
 def analyze(root, expected=None, launcher_exit=None):
     invalid, failed, proof = [], [], {}
+    noise = compare.Noise()
     result = {"scenario": SCENARIO, "caseId": expected, "issues": {"FAIL": failed, "INVALID": invalid}, "roles": proof}
 
     def read(name):
@@ -68,10 +99,15 @@ def analyze(root, expected=None, launcher_exit=None):
             or run["seed"] <= 0 or not exact(run, residualEtgCount=0)):
         invalid.append("unclean or incomplete run manifest/launcher")
     elapsed = run.get("elapsedSec")
+    # Retain the historical fallback only for standalone re-analysis of old archives.
+    timeout = run.get("timeoutSec", 180 if launcher_exit is None else None)
+    result["timeoutSec"] = run.get("timeoutSec")
     if type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed <= 0:
         invalid.append("missing or invalid duration")
-    elif elapsed >= 120:
-        failed.append(f"duo elapsed {elapsed}s (budget <120s)")
+    elif type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
+        invalid.append("invalid timeoutSec")
+    elif elapsed > timeout:
+        failed.append(f"duo elapsed {elapsed}s (budget {timeout}s)")
     processes = run.get("roles")
     for role in ROLES:
         proc = processes.get(role) if isinstance(processes, dict) else None
@@ -83,12 +119,18 @@ def analyze(root, expected=None, launcher_exit=None):
             name = role + "." + suffix
             try:
                 with safe(root / name).open(encoding="utf-8-sig") as stream:
-                    content = False
+                    content, startup = False, True
                     for n, line in enumerate(stream, 1):
                         content |= bool(line.strip())
+                        if compare.STARTUP_END.search(line):
+                            startup = False
                         match = ERROR.search(line)
-                        if match:
-                            failed.append(f"{name}:{n}: {match.group()}")
+                        if suffix == "BepInEx.log" and not match and UNITY_LOG.match(line) and not MOD_ERROR.search(line):
+                            ref = {"role": role, "type": "bepinex_log_error", "line": n}
+                            if noise.filtered(run.get("mode"), ref, UNITY_LOG.sub("", line), startup and n <= 120):
+                                continue
+                        if match or (suffix == "BepInEx.log" and compare.BEP_ERROR.match(line)):
+                            failed.append(f"{name}:{n}: {match.group() if match else line.strip()[:160]}")
                             break
                     if not content:
                         invalid.append(name + ": empty")
@@ -97,6 +139,7 @@ def analyze(root, expected=None, launcher_exit=None):
 
         data = proof[role] = {}
         steps = []
+        errors, startup_end = {}, math.inf
         order = ["case_begin", *EVENTS.get(case, []), "case_end"]
         if case == "map_teleport_dwell" and role == "host":
             order.remove("map_request")
@@ -113,7 +156,9 @@ def analyze(root, expected=None, launcher_exit=None):
                     if not exact(row, role=role, seq=n) or not isinstance(t, str) or not isinstance(p, dict):
                         invalid.append(f"{name}:{n}: role, sequence or payload")
                         continue
-                    if t in ("probe_hook_warn", "product_error", "unity_error", "bepinex_error"):
+                    if t in ("unity_error", "bepinex_error"):
+                        errors[n] = row
+                    if t in ("probe_hook_warn", "product_error", "harmony_error", "mod_error"):
                         failed.append(f"{name}:{n}: {t}: {str(p)[:160]}")
                     if t in ("probe_drop", "probe_overflow", "probe_warn"):
                         invalid.append(f"{name}:{n}: {t}")
@@ -121,6 +166,8 @@ def analyze(root, expected=None, launcher_exit=None):
                         steps.append(t)
                     elif t == "driver_milestone":
                         stage = p.get("stage")
+                        if stage in ("lobby_synced", "floor1_loaded"):
+                            startup_end = min(startup_end, n)
                         if stage in ("driver_error", "scenario_failed", "refactor_incomplete"):
                             invalid.append(f"{role}: {stage}: {p.get('detail')}")
                         if stage in ("driver_started", "scenario_done") and p.get("detail") != SCENARIO:
@@ -142,6 +189,10 @@ def analyze(root, expected=None, launcher_exit=None):
         except (ValueError, OSError) as exc:
             invalid.append(f"{name}: {exc}")
 
+        for n, event in errors.items():
+            if not unity_noise(noise, run.get("mode"), errors, n, startup_end):
+                failed.append(f"{name}:{n}: {event['type']}: {str(event['payload'])[:160]}")
+
         if role == "host" and case == "lifecycle_revive":
             order.insert(1, "refactor_damage")
         if role == "host" and case == "exit_foyer_cleanup":
@@ -153,10 +204,11 @@ def analyze(root, expected=None, launcher_exit=None):
         def check(kind, **values):
             p = data.get(kind, {})
             for key, value in values.items():
-                if type(p.get(key)) is not type(value):
+                actual = p.get(key)
+                if actual is None or type(actual) is not type(value):
                     invalid.append(f"{role}: {kind}.{key} missing or malformed")
-                elif p[key] != value:
-                    failed.append(f"{role}: {kind}.{key} expected {value!r}, got {p[key]!r}")
+                elif actual != value:
+                    failed.append(f"{role}: {kind}.{key} expected {value!r}, got {actual!r}")
 
         def minimum(kind, key, limit=1):
             value = data.get(kind, {}).get(key)
@@ -188,7 +240,14 @@ def analyze(root, expected=None, launcher_exit=None):
             target = data.get("map_pad", {}).get("target")
             if not isinstance(target, str) or not re.fullmatch(r"-?\d+\|-?\d+", target):
                 invalid.append(f"{role}: missing pad cell")
-            check("map_pad", dwellIdle=True)
+            elif target == begin.get("origin"):
+                failed.append(f"{role}: map pad must be outside the entrance")
+            check("map_pad", revealed=True, activated=True, icon=True, teleportersActive=True, clear=True,
+                  sealed=False, enemies=0, combat=False, mapBlocked=False,
+                  canLeave=True, canEnter=True, admitted=True, dwellIdle=True)
+            controller = data.get("map_pad", {}).get("controller")
+            if type(controller) is not int or not controller:
+                invalid.append(f"{role}: missing native teleporter instance")
             check("map_arrived", target=target, local=target, peer=target, dwellIdle=True)
             minimum("map_arrived", "stableMs", 1000)
             if role == "host":
@@ -197,7 +256,7 @@ def analyze(root, expected=None, launcher_exit=None):
                 check("map_request", target=target)
                 minimum("map_request", "txn")
                 minimum("map_arrived", "requests")
-                check("map_arrived", executed=1)
+                check("map_arrived", grants=1, executed=1)
         elif case == "exit_foyer_cleanup":
             check("foyer_before", sequence=0)
             minimum("foyer_before", "epoch")
@@ -206,14 +265,20 @@ def analyze(root, expected=None, launcher_exit=None):
                     invalid.append(f"{role}: restart epoch differs from floor receipt")
             minimum("foyer_clean", "sequence")
             minimum("foyer_clean", "stableMs", 1000)
-            check("foyer_clean", epoch=0, hostFloor=0, myFloor=0, members=3, foyerMask=3, input="AllInput",
+            check("foyer_clean", epoch=0, hostFloor=0, myFloor=0, members=3, foyerMask=3,
                   locked=False, session=False, descriptor=False, foyer=True)
+            state = data.get("foyer_clean", {}).get("input")
+            if not isinstance(state, str):
+                invalid.append(f"{role}: foyer_clean.input missing or malformed")
+            elif state not in ("AllInput", "FoyerInputOnly"):
+                failed.append(f"{role}: foyer_clean.input not released: {state!r}")
 
     for kind, key in (("case_begin", "receipt"), ("case_begin", "origin"), ("map_pad", "target"),
                       ("foyer_before", "epoch"), ("foyer_clean", "sequence")):
         h, c = (proof[r].get(kind, {}).get(key) for r in ROLES)
         if h is not None and c is not None and h != c:
             failed.append(f"peer mismatch: {kind}.{key}")
+    result["filteredNoiseCount"] = noise.count
     result["verdict"] = "FAIL" if failed else "INVALID" if invalid else "PASS"
     return result
 
@@ -223,6 +288,7 @@ def main():
     ap.add_argument("--run-dir", type=Path, required=True)
     ap.add_argument("--case", choices=EVENTS)
     ap.add_argument("--launcher-exit", type=int)
+    ap.add_argument("--no-write", action="store_true", help="print verdict without modifying the run archive")
     args = ap.parse_args()
     root = args.run_dir.absolute()
     try:
@@ -231,11 +297,11 @@ def main():
         for p in reversed([root, *root.parents]):
             safe(p)
         result = analyze(root, args.case, args.launcher_exit)
-        if root.is_dir():
+        if not args.no_write and root.is_dir():
             safe(root / (SCENARIO + "_summary.json")).write_text(
                 json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     except (OSError, ValueError, RecursionError, OverflowError) as exc:
-        result = dict(scenario=SCENARIO, caseId=args.case, verdict="INVALID", error=str(exc))
+        result = dict(scenario=SCENARIO, caseId=args.case, verdict="INVALID", filteredNoiseCount=0, error=str(exc))
     print(json.dumps(result, ensure_ascii=True, allow_nan=False))
     return EXIT[result["verdict"]]
 

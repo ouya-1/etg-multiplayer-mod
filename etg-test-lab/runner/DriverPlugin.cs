@@ -995,9 +995,11 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             refactorInteract = false;
             string status = refactorAction && e.Message == refactorWait ? "error" : "incomplete";
             Mark("refactor_" + status, e.Message);
-            if (refactorStarted) RefactorEvent("case_end", ",\"status\":" + Quote(status) + ",\"detail\":" + Quote(e.Message));
+            if (refactorStarted) RefactorEvent("case_end", ",\"status\":" + Quote(status) + ",\"detail\":" + Quote(e.Message)
+                + (refactorAction && refactorCase == "exit_foyer_cleanup" ? RefactorFoyerState(mod) : ""));
             OwnFile(role + "-refactor-stop", status);
         }
+        if (refactorCase == "exit_foyer_cleanup") Application.logMessageReceived -= RefactorBrentTrace;
         Done();
     }
 
@@ -1009,6 +1011,31 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         return p != null && p.healthHaver != null && !p.healthHaver.IsDead && p.healthHaver.GetCurrentHealth() > 0f
             && !p.IsGhost && !p.IsInputOverridden && p.CurrentInputState == PlayerInputState.AllInput
             && !(bool)Member(mod, "localDowned") && (byte)Member(mod, "localLifePhase") == 0;
+    }
+
+    // Capture the synchronous caller during the return to the foyer. This never suppresses an error.
+    void RefactorBrentTrace(string message, string stack, LogType level)
+    {
+        if (level == LogType.Error && message == "Deregistering an unregistered interactable. Talk to Brent.")
+            RefactorEvent("foyer_brent", ",\"caller\":" + Quote(String.IsNullOrEmpty(stack)
+                ? new StackTrace(1, false).ToString() : stack));
+    }
+
+    // Keep the actual predicate values even when the peer stops or our deadline expires.
+    string RefactorFoyerState(EtgMultiplayerPlugin mod)
+    {
+        GameManager gm = GameManager.Instance;
+        PlayerController p = gm.PrimaryPlayer;
+        string sequence = role == "host" ? "foyerRestartSequence" : "appliedFoyerRestartSequence";
+        return ",\"sequence\":" + Member(mod, sequence) + ",\"epoch\":" + Member(mod, "sessionEpoch")
+            + ",\"hostFloor\":" + Member(mod, "hostFloorCounter") + ",\"myFloor\":" + Member(mod, "myFloor")
+            + ",\"members\":" + Member(mod, "lobbyMembers") + ",\"foyerMask\":" + Member(mod, "lobbyFoyerMask")
+            + ",\"input\":" + (p == null ? "null" : Quote(p.CurrentInputState.ToString()))
+            + ",\"locked\":" + (p == null ? "null" : p.IsInputOverridden ? "true" : "false")
+            + ",\"session\":" + ((bool)Member(mod, "sessionStarted") ? "true" : "false")
+            + ",\"descriptor\":" + (Member(mod, "currentFloorDescriptor") == null ? "false" : "true")
+            + ",\"foyer\":" + (gm.IsFoyer ? "true" : "false") + ",\"loading\":" + (gm.IsLoadingLevel ? "true" : "false")
+            + ",\"paused\":" + (gm.IsPaused ? "true" : "false");
     }
 
     // This is an off-entry invariant, not a claim to have opened a hidden floor.
@@ -1114,32 +1141,91 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         }
         else if (refactorCase == "map_teleport_dwell")
         {
-            // Prefer the already shared room (native same-room jump still needs positive arrival evidence).
-            RoomHandler target = null;
-            refactorWait = "no admissible active pad";
-            if (!host)
+            // Only reveal one real, clear pad on the host. The product publishes the reveal
+            // in 0x74 and reconciles dormant controllers/icons on both peers.
+            refactorWait = "no registered open pad outside entrance";
+            sweepDeadline = SynNow + 20;
+            while (Minimap.Instance == null) yield return null;
+            Minimap map = Minimap.Instance;
+            List<RoomHandler> rooms = GameManager.Instance.Dungeon.data.rooms;
+            RoomHandler origin = p.CurrentRoom, target = null;
+            if (host)
             {
+                int lastCount = -1;
                 while (target == null)
                 {
-                    target = GameManager.Instance.Dungeon.data.rooms.Where(r => r != null && r.area != null)
-                        .OrderBy(r => r == p.CurrentRoom ? 0 : 1)
-                        .FirstOrDefault(r => (bool)ArenaCall(mod, "CanDispatchMapTeleport", r, null));
-                    if (target == null) yield return null;
+                    var candidates = rooms.Where(r => r != null && r.area != null && r != origin && !r.IsSecretRoom
+                        && r.OverrideTilemap == null && r.area.PrototypeRoomCategory != PrototypeDungeonRoom.RoomCategory.BOSS
+                        && r.area.PrototypeRoomCategory != PrototypeDungeonRoom.RoomCategory.EXIT
+                        && map.RoomToTeleportMap.ContainsKey(r) && map.RoomToTeleportMap[r] != null).ToList();
+                    target = candidates.OrderByDescending(r => r.RevealedOnMap)
+                        .ThenByDescending(r => r.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.REWARD)
+                        .FirstOrDefault(r => (bool)ArenaCall(mod, "CanGrantMapTeleport", r)
+                            && (TeleporterController)Member(ArenaCall(mod, "DiscoverMapPad", r), "pad") != null);
+                    if (lastCount != candidates.Count || target != null)
+                    {
+                        lastCount = candidates.Count;
+                        RefactorEvent("map_scan", ",\"registered\":" + map.RoomToTeleportMap.Count
+                            + ",\"candidates\":" + lastCount + ",\"target\":" + Quote(target == null ? null : SSRoomKey(target)));
+                    }
+                    if (target == null)
+                    {
+                        double retry = SynNow + 0.35;
+                        while (SynNow < retry) yield return null;
+                    }
                 }
                 OwnFile("refactor-pad", SSRoomKey(target));
             }
             else
             {
+                refactorWait = "host pad selection";
                 string id;
                 while ((id = PickupRead("refactor-pad")) == null) yield return null;
-                target = GameManager.Instance.Dungeon.data.rooms.FirstOrDefault(r => r != null && r.area != null && SSRoomKey(r) == id);
-                if (target == null || !(bool)ArenaCall(mod, "CanGrantMapTeleport", target))
-                    throw new TimeoutException("host cannot grant pad");
+                target = rooms.FirstOrDefault(r => r != null && r.area != null && SSRoomKey(r) == id);
+                if (target == null || target == origin) throw new TimeoutException("missing or same-room host pad " + id);
             }
             string pad = SSRoomKey(target);
+            bool reveal = host && !target.RevealedOnMap;
+            RefactorEvent("map_discovered", ",\"target\":" + Quote(pad) + ",\"name\":" + Quote(target.GetRoomName())
+                + ",\"revealed\":" + SynBool(target.RevealedOnMap) + ",\"revealRequested\":" + SynBool(reveal));
+            if (reveal) map.RevealMinimapRoom(target, true, true, false);
+            refactorWait = "pad activation and product admission " + pad;
+            double nextReport = 0;
+            while (true)
+            {
+                GameObject icon;
+                bool registered = map.RoomToTeleportMap.TryGetValue(target, out icon) && icon != null;
+                var controller = registered ? (TeleporterController)Member(ArenaCall(mod, "DiscoverMapPad", target), "pad") : null;
+                bool active = controller != null && (bool)Member(controller, "m_activated");
+                bool clear = (bool)ArenaCall(mod, "IsNetworkRoomAuthoritativelyCleared", target);
+                bool canLeave = p.CurrentRoom == origin && !p.IsInCombat && !p.IsInMinecart
+                    && !origin.CompletelyPreventLeaving && origin.CanTeleportFromRoom() && RefactorAlive(mod, p);
+                bool admitted = host ? (bool)ArenaCall(mod, "CanGrantMapTeleport", target)
+                    : (bool)ArenaCall(mod, "CanDispatchMapTeleport", target, null);
+                bool canEnter = target.CanTeleportToRoom();
+                bool mapBlocked = map.PreventAllTeleports || map.TemporarilyPreventMinimap
+                    || (GameUIRoot.Instance != null && GameUIRoot.Instance.DisplayingConversationBar);
+                bool readyPad = clear && active && registered && icon.activeSelf && target.RevealedOnMap
+                    && canEnter && canLeave && admitted && !mapBlocked;
+                if (readyPad || SynNow >= nextReport)
+                {
+                    string padState = ",\"target\":" + Quote(pad) + ",\"revealed\":" + SynBool(target.RevealedOnMap)
+                        + ",\"controller\":" + (controller == null ? "null" : controller.GetInstanceID().ToString(Invariant))
+                        + ",\"activated\":" + SynBool(active) + ",\"icon\":" + SynBool(registered && icon.activeSelf)
+                        + ",\"teleportersActive\":" + SynBool(target.TeleportersActive) + ",\"clear\":" + SynBool(clear)
+                        + ",\"sealed\":" + SynBool(target.IsSealed) + ",\"enemies\":" + target.GetActiveEnemiesCount(RoomHandler.ActiveEnemyType.RoomClear)
+                        + ",\"combat\":" + SynBool(p.IsInCombat) + ",\"mapBlocked\":" + SynBool(mapBlocked)
+                        + ",\"canLeave\":" + SynBool(canLeave) + ",\"canEnter\":" + SynBool(canEnter)
+                        + ",\"admitted\":" + SynBool(admitted) + ",\"dwellIdle\":" + SynBool(RefactorDwellIdle(mod));
+                    RefactorEvent(readyPad ? "map_pad" : "map_pad_wait", padState);
+                    if (readyPad) break;
+                    nextReport = SynNow + 2;
+                }
+                double retry = SynNow + 0.10;
+                while (SynNow < retry) yield return null;
+            }
             long grants = (long)Member(mod, "mapTeleportGranted"), executed = (long)Member(mod, "mapTeleportExecuted");
             long sent = (long)Member(mod, "mapTeleportRequestsSent");
-            RefactorEvent("map_pad", ",\"target\":" + Quote(pad) + ",\"dwellIdle\":" + (RefactorDwellIdle(mod) ? "true" : "false"));
             foreach (object tick in NpcBarrier("refactor-map", pad)) yield return tick;
             refactorWait = "map grant, native arrival and stable paired room";
             refactorAction = true;
@@ -1149,7 +1235,15 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 ArenaCall(mod, "RequestMapTeleport", target);
                 RefactorEvent("map_request", ",\"target\":" + Quote(pad) + ",\"txn\":" + Member(Member(mod, "mapTeleportRequest"), "Id"));
             }
-            else if (p.CurrentRoom != target) p.AttemptTeleportToRoom(target);
+            else
+            {
+                // The host authorizes the client, but travels locally through the native path.
+                refactorWait = "host grant of client map request";
+                while ((long)Member(mod, "mapTeleportGranted") == grants) yield return null;
+                refactorWait = "host native arrival and stable paired room";
+                if (p.CurrentRoom != origin) throw new TimeoutException("host left entrance before dispatch");
+                p.AttemptTeleportToRoom(target);
+            }
             double stable = -1;
             object[] pose = { remote, Vector2.zero };
             while (true)
@@ -1178,6 +1272,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             refactorWait = "coordinated 0x83 foyer, run retirement and input release";
             refactorAction = true;
             sweepDeadline = SynNow + 40;
+            Application.logMessageReceived += RefactorBrentTrace;
             if (host) { Mark("refactor_restart", "RestartToFoyer"); ArenaCall(mod, "RestartToFoyer"); }
             double stable = -1;
             while (true)
@@ -1185,7 +1280,8 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 GameManager gm = GameManager.Instance;
                 p = gm.PrimaryPlayer;
                 if (!gm.IsFoyer || gm.IsLoadingLevel || gm.IsPaused || p == null || p.IsInputOverridden
-                    || p.CurrentInputState != PlayerInputState.AllInput || (bool)Member(mod, "sessionStarted")
+                    || (p.CurrentInputState != PlayerInputState.FoyerInputOnly && p.CurrentInputState != PlayerInputState.AllInput)
+                    || (bool)Member(mod, "sessionStarted")
                     || (uint)Member(mod, "sessionEpoch") != 0 || Member(mod, "currentFloorDescriptor") != null
                     || (int)Member(mod, "hostFloorCounter") != 0 || (int)Member(mod, "myFloor") != 0
                     || (byte)Member(mod, sequence) == before || (byte)Member(mod, "lobbyMembers") != 3
@@ -1194,13 +1290,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 else if (SynNow - stable >= 1.0) break;
                 yield return null;
             }
-            RefactorEvent("foyer_clean", ",\"sequence\":" + Member(mod, sequence) + ",\"epoch\":" + Member(mod, "sessionEpoch")
-                + ",\"hostFloor\":" + Member(mod, "hostFloorCounter") + ",\"myFloor\":" + Member(mod, "myFloor")
-                + ",\"members\":" + Member(mod, "lobbyMembers") + ",\"foyerMask\":" + Member(mod, "lobbyFoyerMask")
-                + ",\"input\":" + Quote(p.CurrentInputState.ToString()) + ",\"locked\":" + (p.IsInputOverridden ? "true" : "false")
-                + ",\"session\":" + ((bool)Member(mod, "sessionStarted") ? "true" : "false")
-                + ",\"descriptor\":" + (Member(mod, "currentFloorDescriptor") == null ? "false" : "true")
-                + ",\"foyer\":" + (GameManager.Instance.IsFoyer ? "true" : "false") + ",\"stableMs\":" + (int)((SynNow - stable) * 1000));
+            RefactorEvent("foyer_clean", RefactorFoyerState(mod) + ",\"stableMs\":" + (int)((SynNow - stable) * 1000));
             Mark("refactor_foyer_clean", "restart=" + Member(mod, sequence));
             yield break;
         }

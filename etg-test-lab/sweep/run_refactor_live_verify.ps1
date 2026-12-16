@@ -49,7 +49,7 @@ $analysisText = [IO.File]::ReadAllText($analyzer)
 $missing = [Collections.Generic.List[string]]::new()
 if ($launchText -notmatch "(?m)ValidateSet\([^\r\n]*'$scenario'" -or
     $launchText -notmatch "(?m)'$scenario'[^\r\n]*sweep-output\.txt" -or
-    !$launchText.Contains("['refactorCase']")) { $missing.Add('launcher integration') }
+    !$launchText.Contains("['refactorCase']") -or !$launchText.Contains("['timeoutSec']")) { $missing.Add('launcher integration') }
 if (!$driverText.Contains('scenario == "refactor_live_verify"') -or !$driverText.Contains('Env("REFACTOR_CASE")') -or
     ![IO.File]::ReadAllText($probe).Contains('"probe_awake"')) { $missing.Add('driver/probe integration') }
 $stamp = Get-Date -Format yyyyMMdd_HHmmss_fff
