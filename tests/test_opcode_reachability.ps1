@@ -5,7 +5,7 @@ Roslyn reads byte constants; dispatch and policy checks retain their bounded sou
 Every opcode declared as `const byte Msg*`, `Message`, `AckMessage` or `BonfireMessage` is a message type that must be
 dispatched by one of the three packet chains:
 
-  * src/EtgMultiplayerMod.cs     -> HandleWorldPacket(byte[], PeerHandle)          (client receiving)
+  * src/EtgMultiplayerModProtocolIngress.cs -> HandleWorldPacket(byte[], PeerHandle)          (client receiving)
   * src/EtgMultiplayerWorld.cs   -> HandleClientWorldPacket(byte[], PeerHandle)    (host receiving)
   * src/EtgMultiplayerSession.cs -> control domain (hello / roster / slot / floor / heartbeat)
 
@@ -162,11 +162,12 @@ function Get-OpcodeSymbolKey {
 function Get-AuditSource {
     param([string]$Root, [string]$Name, [hashtable]$Overrides)
     if ($Overrides.ContainsKey($Name)) { return [string]$Overrides[$Name] }
-    return [IO.File]::ReadAllText((Join-Path $Root $Name))
+    if (!$Script:AuditFiles.ContainsKey($Name)) { throw "Missing audit source: $Name under $Root" }
+    return [IO.File]::ReadAllText($Script:AuditFiles[$Name])
 }
 
 $Script:DispatchSpecs = @(
-    @{ file='EtgMultiplayerMod.cs'; root='HandleWorldPacket'; routes=@(
+    @{ file='EtgMultiplayerModProtocolIngress.cs'; root='HandleWorldPacket'; routes=@(
         'TryDownProgressAndActors','TryDownProjectilesAndEconomy','TryDownBossEffects','TryDownPlayerPresentation',
         'TryDownSceneAndRoom','TryDownActionsAndCorpses','TryDownEnemyAndChallenge','TryDownRunAndEquipment') }
     @{ file='EtgMultiplayerWorld.cs'; root='HandleClientWorldPacket'; routes=@(
@@ -250,7 +251,7 @@ function Invoke-OpcodeReachabilityCheck {
     param([string]$Root, [hashtable]$Overrides = @{})
     $docs = @{}
     $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
-    $names = @(@(Get-ChildItem -LiteralPath $Root -Filter '*.cs' -File).Name) + @($Overrides.Keys)
+    $names = @($Script:AuditFiles.Keys) + @($Overrides.Keys)
     foreach ($name in @($names | Sort-Object -Unique)) {
         $raw = Get-AuditSource $Root $name $Overrides
         if ($raw.Length -gt 0 -and $raw[0] -eq [char]0xFEFF) { $raw = $raw.Substring(1) }
@@ -506,8 +507,8 @@ function Invoke-TransportPolicyCheck {
         auditedCount = 0; declaredCount = $declaredCount; reasons = $reasons
     }
 
-    $path = Join-Path $Root 'EtgMultiplayerTransportPolicy.cs'
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+    $path = $Script:AuditFiles['EtgMultiplayerTransportPolicy.cs']
+    if (!$path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) {
         $reasons.Add('policy-file-missing ' + $path)
         return $empty
     }
@@ -753,6 +754,10 @@ function Invoke-TransportPolicyCheck {
         }
     }
     $expectedDeltas = @{
+        # C399 (3ad8f1fc): replaceable pose batch explicitly joins audited State/UnreliableNoDelay.
+        0x0A = 'State'
+        # C405 (199e2b53): host blank-cap control is audited Control/ReliableNoNagle.
+        0xFF = 'Control'
         0x0B = 'Control'; 0x0C = 'Control'; 0x0D = 'Control'; 0x14 = 'Control'; 0x16 = 'Control'
         0x19 = 'Control'; 0x49 = 'Control'; 0x7E = 'Control'; 0x83 = 'Control'; 0x86 = 'Control'
         0xAE = 'Control'; 0x17 = 'Bulk'; 0x4B = 'Bulk'; 0x4C = 'Bulk'; 0x7B = 'State'
@@ -912,6 +917,14 @@ $project = Split-Path -Parent $PSScriptRoot
 if (-not $SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
 $srcRoot = [IO.Path]::GetFullPath($SourceDirectory)
 if (-not (Test-Path -LiteralPath $srcRoot -PathType Container)) { throw "source directory not found: $srcRoot" }
+. (Join-Path $project 'tools/test_input_index.ps1')
+$Script:AuditFiles = @{}
+foreach ($file in Get-EtgmSourceFile $srcRoot) {
+    if ($Script:AuditFiles.ContainsKey($file.Name)) {
+        throw "Ambiguous audit basename $($file.Name): $($Script:AuditFiles[$file.Name]), $($file.FullName)"
+    }
+    $Script:AuditFiles[$file.Name] = $file.FullName
+}
 
 $Script:LineFeedPattern = [System.Text.RegularExpressions.Regex]::new("`n")
 $Script:BracePattern = [System.Text.RegularExpressions.Regex]::new('[{}]')
@@ -939,7 +952,7 @@ $failures = $baseline.unreachable.Count + $baseline.unresolvedAliases.Count + $b
 
 if ($SelfTest) {
     $fixtureName = 'OpcodeParserFixture.cs'
-    if (Test-Path -LiteralPath (Join-Path $srcRoot $fixtureName)) { throw 'self-test fixture would shadow a product source' }
+    if ($Script:AuditFiles.ContainsKey($fixtureName)) { throw 'self-test fixture would shadow a product source' }
     $fixture = @'
 internal static class OpcodeParserDependency {
     public const byte Format = 1, PacketKind = 0xE7;
@@ -1021,7 +1034,7 @@ internal static class OpcodeParserFixture {
         $sites = $baseline.evidence[$v]
         if ($null -eq $sites -or $sites.Count -ne 1 -or -not $sites[0].isAlias) { continue }
         $site = $sites[0]
-        $lineText = ([IO.File]::ReadAllLines((Join-Path $srcRoot $site.file)))[$site.line - 1]
+        $lineText = ([IO.File]::ReadAllLines($Script:AuditFiles[$site.file]))[$site.line - 1]
         if ($lineText -notmatch '^\s*else if\b') { continue }
         $openCount = @($Script:BracePattern.Matches($lineText) | Where-Object { $_.Value -eq '{' }).Count
         $closeCount = @($Script:BracePattern.Matches($lineText) | Where-Object { $_.Value -eq '}' }).Count

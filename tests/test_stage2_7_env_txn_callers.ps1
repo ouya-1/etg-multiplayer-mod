@@ -6,17 +6,23 @@ $root = (Resolve-Path "$PSScriptRoot/..").Path
 $callers = [ordered]@{
     BigShotgun = 'transaction'; CrestOffering = 'request'; DemonFaceWater = 'transaction'
     DoorLock = 'txn'; Fireplace = 'txn'; HangingInteraction = 'transaction'; Kickable = 'txn'
-    MasteryHiddenFloor = 'txn'; NpcBlockner = 'transaction'; NpcPersonalRewards = 'request'
+    EnvActionSendSynergies = 'txn'; NpcBlockner = 'transaction'; NpcPersonalRewards = 'request'
     RatTrapdoor = 'value.Sequence'; Torch = 'transaction'; TruthChest = 'txn'; CursePots = 'txn'
 }
 $viaPlugin = 'DemonFaceWater','HangingInteraction','Torch','TruthChest'
 $sites = @{}
-$files = git -C $root -c core.quotepath=false ls-files --cached --others --exclude-standard -- '*.cs'
-if ($LASTEXITCODE) { throw 'Cannot enumerate C# sources' }
+. (Join-Path $root 'tools/test_input_index.ps1')
+$files = @(Get-EtgmSourceFile (Join-Path $root 'src'))
+$sourceByName = @{}
+foreach ($file in $files) {
+    if ($sourceByName.ContainsKey($file.Name)) { throw "Ambiguous C# source basename: $($file.Name)" }
+    $sourceByName[$file.Name] = $file
+}
 
 # Inspect syntax, not comments, reflection strings or the read-only Bracket Key log.
-foreach ($path in $files) {
-    $source = [IO.File]::ReadAllText((Join-Path $root $path))
+foreach ($file in $files) {
+    $path = [IO.Path]::GetRelativePath($root, $file.FullName)
+    $source = [IO.File]::ReadAllText($file.FullName)
     if ($source -cnotmatch 'environmentRequestCounter|ResolveEnvironmentTransaction') { continue }
     $tree = [CSharpSyntaxTree]::ParseText($source)
     if ($tree.GetRoot().ContainsDiagnostics) { throw "Cannot parse $path" }
@@ -25,7 +31,7 @@ foreach ($path in $files) {
         $id = $token.ValueText
         if ($id -cnotin 'environmentRequestCounter','ResolveEnvironmentTransaction') { continue }
         $node = $token.Parent
-        if ($path -ceq 'src/EtgMultiplayerEnvironment.cs') {
+        if ($file.Name -ceq 'EtgMultiplayerEnvironment.cs') {
             if ($node -is [MethodDeclarationSyntax]) { $wrapper = $node.ToString() }
             if ($node -is [VariableDeclaratorSyntax]) { $field = $node.Parent.Parent.ToString() }
             continue
@@ -39,9 +45,9 @@ foreach ($path in $files) {
                 ($expr -is [AssignmentExpressionSyntax] -and $expr.Left -eq $node) -or
                 ($expr -is [ArgumentSyntax] -and $expr.RefKindKeyword.Text -in 'ref','out')
             if (!$write) { continue }
-            if ($path -cne 'src/EtgMultiplayerCursePots.cs') { throw "Direct counter write in $path : $expr" }
+            if ($file.Name -cne 'EtgMultiplayerCursePots.cs') { throw "Direct counter write in $path : $expr" }
         }
-        $name = $path -creplace '^src/EtgMultiplayer(\w+)\.cs$', '$1'
+        $name = $file.Name -creplace '^EtgMultiplayer(\w+)\.cs$', '$1'
         if (!$callers.Contains($name) -or $sites.ContainsKey($name)) { throw "Unexpected site in $path : $expr" }
         $rhs = if ($name -ceq 'CursePots') { '++plugin.environmentRequestCounter' }
                elseif ($name -cin $viaPlugin) { 'plugin.ResolveEnvironmentTransaction()' }
@@ -64,7 +70,8 @@ $cases = foreach ($name in $callers.Keys) {
 
 # Compile the real assignment expressions, field, wrapper and cursor together.
 # Each site starts at each seed; all following calls share the same counter.
-$cursor = Get-Content -Raw -LiteralPath "$root/src/EtgMultiplayerEnvTransactionCursor.cs"
+if (!$sourceByName.ContainsKey('EtgMultiplayerEnvTransactionCursor.cs')) { throw 'Missing environment transaction cursor source' }
+$cursor = [IO.File]::ReadAllText($sourceByName['EtgMultiplayerEnvTransactionCursor.cs'].FullName)
 $fixture = @"
 namespace EtgMultiplayer
 {

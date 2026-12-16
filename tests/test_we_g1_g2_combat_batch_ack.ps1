@@ -4,8 +4,15 @@ $ErrorActionPreference = 'Stop'
 $src = Join-Path $PSScriptRoot '../src'
 $combat = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerCombat.cs')
 $effects = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerActiveEffects.cs')
-$mastery = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerMasteryHiddenFloor.cs')
-$callbackHistory = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerClientHitCallbackAckHistory.cs')
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$callbackInputs = @(Get-EtgmSourceFile $src)
+function Read-UniqueCallbackSource([string]$Name) {
+    $found = @($callbackInputs | Where-Object Name -ieq $Name)
+    if ($found.Count -ne 1) { throw "Expected one source '$Name'; found $($found.Count)" }
+    [IO.File]::ReadAllText($found[0].FullName)
+}
+$callbacks = Read-UniqueCallbackSource 'EtgMultiplayerHitCallbacksRoomItems.cs'
+$callbackHistory = Read-UniqueCallbackSource 'EtgMultiplayerClientHitCallbackAckHistory.cs'
 $rules = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerMasteryHiddenFloorRules.cs')
 $session = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerSession.cs')
 $mod = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerMod.cs')
@@ -50,7 +57,7 @@ $members = @(
     $orbDelegate = [regex]::Matches($effects, '(?m)^        private delegate void DeliverOrbHit\([^;{}]+\);')
     if ($orbDelegate.Count -ne 1) { throw 'Expected one production DeliverOrbHit delegate' }
     $orbDelegate[0].Value
-    Extract $mastery clientHitCallbackAckHistory -field
+    Extract $callbacks clientHitCallbackAckHistory -field
     foreach ($name in 'PunchoutGunId','PunchoutAckRingSize','punchoutHooked','punchoutAckDelivered',
              'punchoutAckMissed','punchoutAckDedup','punchoutAckNotFatal','punchoutAckUnavailable','punchoutAckErrors',
              'punchoutAckRingSeq','punchoutAckRingEpoch','punchoutAckRingCursor','punchoutHandleEnemyHit',
@@ -59,7 +66,7 @@ $members = @(
     }
     foreach ($name in 'PunchoutHitAckPrefix','ObservePunchoutAck','BindPunchoutHandler','ConfirmPunchoutHit',
              'PunchoutAckSeen','PunchoutLog') { Extract $punch $name }
-    Extract $mastery ClientConfirmedHitCallbacksPrefix
+    Extract $callbacks ClientConfirmedHitCallbacksPrefix
     foreach ($name in 'ValidHitHeader','ValidateEnemyHitBatchAckPacket','WriteCombatUInt32',
                       'ValidateEnemyHitBatchAckRange','ReadHitAckRecord','HandleEnemyHitBatchAck','RemoteHitSource') {
         Extract $combat $name

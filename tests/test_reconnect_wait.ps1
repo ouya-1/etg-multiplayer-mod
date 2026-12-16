@@ -11,7 +11,7 @@ $type = 'EtgMultiplayer.EtgMultiplayerPlugin'
 # overlay is file-specific; all product lookups are by symbol across the partials.
 $index = New-TestInputIndex -VirtualSource @(
     @{ Path = 'WaitSignatures.cs'; Text = 'namespace UnityEngine { public struct Vector3 {} } public class PlayerController {}' }
-    foreach ($file in (Get-ChildItem -LiteralPath $src.FullName -File -Filter '*.cs' | Sort-Object Name)) {
+    foreach ($file in (Get-EtgmSourceFile $src.FullName)) {
         $path = (Get-TestInputPlainItem $file.FullName).FullName
         $text = if ($LifecycleRevision -and $file.Name -eq 'EtgMultiplayerLifecycle.cs') {
             $lines = git -C $root show --end-of-options "${LifecycleRevision}:src/$($file.Name)"
@@ -40,7 +40,7 @@ $methods = @(
     'BroadcastRoster ApplyRoster TickPeerMaintenance HandlePeerLeaveRequest EffectivePeerTimeout RemovePeerAndRetire'
     'ParticipantForSlot ParticipantSlotReserved EnsureIdentityAnnouncementNamespace'
     'BuildPacket WritePacketHeader NativeBreachReturnSignal SendHeartbeatBatch SendHeartbeatTo FillHeartbeatPacket NowStampMs'
-    'NativePlayerInputReady HandleRemoteLeave TickRemoteLeave ApplyHostDirectedGhostWait'
+    'NativePlayerInputReady HandleRemoteLeave TryConsumeRemoteLeave ShouldClearRunMidGameSave RetireSessionForMainMenu TickRemoteLeave ApplyHostDirectedGhostWait'
     'GetCoopLife SetLifePhase LifeIsDown BuildCoopLifePacket HandleCoopLife TickCoopLifecycle ApplyLocalCoopRevival'
     'SetLocalDowned SetLocalLifePhase SetLocalRecoveryStart SetLocalAliveAndClearRecoveryStart'
     'GetActiveFloorPlayerCount GetActiveFloorDifficultyRules'
@@ -95,6 +95,7 @@ private static class Dungeonator { public static class Dungeon { public static b
 private static class SaveManager { public static void DeleteCurrentSlotMidGameSave() { throw UnexpectedLeave(); } }
 private void EndPersonalBook() { throw new InvalidOperationException("Unexpected personal book"); }
 private void HandoffPersonalPause() { throw new InvalidOperationException("Unexpected personal pause"); }
+private void ResetSequentialPastQueue() { throw UnexpectedLeave(); }
 private partial class PlayerController
 {
     public RoomHandler CurrentRoom { get { throw UnexpectedMidRunJoin(); } }
