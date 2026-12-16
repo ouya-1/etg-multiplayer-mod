@@ -7,10 +7,27 @@ param(
     [string]$CandidateDll = '',
     [string]$OutDir = '',
     [switch]$ValidateOnly,
-    [switch]$MimicWood
+    [switch]$MimicWood,
+    # Only Wood can run. Other names identify fixture gaps during preflight.
+    [ValidateSet('wood','black','green','rat','silver','red','pedestal')][string]$MimicVariant = ''
 )
 $ErrorActionPreference = 'Stop'
 $scenario = 'chest_key_sweep'
+if ($MimicWood -and $MimicVariant) { throw 'Use either -MimicWood or -MimicVariant, not both.' }
+$isWood = $MimicWood -or $MimicVariant -eq 'wood'
+if ($MimicVariant -and -not $isWood) {
+    $variant = $MimicVariant.ToLowerInvariant()
+    $reason = switch ($variant) {
+        'rat' { 'Native rat chest origin and lock/payment rule are not bound by this Driver.' }
+        'pedestal' { 'RewardPedestal requires a separate native source and retirement fixture.' }
+        default { 'No native chest prefab-to-Mimic binding for this variant in the Driver.' }
+    }
+    if ($ValidateOnly) {
+        [ordered]@{scenario=$scenario; mimicVariant=$variant; integrated=$false; missing=@($reason)} |
+            ConvertTo-Json -Compress
+    } else { Write-Warning "YELLOW: no launch; $variant Mimic: $reason" }
+    exit 2
+}
 $lab = Split-Path -Parent $PSScriptRoot
 $repo = Split-Path -Parent $lab
 $runs = Join-Path $lab 'runs'
@@ -50,17 +67,17 @@ if ($launcherText -notmatch ('(?m)\$Scenario\s+-in\s+@\([^)\r\n]*' + $q + '[^\r\
 }
 $driverText = [IO.File]::ReadAllText($driver)
 if (-not $driverText.Contains('"' + $scenario + '"')) { $missing.Add('Driver scenario dispatch') }
-if ($MimicWood -and (-not $driverText.Contains('Env("CHEST_MIMIC_WOOD")') -or
+if ($isWood -and (-not $driverText.Contains('Env("CHEST_MIMIC_WOOD")') -or
     -not $driverText.Contains('"chest_mimic_terminal"') -or -not $driverText.Contains('"chest_mimic_retired"'))) {
     $missing.Add('Driver Wood Mimic conversion and retirement')
 }
 if (-not [IO.File]::ReadAllText($probe).Contains('"' + $scenario + '_probe_ready"')) { $missing.Add('Probe readiness event') }
 if (-not (Test-Path -LiteralPath $analyzer -PathType Leaf)) { $missing.Add('analyzer') }
-elseif ($MimicWood -and -not [IO.File]::ReadAllText($analyzer).Contains('--mimic-wood')) { $missing.Add('analyzer Wood Mimic mode') }
+elseif ($isWood -and -not [IO.File]::ReadAllText($analyzer).Contains('--mimic-wood')) { $missing.Add('analyzer Wood Mimic mode') }
 if ($ValidateOnly) {
     $plan = [ordered]@{scenario=$scenario; mode=$Mode; seed=$Seed; timeoutSec=$TimeoutSec; outDir=$OutDir
         candidateDll=$CandidateDll; integrated=($missing.Count -eq 0); missing=$missing}
-    if ($MimicWood) { $plan['caseId'] = 'chest_mimic_wood_case' }
+    if ($isWood) { $plan['caseId'] = 'chest_mimic_wood_case' }
     $plan | ConvertTo-Json -Compress
     if ($missing.Count) { exit 2 }
     exit 0
@@ -76,7 +93,7 @@ $launchExit = 2
 $previousMimicWood = $env:ETG_LAB_CHEST_MIMIC_WOOD
 try {
     # Both child processes inherit this value. Never let an ambient flag change the default C case.
-    $env:ETG_LAB_CHEST_MIMIC_WOOD = if ($MimicWood) { '1' } else { '0' }
+    $env:ETG_LAB_CHEST_MIMIC_WOOD = if ($isWood) { '1' } else { '0' }
     $global:LASTEXITCODE = 0
     & $launcher @parameters
     $launchExit = $LASTEXITCODE
@@ -90,6 +107,6 @@ if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
     exit 2
 }
 $analyzerArgs = @('--run-dir', $OutDir, '--launcher-exit', $launchExit)
-if ($MimicWood) { $analyzerArgs += '--mimic-wood' }
+if ($isWood) { $analyzerArgs += '--mimic-wood' }
 & $python.Source -I -S -B $analyzer @analyzerArgs
 exit $LASTEXITCODE

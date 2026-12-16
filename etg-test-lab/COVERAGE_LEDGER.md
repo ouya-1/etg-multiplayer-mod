@@ -190,6 +190,8 @@
 
 ## 二、Gitea Issues 进度索引
 
+**关单记录来源**：本地审计 `audit_gitea_and_npc_tail.md:1–4` 依据 Gitea 的 `closed_at` 记录，#2410、#2411 均于 **2026-12-16 11:54:26（北京时间）**关闭。本次仅按该审计同步工单状态，未直接查询 Gitea 或重跑实机。#2411 是核心专项关单，不是全目录通过；待测项见第三节。
+
 | Issue | 状态 | 标题 | 范围 / 结论 |
 |---|---|---|---|
 | [#2406](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2406) | `closed` | 枪械全量（379）与枪械协同双开扫测及 0x77 中继修复 | 枪械 379 + `Golden12` 12/12 + `CoreMechanisms` 39G/6Y/1R + `TransformGun` 70G/1Y/2R |
@@ -197,8 +199,8 @@
 | [#2408](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2408) | `closed` | 主动道具（54）、常规敌人（151）与通用 Boss 试点（6/6）双开扫测 | 主动 7G/46Y/1R；常规敌人首轮 148G/3Y/0R；通用 Boss 试点 6/6 GREEN |
 | [#2412](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2412) | `closed` | 全量被动道具（`PassivesAll` 194/194 全绿）双开扫测与 Pilot 初始被动隔离 | 194/194 GREEN（0 YELLOW / 0 RED），补齐自毁地图与 Pilot 初始被动隔离 |
 | [#2409](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2409) | `closed` | `[P1]` 主动道具 41 项 `client_local_only` 同步盘点与 5 项目标型道具带靶敌夹具 | 已收口：累计 **27 GREEN**，真实剩余缺口仅 `#432 Jar of Bees` / `#820 Shadow Clone` |
-| [#2410](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2410) | `open` | `[P2]` 剩余 32 项特殊/多阶段 Boss 与 38 项特殊排除敌人专属夹具 | 敌人 189/189 GREEN（含原排除 38/38）；Boss 可玩 37/37 GREEN（含 Shades 复算），目录 37/38，`_BossTemplate` N/A |
-| [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | `open` | `[P3]` 其他目录实体（拾取物/NPC/机关）覆盖与遗留协同边界项收口 | 拾取物 12/18 GREEN（含 `#600` 队友分弹）；商店 4/4、Cleanse/SellPit、普通 C 锁箱与木箱怪转化 GREEN；神龛扩展 6G/2Y；同伴 4/4（精确白名单复算）；历史遗留协同 10/10 GREEN（含 1 项复算） |
+| [#2410](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2410) | `closed` | `[P2]` 剩余 32 项特殊/多阶段 Boss 与 38 项特殊排除敌人专属夹具 | 敌人 189/189 GREEN（含原排除 38/38）；Boss 可玩 37/37 GREEN（含 Shades 复算），目录 37/38，`_BossTemplate` N/A；受控推进不等于完整剧情通关 |
+| [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | `closed` | `[P3]` 其他目录实体（拾取物/NPC/机关）覆盖与遗留协同边界项收口 | 拾取物 12/18 GREEN（含 `#600` 队友分弹）；商店 4/4、Cleanse/SellPit、普通 C 锁箱与木箱怪转化 GREEN；神龛扩展 6G/2Y；同伴 4/4（精确白名单复算）；历史遗留协同 10/10 GREEN（含 1 项复算） |
 | [#2416](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2416) | `closed` | `[主动道具同步]` 客机使用 `#432 Jar of Bees` 砸碎后未在房主端生成同步蜜蜂 | 已修复关单（`e0219ad0`），客机/房主双端实机复测 GREEN |
 | [#2417](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2417) | `closed` | `[主动道具同步]` `#820 Shadow Clone`（影分身）在对端不可见与复制弹幕同步补齐 | 已修复关单（`b96a283c`），客机/房主双端实机复测 GREEN |
 
@@ -206,10 +208,14 @@
 
 ## 三、未完成情况与后续优先级
 
+以下为关单后待测项。夹具和预检结果据 `close_2411_blank_pickup_mimic.md:1–16`，未新增实机 GREEN。
+
 | 优先级 | 关联 Issue | 类别 / 项目 | 规模 | 当前状态 | 建议推进方式 |
 |---|---|---|---:|---|---|
-| P3 | [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | **Blank 神龛奖励** | 2 项 YELLOW | 客机掷点已见授权但缺奖励宝箱关联；主机未通过夹具占格检查 | 隔离奖励落点，捕获同一宝箱创建、双端身份及退役 |
-| P3 | [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | **其他可交互实体** | 6 种拾取物及其余 NPC/机关 | 拾取物 12/18 GREEN；木箱怪已验原生转化，本批不覆盖其他箱怪的原生转化 | 补任务型拾取物与 NPC 夹具，按来源验证其他箱怪的原生转化 |
+| P3 | [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | **Blank 神龛奖励** | 2 项 YELLOW | 旧归档中客机掷点已见授权但缺同一奖励箱及退役证据，主机因占格未执行。新夹具对同一候选逐格做主客双端完整 4×4 检查，任一端拒绝就换候选，不清占格；`-Extra -ValidateOnly` 退出 0，不是实测 | 双向复测：证明双端同一掷点结果；中奖时须关联真实奖励箱创建、双端身份及退役。回放描述匹配不能代替实际收发和箱体证据 |
+| P3 | [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | **任务型拾取物** | 6 种 | 仍为 12/18 GREEN；`#76`、`#173`、`#392`、`#415`、`#416`、`#654` 未接原生夹具，`run_pickup_sweep.ps1 -ValidateOnly` 请求其一即提前退出 2，不启动 | 补任务或持有物夹具；`#76` 先确认其原生来源和可达性 |
+| P3 | [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | **其他 NPC/机关** | 见 §9 | 其余神龛、Forge Hammer/Super Reaper、吃枪机、教学、大厅/模式、Sherpa、Jailed、结局房及特殊遭遇未被已通过的核心用例覆盖 | 按实际任务或机制建专用双端场景，不把目录条目数当作通过数 |
+| P3 | [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | **其他 Mimic 原生转化** | 5 种箱怪及基座分支 | 仅木箱怪的原生转化已验。Black、Green、Rat、Silver、Red 和 Pedestal 未接原生夹具；`run_chest_key_sweep.ps1 -ValidateOnly` 对这些变体提前退出 2，不启动 | 按来源验证真实转化、双端同一敌体、源物注销与退役；直接生成敌人的 GREEN 不替代转化测试 |
 
 **不在 Batch 14–16 范围**：Foyer NPC、Tutorial Knight 的教学 NPC（不等于已测 Boss `TutorialKnightBeastMode`）、Shortcut Sherpa，以及跨楼层/剧情道具 `RobotArm`、`GunSoul`、`FragileGunPiece`。不记为本批已覆盖，也不把缺夹具等同于产品缺陷。
 

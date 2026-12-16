@@ -56,6 +56,10 @@ if ($Extra -and (-not $driverText.Contains('Env("SHRINE_EXTRA")') -or
     @($extraCases | Where-Object { -not $driverText.Contains('"' + $_ + '"') }).Count -ne 0)) {
     $missing.Add('Driver Extra shrine cases and terminal evidence')
 }
+if ($Extra -and (-not $driverText.Contains('"shrine_fixture_preflight"') -or
+    -not $driverText.Contains('"shrine_blank_outcome"'))) {
+    $missing.Add('Driver Blank bilateral footprint/result evidence')
+}
 if (-not [IO.File]::ReadAllText($probe).Contains('"' + $scenario + '_probe_ready"')) { $missing.Add('Probe readiness event') }
 if (-not (Test-Path -LiteralPath $analyzer -PathType Leaf)) { $missing.Add('analyzer') }
 elseif ($Extra -and -not [IO.File]::ReadAllText($analyzer).Contains('--extra')) { $missing.Add('analyzer Extra mode') }

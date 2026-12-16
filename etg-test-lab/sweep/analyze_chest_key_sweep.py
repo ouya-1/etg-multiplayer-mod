@@ -27,6 +27,8 @@ has ordinary=false, mimic=true, mimicGuid and a role-local sourceObjectId.
 chest_mimic_terminal.status=12 is observed independently on Host and Client;
 the current probe logs 0x7D requests and Opened, not status-12 packets.
 chest_mimic_retired must follow conversion on the same local actor and paired wire.
+Other catalog Mimics do not have a Driver contract here. A normal locked-chest
+key debit or direct enemy spawn is not evidence of their native conversion.
 """
 import uuid
 
@@ -34,6 +36,7 @@ SCENARIO = "chest_key_sweep"
 CASES = ("chest_key_case",)
 WOOD_CASE = "chest_mimic_wood_case"
 WOOD_GUID = "2ebf8ef6728648089babb507dec4edb7"
+MIMIC_VARIANTS = ("wood", "black", "green", "rat", "silver", "red", "pedestal")
 ACTIONS = ("chest_interact", "chest_packet", "chest_effect")
 EVENTS = ("chest_fixture", *ACTIONS, "chest_terminal", "chest_mimic_terminal", "chest_mimic_retired")
 HOOKS = ("chest", "shared_key")
@@ -53,7 +56,7 @@ def grade_wood(c, role, fixture, terminal_seq, final):
     source, actor = fixture.get("sourceObjectId"), final.get("objectId")
     for label, value in (("sourceObjectId", source), ("objectId", actor)):
         c.need(bounded(value, -0x80000000, 0x7fffffff) and value != 0, f"{role}: invalid {label}")
-    if type(source) is int:
+    if bounded(source, -0x80000000, 0x7fffffff) and source != 0:
         c.bind(role + " converted source", final, sourceObjectId=source)
         c.need(actor != source, role + ": actor is the source chest", True)
     c.need(bounded(final.get("epoch")) and bounded(final.get("revision"))
@@ -65,6 +68,8 @@ def grade_wood(c, role, fixture, terminal_seq, final):
     nr, retired = c.one(role, "chest_mimic_retired")
     c.need(0 < terminal_seq < nr, role + ": Mimic retirement after conversion unproven")
     fields = ("envId", "txn", "runId", "epoch", "revision", "wireId", "guid", "objectId")
+    c.need(all(k in final and final[k] is not None for k in fields),
+           role + ": cannot correlate retirement without complete terminal identity")
     c.bind(role + " retired Mimic", retired, **{k: final[k] for k in fields if final.get(k) is not None})
     c.values(role + " Mimic retirement", retired, objectDestroyed=True, unregistered=True, wireRetired=True)
 
@@ -402,15 +407,22 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run-dir", required=True, type=Path)
     ap.add_argument("--launcher-exit", type=int)
-    ap.add_argument("--mimic-wood", action="store_true", help="Require the D-chest Wood Mimic case instead of C.")
+    mimic = ap.add_mutually_exclusive_group()
+    mimic.add_argument("--mimic-wood", action="store_true", help="Require the D-chest Wood Mimic case instead of C.")
+    mimic.add_argument("--mimic-variant", choices=MIMIC_VARIANTS,
+                       help="Only wood can be graded; other variants return YELLOW without reading or writing the archive.")
     args = ap.parse_args()
+    if args.mimic_variant not in (None, "wood"):
+        print(f"YELLOW: no native Driver/analyzer fixture for {args.mimic_variant} Mimic.")
+        return 2
+    wood = args.mimic_wood or args.mimic_variant == "wood"
     root = args.run_dir.absolute()
     if ".." in root.parts:
         ap.error("--run-dir cannot contain parent traversal")
-    result = read_archive(root, args.launcher_exit, mimic_wood=args.mimic_wood)
+    result = read_archive(root, args.launcher_exit, mimic_wood=wood)
     heading = f"# {SCENARIO}: {result['status']}"
     lines = [heading, "", "GREEN=0 full proof; RED=1 observed violation; YELLOW=2 incomplete evidence."]
-    if args.mimic_wood:
+    if wood:
         lines += ["", "Status 12 requires both chest_mimic_terminal observations, not a 0x7D packet capture."]
     for section in [result, *result["cases"]]:
         if "caseId" in section:

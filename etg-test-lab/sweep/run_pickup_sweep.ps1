@@ -22,6 +22,23 @@ $ordered = @(foreach ($token in $Ids.Split(',')) {
     $id
 })
 if ($ordered.Count -lt 1 -or $ordered.Count -gt 64) { throw 'Supply 1–64 distinct pickup IDs.' }
+# This is the launched Driver/analyzer contract, not the other_pickups catalog.
+$supported = @(67,68,70,73,74,78,85,120,147,297,600,727)
+$fixtureGaps = @{
+    76 = 'Puzzle_EyePlaceholder: native giver, consumer and reachability unverified'
+    173 = 'PileOfSouls: native Gun Soul death and owner-only recovery fixture required'
+    392 = 'CellKey: enemy drop, rightful owner and NPC_JAIL fixture required'
+    415 = 'RobotArm: native Forge giver and Ox task fixture required'
+    416 = 'RobotBalloons: native carrier drop and Ox task fixture required'
+    654 = 'FragileGunPiece: native source and task delivery fixture required'
+}
+$blocked = @(foreach ($id in $ordered) {
+    if ($id -notin $supported) {
+        [ordered]@{ pickupObjectId = $id; reason = if ($fixtureGaps.ContainsKey($id)) {
+            $fixtureGaps[$id]
+        } else { 'No supported native pickup fixture and analyzer contract' } }
+    }
+})
 $csv = $ordered -join ','
 if (-not $OutDir) { $OutDir = Join-Path $runs ((Get-Date -Format yyyyMMdd_HHmmss_fff) + '_pickup_sweep') }
 $OutDir = [IO.Path]::GetFullPath($OutDir, $PWD.ProviderPath).TrimEnd('\')
@@ -29,9 +46,16 @@ if ([IO.Path]::GetDirectoryName($OutDir) -ine $runs -or
     [IO.Path]::GetFileName($OutDir) -cnotmatch '^[A-Za-z0-9_-]{2,100}$' -or
     (Test-Path -LiteralPath $OutDir)) { throw 'Use a fresh direct child of etg-test-lab\runs.' }
 if ($ValidateOnly) {
-    [ordered]@{ scenario = 'pickup_sweep'; pickupIds = $ordered; mode = $Mode; seed = $Seed; timeoutSec = $TimeoutSec; outDir = $OutDir } |
-        ConvertTo-Json -Compress
-    return
+    [ordered]@{ scenario = 'pickup_sweep'; pickupIds = $ordered; mode = $Mode; seed = $Seed; timeoutSec = $TimeoutSec; outDir = $OutDir
+        integrated = ($blocked.Count -eq 0); blocked = $blocked } | ConvertTo-Json -Compress -Depth 4
+    if ($blocked.Count) { exit 2 }
+    exit 0
+}
+if ($blocked.Count) {
+    foreach ($entry in $blocked) {
+        Write-Warning "YELLOW: no launch; pickup #$($entry.pickupObjectId): $($entry.reason)."
+    }
+    exit 2
 }
 
 $python = Get-Command python -CommandType Application -ErrorAction Stop | Select-Object -First 1

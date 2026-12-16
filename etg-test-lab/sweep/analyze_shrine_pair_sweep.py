@@ -1,7 +1,8 @@
 """Shrine pair probe contract (fields are actual observations, never inferred writes).
 Both roles: shrine_pair_sweep_probe_ready {ok:true}, contiguous event envelopes role/seq/type/payload,
 case_begin/end {caseId,floor}, status ok/incomplete/error on end; scenario_done detail shrine_pair_sweep.
-Order yv_case, glass_case. All case events carry caseId/floor; all shrine_* events carry shrineId.
+Order yv_case, glass_case. Case events carry caseId/floor; shrine_* events carry shrineId
+except the pre-spawn Blank footprint verdict. Check both roles' 4x4 reports for the same final proposal.
 shrine_fixture both: shrineId,cellX/Y,clientSlot,binding,authority,reusable; YV costType=MONEY,
 firstPrice=10,priceStep=10,benefit=STATS; Glass glass,hasBreakAnimator,rewardItemId=565,rewardCount=3.
 shrine_stage both: phase,wallet,modifiers,spent; host ledger (successful grants, cumulative);
@@ -33,7 +34,9 @@ A claimed roll or a shrine wire ID is not a correlated chest identity.
 SCENARIO = "shrine_pair_sweep"
 CASES = ("yv_case", "glass_case")
 EXTRA_CASES = tuple(f"extra_{kind}_{actor}" for kind in ("ammo", "dice", "blank") for actor in ("client", "host"))
-EXTRA_EVENTS = ("shrine_host_packet", "shrine_repeat_packet")
+BLANK_CASES = ("extra_blank_client", "extra_blank_host")
+BLANK_PREFLIGHT_EVENT = "shrine_fixture_preflight"
+EXTRA_EVENTS = ("shrine_host_packet", "shrine_repeat_packet", "shrine_blank_outcome", BLANK_PREFLIGHT_EVENT)
 EVENTS = ("shrine_fixture", "shrine_stage", "shrine_attempt", "shrine_packet", "shrine_effect",
           "shrine_remove", "shrine_orbital", "shrine_ledger")
 HOOKS = ("shrine", "companion")
@@ -291,16 +294,66 @@ def grade_case(c, name):
         else:
             c.need(False, f"Key {k}: missing or unsupported native destruction reason")
 
+def grade_blank_preflight(c, name):
+    """The Driver records a full 4x4 verdict per role and proposal, before spawning."""
+    trail, fixtures = {}, {}
+    for role in ROLES:
+        begin_at, begin = c.one(role, "case_begin")
+        fixture_at, fixture = c.one(role, "shrine_fixture")
+        fixtures[role] = fixture
+        rows = c.rows(role, BLANK_PREFLIGHT_EVENT)
+        c.need(bool(rows), f"{role}: missing Blank footprint preflight")
+        trail[role] = []
+        for ordinal, (at, p) in enumerate(rows):
+            c.need(0 < begin_at < at and (not fixture_at or at < fixture_at),
+                   f"{role}: Blank preflight outside the pre-fixture window", bool(fixture_at))
+            c.need(bounded(begin.get("floor")) and equal(p, caseId=name, floor=begin["floor"], proposal=ordinal),
+                   f"{role}: Blank preflight case, floor or proposal order mismatch")
+            x, y, bx, by = (p.get(k) for k in ("cellX", "cellY", "failedX", "failedY"))
+            ok, reason = p.get("ok"), p.get("reason")
+            shaped = all(type(v) is int for v in (x, y, bx, by)) and type(ok) is bool and "reason" in p
+            c.need(shaped, f"{role}: malformed Blank preflight verdict")
+            if shaped:
+                detail = ((reason is None and (bx, by) == (x, y)) if ok else
+                          (reason in ("invalid_cell", "not_floor", "wrong_room", "occupied")
+                           and x - 1 <= bx <= x + 2 and y - 1 <= by <= y + 2))
+                c.need(detail, f"{role}: inconsistent Blank 4x4 verdict")
+            trail[role].append(((x, y), ok) if shaped else (None, None))
+
+    host, client = (trail[r] for r in ROLES)
+    c.need(len(host) == len(client), "Blank proposal missing its peer preflight")
+    seen = set()
+    approved = []
+    for i, ((hsite, hok), (csite, cok)) in enumerate(zip(host, client)):
+        if hsite is None or csite is None:
+            continue
+        c.need(hsite == csite, f"Blank proposal {i}: peer coordinates differ", True)
+        c.need(hsite not in seen, f"Blank proposal {i}: duplicate site", True)
+        seen.add(hsite)
+        if hsite == csite and hok and cok:
+            approved.append((i, hsite))
+    c.need(len(approved) == 1, "Blank requires one bilaterally approved site", len(approved) > 1)
+    if len(approved) == 1:
+        chosen, (x, y) = approved[0]
+        c.need(chosen == len(host) - 1 == len(client) - 1,
+               "Blank advanced after bilateral approval", True)
+        for role in ROLES:
+            c.values(f"{role} Blank selected fixture", fixtures[role], cellX=x, cellY=y)
+
+
 def grade_extra(c, name, reused):
     """Use only the Driver's measured stage and the Probe's real wire/ledger events."""
     _, kind, actor = name.split("_")
     blank, ammo = kind == "blank", kind == "ammo"
     shrine = "Shrine_" + kind.capitalize()
     guest = actor == "client"
+    if blank:
+        grade_blank_preflight(c, name)
+    else:
+        c.need(not any(c.rows(r, BLANK_PREFLIGHT_EVENT) for r in ROLES),
+               "Blank preflight emitted during a non-Blank Extra case", True)
     fixture_at, fixture = c.one("host", "shrine_fixture")
     sid, slot, binding = (fixture.get(k) for k in ("shrineId", "clientSlot", "binding"))
-    if blank:
-        c.need(False, "Blank has no correlated native chest identity/retirement evidence; roll only, not covered")
     check_identity = bounded(sid) and bounded(slot, 1, 3) and bounded(binding)
     c.need(check_identity and all(type(fixture.get(k)) is int for k in ("cellX", "cellY")),
            "Missing paired Extra shrine identity/site")
@@ -315,13 +368,15 @@ def grade_extra(c, name, reused):
         c.values(r + " Extra fixture", f, authority=True, shrine=shrine, actorRole=actor)
         if ammo:
             c.values(r + " free Ammo fixture", f, costCount=0, benefitCount=2)
+        if blank:
+            c.values(r + " Blank fixture", f, reusable=True)
         if check_identity:
             c.bind(r + " Extra fixture", f, shrineId=sid, clientSlot=slot, binding=binding)
         for k in ("cellX", "cellY", "reusable"):
             if type(fixture.get(k)) in (int, bool):
                 c.bind(r + " Extra fixture", f, **{k: fixture[k]})
         for n, t, p in c.windows[r]:
-            if t in EVENTS + EXTRA_EVENTS and check_identity:
+            if t != BLANK_PREFLIGHT_EVENT and t in EVENTS + EXTRA_EVENTS and check_identity:
                 c.bind(r + " " + t, p, shrineId=sid)
                 c.need(0 < nf <= n, r + ": Extra evidence precedes fixture", nf > 0)
         ns, stage = c.one(r, "shrine_stage", phase="extra_terminal")
@@ -371,7 +426,7 @@ def grade_extra(c, name, reused):
     c.need(0 < na < terminal[actor], "Native Extra attempt falls outside its terminal window",
            bool(na and terminal[actor]))
     if blank:
-        c.values("Native Blank attempt", attempt, nativeMethod="OnBlank")
+        c.values("Native Blank attempt", attempt, nativeMethod="OnBlank", pendingTxn=0)
     else:
         c.values("Native Extra attempt", attempt, near=True, pendingTxn=0)
     if ammo:
@@ -432,7 +487,7 @@ def grade_extra(c, name, reused):
         c.need(False, "Dice activated, but this roll advertised a world outcome without chest identity proof")
     packet_type = "shrine_packet" if guest else "shrine_host_packet"
     expected_request = 16 if blank else 0
-    windows = {}
+    windows, blank_commits = {}, {}
     for r in ROLES:
         packets = c.rows(r, packet_type)
         wrong_type = "shrine_host_packet" if guest else "shrine_packet"
@@ -446,13 +501,20 @@ def grade_extra(c, name, reused):
         # A Blank relay can finish after the Driver's roll-only witnessed stage.
         end = c.one(r, "case_end")[0] if blank else terminal[r]
         c.need(0 < commit < end, r + ": no matching 0x97 Extra grant")
+        if blank:
+            blank_commits[r] = commit
         windows[r] = (0, 0)
         if guest:
             request = first(code=150, bytes=32, direction=up, mode=1, flags=expected_request)
             if blank:
                 c.need(0 < request < commit, r + ": missing ordered host-roll request/grant")
+                c.need(all(equal(p, bytes=32, direction=up, mode=1, flags=16)
+                           for _, p in packets if p.get("code") == 150),
+                       r + ": unexpected Blank uplink or client-authored outcome", True)
                 if r == "host":
                     c.need(0 < request < nr < ng < commit, "Host roll was not ordered after its request")
+                else:
+                    c.need(0 < na < request, "Client Blank native attempt did not precede its request")
             else:
                 auth = first(code=151, bytes=31, direction=down, verdict=3, flags=0, spent=False)
                 outcome = first(code=150, bytes=32, direction=up, mode=2, flags=flags & 7)
@@ -467,6 +529,37 @@ def grade_extra(c, name, reused):
             windows[r] = (nr, ng)
 
     if blank:
+        outcome = flags & 7
+        c.need(bool(flags & 8) == (outcome != 0), "Blank outcome and relay-pending flag disagree", True)
+        observed = {}
+        no_win = outcome == 0 and not flags & 8
+        for r in ROLES:
+            at, row = c.one(r, "shrine_blank_outcome")
+            c.bind(r + " Blank result identity", row, **identity)
+            c.values(r + " Blank result", row, flags=flags, outcome=outcome)
+            ordered = 0 < blank_commits[r] < at < c.one(r, "case_end")[0]
+            c.need(ordered, r + ": missing ordered Blank result")
+            if outcome == 0:
+                c.values(r + " Blank no-win", row, replayDone=False)
+                c.need("receipt" not in row, r + ": Blank no-win carried a chest descriptor", True)
+                no_win = no_win and ordered and len(c.rows(r, "shrine_blank_outcome")) == 1 and equal(
+                    row, **identity, shrineId=sid, flags=flags, outcome=0, replayDone=False)
+            else:
+                c.values(r + " Blank replay", row, red=False, replayDone=True)
+                receipt = row.get("receipt")
+                c.need(isinstance(receipt, str) and bool(receipt), r + ": missing replay result descriptor")
+                observed[r] = receipt
+        if outcome == 0:
+            # A zero outcome does not establish a legitimate miss without the fixture,
+            # native attempt, upstream/ledger, 0x97 and both scoped receipts.
+            no_win = no_win and not any(c.issues.values())
+            c.need(False, "Blank resolved with no reward outcome; no chest coverage" if no_win else
+                   "Blank no-win not confirmed by the full transaction chain")
+        else:
+            host_result, client_result = (observed.get(r) for r in ROLES)
+            c.need(bool(host_result and client_result) and host_result == client_result,
+                   "Blank peer result descriptors missing or different", bool(host_result and client_result))
+            c.need(False, "Blank still lacks exact native chest instance and retirement proof")
         return
     for r in ROLES:
         effects = c.rows(r, "shrine_effect")
@@ -664,10 +757,15 @@ def analyze(run, logs, launcher_exit=None, input_errors=(), *, extra=False):
     used_ids = set()
     for name, pair in windows.items():
         c = Case(pair)
+        blank_incomplete = []
         for role in ROLES:
             _, begin = c.one(role, "case_begin")
             _, end = c.one(role, "case_end")
-            c.need(end.get("status") == "ok", f"{role}: {name} not completed", end.get("status") == "error")
+            if name in BLANK_CASES and end.get("status") == "incomplete":
+                # Intentional even when a complete roll is shown: there is no chest retirement proof.
+                blank_incomplete.append(role)
+            else:
+                c.need(end.get("status") == "ok", f"{role}: {name} not completed", end.get("status") == "error")
             if bounded(begin.get("floor")):
                 for _, t, p in pair[role]:
                     c.bind(f"{role} {t}", p, floor=begin["floor"])
@@ -699,6 +797,8 @@ def analyze(run, logs, launcher_exit=None, input_errors=(), *, extra=False):
         except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError) as exc:
             # Keep violations found before incomplete or malformed case evidence.
             c.need(False, f"{name}: malformed case evidence ({type(exc).__name__})")
+        for role in blank_incomplete:
+            c.need(False, f"{role}: {name} not completed")
         results.append(dict(caseId=name, status=verdict(c.issues), issues=c.issues))
     status = max([verdict(overall)] + [r["status"] for r in results], key=LEVELS.index)
     result = dict(scenario=SCENARIO, status=status, issues=overall, cases=results)

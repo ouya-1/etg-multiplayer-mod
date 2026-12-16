@@ -2255,6 +2255,67 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         while (!SweepSignal(other, value)) yield return null;
     }
 
+    string BlankFootprintFailure(NpcFixture f, IntVector2 site, out IntVector2 failed)
+    {
+        Dungeon dungeon = GameManager.Instance.Dungeon;
+        failed = site;
+        string result = null;
+        // Inspect all sixteen cells on each role, even when this proposal already failed.
+        for (int x = -1; x <= 2; x++)
+        for (int y = -1; y <= 2; y++)
+        {
+            IntVector2 at = site + new IntVector2(x, y);
+            string reason = !dungeon.data.CheckInBoundsAndValid(at) ? "invalid_cell"
+                : dungeon.data[at].type != CellType.FLOOR ? "not_floor"
+                : dungeon.GetRoomFromPosition(at) != f.room ? "wrong_room"
+                : dungeon.data[at].isOccupied ? "occupied" : null;
+            if (result == null && reason != null) { result = reason; failed = at; }
+        }
+        return result;
+    }
+
+    IEnumerable BlankShrineSite(NpcFixture f, HashSet<IntVector2> usedSites)
+    {
+        bool host = role == "host";
+        string peer = host ? "client" : "host";
+        var candidates = new List<IntVector2>();
+        if (host)
+        {
+            var seen = new HashSet<IntVector2>();
+            for (int radius = 5; radius <= 14; radius += 3)
+            foreach (Vector2 dir in PickupDirections)
+            {
+                IntVector2? lower = f.room.GetNearestAvailableCell(f.player.CenterPosition + dir * radius,
+                    new IntVector2(4, 4), CellTypes.FLOOR);
+                if (!lower.HasValue) continue;
+                IntVector2 center = lower.Value + IntVector2.One;
+                if ((center.ToVector2() - f.player.CenterPosition).sqrMagnitude >= 9f
+                    && !usedSites.Contains(center) && seen.Add(center)) candidates.Add(center);
+            }
+        }
+
+        for (int n = 0; ; n++)
+        {
+            string key = f.tag + "-site-" + n.ToString(Invariant);
+            if (host) OwnFile(key, n < candidates.Count ? SSPosition(candidates[n].ToVector2()) : "none");
+            string value;
+            while ((value = PickupRead(key)) == null) yield return null;
+            if (value == "none") throw new TimeoutException("No shared safe Blank shrine footprint: " + f.tag);
+            IntVector2 site = SSParsePosition(value).ToIntVector2(), bad;
+            string failure = BlankFootprintFailure(f, site, out bad);
+            string verdict = failure == null ? "ok" : failure + "|" + SSPosition(bad.ToVector2());
+            EmitEvent("shrine_fixture_preflight", f.fields + ",\"proposal\":" + n
+                + ",\"cellX\":" + site.x + ",\"cellY\":" + site.y + ",\"ok\":" + SynBool(failure == null)
+                + ",\"reason\":" + Quote(failure) + ",\"failedX\":" + bad.x + ",\"failedY\":" + bad.y + "}");
+            OwnFile(role + "-" + key, verdict);
+            string peerVerdict;
+            while ((peerVerdict = PickupRead(peer + "-" + key)) == null) yield return null;
+            if (failure != null || peerVerdict != "ok") continue;
+            f.cell = site;
+            yield break;
+        }
+    }
+
     IEnumerable NpcCases(EtgMultiplayerPlugin mod, PlayerController p)
     {
         bool pair = scenario == "shrine_pair_sweep", host = role == "host";
@@ -2301,31 +2362,38 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             f.tag = tag;
             f.fields = "{\"caseId\":" + Quote(tag) + ",\"floor\":" + Floor();
             SSBegin(f.fields);
-            if (host)
+            if (tag.StartsWith("extra_blank_", StringComparison.Ordinal))
             {
-                IntVector2? site = null;
-                foreach (Vector2 dir in PickupDirections)
-                {
-                    IntVector2? at = f.room.GetNearestAvailableCell(p.CenterPosition + dir * 5f,
-                        new IntVector2(4, 4), CellTypes.FLOOR);
-                    if (!at.HasValue) continue;
-                    IntVector2 candidate = at.Value + IntVector2.One;
-                    if ((candidate.ToVector2() - p.CenterPosition).sqrMagnitude < 9f
-                        || usedSites.Contains(candidate)) continue;
-                    site = candidate;
-                    break;
-                }
-                if (!site.HasValue) throw new TimeoutException("No separate safe fixture cell: " + tag);
-                OwnFile(tag + "-cell", SSPosition(site.Value.ToVector2()));
+                foreach (object wait in BlankShrineSite(f, usedSites)) yield return wait;
             }
-            while ((line = PickupRead(tag + "-cell")) == null) yield return null;
-            f.cell = SSParsePosition(line).ToIntVector2();
-            for (int x = -1; x <= 2; x++)
-            for (int y = -1; y <= 2; y++)
+            else
             {
-                IntVector2 q = f.cell + new IntVector2(x, y);
-                if (!SSFloor(f.room, q.ToVector2()) || GameManager.Instance.Dungeon.data[q].isOccupied)
-                    throw new TimeoutException("Peer fixture footprint unavailable: " + tag);
+                if (host)
+                {
+                    IntVector2? site = null;
+                    foreach (Vector2 dir in PickupDirections)
+                    {
+                        IntVector2? at = f.room.GetNearestAvailableCell(p.CenterPosition + dir * 5f,
+                            new IntVector2(4, 4), CellTypes.FLOOR);
+                        if (!at.HasValue) continue;
+                        IntVector2 candidate = at.Value + IntVector2.One;
+                        if ((candidate.ToVector2() - p.CenterPosition).sqrMagnitude < 9f
+                            || usedSites.Contains(candidate)) continue;
+                        site = candidate;
+                        break;
+                    }
+                    if (!site.HasValue) throw new TimeoutException("No separate safe fixture cell: " + tag);
+                    OwnFile(tag + "-cell", SSPosition(site.Value.ToVector2()));
+                }
+                while ((line = PickupRead(tag + "-cell")) == null) yield return null;
+                f.cell = SSParsePosition(line).ToIntVector2();
+                for (int x = -1; x <= 2; x++)
+                for (int y = -1; y <= 2; y++)
+                {
+                    IntVector2 q = f.cell + new IntVector2(x, y);
+                    if (!SSFloor(f.room, q.ToVector2()) || GameManager.Instance.Dungeon.data[q].isOccupied)
+                        throw new TimeoutException("Peer fixture footprint unavailable: " + tag);
+                }
             }
             foreach (object wait in NpcBarrier(tag + "-site", f.Location())) yield return wait;
             foreach (object wait in pair ? (tag.StartsWith("extra_", StringComparison.Ordinal)
@@ -2448,6 +2516,47 @@ public sealed class EtgLabDriver : BaseUnityPlugin
 
     // Each non-reusable shrine gets two independent native instances, not a reset
     // of the same spent state. Blank is activated through OnBlank, not its spent text.
+    IEnumerable ObserveBlankOutcome(NpcFixture f, bool guest)
+    {
+        var accepted = (IDictionary)Member(f.mod, "acceptedShrineStates");
+        var replayed = (IDictionary)Member(f.mod, "replayedShrineOutcomes");
+        int slot = guest ? f.slot : 0;
+        double until = Math.Min(sweepDeadline - 0.25, SynNow + 5.0);
+        do
+        {
+            foreach (DictionaryEntry row in accepted)
+            {
+                ShrineTransactionKey key = (ShrineTransactionKey)row.Key;
+                if (key.shrineId != f.id || key.slot != slot || key.txn == 0 || key.binding == 0
+                    || (guest && key.binding != f.binding)
+                    || (ShrineVerdict)Member(row.Value, "verdict") != ShrineVerdict.Granted) continue;
+                byte flags = (byte)Member(row.Value, "flags");
+                byte outcome = ShrineRules.StateOutcomeOf(flags);
+                object replay = replayed[key];
+                bool done = replay != null && (bool)Member(replay, "done");
+                if (outcome != 0 && !done && SynNow < until) break;
+                string data = f.fields + ",\"slot\":" + key.slot + ",\"binding\":" + key.binding
+                    + ",\"txn\":" + key.txn + ",\"flags\":" + flags + ",\"outcome\":" + outcome
+                    + ",\"replayDone\":" + SynBool(done);
+                object result = done ? Member(replay, "chestResult") : null;
+                if (result != null)
+                {
+                    data += ",\"receipt\":" + Quote(
+                        Convert.ToByte(Member(result, "prefab"), Invariant) + "|"
+                        + Convert.ToByte(Member(result, "identifier"), Invariant) + "|"
+                        + Convert.ToUInt16(Member(result, "flags"), Invariant) + "|"
+                        + PickupNum((float)Member(result, "x")) + "|"
+                        + PickupNum((float)Member(result, "y")) + "|"
+                        + PickupNum((float)Member(result, "z")));
+                }
+                EmitEvent("shrine_blank_outcome", data + "}");
+                yield break;
+            }
+            if (SynNow >= until) yield break;
+            yield return null;
+        } while (true);
+    }
+
     IEnumerable ExtraShrine(NpcFixture f, int previousId)
     {
         string[] bits = f.tag.Split('_');
@@ -2559,6 +2668,8 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 + ",\"spent\":" + SynBool(PairSpent(f)) + ",\"wallet\":" + p.carriedConsumables.Currency
                 + ",\"ammoDelta\":" + ammoDelta + ",\"curseDelta\":" + PickupNum(curseDelta)
                 + ",\"diceUsesDelta\":" + PickupNum(diceDelta) + "}");
+            if (blank)
+                foreach (object tick in ObserveBlankOutcome(f, actor == "client")) yield return tick;
             foreach (object tick in NpcBarrier(f.tag + "-extra-terminal", f.fields)) yield return tick;
             if (blank) { SSEnd("incomplete"); }
         }

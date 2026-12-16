@@ -12,6 +12,17 @@ DEFAULT_IDS = [67, 68, 73, 120, 78]
 DEFAULT_KIND = {67: ("key", 1), 68: ("coin", 1), 73: ("heart", 0.5), 120: ("armor", 1), 78: ("ammo", 0)}
 NATIVE = {600: ("spread", ("pickup_spread_native",)), 727: ("rat_key", ("pickup_key_native",)),
           147: ("key", ("pickup_key_native",)), 297: ("meta", ("pickup_meta_first", "pickup_meta_native"))}
+SUPPORTED_KINDS = {**{p: kind for p, (kind, _) in DEFAULT_KIND.items()},
+                   70: "coin", 74: "coin", 85: "heart",
+                   **{p: kind for p, (kind, _) in NATIVE.items()}}
+FIXTURE_GAPS = {
+    76: "Puzzle_EyePlaceholder native giver, consumer and reachability unverified",
+    173: "PileOfSouls native Gun Soul death and owner-only recovery fixture required",
+    392: "CellKey enemy drop, rightful owner and NPC_JAIL fixture required",
+    415: "RobotArm native Forge giver and Ox task fixture required",
+    416: "RobotBalloons native carrier drop and Ox task fixture required",
+    654: "FragileGunPiece native source and task delivery fixture required",
+}
 NATIVE_EVENTS = {"pickup_snapshot"} | {event for _, events in NATIVE.values() for event in events}
 ROLES = ("host", "client")
 CASE_EVENTS = ("case_begin", "pickup_bound", "pickup_attempt", "pickup_observed", "pickup_cleanup", "case_end")
@@ -327,6 +338,11 @@ def assess_case(index, pickup, phase, case_id, logs, by_case, evidence, used):
         records[role] = chosen
         out["witness"][role] = {k: v["seq"] for k, v in chosen.items()}
 
+    expected_kind = SUPPORTED_KINDS.get(pickup)
+    if expected_kind is None:
+        missing(f"No acceptance contract for pickup #{pickup}: "
+                f"{FIXTURE_GAPS.get(pickup, 'no supported native fixture')}.")
+        return finish()
     if any("pickup_bound" not in records[r] for r in ROLES):
         return finish()
 
@@ -339,8 +355,7 @@ def assess_case(index, pickup, phase, case_id, logs, by_case, evidence, used):
         red("Host/client binding mismatch.")
     # "personal" here means two network IDs. Meta uses one shared ID, never shared income.
     personal = kind in ("heart", "armor", "ammo") or pickup in (600, 727)
-    valid_kind = kind == NATIVE[pickup][0] if native_events else kind in ("key", "coin", "heart", "armor", "ammo")
-    if not valid_kind or ownership != ("personal" if personal else "shared") \
+    if kind != expected_kind or ownership != ("personal" if personal else "shared") \
             or domain != ("coin" if kind in ("coin", "meta") else "pickup"):
         red("Unexpected pickup class or ownership policy.")
         return finish()
@@ -354,6 +369,12 @@ def assess_case(index, pickup, phase, case_id, logs, by_case, evidence, used):
         return finish()
     if records["host"]["pickup_bound"].get("room") != records["client"]["pickup_bound"].get("room"):
         red("Paired pickup bindings are not in the same room.")
+    # Ordinary coins never have a zero-value fixture or a fractional amount.
+    # Meta credit already uses the separate native amount checks below.
+    if kind == "coin":
+        for role, b in binds.items():
+            if not integer(b.get("amount"), 1):
+                red(f"{role}: coin amount must be a positive JSON integer.")
     if not same(h.get("amount"), c.get("amount")) or (pickup in DEFAULT_KIND and (
         kind != DEFAULT_KIND[pickup][0] or not same(h.get("amount"), DEFAULT_KIND[pickup][1])
     )):
