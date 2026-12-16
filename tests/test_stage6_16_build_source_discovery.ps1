@@ -75,6 +75,34 @@ $required = @{
         '$sources' = 'Get-EtgmSourceFile $Source | ForEach-Object FullName'
     }
 }
+# Check the entire source array and its use as a direct operand of the compiler argument list.
+# Counting a variable reference alone also accepts a single indexed element.
+function Assert-CompileSources([AssignmentStatementAst]$select, [AssignmentStatementAst]$compile) {
+    $expected = '@(' + $requiredSelector + ')'
+    if (($select.Right.Extent.Text -replace '\s+', ' ') -cne $expected) { throw 'BUILD_SOURCE_SELECTOR_TRUNCATED' }
+    $refs = @($compile.Right.FindAll({ param($n) $n -is [VariableExpressionAst] -and $n.Extent.Text -eq '$src' }, $true))
+    if ($refs.Count -ne 1) { throw 'BUILD_SOURCE_ARGUMENT_TRUNCATED' }
+    $node = $refs[0]
+    while ($node.Parent -is [BinaryExpressionAst] -and $node.Parent.Operator -eq [TokenKind]::Plus) {
+        $node = $node.Parent
+    }
+    if ($node -ne $compile.Right.Expression) { throw 'BUILD_SOURCE_ARGUMENT_TRUNCATED' }
+}
+$requiredSelector = $required[$entry]['$src']
+foreach ($control in @(
+    @{ Pipe=' | Sort-Object Name -Top 1'; Arg='$src'; Error='BUILD_SOURCE_SELECTOR_TRUNCATED' }
+    @{ Pipe=''; Arg='$src[0]'; Error='BUILD_SOURCE_ARGUMENT_TRUNCATED' }
+)) {
+    $snippet = '$src = @(' + $requiredSelector + $control.Pipe + '); $compileArgs = @("flags") + ' + $control.Arg
+    $errors = $null
+    $negative = [Parser]::ParseInput($snippet, [ref]$null, [ref]$errors).EndBlock.Statements
+    if ($errors.Count) { throw "Invalid source control: $snippet" }
+    $message = ''
+    try { Assert-CompileSources $negative[0] $negative[1] } catch { $message = $_.Exception.Message }
+    if ($message -cne $control.Error) { throw "Negative control failed: $snippet got '$message'" }
+    "NEGATIVE PASS $message $snippet"
+}
+
 $sites = [ordered]@{ TOP=@(); RECURSIVE=@(); FORWARD=@(); CONSUMERS=@() }
 foreach ($file in @((Get-Item -LiteralPath (Join-Path $project $entry))) + $tools) {
     $name = [IO.Path]::GetRelativePath($project,$file.FullName).Replace('\','/')
@@ -135,7 +163,8 @@ foreach ($file in @((Get-Item -LiteralPath (Join-Path $project $entry))) + $tool
         }
         $flags = @($cmd.CommandElements | Where-Object { $_ -is [CommandParameterAst] -and !$_.Argument } | ForEach-Object ParameterName)
         $deep = $flags -contains 'Recurse'
-        if ($name -eq $index -and ($flags -notcontains 'File' -or $flags -notcontains 'Force' -or
+        if ($name -eq $index -and ($cmd.Parent.PipelineElements.Count -ne 1 -or
+            $flags -notcontains 'File' -or $flags -notcontains 'Force' -or
             $cmd.Extent.Text -notmatch '-LiteralPath\s+\$dir\.FullName\b' -or
             $cmd.Extent.Text -notmatch '-Filter\s+[''"]\*\.cs[''"]' -or $cmd.Extent.Text -match '-(Depth|FollowSymlink)\b')) {
             throw "Unsupported recursive source selector: $site"
@@ -152,6 +181,7 @@ foreach ($file in @((Get-Item -LiteralPath (Join-Path $project $entry))) + $tool
             @($use[0].Right.FindAll({ param($n) $n -is [VariableExpressionAst] -and $n.Extent.Text -eq $list }, $true)).Count -ne 1) {
             throw "Broken source flow in $name from $list to $consumer"
         }
+        if ($name -eq $entry) { Assert-CompileSources $assign[0] $use[0] }
     }
 }
 foreach ($name in $required.Keys) {

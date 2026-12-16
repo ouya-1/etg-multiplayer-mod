@@ -2022,12 +2022,13 @@ namespace EtgMultiplayer
 
         private void ResetCoopSession()
         {
-            PrepareCoopFloorLoad(nextFloor: null);
-
-            // 清局才撤销跨层工作、归还本地身体并丢弃本局的记录和结算。
+            // 清层时停止 Boss 复活协程可能抛异常，先撤销这三项跨层工作。
             ResetBossMetaRewardDedup();
             CancelLocalClone();
             ResetSequentialPastQueue();
+            PrepareCoopFloorLoad(nextFloor: null);
+
+            // 清局才归还本地身体并丢弃本局的记录和结算。
             receivedGhostShotSequence = 0;
             ClearGhostMinimapIcons();
             if (coopProtectedPlayer != null) RestoreCoopPlayer(coopProtectedPlayer.healthHaver.IsDead);

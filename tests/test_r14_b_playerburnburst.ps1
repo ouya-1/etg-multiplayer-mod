@@ -22,8 +22,7 @@ function Member($source, $signature) {
     $matchesFound[0].Value
 }
 $world = ReadSource World
-# Project only complete top-level statements inside these two methods. Keep the
-# real sender, recovery, readiness and dispatch gates in their production order.
+# Keep the sender/recovery gates through the effects call, and its entire ordered dispatcher.
 $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($world)
 function Route($signature) {
     $method = @($tree.GetRoot().DescendantNodes() | Where-Object {
@@ -41,11 +40,12 @@ $throughEffects = @($dispatch.Body.Statements | Where-Object {
     $_.Condition.Expression.ToString() -ceq 'TryUpAudioAndEffects'
 })
 if ($throughEffects.Count -ne 1) { throw 'Missing or duplicate effects dispatch' }
-$vfx = @($effects.Body.Statements | Where-Object {
-    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
-    $_.Condition.ToString() -cin 'packet[4] == PlayerBurnBurstWire.Message','packet[4] == PlayerItemPoofWire.Message'
-})
-if ($vfx.Count -ne 2) { throw 'Missing or duplicate VFX route' }
+# Use product message constants so earlier branches cannot silently consume either VFX packet.
+. (Join-Path $repo 'tools/test_input_index.ps1')
+$wires = New-TestInputIndex -SourceFiles @(foreach ($file in 'EtgMultiplayerAuthoredAudioDelivery',
+    'EtgMultiplayerCrestOfferingWire','CoopSignalState','EtgMultiplayerAuthoredAudioPlayerImpactWire',
+    'EtgMultiplayerConsumablePickupVfxWire','EtgMultiplayerCompatAttachedVfx','EtgMultiplayerCoopPastDuelWire',
+    'EtgMultiplayerCompatWorldPointVfx','EtgMultiplayerCompatExploderVfx') { "$repo/src/$file.cs" })
 $members = @(
     Member (ReadSource Blanks) 'private Peer FindPeerBySlot('
     Member (ReadSource PlayerShotLease) 'private Peer PlayerShotPeer('
@@ -60,9 +60,13 @@ $members = @(
     Member $world 'private SendResult TrySendWorldPacketToPeer('
     Member $world 'private bool TryGetClientWorldSender('
     $world.Substring($dispatch.SpanStart, $throughEffects[0].Span.End - $dispatch.SpanStart) + '}'
-    $world.Substring($effects.SpanStart, $effects.Body.OpenBraceToken.Span.End - $effects.SpanStart)
-    $vfx | ForEach-Object { $_.ToString() }
-    'return false; }'
+    $effects.ToString()
+    foreach ($name in 'AuthoredAudioDelivery','CrestOffering','CoopSignal','PlayerImpactAudio','ConsumablePickupVfx',
+        'CompatAttachedVfx','CoopPastDuel','CompatWorldPointVfx','CompatExploderVfx') {
+        $wire = $name + 'Wire'
+        $field = Get-TestMember -Index $wires -Id "F:EtgMultiplayer.$wire.Message"
+        "static class $wire { $($field.Source) }"
+    }
 )
 $inputs = @(
     foreach ($name in 'Protocol','Transport','ReliableStream','PacketSlice','DoorLockWire','SharedKeysCore','DifficultyRules',
@@ -240,6 +244,15 @@ public partial class EtgMultiplayerPlugin {
     bool TryCoalesceWorldSend(byte[] b,PeerHandle p){return false;} bool TryCoalesceWorldBroadcast(byte[] b){return false;}
     // Pre-recovery receipts are outside this VFX-only fixture.
     bool TryUpBeforeRecovery(byte[] packet, PeerHandle source, Peer connection){return false;}
+    void HandleAuthoredAudioUplink(byte[] packet, Peer connection) {}
+    void HandleCrestOfferingPacket(byte[] packet, PeerHandle source) {}
+    void HandleCoopSignalUplink(byte[] packet, Peer connection) {}
+    void HandlePlayerImpactAudioUplink(byte[] packet, Peer connection) {}
+    void HandleConsumablePickupVfxUplink(byte[] packet, Peer connection) {}
+    void HandleCompatAttachedVfxUplink(byte[] packet, Peer connection) {}
+    void HandleCoopPastDuelUplink(byte[] packet, Peer connection) {}
+    void HandleCompatWorldPointVfxUplink(byte[] packet, Peer connection) {}
+    void HandleCompatExploderVfxUplink(byte[] packet, Peer connection) {}
     __MEMBERS__
     static int checks;
     static void Check(bool ok,string label){checks++;if(!ok)throw new Exception(label);}

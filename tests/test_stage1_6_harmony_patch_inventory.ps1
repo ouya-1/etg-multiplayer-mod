@@ -32,6 +32,7 @@ public static class Stage16PatchInventory
     {
         public string File, Receiver, Method;
         public MethodDeclarationSyntax Owner;
+        public InvocationExpressionSyntax Call;
         public int[] Slots;
         public bool InLoop, InLambda, Conditional;
     }
@@ -98,7 +99,7 @@ public static class Stage16PatchInventory
                 if (index != 0 && !a.Expression.IsKind(SyntaxKind.NullLiteralExpression)) slots.Add(index);
             }
             yield return new Site {
-                File = file, Receiver = Receiver(access), Slots = slots.ToArray(),
+                File = file, Receiver = Receiver(access), Slots = slots.ToArray(), Call = call,
                 Owner = method, Method = PluginMethod(method) ? method.Identifier.ValueText : null,
                 InLoop = call.Ancestors().Any(n => n is ForStatementSyntax || n is ForEachStatementSyntax ||
                     n is WhileStatementSyntax || n is DoStatementSyntax),
@@ -173,12 +174,27 @@ public static class Stage16PatchInventory
         return seen;
     }
 
+    // Traverse a delegate body only when the known startup wrapper runs that argument.
+    static bool StartupBody(SyntaxNode node)
+    {
+        if (!(node is AnonymousFunctionExpressionSyntax)) return true;
+        var arg = node.Parent as ArgumentSyntax;
+        var list = arg == null ? null : arg.Parent as ArgumentListSyntax;
+        var call = list == null ? null : list.Parent as InvocationExpressionSyntax;
+        return call != null && call.Expression.ToString() == "TryInstallStartupHook" &&
+            list.Arguments.Count == 2 && list.Arguments[1] == arg;
+    }
+
+    static IEnumerable<InvocationExpressionSyntax> StartupCalls(MethodDeclarationSyntax method)
+    {
+        return method.Body.DescendantNodes(StartupBody).OfType<InvocationExpressionSyntax>();
+    }
+
     static Site[] Entrypoints(CompilationUnitSyntax mod, CompilationUnitSyntax mastery, List<Site> sites)
     {
         int finderCalls;
         var awake = Reachable(mod, "Awake", out finderCalls);
-        var calls = awake.SelectMany(m => m.Body.DescendantNodes().OfType<InvocationExpressionSyntax>())
-            .Where(c => c.Expression is IdentifierNameSyntax).ToArray();
+        var calls = new HashSet<InvocationExpressionSyntax>(awake.SelectMany(StartupCalls));
         var hooks = new[] { "InstallCombatHooks", "InstallProjectileHooks", "InstallPlayerShotHooks",
             "InstallPlayerMeshHooks", "InstallGoopHooks", "InstallLifecycleHooks", "RegisterDifficultyScalingPatches",
             "RegisterDifficultyRewardsPatches", "RegisterDifficultyElitePatches", "RegisterDifficultyBossPatches",
@@ -191,11 +207,13 @@ public static class Stage16PatchInventory
             Require(sites.Any(s => s.Method == hook), "Missing plugin patch body: " + hook);
         }
         var wrapper = Entry(mod, "TryInstallStartupHook");
-        Require(wrapper.Body.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(c => c.Expression.ToString() == "install"),
+        Require(wrapper.Body.DescendantNodes(n => n is BlockSyntax || n is TryStatementSyntax)
+            .OfType<ExpressionStatementSyntax>().Select(s => s.Expression).OfType<InvocationExpressionSyntax>()
+            .Count(c => c.Expression.ToString() == "install" && c.ArgumentList.Arguments.Count == 0) == 1,
             "TryInstallStartupHook does not call install");
         int wrapped = calls.Count(c => c.Expression.ToString() == "TryInstallStartupHook" && c.ArgumentList.Arguments.Count == 2 &&
             c.ArgumentList.Arguments[1].Expression is AnonymousFunctionExpressionSyntax);
-        Require(wrapped == 74 && sites.Count(s => s.File == Mod && awake.Contains(s.Owner) && s.InLambda) == 43,
+        Require(wrapped == 74 && sites.Count(s => s.File == Mod && calls.Contains(s.Call) && s.InLambda) == 43,
             "Awake startup wrappers or patch lambdas changed");
 
         // Distinguish 279 direct installer sites from one shared helper site.
@@ -256,6 +274,18 @@ public static class Stage16PatchInventory
             Require(calls == expected && Scan("chain", root).Count(s => reached.Contains(s.Owner)) == expected,
                 "Installer reachability fixture failed: wired=" + wired);
         }
+
+        const string startup = @"namespace EtgMultiplayer { class EtgMultiplayerPlugin {
+            void Awake() {
+                Direct(h); Action later = () => Uncalled(h);
+                TryInstallStartupHook(""ok"", () => { Wrapped(h); Action inner = () => Nested(h); });
+                Action deferred = () => TryInstallStartupHook(""no"", () => Deferred(h));
+                other.TryInstallStartupHook(""no"", () => Foreign(h));
+            }
+        }}";
+        var names = StartupCalls(Entry(Parse("startup", startup), "Awake")).Select(c => c.Expression.ToString());
+        Require(names.SequenceEqual(new[] { "Direct", "TryInstallStartupHook", "Wrapped", "other.TryInstallStartupHook" }),
+            "Startup delegate reachability fixture failed");
 
         var paths = Directory.GetFiles(src, "*.cs", SearchOption.TopDirectoryOnly);
         Array.Sort(paths, StringComparer.Ordinal);
