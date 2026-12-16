@@ -129,8 +129,7 @@ namespace EtgMultiplayer
                     valid = IsCompleteBossState(length, count, data[header + 1]);
                     return true;
                 case MsgRoomState:
-                    valid = length >= 12 && count <= 128 && data[header + 1] == ProtocolRevision
-                        && length == 12 + count * RoomRecordSize;
+                    valid = IsCompleteRoomStatePacket(length, (byte)count, data[header + 1]);
                     return true;
                 case MsgSpectrePhase:
                     valid = length == PacketSize && data[header + 1] == ProtocolRevision;
@@ -173,6 +172,12 @@ namespace EtgMultiplayer
         {
             return length >= 12 && count <= 12 && revision == ProtocolRevision
                 && length == 12 + count * BossRecordSize;
+        }
+
+        private static bool IsCompleteRoomStatePacket(int length, byte roomCount, byte revision)
+        {
+            return revision == WireProtocol.Revision && roomCount <= 128
+                && length == 12 + roomCount * RoomRecordSize;
         }
 
         private static bool IsCompleteEnemySpawn(byte[] data, int offset, int length)

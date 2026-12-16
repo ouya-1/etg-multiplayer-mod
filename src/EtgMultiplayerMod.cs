@@ -9354,8 +9354,7 @@ namespace EtgMultiplayer
                 case MsgRocketAck:
                     return data.Length == PacketSize;
                 case MsgRoomState:
-                    return data.Length >= 12 && data[6] <= 128 && data[7] == ProtocolRevision
-                        && data.Length == 12 + data[6] * RoomRecordSize;
+                    return IsCompleteRoomStatePacket(data.Length, data[6], data[7]);
                 case DrillRoomWire.Message:
                     return DrillRoomWire.Valid(data, ProtocolRevision);
                 case MsgCoinSpawn:
