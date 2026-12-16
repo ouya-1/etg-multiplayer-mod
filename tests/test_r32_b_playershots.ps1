@@ -2,6 +2,21 @@
 # Real producer, receiver, owner checks and envelope codec. Offline Unity/clock/transport fixtures.
 param([switch]$Baseline)
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
+function Resolve-EtgmGitSrc([string]$Root, [string]$Revision, [string]$FileName) {
+    $hits = @(git --no-pager --no-optional-locks --no-lazy-fetch -c core.quotePath=false -C $Root ls-tree -r --name-only --end-of-options $Revision -- src |
+        Where-Object { [IO.Path]::GetFileName($_) -ceq $FileName })
+    if ($LASTEXITCODE -or $hits.Count -ne 1) { throw "Expected one $FileName under src at $Revision, found $($hits.Count)" }
+    "${Revision}:$($hits[0])"
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 function Safe($path) {
     if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -10,14 +25,14 @@ function Safe($path) {
 }
 foreach ($p in @($root, $PSScriptRoot, (Join-Path $root 'src'))) { Safe $p }
 function Read($name) {
-    $path = Join-Path $root $name
+    $path = if ([IO.Path]::GetDirectoryName($name)) { Join-Path $root $name } else { Resolve-EtgmSrc $root $name }
     Safe $path
     [IO.File]::ReadAllText($path).Replace([string][char]13,'')
 }
 function Candidate($name) {
     if (!$Baseline) { return Read $name }
     $env:GIT_NO_LAZY_FETCH = '1'
-    $lines = git --no-pager --no-optional-locks -c core.fsmonitor=false -C $root show --no-ext-diff --no-textconv "HEAD:$name"
+    $lines = git --no-pager --no-optional-locks -c core.fsmonitor=false -C $root show --no-ext-diff --no-textconv (Resolve-EtgmGitSrc $root 'HEAD' $name)
     if ($LASTEXITCODE) { throw "HEAD input missing: $name" }
     $lines -join [char]10
 }
@@ -29,14 +44,14 @@ function Slice($s, $a, $b) {
     $s.Substring($i,$j-$i)
 }
 if ($Baseline) { Write-Host 'NEGATIVE CONTROL: HEAD (both shot sources)' }
-$shots = Candidate 'src/EtgMultiplayerPlayerShots.cs'
-$producer = Candidate 'src/EtgMultiplayerPlayerShotProduction.cs'
+$shots = Candidate 'EtgMultiplayerPlayerShots.cs'
+$producer = Candidate 'EtgMultiplayerPlayerShotProduction.cs'
 $stub = Read 'tests/PlayerShotModelTests.cs'
-$net = Read 'src/EtgMultiplayerProjectileNativeCapture.cs'
+$net = Read 'EtgMultiplayerProjectileNativeCapture.cs'
 $coalesce = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter 'EtgMultiplayerModSendCoalesce.cs')
 if ($coalesce.Count -ne 1) { throw "Expected one EtgMultiplayerModSendCoalesce.cs, found $($coalesce.Count)" }
 $mod = Read ([IO.Path]::GetRelativePath($root, $coalesce[0].FullName))
-$wire = Read 'src/EtgMultiplayerProtocol.cs'
+$wire = Read 'EtgMultiplayerProtocol.cs'
 $cs = 'using System.Text;' + [char]10 + (Slice $stub 'using System;' 'internal static class CompatShotShell')
 $cs = $cs.Replace('public class Collection {','public class Collection { public int GetInstanceID() { return GetHashCode(); }')
 $cs += Slice $stub 'public enum ChannelId' 'private static bool ProjectileMatches('
@@ -480,7 +495,7 @@ namespace EtgMultiplayer {
 }
 '@
 $files = foreach ($name in 'PlayerShotLease','ProjectileMotion','ProjectileWire','CompatShotShellWire','AllocA1Pilot') {
-    $file = Join-Path $root "src/EtgMultiplayer$name.cs"
+    $file = Resolve-EtgmSrc $root "EtgMultiplayer$name.cs"
     Safe $file
     $file
 }

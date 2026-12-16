@@ -3,11 +3,19 @@ param(
     # Product file to slice. Defaults to this checkout's src; a pre-fix copy is the fail-first control.
     [string]$BossSource = ''
 )
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 # #305: boss-gate seal statement contract. Slices the product's BossAssembly class, sealed-state
 # helper and the seal statement of TickBossAssemblies by brace/statement matching; no Unity start.
 $project = Split-Path -Parent $PSScriptRoot
-if (-not $BossSource) { $BossSource = Join-Path $project 'src/EtgMultiplayerBossAssembly.cs' }
+if (-not $BossSource) { $BossSource = Resolve-EtgmSrc $project 'EtgMultiplayerBossAssembly.cs' }
 $BossSource = [IO.Path]::GetFullPath($BossSource)
 $run = Join-Path $project ('build/boss-gate-seal-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $run

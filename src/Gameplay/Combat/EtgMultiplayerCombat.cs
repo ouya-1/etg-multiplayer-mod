@@ -99,7 +99,24 @@ namespace EtgMultiplayer
         private readonly string[] hitSourceBySlot = new string[MaxPeers + 1];
         // Attribution-only channel for native effects that must not lift the
         // settlement damage gate (Big Shotgun erasure).
-        private int applyingEffectAttributionSlot = -1;
+        private readonly EtgMultiplayerEffectAttributionState effectAttributionState = new EtgMultiplayerEffectAttributionState();
+        private int applyingEffectAttributionSlot { get { return effectAttributionState.CurrentSlot; } }
+
+        private int BeginEffectAttributionScope(int slot)
+        {
+            return effectAttributionState.BeginScope(slot);
+        }
+
+        private void EndEffectAttributionScope(int previousSlot)
+        {
+            effectAttributionState.EndScope(previousSlot);
+        }
+
+        private void ResetEffectAttributionScope()
+        {
+            effectAttributionState.Reset();
+        }
+
         [ThreadStatic] private static NativeCombatOwner nativeCombatOwner;
         private readonly Dictionary<HealthHaver, Guid> nativeCombatDeathOwners = new Dictionary<HealthHaver, Guid>();
 
@@ -3181,6 +3198,7 @@ namespace EtgMultiplayer
             statsRetiredDirty = false;
             statsDepartureFlagUpdates = 0;
             // R11：因果上下文与两个归属桶都属于这一段会话，不能跨层/跨会话留下。
+            ResetEffectAttributionScope();
             applyingEffectSlot = -1;
             applyingEffectCause = "none";
             effectAttributedDamage = 0d;

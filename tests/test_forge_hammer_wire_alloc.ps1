@@ -1,10 +1,19 @@
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
-    $path = 'src/EtgMultiplayerForgeHammerWire.cs'
-    $before = (git show "1639cf57:$path") -join "`n"
+    $path = 'EtgMultiplayerForgeHammerWire.cs'
+    $before = (git show "1639cf57:src/$path") -join "`n"
     if ($LASTEXITCODE) { throw 'Missing baseline' }
-    $after = Get-Content -Raw $path
+    $after = Get-Content -Raw (Resolve-EtgmSrc (Join-Path $PSScriptRoot '..\src') $path)
     if ($after.Contains('BitConverter.GetBytes(')) { throw 'Temporary byte arrays remain' }
 } finally { Pop-Location }
 

@@ -1,3 +1,11 @@
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $passed = 0
@@ -12,13 +20,13 @@ function Assert-True([string]$name, [bool]$cond) {
     }
 }
 
-$paySrc   = Get-Content -Raw (Join-Path $root 'src\EtgMultiplayerNpcGunPayment.cs')
-$actSrc   = Get-Content -Raw (Join-Path $root 'src\EtgMultiplayerNpcGunActions.cs')
-$ctrSrc   = Get-Content -Raw (Join-Path $root 'src\EtgMultiplayerNpcContributions.cs')
-$origSrc  = Get-Content -Raw (Join-Path $root 'src\EtgMultiplayerNpcRewardOrigin.cs')
-$persSrc  = Get-Content -Raw (Join-Path $root 'src\EtgMultiplayerNpcPersonalRewards.cs')
-$duelSrc  = Get-Content -Raw (Join-Path $root 'src\EtgMultiplayerCoopPastDuel.cs')
-$shadSrc  = Get-Content -Raw (Join-Path $root 'src\EtgMultiplayerShadowPlayer.cs')
+$paySrc   = Get-Content -Raw (Resolve-EtgmSrc $root 'EtgMultiplayerNpcGunPayment.cs')
+$actSrc   = Get-Content -Raw (Resolve-EtgmSrc $root 'EtgMultiplayerNpcGunActions.cs')
+$ctrSrc   = Get-Content -Raw (Resolve-EtgmSrc $root 'EtgMultiplayerNpcContributions.cs')
+$origSrc  = Get-Content -Raw (Resolve-EtgmSrc $root 'EtgMultiplayerNpcRewardOrigin.cs')
+$persSrc  = Get-Content -Raw (Resolve-EtgmSrc $root 'EtgMultiplayerNpcPersonalRewards.cs')
+$duelSrc  = Get-Content -Raw (Resolve-EtgmSrc $root 'EtgMultiplayerCoopPastDuel.cs')
+$shadSrc  = Get-Content -Raw (Resolve-EtgmSrc $root 'EtgMultiplayerShadowPlayer.cs')
 
 # --- 1. Gun Muncher independence (Witch Cauldron remains shared) ---
 Assert-True 'NpcGunPayment: GunberMuncherController not hooked for shared payment' `

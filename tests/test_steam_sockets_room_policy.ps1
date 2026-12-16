@@ -7,8 +7,18 @@ if ((Split-Path -Leaf $ProductRoot) -eq 'src') { $ProductRoot = Split-Path -Pare
 if ($Revision) {
     $commit = git -C $ProductRoot rev-parse --verify --end-of-options "$Revision^{commit}"
     if ($LASTEXITCODE) { throw "Invalid product revision: $Revision" }
+    $sourcePaths = @(git -C $ProductRoot ls-tree -r --name-only $commit -- src)
+    if ($LASTEXITCODE) { throw "Cannot list src at $Revision" }
+} else {
+    $sourcePaths = @(Get-ChildItem -LiteralPath (Join-Path $ProductRoot 'src') -Recurse -File -Force -Filter '*.cs' |
+        ForEach-Object { [IO.Path]::GetRelativePath($ProductRoot, $_.FullName) })
 }
 function Get-ProductText([string]$path) {
+    if ($path -notlike 'tests/*') {
+        $hits = $sourcePaths.Where({ [IO.Path]::GetFileName($_) -eq $path })
+        if ($hits.Count -ne 1) { throw "Expected one $path under src, found $($hits.Count)" }
+        $path = $hits[0]
+    }
     if (!$Revision) { return [IO.File]::ReadAllText((Join-Path $ProductRoot $path)) }
     $lines = git -C $ProductRoot show "${commit}:$path"
     if ($LASTEXITCODE) { throw "Missing $path at $Revision" }
@@ -17,7 +27,7 @@ function Get-ProductText([string]$path) {
 # Keep complete production members, including both SDK membership overloads. Unity-specific
 # peers of these methods are supplied by the fixture; selecting a member is not a behavior check.
 function Get-PluginMembers([string]$file, [string[]]$names) {
-    $text = Get-ProductText "src/EtgMultiplayer$file.cs"
+    $text = Get-ProductText "EtgMultiplayer$file.cs"
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
     $class = $root.DescendantNodes() | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and $_.Members }
     foreach ($name in $names) {
@@ -26,7 +36,7 @@ function Get-PluginMembers([string]$file, [string[]]$names) {
         foreach ($member in $found) { $member.ToString() }
     }
 }
-$hasDifficulty = (Get-ProductText 'src/EtgMultiplayerSteamDirectory.cs').Contains('private void PublishSteamDifficulty(')
+$hasDifficulty = (Get-ProductText 'EtgMultiplayerSteamDirectory.cs').Contains('private void PublishSteamDifficulty(')
 $late = Get-PluginMembers Mod 'LateUpdate'
 $members = @(
     if ($hasDifficulty) {
@@ -47,14 +57,14 @@ $members = @(
     Get-PluginMembers SteamDirectory @('ValidateSteamRoomAuthority','ChangeSteamVisibility','SteamVisibilityChangeAvailable','SetSteamRoomJoinable','TrySetSteamRoomJoinable','PublishSteamDiscovery',
         'IsActualSteamMember','IsExpectedSteamMember','IsSteamControlPeer','steamRoomVisibility','steamRoomName','DiscoveryMod','steamRoomPublicationPending','steamRoomPublicationAt',
         'steamParticipantBindings','steamMembershipSnapshot','steamMembershipLobby','steamMembershipSession','steamMembershipOperation')
-    if ((Get-ProductText 'src/EtgMultiplayerSteamDirectory.cs').Contains('private bool RefreshSteamMembership(')) {
+    if ((Get-ProductText 'EtgMultiplayerSteamDirectory.cs').Contains('private bool RefreshSteamMembership(')) {
         Get-PluginMembers SteamDirectory @('RefreshSteamMembership','ExpectedSteamLobbyMember','SteamMembershipRefreshSeconds',
             'steamMembershipOrder','steamMembershipNames','steamMembershipRefreshAt','steamMembershipPublishedVersion')
     } else { Get-PluginMembers SteamDirectory @('steamMembershipFrame','steamMembershipOwnId') }
-    if ((Get-ProductText 'src/EtgMultiplayerSteamBridge.cs').Contains('private sealed class SteamLobbyCalls<T>')) {
+    if ((Get-ProductText 'EtgMultiplayerSteamBridge.cs').Contains('private sealed class SteamLobbyCalls<T>')) {
         Get-PluginMembers SteamBridge 'SteamLobbyCalls'
     }
-    if ((Get-ProductText 'src/EtgMultiplayerSteamBridge.cs').Contains('private static ulong OwnSteamIdValue(')) {
+    if ((Get-ProductText 'EtgMultiplayerSteamBridge.cs').Contains('private static ulong OwnSteamIdValue(')) {
         Get-PluginMembers SteamBridge @('OwnSteamIdValue','cachedOwnSteamId','cachedOwnSteamIdText')
         'private static void ResetFixtureSteamIdentity() { cachedOwnSteamId = 0; cachedOwnSteamIdText = ""; }'
     } else { 'private static void ResetFixtureSteamIdentity() { }' }
@@ -62,13 +72,13 @@ $members = @(
     Get-PluginMembers RecoveryState 'RecoveryFormat'
 )
 $plugin = "using System; using System.Collections.Generic; using System.Globalization; using System.Text; using Steamworks; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n}}"
-$policy = Get-ProductText 'src/SteamSocketsRoomPolicy.cs'
+$policy = Get-ProductText 'SteamSocketsRoomPolicy.cs'
 $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
 if ($hasDifficulty) {
-    $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText 'src/EtgMultiplayerDifficultyRules.cs')))
+    $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText 'EtgMultiplayerDifficultyRules.cs')))
 }
 foreach ($name in 'SteamLobby','SteamRejoinRules','SteamParticipantBindings','SteamConnectFlow','Transport','TransportPolicy','SteamSocketsTransport','SteamSocketsNative','Protocol','ReliableStream') {
-    $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText "src/EtgMultiplayer$name.cs")))
+    $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText "EtgMultiplayer$name.cs")))
 }
 $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText 'tests/steam-sockets/FakeBridgeExports.cs')))
 $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SteamSocketsRoomPolicyTests.cs'))))

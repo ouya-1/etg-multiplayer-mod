@@ -2,6 +2,14 @@
 # #371 / #949 offline narrow regression: compiles the specified real keybullet source
 # with explicit shape stubs. It never starts the game and never deploys anything.
 param([string]$OutputDirectory = '', [string]$SourcePath = '')
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
@@ -14,7 +22,7 @@ if (Test-Path -LiteralPath $run) {
     $null = New-Item -ItemType Directory -Path $run
 }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319/csc.exe'
-$source = if ($SourcePath) { [IO.Path]::GetFullPath($SourcePath) } else { Join-Path $project 'src/EtgMultiplayerEnemyFormKeybullet.cs' }
+$source = if ($SourcePath) { [IO.Path]::GetFullPath($SourcePath) } else { Resolve-EtgmSrc $project 'EtgMultiplayerEnemyFormKeybullet.cs' }
 $test = Join-Path $PSScriptRoot 'KeybulletFadeTests.cs'
 $exe = Join-Path $run 'KeybulletFadeTests.exe'
 $sources = @($source, $test)

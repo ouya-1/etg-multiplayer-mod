@@ -5,17 +5,34 @@ param(
     [string]$Revision = ''
 )
 
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = $root
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+function Resolve-EtgmRevisionPath([string]$repo, [string]$rev, [string]$fileName, [switch]$Optional) {
+    $files = @(& git -C $repo ls-tree -r --name-only --end-of-options $rev -- src |
+        Where-Object { [IO.Path]::GetFileName($_) -ceq $fileName })
+    if ($LASTEXITCODE -ne 0) { throw "Cannot list revision: $rev" }
+    if ($Optional -and !$files.Count) { return }
+    if ($files.Count -ne 1) { throw "Expected one $fileName at $rev, found $($files.Count)" }
+    return $files[0]
+}
+
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 $project = Split-Path -Parent $PSScriptRoot
-$sourcePath = Join-Path $SourceDirectory 'EtgMultiplayerMineCart.cs'
 if ($Revision) {
-    $lines = & git -C $project show ($Revision + ':src/EtgMultiplayerMineCart.cs')
+    $sourcePath = Resolve-EtgmRevisionPath $project $Revision 'EtgMultiplayerMineCart.cs'
+    $lines = & git -C $project show ($Revision + ':' + $sourcePath)
     if ($LASTEXITCODE -ne 0) { throw "Cannot read revision: $Revision" }
     $source = $lines -join "`n"
 } else {
+    $sourcePath = Resolve-EtgmSrc $SourceDirectory 'EtgMultiplayerMineCart.cs'
     $source = [IO.File]::ReadAllText($sourcePath)
 }
 $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source)

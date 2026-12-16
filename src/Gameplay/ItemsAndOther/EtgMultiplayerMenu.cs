@@ -1113,28 +1113,28 @@ namespace EtgMultiplayer
         {
             if (listenFailed)
             {
-                linkError = MenuText("UDP port unavailable.", "UDP \u7aef\u53e3\u4e0d\u53ef\u7528\u3002");
+                connectionState.SetLinkError(MenuText("UDP port unavailable.", "UDP \u7aef\u53e3\u4e0d\u53ef\u7528\u3002"));
                 return false;
             }
             IPEndPoint target;
             if (!ParseConnectTarget(address, cfgRemotePort.Value, out target))
             {
-                linkError = MenuText("Enter an IPv4 address or IPv4:port; IPv6 is not supported.", "\u8bf7\u8f93\u5165 IPv4 \u5730\u5740\u6216 IPv4:\u7aef\u53e3\uff1b\u4e0d\u652f\u6301 IPv6\u3002");
+                connectionState.SetLinkError(MenuText("Enter an IPv4 address or IPv4:port; IPv6 is not supported.", "\u8bf7\u8f93\u5165 IPv4 \u5730\u5740\u6216 IPv4:\u7aef\u53e3\uff1b\u4e0d\u652f\u6301 IPv6\u3002"));
                 return false;
             }
             // R13.3：IP 入口开局 = 这一局用 UDP transport（句柄由 UDP adapter 分配），
             // 与 Steam 房间开局**互斥**：不允许中途换 transport。
             if (!UseUdpTransport())
             {
-                linkError = udpTransport == null
+                connectionState.SetLinkError(udpTransport == null
                     ? MenuText("UDP port unavailable.", "UDP 端口不可用。")
-                    : MenuText("Leave the current session before using LAN/IP.", "请先离开当前会话，再使用局域网/IP 连接。");
+                    : MenuText("Leave the current session before using LAN/IP.", "请先离开当前会话，再使用局域网/IP 连接。"));
                 return false;
             }
             PeerHandle handle = udpTransport == null ? default(PeerHandle) : udpTransport.HandleFor(target);
             if (!handle.IsValid)
             {
-                linkError = MenuText("UDP port unavailable.", "UDP \u7aef\u53e3\u4e0d\u53ef\u7528\u3002");
+                connectionState.SetLinkError(MenuText("UDP port unavailable.", "UDP \u7aef\u53e3\u4e0d\u53ef\u7528\u3002"));
                 return false;
             }
             // Validate first. A reconnect keeps the run; only replacement leaves the
@@ -1148,9 +1148,8 @@ namespace EtgMultiplayer
             sessionAuthority.PrepareJoin();
             clientTeamEntryGranted = false;
             SetManualPeer(handle);
-            link = LinkState.Connecting;
-            linkError = "";
-            sinceLastRx = 999f;
+            connectionState.SetLinkWithError(LinkState.Connecting, "");
+            connectionState.SetSinceLastRx(999f);
             helloTimer = 0f;
             ipField = address.Trim();
             LogBoth("Connecting to " + ConnectionText(handle) + " over udp ...");
@@ -1246,17 +1245,16 @@ namespace EtgMultiplayer
             }
             if (!UseUdpTransport())
             {
-                linkError = udpTransport == null
+                connectionState.SetLinkError(udpTransport == null
                     ? MenuText("UDP port unavailable.", "UDP 端口不可用。")
-                    : MenuText("Leave the current session before using LAN/IP.", "请先离开当前会话，再使用局域网/IP 连接。");
+                    : MenuText("Leave the current session before using LAN/IP.", "请先离开当前会话，再使用局域网/IP 连接。"));
                 networkMenuStatus.Text = linkError;
                 return;
             }
             ClearPeersAndEnemiesForEntry();
             ClearManualPeer();
             sessionAuthority.OpenHostLobby();
-            link = LinkState.Listening;
-            linkError = "";
+            connectionState.SetLinkWithError(LinkState.Listening, "");
             LogBoth("Host session OPENED (" + source + ") on " + TransportName(activeTransportKind)
                 + " port " + boundPort + ".");
             ShowTeamRoom();
@@ -1286,7 +1284,7 @@ namespace EtgMultiplayer
             if (HasManualPeer)
                 NotifyManualPeerOfLeave(BuildPacket(MsgLeaveSession, 0, Vector3.zero));
             ResetLocalSessionState();
-            linkError = "";
+            connectionState.ClearLinkError();
             if (steamJoining || (steamLobby != null && steamLobby.CurrentLobbyId.Length > 0))
                 LeaveSteamLobby("menu-cancel");
             ClearPendingSteamJoin();

@@ -1,6 +1,13 @@
 #requires -Version 7.0
 $ErrorActionPreference = 'Stop'
-$src = Get-Content -Raw (Join-Path $PSScriptRoot '../src/EtgMultiplayerCompanions.cs')
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
+$src = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerCompanions.cs')
 function Slice($start,$end) {
     $i=$src.IndexOf($start)
     $j=$src.IndexOf($end,$i)
@@ -13,7 +20,7 @@ $body=Slice 'private void SendCompanionState(' 'private void SendCompanionEnds('
 $legacy=$body.Replace('SendCompanionState()', 'Legacy()').Replace('LocalCompanion.RentStatePage(size)', 'new byte[size]').Replace('LocalCompanion.ReturnStatePage(packet);','')
 if ($legacy.Contains('StatePage(') -or !$legacy.Contains('new byte[size]')) { throw 'Baseline extraction failed' }
 $wire=foreach ($name in 'CompanionsWire','PacketSlice','ProjectileWire','MeterWire') {
-    $raw=Get-Content -Raw (Join-Path $PSScriptRoot "../src/EtgMultiplayer$name.cs")
+    $raw=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc "EtgMultiplayer$name.cs")
     $raw.Substring($raw.IndexOf('namespace EtgMultiplayer'))
 }
 $code=@"

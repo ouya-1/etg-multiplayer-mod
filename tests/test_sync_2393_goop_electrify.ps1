@@ -4,6 +4,17 @@ param([switch]$Before)
 # Small stand-ins model Unity values and synchronous start; no game assemblies are loaded.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+function Resolve-EtgmSrc([string]$fileName, [string]$revision) {
+    if ($revision) {
+        $tree = git --no-optional-locks -c core.fsmonitor=false --no-pager -C $root ls-tree -r --name-only $revision -- src
+        if ($LASTEXITCODE) { throw "Cannot list src at $revision" }
+        $hits = @($tree | Where-Object { [IO.Path]::GetFileName($_) -eq $fileName })
+    } else {
+        $hits = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter $fileName | ForEach-Object FullName)
+    }
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0]
+}
 function Plain([string]$path) {
     $full = [IO.Path]::GetFullPath($path)
     for ($p = $full; ; $p = Split-Path -Parent $p) {
@@ -24,16 +35,17 @@ function Member([string]$source, [string]$name) {
     if ($matches.Count -ne 1) { throw "Expected one method: $name" }
     $matches[0].Value
 }
-$goop = Plain (Join-Path $root 'src/EtgMultiplayerGoop.cs')
+$goop = Plain (Resolve-EtgmSrc 'EtgMultiplayerGoop.cs')
 $native = [IO.File]::ReadAllText((Plain (Join-Path $root 'decompiled/DeadlyDeadlyGoopManager.cs')))
 if ($Before) {
     $env:GIT_NO_LAZY_FETCH = '1'
-    $source = (git --no-optional-locks -c core.fsmonitor=false --no-pager -C $root show --no-textconv --no-ext-diff HEAD:src/EtgMultiplayerGoop.cs) -join [Environment]::NewLine
+    $headPath = Resolve-EtgmSrc 'EtgMultiplayerGoop.cs' 'HEAD'
+    $source = (git --no-optional-locks -c core.fsmonitor=false --no-pager -C $root show --no-textconv --no-ext-diff "HEAD:$headPath") -join [Environment]::NewLine
     if ($LASTEXITCODE) { throw "git show exited $LASTEXITCODE" }
 } else { $source = [IO.File]::ReadAllText($goop) }
 $grid = [regex]::Match($native, '(?m)^[\t ]*public static float GOOP_GRID_SIZE = [0-9.]+f;')
 if (!$grid.Success) { throw 'Native grid field missing' }
-$wire = [IO.File]::ReadAllText((Plain (Join-Path $root 'src/EtgMultiplayerGoopWire.cs')))
+$wire = [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc 'EtgMultiplayerGoopWire.cs')))
 $opcode = [regex]::Match($wire, '(?m)\bconst byte OpElectrifyCircle = [^;\r\n]+;')
 if (!$opcode.Success) { throw 'Electric circle opcode missing' }
 $cs = @(

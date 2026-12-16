@@ -1,5 +1,14 @@
 #Requires -Version 7.0
 param([string]$Out = '')
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $run = if ($Out) { [IO.Path]::GetFullPath($Out) } else {
@@ -40,10 +49,10 @@ public sealed class GunonNativeTimingFixture
 
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $common = @(
-    (Join-Path $project 'src\EtgMultiplayerBossNativePresentationDriver.cs'),
-    (Join-Path $project 'src\EtgMultiplayerBossNativePresentationScheduler.cs'),
-    (Join-Path $project 'src\EtgMultiplayerGunonDeathReplay.cs'),
-    (Join-Path $project 'src\EtgMultiplayerRetiring.cs'),
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerBossNativePresentationDriver.cs'),
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerBossNativePresentationScheduler.cs'),
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerGunonDeathReplay.cs'),
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerRetiring.cs'),
     (Join-Path $PSScriptRoot 'GunonReplayIntegrationStubs.cs'),
     (Join-Path $PSScriptRoot 'GunonReplayIntegrationTests.cs'),
     (Join-Path $run 'GunonNativeTimingFixture.cs'))
@@ -87,7 +96,7 @@ $mutations = @(
                 }'; After='bool running = false;'; Expected=''}
 )
 foreach ($mutation in $mutations) {
-    $sourcePath = Join-Path $project 'src\EtgMultiplayerGunonDeathReplay.cs'
+    $sourcePath = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerGunonDeathReplay.cs'
     $original = [IO.File]::ReadAllText($sourcePath)
     if (-not $original.Contains($mutation.Before)) { throw "Mutation target missing: $($mutation.Name)" }
     $mutant = Join-Path $run ($mutation.Name + '.cs')
@@ -95,7 +104,7 @@ foreach ($mutation in $mutations) {
     $mutantExe = Join-Path $run ($mutation.Name + '.exe')
     $sources = @($common | ForEach-Object { if ($_ -eq $sourcePath) { $mutant } else { $_ } })
     if ($mutation.Name -eq 'watchdog-advances-pending') {
-        $driverPath = Join-Path $project 'src\EtgMultiplayerBossNativePresentationDriver.cs'
+        $driverPath = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerBossNativePresentationDriver.cs'
         $driverMutant = Join-Path $run 'watchdog-advances-pending-driver.cs'
         [IO.File]::WriteAllText($driverMutant, [IO.File]::ReadAllText($driverPath).
             Replace('if (elapsed >= maximumSeconds)', 'if (false && elapsed >= maximumSeconds)').

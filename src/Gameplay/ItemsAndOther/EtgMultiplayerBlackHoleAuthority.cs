@@ -91,14 +91,14 @@ namespace EtgMultiplayer
                 if (other.aiActor != null || (projectile != null && plugin.remoteProjectileIds.ContainsKey(projectile))) return false;
                 if (remote && (projectile == null || projectile.Owner != GameManager.Instance.PrimaryPlayer)) return false;
             }
-            else plugin.applyingEffectAttributionSlot = remote ? view.Frame.Slot : 0;
+            else __state = plugin.BeginEffectAttributionScope(remote ? view.Frame.Slot : 0);
             return true;
         }
 
         public static void BlackHoleBodyFinalizer(int __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null) plugin.applyingEffectAttributionSlot = __state;
+            if (plugin != null) plugin.EndEffectAttributionScope(__state);
         }
 
         public static int BlackHoleNativeNovaCount(BlackHoleDoer source)
@@ -215,10 +215,9 @@ namespace EtgMultiplayer
             object observation = null;
             if (plugin.IsClient && !plugin.BeforeEnemyDamage(health, damage, direction, sourceName, types, category,
                 ignoreFrames, collider, ignoreCaps, EnemyHitBlackHoleNova, ref observation)) return;
-            int previous = plugin.applyingEffectAttributionSlot;
-            plugin.applyingEffectAttributionSlot = 0;
+            int previous = plugin.BeginEffectAttributionScope(0);
             try { health.ApplyDamage(damage, direction, sourceName, types, category, ignoreFrames, collider, ignoreCaps); }
-            finally { plugin.applyingEffectAttributionSlot = previous; }
+            finally { plugin.EndEffectAttributionScope(previous); }
         }
 
         // Index fields, not world objects. Each roster is visited once, in native

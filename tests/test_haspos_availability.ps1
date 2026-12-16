@@ -1,7 +1,7 @@
 # Offline gate for product ticket #325: pose availability (hasPos/lastPacketTime)
 # and the pose counters that make "arrived / dropped / revised" distinguishable.
 # Tests-only; no game launch. Extracts the EXACT product methods from
-# src/EtgMultiplayerSession.cs and src/EtgMultiplayerExits.cs, compiles them with a
+# EtgMultiplayerSession.cs and EtgMultiplayerExits.cs, compiles them with a
 # Unity-free fixture (tests/HasPosAvailabilityTests.cs) under csc -langversion:5 and
 # asserts positive controls, negative controls (each must be able to go red),
 # input echo, independent denominators + DRIFT, and the mechanical "availability only"
@@ -21,6 +21,14 @@ param(
     [string]$RepoRoot = '',
     [switch]$SkipMutations
 )
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $tests = $PSScriptRoot
@@ -35,7 +43,7 @@ $null = New-Item -ItemType Directory -Path $inputs -Force
 $names = @('EtgMultiplayerSession.cs', 'EtgMultiplayerMod.cs', 'EtgMultiplayerProtocol.cs',
     'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerSampleHistory.cs', 'EtgMultiplayerRoomFootprintWire.cs', 'EtgMultiplayerProjectileWire.cs',
     'EtgMultiplayerExits.cs', 'EtgMultiplayerPlayout.cs')
-$manifest = foreach ($path in @($names | ForEach-Object { Join-Path $repo ('src/' + $_) }) +
+$manifest = foreach ($path in @($names | ForEach-Object { Resolve-EtgmSrc $repo $_ }) +
     @((Join-Path $tests 'HasPosAvailabilityTests.cs'), $PSCommandPath)) {
     $snapshot = Join-Path $inputs (Split-Path -Leaf $path)
     Copy-Item -LiteralPath $path -Destination $snapshot

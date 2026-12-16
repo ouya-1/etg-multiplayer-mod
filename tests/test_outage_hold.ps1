@@ -2,17 +2,25 @@ param(
     [switch]$Mutations,
     # Product file to slice. Defaults to this checkout's src; a pre-fix copy is the fail-first control.
     [string]$ModSource = '',
-    # Holds PeerTimeout. Defaults to this checkout's src/EtgMultiplayerSession.cs.
+    # Holds PeerTimeout. Defaults to this checkout's EtgMultiplayerSession.cs.
     [string]$SessionSource = ''
 )
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 # #366: enemy-replica / teammate-body outage hold contract. Slices the product's hold rule, its enemy and body
-# callers, the per-frame downlink-gap bookkeeping and their constants from src/EtgMultiplayerMod.cs (PeerTimeout
-# from src/EtgMultiplayerSession.cs) by brace/line matching; no Unity start.
+# callers, the per-frame downlink-gap bookkeeping and their constants from EtgMultiplayerMod.cs (PeerTimeout
+# from EtgMultiplayerSession.cs) by brace/line matching; no Unity start.
 $project = Split-Path -Parent $PSScriptRoot
-if (-not $ModSource) { $ModSource = Join-Path $project 'src/EtgMultiplayerMod.cs' }
+if (-not $ModSource) { $ModSource = Resolve-EtgmSrc $project 'EtgMultiplayerMod.cs' }
 $ModSource = [IO.Path]::GetFullPath($ModSource)
-if (-not $SessionSource) { $SessionSource = Join-Path $project 'src/EtgMultiplayerSession.cs' }
+if (-not $SessionSource) { $SessionSource = Resolve-EtgmSrc $project 'EtgMultiplayerSession.cs' }
 $SessionSource = [IO.Path]::GetFullPath($SessionSource)
 $run = Join-Path $project ('build/outage-hold-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $run

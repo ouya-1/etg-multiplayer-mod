@@ -1,8 +1,15 @@
 # Run in a fresh pwsh process. Compile the actual client branches and owner lookup,
 # replacing Unity and native calls with deterministic in-memory doubles.
 $ErrorActionPreference = 'Stop'
-$src = Get-Content -Raw (Join-Path $PSScriptRoot '../src/EtgMultiplayerAuthoredAudioCapture.cs')
-$scriptAudio = Get-Content -Raw (Join-Path $PSScriptRoot '../src/EtgMultiplayerEnemyScriptAudio.cs')
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
+$src = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerAuthoredAudioCapture.cs')
+$scriptAudio = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerEnemyScriptAudio.cs')
 if (!$scriptAudio.Contains('CaptureAuthoredAudioEnemyOwner(actor, 3)')) { throw 'Script path changed' }
 function Extract([string]$start, [string]$end) {
     $i = $src.IndexOf($start, [StringComparison]::Ordinal)

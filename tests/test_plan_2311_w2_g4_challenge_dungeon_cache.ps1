@@ -1,6 +1,14 @@
 #requires -Version 7.0
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
-$file = Join-Path $PSScriptRoot '../src/EtgMultiplayerChallengeRooms.cs'
+$file = Resolve-EtgmSrc (Split-Path -Parent $PSScriptRoot) 'EtgMultiplayerChallengeRooms.cs'
 $source = [IO.File]::ReadAllText($file)
 
 function Get-MethodText([string] $name) {

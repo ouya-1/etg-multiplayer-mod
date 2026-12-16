@@ -1,13 +1,22 @@
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $root = Split-Path -Parent $PSScriptRoot
+function Resolve-EtgmSrc([string]$fileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter $fileName)
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 $out = Join-Path $root ('build/room-lighting-wire-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $out
-$paths = @('src/EtgMultiplayerRoomLightingWire.cs', 'src/EtgMultiplayerProtocol.cs',
-    'src/EtgMultiplayerReliableStream.cs', 'tests/RoomLightingWireTests.cs',
-    'tests/test_room_lighting_wire.ps1')
+$paths = @(
+    Resolve-EtgmSrc 'EtgMultiplayerRoomLightingWire.cs'
+    Resolve-EtgmSrc 'EtgMultiplayerProtocol.cs'
+    Resolve-EtgmSrc 'EtgMultiplayerReliableStream.cs'
+    Join-Path $root 'tests/RoomLightingWireTests.cs'
+    Join-Path $root 'tests/test_room_lighting_wire.ps1'
+)
 foreach ($path in $paths) {
-    Copy-Item -LiteralPath (Join-Path $root $path) -Destination (Join-Path $out (Split-Path -Leaf $path))
+    Copy-Item -LiteralPath $path -Destination (Join-Path $out (Split-Path -Leaf $path))
 }
 $paths | ForEach-Object { Get-FileHash -LiteralPath (Join-Path $out (Split-Path -Leaf $_)) } |
     Export-Csv -LiteralPath (Join-Path $out 'inputs.csv') -NoTypeInformation

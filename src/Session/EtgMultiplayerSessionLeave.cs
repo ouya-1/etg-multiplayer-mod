@@ -57,7 +57,7 @@ namespace EtgMultiplayer
                 }
             }
             SteamSessionTeardown(hostInitiated ? "host-left" : "leave-multiplayer");
-            linkError = hostInitiated ? "Host left the multiplayer session." : "";
+            connectionState.SetLinkError(hostInitiated ? "Host left the multiplayer session." : "");
         }
 
         private void HandleRemoteLeave()

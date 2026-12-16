@@ -4,6 +4,18 @@ param(
     [switch]$Recompute,
     [string]$From
 )
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+function Resolve-EtgmRelative([string]$name) {
+    $absolute = Resolve-EtgmSrc $project $name
+    return [IO.Path]::GetRelativePath($project, $absolute).Replace('\', '/')
+}
+
 $ErrorActionPreference = "Stop"
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw "PowerShell 7 required." }
 $project = Split-Path -Parent $PSScriptRoot
@@ -21,13 +33,13 @@ if ($Recompute) {
 $null = New-Item -ItemType Directory -Path $Out
 
 $sources = @(
-    "src/EtgMultiplayerPlayerShotLease.cs",
-    "src/EtgMultiplayerPlayerShots.cs",
-    "src/EtgMultiplayerPlayerShotProduction.cs",
-    "src/EtgMultiplayerProjectiles.cs",
-    "src/EtgMultiplayerProtocol.cs",
-    "src/EtgMultiplayerProjectileWire.cs",
-    "src/EtgMultiplayerAllocA1Pilot.cs"
+    (Resolve-EtgmRelative "EtgMultiplayerPlayerShotLease.cs"),
+    (Resolve-EtgmRelative "EtgMultiplayerPlayerShots.cs"),
+    (Resolve-EtgmRelative "EtgMultiplayerPlayerShotProduction.cs"),
+    (Resolve-EtgmRelative "EtgMultiplayerProjectiles.cs"),
+    (Resolve-EtgmRelative "EtgMultiplayerProtocol.cs"),
+    (Resolve-EtgmRelative "EtgMultiplayerProjectileWire.cs"),
+    (Resolve-EtgmRelative "EtgMultiplayerAllocA1Pilot.cs")
 )
 $fixtureName = "HybridSourceClockTests.cs"
 $manifest = [Collections.Generic.List[object]]::new()
@@ -71,19 +83,19 @@ try {
     $null = $generated.Append("namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
     foreach ($name in @("PlayerShotHeaderSize", "PlayerShotSourceOffset", "PlayerShotOwnerLease",
         "localPlayerShotOwner", "BuildPlayerShotHeader", "WritePlayerShotHeader", "IsCompletePlayerShotPacket")) {
-        Append-Member "src/EtgMultiplayerPlayerShotLease.cs" $name $generated
+        Append-Member (Resolve-EtgmRelative "EtgMultiplayerPlayerShotLease.cs") $name $generated
     }
     foreach ($name in @("PlayerShotRecordSize", "playerShotSequence")) {
-        Append-Member "src/EtgMultiplayerPlayerShots.cs" $name $generated
+        Append-Member (Resolve-EtgmRelative "EtgMultiplayerPlayerShots.cs") $name $generated
     }
-    Append-Member "src/EtgMultiplayerPlayerShotProduction.cs" "BuildPlayerShotProductionBatch" $generated
+    Append-Member (Resolve-EtgmRelative "EtgMultiplayerPlayerShotProduction.cs") "BuildPlayerShotProductionBatch" $generated
     foreach ($name in @("HandleProjectileSnapshot", "ProjectileHeaderSize", "ProjectileSourceOffset", "ProjectileRecordSize", "MaxProjectileSnapshotRecords",
         "birthGroupLedger", "preparedProjectiles", "HandleBirthGroupSeal", "birthGroupSealsReceived")) {
-        Append-Member "src/EtgMultiplayerProjectiles.cs" $name $generated
+        Append-Member (Resolve-EtgmRelative "EtgMultiplayerProjectiles.cs") $name $generated
     }
     $null = $generated.Append("} }`n")
     [IO.File]::WriteAllText((Join-Path $Out "Product.cs"), $generated.ToString(), [Text.UTF8Encoding]::new($false))
-    $protocol = [IO.File]::ReadAllText((Join-Path $project "src/EtgMultiplayerProtocol.cs"))
+    $protocol = [IO.File]::ReadAllText((Resolve-EtgmSrc $project "EtgMultiplayerProtocol.cs"))
     $revision = [regex]::Match($protocol, "public const byte Revision = (\d+);").Groups[1].Value
     if (-not $revision) { throw "Protocol revision not found" }
     $fixtureText = [IO.File]::ReadAllText((Join-Path $project "tests/$fixtureName"))
@@ -96,11 +108,11 @@ try {
         ("-r:" + (Join-Path $framework "System.dll")),
         ("-r:" + (Join-Path $framework "System.Core.dll")),
         (Join-Path $Out "Product.cs"), (Join-Path $Out "Fixture.cs"),
-        (Join-Path $project "src/EtgMultiplayerCompatShotShellWire.cs"),
-        (Join-Path $project "src/EtgMultiplayerProjectileWire.cs"),
-        (Join-Path $project "src/EtgMultiplayerAllocA1Pilot.cs"),
-        (Join-Path $project "src/EtgMultiplayerProjectileMotion.cs"),
-        (Join-Path $project "src/EtgMultiplayerBirthGroupPolicy.cs"))
+        (Resolve-EtgmSrc $project "EtgMultiplayerCompatShotShellWire.cs"),
+        (Resolve-EtgmSrc $project "EtgMultiplayerProjectileWire.cs"),
+        (Resolve-EtgmSrc $project "EtgMultiplayerAllocA1Pilot.cs"),
+        (Resolve-EtgmSrc $project "EtgMultiplayerProjectileMotion.cs"),
+        (Resolve-EtgmSrc $project "EtgMultiplayerBirthGroupPolicy.cs"))
     $compileLog = @(& $csc @compileArgs 2>&1 | ForEach-Object { "$_" })
     $compileLog | Set-Content -LiteralPath (Join-Path $Out "compile.log") -Encoding utf8NoBOM
     $result.compilerExit = $LASTEXITCODE
@@ -113,7 +125,7 @@ try {
     $result.failures = @($runLog | Where-Object { $_ -match "^FAIL " })
     # #246 round2 静态契约：产品 host 采样必须写入 sourceMillis；hybrid driver 必须带包级 source 与
     # teammate 的 PlayerShot.clock（不是 frame.clock）。这是测试规格，不是产品替代验证。
-    $productText = [IO.File]::ReadAllText((Join-Path $project "src/EtgMultiplayerProjectiles.cs"))
+    $productText = [IO.File]::ReadAllText((Resolve-EtgmSrc $project "EtgMultiplayerProjectiles.cs"))
     $hybridText = [IO.File]::ReadAllText((Join-Path $project "tests/RealPlayProjectileMotionHybrid.cs"))
     $staticChecks = [Collections.Generic.List[string]]::new()
     $staticChecks.Add("product: RegisterHostProjectile stamps state.sourceMillis = captureMillis")

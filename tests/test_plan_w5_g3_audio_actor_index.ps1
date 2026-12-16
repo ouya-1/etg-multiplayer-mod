@@ -1,7 +1,14 @@
 # Offline: compile the production roster + audio owner methods against tiny Unity doubles.
 $ErrorActionPreference = 'Stop'
-$a = Get-Content -Raw -Encoding utf8 "$PSScriptRoot/../src/EtgMultiplayerAuthoredAudioCapture.cs"
-$w = Get-Content -Raw -Encoding utf8 "$PSScriptRoot/../src/EtgMultiplayerWorld.cs"
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
+$a = Get-Content -Raw -Encoding utf8 -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerAuthoredAudioCapture.cs')
+$w = Get-Content -Raw -Encoding utf8 -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerWorld.cs')
 function Slice($src,$start,$stop) {
     $i = $src.IndexOf($start)
     $j = $src.IndexOf($stop,$i)

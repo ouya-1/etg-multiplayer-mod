@@ -1,16 +1,24 @@
 #requires -Version 7
 # Offline in-memory C# 5 contract for #2101. No Unity or live connection required.
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$delivery = Get-Content -Raw -LiteralPath (Join-Path $root 'src/EtgMultiplayerAuthoredAudioDelivery.cs')
-$protocol = Get-Content -Raw -LiteralPath (Join-Path $root 'src/EtgMultiplayerProtocol.cs')
+$delivery = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $root 'EtgMultiplayerAuthoredAudioDelivery.cs')
+$protocol = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $root 'EtgMultiplayerProtocol.cs')
 $constants = foreach ($name in 'Revision','EnvelopeSize','DatagramBudget','MaxInnerPayload','Magic') {
     $line = [regex]::Match($protocol, "public const (?:byte|uint|int) $name = [^;]+;").Value
     if (!$line) { throw "Missing WireProtocol.$name" }
     $line
 }
 # Compile the live receive and send paths; replace only Unity's clock, scope and socket.
-$transport = Get-Content -Raw -LiteralPath (Join-Path $root 'src/EtgMultiplayerAuthoredAudioTransport.cs')
+$transport = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $root 'EtgMultiplayerAuthoredAudioTransport.cs')
 $methods = foreach ($name in 'HandleAuthoredAudioDelivery','FlushAuthoredAudioAck','TrySendAuthoredAudioAck') {
     $method = [regex]::Match($transport, "(?ms)^        private void $name\(.*?^        \}").Value
     if (!$method) { throw "Missing transport method: $name" }

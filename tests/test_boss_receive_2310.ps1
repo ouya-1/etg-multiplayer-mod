@@ -1,8 +1,16 @@
 #requires -Version 7
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$file = 'src/EtgMultiplayerBosses.cs'
-$before = git -C $root show "f40ad2ec:$file"
+$file = 'EtgMultiplayerBosses.cs'
+$before = git -C $root show "f40ad2ec:src/$file"
 if ($LASTEXITCODE) { throw 'Missing f40ad2ec Boss source' }
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
@@ -96,7 +104,7 @@ $fixture = @'
 }
 '@
 foreach ($variant in 'Before','After') {
-    $source = if ($variant -eq 'Before') { $before -join "`n" } else { [IO.File]::ReadAllText((Join-Path $root $file)) }
+    $source = if ($variant -eq 'Before') { $before -join "`n" } else { [IO.File]::ReadAllText((Resolve-EtgmSrc $root $file)) }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source)
     $plugin = $tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
     $names = @('BossRecordSize','BossPacketFlagHostManualCamera','BossPacketFlagHostLockToRoom',

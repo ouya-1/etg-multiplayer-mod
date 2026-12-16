@@ -234,7 +234,7 @@ namespace EtgMultiplayer
                 peers[from] = connection;
             }
             connection.lastRx = 0f;
-            sinceLastRx = 0f;
+            connectionState.ResetSinceLastRx();
             if (type == MsgLeaveSession)
             {
                 HandleRemoteLeave();
@@ -265,10 +265,7 @@ namespace EtgMultiplayer
                 return;
             }
             if (mySlot != 0)
-            {
-                link = LinkState.Connected;
-                linkError = "";
-            }
+                connectionState.SetLinkWithError(LinkState.Connected, "");
             if (type == MsgCheckpoint)
             {
                 HandleCheckpointPacket(data, from);
@@ -359,7 +356,7 @@ namespace EtgMultiplayer
                 catch (Exception saveError) { LogBoth("Failed to delete multiplayer mid-game save: " + saveError.Message); }
             }
             SteamSessionTeardown("rejected");
-            linkError = rejectError;
+            connectionState.SetLinkError(rejectError);
             if (loadingLevel)
             {
                 pendingSteamRemovedReturnToMenu = true;
@@ -420,8 +417,7 @@ namespace EtgMultiplayer
                 RemoveRemotePlayer(mySlot);
                 LogBoth("Host assigned us slot " + mySlot);
             }
-            link = LinkState.Connected;
-            linkError = "";
+            connectionState.SetLinkWithError(LinkState.Connected, "");
             if (steamLobby != null)
             {
                 steamLobby.NoteSessionEstablished();
@@ -538,7 +534,7 @@ namespace EtgMultiplayer
                 return;
             }
             peer.lastRx = 0f;
-            sinceLastRx = 0f;
+            connectionState.ResetSinceLastRx();
             if (peer.recoveryRequired) return;
             if (!hosting) return;
             if (peer.assignedSlot == 0)
@@ -569,8 +565,7 @@ namespace EtgMultiplayer
             ApplyRemotePlayerPacket(data, peer.assignedSlot, from);
             RelayPlayerPacket(data, peer.assignedSlot, from);
             if (created) BroadcastRoster();
-            link = LinkState.Connected;
-            linkError = "";
+            connectionState.SetLinkWithError(LinkState.Connected, "");
         }
 
         // Spatial state belongs to one floor; the source sequence/clock belongs
@@ -1492,8 +1487,7 @@ namespace EtgMultiplayer
                 sessionAuthority.ReleaseSlot();
                 RunCleanupStepIsolated(cleanupPhase, "ClearPendingEnemyHits", ClearPendingEnemyHits);
                 hasRosterRevision = false;
-                link = LinkState.Connecting;
-                linkError = "Host timed out; reconnecting.";
+                connectionState.SetLinkWithError(LinkState.Connecting, "Host timed out; reconnecting.");
                 if (reason == "expired") HandleSteamClientPeerTimeout();
             }
             else
@@ -1530,16 +1524,25 @@ namespace EtgMultiplayer
         }
 
         // The transport owns these leases, not the saved participant or recovery journal.
-        private void ClearClientDisconnectExtras()
+        private void ClearClientDisconnectExtras(string phase)
         {
             clientRecoveryHandshake = null;
-            RetireClientInventoryPreparation(clientInventoryPreparation);
-            ForceCleanupCheeseWheel(null, null);
-            ClearMinigameAuthority(true);
-            if (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null)
-                GameManager.Instance.PrimaryPlayer.ClearInputOverride("punchout");
-            ClearBossCameraLeaseOnDisconnect();
-            ReleaseClientMechCamera();
+            RunCleanupStepIsolated(phase, "DisconnectInventory", delegate
+            {
+                RetireClientInventoryPreparation(clientInventoryPreparation);
+                ForceCleanupCheeseWheel(null, null);
+            });
+            RunCleanupStepIsolated(phase, "DisconnectMinigame", delegate
+            {
+                ClearMinigameAuthority(true);
+                if (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null)
+                    GameManager.Instance.PrimaryPlayer.ClearInputOverride("punchout");
+            });
+            RunCleanupStepIsolated(phase, "DisconnectCamera", delegate
+            {
+                ClearBossCameraLeaseOnDisconnect();
+                ReleaseClientMechCamera();
+            });
         }
 
         private void CloseHostPeer(PeerHandle handle, string reason)

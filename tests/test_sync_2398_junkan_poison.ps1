@@ -1,7 +1,12 @@
 # Compile the actual host prefix and health hooks; stand in for Unity and the session ledger.
 $ErrorActionPreference = 'Stop'
-$orbitals = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../src/EtgMultiplayerOrbitalsCompanionsDot.cs')
-$health = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../src/EtgMultiplayerHealthEffects.cs')
+function Resolve-EtgmSrc([string]$fileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+$orbitals = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerOrbitalsCompanionsDot.cs')
+$health = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerHealthEffects.cs')
 function Get-Method($source, $name) {
     $method = [regex]::Match($source, '(?ms)^        private static \w+ ' + $name + '\(.*?^        \}')
     if (!$method.Success) { throw "Missing method: $name" }

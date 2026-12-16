@@ -2,9 +2,25 @@
 # Real producer + wire + recovery predicate; Unity, non-model eligibility and transport are fixtures.
 param([switch]$Head)
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
+function Resolve-EtgmGitSrc([string]$Root, [string]$Revision, [string]$FileName) {
+    $hits = @(git --no-pager --no-optional-locks --no-lazy-fetch -c core.quotePath=false -C $Root ls-tree -r --name-only --end-of-options $Revision -- src |
+        Where-Object { [IO.Path]::GetFileName($_) -ceq $FileName })
+    if ($LASTEXITCODE -or $hits.Count -ne 1) { throw "Expected one $FileName under src at $Revision, found $($hits.Count)" }
+    "${Revision}:$($hits[0])"
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 function Read([string]$file) {
-    [IO.File]::ReadAllText((Join-Path $root $file)).Replace([string][char]13, '')
+    $path = if ([IO.Path]::GetDirectoryName($file)) { Join-Path $root $file } else { Resolve-EtgmSrc $root $file }
+    [IO.File]::ReadAllText($path).Replace([string][char]13, '')
 }
 function Slice($source, $start, $stop) {
     $a = $source.IndexOf($start, [StringComparison]::Ordinal)
@@ -16,16 +32,16 @@ function Slice($source, $start, $stop) {
 function Member($source, $start) {
     (Slice $source $start ([char]10 + '        }')) + [char]10 + '        }' + [char]10
 }
-$s = Read 'src/EtgMultiplayerPlayerShots.cs'
-$mod = Read 'src/EtgMultiplayerMod.cs'
-$l = Read 'src/EtgMultiplayerPlayerShotLease.cs'
-$r = Read 'src/EtgMultiplayerReconnect.cs'
-$wire = Read 'src/EtgMultiplayerProtocol.cs'
+$s = Read 'EtgMultiplayerPlayerShots.cs'
+$mod = Read 'EtgMultiplayerMod.cs'
+$l = Read 'EtgMultiplayerPlayerShotLease.cs'
+$r = Read 'EtgMultiplayerReconnect.cs'
+$wire = Read 'EtgMultiplayerProtocol.cs'
 $stub = Read 'tests/PlayerShotProductionTests.cs'
-$clock = Read 'src/EtgMultiplayerProjectileMotion.cs'
-$production = Read 'src/EtgMultiplayerPlayerShotProduction.cs'
+$clock = Read 'EtgMultiplayerProjectileMotion.cs'
+$production = Read 'EtgMultiplayerPlayerShotProduction.cs'
 if ($Head) {
-    $lines = git --no-optional-locks -C $root show HEAD:src/EtgMultiplayerPlayerShotProduction.cs
+    $lines = git --no-optional-locks -C $root show (Resolve-EtgmGitSrc $root 'HEAD' 'EtgMultiplayerPlayerShotProduction.cs')
     if ($LASTEXITCODE) { throw 'HEAD unavailable' }
     $production = $lines -join [char]10
 }
@@ -320,7 +336,7 @@ New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
 try {
     $env:TEMP = $env:TMP = $dir
     [IO.File]::WriteAllText($source, $cs, [Text.UTF8Encoding]::new($true))
-    & $csc /nologo /langversion:5 /utf8output /target:library /optimize+ '/nowarn:0649,0414,0169' "/out:$dll" $source (Join-Path $root 'src/EtgMultiplayerProjectileWire.cs')
+    & $csc /nologo /langversion:5 /utf8output /target:library /optimize+ '/nowarn:0649,0414,0169' "/out:$dll" $source (Resolve-EtgmSrc $root 'EtgMultiplayerProjectileWire.cs')
     if ($LASTEXITCODE) { throw "csc exit $LASTEXITCODE" }
     $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))
     $type = $assembly.GetType('EtgMultiplayer.EtgMultiplayerPlugin', $true)

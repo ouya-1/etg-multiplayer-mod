@@ -1,8 +1,21 @@
 $ErrorActionPreference = 'Stop'
-$path = 'src/EtgMultiplayerScoreboard.cs'
+$root = Split-Path -Parent $PSScriptRoot
+function Resolve-EtgmSrc([string]$fileName, [string]$revision) {
+    if ($revision) {
+        $tree = git --no-optional-locks -c core.fsmonitor=false --no-pager -C $root ls-tree -r --name-only $revision -- src
+        if ($LASTEXITCODE) { throw "Cannot list src at $revision" }
+        $hits = @($tree | Where-Object { [IO.Path]::GetFileName($_) -eq $fileName })
+    } else {
+        $hits = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter $fileName | ForEach-Object FullName)
+    }
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0]
+}
+$fileName = 'EtgMultiplayerScoreboard.cs'
+$path = Resolve-EtgmSrc $fileName '56b4fe47'
 $base = (git -C "$PSScriptRoot/.." show "56b4fe47:$path") -join "`n"
 if ($LASTEXITCODE) { throw 'Missing baseline' }
-$current = Get-Content "$PSScriptRoot/../$path" -Raw
+$current = Get-Content -LiteralPath (Resolve-EtgmSrc $fileName) -Raw
 function Slice([string]$src, $start, $end) {
     $i = $src.IndexOf($start, [StringComparison]::Ordinal)
     $j = $src.IndexOf($end, $i, [StringComparison]::Ordinal)

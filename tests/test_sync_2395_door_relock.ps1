@@ -2,7 +2,12 @@ param([string]$ScratchRoot = [IO.Path]::GetTempPath())
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
-$body = [IO.File]::ReadAllText((Join-Path $project 'src\EtgMultiplayerDoorLock.cs'))
+function Resolve-EtgmSrc([string]$fileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $project 'src') -Recurse -File -Force -Filter $fileName)
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+$body = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerDoorLock.cs'))
 $methods = foreach ($name in @('PendingDoorLockState', 'PendingDoorLockRequest', 'TryApplyDoorState',
     'TryRelockRatDoor', 'DoorIsLocked', 'DoorIsBusted', 'UnlockDoor', 'BreakDoorLock',
     'ResetDoorLockAnimator', 'DiscardDoorLockAnimators', 'RemoveDoorRegistration', 'RelockDoor',

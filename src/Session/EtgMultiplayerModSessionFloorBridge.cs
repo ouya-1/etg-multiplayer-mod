@@ -569,8 +569,8 @@ namespace EtgMultiplayer
             pendingStartSeen = false;
             followLoadTimer = startLoadTimer = -1f;
             sessionAuthority.ReleaseSlot();
-            sinceLastRx = 999f;
-            link = listenFailed ? LinkState.Idle : LinkState.Listening;
+            connectionState.SetSinceLastRx(999f);
+            connectionState.SetLink(listenFailed ? LinkState.Idle : LinkState.Listening);
             // 规格 B：离开后本端不再属于任何会话 ⇒ 解除"原生保存退出"的停发表决（新会话可以正常收发）。
             localSessionLeftNatively = false;
             nativeSessionExitTeardownPending = false;
@@ -651,7 +651,7 @@ namespace EtgMultiplayer
             ReleaseRecoveryProtection();
             ResetLocalSessionState();
             SteamSessionTeardown("native-save-exit");
-            linkError = "";
+            connectionState.ClearLinkError();
         }
 
         // host-only: every descent derives this floor's seed and syncs clients.

@@ -1,10 +1,18 @@
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
 $run = Join-Path $project ('build\boss-assembly-doors-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $inputDirectory = Join-Path $run 'inputs'
 $null = New-Item -ItemType Directory -Path $inputDirectory -Force
-$source = Join-Path $project 'src\EtgMultiplayerBossAssembly.cs'
+$source = Resolve-EtgmSrc $project 'EtgMultiplayerBossAssembly.cs'
 $fixtureSource = Join-Path $PSScriptRoot 'BossAssemblyDoorTests.cs'
 $manifest = foreach ($path in @($source, $fixtureSource, $PSCommandPath)) {
     $snapshot = Join-Path $inputDirectory (Split-Path -Leaf $path)

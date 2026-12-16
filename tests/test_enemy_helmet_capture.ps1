@@ -26,14 +26,23 @@ param(
     [string]$OutputDirectory
 )
 
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 
 $project = if ($RepoRoot) { [IO.Path]::GetFullPath($RepoRoot) } else { Split-Path -Parent $PSScriptRoot }
 
-if (-not $ProductSource) { $ProductSource = Join-Path $project 'src\EtgMultiplayerEnemyDeathDrop.cs' }
-if (-not $ModSource) { $ModSource = Join-Path $project 'src\EtgMultiplayerMod.cs' }
-if (-not $WireSource) { $WireSource = Join-Path $project 'src\EtgMultiplayerEnemyDeathDropWire.cs' }
-if (-not $EntitySource) { $EntitySource = Join-Path $project 'src\EtgMultiplayerEntityIds.cs' }
+if (-not $ProductSource) { $ProductSource = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerEnemyDeathDrop.cs' }
+if (-not $ModSource) { $ModSource = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerMod.cs' }
+if (-not $WireSource) { $WireSource = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerEnemyDeathDropWire.cs' }
+if (-not $EntitySource) { $EntitySource = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerEntityIds.cs' }
 if (-not $TestSource) { $TestSource = Join-Path $project 'tests\EnemyHelmetCaptureTests.cs' }
 
 if (-not $OutputDirectory) {
@@ -139,7 +148,7 @@ $sliceText = $header + $beginDebris + [Environment]::NewLine + $endDebris + [Env
 [IO.File]::WriteAllText($sliceFile, $sliceText, $utf8)
 
 $exe = Join-Path $out 'EnemyHelmetCapture.exe'
-$compileSources = @($sliceFile, $TestSource, $WireSource, $EntitySource, (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') | ForEach-Object { [IO.Path]::GetFullPath($_) })
+$compileSources = @($sliceFile, $TestSource, $WireSource, $EntitySource, (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerProjectileWire.cs') | ForEach-Object { [IO.Path]::GetFullPath($_) })
 
 Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER product=" + [IO.Path]::GetFullPath($ProductSource))
 Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER mod=" + [IO.Path]::GetFullPath($ModSource))

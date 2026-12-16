@@ -14,8 +14,6 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private enum LinkState { Idle, Listening, Connecting, Connected }
-
         // 第 16 轮（会话丢失定性，纯读数，不改行为）：每条连接最近 N 条收/发记录。
         // 只有这几个字节的开销（每条连接 8 × 12B，稳态零分配），换来的是"对端突然收不到东西"这类
         // 事故在日志里可归因：`Connection expired` 那一刻直接打印最后一条来自对端的消息（类型+通道）
@@ -456,8 +454,10 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private int boundPort = -1;
-        private LinkState link = LinkState.Idle;
-        private string linkError = "";
+        private readonly EtgMultiplayerConnectionStateCore connectionState = new EtgMultiplayerConnectionStateCore();
+        private LinkState link { get { return connectionState.Link; } }
+        private string linkError { get { return connectionState.LinkError; } }
+        private float sinceLastRx { get { return connectionState.SinceLastRx; } }
 
         private bool IsClient
         {
@@ -470,7 +470,6 @@ namespace EtgMultiplayer
         // the system), reported so the number the loss model assumes is visible.
         private int receiveBufferBytes;
         private int sendBufferBytes;
-        private float sinceLastRx = 999f;
         private float connectionRetryTimer;
         private int connectionRetryCount;
         private float sendAccumulator;
@@ -491,7 +490,7 @@ namespace EtgMultiplayer
                 lastDownlinkGap = linkSilenceLastFrame;
                 lastDownlinkGapEndedAt = Time.unscaledTime;
             }
-            sinceLastRx += dt;
+            connectionState.AdvanceSinceLastRx(dt);
             linkSilenceLastFrame = sinceLastRx;
         }
 
@@ -523,7 +522,7 @@ namespace EtgMultiplayer
                 }
                 ApplyPendingConnectTarget();
                 ApplyPortScopedIdentity();
-                if (link != LinkState.Connecting) link = LinkState.Listening;
+                if (link != LinkState.Connecting) connectionState.SetLink(LinkState.Listening);
                 LogBoth(bindLog);
                 try
                 {
@@ -536,8 +535,7 @@ namespace EtgMultiplayer
             }
             if (!string.IsNullOrEmpty(bindLog)) LogBoth(bindLog);
             listenFailed = true;
-            link = LinkState.Idle;
-            linkError = "UDP bind failed at " + basePort + " (" + lastError + ")";
+            connectionState.SetLinkWithError(LinkState.Idle, "UDP bind failed at " + basePort + " (" + lastError + ")");
             LogCritical("UDP listen failed: " + linkError);
         }
 

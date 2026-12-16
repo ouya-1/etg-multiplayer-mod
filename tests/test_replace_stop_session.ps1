@@ -15,7 +15,7 @@ $pendingControls = @('skip-pending-gate', 'pending-after-fastpath', 'ignore-f9-r
 if (($SteamPendingSuite -and $NegativeControl -ne 'none' -and $NegativeControl -notin $pendingControls) -or
     (-not $SteamPendingSuite -and $NegativeControl -in $pendingControls)) { throw 'Negative control belongs to a different suite.' }
 $SourceDirectory = [IO.Path]::GetFullPath($SourceDirectory)
-if (Test-Path -LiteralPath (Join-Path $SourceDirectory 'src/EtgMultiplayerMenu.cs')) { $SourceDirectory = Join-Path $SourceDirectory 'src' }
+if (Test-Path -LiteralPath (Join-Path $SourceDirectory 'src') -PathType Container) { $SourceDirectory = Join-Path $SourceDirectory 'src' }
 $output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 if ([IO.Path]::GetDirectoryName($output) -ne $tempRoot -or (Test-Path -LiteralPath $output)) {
@@ -54,7 +54,7 @@ function Assert-NoReparseAncestors([string]$Path) {
     }
 }
 . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
-$authority = Get-SessionAuthorityProjection $SourceDirectory
+
 $sourceFiles = @{}
 foreach ($file in Get-EtgmSourceFile $SourceDirectory) {
     if ($sourceFiles.ContainsKey($file.Name)) { throw "Ambiguous source basename: $($file.Name)" }
@@ -64,6 +64,7 @@ function Source-File([string]$Name) {
     if (!$sourceFiles.ContainsKey($Name)) { throw "Missing source: $Name" }
     $sourceFiles[$Name]
 }
+$authority = Get-SessionAuthorityProjection (Split-Path -Parent (Source-File 'EtgMultiplayerSessionAuthorityCore.cs'))
 # The selector uses actual partial declarations, not a second hardcoded member-to-file map.
 # Parse this suite's runtime slice; validation still looks across every partial in the slice.
 $partialFiles = @($sourceFiles.Keys | Where-Object {

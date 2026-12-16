@@ -2,6 +2,14 @@ param(
     [string]$BaseRef = '2c5e744a99b3f9b83795ea4913c613b913c92c6f'
 )
 
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
@@ -61,15 +69,15 @@ try {
     if ($resolved.ExitCode -ne 0) { throw 'Cannot resolve the requested base commit.' }
     $result.base = [IO.File]::ReadAllText($resolved.Stdout).Trim()
     $baseSources = @(
-        [pscustomobject]@{ Source = 'src/EtgMultiplayerBossChildrenWire.cs'; Output = 'BaseBossChildrenWire.cs' },
-        [pscustomobject]@{ Source = 'src/EtgMultiplayerProtocol.cs'; Output = 'BaseProtocol.cs' },
-        [pscustomobject]@{ Source = 'src/EtgMultiplayerReliableStream.cs'; Output = 'BaseReliableStream.cs' }
+        [pscustomobject]@{ Source = 'EtgMultiplayerBossChildrenWire.cs'; Output = 'BaseBossChildrenWire.cs' },
+        [pscustomobject]@{ Source = 'EtgMultiplayerProtocol.cs'; Output = 'BaseProtocol.cs' },
+        [pscustomobject]@{ Source = 'EtgMultiplayerReliableStream.cs'; Output = 'BaseReliableStream.cs' }
     )
     foreach ($source in $baseSources) {
         $path = Join-Path $out $source.Output
         $generated.Add($path)
         $export = Invoke-Child ('base-' + [IO.Path]::GetFileNameWithoutExtension($source.Output)) $git `
-            @('-C', $project, 'show', ($result.base + ':' + $source.Source)) $source.Output
+            @('-C', $project, 'show', ($result.base + ':src/' + $source.Source)) $source.Output
         if ($export.ExitCode -ne 0) { throw "Base source export failed: $($source.Source)" }
     }
     $fixture = Join-Path $PSScriptRoot 'BossChildrenWireTests.cs'
@@ -92,9 +100,9 @@ try {
         throw 'Base negative control did not preserve validation then fail on the specific 50/60ms overlap.'
     }
     $candidateCompile = Invoke-Child 'candidate-compile' $csc ($common + @(('-out:' + $candidateExe),
-        (Join-Path $project 'src\EtgMultiplayerBossChildrenWire.cs'),
-        (Join-Path $project 'src\EtgMultiplayerProtocol.cs'),
-        (Join-Path $project 'src\EtgMultiplayerReliableStream.cs'), $fixture))
+        (Resolve-EtgmSrc $project 'EtgMultiplayerBossChildrenWire.cs'),
+        (Resolve-EtgmSrc $project 'EtgMultiplayerProtocol.cs'),
+        (Resolve-EtgmSrc $project 'EtgMultiplayerReliableStream.cs'), $fixture))
     if ($candidateCompile.ExitCode -ne 0) { throw 'Candidate full-source compilation failed.' }
     $candidateRun = Invoke-Child 'candidate-run' $candidateExe @('--candidate')
     if ($candidateRun.ExitCode -ne 0 `

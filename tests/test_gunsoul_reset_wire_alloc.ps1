@@ -1,11 +1,19 @@
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$file = 'src/EtgMultiplayerGunSoulResetWire.cs'
-$old = git -C $root show "273e062c:$file"
+$file = 'EtgMultiplayerGunSoulResetWire.cs'
+$old = git -C $root show "273e062c:src/$file"
 if ($LASTEXITCODE) { throw 'Cannot read baseline' }
-$current = Get-Content -Raw (Join-Path $root $file)
+$current = Get-Content -Raw (Resolve-EtgmSrc $root $file)
 if ($current.Contains('BitConverter.GetBytes')) { throw 'Temporary scalar arrays remain' }
-$slice = Get-Content -Raw (Join-Path $root 'src/EtgMultiplayerPacketSlice.cs')
+$slice = Get-Content -Raw (Resolve-EtgmSrc $root 'EtgMultiplayerPacketSlice.cs')
 $probe = @'
 namespace EtgMultiplayer
 {

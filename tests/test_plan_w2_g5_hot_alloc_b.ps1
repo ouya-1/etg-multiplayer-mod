@@ -1,6 +1,13 @@
 $ErrorActionPreference='Stop'
-$a=Get-Content -Raw "$PSScriptRoot/../src/EtgMultiplayerEnvironment.cs"
-$b=Get-Content -Raw "$PSScriptRoot/../src/EtgMultiplayerStatueTrail.cs"
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
+$a=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerEnvironment.cs')
+$b=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerStatueTrail.cs')
 # Keep the original packet-only fingerprint. Applied receipts now add three
 # scalar writes, so also pin the combined order, receipt headers and named offsets.
 $wire=(@($a -split "\r?\n"|%{$_.Trim()}|?{$_ -match '^(ProjectileWire\.Write\w+\(packet,|packet\[\d+\] = |byte\[\] packet = new byte)'}) -join "`n")

@@ -1,9 +1,18 @@
+function Resolve-EtgmSrc([string]$Root, [string]$FileName, [switch]$Relative) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    if ($Relative) { return $hits[0].FullName.Substring($Root.Length + 1) }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $project ('build\bashellisk-death-wire-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $out | Out-Null
-$paths = @('src\EtgMultiplayerBashelliskDeathWire.cs','src\EtgMultiplayerBossChildrenWire.cs',
-    'src\EtgMultiplayerProtocol.cs','src\EtgMultiplayerReliableStream.cs','tests\BashelliskDeathWireTests.cs')
+$paths = @((Resolve-EtgmSrc $project 'EtgMultiplayerBashelliskDeathWire.cs' -Relative),(Resolve-EtgmSrc $project 'EtgMultiplayerBossChildrenWire.cs' -Relative),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerProtocol.cs' -Relative),(Resolve-EtgmSrc $project 'EtgMultiplayerReliableStream.cs' -Relative),'tests\BashelliskDeathWireTests.cs')
 $inputs = foreach ($path in $paths) {
     $source = Join-Path $project $path
     $copy = Join-Path $out (Split-Path -Leaf $source)

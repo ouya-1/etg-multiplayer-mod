@@ -1,6 +1,11 @@
 #requires -Version 7.0
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+function Resolve-EtgmSrc([string]$fileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter $fileName)
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 function Plain([string]$path) {
     $full = [IO.Path]::GetFullPath($path)
     for ($p = $full; ; $p = Split-Path -Parent $p) {
@@ -14,7 +19,7 @@ function Plain([string]$path) {
     $full
 }
 $null = Plain $PSCommandPath
-function Read-Source([string]$relative) { [IO.File]::ReadAllText((Plain (Join-Path $root $relative))) }
+function Read-Source([string]$fileName) { [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc $fileName))) }
 function Member([string]$src, [string]$name) {
     $p = '(?m)^(?<indent>[\t ]+)private [^\r\n]*\b' + [regex]::Escape($name) + '\([^)]*\)\s*\{[\s\S]*?^\k<indent>\}'
     $m = [regex]::Matches($src, $p)
@@ -22,15 +27,15 @@ function Member([string]$src, [string]$name) {
     $m[0].Value
 }
 $mastery = @(
-    Read-Source 'src/EtgMultiplayerMasteryHiddenFloor.cs'
-    Read-Source 'src/EtgMultiplayerClientBleed.cs'
-    Read-Source 'src/EtgMultiplayerClientBleedEffects.cs'
-    Read-Source 'src/EtgMultiplayerStatusMorphKillSynergies.cs'
+    Read-Source 'EtgMultiplayerMasteryHiddenFloor.cs'
+    Read-Source 'EtgMultiplayerClientBleed.cs'
+    Read-Source 'EtgMultiplayerClientBleedEffects.cs'
+    Read-Source 'EtgMultiplayerStatusMorphKillSynergies.cs'
 ) -join [Environment]::NewLine
-$environment = (Read-Source 'src/EtgMultiplayerEnvironment.cs') + [Environment]::NewLine +
-    (Read-Source 'src/EtgMultiplayerEnvironmentRequests.cs')
-$ledger = Plain (Join-Path $root 'src/EtgMultiplayerTransactionLedger.cs')
-$protocol = Read-Source 'src/EtgMultiplayerProtocol.cs'
+$environment = (Read-Source 'EtgMultiplayerEnvironment.cs') + [Environment]::NewLine +
+    (Read-Source 'EtgMultiplayerEnvironmentRequests.cs')
+$ledger = Plain (Resolve-EtgmSrc 'EtgMultiplayerTransactionLedger.cs')
+$protocol = Read-Source 'EtgMultiplayerProtocol.cs'
 if ($protocol -notmatch 'CompatibilityRevision\s*=\s*409;') { throw 'Expected working compatibility 409' }
 $batch = [regex]::Match($mastery, '(?m)^        private const float ClientBleedBatchSeconds[\s\S]*?^        private readonly Queue<long> clientBleedSentinels[^\r\n]*')
 $statusFields = [regex]::Matches($mastery, '(?m)^        private (?:const byte Client(?:Bleed|Cheese)StatusTrapAction|const string ClientBleedRuntimeIdentifier|static GameActor(?:Bleed|Cheese)Effect cachedStandard(?:BleedTemplate|CheeseEffect))\b[^;\r\n]*;')

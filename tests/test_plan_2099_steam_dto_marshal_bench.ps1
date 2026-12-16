@@ -1,12 +1,20 @@
 #requires -Version 7.0
 # Fresh x64 pwsh -NoProfile -File tests/test_plan_2099_steam_dto_marshal_bench.ps1
 # In-memory C# 5 only. Never loads Unity, Steam or the native bridge.
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 if ([IntPtr]::Size -ne 8 -or [System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString() -ne 'X64') {
     throw 'Requires x64 PowerShell 7'
 }
 $root = Split-Path $PSScriptRoot -Parent
-$native = Get-Content -LiteralPath (Join-Path $root 'src/EtgMultiplayerSteamSocketsNative.cs') -Raw
+$native = Get-Content -LiteralPath (Resolve-EtgmSrc $root 'EtgMultiplayerSteamSocketsNative.cs') -Raw
 $dto = [regex]::Match($native, '(?s)\[StructLayout\(LayoutKind.Sequential, Pack = 8\)\]\s*internal struct EgmNetConnectionInfo\s*\{[^{}]*\}').Value
 $fixedArray = '\[MarshalAs\(UnmanagedType.ByValArray, SizeConst = (\d+)\)\]\s*public (uint|byte)\[\] (\w+);'
 if ([regex]::Matches($dto, $fixedArray).Count -ne 5) { throw 'Check EgmNetConnectionInfo shape' }

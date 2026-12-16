@@ -1,6 +1,13 @@
 #requires -Version 7
 $ErrorActionPreference = 'Stop'
-$source = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../src/EtgMultiplayerAuthoredAudioDelivery.cs')
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
+$source = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerAuthoredAudioDelivery.cs')
 $fixture = @'
 namespace EtgMultiplayer
 {

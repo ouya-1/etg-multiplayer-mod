@@ -1,4 +1,13 @@
 param([string]$OutputDirectory)
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -7,13 +16,17 @@ $run = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $run) { throw 'Output directory must be new' }
 $null = New-Item -ItemType Directory -Path $run
 Write-Output "FORGE-HAMMER-PRODUCT-OUTPUT $run"
-$files = @('src\EtgMultiplayerForgeHammer.cs', 'src\EtgMultiplayerForgeHammerWire.cs', 'tests\ForgeHammerProductTests.cs', 'src\EtgMultiplayerProjectileWire.cs') |
-    ForEach-Object { Join-Path $project $_ }
-$projectileSource = Join-Path $project 'src\EtgMultiplayerProjectileSnapshotRoute.cs'
+$files = @(
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerForgeHammer.cs')
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerForgeHammerWire.cs')
+    (Join-Path $project 'tests\ForgeHammerProductTests.cs')
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerProjectileWire.cs')
+)
+$projectileSource = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerProjectileSnapshotRoute.cs'
 $projectileBody = [IO.File]::ReadAllText($projectileSource)
 $writer = [regex]::Matches($projectileBody, '(?ms)^        private void WriteProjectileRecord\([^)]*\).*?^        \}')
 if ($writer.Count -ne 1) { throw 'Expected one actual 0x30 record writer' }
-$protocol = [IO.File]::ReadAllText((Join-Path $project 'src\EtgMultiplayerProtocol.cs'))
+$protocol = [IO.File]::ReadAllText((Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerProtocol.cs'))
 $revision = [regex]::Match($protocol, 'public const byte Revision = (\d+);')
 if (-not $revision.Success) { throw 'Missing product protocol revision' }
 $extracted = Join-Path $run 'ForgeHammerProjectileWriter.cs'

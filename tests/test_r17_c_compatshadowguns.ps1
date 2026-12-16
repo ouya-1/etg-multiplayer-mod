@@ -2,6 +2,14 @@
 # Offline .NET 4.x / C# 5. Exercise the production pool hooks, registry, mesh
 # relay and VFX handlers. Unity, transport, owner lookup and rendering are stubs.
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 $src = Join-Path $root 'src'
 function CheckPath($p) {
@@ -18,17 +26,17 @@ function Slice($s, $first, $next) {
 }
 for ($dir = Get-Item $PSScriptRoot; $dir; $dir = $dir.Parent) { CheckPath $dir.FullName }
 CheckPath $src
-$proto = ReadText "$src/EtgMultiplayerProtocol.cs"
+$proto = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerProtocol.cs')
 if ($proto -notmatch 'public const byte Revision\s*=\s*255;' -or
     $proto -notmatch 'public const int CompatibilityRevision\s*=\s*403;') { throw 'Expected wire 255/402' }
 $constants = [regex]::Matches($proto, '(?m)^ +public const (?:int|byte|uint) (?:Revision|EnvelopeSize|DatagramBudget|MaxInnerPayload|Magic|ScopeFloor) = [^;]+;').Value -join [Environment]::NewLine
-$m = ReadText "$src/EtgMultiplayerPlayerMeshes.cs"
-$s = ReadText "$src/EtgMultiplayerCompatShadowGuns.cs"
-$p = ReadText "$src/EtgMultiplayerProjectiles.cs"
-$i = ReadText "$src/EtgMultiplayerCompatProjectileImpactVfx.cs"
+$m = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerPlayerMeshes.cs')
+$s = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerCompatShadowGuns.cs')
+$p = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerProjectiles.cs')
+$i = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerCompatProjectileImpactVfx.cs')
 $f = ReadText "$PSScriptRoot/CompatBeamRelayTests.cs"
 $files = @('PacketSlice','CompatBeamRelay','CompatAttachedVfx') | ForEach-Object {
-    $path = Join-Path $src "EtgMultiplayer$_.cs"
+    $path = Resolve-EtgmSrc $root "EtgMultiplayer$_.cs"
     CheckPath $path
     $path
 }
@@ -55,7 +63,7 @@ $members = @(
     Slice $m 'private static bool SamePlayerMeshAsset' 'private static bool SpriteDefMatchesFrameUv'
     Slice $m 'private void OnGenericBeamDirty' 'private void ApplyPlayerMeshVisual'
     Slice $m 'private void RelayPlayerMeshPacket' 'private static long MeshWireSignature'
-    Slice (ReadText "$src/EtgMultiplayerPlayerShots.cs") 'private static ulong PlayerShotKey' 'private static tk2dBaseSprite PlayerShotSprite'
+    Slice (ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerPlayerShots.cs')) 'private static ulong PlayerShotKey' 'private static tk2dBaseSprite PlayerShotSprite'
     Slice $i 'private readonly CompatProjectileImpactVfxReceiverState compatProjectileImpactReceiver' 'private readonly CompatProjectileImpactVfxBurstLimiter'
     Slice $i 'private void HandleCompatProjectileImpactVfxUplink' 'private ProjectileImpactVFXPool ResolveCompatImpactVfxPool'
     Slice $f 'private sealed class NetworkProjectile' 'private sealed class Peer'

@@ -1,11 +1,19 @@
 # PowerShell 7. Compile the actual builders and inline field writes, without Unity.
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
-    $file = 'src/EtgMultiplayerPickups.cs'
-    $old = (git show "56b4fe47:$file") -join "`n"
+    $file = 'EtgMultiplayerPickups.cs'
+    $old = (git show "56b4fe47:src/$file") -join "`n"
     if ($LASTEXITCODE) { throw 'Missing baseline' }
-    $new = (Get-Content $file -Raw).Replace("`r",'')
+    $new = (Get-Content -LiteralPath (Resolve-EtgmSrc (Split-Path -Parent $PSScriptRoot) $file) -Raw).Replace("`r",'')
 } finally { Pop-Location }
 
 function Slice($s, $pattern) {

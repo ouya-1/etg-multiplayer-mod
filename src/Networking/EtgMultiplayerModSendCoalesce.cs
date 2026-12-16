@@ -281,9 +281,8 @@ namespace EtgMultiplayer
                     if (activeTransportKind == TransportKind.Udp)
                         SetManualPeer(udpTransport.HandleFor(handle.endpoint));
                     if (steamLobby != null) steamLobby.NoteSessionFailure("reliable-overflow");
-                    sinceLastRx = PeerTimeout;
-                    link = LinkState.Connecting;
-                    linkError = "";
+                    connectionState.SetSinceLastRx(PeerTimeout);
+                    connectionState.SetLinkWithError(LinkState.Connecting, "");
                 }
                 else if (!TryHoldLobbySeat(handle, old))
                     DropConnection(handle, old, "reliable-overflow");

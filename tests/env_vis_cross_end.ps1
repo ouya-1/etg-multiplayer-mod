@@ -24,12 +24,12 @@
     spriteH 只在 -0.600/-1.250、clip 只在那三个名字里、炮塔 aimSlot 必须是 0、active 只能是 0/1。
 
     只解析这三种带 kind 的汇总行（逐字取自产品源码）：
-      src/EtgMultiplayerMineCart.cs:1049     LogCartAppearance   -> [env-vis cart]
-      src/EtgMultiplayerProjectiles.cs:283   LogTrapAuthority    -> [env-vis trap]（汇总行，带 tag=）
-      src/EtgMultiplayerProjectiles.cs:346   LogCartTurretAim    -> [env-vis turret]
+      src/World/EtgMultiplayerMineCart.cs:1049     LogCartAppearance   -> [env-vis cart]
+      EtgMultiplayerProjectiles.cs:283   LogTrapAuthority    -> [env-vis trap]（汇总行，带 tag=）
+      EtgMultiplayerProjectiles.cs:346   LogCartTurretAim    -> [env-vis turret]
     忽略：`[env-vis] `（无 kind 的卷总行）与两条 `[env-vis trap] ` 事件行
     （`Trap turret shot suppressed ...` / `Trap turret shot authored by the host ...`，
-      `src/EtgMultiplayerProjectiles.cs:155,168`）。
+      `EtgMultiplayerProjectiles.cs:155,168`）。
 
     抗抖动：每端每种 kind 的每个二级键（cart=`key`、turret=`name`）取**一条代表行**再比 ——
     gated kind 取**众数行**（"硬判列取值组合"出现次数最多的那一条，并列取更晚的；行里没有 tSeconds，

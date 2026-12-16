@@ -1,5 +1,14 @@
 #requires -Version 7
 param([Parameter(Mandatory)][string]$OutputDirectory)
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
 $outputRoot = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
@@ -19,8 +28,8 @@ function Read-Member([string]$text, [string]$signature) {
     }
     throw "Unclosed member $signature"
 }
-$ghost = Get-Content -Raw -LiteralPath (Join-Path $project 'src/EtgMultiplayerGhostShots.cs')
-$protocol = Get-Content -Raw -LiteralPath (Join-Path $project 'src/EtgMultiplayerProtocol.cs')
+$ghost = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerGhostShots.cs')
+$protocol = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerProtocol.cs')
 $parts = [Collections.Generic.List[string]]::new()
 $parts.Add('using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
 foreach ($signature in @('private sealed class GhostShot', 'private sealed class GhostShotEmitter',
@@ -36,9 +45,9 @@ $source = Join-Path $outputRoot 'GhostMethods.cs'
 $executable = Join-Path $outputRoot 'GhostShotDelivery.exe'
 [IO.File]::WriteAllText($source, ($parts -join "`n"), [Text.UTF8Encoding]::new($false))
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$sources = @($source, (Join-Path $project 'src/EtgMultiplayerGhostShotWire.cs'),
-    (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs'),
-    (Join-Path $project 'src/EtgMultiplayerPacketSlice.cs'), (Join-Path $PSScriptRoot 'GhostShotDeliveryTests.cs'))
+$sources = @($source, (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerGhostShotWire.cs'),
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerProjectileWire.cs'),
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerPacketSlice.cs'), (Join-Path $PSScriptRoot 'GhostShotDeliveryTests.cs'))
 & $compiler /nologo /utf8output /codepage:65001 /target:exe /langversion:5 "/out:$executable" @sources *> (Join-Path $outputRoot 'compile.log')
 if ($LASTEXITCODE) { Get-Content (Join-Path $outputRoot 'compile.log'); throw 'COMPILE_FAILED' }
 & $executable | Tee-Object -FilePath (Join-Path $outputRoot 'test.log')

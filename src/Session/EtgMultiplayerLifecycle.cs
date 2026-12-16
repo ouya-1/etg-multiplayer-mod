@@ -1994,7 +1994,7 @@ namespace EtgMultiplayer
         {
             RunCleanupStepIsolated(phase, "ResetMapTeleportPending", ResetMapTeleportPending);
             RunCleanupStepIsolated(phase, "EndClientBossIntro", EndClientBossIntro);
-            RunCleanupStepIsolated(phase, "ClearClientDisconnectExtras", ClearClientDisconnectExtras);
+            ClearClientDisconnectExtras(phase);
             RunCleanupStepIsolated(phase, "ClearBossDeathView", ClearBossDeathView);
             RunCleanupStepIsolated(phase, "ResetCameraZoomLeases", ResetCameraZoomLeases);
             RunCleanupStepIsolated(phase, "ClearBossMusicState", ClearBossMusicState);
@@ -2042,18 +2042,22 @@ namespace EtgMultiplayer
                 life.committedPublished = false;
                 SetLifePhase(life, LifePhaseAlive, LifeReasonFloorLoad);
             }
-            if (localMidRunGhostWaiting)
+            // Keep both checks together: if the no-heal restore throws, do not retry it with healing.
+            RunCleanupStepIsolated(phase, "RestoreFloorPlayer", delegate
             {
-                localMidRunGhostWaiting = false;
-                if (localDowned) RestoreCoopPlayer(false);
-            }
-            if (localDowned) RestoreCoopPlayer(true);
-            else if (GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null
-                && GameManager.Instance.PrimaryPlayer.IsGhost)
-            {
-                PlayerController player = GameManager.Instance.PrimaryPlayer;
-                RestoreCoopPlayerNative(player, false, false, false, true, Color.white, null);
-            }
+                if (localMidRunGhostWaiting)
+                {
+                    localMidRunGhostWaiting = false;
+                    if (localDowned) RestoreCoopPlayer(false);
+                }
+                if (localDowned) RestoreCoopPlayer(true);
+                else if (GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null
+                    && GameManager.Instance.PrimaryPlayer.IsGhost)
+                {
+                    PlayerController player = GameManager.Instance.PrimaryPlayer;
+                    RestoreCoopPlayerNative(player, false, false, false, true, Color.white, null);
+                }
+            });
             // R10.1: a floor load carries the player; the episode ends in Alive, with the reason the
             // record carries so a receiving end can tell it apart from a completed rescue.
             if (!localDowned) SetLocalLifePhase(LifePhaseAlive);

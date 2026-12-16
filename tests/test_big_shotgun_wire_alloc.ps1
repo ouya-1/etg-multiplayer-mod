@@ -1,10 +1,18 @@
 #Requires -Version 7
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$file = 'src/EtgMultiplayerBigShotgunWire.cs'
-$old = (git -C $root show "273e062c:$file") -join [Environment]::NewLine
+$file = 'EtgMultiplayerBigShotgunWire.cs'
+$old = (git -C $root show "273e062c:src/$file") -join [Environment]::NewLine
 if ($LASTEXITCODE -ne 0) { throw 'Missing baseline 273e062c' }
-$new = Get-Content -Raw -LiteralPath (Join-Path $root $file)
+$new = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $root $file)
 if ([regex]::Matches($old, 'BitConverter\.GetBytes').Count -ne 17 -or $new.Contains('BitConverter.GetBytes')) {
     throw 'Unexpected GetBytes count'
 }

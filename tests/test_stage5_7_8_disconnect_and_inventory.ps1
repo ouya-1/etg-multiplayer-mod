@@ -3,12 +3,18 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
-$authority = Get-SessionAuthorityProjection (Join-Path $root 'src')
+$sourceFiles = @(Get-EtgmSourceFile (Join-Path $root 'src'))
+function Resolve-EtgmSrc([string]$fileName) {
+    $hits = $sourceFiles.Where({ $_.Name -ceq $fileName })
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+$authority = Get-SessionAuthorityProjection (Split-Path -Parent (Resolve-EtgmSrc 'EtgMultiplayerSessionAuthorityCore.cs'))
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $index = New-TestInputIndex -VirtualSource @(
     @{ Path = 'Signatures.cs'; Text = 'public class PlayerController {} namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private class Peer {} private class ClientRecoveryJournal {} } }' }
     foreach ($part in 'Session','Reconnect','Floors','RecoveryState','Transport','RecoveryCommit') {
-        $path = Join-Path $root "src/EtgMultiplayer$part.cs"
+        $path = Resolve-EtgmSrc "EtgMultiplayer$part.cs"
         @{ Path = $path; Text = [IO.File]::ReadAllText($path) }
     }
 )
@@ -20,7 +26,7 @@ $projection = New-TestProjection -Index $index -MemberIds @(
     foreach ($name in $methods) { (Get-TestMember -Index $index -TypeName $owner -Kind Method -Name $name).Id }
 )
 # Check both real caller gates as well; native floor load and the full commit are not executed.
-$floor = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerFloors.cs'))
+$floor = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerFloors.cs'))
 if ($floor -notmatch 'if \(!PrepareRecoveryForFloorLoad\(\) \|\| !ReferenceEquals\(currentFloorDescriptor, recoveryDestination\)\)\s*\{\s*TraceFloorTransition\("recovery-prepare"\);\s*return;\s*\}\s*InitializeSeed') {
     throw 'Native floor loading no longer waits for the preparation credential.'
 }

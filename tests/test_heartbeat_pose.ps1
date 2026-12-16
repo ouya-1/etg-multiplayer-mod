@@ -1,10 +1,18 @@
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $run = Join-Path $project ('build\heartbeat-pose-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $run
 $sources = @{}
 foreach ($file in @('Session', 'Mod', 'FoyerGate', 'Exits', 'Combat')) {
-    $sources[$file] = [IO.File]::ReadAllText((Join-Path $project "src\EtgMultiplayer$file.cs"))
+    $sources[$file] = [IO.File]::ReadAllText((Resolve-EtgmSrc $project "EtgMultiplayer$file.cs"))
 }
 
 function Get-ProductMethod([string]$file, [string]$name) {
@@ -57,8 +65,8 @@ $pieces.Add('private bool GhostFresh(Peer p) { return ' + $fresh[0].Groups[1].Va
 $pieces.Add('} }')
 $probe = $pieces -join "`r`n"
 $fixture = Join-Path $PSScriptRoot 'HeartbeatPoseTests.cs'
-$rules = Join-Path $project 'src\EtgMultiplayerLobbyRules.cs'
-$transport = Join-Path $project 'src\EtgMultiplayerTransport.cs'
+$rules = Resolve-EtgmSrc $project 'EtgMultiplayerLobbyRules.cs'
+$transport = Resolve-EtgmSrc $project 'EtgMultiplayerTransport.cs'
 
 function Invoke-Probe([string]$name, [string]$text) {
     $extracted = Join-Path $run "$name.generated.cs"
@@ -78,7 +86,7 @@ function Invoke-Probe([string]$name, [string]$text) {
 
 $inputs = @($fixture, $rules, $transport, $PSCommandPath)
 $inputs += @('Session','Mod','FoyerGate','Exits','Combat') |
-    ForEach-Object { Join-Path $project "src\EtgMultiplayer$_.cs" }
+    ForEach-Object { Resolve-EtgmSrc $project "EtgMultiplayer$_.cs" }
 $inputs | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-paths.json') -Encoding UTF8
 if ((Invoke-Probe 'product' $probe) -ne 0) { throw "Heartbeat pose regression failed: $run" }
 

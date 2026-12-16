@@ -81,6 +81,12 @@ function Assert-B08Calls([string]$Source, [string[]]$Expected) {
     foreach ($name in $Expected) { if ($name -cnotin $calls) { throw "Projected code bypasses $name" } }
 }
 
+function Resolve-B08Source([string]$fileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 function New-B08Projection {
     param([int[]]$Codes, [string[]]$Predicates, [switch]$Simple, [switch]$ModTest, $Index = (New-PacketDomainIndex))
     $entries = Get-PacketEntryMembers $Index
@@ -117,11 +123,11 @@ function New-B08Projection {
         $core
     }
     $input = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
-        [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../src/EtgMultiplayerPacketInput.cs'))).GetRoot()
+        [IO.File]::ReadAllText((Resolve-B08Source 'EtgMultiplayerPacketInput.cs'))).GetRoot()
     $input.Members.Members.Members | ForEach-Object ToString
     if (!$Simple) {
         [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
-            [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../src/EtgMultiplayerPacketSlice.cs'))).GetRoot().Members.Members | ForEach-Object ToString
+            [IO.File]::ReadAllText((Resolve-B08Source 'EtgMultiplayerPacketSlice.cs'))).GetRoot().Members.Members | ForEach-Object ToString
     }
     $calls = foreach ($domain in ($map | Group-Object Domain)) {
         $validator = Get-PacketDomainValidator $Index $domain.Name

@@ -11,6 +11,15 @@ param(
     [ValidateSet('none', 'subtree', 'root')][string]$InjectRootReparse = 'none',
     [ValidateSet('none', 'target', 'alias')][string]$InjectTargetConsumer = 'none'
 )
+function Resolve-EtgmSrc([string]$Root, [string]$FileName, [switch]$Relative) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    if ($Relative) { return $hits[0].FullName.Substring($Root.Length + 1) }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -278,10 +287,10 @@ try {
     $cscBefore = (Get-FileHash -LiteralPath $csc -Algorithm SHA256).Hash
     $pwshBefore = (Get-FileHash -LiteralPath $pwshExe -Algorithm SHA256).Hash
     $runnerNames = @('test_work_governor_clocks.ps1', 'test_work_governor_reporting.ps1', 'test_work_governor_clockbudget.ps1')
-    $sourceRels = @('src\EtgMultiplayerWorkScheduler.cs', 'src\EtgMultiplayerMod.cs', 'src\EtgMultiplayerWorld.cs',
-        'src\EtgMultiplayerProjectiles.cs', 'src\EtgMultiplayerGoopBaseline.cs', 'src\EtgMultiplayerBlanks.cs',
-        'src\EtgMultiplayerCannonbalrogSmokeHost.cs', 'src\EtgMultiplayerMineFlayerTrailHost.cs',
-        'src\EtgMultiplayerDemonWallDeathHost.cs', 'tests\WorkGovernorClockTests.cs',
+    $sourceRels = @((Resolve-EtgmSrc $project 'EtgMultiplayerWorkScheduler.cs' -Relative), (Resolve-EtgmSrc $project 'EtgMultiplayerMod.cs' -Relative), (Resolve-EtgmSrc $project 'EtgMultiplayerWorld.cs' -Relative),
+        (Resolve-EtgmSrc $project 'EtgMultiplayerProjectiles.cs' -Relative), (Resolve-EtgmSrc $project 'EtgMultiplayerGoopBaseline.cs' -Relative), (Resolve-EtgmSrc $project 'EtgMultiplayerBlanks.cs' -Relative),
+        (Resolve-EtgmSrc $project 'EtgMultiplayerCannonbalrogSmokeHost.cs' -Relative), (Resolve-EtgmSrc $project 'EtgMultiplayerMineFlayerTrailHost.cs' -Relative),
+        (Resolve-EtgmSrc $project 'EtgMultiplayerDemonWallDeathHost.cs' -Relative), 'tests\WorkGovernorClockTests.cs',
         'tests\WorkGovernorClockBudgetTests.cs', 'tools\prune_local_outputs.ps1', 'tools\prune_local.ps1')
     foreach ($rel in $sourceRels) { $sources += Get-Identity (Join-Path $project $rel) }
     foreach ($name in $runnerNames) { $sources += Get-Identity (Join-Path $PSScriptRoot $name) }

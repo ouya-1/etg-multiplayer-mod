@@ -1,6 +1,14 @@
 #requires -Version 7.0
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
-$src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../src/EtgMultiplayerPlayerShotProduction.cs')).Replace("`r`n", "`n")
+$src = [IO.File]::ReadAllText((Resolve-EtgmSrc (Split-Path -Parent $PSScriptRoot) 'EtgMultiplayerPlayerShotProduction.cs')).Replace("`r`n", "`n")
 function Span([string]$start, [string]$stop) {
     $i = $src.IndexOf($start, [StringComparison]::Ordinal)
     if ($i -lt 0) { throw "Missing start: $start" }

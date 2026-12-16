@@ -1,5 +1,12 @@
 $ErrorActionPreference = 'Stop'
-$combat = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../src/EtgMultiplayerCombat.cs'))
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
+$combat = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerCombat.cs'))
 function Slice([string]$first, [string]$after) {
     $i = $combat.IndexOf($first, [StringComparison]::Ordinal)
     if ($i -lt 0) { throw "Missing $first" }

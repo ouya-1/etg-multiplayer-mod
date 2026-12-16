@@ -1152,7 +1152,7 @@ namespace EtgMultiplayer
             {
                 if (customReject == CompatCustomFloorRejectReason.UnregisteredDestination)
                 {
-                    linkError = "Missing local custom floor destination: " + resolvedCustomKey;
+                    connectionState.SetLinkError("Missing local custom floor destination: " + resolvedCustomKey);
                     LogBoth("CUSTOM-FLOOR-REFUSED key=" + resolvedCustomKey
                         + " gen=" + BitConverter.ToInt32(packet, 12)
                         + " epoch=" + BitConverter.ToUInt32(packet, 8)
@@ -1580,7 +1580,7 @@ namespace EtgMultiplayer
             clientFloorWaitFailed = true;
             pendingStartSeen = true;
             followLoadTimer = -1f;
-            linkError = "Timed out waiting for the host's native floor.";
+            connectionState.SetLinkError("Timed out waiting for the host's native floor.");
             TraceFloorTransition(clientFloorNativeWaitStarted ? "native-timeout" : "admission-timeout", true);
             LogBoth("FLOOR-LOAD-TIMEOUT floor=" + clientFloorWait.generation
                 + " epoch=" + clientFloorWait.epoch + " nativeStarted=" + clientFloorNativeWaitStarted
@@ -2183,7 +2183,7 @@ namespace EtgMultiplayer
             if (destination == null || string.IsNullOrEmpty(destination.dungeonPrefabPath)
                 || !FloorDestinationAvailable(currentFloorDescriptor, gm))
             {
-                linkError = "Missing or inconsistent native destination: " + currentFloorDescriptor.scene;
+                connectionState.SetLinkError("Missing or inconsistent native destination: " + currentFloorDescriptor.scene);
                 TraceFloorTransition("destination-missing");
                 return;
             }

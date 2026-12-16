@@ -1,10 +1,18 @@
 # Offline packet builders and input length gates. No game assemblies required.
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
-$path = 'src/EtgMultiplayerMagnificence.cs'
-$baseline = git -C "$PSScriptRoot/.." show "56b4fe47:$path"
+$path = 'EtgMultiplayerMagnificence.cs'
+$baseline = git -C "$PSScriptRoot/.." show "56b4fe47:src/$path"
 if ($LASTEXITCODE) { throw 'Cannot load baseline' }
 $baseline = $baseline -join "`n"
-$current = Get-Content "$PSScriptRoot/../$path" -Raw
+$current = Get-Content (Resolve-EtgmSrc (Split-Path -Parent $PSScriptRoot) $path) -Raw
 if ([regex]::Matches($baseline, 'BitConverter\.GetBytes\(').Count -ne 12 -or
     $current.Contains('BitConverter.GetBytes(')) { throw 'Unexpected GetBytes count' }
 

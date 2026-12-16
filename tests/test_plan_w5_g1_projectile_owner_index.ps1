@@ -1,6 +1,13 @@
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
 $p = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Projectiles
-$w = Get-Content -Raw -LiteralPath "$PSScriptRoot/../src/EtgMultiplayerWorld.cs"
+$w = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerWorld.cs')
 function Extract($src, $begin, $end) {
     $i = $src.IndexOf($begin)
     $j = $src.IndexOf($end, $i)

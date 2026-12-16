@@ -1,6 +1,13 @@
 $ErrorActionPreference='Stop'
-$s=Get-Content (Join-Path $PSScriptRoot '../src/EtgMultiplayerCombat.cs') -Raw
-$world = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../src/EtgMultiplayerWorld.cs')
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
+$s=Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerCombat.cs') -Raw
+$world = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerWorld.cs')
 $dispatch = [regex]::Match($world,'(?ms)^        private readonly List<byte\[\]> nestedHitReceive =.*?^        \}').Value
 if (!$dispatch.Contains('private void DispatchClientWorldPacket(')) { throw 'Missing client dispatch' }
 $start=$s.IndexOf('[System.ThreadStatic] private static byte[] hit32')

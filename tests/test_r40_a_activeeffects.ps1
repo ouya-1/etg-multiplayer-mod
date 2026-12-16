@@ -1,5 +1,13 @@
 #requires -Version 7
 $ErrorActionPreference='Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 function Slice($s,$a,$b){
     $i=$s.IndexOf($a)
     $j=$s.IndexOf($b,$i)
@@ -7,7 +15,7 @@ function Slice($s,$a,$b){
     $s.Substring($i,$j-$i)
 }
 $a = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain ActiveEffects
-$t=Get-Content -Raw "$PSScriptRoot/../src/EtgMultiplayerTeleporterPrototype.cs"
+$t=Get-Content -Raw (Resolve-EtgmSrc (Split-Path $PSScriptRoot) 'EtgMultiplayerTeleporterPrototype.cs')
 if (!$a.Contains('!pair.Value.confirmed || pair.Value.escapeWorldPending')){throw 'pending answer eviction'}
 $escape=Slice $a 'private IEnumerator HostEscapeWorldHalf(' "// The initiator's own body"
 $rope=Slice $a 'private IEnumerator HostRopeWorldHalf(' "// The initiator's own body"

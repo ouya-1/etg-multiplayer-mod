@@ -3,11 +3,17 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'tools/test_input_index.ps1')
+$sourceFiles = @(Get-EtgmSourceFile (Join-Path $root 'src'))
+function Resolve-EtgmSrc([string]$fileName) {
+    $hits = $sourceFiles.Where({ $_.Name -ceq $fileName })
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $index = New-TestInputIndex -VirtualSource @(
     @{ Path = 'Signatures.cs'; Text = 'namespace EtgMultiplayer { public struct PeerHandle {} public partial class EtgMultiplayerPlugin { private class HostCheckpoint {} private class ClientRecoveryHandshake {} private class ClientRecoveryJournal {} private class PlayerVitals {} } }' }
     foreach ($part in 'Identity','RecoveryCompletion','RecoveryCommit','HostContinuation') {
-        $path = Join-Path $root "src/EtgMultiplayer$part.cs"
+        $path = Resolve-EtgmSrc "EtgMultiplayer$part.cs"
         @{ Path = $path; Text = [IO.File]::ReadAllText($path) }
     }
 )
@@ -34,7 +40,7 @@ InOrder (Product 'BeginHostContinuation').Source @('ValidateHostCheckpointAssets
 $apply = (Product 'ApplyClientRecoveryCompletion').Source
 if ($apply -match 'ClearInputOverride|CurrentInputState\s*=|PreventAllDamage\s*=') { throw 'Staged recovery released native protection early.' }
 Write-Host 'PASS journal install/proof and continuation validation/persistence/apply ordering'
-$readiness = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerRecoveryReadiness.cs'))
+$readiness = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerRecoveryReadiness.cs'))
 $readiness = $readiness.Substring($readiness.IndexOf('namespace EtgMultiplayer',[StringComparison]::Ordinal))
 $fixture = @'
 using System;

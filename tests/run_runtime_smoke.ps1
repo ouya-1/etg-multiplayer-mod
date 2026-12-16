@@ -10,7 +10,7 @@
 #   * It compiles: the 31-source assembly builds with `csc -langversion:5` EXIT=0, so the rot is
 #     RUNTIME-only - it is invisible to the compiler and can only surface by deploying a plugin and
 #     launching the game.
-#   * The product's peer table is `Dictionary<PeerHandle, Peer>` (src/EtgMultiplayerMod.cs:398,
+#   * The product's peer table is `Dictionary<PeerHandle, Peer>` (src/Runtime/EtgMultiplayerMod.cs:398,
 #     R13.3 "connection identity is a transport-neutral handle").  Eleven sites in ten of the
 #     runtime-test files still key that table with `IPEndPoint`:
 #       BossAssemblyRuntimeTests.cs:50 (and the peers[1..3] uses that follow),

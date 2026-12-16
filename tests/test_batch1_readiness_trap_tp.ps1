@@ -1,4 +1,12 @@
 #requires -Version 7.0
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
@@ -6,7 +14,7 @@ $tmp = Join-Path $env:TEMP ('etgm-b1-unit-' + [guid]::NewGuid().ToString('N').Su
 New-Item -ItemType Directory -Path $tmp -Force | Out-Null
 try {
     . (Join-Path $root 'tools/test_input_index.ps1')
-    $sources = foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root 'src') -File -Filter '*.cs') {
+    $sources = foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Filter '*.cs') {
         $path = (Get-TestInputPlainItem $file.FullName).FullName
         @{ Path=$path; Text=[IO.File]::ReadAllText($path) }
     }
@@ -27,7 +35,7 @@ public class TeleporterController {}
         "F:$owner.ChallengeTrapPhase"
     )
     $extracted = (New-TestProjection -Index $index -MemberIds $ids).Code
-    $policySrc = Join-Path $root 'src/EtgMultiplayerReadinessPolicy.cs'
+    $policySrc = Resolve-EtgmSrc $root 'EtgMultiplayerReadinessPolicy.cs'
     $testCs = Join-Path $root 'tests/Batch1ReadinessTrapTpTests.cs'
     $harness = Join-Path $tmp 'Batch1Extracted.cs'
     $stub = @"

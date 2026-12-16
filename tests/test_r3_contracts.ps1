@@ -1,6 +1,14 @@
 ﻿param([string]$OutputDirectory = '', [string]$CandidateManifest = '')
 
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 if ($PSVersionTable.PSEdition -eq 'Core') { throw 'Use Windows PowerShell 5.1 for .NET Framework contract validation.' }
 $project = Split-Path -Parent $PSScriptRoot
 $game = Split-Path -Parent $project
@@ -54,10 +62,10 @@ if ($CandidateManifest) {
 }
 
 $sources = @(
-    (Join-Path $project 'src\EtgMultiplayerProtocol.cs'),
-    (Join-Path $project 'src\EtgMultiplayerReliableStream.cs'),
-    (Join-Path $project 'src\EtgMultiplayerRecoveryReadiness.cs'),
-    (Join-Path $project 'src\EtgMultiplayerIncome.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerProtocol.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerReliableStream.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerRecoveryReadiness.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerIncome.cs'),
     (Join-Path $PSScriptRoot 'R3LegacyIncomeReference.cs'),
     (Join-Path $PSScriptRoot 'R3ContractTests.cs'),
     (Join-Path $PSScriptRoot 'R3ContractMain.cs')

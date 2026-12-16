@@ -1,13 +1,20 @@
 #requires -Version 7.0
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
 $project = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $project 'build'
 $null = New-Item -ItemType Directory -Force -Path $out
 $exe = Join-Path $out ('DifficultyEliteTests-' + [guid]::NewGuid() + '.exe')
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $sources = @(
-    (Join-Path $project 'src\EtgMultiplayerDifficultyRules.cs')
-    (Join-Path $project 'src\EtgMultiplayerDifficultyElite.cs')
+    (Resolve-EtgmSrc 'EtgMultiplayerDifficultyRules.cs')
+    (Resolve-EtgmSrc 'EtgMultiplayerDifficultyElite.cs')
     (Join-Path $PSScriptRoot 'DifficultyEliteTests.cs')
 )
 try {
@@ -22,7 +29,7 @@ finally {
 
 # Check Unity wiring separately. Ignore comments and diagnostic strings.
 function Read-Source($file) {
-    $source = Get-Content -LiteralPath (Join-Path $project "src\$file") -Raw
+    $source = Get-Content -LiteralPath (Resolve-EtgmSrc $file) -Raw
     return $source -replace '//[^\r\n]*|(?s:/\*.*?\*/)|"(?:\\.|[^"\\])*"', ''
 }
 $status = Read-Source 'EtgMultiplayerEnemyStatus.cs'

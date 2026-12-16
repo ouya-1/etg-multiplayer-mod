@@ -3,9 +3,14 @@
 param([string]$OutputDirectory = '')
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
+function Resolve-EtgmSrc([string]$fileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $project 'src') -Recurse -File -Force -Filter $fileName)
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 $run = if ($OutputDirectory) { $OutputDirectory } else { Join-Path $project 'build/scarf-mesh-wire' }
 New-Item -ItemType Directory -Force -Path $run | Out-Null
-$protocol = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerProtocol.cs'))
+$protocol = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerProtocol.cs'))
 $budget = [regex]::Match($protocol, 'public const int DatagramBudget = (\d+);')
 $envelope = [regex]::Match($protocol, 'public const int EnvelopeSize = (\d+);')
 if (-not $budget.Success -or -not $envelope.Success) { throw 'PROTOCOL_CONSTANTS_NOT_FOUND' }
@@ -14,7 +19,7 @@ $maxInner = [int]$budget.Groups[1].Value - [int]$envelope.Groups[1].Value
     'public const int MaxInnerPayload = ' + $maxInner + '; } }') |
     Set-Content -LiteralPath (Join-Path $run 'MagicStub.cs') -Encoding utf8
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319/csc.exe'
-$sources = @((Join-Path $project 'src/EtgMultiplayerScarfMeshWire.cs'),
+$sources = @((Resolve-EtgmSrc 'EtgMultiplayerScarfMeshWire.cs'),
     (Join-Path $PSScriptRoot 'ScarfMeshWireTests.cs'), (Join-Path $run 'MagicStub.cs'))
 $exe = Join-Path $run 'ScarfMeshWireTests.exe'
 & $csc /nologo /noconfig /langversion:5 /target:exe ("/reference:" + (Join-Path (Split-Path -Parent $csc) 'System.dll')) ("/out:" + $exe) $sources

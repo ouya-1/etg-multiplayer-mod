@@ -1,15 +1,27 @@
 #requires -Version 7.0
 param([Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 $project = Split-Path -Parent $PSScriptRoot
 $Out = [IO.Path]::GetFullPath($Out)
 if (Test-Path -LiteralPath $Out) { throw 'Output already exists.' }
 $null = Get-Item -LiteralPath (Split-Path -Parent $Out)
 $null = New-Item -ItemType Directory -Path $Out
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$sources = @('src/EtgMultiplayerProtocol.cs', 'src/EtgMultiplayerReliableStream.cs', 'src/EtgMultiplayerProjectileWire.cs',
-    'src/EtgMultiplayerReinforcementVfxWire.cs', 'tests/ReinforcementVfxWireTests.cs') |
-    ForEach-Object { Join-Path $project $_ }
+$sources = @(
+    (Resolve-EtgmSrc $project 'EtgMultiplayerProtocol.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerReliableStream.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerProjectileWire.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerReinforcementVfxWire.cs'),
+    (Join-Path $project 'tests/ReinforcementVfxWireTests.cs')
+)
 $exe = Join-Path $Out 'reinforcement-wire.exe'
 $result = [ordered]@{ candidate=(& git -C $project rev-parse HEAD).Trim(); sources=$sources
     compilerExit=$null; testExit=$null; nativeExecuted=$false; cleanup='NOT_ATTEMPTED' }

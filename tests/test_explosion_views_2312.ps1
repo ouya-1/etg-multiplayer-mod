@@ -1,8 +1,17 @@
 #requires -Version 7
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$file = 'src/EtgMultiplayerEnemyExplosionVisuals.cs'
-$before = git -C $root show "727ea1bb:$file"
+$file = 'EtgMultiplayerEnemyExplosionVisuals.cs'
+$before = git -C $root show "727ea1bb:src/$file"
 if ($LASTEXITCODE) { throw 'Missing 727ea1bb explosion source' }
 $code = @'
 using System;
@@ -91,7 +100,7 @@ $fixture = @'
     }
 '@
 foreach ($variant in 'Before','After') {
-    $source = if ($variant -eq 'Before') { $before -join "`n" } else { [IO.File]::ReadAllText((Join-Path $root $file)) }
+    $source = if ($variant -eq 'Before') { $before -join "`n" } else { [IO.File]::ReadAllText((Resolve-EtgmSrc (Join-Path $root 'src') $file)) }
     $code += "`nclass $variant {`n" + $fixture + "`n"
     $fields = @('explosionViews')
     if ($variant -eq 'After') { $fields += 'explosionViewIdsScratch' }

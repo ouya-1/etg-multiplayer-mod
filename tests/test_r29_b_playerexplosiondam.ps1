@@ -2,6 +2,14 @@
 # Offline C# 5. Compile the actual damage hooks, coroutine scopes, hit queue,
 # corpse registry, authority/receipt branches and rollback. No game assemblies.
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 $repo = Split-Path -Parent $PSScriptRoot
 function Plain($path) {
     for ($item = Get-Item -Force -LiteralPath $path; $item; ) {
@@ -11,7 +19,7 @@ function Plain($path) {
 }
 Plain $PSCommandPath
 function Source($name) {
-    $path = Join-Path $repo "src/EtgMultiplayer$name.cs"
+    $path = Resolve-EtgmSrc $repo "EtgMultiplayer$name.cs"
     Plain $path
     [IO.File]::ReadAllText($path)
 }
@@ -37,7 +45,7 @@ $d = Source Devolver
 $f = Source FreezeHits
 $identity = Source Identity
 $protocol = Source Protocol
-$iterator = Join-Path $repo 'src/EtgMultiplayerScopedNativeIterator.cs'
+$iterator = Resolve-EtgmSrc $repo 'EtgMultiplayerScopedNativeIterator.cs'
 Plain $iterator
 if (($c + $a) -cmatch '\b(effectCauseSlot|effectCauseUntil|EffectCauseSeconds)\b') { throw 'Shared activation window remains' }
 if (!$c.Contains('harmony.Patch(AccessTools.Method(typeof(Exploder), "HandleExplosion"), postfix: wrap);')) {

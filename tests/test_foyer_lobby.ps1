@@ -1,14 +1,23 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
+$ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $null = New-Item -ItemType Directory -Force -Path (Join-Path $project 'build')
 $out = Join-Path $project 'build\FoyerLobbyRulesTests.exe'
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 & $csc -nologo -codepage:65001 -langversion:5 -target:exe "-out:$out" `
-    (Join-Path $project 'src\EtgMultiplayerLobbyRules.cs') `
-    (Join-Path $project 'src\EtgMultiplayerDifficultyRules.cs') `
-    (Join-Path $project 'src\EtgMultiplayerDifficultyWire.cs') `
-    (Join-Path $project 'src\EtgMultiplayerProtocol.cs') `
-    (Join-Path $project 'src\EtgMultiplayerReliableStream.cs') `
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerLobbyRules.cs') `
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerDifficultyRules.cs') `
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerDifficultyWire.cs') `
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerProtocol.cs') `
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerReliableStream.cs') `
     (Join-Path $PSScriptRoot 'FoyerLobbyRulesTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Foyer lobby test compilation failed.' }
 & $out
@@ -16,9 +25,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Foyer lobby rules failed.' }
 
 $entryOut = Join-Path $project 'build\TeamEntryWireTests.exe'
 & $csc -nologo -codepage:65001 -langversion:5 -target:exe "-out:$entryOut" `
-    (Join-Path $project 'src\EtgMultiplayerTeamEntryWire.cs') `
-    (Join-Path $project 'src\EtgMultiplayerProtocol.cs') `
-    (Join-Path $project 'src\EtgMultiplayerReliableStream.cs') `
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerTeamEntryWire.cs') `
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerProtocol.cs') `
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerReliableStream.cs') `
     (Join-Path $PSScriptRoot 'TeamEntryWireTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Team entry test compilation failed.' }
 & $entryOut
@@ -26,22 +35,22 @@ if ($LASTEXITCODE -ne 0) { throw 'Team entry wire checks failed.' }
 
 $navigationOut = Join-Path $project 'build\LobbyNavigationTests.exe'
 & $csc -nologo -codepage:65001 -langversion:5 -target:exe "-out:$navigationOut" `
-    (Join-Path $project 'src\EtgMultiplayerLobbyNavigation.cs') `
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerLobbyNavigation.cs') `
     (Join-Path $PSScriptRoot 'LobbyNavigationTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Lobby navigation test compilation failed.' }
 & $navigationOut
 if ($LASTEXITCODE -ne 0) { throw 'Lobby navigation checks failed.' }
 
-$mod = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerMod.cs') -Raw
-$session = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerSession.cs') -Raw
-$foyer = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerFoyerGate.cs') -Raw
-$lobby = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerFoyerLobby.cs') -Raw
-$browser = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerBrowserUi.cs') -Raw
-$menu = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerMenu.cs') -Raw
-$rules = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerLobbyRules.cs') -Raw
-$floors = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerFloors.cs') -Raw
-$identity = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerIdentity.cs') -Raw
-$steam = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerSteamDirectory.cs') -Raw
+$mod = Get-Content -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerMod.cs') -Raw
+$session = Get-Content -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerSession.cs') -Raw
+$foyer = Get-Content -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerFoyerGate.cs') -Raw
+$lobby = Get-Content -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerFoyerLobby.cs') -Raw
+$browser = Get-Content -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerBrowserUi.cs') -Raw
+$menu = Get-Content -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerMenu.cs') -Raw
+$rules = Get-Content -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerLobbyRules.cs') -Raw
+$floors = Get-Content -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerFloors.cs') -Raw
+$identity = Get-Content -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerIdentity.cs') -Raw
+$steam = Get-Content -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerSteamDirectory.cs') -Raw
 $build = Get-Content -LiteralPath (Join-Path $project 'build_and_run.ps1') -Raw
 foreach ($check in @(
     @($mod, 'internal void OnSessionStartPressed\(\)\s*\{\s*RequestLobbyStart\(\)'),

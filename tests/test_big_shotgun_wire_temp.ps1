@@ -5,6 +5,14 @@ param(
     [string]$SourceRoot = (Split-Path -Parent $PSScriptRoot),
     [string]$ParserDirectory = $PSHOME
 )
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $project = [IO.Path]::GetFullPath($SourceRoot).TrimEnd('\')
 $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
@@ -31,8 +39,8 @@ try {
     foreach ($name in @('Microsoft.CodeAnalysis.dll','Microsoft.CodeAnalysis.CSharp.dll')) {
         Add-Type -Path (Join-Path $ParserDirectory $name)
     }
-    $wire = [IO.File]::ReadAllText((Join-Path $project 'src\EtgMultiplayerBigShotgunWire.cs'))
-    $protocol = [IO.File]::ReadAllText((Join-Path $project 'src\EtgMultiplayerProtocol.cs'))
+    $wire = [IO.File]::ReadAllText((Resolve-EtgmSrc $project 'EtgMultiplayerBigShotgunWire.cs'))
+    $protocol = [IO.File]::ReadAllText((Resolve-EtgmSrc $project 'EtgMultiplayerProtocol.cs'))
     $revision = [regex]::Match($protocol, '(?m)^\s*public const byte Revision = (\d+);')
     if (-not $revision.Success) { throw 'Actual protocol revision missing.' }
     $magic = [regex]::Match($protocol, '(?m)^\s*public const uint Magic = ([^;]+);')

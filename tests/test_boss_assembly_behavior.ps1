@@ -1,9 +1,17 @@
 #requires -Version 7.0
 param([string]$GameDirectory = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)), [string]$OutputDirectory)
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 . (Join-Path $PSScriptRoot 'steam-evidence/OfflineFixture.ps1')
 $run = New-OfflineFixture $OutputDirectory 'etgm-boss-assembly-behavior-'
 try {
-    $product = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../src/EtgMultiplayerBossAssembly.cs'))
+    $product = [IO.File]::ReadAllText((Resolve-EtgmSrc (Split-Path -Parent $PSScriptRoot) 'EtgMultiplayerBossAssembly.cs'))
     $members = foreach ($name in 'BossAssemblyBehaviorPrefix', 'BossAssemblyHolding', 'HostSpecificIntroEndPostfix', 'HostHelicopterIntroEndPostfix') {
         $match = [regex]::Matches($product, "(?ms)^        (?:public static|private) (?:bool|void) $name\([^)]*\)\s*\{.*?^        \}")
         if ($match.Count -ne 1) { throw "Expected one product method: $name" }

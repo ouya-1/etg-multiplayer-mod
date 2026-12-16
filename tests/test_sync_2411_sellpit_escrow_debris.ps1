@@ -1,6 +1,11 @@
 # Offline PowerShell 7: exercise the real ACK, reset and destroy methods with an in-memory hierarchy.
 $ErrorActionPreference = 'Stop'
-$source = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../src/EtgMultiplayerPickups.cs') -Raw -Encoding utf8
+function Resolve-EtgmSrc([string]$fileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+$source = Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerPickups.cs') -Raw -Encoding utf8
 function Read-Method([string]$signature) {
     $m = [regex]::Match($source, '(?ms)^        private void ' + [regex]::Escape($signature) + '.*?^        \}')
     if (!$m.Success) { throw "Missing method: $signature" }

@@ -1,9 +1,21 @@
 # PowerShell 7, in-memory C# 5. Stub game queries and transport, not packet encoding.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
+function Resolve-EtgmSrc([string]$fileName, [string]$revision) {
+    if ($revision) {
+        $tree = git --no-optional-locks -c core.fsmonitor=false --no-pager -C $repo ls-tree -r --name-only $revision -- src
+        if ($LASTEXITCODE) { throw "Cannot list src at $revision" }
+        $hits = @($tree | Where-Object { [IO.Path]::GetFileName($_) -eq $fileName })
+    } else {
+        $hits = @(Get-ChildItem -LiteralPath (Join-Path $repo 'src') -Recurse -File -Force -Filter $fileName | ForEach-Object FullName)
+    }
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0]
+}
 function Source($file, $baseline) {
-    if (!$baseline) { return Get-Content -Raw -LiteralPath (Join-Path $repo $file) }
-    $lines = git -C $repo show "20991154:$file"
+    if (!$baseline) { return Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $file) }
+    $path = Resolve-EtgmSrc $file '20991154'
+    $lines = git -C $repo show "20991154:$path"
     if ($LASTEXITCODE) { throw "Missing baseline: $file" }
     $lines -join [Environment]::NewLine
 }
@@ -46,7 +58,7 @@ public static class PressureDoorWire {
 }
 internal static class ProjectileWire {
 '@
-$writer = Slice (Source 'src/EtgMultiplayerProjectileWire.cs' $false) 'internal static void WriteUInt16' 'internal static void WriteSingle'
+$writer = Slice (Source 'EtgMultiplayerProjectileWire.cs' $false) 'internal static void WriteUInt16' 'internal static void WriteSingle'
 $fixture = @'
     const uint Magic = 0x4D475445;
     const byte ProtocolRevision = 255;
@@ -150,8 +162,8 @@ $fixture = @'
 }
 '@
 function Probe($name, $baseline) {
-    $s = Source 'src/EtgMultiplayerRooms.cs' $baseline
-    $d = Source 'src/EtgMultiplayerPressureDoorState.cs' $baseline
+    $s = Source 'EtgMultiplayerRooms.cs' $baseline
+    $d = Source 'EtgMultiplayerPressureDoorState.cs' $baseline
     "public class $name {"
     Slice $s 'private const byte MsgRoomState' 'private static readonly MethodInfo NativeRoomEntered'
     Slice $s 'private uint roomStateSequence;' 'private float roomStateTimer;'

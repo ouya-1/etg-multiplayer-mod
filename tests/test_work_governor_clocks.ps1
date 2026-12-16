@@ -7,6 +7,12 @@ $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
 $srcRoot = if ([string]::IsNullOrWhiteSpace($SourceRoot)) { Join-Path $project 'src' } else { [IO.Path]::GetFullPath($SourceRoot) }
+function Resolve-EtgmSrc([string]$fileName, [string]$directory = $srcRoot) {
+    $hits = @(Get-ChildItem -LiteralPath $directory -Recurse -File -Force -Filter $fileName)
+    if (!$hits.Count) { $script:missingInputs += "$directory/$fileName" }
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under $directory, found $($hits.Count)" }
+    $hits[0].FullName
+}
 $outRoot = if ([string]::IsNullOrWhiteSpace($OutputRoot)) { Join-Path $project 'build' } else { [IO.Path]::GetFullPath($OutputRoot) }
 $out = Join-Path $outRoot ('work-governor-clocks-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $script:outcome = 'ERROR'
@@ -43,8 +49,8 @@ $projectileFiles = @(
     'EtgMultiplayerProjectileReplicaLifecycle.cs', 'EtgMultiplayerProjectileBirthRuntime.cs'
 )
 $physical = @($wired | Where-Object { $_ -ne 'EtgMultiplayerProjectiles.cs' }) + $projectileFiles
-$sources = @($physical | ForEach-Object { Join-Path $srcRoot $_ })
-$sources += Join-Path $srcRoot 'EtgMultiplayerWorkScheduler.cs'
+$sources = @($physical | ForEach-Object { Resolve-EtgmSrc $_ })
+$sources += Resolve-EtgmSrc 'EtgMultiplayerWorkScheduler.cs'
 $sources += Join-Path $PSScriptRoot 'WorkGovernorClockTests.cs'
 $sources += $PSCommandPath
 $sources += Join-Path $project 'tools\prune_local_outputs.ps1'
@@ -132,14 +138,14 @@ function Get-Callsites([string]$path) {
 }
 
 $calls = @()
-foreach ($file in $physical) { $calls += Get-Callsites (Join-Path $project ('src\' + $file)) }
+foreach ($file in $physical) { $calls += Get-Callsites (Resolve-EtgmSrc $file (Join-Path $project 'src')) }
 $float = @($calls | Where-Object kind -eq 'FLOAT')
 $unknown = @($calls | Where-Object kind -eq 'UNKNOWN')
 $sec = @($calls | Where-Object kind -eq 'SEC')
 $perFile = @()
 foreach ($file in $wired) {
     $files = if ($file -eq 'EtgMultiplayerProjectiles.cs') { $projectileFiles } else { $file }
-    $text = ($files | ForEach-Object { Get-Content -LiteralPath (Join-Path $srcRoot $_) -Raw }) -join [Environment]::NewLine
+    $text = ($files | ForEach-Object { Get-Content -LiteralPath (Resolve-EtgmSrc $_) -Raw }) -join [Environment]::NewLine
     $msCount = ([regex]::Matches($text, [regex]::Escape($msCanon))).Count
     $secCount = ([regex]::Matches($text, [regex]::Escape($secCanon))).Count
     $rtss = ([regex]::Matches($text, 'realtimeSinceStartup')).Count
@@ -161,7 +167,7 @@ if ($sec.Count -ne 0) { $contractErrors += "seconds clock in a millisecond budge
 
 # 负控：三类变异快照必须被判为不合格（不写产品源码）。
 $mutants = @()
-$victim = Join-Path $project 'src\EtgMultiplayerMod.cs'
+$victim = Resolve-EtgmSrc 'EtgMultiplayerMod.cs' (Join-Path $project 'src')
 $victimText = Get-Content -LiteralPath $victim -Raw
 $cases = @(
     @{ name='float-refill'; pat=$msCanon; rep='(Time.realtimeSinceStartup * 1000.0)'; want='FLOAT' },

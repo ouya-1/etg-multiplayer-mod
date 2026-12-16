@@ -1,11 +1,25 @@
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $project ('build\dragun-intro-wire-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $out | Out-Null
-$paths = @('src\EtgMultiplayerDragunIntroWire.cs','src\EtgMultiplayerBossChildrenWire.cs',
-    'src\EtgMultiplayerProtocol.cs','src\EtgMultiplayerReliableStream.cs','tests\DragunIntroWireTests.cs')
+$paths = @(
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerDragunIntroWire.cs')
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerBossChildrenWire.cs')
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerProtocol.cs')
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerReliableStream.cs')
+    (Join-Path $project 'tests\DragunIntroWireTests.cs')
+)
 $inputs = foreach ($path in $paths) {
-    $source = Join-Path $project $path
+    $source = $path
     $copy = Join-Path $out (Split-Path -Leaf $source)
     Copy-Item -LiteralPath $source -Destination $copy
     [pscustomobject]@{ source=$source; snapshot=$copy; sha256=(Get-FileHash -LiteralPath $copy).Hash }

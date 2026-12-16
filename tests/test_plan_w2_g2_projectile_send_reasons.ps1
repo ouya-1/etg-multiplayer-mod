@@ -1,8 +1,15 @@
 #requires -Version 7
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
 $e = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Projectiles
-$rules = Get-Content -Raw "$PSScriptRoot/../src/EtgMultiplayerProjectileCorrectionRules.cs"
-$p = Get-Content -Raw "$PSScriptRoot/../src/EtgMultiplayerPlayerShots.cs"
+$rules = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerProjectileCorrectionRules.cs')
+$p = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerPlayerShots.cs')
 function Section($src,$start,$end) {
     $i=$src.IndexOf($start)
     $src.Substring($i,$src.IndexOf($end,$i)-$i)

@@ -1,10 +1,19 @@
 # #327 offline gate: FloorWindowState D1/D2 pure functions + negative controls.
-# No game, no Unity. Extracts the marked block from src/EtgMultiplayerFloors.cs.
+# No game, no Unity. Extracts the marked block from EtgMultiplayerFloors.cs.
 param([string]$SourceFile = '')
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
-$source = if ($SourceFile) { (Resolve-Path -LiteralPath $SourceFile).Path } else { Join-Path $project 'src\EtgMultiplayerFloors.cs' }
+$source = if ($SourceFile) { (Resolve-Path -LiteralPath $SourceFile).Path } else { Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerFloors.cs' }
 Write-Host "SOURCE=$source"
 $fixture = Join-Path $PSScriptRoot 'FloorWindowStateTests.cs'
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -54,7 +63,7 @@ Write-Host '=== baseline'
 Invoke-Case 'baseline' $block $true
 
 # #327 观测门：catch 不得复用 no-player（有玩家但读取异常必须可区分）。
-$modPath = Join-Path $project 'src\EtgMultiplayerMod.cs'
+$modPath = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerMod.cs'
 $modText = [IO.File]::ReadAllText($modPath)
 if ($modText -match 'catch \(Exception\)\s*\{\s*poseGate = "no-player"') {
     throw 'poseGate catch reuses no-player'

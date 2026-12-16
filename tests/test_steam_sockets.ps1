@@ -15,6 +15,11 @@ $ErrorActionPreference = 'Stop'
 # 已知差异只有一处：`Out-File -Encoding UTF8` 在 5.1 写 BOM、在 7 不写 BOM（本脚本自己的
 # compile.log/run.log 消费方都能读两种，不构成证据差异）。
 $project = Split-Path -Parent $PSScriptRoot
+function Resolve-EtgmSrc([string]$fileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $project 'src') -Recurse -File -Force -Filter $fileName)
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 $root = [IO.Path]::GetFullPath((Join-Path $project 'build\next-round'))
 if (-not $OutputDirectory) {
     $OutputDirectory = Join-Path $root ('steam-sockets-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -59,7 +64,7 @@ try {
         # 本脚本不去重，重复会把同一文件编两次。
         $sources += @((Join-Path $fixture 'AdapterTests.cs'), (Join-Path $fixture 'FakeBridgeExports.cs'),
             (Join-Path $fixture 'ReviewFixTests.cs'), (Join-Path $fixture 'ConnectFlowTests.cs'),
-            (Join-Path $project 'src\EtgMultiplayerSteamConnectFlow.cs')) + $CandidateSources
+            (Resolve-EtgmSrc 'EtgMultiplayerSteamConnectFlow.cs')) + $CandidateSources
     }
     $compiled = foreach ($source in $sources) {
         $original = (Resolve-Path -LiteralPath $source).Path

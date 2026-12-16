@@ -1,7 +1,18 @@
 $ErrorActionPreference = 'Stop'
+function Resolve-EtgmSrc([string]$fileName, [string]$revision) {
+    if ($revision) {
+        $tree = git --no-optional-locks -c core.fsmonitor=false --no-pager -C (Split-Path -Parent $PSScriptRoot) ls-tree -r --name-only $revision -- src
+        if ($LASTEXITCODE) { throw "Cannot list src at $revision" }
+        $hits = @($tree | Where-Object { [IO.Path]::GetFileName($_) -eq $fileName })
+    } else {
+        $hits = @(Get-ChildItem -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'src') -Recurse -File -Force -Filter $fileName | ForEach-Object FullName)
+    }
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0]
+}
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
-$f='src/EtgMultiplayerPlayerItemPoofWire.cs','src/EtgMultiplayerDemonFaceWaterWire.cs','src/EtgMultiplayerProjectileDescriptorWire.cs','src/NpcTradeWire.cs'
+$f='EtgMultiplayerPlayerItemPoofWire.cs','EtgMultiplayerDemonFaceWaterWire.cs','EtgMultiplayerProjectileDescriptorWire.cs','NpcTradeWire.cs'
 # Compile only encoder portions. Protocol and codec dependencies are fixture constants.
 $code = @'
 using System;
@@ -20,10 +31,11 @@ static class NpcTradeCodec {
 '@
     foreach ($p in $f) {
         if ($ns -eq 'Before') {
-            $s = (git show "232b292c:$p") -join "`n"
+            $path = Resolve-EtgmSrc $p '232b292c'
+            $s = (git show "232b292c:$path") -join "`n"
             if ($LASTEXITCODE) { throw $p }
         } else {
-            $s = Get-Content -Raw $p
+            $s = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $p)
             if ($s.Contains('BitConverter.GetBytes(')) { throw $p }
         }
         $s = $s.Replace("`r",'') -replace '(?s)^.*?namespace EtgMultiplayer\s*\{',''

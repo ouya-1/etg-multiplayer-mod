@@ -3,6 +3,11 @@
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSEdition -eq 'Core') { throw 'Use Windows PowerShell 5.1 for .NET Framework contract validation.' }
 $project = Split-Path -Parent $PSScriptRoot
+function Resolve-EtgmSrc([string]$fileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $project 'src') -Recurse -File -Force -Filter $fileName)
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 if (-not $OutputDirectory) {
     $OutputDirectory = Join-Path $project ('build\next-round\ui-contracts-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 }
@@ -15,7 +20,7 @@ $null = New-Item -ItemType Directory -Path $out
 # The UI text helpers live in the Unity-free SteamLobby.cs: the offline suite must compile
 # the *same source* the product ships. Strip comments before the boundary scan (this file
 # names the forbidden patterns itself).
-$stateMachine = Join-Path $project 'src\EtgMultiplayerSteamLobby.cs'
+$stateMachine = Resolve-EtgmSrc 'EtgMultiplayerSteamLobby.cs'
 $stateBody = [IO.File]::ReadAllText($stateMachine, (New-Object Text.UTF8Encoding($false)))
 $stateBody = [Text.RegularExpressions.Regex]::Replace($stateBody, '/\*.*?\*/', ' ', 'Singleline')
 $stateBody = [Text.RegularExpressions.Regex]::Replace($stateBody, '//[^\n]*', '')
@@ -28,25 +33,25 @@ foreach ($pattern in @('Steam' + 'works', 'Unity' + 'Engine', 'using ' + 'System
 $boundary | Export-Csv -LiteralPath (Join-Path $out 'boundary.csv') -NoTypeInformation -Encoding UTF8
 
 $sources = @(
-    (Join-Path $project 'src\EtgMultiplayerTransport.cs'),
+    (Resolve-EtgmSrc 'EtgMultiplayerTransport.cs'),
     $stateMachine,
     (Join-Path $PSScriptRoot 'UiContractTests.cs'),
     (Join-Path $PSScriptRoot 'UiContractMain.cs')
 )
 # Product sources the source-level guards read; keep a hashed copy in the run directory.
 $guardedSources = @(
-    (Join-Path $project 'src\EtgMultiplayerUiSkin.cs'),
-    (Join-Path $project 'src\EtgMultiplayerLobbyPanel.cs'),
-    (Join-Path $project 'src\EtgMultiplayerMenu.cs'),
-    (Join-Path $project 'src\EtgMultiplayerSteamBridge.cs'),
-    (Join-Path $project 'src\EtgMultiplayerNames.cs'),
-    (Join-Path $project 'src\EtgMultiplayerReconnect.cs'),
-    (Join-Path $project 'src\EtgMultiplayerHostContinuation.cs'),
-    (Join-Path $project 'src\EtgMultiplayerFoyerGate.cs'),
-    (Join-Path $project 'src\EtgMultiplayerExits.cs'),
-    (Join-Path $project 'src\EtgMultiplayerLifecycle.cs'),
-    (Join-Path $project 'src\EtgMultiplayerClipboard.cs'),
-    (Join-Path $project 'src\EtgMultiplayerMod.cs')
+    (Resolve-EtgmSrc 'EtgMultiplayerUiSkin.cs'),
+    (Resolve-EtgmSrc 'EtgMultiplayerLobbyPanel.cs'),
+    (Resolve-EtgmSrc 'EtgMultiplayerMenu.cs'),
+    (Resolve-EtgmSrc 'EtgMultiplayerSteamBridge.cs'),
+    (Resolve-EtgmSrc 'EtgMultiplayerNames.cs'),
+    (Resolve-EtgmSrc 'EtgMultiplayerReconnect.cs'),
+    (Resolve-EtgmSrc 'EtgMultiplayerHostContinuation.cs'),
+    (Resolve-EtgmSrc 'EtgMultiplayerFoyerGate.cs'),
+    (Resolve-EtgmSrc 'EtgMultiplayerExits.cs'),
+    (Resolve-EtgmSrc 'EtgMultiplayerLifecycle.cs'),
+    (Resolve-EtgmSrc 'EtgMultiplayerClipboard.cs'),
+    (Resolve-EtgmSrc 'EtgMultiplayerMod.cs')
 )
 $inputs = @($sources) + $guardedSources + @($PSCommandPath)
 $inputs | ForEach-Object { Get-FileHash -LiteralPath $_ -Algorithm SHA256 } |
@@ -79,13 +84,13 @@ function Get-CodeOnly([string]$path) {
     return [Text.RegularExpressions.Regex]::Replace($body, '//[^\n]*', '')
 }
 $noticeFiles = @{
-    steamBridge = (Join-Path $project 'src\EtgMultiplayerSteamBridge.cs')
-    names = (Join-Path $project 'src\EtgMultiplayerNames.cs')
-    reconnect = (Join-Path $project 'src\EtgMultiplayerReconnect.cs')
-    hostContinuation = (Join-Path $project 'src\EtgMultiplayerHostContinuation.cs')
-    foyerGate = (Join-Path $project 'src\EtgMultiplayerFoyerGate.cs')
-    exits = (Join-Path $project 'src\EtgMultiplayerExits.cs')
-    lifecycle = (Join-Path $project 'src\EtgMultiplayerLifecycle.cs')
+    steamBridge = (Resolve-EtgmSrc 'EtgMultiplayerSteamBridge.cs')
+    names = (Resolve-EtgmSrc 'EtgMultiplayerNames.cs')
+    reconnect = (Resolve-EtgmSrc 'EtgMultiplayerReconnect.cs')
+    hostContinuation = (Resolve-EtgmSrc 'EtgMultiplayerHostContinuation.cs')
+    foyerGate = (Resolve-EtgmSrc 'EtgMultiplayerFoyerGate.cs')
+    exits = (Resolve-EtgmSrc 'EtgMultiplayerExits.cs')
+    lifecycle = (Resolve-EtgmSrc 'EtgMultiplayerLifecycle.cs')
 }
 $notices = @{}
 foreach ($name in $noticeFiles.Keys) { $notices[$name] = Get-CodeOnly $noticeFiles[$name] }
@@ -111,13 +116,13 @@ if (@(Get-PresentationReasons $mutated).Count -eq 0) { $noticeControl++ }
 
 # ---- wiring guards: four-slot panel, banner dodge, clipboard, paste ---------
 $uiFiles = @{
-    panel = (Join-Path $project 'src\EtgMultiplayerLobbyPanel.cs')
-    skin = (Join-Path $project 'src\EtgMultiplayerUiSkin.cs')
-    menu = (Join-Path $project 'src\EtgMultiplayerMenu.cs')
-    bridge = (Join-Path $project 'src\EtgMultiplayerSteamBridge.cs')
-    names = (Join-Path $project 'src\EtgMultiplayerNames.cs')
-    mod = (Join-Path $project 'src\EtgMultiplayerMod.cs')
-    reconnect = (Join-Path $project 'src\EtgMultiplayerReconnect.cs')
+    panel = (Resolve-EtgmSrc 'EtgMultiplayerLobbyPanel.cs')
+    skin = (Resolve-EtgmSrc 'EtgMultiplayerUiSkin.cs')
+    menu = (Resolve-EtgmSrc 'EtgMultiplayerMenu.cs')
+    bridge = (Resolve-EtgmSrc 'EtgMultiplayerSteamBridge.cs')
+    names = (Resolve-EtgmSrc 'EtgMultiplayerNames.cs')
+    mod = (Resolve-EtgmSrc 'EtgMultiplayerMod.cs')
+    reconnect = (Resolve-EtgmSrc 'EtgMultiplayerReconnect.cs')
 }
 $ui = @{}
 foreach ($name in $uiFiles.Keys) { $ui[$name] = Get-CodeOnly $uiFiles[$name] }

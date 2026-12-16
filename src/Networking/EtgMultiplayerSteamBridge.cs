@@ -561,8 +561,7 @@ namespace EtgMultiplayer
             // R05（细则 §6.1）：完成绑定必须核验"连到的就是这个 host"，所以发起时先记下预期值。
             steamSocketsAttemptHost = host;
             steamSocketsAttemptsStarted++;
-            link = LinkState.Connecting;
-            linkError = "";
+            connectionState.SetLinkWithError(LinkState.Connecting, "");
             LogBoth("Steam sockets connect started: host=" + host.ToString(CultureInfo.InvariantCulture)
                 + " virtualPort=" + SteamSocketsVirtualPort + " operation=" + steamSocketsOperation
                 + " attempt=" + attempt + " peer=" + pending
@@ -665,8 +664,8 @@ namespace EtgMultiplayer
                             activeTransportKind = TransportKind.Udp;
                             hybridHostTransport = null;
                         }
-                        linkError = MenuText("Steam network connection failed; returned to main menu.",
-                            "Steam 网络连接失败，已返回主菜单。");
+                        connectionState.SetLinkError(MenuText("Steam network connection failed; returned to main menu.",
+                            "Steam 网络连接失败，已返回主菜单。"));
                         SetSteamNotice(linkError, 8f);
                         if (!leavingSession && wasInRunFallback && GameManager.HasInstance && GameManager.Instance != null
                             && !GameManager.Instance.IsFoyer)
@@ -934,9 +933,8 @@ namespace EtgMultiplayer
             // R05（细则 §6.1）：首次成功绑定记下"这一局认的 host/peer"，之后重连必须核验同一个 host。
             steamSocketsBoundHost = ev.RemoteSteamId;
             steamSocketsBoundPeer = target;
-            link = LinkState.Connecting;
-            linkError = "";
-            sinceLastRx = 999f;
+            connectionState.SetLinkWithError(LinkState.Connecting, "");
+            connectionState.SetSinceLastRx(999f);
             helloTimer = 0f;
             // 加入进度从此由既有的连接链路报告（`mySlot>0 && link==Connected` 才进前厅）。
             steamJoining = false;
@@ -957,9 +955,8 @@ namespace EtgMultiplayer
             steamSocketsBoundPeer = default(PeerHandle);
             if (IsClient)
             {
-                sinceLastRx = PeerTimeout;
-                link = LinkState.Connecting;
-                linkError = "";
+                connectionState.SetSinceLastRx(PeerTimeout);
+                connectionState.SetLinkWithError(LinkState.Connecting, "");
             }
             LogBoth("Steam sockets bound peer lost: peer=" + ev.Peer + " reason=" + ev.EndReason
                 + "; the stable host and the recovery journal are kept for the reconnect backoff.");
@@ -1530,9 +1527,8 @@ namespace EtgMultiplayer
             ClearEnemies();
             sessionAuthority.PrepareJoin();
             SetManualPeer(target);
-            link = LinkState.Connecting;
-            linkError = "";
-            sinceLastRx = 999f;
+            connectionState.SetLinkWithError(LinkState.Connecting, "");
+            connectionState.SetSinceLastRx(999f);
             helloTimer = 0f;
             // 加入进度从此由既有的连接链路报告（`mySlot>0 && link==Connected` 才进前厅），
             // 所以 Steam 那条"只看状态行"的进度分支到此结束。
@@ -1563,8 +1559,7 @@ namespace EtgMultiplayer
             ClearEnemies();
             ClearManualPeer();
             sessionAuthority.OpenHostLobby();
-            link = LinkState.Listening;
-            linkError = "";
+            connectionState.SetLinkWithError(LinkState.Listening, "");
             EnsureWireSession();
             if (SelectedSteamBackendKind() != SteamBackendKind.Sockets && steamTransport != null)
             {
@@ -1659,7 +1654,7 @@ namespace EtgMultiplayer
                     ResetLocalSessionState();
                     LeaveSteamLobby("removed-from-lobby");
                     steamError = MenuText("Removed from the Steam room.", "已被移出 Steam 房间。");
-                    linkError = MenuText("Removed from the Steam room.", "已被移出 Steam 房间。");
+                    connectionState.SetLinkError(MenuText("Removed from the Steam room.", "已被移出 Steam 房间。"));
                     if (wasInRun && GameManager.HasInstance && GameManager.Instance != null
                         && !GameManager.Instance.IsFoyer)
                     {
@@ -1780,7 +1775,7 @@ namespace EtgMultiplayer
         private void LeaveLegacyPublicRoom()
         {
             LeaveNetworkSession("legacy-room-became-public", false);
-            linkError = MenuText("Left the public room. Legacy P2P supports friends-only rooms.", "房间已改为公开，已离开。Legacy P2P 仅支持好友房。");
+            connectionState.SetLinkError(MenuText("Left the public room. Legacy P2P supports friends-only rooms.", "房间已改为公开，已离开。Legacy P2P 仅支持好友房。"));
             SetSteamNotice(linkError, 8f);
         }
 
@@ -2052,11 +2047,11 @@ namespace EtgMultiplayer
                     try { SaveManager.DeleteCurrentSlotMidGameSave(); }
                     catch (Exception saveError) { LogBoth("Failed to delete multiplayer mid-game save: " + saveError.Message); }
                 }
-                linkError = socketsFatal
+                connectionState.SetLinkError(socketsFatal
                     ? MenuText("Steam network connection failed; returned to main menu.",
                         "Steam 网络连接失败，已返回主菜单。")
                     : MenuText("Steam reconnect failed; returned to main menu.",
-                        "Steam 重连失败，已返回主菜单。");
+                        "Steam 重连失败，已返回主菜单。"));
             }
             // 一局结束（或从未开局）时把通道选择还给默认的 UDP：否则下一次 IP 联机会
             // 仍然指着已经关闭的 Steam 通道，表现为"端口明明在却连不上"。

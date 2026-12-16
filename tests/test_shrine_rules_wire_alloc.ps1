@@ -1,9 +1,21 @@
 $ErrorActionPreference = 'Stop'
-$path = 'src/EtgMultiplayerShrineRules.cs'
 $root = Split-Path $PSScriptRoot
+function Resolve-EtgmSrc([string]$fileName, [string]$revision) {
+    if ($revision) {
+        $tree = git --no-optional-locks -c core.fsmonitor=false --no-pager -C $root ls-tree -r --name-only $revision -- src
+        if ($LASTEXITCODE) { throw "Cannot list src at $revision" }
+        $hits = @($tree | Where-Object { [IO.Path]::GetFileName($_) -eq $fileName })
+    } else {
+        $hits = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter $fileName | ForEach-Object FullName)
+    }
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0]
+}
+$fileName = 'EtgMultiplayerShrineRules.cs'
+$path = Resolve-EtgmSrc $fileName '1639cf57'
 $old = (git -C $root show "1639cf57:$path") -join [Environment]::NewLine
 if ($LASTEXITCODE) { throw 'Missing baseline' }
-$new = Get-Content (Join-Path $root $path) -Raw
+$new = Get-Content -LiteralPath (Resolve-EtgmSrc $fileName) -Raw
 if ($new.Contains('BitConverter.GetBytes(')) { throw 'Temporary array remains' }
 
 # Stand-ins only for external dependencies, shared by both isolated versions.

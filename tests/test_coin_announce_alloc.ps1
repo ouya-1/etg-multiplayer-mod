@@ -1,13 +1,22 @@
 #requires -Version 7
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$path = 'src/EtgMultiplayerCurrency.cs'
-$old = git -C $root show "2b829084:$path"
+$path = 'EtgMultiplayerCurrency.cs'
+$old = git -C $root show "2b829084:src/$path"
 if ($LASTEXITCODE) { throw 'Missing 2b829084 baseline' }
 $old = $old -join "`n"
-$new = Get-Content -Raw (Join-Path $root $path)
-$runtime = Get-Content -Raw (Join-Path $root 'src/EtgMultiplayerCurrencyAnnounceRuntime.cs')
-$rules = Get-Content -Raw (Join-Path $root 'src/EtgMultiplayerCoinAnnounceRingRules.cs')
+$new = Get-Content -Raw (Resolve-EtgmSrc (Join-Path $root 'src') $path)
+$runtime = Get-Content -Raw (Resolve-EtgmSrc (Join-Path $root 'src') 'EtgMultiplayerCurrencyAnnounceRuntime.cs')
+$rules = Get-Content -Raw (Resolve-EtgmSrc (Join-Path $root 'src') 'EtgMultiplayerCoinAnnounceRingRules.cs')
 function Slice([string]$text, $start, $end) {
     $a = $text.IndexOf($start, [StringComparison]::Ordinal)
     if ($a -lt 0) { throw "Missing $start" }
@@ -18,8 +27,8 @@ function Slice([string]$text, $start, $end) {
 function Builder($text) {
     Slice $text 'private byte[] BuildCoinAnnounce(' '// ---- snapshot'
 }
-$combat = Get-Content -Raw (Join-Path $root 'src/EtgMultiplayerCombat.cs')
-$stamp = Get-Content -Raw (Join-Path $root 'src/EtgMultiplayerCoinNamespace.cs')
+$combat = Get-Content -Raw (Resolve-EtgmSrc (Join-Path $root 'src') 'EtgMultiplayerCombat.cs')
+$stamp = Get-Content -Raw (Resolve-EtgmSrc (Join-Path $root 'src') 'EtgMultiplayerCoinNamespace.cs')
 $stampMethod = (Slice $stamp '[System.Runtime.InteropServices.StructLayout' 'private ulong coinNamespace =') +
     (Slice $stamp 'private byte[] StampCoinPacket(' 'private static bool UnpackCoinPacket(')
 $before = (Builder $old).Replace('BuildCoinAnnounce(', 'Before(')

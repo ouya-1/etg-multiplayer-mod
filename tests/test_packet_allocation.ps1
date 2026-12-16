@@ -3,10 +3,18 @@ param(
     [switch]$ExpectAllocationFailure,
     [switch]$SupplementOnly
 )
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = $root
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $source = (Resolve-Path -LiteralPath $SourceDirectory).Path
-if (Test-Path -LiteralPath (Join-Path $source 'src/EtgMultiplayerMod.cs')) { $source = Join-Path $source 'src' }
+if (Test-Path -LiteralPath (Join-Path $source 'src') -PathType Container) { $source = Join-Path $source 'src' }
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $output = Join-Path $tempRoot ('etgm-packet-allocation-' + [Guid]::NewGuid().ToString('N'))
 function Assert-NoReparse([string]$Path) {
@@ -35,7 +43,7 @@ try {
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
     function Read-Members([string]$File, [string]$Class, [string[]]$Names) {
-        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $source $File)))
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Resolve-EtgmSrc $source $File)))
         $classes = @($tree.GetRoot().DescendantNodes() | Where-Object {
             $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $Class
         })
@@ -60,7 +68,7 @@ try {
         Read-Members 'EtgMultiplayerSession.cs' 'EtgMultiplayerPlugin' @('SessionWireBits', 'PayloadHash')
     )
     $modRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
-        [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerMod.cs'))).GetRoot()
+        [IO.File]::ReadAllText((Resolve-EtgmSrc $source 'EtgMultiplayerMod.cs'))).GetRoot()
     $send = @($modRoot.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'TickSend'
     })
@@ -95,7 +103,7 @@ try {
     [IO.File]::WriteAllText($generated, $text, [Text.UTF8Encoding]::new($false))
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $arguments = @('-nologo', '-noconfig', '-langversion:5', '-optimize+', '-codepage:65001', "-out:$executable",
-        $generated, (Join-Path $source 'EtgMultiplayerProjectileWire.cs'), (Join-Path $PSScriptRoot 'PacketAllocationTests.cs'))
+        $generated, (Resolve-EtgmSrc $source 'EtgMultiplayerProjectileWire.cs'), (Join-Path $PSScriptRoot 'PacketAllocationTests.cs'))
     if ($reusesPose) { $arguments = @('-define:REUSED_POSE') + $arguments }
     $compile = @(& $compiler @arguments 2>&1 | ForEach-Object { "$_" })
     $result.compileExit = $LASTEXITCODE

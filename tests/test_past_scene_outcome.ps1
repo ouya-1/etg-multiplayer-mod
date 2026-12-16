@@ -5,6 +5,23 @@ param(
     [switch]$ExpectRegression,
     [ValidateSet('none', 'warp-loading-reset', 'settled-world-controls', 'view-timeout')][string]$NegativeControl = 'none'
 )
+function Resolve-EtgmSrc([string]$root, [string]$fileName, [switch]$Optional) {
+    $dir = $root
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($Optional -and !$files.Count) { return }
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+function Resolve-EtgmRevisionPath([string]$repo, [string]$rev, [string]$fileName, [switch]$Optional) {
+    $files = @(& git -C $repo ls-tree -r --name-only --end-of-options $rev -- src |
+        Where-Object { [IO.Path]::GetFileName($_) -ceq $fileName })
+    if ($LASTEXITCODE -ne 0) { throw "Cannot list revision: $rev" }
+    if ($Optional -and !$files.Count) { return }
+    if ($files.Count -ne 1) { throw "Expected one $fileName at $rev, found $($files.Count)" }
+    return $files[0]
+}
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -30,18 +47,19 @@ $sourceIsSnapshot = [bool](& git -C $sourceProject rev-parse --show-prefix)
 try {
     $sources = @{}
     $sourceNames = @('EtgMultiplayerPastScene.cs', 'EtgMultiplayerLifecycle.cs', 'EtgMultiplayerPastSceneWire.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs')
-    $hasTerminalCoordination = Test-Path -LiteralPath (Join-Path $source 'EtgMultiplayerTerminalCoordination.cs')
     if ($BaselineRevision) {
-        & git -C $sourceProject cat-file -e ($BaselineRevision + ':src/EtgMultiplayerTerminalCoordination.cs') 2>$null
-        $hasTerminalCoordination = $LASTEXITCODE -eq 0
+        $hasTerminalCoordination = [bool](Resolve-EtgmRevisionPath $sourceProject $BaselineRevision 'EtgMultiplayerTerminalCoordination.cs' -Optional)
+    } else {
+        $hasTerminalCoordination = [bool](Resolve-EtgmSrc $source 'EtgMultiplayerTerminalCoordination.cs' -Optional)
     }
     if ($hasTerminalCoordination) { $sourceNames += 'EtgMultiplayerTerminalCoordination.cs' }
     foreach ($name in $sourceNames) {
         $sources[$name] = if ($BaselineRevision) {
-            $text = & git -C $sourceProject show ($BaselineRevision + ':src/' + $name)
+            $baselinePath = Resolve-EtgmRevisionPath $sourceProject $BaselineRevision $name
+            $text = & git -C $sourceProject show ($BaselineRevision + ':' + $baselinePath)
             if ($LASTEXITCODE -ne 0) { throw "Cannot read baseline $name" }
             $text -join "`n"
-        } else { [IO.File]::ReadAllText((Join-Path $source $name)) }
+        } else { [IO.File]::ReadAllText((Resolve-EtgmSrc $source $name)) }
     }
     if ($NegativeControl -eq 'warp-loading-reset') {
         $needle = 'finally { pastSceneApplyingControl = previousControl; }'

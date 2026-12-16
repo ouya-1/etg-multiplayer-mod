@@ -1,6 +1,11 @@
 # WD-G3: exercise the production clip decision with no Unity or game assemblies.
 $ErrorActionPreference = 'Stop'
-$source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\EtgMultiplayerModPresentationUi.cs'))
+function Resolve-EtgmSrc([string]$fileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+$source = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerModPresentationUi.cs'))
 
 function Extract([string]$name, [string]$pattern, [string]$code = $source) {
     $parts = [regex]::Matches($code, '(?ms)' + $pattern)
@@ -8,7 +13,7 @@ function Extract([string]$name, [string]$pattern, [string]$code = $source) {
     $parts[0].Groups['body'].Value
 }
 
-$heartbeat = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\EtgMultiplayerModNetworkHeartbeat.cs'))
+$heartbeat = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerModNetworkHeartbeat.cs'))
 $peer = Extract 'Peer class' '^([ \t]*)private sealed class Peer\s*\{(?<body>.*?)^\1\}' $heartbeat
 $fields = Extract 'peer frame fields' '(?<body>public byte presClip, presFrame;\s*public float ghostFrameNudgeAt\s*=\s*[-.0-9]+f;)' $peer
 $timing = Extract 'cooldown and counters' '(?<body>private const float GhostFrameNudgeSeconds\s*=\s*[.0-9]+f;\s*private long ghostFrameNudges, ghostFrameWouldRestart;)'

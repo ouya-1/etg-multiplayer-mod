@@ -1,11 +1,20 @@
 #requires -Version 7.0
 # #371：0xD4 形态状态包的离线布局/白名单测试。WireProtocol 的两个常量从真源读出再生成桩。
 param([string]$OutputDirectory = '')
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $run = if ($OutputDirectory) { $OutputDirectory } else { Join-Path $project 'build/enemy-form-wire' }
 New-Item -ItemType Directory -Force -Path $run | Out-Null
-$protocol = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerProtocol.cs'))
+$protocol = [IO.File]::ReadAllText((Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerProtocol.cs'))
 $budget = [regex]::Match($protocol, 'public const int DatagramBudget = (\d+);')
 $envelope = [regex]::Match($protocol, 'public const int EnvelopeSize = (\d+);')
 if (-not $budget.Success -or -not $envelope.Success) { throw 'PROTOCOL_CONSTANTS_NOT_FOUND' }
@@ -14,8 +23,8 @@ $maxInner = [int]$budget.Groups[1].Value - [int]$envelope.Groups[1].Value
     'public const int MaxInnerPayload = ' + $maxInner + '; } }') |
     Set-Content -LiteralPath (Join-Path $run 'MagicStub.cs') -Encoding utf8
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319/csc.exe'
-$sources = @((Join-Path $project 'src/EtgMultiplayerEnemyFormWire.cs'),
-    (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs'),
+$sources = @((Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerEnemyFormWire.cs'),
+    (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerProjectileWire.cs'),
     (Join-Path $PSScriptRoot 'EnemyFormWireTests.cs'), (Join-Path $run 'MagicStub.cs'))
 $exe = Join-Path $run 'EnemyFormWireTests.exe'
 & $csc /nologo /noconfig /langversion:5 /target:exe ("/reference:" + (Join-Path (Split-Path -Parent $csc) 'System.dll')) ("/out:" + $exe) $sources

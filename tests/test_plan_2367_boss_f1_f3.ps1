@@ -1,11 +1,18 @@
 #requires -Version 7.0
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
 $project = Split-Path -Parent $PSScriptRoot
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $sources = @(
-    (Join-Path $project 'src\EtgMultiplayerDifficultyRules.cs')
-    (Join-Path $project 'src\EtgMultiplayerDifficultyBoss.cs')
-    (Join-Path $project 'src\EtgMultiplayerDifficultyBossF1To3.cs')
+    (Resolve-EtgmSrc 'EtgMultiplayerDifficultyRules.cs')
+    (Resolve-EtgmSrc 'EtgMultiplayerDifficultyBoss.cs')
+    (Resolve-EtgmSrc 'EtgMultiplayerDifficultyBossF1To3.cs')
     (Join-Path $PSScriptRoot 'DifficultyBossF1To3Tests.cs')
 )
 $out = Join-Path $project ('build\DifficultyBossF1To3-' + [guid]::NewGuid())

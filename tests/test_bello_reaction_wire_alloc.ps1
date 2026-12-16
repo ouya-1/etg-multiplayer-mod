@@ -1,9 +1,17 @@
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$file = 'src/EtgMultiplayerBelloReactionWire.cs'
-$before = (git -C $root show "a8f2adfe:$file") -join "`n"
+$file = 'EtgMultiplayerBelloReactionWire.cs'
+$before = (git -C $root show "a8f2adfe:src/$file") -join "`n"
 if ($LASTEXITCODE) { throw 'Cannot load baseline' }
-$after = Get-Content -Raw -LiteralPath (Join-Path $root $file)
+$after = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $root $file)
 if ($after.Contains('BitConverter.GetBytes(')) { throw 'Temporary scalar arrays remain' }
 
 # Same stand-in magic on both sides. Prepare all inputs outside the measured loop.

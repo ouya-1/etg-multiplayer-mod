@@ -1,6 +1,14 @@
 #requires -Version 7.0
 # In-memory, reflection-only C# 5 test. No generated files, sockets, Unity or game assemblies.
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 $project = Split-Path $PSScriptRoot -Parent
 foreach ($dll in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') {
     Add-Type -Path (Join-Path $PSHOME "$dll.dll")
@@ -16,7 +24,7 @@ function Source([string]$path) {
     [IO.File]::ReadAllText($path)
 }
 function ReflectionUnit([string]$suffix) {
-    $text = Source (Join-Path $project "src/EtgMultiplayerProjectileReflection$suffix.cs")
+    $text = Source (Resolve-EtgmSrc $project "EtgMultiplayerProjectileReflection$suffix.cs")
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
     if (@($tree.GetDiagnostics() | Where-Object Severity -eq Error).Count) { throw "Parse failed: $suffix" }
     $tree.GetRoot().Members[0]
@@ -44,7 +52,7 @@ $parts = @(
     '} public partial class EtgMultiplayerPlugin {'
     # Run the real pool prefix before the native birth hooks. Only this callback
     # is projected from the world layer; unrelated housekeeping is stubbed.
-    $world = Source (Join-Path $project 'src/EtgMultiplayerProjectileNativeCapture.cs')
+    $world = Source (Resolve-EtgmSrc $project 'EtgMultiplayerProjectileNativeCapture.cs')
     $plugin = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($world).GetRoot().Members[0].Members[0]
     Pick $plugin @('NetworkProjectileReused')
     Pick (ReflectionUnit Replicas).Members[0] @('LeaseSnapshotChanged','LeaseReplicaMaterialized',

@@ -1,6 +1,14 @@
 ﻿param([string]$OutputDirectory = '', [string]$CandidateManifest = '')
 
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required; contracts run in a separate .NET Framework executable.' }
 $project = Split-Path -Parent $PSScriptRoot
 $game = Split-Path -Parent $project
@@ -54,9 +62,9 @@ if ($CandidateManifest) {
 }
 
 $sources = @(
-    (Join-Path $project 'src\EtgMultiplayerProtocol.cs'),
-    (Join-Path $project 'src\EtgMultiplayerReliableStream.cs'),
-    (Join-Path $project 'src\EtgMultiplayerRecoveryReadiness.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerProtocol.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerReliableStream.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerRecoveryReadiness.cs'),
     (Join-Path $PSScriptRoot 'R2LegacyV17Reference.cs'),
     (Join-Path $PSScriptRoot 'R2ContractTests.cs'),
     (Join-Path $PSScriptRoot 'R2ContractMain.cs')

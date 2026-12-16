@@ -188,10 +188,9 @@ namespace EtgMultiplayer
 
         private void EraseBigShotgunEnemy(AIActor actor, bool suppressDeathSounds, int slot)
         {
-            int previousSlot = applyingEffectAttributionSlot;
-            applyingEffectAttributionSlot = slot;
+            int previousSlot = BeginEffectAttributionScope(slot);
             try { actor.EraseFromExistence(suppressDeathSounds); }
-            finally { applyingEffectAttributionSlot = previousSlot; }
+            finally { EndEffectAttributionScope(previousSlot); }
         }
 
         private void CompleteBigShotgun(uint transaction, byte status)

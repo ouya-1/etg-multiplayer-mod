@@ -1,12 +1,20 @@
 param([string]$BeforeSource, [switch]$Mutations)
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference='Stop'
 if($PSVersionTable.PSVersion.Major -lt 7){throw 'PowerShell 7 required'}
 $project=Split-Path -Parent $PSScriptRoot
 $out=Join-Path $project ('build/boss-boarding-ownership-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $inputs=Join-Path $out 'inputs'
 $null=New-Item -ItemType Directory -Path $inputs -Force
-$paths=@((Join-Path $project 'src/EtgMultiplayerBossAssembly.cs'),
-    (Join-Path $project 'src/EtgMultiplayerLifecycle.cs'),(Join-Path $project 'src/EtgMultiplayerRooms.cs'),
+$paths=@((Resolve-EtgmSrc $project 'EtgMultiplayerBossAssembly.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerLifecycle.cs'),(Resolve-EtgmSrc $project 'EtgMultiplayerRooms.cs'),
     (Join-Path $PSScriptRoot 'BossBoardingOwnershipTests.cs'),(Join-Path $PSScriptRoot 'BossAssemblySoftlockTests.cs'),
     (Join-Path $PSScriptRoot 'H1BossTests.cs'),$PSCommandPath)
 $manifest=@(foreach($path in $paths){

@@ -1,11 +1,20 @@
 # Run in a fresh PowerShell 7 process. The allocation counter is test-only.
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
-$file = 'src/EtgMultiplayerGoopWire.cs'
-$base = git -C $repo show "1bfbab38:$file"
+$file = 'EtgMultiplayerGoopWire.cs'
+$base = git -C $repo show "1bfbab38:src/$file"
 if ($LASTEXITCODE -ne 0) { throw 'Missing baseline 1bfbab38' }
 $old = ($base -join [Environment]::NewLine).Replace('namespace EtgMultiplayer', 'namespace Before')
-$new = (Get-Content (Join-Path $repo $file) -Raw).Replace('namespace EtgMultiplayer', 'namespace After')
+$new = (Get-Content (Resolve-EtgmSrc (Join-Path $repo 'src') $file) -Raw).Replace('namespace EtgMultiplayer', 'namespace After')
 $probe = @'
 using System;
 using System.Collections.Generic;

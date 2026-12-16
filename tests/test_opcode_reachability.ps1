@@ -5,9 +5,9 @@ Roslyn reads byte constants; dispatch and policy checks retain their bounded sou
 Every opcode declared as `const byte Msg*`, `Message`, `AckMessage` or `BonfireMessage` is a message type that must be
 dispatched by one of the three packet chains:
 
-  * src/EtgMultiplayerModProtocolIngress.cs -> HandleWorldPacket(byte[], PeerHandle)          (client receiving)
-  * src/EtgMultiplayerWorld.cs   -> HandleClientWorldPacket(byte[], PeerHandle)    (host receiving)
-  * src/EtgMultiplayerSession.cs -> control domain (hello / roster / slot / floor / heartbeat)
+  * EtgMultiplayerModProtocolIngress.cs -> HandleWorldPacket(byte[], PeerHandle)          (client receiving)
+  * EtgMultiplayerWorld.cs   -> HandleClientWorldPacket(byte[], PeerHandle)    (host receiving)
+  * EtgMultiplayerSession.cs -> control domain (hello / roster / slot / floor / heartbeat)
 
 A type that clears the two inbound gates (IsCompletePacket's shape check and IsWorldPayload's allow-list)
 but matches no branch in those chains falls off the end of the `else if` chain and is dropped silently:
@@ -30,7 +30,7 @@ be resolved to a declaration at all, which means the gate lost the ability to ju
 clean).  -SelfTest additionally mutates in-memory source overrides and asserts the gate turns red:
 neither the repository tree nor a temporary source copy is written.
 
-Since P1.3 this gate also guards src/EtgMultiplayerTransportPolicy.cs - the opcode -> channel/delivery/lane
+Since P1.3 this gate also guards EtgMultiplayerTransportPolicy.cs - the opcode -> channel/delivery/lane
 table that P3 will send from (plan 9.2/9.3).  That file is pure data until P3, so the gate is what keeps it
 attached to reality: the live classification must equal the pre-migration sets value for value, each live
 row's trailing `// Msg*` name must be declared with the same value, each table row must name a real declared
@@ -459,7 +459,7 @@ function Write-OpcodeReachabilityReport {
 }
 
 # --------------------------------------------------------------------------------------------------
-# Transport policy table (plan 9.2/9.3).  src/EtgMultiplayerTransportPolicy.cs is the one table that
+# Transport policy table (plan 9.2/9.3).  EtgMultiplayerTransportPolicy.cs is the one table that
 # P3 will send from, and right now it is data with no runtime consumer: exactly the shape that rots.
 # This section keeps it honest while it waits:
 #
@@ -559,7 +559,7 @@ function Invoke-TransportPolicyCheck {
         }
     }
 
-    # Pinned live classification: the pre-migration sets, exactly as src/EtgMultiplayerMod.cs had them.
+    # Pinned live classification: the pre-migration sets, exactly as EtgMultiplayerMod.cs had them.
     $expectedLive = @{
         State = @(0x01, 0x10, 0x30, 0x35, 0x79)
         Bulk = @(0x0E, 0x4D, 0x4E, 0x4F)

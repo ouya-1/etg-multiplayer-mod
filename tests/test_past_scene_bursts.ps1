@@ -2,6 +2,22 @@
 param([Parameter(Mandatory)][string]$OutputDirectory,
     [string]$GameDirectory = 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon',
     [string]$BaselineRevision)
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+function Resolve-EtgmRevisionPath([string]$repo, [string]$rev, [string]$fileName, [switch]$Optional) {
+    $files = @(& git -C $repo ls-tree -r --name-only --end-of-options $rev -- src |
+        Where-Object { [IO.Path]::GetFileName($_) -ceq $fileName })
+    if ($LASTEXITCODE -ne 0) { throw "Cannot list revision: $rev" }
+    if ($Optional -and !$files.Count) { return }
+    if ($files.Count -ne 1) { throw "Expected one $fileName at $rev, found $($files.Count)" }
+    return $files[0]
+}
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $output = [IO.Path]::GetFullPath($OutputDirectory)
@@ -9,9 +25,10 @@ if (-not [IO.Path]::IsPathFullyQualified($OutputDirectory) -or (Test-Path -Liter
 $null = New-Item -ItemType Directory -Path $output
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
-$text = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerPastScene.cs'))
+$text = [IO.File]::ReadAllText((Resolve-EtgmSrc $project 'EtgMultiplayerPastScene.cs'))
 if ($BaselineRevision) {
-    $text = (git -C $project show "${BaselineRevision}:src/EtgMultiplayerPastScene.cs") -join "`n"
+    $baselinePath = Resolve-EtgmRevisionPath $project $BaselineRevision 'EtgMultiplayerPastScene.cs'
+    $text = (git -C $project show ($BaselineRevision + ':' + $baselinePath)) -join "`n"
     if ($LASTEXITCODE) { throw 'Baseline source unavailable' }
 }
 $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
@@ -35,7 +52,7 @@ $members += @($root.DescendantNodes() | Where-Object {
     ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
         @($_.Declaration.Variables | Where-Object { $_.Identifier.ValueText -cin $declarations }).Count -ne 0)
 } | ForEach-Object ToFullString)
-$pilotText = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerPilotPast.cs'))
+$pilotText = [IO.File]::ReadAllText((Resolve-EtgmSrc $project 'EtgMultiplayerPilotPast.cs'))
 $pilot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($pilotText).GetRoot()
 $members += @($pilot.DescendantNodes() | Where-Object {
     ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -eq 'StampRogueBeamDamageFlag') -or
@@ -63,9 +80,9 @@ $references = @('0Harmony.dll','Mono.Cecil.dll','MonoMod.RuntimeDetour.dll','Mon
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $output 'PastSceneBurstTests.exe'
 & $compiler /nologo /utf8output /codepage:65001 /langversion:5 /main:EtgMultiplayer.EtgMultiplayerPlugin "/out:$exe" @references $product `
-    (Join-Path $project 'src/EtgMultiplayerPastSceneVisual.cs') (Join-Path $project 'src/EtgMultiplayerPastSceneWire.cs') `
-    (Join-Path $project 'src/EtgMultiplayerSceneAssetCache.cs') `
-    (Join-Path $project 'src/EtgMultiplayerProtocol.cs') (Join-Path $project 'src/EtgMultiplayerReliableStream.cs') `
+    (Resolve-EtgmSrc $project 'EtgMultiplayerPastSceneVisual.cs') (Resolve-EtgmSrc $project 'EtgMultiplayerPastSceneWire.cs') `
+    (Resolve-EtgmSrc $project 'EtgMultiplayerSceneAssetCache.cs') `
+    (Resolve-EtgmSrc $project 'EtgMultiplayerProtocol.cs') (Resolve-EtgmSrc $project 'EtgMultiplayerReliableStream.cs') `
     (Join-Path $PSScriptRoot 'PastSceneVisualTests.cs') (Join-Path $PSScriptRoot 'PastSceneBurstTests.cs')
 if ($LASTEXITCODE) { throw 'Burst slice compilation failed' }
 $testArguments = @()

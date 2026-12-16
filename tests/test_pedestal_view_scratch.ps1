@@ -1,10 +1,18 @@
 # PowerShell 7; standalone host-runtime comparison, not a Unity profiler.
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$file = 'src/EtgMultiplayerPedestal.cs'
-$old = git -C $root show "c3be8936:$file"
+$file = 'EtgMultiplayerPedestal.cs'
+$old = git -C $root show "c3be8936:src/$file"
 if ($LASTEXITCODE -ne 0) { throw 'Missing baseline c3be8936' }
-$new = Get-Content -Raw -LiteralPath (Join-Path $root $file)
+$new = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $root $file)
 function Extract([string]$source) {
     $m = [regex]::Match($source, '(?ms)^        private void TickPedestalViews\(\).*?^        \}')
     if (!$m.Success) { throw 'TickPedestalViews not found' }

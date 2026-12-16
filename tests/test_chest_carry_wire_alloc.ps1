@@ -1,9 +1,18 @@
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$file = 'src/EtgMultiplayerChestCarryWire.cs'
-$old = (git -C $root show "a8f2adfe:$file") -join "`n"
+$file = 'EtgMultiplayerChestCarryWire.cs'
+$old = (git -C $root show "a8f2adfe:src/$file") -join "`n"
 if ($LASTEXITCODE) { throw 'Cannot load baseline' }
-$new = Get-Content -Raw -LiteralPath (Join-Path $root $file)
+$new = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Join-Path $root 'src') $file)
 if ($new.Contains('BitConverter.GetBytes(')) { throw 'Allocating writer remains' }
 
 # Same isolated protocol fixtures for both snapshots.

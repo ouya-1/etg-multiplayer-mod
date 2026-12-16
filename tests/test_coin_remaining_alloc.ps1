@@ -1,9 +1,18 @@
 #requires -Version 7.0
 # Compare the actual serialization bodies in memory, before stamping, sending or enqueueing.
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$path = 'src/EtgMultiplayerCurrency.cs'
-$old = (git -C $root show "273e062c:$path") -join "`n"
+$path = 'EtgMultiplayerCurrency.cs'
+$old = (git -C $root show "273e062c:src/$path") -join "`n"
 if ($LASTEXITCODE -ne 0) { throw 'Missing 273e062c baseline' }
 $new = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Currency
 if ([regex]::Matches($old, 'BitConverter\.GetBytes').Count -ne 20 -or $new.Contains('BitConverter.GetBytes')) {
@@ -17,7 +26,7 @@ function Slice([string]$src, $begin, $end) {
     if ($j -lt 0) { throw "Missing $end" }
     $src.Substring($i, $j - $i)
 }
-$combat = Get-Content (Join-Path $root 'src/EtgMultiplayerCombat.cs') -Raw
+$combat = Get-Content (Resolve-EtgmSrc (Join-Path $root 'src') 'EtgMultiplayerCombat.cs') -Raw
 $stats = [regex]::Match($combat, '(?ms)^        \[System\.Runtime\.InteropServices\.StructLayout\([^\r\n]+\)\]\s+private struct StatsBytes\s*\{.*?^        \}').Value
 if (!$stats) { throw 'Missing StatsBytes' }
 function Bodies($src, $tag) {

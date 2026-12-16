@@ -1,11 +1,19 @@
 #requires -Version 7
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$path = 'src/EtgMultiplayerBabyDragunWire.cs'
-$old = git -C $root show "6f9e0926:$path"
+$path = 'EtgMultiplayerBabyDragunWire.cs'
+$old = git -C $root show "6f9e0926:src/$path"
 if ($LASTEXITCODE) { throw 'Missing 6f9e0926 baseline' }
 $old = $old -join "`n"
-$new = Get-Content -Raw (Join-Path $root $path)
+$new = Get-Content -Raw (Resolve-EtgmSrc $root $path)
 # Compile both encoders with the same part definition and protocol constants.
 $oldClass = $old.Substring($old.IndexOf('public static class BabyDragunWire'))
 $oldClass = $oldClass.Substring(0, $oldClass.IndexOf('public struct BabyDragunPart')).Replace('BabyDragunWire','Before')

@@ -2,6 +2,14 @@
 # Offline .NET Framework. Real plugin segment, Visual, PoolReference, Wire and protocol.
 # No game install or external test inputs. Unity/tk2d, Harmony, time and transport are stubs.
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 $repo = Split-Path -Parent $PSScriptRoot
 function Plain([string]$path) {
     for ($node = Get-Item -Force -LiteralPath $path; $null -ne $node;) {
@@ -13,11 +21,11 @@ Plain $PSCommandPath
 Plain (Join-Path $repo 'src')
 $units = 'EtgMultiplayerPlayerCigarette','PlayerCigaretteWire','PlayerCigaretteVisual','PlayerCigarettePoolReference',
     'EtgMultiplayerProjectileWire' | ForEach-Object {
-        $path = Join-Path $repo "src/$_.cs"
+        $path = Resolve-EtgmSrc $repo "$_.cs"
         Plain $path
         $path
     }
-$protocol = Join-Path $repo 'src/EtgMultiplayerProtocol.cs'
+$protocol = Resolve-EtgmSrc $repo 'EtgMultiplayerProtocol.cs'
 Plain $protocol
 $source = [IO.File]::ReadAllText($protocol)
 $start = $source.IndexOf('public static class WireProtocol',[StringComparison]::Ordinal)

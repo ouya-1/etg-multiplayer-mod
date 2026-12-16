@@ -3,15 +3,24 @@ param(
     # Product file to slice. Defaults to this checkout's src; a pre-fix copy is the fail-first control.
     [string]$CurrencySource = ''
 )
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 # #382: coin baseline pose contract. Slices the product's builder/installer by brace matching;
 # the real income/terminal ledgers are compiled from src; no Unity start.
 $project = Split-Path -Parent $PSScriptRoot
 $current = !$CurrencySource
-if ($current) { $CurrencySource = Join-Path $project 'src/EtgMultiplayerCurrency.cs' }
+if ($current) { $CurrencySource = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerCurrency.cs' }
 $CurrencySource = [IO.Path]::GetFullPath($CurrencySource)
-$income = Join-Path $project 'src/EtgMultiplayerIncome.cs'
-$metaRules = Join-Path $project 'src/EtgMultiplayerMetaCoinRules.cs'
+$income = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerIncome.cs'
+$metaRules = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerMetaCoinRules.cs'
 $run = Join-Path $project ('build/coin-baseline-pose-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $run
 $body = if ($current) {
@@ -59,7 +68,7 @@ if ($body.Contains('int coinCount, CurrencyPickup[] templates)')) {
     $pieces.Add('private bool ApplyLiveCoinBaseline(byte[] row, int at, int count) { return ApplyLiveCoinBaseline(row, at, count, new[] { new CurrencyPickup() }); }')
 }
 if ($pieces -match 'new StatsBytes') {
-    $combat = Get-Content -Raw (Join-Path $project 'src/EtgMultiplayerCombat.cs')
+    $combat = Get-Content -Raw (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerCombat.cs')
     $pieces.Add((Get-Block $combat '// Native byte order, like BitConverter'))
     $pieces.Add('private ulong coinNamespace = 1;')
 }

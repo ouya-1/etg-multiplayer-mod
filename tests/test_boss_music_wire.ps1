@@ -1,5 +1,13 @@
 #Requires -Version 7.0
 param([string]$Out = '')
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $run = if ($Out) { $Out } else { Join-Path $project ('build/boss-music-wire-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')) }
@@ -7,7 +15,7 @@ if (Test-Path -LiteralPath $run) { throw 'Out must be fresh.' }
 $null = New-Item -ItemType Directory -Path $run
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $framework = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
-$sources = @((Join-Path $project 'src/EtgMultiplayerBossMusicWire.cs'),
+$sources = @((Resolve-EtgmSrc $project 'EtgMultiplayerBossMusicWire.cs'),
     (Join-Path $PSScriptRoot 'BossMusicWireTests.cs'), (Join-Path $run 'MagicStub.cs'))
 @'
 namespace EtgMultiplayer { public static class WireProtocol { public const uint Magic = 0x4D475445; } }

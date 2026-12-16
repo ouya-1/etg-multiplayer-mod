@@ -1,5 +1,10 @@
 $ErrorActionPreference = 'Stop'
-$source = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\EtgMultiplayerSessionAuthorityCore.cs'
+function Resolve-EtgmSrc([string]$fileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+$source = Resolve-EtgmSrc 'EtgMultiplayerSessionAuthorityCore.cs'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe'
 $work = Join-Path $env:TEMP ('etgm-session-authority-{0}-{1:N}' -f $PID, [Guid]::NewGuid())
 $fixture = Join-Path $work 'SessionTrace.cs'

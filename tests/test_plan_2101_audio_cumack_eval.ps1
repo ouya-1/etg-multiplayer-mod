@@ -1,10 +1,18 @@
 #requires -Version 7.0
 # Fresh pwsh -NoProfile -File tests/test_plan_2101_audio_cumack_eval.ps1
 # Offline, in-memory only. Compare current code against a hypothetical negotiated extension.
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$delivery = Get-Content -LiteralPath (Join-Path $root 'src/EtgMultiplayerAuthoredAudioDelivery.cs') -Raw
-$protocol = Get-Content -LiteralPath (Join-Path $root 'src/EtgMultiplayerProtocol.cs') -Raw
+$delivery = Get-Content -LiteralPath (Resolve-EtgmSrc $root 'EtgMultiplayerAuthoredAudioDelivery.cs') -Raw
+$protocol = Get-Content -LiteralPath (Resolve-EtgmSrc $root 'EtgMultiplayerProtocol.cs') -Raw
 $constants = foreach ($name in 'Revision','EnvelopeSize','DatagramBudget','MaxInnerPayload','Magic') {
     $line = [regex]::Match($protocol, "public const (?:byte|uint|int) $name = [^;]+;").Value
     if (!$line) { throw "Missing WireProtocol.$name" }

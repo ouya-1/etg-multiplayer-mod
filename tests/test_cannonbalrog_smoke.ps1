@@ -1,4 +1,13 @@
 param([string]$OutputDirectory = '')
+function Resolve-EtgmSrc([string]$Root, [string]$FileName, [switch]$Relative) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    if ($Relative) { return $hits[0].FullName.Substring($Root.Length + 1) }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 
@@ -976,19 +985,19 @@ function Sync-ClockProviderFile {
     return [pscustomobject]@{ label = $Label; ms = $sync.ms; sec = $sync.sec; residual = $rest
         sha256 = (Get-FileHash -LiteralPath $Path).Hash; changed = $sync.changed }
 }
-$paths = @('src\EtgMultiplayerCannonbalrogSmokeResources.cs',
-    'src\EtgMultiplayerCannonbalrogSmokeSampler.cs', 'src\EtgMultiplayerCannonbalrogSmokeCodec.cs',
-    'src\EtgMultiplayerCannonbalrogSmokeVisual.cs', 'src\EtgMultiplayerCannonbalrogSmokeCapture.cs',
+$paths = @((Resolve-EtgmSrc $project 'EtgMultiplayerCannonbalrogSmokeResources.cs' -Relative),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerCannonbalrogSmokeSampler.cs' -Relative), (Resolve-EtgmSrc $project 'EtgMultiplayerCannonbalrogSmokeCodec.cs' -Relative),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerCannonbalrogSmokeVisual.cs' -Relative), (Resolve-EtgmSrc $project 'EtgMultiplayerCannonbalrogSmokeCapture.cs' -Relative),
     'tests\CannonbalrogSmokeTests.cs', 'tests\CannonbalrogSmokeCodecTests.cs',
     'tests\CannonbalrogSmokeVisualTests.cs', 'tests\CannonbalrogSmokeCaptureTests.cs',
-    'tests\CannonbalrogSmokeCaptureRealApi.cs', 'src\EtgMultiplayerMod.cs',
-    'src\EtgMultiplayerCannonbalrogSmokeWire.cs', 'src\EtgMultiplayerCannonbalrogSmokeReplay.cs',
-    'tests\CannonbalrogSmokeWireTests.cs', 'src\EtgMultiplayerProtocol.cs', 'src\EtgMultiplayerReliableStream.cs',
-    'src\EtgMultiplayerCannonbalrogSmokeSender.cs', 'src\EtgMultiplayerTransport.cs',
-    'tests\CannonbalrogSmokeSenderTests.cs', 'src\EtgMultiplayerCannonbalrogSmokeTransport.cs',
-    'tests\CannonbalrogSmokeTransportTests.cs', 'src\EtgMultiplayerWorld.cs',
-    'src\EtgMultiplayerTransportPolicy.cs', 'src\EtgMultiplayerCannonbalrogSmokeHost.cs',
-    'tests\CannonbalrogSmokeHostTests.cs', 'src\EtgMultiplayerWorkScheduler.cs')
+    'tests\CannonbalrogSmokeCaptureRealApi.cs', (Resolve-EtgmSrc $project 'EtgMultiplayerMod.cs' -Relative),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerCannonbalrogSmokeWire.cs' -Relative), (Resolve-EtgmSrc $project 'EtgMultiplayerCannonbalrogSmokeReplay.cs' -Relative),
+    'tests\CannonbalrogSmokeWireTests.cs', (Resolve-EtgmSrc $project 'EtgMultiplayerProtocol.cs' -Relative), (Resolve-EtgmSrc $project 'EtgMultiplayerReliableStream.cs' -Relative),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerCannonbalrogSmokeSender.cs' -Relative), (Resolve-EtgmSrc $project 'EtgMultiplayerTransport.cs' -Relative),
+    'tests\CannonbalrogSmokeSenderTests.cs', (Resolve-EtgmSrc $project 'EtgMultiplayerCannonbalrogSmokeTransport.cs' -Relative),
+    'tests\CannonbalrogSmokeTransportTests.cs', (Resolve-EtgmSrc $project 'EtgMultiplayerWorld.cs' -Relative),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerTransportPolicy.cs' -Relative), (Resolve-EtgmSrc $project 'EtgMultiplayerCannonbalrogSmokeHost.cs' -Relative),
+    'tests\CannonbalrogSmokeHostTests.cs', (Resolve-EtgmSrc $project 'EtgMultiplayerWorkScheduler.cs' -Relative))
 $clockHits = New-Object System.Collections.Generic.List[object]
 $clockTotal = 0
 $inputs = foreach ($path in $paths) {
@@ -1166,7 +1175,7 @@ if ([regex]::Matches($world, '\|\| type == CannonbalrogSmokeWire.Message').Count
 # instead of passing on a prefix match.  The opcode is additionally pinned to
 # exactly one row, so a second row reusing 0xBD under another name cannot slip
 # past the full-row pin.  This is the check the real product row at
-# src/EtgMultiplayerTransportPolicy.cs:335 must satisfy verbatim.
+# src/Networking/EtgMultiplayerTransportPolicy.cs:335 must satisfy verbatim.
 if ([regex]::Matches($policy, 'Row\(0xBD, ChannelId\.State, DeliveryKind\.UnreliableNoDelay, TransportPolicySource\.Audited, "MsgCannonbalrogSmoke"\)').Count -ne 1 `
     -or [regex]::Matches($policy, 'Row\(0xBD,').Count -ne 1) {
     throw 'Smoke bounded replaceable state policy absent'

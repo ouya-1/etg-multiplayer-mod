@@ -9,9 +9,16 @@ function Plain($path) {
 $dirs = $PSScriptRoot
 while ($dirs) { [void](Plain $dirs); $dirs = Split-Path -Parent $dirs }
 $src = Plain "$root\src"
-$hooks = [IO.File]::ReadAllText((Plain "$src\EtgMultiplayerMasteryHiddenFloor.cs"))
-$rules = [IO.File]::ReadAllText((Plain "$src\EtgMultiplayerMasteryHiddenFloorRules.cs"))
-$wire = [IO.File]::ReadAllText((Plain "$src\EtgMultiplayerProtocol.cs"))
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
+$hooks = [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc 'EtgMultiplayerMasteryHiddenFloor.cs')))
+$rules = [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc 'EtgMultiplayerMasteryHiddenFloorRules.cs')))
+$wire = [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc 'EtgMultiplayerProtocol.cs')))
 if ($wire -cnotmatch '\bconst byte Revision\s*=\s*255;' -or
     $wire -cnotmatch '\bconst int CompatibilityRevision\s*=\s*402;') { throw 'Wire revision changed' }
 function Extract($source, $pattern) {

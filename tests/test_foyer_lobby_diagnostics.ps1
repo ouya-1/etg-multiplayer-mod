@@ -4,6 +4,15 @@ param(
     [Parameter(Mandatory = $true)][string]$Out,
     [string]$BaselineCommit = '625160ae209a3aa12af1b59f2e104ca290059bd5'
 )
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'POWERSHELL_7_REQUIRED' }
 $root = (Resolve-Path -LiteralPath $SourceRoot).Path
@@ -124,19 +133,20 @@ try {
         if ($found.Count -ne 1) { throw ('PRODUCT_MEMBER_NOT_UNIQUE_' + $name) }
         return $found[0]
     }
-    function Source([string]$variant, [string]$relative) {
+    function Source([string]$variant, [string]$fileName) {
+        $relative = 'src/' + $fileName
         if ($variant -ceq 'baseline') {
             $lines = @(git -C $baselineRoot show ($baselineCommit + ':' + $relative) 2>&1)
             if ($LASTEXITCODE -ne 0) { throw ('BASELINE_SOURCE_UNAVAILABLE_' + $relative) }
             return (($lines | ForEach-Object { $_.ToString() }) -join "`n")
         }
-        return [IO.File]::ReadAllText((Join-Path $root $relative))
+        return [IO.File]::ReadAllText((Resolve-EtgmSrc (Join-Path $root 'src') $fileName))
     }
     foreach ($variant in @('candidate', 'baseline', 'no-log')) {
-        $gate = Source $variant 'src/EtgMultiplayerFoyerGate.cs'
-        $lobby = Source $variant 'src/EtgMultiplayerFoyerLobby.cs'
-        $exits = Source $variant 'src/EtgMultiplayerExits.cs'
-        $rules = (Member (Source $variant 'src/EtgMultiplayerLobbyRules.cs') 'ClassDeclarationSyntax' 'FoyerLobbyRules').ToString()
+        $gate = Source $variant 'EtgMultiplayerFoyerGate.cs'
+        $lobby = Source $variant 'EtgMultiplayerFoyerLobby.cs'
+        $exits = Source $variant 'EtgMultiplayerExits.cs'
+        $rules = (Member (Source $variant 'EtgMultiplayerLobbyRules.cs') 'ClassDeclarationSyntax' 'FoyerLobbyRules').ToString()
         $members = [Collections.Generic.List[string]]::new()
         $removedLogs = 0
         foreach ($name in $methodNames + $geometryNames + @('ExitGateSatisfied', 'CountLobbyMembers', 'IsFinite')) {
@@ -199,7 +209,10 @@ try {
         $run = [ordered]@{
             variant = $variant; sourceRoot = $(if ($variant -ceq 'baseline') { $baselineRoot } else { $root })
             sourceRevision = $(if ($variant -ceq 'baseline') { $baselineCommit } else { 'candidate working source' })
-            productFiles = @('src/EtgMultiplayerFoyerGate.cs', 'src/EtgMultiplayerFoyerLobby.cs', 'src/EtgMultiplayerExits.cs', 'src/EtgMultiplayerLobbyRules.cs')
+            productFiles = @(foreach ($fileName in 'EtgMultiplayerFoyerGate.cs', 'EtgMultiplayerFoyerLobby.cs', 'EtgMultiplayerExits.cs', 'EtgMultiplayerLobbyRules.cs') {
+                if ($variant -ceq 'baseline') { 'src/' + $fileName }
+                else { [IO.Path]::GetRelativePath($root, (Resolve-EtgmSrc (Join-Path $root 'src') $fileName)).Replace('\', '/') }
+            })
             baselineMissingTimerFields = $missingTimers.ToArray(); removedLogStatements = $removedLogs
             compileCommand = @($compiler) + $compileArgs; compileExitCode = $null; testCommand = @($exePath); testExitCode = $null
             compileLog = $compileLog; testLog = $testLog; status = 'blocked'; accepted = $false

@@ -2,6 +2,14 @@
 # R26A: offline .NET Framework. Compile source members, not copies of the fixes.
 # Native inventory, empty NPC/drop sections, transport, and ACK publication are doubles.
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 $repo = Split-Path $PSScriptRoot -Parent
 function Plain($p) {
     for ($f = Get-Item -LiteralPath $p -Force; $f; ) {
@@ -13,7 +21,7 @@ Plain $PSCommandPath
 $cache = @{}
 function Source($name) {
     if (!$cache.ContainsKey($name)) {
-        $path = Join-Path $repo "src/EtgMultiplayer$name.cs"
+        $path = Resolve-EtgmSrc $repo "EtgMultiplayer$name.cs"
         Plain $path
         $cache[$name] = [IO.File]::ReadAllText($path)
     }
@@ -715,7 +723,7 @@ $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $dir = Join-Path $PSScriptRoot ('.r26a-' + [guid]::NewGuid().ToString('N'))
 $cs = Join-Path $dir 'Session.cs'
 $exe = Join-Path $dir 'Session.exe'
-$journal = Join-Path $repo 'src\EtgMultiplayerRecoveryJournal.cs'
+$journal = Resolve-EtgmSrc $repo 'EtgMultiplayerRecoveryJournal.cs'
 Plain $journal
 $oldTemp,$oldTmp = $env:TEMP,$env:TMP
 $null = New-Item -ItemType Directory -Path $dir

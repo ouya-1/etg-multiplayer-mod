@@ -1,13 +1,22 @@
 #requires -Version 7
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$path = 'src/EtgMultiplayerCurrency.cs'
-$old = git -C $root show "3aaa082c:$path"
+$path = 'EtgMultiplayerCurrency.cs'
+$old = git -C $root show "3aaa082c:src/$path"
 if ($LASTEXITCODE) { throw 'Missing 3aaa082c baseline' }
 $new = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Currency
-$combat = Get-Content -Raw (Join-Path $root 'src/EtgMultiplayerCombat.cs')
-$income = Get-Content -Raw (Join-Path $root 'src/EtgMultiplayerIncome.cs')
-$stamp = Get-Content -Raw (Join-Path $root 'src/EtgMultiplayerCoinNamespace.cs')
+$combat = Get-Content -Raw (Resolve-EtgmSrc (Join-Path $root 'src') 'EtgMultiplayerCombat.cs')
+$income = Get-Content -Raw (Resolve-EtgmSrc (Join-Path $root 'src') 'EtgMultiplayerIncome.cs')
+$stamp = Get-Content -Raw (Resolve-EtgmSrc (Join-Path $root 'src') 'EtgMultiplayerCoinNamespace.cs')
 
 function Slice([string]$text, $start, $end) {
     $a = $text.IndexOf($start, [StringComparison]::Ordinal)

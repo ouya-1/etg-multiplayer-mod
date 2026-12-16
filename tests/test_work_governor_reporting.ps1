@@ -3,6 +3,11 @@ param([string]$OutputRoot = '')
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path $PSScriptRoot -Parent
+function Resolve-EtgmSrc([string]$fileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $project 'src') -Recurse -File -Force -Filter $fileName)
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 $outRoot = if ([string]::IsNullOrWhiteSpace($OutputRoot)) { Join-Path $project 'build' } else { [IO.Path]::GetFullPath($OutputRoot) }
 $run = Join-Path $outRoot ('work-governor-reporting-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $script:outcome = 'ERROR'
@@ -19,11 +24,15 @@ function Write-NewJson([string]$Path, $Value) {
 }
 try {
 $null = New-Item -ItemType Directory -Path $run
-$files = @('src/EtgMultiplayerMod.cs', 'src/EtgMultiplayerProfiler.cs', 'src/EtgMultiplayerWorkScheduler.cs',
-    'tests/WorkGovernorReportingTests.cs', 'tests/test_work_governor_reporting.ps1')
-$manifest = foreach ($file in $files) {
-    $source = Join-Path $project $file
-    $target = Join-Path $run (Split-Path $file -Leaf)
+$files = @(
+    Resolve-EtgmSrc 'EtgMultiplayerMod.cs'
+    Resolve-EtgmSrc 'EtgMultiplayerProfiler.cs'
+    Resolve-EtgmSrc 'EtgMultiplayerWorkScheduler.cs'
+    Join-Path $project 'tests/WorkGovernorReportingTests.cs'
+    Join-Path $project 'tests/test_work_governor_reporting.ps1'
+)
+$manifest = foreach ($source in $files) {
+    $target = Join-Path $run (Split-Path $source -Leaf)
     Copy-Item -LiteralPath $source -Destination $target
     [pscustomobject]@{ source=$source; snapshot=$target; sha256=(Get-FileHash -LiteralPath $target).Hash }
 }

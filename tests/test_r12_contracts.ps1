@@ -1,6 +1,14 @@
 ﻿param([string]$OutputDirectory = '', [string]$CandidateManifest = '')
 
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 if ($PSVersionTable.PSEdition -eq 'Core') { throw 'Use Windows PowerShell 5.1 for .NET Framework contract validation.' }
 $project = Split-Path -Parent $PSScriptRoot
 $game = Split-Path -Parent $project
@@ -58,8 +66,8 @@ if ($CandidateManifest) {
 # the adapter, whose clock is injectable.  That is what makes U-01..U-05 testable
 # offline against the real product source rather than a re-implementation.
 $sources = @(
-    (Join-Path $project 'src\EtgMultiplayerTransport.cs'),
-    (Join-Path $project 'src\EtgMultiplayerUdpTransport.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerTransport.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerUdpTransport.cs'),
     (Join-Path $PSScriptRoot 'R12ContractTests.cs'),
     (Join-Path $PSScriptRoot 'R12ContractMain.cs')
 )
@@ -154,7 +162,7 @@ function Get-CodeOnlyText([string]$path) {
 # parsing edge".  This is measured against the real source tree, not asserted.
 $socketFiles = @()
 $srcDir = Join-Path $project 'src'
-foreach ($file in Get-ChildItem -LiteralPath $srcDir -Filter '*.cs' -File) {
+foreach ($file in Get-ChildItem -LiteralPath $srcDir -Filter '*.cs' -File -Recurse) {
     $body = Get-CodeOnlyText $file.FullName
     # Split so this script's own pattern text is not counted as a hit.
     $hasSocket = ($body -match ('Udp' + 'Client')) -or ($body -match ('Socket' + 'Error'))
@@ -172,7 +180,7 @@ if ($leaks.Count -gt 0) { $failures++ }
 
 # `udp.Receive` / `udp.Send` / `udp.Available` must not survive outside the adapter.
 $directCalls = @()
-foreach ($file in Get-ChildItem -LiteralPath $srcDir -Filter '*.cs' -File) {
+foreach ($file in Get-ChildItem -LiteralPath $srcDir -Filter '*.cs' -File -Recurse) {
     if ($file.Name -eq 'EtgMultiplayerUdpTransport.cs') { continue }
     $body = Get-CodeOnlyText $file.FullName
     foreach ($pattern in @(('udp' + '\.Receive\('), ('udp' + '\.Send\('), ('udp' + '\.Available'), ('udp' + '\.Close\('))) {
@@ -197,8 +205,8 @@ if ($directCalls.Count -gt 0) { $failures++ }
 # source for the flag, the guarded call and both native effects; the control below mutates that
 # source in memory and fails when the guard does not notice, so a guard that cannot see the
 # defect cannot pass here either.
-$continuationText = Get-CodeOnlyText (Join-Path $project 'src\EtgMultiplayerHostContinuation.cs')
-$floorsText = Get-CodeOnlyText (Join-Path $project 'src\EtgMultiplayerFloors.cs')
+$continuationText = Get-CodeOnlyText (Resolve-EtgmSrc $project 'EtgMultiplayerHostContinuation.cs')
+$floorsText = Get-CodeOnlyText (Resolve-EtgmSrc $project 'EtgMultiplayerFloors.cs')
 function Get-ResumeFloorEntryReasons([string]$continuation, [string]$floors) {
     $reasons = New-Object System.Collections.Generic.List[string]
     if ($continuation -notmatch 'PrepareHostContinuationForFloorLoad\(bool nativeLoadFollows\)') {

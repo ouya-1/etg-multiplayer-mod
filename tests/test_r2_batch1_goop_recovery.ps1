@@ -1,6 +1,13 @@
 param()
 $ErrorActionPreference = 'Stop'
 
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 $repo = Split-Path -Parent $PSScriptRoot
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc" }
@@ -9,9 +16,9 @@ $tempDir = Join-Path $env:TEMP ('r2-batch1-tests-' + [Guid]::NewGuid().ToString(
 New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 try {
     $stubCs = Join-Path $tempDir 'TimedOutFloorGateExtract.cs'
-    $floorsText = Get-Content -LiteralPath (Join-Path $repo 'src\EtgMultiplayerFloors.cs') -Raw -Encoding UTF8
+    $floorsText = Get-Content -LiteralPath (Resolve-EtgmSrc $repo 'EtgMultiplayerFloors.cs') -Raw -Encoding UTF8
     $m = [regex]::Match($floorsText, '(?s)internal struct TimedOutFloorGate\s*\{.*?\n        \}')
-    if (-not $m.Success) { throw 'TimedOutFloorGate struct not found in src/EtgMultiplayerFloors.cs' }
+    if (-not $m.Success) { throw 'TimedOutFloorGate struct not found in EtgMultiplayerFloors.cs' }
     $stubCode = @"
 using System;
 namespace EtgMultiplayer
@@ -26,13 +33,13 @@ namespace EtgMultiplayer
 
     $exe = Join-Path $tempDir 'Batch1GoopRecoveryTests.exe'
     $sources = @(
-        (Join-Path $repo 'src\EtgMultiplayerProtocol.cs'),
-        (Join-Path $repo 'src\EtgMultiplayerReliableStream.cs'),
-        (Join-Path $repo 'src\EtgMultiplayerTransport.cs'),
-        (Join-Path $repo 'src\EtgMultiplayerTransportPolicy.cs'),
-        (Join-Path $repo 'src\EtgMultiplayerWorkScheduler.cs'),
-        (Join-Path $repo 'src\EtgMultiplayerGoopWire.cs'),
-        (Join-Path $repo 'src\EtgMultiplayerBaselineTransfer.cs'),
+        (Resolve-EtgmSrc $repo 'EtgMultiplayerProtocol.cs'),
+        (Resolve-EtgmSrc $repo 'EtgMultiplayerReliableStream.cs'),
+        (Resolve-EtgmSrc $repo 'EtgMultiplayerTransport.cs'),
+        (Resolve-EtgmSrc $repo 'EtgMultiplayerTransportPolicy.cs'),
+        (Resolve-EtgmSrc $repo 'EtgMultiplayerWorkScheduler.cs'),
+        (Resolve-EtgmSrc $repo 'EtgMultiplayerGoopWire.cs'),
+        (Resolve-EtgmSrc $repo 'EtgMultiplayerBaselineTransfer.cs'),
         $stubCs,
         (Join-Path $repo 'tests\Batch1GoopRecoveryTests.cs')
     )

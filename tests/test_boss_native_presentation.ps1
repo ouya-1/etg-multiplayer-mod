@@ -1,5 +1,13 @@
 #Requires -Version 7.0
 param([string]$Out = '')
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $run = if ($Out) { [IO.Path]::GetFullPath($Out) } else {
@@ -8,8 +16,8 @@ $run = if ($Out) { [IO.Path]::GetFullPath($Out) } else {
 if (Test-Path -LiteralPath $run) { throw 'Out must be fresh.' }
 $null = New-Item -ItemType Directory -Path $run
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-$driver = Join-Path $project 'src\EtgMultiplayerBossNativePresentationDriver.cs'
-$scheduler = Join-Path $project 'src\EtgMultiplayerBossNativePresentationScheduler.cs'
+$driver = Resolve-EtgmSrc $project 'EtgMultiplayerBossNativePresentationDriver.cs'
+$scheduler = Resolve-EtgmSrc $project 'EtgMultiplayerBossNativePresentationScheduler.cs'
 $test = Join-Path $PSScriptRoot 'BossNativePresentationDriverTests.cs'
 $stubs = Join-Path $run 'WaitForSecondsStub.cs'
 [IO.File]::WriteAllText($stubs, 'namespace UnityEngine { public sealed class WaitForSeconds { public WaitForSeconds(float seconds) { Seconds = seconds; } public float Seconds; } }')

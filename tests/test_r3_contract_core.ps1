@@ -1,13 +1,25 @@
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $project ('build\r3-contract-core-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $out
 $sources = @(
-    'src/EtgMultiplayerProtocol.cs', 'src/EtgMultiplayerReliableStream.cs',
-    'src/EtgMultiplayerRecoveryReadiness.cs', 'src/EtgMultiplayerIncome.cs',
-    'tests/R3LegacyIncomeReference.cs', 'tests/R3ContractTests.cs', 'tests/R3ContractMain.cs'
-) | ForEach-Object { Join-Path $project $_ }
+    (Resolve-EtgmSrc $project 'EtgMultiplayerProtocol.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerReliableStream.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerRecoveryReadiness.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerIncome.cs'),
+    (Join-Path $project 'tests/R3LegacyIncomeReference.cs'),
+    (Join-Path $project 'tests/R3ContractTests.cs'),
+    (Join-Path $project 'tests/R3ContractMain.cs')
+)
 $hashes = @((@($sources) + @($PSCommandPath)) | ForEach-Object { Get-FileHash -LiteralPath $_ })
 $hashes | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $out 'inputs.json') -Encoding utf8
 foreach ($source in $sources) { Copy-Item -LiteralPath $source -Destination $out }

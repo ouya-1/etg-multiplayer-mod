@@ -3,6 +3,21 @@
 # Fixture boundaries: Unity, local catalog, gun event counters, synchronous transport.
 param([switch]$Baseline)
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
+function Resolve-EtgmGitSrc([string]$Root, [string]$Revision, [string]$FileName) {
+    $hits = @(git --no-pager --no-optional-locks --no-lazy-fetch -c core.quotePath=false -C $Root ls-tree -r --name-only --end-of-options $Revision -- src |
+        Where-Object { [IO.Path]::GetFileName($_) -ceq $FileName })
+    if ($LASTEXITCODE -or $hits.Count -ne 1) { throw "Expected one $FileName under src at $Revision, found $($hits.Count)" }
+    "${Revision}:$($hits[0])"
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 function Safe([string]$path) {
     if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -11,7 +26,7 @@ function Safe([string]$path) {
 }
 foreach ($path in @($root,$PSScriptRoot,(Join-Path $root 'src'))) { Safe $path }
 function Read([string]$name) {
-    $path = Join-Path $root $name
+    $path = if ([IO.Path]::GetDirectoryName($name)) { Join-Path $root $name } else { Resolve-EtgmSrc $root $name }
     Safe $path
     [IO.File]::ReadAllText($path).Replace([string][char]13,'')
 }
@@ -22,20 +37,20 @@ function Slice($s,$a,$b) {
     if ($j -lt 0) { throw "Missing $b" }
     $s.Substring($i,$j-$i)
 }
-$shots = Read 'src/EtgMultiplayerPlayerShots.cs'
+$shots = Read 'EtgMultiplayerPlayerShots.cs'
 $coalesce = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter 'EtgMultiplayerModSendCoalesce.cs')
 if ($coalesce.Count -ne 1) { throw "Expected one EtgMultiplayerModSendCoalesce.cs, found $($coalesce.Count)" }
 $mod = Read ([IO.Path]::GetRelativePath($root, $coalesce[0].FullName))
 if ($Baseline) {
     $env:GIT_NO_LAZY_FETCH = '1'
-    $before = git --no-pager --no-optional-locks -c core.fsmonitor=false -C $root show --no-ext-diff --no-textconv HEAD:src/EtgMultiplayerPlayerShots.cs
+    $before = git --no-pager --no-optional-locks -c core.fsmonitor=false -C $root show --no-ext-diff --no-textconv (Resolve-EtgmGitSrc $root 'HEAD' 'EtgMultiplayerPlayerShots.cs')
     if ($LASTEXITCODE) { throw "Cannot read HEAD" }
     $shots = $before -join [char]10
     Write-Host 'NEGATIVE CONTROL: HEAD'
 }
 $stub = Read 'tests/PlayerShotModelTests.cs'
-$net = Read 'src/EtgMultiplayerProjectileNativeCapture.cs'
-$wire = Read 'src/EtgMultiplayerProtocol.cs'
+$net = Read 'EtgMultiplayerProjectileNativeCapture.cs'
+$wire = Read 'EtgMultiplayerProtocol.cs'
 $cs = 'using System.Text;' + [char]10 + (Slice $stub 'using System;' 'internal static class CompatShotShell')
 $cs = $cs.Replace('public class Collection {','public class Collection { public int GetInstanceID() { return GetHashCode(); }')
 $cs += Slice $stub 'public enum ChannelId' 'private static bool ProjectileMatches('
@@ -292,7 +307,7 @@ namespace EtgMultiplayer {
 }
 '@
 $files = foreach ($name in 'PlayerShotProduction','PlayerShotLease','ProjectileMotion','ProjectileWire','CompatShotShellWire','AllocA1Pilot') {
-    $file = Join-Path $root "src/EtgMultiplayer$name.cs"
+    $file = Resolve-EtgmSrc $root "EtgMultiplayer$name.cs"
     Safe $file
     $file
 }

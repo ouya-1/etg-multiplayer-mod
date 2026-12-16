@@ -1046,7 +1046,7 @@ namespace EtgMultiplayer
                             // 所以这里只记下目标；绑定成功后再由 `ApplyPendingConnectTarget` 变成对端。
                             pendingConnectEndpoint = target;
                             ipField = target.Address.ToString();
-                            link = LinkState.Connecting;
+                            connectionState.SetLink(LinkState.Connecting);
                         }
                         else Log.LogWarning("-etgm-connect requires an IPv4 address or IPv4:port; ignoring invalid target.");
                     }

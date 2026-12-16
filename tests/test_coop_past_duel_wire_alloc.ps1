@@ -1,10 +1,19 @@
 #requires -Version 7
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
-$path = 'src/EtgMultiplayerCoopPastDuelWire.cs'
+$path = 'EtgMultiplayerCoopPastDuelWire.cs'
 $root = Split-Path $PSScriptRoot
-$old = (git -C $root show "56b4fe47:$path") -join [Environment]::NewLine
+$old = (git -C $root show "56b4fe47:src/$path") -join [Environment]::NewLine
 if ($LASTEXITCODE) { throw 'Cannot load 56b4fe47' }
-$new = Get-Content (Join-Path $root $path) -Raw
+$new = Get-Content (Resolve-EtgmSrc (Join-Path $root 'src') $path) -Raw
 if ($new -match 'BitConverter\.GetBytes\(') { throw 'Temporary arrays remain' }
 
 # Shared stand-ins isolate this codec from the rest of the game.

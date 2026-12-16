@@ -218,14 +218,13 @@ namespace EtgMultiplayer
             }
             if (plugin != null && plugin.hosting && plugin.PlayerExplosionSourceCurrent(activePlayerExplosionSource))
             {
-                int previous = plugin.applyingEffectAttributionSlot;
-                plugin.applyingEffectAttributionSlot = 0;
+                int previous = plugin.BeginEffectAttributionScope(0);
                 try
                 {
                     health.ApplyDamage(damage, direction, sourceName, damageTypes, damageCategory,
                         ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps);
                 }
-                finally { plugin.applyingEffectAttributionSlot = previous; }
+                finally { plugin.EndEffectAttributionScope(previous); }
                 return;
             }
             health.ApplyDamage(damage, direction, sourceName, damageTypes, damageCategory,

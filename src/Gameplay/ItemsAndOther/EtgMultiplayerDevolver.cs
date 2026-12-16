@@ -263,14 +263,16 @@ namespace EtgMultiplayer
 
         private void TransformDevolverEnemy(AIActor actor, AIActor target, GameObject effect, int slot)
         {
-            int previous = applyingEffectAttributionSlot;
             HealthHaver previousHealth = devolvingHealth;
-            applyingEffectAttributionSlot = slot;
-            devolvingHealth = actor.healthHaver;
-            try { actor.Transmogrify(target, effect); }
+            int previous = BeginEffectAttributionScope(slot);
+            try
+            {
+                devolvingHealth = actor.healthHaver;
+                actor.Transmogrify(target, effect);
+            }
             finally
             {
-                applyingEffectAttributionSlot = previous;
+                EndEffectAttributionScope(previous);
                 devolvingHealth = previousHealth;
             }
         }

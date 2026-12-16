@@ -218,9 +218,10 @@ try {
     [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($true))
     $sources = @($path)
     $define = ''
-    $core = Join-Path (Split-Path -Parent $PSScriptRoot) 'src/EtgMultiplayerSessionAuthorityCore.cs'
-    if (Test-Path -LiteralPath $core) {
-        $sources += (Get-TestInputPlainItem $core).FullName
+    $core = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot '../src') | Where-Object Name -eq 'EtgMultiplayerSessionAuthorityCore.cs')
+    if ($core.Count -gt 1) { throw 'Ambiguous EtgMultiplayerSessionAuthorityCore.cs' }
+    if ($core.Count -eq 1) {
+        $sources += (Get-TestInputPlainItem $core[0].FullName).FullName
         $define = ';A2'
         'Core: A2 source; plugin aliases: fixture'
     } else { 'Core: pre-A2 fixture; plugin aliases: fixture' }

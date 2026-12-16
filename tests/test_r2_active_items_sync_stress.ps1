@@ -1,10 +1,17 @@
 param([switch]$EmitFixture)
 $ErrorActionPreference = 'Stop'
 
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 # Use the same unmodified Roslyn product spans, .NET Framework /langversion:5 compiler,
 # Unity stand-ins, in-memory transports and guarded scratch cleanup as the authority suite.
 if (-not $EmitFixture) {
-    $product = Get-Content -Raw -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'src/EtgMultiplayerActiveEffectWorld.cs')
+    $product = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Split-Path $PSScriptRoot) 'EtgMultiplayerActiveEffectWorld.cs')
     $collect = [regex]::Match($product, '(?ms)^        private void CollectCorpseBlastTargets\(.*?^        \}')
     $blast = [regex]::Match($product, '(?ms)^        private int ExplodeCorpsesInRoom\(.*?^        \}')
     if (!$collect.Success -or !$blast.Success -or !$blast.Value.Contains('CollectCorpseBlastTargets(') -or

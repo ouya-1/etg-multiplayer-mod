@@ -1,11 +1,20 @@
+function Resolve-EtgmSrc([string]$Root, [string]$FileName, [switch]$Relative) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    if ($Relative) { return $hits[0].FullName.Substring($Root.Length + 1) }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $project ('build\bashellisk-death-capture-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $out | Out-Null
-$paths = @('src\EtgMultiplayerBashelliskDeathCapture.cs','src\EtgMultiplayerLightingEnumerator.cs',
-    'src\EtgMultiplayerScopedNativeIterator.cs','src\EtgMultiplayerBashelliskDeathSampler.cs',
-    'src\EtgMultiplayerBashelliskDeathWire.cs','src\EtgMultiplayerBossChildrenWire.cs',
-    'src\EtgMultiplayerProtocol.cs','src\EtgMultiplayerReliableStream.cs',
+$paths = @((Resolve-EtgmSrc $project 'EtgMultiplayerBashelliskDeathCapture.cs' -Relative),(Resolve-EtgmSrc $project 'EtgMultiplayerLightingEnumerator.cs' -Relative),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerScopedNativeIterator.cs' -Relative),(Resolve-EtgmSrc $project 'EtgMultiplayerBashelliskDeathSampler.cs' -Relative),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerBashelliskDeathWire.cs' -Relative),(Resolve-EtgmSrc $project 'EtgMultiplayerBossChildrenWire.cs' -Relative),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerProtocol.cs' -Relative),(Resolve-EtgmSrc $project 'EtgMultiplayerReliableStream.cs' -Relative),
     'tests\BashelliskDeathSamplerTests.cs','tests\BashelliskDeathLeaseTests.cs',
     'tests\test_bashellisk_death_capture.ps1','tests\BashelliskDeathLeaseApiTests.cs')
 $inputs = @(foreach ($path in $paths) {

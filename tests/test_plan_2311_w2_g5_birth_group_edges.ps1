@@ -1,10 +1,16 @@
 #requires -Version 7.0
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$root = Split-Path -Parent $PSScriptRoot
-$policy = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerBirthGroupPolicy.cs'))
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
+$policy = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerBirthGroupPolicy.cs'))
 $projectiles = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Projectiles
-$world = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerWorld.cs'))
+$world = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerWorld.cs'))
 
 function Get-Fragment([string]$source, [string]$pattern) {
     $hits = [regex]::Matches($source, $pattern)

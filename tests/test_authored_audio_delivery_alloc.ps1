@@ -1,11 +1,19 @@
 # Run in a fresh PowerShell 7 process; allocation counters are test-only.
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
-$file = 'src/EtgMultiplayerAuthoredAudioDelivery.cs'
-$base = git -C $repo show "2fd364f4:$file"
+$file = 'EtgMultiplayerAuthoredAudioDelivery.cs'
+$base = git -C $repo show "2fd364f4:src/$file"
 if ($LASTEXITCODE -ne 0) { throw 'Missing baseline 2fd364f4' }
 $old = ($base -join [Environment]::NewLine).Replace('namespace EtgMultiplayer', 'namespace Before')
-$new = (Get-Content (Join-Path $repo $file) -Raw).Replace('namespace EtgMultiplayer', 'namespace After')
+$new = (Get-Content (Resolve-EtgmSrc $repo $file) -Raw).Replace('namespace EtgMultiplayer', 'namespace After')
 $probe = @'
 using System;
 using Old = AudioPair.Before.AuthoredAudioDeliveryWire;

@@ -1,4 +1,12 @@
 param([string]$Root = (Split-Path -Parent $PSScriptRoot), [string]$Out = '')
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 if (-not [IO.Path]::IsPathFullyQualified($Root)) { throw 'ROOT_MUST_BE_ABSOLUTE' }
@@ -27,9 +35,9 @@ $null = New-Item -ItemType Directory -Path $out
 $owner = (Get-Acl -LiteralPath $out).Owner
 $generated = [Collections.Generic.List[string]]::new()
 $retired = [Collections.Generic.List[string]]::new()
-$inputPaths = @('src/EtgMultiplayerLobbyMetrics.cs', 'tests/LobbyMetricsTests.cs', 'tests/test_lobby_metrics.ps1',
-    'src/EtgMultiplayerLobbyPresentation.cs', 'src/EtgMultiplayerBrowserUi.cs', 'src/EtgMultiplayerLobbyPanel.cs',
-    'src/EtgMultiplayerClock.cs', 'src/EtgMultiplayerHudCorner.cs', 'src/EtgMultiplayerFoyerLobby.cs') | ForEach-Object { Join-Path $root $_ }
+$inputPaths = @((Resolve-EtgmSrc $root 'EtgMultiplayerLobbyMetrics.cs'), (Join-Path $root 'tests/LobbyMetricsTests.cs'), (Join-Path $root 'tests/test_lobby_metrics.ps1'),
+    (Resolve-EtgmSrc $root 'EtgMultiplayerLobbyPresentation.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerBrowserUi.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerLobbyPanel.cs'),
+    (Resolve-EtgmSrc $root 'EtgMultiplayerClock.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerHudCorner.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerFoyerLobby.cs'))
 $result = [ordered]@{
     passed = $false; status = 'blocked'; error = $null; candidateCommit = $null
     sourceRoot = $root; output = $out; inputPaths = $inputPaths
@@ -40,11 +48,11 @@ $result = [ordered]@{
 try {
     $result.candidateCommit = (& git -C $root rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0) { throw 'Candidate commit unavailable' }
-    foreach ($path in @('src/EtgMultiplayerLobbyMetrics.cs', 'tests/LobbyMetricsTests.cs', 'tests/test_lobby_metrics.ps1')) {
+    foreach ($path in @((Resolve-EtgmSrc $root 'EtgMultiplayerLobbyMetrics.cs'), (Join-Path $root 'tests/LobbyMetricsTests.cs'), (Join-Path $root 'tests/test_lobby_metrics.ps1'))) {
         $name = Split-Path -Leaf $path
         $copy = Join-Path $out $name
         $generated.Add($copy)
-        Copy-Item -LiteralPath (Join-Path $root $path) -Destination $copy
+        Copy-Item -LiteralPath $path -Destination $copy
     }
     $exe = Join-Path $out 'lobby-metrics.exe'
     $generated.Add($exe)
@@ -60,7 +68,7 @@ try {
     if ($result.testExitCode -ne 0) { throw 'Lobby metrics tests failed' }
 
     # Wiring: the lobby layout must call the helpers instead of writing its own numbers (#365, 2026-10-29 960x540).
-    function Read-Source([string]$name) { [IO.File]::ReadAllText((Join-Path $root ('src\' + $name))) }
+    function Read-Source([string]$name) { [IO.File]::ReadAllText((Resolve-EtgmSrc $root $name)) }
     $presentation = Read-Source 'EtgMultiplayerLobbyPresentation.cs'
     $browser = Read-Source 'EtgMultiplayerBrowserUi.cs'
     $panel = Read-Source 'EtgMultiplayerLobbyPanel.cs'

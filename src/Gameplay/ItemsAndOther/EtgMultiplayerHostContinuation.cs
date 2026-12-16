@@ -462,7 +462,8 @@ namespace EtgMultiplayer
                     };
                 }
                 statsRevision = vitalsRevision = coopLifeRevision = 1;
-                link = LinkState.Listening; linkError = ""; hostCheckpointError = "";
+                connectionState.SetLinkWithError(LinkState.Listening, "");
+                hostCheckpointError = "";
                 LogBoth("Host continuation opened: epoch=" + epoch + " checkpoint=" + checkpoint.id
                     + " destination=" + checkpoint.floor.scene + " players=" + checkpoint.players.Count);
                 return true;

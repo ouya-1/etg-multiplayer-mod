@@ -1,8 +1,14 @@
 $ErrorActionPreference = 'Stop'
-$src = Join-Path $PSScriptRoot '../src'
-$wire = Get-Content "$src/EtgMultiplayerProjectileWire.cs" -Raw
-$protocol = Get-Content "$src/EtgMultiplayerProtocol.cs" -Raw
-$sender = Get-Content "$src/EtgMultiplayerProjectileSnapshotRoute.cs" -Raw
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
+$wire = Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerProjectileWire.cs') -Raw
+$protocol = Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerProtocol.cs') -Raw
+$sender = Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerProjectileSnapshotRoute.cs') -Raw
 # Compile the production packing branch and actual envelope validator/decoder, without Unity.
 $layout = [regex]::Match($protocol,'(?ms)^    internal static class ShotRecordLayout\b.*?^    }').Value
 $branch = [regex]::Match($sender,'(?ms)^            int packedLength = ProjectileWire.GetPackedRecordsLength\(packet, ProjectileHeaderSize, out mask\);.*?(?=^            BroadcastProjectilePacket\(packet\);)').Value

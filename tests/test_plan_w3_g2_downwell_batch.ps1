@@ -1,5 +1,12 @@
 $ErrorActionPreference = 'Stop'
-$wire = Get-Content -Raw "$PSScriptRoot/../src/EtgMultiplayerPlayerDownwellAfterImageWire.cs"
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
+$wire = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerPlayerDownwellAfterImageWire.cs')
 $legacy = Get-Content -Raw "$PSScriptRoot/PlayerDownwellAfterImageWireTests.cs"
 $harness = @'
 namespace UnityEngine {

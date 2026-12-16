@@ -2,6 +2,14 @@
 # Extracts the exact <ELEVATOR-DIAG-BEGIN>..<ELEVATOR-DIAG-END> region from the probe file.
 # Rules under test: every field is tri-state (missing input -> explicit unobserved(input-missing:x),
 # never a silent 0/false), booleans are asserted on both sides, and the raw sample is echoed.
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = "Stop"
 $tests = $PSScriptRoot
 $repo = Split-Path -Parent $tests
@@ -217,7 +225,7 @@ $productNames = @("deferredFloorEnqueued", "deferredFloorConsumed")
 $nativeNames = @("m_isArrived", "elevatorAnimator", "CurrentClip", "AnimationCompleted")
 if ($productNames.Count -ne $productExpected) { throw ("ELEVATOR-DIAG-IDENT-PRODUCT-COUNT-DRIFT expected=$productExpected actual=" + $productNames.Count) }
 if ($nativeNames.Count -ne $nativeExpected) { throw ("ELEVATOR-DIAG-IDENT-NATIVE-COUNT-DRIFT expected=$nativeExpected actual=" + $nativeNames.Count) }
-$srcFiles = @(Get-ChildItem -LiteralPath (Join-Path $repo "src") -Filter *.cs -File -ErrorAction SilentlyContinue)
+$srcFiles = @(Get-ChildItem -LiteralPath (Join-Path $repo "src") -Recurse -Filter *.cs -File -ErrorAction SilentlyContinue)
 if ($srcFiles.Count -eq 0) { throw "ELEVATOR-DIAG-IDENT-NO-SRC" }
 $productMissing = @()
 foreach ($name in $productNames) {
@@ -260,7 +268,7 @@ function Test-InstanceMemberKind([string] $snippet, [string] $declaringType) {
     $property = [regex]::Match($snippet, "Instance\s*\{\s*get")
     return ($field.Success -and -not $property.Success)
 }
-$modPath = Join-Path $repo "src/EtgMultiplayerMod.cs"
+$modPath = Resolve-EtgmSrc $repo 'EtgMultiplayerMod.cs'
 if (-not (Test-Path -LiteralPath $modPath)) { throw "ELEVATOR-DIAG-REFLECT-NO-MOD" }
 $modText = Get-Content -LiteralPath $modPath -Raw
 if ($modText -notmatch "namespace\s+EtgMultiplayer\b") { throw "ELEVATOR-DIAG-REFLECT-NAMESPACE-DRIFT" }

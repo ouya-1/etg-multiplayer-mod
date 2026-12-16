@@ -2,10 +2,17 @@
 # callbacks in memory. Unity objects, the transport and unrelated subsystems are stubs.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-function Read-Repo($name) { [IO.File]::ReadAllText((Join-Path $root $name)) }
-$c = Read-Repo 'src/EtgMultiplayerCombat.cs'
-$p = Read-Repo 'src/EtgMultiplayerProjectiles.cs'
-$w = Read-Repo 'src/EtgMultiplayerProjectileWire.cs'
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
+function Read-Repo($name) { [IO.File]::ReadAllText((Resolve-EtgmSrc $name)) }
+$c = Read-Repo 'EtgMultiplayerCombat.cs'
+$p = Read-Repo 'EtgMultiplayerProjectiles.cs'
+$w = Read-Repo 'EtgMultiplayerProjectileWire.cs'
 # Linked worktrees may only have the untracked native reference in the main checkout.
 $native = 'decompiled/KilledEnemiesBecomeProjectileModifier.cs'
 $nativeRoot = $root
@@ -44,7 +51,7 @@ Require $p @('MsgProjectileSnapshot = 0x30;', 'MsgProjectileRemove = 0x31;', 'Pr
     'projectile.Owner = null;', 'projectile.Shooter = null;', 'liveOwner = false;')
 $ack = Part $c 'private void HandleEnemyHitAck(' 'private void TickCombat('
 if ($ack -match 'Instantiate|OnHitEnemy|ConvertRemoteCorpse|HandleHitEnemy') { throw 'ACK replayed conversion' }
-$d = Read-Repo 'src/EtgMultiplayerProjectileDescriptorWire.cs'
+$d = Read-Repo 'EtgMultiplayerProjectileDescriptorWire.cs'
 # Compile the real ordinary pending pass, not an approximation of its resolution predicate.
 $pass = Part $p 'List<uint> queued = scratchPendingProjectileIds;' 'List<uint> expired = scratchExpiredProjectileIds;'
 $prefab = Part $p 'private Projectile ResolveProjectilePrefab(' 'if (IsTrapOwner(state.owner) && state.kind == RoomChallengeProjectileKind)'

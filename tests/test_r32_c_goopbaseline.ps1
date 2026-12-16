@@ -2,6 +2,14 @@
 # Offline Framework C# 5. Engine, inventory and network edges are stubs.
 # Reuse C# stub text from R29 only; never execute or change either older test.
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 function Plain($path) {
     for ($p = Get-Item -LiteralPath $path -Force; $p; $p = [IO.Directory]::GetParent($p.FullName)) {
@@ -10,7 +18,7 @@ function Plain($path) {
 }
 Plain $PSCommandPath
 function ReadFile($path) { Plain $path; [IO.File]::ReadAllText($path) }
-function Source($unit) { ReadFile (Join-Path $root "src/EtgMultiplayer$unit.cs") }
+function Source($unit) { ReadFile (Resolve-EtgmSrc $root "EtgMultiplayer$unit.cs") }
 function Span($text, $start, $end) {
     $i = $text.IndexOf($start, [StringComparison]::Ordinal)
     if ($i -lt 0) { throw "Missing start $start" }
@@ -32,7 +40,7 @@ $a = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source 
 $b = Source GoopBaseline
 $n = Source GoopNativeAdapter
 $g = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Goop
-$wire = Join-Path $root 'src/EtgMultiplayerGoopWire.cs'
+$wire = Resolve-EtgmSrc $root 'EtgMultiplayerGoopWire.cs'
 Plain $wire
 $code = @(
     Span $items 'using System;' '    public static class Object {'
@@ -311,7 +319,7 @@ try {
     $env:TMP=$env:TEMP=$dir
     [IO.File]::WriteAllText($cs,$code)
     Plain $cs
-    & "$fw\csc.exe" /nologo /noconfig /utf8output /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs $wire (Join-Path $root 'src/EtgMultiplayerGoopReplayTimingRules.cs') (Join-Path $root 'src/EtgMultiplayerActiveEffectRetirementRules.cs')
+    & "$fw\csc.exe" /nologo /noconfig /utf8output /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs $wire (Resolve-EtgmSrc $root 'EtgMultiplayerGoopReplayTimingRules.cs') (Resolve-EtgmSrc $root 'EtgMultiplayerActiveEffectRetirementRules.cs')
     if ($LASTEXITCODE) {throw "R32C compile failed: $LASTEXITCODE"}
     Plain $exe
     & $exe

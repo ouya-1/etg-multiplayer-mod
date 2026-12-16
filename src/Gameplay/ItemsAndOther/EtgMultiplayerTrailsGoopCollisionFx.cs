@@ -184,15 +184,14 @@ namespace EtgMultiplayer
             GameActorFireEffect fire)
         {
             if (plugin == null || actor == null || fire == null || !actor.IsNormalEnemy || actor.IsHarmlessEnemy) return;
-            int prevSlot = plugin.applyingEffectAttributionSlot;
-            plugin.applyingEffectAttributionSlot = slot;
+            int prevSlot = plugin.BeginEffectAttributionScope(slot);
             try
             {
                 actor.ApplyEffect(fire);
             }
             finally
             {
-                plugin.applyingEffectAttributionSlot = prevSlot;
+                plugin.EndEffectAttributionScope(prevSlot);
             }
         }
 
@@ -1060,8 +1059,7 @@ namespace EtgMultiplayer
                 return;
             }
             cheeseConsumedEnemies.Add(id);
-            int prevSlot = applyingEffectAttributionSlot;
-            applyingEffectAttributionSlot = slot;
+            int prevSlot = BeginEffectAttributionScope(slot);
             try
             {
                 KeyBulletManController keyMan = state.actor.GetComponent<KeyBulletManController>();
@@ -1072,7 +1070,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                applyingEffectAttributionSlot = prevSlot;
+                EndEffectAttributionScope(prevSlot);
             }
             SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             if (!allowPendingGrace) UpdateHostEnvironmentLedger(slot, txn, EnvironmentAckApplied);

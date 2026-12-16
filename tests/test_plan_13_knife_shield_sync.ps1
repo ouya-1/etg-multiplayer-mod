@@ -1,9 +1,17 @@
 #requires -Version 7.0
 # Exercise the production hooks, slot reconciliation, sender and wire against
 # lightweight engine doubles. No game, transport, build or disk assembly needed.
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
-$c = Get-Content -Raw (Join-Path $PSScriptRoot '../src/EtgMultiplayerCompanions.cs')
-$k = Get-Content -Raw (Join-Path $PSScriptRoot '../src/EtgMultiplayerKnifeDamage.cs')
+$c = Get-Content -Raw (Resolve-EtgmSrc (Split-Path -Parent $PSScriptRoot) 'EtgMultiplayerCompanions.cs')
+$k = Get-Content -Raw (Resolve-EtgmSrc (Split-Path -Parent $PSScriptRoot) 'EtgMultiplayerKnifeDamage.cs')
 function Part($code, $start, $end) {
     $i = $code.IndexOf($start)
     $j = $code.IndexOf($end, $i)
@@ -11,7 +19,7 @@ function Part($code, $start, $end) {
     $code.Substring($i, $j - $i)
 }
 $wire = foreach ($name in 'CompanionsWire','PacketSlice','ProjectileWire','MeterWire') {
-    $raw = Get-Content -Raw (Join-Path $PSScriptRoot "../src/EtgMultiplayer$name.cs")
+    $raw = Get-Content -Raw (Resolve-EtgmSrc (Split-Path -Parent $PSScriptRoot) "EtgMultiplayer$name.cs")
     $raw.Substring($raw.IndexOf('namespace EtgMultiplayer'))
 }
 foreach ($hook in 'Initialize','DestroyKnife','OnDestroy','HandleCollision') {

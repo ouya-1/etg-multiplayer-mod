@@ -1,4 +1,12 @@
 param([string]$SourceRoot = '', [string]$OutputDirectory = '')
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -19,7 +27,7 @@ foreach ($spec in @(
     @{File='EtgMultiplayerProjectiles.cs'; Methods=@('TickProjectileSync')},
     @{File='EtgMultiplayerMagnificence.cs'; Methods=@('ResetMagnificenceRun')}
 )) {
-    $path = Join-Path $SourceRoot ('src/' + $spec.File)
+    $path = Resolve-EtgmSrc $SourceRoot $spec.File
     $text = [IO.File]::ReadAllText($path)
     foreach ($name in $spec.Methods) {
         $matches = [regex]::Matches($text, '(?ms)^        (?:private|public) (?:static )?\w+ ' +
@@ -29,7 +37,7 @@ foreach ($spec in @(
     }
     Copy-Item -LiteralPath $path -Destination (Join-Path $out $spec.File)
 }
-$path = Join-Path $SourceRoot 'src/EtgMultiplayerPickups.cs'
+$path = Resolve-EtgmSrc $SourceRoot 'EtgMultiplayerPickups.cs'
 $text = [IO.File]::ReadAllText($path)
 $drain = [regex]::Match($text, '(?ms)^        private void DrainPendingPickupSpawns\(\).*?^        \}')
 if ($drain.Success) { $pieces.Add($drain.Value) }
@@ -41,7 +49,7 @@ else {
 }
 Copy-Item -LiteralPath $path -Destination (Join-Path $out 'EtgMultiplayerPickups.cs')
 $pieces.Add('public partial class SteamP2PTransport {')
-$path = Join-Path $SourceRoot 'src/EtgMultiplayerSteamTransport.cs'
+$path = Resolve-EtgmSrc $SourceRoot 'EtgMultiplayerSteamTransport.cs'
 $text = [IO.File]::ReadAllText($path)
 $matches = [regex]::Matches($text, '(?ms)^            public bool TryReceiveSteam\(.*?^            \{.*?^            \}')
 if ($matches.Count -ne 1) { throw 'Extraction mismatch: TryReceiveSteam' }

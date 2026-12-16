@@ -6,7 +6,7 @@
 # assertions since.  This gate runs the same contract without Unity, the game or a deploy:
 #
 #   * it reads the WIRE layout (flag bits, reserved mask, record size, offsets) straight out
-#     of the shipped src/EtgMultiplayerMod.cs, so the cases below are tied to the product's
+#     of the shipped EtgMultiplayerMod.cs, so the cases below are tied to the product's
 #     own encoder/decoder instead of to a copy of them (a product that moves the bits reds
 #     here with a named reading instead of silently reshaping what a teammate sees);
 #   * it asserts the two apply sites that make the visual and the hitbox independent, and
@@ -15,6 +15,15 @@
 #   * it re-runs the same cases with the two visual bits swapped and requires them to FAIL,
 #     which is the red-capability proof for everything above (a gate that cannot red is not
 #     a gate).
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSEdition -eq 'Core') { throw 'Use Windows PowerShell 5.1 for .NET Framework validation.' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -27,7 +36,7 @@ if (-not $out.StartsWith($allowed, [StringComparison]::OrdinalIgnoreCase)) { thr
 if (Test-Path -LiteralPath $out) { throw "Attempt exists, preserved: $out" }
 $null = New-Item -ItemType Directory -Path $out
 
-$modSource = Join-Path $project 'src\EtgMultiplayerMod.cs'
+$modSource = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerMod.cs'
 $caseSource = Join-Path $PSScriptRoot 'EnemyVisualContractCases.cs'
 $inputs = @($caseSource, $modSource, $PSCommandPath)
 $inputs | ForEach-Object { Get-FileHash -LiteralPath $_ -Algorithm SHA256 } |
@@ -102,7 +111,7 @@ if ($applyVis) { Write-Output ('ENEMYVISUAL-APPLY-RENDERER EtgMultiplayerMod.cs:
 
 # --- replicas never enable native AI or animation playback -----------------------------------
 $aiHits = New-Object System.Collections.Generic.List[string]
-foreach ($source in (Get-ChildItem -LiteralPath (Join-Path $project 'src') -Filter '*.cs')) {
+foreach ($source in (Get-ChildItem -LiteralPath (Join-Path $project 'src') -File -Recurse -Filter '*.cs')) {
     $n = 0
     foreach ($row in (Get-Content -LiteralPath $source.FullName)) {
         $n++

@@ -519,15 +519,14 @@ namespace EtgMultiplayer
                 if (prefab != null)
                 {
                     GameObject poof = (GameObject)ResourceCache.Acquire("Global VFX/VFX_Item_Spawn_Poof");
-                    int prevSlot = __instance.applyingEffectAttributionSlot;
-                    __instance.applyingEffectAttributionSlot = slot;
+                    int prevSlot = __instance.BeginEffectAttributionScope(slot);
                     try
                     {
                         state.actor.Transmogrify(prefab, poof);
                     }
                     finally
                     {
-                        __instance.applyingEffectAttributionSlot = prevSlot;
+                        __instance.EndEffectAttributionScope(prevSlot);
                     }
                 }
             }
@@ -710,15 +709,14 @@ namespace EtgMultiplayer
                         hitWall = true;
                     }
                     if (!hitWall) lastValidPosition = pt;
-                    int prevSlot = applyingEffectAttributionSlot;
-                    applyingEffectAttributionSlot = slot;
+                    int prevSlot = BeginEffectAttributionScope(slot);
                     try
                     {
                         Exploder.Explode(lastValidPosition, mod.LinearChainExplosionData, currentDirection);
                     }
                     finally
                     {
-                        applyingEffectAttributionSlot = prevSlot;
+                        EndEffectAttributionScope(prevSlot);
                     }
                 }
                 yield return null;

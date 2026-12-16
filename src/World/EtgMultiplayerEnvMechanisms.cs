@@ -895,15 +895,14 @@ namespace EtgMultiplayer
             while (elapsed < duration && dungeon != null && GameManager.HasInstance && GameManager.Instance.Dungeon == dungeon)
             {
                 elapsed += BraveTime.DeltaTime;
-                int prevSlot = applyingEffectAttributionSlot;
-                applyingEffectAttributionSlot = slot;
+                int prevSlot = BeginEffectAttributionScope(slot);
                 try
                 {
                     room.ApplyActionToNearbyEnemies(position, modRadius, auraAction);
                 }
                 finally
                 {
-                    applyingEffectAttributionSlot = prevSlot;
+                    EndEffectAttributionScope(prevSlot);
                 }
                 yield return null;
             }

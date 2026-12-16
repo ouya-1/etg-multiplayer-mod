@@ -1,6 +1,15 @@
 #requires -Version 7.0
 param([string]$ChallengeSource)
 
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $baseline = '1c40238f'
@@ -14,7 +23,7 @@ $names = @(
     'EtgMultiplayerRoomLightingWire.cs', 'EtgMultiplayerRoomFootprintWire.cs',
     'EtgMultiplayerRatBossRoomsWire.cs', 'EtgMultiplayerChallengeRoomWire.cs')
 $sources = @([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ColdWire2096Tests.cs')))
-$slice = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerPacketSlice.cs'))
+$slice = [IO.File]::ReadAllText((Resolve-EtgmSrc (Join-Path $root 'src') 'EtgMultiplayerPacketSlice.cs'))
 $sources += "namespace Candidate2096 {`n$slice`n}"
 foreach ($name in $names) {
     $old = git -C $root show "${baseline}:src/$name"
@@ -22,7 +31,7 @@ foreach ($name in $names) {
     $sources += "namespace Baseline2096 {`n$($old -join "`n")`n}"
     $path = if ($ChallengeSource -and $name -eq 'EtgMultiplayerChallengeRoomWire.cs') {
         (Resolve-Path -LiteralPath $ChallengeSource).Path
-    } else { Join-Path $root "src/$name" }
+    } else { Resolve-EtgmSrc (Join-Path $root 'src') $name }
     $sources += "namespace Candidate2096 {`n$([IO.File]::ReadAllText($path))`n}"
 }
 Add-Type -TypeDefinition ($sources -join "`n") -CompilerOptions '/optimize+'

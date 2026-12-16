@@ -1,5 +1,13 @@
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
-$src = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../src/EtgMultiplayerMidRunJoin.cs')).Replace("`r`n", "`n")
+$src = (Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Split-Path -Parent $PSScriptRoot) 'EtgMultiplayerMidRunJoin.cs')).Replace("`r`n", "`n")
 function Extract([string]$pattern) {
     $hits = [regex]::Matches($src, $pattern, 'Multiline, Singleline')
     if ($hits.Count -ne 1) { throw "Expected one source match: $pattern" }

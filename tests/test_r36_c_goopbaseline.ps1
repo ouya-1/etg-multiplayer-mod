@@ -3,6 +3,21 @@ param([switch]$Before)
 # Offline C#5. Exercise the actual installer/report and cue/status paths. The two
 # earlier fixtures supply only C# data/manager stubs, never executable PowerShell.
 $ErrorActionPreference='Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
+function Resolve-EtgmGitSrc([string]$Root, [string]$Revision, [string]$FileName) {
+    $hits = @(git --no-pager --no-optional-locks --no-lazy-fetch -c core.quotePath=false -C $Root ls-tree -r --name-only --end-of-options $Revision -- src |
+        Where-Object { [IO.Path]::GetFileName($_) -ceq $FileName })
+    if ($LASTEXITCODE -or $hits.Count -ne 1) { throw "Expected one $FileName under src at $Revision, found $($hits.Count)" }
+    "${Revision}:$($hits[0])"
+}
+
 $root=Split-Path $PSScriptRoot -Parent
 function Plain($path) {
     for ($p=[IO.Path]::GetFullPath($path); $p; $p=[IO.Path]::GetDirectoryName($p)) {
@@ -23,12 +38,12 @@ foreach ($dll in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') {
 }
 $opt=[Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 function Unit($name) {
-    $relative="src/EtgMultiplayer$name.cs"
+    $relative="EtgMultiplayer$name.cs"
     $src = if ($name -eq 'Goop') { & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Goop }
-           else { Read (Join-Path $root $relative) }
+           else { Read (Resolve-EtgmSrc $root $relative) }
     if ($Before -and $name -cin 'GoopBaseline','GoopNativeAdapter','ShooterContactCue','EnemyStatus') {
         $env:GIT_NO_LAZY_FETCH='1'
-        $lines=git --no-optional-locks -c core.fsmonitor=false --no-pager -C $root show --no-textconv --no-ext-diff "HEAD:$relative"
+        $lines=git --no-optional-locks -c core.fsmonitor=false --no-pager -C $root show --no-textconv --no-ext-diff (Resolve-EtgmGitSrc $root 'HEAD' $relative)
         if ($LASTEXITCODE) {throw "git show: $relative"}
         $src=$lines -join [Environment]::NewLine
     }
@@ -78,7 +93,7 @@ $fields=foreach ($n in $nodes) {
         }
     }
 }
-$wire=Join-Path $root 'src/EtgMultiplayerGoopWire.cs'
+$wire=Resolve-EtgmSrc $root 'EtgMultiplayerGoopWire.cs'
 Plain $wire
 $r29=Read (Join-Path $PSScriptRoot 'test_r29_a_goopnativeadapter.ps1')
 $r34=Read (Join-Path $PSScriptRoot 'test_r34_a_goop.ps1')
@@ -436,7 +451,7 @@ try {
     $env:TMP=$env:TEMP=$dir
     [IO.File]::WriteAllText($cs,$code)
     Plain $cs
-    & "$fw\csc.exe" /nologo /noconfig /utf8output /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs $wire (Join-Path $root 'src/EtgMultiplayerGoopReplayTimingRules.cs')
+    & "$fw\csc.exe" /nologo /noconfig /utf8output /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs $wire (Resolve-EtgmSrc $root 'EtgMultiplayerGoopReplayTimingRules.cs')
     if ($LASTEXITCODE) {throw "R36C compiler exit $LASTEXITCODE"}
     Plain $exe
     & $exe

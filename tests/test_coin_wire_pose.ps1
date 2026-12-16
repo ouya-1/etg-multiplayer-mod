@@ -1,4 +1,13 @@
 param([switch]$Mutations)
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 # #355: coin wire-pose contract. Slices the product's pure computation by brace matching; no Unity start.
 $project = Split-Path -Parent $PSScriptRoot
@@ -33,7 +42,7 @@ $pieces.Add('using System; using System.Collections.Generic; namespace EtgMultip
 $pieces.Add('private readonly List<CoinFlight> coinFlights = new List<CoinFlight>();')
 $pieces.Add('private sealed class CoinFlight { public WorldCoin coin; }')
 $pieces.Add((Get-Block $body 'private sealed class WorldCoin'))
-$combat = Get-Content -Raw (Join-Path $project 'src/EtgMultiplayerCombat.cs')
+$combat = Get-Content -Raw (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerCombat.cs')
 $pieces.Add((Get-Block $combat '// Native byte order, like BitConverter'))
 foreach ($header in @('private Vector2 CoinWirePose(WorldCoin coin)', 'private void FollowCoinWirePose(WorldCoin coin, Vector2 pose)', 'private byte[] BuildCoinSpawn(WorldCoin coin)')) {
     $pieces.Add((Get-Block $body $header))

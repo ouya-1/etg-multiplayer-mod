@@ -1,4 +1,12 @@
 param([switch]$Mutations, [string]$Root = (Split-Path -Parent $PSScriptRoot), [string]$Out = '')
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 # #361/#362: ping production + display contract. Slices the product's real heartbeat batch, table,
@@ -31,8 +39,8 @@ $owner = (Get-Acl -LiteralPath $run).Owner
 $generated = [Collections.Generic.List[string]]::new()
 $retired = [Collections.Generic.List[string]]::new()
 $fixture = Join-Path $project 'tests/PingDisplayTests.cs'
-$inputPaths = @((Join-Path $project 'src/EtgMultiplayerMod.cs'), (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs'),
-    (Join-Path $project 'src/EtgMultiplayerHud.cs'), (Join-Path $project 'src/EtgMultiplayerSession.cs'),
+$inputPaths = @((Resolve-EtgmSrc $project 'EtgMultiplayerMod.cs'), (Resolve-EtgmSrc $project 'EtgMultiplayerProjectileWire.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerHud.cs'), (Resolve-EtgmSrc $project 'EtgMultiplayerSession.cs'),
     $fixture, (Join-Path $project 'tests/test_ping_display.ps1'))
 $rejected = [Collections.Generic.List[string]]::new()
 $mutationRuns = [Collections.Generic.List[object]]::new()
@@ -47,9 +55,9 @@ $result = [ordered]@{
 try {
 $result.candidateCommit = (& git -C $project rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Candidate commit unavailable' }
-$mod = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerMod.cs'))
-$hud = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerHud.cs'))
-$session = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerSession.cs'))
+$mod = [IO.File]::ReadAllText((Resolve-EtgmSrc $project 'EtgMultiplayerMod.cs'))
+$hud = [IO.File]::ReadAllText((Resolve-EtgmSrc $project 'EtgMultiplayerHud.cs'))
+$session = [IO.File]::ReadAllText((Resolve-EtgmSrc $project 'EtgMultiplayerSession.cs'))
 
 function Get-Block([string]$Text, [string]$Header) {
     $at = $Text.IndexOf($Header)
@@ -123,7 +131,7 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $run 'PingDisplayTests.exe'
 $generated.Add($exe)
 $result.status = 'failed'
-& $compiler -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') 2>&1 | Tee-Object -FilePath (Join-Path $run 'compile.log')
+& $compiler -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture (Resolve-EtgmSrc $project 'EtgMultiplayerProjectileWire.cs') 2>&1 | Tee-Object -FilePath (Join-Path $run 'compile.log')
 $result.compileExitCode = $LASTEXITCODE
 if ($result.compileExitCode -ne 0) { throw ('Ping display test compilation failed: ' + $run) }
 $log = @(& $exe 2>&1)
@@ -156,7 +164,7 @@ if ($Mutations) {
         $generated.Add($mutantExe)
         $mutationReceipt = [ordered]@{ name = $m[0]; compileExitCode = $null; testExitCode = $null }
         $mutationRuns.Add($mutationReceipt)
-        & $compiler -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" $mutant $fixture (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') 2>&1 |
+        & $compiler -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" $mutant $fixture (Resolve-EtgmSrc $project 'EtgMultiplayerProjectileWire.cs') 2>&1 |
             Tee-Object -FilePath (Join-Path $run ($m[0] + '.compile.log'))
         $mutationReceipt.compileExitCode = $LASTEXITCODE
         if ($mutationReceipt.compileExitCode -ne 0) { throw ('Mutation did not compile: ' + $m[0]) }

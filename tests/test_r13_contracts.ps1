@@ -1,6 +1,14 @@
 ﻿param([string]$OutputDirectory = '', [string]$CandidateManifest = '')
 
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 if ($PSVersionTable.PSEdition -eq 'Core') { throw 'Use Windows PowerShell 5.1 for .NET Framework contract validation.' }
 $project = Split-Path -Parent $PSScriptRoot
 $game = Split-Path -Parent $project
@@ -47,7 +55,7 @@ if ($CandidateManifest) {
 # compile the *same source* the product ships, or the closed layer is a copy, not the layer.
 # Strip comments first: this file's own header deliberately names the patterns it forbids,
 # and a naive scan would flag that documentation as a leak (the R12 guard learned this).
-$stateMachine = Join-Path $project 'src\EtgMultiplayerSteamLobby.cs'
+$stateMachine = Resolve-EtgmSrc $project 'EtgMultiplayerSteamLobby.cs'
 $stateBody = [IO.File]::ReadAllText($stateMachine, (New-Object Text.UTF8Encoding($false)))
 $stateBody = [Text.RegularExpressions.Regex]::Replace($stateBody, '/\*.*?\*/', ' ', 'Singleline')
 $stateBody = [Text.RegularExpressions.Regex]::Replace($stateBody, '//[^\n]*', '')
@@ -60,7 +68,7 @@ foreach ($pattern in @('Steam' + 'works', 'Unity' + 'Engine', 'using ' + 'System
 $boundary | Export-Csv -LiteralPath (Join-Path $out 'state-machine-boundary.csv') -NoTypeInformation -Encoding UTF8
 
 $sources = @(
-    (Join-Path $project 'src\EtgMultiplayerTransport.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerTransport.cs'),
     $stateMachine,
     (Join-Path $PSScriptRoot 'R13ContractTests.cs'),
     (Join-Path $PSScriptRoot 'R13ContractMain.cs')
@@ -69,9 +77,9 @@ $sources = @(
 # able to check which revision the guards actually read (PowerShell 5.1 decodes a BOM-less
 # file as ANSI, so this script stays ASCII-only on purpose).
 $guardedSources = @(
-    (Join-Path $project 'src\EtgMultiplayerSteamBridge.cs'),
-    (Join-Path $project 'src\EtgMultiplayerSteamTransport.cs'),
-    (Join-Path $project 'src\EtgMultiplayerMenu.cs')
+    (Resolve-EtgmSrc $project 'EtgMultiplayerSteamBridge.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerSteamTransport.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerMenu.cs')
 )
 $inputs = @($sources) + $guardedSources + @($PSCommandPath)
 if ($CandidateManifest) { $inputs += $CandidateManifest }
@@ -103,10 +111,10 @@ if ($boundary.Count -gt 0) { $failures++ }
 # not make) and the control below mutates the text in memory, so a guard that cannot see a
 # defect cannot pass either.
 $steamFiles = @{
-    bridge = (Join-Path $project 'src\EtgMultiplayerSteamBridge.cs')
-    transport = (Join-Path $project 'src\EtgMultiplayerSteamTransport.cs')
-    menu = (Join-Path $project 'src\EtgMultiplayerMenu.cs')
-    plugin = (Join-Path $project 'src\EtgMultiplayerMod.cs')
+    bridge = (Resolve-EtgmSrc $project 'EtgMultiplayerSteamBridge.cs')
+    transport = (Resolve-EtgmSrc $project 'EtgMultiplayerSteamTransport.cs')
+    menu = (Resolve-EtgmSrc $project 'EtgMultiplayerMenu.cs')
+    plugin = (Resolve-EtgmSrc $project 'EtgMultiplayerMod.cs')
 }
 function Get-CodeOnly([string]$path) {
     $body = [IO.File]::ReadAllText($path, (New-Object Text.UTF8Encoding($false)))
@@ -215,13 +223,13 @@ if ($steamControl -gt 0) { $failures++ }
 # Steam P2P instead of dropping into the IP host path. The controls below mutate the text in
 # memory, so a guard that cannot see its own defect cannot pass either.
 $r133Files = @{
-    transport = (Join-Path $project 'src\EtgMultiplayerTransport.cs')
-    udp = (Join-Path $project 'src\EtgMultiplayerUdpTransport.cs')
-    steam = (Join-Path $project 'src\EtgMultiplayerSteamTransport.cs')
-    plugin = (Join-Path $project 'src\EtgMultiplayerMod.cs')
-    bridge = (Join-Path $project 'src\EtgMultiplayerSteamBridge.cs')
-    menu = (Join-Path $project 'src\EtgMultiplayerMenu.cs')
-    directory = (Join-Path $project 'src\EtgMultiplayerSteamDirectory.cs')
+    transport = (Resolve-EtgmSrc $project 'EtgMultiplayerTransport.cs')
+    udp = (Resolve-EtgmSrc $project 'EtgMultiplayerUdpTransport.cs')
+    steam = (Resolve-EtgmSrc $project 'EtgMultiplayerSteamTransport.cs')
+    plugin = (Resolve-EtgmSrc $project 'EtgMultiplayerMod.cs')
+    bridge = (Resolve-EtgmSrc $project 'EtgMultiplayerSteamBridge.cs')
+    menu = (Resolve-EtgmSrc $project 'EtgMultiplayerMenu.cs')
+    directory = (Resolve-EtgmSrc $project 'EtgMultiplayerSteamDirectory.cs')
 }
 $r133 = @{}
 foreach ($name in $r133Files.Keys) { $r133[$name] = Get-CodeOnly $r133Files[$name] }

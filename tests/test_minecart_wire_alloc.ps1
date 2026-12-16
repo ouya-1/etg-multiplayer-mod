@@ -1,10 +1,18 @@
 # PowerShell 7. Compile only the three packet builders, not the Unity plugin.
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
-$path = 'src/EtgMultiplayerMineCart.cs'
+$path = 'EtgMultiplayerMineCart.cs'
 $root = Split-Path $PSScriptRoot
-$old = (git -C $root show "273e062c:$path") -join "`n"
+$old = (git -C $root show "273e062c:src/$path") -join "`n"
 if ($LASTEXITCODE) { throw 'Cannot read baseline' }
-$new = (Get-Content -LiteralPath (Join-Path $root $path)) -join "`n"
+$new = (Get-Content -LiteralPath (Resolve-EtgmSrc $root $path)) -join "`n"
 if ([regex]::Matches($old,'BitConverter\.GetBytes').Count -ne 16 -or $new.Contains('BitConverter.GetBytes')) {
     throw 'Expected 16 -> 0 GetBytes calls'
 }

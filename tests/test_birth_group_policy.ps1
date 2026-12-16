@@ -4,6 +4,15 @@ param(
     [switch]$Recompute,
     [string]$From
 )
+function Resolve-EtgmSrc([string]$Root, [string]$FileName, [switch]$Relative) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    if ($Relative) { return $hits[0].FullName.Substring($Root.Length + 1).Replace('\','/') }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = "Stop"
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw "PowerShell 7 required." }
 $project = Split-Path -Parent $PSScriptRoot
@@ -21,9 +30,9 @@ if ($Recompute) {
 $null = New-Item -ItemType Directory -Path $Out
 
 $sources = @(
-    "src/EtgMultiplayerBirthGroupPolicy.cs",
-    "src/EtgMultiplayerProjectileMotion.cs",
-    "src/EtgMultiplayerProjectileDescriptorWire.cs"
+    (Resolve-EtgmSrc $project 'EtgMultiplayerBirthGroupPolicy.cs' -Relative),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerProjectileMotion.cs' -Relative),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerProjectileDescriptorWire.cs' -Relative)
 )
 $fixtureName = "BirthGroupPolicyTests.cs"
 $inputs = @($sources + @("tests/$fixtureName", "tests/test_birth_group_policy.ps1"))

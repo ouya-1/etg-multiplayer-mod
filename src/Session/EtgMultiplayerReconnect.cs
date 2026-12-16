@@ -1346,10 +1346,9 @@ namespace EtgMultiplayer
             sessionAuthority.ReleaseSlot();
             RunCleanupStepIsolated(cleanupPhase, "ClearPendingEnemyHits", ClearPendingEnemyHits);
             hasRosterRevision = false;
-            sinceLastRx = PeerTimeout;
+            connectionState.SetSinceLastRx(PeerTimeout);
             helloTimer = 0f;
-            link = LinkState.Connecting;
-            linkError = "";
+            connectionState.SetLinkWithError(LinkState.Connecting, "");
             ProtectForRecovery();
         }
 
@@ -1394,10 +1393,9 @@ namespace EtgMultiplayer
             ResetMapTeleportPending();
             sessionAuthority.ReleaseSlot();
             hasRosterRevision = false;
-            sinceLastRx = PeerTimeout;
+            connectionState.SetSinceLastRx(PeerTimeout);
             helloTimer = 0f;
-            link = LinkState.Connecting;
-            linkError = "";
+            connectionState.SetLinkWithError(LinkState.Connecting, "");
         }
 
         private void DrawRecoveryNotice()

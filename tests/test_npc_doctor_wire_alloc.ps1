@@ -1,9 +1,17 @@
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$file = 'src/EtgMultiplayerNpcDoctorWire.cs'
-$old = (git -C $root show "56b4fe47:$file") -join "`n"
+$file = 'EtgMultiplayerNpcDoctorWire.cs'
+$old = (git -C $root show "56b4fe47:src/$file") -join "`n"
 if ($LASTEXITCODE) { throw 'Missing baseline' }
-$new = Get-Content -Raw (Join-Path $root $file)
+$new = Get-Content -Raw (Resolve-EtgmSrc $root $file)
 if ($new.Contains('BitConverter.GetBytes(')) { throw 'Temporary arrays remain' }
 
 # Compile identical probes next to each internal implementation. Both use a

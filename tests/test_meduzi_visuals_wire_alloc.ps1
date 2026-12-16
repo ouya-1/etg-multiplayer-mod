@@ -1,9 +1,17 @@
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$file = 'src/EtgMultiplayerMeduziVisuals.cs'
-$before = (git -C $root show "56b4fe47:$file") -join "`n"
+$file = 'EtgMultiplayerMeduziVisuals.cs'
+$before = (git -C $root show "56b4fe47:src/$file") -join "`n"
 if ($LASTEXITCODE) { throw 'Missing baseline' }
-$after = Get-Content -Raw -LiteralPath (Join-Path $root $file)
+$after = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $root $file)
 if ([regex]::Matches($before,'BitConverter\.GetBytes\(').Count -ne 13 -or
     $after.Contains('BitConverter.GetBytes(')) { throw 'Unexpected GetBytes count' }
 

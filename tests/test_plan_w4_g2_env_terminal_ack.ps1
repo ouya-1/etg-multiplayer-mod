@@ -1,4 +1,11 @@
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
 $source = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Environment
 foreach ($gate in @('if (done) ConfirmEnvironmentApplied(packet);','if (old.terminalApplied && revision == old.revision',
     'if (terminal && AllTerminalPeersApplied(state)) continue;', 'terminal && state.publishedAudience != terminalAudience',
@@ -12,7 +19,7 @@ $fieldEnd = $source.IndexOf('private const float TrapIndexRefreshSeconds', $star
 $methods = $source.IndexOf('private sealed class EnvironmentReceipts', $fieldEnd)
 $end = $source.IndexOf('private void HandleEnvironmentRequest(', $methods)
 $logic = $source.Substring($start, $fieldEnd - $start) + $source.Substring($methods, $end - $methods)
-$rules = Get-Content -Raw (Join-Path $PSScriptRoot '../src/EtgMultiplayerEnvironmentRefactorRules.cs')
+$rules = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerEnvironmentRefactorRules.cs')
 Add-Type -TypeDefinition @"
 using System;
 using System.Collections.Generic;

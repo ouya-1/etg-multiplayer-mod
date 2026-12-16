@@ -1,11 +1,19 @@
 #requires -Version 7.0
 param([string]$OutputDirectory = '')
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $run = if ($OutputDirectory) { $OutputDirectory } else { Join-Path $project 'build/boss-actor-visual-wire' }
 New-Item -ItemType Directory -Force -Path $run | Out-Null
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319/csc.exe'
-$sources = @((Join-Path $project 'src/EtgMultiplayerBossActorVisualWire.cs'),
+$sources = @((Resolve-EtgmSrc $project 'EtgMultiplayerBossActorVisualWire.cs'),
     (Join-Path $PSScriptRoot 'BossActorVisualWireTests.cs'), (Join-Path $run 'MagicStub.cs'))
 'namespace EtgMultiplayer { public static class WireProtocol { public const uint Magic = 0x4D475445; } }' |
     Set-Content -LiteralPath (Join-Path $run 'MagicStub.cs') -Encoding utf8

@@ -432,8 +432,8 @@ try {
         }
         if ($Scenario -eq 'gorgun' -or $Scenario -eq 'gorgun-arena') {
             # 弹幕物化被拒的**唯一直接证据**在每 30 秒的 `FRAMEBUDGET` 里
-            # （`createProj defer/peak/quota`，`src/EtgMultiplayerProfiler.cs:839-925` +
-            #  `src/EtgMultiplayerWorkScheduler.cs:1004-1006`，配额 proj=8/enemy=2）。
+            # （`createProj defer/peak/quota`，`src/Diagnostics/EtgMultiplayerProfiler.cs:839-925` +
+            #  `src/Runtime/EtgMultiplayerWorkScheduler.cs:1004-1006`，配额 proj=8/enemy=2）。
             # 与 `stutter`、`meshes` 同一先例：这个场景默认打开 PERF/FRAMEBUDGET 行。
             # 多出来的日志量是每 30 秒一行，对帧时的影响可以忽略；要纯净帧时用 `-ExtraArgs` 也关不掉它，
             # 但这正是"卡顿归因"这条用例需要的东西（`PROFILE type=0x30 n=` 与 `phases:` 是另一组旁证）。
@@ -2738,7 +2738,7 @@ try {
             }
         }
         # 石眼阶段的分段**标签**（不门禁）。判据是 `StatsMeters` 的 `P5-25②` bit3
-        # （`src/EtgMultiplayerMeters.cs:37-41,91`；写入方只有 `decompiled/MeduziStoneEyesBehavior.cs:86-91`）。
+        # （`src/Gameplay/ItemsAndOther/EtgMultiplayerMeters.cs:37-41,91`；写入方只有 `decompiled/MeduziStoneEyesBehavior.cs:86-91`）。
         # **不把"客户端也得有石眼帧"当门禁**：目前没有证据表明 mod 会把石化计时器写到接收端的本机玩家身上
         # （`CurrentStoneGunTimer` 在客户端可能恒 0），把它当门禁会让这条用例为一个与卡顿无关的
         # 既有行为而红。所以只如实报告差异，让口径清楚。

@@ -1,16 +1,23 @@
 param()
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
 $project = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $project ('build\pressure-door-wire-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $out
-$protocolSource = Join-Path $project 'src\EtgMultiplayerProtocol.cs'
+$protocolSource = Resolve-EtgmSrc 'EtgMultiplayerProtocol.cs'
 $revision = [regex]::Match([IO.File]::ReadAllText($protocolSource), 'public const byte Revision = (\d+);')
 if (-not $revision.Success -or -not ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PressureDoorWireTests.cs')).Contains('const byte Protocol = ' + $revision.Groups[1].Value + ';'))) {
     throw 'Pressure-door wire fixture revision differs from current product'
 }
 $sources = @(
-    (Join-Path $project 'src\EtgMultiplayerPressureDoorWire.cs'),
+    (Resolve-EtgmSrc 'EtgMultiplayerPressureDoorWire.cs'),
     (Join-Path $PSScriptRoot 'PressureDoorWireTests.cs')
 )
 $hashes = @((@($sources) + @($PSCommandPath, $protocolSource)) | ForEach-Object {

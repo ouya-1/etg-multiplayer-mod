@@ -2,6 +2,21 @@
 # Real relay admission, producer, envelope codec and end receiver. No sockets or Unity.
 param([switch]$Baseline)
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
+function Resolve-EtgmGitSrc([string]$Root, [string]$Revision, [string]$FileName) {
+    $hits = @(git --no-pager --no-optional-locks --no-lazy-fetch -c core.quotePath=false -C $Root ls-tree -r --name-only --end-of-options $Revision -- src |
+        Where-Object { [IO.Path]::GetFileName($_) -ceq $FileName })
+    if ($LASTEXITCODE -or $hits.Count -ne 1) { throw "Expected one $FileName under src at $Revision, found $($hits.Count)" }
+    "${Revision}:$($hits[0])"
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 function Safe($path) {
     if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -11,7 +26,7 @@ function Safe($path) {
 for ($p = $PSScriptRoot; $p; $p = Split-Path -Parent $p) { Safe $p }
 Safe (Join-Path $root 'src')
 function Read($name) {
-    $file = Join-Path $root $name
+    $file = if ([IO.Path]::GetDirectoryName($name)) { Join-Path $root $name } else { Resolve-EtgmSrc $root $name }
     Safe $file
     [IO.File]::ReadAllText($file).Replace([string][char]13,'')
 }
@@ -22,10 +37,10 @@ function Slice($s,$a,$b) {
     if ($j -lt 0) { throw "Missing $b" }
     $s.Substring($i,$j-$i)
 }
-$producer = Read 'src/EtgMultiplayerPlayerShotProduction.cs'
+$producer = Read 'EtgMultiplayerPlayerShotProduction.cs'
 if ($Baseline) {
     $env:GIT_NO_LAZY_FETCH = '1'
-    $before = git --no-pager --no-optional-locks -c core.fsmonitor=false -C $root show --no-ext-diff --no-textconv HEAD:src/EtgMultiplayerPlayerShotProduction.cs
+    $before = git --no-pager --no-optional-locks -c core.fsmonitor=false -C $root show --no-ext-diff --no-textconv (Resolve-EtgmGitSrc $root 'HEAD' 'EtgMultiplayerPlayerShotProduction.cs')
     if ($LASTEXITCODE) { throw 'Missing HEAD producer' }
     $producer = $before -join [char]10
     Write-Host 'NEGATIVE CONTROL: HEAD producer'
@@ -35,9 +50,9 @@ $prior = Read 'tests/test_r31_b_playershots.ps1'
 $coalesce = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter 'EtgMultiplayerModSendCoalesce.cs')
 if ($coalesce.Count -ne 1) { throw "Expected one EtgMultiplayerModSendCoalesce.cs, found $($coalesce.Count)" }
 $mod = Read ([IO.Path]::GetRelativePath($root, $coalesce[0].FullName))
-$net = Read 'src/EtgMultiplayerProjectileNativeCapture.cs'
-$shots = Read 'src/EtgMultiplayerPlayerShots.cs'
-$wire = Read 'src/EtgMultiplayerProtocol.cs'
+$net = Read 'EtgMultiplayerProjectileNativeCapture.cs'
+$shots = Read 'EtgMultiplayerPlayerShots.cs'
+$wire = Read 'EtgMultiplayerProtocol.cs'
 # Reuse C# setup text only, not earlier PowerShell runners or their assertions.
 $cs = 'using System.Text;' + [char]10 + (Slice $stub 'using System;' 'internal static class CompatShotShell')
 $cs = $cs.Replace('public class Collection {','public class Collection { public int GetInstanceID() { return GetHashCode(); }')
@@ -211,7 +226,7 @@ $cs += @'
 }
 '@
 $files = foreach ($name in 'PlayerShotLease','ProjectileMotion','ProjectileWire','CompatShotShellWire','AllocA1Pilot') {
-    $path = Join-Path $root "src/EtgMultiplayer$name.cs"
+    $path = Resolve-EtgmSrc $root "EtgMultiplayer$name.cs"
     Safe $path
     $path
 }

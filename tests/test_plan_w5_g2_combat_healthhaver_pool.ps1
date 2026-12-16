@@ -1,6 +1,13 @@
 $ErrorActionPreference='Stop'
-$c=Get-Content (Join-Path $PSScriptRoot '../src/EtgMultiplayerCombat.cs') -Raw
-$w=Get-Content (Join-Path $PSScriptRoot '../src/EtgMultiplayerWorld.cs') -Raw
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
+$c=Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerCombat.cs') -Raw
+$w=Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerWorld.cs') -Raw
 function Slice($s,$first,$last) {
     $a=$s.IndexOf($first)
     if($a -lt 0){throw "Missing $first"}

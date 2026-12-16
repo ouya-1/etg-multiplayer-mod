@@ -3,10 +3,15 @@
 param([string]$ScratchRoot = [IO.Path]::GetTempPath())
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-$source = Get-Content -LiteralPath (Join-Path $repo 'src/EtgMultiplayerCompatProjectileImpactVfx.cs') -Raw
-$combat = Get-Content -LiteralPath (Join-Path $repo 'src/EtgMultiplayerCombat.cs') -Raw
-$world = Get-Content -LiteralPath (Join-Path $repo 'src/EtgMultiplayerWorld.cs') -Raw
-$protocol = Join-Path $repo 'src/EtgMultiplayerProtocol.cs'
+function Resolve-EtgmSrc([string]$fileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $repo 'src') -Recurse -File -Force -Filter $fileName)
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+$source = Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerCompatProjectileImpactVfx.cs') -Raw
+$combat = Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerCombat.cs') -Raw
+$world = Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerWorld.cs') -Raw
+$protocol = Resolve-EtgmSrc 'EtgMultiplayerProtocol.cs'
 function Part([string]$text, [string]$from, [string]$to) {
     $a = $text.IndexOf($from, [StringComparison]::Ordinal)
     if ($a -lt 0) { throw "Missing $from" }

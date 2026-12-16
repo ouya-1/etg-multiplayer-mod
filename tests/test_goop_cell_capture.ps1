@@ -4,13 +4,23 @@ param([switch]$ExpectCurrentFailure, [string]$SourceDirectory = '', [string]$Out
 # suppression matrix, the lifetime/journal invariant, the receiver's replay entries and the
 # definition-free force-clear apply path.
 #
-# The product members under test are extracted verbatim from src/EtgMultiplayerGoop.cs by
-# tools/extract_product_members.ps1, and src/EtgMultiplayerGoopWire.cs is compiled directly, so the
+# The product members under test are extracted verbatim from EtgMultiplayerGoop.cs by
+# tools/extract_product_members.ps1, and EtgMultiplayerGoopWire.cs is compiled directly, so the
 # suite validates the shipping bytes rather than a copied validator.  The native entries are
 # stand-ins that invoke the product prefix/postfix pair exactly as the Harmony patches do.
 #
 # The #255 entry point supplies the selected native bodies to exercise real transform
 # writes, including per-semaphore coroutine resumes, against this same apply path.
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName, [switch]$Optional) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($Optional -and $found.Count -eq 0) { return $direct }
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path $PSScriptRoot -Parent
@@ -22,7 +32,7 @@ $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 if (-not (Test-Path -LiteralPath $csc)) { throw "COMPILER_BINDING: not found: $csc" }
 $extractor = Join-Path $project 'tools/extract_product_members.ps1'
 $source = if ($SourceDirectory) { (Resolve-Path -LiteralPath $SourceDirectory).Path } else { Join-Path $project 'src' }
-$wire = Join-Path $source 'EtgMultiplayerGoopWire.cs'
+$wire = Resolve-EtgmSrc $source 'EtgMultiplayerGoopWire.cs'
 $fixture = Join-Path $PSScriptRoot 'GoopCellCaptureTests.cs'
 $members = Join-Path $out 'ProductMembers.cs'
 $exe = Join-Path $out 'GoopCellCaptureTests.exe'
@@ -33,7 +43,7 @@ $productPaths = & $extractor -Source $source -Domain Goop -PathsOnly
 # The fixture also checks hook text on disk. Give it the same complete current domain.
 $productSource = Join-Path $out 'GoopDomain.txt'
 [IO.File]::WriteAllText($productSource, (& $extractor -Source $source -Domain Goop))
-$adapterSource = Join-Path $source 'EtgMultiplayerGoopNativeAdapter.cs'
+$adapterSource = Resolve-EtgmSrc $source 'EtgMultiplayerGoopNativeAdapter.cs'
 
 $memberSelection = @{
     'EtgMultiplayerGoop.cs' = @(
@@ -68,7 +78,7 @@ if (!$NativeTransformSource) {
     $memberSelection['EtgMultiplayerGoopBaseline.cs'] += 'clientGoopBaselinePhase', 'GoopBaselinePhaseIdle',
         'GoopBaselinePhaseCommitting', 'GoopBaselinePhaseInstalling'
 }
-if (Test-Path -LiteralPath (Join-Path $source 'EtgMultiplayerGoopCausality.cs')) {
+if (Test-Path -LiteralPath (Resolve-EtgmSrc $source 'EtgMultiplayerGoopCausality.cs' -Optional)) {
     $memberSelection['EtgMultiplayerGoopCausality.cs'] = @('goopApplyingOpId', 'goopApplyingCreation',
         'GoopCellCreation', 'goopCellCreations', 'GoopHasNewerCellCreation', 'GoopCausalAddPrefix')
 }
@@ -97,7 +107,7 @@ if ($typed) {
 $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/optimize+', '/target:exe',
     "/out:$exe",
     "-r:$framework/System.dll", "-r:$framework/System.Core.dll",
-    $wire, $members, $fixture, (Join-Path $source 'EtgMultiplayerScopedNativeIterator.cs'),
+    $wire, $members, $fixture, (Resolve-EtgmSrc $source 'EtgMultiplayerScopedNativeIterator.cs'),
     (Join-Path $PSScriptRoot 'fixtures/GoopObservedAddFixture.cs'))
 if ($NativeTransformSource) {
     $native = Join-Path $out 'NativeTransforms.cs'
@@ -105,11 +115,11 @@ if ($NativeTransformSource) {
     $arguments += '/define:GOOP_TRANSFORM_TIMERS', $native
     # Use the same offline credit ledger as the recovery suite. No sockets or Unity.
     foreach ($component in 'Protocol', 'ReliableStream', 'Transport', 'TransportPolicy', 'WorkScheduler', 'BaselineTransfer') {
-        $arguments += Join-Path $source "EtgMultiplayer$component.cs"
+        $arguments += Resolve-EtgmSrc $source "EtgMultiplayer$component.cs"
     }
 }
-if (Test-Path (Join-Path $source 'EtgMultiplayerGoopReplayTimingRules.cs')) {
-    $arguments += Join-Path $source 'EtgMultiplayerGoopReplayTimingRules.cs'
+if (Test-Path (Resolve-EtgmSrc $source 'EtgMultiplayerGoopReplayTimingRules.cs' -Optional)) {
+    $arguments += Resolve-EtgmSrc $source 'EtgMultiplayerGoopReplayTimingRules.cs'
 }
 if ($observedAdd) { $arguments += '/define:GOOP_OBSERVED_ADD' }
 if ($typed) { $arguments += '/define:GOOP_TYPED_ADAPTER' }

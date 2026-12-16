@@ -3,6 +3,14 @@ param(
     [string]$SourceRoot = '',
     [string]$OutputDirectory = ''
 )
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -54,10 +62,18 @@ $specs = @(
 )
 $sourceHashes = @()
 foreach ($spec in $specs) {
-    $path = Join-Path $SourceRoot ('src/' + $spec.File)
+    $path = Resolve-EtgmSrc $SourceRoot $spec.File
     $text = [IO.File]::ReadAllText($path)
     $sourceHashes += Get-FileHash -LiteralPath $path | Select-Object Path,Hash
     Copy-Item -LiteralPath $path -Destination (Join-Path $out $spec.File)
+    if ($spec.File -eq 'EtgMultiplayerEnvironment.cs') {
+        foreach ($partial in 'EtgMultiplayerEnvironmentRequests.cs', 'EtgMultiplayerEnvironmentReplayViews.cs') {
+            $partPath = Resolve-EtgmSrc $SourceRoot $partial
+            $text += [Environment]::NewLine + [IO.File]::ReadAllText($partPath)
+            $sourceHashes += Get-FileHash -LiteralPath $partPath | Select-Object Path,Hash
+            Copy-Item -LiteralPath $partPath -Destination (Join-Path $out $partial)
+        }
+    }
     foreach ($name in $spec.Methods) {
         $pieces.Add((Extract-One $text ('(?ms)^        private (?:static )?[\w\[\]]+ ' +
             [regex]::Escape($name) + '\(.*?^        \{.*?^        \}') $name))
@@ -72,14 +88,14 @@ foreach ($spec in $specs) {
     }
 }
 $pieces.Add('} }')
-$wirePath = Join-Path $SourceRoot 'src/EtgMultiplayerCompanionsWire.cs'
+$wirePath = Resolve-EtgmSrc $SourceRoot 'EtgMultiplayerCompanionsWire.cs'
 $wire = [IO.File]::ReadAllText($wirePath)
 $pieces.Add('namespace EtgMultiplayer {')
 $pieces.Add((Extract-One $wire '(?ms)^    public static class CompanionsWire\s*\{.*?^    \}' 'CompanionsWire'))
 $pieces.Add('}')
 Copy-Item -LiteralPath $wirePath -Destination (Join-Path $out 'EtgMultiplayerCompanionsWire.cs')
 $sourceHashes += Get-FileHash -LiteralPath $wirePath | Select-Object Path,Hash
-$ledgerPath = Join-Path $SourceRoot 'src/EtgMultiplayerTransactionLedger.cs'
+$ledgerPath = Resolve-EtgmSrc $SourceRoot 'EtgMultiplayerTransactionLedger.cs'
 $ledgerCopy = Join-Path $out 'EtgMultiplayerTransactionLedger.cs'
 Copy-Item -LiteralPath $ledgerPath -Destination $ledgerCopy
 $sourceHashes += Get-FileHash -LiteralPath $ledgerPath | Select-Object Path,Hash
@@ -89,7 +105,7 @@ Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $out 'audit_live_2
 $extracted = Join-Path $out 'ProductMethods.cs'
 [IO.File]::WriteAllText($extracted, ($pieces -join "`r`n"))
 $exe = Join-Path $out 'Live20260929Round2Audit.exe'
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -utf8output -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture $ledgerCopy (Join-Path $SourceRoot 'src/EtgMultiplayerPacketSlice.cs') (Join-Path $SourceRoot 'src/EtgMultiplayerProjectileWire.cs') 2>&1 |
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -utf8output -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture $ledgerCopy (Resolve-EtgmSrc $SourceRoot 'EtgMultiplayerPacketSlice.cs') (Resolve-EtgmSrc $SourceRoot 'EtgMultiplayerProjectileWire.cs') 2>&1 |
     Tee-Object -FilePath (Join-Path $out 'compile.log')
 if ($LASTEXITCODE -ne 0) { throw 'Audit compilation failed.' }
 & $exe 2>&1 | Tee-Object -FilePath (Join-Path $out 'witnesses.log')

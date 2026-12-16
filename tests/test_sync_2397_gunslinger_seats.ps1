@@ -4,6 +4,17 @@ param([switch]$Before)
 # Stand-ins are limited to unrelated Unity, checkpoint and transport lifecycle calls.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+function Resolve-EtgmSrc([string]$fileName, [string]$revision) {
+    if ($revision) {
+        $tree = git --no-optional-locks -c core.fsmonitor=false --no-pager -C $root ls-tree -r --name-only $revision -- src
+        if ($LASTEXITCODE) { throw "Cannot list src at $revision" }
+        $hits = @($tree | Where-Object { [IO.Path]::GetFileName($_) -eq $fileName })
+    } else {
+        $hits = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter $fileName | ForEach-Object FullName)
+    }
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0]
+}
 function Plain([string]$path) {
     $full = [IO.Path]::GetFullPath($path)
     for ($p = $full; ; $p = Split-Path -Parent $p) {
@@ -20,7 +31,7 @@ function Plain([string]$path) {
     $full
 }
 $null = Plain $PSCommandPath
-function Source([string]$name) { [IO.File]::ReadAllText((Plain (Join-Path $root "src/EtgMultiplayer$name.cs"))) }
+function Source([string]$name) { [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc "EtgMultiplayer$name.cs"))) }
 function Member([string]$source, [string]$name, [int]$count = 1) {
     $pattern = '(?m)^(?<indent>[\t ]+)(?:public|private|internal) [^\r\n]*\b' + [regex]::Escape($name) +
         '\([^)]*\)\s*\{[\s\S]*?^\k<indent>\}'
@@ -31,11 +42,12 @@ function Member([string]$source, [string]$name, [int]$count = 1) {
 $mod = Source 'Mod'
 if ($Before) {
     $env:GIT_NO_LAZY_FETCH = '1'
-    $mod = (git --no-optional-locks -c core.fsmonitor=false --no-pager -C $root show --no-textconv --no-ext-diff HEAD:src/EtgMultiplayerMod.cs) -join [Environment]::NewLine
+    $headPath = Resolve-EtgmSrc 'EtgMultiplayerMod.cs' 'HEAD'
+    $mod = (git --no-optional-locks -c core.fsmonitor=false --no-pager -C $root show --no-textconv --no-ext-diff "HEAD:$headPath") -join [Environment]::NewLine
     if ($LASTEXITCODE) { throw "git show exited $LASTEXITCODE" }
 }
 $difficulty = Source 'DifficultyRun'
-$rules = Plain (Join-Path $root 'src/EtgMultiplayerDifficultyRules.cs')
+$rules = Plain (Resolve-EtgmSrc 'EtgMultiplayerDifficultyRules.cs')
 $code = @(
 @'
 using System;

@@ -1,5 +1,13 @@
 #requires -Version 7
 param([string]$OutputDirectory = (Join-Path $env:TEMP ('ghost-2311-w2-g1-' + [Guid]::NewGuid().ToString('N'))))
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
 $outputRoot = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
@@ -19,8 +27,8 @@ function Read-Member([string]$text, [string]$signature) {
     }
     throw "Unclosed member $signature"
 }
-$ghost = Get-Content -Raw -LiteralPath (Join-Path $project 'src/EtgMultiplayerGhostShots.cs')
-$protocol = Get-Content -Raw -LiteralPath (Join-Path $project 'src/EtgMultiplayerProtocol.cs')
+$ghost = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $project 'EtgMultiplayerGhostShots.cs')
+$protocol = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $project 'EtgMultiplayerProtocol.cs')
 $parts = [Collections.Generic.List[string]]::new()
 $parts.Add(@'
 using System;
@@ -239,9 +247,9 @@ $source = Join-Path $outputRoot 'GhostMethods.cs'
 $executable = Join-Path $outputRoot 'GhostShotDelivery.exe'
 [IO.File]::WriteAllText($source, ($parts -join "`n"), [Text.UTF8Encoding]::new($false))
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$sources = @($source, (Join-Path $project 'src/EtgMultiplayerGhostShotWire.cs'),
-    (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs'),
-    (Join-Path $project 'src/EtgMultiplayerPacketSlice.cs'), (Join-Path $PSScriptRoot 'GhostShotDeliveryTests.cs'))
+$sources = @($source, (Resolve-EtgmSrc $project 'EtgMultiplayerGhostShotWire.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerProjectileWire.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerPacketSlice.cs'), (Join-Path $PSScriptRoot 'GhostShotDeliveryTests.cs'))
 & $compiler /nologo /utf8output /codepage:65001 /target:exe /langversion:5 /main:EtgMultiplayer.Regression "/out:$executable" @sources *> (Join-Path $outputRoot 'compile.log')
 if ($LASTEXITCODE) { Get-Content (Join-Path $outputRoot 'compile.log'); throw 'COMPILE_FAILED' }
 & $executable

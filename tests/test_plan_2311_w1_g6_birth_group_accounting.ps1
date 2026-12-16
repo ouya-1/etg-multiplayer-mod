@@ -1,8 +1,16 @@
 #requires -Version 7.0
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path -Parent $PSScriptRoot
-$policy = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerBirthGroupPolicy.cs'))
+$policy = [IO.File]::ReadAllText((Resolve-EtgmSrc $root 'EtgMultiplayerBirthGroupPolicy.cs'))
 $projectiles = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Projectiles
 $first = $projectiles.IndexOf('        private void TickBirthGroups()', [StringComparison]::Ordinal)
 $last = $projectiles.IndexOf('        private bool CommitPreparedGroupMember(', [StringComparison]::Ordinal)

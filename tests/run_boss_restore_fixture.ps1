@@ -19,7 +19,7 @@
 #   两个进程；A 在 foyer 就绪（PrimaryPlayer 存在）后写 fixture-ready-A.txt，runner 见到 marker 才起 B
 #   （"先等 A 就绪再起 B"，不预置短 deadline）；双方等 roster 满（mod 反射 lobbyFoyerMask/lobbyMembers==0b11）
 #   → host InitializeForRunWithSeed → 双方 warp 到 party door → mod 的 Foyer 门开局
-#   （src/EtgMultiplayerFoyerGate.cs:87-111，required>=2）→ !IsFoyer → A 跑 case，B 等 A 终态后退出。
+#   （src/Gameplay/ItemsAndOther/EtgMultiplayerFoyerGate.cs:87-111，required>=2）→ !IsFoyer → A 跑 case，B 等 A 终态后退出。
 #   每 case 两棵树 <out>/A、<out>/B；B 只是会话对端，不写产品收据（v1 roleB=null，B_SIDE_NOT_OBSERVED 不变）。
 #   候选路径收窄例外：只允许 manifest retained.path 指向主检出 local/issue4-*/EtgMultiplayerMod.dll
 #   且 sha 与 manifest 一致；其余写入仍严格限本 worktree 的 build/ 内、全路径禁重解析点。
@@ -188,7 +188,7 @@ function New-BossLaunchArguments {
         # #298-a3 dual-process session (same argv shape as the mature real-play probe and #297-a2-2):
         # A opens the host session on <port>; B listens on <port+1> and connects to 127.0.0.1:<port>.
         # Without this a lone process never fills the lobby and the mod's foyer gate
-        # (src/EtgMultiplayerFoyerGate.cs:87-111) cannot start the shared run (FI-010).
+        # (src/Gameplay/ItemsAndOther/EtgMultiplayerFoyerGate.cs:87-111) cannot start the shared run (FI-010).
         if ($Role -ceq 'A') {
             $arguments += @('-etgm-autohost','-etgm-listen',([string]$SessionPort))
         } else {

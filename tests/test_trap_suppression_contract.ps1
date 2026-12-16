@@ -6,13 +6,13 @@ param(
 # 离线契约（第 12 轮追加）：`EtgMultiplayerPlugin.TrapSuppressionAllowed` 的**编译期钉子** + **真值表执行** + 常态化负控。
 #
 # 为什么分两段（本机实测决定，不是偷懒）：
-#   * 该函数是 `internal static`（`src/EtgMultiplayerProjectiles.cs:190-203`）⇒ 只有**与产品源编进同一程序集**
+#   * 该函数是 `internal static` ⇒ 只有**与产品源编进同一程序集**
 #     才看得见（不需要 `InternalsVisibleTo`，也不碰 `src/`）。这一段给出**编译期引用**：函数被改名/改签名/降可见性
 #     ⇒ 契约**编不过** ⇒ 具名红。
 #   * 但**执行**同一个程序集里的插件类型**在本机不可行**：调用任何 `EtgMultiplayerPlugin` 静态成员都会触发它的
 #     类型初始化器 → `HarmonyLib.AccessTools` → MonoMod（实测：`MonoMod.Utils.ReflectionHelper` 的静态构造抛
 #     `AmbiguousMatchException`；补 `MonoMod.Utils.dll` 之后改抛它），而这条链需要 Unity/BepInEx 宿主。
-#     所以真值表改为**对产品源里那段函数体本身**执行：测试时从 `src/EtgMultiplayerProjectiles.cs` **逐字抽取**
+#     所以真值表改为**对产品源里那段函数体本身**执行：测试时从声明该函数的产品源文件 **逐字抽取**
 #     该函数的源代码，包进一个最小类编译成 exe 跑断言 —— 逻辑**没有第二份实现**（每次都从产品源抽），
 #     而且不需要 Unity/BepInEx。
 #   * 负控是**常态化**的：把 `src` 拷一份、把函数体换成历史洞的实现（`return authorityWindowOpen;`）⇒ 真值表那条
@@ -42,15 +42,23 @@ $references = @(
     "$managed\UnityEngine.IMGUIModule.dll", "$managed\UnityEngine.ParticleSystemModule.dll",
     "$managed\UnityEngine.TextRenderingModule.dll",
     # 与 `build_and_run.ps1:16,32` 同一套引用：掉落物信息卡文案的 JSON 装载
-    # （`src/EtgMultiplayerDropInfoText.cs` 的 `JsonUtility`）需要它。旧列表漏了这条 ⇒
+    # （`EtgMultiplayerDropInfoText.cs` 的 `JsonUtility`）需要它。旧列表漏了这条 ⇒
     # "compile-time-contract-compiles" 自检因**夹具缺引用**误报 MISMATCH（非产品红）。
     "$managed\UnityEngine.JSONSerializeModule.dll"
 ) | ForEach-Object { "-r:$_" }
 $compiler = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $contract = Join-Path $PSScriptRoot 'TrapSuppressionContract.cs'
 $productDir = if ($ProductDir) { [IO.Path]::GetFullPath($ProductDir) } else { Join-Path $project 'src' }
-if (-not (Test-Path -LiteralPath (Join-Path $productDir 'EtgMultiplayerProjectiles.cs'))) { throw ('product dir has no EtgMultiplayerProjectiles.cs: ' + $productDir) }
-$productSources = @(Get-ChildItem -LiteralPath $productDir -Filter '*.cs' -File | Sort-Object Name | ForEach-Object { $_.FullName })
+$productSources = @(Get-ChildItem -LiteralPath $productDir -Recurse -File -Force -Filter '*.cs' | Sort-Object Name | ForEach-Object FullName)
+$byName = @{}
+foreach ($path in $productSources) {
+    $name = [IO.Path]::GetFileName($path)
+    if ($byName.ContainsKey($name)) { throw "Ambiguous source basename: $name" }
+    $byName[$name] = $path
+}
+if (!$byName.ContainsKey('EtgMultiplayerProjectiles.cs')) { throw ('product dir has no EtgMultiplayerProjectiles.cs: ' + $productDir) }
+# The same declaration moved to a dedicated partial. Both mutation copies must follow its source.
+$trapFile = if ($byName.ContainsKey('EtgMultiplayerProjectileTrapBridge.cs')) { 'EtgMultiplayerProjectileTrapBridge.cs' } else { 'EtgMultiplayerProjectiles.cs' }
 
 # 2026-10-20（#73 H0 缺口）：317 个 src/*.cs 的全量 csc 命令行实测 35,179 字符 > Windows
 # 32,767 上限 ⇒ CreateProcess 失败（ApplicationFailedException）。改为 response file（.rsp）：
@@ -102,7 +110,7 @@ if (-not $Quiet) { $nice | Select-Object -First 3 | ForEach-Object { Write-Outpu
 $renamedDir = Join-Path $full 'src-renamed'
 New-Item -ItemType Directory -Path $renamedDir -Force | Out-Null
 foreach ($source in $productSources) { Copy-Item -LiteralPath $source -Destination (Join-Path $renamedDir (Split-Path -Leaf $source)) }
-$renamedPath = Join-Path $renamedDir 'EtgMultiplayerProjectiles.cs'
+$renamedPath = Join-Path $renamedDir $trapFile
 $renamedText = [IO.File]::ReadAllText($renamedPath)
 $renamed = $renamedText.Replace('static bool TrapSuppressionAllowed(', 'static bool TrapSuppressionAllowedRenamed(')
 [IO.File]::WriteAllText($renamedPath, $renamed, (New-Object Text.UTF8Encoding($true)))
@@ -126,17 +134,17 @@ function Extract-Function([string]$text, [string]$name) {
     }
     return $null
 }
-$productText = [IO.File]::ReadAllText((Join-Path $productDir 'EtgMultiplayerProjectiles.cs'))
+$productText = [IO.File]::ReadAllText($byName[$trapFile])
 $body = Extract-Function $productText 'TrapSuppressionAllowed'
 if ($null -eq $body) {
-    Write-Output 'TRAP-SUPPRESSION-TEST-FAIL could not extract TrapSuppressionAllowed from src/EtgMultiplayerProjectiles.cs (the function moved or was renamed; update this contract)'
+    Write-Output "TRAP-SUPPRESSION-TEST-FAIL could not extract TrapSuppressionAllowed from $trapFile (the function moved or was renamed; update this contract)"
     exit 1
 }
 $tableSource = @"
 using System;
 public static class TrapSuppressionExtracted
 {
-    // 逐字来自 src/EtgMultiplayerProjectiles.cs（测试时抽取，无第二份实现）：
+    // 逐字来自 ${trapFile}（测试时抽取，无第二份实现）：
     internal static bool TrapSuppressionAllowed(bool authorityWindowOpen, bool locallyResolvable)
 $body
     private static int passed;
@@ -170,7 +178,7 @@ if ($truthCompile.exit -eq 0) { $truthRun = Run-Exe $truthCompile.exe 'truth' }
 $holeDir = Join-Path $full 'src-hole'
 New-Item -ItemType Directory -Path $holeDir -Force | Out-Null
 foreach ($source in $productSources) { Copy-Item -LiteralPath $source -Destination (Join-Path $holeDir (Split-Path -Leaf $source)) }
-$holePath = Join-Path $holeDir 'EtgMultiplayerProjectiles.cs'
+$holePath = Join-Path $holeDir $trapFile
 $holeText = [IO.File]::ReadAllText($holePath)
 # 历史洞：窗口开着就当"可以抑制"，不管本端能不能解析这一发（`(true,false) => true`）。
 $holeBody = "{`r`n            return authorityWindowOpen; // 历史洞（负控注入）`r`n        }"

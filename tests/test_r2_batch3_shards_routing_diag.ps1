@@ -1,5 +1,13 @@
 #requires -Version 7.0
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $tmp = Join-Path $env:TEMP ('etgm-r2b3-unit-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -12,12 +20,12 @@ try {
         return $m[0].Value
     }
 
-    $shardSrc = Join-Path $root 'src/EtgMultiplayerEnemyShardFx.cs'
-    $bossSrc  = Join-Path $root 'src/EtgMultiplayerBosses.cs'
-    $envSrc   = Join-Path $root 'src/EtgMultiplayerEnvironmentIdentityIndex.cs'
-    $beamSrc  = Join-Path $root 'src/EtgMultiplayerMimicBeam.cs'
-    $beamWire = Join-Path $root 'src/EtgMultiplayerMimicBeamWire.cs'
-    $projWire = Join-Path $root 'src/EtgMultiplayerProjectileWire.cs'
+    $shardSrc = Resolve-EtgmSrc $root 'EtgMultiplayerEnemyShardFx.cs'
+    $bossSrc  = Resolve-EtgmSrc $root 'EtgMultiplayerBosses.cs'
+    $envSrc   = Resolve-EtgmSrc $root 'EtgMultiplayerEnvironmentIdentityIndex.cs'
+    $beamSrc  = Resolve-EtgmSrc $root 'EtgMultiplayerMimicBeam.cs'
+    $beamWire = Resolve-EtgmSrc $root 'EtgMultiplayerMimicBeamWire.cs'
+    $projWire = Resolve-EtgmSrc $root 'EtgMultiplayerProjectileWire.cs'
 
     $beamText = [IO.File]::ReadAllText($beamSrc)
     $beamConsts = ([regex]::Matches($beamText, '(?m)^        internal const byte MimicBeamRejReason\w+ = \d+;') | ForEach-Object { $_.Value }) -join "`n"
@@ -74,7 +82,7 @@ try {
     $envText = [IO.File]::ReadAllText($envSrc)
     if ($envText -notmatch 'GetComponent<BashelliskBodyController>\(\)') { throw 'ENV_MISSING_BASHELLISK_EXCLUSION' }
     if ($envText -match 'GetComponentInParent<AIActor>\(\)') { throw 'ENV_FORBIDDEN_BLANKET_AIACTOR_FILTER' }
-    $lootText = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerWorldLoot.cs'))
+    $lootText = [IO.File]::ReadAllText((Resolve-EtgmSrc $root 'EtgMultiplayerWorldLoot.cs'))
     if ($lootText -notmatch 'environmentFrozenIdByInstance\.Remove\(__instance\.majorBreakable\.GetInstanceID\(\)\)') { throw 'WORLD_LOOT_MISSING_FROZEN_ID_REMOVE' }
 
     $exe = Join-Path $tmp 'Batch3ShardsRoutingDiagTests.exe'

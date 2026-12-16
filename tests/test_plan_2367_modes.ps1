@@ -1,12 +1,19 @@
 #requires -Version 7.0
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
 $project = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $project 'build'
 $null = New-Item -ItemType Directory -Force -Path $out
 $exe = Join-Path $out ('DifficultyModesTests-' + [guid]::NewGuid() + '.exe')
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $sources = @(
-    (Join-Path $project 'src\EtgMultiplayerDifficultyModes.cs')
+    (Resolve-EtgmSrc 'EtgMultiplayerDifficultyModes.cs')
     (Join-Path $PSScriptRoot 'DifficultyModesTests.cs')
 )
 try {
@@ -21,7 +28,7 @@ finally {
 
 # Static checks only: do not let comments or log strings satisfy wiring assertions.
 function Read-Source($file) {
-    $source = Get-Content -LiteralPath (Join-Path $project "src\$file") -Raw
+    $source = Get-Content -LiteralPath (Resolve-EtgmSrc $file) -Raw
     return $source -replace '//[^\r\n]*|(?s:/\*.*?\*/)|"(?:\\.|[^"\\])*"', ''
 }
 $lobby = Read-Source 'EtgMultiplayerFoyerLobby.cs'

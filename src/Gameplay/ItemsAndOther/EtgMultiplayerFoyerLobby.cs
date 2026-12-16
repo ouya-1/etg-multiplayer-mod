@@ -1206,8 +1206,8 @@ namespace EtgMultiplayer
                     else if (Time.unscaledTime - lobbyHostLostAt > LobbyReconnectHoldSeconds)
                     {
                         lobbyHostLostAt = -1f;
-                        linkError = MenuText("Host connection lost; leaving the room.",
-                            "房主连接中断，已离开房间。");
+                        connectionState.SetLinkError(MenuText("Host connection lost; leaving the room.",
+                            "房主连接中断，已离开房间。"));
                         LeaveMultiplayerToMainMenu();
                         return;
                     }

@@ -1,5 +1,13 @@
 #requires -Version 7
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 function Part($src,$first,$next) {
     $i=$src.IndexOf($first)
     if ($i -lt 0) { throw $first }
@@ -8,9 +16,9 @@ function Part($src,$first,$next) {
     $src.Substring($i,$j-$i)
 }
 $a = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain ActiveEffects
-$t=Get-Content -Raw -LiteralPath "$PSScriptRoot/../src/EtgMultiplayerTeleporterPrototype.cs"
-$m=Get-Content -Raw -LiteralPath "$PSScriptRoot/../src/EtgMultiplayerPlayerMeshes.cs"
-$d=Get-Content -Raw -LiteralPath "$PSScriptRoot/../src/EtgMultiplayerRemoteDispersal.cs"
+$t=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Split-Path $PSScriptRoot) 'EtgMultiplayerTeleporterPrototype.cs')
+$m=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Split-Path $PSScriptRoot) 'EtgMultiplayerPlayerMeshes.cs')
+$d=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Split-Path $PSScriptRoot) 'EtgMultiplayerRemoteDispersal.cs')
 if ([regex]::Matches($d,'ResolveGenericBeamProjectileForDispersal\(gFrame\)').Count -ne 2) { throw 'Dispersal frame missing' }
 if (!$a.Contains('!pair.Value.confirmed || pair.Value.escapeWorldPending')) { throw 'Pending answer evictable' }
 $hostLoop=Part $a 'private IEnumerator HostEscapeWorldHalf(' "// The initiator's own body"

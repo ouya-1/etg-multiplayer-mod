@@ -1,10 +1,18 @@
 #requires -Version 7.0
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$path = 'src/EtgMultiplayerChallengePlaceableWire.cs'
-$before = (git -C $root show "1639cf57:$path") -join "`n"
+$path = 'EtgMultiplayerChallengePlaceableWire.cs'
+$before = (git -C $root show "1639cf57:src/$path") -join "`n"
 if ($LASTEXITCODE) { throw 'Cannot read baseline' }
-$after = Get-Content -Raw (Join-Path $root $path)
+$after = Get-Content -Raw (Resolve-EtgmSrc $root $path)
 if ($after.Contains('BitConverter.GetBytes(')) { throw 'Temporary arrays remain' }
 
 # Synthetic dependencies shared by both copies. Exercise the limit via MaxRecords.

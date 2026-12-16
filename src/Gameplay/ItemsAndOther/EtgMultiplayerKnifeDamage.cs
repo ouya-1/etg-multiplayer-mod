@@ -117,14 +117,13 @@ namespace EtgMultiplayer
             if (plugin != null && plugin.hosting && plugin.sessionStarted && player != null
                 && GameManager.HasInstance && player == GameManager.Instance.PrimaryPlayer)
             {
-                int previousSlot = plugin.applyingEffectAttributionSlot;
-                plugin.applyingEffectAttributionSlot = 0;
+                int previousSlot = plugin.BeginEffectAttributionScope(0);
                 try
                 {
                     health.ApplyDamage(damage, direction, sourceName, damageTypes, damageCategory,
                         ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps);
                 }
-                finally { plugin.applyingEffectAttributionSlot = previousSlot; }
+                finally { plugin.EndEffectAttributionScope(previousSlot); }
             }
             else health.ApplyDamage(damage, direction, sourceName, damageTypes, damageCategory,
                 ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps);

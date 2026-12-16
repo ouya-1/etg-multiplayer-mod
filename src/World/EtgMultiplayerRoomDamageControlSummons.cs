@@ -1231,8 +1231,7 @@ namespace EtgMultiplayer
             List<AIActor> enemies = new List<AIActor>();
             room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All, ref enemies);
             int damaged = 0;
-            int prevSlot = __instance.applyingEffectAttributionSlot;
-            __instance.applyingEffectAttributionSlot = slot;
+            int prevSlot = __instance.BeginEffectAttributionScope(slot);
             try
             {
                 for (int i = 0; enemies != null && i < enemies.Count; i++)
@@ -1252,7 +1251,7 @@ namespace EtgMultiplayer
                     }
                 }
             }
-            finally { __instance.applyingEffectAttributionSlot = prevSlot; }
+            finally { __instance.EndEffectAttributionScope(prevSlot); }
             byte answer = damaged > 0 || clearedLayers > 0 ? EnvironmentAckApplied : EnvironmentAckUnknown;
             __instance.SendEnvironmentAck(source, answer, txn, id, 0f);
             __instance.LogBoth("BRACKET-KEY slot=" + slot + " txn=" + txn + " center=" + position
@@ -1736,8 +1735,7 @@ namespace EtgMultiplayer
                 }
             }
             Vector2 dir = (enemy.actor.CenterPosition - (Vector2)remote.netPos).normalized;
-            int prevSlot = __instance.applyingEffectAttributionSlot;
-            __instance.applyingEffectAttributionSlot = slot;
+            int prevSlot = __instance.BeginEffectAttributionScope(slot);
             try
             {
                 enemy.actor.healthHaver.ApplyDamage(damage, dir, "Grapple");
@@ -1746,7 +1744,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                __instance.applyingEffectAttributionSlot = prevSlot;
+                __instance.EndEffectAttributionScope(prevSlot);
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;

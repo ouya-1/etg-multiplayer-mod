@@ -1,9 +1,15 @@
 #requires -Version 7
 $ErrorActionPreference = 'Stop'
-$src = Join-Path $PSScriptRoot '../src'
-$vfx = Get-Content "$src/EtgMultiplayerReinforcementVfx.cs" -Raw
-$wire = Get-Content "$src/EtgMultiplayerReinforcementVfxWire.cs" -Raw
-$idle = Get-Content "$src/EtgMultiplayerIdleBroadcastCadence.cs" -Raw
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
+$vfx = Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerReinforcementVfx.cs') -Raw
+$wire = Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerReinforcementVfxWire.cs') -Raw
+$idle = Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerIdleBroadcastCadence.cs') -Raw
 function Section($body, $first, $last) {
     $a = $body.IndexOf($first)
     $b = $body.IndexOf($last, $a)

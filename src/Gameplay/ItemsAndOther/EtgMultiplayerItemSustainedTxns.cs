@@ -219,15 +219,14 @@ namespace EtgMultiplayer
                 ExplosionData data = new ExplosionData();
                 data.CopyFrom(ctrl.explosionData);
                 if (data.damageToPlayer > 0f) data.damageToPlayer = 0f;
-                int prevSlot = __instance.applyingEffectAttributionSlot;
-                __instance.applyingEffectAttributionSlot = slot;
+                int prevSlot = __instance.BeginEffectAttributionScope(slot);
                 try
                 {
                     Exploder.Explode(position.ToVector3ZUp(), data, Vector2.zero);
                 }
                 finally
                 {
-                    __instance.applyingEffectAttributionSlot = prevSlot;
+                    __instance.EndEffectAttributionScope(prevSlot);
                 }
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);

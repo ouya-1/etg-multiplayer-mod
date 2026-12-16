@@ -1,9 +1,18 @@
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
-$path = 'src/EtgMultiplayerDoorLordSceneWire.cs'
+$path = 'EtgMultiplayerDoorLordSceneWire.cs'
 $root = Split-Path $PSScriptRoot
-$old = (git -C $root show "1639cf57:$path") -join "`n"
+$old = (git -C $root show "1639cf57:src/$path") -join "`n"
 if ($LASTEXITCODE) { throw 'Missing baseline' }
-$new = Get-Content (Join-Path $root $path) -Raw
+$new = Get-Content (Resolve-EtgmSrc (Join-Path $root 'src') $path) -Raw
 if ($new.Contains('BitConverter.GetBytes(')) { throw 'Temporary byte array' }
 
 # Stand-ins for dependencies outside this isolated fixture.

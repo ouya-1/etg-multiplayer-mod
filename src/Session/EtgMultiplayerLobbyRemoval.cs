@@ -175,7 +175,7 @@ namespace EtgMultiplayer
             ReleaseRecoveryProtection();
             ResetLocalSessionState();
             SteamSessionTeardown("removed-from-lobby");
-            linkError = MenuText("Removed by room host.", "已被房主移出房间。");
+            connectionState.SetLinkError(MenuText("Removed by room host.", "已被房主移出房间。"));
             LogBoth("LOBBY_REMOVED terminal; automatic retries stopped.");
             if (GameManager.HasInstance)
             {

@@ -1,8 +1,16 @@
 # Offline, real GoopWire.cs; no Unity, game assemblies, transport or build/deploy scripts.
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 $root = Split-Path $PSScriptRoot -Parent
-$wire = Join-Path $root 'src/EtgMultiplayerGoopWire.cs'
-$protocol = Get-Content (Join-Path $root 'src/EtgMultiplayerProtocol.cs') -Raw
+$wire = Resolve-EtgmSrc $root 'EtgMultiplayerGoopWire.cs'
+$protocol = Get-Content (Resolve-EtgmSrc $root 'EtgMultiplayerProtocol.cs') -Raw
 if ($protocol -notmatch 'const byte Revision\s*=\s*255;' -or $protocol -notmatch 'const int CompatibilityRevision\s*=\s*403;') {
     throw 'Expected wire=255 compat=403'
 }

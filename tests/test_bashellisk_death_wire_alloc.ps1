@@ -1,10 +1,18 @@
 #requires -Version 7
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
-$path = 'src/EtgMultiplayerBashelliskDeathWire.cs'
+$path = 'EtgMultiplayerBashelliskDeathWire.cs'
 $root = Split-Path $PSScriptRoot
-$before = (git -C $root show "1639cf57:$path") -join "`n"
+$before = (git -C $root show "1639cf57:src/$path") -join "`n"
 if ($LASTEXITCODE) { throw 'Cannot load baseline' }
-$after = Get-Content (Join-Path $root $path) -Raw
+$after = Get-Content (Resolve-EtgmSrc $root $path) -Raw
 if ($after.Contains('BitConverter.GetBytes(')) { throw 'Temporary byte array remains' }
 
 # Compile both implementations with identical isolated protocol stand-ins.

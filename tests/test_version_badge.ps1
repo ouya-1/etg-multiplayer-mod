@@ -3,6 +3,11 @@ $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 if (-not [IO.Path]::IsPathFullyQualified($Root)) { throw 'ROOT_MUST_BE_ABSOLUTE' }
 $root = (Resolve-Path -LiteralPath $Root).Path
+function Resolve-EtgmSrc([string]$fileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter $fileName)
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 $build = Join-Path $root 'build'
 $out = if ($Out) {
     if (-not [IO.Path]::IsPathFullyQualified($Out)) { throw 'OUT_MUST_BE_ABSOLUTE' }
@@ -27,10 +32,19 @@ $null = New-Item -ItemType Directory -Path $out
 $owner = (Get-Acl -LiteralPath $out).Owner
 $generated = [Collections.Generic.List[string]]::new()
 $retired = [Collections.Generic.List[string]]::new()
-$inputPaths = @('src/EtgMultiplayerVersionBadge.cs', 'src/EtgMultiplayerMod.cs', 'src/EtgMultiplayerProtocol.cs',
-    'src/EtgMultiplayerHudCorner.cs', 'tests/VersionBadgeTests.cs', 'tests/test_version_badge.ps1',
-    'src/EtgMultiplayerLobbyPresentation.cs', 'src/EtgMultiplayerMenu.cs', 'src/EtgMultiplayerFoyerLobby.cs') |
-    ForEach-Object { Join-Path $root $_ }
+$copyInputs = @(
+    Resolve-EtgmSrc 'EtgMultiplayerVersionBadge.cs'
+    Resolve-EtgmSrc 'EtgMultiplayerMod.cs'
+    Resolve-EtgmSrc 'EtgMultiplayerProtocol.cs'
+    Resolve-EtgmSrc 'EtgMultiplayerHudCorner.cs'
+    Join-Path $root 'tests/VersionBadgeTests.cs'
+    Join-Path $root 'tests/test_version_badge.ps1'
+)
+$inputPaths = $copyInputs + @(
+    Resolve-EtgmSrc 'EtgMultiplayerLobbyPresentation.cs'
+    Resolve-EtgmSrc 'EtgMultiplayerMenu.cs'
+    Resolve-EtgmSrc 'EtgMultiplayerFoyerLobby.cs'
+)
 $result = [ordered]@{
     passed = $false; status = 'blocked'; error = $null; candidateCommit = $null
     sourceRoot = $root; output = $out; inputPaths = $inputPaths
@@ -41,12 +55,11 @@ $result = [ordered]@{
 try {
 $result.candidateCommit = (& git -C $root rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Candidate commit unavailable' }
-foreach ($path in @('src/EtgMultiplayerVersionBadge.cs', 'src/EtgMultiplayerMod.cs', 'src/EtgMultiplayerProtocol.cs',
-    'src/EtgMultiplayerHudCorner.cs', 'tests/VersionBadgeTests.cs', 'tests/test_version_badge.ps1')) {
+foreach ($path in $copyInputs) {
     $name = Split-Path -Leaf $path
     $copy = Join-Path $out $name
     $generated.Add($copy)
-    Copy-Item -LiteralPath (Join-Path $root $path) -Destination $copy
+    Copy-Item -LiteralPath $path -Destination $copy
 }
 $exe = Join-Path $out 'version-badge.exe'
 $generated.Add($exe)
@@ -85,13 +98,13 @@ if (-not $mod.Contains('BeginVersionBadgeIdentity(typeof(EtgMultiplayerPlugin).A
 # 2026-10-28 实机截图后加的一条：前厅集结面板/联机面板/结算页显示时，角标要落到左下角，
 # 否则压住页面的「返回」按钮；判断必须只看已有界面页，不许在绘制路径上建控件或改版式。
 # #365（2026-10-29 实机 960x540）：联机大厅里改落到大厅版式每帧写入的底栏空位。
-$badge = [IO.File]::ReadAllText((Join-Path $root 'src\EtgMultiplayerVersionBadge.cs'))
+$badge = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerVersionBadge.cs'))
 if (-not $badge.Contains('private int VersionBadgePlacement()') -or
     -not $badge.Contains('networkMenu != null && networkMenu.IsVisible') -or
     -not $badge.Contains('foyerLobbyPanel != null && foyerLobbyPanel.IsVisible')) {
     throw 'Version badge corner-clearance placement missing'
 }
-$lobbyLayout = [IO.File]::ReadAllText((Join-Path $root 'src\EtgMultiplayerLobbyPresentation.cs'))
+$lobbyLayout = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerLobbyPresentation.cs'))
 if (-not $lobbyLayout.Contains('lobbyBadgeSlot = LobbyBadgeSlot(w, h, screenScale);')) {
     throw 'Lobby layout no longer publishes the version badge slot'
 }
@@ -100,7 +113,7 @@ if (-not $mod.Contains('Mathf.Min(520f, PanelMaxHeightAboveBadge(Screen.height))
     throw 'F9 panel height is not bounded by the version badge'
 }
 foreach ($pair in @(@('EtgMultiplayerMenu.cs', 'networkMenu'), @('EtgMultiplayerFoyerLobby.cs', 'foyerLobbyPanel'))) {
-    $declared = [IO.File]::ReadAllText((Join-Path $root ('src\' + $pair[0])))
+    $declared = [IO.File]::ReadAllText((Resolve-EtgmSrc $pair[0]))
     if (-not [regex]::IsMatch($declared, '(?m)^\s+private [\w<>]+ ' + $pair[1] + ';')) {
         throw ('Version badge clearance reads a field that does not exist: ' + $pair[0] + ' ' + $pair[1])
     }

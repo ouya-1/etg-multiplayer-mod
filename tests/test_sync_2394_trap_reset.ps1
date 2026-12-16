@@ -1,8 +1,13 @@
 #requires -Version 7.0
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+function Resolve-EtgmSrc([string]$fileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter $fileName)
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 function Read-Member([string]$file, [string]$signature) {
-    $path = Join-Path $root $file
+    $path = Resolve-EtgmSrc $file
     $item = Get-Item -LiteralPath $path
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link: $file" }
     $text = Get-Content -Raw -LiteralPath $path
@@ -10,8 +15,8 @@ function Read-Member([string]$file, [string]$signature) {
     if ($result.Count -ne 1) { throw "Expected exactly one $signature" }
     $result[0].Value
 }
-$gate = Read-Member 'src/EtgMultiplayerChallengePlaceables.cs' 'public static bool RoomChallengeTrapNearRoom('
-$regular = Read-Member 'src/EtgMultiplayerEnvironmentNativeHooks.cs' 'private bool IsRegularBasicTrap('
+$gate = Read-Member 'EtgMultiplayerChallengePlaceables.cs' 'public static bool RoomChallengeTrapNearRoom('
+$regular = Read-Member 'EtgMultiplayerEnvironmentNativeHooks.cs' 'private bool IsRegularBasicTrap('
 
 # Compile just the production predicates, with the native private/protected state boundary.
 Add-Type -CompilerOptions '/langversion:5' -TypeDefinition @"

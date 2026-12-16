@@ -4,6 +4,14 @@ param([string]$OutputDirectory = '')
 # compile the shipped Unity-free decision core together with its cases and run the
 # decision table off-line, the same way test_r4_contracts.ps1 compiles the goop
 # contract.  Nothing here touches the product binary, the deployed plugin or a save.
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSEdition -eq 'Core') { throw 'Use Windows PowerShell 5.1 for .NET Framework validation.' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -17,7 +25,7 @@ if (Test-Path -LiteralPath $out) { throw "Attempt exists, preserved: $out" }
 $null = New-Item -ItemType Directory -Path $out
 
 $sources = @(
-    (Join-Path $project 'src\EtgMultiplayerEnemyScope.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerEnemyScope.cs'),
     (Join-Path $PSScriptRoot 'AliveSetContractCases.cs')
 )
 $inputs = @($sources) + @($PSCommandPath)

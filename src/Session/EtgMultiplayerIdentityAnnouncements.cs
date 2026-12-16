@@ -177,9 +177,8 @@ namespace EtgMultiplayer
             candidate.player = player;
             identityAnnouncements[slot] = candidate;
             source.lastRx = 0f;
-            sinceLastRx = 0f;
-            link = LinkState.Connected;
-            linkError = "";
+            connectionState.ResetSinceLastRx();
+            connectionState.SetLinkWithError(LinkState.Connected, "");
             if (hosting && !IsClient && !sessionStarted && changedCharacter) ResetLobbyReadiness();
             if (!IdentityAnnouncementCurrent(candidate)) return null;
             if (logIdentity) LogBoth("Remote slot " + slot + " is character " + candidate.character);

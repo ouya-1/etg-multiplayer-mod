@@ -108,10 +108,9 @@ namespace EtgMultiplayer
 
         private void ApplyStunHit(BehaviorSpeculator target, float duration, bool createVFX, int slot)
         {
-            int previous = applyingEffectAttributionSlot;
-            applyingEffectAttributionSlot = slot;
+            int previous = BeginEffectAttributionScope(slot);
             try { target.Stun(duration, createVFX); }
-            finally { applyingEffectAttributionSlot = previous; }
+            finally { EndEffectAttributionScope(previous); }
         }
     }
 }

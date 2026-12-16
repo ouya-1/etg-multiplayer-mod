@@ -1,9 +1,20 @@
 # Offline C# 5 harness: production encoders with external game constants and transport stubbed.
 $ErrorActionPreference = 'Stop'
+function Resolve-EtgmSrc([string]$fileName, [string]$revision) {
+    if ($revision) {
+        $tree = git --no-optional-locks -c core.fsmonitor=false --no-pager -C (Split-Path -Parent $PSScriptRoot) ls-tree -r --name-only $revision -- src
+        if ($LASTEXITCODE) { throw "Cannot list src at $revision" }
+        $hits = @($tree | Where-Object { [IO.Path]::GetFileName($_) -eq $fileName })
+    } else {
+        $hits = @(Get-ChildItem -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'src') -Recurse -File -Force -Filter $fileName | ForEach-Object FullName)
+    }
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0]
+}
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
-$files = @('src/EtgMultiplayerMeduziAnimation.cs','src/EtgMultiplayerCompatCustomChest.cs',
-           'src/EtgMultiplayerGenerationAuthority.cs','src/CoopSignalState.cs')
+$files = @('EtgMultiplayerMeduziAnimation.cs','EtgMultiplayerCompatCustomChest.cs',
+           'EtgMultiplayerGenerationAuthority.cs','CoopSignalState.cs')
 function Slice($s,$a,$b) {
     $start = $s.IndexOf($a)
     $end = $s.IndexOf($b,$start)
@@ -16,10 +27,11 @@ function Method($s,$a) {
 function Extract($version) {
     $src = foreach ($f in $files) {
         if ($version -eq 'Before') {
-            $s = (git show "232b292c:$f") -join "`n"
+            $path = Resolve-EtgmSrc $f '232b292c'
+            $s = (git show "232b292c:$path") -join "`n"
             if ($LASTEXITCODE) { throw $f }
         } else {
-            $s = (Get-Content -Raw $f).ReplaceLineEndings("`n")
+            $s = (Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $f)).ReplaceLineEndings("`n")
             if ($s.Contains('BitConverter.GetBytes(')) { throw $f }
         }
         $s

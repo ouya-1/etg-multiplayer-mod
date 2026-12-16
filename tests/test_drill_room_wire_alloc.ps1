@@ -1,9 +1,18 @@
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $PSScriptRoot '..'
-$file = 'src/EtgMultiplayerDrillRoomWire.cs'
-$old = (git -C $root show "1639cf57:$file") -join "`n"
+$file = 'EtgMultiplayerDrillRoomWire.cs'
+$old = (git -C $root show "1639cf57:src/$file") -join "`n"
 if ($LASTEXITCODE) { throw 'Cannot read baseline' }
-$new = Get-Content -Raw -LiteralPath (Join-Path $root $file)
+$new = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Join-Path $root 'src') $file)
 if ($new.Contains('BitConverter.GetBytes(')) { throw 'Temporary arrays remain' }
 
 # Compile both versions with a common event definition and a fixed test magic.

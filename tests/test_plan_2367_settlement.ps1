@@ -1,10 +1,17 @@
 #requires -Version 7.0
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
 $project = Split-Path -Parent $PSScriptRoot
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $sources = @(
-    (Join-Path $project 'src\EtgMultiplayerDifficultyRules.cs')
-    (Join-Path $project 'src\EtgMultiplayerScoreboard.cs')
+    (Resolve-EtgmSrc 'EtgMultiplayerDifficultyRules.cs')
+    (Resolve-EtgmSrc 'EtgMultiplayerScoreboard.cs')
     (Join-Path $PSScriptRoot 'DifficultySettlementTests.cs')
 )
 $out = Join-Path $project ('build\DifficultySettlement-' + [guid]::NewGuid())
@@ -24,7 +31,7 @@ finally {
 # Inspect the Unity branch as syntax only. Match code in the relevant method, not comments.
 Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
 function Read-Plugin($name) {
-    $source = Get-Content -LiteralPath "$project/src/EtgMultiplayer$name.cs" -Raw
+    $source = Get-Content -LiteralPath (Resolve-EtgmSrc "EtgMultiplayer$name.cs") -Raw
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source)
     $tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
 }

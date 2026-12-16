@@ -5,6 +5,15 @@ param(
     [switch]$CSharp5ParseOnly,
     [string]$RoslynDirectory = ''
 )
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $root = [IO.Path]::GetFullPath($SourceRoot).TrimEnd('\')
@@ -127,7 +136,7 @@ try {
                 $lines = & git -C $root show ($baseline + ':src/' + $name)
                 if ($LASTEXITCODE -ne 0) { throw "Cannot read actual original Git source: $name" }
                 $lines -join "`n"
-            } else { [IO.File]::ReadAllText((Join-Path $root ('src\' + $name))) }
+            } else { [IO.File]::ReadAllText((Resolve-EtgmSrc (Join-Path $root 'src') $name)) }
         }
         $source = $sources['EtgMultiplayerEnvironment.cs']
         $parts = [Collections.Generic.List[string]]::new()
@@ -149,10 +158,10 @@ try {
         $parts.Add((Extract-Unique $sources['EtgMultiplayerCursePots.cs'] '(?m)^        private const byte EnvironmentCursePot = [^;]+;' 'EnvironmentCursePot'))
         if ($source.Contains('BigShotgunEnvironmentKind')) {
             $bigShotgun = if ($mode -eq 'original') {
-                $lines = & git -C $root show ($baseline + ':src/EtgMultiplayerBigShotgun.cs')
+                $lines = & git -C $root show ($baseline + ':src/' + 'EtgMultiplayerBigShotgun.cs')
                 if ($LASTEXITCODE -ne 0) { throw 'Cannot read actual original Big Shotgun Git source' }
                 $lines -join "`n"
-            } else { [IO.File]::ReadAllText((Join-Path $root 'src\EtgMultiplayerBigShotgun.cs')) }
+            } else { [IO.File]::ReadAllText((Resolve-EtgmSrc (Join-Path $root 'src') 'EtgMultiplayerBigShotgun.cs')) }
             $parts.Add((Extract-Unique $bigShotgun '(?m)^        private const byte BigShotgunEnvironmentKind = [^;]+;' 'BigShotgunEnvironmentKind'))
         }
         $revision = [regex]::Matches($sources['EtgMultiplayerProtocol.cs'], '(?m)^        public const byte Revision = (\d+);')
@@ -201,7 +210,7 @@ try {
         $generated.Add($executable)
         $compileArgs = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5',
             ('-r:' + $system), ('-r:' + $core), ('-out:' + $executable)) + $inputPaths
-        if ($mode -eq 'candidate') { $compileArgs += Join-Path $root 'src/EtgMultiplayerProjectileWire.cs' }
+        if ($mode -eq 'candidate') { $compileArgs += Resolve-EtgmSrc (Join-Path $root 'src') 'EtgMultiplayerProjectileWire.cs' }
         $compile = Invoke-OwnedChild $compiler $compileArgs (Join-Path $output ($mode + '-compile'))
         $case['compileExit'] = $compile.exitCode
         if ($compile.timedOut -or $compile.exitCode -ne 0) { $case['result'] = 'failed'; continue }

@@ -1,6 +1,15 @@
 ﻿#requires -Version 7.0
 [CmdletBinding()]
 param([switch]$SkipCompile)
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $passed = [Collections.Generic.List[string]]::new()
@@ -277,14 +286,14 @@ function Invoke-GunHoverWireShapeProbe {
     $null = New-Item -ItemType Directory -Path $work
     try {
         $wireCopy = Join-Path $work 'EtgMultiplayerCompanionsWire.cs'
-        Copy-Item -LiteralPath (Join-Path $project 'src\EtgMultiplayerCompanionsWire.cs') -Destination $wireCopy
+        Copy-Item -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerCompanionsWire.cs') -Destination $wireCopy
         $probePath = Join-Path $work 'HoverWireShapeProbe.cs'
         [IO.File]::WriteAllText($probePath, $probeSource, [Text.UTF8Encoding]::new($false))
         $exe = Join-Path $work 'hover-wire-shape.exe'
         $compileArgs = @('-nologo','-noconfig','-utf8output','-codepage:65001','-langversion:5',
             "-out:$exe", "-r:$framework\System.dll", "-r:$framework\System.Core.dll",
-            $probePath, $wireCopy, (Join-Path $project 'src/EtgMultiplayerPacketSlice.cs'),
-            (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs'))
+            $probePath, $wireCopy, (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerPacketSlice.cs'),
+            (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerProjectileWire.cs'))
         $compileLog = @(& $compiler @compileArgs 2>&1)
         if ($LASTEXITCODE -ne 0) { throw ('kind4 wire probe compile failed: ' + ($compileLog -join ' ')) }
         $probeLog = @(& $exe 2>&1)

@@ -1,7 +1,13 @@
 $ErrorActionPreference = 'Stop'
-$src = Join-Path $PSScriptRoot '../src'
-$codec = Get-Content -Raw "$src/EtgMultiplayerCompatBeamRelay.cs"
-$mesh = Get-Content -Raw "$src/EtgMultiplayerPlayerMeshes.cs"
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
+$codec = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerCompatBeamRelay.cs')
+$mesh = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerPlayerMeshes.cs')
 $start = $mesh.IndexOf('private static readonly FieldInfo StraightReflection')
 $gate = $mesh.Substring($start,$mesh.IndexOf('private byte[] BuildPlayerMeshPacket', $start)-$start)
 $fixture = @'

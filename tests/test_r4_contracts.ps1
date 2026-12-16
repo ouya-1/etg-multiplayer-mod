@@ -10,6 +10,14 @@
 #   3. check the layers that only exist in the product (whitelist, registry,
 #      handlers, counters) so a rename cannot silently drop one.
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 if ($PSVersionTable.PSEdition -eq 'Core') { throw 'Use Windows PowerShell 5.1 for .NET Framework validation.' }
 $project = Split-Path -Parent $PSScriptRoot
 $game = Split-Path -Parent $project
@@ -56,18 +64,18 @@ if (-not $PreR4Dll) {
 if (-not (Test-Path -LiteralPath $PreR4Dll)) { throw "Pre-R4 binary for the counterexample is missing: $PreR4Dll" }
 
 $sources = @(
-    (Join-Path $project 'src\EtgMultiplayerProtocol.cs'),
-    (Join-Path $project 'src\EtgMultiplayerReliableStream.cs'),
-    (Join-Path $project 'src\EtgMultiplayerGoopWire.cs'),
-    (Join-Path $project 'src\EtgMultiplayerProjectileTemplateKey.cs'),
-    (Join-Path $project 'src\EtgMultiplayerProjectileTemplateCache.cs'),
-    (Join-Path $project 'src\EtgMultiplayerProjectileDescriptorWire.cs'),
-    (Join-Path $project 'src\EtgMultiplayerMapTeleportWire.cs'),
-    (Join-Path $project 'src\EtgMultiplayerPacketSlice.cs'),
-    (Join-Path $project 'src\EtgMultiplayerProjectileDescriptor.cs'),
-    (Join-Path $project 'src\EtgMultiplayerEntityIds.cs'),
-    (Join-Path $project 'src\EtgMultiplayerRetiring.cs'),
-    (Join-Path $project 'src\EtgMultiplayerWorkScheduler.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerProtocol.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerReliableStream.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerGoopWire.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerProjectileTemplateKey.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerProjectileTemplateCache.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerProjectileDescriptorWire.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerMapTeleportWire.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerPacketSlice.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerProjectileDescriptor.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerEntityIds.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerRetiring.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerWorkScheduler.cs'),
     (Join-Path $PSScriptRoot 'R4LegacyGoopReference.cs'),
     (Join-Path $PSScriptRoot 'R5LegacyTemplateCacheReference.cs'),
     (Join-Path $PSScriptRoot 'R5LegacyDescriptorReference.cs'),

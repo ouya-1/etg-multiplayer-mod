@@ -1,5 +1,13 @@
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
-$source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../src/EtgMultiplayerLifecycle.cs'))
+$source = [IO.File]::ReadAllText((Resolve-EtgmSrc (Split-Path -Parent $PSScriptRoot) 'EtgMultiplayerLifecycle.cs'))
 function Get-Section([string]$start, [string]$end) {
     $a = $source.IndexOf($start, [StringComparison]::Ordinal)
     if ($a -lt 0) { throw "Missing $start" }

@@ -3,6 +3,11 @@
 param([string]$ScratchRoot = [IO.Path]::GetTempPath())
 $ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
+function Resolve-EtgmSrc([string]$fileName) {
+    $hits = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -Filter $fileName)
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 function CheckPath($path) {
     $item = Get-Item -LiteralPath $path -Force
     if ($item.LinkType -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -23,18 +28,18 @@ function Slice($text, $first, $next) {
 foreach ($path in $PSScriptRoot,$src,$ScratchRoot) {
     for ($dir = Get-Item -LiteralPath $path; $dir; $dir = $dir.Parent) { CheckPath $dir.FullName }
 }
-$relay = Join-Path $src 'EtgMultiplayerCompatBeamRelay.cs'
-$packet = Join-Path $src 'EtgMultiplayerPacketSlice.cs'
+$relay = Resolve-EtgmSrc 'EtgMultiplayerCompatBeamRelay.cs'
+$packet = Resolve-EtgmSrc 'EtgMultiplayerPacketSlice.cs'
 CheckPath $relay
 CheckPath $packet
-$protocol = ReadText "$src/EtgMultiplayerProtocol.cs"
+$protocol = ReadText (Resolve-EtgmSrc 'EtgMultiplayerProtocol.cs')
 if ($protocol -notmatch 'public const byte Revision\s*=\s*255;' -or
     $protocol -notmatch 'public const int CompatibilityRevision\s*=\s*409;') { throw 'Expected wire 255 / compatibility 409' }
 $constants = [regex]::Matches($protocol, '(?m)^ +public const (?:int|byte|uint) (?:Revision|Magic|EnvelopeSize) = [^;]+;').Value -join [Environment]::NewLine
-$m = ReadText "$src/EtgMultiplayerPlayerMeshes.cs"
-$s = ReadText "$src/EtgMultiplayerShadowPlayer.cs"
-$shots = ReadText "$src/EtgMultiplayerPlayerShots.cs"
-$guns = ReadText "$src/EtgMultiplayerWeapons.cs"
+$m = ReadText (Resolve-EtgmSrc 'EtgMultiplayerPlayerMeshes.cs')
+$s = ReadText (Resolve-EtgmSrc 'EtgMultiplayerShadowPlayer.cs')
+$shots = ReadText (Resolve-EtgmSrc 'EtgMultiplayerPlayerShots.cs')
+$guns = ReadText (Resolve-EtgmSrc 'EtgMultiplayerWeapons.cs')
 $f = ReadText "$PSScriptRoot/CompatBeamRelayTests.cs"
 
 # Extend only the fixture engine: native main sprites, selectable shader properties and mesh reads.
@@ -72,7 +77,7 @@ $paths = @(
     Slice $s 'private readonly Dictionary<int, ShadowPeerRig> shadowPeers' 'internal static bool IsShadowPlayer'
     Slice $s 'private static void ForceDestroyShadowBeamRecursive' 'private static bool HasLiveActiveBeam'
     Slice $guns 'private const ushort NoRemoteGun' '// 12 bytes:'
-    Slice (ReadText "$src/EtgMultiplayerWeaponDescriptorWire.cs") 'private ushort ToWireGunId(' 'internal sealed class RemoteWeaponDescriptor'
+    Slice (ReadText (Resolve-EtgmSrc 'EtgMultiplayerWeaponDescriptorWire.cs')) 'private ushort ToWireGunId(' 'internal sealed class RemoteWeaponDescriptor'
     Slice $shots 'private static ulong PlayerShotKey' 'private NetworkProjectile DescribeGunShot'
     Slice $shots 'private Projectile ResolvePlayerShotPrefab' 'private NetworkProjectile DescribePlayerShot'
     Slice $f 'private sealed class NetworkProjectile' 'private sealed class Peer'

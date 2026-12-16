@@ -1,9 +1,18 @@
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
 $run = Join-Path $project ('build\enemy-shard-fx-wire-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $run
-$source = Join-Path $project 'src\EtgMultiplayerEnemyShardFx.cs'
+$source = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerEnemyShardFx.cs'
 $body = [IO.File]::ReadAllText($source)
 $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
@@ -34,7 +43,7 @@ $fixture = Join-Path $PSScriptRoot 'EnemyShardFxWireTests.cs'
 Copy-Item $source,$fixture,$PSCommandPath -Destination $run
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $exe = Join-Path $run 'EnemyShardFxWireTests.exe'
-$writer = Join-Path $project 'src/EtgMultiplayerProjectileWire.cs'
+$writer = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerProjectileWire.cs'
 & $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture $writer
 if ($LASTEXITCODE -ne 0) { throw "Wire compilation failed: $run" }
 $output = & $exe

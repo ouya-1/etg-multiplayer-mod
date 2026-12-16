@@ -3,14 +3,17 @@
 $ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path $PSScriptRoot -Parent) 'src'
 . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
-$authority = Get-SessionAuthorityProjection (Join-Path $src Session)
-$options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
-    [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 $sourceFiles = @(Get-EtgmSourceFile $src)
-function Read-Unit($unit) {
+function Resolve-Unit($unit) {
     $hits = $sourceFiles.Where({ $_.Name -ceq "EtgMultiplayer$unit.cs" })
     if ($hits.Count -ne 1) { throw "Expected one source for $unit, found $($hits.Count)" }
-    [IO.File]::ReadAllText($hits[0].FullName)
+    $hits[0].FullName
+}
+$authority = Get-SessionAuthorityProjection (Split-Path -Parent (Resolve-Unit 'SessionAuthorityCore'))
+$options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
+    [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+function Read-Unit($unit) {
+    [IO.File]::ReadAllText((Resolve-Unit $unit))
 }
 function Parse-Unit($unit, $parse = $options) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Unit $unit), $parse, $unit)
@@ -91,22 +94,14 @@ $code = @(
     Read-Unit ProjectileWire
     Read-Unit TransportPolicy
     $authority.Core
+    Read-Unit ConnectionStateCore
     'namespace EtgMultiplayer {'
     $protocol.ToString()
     (Parse-Unit Transport).Members.Members | Where-Object { $_.Identifier.ValueText -cin $types.Split(' ') } | ForEach-Object ToString
     'public partial class EtgMultiplayerPlugin {'
     $authority.Members
     Select-Code Mod $base
-    & {
-        # Restrict the two flat-layout lookups in the shared projection to this call.
-        function Join-Path($Path, $ChildPath) {
-            if ($ChildPath -cin '../src/EtgMultiplayerPacketInput.cs','../src/EtgMultiplayerPacketSlice.cs') {
-                $ChildPath = $ChildPath.Replace('../src/', '../src/Networking/')
-            }
-            Microsoft.PowerShell.Management\Join-Path $Path $ChildPath
-        }
-        New-B08Projection -Index $index -Codes $heartbeat.Opcode -ModTest
-    }
+    New-B08Projection -Index $index -Codes $heartbeat.Opcode -ModTest
     Select-Code ModReceivePump '*' 'IsBudgetExemptDatagram'
     Select-Code ModNetworkHeartbeat '*' 'StartListen ApplyPendingConnectTarget ConnectionText ConnectionMatches'
     Select-Code ModLoggingShutdown $logging

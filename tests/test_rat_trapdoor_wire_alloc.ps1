@@ -1,10 +1,25 @@
 #requires -Version 7
 $ErrorActionPreference = 'Stop'
-$src = 'src/EtgMultiplayerRatTrapdoorWire.cs'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
+function Resolve-EtgmGitSrc([string]$Root, [string]$Revision, [string]$FileName) {
+    $hits = @(git --no-pager --no-optional-locks --no-lazy-fetch -c core.quotePath=false -C $Root ls-tree -r --name-only --end-of-options $Revision -- src |
+        Where-Object { [IO.Path]::GetFileName($_) -ceq $FileName })
+    if ($LASTEXITCODE -or $hits.Count -ne 1) { throw "Expected one $FileName under src at $Revision, found $($hits.Count)" }
+    "${Revision}:$($hits[0])"
+}
+
+$src = 'EtgMultiplayerRatTrapdoorWire.cs'
 $root = Split-Path $PSScriptRoot
-$old = (git -C $root show "a8f2adfe:$src") -join "`n"
+$old = (git -C $root show (Resolve-EtgmGitSrc $root 'a8f2adfe' $src)) -join "`n"
 if ($LASTEXITCODE) { throw 'Cannot read a8f2adfe' }
-$new = Get-Content -Raw (Join-Path $root $src)
+$new = Get-Content -Raw (Resolve-EtgmSrc $root $src)
 if ($new.Contains('BitConverter.GetBytes(')) { throw 'Temporary arrays remain' }
 
 # Stand-ins for the two shared dependencies, identical on both sides.

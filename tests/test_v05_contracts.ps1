@@ -15,6 +15,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+function Resolve-EtgmSrc([string]$fileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter $fileName)
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
@@ -33,16 +38,16 @@ New-Item -ItemType Directory -Path $out -Force | Out-Null
 
 $sources = New-Object System.Collections.Generic.List[string]
 foreach ($relative in @(
-        'src/EtgMultiplayerTransport.cs',
-        'src/EtgMultiplayerTransportPolicy.cs',
-        'src/EtgMultiplayerProtocol.cs',
-        'src/EtgMultiplayerReliableStream.cs',
-        'src/EtgMultiplayerWorkScheduler.cs',
-        'src/EtgMultiplayerSteamSocketsNative.cs',
-        'src/EtgMultiplayerSteamSocketsTransport.cs',
+        'EtgMultiplayerTransport.cs',
+        'EtgMultiplayerTransportPolicy.cs',
+        'EtgMultiplayerProtocol.cs',
+        'EtgMultiplayerReliableStream.cs',
+        'EtgMultiplayerWorkScheduler.cs',
+        'EtgMultiplayerSteamSocketsNative.cs',
+        'EtgMultiplayerSteamSocketsTransport.cs',
         'tests/steam-sockets/FakeBridgeExports.cs',
         'tests/V05ContractTests.cs')) {
-    $full = Join-Path $root $relative
+    $full = if ($relative -like 'tests/*') { Join-Path $root $relative } else { Resolve-EtgmSrc $relative }
     if (-not (Test-Path -LiteralPath $full)) { throw "missing source: $relative" }
     $sources.Add($full)
 }

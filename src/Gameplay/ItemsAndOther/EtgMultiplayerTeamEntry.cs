@@ -253,7 +253,7 @@ namespace EtgMultiplayer
         private void CloseTeamRoom(string message, bool notifyPeers)
         {
             LeaveNetworkSession("team-leave", notifyPeers);
-            linkError = message;
+            connectionState.SetLinkError(message);
             SetNetworkMenuView(NetworkMenuView.Choose);
             networkMenuStatus.Text = message;
         }

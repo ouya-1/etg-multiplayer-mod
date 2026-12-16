@@ -2,6 +2,15 @@
 param([Parameter(Mandatory)][string]$Out, [string]$Case = 'all', [switch]$ExpectFailure,
     [string]$SourceRoot = (Split-Path $PSScriptRoot -Parent), [string]$ParserDirectory = '')
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName, [switch]$Optional) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($Optional -and $hits.Count -eq 0) { return }
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 $project = [IO.Path]::GetFullPath($SourceRoot)
 $Out = [IO.Path]::GetFullPath($Out)
 if (-not $Out.StartsWith((Join-Path $project 'build') + '\', [StringComparison]::OrdinalIgnoreCase)) {
@@ -14,13 +23,13 @@ while ($null -ne $ancestor) {
     $ancestor = $ancestor.Parent
 }
 $null = New-Item -ItemType Directory -Path $Out
-$source = Join-Path $project 'src/EtgMultiplayerProjectiles.cs'
-$policy = Join-Path $project 'src/EtgMultiplayerProjectileDescriptorWire.cs'
+$source = Resolve-EtgmSrc $project 'EtgMultiplayerProjectiles.cs'
+$policy = Resolve-EtgmSrc $project 'EtgMultiplayerProjectileDescriptorWire.cs'
 $fixture = Join-Path $PSScriptRoot 'ProjectileMotionTests.cs'
-$fullSources = @($policy, (Join-Path $project 'src/EtgMultiplayerBirthGroupPolicy.cs'))
+$fullSources = @($policy, (Resolve-EtgmSrc $project 'EtgMultiplayerBirthGroupPolicy.cs'))
 foreach ($name in @('EtgMultiplayerProjectileMotion.cs', 'EtgMultiplayerProjectileWire.cs')) {
-    $path = Join-Path $project "src/$name"
-    if (Test-Path -LiteralPath $path) { $fullSources += $path }
+    $path = Resolve-EtgmSrc $project $name -Optional
+    if ($path -and (Test-Path -LiteralPath $path)) { $fullSources += $path }
 }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $parser = if ($ParserDirectory) { [IO.Path]::GetFullPath($ParserDirectory) } else { Join-Path $project 'tools/sync_audit/bin/Debug/net8.0' }

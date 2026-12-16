@@ -111,7 +111,7 @@ function Test-BossRoutePlanShape {
     if ($routeKind -notin @('elevator-direct','elevator-then-chained','crest-door-secret-floor','past-scene')) { throw 'INVALID(route-plan-invalid:kind)' }
     $pastScene = $routeKind -eq 'past-scene'
     # #110: Past scenes are a family, not only Gunon's fs_bullet. The authoritative list is the
-    # product's own PastSceneNames (src/EtgMultiplayerFloors.cs:101-102). Keeping the literal
+    # product's own PastSceneNames (src/World/EtgMultiplayerFloors.cs:101-102). Keeping the literal
     # fs_bullet here made every other Past-scene boss ticket unrunnable at the route gate.
     $pastScenes = @('fs_convict','fs_pilot','fs_guide','fs_soldier','fs_robot','fs_bullet','fs_coop')
     if ($pastScene -and $Route.PSObject.Properties['scene'] -and [string]$Route.scene -cnotin $pastScenes) { throw ('INVALID(route-plan-invalid:scene) scene=' + [string]$Route.scene) }

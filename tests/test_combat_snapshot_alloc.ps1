@@ -1,10 +1,19 @@
 # PowerShell 7. Compile just the real snapshot writers; no game or Steam dependencies.
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
-$file = 'src/EtgMultiplayerCombat.cs'
-$old = git -C $repo show "3eddf52f:$file"
+$file = 'EtgMultiplayerCombat.cs'
+$old = git -C $repo show "3eddf52f:src/$file"
 if ($LASTEXITCODE) { throw 'Missing baseline 3eddf52f' }
-$new = Get-Content -Raw (Join-Path $repo $file)
+$new = Get-Content -Raw (Resolve-EtgmSrc (Join-Path $repo 'src') $file)
 
 function Slice([string]$src, [string]$first, [string]$last) {
     $a = $src.IndexOf($first, [StringComparison]::Ordinal)

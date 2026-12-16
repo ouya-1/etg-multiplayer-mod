@@ -1,14 +1,22 @@
 param([switch]$ExpectRegression,
     [ValidateSet('Initialization', 'Visibility')][string]$RegressionCase = 'Initialization')
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $dir = Join-Path $Root 'src'
+    $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $FileName })
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under $dir, found $($hits.Count)" }
+    return $hits[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
 $run = Join-Path $project ('build\boss-intro-selection-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $run
-$assemblySource = Join-Path $project 'src\EtgMultiplayerBossAssembly.cs'
-$bossSource = Join-Path $project 'src\EtgMultiplayerBosses.cs'
-$roomsSource = Join-Path $project 'src\EtgMultiplayerRooms.cs'
-$scopeSource = Join-Path $project 'src\EtgMultiplayerRoomEntryScope.cs'
+$assemblySource = Resolve-EtgmSrc $project 'EtgMultiplayerBossAssembly.cs'
+$bossSource = Resolve-EtgmSrc $project 'EtgMultiplayerBosses.cs'
+$roomsSource = Resolve-EtgmSrc $project 'EtgMultiplayerRooms.cs'
+$scopeSource = Resolve-EtgmSrc $project 'EtgMultiplayerRoomEntryScope.cs'
 $fixtureSource = Join-Path $PSScriptRoot 'BossIntroSelectionTests.cs'
 $inputDirectory = Join-Path $run 'inputs'
 $null = New-Item -ItemType Directory -Path $inputDirectory

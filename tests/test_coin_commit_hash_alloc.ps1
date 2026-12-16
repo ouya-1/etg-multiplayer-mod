@@ -1,11 +1,20 @@
 #requires -Version 7
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$path = 'src/EtgMultiplayerCurrency.cs'
-$old = git -C $root show "0e123062:$path"
+$path = 'EtgMultiplayerCurrency.cs'
+$old = git -C $root show "0e123062:src/$path"
 if ($LASTEXITCODE) { throw 'Missing 0e123062 baseline' }
-$new = Get-Content -Raw (Join-Path $root 'src/EtgMultiplayerCurrencyDurability.cs')
-$combat = Get-Content -Raw (Join-Path $root 'src/EtgMultiplayerCombat.cs')
+$new = Get-Content -Raw (Resolve-EtgmSrc (Join-Path $root 'src') 'EtgMultiplayerCurrencyDurability.cs')
+$combat = Get-Content -Raw (Resolve-EtgmSrc (Join-Path $root 'src') 'EtgMultiplayerCombat.cs')
 
 function Extract($text, $pattern) {
     $match = [regex]::Match($text, $pattern + '.*?^        \}', 'Multiline, Singleline')

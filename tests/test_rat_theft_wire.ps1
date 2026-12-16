@@ -1,9 +1,16 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 $root = Split-Path -Parent $PSScriptRoot
-$wireFile = Join-Path $root 'src\EtgMultiplayerRatTheftWire.cs'
-$rulesFile = Join-Path $root 'src\EtgMultiplayerMasteryHiddenFloorRules.cs'
+$wireFile = Resolve-EtgmSrc $root 'EtgMultiplayerRatTheftWire.cs'
+$rulesFile = Resolve-EtgmSrc $root 'EtgMultiplayerMasteryHiddenFloorRules.cs'
 
 $testCode = @'
 using System;

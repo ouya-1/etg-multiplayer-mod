@@ -227,15 +227,14 @@ namespace EtgMultiplayer
                 RoomHandler room = RemoteRoomAt(remote, dungeon);
                 if (room != null)
                 {
-                    int prevSlot = applyingEffectAttributionSlot;
-                    applyingEffectAttributionSlot = slot;
+                    int prevSlot = BeginEffectAttributionScope(slot);
                     try
                     {
                         room.ApplyActionToNearbyEnemies(remote.netPos, proc.AuraRadius, apply);
                     }
                     finally
                     {
-                        applyingEffectAttributionSlot = prevSlot;
+                        EndEffectAttributionScope(prevSlot);
                     }
                 }
                 yield return null;
@@ -316,15 +315,14 @@ namespace EtgMultiplayer
                 {
                     yield break;
                 }
-                int prevSlot = applyingEffectAttributionSlot;
-                applyingEffectAttributionSlot = slot;
+                int prevSlot = BeginEffectAttributionScope(slot);
                 try
                 {
                     Exploder.Explode(targets[i], barrage.barrageExplosionData, Vector2.zero);
                 }
                 finally
                 {
-                    applyingEffectAttributionSlot = prevSlot;
+                    EndEffectAttributionScope(prevSlot);
                 }
                 yield return new WaitForSeconds(delay);
             }
@@ -368,15 +366,14 @@ namespace EtgMultiplayer
             DownwellBootsItem prefab = __instance.EnvironmentPickupPrefab(id) as DownwellBootsItem;
             if (prefab != null && prefab.BlastBootsExplosion != null)
             {
-                int prevSlot = __instance.applyingEffectAttributionSlot;
-                __instance.applyingEffectAttributionSlot = slot;
+                int prevSlot = __instance.BeginEffectAttributionScope(slot);
                 try
                 {
                     Exploder.Explode(position, prefab.BlastBootsExplosion, Vector2.zero, null, true);
                 }
                 finally
                 {
-                    __instance.applyingEffectAttributionSlot = prevSlot;
+                    __instance.EndEffectAttributionScope(prevSlot);
                 }
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
@@ -431,15 +428,14 @@ namespace EtgMultiplayer
             SpikedArmorItem prefab = __instance.EnvironmentPickupPrefab(BitConverter.ToInt32(packet, 32)) as SpikedArmorItem;
             if (prefab != null && prefab.IgniteEffect != null && enemy.actor.IsNormalEnemy && !enemy.actor.IsHarmlessEnemy)
             {
-                int prevSlot = __instance.applyingEffectAttributionSlot;
-                __instance.applyingEffectAttributionSlot = slot;
+                int prevSlot = __instance.BeginEffectAttributionScope(slot);
                 try
                 {
                     enemy.actor.ApplyEffect(prefab.IgniteEffect);
                 }
                 finally
                 {
-                    __instance.applyingEffectAttributionSlot = prevSlot;
+                    __instance.EndEffectAttributionScope(prevSlot);
                 }
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);

@@ -3,6 +3,17 @@
 $ErrorActionPreference = 'Stop'
 $env:GIT_OPTIONAL_LOCKS = '0'
 $repo = Split-Path $PSScriptRoot -Parent
+function Resolve-EtgmSrc([string]$fileName, [string]$revision) {
+    if ($revision) {
+        $tree = git --no-optional-locks -c core.fsmonitor=false --no-pager -C $repo ls-tree -r --name-only $revision -- src
+        if ($LASTEXITCODE) { throw "Cannot list src at $revision" }
+        $hits = @($tree | Where-Object { [IO.Path]::GetFileName($_) -eq $fileName })
+    } else {
+        $hits = @(Get-ChildItem -LiteralPath (Join-Path $repo 'src') -Recurse -File -Force -Filter $fileName | ForEach-Object FullName)
+    }
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
+    $hits[0]
+}
 $units = @('', 'Requests', 'NativeHooks', 'IdentityIndex', 'SceneObjects', 'ReplayViews')
 $checks = 0
 function Check([bool]$ok, [string]$why) {
@@ -42,21 +53,21 @@ function TextOf($node) { $node.ToString() -replace '\r\n', ([string][char]10) }
 Add-Type -TypeDefinition 'internal sealed class C1RoslynBootstrap {}' -CompilerOptions '/langversion:5'
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
     [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
-$pin = '68f9f7f9:src/EtgMultiplayerEnvironment.cs'
+$pin = '68f9f7f9:' + (Resolve-EtgmSrc 'EtgMultiplayerEnvironment.cs' '68f9f7f9')
 $beforeLines = @(& git --no-optional-locks --no-pager -C $repo show --no-textconv $pin)
 Check ($LASTEXITCODE -eq 0 -and $beforeLines.Count -gt 7000) "pinned source $pin"
 $before = @(Members (Parse ($beforeLines -join [char]10) $pin))
 $source = @()
 $rootMembers = @()
 foreach ($unit in $units) {
-    $path = Join-Path $repo "src/EtgMultiplayerEnvironment$unit.cs"
+    $path = Resolve-EtgmSrc "EtgMultiplayerEnvironment$unit.cs"
     $text = [IO.File]::ReadAllText($path)
     Check ([IO.File]::ReadAllLines($path).Length -le 2000) "$path <= 2000 lines"
     $members = @(Members (Parse $text $path))
     if (!$unit) { $rootMembers = $members }
     $source += $members
 }
-$rulePath = Join-Path $repo 'src/EtgMultiplayerEnvironmentRefactorRules.cs'
+$rulePath = Resolve-EtgmSrc 'EtgMultiplayerEnvironmentRefactorRules.cs'
 $rules = [IO.File]::ReadAllText($rulePath)
 $ruleTree = Parse $rules $rulePath
 Check ([IO.File]::ReadAllLines($rulePath).Length -le 2000) 'rules <= 2000 lines'
@@ -114,7 +125,7 @@ foreach ($name in 'EnvironmentRequestTotalTimeout','EnvironmentRequestWait','Env
     'TableFlipPacketSize','EnvironmentPacketSize') {
     $constants += (Field $source $name).ToString()
 }
-$fuse = Join-Path $repo 'src/EtgMultiplayerTrapAndFuseRules.cs'
+$fuse = Resolve-EtgmSrc 'EtgMultiplayerTrapAndFuseRules.cs'
 $fuseFields = @(Members (Parse ([IO.File]::ReadAllText($fuse)) $fuse))
 foreach ($name in 'EnvironmentChestMimicTransformed','EnvironmentChestFuseExploded') {
     $constants += (Field $fuseFields $name).ToString()

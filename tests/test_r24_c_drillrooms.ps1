@@ -2,6 +2,14 @@
 # Client replay with real wire, queue, tick, participant, chest binding and teardown.
 # Only Unity/Wwise, room registry and transport effects are simulated.
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 function Plain($path) {
     for ($p = Get-Item -LiteralPath $path -Force; $p; ) {
@@ -10,7 +18,7 @@ function Plain($path) {
     }
 }
 function ReadSource($file) {
-    $path = Join-Path $root $file
+    $path = if ([IO.Path]::GetDirectoryName($file)) { Join-Path $root $file } else { Resolve-EtgmSrc $root $file }
     Plain $path
     [IO.File]::ReadAllText($path).Replace([string][char]13, '')
 }
@@ -22,10 +30,10 @@ function Slice($text, $start, $end) {
     $text.Substring($a, $b - $a)
 }
 Plain $PSCommandPath
-$rooms = ReadSource 'src/EtgMultiplayerDrillRooms.cs'
-$participants = ReadSource 'src/EtgMultiplayerDrillParticipants.cs'
-$protocol = ReadSource 'src/EtgMultiplayerProtocol.cs'
-$wire = Join-Path $root 'src/EtgMultiplayerDrillRoomWire.cs'
+$rooms = ReadSource 'EtgMultiplayerDrillRooms.cs'
+$participants = ReadSource 'EtgMultiplayerDrillParticipants.cs'
+$protocol = ReadSource 'EtgMultiplayerProtocol.cs'
+$wire = Resolve-EtgmSrc $root 'EtgMultiplayerDrillRoomWire.cs'
 Plain $wire
 $code = @'
 using System;
@@ -382,7 +390,7 @@ public partial class Client {
         return failures;
     }
 '@
-$prefix = Slice (ReadSource 'src/EtgMultiplayerGunSoulReset.cs') 'public static bool NetworkGunSoulDeathPrefix(' 'private bool TryBeginGunSoulReset('
+$prefix = Slice (ReadSource 'EtgMultiplayerGunSoulReset.cs') 'public static bool NetworkGunSoulDeathPrefix(' 'private bool TryBeginGunSoulReset('
 $code += $prefix.Replace('EtgMultiplayerPlugin plugin', 'Client plugin').Replace('public static bool NetworkGunSoulDeathPrefix', 'private static bool NetworkGunSoulDeathPrefix')
 $code += Slice $rooms 'private sealed class DrillTransitionContext' 'private sealed class DrillTransitionIterator'
 $code += Slice $rooms 'private static readonly MethodInfo DrillExpandRoom' 'private void InstallDrillRoomHooks('
@@ -390,8 +398,8 @@ $code += Slice $rooms 'private void HandleDrillRoomEvent(' 'private void BeginDr
 $code += Slice $rooms 'private bool DrillRoomRecoveryActive(' 'static partial void OnDrillObstacleReinitialized('
 $code += Slice $participants 'private sealed class DrillParticipant' 'public static bool DrillChestInteractPrefix('
 $code += Slice $participants 'private void ApplyDrillParticipant(' 'public static float DrillParticipantsDistance('
-$code += Slice (ReadSource 'src/EtgMultiplayerRooms.cs') 'private static int NetworkRoomKey(' '// 0 = no remote seal observed'
-$code += Slice (ReadSource 'src/EtgMultiplayerFloors.cs') '[System.Runtime.InteropServices.StructLayout(' 'partial void CheckClientPlayerReadyForFloorLoad('
+$code += Slice (ReadSource 'EtgMultiplayerRooms.cs') 'private static int NetworkRoomKey(' '// 0 = no remote seal observed'
+$code += Slice (ReadSource 'EtgMultiplayerFloors.cs') '[System.Runtime.InteropServices.StructLayout(' 'partial void CheckClientPlayerReadyForFloorLoad('
 $code += '}}'
 
 $dir = Join-Path $root ('.r24c-' + [guid]::NewGuid().ToString('N'))

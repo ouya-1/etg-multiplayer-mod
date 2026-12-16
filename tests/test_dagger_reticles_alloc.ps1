@@ -1,12 +1,21 @@
 #requires -Version 7
 # Compile actual scratch scopes in memory. Substitute callbacks for Unity drawing,
 # source sampling and transport; allocation numbers cover collections only.
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+    $direct = Join-Path $srcRoot $fileName
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
+    return $found[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
-$path = 'src/EtgMultiplayerDaggerReticles.cs'
-$base = git -C $repo show "3d6a37ee:$path"
+$path = 'EtgMultiplayerDaggerReticles.cs'
+$base = git -C $repo show "3d6a37ee:src/$path"
 if ($LASTEXITCODE) { throw 'Missing dagger baseline' }
-$current = Get-Content -Raw (Join-Path $repo $path)
+$current = Get-Content -Raw (Resolve-EtgmSrc (Join-Path $repo 'src') $path)
 function Slice([string]$s, $from, $until) {
     $a = $s.IndexOf($from, [StringComparison]::Ordinal)
     if ($a -lt 0) { throw "Missing $from" }

@@ -1,9 +1,17 @@
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$path = 'src/EtgMultiplayerLifecycle.cs'
-$old = (git -C $root show "a8f2adfe:$path") -join [Environment]::NewLine
+$path = 'EtgMultiplayerLifecycle.cs'
+$old = (git -C $root show "a8f2adfe:src/$path") -join [Environment]::NewLine
 if ($LASTEXITCODE) { throw 'Missing lifecycle baseline' }
-$new = Get-Content (Join-Path $root $path) -Raw
+$new = Get-Content (Resolve-EtgmSrc $root $path) -Raw
 if ([regex]::Matches($old,'BitConverter\.GetBytes\(').Count -ne 14 -or
     $new.Contains('BitConverter.GetBytes(')) { throw 'Unexpected GetBytes count' }
 

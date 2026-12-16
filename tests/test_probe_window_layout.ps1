@@ -1,4 +1,12 @@
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 Set-StrictMode -Version Latest
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 . (Join-Path $PSScriptRoot 'ProbeWindowLayout.ps1')
@@ -140,7 +148,7 @@ $errors = $null
 $tokens = $null
 $null = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'run_real_play_probe.ps1'),[ref]$tokens,[ref]$errors)
 Check ($errors.Count -eq 0) 'launcher parses'
-$source = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../src/EtgMultiplayerMod.cs') -Raw
+$source = Get-Content -LiteralPath (Resolve-EtgmSrc (Split-Path $PSScriptRoot) 'EtgMultiplayerMod.cs') -Raw
 $start = $source.IndexOf('else if (string.Compare(a, "-etgm-pos", true)')
 $end = $source.IndexOf('else if (string.Compare(a, "-etgm-steam-backend", true)', $start)
 Check ($start -ge 0 -and $end -gt $start) 'product position parser found'

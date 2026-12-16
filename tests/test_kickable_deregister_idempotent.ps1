@@ -1,8 +1,16 @@
 #requires -Version 7.0
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$source = Get-Content -LiteralPath (Join-Path $root 'src/EtgMultiplayerKickable.cs') -Raw
-$wire = (Get-Content -LiteralPath (Join-Path $root 'src/EtgMultiplayerKickableWire.cs') -Raw) -replace '(?m)^using [^\r\n]+', ''
+$source = Get-Content -LiteralPath (Resolve-EtgmSrc $root 'EtgMultiplayerKickable.cs') -Raw
+$wire = (Get-Content -LiteralPath (Resolve-EtgmSrc $root 'EtgMultiplayerKickableWire.cs') -Raw) -replace '(?m)^using [^\r\n]+', ''
 
 # Compile the production binding, packet intake, replay tick and reset against small native API stubs.
 $members = foreach ($name in @('KickableBits', 'KickableBinding', 'KickableSnapshot',

@@ -8,6 +8,14 @@ param(
     [ValidateSet('None', 'OldRelease')][string]$Mutation = 'None',
     [switch]$ExpectRegression
 )
+function Resolve-EtgmSrc([string]$root, [string]$fileName) {
+    $dir = Join-Path $root 'src'
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
+        Where-Object { $_.Name -eq $fileName })
+    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
+    return $files[0].FullName
+}
+
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $project = Split-Path -Parent $PSScriptRoot
@@ -44,8 +52,8 @@ $result = [ordered]@{
 }
 $failed = $false
 function Source([string]$File, [string]$Revision = '') {
-    if (-not $Revision) { return [IO.File]::ReadAllText((Join-Path $project $File)) }
-    $lines = & git -C $project show ($Revision + ':' + $File)
+    if (-not $Revision) { return [IO.File]::ReadAllText((Resolve-EtgmSrc $project $File)) }
+    $lines = & git -C $project show ($Revision + ':src/' + $File)
     if ($LASTEXITCODE -ne 0) { throw "Cannot read $Revision/$File" }
     return $lines -join "`n"
 }
@@ -81,13 +89,13 @@ try {
     foreach ($name in @('Microsoft.CodeAnalysis.dll','Microsoft.CodeAnalysis.CSharp.dll')) {
         Add-Type -Path (Join-Path $ParserDirectory $name)
     }
-    $weapons = Source 'src/EtgMultiplayerWeapons.cs'
-    $effects = Source 'src/EtgMultiplayerActiveEffects.cs'
-    $session = Source 'src/EtgMultiplayerSession.cs'
-    $mod = Source 'src/EtgMultiplayerMod.cs'
-    $protocol = Source 'src/EtgMultiplayerProtocol.cs'
-    $oldWeapons = if ($Mutation -eq 'OldRelease') { Source 'src/EtgMultiplayerWeapons.cs' '7f304cc9' } else { $weapons }
-    $oldEffects = if ($Mutation -eq 'OldRelease') { Source 'src/EtgMultiplayerActiveEffects.cs' '7f304cc9' } else { $effects }
+    $weapons = Source 'EtgMultiplayerWeapons.cs'
+    $effects = Source 'EtgMultiplayerActiveEffects.cs'
+    $session = Source 'EtgMultiplayerSession.cs'
+    $mod = Source 'EtgMultiplayerMod.cs'
+    $protocol = Source 'EtgMultiplayerProtocol.cs'
+    $oldWeapons = if ($Mutation -eq 'OldRelease') { Source 'EtgMultiplayerWeapons.cs' '7f304cc9' } else { $weapons }
+    $oldEffects = if ($Mutation -eq 'OldRelease') { Source 'EtgMultiplayerActiveEffects.cs' '7f304cc9' } else { $effects }
     $pieces = [Collections.Generic.List[string]]::new()
     $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     $names = @('PhaseIdle','PhaseThrowPrep','WeaponFooterOffset','WeaponPhaseOffset','localOperationId',
@@ -148,7 +156,7 @@ try {
     $copies = [ordered]@{
         'LifeOrbGunModifier.cs' = $result.nativeSource
         'LifeOrbReleaseTests.cs' = Join-Path $PSScriptRoot 'LifeOrbReleaseTests.cs'
-        'EtgMultiplayerProjectileWire.cs' = Join-Path $project 'src/EtgMultiplayerProjectileWire.cs'
+        'EtgMultiplayerProjectileWire.cs' = Resolve-EtgmSrc $project 'EtgMultiplayerProjectileWire.cs'
     }
     foreach ($name in @('0Harmony.dll','Mono.Cecil.dll','MonoMod.RuntimeDetour.dll','MonoMod.Utils.dll')) {
         $copies[$name] = Join-Path $CoreDirectory $name

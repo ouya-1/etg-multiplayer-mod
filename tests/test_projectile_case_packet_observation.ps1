@@ -19,6 +19,15 @@ param(
     [string]$GameDirectory = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 )
 $ErrorActionPreference = 'Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName, [switch]$Optional) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($Optional -and $hits.Count -eq 0) { return }
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path $PSScriptRoot -Parent
 $projection = Join-Path $PSScriptRoot 'ReflectionWorldProjection.ps1'
@@ -58,17 +67,22 @@ $product = @(foreach ($name in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerRel
     'EtgMultiplayerProjectileReflectionState.cs', 'EtgMultiplayerProjectileReflectionReplicaState.cs',
     'EtgMultiplayerProjectileReflectionObservation.cs', 'EtgMultiplayerProjectileReflectionDelivery.cs',
     'EtgMultiplayerProjectileReflectionMessages.cs', 'EtgMultiplayerProjectileReflectionTransportWire.cs',
-    'EtgMultiplayerProjectileReflectionTransport.cs')) { Join-Path $project "src/$name" })
+    'EtgMultiplayerProjectileReflectionTransport.cs')) { Resolve-EtgmSrc $project $name })
 $memberFiles = @(foreach ($name in @('EtgMultiplayerWorld.cs', 'EtgMultiplayerMod.cs',
-    'EtgMultiplayerProjectiles.cs', 'EtgMultiplayerSession.cs')) { Join-Path $project "src/$name" })
+    'EtgMultiplayerProjectiles.cs', 'EtgMultiplayerSession.cs')) { Resolve-EtgmSrc $project $name })
 $rangeName = 'EtgMultiplayerPacketValidation.cs'
-$rangePath = Join-Path $project "src/$rangeName"
-$ranged = Test-Path -LiteralPath $rangePath -PathType Leaf
+$rangePath = Resolve-EtgmSrc $project $rangeName -Optional
+$ranged = $rangePath -and (Test-Path -LiteralPath $rangePath -PathType Leaf)
 if ($ranged) {
     $memberFiles += $rangePath
-    $memberFiles += @(Get-ReflectionPacketSourceFiles (Join-Path $project 'src'))
-    if (Test-Path (Join-Path $project 'src/EtgMultiplayerPacketSlice.cs')) { $product += (Join-Path $project 'src/EtgMultiplayerPacketSlice.cs') }
-    $product += (Join-Path $project 'src/EtgMultiplayerStateCoalesce.cs'), (Join-Path $PSScriptRoot 'ReflectionWorldRangeFixture.cs')
+    $packetTypes = @(Get-PacketDomainMap | Select-Object -ExpandProperty TypeName -Unique)
+    $memberFiles += @(foreach ($type in ($packetTypes + 'EtgMultiplayerPlugin+PacketInput')) {
+        $path = Resolve-EtgmSrc $project ('EtgMultiplayer' + ($type -split '\+')[-1] + '.cs') -Optional
+        if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { $path }
+    })
+    $slicePath = Resolve-EtgmSrc $project 'EtgMultiplayerPacketSlice.cs' -Optional
+    if ($slicePath -and (Test-Path $slicePath)) { $product += $slicePath }
+    $product += (Resolve-EtgmSrc $project 'EtgMultiplayerStateCoalesce.cs'), (Join-Path $PSScriptRoot 'ReflectionWorldRangeFixture.cs')
 }
 $observer = Join-Path $PSScriptRoot 'RealPlayProjectilePacketObservation.cs'
 $fixture = Join-Path $PSScriptRoot 'ProjectileCasePacketObservationTests.cs'

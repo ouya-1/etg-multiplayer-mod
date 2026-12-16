@@ -1,12 +1,19 @@
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+
+function Resolve-EtgmSrc([string]$fileName) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force -Filter $fileName)
+    if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
+    $files[0].FullName
+}
+
 $run = Join-Path $PSScriptRoot ('..\build\probe-restart-contract-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $run
 foreach ($name in @('test_probe_recovery_restart.ps1','ProbeRecoveryRestart.ps1','run_real_play_probe.ps1',
     'RealPlayRecoveryRestart.cs','RecoveryRestartObserverHarness.cs')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $run $name)
 }
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\src\EtgMultiplayerTransport.cs') -Destination $run
+Copy-Item -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerTransport.cs') -Destination $run
 . (Join-Path $run 'ProbeRecoveryRestart.ps1')
 $cases = [Collections.Generic.List[object]]::new()
 function Case {

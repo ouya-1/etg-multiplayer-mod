@@ -4,6 +4,14 @@
 # ReconnectWaitTests, and normal invocation always runs the test.
 param([string]$LifecycleRevision, [switch]$B09Projection)
 $ErrorActionPreference = 'Stop'
+
+function Resolve-B09GitSrc([string]$Root, [string]$Revision, [string]$FileName) {
+    $hits = @(git --no-pager --no-optional-locks --no-replace-objects --no-lazy-fetch -c core.quotePath=false -C $Root ls-tree -r --name-only --end-of-options $Revision -- src |
+        Where-Object { [IO.Path]::GetFileName($_) -ceq $FileName })
+    if ($LASTEXITCODE -or $hits.Count -ne 1) { throw "Expected one $FileName under src at $Revision, found $($hits.Count)" }
+    "${Revision}:$($hits[0])"
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'PacketDomainProjection.ps1')
 
@@ -159,7 +167,7 @@ private static bool TryValidatePacketShape(byte[] data,int offset,int length,byt
 # R17/R22/R23 pinned 403 at ad05db88. Keep that exact historical check
 # independent of the equally strict live 409 check (local Git only).
 function Get-B09Wire403 {
-    $source = & git --no-pager --no-optional-locks --no-replace-objects --no-lazy-fetch -C $root show --no-textconv --no-ext-diff ad05db88:src/EtgMultiplayerProtocol.cs
+    $source = & git --no-pager --no-optional-locks --no-replace-objects --no-lazy-fetch -C $root show --no-textconv --no-ext-diff (Resolve-B09GitSrc $root 'ad05db88' 'EtgMultiplayerProtocol.cs')
     if ($LASTEXITCODE) { throw 'Missing local 403 protocol (ad05db88)' }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(($source -join "`n")).GetRoot()
     $fields = foreach ($name in 'Revision','CompatibilityRevision') {
@@ -187,7 +195,7 @@ $index = New-TestInputIndex -VirtualSource @(
     foreach ($file in (Get-EtgmSourceFile $src.FullName)) {
         $path = (Get-TestInputPlainItem $file.FullName).FullName
         $text = if ($LifecycleRevision -and $file.Name -eq 'EtgMultiplayerLifecycle.cs') {
-            $lines = git -C $root show --end-of-options "${LifecycleRevision}:src/$($file.Name)"
+            $lines = git -C $root show --end-of-options (Resolve-B09GitSrc $root $LifecycleRevision $file.Name)
             if ($LASTEXITCODE) { throw "Cannot read ${LifecycleRevision}:$($file.Name)" }
             $lines -join "`n"
         } else { [IO.File]::ReadAllText($path) }

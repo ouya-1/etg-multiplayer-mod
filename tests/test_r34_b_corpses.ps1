@@ -2,6 +2,21 @@
 # Real corpse and envelope paths, in-memory delivery only. Reuse R29's C# fixtures, never its script.
 param([switch]$Baseline)
 $ErrorActionPreference='Stop'
+
+function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -eq $FileName)
+    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
+
+function Resolve-EtgmGitSrc([string]$Root, [string]$Revision, [string]$FileName) {
+    $hits = @(git --no-pager --no-optional-locks --no-lazy-fetch -c core.quotePath=false -C $Root ls-tree -r --name-only --end-of-options $Revision -- src |
+        Where-Object { [IO.Path]::GetFileName($_) -ceq $FileName })
+    if ($LASTEXITCODE -or $hits.Count -ne 1) { throw "Expected one $FileName under src at $Revision, found $($hits.Count)" }
+    "${Revision}:$($hits[0])"
+}
+
 $root=Split-Path $PSScriptRoot -Parent
 function Plain($path) {
     for($p=Get-Item -LiteralPath $path -Force; $p;) {
@@ -11,7 +26,7 @@ function Plain($path) {
 }
 Plain $PSCommandPath
 function Unit($name) {
-    $p=Join-Path $root "src\EtgMultiplayer$name.cs"
+    $p=Resolve-EtgmSrc $root "EtgMultiplayer$name.cs"
     Plain $p
     $p
 }
@@ -262,7 +277,7 @@ try {
     $exe=Join-Path $scratch 'Probe.exe'
     $corpses=Unit Corpses
     if($Baseline){
-        $original=& git --no-optional-locks -C $root show HEAD:src/EtgMultiplayerCorpses.cs
+        $original=& git --no-optional-locks -C $root show (Resolve-EtgmGitSrc $root 'HEAD' 'EtgMultiplayerCorpses.cs')
         if($LASTEXITCODE){throw "Reading HEAD failed: $LASTEXITCODE"}
         $corpses=Join-Path $scratch 'Baseline.cs'
         [IO.File]::WriteAllLines($corpses,[string[]]$original,[Text.UTF8Encoding]::new($true))
