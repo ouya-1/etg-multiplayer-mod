@@ -21,7 +21,15 @@ function Archive-Input([string]$Path, [string]$Relative, [string]$Kind) {
     }
     $rows.Add([pscustomobject]@{ Kind=$Kind; Path=[IO.Path]::GetFullPath($Path); Archive=$Relative; SHA256=$hash })
 }
-foreach ($folder in @('src', 'tests', 'tools')) {
+. (Join-Path $PSScriptRoot 'test_input_index.ps1')
+foreach ($file in Get-EtgmSourceFile (Join-Path $project 'src')) {
+    Archive-Input $file.FullName ([IO.Path]::GetRelativePath($project, $file.FullName)) 'src'
+}
+# Only C# sources recurse; keep the original top-level script and test filters.
+foreach ($file in Get-ChildItem -LiteralPath (Join-Path $project 'src') -File -Filter '*.ps1') {
+    Archive-Input $file.FullName "src\$($file.Name)" 'src'
+}
+foreach ($folder in @('tests', 'tools')) {
     foreach ($file in Get-ChildItem -LiteralPath (Join-Path $project $folder) -File) {
         if ($file.Extension -in @('.cs', '.ps1')) {
             Archive-Input $file.FullName "$folder\$($file.Name)" $folder

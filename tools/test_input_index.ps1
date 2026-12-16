@@ -15,6 +15,22 @@ function Get-TestInputPlainItem([string]$Path) {
     $item
 }
 
+# Shared with the product build, review candidates, source archives and checkpoints.
+# PS7 does not follow directory links without -FollowSymlink. Reject linked files too.
+function Get-EtgmSourceFile([string]$SourceDirectory) {
+    $dir = Get-TestInputPlainItem $SourceDirectory
+    if ($dir -isnot [IO.DirectoryInfo]) { throw "Expected a source directory: $SourceDirectory" }
+    $files = [Collections.Generic.Dictionary[string,IO.FileInfo]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($file in Get-ChildItem -LiteralPath $dir.FullName -Filter '*.cs' -File -Recurse -Force -ErrorAction Stop) {
+        if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse point in source: $file" }
+        $relative = [IO.Path]::GetRelativePath($dir.FullName, $file.FullName).Replace('\','/')
+        $files.Add($relative, $file)
+    }
+    [string[]]$paths = @($files.Keys)
+    [Array]::Sort($paths, [StringComparer]::Ordinal)
+    foreach ($path in $paths) { $files[$path] }
+}
+
 function New-TestInputIndex {
     [CmdletBinding(DefaultParameterSetName='Directory')]
     param(
@@ -28,11 +44,7 @@ function New-TestInputIndex {
         Add-Type -Path (Join-Path $PSHOME $dll) -ErrorAction Stop
     }
     if ($PSCmdlet.ParameterSetName -eq 'Directory') {
-        $dir = Get-TestInputPlainItem $SourceDirectory
-        if ($dir -isnot [IO.DirectoryInfo]) { throw "Expected a source directory: $SourceDirectory" }
-        # Match the product build's top-level *.cs inventory.
-        $SourceFiles = @(Get-ChildItem -LiteralPath $dir.FullName -Filter '*.cs' -File -ErrorAction Stop |
-            Sort-Object -Property Name | ForEach-Object FullName)
+        $SourceFiles = @(Get-EtgmSourceFile $SourceDirectory | ForEach-Object FullName)
     }
     foreach ($define in $Defines) {
         if (![Microsoft.CodeAnalysis.CSharp.SyntaxFacts]::IsValidIdentifier($define)) { throw "Invalid C# define: $define" }

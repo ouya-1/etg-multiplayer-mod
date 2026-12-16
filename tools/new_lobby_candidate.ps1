@@ -15,8 +15,9 @@ $protocol = [regex]::Match($protocolText, 'public const byte Revision = (\d+);')
 $recovery = [regex]::Match($recoveryText, 'private const ushort RecoveryFormat = (\d+);').Groups[1].Value
 if (-not $protocol -or -not $recovery) { throw 'Could not read protocol or recovery revision.' }
 
+. (Join-Path $PSScriptRoot 'test_input_index.ps1')
 $files = @(
-    Get-ChildItem -LiteralPath (Join-Path $project 'src') -Filter '*.cs' -File
+    Get-EtgmSourceFile (Join-Path $project 'src')
     Get-ChildItem -LiteralPath (Join-Path $project 'docs\lobby-v1\assets\sprites') -Filter '*.png' -File
     Get-ChildItem -LiteralPath (Join-Path $project 'docs\lobby-v1\assets\browser-sprites') -Filter '*.png' -File
     Get-Item -LiteralPath (Join-Path $project 'build_and_run.ps1')

@@ -27,8 +27,8 @@ Assert-ProbeNativeStorageLaunch -LaunchRequested (-not [bool]$BuildOnly) -Storag
 $root = if ($BuildGameRoot) { (Resolve-Path -LiteralPath $BuildGameRoot).Path } else { Split-Path -Parent $PSScriptRoot }
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $out = Join-Path $PSScriptRoot 'build\EtgMultiplayerMod.dll'
-$src = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter '*.cs' -File |
-    Sort-Object Name | ForEach-Object { $_.FullName })
+. (Join-Path $PSScriptRoot 'tools\test_input_index.ps1')
+$src = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot 'src') | ForEach-Object FullName)
 $managed = Join-Path $root 'EtG_Data\Managed'
 
 $defaultPublicized = 'C:\workbase\挺进地牢mod开发社区推荐工具\publicized-dll\Assembly-CSharp.dll'
