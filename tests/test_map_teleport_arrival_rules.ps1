@@ -3,9 +3,12 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'tools/test_input_index.ps1')
-function Read-Unit([string]$Name) {
-    $file = Get-TestInputPlainItem (Join-Path $root "src/EtgMultiplayer$Name.cs")
-    [IO.File]::ReadAllText($file.FullName)
+$sourceFiles = @(Get-EtgmSourceFile (Join-Path $root 'src'))
+function Read-Unit([string]$unit) {
+    $leaf = "EtgMultiplayer$unit.cs"
+    $found = @($sourceFiles | Where-Object Name -eq $leaf)
+    if ($found.Count -ne 1) { throw "Expected one $leaf in src, found $($found.Count)" }
+    [IO.File]::ReadAllText($found[0].FullName)
 }
 $map = Read-Unit MapTeleport
 $request = Read-Unit MapTeleportRequest

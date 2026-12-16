@@ -2,6 +2,7 @@
 # Extend the native stand-ins from F3 without replacing any product predicates or its checks.
 # Run in a fresh pwsh; both fixtures compile C# 5 in memory.
 $ErrorActionPreference = 'Stop'
+# Reuse F3's unique recursive lookup of MapTeleportAdmissionRules and its compiled type.
 . (Join-Path $PSScriptRoot 'test_plan_2359_f3_map_teleport.ps1')
 $type = [EtgMultiplayer.EtgMultiplayerPlugin]
 $flags = [Reflection.BindingFlags]'Public,NonPublic,Instance,Static'

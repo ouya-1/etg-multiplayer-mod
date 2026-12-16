@@ -1,9 +1,16 @@
 #requires -Version 7.0
 # Exercise the production cursor and floor-scoped ledger in memory, without Unity.
 $ErrorActionPreference = 'Stop'
-$src = Join-Path $PSScriptRoot '../src'
-$cursor = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerEnvTransactionCursor.cs')
-$ledger = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerTransactionLedger.cs')
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$sourceFiles = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot '../src'))
+function Read-Unit([string]$unit) {
+    $leaf = "EtgMultiplayer$unit.cs"
+    $found = @($sourceFiles | Where-Object Name -eq $leaf)
+    if ($found.Count -ne 1) { throw "Expected one $leaf in src, found $($found.Count)" }
+    [IO.File]::ReadAllText($found[0].FullName)
+}
+$cursor = Read-Unit EnvTransactionCursor
+$ledger = Read-Unit TransactionLedger
 $fixture = @'
 namespace EtgMultiplayer
 {

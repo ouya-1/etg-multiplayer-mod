@@ -1,6 +1,10 @@
 #requires -Version 7.0
 $ErrorActionPreference = 'Stop'
-$source = Join-Path (Split-Path -Parent $PSScriptRoot) 'src/EtgMultiplayerMapTeleportRequest.cs'
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$leaf = 'EtgMultiplayerMapTeleportRequest.cs'
+$found = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot '../src') | Where-Object Name -eq $leaf)
+if ($found.Count -ne 1) { throw "Expected one $leaf in src, found $($found.Count)" }
+$source = $found[0].FullName
 $cases = @'
 namespace EtgMultiplayer
 {

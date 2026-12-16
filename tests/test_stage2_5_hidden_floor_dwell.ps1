@@ -1,12 +1,19 @@
 #requires -Version 7.0
 # Compile the real timer, Abbey/Stairs/SellPit scans, and reset wiring with game stand-ins.
 $ErrorActionPreference = 'Stop'
-$src = Join-Path $PSScriptRoot '../src'
-$mastery = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerMasteryHiddenFloor.cs')
-$achievements = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerMasteryAchievements.cs')
-$entries = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerHiddenFloorEntries.cs')
-$rules = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerMasteryHiddenFloorRules.cs')
-$helper = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerHiddenFloorEntryDwell.cs')
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$sourceFiles = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot '../src'))
+function Read-Unit([string]$unit) {
+    $leaf = "EtgMultiplayer$unit.cs"
+    $found = @($sourceFiles | Where-Object Name -eq $leaf)
+    if ($found.Count -ne 1) { throw "Expected one $leaf in src, found $($found.Count)" }
+    [IO.File]::ReadAllText($found[0].FullName)
+}
+$mastery = Read-Unit MasteryHiddenFloor
+$achievements = Read-Unit MasteryAchievements
+$entries = Read-Unit HiddenFloorEntries
+$rules = Read-Unit MasteryHiddenFloorRules
+$helper = Read-Unit HiddenFloorEntryDwell
 function Extract($source, $pattern) {
     $matches = [regex]::Matches($source, $pattern)
     if ($matches.Count -ne 1) { throw "Expected one source match: $pattern" }

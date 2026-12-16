@@ -1,7 +1,11 @@
 #requires -Version 7.0
 # Compile the pure production history under C# 5; no Unity or game.
 $ErrorActionPreference = 'Stop'
-$history = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../src/EtgMultiplayerClientHitCallbackAckHistory.cs')
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$leaf = 'EtgMultiplayerClientHitCallbackAckHistory.cs'
+$found = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot '../src') | Where-Object Name -eq $leaf)
+if ($found.Count -ne 1) { throw "Expected one $leaf in src, found $($found.Count)" }
+$history = Get-Content -Raw -LiteralPath $found[0].FullName
 $fixture = @'
 namespace EtgMultiplayer
 {

@@ -2,8 +2,14 @@
 # C# 5 product-slice regressions for the extracted partials; no Unity or game.
 $ErrorActionPreference = 'Stop'
 $testDir = $PSScriptRoot
-$src = Join-Path $testDir '../src'
-function Source($unit) { Get-Content -Raw -LiteralPath (Join-Path $src "EtgMultiplayer$unit.cs") }
+. (Join-Path $testDir '../tools/test_input_index.ps1')
+$sourceFiles = @(Get-EtgmSourceFile (Join-Path $testDir '../src'))
+function Source([string]$unit) {
+    $leaf = "EtgMultiplayer$unit.cs"
+    $found = @($sourceFiles | Where-Object Name -eq $leaf)
+    if ($found.Count -ne 1) { throw "Expected one $leaf in src, found $($found.Count)" }
+    [IO.File]::ReadAllText($found[0].FullName)
+}
 function One($text,$pattern) {
     $found = [regex]::Matches($text,$pattern)
     if ($found.Count -ne 1) { throw "Expected one source match: $pattern" }
@@ -127,7 +133,7 @@ $type::ValidateStage456()
 # Run the unchanged Stage 2.5 assertions on the three present-day partials in memory.
 $joinedMastery = @($main,$achievement,$entries) -join [Environment]::NewLine
 $legacy = (Get-Content -Raw -LiteralPath (Join-Path $testDir 'test_stage2_5_hidden_floor_dwell.ps1')).Replace([string][char]13,'')
-$anchor = '(?m)^\$mastery = Get-Content -Raw -LiteralPath .*EtgMultiplayerMasteryHiddenFloor\.cs.*$'
+$anchor = '(?m)^\$mastery = Read-Unit MasteryHiddenFloor$'
 $null = One $legacy $anchor
 $legacy = [regex]::Replace($legacy,$anchor,{ '$mastery = $joinedMastery' }).Replace('$PSScriptRoot','$testDir')
 & ([scriptblock]::Create($legacy))
