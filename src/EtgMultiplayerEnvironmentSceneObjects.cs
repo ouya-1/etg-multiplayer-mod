@@ -1,0 +1,1350 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Text;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+
+        private void PublishFlamePipeBurst(ForgeFlamePipeController pipe)
+        {
+            if (pipe == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, pipe);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = pipe.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.terminalTrigger) return;
+            state.terminalTrigger = true;
+            state.kind = EnvironmentTrap;
+            state.position = pipe.transform.position;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            if (verboseLogs) LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " flamePipeBurst revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered);
+        }
+
+        private void PublishBrazierState(BrazierController brazier, byte action, bool terminal)
+        {
+            if (brazier == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, brazier);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = brazier.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.lastStatus == EnvironmentTriggered && state.switchDirection == action && state.terminalTrigger == terminal)
+                return;
+            state.kind = EnvironmentTrap;
+            state.position = brazier.transform.position;
+            state.switchDirection = action;
+            state.terminalTrigger = state.terminalTrigger || terminal;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            if (verboseLogs)
+                LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " brazierAction=" + action
+                    + " revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered, action);
+        }
+
+        private void PublishMineCartSwitchState(MineCartSwitch sw, bool useAlternate)
+        {
+            if (sw == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, sw);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = sw.transform.position };
+                environmentStates[id] = state;
+            }
+            state.kind = EnvironmentTrap;
+            state.position = sw.transform.position;
+            state.switchDirection = EncodeMineCartSwitchDirection(useAlternate);
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            if (verboseLogs)
+                LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " mineSwitch alt="
+                    + (useAlternate ? 1 : 0) + " revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered, state.switchDirection);
+        }
+
+        private void PublishTrapTriggered(Component trap)
+        {
+            if (trap == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, trap);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = trap.transform.position };
+                environmentStates[id] = state;
+            }
+            state.kind = EnvironmentTrap;
+            state.position = trap.transform.position;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            if (verboseLogs)
+                EnvironmentLogThrottled("trap-pub", "Environment publish id=" + id + " kind=" + EnvironmentTrap
+                    + " triggered revision=" + state.revision + " pos=" + state.position);
+            PublishEnvironmentState(state, EnvironmentTriggered);
+        }
+
+        // D（第 22 轮裁定）：悬挂物触发事件的**主机发布**。id 口径与别的环境对象一致（kind=6 + 位置哈希，
+        // 悬挂物不移动 => id 稳定，不需要进冻结表）；`index` 走已预留的 `packet[26]`（`PublishEnvironmentState`
+        // :1999 本来就会在 `direction != 0` 时写它）=> **零升版、不动字节布局**。
+        // 说明（如实记）：原生 `Trigger(int index)` 自己**并不使用** index（`decompiled/HangingObjectController.cs:118-124`
+        // 只判断 `triggerObjectPrefab`），所以这个字节在这里是"照接口带上、重放端不依赖它"。
+        public static bool HangingObjectTriggerPrefix(HangingObjectController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.replayingTrap) return true;
+            return !plugin.IsClient;
+        }
+
+        public static void HangingObjectTriggerPostfix(HangingObjectController __instance, int __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return;
+            plugin.PublishHangingTriggered(__instance, (byte)Mathf.Clamp(__0, 0, 255));
+        }
+
+        public static void HangingObjectInteractPostfix(HangingObjectController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return;
+            plugin.PublishHangingTriggered(__instance, 0);
+        }
+
+        private void PublishHangingTriggered(HangingObjectController hanging, byte index)
+        {
+            if (hanging == null || !sessionStarted || IsClient) return;
+            if (!hanging.m_hasFallen) return;
+            int id = EnvironmentId(EnvironmentTrap, hanging);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = hanging.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.terminalTrigger) return;
+            state.terminalTrigger = true;
+            state.kind = EnvironmentTrap;
+            state.position = hanging.transform.position;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            hangingTriggerPublishes++;
+            if (verboseLogs)
+                EnvironmentLogThrottled("hanging-trigger", "Environment publish id=" + id + " kind=" + EnvironmentTrap
+                    + " triggered(hanging) revision=" + state.revision + " index=" + index);
+            PublishEnvironmentState(state, EnvironmentTriggered, index);
+        }
+
+        // D-3：客户端重放。原生 `TriggerFallInteracted()`（`decompiled/HangingObjectController.cs:384-404`）
+        // 是两条路的公共落点（销毁触发物 + `Fall()`），且天然被 `m_hasFallen` 守成幂等 ⇒ 重放端只调它一个。
+        private bool CallHangingFall(HangingObjectController hanging)
+        {
+            if (hanging == null) return false;
+            if (hangingFallInteracted == null)
+                hangingFallInteracted = AccessTools.Method(typeof(HangingObjectController), "TriggerFallInteracted");
+            if (hangingFallInteracted == null) return false;
+            hangingFallInteracted.Invoke(hanging, null);
+            hangingTriggerReplays++;
+            return true;
+        }
+
+        private void PublishSimpleSecretSwitch(SimpleSecretRoomTrigger sw)
+        {
+            if (sw == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, sw);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = sw.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.terminalTrigger) return;
+            state.terminalTrigger = true;
+            state.kind = EnvironmentTrap;
+            state.position = sw.transform.position;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " secretSwitchOpen revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered);
+        }
+
+        private void PublishAlarmMushroomTriggered(AlarmMushroom mushroom)
+        {
+            if (mushroom == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, mushroom);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = mushroom.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.terminalTrigger) return;
+            state.terminalTrigger = true;
+            state.kind = EnvironmentTrap;
+            state.position = mushroom.transform.position;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " alarmMushroom revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered);
+        }
+
+        private void PublishBabyDragunJailState(BabyDragunJailController jail, int itemsEaten, bool released)
+        {
+            if (jail == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, jail);
+            if (id <= 0) return;
+            byte action = EncodeBabyDragunJailAction(itemsEaten, released);
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = jail.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.lastStatus == EnvironmentTriggered && state.switchDirection == action && state.terminalTrigger == released)
+                return;
+            state.kind = EnvironmentTrap;
+            state.position = jail.transform.position;
+            state.switchDirection = action;
+            state.terminalTrigger = state.terminalTrigger || released;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " babyDragun action=" + action
+                + " revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered, action);
+        }
+
+        private static AlarmMushroom FindAlarmMushroom(int id, Vector2 position, float lookupRefreshAt = float.NaN)
+        {
+            return FindFloorTrap(cachedAlarmMushrooms, id, position, false, lookupRefreshAt);
+        }
+
+        private static bool TryStartHostAlarmMushroom(AlarmMushroom mushroom)
+        {
+            if (mushroom == null) return false;
+            if (mushroom.m_triggered) return true;
+            mushroom.StartCoroutine(mushroom.Trigger());
+            return true;
+        }
+
+        private static bool TryReplayAlarmMushroomVisuals(AlarmMushroom mushroom)
+        {
+            if (mushroom == null) return false;
+            if (mushroom.m_triggered) return true;
+            mushroom.m_triggered = true;
+            if (mushroom.spriteAnimator != null) mushroom.spriteAnimator.Play("alarm_mushroom_alarm");
+            if (mushroom.TriggerVFX != null && mushroom.specRigidbody != null)
+                SpawnManager.SpawnVFX(mushroom.TriggerVFX, mushroom.specRigidbody.UnitCenter + new Vector2(0f, 2f), Quaternion.identity);
+            mushroom.StartCoroutine(ClientAlarmMushroomDestroyRoutine(mushroom));
+            return true;
+        }
+
+        private static System.Collections.IEnumerator ClientAlarmMushroomDestroyRoutine(AlarmMushroom mushroom)
+        {
+            yield return new WaitForSeconds(2f);
+            if (mushroom != null)
+                mushroom.DestroyMushroom();
+        }
+
+        private static BabyDragunJailController FindBabyDragunJail(int id, Vector2 position)
+        {
+            if (!EnsureExtraTrapLookupCache()) return null;
+            return FindExtraTrapInCache(cachedBabyDragunJails, id, position, 4f, false);
+        }
+
+        private static bool ApplyBabyDragunJailState(BabyDragunJailController jail, int itemsEaten, bool released)
+        {
+            if (jail == null) return false;
+            int prev = jail.m_itemsEaten;
+            if (itemsEaten > prev)
+            {
+                jail.m_itemsEaten = itemsEaten;
+                if (jail.CagedBabyDragun != null && jail.CagedBabyDragun.spriteAnimator != null)
+                    jail.CagedBabyDragun.spriteAnimator.PlayForDuration("baby_dragun_weak_eat", -1f, "baby_dragun_weak_idle");
+                AkSoundEngine.PostEvent("Play_NPC_BabyDragun_Munch_01", jail.gameObject);
+            }
+            if (released)
+            {
+                if (jail.CagedBabyDragun != null) LootEngine.DoDefaultPurplePoof(jail.CagedBabyDragun.WorldCenter);
+                UnityEngine.Object.Destroy(jail.gameObject);
+            }
+            return true;
+        }
+
+        private static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position)
+        {
+            if (!EnsureExtraTrapLookupCache()) return null;
+            return FindExtraTrapInCache(cachedSimpleSecretSwitches, id, position, 4f, false);
+        }
+
+        private static bool ApplySimpleSecretSwitch(SimpleSecretRoomTrigger sw)
+        {
+            if (sw == null || sw.referencedSecretRoom == null) return false;
+            if (sw.parentRoom != null) sw.parentRoom.DeregisterInteractable(sw);
+            if (!sw.referencedSecretRoom.IsOpen)
+            {
+                if (sw.spriteAnimator != null) sw.spriteAnimator.Play();
+                sw.referencedSecretRoom.OpenDoor();
+            }
+            return true;
+        }
+
+        private void PublishInteractableDoor(InteractableDoorController door)
+        {
+            if (door == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, door);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = door.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.terminalTrigger) return;
+            state.terminalTrigger = true;
+            state.kind = EnvironmentTrap;
+            state.position = door.transform.position;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " interactableDoorOpen revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered);
+        }
+
+        private static InteractableDoorController FindInteractableDoor(int id, Vector2 position)
+        {
+            if (!EnsureExtraTrapLookupCache()) return null;
+            return FindExtraTrapInCache(cachedInteractableDoors, id, position, 4f, true);
+        }
+
+        private bool ApplyInteractableDoor(InteractableDoorController door)
+        {
+            if (door == null) return false;
+            if (!InteractableDoorIsOpen(door))
+            {
+                bool prev = replayingTrap;
+                replayingTrap = true;
+                try
+                {
+                    door.Open();
+                }
+                finally { replayingTrap = prev; }
+            }
+            else if (door.specRigidbody != null && door.specRigidbody.enabled)
+            {
+                door.specRigidbody.enabled = false;
+            }
+            return true;
+        }
+
+        private void PublishComplexSecretTrigger(ComplexSecretRoomTrigger trigger)
+        {
+            if (trigger == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, trigger);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = trigger.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.terminalTrigger) return;
+            state.terminalTrigger = true;
+            state.kind = EnvironmentTrap;
+            state.position = trigger.transform.position;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " complexSecretOpen revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered);
+        }
+
+        private static ComplexSecretRoomTrigger FindComplexSecretTriggerForRoom(SecretRoomManager room)
+        {
+            if (room == null || !EnsureExtraTrapLookupCache()) return null;
+            for (int i = 0; i < cachedComplexSecretTriggers.Count; i++)
+            {
+                ComplexSecretRoomTrigger trigger = cachedComplexSecretTriggers[i];
+                if (trigger == null || !trigger.gameObject.scene.IsValid()) continue;
+                if (trigger.referencedSecretRoom == room) return trigger;
+            }
+            return null;
+        }
+
+        private static ComplexSecretRoomTrigger FindComplexSecretTrigger(int id, Vector2 position)
+        {
+            if (!EnsureExtraTrapLookupCache()) return null;
+            return FindExtraTrapInCache(cachedComplexSecretTriggers, id, position, 4f, true);
+        }
+
+        private bool ApplyComplexSecretTrigger(ComplexSecretRoomTrigger trigger)
+        {
+            if (trigger == null || trigger.referencedSecretRoom == null) return false;
+            if (trigger.parentRoom != null) trigger.parentRoom.DeregisterInteractable(trigger);
+            if (!trigger.referencedSecretRoom.IsOpen)
+            {
+                bool prev = replayingTrap;
+                replayingTrap = true;
+                try { trigger.referencedSecretRoom.OpenDoor(); }
+                finally { replayingTrap = prev; }
+            }
+            return true;
+        }
+
+        private void AdvanceHostInvisibleBridge(InvisibleBridgeMaker bridge)
+        {
+            if (bridge == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, bridge);
+            if (id <= 0) return;
+            int prev = 0;
+            invisibleBridgeGeneration.TryGetValue(id, out prev);
+            int next = (prev + 1) % InvisibleBridgeGenMod;
+            invisibleBridgeGeneration[id] = next;
+            bridge.RegenerateBridge();
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = bridge.transform.position };
+                environmentStates[id] = state;
+            }
+            state.kind = EnvironmentTrap;
+            state.position = bridge.transform.position;
+            state.switchDirection = EncodeInvisibleBridgeGeneration(next);
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " invisibleBridgeGen=" + next
+                + " revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered, state.switchDirection);
+        }
+
+        private void PublishGungeonEggHatched(GungeonEggItem egg)
+        {
+            if (egg == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, egg);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = egg.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.terminalTrigger) return;
+            state.terminalTrigger = true;
+            state.kind = EnvironmentTrap;
+            state.position = egg.transform.position;
+            state.switchDirection = GungeonEggActionHatch;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " gungeonEggHatched revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered, GungeonEggActionHatch);
+        }
+
+        private static InvisibleBridgeMaker FindInvisibleBridge(int id, Vector2 position)
+        {
+            if (!EnsureExtraTrapLookupCache()) return null;
+            return FindExtraTrapInCache(cachedInvisibleBridges, id, position, 4f, false);
+        }
+
+        private bool ApplyClientInvisibleBridge(InvisibleBridgeMaker bridge, int id, int gen)
+        {
+            if (bridge == null) return false;
+            int curGen = 0;
+            if (invisibleBridgeGeneration.TryGetValue(id, out curGen) && curGen == gen) return true;
+            invisibleBridgeGeneration[id] = gen;
+            bridge.RegenerateBridge();
+            return true;
+        }
+
+        private static GungeonEggItem FindGungeonEgg(int id, Vector2 position)
+        {
+            if (!EnsureExtraTrapLookupCache()) return null;
+            GungeonEggItem nearest = null;
+            float best = 9f;
+            for (int i = 0; i < cachedGungeonEggs.Count; i++)
+            {
+                GungeonEggItem egg = cachedGungeonEggs[i];
+                if (egg == null || egg.transform == null || !egg.gameObject.activeInHierarchy) continue;
+                if (EnvironmentId(EnvironmentTrap, egg) == id) return egg;
+                if (egg.m_isBroken) continue;
+                float sq = ((Vector2)egg.transform.position - position).sqrMagnitude;
+                if (sq <= best) { best = sq; nearest = egg; }
+            }
+            return nearest;
+        }
+
+        private bool TryReplayGungeonEggHatch(GungeonEggItem egg)
+        {
+            if (egg == null) return false;
+            if (egg.m_isBroken) return true;
+            try
+            {
+                replayingTrap = true;
+                egg.HatchToDragun();
+                return true;
+            }
+            finally { replayingTrap = false; }
+        }
+
+        private static ForgeFlamePipeController FindFlamePipe(int id, Vector2 position, float lookupRefreshAt = float.NaN)
+        {
+            return FindFloorTrap(cachedFlamePipes, id, position, false, lookupRefreshAt);
+        }
+
+        private static bool TryBurstFlamePipe(ForgeFlamePipeController pipe)
+        {
+            if (pipe == null) return false;
+            if (pipe.m_hasBurst) return true;
+            pipe.m_hasBurst = true;
+            pipe.StartCoroutine(pipe.HandleBurst());
+            return true;
+        }
+
+        private static BrazierController FindBrazier(int id, Vector2 position, float lookupRefreshAt = float.NaN)
+        {
+            return FindFloorTrap(cachedBraziers, id, position, false, lookupRefreshAt);
+        }
+
+        private static bool ApplyBrazierFlip(BrazierController brazier, Vector2 dir, bool spawnGoop)
+        {
+            if (brazier == null) return false;
+            if (brazier.m_flipped) return true;
+            if (dir.sqrMagnitude <= 0.0001f) dir = Vector2.right;
+            else dir.Normalize();
+            brazier.m_flipped = true;
+            brazier.m_cachedFlipVector = dir;
+            brazier.m_flipTime = Time.realtimeSinceStartup;
+            if (GameManager.HasInstance && GameManager.Instance.Dungeon != null)
+            {
+                RoomHandler room = GameManager.Instance.Dungeon.GetRoomFromPosition(brazier.transform.position.IntXY());
+                if (room != null && room.IsRegistered(brazier)) room.DeregisterInteractable(brazier);
+            }
+            if (brazier.spriteAnimator != null && brazier.directionalAnimationInfo != null)
+                brazier.spriteAnimator.Play(brazier.directionalAnimationInfo.GetAnimationForVector(dir));
+            if (brazier.specRigidbody != null
+                && GameManager.Options.ShaderQuality != GameOptions.GenericHighMedLowOption.LOW
+                && GameManager.Options.ShaderQuality != GameOptions.GenericHighMedLowOption.VERY_LOW)
+            {
+                GlobalSparksDoer.DoRandomParticleBurst(UnityEngine.Random.Range(25, 40),
+                    brazier.specRigidbody.UnitBottomLeft.ToVector3ZisY(),
+                    brazier.specRigidbody.UnitTopRight.ToVector3ZisY(),
+                    Vector3.up, 120f, 0.5f, null, null, null, GlobalSparksDoer.SparksType.EMBERS_SWIRLING);
+            }
+            if (spawnGoop && brazier.specRigidbody != null && brazier.goop != null)
+            {
+                Vector2 majorAxis = BraveUtility.GetMajorAxis(dir).normalized;
+                Vector2 startPos = brazier.specRigidbody.UnitCenter + majorAxis;
+                DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(brazier.goop).TimedAddGoopLine(
+                    startPos, startPos + majorAxis * brazier.goopLength, brazier.goopWidth / 2f, brazier.goopTime);
+                DeadlyDeadlyGoopManager.IgniteGoopsCircle(startPos, 1.5f);
+            }
+            return true;
+        }
+
+        private static bool ApplyBrazierBreak(BrazierController brazier)
+        {
+            if (brazier == null) return false;
+            if (brazier.specRigidbody == null || !brazier.specRigidbody.enabled) return true;
+            bool flipped = brazier.m_flipped;
+            Vector2 cachedVec = brazier.m_cachedFlipVector;
+            if (brazier.spriteAnimator != null)
+            {
+                string clip = flipped && brazier.directionalBreakAnims != null
+                    ? brazier.directionalBreakAnims.GetAnimationForVector(cachedVec)
+                    : brazier.BreakAnimName;
+                if (!string.IsNullOrEmpty(clip)) brazier.spriteAnimator.Play(clip);
+            }
+            if (brazier.sprite != null)
+            {
+                brazier.sprite.IsPerpendicular = false;
+                brazier.sprite.HeightOffGround = -1.25f;
+                brazier.sprite.UpdateZDepth();
+            }
+            brazier.specRigidbody.enabled = false;
+            RoomHandler room = brazier.transform.position.GetAbsoluteRoom();
+            if (room != null && room.IsRegistered(brazier)) room.DeregisterInteractable(brazier);
+            return true;
+        }
+
+        private static MineCartSwitch FindMineCartSwitch(int id, Vector2 position, float lookupRefreshAt = float.NaN)
+        {
+            return FindFloorTrap(cachedMineCartSwitches, id, position, false, lookupRefreshAt);
+        }
+
+        private static bool ApplyMineCartSwitchRoomState(MineCartSwitch sw, bool useAlternate)
+        {
+            if (sw == null) return false;
+            RoomHandler room = sw.GetAbsoluteParentRoom();
+            if (room == null) return false;
+            List<PathMover> movers = room.GetComponentsInRoom<PathMover>();
+            for (int i = 0; i < movers.Count; i++)
+                if (movers[i] != null) movers[i].IsUsingAlternateTargets = useAlternate;
+            return true;
+        }
+
+        private void PublishChestFuseState(Chest chest, byte status)
+        {
+            if (chest == null || !sessionStarted || IsClient || !IsChestFuseStatus(status)) return;
+            if (IsNpcPersonalReward(chest)) return;
+            int id = EnvironmentId(EnvironmentChest, chest);
+            if (id <= 0 || IsChestCarrySourceTerminal(id)) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentChest, position = chest.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.lastStatus == status) return;
+            if (!ShouldApplyChestFuseTransition(chest.IsBroken && status != EnvironmentChestFuseExploded,
+                chest.IsOpen, state.lastStatus, status)) return;
+            state.kind = EnvironmentChest;
+            state.position = chest.transform.position;
+            state.fuseChest = chest;
+            // StartCoroutine has already consumed the first BraveTime.DeltaTime in TriggerCountdownTimer.
+            if (status == EnvironmentChestFuseLit)
+                state.fuseEndsAt = BraveTime.ScaledTimeSinceStartup - BraveTime.DeltaTime + ChestFuseDuration;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            if (status == EnvironmentChestFuseExploded) state.destroyed = true;
+            else if (status == EnvironmentChestFuseKilled) state.fuseKillRepublishUntil = Time.unscaledTime + 3f;
+            if (verboseLogs)
+                LogBoth("Environment publish id=" + id + " kind=" + EnvironmentChest + " fuseStatus=" + status
+                    + " revision=" + state.revision);
+            PublishEnvironmentState(state, status);
+        }
+
+        private bool TryReplayChestFuse(int id, Vector2 position, byte status)
+        {
+            int resolvedAliasId = ResolveChestIdAlias(id);
+            if (!IsChestFuseStatus(status) || IsChestCarrySourceTerminal(id)) return true;
+            Chest chest = FindTruthChest(resolvedAliasId) ?? FindChestCarrySource(resolvedAliasId, position);
+            if (chest == null)
+            {
+                foreach (Chest candidate in StaticReferenceManager.AllChests)
+                {
+                    if (candidate == null) continue;
+                    int cid = EnvironmentId(EnvironmentChest, candidate);
+                    if (cid == id || cid == resolvedAliasId)
+                    {
+                        chest = candidate;
+                        break;
+                    }
+                }
+            }
+            if (chest == null) return false;
+            if (status == EnvironmentChestFuseLit)
+            {
+                if (chest.IsBroken || chest.IsOpen || chest.pickedUp) return true;
+                chest.m_hasBeenCheckedForFuses = true;
+                if (chest.extantFuse != null) return true;
+                lightingClientChest = environmentStates[id];
+                lightingClientChest.fuseChest = chest;
+                try { chest.TriggerCountdownTimer(); }
+                finally { lightingClientChest = null; }
+                AkSoundEngine.PostEvent("Play_OBJ_fuse_loop_01", chest.gameObject);
+                return true;
+            }
+            if (status == EnvironmentChestFuseKilled)
+            {
+                chest.ForceKillFuse();
+                AkSoundEngine.PostEvent("stop_obj_fuse_loop_01", chest.gameObject);
+                return true;
+            }
+            if (chest.IsBroken) return true;
+            chest.ForceKillFuse();
+            try
+            {
+                replayingChestFuse = true;
+                chest.ExplodeInSadness();
+                return chest.IsBroken;
+            }
+            catch (Exception e) { LogBoth("Chest fuse explode replay failed: " + e.Message); return false; }
+            finally { replayingChestFuse = false; }
+        }
+
+        private static bool TryStartCrushDoor(ForgeCrushDoorController door)
+        {
+            if (door == null) return false;
+            if (door.m_isCrushing) return true;
+            door.m_isCrushing = true;
+            door.StartCoroutine(door.HandleCrush());
+            return true;
+        }
+
+        private bool IsDrillInProgress(Chest chest)
+        {
+            if (chest == null) return false;
+            foreach (DrillTransitionContext ctx in drillHostRooms.Values)
+            {
+                if (ctx != null && ctx.Chest == chest && !ctx.Completed) return true;
+            }
+            return false;
+        }
+
+        private static bool HasVisibleLockAnimator(Chest chest)
+        {
+            return chest != null && chest.LockAnimator != null
+                && chest.LockAnimator.renderer != null && chest.LockAnimator.renderer.enabled;
+        }
+
+        private int ResolveChestIdAlias(int id)
+        {
+            int lookupId = id;
+            int hops = 0;
+            int aliased;
+            while (hops < 4 && chestIdAliases.TryGetValue(lookupId, out aliased) && aliased > 0 && aliased != lookupId)
+            {
+                lookupId = aliased;
+                hops++;
+            }
+            return lookupId;
+        }
+
+        private Chest ResolveAuthoritativeChest(int id, Vector2 position, out int resolvedId, out ChestRejectReason reason)
+        {
+            resolvedId = id;
+            reason = ChestRejectReason.None;
+            int lookupId = ResolveChestIdAlias(id);
+            resolvedId = lookupId;
+
+            // L0: BossRewardChest instance + TruthChest
+            EnvironmentState envState;
+            if (environmentStates.TryGetValue(lookupId, out envState)
+                && envState.bossRewardChestInstance != null)
+            {
+                return envState.bossRewardChestInstance;
+            }
+            Chest truth = FindTruthChest(lookupId);
+            if (truth != null) return truth;
+
+            // L1: Index loop over StaticReferenceManager.AllChests matching exact ID
+            if (StaticReferenceManager.AllChests != null)
+            {
+                Chest bestL1 = null;
+                float bestL1Sqr = float.MaxValue;
+                for (int i = 0; i < StaticReferenceManager.AllChests.Count; i++)
+                {
+                    Chest c = StaticReferenceManager.AllChests[i];
+                    if (c == null || c.gameObject == null) continue;
+                    if (EnvironmentId(EnvironmentChest, c) != lookupId) continue;
+                    float sqr = ((Vector2)c.transform.position - position).sqrMagnitude;
+                    if (bestL1 == null || sqr < bestL1Sqr)
+                    {
+                        bestL1 = c;
+                        bestL1Sqr = sqr;
+                    }
+                }
+                if (bestL1 != null) return bestL1;
+
+                // L2: Same-room unique-neighbor fallback within <= 1.5f (sqr <= 2.25f)
+                RoomHandler reqRoom = position.GetAbsoluteRoom();
+                Chest uniqueNeighbor = null;
+                int neighborCount = 0;
+                for (int i = 0; i < StaticReferenceManager.AllChests.Count; i++)
+                {
+                    Chest c = StaticReferenceManager.AllChests[i];
+                    if (c == null || c.gameObject == null) continue;
+                    if (reqRoom != null && c.transform.position.GetAbsoluteRoom() != reqRoom) continue;
+                    float sqr = ((Vector2)c.transform.position - position).sqrMagnitude;
+                    if (sqr <= 2.25f)
+                    {
+                        uniqueNeighbor = c;
+                        neighborCount++;
+                        if (neighborCount > 1) break;
+                    }
+                }
+                if (neighborCount == 1 && uniqueNeighbor != null)
+                {
+                    int actualId = EnvironmentId(EnvironmentChest, uniqueNeighbor);
+                    if (actualId > 0)
+                    {
+                        resolvedId = actualId;
+                        chestIdAliases[id] = actualId;
+                        if (lookupId != id) chestIdAliases[lookupId] = actualId;
+                    }
+                    LogChestDiagThrottled("l2", "[chest-diag][host] L2 unique-neighbor id=" + id
+                        + " -> resolvedId=" + resolvedId + " pos=" + position);
+                    return uniqueNeighbor;
+                }
+                if (neighborCount > 1)
+                {
+                    reason = ChestRejectReason.Busy;
+                    LogChestDiagThrottled("l2-ambig", "[chest-diag][host] L2 ambiguous neighbors=" + neighborCount
+                        + " id=" + id + " pos=" + position);
+                    return null;
+                }
+            }
+
+            // L3: Sleeping / Mirror chest wake via FindChestCarrySource
+            Chest sleeping = FindChestCarrySource(lookupId, position);
+            if (sleeping != null)
+            {
+                int actualId = EnvironmentId(EnvironmentChest, sleeping);
+                if (actualId > 0) resolvedId = actualId;
+                return sleeping;
+            }
+            reason = ChestRejectReason.NotFound;
+            return null;
+        }
+
+        private byte OpenChestForClient(int id, Vector2 position, bool hasPaidKey, int slot,
+            out int resolvedId, out ChestRejectReason reason)
+        {
+            Chest chest = ResolveAuthoritativeChest(id, position, out resolvedId, out reason);
+            if (chest == null)
+            {
+                LogChestDiagThrottled("missing", "[chest-diag][host] reject id=" + id
+                    + " reason=" + reason + " pos=" + position);
+                return EnvironmentAckBusy;
+            }
+            int instId = chest.GetInstanceID();
+            if (!hostOpeningChestInstances.Add(instId))
+            {
+                reason = ChestRejectReason.Busy;
+                LogChestDiagThrottled("busy", "[chest-diag][host] reject id=" + resolvedId + " reason=Busy");
+                return EnvironmentAckBusy;
+            }
+            try
+            {
+                if (chest.TemporarilyUnopenable)
+                {
+                    reason = ChestRejectReason.TemporarilyUnopenable;
+                    LogChestDiagThrottled("temp-unopen", "[chest-diag][host] reject id=" + resolvedId + " reason=TemporarilyUnopenable");
+                    return EnvironmentAckTerminal;
+                }
+                if (IsDrillInProgress(chest))
+                {
+                    reason = ChestRejectReason.DrillInProgress;
+                    LogChestDiagThrottled("drill", "[chest-diag][host] reject id=" + resolvedId + " reason=DrillInProgress");
+                    return EnvironmentAckTerminal;
+                }
+                if (chest.pickedUp || chest.IsOpen || chest.IsBroken)
+                {
+                    reason = ChestRejectReason.Terminal;
+                    LogChestDiagThrottled("term", "[chest-diag][host] reject id=" + resolvedId + " reason=Terminal");
+                    return EnvironmentAckTerminal;
+                }
+                if (chest.IsSealed)
+                {
+                    reason = ChestRejectReason.Sealed;
+                    LogChestDiagThrottled("sealed", "[chest-diag][host] reject id=" + resolvedId + " reason=Sealed");
+                    return EnvironmentAckTerminal;
+                }
+                if (chest.IsLockBroken)
+                {
+                    reason = ChestRejectReason.LockBroken;
+                    LogChestDiagThrottled("lockbroken", "[chest-diag][host] reject id=" + resolvedId + " reason=LockBroken");
+                    return EnvironmentAckTerminal;
+                }
+                if (chest.IsLocked && !hasPaidKey && HasVisibleLockAnimator(chest))
+                {
+                    reason = ChestRejectReason.KeyRequired;
+                    LogChestDiagThrottled("keyreq", "[chest-diag][host] reject id=" + resolvedId + " reason=KeyRequired");
+                    return EnvironmentAckTerminal;
+                }
+                GameManager gm = GameManager.Instance;
+                PlayerController opener = gm != null ? gm.PrimaryPlayer : null;
+                if (opener == null)
+                {
+                    reason = ChestRejectReason.Busy;
+                    return EnvironmentAckUnknown;
+                }
+                if (!CompatCustomChestAdapters.AllowsClientOpen(chest, opener))
+                {
+                    reason = ChestRejectReason.CustomBlocked;
+                    LogChestDiagThrottled("custom", "[chest-diag][host] reject id=" + resolvedId + " reason=CustomBlocked");
+                    return EnvironmentAckTerminal;
+                }
+                // The old wire bit expresses intent, not proof of a debit.
+                SharedKeyTxOutcome hold = new SharedKeyTxOutcome();
+                if (chest.IsLocked && chest.ChestIdentifier != Chest.SpecialChestIdentifier.RAT
+                    && HasVisibleLockAnimator(chest))
+                {
+                    Vector2 at;
+                    if (!TryCoopPosition(slot, out at) || (at - (Vector2)chest.transform.position).sqrMagnitude > 36f
+                        || !ReserveSharedKeys(slot, SharedKeyTarget(SharedKeyCategory.Chest, resolvedId),
+                            1, SharedKeyCategory.Chest, true, out hold))
+                    {
+                        reason = ChestRejectReason.KeyRequired;
+                        return EnvironmentAckTerminal;
+                    }
+                }
+                try
+                {
+                    if (chest.IsLocked) chest.Unlock();
+                    PrepareRatChestBeforeClientOpen(chest);
+                    chest.Open(opener);
+                }
+                finally
+                {
+                    // Charge the actual unlock once even if a native Open callback throws.
+                    SettleSharedKeys(hold, chest != null && !chest.IsLocked);
+                }
+                if (!chest.pickedUp && !chest.IsOpen && !chest.IsGlitched && !ChestBecameMimic(chest))
+                {
+                    reason = ChestRejectReason.Terminal;
+                    LogChestDiagThrottled("open-noop", "[chest-diag][host] open-noop id=" + resolvedId + " reason=Terminal");
+                    return EnvironmentAckTerminal;
+                }
+                if (chest.IsGlitched)
+                {
+                    EnvironmentState glitchState;
+                    if (!environmentStates.TryGetValue(resolvedId, out glitchState))
+                    {
+                        glitchState = new EnvironmentState { id = resolvedId, kind = EnvironmentChest, position = chest.transform.position };
+                        environmentStates[resolvedId] = glitchState;
+                    }
+                    glitchState.lastStatus = EnvironmentOpened;
+                    glitchState.revision++;
+                    if (glitchState.revision == 0) glitchState.revision = 1;
+                }
+                reason = ChestRejectReason.None;
+                LogBoth("Chest opened for remote participant id=" + resolvedId + (resolvedId != id ? " (alias of " + id + ")" : ""));
+                return EnvironmentAckApplied;
+            }
+            catch (Exception e)
+            {
+                reason = ChestRejectReason.Busy;
+                LogBoth("Chest request failed: " + e.Message);
+                return EnvironmentAckUnknown;
+            }
+            finally
+            {
+                hostOpeningChestInstances.Remove(instId);
+            }
+        }
+
+        private static IEnumerable<CodeInstruction> RatChestInteractTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo hasPickup = AccessTools.Method(typeof(PlayerController), "HasPickupID", new Type[] { typeof(int) });
+            MethodInfo replace = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ShouldReplaceWholeRatChest");
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (hasPickup != null && replace != null && instruction.Calls(hasPickup))
+                {
+                    // Supply the actual chest as well as the queried player and ID.
+                    yield return new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(instruction).MoveBlocksFrom(instruction);
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = replace;
+                }
+                yield return instruction;
+            }
+        }
+
+        private static bool ShouldReplaceWholeRatChest(PlayerController player, int pickupId, Chest chest)
+        {
+            if (pickupId > 0 && Instance != null && Instance.sessionStarted && !Instance.IsClient
+                && !Instance.replayingEnvironment && FixedRatChestPiece(chest) == pickupId
+                && NpcPersonalSource(chest) == null)
+                return false;
+            return player.HasPickupID(pickupId);
+        }
+
+        private static void PrepareRatChestBeforeClientOpen(Chest chest)
+        {
+            if (chest == null || chest.ChestIdentifier != Chest.SpecialChestIdentifier.RAT
+                || chest.forceContentIds == null || chest.forceContentIds.Count != 1
+                || !GameManager.HasInstance || GameManager.Instance == null
+                || GameManager.Instance.AllPlayers == null || GameManager.Instance.RewardManager == null)
+            {
+                return;
+            }
+            PlayerController[] players = GameManager.Instance.AllPlayers;
+            for (int i = 0; i < players.Length; i++)
+            {
+                PlayerController p = players[i];
+                if (p != null && ShouldReplaceWholeRatChest(p, chest.forceContentIds[0], chest))
+                {
+                    chest.forceContentIds.Clear();
+                    chest.ChestType = SelectRatChestDuplicateTable(chest.lootTable);
+                    break;
+                }
+            }
+        }
+
+        private static Chest.GeneralChestType SelectRatChestDuplicateTable(LootData loot)
+        {
+            bool weapon = UnityEngine.Random.value < 0.5f;
+            RewardManager rewards = GameManager.Instance.RewardManager;
+            loot.lootTable = weapon ? rewards.GunsLootTable : rewards.ItemsLootTable;
+            return weapon ? Chest.GeneralChestType.WEAPON : Chest.GeneralChestType.ITEM;
+        }
+
+        private static int FixedRatChestPiece(Chest chest)
+        {
+            if (chest == null || chest.ChestIdentifier != Chest.SpecialChestIdentifier.RAT
+                || chest.IsRainbowChest || chest.IsGlitched
+                || chest.forceContentIds == null || chest.forceContentIds.Count != 1) return 0;
+            int pieceId = chest.forceContentIds[0];
+            return PersonalLootDedupRules.IsRatChestExactCopyItem(pieceId) ? pieceId : 0;
+        }
+
+        private static bool ChestBecameMimic(Chest chest)
+        {
+            return chest == null || chest.IsMimic;
+        }
+
+        public static Exception ChestSharedKeyFinalizer(Chest __instance, SharedKeyTxOutcome __state, Exception __exception)
+        {
+            if (Instance != null && __state.Phase == SharedKeyPhase.Reserved)
+                Instance.SettleSharedKeys(__state, __instance != null && !__instance.IsLocked);
+            return __exception;
+        }
+
+        public static bool ChestKeyInteractPrefix(Chest __instance, PlayerController __0, out SharedKeyTxOutcome __state)
+        {
+            __state = new SharedKeyTxOutcome();
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.replayingEnvironment
+                || __instance == null || NpcPersonalSource(__instance) != null) return true;
+            if (!plugin.IsClient)
+            {
+                if (!plugin.SharedKeysActive || !__instance.IsLocked || __instance.IsLockBroken || __instance.IsSealed
+                    || __instance.ChestIdentifier == Chest.SpecialChestIdentifier.RAT
+                    || !HasVisibleLockAnimator(__instance)) return true;
+                if (__0 == null || !GameManager.HasInstance || __0 != GameManager.Instance.PrimaryPlayer
+                    || __instance.pickedUp || __instance.IsOpen || __instance.IsBroken || __instance.TemporarilyUnopenable)
+                    return false;
+                if (__0.carriedConsumables.KeyBullets <= 0 && !__0.carriedConsumables.InfiniteKeys)
+                    return true; // Preserve the no-key animation.
+                return plugin.ReserveSharedKeys(0, SharedKeyTarget(SharedKeyCategory.Chest,
+                    EnvironmentId(EnvironmentChest, __instance)), 1, SharedKeyCategory.Chest, true, out __state);
+            }
+            if (__instance.TemporarilyUnopenable)
+            {
+                plugin.LogChestDiagThrottled("client-temp", "[chest-diag][client] blocked TemporarilyUnopenable");
+                return false;
+            }
+            int id = EnvironmentId(EnvironmentChest, __instance);
+            if (plugin.IsChestCarrySourceTerminal(id))
+            {
+                plugin.LogChestDiagThrottled("client-term", "[chest-diag][client] blocked terminal id=" + id);
+                return false;
+            }
+            foreach (ChestKeyEscrow escrow in plugin.chestKeyEscrows.Values)
+            {
+                if (escrow.id == id)
+                {
+                    plugin.LogChestDiagThrottled("client-escrow", "[chest-diag][client] blocked escrow-in-flight id=" + id);
+                    return false;
+                }
+            }
+            if (!__instance.IsLocked || __instance.IsSealed || __instance.IsLockBroken) return true;
+            if (__instance.pickedUp || __instance.IsOpen || __instance.IsBroken || !DrillChestInteractPrefix(__instance))
+            {
+                plugin.LogChestDiagThrottled("client-state", "[chest-diag][client] blocked state/drill id=" + id);
+                return false;
+            }
+            if (!CompatCustomChestAdapters.AllowsClientOpen(__instance, __0))
+            {
+                plugin.LogChestDiagThrottled("client-custom", "[chest-diag][client] blocked custom-adapter id=" + id);
+                return false;
+            }
+
+            PlayerConsumables payer = __0.carriedConsumables;
+            bool ratKey = __instance.ChestIdentifier == Chest.SpecialChestIdentifier.RAT;
+            bool phantomLock = false;
+            if (ratKey)
+            {
+                if (payer.ResourcefulRatKeys <= 0) return true;
+            }
+            else if (!HasVisibleLockAnimator(__instance))
+            {
+                // PhantomLock: locked chest without visible LockAnimator; never return true to vanilla Unlock(),
+                // route to host with hasPaidKey=false for authoritative adjudication.
+                phantomLock = true;
+            }
+            else if (!payer.InfiniteKeys && payer.KeyBullets <= 0)
+            {
+                return true;
+            }
+
+            if (id <= 0 || !plugin.ChestRequestConnectionReady
+                || plugin.pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity)
+            {
+                plugin.LogChestDiagThrottled("client-conn", "[chest-diag][client] blocked id=" + id
+                    + " connReady=" + plugin.ChestRequestConnectionReady
+                    + " queue=" + plugin.pendingEnvironmentSends.Count);
+                return false;
+            }
+            Vector2 position = __instance.transform.position;
+            if (!IsFinite(position.x) || !IsFinite(position.y)) return false;
+            uint txn = plugin.ResolveEnvironmentTransaction();
+            byte[] pkt = plugin.BuildEnvironmentRequestPacket(id, EnvironmentChest, 1f, position, txn);
+            bool hasPaidKey = !phantomLock;
+            pkt[6] = hasPaidKey ? (byte)1 : (byte)0;
+            plugin.pendingEnvironmentSends.Add(pkt);
+            plugin.environmentSendsPaced++;
+            if (hasPaidKey)
+            {
+                // For ordinary keys retain only the in-flight request marker.
+                plugin.chestKeyEscrows.Add(txn, new ChestKeyEscrow { id = id, payer = ratKey ? payer : null,
+                    ratKey = ratKey, queuedAt = Time.unscaledTime });
+                if (ratKey) payer.ResourcefulRatKeys--;
+            }
+            return false;
+        }
+
+        private bool ChestRequestConnectionReady
+        {
+            get { return sessionStarted && TransportReady && HasManualPeer && link == LinkState.Connected && mySlot != 0; }
+        }
+
+        private bool HasChestKeyEscrow(uint txn)
+        {
+            return chestKeyEscrows.ContainsKey(txn);
+        }
+
+        private bool TrySendQueuedEnvironmentRequest(byte[] packet)
+        {
+            if (packet[25] == EnvironmentChest && HasChestKeyEscrow(BitConverter.ToUInt32(packet, 12)))
+            {
+                SendResult result = TrySendWorldPacketToPeer(packet, manualPeer);
+                return result == SendResult.Sent || result == SendResult.BufferConsumed;
+            }
+            SendWorldPacket(packet, manualPeer);
+            return true;
+        }
+
+        public static bool ChestOpenPrefix(Chest __instance, PlayerController __0 = null)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
+            NpcPersonalRewardSource personalSource = NpcPersonalSource(__instance);
+            if (personalSource != null)
+            {
+                if (personalSource.variantApplying && !plugin.IsClient) return true;
+                if (personalSource.variantRequest != 0) return false;
+                if (personalSource.player != __0 || !plugin.CanUseLocalNpc(__0)) return false;
+                if (plugin.IsClient && __instance.IsGlitched)
+                {
+                    plugin.RequestNpcPersonalVariant(__instance, null, true);
+                    return false;
+                }
+                return true;
+            }
+            if (plugin.IsChestCarrySourceTerminal(EnvironmentId(EnvironmentChest, __instance))) return false;
+            if (plugin.replayingEnvironment) return true;
+            if (!plugin.IsClient)
+            {
+                // OpenChestForClient also passes PrimaryPlayer. Never let that proxy
+                // replace the shared source. Remember the ID before native Open consumes it.
+                int pieceId = FixedRatChestPiece(__instance);
+                if (pieceId != 0) plugin.pendingRatChests[__instance] = pieceId;
+                plugin.UpdateCoopChestMode();
+                int id = EnvironmentId(EnvironmentChest, __instance);
+                EnvironmentState state;
+                if (!plugin.environmentStates.TryGetValue(id, out state))
+                {
+                    state = new EnvironmentState { id = id, kind = EnvironmentChest, position = __instance.transform.position };
+                    plugin.environmentStates[id] = state;
+                }
+                state.chestRevival = plugin.coopChestMode && !__instance.IsGlitched
+                    && __instance.ChestIdentifier == Chest.SpecialChestIdentifier.NORMAL;
+                return true;
+            }
+            if (__instance.TemporarilyUnopenable)
+            {
+                plugin.LogChestDiagThrottled("open-temp", "[chest-diag][client] ChestOpenPrefix blocked TemporarilyUnopenable");
+                return false;
+            }
+            int clientOpenId = EnvironmentId(EnvironmentChest, __instance);
+            float openUntil;
+            if (plugin.pendingUnlockedChestOpens.TryGetValue(clientOpenId, out openUntil)
+                && Time.unscaledTime < openUntil)
+                return false;
+            if (!CompatCustomChestAdapters.AllowsClientOpen(__instance, __0)) return false;
+            if (clientOpenId <= 0 || !plugin.ChestRequestConnectionReady
+                || plugin.pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity)
+                return false;
+            plugin.pendingUnlockedChestOpens[clientOpenId] = Time.unscaledTime + 1.5f;
+            plugin.SendEnvironmentRequest(__instance, EnvironmentChest, 1f);
+            return false;
+        }
+
+        public static void ChestOpenPostfix(Chest __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted
+                || __instance == null || !__instance.IsOpen) return;
+            if (IsNpcPersonalReward(__instance)) return;
+            int id = EnvironmentId(EnvironmentChest, __instance);
+            if (id <= 0 || plugin.IsChestCarrySourceTerminal(id)) return;
+            EnvironmentState state;
+            if (!plugin.environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentChest,
+                    position = __instance.transform.position };
+                plugin.environmentStates[id] = state;
+            }
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            state.coopChest = __instance.overrideOpenAnimName == "coop_chest_open";
+            state.truthChest = __instance.IsTruthChest;
+            plugin.PublishEnvironmentState(state, EnvironmentOpened);
+            plugin.NotifyCustomChestOpenChanged(id, true);
+            plugin.NotifyCompatChestReconnectOpenChanged(id, true);
+        }
+
+        private bool TryReplayChestMimicTransformed(int id, Vector2 position)
+        {
+            if (completedMimicChestSources.Contains(id)) return true;
+            if (IsChestCarrySourceTerminal(id)) return true;
+            Chest chest = FindTruthChest(id) ?? FindChestCarrySource(id, position);
+            if (chest == null) return false;
+            try
+            {
+                if (chest.specRigidbody != null && chest.specRigidbody.PrimaryPixelCollider != null
+                    && GameManager.HasInstance && GameManager.Instance != null
+                    && GameManager.Instance.Dungeon != null && GameManager.Instance.Dungeon.data != null)
+                {
+                    IntVector2 bl = chest.specRigidbody.UnitBottomLeft.ToIntVector2(VectorConversions.Floor);
+                    IntVector2 tr = chest.specRigidbody.UnitTopRight.ToIntVector2(VectorConversions.Floor);
+                    for (int x = bl.x; x <= tr.x; x++)
+                        for (int y = bl.y; y <= tr.y; y++)
+                            if (GameManager.Instance.Dungeon.data.CheckInBoundsAndValid(x, y))
+                                GameManager.Instance.Dungeon.data[x, y].isOccupied = false;
+                }
+            }
+            catch (Exception) { }
+            try
+            {
+                chest.pickedUp = true;
+                RoomHandler room = chest.transform.position.GetAbsoluteRoom();
+                if (room != null && room.IsRegistered(chest)) room.DeregisterInteractable(chest);
+                chest.DeregisterChestOnMinimap();
+                UnityEngine.Object.Destroy(chest.gameObject);
+                completedMimicChestSources.Add(id);
+            }
+            catch (Exception) { return false; }
+            return true;
+        }
+
+        private RewardPedestal FindNativeRewardPedestal(int id)
+        {
+            if (id <= 0) return null;
+            RewardPedestal[] all = UnityEngine.Object.FindObjectsOfType<RewardPedestal>();
+            RewardPedestal found = null;
+            for (int i = 0; i < all.Length; i++)
+            {
+                RewardPedestal candidate = all[i];
+                if (candidate == null || candidate.pickedUp || IsNpcPersonalReward(candidate)
+                    || IsReplicaOrConvertedPedestal(candidate)) continue;
+                if (EnvironmentId(EnvironmentPedestal, candidate) != id) continue;
+                if (found != null) return null;
+                found = candidate;
+            }
+            return found;
+        }
+
+        private bool TryReplayPedestalMimicTransformed(int id, Vector2 position)
+        {
+            if (completedMimicPedestalSources.Contains(id)) return true;
+            RewardPedestal pedestal = FindNativeRewardPedestal(id);
+            if (pedestal == null) return false;
+            try
+            {
+                if (pedestal.specRigidbody != null && pedestal.specRigidbody.PrimaryPixelCollider != null
+                    && GameManager.HasInstance && GameManager.Instance != null
+                    && GameManager.Instance.Dungeon != null && GameManager.Instance.Dungeon.data != null)
+                {
+                    IntVector2 bl = pedestal.specRigidbody.UnitBottomLeft.ToIntVector2(VectorConversions.Floor);
+                    IntVector2 tr = pedestal.specRigidbody.UnitTopRight.ToIntVector2(VectorConversions.Floor);
+                    for (int x = bl.x; x <= tr.x; x++)
+                        for (int y = bl.y; y <= tr.y; y++)
+                            if (GameManager.Instance.Dungeon.data.CheckInBoundsAndValid(x, y))
+                                GameManager.Instance.Dungeon.data[x, y].isOccupied = false;
+                }
+            }
+            catch (Exception) { }
+            try
+            {
+                pedestal.pickedUp = true;
+                RoomHandler room = pedestal.transform.position.GetAbsoluteRoom();
+                if (room != null && room.IsRegistered(pedestal)) room.DeregisterInteractable(pedestal);
+                UnityEngine.Object.Destroy(pedestal.gameObject);
+                completedMimicPedestalSources.Add(id);
+            }
+            catch (Exception) { return false; }
+            return true;
+        }
+
+        private bool TryReplayChestOpen(int id, Vector2 position)
+        {
+            if (IsChestCarrySourceTerminal(id)) return true;
+            int resolvedId;
+            ChestRejectReason unusedReason;
+            Chest chest = ResolveAuthoritativeChest(id, position, out resolvedId, out unusedReason);
+            if (chest == null) return false;
+            if (chest.IsTruthChest)
+            {
+                if (chest.IsBroken) return true;
+                ApplyTruthChestUnseal(chest);
+            }
+            if (chest.pickedUp && chest.IsOpen) return true;
+            EnvironmentState chestState;
+            environmentStates.TryGetValue(id, out chestState);
+            if (chestState == null && resolvedId > 0 && resolvedId != id)
+                environmentStates.TryGetValue(resolvedId, out chestState);
+            bool isCoopChest = chestState != null && chestState.coopChest;
+            bool isChestRevival = chestState != null && chestState.chestRevival;
+            if (ChangeCoopChest(chest, isCoopChest).routine != null) return false;
+            // Visual-only replay.  The authoritative loot arrives through the
+            // host's personal-reward path; running the native Open here would
+            // roll the client's own DetermineContents, duplicate (destroyed)
+            // ground loot and diverge on gamble-chest results and mimic
+            // transformations, all of which the host already decides.
+            try
+            {
+                if (chest.ChestIdentifier == Chest.SpecialChestIdentifier.SECRET_RAINBOW)
+                    chest.RevealSecretRainbow();
+                chest.pickedUp = true;
+                chest.IsOpen = true;
+                ClearReplayChestLock(chest);
+                RoomHandler room = chest.transform.position.GetAbsoluteRoom();
+                if (room != null && room.IsRegistered(chest)) room.DeregisterInteractable(chest);
+                MajorBreakable major = chest.GetComponent<MajorBreakable>();
+                if (major != null) major.usesTemporaryZeroHitPointsState = false;
+                string anim = chest.overrideOpenAnimName;
+                if (string.IsNullOrEmpty(anim)) anim = chest.openAnimName;
+                string customOpenAnim;
+                if (!isCoopChest
+                    && (TryApplyCustomChestOpenVisual(id, chest, out customOpenAnim)
+                        || (resolvedId > 0 && resolvedId != id && TryApplyCustomChestOpenVisual(resolvedId, chest, out customOpenAnim))))
+                    anim = customOpenAnim;
+                if (!string.IsNullOrEmpty(anim) && chest.spriteAnimator != null)
+                    chest.spriteAnimator.Play(anim);
+                if (isChestRevival) chest.StartCoroutine(RunChestExchange(chest, true));
+                else AkSoundEngine.PostEvent("play_obj_chest_open_01", chest.gameObject);
+                if (chest.ChestIdentifier == Chest.SpecialChestIdentifier.RAT)
+                    foreach (tk2dSpriteAnimator subAnimator in chest.SubAnimators)
+                        subAnimator.Play();
+                return chest.IsOpen;
+            }
+            catch (Exception e) { LogBoth("Chest replay failed: " + e.Message); return false; }
+        }
+
+        private static void ClearReplayChestLock(Chest chest)
+        {
+            if (chest == null) return;
+            if (chest.IsLocked) chest.IsLocked = false;
+            if (chest.LockAnimator != null) chest.LockAnimator.PlayAndDestroyObject(chest.LockOpenAnim);
+        }
+    }
+}

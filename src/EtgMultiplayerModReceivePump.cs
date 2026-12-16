@@ -355,52 +355,7 @@ namespace EtgMultiplayer
                     if (deferredDatagrams.Count > 0 && (receivePreferDeferred || !nativeReady || !nativeRoom))
                     {
                         receivePreferDeferred = false;
-                        attempts++;
-                        // R12（计划 15.2 第 4 条）：deferred drain **不算物理收包**——
-                        // 它是把上一帧已经读进来的数据报再处理一遍。物理收包的唯一拥有者是 adapter。
-                        DeferredDatagram deferred = deferredDatagrams.Dequeue();
-                        received = deferred.Packet;
-                        PeerHandle bufferedFrom = received.peer;
-                        long bufferedReceived = deferred.ReceivedTicks;
-                        int bufferedCount = received.count;
-                        if (udpTransport != null && UsesUdpTransport && bufferedFrom.endpoint != null)
-                            udpTransport.DeferredDrains++;
-                        deferredQueueBytes -= bufferedCount;
-                        if (deferredQueueBytes < 0) deferredQueueBytes = 0;
-                        // F8: this datagram was already counted as one physical
-                        // receive (packetsIn/PerfReceiveBytes) when the socket
-                        // handed it over; counting it again here inflated the
-                        // traffic statistics by every deferred packet.  The drain
-                        // is accounted separately.
-                        deferredDrainedPackets++;
-                        deferredDrainedBytes += bufferedCount;
-                        // R08（细则 §9.5）：入队时通过的授权不代表现在仍成立（peer 可能已离场，
-                        // 或 lobby 名册已把它移除）。排出前按**当前**状态重新授权；attempts
-                        // 已经扣过，所以无效 deferred 不能绕过条数上限。
-                        if (received.Owner != null && received.Owner.IsClosed) continue;
-                        byte[] buffered = received.buffer;
-                        int bufferedOffset = received.offset;
-                        if (!AuthorizeReceivedDatagram(received)) continue;
-                        if (received.connectionToken != 0UL
-                            && (steamSocketsTransport == null || !steamSocketsTransport.IsCurrentReceivedPacket(received))) continue;
-                        long bufferedStart = profileClock.ElapsedTicks;
-                        pendingDatagramQueueDelay = ProfileSeconds(bufferedStart - bufferedReceived);
-                        HandlePacket(buffered, bufferedOffset, bufferedCount, bufferedFrom);
-                        double bufferedMs = ProfileSeconds(profileClock.ElapsedTicks - bufferedStart) * 1000.0;
-                        if (profileEnabled) ProfileDatagram(buffered, bufferedOffset, bufferedCount, bufferedStart, bufferedReceived);
-                        byte bufferedType = InnerTypeOf(buffered, bufferedOffset, bufferedCount);
-                        if (bufferedMs > perfWorstHandlerMs)
-                        {
-                            perfWorstHandlerMs = bufferedMs;
-                            perfWorstHandlerType = bufferedType;
-                        }
-                        PerfFrameItem(bufferedMs);
-                        if (bufferedMs > 20.0)
-                            LogBoth("SLOW PACKET (deferred) outer=0x"
-                                + (bufferedCount > 4 ? buffered[bufferedOffset + 4].ToString("X2") : "??")
-                                + " inner=0x" + bufferedType.ToString("X2")
-                                + " len=" + bufferedCount + " ms=" + bufferedMs.ToString("0"));
-                        processed++;
+                        if (DrainDeferredDatagram(ref received, ref attempts)) processed++;
                         continue;
                     }
                     if (!nativeReady || !nativeRoom)
@@ -409,212 +364,19 @@ namespace EtgMultiplayer
                         break;
                     }
                     receivePreferDeferred = true;
-                    // R14（计划 5.2）：`PendingBytes` 退出控制流契约后，这里只剩 UDP 专有的
-                    // "内核里还有多少字节可读"这个**诊断**读数（Sockets 侧没有对应概念，用 0 代替）。
-                    ILanDrainReceive hybridReceive = activeTransport as ILanDrainReceive;
-                    if (hybridReceive == null && UsesUdpTransport && udpTransport != null)
-                        ProfileKernelPendingBytes(udpTransport.PendingBytes);
-                    double now = profileClock.Elapsed.TotalSeconds;
-                    if (now > hardDeadline)
-                    {
-                        // Budget spent: leave the rest in the OS socket buffer.
-                        // Reading on (even just to defer) would keep spending
-                        // main-thread time we have already decided not to.
-                        CountReceiveHardStop();
-                        break;
-                    }
-                    bool pastSoft = now > softDeadline;
-                    // R12（计划 15.2 第 2/4 条）：接收走 adapter，**物理收包计数由 adapter 拥有**。
-                    // R13.3：adapter 是**本局选定的那个**（UDP 或 Steam），不是写死的 UDP。
-                    // R14（计划 5.2）：四态显式区分"没包"/"有包"/"读掉了但拒收"/"adapter 不能继续"。
-                    long beforeRead = 0L;
-                    bool trackSocketsBudget = socketsForReceive != null
-                        && (activeTransport == socketsForReceive || UsesUdpTransport);
-                    if (trackSocketsBudget)
-                    {
-                        // R08（细则 §9.5）：native 读预算用完、且 staging 里也没货时停泵；
-                        // staging 里还有货就继续——那批包已经付过物理读取代价了。
-                        // 混联模式下仅把 Sockets 拉取额度置 0，保留 UDP 队列正常抽干。
-                        if (nativeRemaining <= 0 && socketsForReceive.StagedCount == 0)
-                        {
-                            if (activeTransport == socketsForReceive) { nativeUnavailable = true; continue; }
-                            socketsForReceive.SetReceiveBatchLimit(0);
-                        }
-                        else
-                        {
-                            // §8.3：把"这一帧还能读多少条（native 预算）"与"staging 还剩几个空位"
-                            // 一起给 adapter，让一次批量读不超过预算、也不把 staging 挤爆。
-                            int free = socketsForReceive.StagingCapacity - socketsForReceive.StagedCount;
-                            socketsForReceive.SetReceiveBatchLimit(nativeRemaining < free ? nativeRemaining : free);
-                        }
-                        beforeRead = socketsForReceive.ReceiveMessagesReceived;
-                    }
-                    attempts++;
-                    if (lanDrainOwner != hybridReceive)
-                    {
-                        lanDrainOwner = hybridReceive;
-                        lanDrained = false;
-                    }
-                    ReceiveResult receivedResult = hybridReceive == null ? activeTransport.Receive(out received)
-                        : hybridReceive.Receive(out received, ref lanDrained);
-                    if (trackSocketsBudget)
-                    {
-                        // 物理收包预算按 adapter 的**消费**计数差量扣减：被流控/校验拒收的槽位
-                        // 也确实花掉了一次 native 读取机会，所以这里只加回 attempts 之外的
-                        // 空间——attempts/processed 都不加回（细则 §9.5）。
-                        long consumed = socketsForReceive.ReceiveMessagesReceived - beforeRead;
-                        nativeRemaining -= (int)Math.Min((long)nativeRemaining, Math.Max(0L, consumed));
-                    }
-                    if (receivedResult == ReceiveResult.Fatal)
-                    {
-                        // adapter 自己已经不可继续（UDP：句柄已关/已 Dispose；Steam：adapter 已 Failed）。
-                        // 这里明确计数后停泵，**不**把"不能继续"静默当成"这一帧没包"。
-                        receiveFatal++;
-                        CountReceiveHardStop();
-                        break;
-                    }
-                    if (receivedResult == ReceiveResult.Rejected)
-                    {
-                        // 确实消费掉了一个条目（授权拒绝 / 超限读掉 / sender 无法解析），只是没交给业务层。
-                        // 本帧继续排空：不计数成"没有进展"，否则剩下的包要等到下一帧。
-                        receiveRejected++;
-                        continue;
-                    }
-                    if (receivedResult != ReceiveResult.Packet || received == null)
-                    {
-                        // Empty stops this lane, not the remaining buffered work.
-                        nativeUnavailable = true;
-                        continue;
-                    }
-                    // R13.3：来源是 transport-neutral 句柄。UDP 实现里它带 endpoint，
-                    // Steam 实现里它来自 `ReadP2PPacket` 返回的**真实** SteamID。
-                    PeerHandle from = received.peer;
-                    byte[] data = received.buffer;
-                    int offset = received.offset, count = received.count;
-                    if (data == null || offset < 0 || count < 0 || offset > data.Length - count)
-                    {
-                        receiveRejected++;
-                        continue;
-                    }
-                    if (!from.IsValid)
-                    {
-                        // 没有可归属来源的包不许进入业务层：身份不明就不是这个会话的包。
-                        pumpUnattributed++;
-                        continue;
-                    }
-                    // R13.3（计划 16.2 第 6 条）：Steam 会话里 sender 必须来自 lobby 的预期名册。
-                    // 主机不接受名册外的 P2P 会话，客户端只认 host——这条闸门在业务层之前。
-                    // R08（细则 §9.5）：与 deferred 排出共用同一个"现在仍授权吗"判据。
-                    if (!AuthorizeReceivedDatagram(received)) continue;
-                    // R09（细则 §10.3）：adapter 交出来的是用 SDK 时钟换算过的本机秒
-                    // （与 profileClock 同源），这里一次性转成 ticks——deferred 与立即处理
-                    // 两条路径都用这一个值，不再各自取"现在"。
-                    long receivedTicks = PacketReceivedTicks(received, profileClock.ElapsedTicks);
-                    packetsIn++;
-                    // R6-P12: how many baseline chunk datagrams were actually read from
-                    // the socket, so "delivered by the proxy but never handled" can be
-                    // split into "never read" (wire/buffer) vs "read then lost in the
-                    // receive path" without guessing.
-                    byte innerType = InnerTypeOf(data, offset, count);
-                    if (innerType == MsgGoopChunk) goopChunkReadFromSocket++;
-                    if (innerType == MsgEnemySnap) snapReadFromSocket++;
-                    PerfReceiveBytes(count);
-                    if ((pastSoft || deferredDatagrams.Count > 0) && !IsBudgetExemptDatagram(data, offset, count))
-                    {
-                        // Bulk work must not push replaceable state or lifecycle
-                        // events out of this frame, so it goes to the bounded
-                        // backlog and the critical traffic behind it keeps
-                        // flowing up to the hard allowance.
-                        if (deferredDatagrams.Count >= DeferredQueueCapacity
-                            || deferredQueueBytes + count > DeferredQueueByteCapacity)
-                        {
-                            pumpOverflow++;
-                            pumpOverflowBytes += count;
-                            // R6-P12: a dropped datagram that no later retry can
-                            // reconstruct is counted by type family; the baseline
-                            // belongs to the retry-able family only because it has a
-                            // replay path, and that path must stay visible.
-                            // R6-P12: this must use the UNWRAPPED type - the goop
-                            // baseline rides the world envelope, so a data[4] test
-                            // never saw it (the counter was blind to exactly the
-                            // datagrams it was added for).
-                            if (innerType == MsgGoopChunk) goopChunkBacklogDrops++;
-                            if (innerType == MsgGoopBaselineBegin) goopBaselineBacklogDrops++;
-                            // Round 3: the op family is now exempt above, so this can only fire for a
-                            // build that predates that change - which is exactly why it is counted:
-                            // "the receiver never applied these ids" had no per-type number before.
-                            byte droppedType = innerType;
-                            if (droppedType == MsgGoopOps || droppedType == MsgGoopRequest
-                                || droppedType == MsgGoopBaselineApplied) goopOpBacklogDrops++;
-                            // P3 §8.4：溢出丢的是**本地排队**，SDK 不会补发 ⇒ 可丢语义（State 快照/
-                            // 心跳）按设计丢（下一份快照或周期性重发会覆盖），不可丢语义逐连接计数并在
-                            // 超限时升级。`IsBudgetExemptDatagram` 豁免的家庭进不到这里，所以能到这里的
-                            // 不可丢家庭说明 backlog 连它们都挤掉了——正是必须可见的那种事故。
-                            if (!EtgMultiplayerTransportPolicy.IsLossTolerant(droppedType))
-                            {
-                                Peer overflowPeer;
-                                peers.TryGetValue(from, out overflowPeer);
-                                NoteUntoleratedDrop(overflowPeer, droppedType, "receive-backlog-overflow");
-                            }
-                            CountReceiveHardStop();
-                            break;
-                        }
-                        pumpDeferred++;
-                        if (innerType == MsgGoopChunk) goopChunkPumpDeferred++;
-                        ProfileDeferred();
-                        deferredDatagrams.Enqueue(new DeferredDatagram(received, receivedTicks));
-                        deferredQueueBytes += count;
-                        received = null;
-                        // Plan 7.1: the 200-datagram protection counts every
-                        // type together, including datagrams parked in the raw
-                        // backlog (review P2-12).
-                        processed++;
-                        continue;
-                    }
-                    double handleStart = Time.realtimeSinceStartup;
-                    // R09（细则 §10.3）：同帧立即处理**不等于**零排队——这条包可能在本帧的
-                    // 批量读取里和别的包一起被读进来，排在前面的包先被处理掉。
-                    // 以前这里恒写 0，等于把原生批次里的排队时间从延迟统计里删掉。
-                    pendingDatagramQueueDelay = Math.Max(0.0,
-                        ProfileSeconds(profileClock.ElapsedTicks - receivedTicks));
-                    // R6-P12: a chunk datagram that is handed to HandlePacket here but
-                    // never reaches the dispatcher can only be lost inside HandlePacket
-                    // (every gate there is counted), so this number splits the
-                    // "read 512 / dispatched 128" gap definitively.
-                    if (innerType == MsgGoopChunk) goopChunkHandedToPacket++;
-                    // R09（细则 §10.3）：处理耗时从"处理开始"算，而 receivedTicks 是这条包真正
-                    // 到达（native 收到）的时刻——两者分开传，ProfileDatagram 才能把
-                    // 原生批次排队也计入 receivedAt→appliedAt。
-                    long handlerStartTicks = profileClock.ElapsedTicks;
-                    HandlePacket(data, offset, count, from);
-                    double handleMs = (Time.realtimeSinceStartup - handleStart) * 1000.0;
-                    // A single datagram handler can be the whole frame's receive
-                    // cost (a big snapshot or mesh chunk).  It is a measured
-                    // item for the per-frame budget classification, so it has to
-                    // be recorded as one instead of showing up as unexplained
-                    // over-budget work.
-                    PerfFrameItem(handleMs);
-                    if (profileEnabled) ProfileDatagram(data, offset, count, handlerStartTicks, receivedTicks);
-                    if (handleMs > perfWorstHandlerMs)
-                    {
-                        perfWorstHandlerMs = handleMs;
-                        perfWorstHandlerType = innerType;
-                    }
-                    if (handleMs > 2.0 && slowHandlerSamples.Count < 8)
-                        slowHandlerSamples.Add(handleMs.ToString("0.00") + "@0x"
-                            + innerType.ToString("X2") + " len=" + count);
-                    if (handleMs > 20.0 && Time.unscaledTime - slowPacketLogAt > 1.0f)
-                    {
-                        // Pathological handler only.  A low threshold is a
-                        // debugging tool, not a shipped one: LogBoth flushes a
-                        // file and runs inside the receive pump, so logging at
-                        // 1/s measurably inflates the receive p99 it is meant to
-                        // explain (a 2ms threshold pushed it to ~5ms).
-                        slowPacketLogAt = Time.unscaledTime;
-                        LogBoth("SLOW PACKET outer=0x" + (count > 4 ? data[offset + 4].ToString("X2") : "??")
-                            + " inner=0x" + innerType.ToString("X2")
-                            + " len=" + count + " ms=" + handleMs.ToString("0.00"));
-                    }
+                    NativeReadStep step = ReadNativeDatagram(ref received, socketsForReceive,
+                        softDeadline, hardDeadline, ref attempts, ref nativeRemaining, ref lanDrainOwner, ref lanDrained);
+                    if (step == NativeReadStep.Stop) break;
+                    if (step == NativeReadStep.Unavailable) { nativeUnavailable = true; continue; }
+                    if (step == NativeReadStep.Rejected) continue;
+
+                    long receivedTicks;
+                    byte innerType;
+                    if (!AccountReceivedDatagram(received, out receivedTicks, out innerType)) continue;
+                    if (!DeferOrDropDatagram(ref received, receivedTicks, innerType,
+                        step == NativeReadStep.PacketPastSoft)) break;
+                    if (received != null) HandleImmediateDatagram(received, receivedTicks, innerType);
+                    // Both dispatch and an accepted handoff to the backlog count as work.
                     processed++;
                 }
                 // Empty disarms catch-up. A time/count stop without reaching
@@ -631,6 +393,291 @@ namespace EtgMultiplayer
                     received.Release();
                 }
             }
+            FinishReceiveFrame(pumpStartTicks, socketsForReceive, socketsReadBefore, lanDrainOwner, lanDrained);
+        }
+
+        private bool DrainDeferredDatagram(ref ReceivedPacket received, ref int attempts)
+        {
+            attempts++;
+            // R12（计划 15.2 第 4 条）：deferred drain **不算物理收包**——
+            // 它是把上一帧已经读进来的数据报再处理一遍。物理收包的唯一拥有者是 adapter。
+            DeferredDatagram deferred = deferredDatagrams.Dequeue();
+            received = deferred.Packet;
+            PeerHandle bufferedFrom = received.peer;
+            long bufferedReceived = deferred.ReceivedTicks;
+            int bufferedCount = received.count;
+            if (udpTransport != null && UsesUdpTransport && bufferedFrom.endpoint != null)
+                udpTransport.DeferredDrains++;
+            deferredQueueBytes -= bufferedCount;
+            if (deferredQueueBytes < 0) deferredQueueBytes = 0;
+            // F8: this datagram was already counted as one physical
+            // receive (packetsIn/PerfReceiveBytes) when the socket
+            // handed it over; counting it again here inflated the
+            // traffic statistics by every deferred packet.  The drain
+            // is accounted separately.
+            deferredDrainedPackets++;
+            deferredDrainedBytes += bufferedCount;
+            // R08（细则 §9.5）：入队时通过的授权不代表现在仍成立（peer 可能已离场，
+            // 或 lobby 名册已把它移除）。排出前按**当前**状态重新授权；attempts
+            // 已经扣过，所以无效 deferred 不能绕过条数上限。
+            if (received.Owner != null && received.Owner.IsClosed) return false;
+            byte[] buffered = received.buffer;
+            int bufferedOffset = received.offset;
+            if (!AuthorizeReceivedDatagram(received)) return false;
+            if (received.connectionToken != 0UL
+                && (steamSocketsTransport == null || !steamSocketsTransport.IsCurrentReceivedPacket(received))) return false;
+            long bufferedStart = profileClock.ElapsedTicks;
+            pendingDatagramQueueDelay = ProfileSeconds(bufferedStart - bufferedReceived);
+            HandlePacket(buffered, bufferedOffset, bufferedCount, bufferedFrom);
+            double bufferedMs = ProfileSeconds(profileClock.ElapsedTicks - bufferedStart) * 1000.0;
+            if (profileEnabled) ProfileDatagram(buffered, bufferedOffset, bufferedCount, bufferedStart, bufferedReceived);
+            byte bufferedType = InnerTypeOf(buffered, bufferedOffset, bufferedCount);
+            if (bufferedMs > perfWorstHandlerMs)
+            {
+                perfWorstHandlerMs = bufferedMs;
+                perfWorstHandlerType = bufferedType;
+            }
+            PerfFrameItem(bufferedMs);
+            if (bufferedMs > 20.0)
+                LogBoth("SLOW PACKET (deferred) outer=0x"
+                    + (bufferedCount > 4 ? buffered[bufferedOffset + 4].ToString("X2") : "??")
+                    + " inner=0x" + bufferedType.ToString("X2")
+                    + " len=" + bufferedCount + " ms=" + bufferedMs.ToString("0"));
+            return true;
+        }
+
+        private enum NativeReadStep { Stop, Unavailable, Rejected, Packet, PacketPastSoft }
+
+        private NativeReadStep ReadNativeDatagram(ref ReceivedPacket received, SteamSocketsTransport socketsForReceive,
+            double softDeadline, double hardDeadline, ref int attempts, ref int nativeRemaining,
+            ref ILanDrainReceive lanDrainOwner, ref bool lanDrained)
+        {
+            // R14（计划 5.2）：`PendingBytes` 退出控制流契约后，这里只剩 UDP 专有的
+            // "内核里还有多少字节可读"这个**诊断**读数（Sockets 侧没有对应概念，用 0 代替）。
+            ILanDrainReceive hybridReceive = activeTransport as ILanDrainReceive;
+            if (hybridReceive == null && UsesUdpTransport && udpTransport != null)
+                ProfileKernelPendingBytes(udpTransport.PendingBytes);
+            double now = profileClock.Elapsed.TotalSeconds;
+            if (now > hardDeadline)
+            {
+                // Budget spent: leave the rest in the OS socket buffer.
+                // Reading on (even just to defer) would keep spending
+                // main-thread time we have already decided not to.
+                CountReceiveHardStop();
+                return NativeReadStep.Stop;
+            }
+            bool pastSoft = now > softDeadline;
+            // R12（计划 15.2 第 2/4 条）：接收走 adapter，**物理收包计数由 adapter 拥有**。
+            // R13.3：adapter 是**本局选定的那个**（UDP 或 Steam），不是写死的 UDP。
+            // R14（计划 5.2）：四态显式区分"没包"/"有包"/"读掉了但拒收"/"adapter 不能继续"。
+            long beforeRead = 0L;
+            bool trackSocketsBudget = socketsForReceive != null
+                && (activeTransport == socketsForReceive || UsesUdpTransport);
+            if (trackSocketsBudget)
+            {
+                // R08（细则 §9.5）：native 读预算用完、且 staging 里也没货时停泵；
+                // staging 里还有货就继续——那批包已经付过物理读取代价了。
+                // 混联模式下仅把 Sockets 拉取额度置 0，保留 UDP 队列正常抽干。
+                if (nativeRemaining <= 0 && socketsForReceive.StagedCount == 0)
+                {
+                    if (activeTransport == socketsForReceive) return NativeReadStep.Unavailable;
+                    socketsForReceive.SetReceiveBatchLimit(0);
+                }
+                else
+                {
+                    // §8.3：把"这一帧还能读多少条（native 预算）"与"staging 还剩几个空位"
+                    // 一起给 adapter，让一次批量读不超过预算、也不把 staging 挤爆。
+                    int free = socketsForReceive.StagingCapacity - socketsForReceive.StagedCount;
+                    socketsForReceive.SetReceiveBatchLimit(nativeRemaining < free ? nativeRemaining : free);
+                }
+                beforeRead = socketsForReceive.ReceiveMessagesReceived;
+            }
+            attempts++;
+            if (lanDrainOwner != hybridReceive)
+            {
+                lanDrainOwner = hybridReceive;
+                lanDrained = false;
+            }
+            ReceiveResult receivedResult = hybridReceive == null ? activeTransport.Receive(out received)
+                : hybridReceive.Receive(out received, ref lanDrained);
+            if (trackSocketsBudget)
+            {
+                // 物理收包预算按 adapter 的**消费**计数差量扣减：被流控/校验拒收的槽位
+                // 也确实花掉了一次 native 读取机会，所以这里只加回 attempts 之外的
+                // 空间——attempts/processed 都不加回（细则 §9.5）。
+                long consumed = socketsForReceive.ReceiveMessagesReceived - beforeRead;
+                nativeRemaining -= (int)Math.Min((long)nativeRemaining, Math.Max(0L, consumed));
+            }
+            if (receivedResult == ReceiveResult.Fatal)
+            {
+                // adapter 自己已经不可继续（UDP：句柄已关/已 Dispose；Steam：adapter 已 Failed）。
+                // 这里明确计数后停泵，**不**把"不能继续"静默当成"这一帧没包"。
+                receiveFatal++;
+                CountReceiveHardStop();
+                return NativeReadStep.Stop;
+            }
+            if (receivedResult == ReceiveResult.Rejected)
+            {
+                // 确实消费掉了一个条目（授权拒绝 / 超限读掉 / sender 无法解析），只是没交给业务层。
+                // 本帧继续排空：不计数成"没有进展"，否则剩下的包要等到下一帧。
+                receiveRejected++;
+                return NativeReadStep.Rejected;
+            }
+            if (receivedResult != ReceiveResult.Packet || received == null)
+            {
+                // Empty stops this lane, not the remaining buffered work.
+                return NativeReadStep.Unavailable;
+            }
+            return pastSoft ? NativeReadStep.PacketPastSoft : NativeReadStep.Packet;
+        }
+
+        private bool AccountReceivedDatagram(ReceivedPacket received, out long receivedTicks, out byte innerType)
+        {
+            receivedTicks = 0;
+            innerType = 0;
+            // R13.3：来源是 transport-neutral 句柄。UDP 实现里它带 endpoint，
+            // Steam 实现里它来自 `ReadP2PPacket` 返回的**真实** SteamID。
+            PeerHandle from = received.peer;
+            byte[] data = received.buffer;
+            int offset = received.offset, count = received.count;
+            if (data == null || offset < 0 || count < 0 || offset > data.Length - count)
+            {
+                receiveRejected++;
+                return false;
+            }
+            if (!from.IsValid)
+            {
+                // 没有可归属来源的包不许进入业务层：身份不明就不是这个会话的包。
+                pumpUnattributed++;
+                return false;
+            }
+            // R13.3（计划 16.2 第 6 条）：Steam 会话里 sender 必须来自 lobby 的预期名册。
+            // 主机不接受名册外的 P2P 会话，客户端只认 host——这条闸门在业务层之前。
+            // R08（细则 §9.5）：与 deferred 排出共用同一个"现在仍授权吗"判据。
+            if (!AuthorizeReceivedDatagram(received)) return false;
+            // R09（细则 §10.3）：adapter 交出来的是用 SDK 时钟换算过的本机秒
+            // （与 profileClock 同源），这里一次性转成 ticks——deferred 与立即处理
+            // 两条路径都用这一个值，不再各自取"现在"。
+            receivedTicks = PacketReceivedTicks(received, profileClock.ElapsedTicks);
+            packetsIn++;
+            // R6-P12: how many baseline chunk datagrams were actually read from
+            // the socket, so "delivered by the proxy but never handled" can be
+            // split into "never read" (wire/buffer) vs "read then lost in the
+            // receive path" without guessing.
+            innerType = InnerTypeOf(data, offset, count);
+            if (innerType == MsgGoopChunk) goopChunkReadFromSocket++;
+            if (innerType == MsgEnemySnap) snapReadFromSocket++;
+            PerfReceiveBytes(count);
+            return true;
+        }
+
+        // False stops the pump. Only a successful enqueue transfers the lease out of PumpReceive.
+        private bool DeferOrDropDatagram(ref ReceivedPacket received, long receivedTicks, byte innerType, bool pastSoft)
+        {
+            int count = received.count;
+            if ((!pastSoft && deferredDatagrams.Count == 0)
+                || IsBudgetExemptDatagram(received.buffer, received.offset, count)) return true;
+
+            // Bulk work must not push replaceable state or lifecycle
+            // events out of this frame, so it goes to the bounded
+            // backlog and the critical traffic behind it keeps
+            // flowing up to the hard allowance.
+            if (deferredDatagrams.Count >= DeferredQueueCapacity
+                || deferredQueueBytes + count > DeferredQueueByteCapacity)
+            {
+                pumpOverflow++;
+                pumpOverflowBytes += count;
+                // R6-P12: a dropped datagram that no later retry can
+                // reconstruct is counted by type family; the baseline
+                // belongs to the retry-able family only because it has a
+                // replay path, and that path must stay visible.
+                // R6-P12: this must use the UNWRAPPED type - the goop
+                // baseline rides the world envelope, so a data[4] test
+                // never saw it (the counter was blind to exactly the
+                // datagrams it was added for).
+                if (innerType == MsgGoopChunk) goopChunkBacklogDrops++;
+                if (innerType == MsgGoopBaselineBegin) goopBaselineBacklogDrops++;
+                // Round 3: the op family is now exempt above, so this can only fire for a
+                // build that predates that change - which is exactly why it is counted:
+                // "the receiver never applied these ids" had no per-type number before.
+                byte droppedType = innerType;
+                if (droppedType == MsgGoopOps || droppedType == MsgGoopRequest
+                    || droppedType == MsgGoopBaselineApplied) goopOpBacklogDrops++;
+                // P3 §8.4：溢出丢的是**本地排队**，SDK 不会补发 ⇒ 可丢语义（State 快照/
+                // 心跳）按设计丢（下一份快照或周期性重发会覆盖），不可丢语义逐连接计数并在
+                // 超限时升级。`IsBudgetExemptDatagram` 豁免的家庭进不到这里，所以能到这里的
+                // 不可丢家庭说明 backlog 连它们都挤掉了——正是必须可见的那种事故。
+                if (!EtgMultiplayerTransportPolicy.IsLossTolerant(droppedType))
+                {
+                    Peer overflowPeer;
+                    peers.TryGetValue(received.peer, out overflowPeer);
+                    NoteUntoleratedDrop(overflowPeer, droppedType, "receive-backlog-overflow");
+                }
+                CountReceiveHardStop();
+                return false;
+            }
+            pumpDeferred++;
+            if (innerType == MsgGoopChunk) goopChunkPumpDeferred++;
+            ProfileDeferred();
+            deferredDatagrams.Enqueue(new DeferredDatagram(received, receivedTicks));
+            deferredQueueBytes += count;
+            received = null;
+            return true;
+        }
+
+        private void HandleImmediateDatagram(ReceivedPacket received, long receivedTicks, byte innerType)
+        {
+            byte[] data = received.buffer;
+            int offset = received.offset, count = received.count;
+            double handleStart = Time.realtimeSinceStartup;
+            // R09（细则 §10.3）：同帧立即处理**不等于**零排队——这条包可能在本帧的
+            // 批量读取里和别的包一起被读进来，排在前面的包先被处理掉。
+            // 以前这里恒写 0，等于把原生批次里的排队时间从延迟统计里删掉。
+            pendingDatagramQueueDelay = Math.Max(0.0,
+                ProfileSeconds(profileClock.ElapsedTicks - receivedTicks));
+            // R6-P12: a chunk datagram that is handed to HandlePacket here but
+            // never reaches the dispatcher can only be lost inside HandlePacket
+            // (every gate there is counted), so this number splits the
+            // "read 512 / dispatched 128" gap definitively.
+            if (innerType == MsgGoopChunk) goopChunkHandedToPacket++;
+            // R09（细则 §10.3）：处理耗时从"处理开始"算，而 receivedTicks 是这条包真正
+            // 到达（native 收到）的时刻——两者分开传，ProfileDatagram 才能把
+            // 原生批次排队也计入 receivedAt→appliedAt。
+            long handlerStartTicks = profileClock.ElapsedTicks;
+            HandlePacket(data, offset, count, received.peer);
+            double handleMs = (Time.realtimeSinceStartup - handleStart) * 1000.0;
+            // A single datagram handler can be the whole frame's receive
+            // cost (a big snapshot or mesh chunk).  It is a measured
+            // item for the per-frame budget classification, so it has to
+            // be recorded as one instead of showing up as unexplained
+            // over-budget work.
+            PerfFrameItem(handleMs);
+            if (profileEnabled) ProfileDatagram(data, offset, count, handlerStartTicks, receivedTicks);
+            if (handleMs > perfWorstHandlerMs)
+            {
+                perfWorstHandlerMs = handleMs;
+                perfWorstHandlerType = innerType;
+            }
+            if (handleMs > 2.0 && slowHandlerSamples.Count < 8)
+                slowHandlerSamples.Add(handleMs.ToString("0.00") + "@0x"
+                    + innerType.ToString("X2") + " len=" + count);
+            if (handleMs > 20.0 && Time.unscaledTime - slowPacketLogAt > 1.0f)
+            {
+                // Pathological handler only.  A low threshold is a
+                // debugging tool, not a shipped one: LogBoth flushes a
+                // file and runs inside the receive pump, so logging at
+                // 1/s measurably inflates the receive p99 it is meant to
+                // explain (a 2ms threshold pushed it to ~5ms).
+                slowPacketLogAt = Time.unscaledTime;
+                LogBoth("SLOW PACKET outer=0x" + (count > 4 ? data[offset + 4].ToString("X2") : "??")
+                    + " inner=0x" + innerType.ToString("X2")
+                    + " len=" + count + " ms=" + handleMs.ToString("0.00"));
+            }
+        }
+
+        private void FinishReceiveFrame(long pumpStartTicks, SteamSocketsTransport socketsForReceive,
+            long socketsReadBefore, ILanDrainReceive lanDrainOwner, bool lanDrained)
+        {
             if (socketsForReceive != null)
             {
                 // §8.3：这一帧真正从 native 读出来的条数（含还没交付、留在 staging 的那些）。

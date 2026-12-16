@@ -994,13 +994,28 @@ public sealed partial class FourPlayerScenario : BaseUnityPlugin
     }
 
     private IDictionary Map(string name) { return Field<IDictionary>(name); }
-    private T Field<T>(string name) { return (T)typeof(EtgMultiplayerPlugin).GetField(name, Hidden).GetValue(mod); }
+    private T Field<T>(string name)
+    {
+        Type type = typeof(EtgMultiplayerPlugin);
+        FieldInfo field = type.GetField(name, Hidden | BindingFlags.Public);
+        if (field != null) return (T)field.GetValue(mod);
+        PropertyInfo property = type.GetProperty(name, Hidden | BindingFlags.Public);
+        if (property == null || !property.CanRead) throw new MissingMemberException(type.FullName, name);
+        return (T)property.GetValue(mod, null);
+    }
+
+    private static bool IsSessionMember(string name)
+    {
+        return name == "sessionStarted" || name == "hosting" || name == "hostFloorCounter"
+            || name == "mySlot" || name == "myFloor" || name == "sessionEpoch";
+    }
 
     // Negative runs pin an older product, so a member that only exists from the
     // current revision on must be optional.  Absence is reported and never
     // silently read as a passing value: the caller decides what it means.
     private T FieldOr<T>(string name, T fallback)
     {
+        if (IsSessionMember(name)) return Field<T>(name);
         FieldInfo field = typeof(EtgMultiplayerPlugin).GetField(name, Hidden);
         if (field == null)
         {

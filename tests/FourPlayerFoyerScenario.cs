@@ -25,12 +25,14 @@ public sealed partial class FourPlayerScenario
 
     private long ProductCounter(string name)
     {
+        if (IsSessionMember(name)) return Convert.ToInt64(Field<object>(name));
         FieldInfo field = typeof(EtgMultiplayerPlugin).GetField(name, Hidden);
         return field == null ? -1L : Convert.ToInt64(field.GetValue(mod));
     }
 
     private string ProductValue(string name)
     {
+        if (IsSessionMember(name)) return Field<object>(name).ToString();
         FieldInfo field = typeof(EtgMultiplayerPlugin).GetField(name, Hidden);
         return field == null ? "?" : Convert.ToString(field.GetValue(mod));
     }

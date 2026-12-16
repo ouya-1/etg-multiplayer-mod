@@ -116,8 +116,51 @@ public static class WorldPacketOwnershipTests
             }
     }
 
-    private static object Read(object value, string name) { return value.GetType().GetField(name, Members).GetValue(value); }
-    private static void Set(object value, string name, object field) { value.GetType().GetField(name, Members).SetValue(value, field); }
+    private static object Read(object value, string name)
+    {
+        Type type = value.GetType();
+        FieldInfo field = type.GetField(name, Members);
+        if (field != null) return field.GetValue(value);
+        PropertyInfo property = type.GetProperty(name, Members);
+        if (property == null || !property.CanRead) throw new MissingMemberException(type.FullName, name);
+        return property.GetValue(value, null);
+    }
+
+    // Test-only seam: locate the single instance by type, independent of the plugin's field name.
+    private static FieldInfo SessionCoreField(Type type)
+    {
+        Type core = type.Assembly.GetType("EtgMultiplayer.SessionAuthorityCore", true);
+        FieldInfo[] owners = Array.FindAll(type.GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public),
+            delegate(FieldInfo candidate) { return candidate.FieldType == core; });
+        if (owners.Length != 1) throw new InvalidOperationException("Expected one SessionAuthorityCore, found " + owners.Length);
+        return owners[0];
+    }
+
+    private static void InitializeSessionCore(object instance)
+    {
+        // NewReceiver bypasses both the constructor and the readonly field initializer.
+        if (plugin.GetProperty("sessionStarted", Members) == null) return;
+        FieldInfo owner = SessionCoreField(plugin);
+        owner.SetValue(instance, Activator.CreateInstance(owner.FieldType, true));
+    }
+
+    private static void Set(object target, string name, object value)
+    {
+        Type type = target.GetType();
+        FieldInfo field = type.GetField(name, Members);
+        if (field == null)
+        {
+            if (type != plugin) throw new MissingFieldException(type.FullName, name);
+            PropertyInfo alias = type.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (alias == null || !alias.CanRead) throw new MissingMemberException(type.FullName, name);
+            FieldInfo owner = SessionCoreField(type);
+            target = owner.GetValue(target);
+            if (target == null) throw new InvalidOperationException("SessionAuthorityCore is not initialized");
+            field = owner.FieldType.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
+            if (field == null || field.FieldType != alias.PropertyType) throw new MissingFieldException(owner.FieldType.FullName, name);
+        }
+        field.SetValue(target, value);
+    }
     private static object Call(object value, string name, params object[] args)
     {
         return value.GetType().GetMethod(name, Members).Invoke(value, args);
@@ -126,6 +169,7 @@ public static class WorldPacketOwnershipTests
     private static object NewReceiver(bool client)
     {
         object instance = RuntimeHelpers.GetUninitializedObject(plugin);
+        InitializeSessionCore(instance);
         Set(instance, "HasManualPeer", client);
         Set(instance, "hosting", !client);
         Set(instance, "manualPeer", peerHandle);

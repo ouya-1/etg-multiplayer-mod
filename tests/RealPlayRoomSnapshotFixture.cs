@@ -550,7 +550,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         bool newGameRequested = false;
         while (true)
         {
-            RefreshReflectedState();
+            if (!RefreshReflectedState()) yield break;
             if (CharacterSelectOpen())
             {
                 SetState("select");
@@ -599,7 +599,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
                 // the state file current so the runner's diagnostic line shows it.
                 SetState("player");
             }
-            RefreshReflectedState();
+            if (!RefreshReflectedState()) yield break;
             yield return null;
         }
         SetState("player");
@@ -619,7 +619,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         SetState("roster");
         while (!RosterReady(memberMask))
         {
-            RefreshReflectedState();
+            if (!RefreshReflectedState()) yield break;
             yield return null;
         }
         AddStage("roster-ready mask=" + memberMask.ToString(CultureInfo.InvariantCulture));
@@ -672,7 +672,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
                 Logger.LogInfo("room-snapshot wait foyer departure " + Secs(start) + "s " + DiagnosticFields());
             }
             SetState("departing");
-            RefreshReflectedState();
+            if (!RefreshReflectedState()) yield break;
             yield return null;
         }
     }
@@ -718,7 +718,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
                 Logger.LogInfo("room-snapshot wait " + label + " " + Secs(start) + "s " + DiagnosticFields());
             }
             SetState("wait:" + label);
-            RefreshReflectedState();
+            if (!RefreshReflectedState()) yield break;
             yield return null;
         }
     }
@@ -819,8 +819,20 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         catch (Exception) { return null; }
     }
 
-    // IsClient is a private property on the plugin (src/EtgMultiplayerMod.cs:904), not a field;
-    // every other reflected name used here is a field. Read-only in both cases.
+    // Unlike optional diagnostics, a missing slot or phase must not look like the host or a stopped session.
+    private T SessionValue<T>(string name)
+    {
+        if (modInstance == null) modInstance = FindModPluginInstance();
+        if (modInstance == null) throw new InvalidOperationException("Session plugin unavailable");
+        Type type = modInstance.GetType();
+        FieldInfo field = type.GetField(name, Hidden);
+        if (field != null) return (T)field.GetValue(modInstance);
+        PropertyInfo property = type.GetProperty(name, Hidden);
+        if (property == null || !property.CanRead) throw new MissingMemberException(type.FullName, name);
+        return (T)property.GetValue(modInstance, null);
+    }
+
+    // IsClient remains a separate diagnostic, not the inverse of hosting.
     private object ModMember(string name)
     {
         object value = ModField(name);
@@ -853,13 +865,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         FoyerGungeonDoor door = ModField("foyerPartyDoor") as FoyerGungeonDoor;
         PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
         if (door == null || door.specRigidbody == null || player == null) return;
-        int slot = 0;
-        object slotValue = ModField("mySlot");
-        if (slotValue != null)
-        {
-            try { slot = Convert.ToInt32(slotValue, CultureInfo.InvariantCulture); }
-            catch (Exception) { slot = 0; }
-        }
+        int slot = SessionValue<byte>("mySlot");
         // Same assembly point the product gate itself measures from
         // (src/EtgMultiplayerFoyerGate.cs:46-50 FoyerAssemblyPoint = door centre + down * 1.5) and
         // the same lateral spread the probe uses (tests/RealPlayProbe.cs:1633-1634), so two players
@@ -874,26 +880,26 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
     /// Reflects the mod's own session fields every tick and republishes them in
     /// session-status-&lt;role&gt;.json. Read-only: the fixture never writes a product field.
     /// </summary>
-    private void RefreshReflectedState()
+    private bool RefreshReflectedState()
     {
         try
         {
-            object hosting = ModField("hosting");
+            bool hosting = SessionValue<bool>("hosting");
+            bool started = SessionValue<bool>("sessionStarted");
+            byte slot = SessionValue<byte>("mySlot");
             object client = ModMember("IsClient");
-            object started = ModField("sessionStarted");
             object peers = ModField("peers");
             object mask = ModField("lobbyFoyerMask");
             object members = ModField("lobbyMembers");
-            object slot = ModField("mySlot");
             object link = ModField("link");
             object port = ModField("boundPort");
-            reflectedHosting = hosting != null && Convert.ToBoolean(hosting, CultureInfo.InvariantCulture);
+            reflectedHosting = hosting;
             reflectedClient = client != null && Convert.ToBoolean(client, CultureInfo.InvariantCulture);
-            reflectedSessionStarted = started != null && Convert.ToBoolean(started, CultureInfo.InvariantCulture);
+            reflectedSessionStarted = started;
             reflectedPeers = CounterValue(peers);
             reflectedMask = CounterValue(mask);
             reflectedMembers = CounterValue(members);
-            reflectedSlot = CounterValue(slot);
+            reflectedSlot = slot;
             string linkText = link == null ? "" : Convert.ToString(link, CultureInfo.InvariantCulture);
             int bound = CounterValue(port);
             if (bound > 0) listeningPort = bound;
@@ -902,8 +908,13 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             // from the lobby state, which is exactly the a2 coupling that cost a whole window.
             reflectedListening = reflectedHosting && !reflectedClient
                 && (linkText.IndexOf("Listening", StringComparison.OrdinalIgnoreCase) >= 0 || bound > 0);
+            return true;
         }
-        catch (Exception) { }
+        catch (Exception error)
+        {
+            FailFoyer("INVALID(fixture:session-reflection)", error.ToString());
+            return false;
+        }
     }
 
     private static int CounterValue(object value)
@@ -938,7 +949,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         if (String.IsNullOrEmpty(sessionStatusPath)) return;
         if (Time.realtimeSinceStartup < nextStatusWriteAt) return;
         nextStatusWriteAt = Time.realtimeSinceStartup + 2f;
-        RefreshReflectedState();
+        if (!RefreshReflectedState()) return;
         WriteSessionStatus(false);
         if (Time.realtimeSinceStartup >= nextDiagLogAt)
         {

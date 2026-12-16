@@ -408,7 +408,15 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 + " isolated-test=" + size);
         newWidth = width; newHeight = height; newFullscreen = false;
     }
-    private T Field<T>(string name) { return (T)AccessTools.Field(typeof(EtgMultiplayerPlugin), name).GetValue(mod); }
+    private T Field<T>(string name)
+    {
+        Type type = typeof(EtgMultiplayerPlugin);
+        FieldInfo field = AccessTools.Field(type, name);
+        if (field != null) return (T)field.GetValue(mod);
+        PropertyInfo property = type.GetProperty(name, Hidden);
+        if (property == null || !property.CanRead) throw new MissingMemberException(type.FullName, name);
+        return (T)property.GetValue(mod, null);
+    }
     private void LateUpdate()
     {
         if (lightRecording)

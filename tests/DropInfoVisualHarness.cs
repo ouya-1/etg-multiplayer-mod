@@ -1085,15 +1085,22 @@ public sealed class DropInfoVisualHarness : BaseUnityPlugin
         return null;
     }
 
-    private object FieldObject(string name)
-    {
-        FieldInfo field = typeof(EtgMultiplayerPlugin).GetField(name, Hidden);
-        return field == null ? null : field.GetValue(mod);
-    }
+    private object FieldObject(string name) { return Field<object>(name); }
 
     private T Field<T>(string name)
     {
-        object value = FieldObject(name);
+        Type type = typeof(EtgMultiplayerPlugin);
+        FieldInfo field = type.GetField(name, Hidden);
+        // Session identity is required, unlike optional counters on older candidates.
+        if (name == "sessionStarted" || name == "hosting" || name == "hostFloorCounter"
+            || name == "mySlot" || name == "myFloor" || name == "sessionEpoch")
+        {
+            if (field != null) return (T)field.GetValue(mod);
+            PropertyInfo property = type.GetProperty(name, AnyMember);
+            if (property == null || !property.CanRead) throw new MissingMemberException(type.FullName, name);
+            return (T)property.GetValue(mod, null);
+        }
+        object value = field == null ? null : field.GetValue(mod);
         return value is T ? (T)value : default(T);
     }
 

@@ -36,9 +36,40 @@ public sealed class ReportedIssuesProbe : BaseUnityPlugin
     private object Call(string name, params object[] values)
     { return AccessTools.Method(typeof(EtgMultiplayerPlugin), name).Invoke(mod, values); }
     private T Field<T>(string name)
-    { return (T)AccessTools.Field(typeof(EtgMultiplayerPlugin), name).GetValue(mod); }
+    {
+        Type type = typeof(EtgMultiplayerPlugin);
+        FieldInfo field = AccessTools.Field(type, name);
+        if (field != null) return (T)field.GetValue(mod);
+        PropertyInfo property = type.GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+        if (property == null || !property.CanRead) throw new MissingMemberException(type.FullName, name);
+        return (T)property.GetValue(mod, null);
+    }
+    // Test-only seam: locate the single instance by type, independent of the plugin's field name.
+    private static FieldInfo SessionCoreField(Type type)
+    {
+        Type core = type.Assembly.GetType("EtgMultiplayer.SessionAuthorityCore", true);
+        FieldInfo[] owners = Array.FindAll(type.GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public),
+            delegate(FieldInfo candidate) { return candidate.FieldType == core; });
+        if (owners.Length != 1) throw new InvalidOperationException("Expected one SessionAuthorityCore, found " + owners.Length);
+        return owners[0];
+    }
     private void Set(string name, object value)
-    { AccessTools.Field(typeof(EtgMultiplayerPlugin), name).SetValue(mod, value); }
+    {
+        Type type = typeof(EtgMultiplayerPlugin);
+        object target = mod;
+        FieldInfo field = AccessTools.Field(type, name);
+        if (field == null)
+        {
+            PropertyInfo alias = type.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (alias == null || !alias.CanRead) throw new MissingMemberException(type.FullName, name);
+            FieldInfo owner = SessionCoreField(type);
+            target = owner.GetValue(target);
+            if (target == null) throw new InvalidOperationException("SessionAuthorityCore is not initialized");
+            field = owner.FieldType.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
+            if (field == null || field.FieldType != alias.PropertyType) throw new MissingFieldException(owner.FieldType.FullName, name);
+        }
+        field.SetValue(target, value);
+    }
     private void Check(bool result, string message)
     {
         trace.WriteLine("CHECK " + result + " " + message);
