@@ -12,7 +12,6 @@ function MatchOne($text,$pattern) {
 function Member($text,$name) {
     (MatchOne $text "(?ms)^        (?:private|public) [^;{}\r\n]* $name\([^;{}]*\)\s*\{.*?^        \}").Value
 }
-$main=Source MasteryHiddenFloor
 $hit=Source HitCallbacksRoomItems
 $room=Source RoomDamageControlSummons
 $send=Source EnvActionSendSynergies
@@ -129,13 +128,14 @@ $members
 $type=Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+' -PassThru | Where-Object Name -eq 'EtgMultiplayerPlugin'
 $type::Run41114()
 
-# Keep every legacy check and change only its input routing in memory.
-$joinedMastery=$main+[Environment]::NewLine+$hit
-$we=(Get-Content -Raw -LiteralPath (Join-Path $testDir 'test_we_g1_g2_combat_batch_ack.ps1')).Replace([string][char]13,'')
-$weAnchor='(?m)^\$mastery = Get-Content -Raw -LiteralPath .*EtgMultiplayerMasteryHiddenFloor\.cs.*$'
-$null=MatchOne $we $weAnchor
-& ([scriptblock]::Create([regex]::Replace($we,$weAnchor,{ '$mastery = $joinedMastery' }).Replace('$PSScriptRoot','$testDir')))
-$txn=(Get-Content -Raw -LiteralPath (Join-Path $testDir 'test_stage2_7_env_txn_callers.ps1')).Replace('$PSScriptRoot','$testDir')
-$oldCaller="MasteryHiddenFloor = 'txn';"
-if(([regex]::Matches($txn,[regex]::Escape($oldCaller))).Count -ne 1){throw 'Missing Stage 2.7 caller anchor'}
-& ([scriptblock]::Create($txn.Replace($oldCaller,"EnvActionSendSynergies = 'txn';")))
+# Both suites now discover the moved partials themselves. Run the original files
+# in fresh processes instead of rewriting their source or sharing fixture types.
+$pwsh = Join-Path $PSHOME 'pwsh.exe'
+foreach ($suite in 'test_we_g1_g2_combat_batch_ack.ps1','test_stage2_7_env_txn_callers.ps1') {
+    $path = Get-Item -LiteralPath (Join-Path $testDir $suite) -ErrorAction Stop
+    if ($path -isnot [IO.FileInfo] -or ($path.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Invalid Stage 4 test suite path: $suite"
+    }
+    & $pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $path.FullName
+    if ($LASTEXITCODE -ne 0) { throw "$suite exited $LASTEXITCODE" }
+}
