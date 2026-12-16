@@ -693,7 +693,7 @@ namespace EtgMultiplayer
             if (IsClient) ForceCleanupCheeseWheel(player, null);
             localDownAnchor = player.specRigidbody.GetUnitCenter(ColliderType.HitBox);
             ProtectCoopPlayer(player);
-            localDowned = true;
+            SetLocalDowned(true);
             if (recordDeath) localVitals.deaths++;
             localVitals.sequence++;
             vitalsSendTimer = 0f;
@@ -704,7 +704,7 @@ namespace EtgMultiplayer
                 localVitals.flags = (byte)(1 | (player.IsFalling ? 2 : 0) | (localHeroEligible ? 8 : 0));
                 ObserveCoopVitals(0, localVitals.deaths, true, localDownAnchor, localGhostSpeed);
             }
-            localLifePhase = LifePhaseDowned;
+            SetLocalLifePhase(LifePhaseDowned);
             LogBoth("Player DOWN slot=" + mySlot + " death=" + localVitals.deaths + " phase=Downed"
                 + " profile=Downed inventory retained.");
         }
@@ -1034,7 +1034,7 @@ namespace EtgMultiplayer
             if (player == null) return;   // 没有任何可恢复的对象 ⇒ 保持"仍倒地"，让上层重试而不是假装成功
             coopProtectedPlayer = null;
             coopProtectedPlayerId = 0;
-            localDowned = false;
+            SetLocalDowned(false);
             localCloneWaiting = false;
             ReleaseGhostCorpse(IsClient ? mySlot : 0);
             localVitals.sequence++;
@@ -1308,8 +1308,8 @@ namespace EtgMultiplayer
                         + " paused=" + GameManager.Instance.IsPaused + " retries=" + coopReviveRetries);
                 return;
             }
-            localLifePhase = life.reason == LifeReasonFloorLoad ? LifePhaseAlive : LifePhaseRecovering;
-            localRecoveryStart = life.reason == LifeReasonFloorLoad ? 0f : Time.unscaledTime;
+            SetLocalLifePhase(life.reason == LifeReasonFloorLoad ? LifePhaseAlive : LifePhaseRecovering);
+            SetLocalRecoveryStart(life.reason == LifeReasonFloorLoad ? 0f : Time.unscaledTime);
             coopReviveCameraFeedback++;
             BeginRevivalTraversalTrace();
             LogBoth("Player REVIVED slot=" + mySlot + " death=" + localVitals.deaths
@@ -1318,10 +1318,36 @@ namespace EtgMultiplayer
                 + (wasDowned ? "" : " (already up)"));
         }
 
+        private void SetLocalDowned(bool downed)
+        {
+            localDowned = downed;
+        }
+
+        private void SetLocalLifePhase(byte phase)
+        {
+            localLifePhase = phase;
+        }
+
+        private void SetLocalRecoveryStart(float startTime)
+        {
+            localRecoveryStart = startTime;
+        }
+
         private void BeginLocalRecovery()
         {
-            localLifePhase = LifePhaseRecovering;
-            localRecoveryStart = Time.unscaledTime;
+            BeginLocalRecoveryAt(Time.unscaledTime);
+        }
+
+        private void BeginLocalRecoveryAt(float startTime)
+        {
+            SetLocalLifePhase(LifePhaseRecovering);
+            SetLocalRecoveryStart(startTime);
+        }
+
+        private void SetLocalAliveAndClearRecoveryStart()
+        {
+            SetLocalLifePhase(LifePhaseAlive);
+            SetLocalRecoveryStart(0f);
         }
 
         // R10.1: (visualEnd, invulnerableEnd) - the recovery window closes when this end's own
@@ -1337,7 +1363,7 @@ namespace EtgMultiplayer
                 || (player.healthHaver.IsVulnerable
                     && (player.spriteAnimator == null || !player.spriteAnimator.QueryInvulnerabilityFrame()));
             if (!visualDone || !invulnerableDone) return;
-            localLifePhase = LifePhaseAlive;
+            SetLocalLifePhase(LifePhaseAlive);
             LogBoth("Player RECOVERED slot=" + mySlot + " death=" + localVitals.deaths + " phase=Alive");
         }
 
@@ -1982,8 +2008,8 @@ namespace EtgMultiplayer
             localGhostSpeed = 0f;
             // R10.1: a floor load carries the player; the episode ends in Alive, with the reason the
             // record carries so a receiving end can tell it apart from a completed rescue.
-            if (!localDowned) localLifePhase = LifePhaseAlive;
-            localRecoveryStart = 0f;
+            if (!localDowned) SetLocalLifePhase(LifePhaseAlive);
+            SetLocalRecoveryStart(0f);
             wipeHoldSeconds = 0f;
             coopLifeSendTimer = 0f;
             rescueChannels.Clear();
@@ -2019,11 +2045,10 @@ namespace EtgMultiplayer
                 RestoreCoopPlayerNative(player, false, false, false, true, Color.white, null);
             }
             coopProtectedPlayerId = 0;
-            localDowned = false;
+            SetLocalDowned(false);
             localDownAnchor = Vector2.zero;
             localGhostSpeed = 0f;
-            localLifePhase = LifePhaseAlive;
-            localRecoveryStart = 0f;
+            SetLocalAliveAndClearRecoveryStart();
             localCloneWaiting = clonePreparationPending = false;
             preparedCloneFloor = -1;
             teamCloneSlot = localCloneSlot = 0;

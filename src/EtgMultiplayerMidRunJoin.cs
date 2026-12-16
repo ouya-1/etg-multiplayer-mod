@@ -630,14 +630,14 @@ namespace EtgMultiplayer
                 localMidRunGhostWaiting = true;
                 clientHotJoinWarpPending = false;
                 ProtectCoopPlayer(player);
-                localDowned = true;
+                SetLocalDowned(true);
                 ApplyCoopDowningNative(player, null);
                 if (targetRoom != null)
                 {
                     ghostExploredRooms.Add(targetRoom);
                     ShowGhostRoom(targetRoom, player, true);
                 }
-                localLifePhase = LifePhaseDowned;
+                SetLocalLifePhase(LifePhaseDowned);
                 LogBoth("MIDRUN-CLIENT-GHOST-WAIT: slot=" + mySlot + " death=" + localVitals.deaths + " floor=" + myFloor + " pos=" + player.CenterPosition);
                 return;
             }
@@ -652,8 +652,7 @@ namespace EtgMultiplayer
                 if (!localDowned)
                 {
                     localMidRunGhostWaiting = false;
-                    localLifePhase = LifePhaseAlive;
-                    localRecoveryStart = 0f;
+                    SetLocalAliveAndClearRecoveryStart();
                     LogBoth("MIDRUN-CLIENT-GHOST-EXIT: slot=" + mySlot + " death=" + localVitals.deaths + " floor=" + myFloor);
                 }
             }

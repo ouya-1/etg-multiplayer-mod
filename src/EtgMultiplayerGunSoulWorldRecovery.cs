@@ -512,7 +512,7 @@ namespace EtgMultiplayer
                     recoverySavedPreventDamage = coopSavedPreventDamage;
                 coopProtectedPlayer = null;
                 coopProtectedPlayerId = 0;
-                localDowned = false;
+                SetLocalDowned(false);
                 localCloneWaiting = false;
                 localHeroEligible = false;
                 ReleaseGhostCorpse(mySlot);

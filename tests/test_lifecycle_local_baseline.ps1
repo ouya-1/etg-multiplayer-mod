@@ -39,6 +39,9 @@ $product = @(
         localRescueTarget coopLifeSendTimer localDowned localDownAnchor localLifePhase localRecoveryStart
         coopReviveCameraFeedback coopReviveRetries coopLifeStaleSlots coopProtectedPlayer coopProtectedPlayerId
         coopSavedPreventDamage coopSavedCollisions coopSavedColor wipeHoldSeconds
+        SetLocalDowned SetLocalLifePhase SetLocalRecoveryStart BeginLocalRecovery BeginLocalRecoveryAt
+        SetLocalAliveAndClearRecoveryStart ResetCoopSession rescueSequences localRescueSequence rescueSendTimer
+        gameOverRequested suppressWipeDeathAnimation
         GetCoopLife SetLifePhase LifeIsDown ProtectCoopPlayer DownLocalPlayer ApplyLocalDowning
         ValidateCoopNative ApplyCoopDowningNative ObserveCoopVitals RestoreCoopPlayer RestoreCoopPlayerNative
         RestoreCoopStatusLayer ApplyLocalCoopRevival UpdateLocalRecovery CommitCoopRevival LifecycleWord
@@ -235,6 +238,12 @@ public sealed class LocalLifecycle2419
     void ClearCoopGunHideKey(PlayerController p, string key) {}
     void OnTeleportedPlayerReinitialized(Body body) {}
     void LogBoth(string text) {}
+    uint receivedGhostShotSequence;
+    bool clonePreparationPending;
+    int preparedCloneFloor;
+    byte teamCloneSlot, localCloneSlot;
+    void ResetBossMetaRewardDedup() {} void CancelLocalClone() {} void ResetSequentialPastQueue() {}
+    void ClearGhostMinimapIcons() {} void ResetSettlement() {}
     void ClearBossRevival() {} void ClearChestRevival() {} void ClearCookieRevival() {}
     void ClearGhostShots(int slot = -1) {} void ClearGhostExploration(PlayerController p = null) {}
     void ClearGhostCorpses() {} void ReleaseMinimapMarkers() {} void ClearRevivalTraversalTrace() {}
@@ -406,9 +415,44 @@ public sealed class LocalLifecycle2419
         Time.unscaledTime = 8.75f;
         c.UpdateLocalRecovery();
         Check(c.localLifePhase == LifePhaseAlive, "exactly 0.75s");
+        Check(c.localRecoveryStart == 8f, "completion retains recovery start");
         Player.healthHaver.IsVulnerable = false;
         c.UpdateLocalRecovery();
         Check(c.localLifePhase == LifePhaseAlive && c.coopReviveCameraFeedback == 1, "completion is sticky");
+    }
+
+    static void LocalTransitions() {
+        GameManager.Instance = new GameManager();
+        var c = new LocalLifecycle2419 { IsClient=true, hosting=false, mySlot=1, participantId=owner };
+        Check(!c.localDowned && c.localLifePhase == LifePhaseAlive && c.localRecoveryStart == 0f, "initial state");
+        Time.unscaledTime = 21f;
+        c.BeginLocalRecoveryAt(20.5f);
+        Check(c.localLifePhase == LifePhaseRecovering && c.localRecoveryStart == 20.5f, "captured start, not now");
+        c.UpdateLocalRecovery();
+        Check(c.localLifePhase == LifePhaseRecovering, "captured clock before threshold");
+        Time.unscaledTime = 21.25f;
+        c.UpdateLocalRecovery();
+        Check(c.localLifePhase == LifePhaseAlive && c.localRecoveryStart == 20.5f, "captured clock at threshold");
+        c.ApplyLocalDowning(Player, false);
+        Check(c.localDowned && c.localLifePhase == LifePhaseDowned && c.localRecoveryStart == 20.5f
+            && c.localVitals.sequence == 1 && c.localVitals.deaths == 0 && Player.DeathsThisRun == 0, "non-death down");
+        c.RestoreCoopPlayer(false);
+        Check(!c.localDowned && c.localLifePhase == LifePhaseDowned && c.localRecoveryStart == 20.5f,
+            "native restore alone only clears downed");
+        c.BeginLocalRecovery();
+        Check(c.localLifePhase == LifePhaseRecovering && c.localRecoveryStart == 21.25f, "special revival uses now");
+        c.ResetCoopSession();
+        Check(!c.localDowned && c.localLifePhase == LifePhaseAlive && c.localRecoveryStart == 0f, "reset during recovery");
+
+        c = Down();
+        c.SetLocalRecoveryStart(2f);
+        c.coopProtectedPlayer = null;
+        GameManager.Instance.PrimaryPlayer = null;
+        c.PrepareCoopFloorLoad(4);
+        Check(c.localDowned && c.localLifePhase == LifePhaseDowned && c.localRecoveryStart == 0f,
+            "failed floor restore still clears clock");
+        c.ResetCoopSession();
+        Check(!c.localDowned && c.localLifePhase == LifePhaseAlive && c.localRecoveryStart == 0f, "reset while downed");
     }
 
     static void Invulnerability() {
@@ -444,6 +488,7 @@ public sealed class LocalLifecycle2419
         Group("retry", Retry);
         Group("floor", FloorLoad);
         Group("threshold", Threshold);
+        Group("transitions", LocalTransitions);
         Group("invulnerability", Invulnerability);
         Console.WriteLine("LIFECYCLE_LOCAL_BASELINE " + string.Join(" ", groups)
             + " checks=" + checks + " passed=" + (checks-failures) + " failures=" + failures);

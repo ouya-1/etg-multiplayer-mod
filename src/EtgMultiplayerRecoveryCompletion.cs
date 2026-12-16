@@ -317,7 +317,7 @@ namespace EtgMultiplayer
             localVitals.armor = completion.after.armor; localVitals.damageTaken = completion.after.damageTaken;
             localVitals.armorLost = completion.after.armorLost; localVitals.deaths = completion.after.deaths;
             completion.player.DeathsThisRun = completion.after.deaths;
-            localDowned = completion.nextDowned;
+            SetLocalDowned(completion.nextDowned);
             if (completion.journalReceipt != null) localCloneWaiting = (completion.after.flags & 4) != 0;
             if (completion.journalReceipt != null) localGunSoulWaiting = (completion.after.flags & 32) != 0;
             if (completion.nextDowned)
@@ -330,7 +330,7 @@ namespace EtgMultiplayer
                 coopProtectedPlayer = completion.player; coopProtectedPlayerId = completion.playerId;
                 coopSavedPreventDamage = completion.nextCoopDamage;
                 coopSavedCollisions = completion.nextCoopCollisions; coopSavedColor = completion.nextCoopColor;
-                localLifePhase = completion.lifeBefore.phase;
+                SetLocalLifePhase(completion.lifeBefore.phase);
             }
             else
             {
@@ -338,9 +338,10 @@ namespace EtgMultiplayer
                 coopProtectedPlayer = null; coopProtectedPlayerId = 0;
                 if (completion.restoredAlive || completion.lifeBefore.reason == LifeReasonFloorLoad)
                 {
-                    localLifePhase = completion.lifeBefore.phase == LifePhaseAlive
-                        ? LifePhaseAlive : LifePhaseRecovering;
-                    localRecoveryStart = localLifePhase == LifePhaseAlive ? 0f : completion.completedAt;
+                    if (completion.lifeBefore.phase == LifePhaseAlive)
+                        SetLocalAliveAndClearRecoveryStart();
+                    else
+                        BeginLocalRecoveryAt(completion.completedAt);
                 }
             }
             recoveryProtectedPlayer = null;
