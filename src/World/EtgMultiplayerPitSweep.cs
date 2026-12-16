@@ -469,11 +469,11 @@ namespace EtgMultiplayer
 
                 // 2) Route grounded floor coins through authoritative currency ledgers.
                 scratchSweepCoins.Clear();
-                foreach (KeyValuePair<uint, WorldCoin> pair in worldCoins)
+                foreach (KeyValuePair<uint, WorldCoin> pair in currencyState.worldCoins)
                 {
                     WorldCoin coin = pair.Value;
                     if (coin == null || coin.phase != CoinPhaseGrounded || coin.floor != floorGen) continue;
-                    if (coinTerminals.IsTerminal(coin.coinId)) continue;
+                    if (currencyState.coinTerminals.IsTerminal(coin.coinId)) continue;
                     if (coin.isMeta) { skipped++; continue; }
                     scratchSweepCoins.Add(coin);
                 }
@@ -482,7 +482,7 @@ namespace EtgMultiplayer
                     WorldCoin coin = scratchSweepCoins[i];
                     try
                     {
-                        if (coin.phase != CoinPhaseGrounded || coinTerminals.IsTerminal(coin.coinId)) continue;
+                        if (coin.phase != CoinPhaseGrounded || currencyState.coinTerminals.IsTerminal(coin.coinId)) continue;
                         if (coin.personalOwnerSlot >= 0)
                             GrantPersonalCoinReturn(coin, (byte)coin.personalOwnerSlot, 0u, default(PeerHandle));
                         else

@@ -24,19 +24,19 @@ namespace EtgMultiplayer
             byte collectorSlot = packet[48];
             if (!branch.Equals(IncomeBranch()))
             {
-                incomeStaleBranchRejects++;
+                currencyState.incomeStaleBranchRejects++;
                 return;
             }
             if (coinId == 0u)
             {
                 // A pure watermark snapshot: no coin rides with it, so it may only
                 // advance the watermark through the same applicator.
-                if (!incomeBaselineInstalled || commitSeq == 0UL) return;
+                if (!currencyState.incomeBaselineInstalled || commitSeq == 0UL) return;
                 IncomeCommit snapshot = SyntheticCommit(branch, commitSeq, cumulative, 0u, contentHash);
                 ApplyIncomeCommit(snapshot, false);
                 return;
             }
-            if (!incomeBaselineInstalled)
+            if (!currencyState.incomeBaselineInstalled)
             {
                 RequestIncomeBaseline("snapshot-before-baseline");
                 return;

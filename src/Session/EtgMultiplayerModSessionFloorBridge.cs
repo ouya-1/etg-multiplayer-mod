@@ -307,7 +307,7 @@ namespace EtgMultiplayer
             if (recoveryReadiness.Stage == RecoveryStage.LoadingFloor)
             {
                 RecoveryBaseline baseline = recoveryReadiness.Current;
-                baseline.InventoryRevision = (uint)incomeLedger.CommitSeq;
+                baseline.InventoryRevision = (uint)currencyState.incomeLedger.CommitSeq;
                 baseline.ContentHash = (uint)hostSeed;
                 recoveryReadiness.BeginStaging(baseline);
                 if (recoveryReadiness.BeginInstalling())

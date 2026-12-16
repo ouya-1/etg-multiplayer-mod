@@ -286,8 +286,8 @@ namespace EtgMultiplayer
             };
             RequireRecovery(checkpoint.sharedKeys != null, "Shared key ledger is not ready for capture.");
             checkpoint.incomeBranch = CurrentBranchId();
-            checkpoint.incomeCommit = incomeLedger.CommitSeq;
-            checkpoint.incomeCumulative = incomeLedger.TotalCommitted;
+            checkpoint.incomeCommit = currencyState.incomeLedger.CommitSeq;
+            checkpoint.incomeCumulative = currencyState.incomeLedger.TotalCommitted;
             checkpoint.lobbyRules = lobbyRules;
             foreach (KeyValuePair<int, CheckpointPlayer> pair in barrier.players)
             {

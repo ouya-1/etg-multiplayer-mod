@@ -17,8 +17,8 @@ namespace EtgMultiplayer
         {
             if (!IsClient || mySlot <= 0) return;
             float now = Time.unscaledTime;
-            if (now < coinBaselineRequestAt) return;
-            coinBaselineRequestAt = now + CoinBaselineRequestSeconds;
+            if (now < currencyState.coinBaselineRequestAt) return;
+            currencyState.coinBaselineRequestAt = now + CoinBaselineRequestSeconds;
             SendIncomeAck(LocalWallet().InMemoryAppliedCommit, AckNeedBaseline);
             LogBoth("Income baseline requested (" + reason + ").");
         }
@@ -34,7 +34,7 @@ namespace EtgMultiplayer
             Guid branch = EnvelopeCodec.ReadGuid(packet, 6);
             if (branch == Guid.Empty)
             {
-                incomeStaleBranchRejects++;
+                currencyState.incomeStaleBranchRejects++;
                 return;
             }
             if (generation < coinNamespace && LocalWallet().BranchId.Equals(branch)) return;
@@ -46,7 +46,7 @@ namespace EtgMultiplayer
             offset += 2;
             if (terminalCount < 0 || offset + terminalCount * CoinBaselineTerminalSize + 2 > packet.Length)
             {
-                incomeProtocolErrors++;
+                currencyState.incomeProtocolErrors++;
                 return;
             }
             int coinOffset = offset + terminalCount * CoinBaselineTerminalSize;
@@ -54,12 +54,12 @@ namespace EtgMultiplayer
             coinOffset += 2;
             if (coinCount < 0 || coinOffset + coinCount * CoinBaselineCoinSize > packet.Length)
             {
-                incomeProtocolErrors++;
+                currencyState.incomeProtocolErrors++;
                 return;
             }
             if (!ValidateLiveCoinBaselineRows(packet, coinOffset, coinCount))
             {
-                incomeProtocolErrors++;
+                currencyState.incomeProtocolErrors++;
                 RequestIncomeBaseline("conflicting-coin-baseline");
                 return;
             }
@@ -103,7 +103,7 @@ namespace EtgMultiplayer
         {
             WalletApplication wallet = LocalWallet();
             bool crossBranch = !wallet.BranchId.Equals(branch)
-                || (incomeBranchAuthority != Guid.Empty && !incomeBranchAuthority.Equals(branch));
+                || (currencyState.incomeBranchAuthority != Guid.Empty && !currencyState.incomeBranchAuthority.Equals(branch));
             if (wallet.BranchId == branch)
             {
                 // A delayed baseline is not a rollback authorization. Keep both
@@ -116,7 +116,7 @@ namespace EtgMultiplayer
                 if ((commitSeq == wallet.InMemoryAppliedCommit && cumulative != wallet.InMemoryAppliedEarned)
                     || cumulative < wallet.InMemoryAppliedEarned)
                 {
-                    incomeRecoverRequired++;
+                    currencyState.incomeRecoverRequired++;
                     SendIncomeAck(wallet.InMemoryAppliedCommit, AckRecoverRequired);
                     return;
                 }
@@ -129,7 +129,7 @@ namespace EtgMultiplayer
                 templates[i] = CoinPickupFromWire(BitConverter.ToUInt16(packet, at + 4));
                 if (templates[i] == null)
                 {
-                    incomeProtocolErrors++;
+                    currencyState.incomeProtocolErrors++;
                     RequestIncomeBaseline("unknown-coin-pickup");
                     return;
                 }
@@ -138,8 +138,8 @@ namespace EtgMultiplayer
             if (!TryPrepareBaselineCoinState(packet, terminalOffset, terminalCount, coinOffset, coinCount,
                 cutRevision, out prepared, crossBranch))
             {
-                incomeBaselineInstalled = false;
-                liveCoinsInstalled = false;
+                currencyState.incomeBaselineInstalled = false;
+                currencyState.liveCoinsInstalled = false;
                 if (recoveryReadiness.GameplayAllowed) recoveryReadiness.CancelInstall("coin-baseline-ledger");
                 SendIncomeAck(wallet.InMemoryAppliedCommit, AckNeedBaseline);
                 return;
@@ -147,7 +147,7 @@ namespace EtgMultiplayer
             // From here on this process speaks the host's income namespace, and
             // so does its wallet: a wallet that kept a locally derived branch
             // would refuse every commit the host mints under its own branch.
-            incomeBranchAuthority = branch;
+            currencyState.incomeBranchAuthority = branch;
             // Invalidate the previous namespace before publishing the new income
             // and coin installs. A later Tick must not cancel this very baseline.
             BeginRecoveryBarrier("income-baseline", (ushort)(IsClient ? myFloor : hostFloorCounter));
@@ -156,13 +156,13 @@ namespace EtgMultiplayer
             // before resetting the wallet, adopting its watermark or sending ACK.
             if (!ready)
             {
-                incomePendingNotReady++;
+                currencyState.incomePendingNotReady++;
                 return;
             }
             bool branchChanged = !wallet.BranchId.Equals(branch);
             if (branchChanged)
             {
-                if (incomeWalletRestored)
+                if (currencyState.incomeWalletRestored)
                 {
                     // This wallet was restored from another branch's snapshot (a
                     // host continuation, or a reconnect across a rollback): the
@@ -170,9 +170,9 @@ namespace EtgMultiplayer
                     // the baseline is adopted and never credited again.
                     wallet.Reset(participantId, branch);
                     wallet.AdoptPendingBaseline(commitSeq, cumulative, baselineIdFrom(branch, commitSeq, cumulative));
-                    incomeBaselineId = wallet.PendingBaselineId;
-                    incomeBaselineInstalled = true;
-                    incomeBaselineRelabels++;
+                    currencyState.incomeBaselineId = wallet.PendingBaselineId;
+                    currencyState.incomeBaselineInstalled = true;
+                    currencyState.incomeBaselineRelabels++;
                     InstallBaselineCoinState(packet, terminalOffset, terminalCount, coinOffset, coinCount,
                         cutRevision, prepared, templates, crossBranch);
                     LogBoth("Income baseline adopted across branches: branch=" + WireSessionKey.ShortId(branch)
@@ -197,7 +197,7 @@ namespace EtgMultiplayer
                 IncomeApplyResult result = IncomeApplicator.Apply(wallet, baseline, ready);
                 if (result.Outcome == IncomeOutcome.PendingNotReady)
                 {
-                    incomePendingNotReady++;
+                    currencyState.incomePendingNotReady++;
                     return;
                 }
                 if (result.Outcome == IncomeOutcome.ProtocolError
@@ -205,7 +205,7 @@ namespace EtgMultiplayer
                 {
                     // The file and the host disagree: adopt the host's baseline
                     // explicitly (it is the authority) but keep the count.
-                    incomeRecoverRequired++;
+                    currencyState.incomeRecoverRequired++;
                 }
                 else if (result.Delta != 0L && ready)
                 {
@@ -213,13 +213,13 @@ namespace EtgMultiplayer
                         ? GameManager.Instance.PrimaryPlayer : null;
                     if (player != null && player.carriedConsumables != null)
                         player.carriedConsumables.Currency += (int)Math.Min(result.Delta, int.MaxValue);
-                    incomeAppliedDelta += result.Delta;
+                    currencyState.incomeAppliedDelta += result.Delta;
                 }
             }
-            incomeBaselineId = baselineIdFrom(branch, commitSeq, cumulative);
-            wallet.AdoptPendingBaseline(commitSeq, cumulative, incomeBaselineId);
-            incomeBaselineInstalled = true;
-            incomeBaselineInstalls++;
+            currencyState.incomeBaselineId = baselineIdFrom(branch, commitSeq, cumulative);
+            wallet.AdoptPendingBaseline(commitSeq, cumulative, currencyState.incomeBaselineId);
+            currencyState.incomeBaselineInstalled = true;
+            currencyState.incomeBaselineInstalls++;
             InstallBaselineCoinState(packet, terminalOffset, terminalCount, coinOffset, coinCount, cutRevision, prepared, templates, crossBranch);
             LogBoth("Income baseline installed: branch=" + WireSessionKey.ShortId(branch)
                 + " commit=" + commitSeq + " cumulative=" + cumulative
@@ -250,7 +250,7 @@ namespace EtgMultiplayer
                     liveIds.Add(BitConverter.ToUInt32(packet, at));
             }
             CoinTerminalLedger source = (replaceCoinNamespace || installingCoinNamespace > coinNamespace)
-                ? new CoinTerminalLedger() : coinTerminals;
+                ? new CoinTerminalLedger() : currencyState.coinTerminals;
             return source.TryPrepareBaseline(terminals, liveIds, cutRevision,
                 coinSnapshotApplying ? (uint?)coinSnapshotRevisionBoundary : null, out prepared);
         }
@@ -262,32 +262,32 @@ namespace EtgMultiplayer
             int coinOffset, int coinCount, uint cutRevision, CoinTerminalLedger prepared, CurrencyPickup[] templates,
             bool replaceCoinNamespace = false)
         {
-            incomeBaselineInstalled = false;
-            liveCoinsInstalled = false;
+            currencyState.incomeBaselineInstalled = false;
+            currencyState.liveCoinsInstalled = false;
             try
             {
-                coinTerminals.InstallPreparedBaseline(prepared);
+                currencyState.coinTerminals.InstallPreparedBaseline(prepared);
                 replacingCoinNamespace = replaceCoinNamespace || installingCoinNamespace > coinNamespace;
                 if (replacingCoinNamespace)
                 {
                     coinNamespace = installingCoinNamespace > 0 ? installingCoinNamespace : 1;
-                    clientClaims.Clear();
-                    foreach (AnnouncedCoin announced in announcedCoins.Values)
+                    currencyState.clientClaims.Clear();
+                    foreach (AnnouncedCoin announced in currencyState.announcedCoins.Values)
                     {
                         announced.adoptedCoinId = 0;
                         announced.adoptedRevision = 0;
                     }
-                    foreach (CoinFlight flight in coinFlights) RetireCoinView(flight.coin);
-                    coinFlights.Clear();
+                    foreach (CoinFlight flight in currencyState.coinFlights) RetireCoinView(flight.coin);
+                    currencyState.coinFlights.Clear();
                 }
                 if (!ApplyLiveCoinBaseline(packet, coinOffset, coinCount, templates)) return;
-                liveCoinsInstalled = true;
-                incomeBaselineInstalled = true;
-                incomeInstalledNamespace = recoveryReadiness.Current;
-                int compacted = coinTerminals.CompactBehindCut(cutRevision);
+                currencyState.liveCoinsInstalled = true;
+                currencyState.incomeBaselineInstalled = true;
+                currencyState.incomeInstalledNamespace = recoveryReadiness.Current;
+                int compacted = currencyState.coinTerminals.CompactBehindCut(cutRevision);
                 if (compacted > 0)
                     LogBoth("Coin terminal ledger compacted behind cut " + cutRevision
-                        + " (dropped=" + compacted + ", " + coinTerminals.Describe() + ")");
+                        + " (dropped=" + compacted + ", " + currencyState.coinTerminals.Describe() + ")");
                 TryCompleteAllAdoptedCoins();
             }
             finally
@@ -295,7 +295,7 @@ namespace EtgMultiplayer
                 replacingCoinNamespace = false;
                 // A previously ready barrier is latched; incomplete replacement
                 // must revoke it as well as clearing the per-domain flags.
-                if (!liveCoinsInstalled && recoveryReadiness.GameplayAllowed)
+                if (!currencyState.liveCoinsInstalled && recoveryReadiness.GameplayAllowed)
                     recoveryReadiness.CancelInstall("live-coin-baseline-incomplete");
             }
         }
@@ -326,8 +326,8 @@ namespace EtgMultiplayer
                 ushort floor = BitConverter.ToUInt16(packet, at + 32);
                 if (floor != (ushort)(IsClient ? myFloor : hostFloorCounter)) continue;
                 WorldCoin existing;
-                worldCoins.TryGetValue(coinId, out existing);
-                if (coinTerminals.IsTerminal(coinId))
+                currencyState.worldCoins.TryGetValue(coinId, out existing);
+                if (currencyState.coinTerminals.IsTerminal(coinId))
                 {
                     if (existing != null && existing.phase == CoinPhaseGrounded) DestroyCoinReplica(coinId);
                     continue;
@@ -339,14 +339,14 @@ namespace EtgMultiplayer
                 // may already have arrived while this snapshot was in flight.
                 bool keepPose = !replacingCoinNamespace && existing != null && existing.revision > revision;
                 if (keepPose) revision = existing.revision;
-                bool suppressMeta = MetaCoinRules.ShouldSuppressClientMetaReplica(localCollectedMetaCoins.Contains(coinId));
+                bool suppressMeta = MetaCoinRules.ShouldSuppressClientMetaReplica(currencyState.localCollectedMetaCoins.Contains(coinId));
                 // Native meta pickup removes the display, not its grounded row.
                 // Keep its newer pose clock, but still validate and admit the row.
                 if (suppressMeta && !replacingCoinNamespace && revision != 0u)
-                    revision = Math.Max(revision, coinTerminals.RevisionOf(coinId));
-                if (!coinTerminals.InstallGroundedPose(coinId, revision))
+                    revision = Math.Max(revision, currencyState.coinTerminals.RevisionOf(coinId));
+                if (!currencyState.coinTerminals.InstallGroundedPose(coinId, revision))
                 {
-                    coinTerminalCapacityHolds++;
+                    currencyState.coinTerminalCapacityHolds++;
                     complete = false;
                     RequestIncomeBaseline("live-coin-ledger");
                     continue;
@@ -405,13 +405,13 @@ namespace EtgMultiplayer
                 }
                 coin.floor = floor;
                 coin.phase = CoinPhaseGrounded;
-                worldCoins[coinId] = coin;
+                currencyState.worldCoins[coinId] = coin;
                 CreateCoinReplica(coin, templates[i]);
                 if (coin.pickup == null) { complete = false; continue; }
-                liveBaselineCoins++;
+                currencyState.liveBaselineCoins++;
             }
             List<uint> stale = null;
-            foreach (KeyValuePair<uint, WorldCoin> pair in worldCoins)
+            foreach (KeyValuePair<uint, WorldCoin> pair in currencyState.worldCoins)
             {
                 if (pair.Value.phase != CoinPhaseGrounded) continue;
                 if (keep.Contains(pair.Key)) continue;
@@ -422,7 +422,7 @@ namespace EtgMultiplayer
             }
             if (stale != null)
                 for (int i = 0; i < stale.Count; i++) DestroyCoinReplica(stale[i]);
-            liveBaselineInstalls++;
+            currencyState.liveBaselineInstalls++;
             return complete;
         }
 
@@ -431,14 +431,14 @@ namespace EtgMultiplayer
         // receiver that gets only one of them is not recovered.
         private byte[] BuildCoinBaseline(CoinTerminalLedger replacement = null, ulong generation = 0)
         {
-            CoinTerminalLedger ledger = replacement ?? coinTerminals;
+            CoinTerminalLedger ledger = replacement ?? currencyState.coinTerminals;
             // Keep the ledger's ordered snapshot; count and write without staging filtered lists.
             var records = ledger.SnapshotRecords();
             int terminalCount = 0;
             foreach (var record in records)
                 if (record.Value.State != CoinTerminalState.Grounded) terminalCount++;
             int coinCount = 0;
-            foreach (var pair in worldCoins)
+            foreach (var pair in currencyState.worldCoins)
                 if (pair.Value.phase == CoinPhaseGrounded) coinCount++;
 
             // Include the StampCoinPacket namespace suffix in the sole output buffer.
@@ -449,8 +449,8 @@ namespace EtgMultiplayer
             packet[4] = MsgCoinBaseline;
             packet[5] = ProtocolRevision;
             Array.Copy(IncomeBranch().ToByteArray(), 0, packet, 6, 16);
-            new StatsBytes { U64 = incomeLedger.CommitSeq }.Put64(packet, 22);
-            new StatsBytes { U64 = unchecked((ulong)incomeLedger.TotalCommitted) }.Put64(packet, 30);
+            new StatsBytes { U64 = currencyState.incomeLedger.CommitSeq }.Put64(packet, 22);
+            new StatsBytes { U64 = unchecked((ulong)currencyState.incomeLedger.TotalCommitted) }.Put64(packet, 30);
             new StatsBytes { U32 = ledger.CutRevision }.Put32(packet, 38);
             int offset = 42;
             new StatsBytes { U16 = (ushort)terminalCount }.Put16(packet, offset);
@@ -465,7 +465,7 @@ namespace EtgMultiplayer
             }
             new StatsBytes { U16 = (ushort)coinCount }.Put16(packet, offset);
             offset += 2;
-            foreach (var pair in worldCoins)
+            foreach (var pair in currencyState.worldCoins)
             {
                 WorldCoin coin = pair.Value;
                 if (coin.phase != CoinPhaseGrounded) continue;
@@ -499,7 +499,7 @@ namespace EtgMultiplayer
         private void SendIncomeBaseline(Peer peer, string reason)
         {
             if (peer == null || peer.handle.IsValid == false || !hosting) return;
-            incomeBaselineRequestsServed++;
+            currencyState.incomeBaselineRequestsServed++;
             QueueCoinBaseline(peer);
         }
 
@@ -509,13 +509,13 @@ namespace EtgMultiplayer
         {
             WalletApplication wallet = LocalWallet();
             wallet.AdoptBaseline(commitSeq, cumulative, baselineIdFrom(wallet.BranchId, commitSeq, cumulative));
-            incomeBaselineId = wallet.PendingBaselineId;
-            incomeBranchAuthority = wallet.BranchId;
-            incomeWalletRestored = false;
-            incomeBaselineInstalled = true;
+            currencyState.incomeBaselineId = wallet.PendingBaselineId;
+            currencyState.incomeBranchAuthority = wallet.BranchId;
+            currencyState.incomeWalletRestored = false;
+            currencyState.incomeBaselineInstalled = true;
             // At a fresh start there are no live coins to install; the flag says
             // the (empty) live set is the one this baseline describes.
-            liveCoinsInstalled = true;
+            currencyState.liveCoinsInstalled = true;
         }
 
         // Host side: adopt a checkpoint continuation.  The restored state is a
@@ -524,22 +524,22 @@ namespace EtgMultiplayer
         private void AdoptIncomeContinuation(Guid branch, ulong commitSeq, long cumulative)
         {
             WaitForIncomeRecoveryWrite();
-            incomePersistPending = false;
-            incomePersistInFlight = false;
-            incomePersistAttempts = 0;
-            incomePersistAt = 0f;
-            persistCommitSeq = 0;
-            persistCumulative = 0;
-            incomeLedger.Reset(branch);
-            incomeLedger.CommitSeq = commitSeq;
-            incomeLedger.TotalCommitted = cumulative;
-            incomeWallets.Clear();
-            coinClaims.Clear();
-            pendingIncomeCommits.Clear();
-            announceWindows.Clear();
+            currencyState.incomePersistPending = false;
+            currencyState.incomePersistInFlight = false;
+            currencyState.incomePersistAttempts = 0;
+            currencyState.incomePersistAt = 0f;
+            currencyState.persistCommitSeq = 0;
+            currencyState.persistCumulative = 0;
+            currencyState.incomeLedger.Reset(branch);
+            currencyState.incomeLedger.CommitSeq = commitSeq;
+            currencyState.incomeLedger.TotalCommitted = cumulative;
+            currencyState.incomeWallets.Clear();
+            currencyState.coinClaims.Clear();
+            currencyState.pendingIncomeCommits.Clear();
+            currencyState.announceWindows.Clear();
             LocalWallet();
             InstallLocalIncomeBaseline(commitSeq, cumulative);
-            incomeBaselineInstalls++;
+            currencyState.incomeBaselineInstalls++;
         }
 
         // ---- recovery domains (plan 6.5) ----
@@ -577,9 +577,9 @@ namespace EtgMultiplayer
         {
             if (!RecoveryNamespaceMatches(baseline) || (domain != "income" && domain != "live-coins")) return false;
             if (hosting) return true;   // the host owns the authority it would install
-            if (!incomeBaselineInstalled || !baseline.SameNamespace(incomeInstalledNamespace)
+            if (!currencyState.incomeBaselineInstalled || !baseline.SameNamespace(currencyState.incomeInstalledNamespace)
                 || !LocalWallet().BranchId.Equals(baseline.BranchId)) return false;
-            if (domain == "live-coins") return liveCoinsInstalled;
+            if (domain == "live-coins") return currencyState.liveCoinsInstalled;
             return true;
         }
 
@@ -589,10 +589,10 @@ namespace EtgMultiplayer
             // baseline must be installed again from the host, and nothing may be
             // credited in the meantime.
             if (hosting) return;
-            incomeBaselineInstalled = false;
-            liveCoinsInstalled = false;
-            incomeInstalledNamespace = new RecoveryBaseline();
-            incomeBaselineCancels++;
+            currencyState.incomeBaselineInstalled = false;
+            currencyState.liveCoinsInstalled = false;
+            currencyState.incomeInstalledNamespace = new RecoveryBaseline();
+            currencyState.incomeBaselineCancels++;
             LogBoth("Income domain '" + domain + "' install cancelled (" + reason + ").");
         }
     }

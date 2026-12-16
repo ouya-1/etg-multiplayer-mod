@@ -80,7 +80,7 @@ namespace EtgMultiplayer
         private Guid NpcAuthorityBranch()
         {
             // No locally derived fallback may be used as a native-debit authorization.
-            return IsClient ? incomeBranchAuthority : CurrentBranchId();
+            return IsClient ? currencyState.incomeBranchAuthority : CurrentBranchId();
         }
 
         private bool NpcTradeStorageReady()

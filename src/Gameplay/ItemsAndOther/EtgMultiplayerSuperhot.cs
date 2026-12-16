@@ -36,7 +36,7 @@ namespace EtgMultiplayer
         private const byte MsgSuperhotState = 0xD9;
         private const byte SuperhotCadenceMarker = 1;
 
-        private struct SuperhotSample
+        internal struct SuperhotSample
         {
             public float movementRatio;
             public int watchCount;

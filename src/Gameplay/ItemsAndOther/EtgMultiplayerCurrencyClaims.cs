@@ -18,8 +18,8 @@ namespace EtgMultiplayer
         // visible pending-recovery state, not a silent local credit.
         private void BeginLocalCoinClaim(WorldCoin coin, PlayerController player)
         {
-            if (coinTerminals.IsTerminal(coin.coinId) || coin.phase != CoinPhaseGrounded) return;
-            foreach (CoinClaimTransaction pending in clientClaims.Values)
+            if (currencyState.coinTerminals.IsTerminal(coin.coinId) || coin.phase != CoinPhaseGrounded) return;
+            foreach (CoinClaimTransaction pending in currencyState.clientClaims.Values)
                 if (pending.CoinId == coin.coinId) return;
             if (Time.unscaledTime < coin.claimRetryAt)
             {
@@ -41,7 +41,7 @@ namespace EtgMultiplayer
                 if (!coin.claimStarved)
                 {
                     coin.claimStarved = true;
-                    coinClaimStarved++;
+                    currencyState.coinClaimStarved++;
                     LogBoth("Coin " + coin.coinId + " claim attempts reached the "
                         + CoinClaimAttemptBudget + "-attempt budget: fast re-claims stop,"
                         + " slow retry every " + CoinClaimSlowRetrySeconds + "s (attempts="
@@ -57,7 +57,7 @@ namespace EtgMultiplayer
             txn.OriginalReceivedAt = Time.unscaledTime;
             txn.Attempts = 1;
             txn.NextRetryAt = Time.unscaledTime + CoinClaimRetrySeconds;
-            clientClaims[txn.ClaimId] = txn;
+            currencyState.clientClaims[txn.ClaimId] = txn;
             // Hold the coin: the native pickup path must not run while the
             // claim is unresolved.
             if (coin.pickup != null)
@@ -72,9 +72,9 @@ namespace EtgMultiplayer
         private bool ShouldLogCoinClaim()
         {
             float now = Time.unscaledTime;
-            if (coinClaimLogBurst >= 8 && now < coinClaimLogNextAt) return false;
-            if (coinClaimLogBurst < 8) coinClaimLogBurst++;
-            coinClaimLogNextAt = now + 5f;
+            if (currencyState.coinClaimLogBurst >= 8 && now < currencyState.coinClaimLogNextAt) return false;
+            if (currencyState.coinClaimLogBurst < 8) currencyState.coinClaimLogBurst++;
+            currencyState.coinClaimLogNextAt = now + 5f;
             return true;
         }
 
@@ -85,25 +85,25 @@ namespace EtgMultiplayer
             // keeps its real terminal state; a missing record needs the baseline.
             if (txn.State == CoinClaimTransaction.Gone)
             {
-                bool retained = txn.TerminalState != 0 && coinTerminals.InstallTerminal(txn.CoinId,
+                bool retained = txn.TerminalState != 0 && currencyState.coinTerminals.InstallTerminal(txn.CoinId,
                     txn.TerminalState, txn.ResultRevision);
                 DestroyCoinReplica(txn.CoinId);
                 if (!retained)
                 {
-                    incomeBaselineInstalled = false;
-                    liveCoinsInstalled = false;
+                    currencyState.incomeBaselineInstalled = false;
+                    currencyState.liveCoinsInstalled = false;
                     if (recoveryReadiness.GameplayAllowed) recoveryReadiness.CancelInstall("coin-gone-incomplete");
                     RequestIncomeBaseline("coin-gone-ledger");
                 }
-                coinClaimGoneRejects++;
+                currencyState.coinClaimGoneRejects++;
                 LogBoth("Coin claim " + txn.ClaimId + " answered gone: coin=" + txn.CoinId
                     + " terminal=" + txn.TerminalState + " revision=" + txn.ResultRevision
                     + " attempts=" + txn.Attempts + " (no further claims)");
                 return;
             }
-            if (!worldCoins.TryGetValue(txn.CoinId, out coin) || coin.pickup == null
-                || coinTerminals.IsTerminal(txn.CoinId) || coin.phase != CoinPhaseGrounded) return;
-            foreach (CoinClaimTransaction pending in clientClaims.Values)
+            if (!currencyState.worldCoins.TryGetValue(txn.CoinId, out coin) || coin.pickup == null
+                || currencyState.coinTerminals.IsTerminal(txn.CoinId) || coin.phase != CoinPhaseGrounded) return;
+            foreach (CoinClaimTransaction pending in currencyState.clientClaims.Values)
                 if (pending.CoinId == txn.CoinId) return;
             float retryAt = Time.unscaledTime + CoinRejectedTouchRetrySeconds;
             // Rejected does not promise a correction. Pause only for the touch
@@ -132,20 +132,20 @@ namespace EtgMultiplayer
                 || CoinClaimIdNamespace.CounterOf(claimId) == 0u || !IsFinite(at.x) || !IsFinite(at.y)) return;
 
             if (currentEnvelopeBinding != connection.originBinding) return;
-            coinClaims.BindIncarnation((byte)connection.assignedSlot, connection.incarnationId);
+            currencyState.coinClaims.BindIncarnation((byte)connection.assignedSlot, connection.incarnationId);
 
             // A repeat of a claim id we already answered is answered from the
             // record: the coin is not granted twice and the claimant's latch
             // does get cleared (the frozen path returned nothing).
             CoinClaimResult previous;
-            if (coinClaims.TryGet(claimId, out previous))
+            if (currencyState.coinClaims.TryGet(claimId, out previous))
             {
                 SendWorldPacket(BuildCoinResult(previous), connection.handle);
                 // Accepted meta claims have no income commit: only a removal can
                 // settle their retry. The receipt predates FinishCoin's revision.
                 if (previous.Outcome == CoinClaimOutcome.Accepted && previous.CommitSeq == 0UL
-                    && coinTerminals.IsTerminal(previous.CoinId)) HostAnnounceCoinRemoval(previous.CoinId);
-                coinClaimDuplicatesAnswered++;
+                    && currencyState.coinTerminals.IsTerminal(previous.CoinId)) HostAnnounceCoinRemoval(previous.CoinId);
+                currencyState.coinClaimDuplicatesAnswered++;
                 // Worth a line: a claimant whose id collides with another
                 // participant's gets an answer for a different coin, and its
                 // transaction then retries forever (weak80 T05-02 path).
@@ -154,14 +154,14 @@ namespace EtgMultiplayer
                     + " requested coin=" + coinId + " slot=" + connection.assignedSlot);
                 return;
             }
-            coinClaimsReceived++;
+            currencyState.coinClaimsReceived++;
 
             WorldCoin coin;
             int slot = connection.assignedSlot;
-            bool found = worldCoins.TryGetValue(coinId, out coin);
+            bool found = currencyState.worldCoins.TryGetValue(coinId, out coin);
             byte terminalState;
             uint terminalRevision;
-            bool terminal = coinTerminals.TryGet(coinId, out terminalState, out terminalRevision)
+            bool terminal = currencyState.coinTerminals.TryGet(coinId, out terminalState, out terminalRevision)
                 && terminalState != CoinTerminalState.Grounded;
             // #239 R2: "this coin is not here (any more)" has to be answered
             // differently from "you are too far away".  `Rejected` re-arms the claim,
@@ -170,7 +170,7 @@ namespace EtgMultiplayer
             // Coin ids are allocated monotonically and never reused, so an id below
             // `nextCoinId` was minted here and cannot come back: final.  An id this
             // host never minted is only an unknown/stale claim and stays retryable.
-            bool gone = terminal || (!found && coinId != 0u && coinId < nextCoinId);
+            bool gone = terminal || (!found && coinId != 0u && coinId < currencyState.nextCoinId);
             bool valid = found && !terminal && slot > 0 && slot <= 3;
             // #239 R1: `coin.position` is the entry pose, written once when the coin
             // entered the world (`RegisterHostWorldCoin`).  `LootEngine` throws the
@@ -208,7 +208,7 @@ namespace EtgMultiplayer
                     && (at - livePos).sqrMagnitude <= CoinClaimMaxDistanceSq)
                 {
                     claimerPos = at;
-                    coinClaimStalePoseAccepts++;
+                    currencyState.coinClaimStalePoseAccepts++;
                 }
             }
             // #20261129-5 / Batch3 #2: Tighten magnet exemption: never exempt personal coins or meta,
@@ -235,7 +235,7 @@ namespace EtgMultiplayer
                 || (!coin.isMeta && !withinRange)
                 || IsCoopDown(slot))
             {
-                coinCollectRejects++;
+                currencyState.coinCollectRejects++;
                 if (coin != null) coin.claimRejects++;
                 // #2361: a remote replica can have moved rooms since the last
                 // spawn refresh. Repair its position, never relax the range gate.
@@ -254,7 +254,7 @@ namespace EtgMultiplayer
                 if (repairPose)
                 {
                     ReleaseHostCoinAttract(coin, Time.unscaledTime);
-                    if (coinTerminals.IssueGroundedPose(coin.coinId, ref coin.revision))
+                    if (currencyState.coinTerminals.IssueGroundedPose(coin.coinId, ref coin.revision))
                         SendWorldPacket(BuildCoinSpawn(coin), connection.handle);
                 }
                 // #239 R1/R2 diagnostics: `live` is the pose the check used, `reg` the
@@ -287,9 +287,9 @@ namespace EtgMultiplayer
             // #239 R1 evidence: a coin that used to be refused now lands, with the
             // distance that the live pose produced next to the registered pose it was
             // measured against before.
-            if (coin.claimRejects > 0 && coinClaimLateAccepts < 8)
+            if (coin.claimRejects > 0 && currencyState.coinClaimLateAccepts < 8)
             {
-                coinClaimLateAccepts++;
+                currencyState.coinClaimLateAccepts++;
                 LogBoth("Coin claim accepted after " + coin.claimRejects + " refusals: coin=" + coinId
                     + " claim=" + claimId + " distance=" + Vector2.Distance(claimerPos, livePos).ToString("F1")
                     + " live=" + livePos + " reg=" + registeredPos
@@ -304,7 +304,7 @@ namespace EtgMultiplayer
                     ResultRevision = coin.revision, Amount = 0, CommitSeq = 0UL,
                     CumulativeEarned = 0L, SourceEventId = coin.sourceEventId, Ordinal = coin.ordinal },
                     connection.handle);
-                metaCoinClaimsServed++;
+                currencyState.metaCoinClaimsServed++;
                 LogBoth("Meta coin " + coinId + " claim acknowledged for slot=" + slot
                     + " claim=" + claimId + " without global removal.");
                 return;
@@ -328,7 +328,7 @@ namespace EtgMultiplayer
             result.CommitSeq = BitConverter.ToUInt64(packet, 21);
             result.CumulativeEarned = BitConverter.ToInt64(packet, 29);
             CoinClaimTransaction txn;
-            if (!clientClaims.TryGetValue(result.ClaimId, out txn)) return;
+            if (!currencyState.clientClaims.TryGetValue(result.ClaimId, out txn)) return;
             if (!txn.ApplyResult(result))
             {
                 // The state machine decides what a refused answer means: a coin mismatch
@@ -339,14 +339,14 @@ namespace EtgMultiplayer
                 // pair repeating 472 times).  Slot-prefixed claim ids make it unreachable
                 // between well-behaved participants; this is the belt-and-braces end.
                 if (txn.State != CoinClaimTransaction.Mismatched) return;
-                clientClaims.Remove(result.ClaimId);
+                currencyState.clientClaims.Remove(result.ClaimId);
                 ReleaseRejectedCoinClaim(txn);
-                coinClaimMismatched++;
+                currencyState.coinClaimMismatched++;
                 if (ShouldLogCoinClaim()) LogBoth("Coin claim " + result.ClaimId + " answer mismatched (answer coin="
                     + result.CoinId + " txn coin=" + txn.CoinId + "): transaction terminated, not retried");
                 return;
             }
-            clientClaims.Remove(result.ClaimId);
+            currencyState.clientClaims.Remove(result.ClaimId);
             if (txn.State == CoinClaimTransaction.Rejected) ReleaseRejectedCoinClaim(txn);
             // #239 R2: a final "the coin is gone" answer ends this coin on this process
             // too - the transaction is already gone and the replica is retired instead
@@ -397,7 +397,7 @@ namespace EtgMultiplayer
         private void GrantTeamIncome(WorldCoin coin, byte collectorSlot, uint claimId, PeerHandle claimant)
         {
             TryRolloverHostCoins();
-            if (coin == null || coinTerminals.IsTerminal(coin.coinId))
+            if (coin == null || currencyState.coinTerminals.IsTerminal(coin.coinId))
             {
                 // P2-6 (H5): a claim whose coin is gone or already terminal used to return
                 // here without any answer, so the claimant's transaction retried forever and
@@ -407,13 +407,13 @@ namespace EtgMultiplayer
                 // starving.  The wallet is untouched - nothing is minted.
                 if (claimId != 0u)
                 {
-                    coinClaimTerminalRejects++;
+                    currencyState.coinClaimTerminalRejects++;
                     // #239 R2: the coin is already terminal, so this answer is final:
                     // the claimant retires its replica instead of re-claiming a coin no
                     // commit can ever pay.
                     byte terminalState = 0;
                     uint terminalRevision = 0u;
-                    if (coin != null) coinTerminals.TryGet(coin.coinId, out terminalState, out terminalRevision);
+                    if (coin != null) currencyState.coinTerminals.TryGet(coin.coinId, out terminalState, out terminalRevision);
                     RecordAndSendClaimAnswer(new CoinClaimResult {
                         ClaimId = claimId, CoinId = coin != null ? coin.coinId : 0u,
                         Outcome = terminalState == CoinTerminalState.Collected ? CoinClaimOutcome.GoneCollected
@@ -425,32 +425,32 @@ namespace EtgMultiplayer
                 }
                 return;
             }
-            if (!coinTerminals.CanMarkTerminal(coin.coinId))
+            if (!currencyState.coinTerminals.CanMarkTerminal(coin.coinId))
             {
-                coinTerminalCapacityHolds++;
+                currencyState.coinTerminalCapacityHolds++;
                 return;
             }
             CoinOrigin origin = new CoinOrigin(coin.sourceEventId, coin.ordinal);
-            uint contentHash = CommitContentHash(IncomeBranch(), incomeLedger.CommitSeq + 1UL,
-                incomeLedger.TotalCommitted + coin.amount, coin.coinId, coin.sourceEventId, coin.ordinal);
+            uint contentHash = CommitContentHash(IncomeBranch(), currencyState.incomeLedger.CommitSeq + 1UL,
+                currencyState.incomeLedger.TotalCommitted + coin.amount, coin.coinId, coin.sourceEventId, coin.ordinal);
             IncomeCommit commit;
-            if (!incomeLedger.TryCommit(coin.amount, coin.coinId, collectorSlot, origin, contentHash, out commit))
+            if (!currencyState.incomeLedger.TryCommit(coin.amount, coin.coinId, collectorSlot, origin, contentHash, out commit))
             {
                 // The source key is already paid (another origin announced the
                 // same event) or the dedup memory is full: never mint twice.
-                coinCollectRejects++;
+                currencyState.coinCollectRejects++;
                 if (ShouldLogCoinClaim()) LogBoth("Income commit refused: coin=" + coin.coinId + " origin=" + origin
-                    + " dup=" + incomeLedger.DuplicateSourceEvents
-                    + " conflicts=" + incomeLedger.SourceConflicts
-                    + " holds=" + incomeLedger.HistoryHolds);
+                    + " dup=" + currencyState.incomeLedger.DuplicateSourceEvents
+                    + " conflicts=" + currencyState.incomeLedger.SourceConflicts
+                    + " holds=" + currencyState.incomeLedger.HistoryHolds);
                 IncomeCommit paid;
-                bool known = incomeLedger.TryGetSourceCommit(origin, out paid);
+                bool known = currencyState.incomeLedger.TryGetSourceCommit(origin, out paid);
                 if (claimId != 0u)
                 {
                     RecordAndSendClaimAnswer(new CoinClaimResult {
                         ClaimId = claimId, CoinId = coin.coinId,
                         Outcome = known ? CoinClaimOutcome.Duplicate : CoinClaimOutcome.Rejected,
-                        ResultRevision = coinTerminals.RevisionOf(coin.coinId), Amount = coin.amount,
+                        ResultRevision = currencyState.coinTerminals.RevisionOf(coin.coinId), Amount = coin.amount,
                         CommitSeq = known ? paid.CommitSeq : 0UL,
                         CumulativeEarned = known ? paid.CumulativeEarned : 0L,
                         SourceEventId = coin.sourceEventId, Ordinal = coin.ordinal }, claimant);
@@ -486,14 +486,14 @@ namespace EtgMultiplayer
         private void GrantPersonalCoinReturn(WorldCoin coin, byte collectorSlot, uint claimId, PeerHandle claimant)
         {
             TryRolloverHostCoins();
-            if (coin == null || coinTerminals.IsTerminal(coin.coinId))
+            if (coin == null || currencyState.coinTerminals.IsTerminal(coin.coinId))
             {
                 if (claimId != 0u)
                 {
-                    coinClaimTerminalRejects++;
+                    currencyState.coinClaimTerminalRejects++;
                     byte terminalState = 0;
                     uint terminalRevision = 0u;
-                    if (coin != null) coinTerminals.TryGet(coin.coinId, out terminalState, out terminalRevision);
+                    if (coin != null) currencyState.coinTerminals.TryGet(coin.coinId, out terminalState, out terminalRevision);
                     RecordAndSendClaimAnswer(new CoinClaimResult {
                         ClaimId = claimId, CoinId = coin != null ? coin.coinId : 0u,
                         Outcome = terminalState == CoinTerminalState.Collected ? CoinClaimOutcome.GoneCollected
@@ -505,9 +505,9 @@ namespace EtgMultiplayer
                 }
                 return;
             }
-            if (!coinTerminals.CanMarkTerminal(coin.coinId))
+            if (!currencyState.coinTerminals.CanMarkTerminal(coin.coinId))
             {
-                coinTerminalCapacityHolds++;
+                currencyState.coinTerminalCapacityHolds++;
                 if (claimId != 0u)
                 {
                     RecordAndSendClaimAnswer(new CoinClaimResult {
@@ -538,7 +538,7 @@ namespace EtgMultiplayer
                     if (hostPlayer != null && hostPlayer.carriedConsumables != null)
                     {
                         hostPlayer.carriedConsumables.Currency += amount;
-                        personalCoinsReturned++;
+                        currencyState.personalCoinsReturned++;
                         // The owner credit, not the flight target, owns the personal cue.
                         try
                         {
@@ -550,8 +550,8 @@ namespace EtgMultiplayer
                     }
                     else
                     {
-                        hostDeferredPersonalCurrency += amount;
-                        personalCoinsReturned++;
+                        currencyState.hostDeferredPersonalCurrency += amount;
+                        currencyState.personalCoinsReturned++;
                     }
                 }
             }
@@ -577,8 +577,8 @@ namespace EtgMultiplayer
                     pending.packet = pkt;
                     pending.nextRetryAt = Time.unscaledTime + CoinClaimRetrySeconds;
                     pending.attempts = ownerPeer != null ? 1 : 0;
-                    pendingPersonalCoinCredits[coin.coinId] = pending;
-                    personalCoinsReturned++;
+                    currencyState.pendingPersonalCoinCredits[coin.coinId] = pending;
+                    currencyState.personalCoinsReturned++;
                 }
             }
             LogBoth("Personal coin " + coin.coinId + " returned: +" + amount
@@ -602,10 +602,10 @@ namespace EtgMultiplayer
                 PlayerController localPlayer = GameManager.HasInstance && GameManager.Instance != null
                     ? GameManager.Instance.PrimaryPlayer : null;
                 if (localPlayer == null || localPlayer.carriedConsumables == null) return;
-                if (personalCoinCreditDedup.TryClaimCredit(branch, localBranch, mySlot, ownerSlot, coinId, amount))
+                if (currencyState.personalCoinCreditDedup.TryClaimCredit(branch, localBranch, mySlot, ownerSlot, coinId, amount))
                 {
                     localPlayer.carriedConsumables.Currency += amount;
-                    personalCoinsCreditsApplied++;
+                    currencyState.personalCoinsCreditsApplied++;
                     try { TryPlayCoinAudio(PersonalCoinPickupEventName(coinId, revision, ownerSlot, amount), localPlayer.gameObject); }
                     catch (Exception) { /* Still acknowledge the credited coin. */ }
                     LogBoth("Personal coin credit applied: coin=" + coinId + " +" + amount
@@ -621,13 +621,13 @@ namespace EtgMultiplayer
             {
                 if (!hosting || connection == null || connection.assignedSlot != ownerSlot) return;
                 PendingPersonalCoinCredit pending;
-                if (pendingPersonalCoinCredits.TryGetValue(coinId, out pending)
+                if (currencyState.pendingPersonalCoinCredits.TryGetValue(coinId, out pending)
                     && pending.revision == revision
                     && pending.branch.Equals(branch)
                     && (pending.ownerParticipantId == Guid.Empty
                         || pending.ownerParticipantId.Equals(connection.participantId)))
                 {
-                    pendingPersonalCoinCredits.Remove(coinId);
+                    currencyState.pendingPersonalCoinCredits.Remove(coinId);
                 }
             }
         }
@@ -637,11 +637,11 @@ namespace EtgMultiplayer
         private void RecordCoinClaimAccepted(uint coinId, uint claimId, Vector2 claimerPos, Vector2 livePos, float poseAge, int refusals)
         {
             float distance = Vector2.Distance(claimerPos, livePos);
-            coinClaimAcceptCount++;
-            coinClaimAcceptDistanceLast = distance;
-            if (distance > coinClaimAcceptDistanceMax) coinClaimAcceptDistanceMax = distance;
-            coinClaimAcceptDistances[coinClaimAcceptRing] = distance;
-            coinClaimAcceptRing = (coinClaimAcceptRing + 1) % coinClaimAcceptDistances.Length;
+            currencyState.coinClaimAcceptCount++;
+            currencyState.coinClaimAcceptDistanceLast = distance;
+            if (distance > currencyState.coinClaimAcceptDistanceMax) currencyState.coinClaimAcceptDistanceMax = distance;
+            currencyState.coinClaimAcceptDistances[currencyState.coinClaimAcceptRing] = distance;
+            currencyState.coinClaimAcceptRing = (currencyState.coinClaimAcceptRing + 1) % currencyState.coinClaimAcceptDistances.Length;
             if (ShouldLogCoinClaim())
                 LogBoth("Coin claim accepted: coin=" + coinId + " claim=" + claimId
                     + " distance=" + distance.ToString("F1")
@@ -654,8 +654,8 @@ namespace EtgMultiplayer
         {
             CoinClaimResult stored;
             bool duplicate;
-            if (!coinClaims.RecordOrAnswer(result, out stored, out duplicate) && !duplicate)
-                coinClaimRejects++;
+            if (!currencyState.coinClaims.RecordOrAnswer(result, out stored, out duplicate) && !duplicate)
+                currencyState.coinClaimRejects++;
             if (claimant.IsValid) SendWorldPacket(BuildCoinResult(duplicate ? stored : result), claimant);
         }
 
@@ -666,12 +666,12 @@ namespace EtgMultiplayer
         // world with no flight to take it away.
         private void FinishCoin(WorldCoin coin, byte collectorSlot, ulong commitSeq)
         {
-            if (!coinTerminals.MarkTerminal(coin.coinId, CoinTerminalState.Collected, commitSeq)) return;
-            coin.revision = coinTerminals.RevisionOf(coin.coinId);
+            if (!currencyState.coinTerminals.MarkTerminal(coin.coinId, CoinTerminalState.Collected, commitSeq)) return;
+            coin.revision = currencyState.coinTerminals.RevisionOf(coin.coinId);
             coin.phase = CoinPhaseCollected;
             coin.collectorSlot = collectorSlot;
             StartCoinFlight(coin.coinId, collectorSlot);
-            worldCoins.Remove(coin.coinId);
+            currencyState.worldCoins.Remove(coin.coinId);
         }
 
         // Every process (host included) applies a commit through exactly this
@@ -681,8 +681,8 @@ namespace EtgMultiplayer
         {
             if (commit.BranchId != IncomeBranch())
             {
-                incomeStaleBranchRejects++;
-                if (incomeStaleBranchRejects <= 3 || incomeStaleBranchRejects % 50 == 0)
+                currencyState.incomeStaleBranchRejects++;
+                if (currencyState.incomeStaleBranchRejects <= 3 || currencyState.incomeStaleBranchRejects % 50 == 0)
                     LogBoth("Income commit " + commit.CommitSeq + " refused: branch "
                         + WireSessionKey.ShortId(commit.BranchId) + " != local "
                         + WireSessionKey.ShortId(IncomeBranch())
@@ -692,9 +692,9 @@ namespace EtgMultiplayer
             WalletApplication wallet = LocalWallet();
             bool ready = IncomeApplicationReady();
             bool importTerminal = !hostSide && commit.CoinId != 0u
-                && commit.TerminalRevision > coinTerminals.CutRevision;
+                && commit.TerminalRevision > currencyState.coinTerminals.CutRevision;
             if (!hostSide && commit.CoinId != 0u && (commit.TerminalRevision == 0u
-                || (importTerminal && !coinTerminals.CanInstallTerminal(commit.CoinId,
+                || (importTerminal && !currencyState.coinTerminals.CanInstallTerminal(commit.CoinId,
                     CoinTerminalState.Collected, commit.TerminalRevision))))
             {
                 HoldCoinGrant();
@@ -704,43 +704,43 @@ namespace EtgMultiplayer
             switch (result.Outcome)
             {
                 case IncomeOutcome.Rejected:
-                    incomeProtocolErrors++;
+                    currencyState.incomeProtocolErrors++;
                     return;
                 case IncomeOutcome.StaleBranch:
-                    incomeStaleBranchRejects++;
+                    currencyState.incomeStaleBranchRejects++;
                     return;
                 case IncomeOutcome.ProtocolError:
                     // Same commit number, different cumulative: this process and
                     // the host disagree about the commit, so it must not credit.
-                    incomeProtocolErrors++;
+                    currencyState.incomeProtocolErrors++;
                     RequestIncomeBaseline("protocol-error");
                     return;
                 case IncomeOutcome.RecoverRequired:
-                    incomeRecoverRequired++;
+                    currencyState.incomeRecoverRequired++;
                     RequestIncomeBaseline("cumulative-regression");
                     return;
                 case IncomeOutcome.PendingNotReady:
-                    incomePendingNotReady++;
+                    currencyState.incomePendingNotReady++;
                     return;
                 case IncomeOutcome.Covered:
-                    incomeCoveredDuplicates++;
+                    currencyState.incomeCoveredDuplicates++;
                     break;
                 case IncomeOutcome.Applied:
-                    incomeAppliedCommits++;
+                    currencyState.incomeAppliedCommits++;
                     if (result.Delta != 0L)
                     {
                         PlayerController player = GameManager.Instance != null
                             ? GameManager.Instance.PrimaryPlayer : null;
                         if (player != null && player.carriedConsumables != null)
                             player.carriedConsumables.Currency += (int)Math.Min(result.Delta, int.MaxValue);
-                        incomeAppliedDelta += result.Delta;
+                        currencyState.incomeAppliedDelta += result.Delta;
                     }
                     break;
             }
             if (importTerminal)
             {
-                bool alreadyTerminal = coinTerminals.IsTerminal(commit.CoinId);
-                if (!coinTerminals.InstallTerminal(commit.CoinId, CoinTerminalState.Collected, commit.TerminalRevision))
+                bool alreadyTerminal = currencyState.coinTerminals.IsTerminal(commit.CoinId);
+                if (!currencyState.coinTerminals.InstallTerminal(commit.CoinId, CoinTerminalState.Collected, commit.TerminalRevision))
                 { HoldCoinGrant(); return; }
                 if (!alreadyTerminal) StartCoinFlight(commit.CoinId, commit.CollectorSlot);
             }
@@ -752,9 +752,9 @@ namespace EtgMultiplayer
 
         private void HoldCoinGrant()
         {
-            coinTerminalCapacityHolds++;
-            incomeBaselineInstalled = false;
-            liveCoinsInstalled = false;
+            currencyState.coinTerminalCapacityHolds++;
+            currencyState.incomeBaselineInstalled = false;
+            currencyState.liveCoinsInstalled = false;
             if (recoveryReadiness.GameplayAllowed) recoveryReadiness.CancelInstall("coin-grant-incomplete");
             RequestIncomeBaseline("coin-grant-ledger");
         }
@@ -775,11 +775,11 @@ namespace EtgMultiplayer
             commit.TerminalRevision = BitConverter.ToUInt32(packet, 61);
             if (!commit.IsValid)
             {
-                incomeProtocolErrors++;
+                currencyState.incomeProtocolErrors++;
                 return;
             }
             ApplyIncomeCommit(commit, false);
-            if (!incomeBaselineInstalled) RequestIncomeBaseline("grant-before-baseline");
+            if (!currencyState.incomeBaselineInstalled) RequestIncomeBaseline("grant-before-baseline");
         }
 
         private byte WalletAckState()
@@ -813,7 +813,7 @@ namespace EtgMultiplayer
                 delivery.NextRetryAt = Time.unscaledTime + CoinClaimRetrySeconds;
                 pending.deliveries.Add(delivery);
             }
-            pendingIncomeCommits[commit.CommitSeq] = pending;
+            currencyState.pendingIncomeCommits[commit.CommitSeq] = pending;
         }
 
         private void HandleCoinGrantAck(byte[] packet, Peer connection)
@@ -835,7 +835,7 @@ namespace EtgMultiplayer
                 if (connection != null)
                 {
                     SendIncomeBaseline(connection, state == AckRecoverRequired ? "recover-required" : "need-baseline");
-                    if (state == AckRecoverRequired) incomeRecoverRequired++;
+                    if (state == AckRecoverRequired) currencyState.incomeRecoverRequired++;
                 }
                 return;
             }
@@ -844,38 +844,38 @@ namespace EtgMultiplayer
             // a commit this host never minted is refused (plan 6.4 rule 4).
             if (!branch.Equals(IncomeBranch()))
             {
-                incomeAcksRejected++;
+                currencyState.incomeAcksRejected++;
                 return;
             }
             if (walletRevision == 0u)
             {
                 // No wallet revision means no applied commit: this endpoint has
                 // nothing to acknowledge.
-                incomeAcksRejected++;
+                currencyState.incomeAcksRejected++;
                 return;
             }
-            if (durableEarned < 0L || commitSeq > incomeLedger.CommitSeq)
+            if (durableEarned < 0L || commitSeq > currencyState.incomeLedger.CommitSeq)
             {
                 // An acknowledgement for a commit this host never published, or
                 // with a negative watermark, is refused (plan 6.4 rule 4).
-                incomeAcksRejected++;
+                currencyState.incomeAcksRejected++;
                 return;
             }
             PendingIncomeCommit pending;
-            if (!pendingIncomeCommits.TryGetValue(commitSeq, out pending)) return;
+            if (!currencyState.pendingIncomeCommits.TryGetValue(commitSeq, out pending)) return;
             for (int i = 0; i < pending.deliveries.Count; i++)
             {
                 PendingIncomeDelivery delivery = pending.deliveries[i];
                 if (connection == null || delivery.Slot != connection.assignedSlot) continue;
                 if (!delivery.Incarnation.Equals(connection.incarnationId))
                 {
-                    incomeAcksRejected++;
+                    currencyState.incomeAcksRejected++;
                     return;
                 }
                 if (durableCommit >= delivery.CommitSeq)
                 {
                     delivery.State = DeliveryState.Durable;
-                    incomeAcksDurable++;
+                    currencyState.incomeAcksDurable++;
                 }
                 else
                 {
@@ -883,7 +883,7 @@ namespace EtgMultiplayer
                     // stays open and the host keeps retransmitting until the
                     // durable watermark covers it.
                     delivery.State = DeliveryState.InFlight;
-                    incomeAcksSent++;
+                    currencyState.incomeAcksSent++;
                 }
                 RetireFinishedDeliveries(commitSeq, pending);
                 return;
@@ -896,8 +896,8 @@ namespace EtgMultiplayer
                 if (pending.deliveries[i].State == DeliveryState.Pending
                     || pending.deliveries[i].State == DeliveryState.InFlight)
                     return;
-            pendingIncomeCommits.Remove(commitSeq);
-            incomeDeliveriesRetired++;
+            currencyState.pendingIncomeCommits.Remove(commitSeq);
+            currencyState.incomeDeliveriesRetired++;
         }
 
         private void SendIncomeAck(ulong commitSeq, byte state)
@@ -914,7 +914,7 @@ namespace EtgMultiplayer
             new StatsBytes { U64 = unchecked((ulong)wallet.DurableAppliedEarned) }.Put64(packet, 38);
             new StatsBytes { U32 = wallet.WalletRevision }.Put32(packet, 46);
             packet[50] = state;
-            incomeAcksSent++;
+            currencyState.incomeAcksSent++;
             SendRunPacket(StampCoinPacket(packet), manualPeer);
         }
 

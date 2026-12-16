@@ -129,7 +129,7 @@ namespace EtgMultiplayer
         private uint hostGenAuthorityEpoch;
         private BepInEx.Configuration.ConfigEntry<bool> cfgBoundedGenAuthority;
 
-        private sealed class GenAuthoritySendState
+        internal sealed class GenAuthoritySendState
         {
             public byte[] snapshot;
             public Guid incarnation;

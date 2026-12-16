@@ -18,7 +18,7 @@ namespace EtgMultiplayer
         private long playerViewportAccepted, remoteEnemyViewportScopes;
         private static readonly FieldInfo NativeBehaviorActor = AccessTools.Field(typeof(BasicAttackBehavior), "m_aiActor");
 
-        private struct PlayerViewport
+        internal struct PlayerViewport
         {
             public Rect bounds;
             public Guid process;

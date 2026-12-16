@@ -19,7 +19,7 @@ namespace EtgMultiplayer
         // 事故在日志里可归因：`Connection expired` 那一刻直接打印最后一条来自对端的消息（类型+通道）
         // 与最后一条发给它的消息，而不是只留一个倒计时读数。
         private const int LinkTraceSize = 8;
-        private struct LinkTraceEntry
+        internal struct LinkTraceEntry
         {
             public float at;        // Time.unscaledTime
             public byte type;       // 外层消息类型（包头 [4]）
@@ -27,7 +27,7 @@ namespace EtgMultiplayer
             public bool tx;         // true = 本端发往该连接
         }
 
-        private sealed class Peer
+        internal sealed class Peer
         {
             public uint playerDustSequence;
             public bool hasPlayerDustSequence;

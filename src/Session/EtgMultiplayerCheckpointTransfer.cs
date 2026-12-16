@@ -42,7 +42,7 @@ namespace EtgMultiplayer
             public int received, rawLength;
         }
 
-        private sealed class CheckpointSender
+        internal sealed class CheckpointSender
         {
             public byte[] bytes, digest;
             public int rawLength; // zero keeps the original header and payload

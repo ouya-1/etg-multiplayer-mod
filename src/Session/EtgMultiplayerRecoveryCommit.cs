@@ -191,8 +191,8 @@ namespace EtgMultiplayer
                 identityGeneration = identity.connectionGeneration, npcGeneration = npcHostJournalGeneration,
                 tradeGeneration = npcTradeGeneration, wallet = LocalWallet(),
                 nextDrop = nextDropId, hitSequence = nextHitSequence,
-                incomeInstalled = incomeBaselineInstalled, incomeRestored = incomeWalletRestored,
-                incomeId = incomeBaselineId, incomeBranch = incomeBranchAuthority,
+                incomeInstalled = currencyState.incomeBaselineInstalled, incomeRestored = currencyState.incomeWalletRestored,
+                incomeId = currencyState.incomeBaselineId, incomeBranch = currencyState.incomeBranchAuthority,
                 vitalsOwner = localVitals, vitalsBefore = CopyRecoveryVitals(localVitals) };
             RequireRecovery(restore.snapshot != null, "Could not freeze the recovery journal.");
             restore.walletBefore = CopyRecoveryWallet(restore.wallet);
@@ -288,7 +288,7 @@ namespace EtgMultiplayer
             if (!ReferenceEquals(restore.journal, journal)) return false;
             if (!ReferenceEquals(GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null, player)) return false;
             return ClientJournalRestoreIdentified(restore) && ClientJournalFloorAdvanced(restore)
-                && incomeBaselineInstalled && ClientJournalPayloadCurrent(restore) && ClientJournalInstallCurrent(restore);
+                && currencyState.incomeBaselineInstalled && ClientJournalPayloadCurrent(restore) && ClientJournalInstallCurrent(restore);
         }
 
         private bool ClientJournalFloorAdvanced(ClientJournalRestore restore)
@@ -312,7 +312,7 @@ namespace EtgMultiplayer
             // drops the player already consumed, income branch, drop and hit counters, npc trade
             // generations) are deliberately not part of the renewal predicate, or the receipt would
             // deadlock the first time ordinary gameplay moved them.
-            if (!incomeWalletRestored || !ReferenceEquals(LocalWallet(), restore.wallet)
+            if (!currencyState.incomeWalletRestored || !ReferenceEquals(LocalWallet(), restore.wallet)
                 || !ReferenceEquals(localVitals, restore.vitals == null ? restore.vitalsOwner : restore.vitals)) return false;
             foreach (KeyValuePair<int, PendingDrop> pair in restore.drops)
             {
@@ -356,7 +356,7 @@ namespace EtgMultiplayer
 
             // Binding cancels the network income baseline, not the installed native wallet.
             // Check its saved cut without marking the replacement network baseline ready.
-            if (!incomeBaselineInstalled && (restore.wallet.BranchId != restore.snapshot.incomeBranch
+            if (!currencyState.incomeBaselineInstalled && (restore.wallet.BranchId != restore.snapshot.incomeBranch
                 || restore.wallet.InMemoryAppliedCommit < restore.snapshot.incomeCommit
                 || restore.wallet.InMemoryAppliedEarned < restore.snapshot.incomeCumulative)) return false;
 
@@ -400,8 +400,8 @@ namespace EtgMultiplayer
             RequireRecovery(npcHostJournalGeneration == restore.npcGeneration && npcTradeGeneration == restore.tradeGeneration
                 && ReferenceEquals(LocalWallet(), restore.wallet) && RecoveryWalletSame(restore.wallet, restore.walletBefore)
                 && nextDropId == restore.nextDrop && nextHitSequence == restore.hitSequence
-                && incomeBaselineInstalled == restore.incomeInstalled && incomeWalletRestored == restore.incomeRestored
-                && incomeBaselineId == restore.incomeId && incomeBranchAuthority == restore.incomeBranch
+                && currencyState.incomeBaselineInstalled == restore.incomeInstalled && currencyState.incomeWalletRestored == restore.incomeRestored
+                && currencyState.incomeBaselineId == restore.incomeId && currencyState.incomeBranchAuthority == restore.incomeBranch
                 && ReferenceEquals(localVitals, restore.vitalsOwner) && RecoveryVitalsSame(localVitals, restore.vitalsBefore)
                 && completedPickupGrants.SetEquals(restore.oldGrants) && pendingDrops.Count == restore.oldDrops.Count,
                 "Recovery managed state changed during native restoration.");
@@ -565,8 +565,8 @@ namespace EtgMultiplayer
             pendingDrops.Clear();
             foreach (KeyValuePair<int, PendingDrop> pair in restore.drops) pendingDrops.Add(pair.Key, pair.Value);
             InstallRecoveryWallet(restore.wallet, restore.walletAfter);
-            incomeBaselineInstalled = true; incomeBaselineId = restore.wallet.PendingBaselineId;
-            incomeWalletRestored = true; incomeBranchAuthority = restore.snapshot.incomeBranch;
+            currencyState.incomeBaselineInstalled = true; currencyState.incomeBaselineId = restore.wallet.PendingBaselineId;
+            currencyState.incomeWalletRestored = true; currencyState.incomeBranchAuthority = restore.snapshot.incomeBranch;
             nextDropId = restore.snapshot.nextDrop; nextHitSequence = restore.snapshot.hitSequence;
             localVitals = restore.vitals; restore.player.DeathsThisRun = localVitals.deaths;
             RestoreActiveItemOrdinal(restore.snapshot.activeItemUseOrdinal);

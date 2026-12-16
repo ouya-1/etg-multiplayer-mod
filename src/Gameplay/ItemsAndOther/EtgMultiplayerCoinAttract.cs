@@ -124,7 +124,7 @@ namespace EtgMultiplayer
             CurrencyPickup pickup = mover.GetComponent<CurrencyPickup>();
             if (pickup == null) { coinAttractMoverCoin[key] = 0; return false; }
             uint id;
-            if (!coinIdByObject.TryGetValue(pickup.GetInstanceID(), out id) || !worldCoins.TryGetValue(id, out known))
+            if (!currencyState.coinIdByObject.TryGetValue(pickup.GetInstanceID(), out id) || !currencyState.worldCoins.TryGetValue(id, out known))
             {
                 // Do not negative-cache unregistered CurrencyPickups: they may be registered later.
                 return false;
@@ -172,7 +172,7 @@ namespace EtgMultiplayer
                 uint coinId;
                 if (!plugin.CoinAttractCoinFor(__instance, out coinId)) return;
                 WorldCoin coin;
-                if (!plugin.worldCoins.TryGetValue(coinId, out coin)) return;
+                if (!plugin.currencyState.worldCoins.TryGetValue(coinId, out coin)) return;
                 if (!PersonalCoinRules.ShouldAttractToRemote(coin.isMeta, coin.personalOwnerSlot)) return;
                 if (coin.phase != CoinPhaseGrounded || coin.pickup == null) return;
                 float now = Time.unscaledTime;
@@ -321,7 +321,7 @@ namespace EtgMultiplayer
         // 由 TickCurrency 调用，保证 hotfix 不会因为远端目标失效而永远冻结一枚币。
         private void TickCoinAttract(float now)
         {
-            if (worldCoins.Count == 0) return;
+            if (currencyState.worldCoins.Count == 0) return;
             if (coinAttractMoverCoin.Count > CoinAttractCacheLimit)
             {
                 coinAttractMoverCoin.Clear();
@@ -331,7 +331,7 @@ namespace EtgMultiplayer
             bool localAlive = GameManager.HasInstance && GameManager.Instance != null
                 && GameManager.Instance.PrimaryPlayer != null && !IsCoopDown(localSlot);
             int examined = 0;
-            foreach (KeyValuePair<uint, WorldCoin> pair in worldCoins)
+            foreach (KeyValuePair<uint, WorldCoin> pair in currencyState.worldCoins)
             {
                 if (++examined > CoinAttractTickBudget) break;
                 WorldCoin coin = pair.Value;

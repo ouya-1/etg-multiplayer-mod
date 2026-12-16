@@ -25,12 +25,12 @@ namespace EtgMultiplayer
         private bool TryAdvanceHostCoinCut()
         {
             TryRolloverHostCoins();
-            if (pendingCoinExpirations.Count != 0) return false;
-            if (!hosting || !sessionStarted || hostFloorCounter < 1 || !coinTerminals.AtCapacity
-                || coinBaselineSequence == ulong.MaxValue || worldCoins.Count > 1024) return false;
-            uint frontier = coinTerminals.CutRevision;
+            if (currencyState.pendingCoinExpirations.Count != 0) return false;
+            if (!hosting || !sessionStarted || hostFloorCounter < 1 || !currencyState.coinTerminals.AtCapacity
+                || coinBaselineSequence == ulong.MaxValue || currencyState.worldCoins.Count > 1024) return false;
+            uint frontier = currencyState.coinTerminals.CutRevision;
             int grounded = 0;
-            foreach (KeyValuePair<uint, CoinTerminalLedger.Record> pair in coinTerminals.SnapshotRecords())
+            foreach (KeyValuePair<uint, CoinTerminalLedger.Record> pair in currencyState.coinTerminals.SnapshotRecords())
             {
                 CoinTerminalLedger.Record record = pair.Value;
                 if (record.CoinId == 0u || record.CoinId != pair.Key || record.Revision == 0u) return false;
@@ -38,7 +38,7 @@ namespace EtgMultiplayer
                 if (record.State == CoinTerminalState.Grounded)
                 {
                     WorldCoin coin;
-                    if (!worldCoins.TryGetValue(pair.Key, out coin) || coin == null
+                    if (!currencyState.worldCoins.TryGetValue(pair.Key, out coin) || coin == null
                         || coin.coinId != pair.Key || coin.revision != record.Revision
                         || coin.phase != CoinPhaseGrounded || coin.floor != hostFloorCounter
                         || float.IsNaN(coin.position.x) || float.IsInfinity(coin.position.x)
@@ -48,7 +48,7 @@ namespace EtgMultiplayer
                 else if (record.State != CoinTerminalState.Collected && record.State != CoinTerminalState.Expired)
                     return false;
             }
-            if (grounded != worldCoins.Count || frontier <= coinTerminals.CutRevision) return false;
+            if (grounded != currencyState.worldCoins.Count || frontier <= currencyState.coinTerminals.CutRevision) return false;
             // Freeze complete evidence before reclaiming. Receipt is still required at
             // the receiver; enqueueing or sending a chunk never installs its cut there.
             byte[] payload = BuildCoinBaseline();
@@ -67,14 +67,14 @@ namespace EtgMultiplayer
                     epoch = sessionEpoch, snapshot = snapshot
                 };
             }
-            coinTerminals.CompactBehindCut(frontier);
+            currencyState.coinTerminals.CompactBehindCut(frontier);
             return true;
         }
 
         private void QueueCoinBaseline(Peer peer)
         {
             TryRolloverHostCoins();
-            if (pendingCoinExpirations.Count != 0) return;
+            if (currencyState.pendingCoinExpirations.Count != 0) return;
             if (!hosting || !sessionStarted || peer == null || peer.assignedSlot < 1
                 || peer.assignedSlot > 3 || !peer.handle.IsValid || hostFloorCounter < 1) return;
             TryAdvanceHostCoinCut();
@@ -84,8 +84,8 @@ namespace EtgMultiplayer
                 && existing.epoch == sessionEpoch && existing.wire == wireSessionId
                 && existing.snapshot.floor == hostFloorCounter) return;
             if (coinBaselineSequence == ulong.MaxValue) return;
-            uint frontier = coinTerminals.CutRevision;
-            foreach (KeyValuePair<uint, CoinTerminalLedger.Record> record in coinTerminals.SnapshotRecords())
+            uint frontier = currencyState.coinTerminals.CutRevision;
+            foreach (KeyValuePair<uint, CoinTerminalLedger.Record> record in currencyState.coinTerminals.SnapshotRecords())
                 if (record.Value.Revision > frontier) frontier = record.Value.Revision;
             byte[] payload = BuildCoinBaseline();
             if (!CoinBaselineWire.ValidPayload(payload)) return;
@@ -98,7 +98,7 @@ namespace EtgMultiplayer
         private void TickCoinBaselineTransfers(float now)
         {
             TryRolloverHostCoins();
-            if (pendingCoinExpirations.Count != 0) return;
+            if (currencyState.pendingCoinExpirations.Count != 0) return;
             if (!hosting || !sessionStarted) return;
             for (int slot = 1; slot <= 3; slot++)
             {
@@ -159,7 +159,7 @@ namespace EtgMultiplayer
                 if (now >= pendingCoinSnapshot.retryAt) RequestIncomeBaseline("coin-snapshot-incomplete");
                 return;
             }
-            if (!incomeBaselineInstalled && now >= coinBaselineRequestAt)
+            if (!currencyState.incomeBaselineInstalled && now >= currencyState.coinBaselineRequestAt)
                 RequestIncomeBaseline("retry");
         }
 
@@ -196,15 +196,15 @@ namespace EtgMultiplayer
                         pendingCoinSnapshot.seenChunks[index] = true;
                         float nextRetry = UnityEngine.Time.unscaledTime + CoinBaselineRequestSeconds;
                         pendingCoinSnapshot.retryAt = nextRetry;
-                        if (nextRetry > coinBaselineRequestAt) coinBaselineRequestAt = nextRetry;
+                        if (nextRetry > currencyState.coinBaselineRequestAt) currencyState.coinBaselineRequestAt = nextRetry;
                     }
                     return;
                 }
                 pendingCoinSnapshot.payload = payload;
             }
             else pendingCoinSnapshot = null;
-            incomeBaselineInstalled = false;
-            liveCoinsInstalled = false;
+            currencyState.incomeBaselineInstalled = false;
+            currencyState.liveCoinsInstalled = false;
             if (recoveryReadiness.GameplayAllowed) recoveryReadiness.CancelInstall("coin-snapshot-pending");
             if (result != CoinBaselineWire.Result.Complete)
             {

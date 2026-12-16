@@ -10,7 +10,7 @@ namespace EtgMultiplayer
         private const int PlayerShotHeaderSize = 24;
         private const int PlayerShotSourceOffset = 20;
 
-        private sealed class PlayerShotOwnerLease
+        internal sealed class PlayerShotOwnerLease
         {
             public Peer owner;
             public object lifetime;

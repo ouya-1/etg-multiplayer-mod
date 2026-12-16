@@ -1015,7 +1015,7 @@ namespace EtgMultiplayer
             if (debris == null) return "no-debris";
             if (!debris.HasBeenTriggered) return "not-triggered";
             int instance = pickup.GetInstanceID();
-            if (coinIdByObject.ContainsKey(instance) || netPickupsByObject.ContainsKey(instance)
+            if (currencyState.coinIdByObject.ContainsKey(instance) || netPickupsByObject.ContainsKey(instance)
                 || pendingLocalDrops.ContainsKey(instance) || ContainsAnnouncedCoin(instance))
                 return "already-known";
             if (!(pickup is CurrencyPickup) && EquipmentKind(pickup) == 0) return "not-equipment";
@@ -1183,7 +1183,7 @@ namespace EtgMultiplayer
                 PickupObject pickup = all[i];
                 if (pickup is NPCCellKeyItem || IsOwnedOrNonGroundPickup(pickup)) continue;
                 int instance = pickup.GetInstanceID();
-                if (coinIdByObject.ContainsKey(instance) || netPickupsByObject.ContainsKey(instance)
+                if (currencyState.coinIdByObject.ContainsKey(instance) || netPickupsByObject.ContainsKey(instance)
                     || pendingLocalDrops.ContainsKey(instance) || retiredPickupObjects.Contains(instance)
                     || ContainsAnnouncedCoin(instance)) continue;
                 RoomHandler pRoom = pickup.transform.position.GetAbsoluteRoom();
@@ -1265,7 +1265,7 @@ namespace EtgMultiplayer
             else if (IsOwnedOrNonGroundPickup(localDup)) return false;
             int localId = localDup.GetInstanceID();
             if (netPickupsByObject.ContainsKey(localId) || pendingLocalDrops.ContainsKey(localId)
-                || retiredPickupObjects.Contains(localId) || coinIdByObject.ContainsKey(localId)
+                || retiredPickupObjects.Contains(localId) || currencyState.coinIdByObject.ContainsKey(localId)
                 || ContainsAnnouncedCoin(localId)) return false;
             float distSq = ((Vector2)localDup.transform.position - position).sqrMagnitude;
             if ((localDup.PickupObjectId == pickupObjectId && distSq <= 4.0f) || distSq <= 1.0f)
@@ -1775,7 +1775,7 @@ namespace EtgMultiplayer
                     plugin.IsClient && (plugin.pendingStartSeen || plugin.followLoadTimer >= 0f
                         || plugin.clientLoadingFloor != null)))
                 {
-                    plugin.metaGhostTouches++;
+                    plugin.currencyState.metaGhostTouches++;
                     return false;
                 }
                 return true;
@@ -1783,7 +1783,7 @@ namespace EtgMultiplayer
             if (metaCoin != null)
             {
                 int instId = metaCoin.GetInstanceID();
-                if (plugin.rejectedCoinObjects.Contains(instId) || plugin.ContainsAnnouncedCoin(instId))
+                if (plugin.currencyState.rejectedCoinObjects.Contains(instId) || plugin.ContainsAnnouncedCoin(instId))
                     return false;
                 return true;
             }

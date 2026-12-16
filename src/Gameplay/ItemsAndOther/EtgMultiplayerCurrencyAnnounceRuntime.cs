@@ -17,16 +17,16 @@ namespace EtgMultiplayer
         private void RetireCoinAnnounceWindow(Guid participantId, Guid incarnationId)
         {
             AnnounceWindow window;
-            if (!announceWindows.TryGetValue(participantId, out window)) return;
+            if (!currencyState.announceWindows.TryGetValue(participantId, out window)) return;
             if (incarnationId == Guid.Empty || window.Incarnation.Equals(incarnationId))
-                announceWindows.Remove(participantId);
+                currencyState.announceWindows.Remove(participantId);
         }
 
         private void PruneInactiveAnnounceWindows()
         {
-            if (announceWindows.Count < MaxPeers) return;
-            announceBucketPruneScratch.Clear();
-            foreach (KeyValuePair<Guid, AnnounceWindow> pair in announceWindows)
+            if (currencyState.announceWindows.Count < MaxPeers) return;
+            currencyState.announceBucketPruneScratch.Clear();
+            foreach (KeyValuePair<Guid, AnnounceWindow> pair in currencyState.announceWindows)
             {
                 bool active = false;
                 foreach (Peer p in peers.Values)
@@ -37,10 +37,10 @@ namespace EtgMultiplayer
                         break;
                     }
                 }
-                if (!active) announceBucketPruneScratch.Add(pair.Key);
+                if (!active) currencyState.announceBucketPruneScratch.Add(pair.Key);
             }
-            for (int i = 0; i < announceBucketPruneScratch.Count; i++)
-                announceWindows.Remove(announceBucketPruneScratch[i]);
+            for (int i = 0; i < currencyState.announceBucketPruneScratch.Count; i++)
+                currencyState.announceWindows.Remove(currencyState.announceBucketPruneScratch[i]);
         }
 
         private void CheckAnnounceWindowPressure(AnnounceWindow window, int slot)
@@ -54,7 +54,7 @@ namespace EtgMultiplayer
             if (threshold > window.LastPressureThreshold)
             {
                 window.LastPressureThreshold = threshold;
-                coinAnnouncePressureWarnings++;
+                currencyState.coinAnnouncePressureWarnings++;
                 LogBoth("COIN-ANNOUNCE-WINDOW-PRESSURE slot=" + slot + " active=" + count
                     + " cut=" + window.ConfirmedCut + " max=" + MaxActiveAnnounceWindow);
             }
@@ -77,18 +77,18 @@ namespace EtgMultiplayer
             if (!CoinAnnounceRingRules.IsValidCoinToken(token) || !CoinAnnounceRingRules.IsValidCoinToken(minUnadoptedToken)
                 || !(minUnadoptedToken == token || CoinAnnounceRingRules.IsCoinTokenBefore(minUnadoptedToken, token)))
             {
-                coinAnnounceInvalid++;
+                currencyState.coinAnnounceInvalid++;
                 return;
             }
 
             // Step 2: floor & incarnation switch (bucket keyed by Participant, capped at MaxPeers).
             AnnounceWindow window;
-            if (!announceWindows.TryGetValue(connection.participantId, out window))
+            if (!currencyState.announceWindows.TryGetValue(connection.participantId, out window))
             {
                 PruneInactiveAnnounceWindows();
                 window = new AnnounceWindow();
                 window.ResetFor(connection.incarnationId, hostFloorCounter);
-                announceWindows[connection.participantId] = window;
+                currencyState.announceWindows[connection.participantId] = window;
             }
             else if (window.Floor != hostFloorCounter || !window.Incarnation.Equals(connection.incarnationId))
             {
@@ -104,24 +104,24 @@ namespace EtgMultiplayer
                     window.Active.Remove(window.InsertOrder.Dequeue());
                 if (window.Active.Count > 256)
                 {
-                    announcePruneScratch.Clear();
+                    currencyState.announcePruneScratch.Clear();
                     foreach (uint k in window.Active.Keys)
-                        if (CoinAnnounceRingRules.IsCoinTokenBefore(k, window.ConfirmedCut)) announcePruneScratch.Add(k);
-                    for (int i = 0; i < announcePruneScratch.Count; i++)
-                        window.Active.Remove(announcePruneScratch[i]);
+                        if (CoinAnnounceRingRules.IsCoinTokenBefore(k, window.ConfirmedCut)) currencyState.announcePruneScratch.Add(k);
+                    for (int i = 0; i < currencyState.announcePruneScratch.Count; i++)
+                        window.Active.Remove(currencyState.announcePruneScratch[i]);
                 }
             }
 
             // Step 4: below-cut late/duplicate ghost packet interception — never re-mint, never reject.
             if (window.HasConfirmedCut && CoinAnnounceRingRules.IsCoinTokenBefore(token, window.ConfirmedCut))
             {
-                coinAnnounceBelowCut++;
+                currencyState.coinAnnounceBelowCut++;
                 float now = Time.unscaledTime;
-                if (now - coinAnnounceBelowCutLogAt >= 1.0f || coinAnnounceBelowCut <= 3)
+                if (now - currencyState.coinAnnounceBelowCutLogAt >= 1.0f || currencyState.coinAnnounceBelowCut <= 3)
                 {
-                    coinAnnounceBelowCutLogAt = now;
+                    currencyState.coinAnnounceBelowCutLogAt = now;
                     LogBoth("COIN-ANNOUNCE-BELOW-CUT slot=" + connection.assignedSlot + " token=" + token
-                        + " cut=" + window.ConfirmedCut + " steam=" + connection.handle + " count=" + coinAnnounceBelowCut);
+                        + " cut=" + window.ConfirmedCut + " steam=" + connection.handle + " count=" + currencyState.coinAnnounceBelowCut);
                 }
                 return;
             }
@@ -133,12 +133,12 @@ namespace EtgMultiplayer
                 if (existing.PickupObjectId == pickupObjectId && existing.ClientAmount == clientAmount
                     && existing.SourceEventId == clientSource && existing.Ordinal == clientOrdinal)
                 {
-                    coinAnnounceDuplicates++;
+                    currencyState.coinAnnounceDuplicates++;
                     SendWorldPacket(BuildCoinAdopt(token, existing.CoinId, existing.Revision), connection.handle);
                 }
                 else
                 {
-                    coinAnnounceConflicts++;
+                    currencyState.coinAnnounceConflicts++;
                     LogBoth("Coin announce conflict: slot " + connection.assignedSlot + " token=" + token);
                 }
                 return;
@@ -147,22 +147,22 @@ namespace EtgMultiplayer
             // Step 6: in-flight anti-OOM cap.
             if (window.Active.Count >= MaxActiveAnnounceWindow)
             {
-                coinAnnounceCapacityRejects++;
+                currencyState.coinAnnounceCapacityRejects++;
                 SendWorldPacket(BuildCoinAdopt(token, 0u, 1u), connection.handle);
-                if (coinAnnounceCapacityRejects <= 3 || (coinAnnounceCapacityRejects % 64) == 0)
+                if (currencyState.coinAnnounceCapacityRejects <= 3 || (currencyState.coinAnnounceCapacityRejects % 64) == 0)
                     LogBoth("Coin announce deferred: active announce window full ("
-                        + window.Active.Count + " keys, count=" + coinAnnounceCapacityRejects + ").");
+                        + window.Active.Count + " keys, count=" + currencyState.coinAnnounceCapacityRejects + ").");
                 return;
             }
 
             // Step 7: normal admission.
-            if (worldCoins.Count >= 1024)
+            if (currencyState.worldCoins.Count >= 1024)
             {
-                coinSourceMisses++;
+                currencyState.coinSourceMisses++;
                 SendWorldPacket(BuildCoinAdopt(token, 0u, 1u), connection.handle);
                 return;
             }
-            if (nextCoinId == 0u)
+            if (currencyState.nextCoinId == 0u)
             {
                 AnnounceReceipt rejected = new AnnounceReceipt {
                     CoinId = 0u, Revision = 0u, SourceEventId = clientSource, Ordinal = clientOrdinal,
@@ -171,7 +171,7 @@ namespace EtgMultiplayer
                 window.Active[token] = rejected;
                 window.InsertOrder.Enqueue(token);
                 CheckAnnounceWindowPressure(window, connection.assignedSlot);
-                coinSourceMisses++;
+                currencyState.coinSourceMisses++;
                 SendWorldPacket(BuildCoinAdopt(token, 0u, 0u), connection.handle);
                 return;
             }
@@ -185,7 +185,7 @@ namespace EtgMultiplayer
                 window.Active[token] = rejected;
                 window.InsertOrder.Enqueue(token);
                 CheckAnnounceWindowPressure(window, connection.assignedSlot);
-                coinAnnounceAssetMisses++;
+                currencyState.coinAnnounceAssetMisses++;
                 SendWorldPacket(BuildCoinAdopt(token, 0u, 0u), connection.handle);
                 LogBoth("Coin announce rejected: unknown pickupId=" + pickupObjectId
                     + " from slot " + connection.assignedSlot);
@@ -195,7 +195,7 @@ namespace EtgMultiplayer
             int hostAmount = isPersonal && clientAmount > 0
                 ? Mathf.Clamp(clientAmount, 1, 10000)
                 : Mathf.Clamp(template.currencyValue, 0, 10000);
-            if (!isPersonal && hostAmount != clientAmount) coinAnnounceValueMismatches++;
+            if (!isPersonal && hostAmount != clientAmount) currencyState.coinAnnounceValueMismatches++;
             if (!template.IsMetaCurrency && !isPersonal)
             {
                 uint foldedCoinId, foldedRevision;
@@ -209,21 +209,21 @@ namespace EtgMultiplayer
                     window.Active[token] = folded;
                     window.InsertOrder.Enqueue(token);
                     CheckAnnounceWindowPressure(window, connection.assignedSlot);
-                    coinAnnounceTeamFolds++;
+                    currencyState.coinAnnounceTeamFolds++;
                     SendWorldPacket(BuildCoinAdopt(token, foldedCoinId, foldedRevision), connection.handle);
                     return;
                 }
             }
             TryAdvanceHostCoinCut();
             WorldCoin world = new WorldCoin();
-            world.coinId = nextCoinId;
+            world.coinId = currencyState.nextCoinId;
             world.pickupObjectId = pickupObjectId;
             world.amount = hostAmount;
             world.position = position;
             world.floor = hostFloorCounter;
             world.phase = CoinPhaseGrounded;
             world.isMeta = template.IsMetaCurrency;
-            if (world.isMeta) metaCoinsRegistered++;
+            if (world.isMeta) currencyState.metaCoinsRegistered++;
             world.announced = true;
             world.announcedBy = connection.participantId;
             world.announceToken = token;
@@ -235,23 +235,23 @@ namespace EtgMultiplayer
                 world.personalLifespan = PersonalCoinRules.ResolveLifespanSeconds(BankBagItem.cachedCoinLifespan);
                 world.personalElapsed = 0f;
                 world.personalExpiresAt = world.spawnedAt + world.personalLifespan;
-                personalCoinsRegistered++;
+                currencyState.personalCoinsRegistered++;
             }
             else
             {
                 world.ordinal = token;
             }
-            if (!coinTerminals.MarkGrounded(world.coinId, 0u))
+            if (!currencyState.coinTerminals.MarkGrounded(world.coinId, 0u))
             {
-                coinTerminalCapacityHolds++;
+                currencyState.coinTerminalCapacityHolds++;
                 SendWorldPacket(BuildCoinAdopt(token, 0u, 1u), connection.handle);
                 return;
             }
-            nextCoinId++;
-            world.sourceEventId = incomeLedger.NextSourceEvent();
-            world.revision = coinTerminals.RevisionOf(world.coinId);
+            currencyState.nextCoinId++;
+            world.sourceEventId = currencyState.incomeLedger.NextSourceEvent();
+            world.revision = currencyState.coinTerminals.RevisionOf(world.coinId);
             world.phase = CoinPhaseGrounded;
-            worldCoins[world.coinId] = world;
+            currencyState.worldCoins[world.coinId] = world;
             AnnounceReceipt accepted = new AnnounceReceipt {
                 CoinId = world.coinId, Revision = world.revision, SourceEventId = clientSource,
                 Ordinal = clientOrdinal, PickupObjectId = pickupObjectId, ClientAmount = clientAmount, State = 1
@@ -285,7 +285,7 @@ namespace EtgMultiplayer
             uint coinId = BitConverter.ToUInt32(packet, 10);
             uint revision = BitConverter.ToUInt32(packet, 14);
             AnnouncedCoin announced;
-            if (!announcedCoins.TryGetValue(token, out announced)) return;
+            if (!currencyState.announcedCoins.TryGetValue(token, out announced)) return;
             if (coinId == 0u)
             {
                 if (revision == 1u && announced.adoptedCoinId == 0u)
@@ -297,13 +297,13 @@ namespace EtgMultiplayer
                     return;
                 }
                 if (revision != 0u || announced.adoptedCoinId != 0u) return;
-                announcedCoins.Remove(token);
-                if (token == minUnadoptedCoinToken) RecomputeMinUnadoptedCoinToken();
+                currencyState.announcedCoins.Remove(token);
+                if (token == currencyState.minUnadoptedCoinToken) RecomputeMinUnadoptedCoinToken();
                 if (announced.pickup != null)
                 {
                     int rejectedId = announced.pickup.GetInstanceID();
-                    if (rejectedCoinObjects.Add(rejectedId))
-                        rejectedCoinRefs.Add(new RejectedCoinRef { instanceId = rejectedId, pickup = announced.pickup });
+                    if (currencyState.rejectedCoinObjects.Add(rejectedId))
+                        currencyState.rejectedCoinRefs.Add(new RejectedCoinRef { instanceId = rejectedId, pickup = announced.pickup });
                     if (announced.pickup.IsMetaCurrency)
                     {
                         announced.pickup.PreventPickup = false;
@@ -314,7 +314,7 @@ namespace EtgMultiplayer
                         announced.pickup.PreventPickup = true;
                         UnityEngine.Object.Destroy(announced.pickup.gameObject);
                     }
-                    coinAnnounceRejects++;
+                    currencyState.coinAnnounceRejects++;
                     LogBoth("Coin announce rejected by the host: token=" + token
                         + " pickupId=" + announced.pickupObjectId);
                 }
@@ -326,7 +326,7 @@ namespace EtgMultiplayer
             announced.adoptedCoinId = coinId;
             announced.adoptedRevision = revision;
             announced.initialSendPending = false;
-            if (wasUnadopted && token == minUnadoptedCoinToken)
+            if (wasUnadopted && token == currencyState.minUnadoptedCoinToken)
                 RecomputeMinUnadoptedCoinToken();
             TryWakeHeadOfLineAnnounce(token, Time.unscaledTime);
             if (!TryCompleteAdoptedCoin(token, announced))
@@ -339,19 +339,19 @@ namespace EtgMultiplayer
             uint coinId = announced.adoptedCoinId;
             uint revision = announced.adoptedRevision;
             WorldCoin replica;
-            worldCoins.TryGetValue(coinId, out replica);
+            currencyState.worldCoins.TryGetValue(coinId, out replica);
             uint registeredId, groundedRevision;
             byte state;
-            bool terminal = coinTerminals.IsTerminal(coinId)
-                || localCollectedMetaCoins.Contains(coinId)
-                || (revision <= coinTerminals.CutRevision && replica == null && liveCoinsInstalled && incomeBaselineInstalled);
+            bool terminal = currencyState.coinTerminals.IsTerminal(coinId)
+                || currencyState.localCollectedMetaCoins.Contains(coinId)
+                || (revision <= currencyState.coinTerminals.CutRevision && replica == null && currencyState.liveCoinsInstalled && currencyState.incomeBaselineInstalled);
             bool installed = replica != null && replica.floor == myFloor
                 && replica.pickupObjectId == announced.pickupObjectId && replica.revision >= revision
-                && replica.pickup != null && coinIdByObject.TryGetValue(replica.pickup.GetInstanceID(), out registeredId)
-                && registeredId == coinId && coinTerminals.TryGet(coinId, out state, out groundedRevision)
+                && replica.pickup != null && currencyState.coinIdByObject.TryGetValue(replica.pickup.GetInstanceID(), out registeredId)
+                && registeredId == coinId && currencyState.coinTerminals.TryGet(coinId, out state, out groundedRevision)
                 && state == CoinTerminalState.Grounded && groundedRevision >= revision;
             if (!terminal && !installed) return false;
-            announcedCoins.Remove(token);
+            currencyState.announcedCoins.Remove(token);
             if (announced.pickup != null && (replica == null || !ReferenceEquals(replica.pickup, announced.pickup)))
                 UnityEngine.Object.Destroy(announced.pickup.gameObject);
             else if (announced.pickup != null && installed && !terminal)
@@ -367,61 +367,61 @@ namespace EtgMultiplayer
 
         private void TryCompleteAdoptedCoinsForId(uint coinId)
         {
-            if (announcedCoins.Count == 0) return;
-            coinAnnounceDeadKeys.Clear();
-            foreach (KeyValuePair<uint, AnnouncedCoin> pair in announcedCoins)
+            if (currencyState.announcedCoins.Count == 0) return;
+            currencyState.coinAnnounceDeadKeys.Clear();
+            foreach (KeyValuePair<uint, AnnouncedCoin> pair in currencyState.announcedCoins)
             {
                 if (pair.Value.adoptedCoinId == coinId)
-                    coinAnnounceDeadKeys.Add(pair.Key);
+                    currencyState.coinAnnounceDeadKeys.Add(pair.Key);
             }
-            for (int i = 0; i < coinAnnounceDeadKeys.Count; i++)
+            for (int i = 0; i < currencyState.coinAnnounceDeadKeys.Count; i++)
             {
-                uint token = coinAnnounceDeadKeys[i];
+                uint token = currencyState.coinAnnounceDeadKeys[i];
                 AnnouncedCoin announced;
-                if (announcedCoins.TryGetValue(token, out announced))
+                if (currencyState.announcedCoins.TryGetValue(token, out announced))
                     TryCompleteAdoptedCoin(token, announced);
             }
-            coinAnnounceDeadKeys.Clear();
+            currencyState.coinAnnounceDeadKeys.Clear();
         }
 
         private void TryCompleteAllAdoptedCoins()
         {
-            if (announcedCoins.Count == 0) return;
-            coinAnnounceDeadKeys.Clear();
-            foreach (KeyValuePair<uint, AnnouncedCoin> pair in announcedCoins)
+            if (currencyState.announcedCoins.Count == 0) return;
+            currencyState.coinAnnounceDeadKeys.Clear();
+            foreach (KeyValuePair<uint, AnnouncedCoin> pair in currencyState.announcedCoins)
             {
                 if (pair.Value.adoptedCoinId != 0u)
-                    coinAnnounceDeadKeys.Add(pair.Key);
+                    currencyState.coinAnnounceDeadKeys.Add(pair.Key);
             }
-            for (int i = 0; i < coinAnnounceDeadKeys.Count; i++)
+            for (int i = 0; i < currencyState.coinAnnounceDeadKeys.Count; i++)
             {
-                uint token = coinAnnounceDeadKeys[i];
+                uint token = currencyState.coinAnnounceDeadKeys[i];
                 AnnouncedCoin announced;
-                if (announcedCoins.TryGetValue(token, out announced))
+                if (currencyState.announcedCoins.TryGetValue(token, out announced))
                     TryCompleteAdoptedCoin(token, announced);
             }
-            coinAnnounceDeadKeys.Clear();
+            currencyState.coinAnnounceDeadKeys.Clear();
         }
 
         private void RecomputeMinUnadoptedCoinToken()
         {
             uint min = 0u;
-            foreach (KeyValuePair<uint, AnnouncedCoin> pair in announcedCoins)
+            foreach (KeyValuePair<uint, AnnouncedCoin> pair in currencyState.announcedCoins)
             {
                 if (pair.Value.adoptedCoinId != 0u) continue;
                 uint t = pair.Key;
                 if (min == 0u || CoinAnnounceRingRules.IsCoinTokenBefore(t, min)) min = t;
             }
-            minUnadoptedCoinToken = min;
+            currencyState.minUnadoptedCoinToken = min;
         }
 
         private void TryWakeHeadOfLineAnnounce(uint adoptedToken, float now)
         {
-            if (minUnadoptedCoinToken == 0u) return;
-            if (!CoinAnnounceRingRules.IsCoinTokenBefore(minUnadoptedCoinToken, adoptedToken)) return;
-            if (now - coinAnnounceLastWakeAt < CoinAnnounceWakeThrottleSeconds) return;
+            if (currencyState.minUnadoptedCoinToken == 0u) return;
+            if (!CoinAnnounceRingRules.IsCoinTokenBefore(currencyState.minUnadoptedCoinToken, adoptedToken)) return;
+            if (now - currencyState.coinAnnounceLastWakeAt < CoinAnnounceWakeThrottleSeconds) return;
             AnnouncedCoin head;
-            if (!announcedCoins.TryGetValue(minUnadoptedCoinToken, out head) || head.adoptedCoinId != 0u)
+            if (!currencyState.announcedCoins.TryGetValue(currencyState.minUnadoptedCoinToken, out head) || head.adoptedCoinId != 0u)
             {
                 RecomputeMinUnadoptedCoinToken();
                 return;
@@ -429,22 +429,22 @@ namespace EtgMultiplayer
             if (head.nextAttemptAt > now)
             {
                 head.nextAttemptAt = now;
-                coinAnnounceLastWakeAt = now;
+                currencyState.coinAnnounceLastWakeAt = now;
             }
         }
 
         private void PruneRejectedCoinObjects(float now)
         {
-            if (rejectedCoinRefs.Count == 0) return;
-            if (now - rejectedCoinPruneAt < RejectedCoinPruneSeconds) return;
-            rejectedCoinPruneAt = now;
-            for (int i = rejectedCoinRefs.Count - 1; i >= 0; i--)
+            if (currencyState.rejectedCoinRefs.Count == 0) return;
+            if (now - currencyState.rejectedCoinPruneAt < RejectedCoinPruneSeconds) return;
+            currencyState.rejectedCoinPruneAt = now;
+            for (int i = currencyState.rejectedCoinRefs.Count - 1; i >= 0; i--)
             {
-                RejectedCoinRef entry = rejectedCoinRefs[i];
+                RejectedCoinRef entry = currencyState.rejectedCoinRefs[i];
                 if (entry.pickup == null)
                 {
-                    rejectedCoinObjects.Remove(entry.instanceId);
-                    rejectedCoinRefs.RemoveAt(i);
+                    currencyState.rejectedCoinObjects.Remove(entry.instanceId);
+                    currencyState.rejectedCoinRefs.RemoveAt(i);
                 }
             }
         }
@@ -453,25 +453,25 @@ namespace EtgMultiplayer
         {
             PruneRejectedCoinObjects(now);
             if (!IsClient) return;
-            if (announcedCoins.Count == 0)
+            if (currencyState.announcedCoins.Count == 0)
             {
-                if (pendingAnnounceSendQueue.Count > 0) pendingAnnounceSendQueue.Clear();
-                minUnadoptedCoinToken = 0u;
+                if (currencyState.pendingAnnounceSendQueue.Count > 0) currencyState.pendingAnnounceSendQueue.Clear();
+                currencyState.minUnadoptedCoinToken = 0u;
                 return;
             }
 
             // Phase 1: Cleanup dead/inactive entries and complete adopted entries (zero heap alloc).
-            coinAnnounceDeadKeys.Clear();
-            coinAnnounceScratchKeys.Clear();
-            foreach (KeyValuePair<uint, AnnouncedCoin> pair in announcedCoins)
-                coinAnnounceScratchKeys.Add(pair.Key);
+            currencyState.coinAnnounceDeadKeys.Clear();
+            currencyState.coinAnnounceScratchKeys.Clear();
+            foreach (KeyValuePair<uint, AnnouncedCoin> pair in currencyState.announcedCoins)
+                currencyState.coinAnnounceScratchKeys.Add(pair.Key);
 
             bool minAffected = false;
-            for (int i = 0; i < coinAnnounceScratchKeys.Count; i++)
+            for (int i = 0; i < currencyState.coinAnnounceScratchKeys.Count; i++)
             {
-                uint token = coinAnnounceScratchKeys[i];
+                uint token = currencyState.coinAnnounceScratchKeys[i];
                 AnnouncedCoin announced;
-                if (!announcedCoins.TryGetValue(token, out announced)) continue;
+                if (!currencyState.announcedCoins.TryGetValue(token, out announced)) continue;
 
                 // Substate 2: already adopted -> stop resending MsgCoinAnnounce, try local handoff.
                 if (announced.adoptedCoinId != 0u)
@@ -480,18 +480,18 @@ namespace EtgMultiplayer
                     // Criterion 1 (true destruction, irreversible): pickup == null || gameObject == null
                     if (announced.pickup == null || announced.pickup.gameObject == null)
                     {
-                        bool hasReplica = worldCoins.ContainsKey(announced.adoptedCoinId);
-                        bool terminal = coinTerminals.IsTerminal(announced.adoptedCoinId);
+                        bool hasReplica = currencyState.worldCoins.ContainsKey(announced.adoptedCoinId);
+                        bool terminal = currencyState.coinTerminals.IsTerminal(announced.adoptedCoinId);
                         if (!hasReplica && !terminal)
                         {
-                            coinAnnounceVanished++;
-                            if (coinAnnounceVanished <= 8 || (coinAnnounceVanished % 64) == 0)
+                            currencyState.coinAnnounceVanished++;
+                            if (currencyState.coinAnnounceVanished <= 8 || (currencyState.coinAnnounceVanished % 64) == 0)
                                 LogBoth("COIN-ANNOUNCE-VANISHED token=" + token + " coinId=" + announced.adoptedCoinId
                                     + " hasReplica=0 terminal=0 personal=" + announced.personalOwnerSlot
-                                    + " inactive=0 count=" + coinAnnounceVanished);
+                                    + " inactive=0 count=" + currencyState.coinAnnounceVanished);
                             RequestIncomeBaseline("coin-adopt-vanished");
                         }
-                        coinAnnounceDeadKeys.Add(token);
+                        currencyState.coinAnnounceDeadKeys.Add(token);
                     }
                     // Criterion 2 does NOT apply to adoptedCoinId != 0u && pickup != null: stays in table.
                     continue;
@@ -503,17 +503,17 @@ namespace EtgMultiplayer
                 {
                     if (announced.personalOwnerSlot >= 0)
                     {
-                        coinAnnouncePersonalExpired++;
+                        currencyState.coinAnnouncePersonalExpired++;
                     }
                     else
                     {
-                        coinAnnounceVanished++;
-                        if (coinAnnounceVanished <= 8 || (coinAnnounceVanished % 64) == 0)
+                        currencyState.coinAnnounceVanished++;
+                        if (currencyState.coinAnnounceVanished <= 8 || (currencyState.coinAnnounceVanished % 64) == 0)
                             LogBoth("COIN-ANNOUNCE-VANISHED token=" + token + " coinId=0 hasReplica=0 terminal=0 personal=-1"
-                                + " inactive=0 count=" + coinAnnounceVanished);
+                                + " inactive=0 count=" + currencyState.coinAnnounceVanished);
                     }
-                    coinAnnounceDeadKeys.Add(token);
-                    if (token == minUnadoptedCoinToken) minAffected = true;
+                    currencyState.coinAnnounceDeadKeys.Add(token);
+                    if (token == currencyState.minUnadoptedCoinToken) minAffected = true;
                     continue;
                 }
 
@@ -526,17 +526,17 @@ namespace EtgMultiplayer
                     {
                         if (announced.personalOwnerSlot >= 0)
                         {
-                            coinAnnouncePersonalExpired++;
+                            currencyState.coinAnnouncePersonalExpired++;
                         }
                         else
                         {
-                            coinAnnounceVanished++;
-                            if (coinAnnounceVanished <= 8 || (coinAnnounceVanished % 64) == 0)
+                            currencyState.coinAnnounceVanished++;
+                            if (currencyState.coinAnnounceVanished <= 8 || (currencyState.coinAnnounceVanished % 64) == 0)
                                 LogBoth("COIN-ANNOUNCE-VANISHED token=" + token + " coinId=0 hasReplica=0 terminal=0 personal=-1"
-                                    + " inactive=1 count=" + coinAnnounceVanished);
+                                    + " inactive=1 count=" + currencyState.coinAnnounceVanished);
                         }
-                        coinAnnounceDeadKeys.Add(token);
-                        if (token == minUnadoptedCoinToken) minAffected = true;
+                        currencyState.coinAnnounceDeadKeys.Add(token);
+                        if (token == currencyState.minUnadoptedCoinToken) minAffected = true;
                     }
                     continue;
                 }
@@ -546,55 +546,55 @@ namespace EtgMultiplayer
                 }
             }
 
-            for (int i = 0; i < coinAnnounceDeadKeys.Count; i++)
-                announcedCoins.Remove(coinAnnounceDeadKeys[i]);
-            coinAnnounceDeadKeys.Clear();
+            for (int i = 0; i < currencyState.coinAnnounceDeadKeys.Count; i++)
+                currencyState.announcedCoins.Remove(currencyState.coinAnnounceDeadKeys[i]);
+            currencyState.coinAnnounceDeadKeys.Clear();
             if (minAffected) RecomputeMinUnadoptedCoinToken();
 
             // Phase 2: Per-frame send budget.
             // Priority 1: Due retries (round-robin cursor, <= 16 per frame).
             int sentThisFrame = 0;
             int retriesSent = 0;
-            int keyCount = coinAnnounceScratchKeys.Count;
+            int keyCount = currencyState.coinAnnounceScratchKeys.Count;
             if (keyCount > 0)
             {
-                int start = coinAnnounceRetryCursor % keyCount;
+                int start = currencyState.coinAnnounceRetryCursor % keyCount;
                 for (int offset = 0; offset < keyCount && retriesSent < CoinAnnounceRetryBudgetPerFrame && sentThisFrame < CoinAnnounceTotalBudgetPerFrame; offset++)
                 {
-                    uint token = coinAnnounceScratchKeys[(start + offset) % keyCount];
+                    uint token = currencyState.coinAnnounceScratchKeys[(start + offset) % keyCount];
                     AnnouncedCoin announced;
-                    if (!announcedCoins.TryGetValue(token, out announced)) continue;
+                    if (!currencyState.announcedCoins.TryGetValue(token, out announced)) continue;
                     if (announced.adoptedCoinId != 0u || announced.initialSendPending) continue;
                     if (announced.pickup == null || announced.pickup.gameObject == null || !announced.pickup.gameObject.activeInHierarchy) continue;
                     if (now < announced.nextAttemptAt) continue;
                     if (announced.attempts >= CoinClaimAttemptBudget && !announced.starved)
                     {
                         announced.starved = true;
-                        coinAnnounceStarved++;
+                        currencyState.coinAnnounceStarved++;
                         LogBoth("Coin announce token " + announced.token
                             + " unanswered: the coin stays held (recovery required).");
                     }
                     announced.attempts++;
                     announced.nextAttemptAt = now + (announced.attempts > CoinClaimAttemptBudget
                         ? CoinClaimSlowRetrySeconds : CoinAnnounceRetrySeconds);
-                    coinAnnounceRetries++;
+                    currencyState.coinAnnounceRetries++;
                     SendWorldPacket(BuildCoinAnnounce(announced, announced.pickup), manualPeer);
                     retriesSent++;
                     sentThisFrame++;
                 }
-                coinAnnounceRetryCursor = (start + 1) % keyCount;
+                currencyState.coinAnnounceRetryCursor = (start + 1) % keyCount;
             }
-            coinAnnounceScratchKeys.Clear();
+            currencyState.coinAnnounceScratchKeys.Clear();
 
             // Priority 2: New coins from pendingAnnounceSendQueue (<= 24 per frame, within total budget).
             int newSent = 0;
-            while (pendingAnnounceSendQueue.Count > 0
+            while (currencyState.pendingAnnounceSendQueue.Count > 0
                 && newSent < CoinAnnounceNewBudgetPerFrame
                 && sentThisFrame < CoinAnnounceTotalBudgetPerFrame)
             {
-                uint token = pendingAnnounceSendQueue.Dequeue();
+                uint token = currencyState.pendingAnnounceSendQueue.Dequeue();
                 AnnouncedCoin announced;
-                if (!announcedCoins.TryGetValue(token, out announced)) continue;
+                if (!currencyState.announcedCoins.TryGetValue(token, out announced)) continue;
                 if (!announced.initialSendPending || announced.adoptedCoinId != 0u) continue;
                 if (announced.pickup == null || announced.pickup.gameObject == null) continue;
                 announced.initialSendPending = false;
@@ -619,14 +619,14 @@ namespace EtgMultiplayer
             new StatsBytes { Single = at.y }.Put32(packet, 18);
             new StatsBytes { U64 = announced.sourceEventId }.Put64(packet, 22);
             new StatsBytes { U32 = announced.ordinal }.Put32(packet, 30);
-            uint minUnadopted = minUnadoptedCoinToken;
+            uint minUnadopted = currencyState.minUnadoptedCoinToken;
             if (!CoinAnnounceRingRules.IsValidCoinToken(minUnadopted))
             {
                 RecomputeMinUnadoptedCoinToken();
-                minUnadopted = minUnadoptedCoinToken;
+                minUnadopted = currencyState.minUnadoptedCoinToken;
             }
             if (!CoinAnnounceRingRules.IsValidCoinToken(minUnadopted))
-                minUnadopted = CoinAnnounceRingRules.IsValidCoinToken(nextCoinAnnounceToken) ? nextCoinAnnounceToken : announced.token;
+                minUnadopted = CoinAnnounceRingRules.IsValidCoinToken(currencyState.nextCoinAnnounceToken) ? currencyState.nextCoinAnnounceToken : announced.token;
             if (minUnadopted != announced.token && !CoinAnnounceRingRules.IsCoinTokenBefore(minUnadopted, announced.token))
                 minUnadopted = announced.token;
             new StatsBytes { U32 = minUnadopted }.Put32(packet, 34);
@@ -644,8 +644,8 @@ namespace EtgMultiplayer
             entry.position = world.position;
             entry.time = Time.unscaledTime;
             entry.foldedSlotMask = 0u;
-            hostRecentTeamMints[hostRecentTeamMintCursor] = entry;
-            hostRecentTeamMintCursor = (hostRecentTeamMintCursor + 1) % HostRecentTeamMintCapacity;
+            currencyState.hostRecentTeamMints[currencyState.hostRecentTeamMintCursor] = entry;
+            currencyState.hostRecentTeamMintCursor = (currencyState.hostRecentTeamMintCursor + 1) % HostRecentTeamMintCapacity;
         }
 
         private bool TryFoldClientTeamAnnounce(int slot, int floor, ushort pickupObjectId, int amount, Vector2 position,
@@ -658,13 +658,13 @@ namespace EtgMultiplayer
             float now = Time.unscaledTime;
             for (int i = 0; i < HostRecentTeamMintCapacity; i++)
             {
-                HostRecentTeamMint entry = hostRecentTeamMints[i];
+                HostRecentTeamMint entry = currencyState.hostRecentTeamMints[i];
                 if (entry.coinId == 0u) continue;
                 if (now - entry.time > HostTeamFoldWindowSeconds) continue;
                 if (entry.floor != floor || entry.pickupObjectId != pickupObjectId || entry.amount != amount) continue;
                 if ((entry.foldedSlotMask & slotBit) != 0u) continue;
                 if ((entry.position - position).sqrMagnitude > HostTeamFoldDistSq) continue;
-                hostRecentTeamMints[i].foldedSlotMask |= slotBit;
+                currencyState.hostRecentTeamMints[i].foldedSlotMask |= slotBit;
                 coinId = entry.coinId;
                 revision = entry.revision;
                 return true;

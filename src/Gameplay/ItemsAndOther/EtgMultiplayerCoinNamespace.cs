@@ -105,14 +105,14 @@ namespace EtgMultiplayer
         private bool TryRolloverHostCoins()
         {
             if (!hosting || !sessionStarted || hostFloorCounter < 1 || hostFloorCounter > ushort.MaxValue
-                || !coinTerminals.RevisionExhausted || coinNamespace == ulong.MaxValue
-                || coinBaselineSequence == ulong.MaxValue || worldCoins.Count > 1024) return false;
+                || !currencyState.coinTerminals.RevisionExhausted || coinNamespace == ulong.MaxValue
+                || coinBaselineSequence == ulong.MaxValue || currencyState.worldCoins.Count > 1024) return false;
             CoinTerminalLedger replacement = CoinTerminalLedger.CreateNamespace();
             // Revision one represents retired IDs from the previous namespace.
             // Live IDs are never recycled and start strictly above this cut.
             uint revision = 2;
             HashSet<uint> grounded = new HashSet<uint>();
-            foreach (KeyValuePair<uint, CoinTerminalLedger.Record> pair in coinTerminals.SnapshotRecords())
+            foreach (KeyValuePair<uint, CoinTerminalLedger.Record> pair in currencyState.coinTerminals.SnapshotRecords())
             {
                 CoinTerminalLedger.Record record = pair.Value;
                 if (pair.Key == 0 || record.CoinId != pair.Key || record.Revision == 0) return false;
@@ -123,53 +123,53 @@ namespace EtgMultiplayer
                     continue;
                 }
                 WorldCoin coin;
-                if (!worldCoins.TryGetValue(pair.Key, out coin) || coin == null || coin.coinId != pair.Key
+                if (!currencyState.worldCoins.TryGetValue(pair.Key, out coin) || coin == null || coin.coinId != pair.Key
                     || coin.revision != record.Revision) return false;
                 grounded.Add(pair.Key);
-                if (pendingCoinExpirations.Contains(pair.Key) && coin.phase == CoinPhaseExpired) continue;
+                if (currencyState.pendingCoinExpirations.Contains(pair.Key) && coin.phase == CoinPhaseExpired) continue;
                 if (coin.phase != CoinPhaseGrounded || coin.floor != hostFloorCounter
                     || float.IsNaN(coin.position.x) || float.IsInfinity(coin.position.x)
                     || float.IsNaN(coin.position.y) || float.IsInfinity(coin.position.y)
                     || !replacement.MarkGrounded(pair.Key, revision++)) return false;
             }
-            foreach (KeyValuePair<uint, WorldCoin> pair in worldCoins)
+            foreach (KeyValuePair<uint, WorldCoin> pair in currencyState.worldCoins)
                 if (!grounded.Contains(pair.Key)) return false;
-            foreach (uint id in pendingCoinExpirations)
-                if (!grounded.Contains(id) || worldCoins[id].phase != CoinPhaseExpired) return false;
+            foreach (uint id in currencyState.pendingCoinExpirations)
+                if (!grounded.Contains(id) || currencyState.worldCoins[id].phase != CoinPhaseExpired) return false;
 
             byte[] payload = BuildCoinBaseline(replacement, coinNamespace + 1);
             if (!CoinBaselineWire.ValidPayload(payload)) return false;
             CoinBaselineWire.Snapshot snapshot = new CoinBaselineWire.Snapshot(payload,
                 coinBaselineSequence + 1, hostFloorCounter, revision - 1);
             // The immutable replacement exists before any live authority is changed.
-            coinTerminals.InstallPreparedBaseline(replacement);
+            currencyState.coinTerminals.InstallPreparedBaseline(replacement);
             coinNamespace++;
             coinBaselineSequence++;
-            foreach (WorldCoin coin in new List<WorldCoin>(worldCoins.Values))
+            foreach (WorldCoin coin in new List<WorldCoin>(currencyState.worldCoins.Values))
             {
-                if (pendingCoinExpirations.Contains(coin.coinId))
+                if (currencyState.pendingCoinExpirations.Contains(coin.coinId))
                 {
                     RetireCoinView(coin);
-                    worldCoins.Remove(coin.coinId);
+                    currencyState.worldCoins.Remove(coin.coinId);
                 }
-                else coin.revision = coinTerminals.RevisionOf(coin.coinId);
+                else coin.revision = currencyState.coinTerminals.RevisionOf(coin.coinId);
             }
-            foreach (CoinFlight flight in coinFlights) RetireCoinView(flight.coin);
-            coinFlights.Clear();
-            pendingCoinExpirations.Clear();
-            coinRemoveResends.Clear();
-            coinClaims.Clear();
-            foreach (AnnounceWindow window in announceWindows.Values)
+            foreach (CoinFlight flight in currencyState.coinFlights) RetireCoinView(flight.coin);
+            currencyState.coinFlights.Clear();
+            currencyState.pendingCoinExpirations.Clear();
+            currencyState.coinRemoveResends.Clear();
+            currencyState.coinClaims.Clear();
+            foreach (AnnounceWindow window in currencyState.announceWindows.Values)
             {
                 if (window == null || window.Active.Count == 0) continue;
-                announcePruneScratch.Clear();
-                foreach (uint k in window.Active.Keys) announcePruneScratch.Add(k);
-                for (int i = 0; i < announcePruneScratch.Count; i++)
+                currencyState.announcePruneScratch.Clear();
+                foreach (uint k in window.Active.Keys) currencyState.announcePruneScratch.Add(k);
+                for (int i = 0; i < currencyState.announcePruneScratch.Count; i++)
                 {
-                    uint k = announcePruneScratch[i];
+                    uint k = currencyState.announcePruneScratch[i];
                     AnnounceReceipt receipt = window.Active[k];
                     if (receipt.CoinId == 0u) continue;
-                    uint current = coinTerminals.RevisionOf(receipt.CoinId);
+                    uint current = currencyState.coinTerminals.RevisionOf(receipt.CoinId);
                     receipt.Revision = current == 0u ? 1u : current;
                     window.Active[k] = receipt;
                 }

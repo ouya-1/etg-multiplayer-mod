@@ -713,7 +713,7 @@ namespace EtgMultiplayer
                 && journal.epoch == sessionEpoch && journal.host == ParticipantForSlot(0))
             {
                 if (availableClientJournal == null || availableClientJournal.inventory.currency != journal.inventory.currency)
-                    walletPersistAfterLocalChange++;
+                    currencyState.walletPersistAfterLocalChange++;
                 lastClientJournalBytes = payload;
                 availableClientJournal = journal.ended ? null : journal;
                 clientRecoveryReloadRequired = false;
@@ -1166,19 +1166,19 @@ namespace EtgMultiplayer
             if (result != ClientRecoverySaveResult.Failed && failedClientRecoveryWrites.Count > 0)
                 foreach (string path in new List<string>(failedClientRecoveryWrites.Keys))
                     RetryFailedClientRecoveryWrite(path);
-            if (incomePersistPending || failedIncomeJournalBytes != null) incomePersistAt = 0f;
+            if (currencyState.incomePersistPending || currencyState.failedIncomeJournalBytes != null) currencyState.incomePersistAt = 0f;
             TickIncomePersist(Time.unscaledTime);
             WaitForIncomeRecoveryWrite();
-            if (incomePersistPending && incomePersistAttempts == 0)
+            if (currencyState.incomePersistPending && currencyState.incomePersistAttempts == 0)
             {
-                incomePersistAt = 0f;
+                currencyState.incomePersistAt = 0f;
                 TickIncomePersist(Time.unscaledTime);
                 WaitForIncomeRecoveryWrite();
             }
             return result != ClientRecoverySaveResult.Failed && result != ClientRecoverySaveResult.Pending
                 && ((!IsClient && hosting) || clientRecoveryPath == null || !failedClientRecoveryWrites.ContainsKey(clientRecoveryPath))
-                && (failedIncomeJournalBytes == null || failedIncomeJournalBranch != LocalWallet().BranchId)
-                && !incomePersistPending && incomeRecoveryWrite == null;
+                && (currencyState.failedIncomeJournalBytes == null || currencyState.failedIncomeJournalBranch != LocalWallet().BranchId)
+                && !currencyState.incomePersistPending && currencyState.incomeRecoveryWrite == null;
         }
 
         private void ShutdownRecoveryWriter()
