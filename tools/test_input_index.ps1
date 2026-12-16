@@ -109,7 +109,8 @@ function Get-TestMember {
         [Parameter(ParameterSetName='Signature')][ValidateRange(0,255)][int]$GenericArity = 0,
         [ValidateSet('None','Ref','Out')][string[]]$RefKinds
     )
-    if ($PSCmdlet.ParameterSetName -eq 'Signature') {
+    $signature = $PSCmdlet.ParameterSetName -eq 'Signature'
+    if ($signature) {
         if ($GenericArity -and $Kind -ne 'Method') { throw 'GenericArity is for methods; use a T: ID for nested types.' }
         if ($ParameterTypes.Count -and $Kind -notin @('Method','Property')) { throw "$Kind cannot have parameters." }
         if ($PSBoundParameters.ContainsKey('RefKinds') -and $RefKinds.Count -ne $ParameterTypes.Count) {
@@ -126,23 +127,27 @@ function Get-TestMember {
         }
     }
     if ($Id -cnotmatch '^[MFPET]:\S+$') { throw "Invalid test member ID: $Id" }
-    if ($PSCmdlet.ParameterSetName -eq 'Signature' -and $Kind -in @('Method','Property') -and
-        !$PSBoundParameters.ContainsKey('ParameterTypes')) {
-        # Omitted parameters mean name-only lookup. Pass an explicit empty array to select zero arguments.
+    if ($signature) {
+        # Documentation IDs use '.' for both namespaces and nesting; metadata names distinguish them.
         $owner = $Index.Compilation.GetTypeByMetadataName($TypeName)
-        $symbols = @()
-        if ($owner) {
-            $filterArity = $PSBoundParameters.ContainsKey('GenericArity')
-            $lookup = [Microsoft.CodeAnalysis.INamespaceOrTypeSymbol].GetMethod('GetMembers', [type[]]@([string]))
-            $symbols = @($lookup.Invoke($owner, [object[]]@($Name)) | Where-Object {
-                $_.Name -ceq $Name -and $_.Kind.ToString() -ieq $Kind -and (!$filterArity -or $_.Arity -eq $GenericArity)
-            })
-        }
-        if ($symbols.Count -eq 1) {
-            $Id = [Microsoft.CodeAnalysis.DocumentationCommentId]::CreateDeclarationId($symbols[0])
-        }
+        if (!$owner) { throw "TEST_INPUT_MISSING $Id matches=0" }
+    }
+    # Omitted parameters mean name-only lookup. Pass an explicit empty array to select zero arguments.
+    $byName = $signature -and $Kind -in @('Method','Property') -and !$PSBoundParameters.ContainsKey('ParameterTypes')
+    if ($byName) {
+        $filterArity = $PSBoundParameters.ContainsKey('GenericArity')
+        $lookup = [Microsoft.CodeAnalysis.INamespaceOrTypeSymbol].GetMethod('GetMembers', [type[]]@([string]))
+        $symbols = @($lookup.Invoke($owner, [object[]]@($Name)) | Where-Object {
+            $_.Name -ceq $Name -and $_.Kind.ToString() -ieq $Kind -and (!$filterArity -or $_.Arity -eq $GenericArity)
+        })
     } else {
         $symbols = @([Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId($Id, $Index.Compilation))
+    }
+    if ($signature) {
+        $symbols = @($symbols | Where-Object { [Microsoft.CodeAnalysis.SymbolEqualityComparer]::Default.Equals($_.ContainingType, $owner) })
+        if ($byName -and $symbols.Count -eq 1) {
+            $Id = [Microsoft.CodeAnalysis.DocumentationCommentId]::CreateDeclarationId($symbols[0])
+        }
     }
     if ($PSBoundParameters.ContainsKey('RefKinds')) {
         $expected = $RefKinds -join ','

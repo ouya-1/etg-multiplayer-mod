@@ -63,9 +63,18 @@ namespace Stage11 {
 namespace Different {
     public class Source { public static int Sum(int a = 0) { return 0; } }
 }
+public class Outer {
+    public class Inner { public static int Method(int value) { return value; } }
+}
 '@
 $s1 = @{ Path='one.cs'; Text=$first }; $s2 = @{ Path='two.cs'; Text=$second }
 $virtual = New-TestInputIndex -VirtualSource @($s1,$s2) -Defines FEATURE
+$namespaced = Get-TestMember -Index $virtual -TypeName 'Different.Source' -Kind Method -Name Sum -ParameterTypes System.Int32
+Check ($namespaced.Id -ceq 'M:Different.Source.Sum(System.Int32)' -and $namespaced.Path -ceq 'two.cs') 'namespace-qualified owner resolves'
+Expect-Error { Get-TestMember -Index $virtual -TypeName 'Different+Source' -Kind Method -Name Sum -ParameterTypes System.Int32 } '^TEST_INPUT_MISSING M:Different\.Source\.Sum\(System\.Int32\) matches=0$'
+$nested = Get-TestMember -Index $virtual -TypeName 'Outer+Inner' -Kind Method -Name Method -ParameterTypes System.Int32
+Check ($nested.Id -ceq 'M:Outer.Inner.Method(System.Int32)' -and $nested.Node.Parent.Identifier.ValueText -ceq 'Inner') 'nested metadata owner resolves to its own declaration'
+Expect-Error { Get-TestMember -Index $virtual -TypeName Outer -Kind Method -Name 'Inner.Method' -ParameterTypes System.Int32 } '^TEST_INPUT_MISSING M:Outer\.Inner\.Method\(System\.Int32\) matches=0$'
 $moved = New-TestInputIndex -VirtualSource @(@{Path='move/second.cs';Text=$second},@{Path='renamed.cs';Text=$first}) -Defines FEATURE
 $ids = @('F:Stage11.Source.B','F:Stage11.Source.A','M:Stage11.Source.Sum(System.Int32)',
     'M:Stage11.Source.Sum(System.Byte[])','F:Stage11.Source.B')
@@ -92,4 +101,5 @@ Expect-Error { Get-TestMember -Index $virtual -TypeName Stage11.Source -Kind Met
 $dup = @{ Path='duplicate.cs'; Text='namespace Stage11 { public partial class Source { public static int Sum(int a) { return a; } } }' }
 $ambiguous = New-TestInputIndex -VirtualSource @($s1,$s2,$dup) -Defines FEATURE
 Expect-Error { Get-TestMember -Index $ambiguous -Id 'M:Stage11.Source.Sum(System.Int32)' } 'TEST_INPUT_AMBIGUOUS M:Stage11\.Source\.Sum\(System.Int32\) matches=2 declarations=2:(?=.*one\.cs:)(?=.*duplicate\.cs:)'
+Expect-Error { Get-TestMember -Index $ambiguous -TypeName Stage11.Source -Kind Method -Name Sum -ParameterTypes System.Int32 } 'TEST_INPUT_AMBIGUOUS M:Stage11\.Source\.Sum\(System.Int32\) matches=2 declarations=2:(?=.*one\.cs:)(?=.*duplicate\.cs:)'
 "TEST_INPUT_INDEX_SELF PASS checks=$checks diskArtifacts=0"
