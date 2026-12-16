@@ -13,7 +13,11 @@ $index = New-TestInputIndex -VirtualSource @(
 )
 function Product($name) { Get-TestMember -Index $index -TypeName $owner -Kind Method -Name $name }
 $names = 'RecoveryIdentityMatches NextHostContinuationEpoch PersistHostContinuationEpoch OwnsClientRecoveryAcknowledgement ClientRecoveryPublicationCurrent ReleaseCompletedClientRecoveryProtection CompleteClientRecoveryHandshake' -split ' '
-$slice = New-TestProjection -Index $index -MemberIds @(foreach ($name in $names) { (Product $name).Id })
+$names += 'RestoreClientJournalTransaction InstallClientJournalNative PublishClientJournalInstallation RequireRecoveryManagedInputs RequireClientJournalRestore ClientJournalRestoreCurrent CleanupClientRecoveryStage' -split ' '
+$slice = New-TestProjection -Index $index -MemberIds @(
+    (Get-TestMember -Index $index -TypeName $owner -Kind NestedType -Name ClientJournalRestore).Id
+    foreach ($name in $names) { (Product $name).Id }
+)
 function InOrder([string]$text,[string[]]$phrases) {
     $at = -1
     foreach ($phrase in $phrases) {
@@ -22,7 +26,10 @@ function InOrder([string]$text,[string[]]$phrases) {
     }
 }
 InOrder (Product 'RestoreClientJournalTransaction').Source @('clientJournalRestores.Add(player, restore)','InstallClientJournalNative(restore, appliedInventory)','PublishClientJournalInstallation(restore)')
-InOrder (Product 'PublishClientJournalInstallation').Source @('RequireRecoveryManagedInputs(restore)','RestoreNpcGunslingTasks(restore)','RestoreNpcWinchesterGames(restore)','RequireClientJournalRestore(restore)','restore.completed = true','LogBoth(')
+InOrder (Product 'PublishClientJournalInstallation').Source @(
+    'RequireRecoveryManagedInputs(restore)','RestoreNpcGunslingTasks(restore)','RequireRecoveryManagedInputs(restore)',
+    'RestoreNpcWinchesterGames(restore)','RequireRecoveryManagedInputs(restore)','InstallNpcContributionRecords(',
+    'pendingDrops.Clear()','InstallRecoveryWallet(','localVitals = restore.vitals','restore.completed = true','LogBoth(')
 InOrder (Product 'BeginHostContinuation').Source @('ValidateHostCheckpointAssets(checkpoint)','checkpoint.DifficultyRules.Equals','PersistHostContinuationEpoch(checkpoint, epoch)','ClearPeerState()','ApplyContinuationRunDifficulty(')
 $apply = (Product 'ApplyClientRecoveryCompletion').Source
 if ($apply -match 'ClearInputOverride|CurrentInputState\s*=|PreventAllDamage\s*=') { throw 'Staged recovery released native protection early.' }
@@ -49,6 +56,11 @@ public sealed class Stage5912 {
     enum PlayerInputState { AllInput }
     class Health { public bool PreventAllDamage=true; }
     class PlayerController {
+        public int DeathsThisRun=1;
+        public List<PickupObject> additionalItems=new List<PickupObject>();
+        public Vector2 position;
+        public PlayerController transform {get{return this;}}
+        public void WarpToPoint(Vector2 v,bool a,bool b){position=v;}
         public PlayerInputState CurrentInputState;
         public Health healthHaver = new Health();
         public bool Locked=true;
@@ -59,6 +71,8 @@ public sealed class Stage5912 {
     class GameManager {
         public static GameManager Instance = new GameManager();
         public static bool HasInstance { get { return Instance != null; } }
+        public Dungeonator.DungeonData data=new Dungeonator.DungeonData();
+        public GameManager Dungeon {get{return this;}}
         public PlayerController PrimaryPlayer = new PlayerController();
     }
     struct PeerHandle { public int id; }
@@ -134,7 +148,139 @@ public sealed class Stage5912 {
     }
     void SetRecoveryError(string error){ errors++; }
     void PersistClientRecovery(){ saved++; }
-    void LogBoth(string message){ if(message.StartsWith("Client recovery acknowledged")) proofLogs++; }
+    void LogBoth(string message){
+        if(message.StartsWith("Client recovery acknowledged")) proofLogs++;
+        if(message.StartsWith("Client recovery inventory and operation journal restored")) installLogs++;
+    }
+    // Run the product transaction, publication gates and cleanup; substitute native objects and callbacks.
+    class Peer {} class NpcContribution {} class PreparedNpcTradeRestore {} class RecoveryEscrowSnapshot {}
+    struct Vector2 {public float x,y;}
+    class Mathf {public static int FloorToInt(float x){return (int)x;}}
+    class Dungeonator {
+        public enum CellType { FLOOR }
+        public class DungeonData {
+            public CellType type;
+            public bool CheckInBoundsAndValid(int x,int y){return false;}
+            public DungeonData this[int x,int y]{get{return this;}}
+        }
+    }
+    class PickupObject {}
+    class GameObject {
+        public bool destroyed;
+        public T GetComponent<T>() where T:class {return null;}
+    }
+    class UnityEngine {public class Object {public static void Destroy(GameObject obj){obj.destroyed=true;}}}
+    class PendingDrop {public GameObject root;}
+    class PlayerVitals {public int deaths;}
+    class WalletApplication {public Guid PendingBaselineId; public int balance;}
+    class GunSoul {public uint personalSequence=8;}
+    class Shop {public object personal;}
+    class ClientRecoveryJournal {
+        public Guid identity, host, damageWire, incomeBranch=Guid.NewGuid();
+        public byte slot, damageGeneration=1;
+        public uint epoch, hitSequence=55, activeItemUseOrdinal=39, damageSequence=12;
+        public float damageApplied=20;
+        public int floor, nextDrop=43;
+        public Vector2 position; public Shop shop; public object inventory,crest;
+        public GunSoul gunSoul=new GunSoul(); public uint? gunSoulWorldSequence=30;
+        public PlayerVitals vitals=new PlayerVitals{deaths=4};
+        public List<int> grants=new List<int>{20}, drops=new List<int>{42};
+        public List<int> gunslingTasks=new List<int>{1}, npcWinchesterGames=new List<int>{2};
+    }
+    const int ClientJournalRestoreCapacity=8;
+    Dictionary<PlayerController,ClientJournalRestore> clientJournalRestores=new Dictionary<PlayerController,ClientJournalRestore>();
+    bool clientJournalRestoreActive, clientRecoveryInventoryPrepared, incomeBaselineInstalled, incomeWalletRestored;
+    object clientInventoryPreparation;
+    ClientJournalRestore pendingTeleporterJournalPosition;
+    Guid host=Guid.NewGuid(),incomeBaselineId,incomeBranchAuthority;
+    int nextDropId=5, npcHostJournalGeneration, npcTradeGeneration, installLogs, nativeInstalls, callbacks;
+    uint nextHitSequence=6, ordinal, damageCreditAppliedSequence, gunSoulWorldOnlineStartSequence, personalSequence;
+    byte damageCreditAppliedGeneration;
+    float damageCreditAppliedTotal, activeItemDamageCreditAppliedTotal;
+    WalletApplication wallet=new WalletApplication{balance=7};
+    PlayerVitals localVitals=new PlayerVitals{deaths=1};
+    HashSet<int> completedPickupGrants=new HashSet<int>{10};
+    Dictionary<int,PendingDrop> pendingDrops=new Dictionary<int,PendingDrop>();
+    Action onGunsling, onWinchester;
+    Guid ParticipantForSlot(int slot){return host;}
+    WalletApplication LocalWallet(){return wallet;}
+    bool RecoveryWalletSame(WalletApplication a,WalletApplication b){return a.balance==b.balance;}
+    bool RecoveryVitalsSame(PlayerVitals a,PlayerVitals b){return a.deaths==b.deaths;}
+    bool RecoveryEscrowSame(PendingDrop d,RecoveryEscrowSnapshot s){return !d.root.destroyed;}
+    void InstallRecoveryWallet(WalletApplication a,WalletApplication b){a.balance=b.balance;a.PendingBaselineId=b.PendingBaselineId;}
+    ClientJournalRestore CaptureClientJournalRestore(ClientRecoveryJournal j,PlayerController player){
+        return new ClientJournalRestore{journal=j,snapshot=j,player=player,wire=wireSessionId,run=runId,participant=participantId,
+            binding=localOriginBinding,slot=mySlot,epoch=sessionEpoch,floor=myFloor,wallet=wallet,
+            walletBefore=new WalletApplication{balance=wallet.balance},vitalsOwner=localVitals,
+            vitalsBefore=new PlayerVitals{deaths=localVitals.deaths},nextDrop=nextDropId,hitSequence=nextHitSequence};
+    }
+    void PrepareClientJournalCommit(ClientJournalRestore r){
+        r.oldGrants.UnionWith(completedPickupGrants); r.vitals=r.snapshot.vitals;
+        foreach(var drop in pendingDrops){r.oldDrops.Add(drop.Key,drop.Value);r.drops.Add(drop.Key,drop.Value);r.oldEscrows.Add(drop.Key,new RecoveryEscrowSnapshot());}
+        r.walletAfter=new WalletApplication{balance=90,PendingBaselineId=Guid.NewGuid()};
+    }
+    bool ClientJournalOwnerCurrent(ClientJournalRestore r){return r.player==GameManager.Instance.PrimaryPlayer;}
+    bool ClientJournalRestoreIdentified(ClientJournalRestore r){return ClientJournalOwnerCurrent(r)&&
+        RecoveryIdentityMatches(true,r.slot,r.wire,r.run,r.participant,r.epoch,r.binding);}
+    bool ClientJournalWorldCurrent(ClientJournalRestore r){return myFloor==r.floor;}
+    bool ClientJournalPayloadCurrent(ClientJournalRestore r){return true;}
+    bool TryRebindClientJournal(ClientRecoveryJournal j){throw new Exception("unexpected rebind");}
+    bool ClientJournalRestoreRenewable(ClientJournalRestore r,ClientRecoveryJournal j,PlayerController p){return false;}
+    void RenewClientJournalRestore(ClientJournalRestore r,ClientRecoveryJournal j,PlayerController p){throw new Exception();}
+    void RequireClientInventoryPreparation(ClientRecoveryJournal j,PlayerController p){throw new Exception();}
+    void ApplyRecoveryInventory(PlayerController p,object i,GunSoul g){nativeInstalls++;}
+    void RestoreCrestRecovery(object c,PlayerController p){}
+    void RestoreNpcShopPersonal(PlayerController p,object o){}
+    void StageClientRecoveryDrops(ClientJournalRestore r){
+        var root=new GameObject(); r.created.Add(root); r.drops.Add(42,new PendingDrop{root=root});
+        r.stagedEscrows.Add(42,new RecoveryEscrowSnapshot());
+    }
+    void RestoreGunSoulRecoveryAppearance(PlayerController p,GunSoul g){}
+    void RestoreNpcShopRecovery(ClientJournalRestore r){} void RestoreNpcOxItems(ClientJournalRestore r){}
+    void RestoreNpcJailRecovery(ClientJournalRestore r){} void RestoreNpcOxSources(ClientJournalRestore r){}
+    void RestoreGunSoulPersonalSequence(uint n){personalSequence=n;}
+    void QueueGunSoulRecoveryWorld(GunSoul g,int f,PlayerController p){}
+    void InstallNpcContributionRecords(List<NpcContribution> c){npcHostJournalGeneration++;}
+    void InstallLocalNpcTrades(PreparedNpcTradeRestore t){npcTradeGeneration++;}
+    void RestoreNpcGunslingTasks(ClientJournalRestore r){callbacks++;if(onGunsling!=null)onGunsling();}
+    void RestoreNpcWinchesterGames(ClientJournalRestore r){callbacks++;if(onWinchester!=null)onWinchester();}
+    void RestoreActiveItemOrdinal(uint n){ordinal=n;}
+    void RetainMountedCrestBindings(PlayerController p){} void CancelNpcShopRecovery(ClientJournalRestore r){}
+    void CleanupNpcWinchesterRestore(ClientJournalRestore r){} void CleanupNpcGunslingRestore(ClientJournalRestore r){}
+    void JournalCase(int invalidateAt){
+        var player=GameManager.Instance.PrimaryPlayer;
+        var oldVitals=localVitals;
+        var existing=new PendingDrop{root=new GameObject()}; pendingDrops.Add(3,existing);
+        var j=new ClientRecoveryJournal{identity=participantId,host=host,slot=mySlot,epoch=sessionEpoch,floor=myFloor,damageWire=wireSessionId};
+        if(invalidateAt==1)onGunsling=delegate{localOriginBinding++;};
+        // A grant recorded by the replacement binding is not this attempt's to roll back.
+        if(invalidateAt==2)onWinchester=delegate{localOriginBinding++;completedPickupGrants.Add(11);};
+        bool failed=false;
+        try{RestoreClientJournalTransaction(j);}
+        catch(InvalidOperationException ex){if(ex.Message!="Client recovery changed during native restoration.")throw; failed=true;}
+        var r=clientJournalRestores[player];
+        if(invalidateAt==0){
+            RestoreClientJournalTransaction(j);
+            Check("journal publishes staged drop, wallet and receipt once",!failed&&r.completed&&!r.failed&&nativeInstalls==1&&
+                callbacks==2&&installLogs==1&&pendingDrops[42]==r.drops[42]&&!pendingDrops[42].root.destroyed&&
+                wallet.balance==90&&localVitals==j.vitals&&incomeWalletRestored&&incomeBaselineInstalled&&
+                completedPickupGrants.SetEquals(j.grants)&&ordinal==39&&personalSequence==8&&gunSoulWorldOnlineStartSequence==30&&
+                damageCreditAppliedSequence==12&&pendingTeleporterJournalPosition==r);
+            return;
+        }
+        bool refused=false;
+        try{RestoreClientJournalTransaction(j);}catch(InvalidOperationException ex){refused=ex.Message=="This native recovery attempt cannot be replayed.";}
+        int[] expectedGrants=invalidateAt==1?new int[]{10}:new int[]{10,11};
+        Check((invalidateAt==1?"Gunsling":"Winchester")+" binding drift destroys only staged escrow; no pendingDrops or global leak",
+            failed&&refused&&r.failed&&!r.completed&&!clientJournalRestoreActive&&callbacks==invalidateAt&&nativeInstalls==1&&
+            r.drops[42].root.destroyed&&pendingDrops.Count==1&&pendingDrops[3]==existing&&!existing.root.destroyed&&
+            completedPickupGrants.SetEquals(expectedGrants)&&wallet.balance==7&&wallet.PendingBaselineId==Guid.Empty&&
+            !incomeWalletRestored&&!incomeBaselineInstalled&&incomeBaselineId==Guid.Empty&&incomeBranchAuthority==Guid.Empty&&
+            nextDropId==5&&nextHitSequence==6&&localVitals==oldVitals&&player.DeathsThisRun==1&&
+            npcHostJournalGeneration==0&&npcTradeGeneration==0&&ordinal==0&&personalSequence==0&&gunSoulWorldOnlineStartSequence==0&&
+            damageCreditAppliedGeneration==0&&damageCreditAppliedSequence==0&&damageCreditAppliedTotal==0&&
+            activeItemDamageCreditAppliedTotal==0&&pendingTeleporterJournalPosition==null&&installLogs==0);
+    }
     void RebaseNpcCheckpoint(HostCheckpoint c,uint epoch){}
     string HostCheckpointSlotPath(int slot,bool legacy){ return "fixture"; }
     byte[] EncodeHostCheckpoint(HostCheckpoint c){ return new byte[] {(byte)c.epoch,(byte)c.floor.epoch}; }
@@ -158,6 +304,9 @@ public sealed class Stage5912 {
         RequireRecovery(r.BeginInstalling() && r.TryPublish(b),"cannot start fixture"); return b;
     }
     public static void Run() {
+        new Stage5912().JournalCase(1);
+        new Stage5912().JournalCase(2);
+        new Stage5912().JournalCase(0);
         var p=new Stage5912(); var player=GameManager.Instance.PrimaryPlayer; p.nativeFailure=true;
         p.CompleteClientRecoveryHandshake(new byte[1],p.manualPeer);
         p.CompleteClientRecoveryHandshake(new byte[1],p.manualPeer);

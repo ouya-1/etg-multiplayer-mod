@@ -533,18 +533,31 @@ namespace EtgMultiplayer
                 RestoreNpcOxItems(restore);
                 RestoreNpcJailRecovery(restore);
                 RestoreNpcOxSources(restore);
-                RestoreGunSoulPersonalSequence(restore.snapshot.gunSoul == null
-                    ? 0u : restore.snapshot.gunSoul.personalSequence);
-                gunSoulWorldOnlineStartSequence = restore.snapshot.gunSoulWorldSequence ?? 0u;
-                QueueGunSoulRecoveryWorld(restore.snapshot.gunSoul, restore.snapshot.floor, player);
             }
         }
 
-        // The installed receipt and its success log are published only after the live
-        // owner has survived native inventory, world and personal-state installation.
+        // Native NPC callbacks can retire the binding or change the live inputs.
+        // Recheck only after actual callbacks, before publishing any staged escrow.
         private void PublishClientJournalInstallation(ClientJournalRestore restore)
         {
             RequireRecoveryManagedInputs(restore);
+            if (restore.snapshot.floor == restore.floor)
+            {
+                if (restore.snapshot.gunslingTasks.Count != 0)
+                {
+                    RestoreNpcGunslingTasks(restore);
+                    RequireRecoveryManagedInputs(restore);
+                }
+                if (restore.snapshot.npcWinchesterGames.Count != 0)
+                {
+                    RestoreNpcWinchesterGames(restore);
+                    RequireRecoveryManagedInputs(restore);
+                }
+                RestoreGunSoulPersonalSequence(restore.snapshot.gunSoul == null
+                    ? 0u : restore.snapshot.gunSoul.personalSequence);
+                gunSoulWorldOnlineStartSequence = restore.snapshot.gunSoulWorldSequence ?? 0u;
+                QueueGunSoulRecoveryWorld(restore.snapshot.gunSoul, restore.snapshot.floor, restore.player);
+            }
             InstallNpcContributionRecords(restore.contributions);
             InstallLocalNpcTrades(restore.trades);
             completedPickupGrants.Clear();
@@ -556,11 +569,6 @@ namespace EtgMultiplayer
             incomeWalletRestored = true; incomeBranchAuthority = restore.snapshot.incomeBranch;
             nextDropId = restore.snapshot.nextDrop; nextHitSequence = restore.snapshot.hitSequence;
             localVitals = restore.vitals; restore.player.DeathsThisRun = localVitals.deaths;
-            RequireClientJournalRestore(restore);
-            RestoreNpcGunslingTasks(restore);
-            RequireClientJournalRestore(restore);
-            RestoreNpcWinchesterGames(restore);
-            RequireClientJournalRestore(restore);
             RestoreActiveItemOrdinal(restore.snapshot.activeItemUseOrdinal);
             // Install with the item cooldowns, never on receipt renewal. A later
             // floor or a restarted host owns a different cumulative ledger.
@@ -570,7 +578,6 @@ namespace EtgMultiplayer
                 damageCreditAppliedTotal = activeItemDamageCreditAppliedTotal = restore.snapshot.damageApplied;
                 damageCreditAppliedSequence = restore.snapshot.damageSequence;
             }
-            RequireClientJournalRestore(restore);
             restore.completed = true;
             if (restore.positionPending) pendingTeleporterJournalPosition = restore;
             LogBoth("Client recovery inventory and operation journal restored: floor=" + restore.snapshot.floor
