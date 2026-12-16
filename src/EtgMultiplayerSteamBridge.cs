@@ -1822,6 +1822,11 @@ namespace EtgMultiplayer
                     LeaveLegacyPublicRoom();
                     return;
                 }
+                // 在名单刷新时跟随房主收窄可见性，避免大厅每帧查询 Steam。
+                if (activeTransportKind == TransportKind.Steam && IsClient && SteamBoardActive()
+                    && steamRoomVisibility == SteamRoomVisibility.Public
+                    && SteamMatchmaking.GetLobbyData(steamLobbyId, "etgm_visibility") == "friends")
+                    steamRoomVisibility = SteamRoomVisibility.Friends;
                 if (!RefreshSteamMembership())
                 {
                     if (steamRoomPresence.Published) steamRoomPresence.Clear();

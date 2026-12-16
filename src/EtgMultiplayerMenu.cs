@@ -532,7 +532,7 @@ namespace EtgMultiplayer
             SetNetworkMenuView(NetworkMenuView.SteamBrowser);
         }
 
-        private dfButton CreateNetworkMenuButton(string name, float y, MouseEventHandler action)
+        private dfButton CreateNetworkMenuButton(string name, MouseEventHandler action)
         {
             dfButton source = networkMainMenu.NewGameButton;
             dfButton button = networkMenu.AddControl<LobbyMenuButton>();
@@ -555,8 +555,6 @@ namespace EtgMultiplayer
             button.AutoSize = false;
             button.TextAlignment = TextAlignment.Left;
             button.VerticalAlignment = dfVerticalAlignment.Middle;
-            button.RelativePosition = new Vector3(0f, y, 0f);
-            button.Size = new Vector2(networkMenu.Width, 48f);
             button.IsInteractive = true;
             button.CanFocus = true;
             button.Click += action;
@@ -575,7 +573,7 @@ namespace EtgMultiplayer
             return baseScale;
         }
 
-        private dfLabel CreateNetworkMenuLabel(string name, float y, float height)
+        private dfLabel CreateNetworkMenuLabel(string name)
         {
             dfButton source = networkMainMenu.NewGameButton;
             dfLabel label = networkMenu.AddControl<dfLabel>();
@@ -591,8 +589,6 @@ namespace EtgMultiplayer
             label.ShadowOffset = source.ShadowOffset;
             label.IsInteractive = false;
             label.Pivot = dfPivotPoint.TopLeft;
-            label.Size = new Vector2(networkMenu.Width, height);
-            label.RelativePosition = new Vector3(0f, y, 0f);
             return label;
         }
 
@@ -602,22 +598,20 @@ namespace EtgMultiplayer
             networkMenu.name = "EtgmMultiplayerMenu";
             networkMenu.BackgroundSprite = "";
             networkMenu.Pivot = dfPivotPoint.TopLeft;
-            networkMenu.Size = new Vector2(780f, 354f);
             networkMenu.ClipChildren = false;
-            networkMenuTitle = CreateNetworkMenuLabel("EtgmMenuTitle", 0f, 45f);
-            networkHostButton = CreateNetworkMenuButton("EtgmHost", 78f, delegate { BeginMenuHosting(); });
-            networkJoinButton = CreateNetworkMenuButton("EtgmJoin", 129f,
+            networkMenuTitle = CreateNetworkMenuLabel("EtgmMenuTitle");
+            networkHostButton = CreateNetworkMenuButton("EtgmHost", delegate { BeginMenuHosting(); });
+            networkJoinButton = CreateNetworkMenuButton("EtgmJoin",
                 delegate { SetNetworkMenuView(NetworkMenuView.Join); });
-            networkReconnectButton = CreateNetworkMenuButton("EtgmRejoin", 180f, delegate
+            networkReconnectButton = CreateNetworkMenuButton("EtgmRejoin", delegate
             {
                 if (availableClientJournal == null) return;
                 SetNetworkMenuView(NetworkMenuView.Join);
                 networkAddressInput.Text = availableClientJournal.address;
                 BeginMenuJoining();
             });
-            // 主机方式：Steam 房间（好友可见）与 IP 直连主机并存；Steam 不可用时按钮明确报不可用，
-            // IP 那一项照旧可用（不把整个联机入口禁掉）。
-            networkSteamHostButton = CreateNetworkMenuButton("EtgmSteamHost", 78f, delegate
+            // 房间内复用为邀请好友或切换局域网地址。
+            networkSteamHostButton = CreateNetworkMenuButton("EtgmSteamHost", delegate
             {
                 if (networkMenuView != NetworkMenuView.Steam) return;
                 if (TeamRoomOpen())
@@ -636,7 +630,7 @@ namespace EtgMultiplayer
                 browserCreatingRoom = false;
                 SetNetworkMenuView(NetworkMenuView.SteamCreate);
             });
-            networkSteamJoinButton = CreateNetworkMenuButton("EtgmSteamJoin", 129f, delegate
+            networkSteamJoinButton = CreateNetworkMenuButton("EtgmSteamJoin", delegate
             {
                 if (networkMenuView != NetworkMenuView.Steam) return;
                 // 房间已经开着时，这一行是"离开房间"；没开时才是"加入房间"
@@ -648,7 +642,7 @@ namespace EtgMultiplayer
                 }
                 SetNetworkMenuView(NetworkMenuView.Join);
             });
-            networkSteamBrowseButton = CreateNetworkMenuButton("EtgmSteamBrowse", 180f,
+            networkSteamBrowseButton = CreateNetworkMenuButton("EtgmSteamBrowse",
                 delegate
                 {
                     if (networkMenuView == NetworkMenuView.Steam)
@@ -659,8 +653,8 @@ namespace EtgMultiplayer
                     else if (networkMenuView == NetworkMenuView.SteamBrowser)
                         RequestSteamDirectory(true);
                 });
-            networkSteamStatus = CreateNetworkMenuLabel("EtgmSteamStatus", 180f, 62f);
-            networkSteamMembers = CreateNetworkMenuLabel("EtgmSteamMembers", 180f, 92f);
+            networkSteamStatus = CreateNetworkMenuLabel("EtgmSteamStatus");
+            networkSteamMembers = CreateNetworkMenuLabel("EtgmSteamMembers");
             networkSteamRoomNameInput = networkMenu.AddControl<NetworkAddressTextbox>();
             networkSteamRoomNameInput.name = "EtgmSteamRoomName";
             networkSteamRoomNameInput.Font = menu.NewGameButton.Font;
@@ -669,14 +663,13 @@ namespace EtgMultiplayer
             LobbyInputStyle(networkSteamRoomNameInput);
             networkSteamRoomNameInput.Pivot = dfPivotPoint.TopLeft;
             networkSteamRoomNameInput.Padding = new RectOffset(12, 12, 9, 6);
-            networkSteamRoomNameInput.Size = new Vector2(networkMenu.Width, 48f);
             networkSteamRoomNameInput.MaxLength = 64;
             networkSteamRoomNameInput.SelectOnFocus = true;
             networkSteamRoomNameInput.Text = MenuText("My Room", "我的联机房间");
             networkSteamRoomNameInput.IsInteractive = true;
             networkSteamRoomNameInput.CanFocus = true;
             networkSteamRoomNameInput.BackgroundSprite = networkSteamRoomNameInput.SelectionSprite = "input-fill";
-            networkSteamPublicButton = CreateNetworkMenuButton("EtgmSteamPublic", 0f,
+            networkSteamPublicButton = CreateNetworkMenuButton("EtgmSteamPublic",
                 delegate
                 {
                     if (networkMenuView == NetworkMenuView.SteamBrowser || networkMenuView == NetworkMenuView.Choose)
@@ -687,9 +680,9 @@ namespace EtgMultiplayer
                         SetNetworkMenuView(NetworkMenuView.SteamBrowser);
                         RequestSteamDirectory(true);
                     }
+                    else if (steamRoomVisibility == SteamRoomVisibility.Public) return;
                     else if (networkMenuView == NetworkMenuView.Steam && SteamBoardActive())
                     {
-                        // 设计 §4.2：房间开着时房主可在"公开 / 仅好友可见"之间切换。
                         if (!ChangeSteamVisibility(SteamRoomVisibility.Public))
                             SetSteamNotice(string.IsNullOrEmpty(steamError)
                                 ? MenuText("Visibility cannot change right now.", "当前不可修改可见性。") : steamError, 8f);
@@ -701,7 +694,7 @@ namespace EtgMultiplayer
                         SetNetworkMenuView(NetworkMenuView.SteamCreate);
                     }
                 });
-            networkSteamFriendsButton = CreateNetworkMenuButton("EtgmSteamFriends", 0f,
+            networkSteamFriendsButton = CreateNetworkMenuButton("EtgmSteamFriends",
                 delegate
                 {
                     if (networkMenuView == NetworkMenuView.SteamBrowser || networkMenuView == NetworkMenuView.Choose)
@@ -712,6 +705,7 @@ namespace EtgMultiplayer
                         SetNetworkMenuView(NetworkMenuView.SteamBrowser);
                         RequestSteamDirectory(true);
                     }
+                    else if (steamRoomVisibility == SteamRoomVisibility.Friends) return;
                     else if (networkMenuView == NetworkMenuView.Steam && SteamBoardActive())
                     {
                         if (!ChangeSteamVisibility(SteamRoomVisibility.Friends))
@@ -725,7 +719,7 @@ namespace EtgMultiplayer
                         SetNetworkMenuView(NetworkMenuView.SteamCreate);
                     }
                 });
-            networkSteamCreateButton = CreateNetworkMenuButton("EtgmSteamCreate", 0f, delegate
+            networkSteamCreateButton = CreateNetworkMenuButton("EtgmSteamCreate", delegate
             {
                 if (networkMenuView == NetworkMenuView.SteamBrowser || networkMenuView == NetworkMenuView.Choose)
                 {
@@ -762,7 +756,7 @@ namespace EtgMultiplayer
             for (int row = 0; row < networkSteamRoomRows.Length; row++)
             {
                 int captured = row;
-                networkSteamRoomRows[row] = CreateNetworkMenuButton("EtgmSteamRoom" + row, 0f,
+                networkSteamRoomRows[row] = CreateNetworkMenuButton("EtgmSteamRoom" + row,
                     delegate
                     {
                         if (networkMenuView == NetworkMenuView.SteamBrowser) SelectBrowserRow(captured);
@@ -771,7 +765,7 @@ namespace EtgMultiplayer
             // 房间开着时的“复制房间号”住在四格大厅（dfGUI 按钮 networkSteamCopyButton），
             // 状态行在无房间态显示 Steam 可用性/阶段。
             // R13.4：房间页的第三行——房主按它才真正开局（先建房、先邀请，再开始）。
-            networkSteamStartButton = CreateNetworkMenuButton("EtgmSteamStart", 277f, delegate
+            networkSteamStartButton = CreateNetworkMenuButton("EtgmSteamStart", delegate
             {
                 if (networkMenuView != NetworkMenuView.Steam) return;
                 if (!(SteamHasLobby ? StartSteamHostFromRoom() : StartTeamCharacterSelection()))
@@ -780,9 +774,9 @@ namespace EtgMultiplayer
             });
             // Choose 页多一行"Steam 联机"：IP 两项与它各自独立，Steam 不可用时这一行明说不可用，
             // 但**不会**把 IP 入口一起禁掉（计划 16.2 第 1 条）。
-            networkSteamButton = CreateNetworkMenuButton("EtgmSteam", 180f,
+            networkSteamButton = CreateNetworkMenuButton("EtgmSteam",
                 delegate { SetNetworkMenuView(NetworkMenuView.Steam); });
-            networkContinueHostButton = CreateNetworkMenuButton("EtgmContinueHost", 180f, delegate
+            networkContinueHostButton = CreateNetworkMenuButton("EtgmContinueHost", delegate
             {
                 if (networkMenuView != NetworkMenuView.Choose) return;
                 if (BeginHostContinuation()) EnterFoyerFromNetworkMenu();
@@ -790,7 +784,7 @@ namespace EtgMultiplayer
                     ? MenuText("HOST CHECKPOINT UNAVAILABLE", "\u4e3b\u673a\u68c0\u67e5\u70b9\u65e0\u6cd5\u6062\u590d")
                     : hostCheckpointError;
             });
-            networkAddressLabel = CreateNetworkMenuLabel("EtgmAddressLabel", 55f, 38f);
+            networkAddressLabel = CreateNetworkMenuLabel("EtgmAddressLabel");
             networkAddressInput = networkMenu.AddControl<NetworkAddressTextbox>();
             networkAddressInput.name = "EtgmHostAddress";
             networkAddressInput.Font = menu.NewGameButton.Font;
@@ -804,9 +798,7 @@ namespace EtgMultiplayer
             networkAddressInput.TextScale = ApplyNetworkMenuTextScale(menu.NewGameButton.TextScale * 0.7f);
             LobbyInputStyle(networkAddressInput);
             networkAddressInput.Pivot = dfPivotPoint.TopLeft;
-            networkAddressInput.RelativePosition = new Vector3(0f, 98f, 0f);
             networkAddressInput.Padding = new RectOffset(12, 12, 9, 6);
-            networkAddressInput.Size = new Vector2(networkMenu.Width, 54f);
             networkAddressInput.MaxLength = 64;
             networkAddressInput.SelectOnFocus = true;
             networkAddressInput.Text = ipField;
@@ -817,9 +809,9 @@ namespace EtgMultiplayer
             EnsureBrowserControls();
             networkAddressInput.TextSubmitted += delegate { BeginMenuJoining(); };
             networkAddressInput.TextCancelled += delegate { BackFromNetworkMenu(); };
-            networkMenuStatus = CreateNetworkMenuLabel("EtgmConnectionStatus", 164f, 80f);
-            networkConnectButton = CreateNetworkMenuButton("EtgmConnect", 248f, delegate { BeginMenuJoining(); });
-            networkBackButton = CreateNetworkMenuButton("EtgmBack", 299f, delegate { BackFromNetworkMenu(); });
+            networkMenuStatus = CreateNetworkMenuLabel("EtgmConnectionStatus");
+            networkConnectButton = CreateNetworkMenuButton("EtgmConnect", delegate { BeginMenuJoining(); });
+            networkBackButton = CreateNetworkMenuButton("EtgmBack", delegate { BackFromNetworkMenu(); });
             // 四格大厅的格子控件（素材条带 + 盖字底 + 名字标签）懒建一次，房间页专用。
             EnsureSteamBoardControls();
             networkMenu.IsVisible = false;
@@ -909,74 +901,52 @@ namespace EtgMultiplayer
             // 加入页/连接页共用地址框那套控件；Steam 页是独立的房间页，两者不许同屏。
             bool addressView = view == NetworkMenuView.Join || connecting;
             bool roomOpen = TeamRoomOpen();
-            networkMenuTitle.Text = steamCreate
-                ? MenuText("CREATE ROOM", "创建联机房间")
-                : steamBrowser
-                    ? MenuText("MULTIPLAYER LOBBY", "联机大厅")
-                    : view == NetworkMenuView.Join || connecting
-                        ? MenuText("JOIN BY ROOM ID / IP", "房间号 / IP 加入")
-                        : steam
-                            ? (roomOpen ? MenuText("TEAM ROOM", "集结队伍") : MenuText("MULTIPLAYER", "联机大厅"))
-                            : MenuText("MULTIPLAYER", "联机大厅");
-            networkHostButton.Text = MenuText("HOST GAME", "\u4f5c\u4e3a\u4e3b\u673a");
-            networkJoinButton.Text = MenuText("JOIN GAME", "\u52a0\u5165\u6e38\u620f");
             networkReconnectButton.Text = MenuText("REJOIN LAST RUN (SLOT ", "重新加入上一局（槽 ")
                 + SaveManager.CurrentSaveSlot + MenuText(")", "）");
             networkContinueHostButton.Text = MenuText("CONTINUE LAST RUN (SLOT ", "继续上一局（槽 ")
                 + SaveManager.CurrentSaveSlot + MenuText(")", "）");
             // 标签别再写 Ctrl+V 提示（太长会被 logo 压住，用户截图），提示移到下方状态行。
             networkAddressLabel.Text = MenuText("STEAM LOBBY ID OR LAN IP[:PORT]", "输入 Steam 房间号或局域网 IP[:端口]");
-            networkSteamHostButton.Text = roomOpen
-                ? MenuText("INVITE FRIENDS (STEAM)", "邀请好友（Steam）")
-                : MenuText("CREATE STEAM LOBBY", "Steam 创建房间");
-            // 房间开着时第二行是"离开房间"：房间页必须能自己退房，而不是只能靠返回键留下
-            // 一个别人还能进的空房间（旧版只有创建和加入两个语义，退房只能靠关菜单）。
-            networkSteamJoinButton.Text = roomOpen
-                ? MenuText("LEAVE STEAM ROOM", "离开 Steam 房间")
-                : MenuText("JOIN STEAM ROOM", "加入 Steam 房间");
+            if (steam && !roomOpen)
+            {
+                networkSteamHostButton.IsEnabled = networkSteamJoinButton.IsEnabled = true;
+                networkSteamHostButton.Text = MenuText("CREATE ROOM", "创建房间");
+                networkSteamJoinButton.Text = MenuText("JOIN BY ID / IP", "房间号 / IP 加入");
+            }
             networkSteamBrowseButton.Text = steamBrowser
-                ? MenuText("REFRESH ROOMS", "刷新房间")
+                ? MenuText("REFRESH", "刷新")
                 : MenuText("BROWSE PUBLIC ROOMS", "浏览公开房间");
-            networkSteamPublicButton.Text = steamRoomVisibility == SteamRoomVisibility.Public
-                ? MenuText("[x] PUBLIC", "[√] 公开") : MenuText("[ ] PUBLIC", "[ ] 公开");
-            networkSteamFriendsButton.Text = steamRoomVisibility == SteamRoomVisibility.Friends
-                ? MenuText("[x] FRIENDS ONLY", "[√] 仅好友可见") : MenuText("[ ] FRIENDS ONLY", "[ ] 仅好友可见");
-            networkSteamCreateButton.Text = MenuText("CREATE ROOM", "创建房间");
-            // 房主在房间里、且还没开局时才出现"开始游戏"；它是房主真正进入前厅的唯一入口
-            // （好友可以先在名单里等，房主准备好再开始）。客户端同位置是禁用的"等待主机"。
-            bool board = steam && roomOpen; // 房间开着：整页换成固定四格大厅
-            networkSteamStartButton.Text = MenuText("ENTER ASSEMBLY FOYER", "进入集结前厅");
+            if (steamBrowser) networkSteamCreateButton.Text = MenuText("CREATE ROOM", "创建房间");
+            bool board = steam && roomOpen;
             networkSteamStartButton.IsVisible = board;
             RefreshSteamEntryButton();
             networkConnectButton.Text = MenuText("CONNECT", "\u8fde\u63a5");
-            networkBackButton.Text = connecting ? MenuText("CANCEL", "\u53d6\u6d88") : MenuText("BACK", "\u8fd4\u56de");
             networkMenuStatus.Text = choose && availableClientJournal == null && !string.IsNullOrEmpty(recoveryError)
                 ? recoveryError : "";
             networkHostButton.IsVisible = networkJoinButton.IsVisible = choose;
-            // Steam 页两行在两种形态下都出现：无房间=创建/加入（全宽），有房间=邀请/离开
-            //（四格大厅的右列半宽按钮）。文案在上方按 roomOpen 切换。
             networkSteamHostButton.IsVisible = networkSteamJoinButton.IsVisible = steam;
-            networkSteamBrowseButton.IsVisible = steam || steamBrowser;
-            networkSteamCreateButton.IsVisible = steamCreate || steamBrowser || choose;
-            networkSteamPublicButton.IsVisible = steamCreate || steamBrowser || (board && SteamHasLobby);
-            networkSteamFriendsButton.IsVisible = steamCreate || steamBrowser || (board && SteamHasLobby);
+            networkSteamBrowseButton.IsVisible = (steam && !board) || steamBrowser;
+            networkSteamCreateButton.IsVisible = steamCreate || steamBrowser;
+            networkSteamPublicButton.IsVisible = networkSteamFriendsButton.IsVisible =
+                steamCreate || steamBrowser || choose || (board && SteamHasLobby);
             networkSteamRoomNameInput.IsVisible = steamCreate;
             if (steamCreate && string.IsNullOrEmpty(networkSteamRoomNameInput.Text))
                 networkSteamRoomNameInput.Text = MenuText("My Room", "我的联机房间");
             if (networkSteamRoomRows != null)
                 for (int i = 0; i < networkSteamRoomRows.Length; i++)
                     networkSteamRoomRows[i].IsVisible = steamBrowser;
-            networkSteamButton.IsVisible = choose;
+            networkSteamButton.IsVisible = false;
             if (networkSteamCopyButton != null) networkSteamCopyButton.IsVisible = board;
             if (!board) HideSteamBoardControls();
             // 状态行：房间页（无论开没开房）与加入页都显示；房间开着时显示"房间号 + 人数"。
             networkSteamStatus.IsVisible = steam || steamCreate || steamBrowser || view == NetworkMenuView.Join;
             if (networkSteamStatus.IsVisible)
-                networkSteamStatus.Text = board ? BoardSubtitle()
+                networkSteamStatus.Text = board ? ""
                     : steamBrowser ? (directoryBusy ? MenuText("SEARCHING ROOMS...", "正在查询房间…")
                         : string.IsNullOrEmpty(directoryError) ? MenuText("SELECT A ROOM TO JOIN.", "选择一个房间加入。")
                         : directoryError)
-                    : steamCreate ? MenuText("Choose visibility before creating.", "创建前请选择房间可见性。")
+                    : steamCreate ? (steamRoomVisibility == SteamRoomVisibility.Unselected
+                        ? MenuText("Choose visibility before creating.", "创建前请选择房间可见性。") : "")
                     : SteamStatusText();
             // 连接/恢复状态行属于选择页与加入页；Steam 房间页有自己的一行，两者同屏就会叠字
             // （夹具的 `MenuControlsDoNotOverlap` 就是这么量出来的）。
@@ -987,78 +957,6 @@ namespace EtgMultiplayer
             networkSteamMembers.Text = "";
             networkReconnectButton.IsVisible = choose && availableClientJournal != null;
             networkContinueHostButton.IsVisible = choose && availableHostCheckpoint != null;
-            // Choose 页的行序：主机(78) → 加入(129) → Steam 联机(180) → 重新加入(231) → 继续上一局(282)，
-            // 之后是状态行与返回。行数会变（Steam 这一行始终在，两个恢复按钮按可用性出现），
-            // 所以位置从"最后一行"算出来、面板高度跟着走——不再维护两套写死的数字。
-            // 用户要求（2026-09-24）：行位与控件高度都按游戏画面等比缩放（设计值 × s）。
-            Vector2 layoutScreen = networkMainMenu.NewGameButton.GUIManager.GetScreenSize();
-            float s = PanelLayoutScale(layoutScreen);
-            float lastRow = 180f;
-            if (networkReconnectButton.IsVisible) lastRow = 231f;
-            if (networkContinueHostButton.IsVisible) lastRow = networkReconnectButton.IsVisible ? 282f : 231f;
-            float statusRow = (lastRow + 51f) * s;
-            float chooseBackRow = statusRow + 68f * s;
-            networkReconnectButton.RelativePosition = new Vector3(0f, 231f * s, 0f);
-            networkContinueHostButton.RelativePosition =
-                new Vector3(0f, (networkReconnectButton.IsVisible ? 282f : 231f) * s, 0f);
-            // 诊断/主机检查点两行（CHOOSE 页）与所有按钮的基础高度（各页自己的布局会覆盖特殊排布的行）。
-            networkHostButton.RelativePosition = new Vector3(0f, 78f * s, 0f);
-            networkJoinButton.RelativePosition = new Vector3(0f, 129f * s, 0f);
-            networkSteamButton.RelativePosition = new Vector3(0f, 180f * s, 0f);
-            networkHostButton.Height = networkJoinButton.Height = 40f * s;
-            networkReconnectButton.Height = networkContinueHostButton.Height = 40f * s;
-            networkSteamButton.Height = 40f * s;
-            networkAddressLabel.Height = 38f * s;
-            networkAddressInput.Height = 54f * s;
-            networkConnectButton.Height = 40f * s;
-            networkSteamRoomNameInput.Height = 48f * s;
-            // Steam 页（没有房间时）：状态(47) → 创建(226) → 加入(277) → 返回(328)。
-            // 房间开着时这一页整体换成 dfGUI 四格大厅（LayoutSteamBoard 每帧重排行位），
-            // 这些 y 只对无房间态有意义。
-            // 旧版把名单/复制/邀请/开始全塞进 dfGUI 行，状态行换行溢出压名单
-            // （用户截图里“名字显示不全”其实是叠字+底部截断），这就是大厅替换的直接原因。
-            // 加入页：地址标签(55) → 地址框(98) → Steam 进度(158) → 连接进度(204) →
-            // 连接(288) → 返回(339)。两套行位置各自成一套，**绝不复用同一批 y**。
-            const float steamStatusRow = 47f, steamRow1 = 226f,
-                steamRow2 = 277f, steamBackRow = 328f;
-            const float joinSteamRow = 158f, joinStatusRow = 204f, joinConnectRow = 288f, joinBackRow = 339f;
-            float backRow = steamCreate ? 345f * s : steamBrowser ? 471f * s
-                : steam ? steamBackRow * s : choose ? chooseBackRow : joinBackRow * s;
-            networkBackButton.RelativePosition = new Vector3(0f, backRow, 0f);
-            networkMenu.Height = steamBrowser ? 508f * s : backRow + 66f * s;
-            networkSteamStatus.RelativePosition = new Vector3(0f,
-                (steamCreate || steamBrowser ? 47f : steam ? steamStatusRow : joinSteamRow) * s, 0f);
-            networkSteamStatus.Height = (steam || steamCreate || steamBrowser ? 48f : 40f) * s;
-            networkSteamHostButton.RelativePosition = new Vector3(0f, steamRow1 * s, 0f);
-            networkSteamJoinButton.RelativePosition = new Vector3(0f, steamRow2 * s, 0f);
-            networkSteamHostButton.Height = networkSteamJoinButton.Height = 40f * s;
-            networkSteamBrowseButton.Height = 40f * s;
-            networkSteamCreateButton.Height = 40f * s;
-            networkSteamPublicButton.Height = networkSteamFriendsButton.Height = 40f * s;
-            networkAddressLabel.RelativePosition = new Vector3(0f, 55f * s, 0f);
-            networkAddressInput.RelativePosition = new Vector3(0f, 98f * s, 0f);
-            if (steamCreate)
-            {
-                networkSteamRoomNameInput.RelativePosition = new Vector3(0f, 100f * s, 0f);
-                networkSteamPublicButton.RelativePosition = new Vector3(0f, 157f * s, 0f);
-                networkSteamFriendsButton.RelativePosition = new Vector3(0f, 208f * s, 0f);
-                networkSteamCreateButton.RelativePosition = new Vector3(0f, 277f * s, 0f);
-            }
-            if (steamBrowser)
-            {
-                networkSteamPublicButton.RelativePosition = new Vector3(0f, 93f * s, 0f);
-                networkSteamFriendsButton.RelativePosition = new Vector3(0f, 93f * s, 0f);
-                networkSteamPublicButton.Size = networkSteamFriendsButton.Size =
-                    new Vector2((networkMenu.Width - 8f * s) * 0.5f, 42f * s);
-                networkSteamFriendsButton.RelativePosition = new Vector3(
-                    (networkMenu.Width - 8f * s) * 0.5f + 8f * s, 93f * s, 0f);
-                for (int i = 0; i < networkSteamRoomRows.Length; i++)
-                {
-                    networkSteamRoomRows[i].RelativePosition = new Vector3(0f, (142f + i * 38f) * s, 0f);
-                    networkSteamRoomRows[i].Size = new Vector2(networkMenu.Width, 34f * s);
-                }
-                networkSteamCreateButton.RelativePosition = new Vector3(0f, 342f * s, 0f);
-            }
             if (networkContinueHostButton.IsVisible)
                 networkMenuStatus.Text = MenuText("Slot ", "存档槽 ") + SaveManager.CurrentSaveSlot + " · "
                     + MenuText("FLOOR CHECKPOINT ", "\u5173\u5361\u8d77\u70b9\u68c0\u67e5\u70b9 ")
@@ -1072,13 +970,10 @@ namespace EtgMultiplayer
                 networkMenuStatus.Text = MenuText("Save slot ", "当前存档槽 ") + SaveManager.CurrentSaveSlot
                     + MenuText(" has no multiplayer checkpoint; saves from other slots are kept separate.",
                         " 没有可继续的联机记录；其他槽的记录不会代入。");
-            networkMenuStatus.RelativePosition = new Vector3(0f, (choose ? statusRow : joinStatusRow * s), 0f);
-            networkMenuStatus.Height = (choose ? 62f : 76f) * s;
             // 地址标签/地址框/连接键**只属于**加入页与连接页。Steam 房间页把它们全部隐藏——
             // 不是"留在原地不管"，那正是用户截图里"地址框压在房间按钮上"的来源。
             networkAddressLabel.IsVisible = networkAddressInput.IsVisible = addressView;
             networkConnectButton.IsVisible = addressView;
-            networkConnectButton.RelativePosition = new Vector3(0f, joinConnectRow * s, 0f);
             networkConnectButton.IsEnabled = !connecting;
             networkAddressInput.ReadOnly = connecting;
             networkAddressInput.IsInteractive = !connecting;
@@ -1108,10 +1003,8 @@ namespace EtgMultiplayer
                 : new List<dfControl> { networkAddressInput, networkConnectButton, networkBackButton };
             if (choose && networkReconnectButton.IsVisible) controls.Insert(2, networkReconnectButton);
             if (choose && networkContinueHostButton.IsVisible) controls.Insert(2, networkContinueHostButton);
-            LayoutNativeNetworkMenu();
             TickSteamBoardPage();
-            LayoutSteamBoard();
-            LayoutBrowser();
+            LayoutNativeNetworkMenu();
             if (board)
             {
                 if (networkMidRunJoinButton != null && networkMidRunJoinButton.IsVisible)
@@ -1156,9 +1049,6 @@ namespace EtgMultiplayer
                 RequestSteamDirectory(false);
             }
             else directoryVisible = false;
-            // 面板是 GUIManager 的顶层控件：把整棵树对齐到主菜单按钮所在的层（相机只渲染该层），
-            // 否则 AddControl 出来的 GameObject 留在 layer 0，相机看不见它们。
-            if (networkMenu.IsVisible) MatchMenuLayer(networkMenu);
         }
 
         // 主菜单 UI 相机只渲染自己那一层（实测 cullingMask 只含该层），而 AddControl 出来的
@@ -1183,7 +1073,6 @@ namespace EtgMultiplayer
         {
             if (networkMenuView != NetworkMenuView.SteamBrowser || networkSteamRoomRows == null) return;
             TickSteamDirectory();
-            UpdateBrowser();
         }
 
         // 创建页每帧刷新（设计 §2.2）：创建进行中按钮禁用重复提交、显示"创建中"并可取消，
@@ -1192,12 +1081,6 @@ namespace EtgMultiplayer
         {
             if (networkMenuView != NetworkMenuView.SteamCreate || networkSteamCreateButton == null) return;
             bool creating = steamLobby != null && steamLobby.Phase == SteamLobbyPhase.CreatingLobby;
-            networkSteamCreateButton.IsEnabled = !creating
-                && steamRoomVisibility != SteamRoomVisibility.Unselected
-                && SteamRoomText.Clean(networkSteamRoomNameInput.Text, 64).Length > 0;
-            networkSteamCreateButton.Text = creating
-                ? MenuText("CREATING", "创建中...")
-                : MenuText("CREATE ROOM", "创建房间");
             if (creating)
                 networkSteamStatus.Text = MenuText("CREATING ROOM...", "正在创建房间…");
             else if (steamLobby != null && !steamLobby.SteamEntryAvailable) networkSteamStatus.Text = SteamAvailabilityDetail();
@@ -1340,12 +1223,11 @@ namespace EtgMultiplayer
                 && !string.IsNullOrEmpty(OwnSteamId())
                 && LocalContentFingerprint() != 0)
             {
-                SteamRoomVisibility visibility = steamRoomVisibility == SteamRoomVisibility.Unselected
-                    ? SteamRoomVisibility.Friends : steamRoomVisibility;
                 string roomName = networkSteamRoomNameInput != null
                     && SteamRoomText.Clean(networkSteamRoomNameInput.Text, 64).Length > 0
                     ? networkSteamRoomNameInput.Text : MenuText("My Room", "我的联机房间");
-                if (BeginSteamHostLobby(roomName, visibility))
+                // 直连页和 F9 都没有可见性选项，不沿用创建页草稿或上个房间的公开设置。
+                if (BeginSteamHostLobby(roomName, SteamRoomVisibility.Friends))
                 {
                     if (networkMenuStatus != null)
                         networkMenuStatus.Text = MenuText("Opening Steam + LAN room...", "正在创建 Steam + 局域网房间...");
@@ -1498,13 +1380,11 @@ namespace EtgMultiplayer
                 return;
             }
             networkMainMenu.NewGameButton.GUIManager.UIScale = Pixelator.Instance.ScaleTileScale / 3f;
-            LayoutNativeNetworkMenu();
             RefreshSteamRoomPage();
             TickSteamBoardPage();
             TickSteamBrowserPage();
             TickSteamCreatePage();
-            LayoutSteamBoard();
-            LayoutBrowser();
+            LayoutNativeNetworkMenu();
             networkLobbyNavigation.Refresh(networkMenu);
             TickAddressClipboardShortcuts();
             if (networkMenuView == NetworkMenuView.Steam && IsClient && clientTeamEntryGranted

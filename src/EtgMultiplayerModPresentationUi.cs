@@ -1260,21 +1260,18 @@ namespace EtgMultiplayer
             ShowKeyConflict(target);
         }
 
+        private bool panelDiagnosticsOpen;
+
+        private static bool PanelToggle(bool selected, string label)
+        {
+            return GUILayout.Toggle(selected, (selected ? "[x] " : "[ ] ") + label);
+        }
+
         private void DrawPanel(int id)
         {
             GUILayout.BeginVertical();
             networkPanelScroll = GUILayout.BeginScrollView(networkPanelScroll,
                 GUILayout.Height(Mathf.Max(120f, Mathf.Min(458f, Screen.height - 66f))));
-            if (DebugModeEnabled)
-            {
-                bool godMode = GUILayout.Toggle(DebugGodModeSelected, MenuText("God Mode", "\u89d2\u8272\u65e0\u654c"));
-                if (godMode != DebugGodModeSelected) SetDebugGodMode(godMode);
-            }
-            bool dropInfoOn = DropInfoEnabled;
-            bool nextDropInfoOn = GUILayout.Toggle(dropInfoOn,
-                MenuText("Left Info Panel (" + DropInfoToggleKey + ")", "左侧图鉴面板 (" + DropInfoToggleKey + ")"));
-            if (nextDropInfoOn != dropInfoOn) SetDropInfoPanelEnabled(nextDropInfoOn);
-
             // ---- session header ----
             bool isClient = HasManualPeer;
             string role = isClient ? MenuText("Client", "客户端") : MenuText("Host", "主机");
@@ -1377,43 +1374,57 @@ namespace EtgMultiplayer
                 }
             }
 
-            // ---- player info list ----
-            GUILayout.Space(6);
-            GUILayout.Label(MenuText("Players", "玩家信息"), UiTheme.PanelHeader ?? GUI.skin.label);
-            Vector3 lp;
-            string localDesc = TryGetLocalPlayerPosition(out lp)
-                ? MenuText("In-game (", "游戏中 (") + lp.x.ToString("F1") + ", " + lp.y.ToString("F1") + ")"
-                : MenuText("Foyer / Menu", "大厅/主菜单");
-            GUILayout.Label("slot" + mySlot + "  " + MenuText("Local (", "本机 (") + role + ")  " + localDesc);
-
-            if (remotePlayers.Count == 0)
-            {
-                GUILayout.Label(isClient
-                    ? MenuText("(No host data received yet)", "(尚未收到主机数据)")
-                    : MenuText("(No players connected yet)", "(尚无玩家 ping 本机)"));
-            }
-            foreach (KeyValuePair<int, Peer> kv in remotePlayers)
-            {
-                Peer p = kv.Value;
-                string posText = p.hasPos ? "(" + p.lastPos.x.ToString("F1") + ", " + p.lastPos.y.ToString("F1") + ")"
-                    : MenuText("Foyer", "大厅");
-                string slotText = "slot" + kv.Key;
-                string fresh = p.lastRx < 3f ? "" : MenuText(" [Stale ", " [丢线") + p.lastRx.ToString("F0") + "s]";
-                GUILayout.Label(slotText + "  " + (IsClient ? MenuText("via Host", "经主机") : p.handle.ToString()) + "  " + posText + fresh);
-            }
-
-            // ---- client connect controls ----
-            if (isClient || true)
+            if (panelDiagnosticsOpen || (!hosting && (!isClient || link != LinkState.Connected)))
             {
                 GUILayout.Space(6);
-                GUILayout.Label(MenuText("Host IP or IP:Port (Public or LAN):", "对方 IP 或 IP:端口 (公网或局域网):"));
+                GUILayout.Label(MenuText("Host IP or IP:Port", "主机 IP 或 IP:端口"));
                 ipField = GUILayout.TextField(ipField, 64);
-                GUILayout.BeginHorizontal();
                 if (GUILayout.Button(MenuText("Connect", "连接")) && !listenFailed)
-                {
                     BeginClientConnection(ipField);
+            }
+
+            GUILayout.Space(6);
+            bool dropInfoOn = DropInfoEnabled;
+            bool nextDropInfoOn = PanelToggle(dropInfoOn,
+                MenuText("Left Info Panel (" + DropInfoToggleKey + ")", "左侧图鉴面板 (" + DropInfoToggleKey + ")"));
+            if (nextDropInfoOn != dropInfoOn) SetDropInfoPanelEnabled(nextDropInfoOn);
+            if (GUILayout.Button(panelDiagnosticsOpen
+                ? MenuText("[-] Diagnostics", "[-] 收起诊断")
+                : MenuText("[+] Diagnostics", "[+] 展开诊断"), GUILayout.Height(26)))
+                panelDiagnosticsOpen = !panelDiagnosticsOpen;
+            if (panelDiagnosticsOpen)
+            {
+                if (DebugModeEnabled)
+                {
+                    bool godMode = PanelToggle(DebugGodModeSelected, MenuText("God Mode", "角色无敌"));
+                    if (godMode != DebugGodModeSelected) SetDebugGodMode(godMode);
                 }
-                if (GUILayout.Button(MenuText("Clear Session", "清空会话")))
+                GUILayout.Space(6);
+                GUILayout.Label(MenuText("Players", "玩家信息"), UiTheme.PanelHeader ?? GUI.skin.label);
+                Vector3 lp;
+                string localDesc = TryGetLocalPlayerPosition(out lp)
+                    ? MenuText("In-game (", "游戏中 (") + lp.x.ToString("F1") + ", " + lp.y.ToString("F1") + ")"
+                    : MenuText("Foyer / Menu", "大厅/主菜单");
+                GUILayout.Label("slot" + mySlot + "  " + MenuText("Local (", "本机 (") + role + ")  " + localDesc);
+
+                if (remotePlayers.Count == 0)
+                {
+                    GUILayout.Label(isClient
+                        ? MenuText("(No host data received yet)", "(尚未收到主机数据)")
+                        : MenuText("(No players connected yet)", "(尚无玩家 ping 本机)"));
+                }
+                foreach (KeyValuePair<int, Peer> kv in remotePlayers)
+                {
+                    Peer p = kv.Value;
+                    string posText = p.hasPos ? "(" + p.lastPos.x.ToString("F1") + ", " + p.lastPos.y.ToString("F1") + ")"
+                        : MenuText("Foyer", "大厅");
+                    string slotText = "slot" + kv.Key;
+                    string fresh = p.lastRx < 3f ? "" : MenuText(" [Stale ", " [丢线") + p.lastRx.ToString("F0") + "s]";
+                    GUILayout.Label(slotText + "  " + (IsClient ? MenuText("via Host", "经主机") : p.handle.ToString()) + "  " + posText + fresh);
+                }
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button(MenuText("Clear Session", "清空会话"),
+                    UiTheme.PanelDangerButton ?? GUI.skin.button))
                 {
                     ClearPeerState();
                     ClearEnemies();
@@ -1430,12 +1441,11 @@ namespace EtgMultiplayer
                             udpTransport.HandleFor(new IPEndPoint(IPAddress.Loopback, boundPort)));
                 }
                 GUILayout.EndHorizontal();
+                GUILayout.Space(4);
+                GUILayout.Label(MenuText(
+                    "Host must allow UDP " + boundPort + " (clients need no port forwarding). Press " + cfgToggleKey.Value + " to toggle panel.",
+                    "主机需放行 UDP " + boundPort + "(玩家无需公网)。按 " + cfgToggleKey.Value + " 开关面板。"));
             }
-
-            GUILayout.Space(4);
-            GUILayout.Label(MenuText(
-                "Host must allow UDP " + boundPort + " (clients need no port forwarding). Press " + cfgToggleKey.Value + " to toggle panel.",
-                "主机需放行 UDP " + boundPort + "(玩家无需公网)。按 " + cfgToggleKey.Value + " 开关面板。"));
             GUILayout.EndScrollView();
             GUILayout.EndVertical();
             GUI.DragWindow();

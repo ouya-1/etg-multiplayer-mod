@@ -262,6 +262,53 @@ namespace EtgMultiplayer
             }
         }
 
+        private enum LobbyCheckState { Unchecked, Checked, Pending }
+
+        // 选项只在这里写状态。图标缺失、字库无特殊符号或控件只读时仍能读出原值。
+        private void SetLobbyCheck(dfButton button, LobbyCheckState state, string caption, bool enabled)
+        {
+            bool on = state == LobbyCheckState.Checked;
+            bool waiting = state == LobbyCheckState.Pending;
+            button.IsEnabled = enabled && !waiting;
+            button.Text = (waiting ? "[?] " : on ? "[x] " : "[ ] ") + caption;
+            LobbyActionStyle(button, on ? LobbyButtonKind.Selected : LobbyButtonKind.Secondary,
+                waiting ? null : on ? "browser_check_on" : "browser_check_off", true);
+            button.TextAlignment = TextAlignment.Left;
+            button.DisabledTextColor = waiting ? LobbySky : on ? UiTheme.Brass : LobbyMuted;
+        }
+
+        private void SetLobbySegment(dfButton button, bool active, string caption, bool enabled, bool tab)
+        {
+            button.IsEnabled = enabled;
+            button.Text = caption;
+            LobbyActionStyle(button, tab ? (active ? LobbyButtonKind.TabActive : LobbyButtonKind.Tab)
+                : (active ? LobbyButtonKind.Selected : LobbyButtonKind.Secondary));
+            dfTextureSprite line = button.Find<dfTextureSprite>("EtgmTabLine");
+            if (line == null)
+            {
+                line = button.AddControl<dfTextureSprite>();
+                line.name = "EtgmTabLine";
+                line.Pivot = dfPivotPoint.TopLeft;
+                line.Texture = Texture2D.whiteTexture;
+                line.IsInteractive = line.CanFocus = false;
+            }
+            float thickness = Mathf.Max(2f, Mathf.Round(3f * PanelLayoutScale(networkMenu.Size)));
+            line.Color = line.DisabledColor = enabled ? UiTheme.Brass : UiTheme.Copper;
+            LobbyPlaceRaw(line, 0, button.Height - thickness, button.Width, thickness);
+            line.IsVisible = active;
+        }
+
+        private void SetVisibilitySegments(bool enabled)
+        {
+            // Sockets 创建前可改选公开，但已创建的好友房不能转为公开。
+            bool canSelectPublic = enabled && SelectedSteamBackendKind() == SteamBackendKind.Sockets
+                && (networkMenuView == NetworkMenuView.SteamCreate || steamRoomVisibility == SteamRoomVisibility.Public);
+            SetLobbySegment(networkSteamPublicButton, steamRoomVisibility == SteamRoomVisibility.Public,
+                MenuText("PUBLIC", "公开"), canSelectPublic, false);
+            SetLobbySegment(networkSteamFriendsButton, steamRoomVisibility == SteamRoomVisibility.Friends,
+                MenuText("FRIENDS ONLY", "仅好友可见"), enabled, false);
+        }
+
         private void LobbyButtonIcon(dfButton button, string sprite, bool browser, bool iconOnly)
         {
             dfTextureSprite icon = button.Find<dfTextureSprite>("EtgmActionIcon");
@@ -269,34 +316,38 @@ namespace EtgMultiplayer
             {
                 icon = button.AddControl<dfTextureSprite>();
                 icon.name = "EtgmActionIcon";
+                icon.Pivot = dfPivotPoint.TopLeft;
                 icon.IsInteractive = icon.CanFocus = false;
             }
             icon.Texture = LobbySprite(sprite, browser);
             icon.IsVisible = icon.Texture != null;
-            icon.Color = button.IsEnabled ? Color.white : (Color)UiTheme.Faint;
-            float size = Mathf.Min(24, button.Height - 12);
-            icon.Size = new Vector2(size, size);
-            icon.RelativePosition = new Vector3(iconOnly ? (button.Width - size) / 2 : 14,
-                (button.Height - size) / 2, 0);
-            if (iconOnly && icon.Texture != null) button.Text = "";
-            else button.Padding = new RectOffset(44, 12, 0, 0);
+            if (icon.Texture == null) return;
+            icon.Color = Color.white;
+            icon.DisabledColor = new Color32(196, 186, 196, 255);
+            float s = PanelLayoutScale(networkMenu.Size);
+            float size = Mathf.Min(24f * s, button.Height - 10f * s);
+            float inset = 12f * s;
+            LobbyPlaceRaw(icon, iconOnly ? (button.Width - size) / 2f : inset,
+                (button.Height - size) / 2f, size, size);
+            if (iconOnly) button.Text = "";
+            else button.Padding = new RectOffset(Mathf.RoundToInt(inset + size + 8f * s),
+                Mathf.RoundToInt(inset), 0, 0);
         }
 
-        private static void LobbyQuietButton(dfButton button)
+        private void LobbyActionStyle(dfButton button, LobbyButtonKind kind,
+            string sprite = null, bool browser = false, bool iconOnly = false)
         {
-            button.NormalBackgroundColor = Color.clear;
-            button.HoverBackgroundColor = button.FocusBackgroundColor = UiTheme.SurfaceHover;
-        }
-
-        private static void LobbyButtonStyle(dfButton button, dfAtlas atlas, string fill)
-        {
-            LobbyButtonStyle(button, atlas, fill, LobbyButtonKind.Primary);
+            LobbyButtonStyle(button, networkAddressInput.Atlas, "input-fill", kind);
+            if (sprite != null) LobbyButtonIcon(button, sprite, browser, iconOnly);
+            else
+            {
+                dfTextureSprite icon = button.Find<dfTextureSprite>("EtgmActionIcon");
+                if (icon != null) icon.IsVisible = false;
+            }
         }
 
         private static void LobbyButtonStyle(dfButton button, dfAtlas atlas, string fill, LobbyButtonKind kind)
         {
-            dfTextureSprite icon = button.Find<dfTextureSprite>("EtgmActionIcon");
-            if (icon != null) icon.IsVisible = false;
             button.Atlas = atlas;
             button.BackgroundSprite = button.HoverSprite = button.PressedSprite
                 = button.FocusSprite = button.DisabledSprite = fill;
@@ -338,10 +389,10 @@ namespace EtgMultiplayer
             button.NormalBackgroundColor = normal;
             button.HoverBackgroundColor = button.FocusBackgroundColor = hover;
             button.PressedBackgroundColor = pressed;
-            button.DisabledColor = UiTheme.Disabled;
+            button.DisabledColor = kind == LobbyButtonKind.Selected ? UiTheme.BrassPressed : UiTheme.Disabled;
             button.TextColor = ink;
             button.HoverTextColor = button.FocusTextColor = button.PressedTextColor = hoverInk;
-            button.DisabledTextColor = LobbyFaint;
+            button.DisabledTextColor = kind == LobbyButtonKind.Selected ? UiTheme.Brass : LobbyFaint;
             button.TextScaleMode = dfTextScaleMode.None;
             button.TextScale = LobbyTextScale(18f, button.Font == null ? 16 : button.Font.FontSize, LobbyPixelsPerUnit(button));
             button.Padding = new RectOffset(12, 12, 0, 0);
@@ -372,45 +423,17 @@ namespace EtgMultiplayer
             return image;
         }
 
-        // 每个按钮这一帧该用哪种身份。LayoutMenuPresentation 每帧给所有按钮统一刷样式，
-        // 所以身份必须在刷样式时就选对（事后再覆盖会让底色每帧来回翻）。
-        private LobbyButtonKind LobbyKindFor(dfButton button, bool browser, bool choose, bool board, dfButton activeTab)
+        // DrawVersionBadge 传入整数 Screen.width/height。实屏入口优先用原有时钟下方的右上定位；
+        // 原生货币占角时，退回 float 版的底栏专属空位，非大厅页面的定位不变。
+        private Rect VersionBadgeBounds(int screenWidth, int screenHeight, float width, int placement, Rect slot)
         {
-            if (button == networkBackButton) return LobbyButtonKind.Quiet;
-            bool tabPage = browser || choose;
-            if (button == menuIpTab)
-                return button == activeTab ? LobbyButtonKind.TabActive : LobbyButtonKind.Tab;
-            if (button == networkSteamPublicButton || button == networkSteamFriendsButton)
+            if (placement == VersionBadgeLobbySlot)
             {
-                if (tabPage) return button == activeTab ? LobbyButtonKind.TabActive : LobbyButtonKind.Tab;
-                // 创建页 / 房间内的「公开 / 仅好友可见」：被选中的是黄铜底，另一个是次要按钮。
-                bool selected = button == networkSteamPublicButton
-                    ? steamRoomVisibility == SteamRoomVisibility.Public
-                    : steamRoomVisibility == SteamRoomVisibility.Friends;
-                return selected ? LobbyButtonKind.Selected : LobbyButtonKind.Secondary;
+                if (hudCornerShift == 0f && width + 12f <= screenWidth * LobbyMaxRailShare)
+                    return VersionBadgeBoundsBelow(screenWidth, width, 0f);
+                width = Mathf.Min(width, slot.width);
             }
-            if (button == browserJoinable || button == browserCompatible || button == browserDistance)
-                return LobbyButtonKind.Quiet;
-            if (button == networkSteamBrowseButton) return browser ? LobbyButtonKind.Quiet : LobbyButtonKind.Primary;
-            if (button == networkMidRunJoinButton)
-                return allowMidRunJoin ? LobbyButtonKind.Selected : LobbyButtonKind.Secondary;
-            if (button == rulePrevious || button == ruleNext || Array.IndexOf(ruleChecks, button) >= 0)
-                return LobbyButtonKind.Secondary;
-            if (button == networkFriendlyGoopButton)
-                return FoyerLobbyRules.FriendlyGoopDamageAllowed(lobbyRules)
-                    ? LobbyButtonKind.Selected : LobbyButtonKind.Secondary;
-            if (button == browserPrevious || button == browserNext || button == networkSteamCopyButton
-                || button == networkLanCopyButton
-                || button == networkLanSwitchButton
-                || button == menuRoomIdButton || button == networkReconnectButton
-                || button == networkContinueHostButton)
-                return LobbyButtonKind.Secondary;
-            if (button == networkSteamHostButton) return board ? LobbyButtonKind.Secondary : LobbyButtonKind.Primary;
-            if (button == networkSteamJoinButton) return board ? LobbyButtonKind.Danger : LobbyButtonKind.Primary;
-            if (networkSteamRoomRows != null)
-                foreach (dfButton row in networkSteamRoomRows)
-                    if (button == row) return LobbyButtonKind.Row;
-            return LobbyButtonKind.Primary;
+            return VersionBadgeBounds((float)screenWidth, screenHeight, width, placement, slot);
         }
 
         private void EnsureMenuPresentation()
@@ -434,7 +457,9 @@ namespace EtgMultiplayer
             menuGate = LobbyImage(networkMenu, "EtgmDecorGate", LobbySprite("gate_0", false), Color.white);
             // 全部装饰都压在所有控件之下；先后顺序 = 页底 → 栏 → 黄铜线 → 面板 → 描边。
             List<dfControl> back = new List<dfControl> { menuBackdrop, menuTopBand, menuBottomBand,
-                menuTopRule, menuBottomRule, menuTitleBar, menuDivider, menuTabRule };
+                menuTopRule, menuBottomRule, menuTitleBar, menuTabRule };
+            LobbyStackFrame(back, ruleCard);
+            back.Add(menuDivider);
             LobbyStackFrame(back, menuGateFrame);
             LobbyStackFrame(back, menuListFrame);
             LobbyStackFrame(back, menuDetailFrame);
@@ -443,19 +468,57 @@ namespace EtgMultiplayer
             back.Add(menuAddressRing);
             back.Add(menuRoomNameRing);
             LobbySendBack(back);
-            menuSubtitle = CreateNetworkMenuLabel("EtgmPageSubtitle", 0, 22);
-            menuFieldTitle = CreateNetworkMenuLabel("EtgmPageFieldTitle", 0, 28);
-            menuVisibilityTitle = CreateNetworkMenuLabel("EtgmPageVisibility", 0, 28);
-            menuFacts = CreateNetworkMenuLabel("EtgmPageFacts", 0, 160);
+            menuSubtitle = CreateNetworkMenuLabel("EtgmPageSubtitle");
+            menuFieldTitle = CreateNetworkMenuLabel("EtgmPageFieldTitle");
+            menuVisibilityTitle = CreateNetworkMenuLabel("EtgmPageVisibility");
+            menuFacts = CreateNetworkMenuLabel("EtgmPageFacts");
             menuFacts.WordWrap = true;
-            menuGateCaption = CreateNetworkMenuLabel("EtgmPageGateCaption", 0, 36);
+            menuGateCaption = CreateNetworkMenuLabel("EtgmPageGateCaption");
             menuGateCaption.TextAlignment = TextAlignment.Center;
-            menuIpTab = CreateNetworkMenuButton("EtgmIpTab", 0, delegate { SetNetworkMenuView(NetworkMenuView.Choose); });
-            menuRoomIdButton = CreateNetworkMenuButton("EtgmRoomIdJoin", 0,
+            menuIpTab = CreateNetworkMenuButton("EtgmIpTab", delegate { SetNetworkMenuView(NetworkMenuView.Choose); });
+            menuRoomIdButton = CreateNetworkMenuButton("EtgmRoomIdJoin",
                 delegate { SetNetworkMenuView(NetworkMenuView.Join); });
-            menuIpTab.Text = MenuText("DIRECT / RESUME", "直连 / 续档");
-            menuRoomIdButton.Text = MenuText("JOIN BY ID / IP", "房间号 / IP 加入");
-            EnsureMidRunJoinButton();
+        }
+
+        private void LayoutLobbyHeader(float w, float screenScale, float s, bool browser, bool choose, bool board)
+        {
+            bool connecting = networkMenuView == NetworkMenuView.Connecting;
+            bool join = connecting || networkMenuView == NetworkMenuView.Join;
+            bool create = networkMenuView == NetworkMenuView.SteamCreate;
+            float textWidth = w - (board || browser ? 430f : 176f);
+            LobbyPlace(menuTitleBar, LobbyMargin, 16, 4, 58, s);
+            LobbyPlace(networkMenuTitle, LobbyMargin + LobbyGap, 12, textWidth, 36, s);
+            LobbyLabelStyle(networkMenuTitle, 28);
+            networkMenuTitle.Text = board ? MenuText("TEAM ROOM", "组队大厅")
+                : create ? MenuText("CREATE ROOM", "创建房间")
+                : join ? MenuText("JOIN BY ID / IP", "房间号 / IP 加入")
+                : MenuText("MULTIPLAYER", "联机大厅");
+            bool error = !HasManualPeer && !hosting && !steamJoining && !string.IsNullOrEmpty(linkError);
+            bool steam = steamLobby != null && steamLobby.SteamEntryAvailable;
+            LobbyPlace(menuSubtitle, LobbyMargin + LobbyGap, 52, textWidth, 26, s);
+            LobbyLabelStyle(menuSubtitle, 16);
+            menuSubtitle.Color = error ? LobbyCoral : board ? LobbyMint : LobbyMuted;
+            menuSubtitle.Text = error ? FitLobbyLabel(menuSubtitle, linkError)
+                : connecting ? MenuText("CONNECTING...", "正在连接...")
+                : board ? (IsClient ? MenuText("CLIENT", "队员") : MenuText("HOST", "房主"))
+                    + (SteamHasLobby ? UsesUdpTransport ? "  /  Steam + LAN" : "  /  Steam" : "  /  LAN")
+                : steam ? MenuText("Steam online  /  LAN", "Steam 在线  /  局域网")
+                : MenuText("Steam offline  /  LAN available", "Steam 离线  /  可用局域网");
+            if (!error) menuSubtitle.Tooltip = "";
+            LobbyPlace(networkBackButton, w - 112, LobbyTopActionY(screenScale), 76, 44, s);
+            networkBackButton.Tooltip = connecting ? MenuText("Cancel", "取消连接") : MenuText("Back", "返回");
+            networkBackButton.Text = networkBackButton.Tooltip;
+            LobbyActionStyle(networkBackButton, LobbyButtonKind.Quiet, "browser_back", true, true);
+
+            menuIpTab.IsVisible = menuTabRule.IsVisible = browser || choose;
+            if (!menuIpTab.IsVisible) return;
+            LobbyPlaceRaw(menuTabRule, LobbyMargin * s, 142f * s, networkMenu.Width - 2 * LobbyMargin * s, LobbyLine(s));
+            LobbyPlace(networkSteamPublicButton, LobbyMargin, 98, 192, LobbyRow, s);
+            LobbyPlace(networkSteamFriendsButton, LobbyMargin + 200, 98, 192, LobbyRow, s);
+            LobbyPlace(menuIpTab, LobbyMargin + 400, 98, 216, LobbyRow, s);
+            SetLobbySegment(networkSteamPublicButton, browser && !directoryFriends, MenuText("PUBLIC ROOMS", "公开房间"), true, true);
+            SetLobbySegment(networkSteamFriendsButton, browser && directoryFriends, MenuText("FRIEND ROOMS", "好友房间"), true, true);
+            SetLobbySegment(menuIpTab, choose, MenuText("DIRECT / RESUME", "直连 / 续档"), true, true);
         }
 
         private void LayoutMenuPresentation()
@@ -466,228 +529,159 @@ namespace EtgMultiplayer
             float s = PanelLayoutScale(screen);
             float w = screen.x / s, h = screen.y / s;
             float screenScale = LobbyScreenScale(s, screen.y, Screen.height);
+            LobbyLayout page = new LobbyLayout(w, h);
+            float headerRight = LobbyHeaderRight(w, screenScale, versionBadgeWidth);
             lobbyBadgeSlot = LobbyBadgeSlot(w, h, screenScale);
             bool browser = networkMenuView == NetworkMenuView.SteamBrowser;
-            bool create = networkMenuView == NetworkMenuView.SteamCreate;
             bool choose = networkMenuView == NetworkMenuView.Choose;
+            bool create = networkMenuView == NetworkMenuView.SteamCreate;
             bool board = networkMenuView == NetworkMenuView.Steam && TeamRoomOpen();
             bool join = networkMenuView == NetworkMenuView.Join || networkMenuView == NetworkMenuView.Connecting;
             networkMenu.RelativePosition = Vector3.zero;
             networkMenu.Size = screen;
             networkMenu.BringToFront();
-            // 页底 + 顶/底栏；栏与页面之间各压一道黄铜细线（与结算页同款）。
             float rule = Mathf.Max(1f, Mathf.Round(2f * s));
             LobbyPlace(menuBackdrop, 0, 0, w, h, s);
-            LobbyPlace(menuTopBand, 0, 0, w, 90, s);
-            LobbyPlace(menuBottomBand, 0, h - 86, w, 86, s);
-            LobbyPlaceRaw(menuTopRule, 0f, 90f * s, screen.x, rule);
-            LobbyPlaceRaw(menuBottomRule, 0f, (h - 86f) * s, screen.x, rule);
-            // 标题左侧一根黄铜竖条（结算页标题同款），标题与副标题随之右移 16。
-            LobbyPlace(menuTitleBar, 36, 22, 4, 58, s);
-            LobbyPlace(networkMenuTitle, 52, 20, 544, 36, s);
-            LobbyLabelStyle(networkMenuTitle, 28);
-            LobbyPlace(menuSubtitle, 54, 60, 614, 22, s);
-            bool terminalNotice = !HasManualPeer && !hosting && !steamJoining && !string.IsNullOrEmpty(linkError);
-            LobbyLabelStyle(menuSubtitle, terminalNotice ? 16 : 14);
-            menuSubtitle.Color = terminalNotice ? LobbyCoral : LobbyMuted;
-            menuSubtitle.Text = terminalNotice ? linkError
-                : MenuText("STEAM + LAN HYBRID  /  MID-RUN JOIN READY", "STEAM + 局域网双通  /  支持中途加入");
-            LobbyPlace(networkBackButton, w - 112, LobbyTopActionY(screenScale), 76, 44, s);
-            // 右侧「集结前厅」面板：描边框住大门；房间页（四格大厅）与浏览页各有自己的版式，这里不画。
-            LobbyPlaceFrame(menuGateFrame, w - 420, 118, 384, h - 238, s);
-            LobbyShowFrame(menuGateFrame, !browser && !board);
-            LobbyShowFrame(menuListFrame, browser);
-            LobbyShowFrame(menuDetailFrame, browser);
-            menuHeaderRule.IsVisible = browser;
+            LobbyPlace(menuTopBand, 0, 0, w, LobbyHeader, s);
+            LobbyPlace(menuBottomBand, 0, h - LobbyFooter, w, LobbyFooter, s);
+            LobbyPlaceRaw(menuTopRule, 0, LobbyHeader * s, screen.x, rule);
+            LobbyPlaceRaw(menuBottomRule, 0, (h - LobbyFooter) * s, screen.x, rule);
+            LayoutLobbyHeader(headerRight, screenScale, s, browser, choose, board);
+
+            bool form = !browser && !board;
+            LobbyShowFrame(menuGateFrame, form);
+            LobbyShowFrame(menuListFrame, !board);
+            LobbyShowFrame(menuDetailFrame, !form);
+            menuHeaderRule.IsVisible = menuRoomIdButton.IsVisible = browser;
             menuDivider.IsVisible = board;
-            // 三个页签下方一道 Line 细线，当前页签的黄铜下划线压在它上面。
-            LobbyPlaceRaw(menuTabRule, 36f * s, 146f * s, (w - 72f) * s, LobbyLine(s));
-            menuTabRule.IsVisible = browser || choose;
-            if (!browser) menuSearchRing.IsVisible = false;
-            LobbyPlace(menuGate, w - 372, 188, 288, 288, s);
-            LobbyPlace(menuGateCaption, w - 412, 494, 368, 36, s);
-            menuGateCaption.Text = MenuText("ASSEMBLY FOYER", "集结前厅");
-            LobbyHeading(menuGateCaption, 24);
-            if (board) networkMenuTitle.Text = MenuText("TEAM ROOM", "集结队伍");
-            menuFieldTitle.IsVisible = create || join || choose;
-            menuVisibilityTitle.IsVisible = create;
+            menuFieldTitle.IsVisible = create || choose || board;
+            menuVisibilityTitle.IsVisible = create || board;
             menuFacts.IsVisible = create || choose;
-            menuGateCaption.IsVisible = !browser && !board;
-            menuGate.IsVisible = !board;
-            menuIpTab.IsVisible = choose || browser;
-            menuRoomIdButton.IsVisible = browser;
-            networkSteamButton.IsVisible = false;
-            // 浏览页 / IP 页顶部的三个页签：当前页签亮黄铜字 + 黄铜下划线。
-            dfButton activeTab = null;
-            if (choose || browser)
-                activeTab = choose ? menuIpTab : directoryFriends ? networkSteamFriendsButton : networkSteamPublicButton;
-            foreach (dfControl control in networkMenu.Controls)
+            menuGateCaption.IsVisible = !browser;
+            menuGate.IsVisible = !board && menuGate.Texture != null;
+            if (!browser) menuSearchRing.IsVisible = false;
+
+            // 主动作始终停在底栏右端，辅助操作在左端；中间留给原生占角时的角标。
+            dfButton primary = browser ? browserJoin : board ? networkSteamStartButton
+                : create ? networkSteamCreateButton : choose ? networkHostButton : join ? networkConnectButton : null;
+            if (primary != null)
             {
-                dfButton button = control as dfButton;
-                if (button != null)
-                    LobbyButtonStyle(button, networkAddressInput.Atlas, "input-fill",
-                        LobbyKindFor(button, browser, choose, board, activeTab));
+                LobbyPlace(primary, w - LobbyMargin - 288, page.FooterY, 288, LobbyAction, s);
+                LobbyActionStyle(primary, LobbyButtonKind.Primary, create || choose ? "browser_create"
+                    : browser ? "browser_join" : null, true);
             }
-            networkBackButton.Tooltip = networkMenuView == NetworkMenuView.Connecting
-                ? MenuText("Cancel", "取消连接") : MenuText("Back", "返回");
-            LobbyButtonIcon(networkBackButton, "browser_back", true, true);
-            LobbyPlace(menuIpTab, 340, 104, 152, 42, s);
-            LobbyPlace(menuRoomIdButton, 36, h - 66, 260, 48, s);
-            if (choose || browser)
+            if (browser)
             {
-                networkMenuTitle.Text = MenuText("MULTIPLAYER", "联机大厅");
-                networkSteamPublicButton.IsVisible = networkSteamFriendsButton.IsVisible = true;
-                networkSteamPublicButton.IsEnabled = networkSteamFriendsButton.IsEnabled = true;
-                networkSteamPublicButton.Text = MenuText("PUBLIC ROOMS", "公开房间");
-                networkSteamFriendsButton.Text = MenuText("FRIENDS ROOMS", "好友房间");
-                LobbyPlace(networkSteamPublicButton, 36, 104, 138, 42, s);
-                LobbyPlace(networkSteamFriendsButton, 188, 104, 138, 42, s);
+                menuRoomIdButton.Text = MenuText("JOIN BY ID / IP", "房间号 / IP 加入");
+                LobbyPlace(menuRoomIdButton, LobbyMargin, page.FooterY, 260, LobbyAction, s);
+                LobbyActionStyle(menuRoomIdButton, LobbyButtonKind.Secondary, "browser_join", true);
+                LayoutBrowser(page, headerRight, screen, s);
+                UpdateBrowser();
             }
-            if (networkMidRunJoinButton != null && !board)
+            else if (board) LayoutSteamBoard(page, headerRight, screen, s);
+            else
             {
-                bool showPreHostMidRun = create || choose;
-                networkMidRunJoinButton.IsVisible = showPreHostMidRun;
-                if (showPreHostMidRun)
-                {
-                    bool busyCreate = create && steamLobby != null && steamLobby.Phase == SteamLobbyPhase.CreatingLobby;
-                    networkMidRunJoinButton.IsEnabled = !busyCreate;
-                    networkMidRunJoinButton.Text = MenuText("MID-RUN JOIN", "允许中途加入");
-                }
-            }
-            string midRunSummary = allowMidRunJoin
-                ? MenuText("On (Clear-room revive + gear catch-up)", "允许（清房复活 + 楼层补偿）")
-                : MenuText("Off (Pre-run lobby only)", "关闭（仅开局前可加入）");
-            if (choose)
-            {
-                menuFieldTitle.Text = MenuText("HOST / DIRECT & RESUME", "直连与续档");
-                LobbyPlace(menuFieldTitle, 68, 192, 480, 36, s);
-                LobbyHeading(menuFieldTitle, 24);
-                networkHostButton.Text = MenuText("HOST ROOM", "创建联机房间");
-                networkJoinButton.Text = MenuText("JOIN BY ID / IP", "房间号 / IP 加入");
-                LobbyPlace(networkHostButton, 68, 246, 284, 58, s);
-                LobbyPlace(networkJoinButton, 370, 246, 284, 58, s);
-                LobbyButtonIcon(networkHostButton, "browser_create", true, false);
-                LobbyButtonIcon(networkJoinButton, "browser_join", true, false);
-                if (networkMidRunJoinButton != null && networkMidRunJoinButton.IsVisible)
-                {
-                    LobbyPlace(networkMidRunJoinButton, 68, 322, 260, 46, s);
-                    LobbyButtonIcon(networkMidRunJoinButton,
-                        allowMidRunJoin ? "browser_check_on" : "browser_check_off", true, false);
-                }
-                menuFacts.Text = MenuText(
-                    "Transport      Auto Steam + LAN (offline LAN fallback)\nMax Players    4 players\nMid-Run Join   "
-                        + midRunSummary + "\nTip            Use Create Room to customize Steam visibility",
-                    "连接方式       仅局域网（IP / UDP）\n人数上限       4 人\n中途加入       " + midRunSummary
-                        + "\n提示           Steam + 局域网双通请点「创建房间」");
-                LobbyPlace(menuFacts, 68, 388, 660, 146, s);
-                LobbyLabelStyle(menuFacts, 17);
-                LobbyPlace(networkSteamCreateButton, w - 366, LobbyTopActionY(screenScale), 220, 44, s);
-                LobbyButtonIcon(networkSteamCreateButton, "browser_create", true, false);
-                LobbyPlace(networkReconnectButton, 68, 548, 280, 44, s);
-                LobbyPlace(networkContinueHostButton, 370, 548, 280, 44, s);
-                LobbyPlace(networkMenuStatus, 36, h - 64, w - 72, 48, s);
-                LobbyLabelStyle(networkMenuStatus, 16);
-            }
-            if (create)
-            {
-                float formW = w - 540;
-                menuFieldTitle.Text = MenuText("ROOM NAME", "房间名称");
-                LobbyPlace(menuFieldTitle, 68, 134, formW, 28, s);
-                LobbyHeading(menuFieldTitle, 22);
-                LobbyPlace(networkSteamRoomNameInput, 68, 172, formW, 54, s);
-                menuVisibilityTitle.Text = MenuText("VISIBILITY (STEAM + LAN HYBRID)", "房间可见性（默认 Steam + 局域网双通）");
-                LobbyPlace(menuVisibilityTitle, 68, 246, formW, 28, s);
-                LobbyHeading(menuVisibilityTitle, 22);
-                LobbyPlace(networkSteamPublicButton, 68, 284, (formW - 12) / 2, 68, s);
-                LobbyPlace(networkSteamFriendsButton, 80 + (formW - 12) / 2, 284, (formW - 12) / 2, 68, s);
-                if (networkMidRunJoinButton != null && networkMidRunJoinButton.IsVisible)
-                {
-                    LobbyPlace(networkMidRunJoinButton, 68, 370, 260, 48, s);
-                    LobbyButtonIcon(networkMidRunJoinButton,
-                        allowMidRunJoin ? "browser_check_on" : "browser_check_off", true, false);
-                }
-                bool installRepair = steamAvailabilityReason == SteamGameBridge.InstallFailure;
-                LobbyPlace(networkSteamStatus, 68, 430, formW, installRepair ? 140 : 48, s);
-                LobbyLabelStyle(networkSteamStatus, 16);
-                networkSteamStatus.WordWrap = true;
-                menuFacts.IsVisible = !installRepair;
-                menuFacts.Text = MenuText(
-                    "Transport      Steam + LAN Hybrid\nMax Players    4 players  ·  Mode  Standard\nMid-Run Join   "
-                        + midRunSummary + "\nChecksums      Verified on room creation",
-                    "连接方式       Steam + 局域网双通道\n人数上限       4 人    ·    游戏模式       普通\n中途加入       "
-                        + midRunSummary + "\n版本与内容     创建后自动校验");
-                LobbyPlace(menuFacts, 68, 486, formW, 132, s);
-                LobbyLabelStyle(menuFacts, 17);
-                LobbyPlace(networkSteamCreateButton, w - 324, h - 66, 288, 48, s);
-                networkSteamRoomNameInput.TextScale = LobbyTextScale(20f, networkSteamRoomNameInput.Font.FontSize,
-                    LobbyPixelsPerUnit(networkSteamRoomNameInput));
-                networkSteamRoomNameInput.Color = UiTheme.Backdrop;
-                bool busy = steamLobby != null && steamLobby.Phase == SteamLobbyPhase.CreatingLobby;
-                networkSteamFriendsButton.IsEnabled = !busy;
-                networkSteamPublicButton.IsEnabled = !busy && SelectedSteamBackendKind() == SteamBackendKind.Sockets;
-                networkSteamRoomNameInput.ReadOnly = busy;
-                networkSteamPublicButton.Text = MenuText("PUBLIC", "公开");
-                networkSteamFriendsButton.Text = MenuText("FRIENDS ONLY", "仅好友可见");
-                LobbyButtonIcon(networkSteamPublicButton, "browser_public", true, false);
-                LobbyButtonIcon(networkSteamFriendsButton, "browser_friends", true, false);
-                LobbyButtonIcon(networkSteamCreateButton, "browser_create", true, false);
-            }
-            if (join)
-            {
-                menuFieldTitle.IsVisible = false;
-                LobbyPlace(networkAddressLabel, 68, 160, w - 540, 32, s);
-                LobbyHeading(networkAddressLabel, 20);
-                LobbyPlace(networkAddressInput, 68, 210, w - 540, 56, s);
-                networkAddressInput.TextScale = LobbyTextScale(20f, networkAddressInput.Font.FontSize,
-                    LobbyPixelsPerUnit(networkAddressInput));
-                bool repair = steamAvailabilityReason == SteamGameBridge.InstallFailure;
-                LobbyPlace(networkSteamStatus, 68, 300, w - 540, repair ? 170 : 72, s);
-                LobbyPlace(networkMenuStatus, 68, repair ? 480 : 384, w - 540, 130, s);
-                LobbyLabelStyle(networkSteamStatus, 18);
-                LobbyLabelStyle(networkMenuStatus, 18);
-                networkMenuStatus.WordWrap = networkSteamStatus.WordWrap = true;
-                LobbyPlace(networkConnectButton, w - 324, h - 66, 288, 48, s);
-            }
-            if (!browser && !create && !choose && !board && !join)
-            {
-                LobbyPlace(networkSteamStatus, 68, 142, w - 540, 120, s);
-                LobbyLabelStyle(networkSteamStatus, 16);
-                networkSteamStatus.WordWrap = true;
-                LobbyPlace(networkSteamHostButton, 68, 270, w - 540, 52, s);
-                LobbyPlace(networkSteamJoinButton, 68, 338, w - 540, 52, s);
-                LobbyPlace(networkSteamBrowseButton, 68, 406, w - 540, 52, s);
-            }
-            if (choose || browser)
-            {
-                float underline = Mathf.Max(2f, Mathf.Round(3f * s));
-                foreach (dfButton tab in new dfButton[] { menuIpTab, networkSteamPublicButton, networkSteamFriendsButton })
-                {
-                    dfTextureSprite line = tab.Find<dfTextureSprite>("EtgmTabLine");
-                    if (line == null)
-                    {
-                        line = tab.AddControl<dfTextureSprite>();
-                        line.name = "EtgmTabLine";
-                        line.Texture = Texture2D.whiteTexture;
-                        line.IsInteractive = line.CanFocus = false;
-                    }
-                    line.Color = UiTheme.Brass;
-                    line.RelativePosition = new Vector3(0, tab.Height - underline, 0);
-                    line.Size = new Vector2(tab.Width, underline);
-                    line.IsVisible = tab == activeTab;
-                    dfTextureSprite icon = tab.Find<dfTextureSprite>("EtgmActionIcon");
-                    if (icon != null) icon.IsVisible = false;
-                }
-            }
-            else foreach (dfButton tab in new dfButton[] { networkSteamPublicButton, networkSteamFriendsButton })
-            {
-                dfTextureSprite line = tab.Find<dfTextureSprite>("EtgmTabLine");
-                if (line != null) line.IsVisible = false;
-                dfTextureSprite icon = tab.Find<dfTextureSprite>("EtgmActionIcon");
-                if (icon != null) icon.IsVisible = true;
+                float top = choose ? 158 : LobbyHeader + LobbyGap;
+                LobbyPlaceFrame(menuListFrame, LobbyMargin, top, page.LeftWidth, page.Bottom - top, s);
+                LobbyPlaceFrame(menuGateFrame, page.RightX, top, page.RightWidth, page.Bottom - top, s);
+                float centerY = (top + page.Bottom) * 0.5f;
+                LobbyPlace(menuGate, page.RightX + (page.RightWidth - 256) / 2, centerY - 152, 256, 256, s);
+                LobbyPlace(menuGateCaption, page.RightX, centerY + 124, page.RightWidth, 36, s);
+                menuGateCaption.Text = MenuText("ASSEMBLY FOYER", "集结前厅");
+                LobbyHeading(menuGateCaption, 23);
+                LayoutLobbyForm(page, s, choose, create, join);
             }
             LobbySyncRing(menuAddressRing, networkAddressInput, s);
             LobbySyncRing(menuRoomNameRing, networkSteamRoomNameInput, s);
             MatchMenuLayer(networkMenu);
+        }
+
+        private void LayoutLobbyForm(LobbyLayout page, float s, bool choose, bool create, bool join)
+        {
+            float x = LobbyMargin * 2, width = page.LeftWidth - 2 * LobbyMargin;
+            float half = (width - LobbyGap) / 2;
+            bool busy = create && steamLobby != null && steamLobby.Phase == SteamLobbyPhase.CreatingLobby;
+            networkMidRunJoinButton.IsVisible = choose || create;
+            if (choose || create)
+            {
+                LobbyPlace(networkMidRunJoinButton, x, choose ? 238 : 342, half, LobbyRow, s);
+                SetLobbyCheck(networkMidRunJoinButton, allowMidRunJoin ? LobbyCheckState.Checked : LobbyCheckState.Unchecked,
+                    MenuText("Mid-run join", "允许中途加入"), !busy);
+                LobbyPlace(menuFieldTitle, x, choose ? 186 : 132, width, 32, s);
+                LobbyHeading(menuFieldTitle, 22);
+                LobbyLabelStyle(menuFacts, 17);
+                menuFacts.WordWrap = true;
+            }
+            if (choose)
+            {
+                menuFieldTitle.Text = MenuText("DIRECT / RESUME", "直连与续档");
+                networkHostButton.Text = MenuText("HOST ROOM", "创建房间");
+                networkJoinButton.Text = MenuText("JOIN BY ID / IP", "房间号 / IP 加入");
+                LobbyPlace(networkJoinButton, LobbyMargin, page.FooterY, 260, LobbyAction, s);
+                LobbyActionStyle(networkJoinButton, LobbyButtonKind.Secondary, "browser_join", true);
+                menuFacts.Text = MenuText(
+                    "Host for Steam friends and LAN players. Without Steam, LAN only.\nChoose Create Room in the browser to set visibility.",
+                    "这里创建的 Steam 房间仅好友可见，局域网也可加入。Steam 不可用时仅开局域网。\n如需指定可见性，请从房间列表选择「创建房间」。");
+                LobbyPlace(menuFacts, x, 308, width, 100, s);
+                LobbyPlace(networkReconnectButton, x, 428, half, LobbyRow, s);
+                LobbyPlace(networkContinueHostButton, x + half + LobbyGap, 428, half, LobbyRow, s);
+                LobbyActionStyle(networkReconnectButton, LobbyButtonKind.Secondary);
+                LobbyActionStyle(networkContinueHostButton, LobbyButtonKind.Secondary);
+                LobbyPlace(networkMenuStatus, x, 496, width, 92, s);
+                LobbyLabelStyle(networkMenuStatus, 16);
+                networkMenuStatus.WordWrap = true;
+            }
+            else if (create)
+            {
+                menuFieldTitle.Text = MenuText("ROOM NAME", "房间名称");
+                LobbyPlace(networkSteamRoomNameInput, x, 172, width, LobbyAction, s);
+                networkSteamRoomNameInput.TextScale = LobbyTextScale(20f, networkSteamRoomNameInput.Font.FontSize,
+                    LobbyPixelsPerUnit(networkSteamRoomNameInput));
+                networkSteamRoomNameInput.ReadOnly = busy;
+                networkSteamCreateButton.IsEnabled = !busy && steamRoomVisibility != SteamRoomVisibility.Unselected
+                    && SteamRoomText.Clean(networkSteamRoomNameInput.Text, 64).Length > 0;
+                networkSteamCreateButton.Text = busy ? MenuText("CREATING", "创建中...")
+                    : MenuText("CREATE ROOM", "创建房间");
+                menuVisibilityTitle.Text = MenuText("STEAM VISIBILITY", "Steam 可见性");
+                LobbyPlace(menuVisibilityTitle, x, 238, width, 28, s);
+                LobbyHeading(menuVisibilityTitle, 20);
+                LobbyPlace(networkSteamPublicButton, x, 276, half, LobbyRow, s);
+                LobbyPlace(networkSteamFriendsButton, x + half + LobbyGap, 276, half, LobbyRow, s);
+                SetVisibilitySegments(!busy);
+                bool repair = steamAvailabilityReason == SteamGameBridge.InstallFailure;
+                LobbyPlace(networkSteamStatus, x, 404, width, repair ? 176 : 70, s);
+                LobbyLabelStyle(networkSteamStatus, 16);
+                networkSteamStatus.WordWrap = true;
+                menuFacts.IsVisible = !repair;
+                menuFacts.Text = MenuText("Steam + LAN   /   Up to 4 players\nVersion and content are checked on creation.",
+                    "Steam + 局域网双通   /   最多 4 人\n创建时自动校验版本与内容。");
+                LobbyPlace(menuFacts, x, 490, width, 96, s);
+            }
+            else if (join)
+            {
+                LobbyPlace(networkAddressLabel, x, 156, width, 32, s);
+                LobbyHeading(networkAddressLabel, 20);
+                LobbyPlace(networkAddressInput, x, 204, width, LobbyAction, s);
+                networkAddressInput.TextScale = LobbyTextScale(20f, networkAddressInput.Font.FontSize,
+                    LobbyPixelsPerUnit(networkAddressInput));
+                LobbyPlace(networkSteamStatus, x, 276, width, 170, s);
+                LobbyPlace(networkMenuStatus, x, 466, width, 124, s);
+                LobbyLabelStyle(networkSteamStatus, 18);
+                LobbyLabelStyle(networkMenuStatus, 18);
+                networkMenuStatus.WordWrap = networkSteamStatus.WordWrap = true;
+            }
+            else
+            {
+                LobbyPlace(networkSteamStatus, x, 142, width, 120, s);
+                LobbyLabelStyle(networkSteamStatus, 16);
+                networkSteamStatus.WordWrap = true;
+                LobbyPlace(networkSteamHostButton, x, 278, width, LobbyAction, s);
+                LobbyPlace(networkSteamJoinButton, x, 342, width, LobbyAction, s);
+                LobbyPlace(networkSteamBrowseButton, x, 406, width, LobbyAction, s);
+                LobbyActionStyle(networkSteamHostButton, LobbyButtonKind.Primary);
+                LobbyActionStyle(networkSteamJoinButton, LobbyButtonKind.Secondary);
+                LobbyActionStyle(networkSteamBrowseButton, LobbyButtonKind.Secondary);
+            }
         }
     }
 }
