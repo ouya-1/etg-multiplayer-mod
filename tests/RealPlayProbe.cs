@@ -408,14 +408,37 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 + " isolated-test=" + size);
         newWidth = width; newHeight = height; newFullscreen = false;
     }
-    private T Field<T>(string name)
+    private static object StateOwner(EtgMultiplayerPlugin plugin, string container)
     {
-        Type type = typeof(EtgMultiplayerPlugin);
+        FieldInfo field = typeof(EtgMultiplayerPlugin).GetField(container, Hidden);
+        return field == null ? plugin : field.GetValue(plugin) ?? plugin;
+    }
+    private T StateField<T>(string container, string name)
+    {
+        object owner = container == null ? mod : StateOwner(mod, container);
+        Type type = container == null ? typeof(EtgMultiplayerPlugin) : owner.GetType();
         FieldInfo field = AccessTools.Field(type, name);
-        if (field != null) return (T)field.GetValue(mod);
+        if (field != null) return (T)field.GetValue(owner);
         PropertyInfo property = type.GetProperty(name, Hidden);
         if (property == null || !property.CanRead) throw new MissingMemberException(type.FullName, name);
-        return (T)property.GetValue(mod, null);
+        return (T)property.GetValue(owner, null);
+    }
+    private T Field<T>(string name)
+    {
+        // Other RealPlayProbe partials still pass these fields by their original names.
+        switch (name)
+        {
+            case "hostProjectiles": case "remoteProjectiles": case "pendingProjectiles":
+            case "hostProjectileIds": case "remoteProjectileIds":
+            case "projectileCreateTombstoneSkips": case "projectileCreationFailures":
+                return StateField<T>("projectilesState", name);
+            case "tableFlipPositions": case "tableRevisions":
+            case "environmentStates": case "environmentIndex": case "replayingTrap":
+            case "pendingEnvironmentRequests": case "pendingEnvironmentSends":
+                return StateField<T>("environmentState", name);
+            default:
+                return StateField<T>(null, name);
+        }
     }
     private void LateUpdate()
     {
@@ -2301,8 +2324,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     }
     private void TableSample(string stage, FlippableCover table, int id)
     {
-        IDictionary positions = Field<IDictionary>("tableFlipPositions");
-        IDictionary revisions = Field<IDictionary>("tableRevisions");
+        IDictionary positions = StateField<IDictionary>("environmentState", "tableFlipPositions");
+        IDictionary revisions = StateField<IDictionary>("environmentState", "tableRevisions");
         Log("TABLE " + stage + " id=" + id + " root=" + Vec(table.transform.position)
             + " body=" + Vec(table.specRigidbody.transform.position) + " center=" + Vec(table.specRigidbody.UnitCenter)
             + " sprite=" + Vec(table.sprite.WorldCenter) + " pushable=" + table.specRigidbody.CanBePushed
@@ -3184,6 +3207,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private long chainGunnerObserverCreatePrefixTick;
     private bool chainGunnerObserverCreateScopeActive;
     private bool chainGunnerObserverWritten;
+    private object chainGunnerObserverProjectiles;
     private FieldInfo chainGunnerObserverProjectileIdField;
     private FieldInfo chainGunnerObserverPendingField, chainGunnerObserverRemoteIdsField, chainGunnerObserverHostIdsField;
     private int chainGunnerObserverProjectileCreateClass = 1;
@@ -3205,9 +3229,12 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         try
         {
             Type product = typeof(EtgMultiplayerPlugin);
-            chainGunnerObserverPendingField = AccessTools.Field(product, "pendingProjectiles");
-            chainGunnerObserverRemoteIdsField = AccessTools.Field(product, "remoteProjectileIds");
-            chainGunnerObserverHostIdsField = AccessTools.Field(product, "hostProjectileIds");
+            // This runs in Awake, before Start assigns mod. Keep the owner with its cached fields.
+            chainGunnerObserverProjectiles = StateOwner(EtgMultiplayerPlugin.Instance, "projectilesState");
+            Type projectiles = chainGunnerObserverProjectiles.GetType();
+            chainGunnerObserverPendingField = AccessTools.Field(projectiles, "pendingProjectiles");
+            chainGunnerObserverRemoteIdsField = AccessTools.Field(projectiles, "remoteProjectileIds");
+            chainGunnerObserverHostIdsField = AccessTools.Field(projectiles, "hostProjectileIds");
             if (chainGunnerObserverPendingField == null) requiredFailures.Append(" pendingProjectiles=missing");
             MethodInfo snapshot = AccessTools.Method(product, "HandleProjectileSnapshot");
             if (snapshot == null) requiredFailures.Append(" HandleProjectileSnapshot=missing");
@@ -3308,7 +3335,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private int ChainGunnerObserverCollectionCount(FieldInfo field)
     {
         if (field == null || mod == null) return -1;
-        object value = field.GetValue(mod);
+        object value = field.GetValue(chainGunnerObserverProjectiles);
         ICollection collection = value as ICollection;
         if (collection != null) return collection.Count;
         return -1;
@@ -3404,7 +3431,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         try
         {
             if (projectile == null || probe.chainGunnerObserverHostIdsField == null || probe.mod == null) return;
-            object value = probe.chainGunnerObserverHostIdsField.GetValue(probe.mod);
+            object value = probe.chainGunnerObserverHostIdsField.GetValue(probe.chainGunnerObserverProjectiles);
             IDictionary ids = value as IDictionary;
             if (ids == null || !ids.Contains(projectile)) return;
             uint id = Convert.ToUInt32(ids[projectile], CultureInfo.InvariantCulture);

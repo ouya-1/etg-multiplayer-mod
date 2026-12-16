@@ -402,7 +402,8 @@ public sealed partial class RealPlayProbe
             }
             return pairCombatActors.Count > 0;
         }, 15f);
-        pairCombatProjectiles = Field<IDictionary>(role == "A" ? "hostProjectiles" : "remoteProjectiles");
+        pairCombatProjectiles = StateField<IDictionary>("projectilesState",
+            role == "A" ? "hostProjectiles" : "remoteProjectiles");
         if (pairBoss)
         {
             yield return Wait("pair native boss attacking", delegate {

@@ -549,7 +549,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         Type driver = AccessTools.TypeByName("EtgLabDriver");
         quarantine = AccessTools.TypeByName("EtgMultiplayer.NativeEnemyQuarantine");
         if (mod == null || driver == null || quarantine == null ||
-            (npcInstance = AccessTools.Field(mod, "Instance")) == null ||
+            (npcInstance = PluginInstance(mod)) == null ||
             (arenaPeer = AccessTools.Method(mod, "FindPeerBySlot", new[] { typeof(int) })) == null)
             throw new MissingMemberException("Boss arena runtime");
         arenaMode = Environment.GetEnvironmentVariable("ETG_LAB_BOSS_ARENA_MODE");
@@ -702,7 +702,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     {
         try
         {
-            object mod = npcInstance.GetValue(null);
+            object mod = Read(npcInstance, null);
             var gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (mod == null || gm == null || !(bool)PickupField(mod, "sessionStarted")) return;
             object desc = PickupField(mod, "currentFloorDescriptor");
@@ -839,7 +839,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     {
         Type mod = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
         Type driver = AccessTools.TypeByName("EtgLabDriver");
-        if (mod == null || driver == null || (npcInstance = AccessTools.Field(mod, "Instance")) == null)
+        if (mod == null || driver == null || (npcInstance = PluginInstance(mod)) == null)
             throw new MissingMemberException("Lab driver / multiplayer plugin");
         shopIdentity = AccessTools.Method(mod, "EnvironmentId", new[] { typeof(byte), typeof(Component) });
         shopStock = AccessTools.Method(mod, "SharedKeyStockGen");
@@ -896,7 +896,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             if (__0 == "shop_snapshot")
             {
                 string stage = ParseJsonString(__1, "\"stage\":");
-                p.ShopPool(p.npcInstance.GetValue(null), stage);
+                p.ShopPool(Read(p.npcInstance, null), stage);
                 // Driver restores its saved shells/armor after the paired after snapshot.
                 p.shopCleanup = stage == "after";
             }
@@ -955,7 +955,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             bool shells = __originalMethod.Name == "set_Currency";
             int after = shells ? __instance.Currency : __instance.KeyBullets;
             if (after == __state || (shells && p.shopCleanup) || !ReferenceEquals(__instance, GameManager.Instance.PrimaryPlayer.carriedConsumables)) return;
-            p.Add("shop_wallet", p.ShopFields(p.npcInstance.GetValue(null))
+            p.Add("shop_wallet", p.ShopFields(Read(p.npcInstance, null))
                 + ",\"field\":" + Quote(shells ? "currency" : "keyBullets")
                 + ",\"before\":" + Num(__state) + ",\"after\":" + Num(after) + "}");
         }
@@ -969,7 +969,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         try
         {
             if (p.shopVisit != null) throw new InvalidOperationException("Overlapping shop interaction");
-            object mod = p.npcInstance.GetValue(null);
+            object mod = Read(p.npcInstance, null);
             var parent = (BaseShopController)PickupField(__instance, "m_baseParentShop");
             object runtime = ((IDictionary)PickupField(mod, "npcShopRuntimes"))[parent];
             IList slots = (IList)PickupField(runtime, "slots");
@@ -1081,7 +1081,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         if (p == null || p.shopCase == null) return;
         try
         {
-            if (ReferenceEquals(__instance, PickupField(p.npcInstance.GetValue(null), "sharedKeyLedger")))
+            if (ReferenceEquals(__instance, PickupField(Read(p.npcInstance, null), "sharedKeyLedger")))
                 __state = new[] { (long)PickupField(__instance, "Version"), (int)PickupField(__instance, "SharedKeyCount"),
                     (int)PickupField(__instance, "TotalReserved") };
         }
@@ -1094,7 +1094,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         if (p == null || before == null) return;
         try
         {
-            p.Add("shop_ledger", p.ShopFields(p.npcInstance.GetValue(null)) + ",\"buyerId\":" + Quote(buyer.ToString("D"))
+            p.Add("shop_ledger", p.ShopFields(Read(p.npcInstance, null)) + ",\"buyerId\":" + Quote(buyer.ToString("D"))
                 + ",\"op\":" + Quote(op) + data + ",\"versionBefore\":" + Num(before[0])
                 + ",\"versionAfter\":" + Num((long)PickupField(ledger, "Version"))
                 + ",\"balanceBefore\":" + Num(before[1]) + ",\"balanceAfter\":" + Num((int)PickupField(ledger, "SharedKeyCount"))
@@ -1135,7 +1135,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     }
 
     NpcCase npc;
-    FieldInfo npcInstance;
+    MemberInfo npcInstance;
     bool shrinePairReady, chestKeyReady;
     public static bool ShrinePairReady() { return active != null && active.shrinePairReady; }
     public static bool ChestKeyReady() { return active != null && active.chestKeyReady; }
@@ -1146,7 +1146,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     {
         Type mod = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
         Type driver = AccessTools.TypeByName("EtgLabDriver");
-        if (mod == null || driver == null || (npcInstance = AccessTools.Field(mod, "Instance")) == null)
+        if (mod == null || driver == null || (npcInstance = PluginInstance(mod)) == null)
             throw new MissingMemberException("Lab driver / multiplayer plugin");
         Patch(AccessTools.Method(driver, "EmitEvent", new[] { typeof(string), typeof(string) }), "NpcDriverEvent", null);
         Patch(AccessTools.Method(mod, "TrySendWorldPacketToPeer"), null, "NpcTrySend");
@@ -1315,7 +1315,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         if (!__runOriginal || p == null || p.npc == null || p.npc.id <= 0) return;
         try
         {
-            object mod = p.npcInstance.GetValue(null);
+            object mod = Read(p.npcInstance, null);
             int id = (int)PickupField(__0, "shrineId");
             if (id != p.npc.id || !ReferenceEquals(__instance, PickupField(mod, "shrineLedger"))) return;
             int uses;
@@ -1350,7 +1350,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         if (p == null || p.npc == null || p.npc.id <= 0 || __0 == null) return;
         try
         {
-            object mod = p.npcInstance.GetValue(null);
+            object mod = Read(p.npcInstance, null);
             object invocation = PickupField(mod, "shrineNativeInvocation");
             if (invocation == null || !ReferenceEquals(PickupField(invocation, "player"), __0)) return;
             if (p.npc.application == null || !ReferenceEquals(p.npc.application.invocation, invocation))
@@ -1580,7 +1580,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         if (p == null || p.npc == null || p.npc.applyingChestTxn == 0) return;
         try
         {
-            if (ReferenceEquals(__instance, PickupField(p.npcInstance.GetValue(null), "sharedKeyLedger")))
+            if (ReferenceEquals(__instance, PickupField(Read(p.npcInstance, null), "sharedKeyLedger")))
                 __state = new long[] { (long)PickupField(__instance, "Version"), (int)PickupField(__instance, "SharedKeyCount") };
         }
         catch (Exception e) { p.Warn("shared_key_before", e); }
@@ -1620,7 +1620,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         if (chest == null) return false;
         if (ReferenceEquals(chest, npc.observedChest)) return true;
         int id;
-        var frozen = (Dictionary<int, int>)PickupField(npcInstance.GetValue(null), "chestFrozenIdByInstance");
+        var frozen = (Dictionary<int, int>)GateField(StateOwner(Read(npcInstance, null), "environmentState"), "chestFrozenIdByInstance");
         return frozen.TryGetValue(chest.GetInstanceID(), out id) && id == npc.id;
     }
 
@@ -1631,7 +1631,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         try
         {
             if (p.ObservedChest(__instance) && (__instance.IsOpen || __instance.pickedUp))
-                p.Add("chest_effect", p.NpcIdentity(p.NpcFloor(p.npcInstance.GetValue(null)))
+                p.Add("chest_effect", p.NpcIdentity(p.NpcFloor(Read(p.npcInstance, null)))
                     + ",\"txn\":" + Num(p.npc.applyingChestTxn) + ",\"effect\":\"native_open\"}");
         }
         catch (Exception e) { p.Warn("chest_native_open", e); }
@@ -2151,9 +2151,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         try
         {
             Type mod = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
-            PropertyInfo instance = AccessTools.Property(mod, "Instance");
-            FieldInfo field = AccessTools.Field(mod, "Instance");
-            object manager = instance != null ? instance.GetValue(null, null) : field != null ? field.GetValue(null) : null;
+            object manager = Read(PluginInstance(mod), null);
             if (manager == null) return;
             object entry = ((IDictionary)PickupField(manager, "netPickupsByObject"))[__0.GetInstanceID()];
             if (entry == null || (Guid)PickupField(entry, "owner") != t.owner) return;
@@ -2195,26 +2193,42 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     {
         ShrineSaleTrace t = SSActive();
         if (t == null || saleSpawnDepth == 0 || __0 == null || __0.IsMetaCurrency) return;
-        object entry = ((IDictionary)PickupField(__instance, "coinIdByObject"))[__0.GetInstanceID()];
-        if (!(entry is uint) || !t.coins.Add((uint)entry)) return;
-        active.Add("sale_coin", "{\"coinId\":" + Num((uint)entry) + ",\"value\":" + Num(__0.currencyValue) + "}");
+        try
+        {
+            object currency = StateOwner(__instance, "currencyState");
+            object entry = ((IDictionary)GateField(currency, "coinIdByObject"))[__0.GetInstanceID()];
+            if (!(entry is uint) || !t.coins.Add((uint)entry)) return;
+            active.Add("sale_coin", "{\"coinId\":" + Num((uint)entry) + ",\"value\":" + Num(__0.currencyValue) + "}");
+        }
+        catch (Exception e) { active.Warn("shrine_sell_coin", e); }
+    }
+
+    static long IncomeApplied(object mod)
+    {
+        return (long)GateField(StateOwner(mod, "currencyState"), "incomeAppliedDelta");
     }
 
     public static void SSCreditBefore(object __instance, out long __state)
     {
         ShrineSaleTrace t = SSActive();
-        __state = t != null && t.operation > 0 ? Convert.ToInt64(PickupField(__instance, "incomeAppliedDelta"))
-            : Int64.MinValue;
+        __state = Int64.MinValue;
+        if (t == null || t.operation <= 0) return;
+        try { __state = IncomeApplied(__instance); }
+        catch (Exception e) { active.Warn("shrine_sell_credit_before", e); }
     }
 
     public static void SSCreditAfter(object __instance, object __0, long __state, bool __runOriginal)
     {
         ShrineSaleTrace t = SSActive();
         if (t == null || __state == Int64.MinValue || !__runOriginal) return;
-        uint coin = (uint)PickupField(__0, "CoinId");
-        long delta = Convert.ToInt64(PickupField(__instance, "incomeAppliedDelta")) - __state;
-        if (coin == 0 || delta <= 0 || (active.role == "host" && !t.coins.Contains(coin))) return;
-        active.Add("sale_credit", "{\"coinId\":" + Num(coin) + ",\"delta\":" + Num(delta) + "}");
+        try
+        {
+            uint coin = (uint)PickupField(__0, "CoinId");
+            long delta = IncomeApplied(__instance) - __state;
+            if (coin == 0 || delta <= 0 || (active.role == "host" && !t.coins.Contains(coin))) return;
+            active.Add("sale_credit", "{\"coinId\":" + Num(coin) + ",\"delta\":" + Num(delta) + "}");
+        }
+        catch (Exception e) { active.Warn("shrine_sell_credit_after", e); }
     }
 
     // The driver reads these witnesses; the probe never performs a pickup.
@@ -2614,11 +2628,15 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     readonly HashSet<int> hRemStyles = new HashSet<int>();
     readonly HashSet<int> hSamplePhases = new HashSet<int>();
     MethodInfo hShadowDraws;
+    MemberInfo hModInstance;
 
     void InstallHostSyncDiag()
     {
         Type t = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
         if (t == null) throw new TypeLoadException("EtgMultiplayerPlugin");
+        hModInstance = PluginInstance(t);
+        hShadowDraws = SyncMethod(t, "ShadowDrawsPlayerShot", typeof(bool), false,
+            typeof(PlayerController), typeof(Projectile));
         Type drv = AccessTools.TypeByName("EtgLabDriver");
         if (drv != null)
         {
@@ -2627,7 +2645,6 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         }
         MethodInfo rem = AccessTools.Method(t, "RememberFiredShot", new[] { typeof(Gun), typeof(ProjectileModule) });
         if (rem != null) Patch(rem, null, "HostDiagRememberShot");
-        hShadowDraws = AccessTools.Method(t, "ShadowDrawsPlayerShot", new[] { typeof(PlayerController), typeof(Projectile) });
         Type pulse = t.GetNestedType("ShadowShotPulse", BindingFlags.NonPublic);
         if (pulse != null)
         {
@@ -2692,15 +2709,15 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         {
             PlayerController pc = __0.CurrentOwner as PlayerController;
             Projectile lp = __0.LastProjectile;
-            Type plug = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
-            object inst = plug != null ? AccessTools.Property(plug, "Instance").GetValue(null, null) : null;
-            if (inst != null && p.hShadowDraws != null && pc != null && lp != null)
+            if (pc != null && lp != null)
             {
+                object inst = Read(p.hModInstance, null);
+                if (inst == null) throw new InvalidOperationException("Plugin.Instance unavailable");
                 bool draws = (bool)p.hShadowDraws.Invoke(inst, new object[] { pc, lp });
                 if (!draws) p.hRemRelay++;
             }
         }
-        catch { }
+        catch (Exception e) { p.Warn("host_sync_diag_relay", e); }
     }
 
     public static void HostDiagSample(Gun __0, byte __1, byte __result)
@@ -2748,7 +2765,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     int proofIndex = -1, proofOrder, proofPeak;
     string proofFields;
     bool proofAction, proofOpen, proofReady;
-    FieldInfo proofMod;
+    MemberInfo proofMod;
     Gun proofShadow;
     readonly Dictionary<Projectile, string> childBeams = new Dictionary<Projectile, string>();
     readonly HashSet<uint> proofMeshes = new HashSet<uint>(), proofShots = new HashSet<uint>();
@@ -2768,7 +2785,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     {
         var m = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
         var d = AccessTools.TypeByName("EtgLabDriver");
-        if (m == null || d == null || (proofMod = AccessTools.Field(m, "Instance")) == null)
+        if (m == null || d == null || (proofMod = PluginInstance(m)) == null)
             throw new MissingMemberException("Synergy proof context");
         Patch(AccessTools.Method(d, "EmitEvent", new[] { typeof(string), typeof(string) }), "ProofBoundary", null);
         Patch(AccessTools.Method(typeof(Gun), "ShootSingleProjectile",
@@ -2807,7 +2824,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
                 p.proofIndex = i; p.proofOrder = ParseJsonInt(__1, "\"index\":");
                 if (!(i == 145 && g == 169 && b == 474) && !(i == 230 && g == 123 && b == 421)
                     && !(i == 290 && g == 18 && b == 69) && !(i == 437 && g == 58 && b == 593)) return;
-                object mod = p.proofMod.GetValue(null);
+                object mod = Read(p.proofMod, null);
                 if (mod == null) return;
                 int gen = (int)PickupField(mod, p.role == "host" ? "hostFloorCounter" : "myFloor");
                 uint epoch = (uint)PickupField(mod, "sessionEpoch");
@@ -3023,7 +3040,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         "companionHoverProxyCreated", "companionPrefabUnresolved", "companionStateRejected",
         "environmentRequestCounter", "goopRequestsReceived"
     };
-    FieldInfo[] itemCounterFields;
+    ItemCounter[] itemCounterFields;
     long[] itemCounterBase;
     readonly HashSet<int> synPrim = new HashSet<int>(), synSecond = new HashSet<int>();
     readonly Dictionary<int, int> synSpj = new Dictionary<int, int>(),
@@ -3085,16 +3102,50 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         }
     }
 
-    long ReadModLong(FieldInfo fi)
+    // Cache the path, not the plugin or its mutable state. Only an absent container
+    // permits legacy flat fields; a broken path must not become zero evidence.
+    sealed class ItemCounter
     {
-        if (syncModInst == null || fi == null) return 0;
-        object inst = Read(syncModInst, null);
-        if (inst == null) return 0;
-        object v = fi.GetValue(inst);
-        if (v is long) return (long)v;
-        if (v is uint) return (long)(uint)v;
-        if (v is int) return (long)(int)v;
-        return 0;
+        readonly FieldInfo owner, value;
+        readonly PropertyInfo current;
+
+        internal ItemCounter(Type mod, string name)
+        {
+            bool cursor = name == "environmentRequestCounter";
+            string state = cursor ? "environmentState" :
+                name == "goopRequestsReceived" ? "goopState" :
+                name.StartsWith("activeItem", StringComparison.Ordinal) ? "activeEffectsState" : null;
+            owner = state == null ? null : mod.GetField(state, InstanceFields);
+            Type type = owner == null ? mod : owner.FieldType;
+            string field = cursor ? "environmentRequestCursor" : name;
+            value = type.GetField(field, InstanceFields);
+            if (cursor && owner == null && value == null)
+                value = type.GetField(name, InstanceFields); // Legacy flat numeric counter.
+            if (value == null) throw new MissingFieldException(type.FullName, field);
+            if (cursor && value.Name == "environmentRequestCursor")
+            {
+                current = value.FieldType.GetProperty("Current", InstanceFields);
+                if (current == null || !current.CanRead || current.PropertyType != typeof(uint))
+                    throw new MissingMemberException(value.FieldType.FullName, "Current");
+            }
+            else if (value.FieldType != typeof(long) && value.FieldType != typeof(uint) && value.FieldType != typeof(int))
+                throw new InvalidOperationException("Unexpected item counter type: " + name);
+        }
+
+        internal long Sample(object mod)
+        {
+            object raw = value.GetValue(StateOwner(mod, owner));
+            if (current != null) raw = current.GetValue(raw, null);
+            return Convert.ToInt64(raw);
+        }
+    }
+
+    void BindItemCounters(Type mod)
+    {
+        itemCounterFields = new ItemCounter[ItemCounterNames.Length];
+        itemCounterBase = new long[ItemCounterNames.Length];
+        for (int i = 0; i < ItemCounterNames.Length; i++)
+            itemCounterFields[i] = new ItemCounter(mod, ItemCounterNames[i]);
     }
 
     static string ParseJsonString(string json, string key)
@@ -3119,11 +3170,9 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             itemShot77 = itemMesh79 = itemShadowProj = itemShadowBeam = 0;
             itemEnvAckApplied = itemEnvAckOther = itemBlankAckAccepted = itemBlackHoleUplink = itemHostShotsReceived = 0;
             syncSeen.Clear();
-            if (itemCounterFields != null && itemCounterBase != null)
-            {
-                for (int i = 0; i < itemCounterFields.Length; i++)
-                    itemCounterBase[i] = ReadModLong(itemCounterFields[i]);
-            }
+            object mod = Read(syncModInst, null);
+            for (int i = 0; i < itemCounterFields.Length; i++)
+                itemCounterBase[i] = itemCounterFields[i].Sample(mod);
             itemObserving = itemCaseId >= 0;
         }
         else if (kind == "case_end" && itemObserving)
@@ -3142,13 +3191,13 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
               .Append(",\"blankAckAccepted\":").Append(Num(itemBlankAckAccepted))
               .Append(",\"blackHoleUplink\":").Append(Num(itemBlackHoleUplink))
               .Append(",\"hostShotsReceived\":").Append(Num(itemHostShotsReceived));
-            if (itemCounterFields != null && itemCounterBase != null)
+            object mod = Read(syncModInst, null);
+            for (int i = 0; i < ItemCounterNames.Length; i++)
             {
-                for (int i = 0; i < ItemCounterNames.Length; i++)
-                {
-                    long delta = ReadModLong(itemCounterFields[i]) - itemCounterBase[i];
-                    sb.Append(",\"").Append(ItemCounterNames[i]).Append("\":").Append(Num(delta));
-                }
+                // Signed end minus baseline, including cursor jumps/resets/wrap.
+                // environmentRequestCounter tracks a high-water mark, NOT packets sent.
+                long delta = itemCounterFields[i].Sample(mod) - itemCounterBase[i];
+                sb.Append(",\"").Append(ItemCounterNames[i]).Append("\":").Append(Num(delta));
             }
             sb.Append("}");
             Add("item_sync_end", sb.ToString());
@@ -3160,11 +3209,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     {
         Type t = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
         if (t == null) throw new TypeLoadException("EtgMultiplayerPlugin");
-        syncModInst = Member(t, "Instance");
-        itemCounterFields = new FieldInfo[ItemCounterNames.Length];
-        itemCounterBase = new long[ItemCounterNames.Length];
-        for (int i = 0; i < ItemCounterNames.Length; i++)
-            itemCounterFields[i] = t.GetField(ItemCounterNames[i], BindingFlags.NonPublic | BindingFlags.Instance);
+        // InstallClientSync below binds both roles to the same counter paths.
         MethodInfo envAck = AccessTools.Method(t, "SendEnvironmentAck");
         if (envAck != null) Patch(envAck, null, "HostEnvAckPost");
         MethodInfo blankAck = AccessTools.Method(t, "SendBlankAck");
@@ -3292,17 +3337,17 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     // ShadowGunShootEffectsPrefix deliberately suppresses the shadow's native pool.
     // The drawn primary hand owns captured non-beam roots (#217) or a beam wrapper
     // pool (#222). Never use the off-hand key ~slot, a prefab or a counter as a hit.
-    int WatchRemoteFlash(object mod, object visual, GameObject hand, int operation)
+    int WatchRemoteFlash(object mod, object weapons, object visual, GameObject hand, int operation)
     {
         int claims = 0;
         bool firing = (byte)GateField(visual, "lastPhase") == 1 && operation != 0;
-        var lease = ((IDictionary)GateField(mod, "remoteGunVfxLeases"))[remoteSlot];
+        var lease = ((IDictionary)GateField(weapons, "remoteGunVfxLeases"))[remoteSlot];
         if (lease != null && ReferenceEquals(GateField(lease, "go"), hand))
         {
             claims = (int)GateField(lease, "continuousRoots");
             bool current = firing && !(bool)GateField(lease, "muzzleEnded")
                 && (ushort)GateField(lease, "muzzleOperation") == operation;
-            var owners = (IDictionary)GateField(mod, "remoteGunVfxOwners");
+            var owners = (IDictionary)GateField(weapons, "remoteGunVfxOwners");
             foreach (object root in (IEnumerable)GateField(lease, "spawned"))
             {
                 if (!(bool)GateField(root, "continuous")) continue;
@@ -3422,13 +3467,14 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         bool viewBound = false;
         if (!gateLocal && gateGun != null && (gateId == 177 || gateId == 345))
         {
-            object visual = ((IDictionary)GateField(mod, "remoteGunVisuals"))[remoteSlot];
+            object weapons = StateOwner(mod, "weaponsState");
+            object visual = ((IDictionary)GateField(weapons, "remoteGunVisuals"))[remoteSlot];
             if (visual != null && (ushort)GateField(visual, "gunId") == gateGun.PickupObjectId)
             {
                 var hand = (GameObject)GateField(visual, "go");
                 viewBound = hand != null && hand.activeInHierarchy && (bool)GateField(visual, "drawReady");
                 if (viewBound) operation = (ushort)GateField(visual, "lastOperationId");
-                if (continuous && hand != null) claims = WatchRemoteFlash(mod, visual, hand, operation);
+                if (continuous && hand != null) claims = WatchRemoteFlash(mod, weapons, visual, hand, operation);
             }
         }
         foreach (GameObject fx in gateFlash)
@@ -3476,15 +3522,9 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         }
         Type t = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
         if (t == null) throw new TypeLoadException("EtgMultiplayerPlugin");
-        syncModInst = Member(t, "Instance");
+        syncModInst = PluginInstance(t);
         syncHoverProxy = t.GetField("companionHoverProxyCreated", BindingFlags.NonPublic | BindingFlags.Instance);
-        if (itemMode)
-        {
-            itemCounterFields = new FieldInfo[ItemCounterNames.Length];
-            itemCounterBase = new long[ItemCounterNames.Length];
-            for (int i = 0; i < ItemCounterNames.Length; i++)
-                itemCounterFields[i] = t.GetField(ItemCounterNames[i], BindingFlags.NonPublic | BindingFlags.Instance);
-        }
+        if (itemMode) BindItemCounters(t);
         Type rig = t.GetNestedType("ShadowPeerRig", BindingFlags.NonPublic);
         Type shot = t.GetNestedType("PlayerShot", BindingFlags.NonPublic);
         Type frameType = t.GetNestedType("NetworkProjectile", BindingFlags.NonPublic);
@@ -3800,10 +3840,42 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             Add("unity_error", "{\"level\":" + Quote(type.ToString()) + ",\"message\":" + Quote(message) + ",\"stack\":" + Quote(stack) + "}");
     }
 
+    const BindingFlags InstanceFields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+    static object StateOwner(object mod, string state)
+    {
+        if (mod == null) throw new InvalidOperationException("Plugin.Instance unavailable");
+        return StateOwner(mod, mod.GetType().GetField(state, InstanceFields));
+    }
+
+    static object StateOwner(object mod, FieldInfo state)
+    {
+        if (mod == null) throw new InvalidOperationException("Plugin.Instance unavailable");
+        if (state == null) return mod;
+        object owner = state.GetValue(mod);
+        if (owner == null) throw new InvalidOperationException("Missing state: " + state.Name);
+        return owner;
+    }
+
+    static MemberInfo PluginInstance(Type type)
+    {
+        if (type == null) throw new TypeLoadException("EtgMultiplayerPlugin");
+        const BindingFlags flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        MemberInfo member = (MemberInfo)type.GetField("Instance", flags) ?? type.GetProperty("Instance", flags);
+        if (member == null) throw new MissingMemberException(type.FullName, "Instance");
+        return member;
+    }
+
     static MemberInfo Member(Type type, string name)
     {
-        if (type == null) return null;
-        return (MemberInfo)AccessTools.Property(type, name) ?? AccessTools.Field(type, name);
+        // Walk base types for private inherited members without Harmony miss warnings.
+        const BindingFlags flags = InstanceFields | BindingFlags.Static | BindingFlags.DeclaredOnly;
+        for (; type != null; type = type.BaseType)
+        {
+            MemberInfo member = (MemberInfo)type.GetField(name, flags) ?? type.GetProperty(name, flags);
+            if (member != null) return member;
+        }
+        return null;
     }
 
     static object Read(MemberInfo member, object owner)

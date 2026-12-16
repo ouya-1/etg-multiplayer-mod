@@ -60,6 +60,11 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         if (property != null) return property.GetValue(obj, null);
         throw new MissingMemberException(type.FullName, name);
     }
+    static object StateOwner(EtgMultiplayerPlugin plugin, string container)
+    {
+        FieldInfo field = typeof(EtgMultiplayerPlugin).GetField(container, Instance);
+        return field == null ? plugin : field.GetValue(plugin) ?? plugin;
+    }
     static void Put(string path, string content)
     {
         string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -2964,10 +2969,11 @@ public sealed class EtgLabDriver : BaseUnityPlugin
     IEnumerable WoodChestTerminal(NpcFixture f, uint txn, Guid run, long version, List<CellData> occupied)
     {
         bool host = role == "host";
-        var env = (IDictionary)Member(f.mod, "environmentStates");
+        object environment = StateOwner(f.mod, "environmentState");
+        var env = (IDictionary)Member(environment, "environmentStates");
         var enemies = (IDictionary)Member(f.mod, "enemyStates");
-        var escrows = (IDictionary)Member(f.mod, "chestKeyEscrows");
-        var completed = (HashSet<int>)Member(f.mod, "completedMimicChestSources");
+        var escrows = (IDictionary)Member(environment, "chestKeyEscrows");
+        var completed = (HashSet<int>)Member(environment, "completedMimicChestSources");
         var proof = woodWatch;
         AIActor actor = null;
         int wire = -1;
@@ -3126,8 +3132,9 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         bool host = role == "host";
         PlayerController p = f.player;
         EtgMultiplayerPlugin mod = f.mod;
-        IDictionary escrows = (IDictionary)Member(mod, "chestKeyEscrows");
-        IDictionary states = (IDictionary)Member(mod, "environmentStates");
+        object environment = StateOwner(mod, "environmentState");
+        IDictionary escrows = (IDictionary)Member(environment, "chestKeyEscrows");
+        IDictionary states = (IDictionary)Member(environment, "environmentStates");
         SharedKeyLedger keys = (SharedKeyLedger)Member(mod, "sharedKeyLedger");
         // The normal run starts with one team key. Never write a mirror, grant keys or reset the ledger.
         while (!(bool)Member(mod, "SharedKeysActive") || (Guid)Member(mod, "sharedKeyRun") == Guid.Empty
@@ -3697,7 +3704,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                         && (host ? r[5] == 1 && r[6] == 1 : r[7] == 1)) break;
                     if (host && r[10] > 0 && delta < expected)
                     {
-                        IDictionary coins = (IDictionary)Member(mod, "worldCoins");
+                        IDictionary coins = (IDictionary)Member(StateOwner(mod, "currencyState"), "worldCoins");
                         foreach (object coin in coins.Values)
                         {
                             Vector2 pos = (Vector2)Member(coin, "position");
@@ -5659,8 +5666,9 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         fields += ",\"kind\":" + Quote(kind) + ",\"actor\":" + Quote(actorRole)
             + ",\"ownership\":" + Quote(personal ? "personal" : "shared");
 
-        IDictionary table = (IDictionary)Member(mod, coin ? "worldCoins" : "netPickupsById");
-        IDictionary reverse = (IDictionary)Member(mod, coin ? "coinIdByObject" : "netPickupsByObject");
+        object pickupOwner = coin ? StateOwner(mod, "currencyState") : mod;
+        IDictionary table = (IDictionary)Member(pickupOwner, coin ? "worldCoins" : "netPickupsById");
+        IDictionary reverse = (IDictionary)Member(pickupOwner, coin ? "coinIdByObject" : "netPickupsByObject");
         Vector2 anchor = player.CenterPosition;
         int slot = host ? 0 : (byte)Member(mod, "mySlot");
         CheckSyn(host || slot > 0, "Missing client's assigned slot");
@@ -5858,7 +5866,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
 
             if (meta)
             {
-                var nativeCollected = (HashSet<uint>)Member(mod, "localCollectedMetaCoins");
+                var nativeCollected = (HashSet<uint>)Member(pickupOwner, "localCollectedMetaCoins");
                 extraOk = actor ? !local.Alive && nativeCollected.Contains((uint)localId)
                     && ClosePickup(resource.Read() - before, amount)
                     : local.Visible && ClosePickup(resource.Read(), before) && !nativeCollected.Contains((uint)localId);
