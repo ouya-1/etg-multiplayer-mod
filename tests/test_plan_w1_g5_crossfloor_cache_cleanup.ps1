@@ -10,7 +10,7 @@ function Part($src,$start,$end) {
 }
 function Method($src,$start) { (Part $src $start "`n        }") + "`n        }" }
 . (Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/test_input_index.ps1')
-$sources = foreach ($file in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -File -Filter '*.cs') {
+$sources = foreach ($file in Get-EtgmSourceFile (Join-Path $PSScriptRoot '../src')) {
     $path = (Get-TestInputPlainItem $file.FullName).FullName
     @{ Path=$path; Text=[IO.File]::ReadAllText($path) }
 }
@@ -22,54 +22,86 @@ $sleepDeclarations = (New-TestProjection -Index $index -MemberIds @(
     "F:$owner.sleepingGunslingCache"
     "F:$owner.sleepingGunslingNextEmptyScanAt"
     "M:$owner.HasAliveSleepingGunslingNpc(TalkDoerLite[])"
+    "M:$owner.AcceptSleepingNpcGunslingTargetPostfix(EtgMultiplayer.EtgMultiplayerPlugin,System.Int32)"
+    "M:$owner.AcceptNpcGunslingTarget(System.Int32)"
 )).Code
 $n=Source NpcGunslingChallenge
 $p=Source Projectiles
 $r=Source EnemyResources
-$clear=Method (Source Mod) 'private void ClearEnemies()'
-foreach ($call in 'ClearMasteryAndHiddenFloorState();','ClearProjectileState();') {
-    if (!$clear.Contains($call)) { throw "Missing $call" }
+# Only accept direct statements in the actual reset path, not strings, comments or nested dead branches.
+function Body($name) {
+    (Get-TestMember -Index $index -TypeName $owner -Kind Method -Name $name).Node.Body.Statements
 }
-foreach ($path in 'Session','Floors') {
-    if (!(Source $path).Contains('ClearEnemies();')) { throw "Missing $path reset" }
+function Direct($body, $call) {
+    $hits = @($body | Where-Object { $_.ToString() -ceq $call })
+    if ($hits.Count -ne 1) { throw "Expected a direct reset statement: $call" }
+    $hits[0].ToString()
 }
-$hidden = (Get-TestMember -Index $index -Id "M:$owner.ClearMasteryAndHiddenFloorState").Source
-$hiddenReset = Part $hidden 'sleepingGunslingCacheDungeon = null;' 'ownedClientBlinkIterators.Clear();'
-$shots=Method $p 'private void ClearProjectileState()'
-$accept = Get-TestMember -Index $index -Id "M:$owner.AcceptSleepingNpcGunslingTargetPostfix(EtgMultiplayer.EtgMultiplayerPlugin,System.Int32)"
-$rescan = @($accept.Node.Body.Statements | Where-Object {
-    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
-    $_.Condition -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
-    $_.Condition.Expression.ToString() -ceq 'TrapAndNpcLookupRules.NeedsGunslingNpcRescan'
-})
-if ($rescan.Count -ne 1) { throw "Expected one sleeping gunsling rescan statement: $($accept.Path):$($accept.Line)" }
-# The fixture stops at the cache loop. Never silently omit intervening statements.
-$statements = $accept.Node.Body.Statements
-$next = $statements[$statements.IndexOf($rescan[0]) + 1]
-if ($next -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ForStatementSyntax] -or
-    $next.Condition.Right.ToString() -cne 'sleepingGunslingCache.Length') {
-    throw "Expected sleeping cache loop immediately after rescan: $($accept.Path):$($accept.Line)"
+$clear = @(Body ClearEnemies)
+$null = Direct $clear 'ClearMasteryAndHiddenFloorState();'
+$null = Direct $clear 'ClearProjectileState();'
+foreach ($method in 'BeginHostFloor','ApplyRecoveryFloor','ResetLocalSessionState') {
+    $null = Direct @(Body $method) 'ClearEnemies();'
 }
-$sleepLookup = $rescan[0].ToString()
-$npcLookup=$(Part $n 'if (!object.ReferenceEquals(gunslingNpcCacheDungeon, dungeon)' 'for (int i = 0; i < gunslingNpcCache.Length;')
+$session = @(Body AcceptSessionControl)
+foreach ($guard in 'newSession','!newSession && floor > myFloor') {
+    $branch = @($session | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq $guard })
+    if ($branch.Count -ne 1) { throw "Missing session branch $guard" }
+    $null = Direct $branch[0].Statement.Statements 'ClearEnemies();'
+}
+$hidden = @(Body ClearMasteryAndHiddenFloorState)
+$shots = @(Body ClearProjectileState)
+$hiddenReset = ($hidden[0..3] | ForEach-Object ToString) -join [Environment]::NewLine
+$shotReset = (Direct $shots 'enemyTemplateCache.Clear();') + (Direct $shots 'ClearEnemyResourcePrefabCache();')
+$rescan = (Get-TestMember -Index $index -TypeName EtgMultiplayer.TrapAndNpcLookupRules -Kind Method -Name NeedsGunslingNpcRescan).Source
+$retry = (Get-TestMember -Index $index -TypeName EtgMultiplayer.MasteryHiddenFloorRules -Kind Method -Name ShouldRetrySleepingGunslingTarget).Source
 $code=@"
 using System;
 using System.Collections.Generic;
+using EtgMultiplayerPlugin = G5Fixture;
 public class G5Fixture {
-    class Dungeon {}
-    class RoomHandler {}
+    bool sessionStarted=true;
+    float challengeSnapshotTimer;
+    class Dungeon {
+        public Dungeon data {get{return this;}}
+        public List<RoomHandler> rooms=new List<RoomHandler>{new RoomHandler()};
+    }
+    class GameManager {
+        public static bool HasInstance=true;
+        public static GameManager Instance=new GameManager();
+        public Dungeon Dungeon;
+    }
+    class RoomHandler {
+        public enum ActiveEnemyType { RoomClear }
+        public enum VisibilityStatus { OBSCURED, REOBSCURED }
+        public VisibilityStatus visibility=VisibilityStatus.OBSCURED;
+        public RoomHandler area {get{return this;}}
+        public int basePosition=1, distanceFromEntrance=0;
+        public RoomHandler injectionTarget=null;
+        public bool EverHadEnemies=false, IsGunslingKingChallengeRoom, active=true;
+        public List<RoomHandler> connectedRooms=new List<RoomHandler>();
+        public bool HasActiveEnemies(ActiveEnemyType type){return active;}
+    }
+    enum ChallengeModeType { None, GunslingKingTemporary }
+    class ChallengeManager {
+        public static ChallengeManager Instance=new ChallengeManager();
+        public static ChallengeModeType ChallengeModeType;
+        public RoomHandler GunslingTargetRoom;
+    }
+    static int NetworkRoomKey(int position){return position;}
+    static int CaptureRecoveryChallengeMode(){return (int)ChallengeManager.ChallengeModeType;}
+    static RoomHandler ResolveHiddenFloorRoom(TalkDoerLite npc,Dungeon d){return null;}
+    void CheckNpcRoomExplored(RoomHandler room,ref bool explored){}
     class TalkDoerLite {
         public string name="NPC_GunslingKing";
+        public RoomHandler GetAbsoluteParentRoom(){return null;}
         public TalkDoerLite gameObject {get{return this;}}
         public TalkDoerLite scene {get{return this;}}
         public bool IsValid(){return true;}
     }
     static class Time { public static float realtimeSinceStartup=1, unscaledTime=1; }
-    static class TrapAndNpcLookupRules {
-        public static bool NeedsGunslingNpcRescan(Dungeon a,Dungeon b,bool cached,bool alive,float now,float next){
-            return a!=b || !cached || (!alive && now>=next);
-        }
-    }
+    static class TrapAndNpcLookupRules { $rescan }
+    static class MasteryHiddenFloorRules { $retry }
     class AIActor { public T GetComponent<T>() where T:class{return null;} }
     class AIActorDummy:AIActor { public AIActor realPrefab=null; }
     class DraGunController {
@@ -112,19 +144,25 @@ public class G5Fixture {
     $(Method $r 'private static AIActor ResolveAdvancedDragunPrefab()')
     $(Method $p 'private readonly Dictionary<string, AIActor> enemyTemplateCache')
     void Lookup(Dungeon dungeon){
-        var gm = new { Dungeon=dungeon };
-        $sleepLookup
-        $npcLookup
+        GameManager.Instance.Dungeon=dungeon;
+        AcceptSleepingNpcGunslingTargetPostfix(this,1);
+        AcceptNpcGunslingTarget(1);
         ResolveEnemyTemplate(1);
         ResolveEnemyResourcePrefab(AdvancedDragunResourcePrefix);
     }
     void Reset(){
         $hiddenReset
-        $(Part $shots 'enemyTemplateCache.Clear();' 'meduziBankCaptureLogs.Clear();')
+        $shotReset
     }
     public string Run(){
         loads=live=hidden=dragun=0;
         Dungeon d=new Dungeon();
+        GameManager.Instance.Dungeon=d;
+        d.rooms[0].active=false;
+        AcceptSleepingNpcGunslingTargetPostfix(this,1); AcceptNpcGunslingTarget(1);
+        d.rooms[0].active=true;
+        AcceptSleepingNpcGunslingTargetPostfix(this,2); AcceptNpcGunslingTarget(2);
+        if(hidden!=0||live!=0)throw new Exception("invalid target must not scan");
         localNpcGunslingTarget=new RoomHandler();
         Lookup(d);
         var a=sleepingGunslingCache[0]; var b=gunslingNpcCache[0];
@@ -142,7 +180,8 @@ public class G5Fixture {
            gunslingNpcCache[0]==b||enemyTemplateCache["same"]==c||enemyPrefabsByGuid["same"]!=enemyTemplateCache["same"]||
            advancedDragunPrefabResolved==null||advancedDragunPrefabResolved==e||
            loads!=2||live!=2||hidden!=2||dragun!=2)throw new Exception("reload");
-        return String.Format("PASS 5/5 (wiring, seed, warm, reset, reload); 1000 warm lookups: 0 extra calls; before/after reload totals: DB 1/{0}, live 1/{1}, hidden 1/{2}, Dragun 1/{3}",loads,live,hidden,dragun);
+        if(challengeSnapshotTimer!=0f)throw new Exception("unexpected challenge change");
+        return String.Format("PASS 6/6 (wiring, target gates, seed, warm, reset, reload); 1000 warm lookups: 0 extra calls; before/after reload totals: DB 1/{0}, live 1/{1}, hidden 1/{2}, Dragun 1/{3}",loads,live,hidden,dragun);
     }
 }
 "@

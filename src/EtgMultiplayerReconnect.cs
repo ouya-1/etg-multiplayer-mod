@@ -960,6 +960,8 @@ namespace EtgMultiplayer
                 if ((byte)player.characterIdentity != journal.inventory.character)
                     throw new InvalidDataException("The saved character must be instantiated before restoring inventory: saved="
                         + (PlayableCharacters)journal.inventory.character + " actual=" + player.characterIdentity + ".");
+                // A quarantined player can be replaced before any native restore starts.
+                CheckRecoveryInventoryQuarantine(player);
                 prepared = new ClientInventoryPreparation {
                     player = player, inventory = player.inventory, consumables = player.carriedConsumables,
                     journal = journal, destination = currentFloorDescriptor,

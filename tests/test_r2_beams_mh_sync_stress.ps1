@@ -3,11 +3,53 @@
 param([switch]$EmitMembers)
 $ErrorActionPreference = 'Stop'
 if (!$EmitMembers) {
-    & (Join-Path $PSScriptRoot 'test_compat_beam_relay.ps1') -R2Stress
+    # Extend only the shared test doubles, never rewrite the product projection or assertions.
+    # The relay owns its private scratch directory and cleans the extra fixture with its other files.
+    $driver = Join-Path $PSScriptRoot 'test_compat_beam_relay.ps1'
+    $script = [IO.File]::ReadAllText($driver)
+    $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CompatBeamRelayTests.cs'))
+    $fixture = $fixture.Replace('public uint highestPlayerMeshId;', @'
+public uint highestPlayerMeshId;
+            public ushort floor;
+            public readonly FixtureGate poseGate = new FixtureGate();
+            public class FixtureGate { public FixtureGate Watermark { get { return this; } } public ulong Resets; }
+'@).Replace('public Gun Original;', @'
+public Gun Original;
+    public int GetInstanceID() { return GetHashCode(); }
+    public void GetComponents<T>(List<T> list) { list.Clear(); }
+'@).Replace('public Gun PossibleSourceGun;', @'
+public Gun PossibleSourceGun;
+    public void GetComponents<T>(List<T> list) { list.Clear(); }
+'@)
+    $stressFixtureText = $fixture
+    $sourceLine = '$fixture = Join-Path $PSScriptRoot ''CompatBeamRelayTests.cs'''
+    $script = $script.Replace($sourceLine, @'
+$stressFile = Join-Path $out 'R2BeamFixture.cs'
+[IO.File]::WriteAllText($stressFile, $stressFixtureText)
+$fixture = $stressFile
+'@).Replace('@($slice, $exe)', '@($slice, $exe, $stressFile)')
+    $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($script,$driver,[ref]$null,[ref]$errors)
+    if ($errors.Count) { throw $errors[0] }
+    & $ast.GetScriptBlock() -R2Stress
     exit $LASTEXITCODE
 }
 
 # Called inside the relay projection, not a separate model of the sender/receiver.
+Get-Members 'EtgMultiplayerShadowPlayer.cs' @('PendingPrimary','PrimaryInbox','primaryInbox','transformedGunTargetIds','EffectiveGunPickupId')
+Get-Members 'EtgMultiplayerPlayerShots.cs' @('CloneShotSource820')
+# The relay fixture has no Unity synergy components.
+@'
+private class VolleyReplacementSynergyProcessor : Component {
+    public bool isActiveAndEnabled;
+    public ProjectileVolleyData SynergyVolley;
+    public int RequiredSynergy;
+}
+private class ModifyProjectileSynergyProcessor : global::ModifyProjectileSynergyProcessor {
+    public bool isActiveAndEnabled;
+    public int SynergyToCheck;
+}
+'@
 Get-Members 'EtgMultiplayerPlayerMeshes.cs' @(
     'MeshWireSignature','ServiceLocalPlayerMesh','RelayPlayerMeshPacket','MeshSendFramesPerTick',
     'MaxQueuedMeshSendBytes','meshChunkSends','meshChunkEnvelopes','CreateMeshChunkEnvelopes',
@@ -29,9 +71,9 @@ Get-Members 'EtgMultiplayerProtocol.cs' @('WriteInto','cachedWireSessionId','wir
     public static void ReturnAfterSend(byte[] b) {}
 }
 '@
-Get-Members 'EtgMultiplayerMasteryHiddenFloor.cs' @(
-    'SupplyDropAdmission','TryAdmitSupplyDrop','ClientSupplyDropDoEffectPrefix',
-    'RemoteMineExtantEffectField','ClientRemoteMineDetonatePrefix')
+Get-Members 'EtgMultiplayerEnvMechanisms.cs' @(
+    'SupplyDropAdmission','TryAdmitSupplyDrop','ClientSupplyDropDoEffectPrefix')
+Get-Members 'EtgMultiplayerItemSustainedTxns.cs' @('RemoteMineExtantEffectField','ClientRemoteMineDetonatePrefix')
 'private static class MasteryHiddenFloorRules {'
 Get-Members 'EtgMultiplayerMasteryHiddenFloorRules.cs' @('ShouldSendClientRemoteMineDetonateRequest') 'MasteryHiddenFloorRules'
 '}'
@@ -43,9 +85,10 @@ Get-Members 'EtgMultiplayerCombat.cs' @('Apply') 'DirectItemDamage'
 '}'
 
 # Compile the actual boundary and loop header with a deterministic draw, replacing only game effects.
-$mh = Get-SourceText 'EtgMultiplayerMasteryHiddenFloor.cs'
-$absorb = [regex]::Match($mh,'if\s*\((sqrDist\s*<\s*[\d.]+f)\)\s*\{\s*projectile\.DieInAir\(\);')
-$loop = [regex]::Match($mh,'(?m)^\s*(?:float|int)\s+\w+\s*=[^\r\n]*prefab\.MaxEnemiesToSpawn[^\r\n]*;\s*for\s*\([^\r\n]+\)')
+$sustained = Get-SourceText 'EtgMultiplayerItemSustainedTxns.cs'
+$summons = Get-SourceText 'EtgMultiplayerRoomDamageControlSummons.cs'
+$absorb = [regex]::Match($sustained,'if\s*\((sqrDist\s*<\s*[\d.]+f)\)\s*\{\s*projectile\.DieInAir\(\);')
+$loop = [regex]::Match($summons,'(?m)^\s*(?:float|int)\s+\w+\s*=[^\r\n]*prefab\.MaxEnemiesToSpawn[^\r\n]*;\s*for\s*\([^\r\n]+\)')
 if (!$absorb.Success -or !$loop.Success) { throw 'Cannot isolate native parity decisions' }
 'private static bool Absorbs(float sqrDist) { return ' + $absorb.Groups[1].Value + '; }'
 'private static int Attempts(float drawValue) { UnityEngine.Random.Draw=drawValue; var prefab=new Puzzle(); int n=0;'

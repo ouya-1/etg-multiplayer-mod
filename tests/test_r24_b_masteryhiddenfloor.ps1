@@ -11,7 +11,7 @@ function Plain($path) {
 }
 Plain $PSCommandPath
 . (Join-Path $root 'tools/test_input_index.ps1')
-$sources = foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root 'src') -File -Filter '*.cs') {
+$sources = foreach ($file in Get-EtgmSourceFile (Join-Path $root 'src')) {
     $path = (Get-TestInputPlainItem $file.FullName).FullName
     @{ Path=$path; Text=[IO.File]::ReadAllText($path) }
 }
@@ -78,7 +78,7 @@ Require World '|| type == MsgBossFlagProgress || type == MsgBossFlagProgressAck'
 if ((Member World 'private static bool CanBorrowEnvelopeInner(') -match 'MsgBossFlagProgress|0xE9|0xEA') {
     throw 'E9/EA must not share the unleased receive buffer across callbacks'
 }
-Require Mod 'if (IsClient) DispatchBossFlagProgress(data);'
+# Project the actual ingress and pre-recovery branches below; an unrelated occurrence is not a route.
 Require Floors 'networkRestartLockedPlayer = gm.PrimaryPlayer;'
 Require Floors 'if (newSession) RefreshBossFlagProgressRun();'
 $units = 'Protocol','ReliableStream','PacketSlice','ProjectileWire','CompatCatalogHello','TeamEntryWire',
@@ -245,17 +245,44 @@ namespace EtgMultiplayer {
         static bool IsCompletePacket(byte[] d){throw new Exception("unexpected array fallback");}
         static bool CanBorrowEnvelopeInner(byte type){return false;}
         byte[] BorrowEnvelopeInnerBuffer(int n){throw new Exception();}
-        void DispatchClientWorldPacket(byte[] data,PeerHandle source){
-            if(data[4]!=MsgBossFlagProgress)throw new Exception();
-            DispatchBossFlagProgress(data);
-        }
+        long hwpChunkEntered,hwpStatsEntered;
+        // Every unrelated handler fails the test if an earlier branch steals E9 or EA.
+        void AcceptFloorDescriptor(byte[] b){throw new Exception();}
+        void HandleStateCoalescedBatch(byte[] b,PeerHandle h,bool client){throw new Exception();}
+        void HandleHuntProgress(byte[] b){throw new Exception();}
+        void HandleEnemyKillProgress(byte[] b){throw new Exception();}
+        void HandleCrestOfferingPacket(byte[] b,PeerHandle h){throw new Exception();}
+        void HandleGoopBaselineApplied(byte[] b,PeerHandle h){throw new Exception();}
+        void HandleAuthoredAudioDeliveryAck(byte[] b,Peer p){throw new Exception();}
+        void HandleSellControl(byte[] b,PeerHandle h){throw new Exception();}
+        void HandleGunSoulAck(byte[] b,int slot){throw new Exception();}
+        void HandleHuntProgressAck(byte[] b,Peer p){throw new Exception();}
+        void HandleEnemyKillProgressAck(byte[] b,Peer p){throw new Exception();}
+        void HandleDrillRoomAcknowledgement(byte[] b,Peer p){throw new Exception();}
 '@
-    # EA must be consumed by the real sender gate and pre-recovery route, before gameplay dispatch.
+    foreach ($field in 'MsgRunStats','MsgFloorDescriptor','MsgSessionStart','MsgFloorSync','MsgEnemyHitAck',
+        'MsgHuntProgress','MsgEnemyKillProgress','MsgSellControl','MsgHuntProgressAck','MsgEnemyKillProgressAck') {
+        (Get-TestMember -Index $index -Id "F:$owner.$field").Source
+    }
+    foreach ($type in 'CrestOfferingCommand','DrillRoomOperation') {
+        (Get-TestMember -Index $index -Id "T:EtgMultiplayer.$type").Source
+    }
+    foreach ($type in 'CrestOfferingWire','AuthoredAudioDeliveryWire','GunSoulResetWire','DrillRoomWire') {
+        $field = if ($type -in 'AuthoredAudioDeliveryWire','GunSoulResetWire') { 'AckMessage' } else { 'Message' }
+        "static class $type {"
+        (Get-TestMember -Index $index -Id "F:EtgMultiplayer.$type.$field").Source
+        '}'
+    }
+    # Keep each prefix intact, including the prior guards and return statements.
+    Part World 'private void DispatchClientWorldPacket(' 'if (hitReceiveDepth >= MaxHitAckDepth'
+    'throw new Exception("E9 reached hit ACK");}'
+    Part ModProtocolIngress 'private void HandleWorldPacket(' 'if (TryDownProjectilesAndEconomy('
+    'throw new Exception("E9 missed progress dispatch");}'
+    Part ModProtocolIngress 'private bool TryDownProgressAndActors(' 'else if (type == MsgEnemySnap)'
+    'throw new Exception("E9 missed boss flag branch");}'
     Part World 'private void HandleClientWorldPacket(' 'if (connection.recoveryRequired'
     'throw new Exception("ACK reached gameplay dispatch");}'
-    Part World 'private bool TryUpBeforeRecovery(' 'if (packet[4] == CrestOfferingWire.Message'
-    Part World 'if (packet[4] == MsgBossFlagProgressAck)' 'if (packet[4] == DrillRoomWire.Message'
-    'throw new Exception();}'
+    Member World 'private bool TryUpBeforeRecovery('
     Member World 'private bool TryGetClientWorldSender('
     Part World 'private readonly PoseBufferSlot poseReceiveBuffer' 'private byte[] WrapWithScope('
     foreach ($signature in 'private byte[] WrapWithScope(','private byte[] WrapWorldPacket(',
@@ -273,8 +300,8 @@ namespace EtgMultiplayer {
     'default: throw new Exception();}}'
     Member Mod 'private static byte[] BuildPacket('
     Member Mod 'private static void WritePacketHeader('
-    Member Mod 'private SendResult SendTo('
-    Member Mod 'private SendResult TrySendTo('
+    Member ModSendCoalesce 'private SendResult SendTo('
+    Member ModSendCoalesce 'private SendResult TrySendTo('
     Part Identity '[StructLayout(LayoutKind.Explicit)]' 'private const byte MsgHello ='
     Member Identity 'private static Guid ReadParticipantId('
     Member Identity 'private byte[] BuildSlotAssignment('
@@ -388,7 +415,10 @@ namespace EtgMultiplayer {
             });
             Check(h.activeTransport.calls-sends==Preheat+N&&c.activeTransport.calls-acks==Preheat+N
                 &&h.pendingBossFlagProgress.Count==1,"retry and duplicate ACK counts");
-            h.Receive(c.Sent,p.handle);Time.unscaledTime+=1;h.TickBossFlagProgress();
+            p.recoveryRequired=true;
+            h.Receive(c.Sent,p.handle);
+            p.recoveryRequired=false;
+            Time.unscaledTime+=1;h.TickBossFlagProgress();
             Check(h.pendingBossFlagProgress.Count==0&&h.activeTransport.calls==sends+Preheat+N,"settled; no extra retry");
         }
         static void Restart(EtgMultiplayerPlugin h,EtgMultiplayerPlugin c,bool wait){
@@ -429,6 +459,9 @@ namespace EtgMultiplayer {
             }
             Check(h.Sent.Length==H+20&&h.Sent[H+5]==1&&h.Sent[H+6]==0
                 &&BitConverter.ToInt32(h.Sent,H+16)==(int)expected,"ordinary achievement publication");
+            int hostAwards=gm.unlocks,hostSends=h.activeTransport.calls;
+            Check(h.TryDownProgressAndActors(MsgBossFlagProgress,new byte[0],p.handle)
+                && gm.unlocks==hostAwards && h.activeTransport.calls==hostSends,"host consumes E9 without dispatch");
             if(carry){
                 if(loseAck)c.Receive(h.Sent,c.manualPeer);
                 Restart(h,c,false);

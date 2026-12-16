@@ -2,7 +2,7 @@
 using namespace System.Management.Automation.Language
 using namespace System.Collections.Generic
 
-# #2459: inspect build scripts as data; run only the in-memory index. No product emit or fixture files.
+# #2459: inspect builds as data; exercise only the pure path resolver and index. No build or fixture files.
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $project 'src'
@@ -59,7 +59,8 @@ $direct = @($tools | Where-Object DirectoryName -eq $toolDir).Count
 if (!$direct) { throw 'No tools/*.ps1 to inspect' }
 $entry = 'build_and_run.ps1'
 $index = 'tools/test_input_index.ps1'
-$flow = @{ $entry = @('$src', '$compileArgs'); $index = @('$SourceFiles', '$inputs') }
+$lobby = 'tools/new_lobby_candidate.ps1'
+$flow = @{ $entry = @('$src', '$compileArgs'); $index = @('$SourceFiles', '$inputs'); $lobby = @('$sourceFiles', '$files') }
 # Require all eight specific consumers, not just a recursive command somewhere in each file.
 # Match the input root and projection as well as the containing assignment, loop or checkpoint field.
 $projectSrc = 'Get-EtgmSourceFile (Join-Path $project ''src'')'
@@ -67,7 +68,7 @@ $required = @{
     $entry = @{ '$src' = 'Get-EtgmSourceFile (Join-Path $PSScriptRoot ''src'') | ForEach-Object FullName' }
     $index = @{ '$SourceFiles' = 'Get-EtgmSourceFile $SourceDirectory | ForEach-Object FullName' }
     'tools/build_review_candidate.ps1' = @{ '$sourceFiles' = 'Get-EtgmSourceFile $roots.src | ForEach-Object FullName' }
-    'tools/new_lobby_candidate.ps1' = @{ '$files' = $projectSrc }
+    $lobby = @{ '$sourceFiles' = $projectSrc }
     'tools/protect_r1_inputs.ps1' = @{ loop = $projectSrc }
     'tools/sync_implementation.ps1' = @{
         loop = 'Get-EtgmSourceFile $sourceRoot'
@@ -182,6 +183,34 @@ foreach ($file in @((Get-Item -LiteralPath (Join-Path $project $entry))) + $tool
             throw "Broken source flow in $name from $list to $consumer"
         }
         if ($name -eq $entry) { Assert-CompileSources $assign[0] $use[0] }
+        if ($name -eq $lobby) {
+            if ($assign[0].Right.Extent.Text -cne ('@(' + $projectSrc + ')') -or
+                $use[0].Right.Expression.SubExpression.Statements[0].Extent.Text -cne '$sourceFiles') {
+                throw 'Lobby must reuse the complete recursive list'
+            }
+            # Only run the filename resolver, never the candidate's DLL checks, hashing or output.
+            $resolver = @($ast.EndBlock.Statements | Where-Object { $_ -is [FunctionDefinitionAst] -and $_.Name -eq 'Resolve-LobbySource' })
+            if ($resolver.Count -ne 1) { throw 'Missing unique lobby source resolver' }
+            $resolve = $resolver[0].Body.GetScriptBlock()
+            $moved = @([IO.FileInfo]::new((Join-Path $source 'Net/EtgMultiplayerProtocol.cs'))
+                       [IO.FileInfo]::new((Join-Path $source 'Session/EtgMultiplayerRecoveryState.cs')))
+            foreach ($field in 'protocolText','recoveryText') {
+                $inputFile = if ($field -eq 'protocolText') { $moved[0] } else { $moved[1] }
+                $leaf = $inputFile.Name
+                $read = @($ast.EndBlock.Statements | Where-Object { $_ -is [AssignmentStatementAst] -and $_.Left.Extent.Text -eq ('$' + $field) })
+                $expect = 'Get-Content -LiteralPath (Resolve-LobbySource $sourceFiles ''' + $leaf + ''') -Raw'
+                if ($read.Count -ne 1 -or $read[0].Right.Extent.Text -cne $expect -or
+                    (& $resolve $moved $leaf) -cne $inputFile.FullName) { throw "Lobby nested source lost: $leaf" }
+                foreach ($count in 0,2) {
+                    $probe = if ($count) { $moved + [IO.FileInfo]::new((Join-Path $source $leaf)) }
+                             else { $moved | Where-Object Name -ne $leaf }
+                    $message = ''
+                    try { $null = & $resolve $probe $leaf } catch { $message = $_.Exception.Message }
+                    if ($message -cne "Expected one $leaf in src, found $count") { throw "Lobby ambiguity control failed: $leaf count=$count" }
+                }
+                "NEGATIVE PASS lobby moved=$leaf missing+duplicate rejected"
+            }
+        }
     }
 }
 foreach ($name in $required.Keys) {

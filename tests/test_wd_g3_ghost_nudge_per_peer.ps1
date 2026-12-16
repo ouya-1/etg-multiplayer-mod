@@ -8,7 +8,8 @@ function Extract([string]$name, [string]$pattern, [string]$code = $source) {
     $parts[0].Groups['body'].Value
 }
 
-$peer = Extract 'Peer class' '^([ \t]*)private sealed class Peer\s*\{(?<body>.*?)^\1\}'
+$heartbeat = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\EtgMultiplayerModNetworkHeartbeat.cs'))
+$peer = Extract 'Peer class' '^([ \t]*)private sealed class Peer\s*\{(?<body>.*?)^\1\}' $heartbeat
 $fields = Extract 'peer frame fields' '(?<body>public byte presClip, presFrame;\s*public float ghostFrameNudgeAt\s*=\s*[-.0-9]+f;)' $peer
 $timing = Extract 'cooldown and counters' '(?<body>private const float GhostFrameNudgeSeconds\s*=\s*[.0-9]+f;\s*private long ghostFrameNudges, ghostFrameWouldRestart;)'
 $reset = Extract 'successful MakeGhost reset' 'go = MakeGhost\(p\);\s*if \(go != null\)\s*\{\s*(?<body>p\.ghostFrameNudgeAt\s*=\s*[-.0-9]+f;)'

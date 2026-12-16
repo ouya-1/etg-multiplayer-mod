@@ -11,8 +11,9 @@ $index = New-TestInputIndex -VirtualSource @(
         @{ Path = $path; Text = [IO.File]::ReadAllText($path) }
     }
 )
-$methods = 'DropConnection ClearClientDisconnectExtras ClearClientInventoryPreparation RetireClientInventoryPreparation ClientInventoryPreparationOwnerMatches ClientInventoryPreparationMatches RequireClientInventoryPreparation PrepareRecoveryForFloorLoad ResetCurrentClientForReconnect RebindSteamClientForReconnect ResetUnstartedClientForRebind RequireRecovery' -split ' '
+$methods = 'DropConnection ClearClientDisconnectExtras ClearClientInventoryPreparation RetireClientInventoryPreparation CheckRecoveryInventoryQuarantine ClientInventoryPreparationOwnerMatches ClientInventoryPreparationMatches RequireClientInventoryPreparation PrepareRecoveryForFloorLoad ResetCurrentClientForReconnect RebindSteamClientForReconnect ResetUnstartedClientForRebind RequireRecovery' -split ' '
 $projection = New-TestProjection -Index $index -MemberIds @(
+    "F:$owner.recoveryInventoryQuarantine"
     "T:$owner.ClientInventoryPreparationPhase"
     "T:$owner.ClientInventoryPreparation"
     foreach ($name in $methods) { (Get-TestMember -Index $index -TypeName $owner -Kind Method -Name $name).Id }
@@ -205,6 +206,23 @@ public sealed class Stage578 {
         p = new Stage578(7);
         p.native = delegate { p.currentFloorDescriptor = new FloorDescriptor(); };
         Check("replacement descriptor cannot claim pre-restored inventory",
+            !p.PrepareRecoveryForFloorLoad() && p.restores == 1 && p.crest == 0);
+        p = new Stage578(7);
+        PlayerController blocked = GameManager.Instance.PrimaryPlayer;
+        p.recoveryInventoryQuarantine.Add(blocked);
+        Check("quarantine fails before consuming the attempt", !p.PrepareRecoveryForFloorLoad() &&
+            p.error.Contains("fresh player instance") && p.clientInventoryPreparation == null &&
+            p.clientInventoryPreparationInFlight == null && p.restores == 0 && p.crest == 0 && p.shop == 0);
+        GameManager.Instance.PrimaryPlayer = new PlayerController();
+        Check("fresh player can restore the same journal once", p.PrepareRecoveryForFloorLoad() &&
+            p.PrepareRecoveryForFloorLoad() && p.restores == 1 && p.crest == 1 && p.shop == 1 &&
+            p.recoveryInventoryQuarantine.Contains(blocked));
+        p = new Stage578(7);
+        p.native = delegate { throw new InvalidOperationException("uncertain native restore"); };
+        bool failed = !p.PrepareRecoveryForFloorLoad();
+        GameManager.Instance.PrimaryPlayer = new PlayerController();
+        Check("uncertain native failure stays retired after player replacement", failed &&
+            p.clientInventoryPreparation.phase == ClientInventoryPreparationPhase.Retired &&
             !p.PrepareRecoveryForFloorLoad() && p.restores == 1 && p.crest == 0);
         p = new Stage578(7);
         GameManager.Instance.PrimaryPlayer.characterIdentity = 1;

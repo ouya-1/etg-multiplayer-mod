@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'tools/test_input_index.ps1')
-$files = 'Lifecycle BossRevival HeroSacrifice Session Mod ModNetworkHeartbeat Transport Identity Combat Pickups FoyerLobby HostContinuation DifficultyRewards'
+$files = 'Lifecycle BossRevival HeroSacrifice Session Mod ModNetworkHeartbeat ModSendCoalesce ModProtocolIngress Transport Identity Combat Pickups FoyerLobby HostContinuation DifficultyRewards'
 $index = New-TestInputIndex -SourceFiles @(foreach ($file in $files.Split(' ')) {
     Join-Path $root "src/EtgMultiplayer$file.cs"
 })

@@ -9,15 +9,22 @@ $hash = (Get-FileHash -LiteralPath $product -Algorithm SHA256).Hash
 if ((Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash -ne $hash) {
     throw 'Build and deployed DLL differ; deploy before recording a candidate.'
 }
-$protocolText = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerProtocol.cs') -Raw
-$recoveryText = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerRecoveryState.cs') -Raw
+. (Join-Path $PSScriptRoot 'test_input_index.ps1')
+$sourceFiles = @(Get-EtgmSourceFile (Join-Path $project 'src'))
+function Resolve-LobbySource {
+    param([IO.FileInfo[]]$files, [string]$name)
+    $found = @($files | Where-Object Name -eq $name)
+    if ($found.Count -ne 1) { throw "Expected one $name in src, found $($found.Count)" }
+    $found[0].FullName
+}
+$protocolText = Get-Content -LiteralPath (Resolve-LobbySource $sourceFiles 'EtgMultiplayerProtocol.cs') -Raw
+$recoveryText = Get-Content -LiteralPath (Resolve-LobbySource $sourceFiles 'EtgMultiplayerRecoveryState.cs') -Raw
 $protocol = [regex]::Match($protocolText, 'public const byte Revision = (\d+);').Groups[1].Value
 $recovery = [regex]::Match($recoveryText, 'private const ushort RecoveryFormat = (\d+);').Groups[1].Value
 if (-not $protocol -or -not $recovery) { throw 'Could not read protocol or recovery revision.' }
 
-. (Join-Path $PSScriptRoot 'test_input_index.ps1')
 $files = @(
-    Get-EtgmSourceFile (Join-Path $project 'src')
+    $sourceFiles
     Get-ChildItem -LiteralPath (Join-Path $project 'docs\lobby-v1\assets\sprites') -Filter '*.png' -File
     Get-ChildItem -LiteralPath (Join-Path $project 'docs\lobby-v1\assets\browser-sprites') -Filter '*.png' -File
     Get-Item -LiteralPath (Join-Path $project 'build_and_run.ps1')
