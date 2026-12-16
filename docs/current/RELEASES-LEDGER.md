@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-16 v0.409.0 正式发行
+
+- 覆盖自 `v0.403.0` 以来合入的全部 **联机大厅难度与地牢规则大版本**（PR `#2392` / `#2405`，Gitea `#2367` / `#2173`）与 **22 项战斗/武器/同伴/拾取物/机关/Boss 演出/续局同步缺陷修复**（`#2393`～`#2404`、`#2413`～`#2418`、影分身 `#820`、蜜蜂罐 `#432`、环绕同伴 Space Friend/Owl、同 ID 协同齐射、切枪首枪锁存、卖货坑托管碎片清理、阿古尼姆非过去守卫、铁钥匙 `#147` 并入共享钥匙池、多阶段巫妖解停宽限、`BulletML_Mule_For_Dave` 阴影镜像），并完成双端无头实机自动化测试实验室全量扫测（关闭 `#2409`/`#2410`/`#2411`）。产品 `0.409.0` / `compat=409` / `wire=255`（**不与 `v0.403.0` 及更早版本互通**）；tag `v0.409.0` 固定 `8dfff15377236cfdb4073f346c3495eaebf441b5`，[大白话发布说明](RELEASE-v0.409.0.md)。
+- 沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\tools\build_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `7,883,264` B，SHA256 `42B78B419C9DAB8F8781526688DD2FE069775D06E023D039BD32201ADF4EBDF2`）；`check_harmony_contracts`（422 组补丁 / 17,889 成员引用 0 错 0 警告）、`test_protocol_revision_sync`（9/9）、`test_version_badge`（42/42）、`test_shared_keys`（465 断言 + 3 项地面铁钥匙与混版本拦截）、全部 13 项同步专项离线单测与全套难度离线单测均通过，且已完成双端无头实机自动化测试实验室全量扫测（189/189 普通敌人、37/37 可游玩 Boss、194/194 被动、27/27 主动、10/10 历史协同及商店/神龛/木箱 Mimic/同伴/拾取物）；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=76` 上传 asset 200（`EtG-Multiplayer-v0.409.0.zip`，`3,410,183` B，SHA256 `88E7DEF4FB5F39F91699A975EEDD8AEF5B78BE72B2CD199120F9B38836F050FF`）、asset 201（`EtG-Multiplayer-v0.409.0-full-20261216.zip`，`4,005,957` B，SHA256 `89E172BF6BC6C349009A0603AD80A9731303006A6BED7D5BEC9BF27E68477A7D`）与 asset 202（`ouya_1-EtgMultiplayerMod-0.409.0.zip`，`3,530,610` B，SHA256 `5470C7796221524E9BE191677B2C7C8B10B62AA52CE47443ECA9164513517DE8`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=484253291`，脱敏提交 `41357d21`，三包资产 `888595692` / `888595817` / `888595933`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.409.0`（`is_active=true`）。
+
 ## 2026-12-14 v0.403.0 正式发行
 
 - 覆盖自 `v0.402.0` 以来合入的全部 **连续 40 轮全仓深度稳定性与流畅度排查修复**（R1–R40，Gitea `#2368`～`#2378`）以及 **4 项最新实机联机问题定向修复**（`20261214-1`，Gitea `#2386`～`#2389`：已隔离原生怪 `AIActor.OnPlayerEntered` 越界与拽回、水桶滚动 20Hz 重复 `ForceDeregister`、电钻循环音效 `PlayingID`/枪魂复位停音、子弹蝙蝠/副本根回放离屏更新与 `Once` 停帧恢复）。产品 `0.403.0` / `compat=403` / `wire=255`（**不与 `v0.402.x` 及更早版本互通**）；tag `v0.403.0` 固定 `ad05db88f50d181ae34e4e56b998be32edb3782d`，[大白话发布说明](RELEASE-v0.403.0.md)。
