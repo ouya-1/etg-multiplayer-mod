@@ -7,7 +7,7 @@
     .\run_e2e_duo.ps1 -Scenario kickable
 #>
 param(
-    [ValidateSet('foyer','kickable','quarantine','drill','bullat','gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep','shrine_sell_sweep','shrine_pair_sweep','chest_key_sweep','shop_sweep','boss_arena_sweep','companion_sweep','refactor_live_verify')][string]$Scenario = 'kickable',
+    [ValidateSet('foyer','kickable','quarantine','drill','bullat','gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep','shrine_sell_sweep','shrine_pair_sweep','chest_key_sweep','shop_sweep','boss_arena_sweep','companion_sweep','refactor_live_verify','old_king_perf','highlight','gun_goop','volley')][string]$Scenario = 'kickable',
     [ValidateSet('headless','desktop')][string]$Mode = 'headless',
     [string]$CandidateDll = '',
     [ValidateRange(1,2147483647)][int]$Seed = 892748981,
@@ -184,7 +184,7 @@ $snapshot = Join-Path $binDir 'EtgMultiplayerMod.dll'
 Copy-Item -LiteralPath $CandidateDll -Destination $snapshot
 $modSha256 = (Get-FileHash -LiteralPath $snapshot -Algorithm SHA256).Hash
 
-function Compile-ModPlugin([string]$CsPath, [string]$OutDll, [bool]$RefMod) {
+function Compile-ModPlugin([string[]]$CsPaths, [string]$OutDll, [bool]$RefMod) {
     $argsList = @(
         '/nologo','/noconfig','/nostdlib+','/utf8output','/langversion:5','/debug-','/target:library',
         "/out:$OutDll",
@@ -194,9 +194,9 @@ function Compile-ModPlugin([string]$CsPath, [string]$OutDll, [bool]$RefMod) {
         "/r:$bepCore\BepInEx.dll","/r:$bepCore\0Harmony.dll"
     )
     if ($RefMod) { $argsList += "/r:$snapshot" }
-    $argsList += $CsPath
+    $argsList += $CsPaths
     & $csc @argsList
-    if ($LASTEXITCODE -ne 0) { throw "Compile failed: $CsPath" }
+    if ($LASTEXITCODE -ne 0) { throw "Compile failed: $($CsPaths -join ', ')" }
 }
 
 $bgDll      = Join-Path $binDir 'ProbeBackgroundDesktop.dll'
@@ -214,8 +214,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Compile ProbeBackgroundDesktop failed' }
     (Join-Path $modRoot 'tests\ProbeSaveIsolationPatcher.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Compile ProbeSaveIsolationPatcher failed' }
 
-Compile-ModPlugin (Join-Path $labRoot 'runner\DriverPlugin.cs') $driverDll $true
-Compile-ModPlugin (Join-Path $labRoot 'probes\RuntimeDiffProbe.cs') $probeDll $false
+$driverSources = @(Get-ChildItem -LiteralPath (Join-Path $labRoot 'runner') -Filter '*.cs' | Sort-Object Name | ForEach-Object { $_.FullName })
+$probeSources  = @(Get-ChildItem -LiteralPath (Join-Path $labRoot 'probes') -Filter '*.cs' | Sort-Object Name | ForEach-Object { $_.FullName })
+Compile-ModPlugin $driverSources $driverDll $true
+Compile-ModPlugin $probeSources $probeDll $false
 
 Add-Type -Path $bgDll
 

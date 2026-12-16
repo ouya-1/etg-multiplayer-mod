@@ -17,8 +17,12 @@ using UnityEngine.Rendering;
 
 [BepInPlugin("etg.testlab.driver", "ETG Test Lab Driver", "0.1.0")]
 [BepInDependency("com.local.etg.multiplayer", BepInDependency.DependencyFlags.HardDependency)]
-public sealed class EtgLabDriver : BaseUnityPlugin
+public sealed partial class EtgLabDriver : BaseUnityPlugin
 {
+    partial void RunOldKingPerf(EtgMultiplayerPlugin mod, PlayerController player);
+    partial void RunHighlight(EtgMultiplayerPlugin mod, PlayerController player);
+    partial void RunGunGoop(EtgMultiplayerPlugin mod, PlayerController player);
+    partial void RunVolley(EtgMultiplayerPlugin mod, PlayerController player);
     const BindingFlags Instance = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
     const BindingFlags Static = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
     static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
@@ -144,7 +148,8 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             string run = Env("RUN_ID");
             if ((role != "host" && role != "client") || !IsRunId(run)
                 || Array.IndexOf(new string[] { "foyer", "kickable", "quarantine", "drill", "bullat", "gun_sweep", "synergy_sweep", "item_sweep", "enemy_sweep", "pickup_sweep", "shrine_sell_sweep",
-                    "shrine_pair_sweep", "chest_key_sweep", "shop_sweep", "boss_arena_sweep", "companion_sweep", "refactor_live_verify" }, scenario) < 0)
+                    "shrine_pair_sweep", "chest_key_sweep", "shop_sweep", "boss_arena_sweep", "companion_sweep", "refactor_live_verify",
+                    "old_king_perf", "highlight", "gun_goop", "volley" }, scenario) < 0)
                 throw new InvalidOperationException("Invalid role/run/scenario.");
             shared = CheckedPath(Path.Combine(Environment.GetEnvironmentVariable("TEMP"), "etg-test-lab-" + run.ToLowerInvariant()));
             output = Path.Combine(shared, role);
@@ -430,6 +435,10 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 if (scenario == "shop_sweep") { ShopSweep(mod, player); return; }
                 if (scenario == "shrine_sell_sweep" || scenario == "shrine_pair_sweep" || scenario == "chest_key_sweep")
                 { ShrineSellSweep(mod, player); return; }
+                if (scenario == "old_king_perf") { RunOldKingPerf(mod, player); return; }
+                if (scenario == "highlight") { RunHighlight(mod, player); return; }
+                if (scenario == "gun_goop") { RunGunGoop(mod, player); return; }
+                if (scenario == "volley") { RunVolley(mod, player); return; }
                 if (scenario == "drill") Drill(mod, player);
                 else Enemy(mod, player);
                 return;
@@ -812,14 +821,14 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 int start = row.IndexOf("\"playingId\":", StringComparison.Ordinal);
                 if (start < 0) return false;
                 start += "\"playingId\":".Length;
-                int end = row.IndexOf('}', start);
+                int end = row.IndexOfAny(new[] { ',', '}' }, start);
                 if (end <= start) return false;
                 id = row.Substring(start, end - start);
                 stopped = false;
             }
             else if (id != null && id != "0"
                 && ((row.Contains("\"op\":\"stop_name\"") && row.Contains("\"eventName\":\"Stop_OBJ_paydaydrill_loop_01\""))
-                    || (row.Contains("\"op\":\"stop_id\"") && row.Contains("\"playingId\":" + id + "}"))))
+                    || (row.Contains("\"op\":\"stop_id\"") && (row.Contains("\"playingId\":" + id + "}") || row.Contains("\"playingId\":" + id + ",")))))
                 stopped = true;
         }
         return stopped;
@@ -6124,12 +6133,12 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 if (!tag.StartsWith("bat-", StringComparison.Ordinal) && target.actor.behaviorSpeculator != null)
                     target.actor.behaviorSpeculator.enabled = false; // stationary normal target; no health/collision overrides
             }
-            while (target.wire <= 0)
+            while (target.wire < 0)
             {
                 if (target.actor == null || SynNow > sweepDeadline) throw new TimeoutException("Missing host enemy binding: " + tag);
                 foreach (DictionaryEntry pair in states)
                     if (ReferenceEquals(Member(pair.Value, "actor"), target.actor)) { target.wire = (int)pair.Key; break; }
-                if (target.wire <= 0) yield return null;
+                if (target.wire < 0) yield return null;
             }
             OwnFile(tag + ".wire", target.wire.ToString(Invariant));
         }

@@ -15,8 +15,11 @@ using UnityEngine;
 
 [BepInPlugin("etg.testlab.probe", "ETG Test Lab Probe", "1.0.0")]
 [BepInDependency("com.local.etg.multiplayer", BepInDependency.DependencyFlags.HardDependency)]
-public sealed class RuntimeDiffProbe : BaseUnityPlugin
+public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
 {
+    partial void InstallPerfOutlineProbe(string labScenario);
+    partial void InstallCheeseGoopProbe(string labScenario);
+    partial void InstallChestVolleyProbe(string labScenario);
     const int Capacity = 8192, Batch = 256, RoomLimit = 128;
     static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
     static RuntimeDiffProbe active;
@@ -237,6 +240,9 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         if (synMode && role == "client") Install("shadow_wwise_suppressed", InstallShadowAudio);
         Install("audio_event", InstallAudio);
         string labScenario = Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO");
+        InstallPerfOutlineProbe(labScenario);
+        InstallCheeseGoopProbe(labScenario);
+        InstallChestVolleyProbe(labScenario);
         if (labScenario == "enemy_sweep")
             Install("enemy_bind_sample", InstallEnemyBindProbe);
         if (labScenario == "shrine_pair_sweep")

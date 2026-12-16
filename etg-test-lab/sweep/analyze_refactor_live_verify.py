@@ -256,7 +256,7 @@ def analyze(root, expected=None, launcher_exit=None):
             invalid.append(f"{role}: missing entrance cell")
         if case == "deploy_hooks":
             check("deploy_hooks", plugin="EtgMultiplayer.EtgMultiplayerPlugin", guid="com.local.etg.multiplayer",
-                  version="0.409.2", wire=255, compat=409, types=TYPES)
+                  version="0.410.0", wire=255, compat=410, types=TYPES)
             minimum("deploy_hooks", "ownedMethods")
         elif case == "lifecycle_revive":
             check("life_down", death=1, phase=1, localDowned=role == "host")
