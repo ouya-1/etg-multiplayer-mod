@@ -9,6 +9,10 @@
 !/tests/
 !/tools/
 !/docs/
+!/etg-test-lab/
+/etg-test-lab/runs/
+/etg-test-lab/compare/*_replay.json
+/etg-test-lab/catalog/catalog_raw.json
 # 只纳入人工撰写的原版机制文档；反编译源码与游戏资源仍排除在仓库外。
 !/原版游戏逻辑/
 /原版游戏逻辑/*

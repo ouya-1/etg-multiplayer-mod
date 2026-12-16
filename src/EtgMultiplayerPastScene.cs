@@ -366,12 +366,22 @@ namespace EtgMultiplayer
             "InfinilichDeathController", "BossFinalRogueDeathController", "BossFinalMarineDeathController",
             "BossFinalRobotDeathController", "AgunimDeathController" };
 
+        // Only Bullet Past has the ROOM_C director for Agunim. The stream itself also serves
+        // the Ark and Lich, so pastSceneActive is not a Bullet Past context check.
+        private bool CanStreamPastSceneDeath(string type)
+        {
+            return type != "AgunimDeathController" || (currentFloorDescriptor != null
+                && string.Equals(currentFloorDescriptor.scene, "fs_bullet", StringComparison.OrdinalIgnoreCase));
+        }
+
         private void InstallPastSceneHooks(Harmony harmony)
         {
             InstallPastCombatDirectorHooks(harmony);
             foreach (string name in PastSceneDeathTypes)
                 harmony.Patch(AccessTools.Method(AccessTools.TypeByName(name), "OnBossDeath"),
-                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneDeathPrefix"));
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneDeathPrefix"),
+                    postfix: name == "AgunimDeathController"
+                        ? new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneAgunimDeathPostfix") : null);
             harmony.Patch(AccessTools.Method(typeof(PilotPastController), "Start"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneStartPrefix"));
             harmony.Patch(AccessTools.Method(typeof(PastLabMarineController), "Start"),
@@ -395,7 +405,9 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneBulletRoomBClearedPostfix"));
             harmony.Patch(AccessTools.Method(typeof(BulletPastRoomController), "PitfallIntoGunonRoom"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneBulletGunonPitfallPrefix"));
-            foreach (string name in new[] { "HandleAgunimDeath", "TriggerBulletmanEnding", "EnteredThroneDoorTrigger" })
+            harmony.Patch(AccessTools.Method(typeof(BulletPastRoomController), "HandleAgunimDeath"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneAgunimDirectorPrefix"));
+            foreach (string name in new[] { "TriggerBulletmanEnding", "EnteredThroneDoorTrigger" })
                 harmony.Patch(AccessTools.Method(typeof(BulletPastRoomController), name),
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneClientDirectorPrefix"));
             harmony.Patch(AccessTools.Method(typeof(BulletPastRoomController), "TriggerAgumimFloorBreak"),
@@ -444,6 +456,8 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return true;
+            Type controllerType = __instance.GetType();
+            if (!plugin.CanStreamPastSceneDeath(controllerType.Name)) return true;
             if (plugin.IsClient) return false;
             plugin.pastSceneActive = true;
             AIActor actor = __instance.GetComponent<AIActor>();
@@ -454,7 +468,7 @@ namespace EtgMultiplayer
             // 从 `PAST-SCENE sources` 的增量倒推的，而那个计数每 5 秒才打一行，
             // 而登记后身体很快被 `Object.Destroy` 退掉——m15 就是因此把「漏采」读成了
             // 「没登记」。这一行直接给出解析结果，不再靠推断。
-            plugin.LogBoth("PAST-DEATH-PREFIX type=" + __instance.GetType().Name
+            plugin.LogBoth("PAST-DEATH-PREFIX type=" + controllerType.Name
                 + " actor=" + (actor != null ? 1 : 0) + " id=" + (resolved ? id.ToString() : "-")
                 + " floor=" + plugin.hostFloorCounter);
             if (resolved)
@@ -462,7 +476,6 @@ namespace EtgMultiplayer
                 plugin.pastSceneBodies[id] = new PastSceneBody { Actor = actor, Root = actor.gameObject };
                 plugin.RegisterPastSceneObject(actor.gameObject, "body/" + id);
             }
-            Type controllerType = __instance.GetType();
             FieldInfo[] deathFields;
             if (!PastSceneDeathFields.TryGetValue(controllerType, out deathFields))
                 PastSceneDeathFields[controllerType] = deathFields = controllerType.GetFields(BindingFlags.Instance | BindingFlags.Public);
@@ -485,6 +498,31 @@ namespace EtgMultiplayer
                 if (dragger != null && dragger.HellDragVFX != null) plugin.pastSceneVfxPrefabs.Add(dragger.HellDragVFX);
             }
             return true;
+        }
+
+        public static void PastSceneAgunimDeathPostfix(Component __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient
+                || plugin.CanStreamPastSceneDeath("AgunimDeathController")) return;
+
+            // HandlePostDeathExplosionCR sets persistsOnDeath next frame and removes only
+            // components. Outside Bullet Past there is no ROOM_C handoff. Release the root
+            // once on completion (OnBossDeath starts that coroutine twice), not at timeout.
+            HealthHaver health = __instance.GetComponent<HealthHaver>();
+            if (health == null) return;
+            Action<Vector2> release = null;
+            release = delegate
+            {
+                health.OnDeath -= release;
+                UnityEngine.Object.Destroy(health.gameObject);
+            };
+            health.OnDeath += release;
+        }
+
+        public static bool PastSceneAgunimDirectorPrefix()
+        {
+            return PastSceneClientDirectorPrefix() || !Instance.CanStreamPastSceneDeath("AgunimDeathController");
         }
 
         public static bool PastSceneStartPrefix(Component __instance, ref IEnumerator __result)
@@ -764,7 +802,8 @@ namespace EtgMultiplayer
         {
             if (!IsClient || actor == null) return false;
             bool supported = false;
-            foreach (string type in PastSceneDeathTypes) if (actor.GetComponent(type) != null) { supported = true; break; }
+            foreach (string type in PastSceneDeathTypes)
+                if (actor.GetComponent(type) != null && CanStreamPastSceneDeath(type)) { supported = true; break; }
             if (!supported) return false;
             pastSceneActive = true;
             int token = actor.gameObject.GetInstanceID();

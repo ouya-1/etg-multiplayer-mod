@@ -23,6 +23,7 @@ $clientLoop = Section $rooms 'private void TickNetworkRooms(' 'private void Clea
 $cs = @(
     'using System.Collections.Generic; using System.Runtime.InteropServices;'
     (Read-Unit MapTeleport)
+    (Read-Unit MapTeleportRequest)
     $wire.Substring($wire.IndexOf('namespace EtgMultiplayer'))
     @'
 namespace HarmonyLib {
@@ -300,16 +301,31 @@ namespace EtgMultiplayer {
             if (IsClient) ClientRoomPass();
         }
         bool Click() { return MapTeleportAttemptPrefix(new MinimapUIController { m_currentTeleportTarget = shop }); }
+        bool SentRequest(int index, uint expectedTxn) {
+            byte slot;
+            uint txn;
+            float roomX, roomY;
+            return MapTeleportWire.ReadRequest(sent[index], ProtocolRevision, out slot, out txn, out roomX, out roomY)
+                && slot == mySlot && txn == expectedTxn && roomX == shop.area.basePosition.x && roomY == shop.area.basePosition.y;
+        }
         static EtgMultiplayerPlugin Requested() {
             EtgMultiplayerPlugin p = New();
             p.Receive(16);
-            Check(!p.Click() && p.sent.Count == 1 && p.mapTeleportPendingTxn != 0, "client request");
+            Check(!p.Click() && p.sent.Count == 1 && p.SentRequest(0, 1), "client request");
             return p;
         }
         void Grant(uint txn = 1) {
             HandleMapTeleportVerdict(MapTeleportWire.VerdictForTest(txn, MapTeleportWire.VerdictGrant, MapTeleportWire.ReasonNone));
         }
         void Tick(float t) { Time.unscaledTime = t; TickMapTeleport(0f); }
+        void CheckRetired(uint txn) {
+            int sends = sent.Count, first = one.dispatches, second = two.dispatches;
+            long stale = mapTeleportStaleVerdicts, timeouts = mapTeleportTimeouts;
+            Tick(Time.unscaledTime + .5f);
+            Grant(txn);
+            Check(sent.Count == sends && mapTeleportTimeouts == timeouts && mapTeleportStaleVerdicts == stale + 1
+                && one.dispatches == first && two.dispatches == second, "retired request cannot retry or dispatch");
+        }
         bool HostAllows(float x, float y) {
             HandleMapTeleportRequest(MapTeleportWire.RequestForTest(3, x, y), new Peer());
             uint txn; byte verdict, reason;
@@ -400,7 +416,7 @@ namespace EtgMultiplayer {
                 Check(p.pad.activations == (replace ? 1 : 2) && p.map.refreshes == 2
                     && p.map.RoomToTeleportMap[p.shop] == p.icon && p.icon.activeSelf
                     && p.shop.forceTeleportersActive, "room pass repairs " + which);
-                Check(!p.Click() && p.sent.Count == 1 && p.mapTeleportPendingTxn != 0, "request after " + which);
+                Check(!p.Click() && p.sent.Count == 1 && p.SentRequest(0, 1), "request after " + which);
                 p.Grant();
                 Check(p.mapTeleportGranted == 1 && p.one.dispatches == 1 && p.two.dispatches == 1,
                     "grant dispatch after " + which);
@@ -607,8 +623,9 @@ namespace EtgMultiplayer {
             for (int i = 0; i < block.Length; i++) {
                 p = Requested(); block[i](p); p.Grant();
                 Check(p.mapTeleportGranted == 1 && p.mapTeleportBlocked == 1 && p.mapTeleportExecuted == 0
-                    && p.one.dispatches == 0 && p.two.dispatches == 0 && p.mapTeleportPendingTxn == 0,
+                    && p.one.dispatches == 0 && p.two.dispatches == 0,
                     "pre-dispatch guard " + i);
+                p.CheckRetired(1);
             }
             foreach (RoomHandler.Door door in new RoomHandler.Door[] { RoomHandler.Door.FinalBoss,
                 RoomHandler.Door.BossOnlyUnseals, RoomHandler.Door.OneWayOnlyUnseals }) {
@@ -636,31 +653,62 @@ namespace EtgMultiplayer {
         }
         static EtgMultiplayerPlugin SixAttempts() {
             EtgMultiplayerPlugin p = Requested();
-            for (int i = 1; i <= 5; i++) p.Tick(i * .5f);
-            Check(p.sent.Count == 6 && p.mapTeleportRequestRetries == 5 && p.mapTeleportPendingNextAt == 3f, "six at 2.5");
+            for (int attempt = 1; attempt <= 5; attempt++) {
+                p.Tick(attempt * .5f - .001f);
+                Check(p.sent.Count == attempt, "no early retry " + attempt);
+                p.Tick(attempt * .5f);
+                Check(p.sent.Count == attempt + 1 && p.SentRequest(attempt, 1), "same request on retry " + attempt);
+            }
+            Check(p.sent.Count == 6 && p.mapTeleportRequestRetries == 5, "six at 2.5");
             foreach (float t in new float[] { 2.516f, 2.99f, 2.999f }) {
                 p.Tick(t);
-                Check(p.sent.Count == 6 && p.mapTeleportPendingTxn == 1 && p.mapTeleportTimeouts == 0, "pending at " + t);
+                Check(p.sent.Count == 6 && p.mapTeleportTimeouts == 0, "pending at " + t);
             }
             return p;
         }
+        static void RetryAndReplacement() {
+            EtgMultiplayerPlugin p = Requested();
+            p.Tick(1.25f); p.Tick(1.25f); p.Tick(1.749f);
+            Check(p.sent.Count == 2 && p.SentRequest(1, 1), "late frame retries once without catch-up");
+            p.Tick(1.75f);
+            Check(p.sent.Count == 3 && p.SentRequest(2, 1), "retry interval starts at actual send");
+            p.HandleMapTeleportVerdict(MapTeleportWire.BuildVerdict(1, MapTeleportWire.VerdictReject,
+                MapTeleportWire.ReasonUnknownRoom));
+            Check(p.mapTeleportRejected == 1 && p.one.dispatches == 0, "host rejection");
+            p.CheckRetired(1);
+            Check(!p.Click() && p.sent.Count == 4 && p.SentRequest(3, 2), "new transaction after rejection");
+            p.Grant(1); p.Grant(2);
+            Check(p.mapTeleportGranted == 1 && p.mapTeleportStaleVerdicts == 2 && p.one.dispatches == 1,
+                "only the new grant dispatches");
+        }
         static void TimingAndArrival() {
-            EtgMultiplayerPlugin p = SixAttempts(); p.Tick(3); p.Tick(4); p.Grant();
-            Check(p.mapTeleportTimeouts == 1 && p.sent.Count == 6 && p.mapTeleportPendingTxn == 0
+            EtgMultiplayerPlugin p = SixAttempts(); p.Tick(3);
+            Check(p.mapTeleportTimeouts == 1 && p.sent.Count == 6, "timeout on deadline tick");
+            p.Tick(4); p.Grant();
+            Check(p.mapTeleportTimeouts == 1 && p.sent.Count == 6
                 && p.mapTeleportStaleVerdicts == 1 && p.one.dispatches == 0, "timeout exactly once, no seventh request");
             p = SixAttempts(); Time.unscaledTime = 3; p.Grant();
             Check(p.mapTeleportTimeouts == 1 && p.one.dispatches == 0, "deadline verdict before tick");
+            p = Requested();
+            for (int retry = 0; retry < 5; retry++) p.Tick(1.25f + retry * .5f);
+            p.Tick(3.749f);
+            Check(p.sent.Count == 6 && p.mapTeleportTimeouts == 0, "late final send gets a full interval");
+            p.Tick(3.75f);
+            Check(p.sent.Count == 6 && p.mapTeleportTimeouts == 1, "late deadline tick expires immediately");
+            p.CheckRetired(1);
             p = Requested(); p.myFloor++; p.Grant();
             Check(p.mapTeleportStaleVerdicts == 1 && p.one.dispatches == 0, "wrong-floor verdict");
             p = Requested(); p.myFloor++; p.Tick(.01f);
-            Check(p.mapTeleportPendingTxn == 0, "floor invalidation before next send");
+            p.myFloor--; p.CheckRetired(1);
             p = Requested(); p.Click(); p.Grant();
-            Check(p.mapTeleportPendingTxn == 2 && p.one.dispatches == 0, "superseded verdict");
+            Check(p.sent.Count == 2 && p.SentRequest(1, 2) && p.mapTeleportStaleVerdicts == 1
+                && p.one.dispatches == 0, "superseded verdict");
             p.Grant(2); p.myFloor++; p.one.Arrive(p.shop); p.two.Arrive(p.shop); p.Tick(.7f);
             Check(p.mapTeleportCancelled == 1 && p.mapTeleportExecuted == 0, "floor change during arrival");
             p = Requested(); p.one.silent = true; p.Grant(); p.two.Arrive(p.shop); p.Tick(1); p.Tick(5);
-            Check(p.mapTeleportExecuted == 0 && p.mapTeleportCancelled == 1 && p.mapTeleportPendingTxn == 0,
+            Check(p.mapTeleportExecuted == 0 && p.mapTeleportCancelled == 1,
                 "silent refusal is not an arrival");
+            p.CheckRetired(1);
             p = Requested(); p.one.silent = true; p.Grant(); p.two.Arrive(p.shop);
             p.one.CurrentRoom = p.shop; p.Tick(1); p.Tick(5);
             Check(p.mapTeleportExecuted == 0 && p.mapTeleportCancelled == 1, "walking after refusal is not a teleport");
@@ -678,14 +726,15 @@ namespace EtgMultiplayer {
                 && p.sent.Count == 6, "final-window grant; duplicate and overlapping clicks ignored");
             p.one.Arrive(p.shop); p.Tick(3.7f); Check(p.mapTeleportExecuted == 0, "partial arrival");
             p.two.Arrive(p.shop); p.Tick(3.8f); p.Tick(4); p.Grant();
-            Check(p.mapTeleportExecuted == 1 && p.mapTeleportCancelled == 0 && p.mapTeleportPendingTxn == 0
+            Check(p.mapTeleportExecuted == 1 && p.mapTeleportCancelled == 0 && p.mapTeleportStaleVerdicts == 2
                 && p.mapTeleportTimeouts == 0 && p.two.dispatches == 1, "all players arrived exactly once");
+            p.CheckRetired(1);
         }
         public static int RunF3() {
             checks = 0;
             DormantPadRepair(); Pads(); RepeatedRoomPasses(); FallbackReplacement();
             DeferredRefreshAndMisses(); ResetAndDestroyedObjects(); DisabledProfiler();
-            Eligibility(); Host(); TimingAndArrival();
+            Eligibility(); Host(); RetryAndReplacement(); TimingAndArrival();
             return checks;
         }
     }

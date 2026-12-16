@@ -1,4 +1,5 @@
 ﻿using System;
+#if !ETGM_DIFFICULTY_OFFLINE_TEST
 using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Net;
@@ -6,6 +7,7 @@ using System.Reflection;
 using System.Reflection.Emit;
 using HarmonyLib;
 using UnityEngine;
+#endif
 
 namespace EtgMultiplayer
 {
@@ -19,13 +21,13 @@ namespace EtgMultiplayer
     //   [16..19] radius    [20..23] timeAtMaxRadius
     //   [24..27] uint transaction id (client request) / uint relay sequence (host)
     //   [28..31] uint capability revision (digest of the named ids; 0 = none)
-    //   [32] capability id count  [33..35] reserved
+    //   [32] capability id count  [33..35] restricted manual only: u24 encounter id LE (zero awaits host id)
     //   [36..] int32 capability item ids in inventory order; minimum packet size is 52 bytes
     // Empty host relays only: unused ID padding may contain a marker at 36,
     // then the first sequence for slots 1, 2 and 3 at 40, 44 and 48. Old
     // readers ignore these bytes; old writers leave the entire block zero.
     // Flags: bit0 silent, bit1 breaksWalls, bit2 breaksObjects,
-    //        bit3 host-authored relay, bit5 reflect enemy bullets.
+    //        bit3 host-authored relay, bit4 manual boss use, bit5 reflect enemy bullets.
     //
     // The capability block is protocol 29 (R9, plan 12.4): it names the initiator's blank-modification
     // items by id only.  The host resolves those ids against its own database and recomputes every
@@ -58,6 +60,7 @@ namespace EtgMultiplayer
     //     on the host, instead of only on the reviving client's own screen.
     public partial class EtgMultiplayerPlugin
     {
+#if !ETGM_DIFFICULTY_OFFLINE_TEST
         [StructLayout(LayoutKind.Explicit)]
         private struct BlankWireBits
         {
@@ -217,6 +220,7 @@ namespace EtgMultiplayer
             public uint epoch;
             public float receivedAt;
             public bool hostReplay;   // host executing a client's request
+            public int? bossEncounterId; // null: unmarked; zero: manual before first snapshot
             public PeerHandle source; // host side: the requesting connection
             public uint payloadHash;
             public bool observeReflection;
@@ -395,7 +399,9 @@ namespace EtgMultiplayer
                     hash = (hash ^ packet[i]) * 16777619u;
                 int count = Math.Min((int)packet[BlankCapabilityCountOffset],
                     (packet.Length - BlankCapabilityIdsOffset) / 4);
-                // Reserved bytes and delivery hints are not effect identity.
+                // Unmarked requests and all relay padding retain their original digest.
+                if ((packet[6] & (BlankFlagRelay | BlankFlagBossManual)) == BlankFlagBossManual)
+                    for (int i = 33; i <= 35; i++) hash = (hash ^ packet[i]) * 16777619u;
                 for (int i = BlankCapabilityIdsOffset; i < BlankCapabilityIdsOffset + count * 4; i++)
                     hash = (hash ^ packet[i]) * 16777619u;
             }
@@ -467,8 +473,9 @@ namespace EtgMultiplayer
             // personality and companion/synergy blanks.
             MethodInfo force = AccessTools.Method(typeof(PlayerController), "ForceBlank");
             if (force != null)
-                harmony.Patch(force, postfix: new HarmonyMethod(
-                    typeof(EtgMultiplayerPlugin).GetMethod("BlankExecutedPostfix")));
+                harmony.Patch(force,
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("BlankExecutedPrefix")),
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("BlankExecutedPostfix")));
             // Table Tech flips call TableFlipItem.InternalForceBlank directly
             // (SilencerInstance.TriggerSilencer) and never pass through
             // PlayerController.ForceBlank (decompiled TableFlipItem:376).
@@ -676,12 +683,47 @@ namespace EtgMultiplayer
             Instance.applyingFreezeHitSlot = previous[1];
         }
 
+        // The standalone blank-stream fixtures also compile this file without the runtime module.
+        partial void TakeBlankBossUse(PlayerController player, ref bool manual);
+        partial void ConsumeBlankBossCapOnSuccess(PlayerController player, ref int? encounterId);
+        partial void ResolveBlankBossCapPlayer(PeerHandle source, int requested, ref Guid playerId, ref int encounterId);
+        partial void RecordHostBlankBossCapUse(PeerHandle source, Guid playerId, int encounterId, bool pending);
+#endif
+
+        private const byte BlankFlagBossManual = 0x10;
+
+        internal static void WriteBlankBossMarker(byte[] packet, bool silent, int? encounterId)
+        {
+            if (silent || !encounterId.HasValue) return;
+            // Keep the marker even when the host id is not available yet.
+            int id = encounterId.Value <= 0xFFFFFF ? encounterId.Value : 0;
+            packet[6] |= BlankFlagBossManual;
+            packet[33] = (byte)(id & 255);
+            packet[34] = (byte)((id >> 8) & 255);
+            packet[35] = (byte)(id >> 16);
+        }
+
+        internal static int? ReadBlankBossMarker(byte[] packet)
+        {
+            if ((packet[6] & BlankFlagBossManual) == 0) return null;
+            return packet[33] | (packet[34] << 8) | (packet[35] << 16);
+        }
+
+        public static void BlankExecutedPrefix(PlayerController __instance, out bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted) plugin.TakeBlankBossUse(__instance, ref __state);
+        }
+
         // Both postfixes take the original arguments through __args instead of
         // by name: Harmony matches by-name arguments against the patched
         // method's parameter names, and a rename in a future game build would
         // silently drop the blank sync.
-        public static void BlankExecutedPostfix(PlayerController __instance, object[] __args)
+        public static void BlankExecutedPostfix(PlayerController __instance, object[] __args,
+            bool __runOriginal = true, bool __state = false)
         {
+            if (!__runOriginal) return;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null) return;
             if (plugin.replayingBlank) return;
@@ -700,10 +742,17 @@ namespace EtgMultiplayer
             Vector2? center = __args != null && __args.Length > 4 ? __args[4] as Vector2? : null;
             bool breaksObjects = ArgBool(__args, 5, true);
             Vector2 point = center.HasValue ? center.Value : __instance.CenterPosition;
+            int? bossEncounterId = null;
+            if (__state && !silent)
+            {
+                plugin.ConsumeBlankBossCapOnSuccess(__instance, ref bossEncounterId);
+                if (!bossEncounterId.HasValue) return; // Never downgrade a stale manual token to passive.
+            }
             plugin.EmitLocalBlank(point, radius, timeAtMaxRadius, silent,
-                breaksWalls, breaksObjects, "ForceBlank");
+                breaksWalls, breaksObjects, "ForceBlank", bossEncounterId);
         }
 
+#if !ETGM_DIFFICULTY_OFFLINE_TEST
         // Never hold replay state across a yield: a local callback can run
         // between any two steps, even on the same TableFlipItem instance.
         public static void TableBlankRoutinePostfix(object[] __args, ref System.Collections.IEnumerator __result)
@@ -798,7 +847,7 @@ namespace EtgMultiplayer
         }
 
         private void EmitLocalBlank(Vector2 center, float radius, float timeAtMaxRadius, bool silent,
-            bool breaksWalls, bool breaksObjects, string source)
+            bool breaksWalls, bool breaksObjects, string source, int? bossEncounterId = null)
         {
             if (localDowned) return;
             PlayerController localPrimary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
@@ -817,7 +866,8 @@ namespace EtgMultiplayer
             if (IsClient)
             {
                 BeginBlankRequest(center, radius, timeAtMaxRadius, silent, breaksWalls, breaksObjects,
-                    localPrimary != null && localPrimary.HasActiveBonusSynergy(CustomSynergyType.ELDER_BLANK_BULLETS));
+                    localPrimary != null && localPrimary.HasActiveBonusSynergy(CustomSynergyType.ELDER_BLANK_BULLETS),
+                    bossEncounterId);
             }
             else
             {
@@ -860,7 +910,7 @@ namespace EtgMultiplayer
         }
 
         private void BeginBlankRequest(Vector2 center, float radius, float timeAtMaxRadius, bool silent,
-            bool breaksWalls, bool breaksObjects, bool reflectsBullets = false)
+            bool breaksWalls, bool breaksObjects, bool reflectsBullets = false, int? bossEncounterId = null)
         {
             EnsureBlankRequestNamespace();
             uint txn = ++blankTransactionCounter;
@@ -875,6 +925,7 @@ namespace EtgMultiplayer
             byte[] packet = BuildBlankDatagram(center, radius, timeAtMaxRadius, silent, breaksWalls,
                 breaksObjects, txn, false, capabilityIds == null ? 0 : capabilityIds.Length, reflectsBullets);
             WriteBlankCapability(packet, capabilityRevision, capabilityIds);
+            WriteBlankBossMarker(packet, silent, bossEncounterId);
             if (capabilityIds != null && capabilityIds.Length > 0)
             {
                 blankCapabilitySent++;
@@ -1064,6 +1115,7 @@ namespace EtgMultiplayer
             pending.txn = txn;
             pending.floor = hostFloorCounter;
             pending.epoch = sessionEpoch;
+            pending.bossEncounterId = ReadBlankBossMarker(packet);
             pending.receivedAt = Time.unscaledTime;
             pending.hostReplay = true;
             pending.source = source;
@@ -1440,7 +1492,7 @@ namespace EtgMultiplayer
         private bool IsCurrentBlankOwner(PendingBlankReplay pending)
         {
             Peer owner;
-            return peers.TryGetValue(pending.source, out owner) && owner.assignedSlot == pending.slot
+            return peers.TryGetValue(pending.source, out owner) && owner != null && owner.assignedSlot == pending.slot
                 && owner.originBinding == pending.originBinding && owner.connectionGeneration == pending.connectionGeneration;
         }
 
@@ -1483,6 +1535,23 @@ namespace EtgMultiplayer
         private BlankEffectOutcome ExecuteDeferredBlank(PendingBlankReplay pending)
         {
             bool host = pending.hostReplay;
+            Guid bossPlayer = Guid.Empty;
+            int bossEncounter = 0;
+            if (host && pending.bossEncounterId.HasValue)
+            {
+                if (!pending.silent && pending.epoch == sessionEpoch && pending.floor == hostFloorCounter
+                    && IsCurrentBlankOwner(pending))
+                    ResolveBlankBossCapPlayer(pending.source, pending.bossEncounterId.Value, ref bossPlayer, ref bossEncounter);
+                bool stillOwner = pending.epoch == sessionEpoch && pending.floor == hostFloorCounter
+                    && IsCurrentBlankOwner(pending);
+                if (!stillOwner || bossPlayer == Guid.Empty || bossEncounter <= 0)
+                {
+                    AbortBlankTxn(pending, "boss-cap");
+                    if (stillOwner)
+                        SendBlankAck(pending.slot, pending.txn, BlankAckRejected, BlankReasonStale, pending.source);
+                    return BlankEffectOutcome.FailedBeforeEffect;
+                }
+            }
             bool previousReplay = replayingBlank;
             pending.receiver.MarkExecuting(pending.txn);
             replayingBlank = true;
@@ -1535,6 +1604,9 @@ namespace EtgMultiplayer
             blankLastTxnExecutions = executedBefore + 1;
             if (current)
             {
+                // Commit once, after deduplication, successful replay and the owner recheck.
+                if (bossPlayer != Guid.Empty)
+                    RecordHostBlankBossCapUse(pending.source, bossPlayer, bossEncounter, pending.bossEncounterId == 0);
                 SendBlankAck(pending.slot, pending.txn, BlankAckExecuted, BlankReasonNone, pending.source);
                 BroadcastBlankRelay(pending.center, pending.radius, pending.timeAtMaxRadius, pending.silent,
                     pending.breaksWalls, pending.breaksObjects, pending.slot,
@@ -1669,5 +1741,6 @@ namespace EtgMultiplayer
             if (environmentActorSlot < 0 || Time.unscaledTime > environmentActorExpiresAt) return -1;
             return environmentActorSlot;
         }
+#endif
     }
 }

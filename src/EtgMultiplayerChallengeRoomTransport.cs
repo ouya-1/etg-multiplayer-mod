@@ -62,7 +62,8 @@ namespace EtgMultiplayer
             }
             if (packet[5] != ChallengeRoomWire.Snapshot || !CanCreateEnemyDummies()) return;
             uint snapshot = BitConverter.ToUInt32(packet, 8);
-            if (snapshot <= receivedChallengeSnapshot) return;
+            if (snapshot <= receivedChallengeSnapshot || !hasLockedFloorDifficulty
+                || !DifficultyModesPolicy.ShouldAcceptChallengeSnapshot(activeFloorDifficultyRules.ChallengeMode, packet[7])) return;
             if (packet[7] == (byte)ChallengeModeType.None) receivedChallengeSnapshot = snapshot;
             if (CaptureRecoveryChallengeMode() != packet[7])
             {

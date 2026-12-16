@@ -238,7 +238,8 @@ $cs += @'
         void SendHeartReceipt(byte slot,uint txn,uint binding,PeerHandle peer){} void SendHeartStorageSlot(byte slot){}
         bool PersistClientRecovery(){return true;} void MarkClientRecoveryDirty(){}
         bool LocalGameReclaimed(PickupObject item){return false;} void SendPickupRetract(int id,int op){}
-        void DestroyGroundPickup(PickupObject item,string reason){destroyed++;}
+        void DestroyGroundPickup(PickupObject item,string reason){DestroyGroundPickup(item,reason,null);}
+        void DestroyGroundPickup(PickupObject item,string reason,DebrisObject debris){destroyed++;}
         object hostCheckpointBarrier;
         bool CanCreateEnemyDummies(){return true;} bool HasHostPickupCapacity(){return true;}
         static bool IsFinite(float v){return !float.IsNaN(v)&&!float.IsInfinity(v);}
@@ -597,7 +598,7 @@ $cs += @'
             catch(Exception ex){Check(false,ex.GetType().Name+": "+ex.Message);}
         }
         static int Main(){
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"pinned wire/compat");
+            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==409,"pinned wire/compat");
             Run(delegate {new EtgMultiplayerPlugin().Rejoin(1);});
             Run(delegate {new EtgMultiplayerPlugin().Rejoin(2);});
             foreach(bool sack in new[]{false,true})

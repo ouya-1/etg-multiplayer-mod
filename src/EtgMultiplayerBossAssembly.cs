@@ -463,7 +463,10 @@ namespace EtgMultiplayer
                 // #9: If a client already engaged/damaged Agunim on R&G Dept (4.5 floor)
                 // before the host walked in, do not keep the boss frozen indefinitely.
                 if (___m_aiActor.healthHaver.GetCurrentHealth() < ___m_aiActor.healthHaver.GetMaxHealth())
+                {
+                    plugin.BindDifficultyBossOnFirstActive(___m_aiActor);
                     return true;
+                }
                 GenericIntroDoer genIntro = ___m_aiActor.GetComponent<GenericIntroDoer>();
                 int actorId = ___m_aiActor.GetInstanceID();
                 if (genIntro != null && genIntro.m_hasTriggeredWalkIn && !genIntro.m_isRunning
@@ -479,6 +482,8 @@ namespace EtgMultiplayer
                         plugin.heliWalkInPendingFrames = 0;
                     }
                     if (plugin.heliWalkInPendingFrames < 4) plugin.heliWalkInPendingFrames++;
+                    if (plugin.heliWalkInPendingFrames >= 4)
+                        plugin.BindDifficultyBossOnFirstActive(___m_aiActor);
                     return plugin.heliWalkInPendingFrames >= 4;
                 }
                 if (plugin.heliWalkInPendingId == actorId)
@@ -488,6 +493,7 @@ namespace EtgMultiplayer
                 }
                 return false;
             }
+            plugin.BindDifficultyBossOnFirstActive(___m_aiActor);
             return true;
         }
 
@@ -1030,6 +1036,7 @@ namespace EtgMultiplayer
                     gate.phase = 2;
                     gate.door.DoUnseal(gate.room);
                 }
+            ClearDifficultyBossBindings();
             bossAssemblies.Clear();
             bossAssemblySequence = nextBossBoardingToken = 0;
             bossAssemblyTimer = 0f;

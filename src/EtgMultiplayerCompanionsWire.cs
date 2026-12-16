@@ -69,6 +69,7 @@ namespace EtgMultiplayer
         // decompiled/OnActiveItemUsedSynergyProcessor.cs:102）：非 Gun 实例、非 PlayerOrbital，
         // 身份=目标枪 gunId + 创建 processor 的 hover 下标；姿态随 definition 每拍重发。
         public const byte KindHover = 4;
+        public const byte KindClone = 5; // low/high sprite ID in clip/frame; atlas from owner
 
         // kind=4 的 definition 固定 12 字节（小端）：
         //   [0..1] gunId u16（目标 Gun.PickupObjectId，接收端用本机数据库模板还原图集）
@@ -132,6 +133,12 @@ namespace EtgMultiplayer
             float worldY = data.ReadSingle(at + 14);
             if (float.IsNaN(worldX) || float.IsInfinity(worldX)
                 || float.IsNaN(worldY) || float.IsInfinity(worldY)) return false;
+            if (kind == KindClone)
+            {
+                if (key == 0 || angle != 0 || defLength != 0 || (flags & ~(FlagVisible | FlagFlip)) != 0) return false;
+                defOffset = next = at + RecordHeaderSize;
+                return true;
+            }
             if (kind != KindActor && kind != KindOrbital && kind != KindOrbitalUpgrade && kind != KindHover)
                 return false;
             // M1：先读 kind 再按 kind 选允许掩码。kind=1..3 仍拒 bit4；

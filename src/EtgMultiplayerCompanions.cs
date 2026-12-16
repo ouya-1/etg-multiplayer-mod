@@ -129,6 +129,8 @@ namespace EtgMultiplayer
             typeof(PlayerOrbitalItem).GetField("m_extantOrbital", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         private static readonly System.Reflection.FieldInfo companionOrbitalUpgradeField =
             typeof(PlayerOrbitalItem).GetField("m_synergyUpgradeActive", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        private static readonly System.Reflection.FieldInfo companionOrbitalFollowerOwnerField =
+            typeof(PlayerOrbitalFollower).GetField("m_owner", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         // `OrbitalSynergyProcessor.m_extantOrbital`（`decompiled/OrbitalSynergyProcessor.cs:19`）是
         // 那条链留下的**唯一原生实例引用** —— 身份只能靠它与 orbital 的 `gameObject` 比对来定，
         // 不靠名字相似、也不靠"就近认领一个主人"。
@@ -656,6 +658,7 @@ namespace EtgMultiplayer
             }
             // kind=4 的创建入口钩子在本文件惰性安装一次（不改 `EtgMultiplayerMod.cs` 的安装入口）。
             EnsureCompanionHoverHooks();
+            EnsureCloneHooks();
             // #93：复制体拆除守卫 + 幼龙转换登记，同样在本文件惰性安装一次。
             EnsureCompanionReplicaHooks();
             int floor = IsClient ? myFloor : hostFloorCounter;
@@ -677,8 +680,16 @@ namespace EtgMultiplayer
                 return;
             }
             bool localReady = CompanionLocalReady();
-            if (localReady) RefreshLocalCompanions();
-            else ReleaseLocalCompanions("local player not in play");
+            if (localReady)
+            {
+                RecoverLocalClones820(GameManager.Instance);
+                RefreshLocalCompanions();
+            }
+            else
+            {
+                cloneScannedBinding820 = 0;
+                ReleaseLocalCompanions("local player not in play");
+            }
             SendCompanionChannel(dt, localReady);
             TickCompanionProxies(BraveTime.DeltaTime);
             ReportCompanionDiagnostics(dt, localReady);
@@ -760,6 +771,44 @@ namespace EtgMultiplayer
                 MarkLocalCompanion(orbital, kind, sourceVariant, sourceId, stamp);
             }
 
+            // 跟随型环绕体（PlayerOrbitalFollower，如 Space Friend #232、Owl #249）挂在 player.trailOrbitals
+            // 而非 player.orbitals；通过 PlayerOrbitalItem.m_extantOrbital 精确归属后复用 KindOrbital 通道。
+            List<PlayerOrbitalFollower> followers = player.trailOrbitals;
+            if (followers != null && player.passiveItems != null
+                && companionOrbitalInstanceField != null && companionOrbitalUpgradeField != null)
+            {
+                for (int i = 0; i < followers.Count; i++)
+                {
+                    PlayerOrbitalFollower follower = followers[i];
+                    if (follower == null || follower.gameObject == null) continue;
+                    PlayerOrbitalItem source = null;
+                    for (int pIdx = 0; pIdx < player.passiveItems.Count; pIdx++)
+                    {
+                        PlayerOrbitalItem poi = player.passiveItems[pIdx] as PlayerOrbitalItem;
+                        if (poi == null) continue;
+                        if (!ReferenceEquals(companionOrbitalInstanceField.GetValue(poi), follower.gameObject)) continue;
+                        if (source != null) { source = null; break; }
+                        source = poi;
+                    }
+                    if (source == null || source.PickupObjectId <= 0)
+                    {
+                        companionSkippedUnidentified++;
+                        continue;
+                    }
+                    int sourceId = source.PickupObjectId;
+                    byte kind = source.HasUpgradeSynergy && (bool)companionOrbitalUpgradeField.GetValue(source)
+                        ? CompanionKindOrbitalUpgrade : CompanionKindOrbital;
+                    string sourceVariant;
+                    if (!CompanionDecideVariant(CompanionItemPrefab(source, kind),
+                            CompanionLegacyTemplatePrefab(sourceId, kind), CompanionVariantItem, out sourceVariant))
+                    {
+                        companionVariantUnpublishable++;
+                        continue;
+                    }
+                    MarkLocalCompanion(follower, kind, sourceVariant, sourceId, stamp);
+                }
+            }
+
             List<AIActor> companions = player.companions;
             for (int i = 0; i < companions.Count; i++)
             {
@@ -778,6 +827,23 @@ namespace EtgMultiplayer
             // 身份来自创建入口登记表；兜底扫描只补漏钩子的实例。
             RefreshCompanionHoverRegistrations(player, stamp);
             RefreshKnifeShields(player, stamp);
+            for (int n = clones820.Count - 1; n >= 0; --n)
+            {
+                var clone = clones820[n];
+                if (clone == null || clone.Owner != player || player.IsGhost || IsShadowPlayer(player))
+                { clones820.RemoveAt(n); continue; }
+                var body = clone.sprite;
+                if (body == null || body.Collection == null || player.sprite == null
+                    || body.Collection != player.sprite.Collection || (uint)body.spriteId > 65535u) continue;
+                var row = MarkLocalCompanion(clone, CompanionsWire.KindClone, "", 0, stamp);
+                if (row == null) continue;
+                row.position = body.transform.position;
+                row.clip = (byte)(body.spriteId & 255);
+                row.frame = (byte)(body.spriteId >> 8);
+                row.flags = (byte)(body.FlipX ? CompanionsWire.FlagFlip : 0);
+                if (body.renderer != null && body.renderer.enabled && body.gameObject.activeInHierarchy)
+                    row.flags |= CompanionsWire.FlagVisible;
+            }
 
             // 这一拍没被标到的条目 = 在持有端已经不存在（死亡/丢弃/换同伴/换层重建）。
             for (int i = companionLocalLive.Count - 1; i >= 0; i--)
@@ -856,6 +922,17 @@ namespace EtgMultiplayer
                 if (knifeSlot < 0) ReadLocalCompanionState(existing, kind);
                 return existing;
             }
+            if (kind != CompanionsWire.KindClone && companionLocalLive.Count >= CompanionsWire.MaxRecords)
+                for (int n = companionLocalLive.Count - 1; n >= 0; --n)
+                {
+                    var old = companionLocalLive[n];
+                    if (old.kind != CompanionsWire.KindClone) continue;
+                    companionRemovedKeys.Add(old.key);
+                    old.target = null;
+                    companionLocalLive.RemoveAt(n);
+                    companionLocalPool.Add(old);
+                    break;
+                }
             if (companionLocalLive.Count >= CompanionsWire.MaxRecords)
             {
                 companionEntryOverflow++;
@@ -908,6 +985,7 @@ namespace EtgMultiplayer
 
         private void ReadLocalCompanionState(LocalCompanion entry, byte kind)
         {
+            if (kind == CompanionsWire.KindClone) return;
             if (kind == CompanionKindHover)
             {
                 ReadLocalCompanionHoverState(entry);
@@ -950,6 +1028,16 @@ namespace EtgMultiplayer
                         animator = orbital.spriteAnimator;
                     }
                     luteBuff = companionOrbitalLuteVfxField.GetValue(orbital) as GameObject != null;
+                }
+                else
+                {
+                    PlayerOrbitalFollower follower = entry.target as PlayerOrbitalFollower;
+                    if (follower != null)
+                    {
+                        entry.position = follower.transform.position;
+                        sprite = follower.sprite;
+                        animator = follower.spriteAnimator;
+                    }
                 }
             }
             if (animator != null && animator.Library != null && animator.Library.clips != null
@@ -1049,6 +1137,101 @@ namespace EtgMultiplayer
         // 身份因此只能在"实际创建入口"登记，不能从 SourceItem / PlayerOrbital 类型猜（后者本来就不成立）。
         // 钩子在本文件首次 tick 惰性安装一次（不改 `EtgMultiplayerMod.cs` 的安装入口）；
         // 私有签名变化时记一次日志并由 2s 兜底扫描自愈。
+        private readonly List<KageBunshinController> clones820 = new List<KageBunshinController>();
+        private bool cloneHooks820;
+        private uint cloneScannedBinding820;
+        private PlayerController cloneScannedOwner820;
+
+        // A short reconnect may retain native clones without another InitializeOwner call.
+        // Scan once per ready owner/binding; don't borrow controllers from an unloaded floor.
+        private void RecoverLocalClones820(GameManager gm)
+        {
+            var owner = gm.PrimaryPlayer;
+            uint binding = LocalOriginBinding();
+            if (binding == 0 || owner == null || owner.IsGhost || IsShadowPlayer(owner)
+                || (cloneScannedBinding820 == binding && cloneScannedOwner820 == owner)) return;
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var dungeon = gm.Dungeon;
+            var data = dungeon != null ? dungeon.data : null;
+            if (!scene.isLoaded || (!gm.IsFoyer && data == null)) return;
+            clones820.Clear();
+            foreach (var clone in UnityEngine.Object.FindObjectsOfType<KageBunshinController>())
+            {
+                if (clone == null || !clone.isActiveAndEnabled || clone.Owner != owner || clone.sprite == null
+                    || clone.gameObject.scene != scene) continue;
+                if (data != null)
+                {
+                    var cell = ((Vector2)clone.transform.position).ToIntVector2(VectorConversions.Floor);
+                    if (!data.CheckInBounds(cell) || data[cell] == null || data[cell].parentRoom == null) continue;
+                }
+                clones820.Add(clone);
+            }
+            cloneScannedBinding820 = binding;
+            cloneScannedOwner820 = owner;
+        }
+        private void EnsureCloneHooks()
+        {
+            if (cloneHooks820) return;
+            cloneHooks820 = true;
+            try
+            {
+                var h = new Harmony("etgm.820.clone");
+                var t = typeof(KageBunshinController);
+                h.Patch(AccessTools.Method(t, "OnDestroy"), prefix: new HarmonyMethod(
+                    AccessTools.Method(typeof(EtgMultiplayerPlugin), "CloneGone820")));
+                h.Patch(AccessTools.Method(t, "InitializeOwner", new Type[] { typeof(PlayerController) }),
+                    postfix: new HarmonyMethod(AccessTools.Method(typeof(EtgMultiplayerPlugin), "CloneInit820")));
+                h.Patch(AccessTools.Method(t, "HandleProjectile"), transpiler: new HarmonyMethod(
+                    AccessTools.Method(typeof(EtgMultiplayerPlugin), "CloneShot820")));
+            }
+            catch (Exception ex) { LogBoth("Clone hook: " + ex.Message); }
+        }
+
+        private static void CloneInit820(KageBunshinController __instance)
+        {
+            var p = Instance;
+            if (p == null || !p.CompanionLocalReady() || __instance == null
+                || __instance.Owner != GameManager.Instance.PrimaryPlayer || IsShadowPlayer(__instance.Owner)
+                || __instance.Owner.IsGhost || p.clones820.Contains(__instance)) return;
+            p.clones820.Add(__instance);
+        }
+
+        private static void CloneGone820(KageBunshinController __instance)
+        {
+            if (Instance != null && Instance.clones820.Remove(__instance)) Instance.companionStateTimer = 0f;
+        }
+
+        // Only this native copy site, after owner and shooter assignment. No gun fire callback.
+        private static IEnumerable<CodeInstruction> CloneShot820(IEnumerable<CodeInstruction> instructions)
+        {
+            var original = AccessTools.Method(typeof(Projectile), "SetNewShooter", new Type[] { typeof(SpeculativeRigidbody) });
+            foreach (var op in instructions)
+            {
+                if (original != null && original.Equals(op.operand)
+                    && op.opcode == System.Reflection.Emit.OpCodes.Callvirt)
+                {
+                    op.opcode = System.Reflection.Emit.OpCodes.Call;
+                    op.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "CloneShooter820");
+                }
+                yield return op;
+            }
+        }
+
+        private static void CloneShooter820(Projectile shot, SpeculativeRigidbody shooter)
+        {
+            shot.SetNewShooter(shooter);
+            var p = Instance;
+            if (p != null && p.CompanionLocalReady() && shot != null && shot.Owner == GameManager.Instance.PrimaryPlayer
+                && !IsShadowProjectile(shot) && !IsShadowPlayer(shot.Owner))
+            {
+                // This marker uses the source table's existing destruction and pool-boundary cleanup.
+                // Write before capture: a budget deferral/rescan must classify the same native instance.
+                p.firedShotSources[shot] = CloneShotSource820;
+                p.WatchProjectile(shot);
+                p.CaptureLocalPlayerShot(shot);
+            }
+        }
+
         private void EnsureCompanionHoverHooks()
         {
             if (companionHoverHooksInstalled || companionHoverHooksFailed) return;
@@ -1113,6 +1296,10 @@ namespace EtgMultiplayer
                 if (orbitalDestroy != null)
                     harmony.Patch(orbitalDestroy, prefix: new HarmonyMethod(
                         AccessTools.Method(typeof(EtgMultiplayerPlugin), "CompanionOrbitalDestroyPrefix")));
+                MethodInfo followerDestroy = AccessTools.Method(typeof(PlayerOrbitalFollower), "OnDestroy");
+                if (followerDestroy != null)
+                    harmony.Patch(followerDestroy, prefix: new HarmonyMethod(
+                        AccessTools.Method(typeof(EtgMultiplayerPlugin), "CompanionOrbitalFollowerDestroyPrefix")));
                 MethodInfo becomeEnemy = AccessTools.Method(typeof(BabyDragunController), "BecomeEnemy",
                     new Type[] { typeof(DraGunController) });
                 if (becomeEnemy != null)
@@ -1161,6 +1348,27 @@ namespace EtgMultiplayer
             catch (Exception error)
             {
                 plugin.LogBoth("COMPANION: replica orbital guard failed: " + error.Message);
+                return true;
+            }
+        }
+
+        private static bool CompanionOrbitalFollowerDestroyPrefix(PlayerOrbitalFollower __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || companionOrbitalFollowerOwnerField == null) return true;
+            try
+            {
+                if (companionOrbitalFollowerOwnerField.GetValue(__instance) != null) return true;
+                plugin.companionReplicaDestroyGuarded++;
+                if (plugin.companionReplicaDestroyGuarded <= 3)
+                    plugin.LogBoth("COMPANION: replica follower " + __instance.gameObject.name
+                        + " has no owner; native OnDestroy skipped ("
+                        + plugin.companionReplicaDestroyGuarded + ")");
+                return false;
+            }
+            catch (Exception error)
+            {
+                plugin.LogBoth("COMPANION: replica follower guard failed: " + error.Message);
                 return true;
             }
         }
@@ -1257,6 +1465,9 @@ namespace EtgMultiplayer
 
         private void ClearCompanionHoverRegistrations()
         {
+            clones820.Clear();
+            cloneScannedBinding820 = 0;
+            cloneScannedOwner820 = null;
             knifeShields.Clear();
             companionHovers.Clear();
             companionHoverScanAt = 0f;
@@ -1858,9 +2069,13 @@ namespace EtgMultiplayer
             {
                 if (map.Count >= CompanionIdentityCapacity)
                 {
+                    if (kind == CompanionsWire.KindClone) return;
                     uint oldestKey = 0;
                     CompanionProxy oldest = null;
                     foreach (KeyValuePair<uint, CompanionProxy> pair in map)
+                        if (pair.Value.kind == CompanionsWire.KindClone)
+                        { oldestKey = pair.Key; oldest = pair.Value; break; }
+                        else
                         if (oldest == null || pair.Value.lastStateAt < oldest.lastStateAt)
                         { oldestKey = pair.Key; oldest = pair.Value; }
                     DestroyCompanionProxy(map, oldestKey, oldest, "identity capacity");
@@ -1873,6 +2088,7 @@ namespace EtgMultiplayer
             }
             else if (proxy.kind != kind)
             {
+                if (kind == CompanionsWire.KindClone) return;
                 // 同一个 key 换了身份：只有持有端的 key 分配重启过才会发生，重建最安全。
                 DestroyCompanionProxy(null, key, proxy, "identity changed");
                 proxy.kind = kind;
@@ -1886,6 +2102,16 @@ namespace EtgMultiplayer
                 proxy.positionHistory.Clear();
             }
             proxy.lastStateSequence = BitConverter.ToUInt32(data, 8);
+            if (kind == CompanionsWire.KindClone)
+            {
+                proxy.lastStateAt = Time.unscaledTime;
+                proxy.pos = new Vector2(BitConverter.ToSingle(data, defOffset - 8), BitConverter.ToSingle(data, defOffset - 4));
+                proxy.wireClip = (byte)clip;
+                proxy.wireFrame = (byte)frame;
+                proxy.flip = (flags & CompanionsWire.FlagFlip) != 0;
+                proxy.visible = (flags & CompanionsWire.FlagVisible) != 0;
+                return;
+            }
             // M2：kind=4 在定义块**之前**独立分派 —— 它的 12B definition 是姿态载荷，
             // 不是 Actor GUID / Orbital 物品 id，绝不能落入下面的分支（也不能计 rejected）。
             if (kind == CompanionKindHover)
@@ -2177,10 +2403,12 @@ namespace EtgMultiplayer
         private static GameObject CompanionItemPrefab(PlayerOrbitalItem item, byte kind)
         {
             if (item == null) return null;
-            // `UpgradeOrbitalPrefab` 是 `GameObject`，`OrbitalPrefab` 是 `PlayerOrbital`
-            // （`decompiled/PlayerOrbitalItem.cs`），两者都要按原样取，不做转换。
-            if (kind == CompanionKindOrbitalUpgrade) return item.UpgradeOrbitalPrefab;
-            return item.OrbitalPrefab != null ? item.OrbitalPrefab.gameObject : null;
+            // `UpgradeOrbitalPrefab`/`UpgradeOrbitalFollowerPrefab` 是 `GameObject`，
+            // `OrbitalPrefab`/`OrbitalFollowerPrefab` 是组件（`decompiled/PlayerOrbitalItem.cs`）。
+            if (kind == CompanionKindOrbitalUpgrade)
+                return item.UpgradeOrbitalPrefab != null ? item.UpgradeOrbitalPrefab : item.UpgradeOrbitalFollowerPrefab;
+            if (item.OrbitalPrefab != null) return item.OrbitalPrefab.gameObject;
+            return item.OrbitalFollowerPrefab != null ? item.OrbitalFollowerPrefab.gameObject : null;
         }
 
         private bool TryResolveCompanionPrefab(byte kind, string guid, int itemId, string variant, out GameObject prefab)
@@ -2504,7 +2732,7 @@ namespace EtgMultiplayer
             if (proxy.go != null)
             {
                 // Destroy is deferred. Exclude an ownerless orbital from the very next Boss poll.
-                if (proxy.sineMotion || proxy.babyAnimations != null) proxy.go.SetActive(false);
+                if (proxy.kind == CompanionsWire.KindClone || proxy.sineMotion || proxy.babyAnimations != null) proxy.go.SetActive(false);
                 UnityEngine.Object.Destroy(proxy.go);
                 companionDestroyed++;
             }
@@ -2610,6 +2838,12 @@ namespace EtgMultiplayer
                         if (proxy.go != null) DestroyCompanionProxy(null, pair.Key, proxy, "presentation suspended");
                         continue;
                     }
+                    if (proxy.kind == CompanionsWire.KindClone)
+                    {
+                        DriveClone820(proxy);
+                        if (proxy.go != null) companionProxiesLive++;
+                        continue;
+                    }
                     // Native motion while awaiting conversion; namespace, anchor and lease still apply.
                     if (proxy.babyAnimations != null) continue;
                     DriveCompanionProxy(proxy, center, dt);
@@ -2648,6 +2882,39 @@ namespace EtgMultiplayer
                 offset = vitals.hitboxOffset;
             center = new Vector2(position.x, position.y) + offset;
             return true;
+        }
+
+        private void DriveClone820(CompanionProxy proxy)
+        {
+            GameObject ghost;
+            var body = ghosts.TryGetValue(proxy.slot, out ghost) ? BodySpriteFor(proxy.slot, ghost) : null;
+            var atlas = body != null ? body.Collection : null;
+            int id = proxy.wireClip | (proxy.wireFrame << 8);
+            if (!proxy.visible || atlas == null || atlas.spriteDefinitions == null
+                || id >= atlas.spriteDefinitions.Length || atlas.spriteDefinitions[id] == null)
+            {
+                if (proxy.go != null) proxy.go.SetActive(false);
+                return;
+            }
+            try
+            {
+                bool creating = proxy.go == null;
+                if (creating)
+                {
+                    proxy.go = new GameObject("EtgmShadowClone");
+                    proxy.sprite = proxy.go.AddComponent<tk2dSprite>();
+                    proxy.sprite.SetSprite(atlas, id);
+                }
+                var sprite = proxy.sprite;
+                if (sprite.Collection != atlas || sprite.spriteId != id) sprite.SetSprite(atlas, id);
+                proxy.go.transform.position = new Vector3(proxy.pos.x, proxy.pos.y, 0f);
+                sprite.FlipX = proxy.flip;
+                sprite.color = new Color(.25f, .25f, .25f, 1f);
+                if (!proxy.go.activeSelf) proxy.go.SetActive(true);
+                sprite.UpdateZDepth();
+                if (creating) companionSpawned++;
+            }
+            catch (Exception) { DestroyCompanionProxy(null, proxy.key, proxy, "invalid clone"); proxy.visible = false; }
         }
 
         private void DriveCompanionProxy(CompanionProxy proxy, Vector2 center, float dt)
@@ -2920,6 +3187,7 @@ namespace EtgMultiplayer
 
         private static string CompanionKindName(byte kind)
         {
+            if (kind == CompanionsWire.KindClone) return "clone";
             if (kind == CompanionKindHover) return "hover";
             return kind == CompanionKindOrbital ? "orbital" : "actor";
         }

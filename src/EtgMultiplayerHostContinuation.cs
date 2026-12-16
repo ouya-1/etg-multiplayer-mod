@@ -10,6 +10,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private byte[] bufferedHostCheckpoint;
+        private ushort bufferedHostCheckpointVersion;
         private string hostCheckpointPath, hostCheckpointError = "";
         private HostCheckpoint availableHostCheckpoint, pendingHostCheckpoint, continuingHostCheckpoint;
         private HostCheckpoint clientHostCheckpoint;
@@ -223,13 +224,21 @@ namespace EtgMultiplayer
             return false;
         }
 
+        // Once migrated, publish future epochs and checkpoints beside the untouched legacy file.
+        private string HostCheckpointSlotPath(SaveManager.SaveSlot slot, bool preserveLegacy)
+        {
+            string path = RecoverySlotPath("host", slot);
+            string current = path + ".hcp19";
+            return preserveLegacy || File.Exists(current) ? current : path;
+        }
+
         private void InitializeHostCheckpoint()
         {
-            hostCheckpointPath = RecoverySlotPath("host", SaveManager.CurrentSaveSlot);
+            hostCheckpointPath = HostCheckpointSlotPath(SaveManager.CurrentSaveSlot, false);
             bufferedHostCheckpoint = null;
             try
             {
-                bufferedHostCheckpoint = ReadRecoveryFile(hostCheckpointPath, 1);
+                bufferedHostCheckpoint = ReadVersionedRecoveryFile(hostCheckpointPath, 1, out bufferedHostCheckpointVersion);
                 if (bufferedHostCheckpoint != null) TryLoadBufferedHostCheckpoint();
                 else if (File.Exists(hostCheckpointPath))
                     SetHostCheckpointError("Host checkpoint is damaged or incompatible.");
@@ -248,7 +257,7 @@ namespace EtgMultiplayer
             bufferedHostCheckpoint = null;
             try
             {
-                HostCheckpoint checkpoint = DecodeHostCheckpoint(bytes);
+                HostCheckpoint checkpoint = DecodeHostCheckpointBody(bytes, bufferedHostCheckpointVersion);
                 if (checkpoint == null || checkpoint.host != participantId || checkpoint.layout == 0)
                     SetHostCheckpointError("Host checkpoint is damaged or incompatible.");
                 else if (!checkpoint.ended) availableHostCheckpoint = checkpoint;
@@ -265,11 +274,16 @@ namespace EtgMultiplayer
 
         private HostCheckpoint AssembleHostCheckpoint(HostCheckpointBarrier barrier)
         {
+            // Delayed Boss Rush clones can enter the barrier without an earlier floor broadcast.
+            barrier.floor.difficultyRules = LockOrGetFloorDifficulty(barrier.floor.epoch, (uint)barrier.floor.generation);
             HostCheckpoint checkpoint = new HostCheckpoint {
                 id = barrier.id, host = participantId, created = DateTime.UtcNow.Ticks,
                 epoch = sessionEpoch, hostSeed = hostSeed, floor = barrier.floor,
+                DifficultyRules = barrier.floor.difficultyRules,
+                sharedKeys = ExportSharedKeyCheckpoint(),
                 native = CaptureCheckpointNativeContext(), npcTransactions = CaptureHostNpcTrades()
             };
+            RequireRecovery(checkpoint.sharedKeys != null, "Shared key ledger is not ready for capture.");
             checkpoint.incomeBranch = CurrentBranchId();
             checkpoint.incomeCommit = incomeLedger.CommitSeq;
             checkpoint.incomeCumulative = incomeLedger.TotalCommitted;
@@ -297,7 +311,8 @@ namespace EtgMultiplayer
             ended.ended = true;
             try
             {
-                WriteRecoveryFile(RecoverySlotPath("host", ended.players[0].nativeSaveSlot), 1, EncodeHostCheckpoint(ended));
+                string path = HostCheckpointSlotPath(ended.players[0].nativeSaveSlot, availableHostCheckpoint.DifficultyMigratedFromLegacy);
+                WriteRecoveryFile(path, 1, EncodeHostCheckpoint(ended));
                 availableHostCheckpoint = null;
                 pendingHostCheckpoint = null;
             }
@@ -306,6 +321,13 @@ namespace EtgMultiplayer
 
         private static void ValidateHostCheckpointAssets(HostCheckpoint checkpoint)
         {
+            if (!string.IsNullOrEmpty(checkpoint.floor.customFloorKey))
+            {
+                string localScene;
+                RequireRecovery(CompatApi.TryResolveCustomFloorScene(checkpoint.floor.customFloorKey, out localScene),
+                    "The checkpoint custom floor is not registered.");
+                checkpoint.floor.scene = localScene;
+            }
             RequireRecovery(FloorDestinationAvailable(checkpoint.floor, GameManager.Instance),
                 "The checkpoint floor is unavailable.");
             foreach (CheckpointPlayer player in checkpoint.players.Values) ValidateRecoveryAssets(player.inventory);
@@ -317,7 +339,9 @@ namespace EtgMultiplayer
             if (!recoveryRuntimeEnabled || availableHostCheckpoint == null || (listenFailed && !steamHost)) return false;
             try
             {
-                HostCheckpoint checkpoint = DecodeHostCheckpoint(ReadRecoveryFile(hostCheckpointPath, 1));
+                ushort version;
+                byte[] payload = ReadVersionedRecoveryFile(hostCheckpointPath, 1, out version);
+                HostCheckpoint checkpoint = DecodeHostCheckpointBody(payload, version);
                 RequireRecovery(checkpoint != null && !checkpoint.ended && checkpoint.host == participantId
                     && checkpoint.layout != 0, "No valid unfinished host checkpoint.");
                 RequireRecovery(checkpoint.players[0].nativeSaveSlot == SaveManager.CurrentSaveSlot,
@@ -330,7 +354,9 @@ namespace EtgMultiplayer
                 // Persist the issued epoch before accepting peers, including after a second host crash.
                 RebaseNpcCheckpoint(checkpoint, epoch);
                 checkpoint.epoch = checkpoint.floor.epoch = epoch;
-                WriteRecoveryFile(hostCheckpointPath, 1, EncodeHostCheckpoint(checkpoint));
+                string path = HostCheckpointSlotPath(checkpoint.players[0].nativeSaveSlot, checkpoint.DifficultyMigratedFromLegacy);
+                WriteRecoveryFile(path, 1, EncodeHostCheckpoint(checkpoint));
+                hostCheckpointPath = path;
                 ClearPeerState();
                 ClearEnemies();
                 ResetCombatSession();
@@ -348,6 +374,22 @@ namespace EtgMultiplayer
                         steamTransport.Authorize = IsSteamControlPeer;
                 }
                 sessionEpoch = epoch; hostSeed = checkpoint.hostSeed;
+                EnsureWireSession();
+                runId = GameplayRunId();
+                ResetBlankBossCapForNewRun();
+                if (checkpoint.sharedKeys == null)
+                {
+                    // Pre-405 saves had individual wallets. Use the host's once, never add a copy per seat.
+                    SharedKeyLedger migrated = new SharedKeyLedger();
+                    migrated.ResetForNewRun(runId, checkpoint.players[0].inventory.keys);
+                    migrated.AdvanceFloor(checkpoint.floor.generation);
+                    checkpoint.sharedKeys = migrated.ExportCheckpoint();
+                }
+                ImportSharedKeyCheckpoint(checkpoint.sharedKeys);
+                ApplyContinuationRunDifficulty(checkpoint.DifficultyRules, checkpoint.DifficultyMigratedFromLegacy);
+                if (checkpoint.DifficultyMigratedFromLegacy)
+                    LogBoth(MenuText("Legacy checkpoint migrated to Normal; original kept. Saved players: ",
+                        "旧版检查点已迁移为普通难度，原档已保留。存档参战人数：") + checkpoint.DifficultyRules.ActiveFloorPlayerCount);
                 lobbyRules = checkpoint.lobbyRules;
                 EnsureHostDeathHooks();
                 hosting = sessionStarted = true;
@@ -482,8 +524,25 @@ namespace EtgMultiplayer
                 AgdInjectionRunCounts = (int[])context.run.AgdInjectionRunCounts.Clone()
             };
             BaseShopController.LoadFromMidGameSave(context.shop);
-            GameStatsManager.Instance.isTurboMode = context.turbo;
-            if (!IsClient) GameStatsManager.Instance.rainbowRunToggled = context.rainbow;
+            if (IsClient)
+            {
+                challengeTurboMirror = context.turbo;
+                challengeTurboEpoch = sessionEpoch;
+            }
+            else
+            {
+                GameStatsManager.Instance.isTurboMode = context.turbo;
+                GameStatsManager.Instance.rainbowRunToggled = context.rainbow;
+            }
+            // HCP 19/20: restore the run's mode, never the player's journal.
+            ChallengeModeType mode = (ChallengeModeType)lockedRunDifficultyRules.ChallengeMode;
+            if (ChallengeManager.ChallengeModeType != mode)
+            {
+                ChallengeManager.ChallengeModeType = mode;
+                ChallengeManager root = ChallengeManager.Instance;
+                if (root != null && mode != ChallengeModeType.None && root.ChallengeMode == mode)
+                    MarkChallengeRootSkipAttemptIncrement(root);
+            }
         }
 
         private void RestoreCheckpointPlayer(CheckpointPlayer saved)
@@ -616,6 +675,16 @@ namespace EtgMultiplayer
             }
         }
 
+        private static bool CheckpointDestinationMatches(FloorDescriptor saved, FloorDescriptor current)
+        {
+            if (string.IsNullOrEmpty(saved.customFloorKey))
+                return string.IsNullOrEmpty(current.customFloorKey) && saved.scene == current.scene;
+            string localScene;
+            return saved.customFloorKey == current.customFloorKey
+                && CompatApi.TryResolveCustomFloorScene(saved.customFloorKey, out localScene)
+                && localScene == current.scene;
+        }
+
         private void HandleHostRestoreChunk(byte[] packet)
         {
             if (!clientHostResumeRequired || currentFloorDescriptor == null
@@ -630,7 +699,9 @@ namespace EtgMultiplayer
             CheckpointPlayer player;
             if (checkpoint == null || checkpoint.id != id || checkpoint.host != ParticipantForSlot(0)
                 || checkpoint.ended || checkpoint.epoch != sessionEpoch || checkpoint.floor.generation != myFloor
-                || checkpoint.floor.scene != currentFloorDescriptor.scene || checkpoint.floor.seed != currentFloorDescriptor.seed
+                || !CheckpointDestinationMatches(checkpoint.floor, currentFloorDescriptor)
+                || checkpoint.floor.seed != currentFloorDescriptor.seed
+                || !checkpoint.DifficultyRules.Equals(currentFloorDescriptor.difficultyRules)
                 || checkpoint.floor.bossRushMode != currentFloorDescriptor.bossRushMode
                 || checkpoint.floor.pastMode != currentFloorDescriptor.pastMode
                 || checkpoint.floor.shortcutFloor != currentFloorDescriptor.shortcutFloor
@@ -652,6 +723,7 @@ namespace EtgMultiplayer
                     "主机保存的本人续局记录属于存档槽 " + player.nativeSaveSlot + "，请回原槽加入，不会自动换槽。"));
                 return;
             }
+            checkpoint.floor.scene = currentFloorDescriptor.scene;
             clientHostCheckpoint = checkpoint;
             clientHostReceiver = null;
             LogBoth("Received authoritative host checkpoint: slot=" + mySlot + " bytes=" + payload.Length);
@@ -715,6 +787,11 @@ namespace EtgMultiplayer
         private void ApplyResumeFloorEntryEffects(PlayerController player)
         {
             if (player == null || player.stats == null) return;
+            // A surviving client may skip native loading. Mirror only the verified host
+            // balance; never import the host ledger or roll back a newer live snapshot.
+            SharedKeyCheckpoint keys = clientHostCheckpoint.sharedKeys;
+            if (keys != null && (sharedKeyRun == Guid.Empty || sharedKeyRun == keys.RunId))
+                ApplySharedKeyMirror(keys.SharedKeyCount, keys.Version);
             GameManager gm = GameManager.Instance;
             int minimum = (gm != null && gm.CurrentGameType != GameManager.GameType.SINGLE_PLAYER
                 ? player.stats.NumBlanksPerFloorCoop : player.stats.NumBlanksPerFloor)
@@ -813,7 +890,13 @@ namespace EtgMultiplayer
         private void TickHostCheckpoints(float dt)
         {
             if (!recoveryRuntimeEnabled) return;
+            HostCheckpointBarrier startingBarrier = hostCheckpointBarrier;
             TickCheckpointBarrier();
+            // Normal completion enters BeginHostFloor synchronously and promotes the candidate.
+            if (startingBarrier != null && hostCheckpointBarrier == null && hasPendingFloorDifficulty
+                && pendingFloorDiffEpoch == startingBarrier.floor.epoch
+                && pendingFloorDiffGen == (uint)startingBarrier.floor.generation)
+                ClearPendingFloorDifficulty();
             TickHostContinuation();
             TickHostRestoreTransfers();
             TickClientHostContinuation(dt);
@@ -830,7 +913,10 @@ namespace EtgMultiplayer
             try
             {
                 pendingHostCheckpoint.layout = CheckpointLayoutHash();
-                WriteRecoveryFile(hostCheckpointPath, 1, EncodeHostCheckpoint(pendingHostCheckpoint));
+                string path = HostCheckpointSlotPath(pendingHostCheckpoint.players[0].nativeSaveSlot,
+                    bufferedHostCheckpointVersion != 0 && bufferedHostCheckpointVersion < HostCheckpointFormatVersion);
+                WriteRecoveryFile(path, 1, EncodeHostCheckpoint(pendingHostCheckpoint));
+                hostCheckpointPath = path;
                 availableHostCheckpoint = pendingHostCheckpoint;
                 pendingHostCheckpoint = null;
                 hostCheckpointWrites++;
@@ -895,6 +981,8 @@ namespace EtgMultiplayer
             string text = null;
             if (hostContinuationPending && !string.IsNullOrEmpty(hostCheckpointError))
                 text = MenuText("HOST CHECKPOINT RESTORE FAILED", "\u4e3b\u673a\u68c0\u67e5\u70b9\u6062\u590d\u5931\u8d25");
+            else if (hostContinuationPending && continuingHostCheckpoint != null && continuingHostCheckpoint.DifficultyMigratedFromLegacy)
+                text = MenuText("Legacy save: Normal difficulty, original kept", "旧档按普通难度恢复，原档已保留");
             else if (hostContinuationPending)
                 text = MenuText("RESTORING HOST CHECKPOINT", "\u6b63\u5728\u6062\u590d\u4e3b\u673a\u68c0\u67e5\u70b9");
             else if (HostResumeRosterPending)

@@ -1424,8 +1424,24 @@ namespace EtgMultiplayer
             RainbowLootGroup rainbowGroup = null)
         {
             if (original == null || netPickupsByObject.ContainsKey(original.GetInstanceID())) return;
+            if (state == null)
+            {
+                LogPickupStateBlockThrottled(original);
+                return;
+            }
             if (IsOwnedOrNonGroundPickup(original)) return;
             if (IsPendingPersonalLoot(original)) return;
+            // One public ground object. Never leave a template for late-join backfill.
+            // Blanks and the rat/jail keys keep their existing personal paths.
+            if (IsOrdinarySharedKey(original))
+            {
+                if (HasHostPickupCapacity())
+                {
+                    ratChestDrops.Remove(original);
+                    RegisterOwnedHostPickup(state.pickupId, original, Guid.Empty, rainbowGroup);
+                }
+                return;
+            }
             NPCCellKeyItem jailKey = original as NPCCellKeyItem;
             if (jailKey != null && jailKey.IsBeingDestroyed) return;
             Vector2 position = original.transform.position;

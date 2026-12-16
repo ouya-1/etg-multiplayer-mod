@@ -116,7 +116,8 @@ namespace EtgMultiplayer
         public const byte FlagPlayerSortingLayer = 2;
         public const byte FlagOverrideColor = 4;
         public const byte FlagTintColor = 8;
-        public const byte AllowedFlagsMask = 15;
+        // Bit 4 is the explicit Raiden/Reverse body marker, independent of either tint flag.
+        public const byte AllowedFlagsMask = 31;
         public const byte MaxShader = 2;
         public const byte MaxLayer = 31;
     }

@@ -40,7 +40,9 @@ namespace EtgMultiplayer
         private const ushort RecoveryFormat = 10;
         // Host 12 adds each participant's native save slot to the current checkpoint payload.
         // Original PR482 used host 11; do not accept that older candidate as this merged layout.
-        private const ushort HostCheckpointFormat = 17;
+        // HCP19/20 require a DIF1 tail. HCP16/17 (stock) and HCP18 (catalog) migrate on read.
+        private const ushort HostCheckpointFormat = HostCheckpointFormatVersion,
+            HostCheckpointFormatVersion = 19, HostCheckpointStableFormatVersion = 20;
         // Client 11 binds native currency to its applied in-memory income cut.
         // Older client snapshots may contain credits above their stored watermark.
         // Client 12 adds the participant's native save slot; income 10 and NPC 2 stay unchanged.
@@ -548,7 +550,7 @@ namespace EtgMultiplayer
                 if (temporaryEevee && player.portalEeveeTex == null)
                     player.portalEeveeTex = ResolvePlayerCosmicTexture();
                 player.IsTemporaryEeveeForUnlock = temporaryEevee;
-                ChallengeManager.ChallengeModeType = (ChallengeModeType)inventory.challenge;
+                // Challenge mode belongs to the run, never to an individual recovery journal.
                 for (int i = 0; i < inventory.passives.Count; i++)
                     if (!MountRecoveryItem(createdPassives[i], inventory.passives[i], player)) createdPassives[i] = null;
                 for (int i = 0; i < inventory.actives.Count; i++)
@@ -573,7 +575,7 @@ namespace EtgMultiplayer
                     ApplyTransformGunSynergyAmmo(gun, inventory.guns[i].state.ammo);
                     gun.HasEverBeenAcquiredByPlayer = (inventory.guns[i].state.flags & 8) != 0;
                 }
-                player.carriedConsumables.KeyBullets = inventory.keys;
+                if (Instance == null || !Instance.sessionStarted) player.carriedConsumables.KeyBullets = inventory.keys;
                 player.carriedConsumables.Currency = inventory.currency;
                 player.Blanks = inventory.blanks;
                 player.carriedConsumables.ResourcefulRatKeys = inventory.ratKeys;
@@ -648,7 +650,7 @@ namespace EtgMultiplayer
                 : kind == 2 ? ClientJournalFormat : kind == 1 ? HostCheckpointFormat : RecoveryFormat;
             if ((kind == 1 || kind == 2 || kind == RecoveryKindNpcHost) && bytes.Length - offset >= 16
                 && BitConverter.ToUInt64(bytes, offset) == 0 && BitConverter.ToUInt64(bytes, offset + 8) == 0)
-                return (ushort)(stock + 1); // stable HCP18 / CJ21 / NPC3
+                return kind == 1 ? HostCheckpointStableFormatVersion : (ushort)(stock + 1); // CJ21 / NPC3
             return stock;
         }
 
@@ -674,7 +676,8 @@ namespace EtgMultiplayer
                 return null;
             ushort version = BitConverter.ToUInt16(encoded, 4), expected = RecoveryBodyFormat(kind, encoded, 44);
             if (version != expected
-                && !(kind == 1 && expected == HostCheckpointFormat && version == 16)
+                && !(kind == 1 && expected == HostCheckpointFormatVersion && (version == 16 || version == 17))
+                && !(kind == 1 && expected == HostCheckpointStableFormatVersion && version == 18)
                 && !(kind == 2 && version == expected - 2) // CJ18 / CJ19 without the damage cut
                 && !(kind == 2 && expected == ClientJournalFormat
                     && (version == 12 || version == 13 || version == 14 || version == 16 || version == 17))) return null;
@@ -714,6 +717,13 @@ namespace EtgMultiplayer
 
         private static byte[] ReadRecoveryFile(string path, byte kind)
         {
+            ushort version;
+            return ReadVersionedRecoveryFile(path, kind, out version);
+        }
+
+        private static byte[] ReadVersionedRecoveryFile(string path, byte kind, out ushort version)
+        {
+            version = 0;
             if (!File.Exists(path)) return null;
             using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
@@ -726,7 +736,9 @@ namespace EtgMultiplayer
                     if (count == 0) return null;
                     read += count;
                 }
-                return UnpackRecoveryFile(kind, encoded);
+                byte[] payload = UnpackRecoveryFile(kind, encoded);
+                if (payload != null) version = BitConverter.ToUInt16(encoded, 4);
+                return payload;
             }
         }
     }

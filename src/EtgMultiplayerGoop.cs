@@ -1434,9 +1434,11 @@ namespace EtgMultiplayer
             {
                 return;
             }
-            float cx = (__0.x + 0.5f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
-            float cy = (__0.y + 0.5f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
-            GoopRecord(plugin, __instance, GoopWire.OpElectrifyCircle, cx, cy, 0.5f, 0f, 0f, -1, false);
+            // The native circle starts at its first matching cell. Encode only this seed.
+            float cx = (__0.x + 0.125f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
+            float cy = (__0.y + 0.125f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
+            GoopRecord(plugin, __instance, GoopWire.OpElectrifyCircle, cx, cy,
+                DeadlyDeadlyGoopManager.GOOP_GRID_SIZE * 0.9f, 0f, 0f, -1, false);
         }
 
         public static void GoopFreezeCellPrefix(DeadlyDeadlyGoopManager __instance, IntVector2 __0, out bool __state)

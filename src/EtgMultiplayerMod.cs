@@ -1,3 +1,4 @@
+#if !ETGM_DIFFICULTY_OFFLINE_TEST
 // EtG Multiplayer Mod v0.7.0
 // Transport: UDP direct connect, host-authoritative C/S model.
 //   - Only the HOST needs a reachable IP (public IP / port forward / DMZ).
@@ -147,7 +148,8 @@ namespace EtgMultiplayer
         // 0.392.13 = #2244（PR #2245 彻底关闭联机复活宝箱，队友倒地后统一由长按救援、击杀 Boss 复活与切层复活承担，不再把普通宝箱变成复活宝箱），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件与 test_version_badge 验证。
         // 0.392.14 = 三轮静态+实机对抗审查确认的 25 项深层缺陷修复（11 项 P1 + 14 项 P2：闪烁消弹/吊灯机关/主机幽灵态切层门控/未握手包静默丢弃/Steam 主机离房与重连守卫/拾取回退清理/复活协程恢复/钻头房断连释放/诅咒版本单调递增/英雄献祭暂停守卫/迷你锁与原版锁同步/老鼠光束多目标与怪物穿墙视线/盾徽传送幽灵拦截/影分身与幽灵清理/高频热路径零分配与缓存加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线套件与隔离实机 EtG.exe 12/12 PASS 验证。
         // 0.392.15 = #2246（PR #2247 恢复房主权威资源鼠偷取、资源鼠戒指团队每层 1 次换货与客机动画/纸条同步）+ #2248（PR #2249 客机同步累加被老鼠偷取次数以支持前 5 张老鼠纸条解锁）+ #2250（PR #2251 修复客机嘲讽纸条预制体提取导致纸条不落地），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线线协议与版本徽章单测、以及双端隔离实机验证（S1+S2+S3 100% PASS）。
-        public const string PluginVersion = "0.403.0";
+        public const string PluginVersion = "0.409.0";
+        private const byte MsgBlankBossCap = WireProtocol.MsgBlankBossCap;
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -646,6 +648,7 @@ namespace EtgMultiplayer
         private long turboForceApplied;
         private ConfigEntry<bool> cfgGodMode;
         // P5-7/P5-8 与 P5-11 的 feature gate（默认关；见各自的 Config.Bind 注释）。
+        private ConfigEntry<string> cfgHostDifficultyV1;
         private ConfigEntry<bool> cfgShrineAuthority;
         private ConfigEntry<bool> cfgHeartStorageAuthority;
         // 门锁与 P5-19 宝箱传送器的开关（默认开；见各自的 Config.Bind 注释）。
@@ -1141,6 +1144,8 @@ namespace EtgMultiplayer
             // Full snapshots and position-only corrections use separate receive watermarks.
             public uint sampleSeq;
             public bool hasSampleSeq;
+            public bool wasParked;
+            public float unparkedAt;
             public uint positionSeq;
             public bool hasPositionSeq;
             public Vector3 publishedPosition;
@@ -1543,6 +1548,8 @@ namespace EtgMultiplayer
             cfgGodMode = Config.Bind("Debug", "GodMode", true,
                 "Debug-only local invulnerability. Ignored when debug mode is disabled.");
             // P5-7/P5-8：默认开启神龛主机权威（包括客机与 Challenge Shrine / Blank 神龛交互）。
+            cfgHostDifficultyV1 = Config.Bind("Gameplay", "HostDifficultyV1", "",
+                "Difficulty preference for new locally hosted rooms.");
             cfgShrineAuthority = Config.Bind("Gameplay", "ShrineAuthorityV2", true,
                 "P5-7/P5-8：神龛的消耗登记与收益由主机裁决（默认开，确保客机交互挑战神龛等由主机权威执行）。");
             ShrineAuthorityEnabled = cfgShrineAuthority.Value;
@@ -1885,10 +1892,23 @@ namespace EtgMultiplayer
                 // P5-26：Jammed 判定（主机用四人 Curse 均值掷一次 + 广播；客户端只重放）。
                 try { InstallJammedHooks(h); }
                 catch (Exception e) { LogBoth("Jammed hooks failed: " + e); }
+                try { RegisterDifficultyScalingPatches(h); }
+                catch (Exception e) { LogBoth("Difficulty scaling hooks failed: " + e); }
+                try { RegisterDifficultyRewardsPatches(h); }
+                catch (Exception e) { LogBoth("Difficulty rewards hooks failed: " + e); }
+                try { RegisterDifficultyElitePatches(h); }
+                catch (Exception e) { LogBoth("Difficulty elite hooks failed: " + e); }
+                try { RegisterDifficultyBossPatches(h); }
+                catch (Exception e) { LogBoth("Difficulty boss hooks failed: " + e); }
+                try { RegisterDifficultyModesPatches(h); }
+                catch (Exception e) { LogBoth("Difficulty modes hooks failed: " + e); }
                 // P5-5：Lord of the Jammed（唯一触发点 `Dungeon.SpawnCurseReaper`；主机按四人均值裁决，
                 // 每端各有一只本地原生实体，客户端只按主机裁决生/灭）。
                 try { InstallLordOfTheJammedHooks(h); }
                 catch (Exception e) { LogBoth("Lord of the Jammed hooks failed: " + e); }
+                ConfigureBlankBossCapRoute(MsgBlankBossCap);
+                TryInstallStartupHook("InstallSharedKeysHooks", () => InstallSharedKeysHooks(h));
+                TryInstallStartupHook("InstallBlankBossCapHooks", () => InstallBlankBossCapHooks(h));
                 // 门锁（本批判定④）：`DungeonDoorController`/`InteractableLock` 的解锁入口。
                 try { InstallDoorLockHooks(h); }
                 catch (Exception e) { LogBoth("Door lock hooks failed: " + e); }
@@ -2103,6 +2123,18 @@ namespace EtgMultiplayer
             fileLogDirty = false;
             try { writer.Close(); }
             catch (IOException error) { Log.LogWarning("File log close failed: " + error.Message); }
+        }
+
+        private RunDifficultyRules LoadLocalHostDifficultyPreference()
+        {
+            RunDifficultyRules rules;
+            return RunDifficultyRules.TryParseConfigString(cfgHostDifficultyV1.Value, out rules)
+                ? rules : RunDifficultyRules.CreateNormal();
+        }
+
+        private void SaveLocalHostDifficultyPreference(RunDifficultyRules rules)
+        {
+            cfgHostDifficultyV1.Value = rules.ToConfigString();
         }
 
         private void ParseArgs()
@@ -4481,7 +4513,7 @@ namespace EtgMultiplayer
         {
             EndHostCheckpoint();
             ClearHostChestCarries();
-            byte startingMembers = nativeRestart ? LobbySeatReservationMask() : lobbyMembers;
+            byte startingMembers = lobbyMembers;
             GameManager gm = GameManager.Instance;
             int baseSeed = 0;
             try { if (gm != null) baseSeed = gm.CurrentRunSeed; } catch { }
@@ -4489,28 +4521,37 @@ namespace EtgMultiplayer
             if (baseSeed <= 0) baseSeed &= 0x7FFFFFFF;
 
             hostSeed = baseSeed;
-            uint nextEpoch = unchecked((uint)Environment.TickCount);
-            sessionEpoch = nextEpoch == sessionEpoch ? nextEpoch + 1 : nextEpoch;
-            if (sessionEpoch == 0) sessionEpoch = 1;
+            sessionEpoch = NextSessionEpoch(sessionEpoch, unchecked((uint)Environment.TickCount));
             // R2: a new run is a new branch.  The wire session is ensured (a
             // host that opened its lobby before the run keeps the session it is
             // already advertising, so live peers are not invalidated mid-flight;
             // a new host process mints a new one).
             EnsureWireSession();
-            runId = Guid.NewGuid();
+            runId = GameplayRunId();
             runBranchId = Guid.Empty;
             BeginRecoveryBarrier("session-start", 1);
             TickRecoveryBarrier();
             hostCommittedRecoveryJournals.Clear();
             ResetParticipantRun();
             ResetCombatSession();
+            RunDifficultyRules startingRules = lockedRunDifficultyRules;
             ResetFloorDescriptors();
+            if (nativeRestart)
+            {
+                // ResetParticipantRun rebuilt reservations from the remaining connections.
+                startingMembers = LobbySeatReservationMask();
+                LockRunDifficultyOnSessionStart(FoyerLobbyRules.Count(startingMembers));
+            }
+            else lockedRunDifficultyRules = activeFloorDifficultyRules = startingRules;
+            LockOrGetFloorDifficulty(sessionEpoch, 1u);
             ClearTimedOutFloorGate();
             lobbyLoadMembers = startingMembers;
             if (FoyerLobbyRules.Count(lobbyLoadMembers) < 2) lobbyLoadMembers = 0;
             lobbyLoadDeadline = Time.unscaledTime + 120f;
             lobbyLoadStartedAt = Time.unscaledTime;
             hostFloorCounter = 0;
+            ResetSharedKeysForNewRun();
+            ResetBlankBossCapForNewRun();
             EnsureHostDeathHooks();
             sessionStarted = true;
             lobbyStage = 0;
@@ -5591,6 +5632,7 @@ namespace EtgMultiplayer
             AIActor actor = state.actor;
             if (actor == null) return;
             actor.IsGone = true;
+            HideTerminalMuleShadow(state);
             SpeculativeRigidbody body = actor.specRigidbody;
             if (body == null) return;
             body.CollideWithOthers = false;
@@ -5859,22 +5901,32 @@ namespace EtgMultiplayer
             List<int> gone = scratchGoneIds;
             Rect localViewport;
             bool hasViewport = LocalGameplayViewport(out localViewport);
+            float now = Time.unscaledTime;
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
             {
                 EnemyState st = kv.Value;
                 if (st.actor == null || st.actor.gameObject == null) { gone.Add(kv.Key); continue; }
                 st.actor.BeamStatusAmount = Mathf.Max(0f, st.actor.BeamStatusAmount - BraveTime.DeltaTime / 2f);
                 float lastSeen = st.lastPacket < -50f ? st.createdAt : st.lastPacket;
-                if (Time.unscaledTime - lastSeen >= EnemySnapshotTimeout)
+                bool parked = now - st.lastPoseAt > EnemyReplicaStaleSeconds
+                    && EnemyReplicaParked(st, localViewport, hasViewport);
+                if (!st.clientTerminal)
+                {
+                    // 缓存姿态可能早于创建，首姿态也可能尚未到达。两者都只在解除停放时重启宽限，不改收包时间。
+                    if (st.wasParked && !parked) st.unparkedAt = now;
+                    st.wasParked = parked;
+                    lastSeen = Mathf.Max(lastSeen, Mathf.Max(st.createdAt, st.unparkedAt));
+                }
+                if (now - lastSeen >= EnemySnapshotTimeout)
                 {
                     // 规格 A（用户已裁定采纳）：已收敛出"已唤醒房间 ∪ 任一玩家视口"的活体副本停在原地，
                     // 不销毁也不回收——它只是不再收姿态；一有姿态回来（lastPoseAt 刷新）就自动解除停放。
-                    if (EnemyReplicaParked(st, localViewport, hasViewport)) continue;
+                    if (parked) continue;
                     // 2026-10-27（客机体验）：整条下行都停了说明是断流，不是这只敌人没了 —— 冻在原地等链路恢复，
                     // 不把屏幕里的敌人删掉再靠 0x14 一只只补回来。链路活着却单独收不到它，才按原规则销毁。
                     // 判定见 EnemyReplicaHeldByOutage（#366：按「断流能解释它的静默」判，不与同一时限比；
                     // 下行静默到 PeerTimeout 即视为掉线，全部冻住等恢复）。
-                    if (EnemyReplicaHeldByOutage(Time.unscaledTime - lastSeen)) { enemyReplicasHeldInOutage++; continue; }
+                    if (EnemyReplicaHeldByOutage(now - lastSeen)) { enemyReplicasHeldInOutage++; continue; }
                     DrawSmoothing.Clear(st.actor);
                     UnityEngine.Object.Destroy(st.actor.gameObject);
                     gone.Add(kv.Key);
@@ -8623,6 +8675,13 @@ namespace EtgMultiplayer
             if (frameReceiveMs > 2.5) perfSlowReceiveFrames++;
         }
 
+        private bool CurrentConsumableHost(PeerHandle from)
+        {
+            Peer host;
+            return IsClient && sessionStarted && from.Equals(manualPeer) && currentEnvelopeBinding != 0
+                && remotePlayers.TryGetValue(0, out host) && RemoteIdentityAdmitted(0, currentEnvelopeBinding, host);
+        }
+
         private void HandleWorldPacket(byte[] data, PeerHandle from)
         {
             // R6-P12: entry counter for the baseline chunk type - the dispatcher is the
@@ -8641,7 +8700,7 @@ namespace EtgMultiplayer
 
             if (type == MsgSessionStart || type == MsgFloorSync)
             {
-                if (currentFloorDescriptor == null) AcceptSessionControl(data);
+                // Legacy 0x04/0x05 cannot supply authoritative run rules. Only 0x0B starts a floor.
                 return;
             }
 
@@ -8865,6 +8924,12 @@ namespace EtgMultiplayer
             else if (type == MsgEnvironmentState) { if (IsClient) HandleEnvironmentState(data); }
             else if (type == CrestOfferingWire.Message) { if (IsClient) HandleCrestOfferingPacket(data, from); }
             else if (type == MsgGenAuthority) { if (IsClient) HandleGenAuthorityChunk(data); }
+            else if (type == MsgBlankBossCap)
+            {
+                // DispatchWorldEnvelope has already sliced out the inner frame, so its header starts at 0.
+                if (CurrentConsumableHost(from) && data.Length == 8 + BlankBossCapWire.WireByteLength)
+                    TryHandleBlankBossCapPacketFromHost(data, 8, BlankBossCapWire.WireByteLength);
+            }
             else if (type == MsgBlankUsed) { if (IsClient) HandleBlankRelay(data); }
             // R9.2: the host's answer to a submitted active-item strike, for every peer (the owner
             // stops retransmitting, everyone plays the item's own effect at the accepted point).
@@ -8951,7 +9016,14 @@ namespace EtgMultiplayer
             else if (type == CompanionsWire.MsgEnds) { if (IsClient || hosting) HandleCompanionEnds(data); }
             else if (type == CompanionPetWire.Message) { if (IsClient) HandleCompanionPet(data); }
             // 门锁（判定④）：主机权威状态（客户端据此在本地开/关同一扇门）。
-            else if (type == DoorLockWire.MsgDoorLockState) { if (IsClient) HandleDoorLockState(data); }
+            else if (type == DoorLockWire.MsgDoorLockState)
+            {
+                if (data.Length == SharedKeyWire.Size)
+                {
+                    if (CurrentConsumableHost(from)) TryHandleSharedKeyPacketFromHost(data, 0, data.Length);
+                }
+                else if (IsClient && data.Length == DoorLockWire.StateSize) HandleDoorLockState(data);
+            }
             // P5-19：主机对"我缓存了哪几口箱"的回执与权威移除（客户端据此停下重发 / 撤掉本地副本）。
             else if (type == ChestCarryWire.MsgChestCarryAck) { if (IsClient) HandleChestCarryAck(data); }
             else if (type == ChestCarryWire.MsgChestCarryRemove) { if (IsClient) HandleChestCarryRemove(data); }
@@ -9057,12 +9129,13 @@ namespace EtgMultiplayer
                     return ValidateEnemyHitBatchAckPacket(data);
                 case MsgIdentity:
                     return IsCompleteIdentityPacket(data);
+                case MsgSessionStart:
+                case MsgFloorSync:
+                    return false;
                 case MsgHeartbeat:
                 // V-1②：心跳判的是 `>= PacketSize` 而不是 `==`（尾部 [24..27] 是本端累计发送数，
                 // 旧格式的 24 字节心跳仍然合法）。**禁止**收紧成 `==`：那会让新旧心跳互相拒收，
                 // `lastRx` 不刷新 ⇒ 广播跳过该 peer，对端被判离线。
-                case MsgSessionStart:
-                case MsgFloorSync:
                 case MsgRoomSeal:
                 case MsgEnemyHitAck:
                 case MsgFloorReady:
@@ -9143,8 +9216,7 @@ namespace EtgMultiplayer
                 case MsgPlayerViewport:
                     return IsCompletePlayerViewport(data);
                 case MsgBossState:
-                    return data.Length >= 12 && data[6] <= 12 && data[7] == ProtocolRevision
-                        && data.Length == 12 + data[6] * BossRecordSize;
+                    return IsCompleteBossState(data.Length, data[6], data[7]);
                 case BossDialogueWire.Message:
                     return BossDialogueWire.Valid(data, ProtocolRevision);
                 case BossPartsWire.MsgBossParts:
@@ -9450,12 +9522,13 @@ namespace EtgMultiplayer
                     return CompanionsWire.IsEndsShape(data, ProtocolRevision);
                 case CompanionPetWire.Message:
                     return CompanionPetWire.Valid(data, ProtocolRevision);
-                // 门锁（判定④"任一人解锁即对全队开启"）：请求 32 字节 / 权威状态 32 字节。
-                // 形状校验的真源在 `DoorLockWire`（Unity-free）。
+                // A0/A1: shared-key frames and native door frames have disjoint lengths.
                 case DoorLockWire.MsgDoorLockRequest:
-                    return DoorLockWire.ValidateRequest(data);
+                    return data.Length == SharedKeyWire.Size
+                        ? SharedKeyWire.IsSharedKeyPacket(data, 0, data.Length) : DoorLockWire.ValidateRequest(data);
                 case DoorLockWire.MsgDoorLockState:
-                    return DoorLockWire.ValidateState(data);
+                    return data.Length == SharedKeyWire.Size
+                        ? SharedKeyWire.IsSharedKeyPacket(data, 0, data.Length) : DoorLockWire.ValidateState(data);
                 // P5-7（路线 B，从而零升版）：神龛使用请求 28 字节 / 权威状态 18 字节（兼作 ACK）。
                 // 形状校验的真源在 `ShrineRules`（Unity-free，离线夹具断言的正是这两个函数）。
                 case ShrineRules.MsgUse:
@@ -9489,6 +9562,9 @@ namespace EtgMultiplayer
                     return data.Length >= PacketSize;
                 case MsgRestartFoyer:
                     return data.Length >= PacketSize;
+                case MsgBlankBossCap:
+                    return data.Length == WireProtocol.BlankBossCapPacketSize && data[7] == ProtocolRevision
+                        && data[5] == 0 && data[6] == 0;
                 case MsgBlankUsed:
                     // Capability count determines the complete datagram length beyond the original minimum.
                     return data.Length >= BlankDatagramSize && data[7] == ProtocolRevision
@@ -10030,6 +10106,9 @@ namespace EtgMultiplayer
             hosting = false;
             sessionStarted = false;
             sessionEpoch = 0;
+            runId = Guid.Empty;
+            ResetSharedKeysForNewRun();
+            ResetBlankBossCapForNewRun();
             OnCultistSessionLeftInFoyer();
             ResetIncomeState();
             ResetHeartStorageSession();
@@ -11093,6 +11172,9 @@ namespace EtgMultiplayer
                             if (lobbyStage != 0) CancelLobbyStart(); else OnSessionStartPressed();
                         }
                         GUI.enabled = true;
+                        if (!Foyer.DoMainMenu && LocalFoyerReady() && !lobbyReturning && !hostContinuationPending
+                            && GUILayout.Button(MenuText("Return to team to edit rules", "返回组队修改"), GUILayout.Height(30)))
+                            ReturnTeamToLobbyForRuleEdit();
                         GUILayout.Label(MenuText(
                             "Host and teammates must gather at the start gate; host confirms departure.",
                             "房主与队员须到出发入口集结；出发由房主统一裁决。"));
@@ -11702,4 +11784,20 @@ namespace EtgMultiplayer
         }
     }
 
+}
+#endif
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        // A restored epoch may be ahead of this boot's tick counter. Use the
+        // receiver's serial-number ordering; zero is never a session.
+        internal static uint NextSessionEpoch(uint sessionEpoch, uint candidate)
+        {
+            if (sessionEpoch != 0 && unchecked((int)(candidate - sessionEpoch)) <= 0)
+                candidate = unchecked(sessionEpoch + 1u);
+            return candidate == 0 ? 1u : candidate;
+        }
+    }
 }

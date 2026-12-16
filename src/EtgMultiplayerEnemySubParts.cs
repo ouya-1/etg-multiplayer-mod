@@ -21,6 +21,9 @@ namespace EtgMultiplayer
     {
         // 与 0x10 敌人姿态同频（10 Hz）：主机每一拍对注册实体发当前子相位快照（丢一次下一拍补回）。
         private const float EnemySubPartsSampleInterval = 0.1f;
+        // Mule 的根可以保持关闭而原生 Start 创建的影子仍单独显示。仅镜像实际 ShadowObject，
+        // 不让影子、轮廓或其它子节点反过来点亮 0x10 的身体。
+        private const string BulletMlMuleGuid = "98e52539e1964749a8bbce0fe6a85d6b";
         // 定义还没到就收到的记录先存有界时间；过期丢弃并计数（不阻塞、不伪造）。
         private const float EnemySubPartsPendingSeconds = 6f;
         private const int EnemySubPartsPendingMax = 4096;
@@ -47,6 +50,7 @@ namespace EtgMultiplayer
             public tk2dBaseSprite shadowSprite;
             public uint vfxSeq;
             public uint shadowSeq;
+            public bool? independentShadowVisible;
         }
 
         private sealed class PendingSubPart
@@ -145,22 +149,26 @@ namespace EtgMultiplayer
 
         // 解析/缓存 vfx（tk2dSpriteAnimator + tk2dBaseSprite）与 shadow（tk2dBaseSprite）。
         // 找不到就返回 false，下一拍重试；不臆造挂点、不退化成根动画器（票面失败条）。
-        private bool BindEnemySubPartView(int id, AIActor actor, out SubPartView view)
+        private bool BindEnemySubPartView(int id, AIActor actor, bool shadowOnly, out SubPartView view)
         {
             view = null;
             if (actor == null) return false;
             SubPartView cached;
             if (enemySubPartViews.TryGetValue(id, out cached) && cached != null && ReferenceEquals(cached.actor, actor)
-                && cached.vfx != null && cached.vfxAnimator != null && cached.vfxSprite != null
-                && cached.shadow != null && cached.shadowSprite != null)
+                && cached.shadow != null && cached.shadowSprite != null
+                && (shadowOnly ? cached.shadow.gameObject == actor.ShadowObject
+                    : cached.vfx != null && cached.vfxAnimator != null && cached.vfxSprite != null))
             {
                 view = cached;
                 return true;
             }
+            if (shadowOnly && actor.ShadowObject == null) return false;
             SubPartView fresh = new SubPartView();
             fresh.actor = actor;
-            Transform vfx = FindEnemySubPartChild(actor.transform, EnemySubPartsWire.VfxPath);
-            Transform shadow = FindEnemySubPartChild(actor.transform, EnemySubPartsWire.ShadowPath);
+            if (shadowOnly && cached != null && cached.actor == actor) fresh.shadowSeq = cached.shadowSeq;
+            Transform vfx = shadowOnly ? null : FindEnemySubPartChild(actor.transform, EnemySubPartsWire.VfxPath);
+            Transform shadow = shadowOnly ? actor.ShadowObject.transform
+                : FindEnemySubPartChild(actor.transform, EnemySubPartsWire.ShadowPath);
             if (vfx != null)
             {
                 fresh.vfx = vfx;
@@ -185,7 +193,7 @@ namespace EtgMultiplayer
                 try { fresh.shadowSprite = shadow.GetComponent<tk2dBaseSprite>(); }
                 catch (Exception) { fresh.shadowSprite = null; }
             }
-            if (fresh.vfx == null || fresh.vfxAnimator == null || fresh.vfxSprite == null
+            if ((!shadowOnly && (fresh.vfx == null || fresh.vfxAnimator == null || fresh.vfxSprite == null))
                 || fresh.shadow == null || fresh.shadowSprite == null)
             {
                 enemySubPartsResolveFailed++;
@@ -227,15 +235,16 @@ namespace EtgMultiplayer
                     if (state.floor == hostFloorCounter) QueueToadieScepterRecord(kv.Key, state.actor);
                     continue;
                 }
-                if (!EnemySubPartsWire.IsRegisteredGuid(state.guid)) continue;
+                bool shadowOnly = String.Equals(state.guid, BulletMlMuleGuid, StringComparison.OrdinalIgnoreCase);
+                if (!shadowOnly && !EnemySubPartsWire.IsRegisteredGuid(state.guid)) continue;
                 if (state.floor != hostFloorCounter) continue;
                 SubPartView view;
-                if (!BindEnemySubPartView(kv.Key, state.actor, out view))
+                if (!BindEnemySubPartView(kv.Key, state.actor, shadowOnly, out view))
                 {
                     enemySubPartsMissing++;
                     continue;
                 }
-                QueueEnemySubPartRecord((ushort)kv.Key, EnemySubPartsWire.PartVfx, view, true);
+                if (!shadowOnly) QueueEnemySubPartRecord((ushort)kv.Key, EnemySubPartsWire.PartVfx, view, true);
                 QueueEnemySubPartRecord((ushort)kv.Key, EnemySubPartsWire.PartShadow, view, false);
             }
             FlushEnemySubPartsBatch();
@@ -399,6 +408,16 @@ namespace EtgMultiplayer
             }
         }
 
+        // 终态可能在本帧直接把身体交给尸体宽限，不能等下一次按 id 刷新子部件。
+        private static void HideTerminalMuleShadow(EnemyState state)
+        {
+            if (!String.Equals(state.guid, BulletMlMuleGuid, StringComparison.OrdinalIgnoreCase)) return;
+            GameObject shadow = state.actor.ShadowObject;
+            if (shadow == null) return;
+            Renderer renderer = shadow.GetComponent<Renderer>();
+            if (renderer != null && renderer.enabled) renderer.enabled = false;
+        }
+
         // 客机每帧（TickCombat 之后）应用待处理记录：仅 IsClient 生效；主机端不做。
         private void TickEnemySubParts(float dt)
         {
@@ -416,7 +435,25 @@ namespace EtgMultiplayer
                 PruneEnemySubPartViews();
             }
             TickToadieScepterParts();
-            if (enemySubPartsPending.Count == 0) return;
+            if (enemySubPartsPending.Count != 0) ApplyPendingEnemySubParts();
+            // 根姿态刷新和剪影栈都可能重写影子；两者之后只恢复独立轨道的可见位。
+            foreach (KeyValuePair<int, SubPartView> pair in enemySubPartViews)
+            {
+                SubPartView view = pair.Value;
+                EnemyState state;
+                if (!view.independentShadowVisible.HasValue || view.shadowSprite == null
+                    || !enemyStates.TryGetValue(pair.Key, out state) || state.actor == null
+                    || !ReferenceEquals(state.actor, view.actor)
+                    || view.shadowSprite.gameObject != state.actor.ShadowObject) continue;
+                Renderer renderer = view.shadowSprite.renderer;
+                bool show = view.independentShadowVisible.Value && state.hasSampleSeq
+                    && !state.inactive && !state.gone && !state.clientTerminal;
+                if (renderer != null && renderer.enabled != show) renderer.enabled = show;
+            }
+        }
+
+        private void ApplyPendingEnemySubParts()
+        {
             enemySubPartsScratchKeys.Clear();
             foreach (KeyValuePair<long, PendingSubPart> kv in enemySubPartsPending)
                 enemySubPartsScratchKeys.Add(kv.Key);
@@ -441,9 +478,13 @@ namespace EtgMultiplayer
         {
             EnemyState state;
             if (!enemyStates.TryGetValue(id, out state) || state == null || state.actor == null) return false;
+            bool shadowOnly = String.Equals(state.guid, BulletMlMuleGuid, StringComparison.OrdinalIgnoreCase);
+            if (shadowOnly && part != EnemySubPartsWire.PartShadow) return false;
             SubPartView view;
-            if (!BindEnemySubPartView(id, state.actor, out view)) return false;
-            if (part == EnemySubPartsWire.PartVfx) ApplyEnemySubPartVfx(view, pending);
+            if (!BindEnemySubPartView(id, state.actor, shadowOnly, out view)) return false;
+            if (shadowOnly)
+                view.independentShadowVisible = (pending.flags & EnemySubPartsWire.FlagVisible) != 0;
+            else if (part == EnemySubPartsWire.PartVfx) ApplyEnemySubPartVfx(view, pending);
             else ApplyEnemySubPartShadow(view, pending);
             long key = ((long)id << 1) | part;
             enemySubPartsAppliedSeq[key] = pending.seq;

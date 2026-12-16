@@ -43,6 +43,12 @@ namespace EtgMultiplayer
         internal float VelX;
         internal float VelY;
         internal float RotationDeg;
+        internal uint PackedScale;
+
+        internal int EnemyPool
+        {
+            get { return Kind == CompatProjectileImpactVfxKind.Enemy ? Flags & CompatProjectileImpactVfxRules.EnemyPoolMask : 0; }
+        }
     }
 
     internal static class CompatProjectileImpactVfxGuard
@@ -72,6 +78,12 @@ namespace EtgMultiplayer
         internal const byte FlagMidairInheritsRotation = 0x02;
         internal const byte FlagFlipX = 0x04;
         internal const byte FlagFlipY = 0x08;
+        // Enemy never uses the midair bits. Keep bit 0 for terminal dedup.
+        internal const byte EnemyPoolMask = 0x06;
+        internal const byte SharkSurvived = 0x02;
+        internal const byte SharkKilled = 0x04;
+        internal const byte Tiger = 0x06;
+        internal const byte ContactRight = 0x08;
         internal const byte ValidFlagsMask = 0x0F;
         internal const byte TerminalMaskBit = 0x80;
 
@@ -187,6 +199,21 @@ namespace EtgMultiplayer
             return u.FloatValue;
         }
 
+        // Directional enemy VFX have zero rotation. Reuse +44 for three signed
+        // hundredths biased by 512 (10 bits each). Even legacy float readers
+        // see a finite, in-range word; sprite flips retain their sign.
+        internal static uint ScaleCode(float value)
+        {
+            if (float.IsNaN(value) || float.IsInfinity(value)) return 0;
+            int magnitude = (int)Math.Round(Math.Min(3.5f, Math.Max(0.01f, Math.Abs(value))) * 100f);
+            return (uint)(512 + (value < 0f ? -magnitude : magnitude));
+        }
+
+        internal static float ScaleValue(uint packed)
+        {
+            return ((int)(packed & 1023u) - 512) / 100f;
+        }
+
         internal static bool IsEventValid(ref CompatProjectileImpactVfxEvent ev)
         {
             if (ev.Slot > MaxSlot) return false;
@@ -196,13 +223,28 @@ namespace EtgMultiplayer
             if (!IsFiniteInRange(ev.PosX, MaxCoordinate) || !IsFiniteInRange(ev.PosY, MaxCoordinate)) return false;
             if (!IsFiniteInRange(ev.NormalX, MaxNormalComponent) || !IsFiniteInRange(ev.NormalY, MaxNormalComponent)) return false;
             if (!IsFiniteInRange(ev.VelX, MaxVelocityComponent) || !IsFiniteInRange(ev.VelY, MaxVelocityComponent)) return false;
-            if (!IsFiniteInRange(ev.RotationDeg, MaxRotationDeg)) return false;
+            if (ev.EnemyPool >= CompatProjectileImpactVfxRules.SharkKilled)
+            {
+                uint scale = ev.PackedScale;
+                for (int axis = 0; axis < 3; axis++, scale >>= 10)
+                {
+                    int size = Math.Abs((int)(scale & 1023u) - 512);
+                    if (size == 0 || size > 350) return false;
+                }
+                if (scale != 0) return false;
+            }
+            else
+            {
+                if (ev.Kind == CompatProjectileImpactVfxKind.Enemy
+                    && (ev.Flags & CompatProjectileImpactVfxRules.ContactRight) != 0) return false;
+                if (!IsFiniteInRange(ev.RotationDeg, MaxRotationDeg)) return false;
+            }
             return true;
         }
 
         internal static bool TryWrite(byte[] buffer, int offset, ref CompatProjectileImpactVfxEvent ev, byte revision)
         {
-            if (buffer == null || offset < 0 || offset + PacketSize > buffer.Length) return false;
+            if (buffer == null || offset < 0 || offset > buffer.Length - PacketSize) return false;
             if (!IsEventValid(ref ev)) return false;
             WriteUInt32(buffer, offset, WireProtocol.Magic);
             buffer[offset + 4] = Message;
@@ -220,7 +262,9 @@ namespace EtgMultiplayer
             WriteSingle(buffer, offset + 32, ev.NormalY);
             WriteSingle(buffer, offset + 36, ev.VelX);
             WriteSingle(buffer, offset + 40, ev.VelY);
-            WriteSingle(buffer, offset + 44, ev.RotationDeg);
+            if (ev.EnemyPool >= CompatProjectileImpactVfxRules.SharkKilled)
+                WriteUInt32(buffer, offset + 44, ev.PackedScale);
+            else WriteSingle(buffer, offset + 44, ev.RotationDeg);
             return true;
         }
 
@@ -245,7 +289,7 @@ namespace EtgMultiplayer
         internal static bool TryReadRange(byte[] packet, int start, int packetLength, byte expectedRevision, out CompatProjectileImpactVfxEvent ev)
         {
             ev = default(CompatProjectileImpactVfxEvent);
-            if (packet == null || packetLength != PacketSize) return false;
+            if (packet == null || packetLength != PacketSize || start < 0 || start > packet.Length - PacketSize) return false;
             if (ReadUInt32(packet, start) != WireProtocol.Magic) return false;
             if (packet[start + 4] != Message) return false;
             if (packet[start + 7] != expectedRevision) return false;
@@ -263,7 +307,9 @@ namespace EtgMultiplayer
             ev.NormalY = ReadSingle(packet, start + 32);
             ev.VelX = ReadSingle(packet, start + 36);
             ev.VelY = ReadSingle(packet, start + 40);
-            ev.RotationDeg = ReadSingle(packet, start + 44);
+            if (ev.EnemyPool >= CompatProjectileImpactVfxRules.SharkKilled)
+                ev.PackedScale = ReadUInt32(packet, start + 44);
+            else ev.RotationDeg = ReadSingle(packet, start + 44);
             if (!IsEventValid(ref ev))
             {
                 ev = default(CompatProjectileImpactVfxEvent);
@@ -295,7 +341,7 @@ namespace EtgMultiplayer
         internal int TrackedCount { get { return tracked.Count; } }
 
         internal bool TryRecord(int projectileInstanceId, byte kind, byte flags,
-            out uint eventKey, out uint sequence)
+            out uint eventKey, out uint sequence, bool deferSequence = false)
         {
             eventKey = 0u;
             sequence = 0u;
@@ -329,10 +375,15 @@ namespace EtgMultiplayer
 
             entry.EmittedMask = mask;
             tracked[projectileInstanceId] = entry;
-            if (++nextSequence == 0u) nextSequence = 1u;
             eventKey = entry.EventKey;
-            sequence = nextSequence;
+            if (!deferSequence) sequence = NextSequence();
             return true;
+        }
+
+        internal uint NextSequence()
+        {
+            if (++nextSequence == 0u) nextSequence = 1u;
+            return nextSequence;
         }
 
         internal void ForgetProjectile(int projectileInstanceId)
@@ -639,7 +690,7 @@ namespace EtgMultiplayer
             byte flags = playProjectileDeathVfx
                 ? CompatProjectileImpactVfxRules.FlagPlayProjectileDeathVfx : (byte)0;
             plugin.CaptureCompatProjectileImpactVfx(__instance, CompatProjectileImpactVfxKind.Enemy,
-                flags, lcr.Contact, lcr.Normal);
+                flags, lcr.Contact, lcr.Normal, lcr.OtherRigidbody);
         }
 
         public static void CompatProjectileImpactObjectPostfix(Projectile __instance, CollisionData lcr,
@@ -694,7 +745,7 @@ namespace EtgMultiplayer
         }
 
         private void CaptureCompatProjectileImpactVfx(Projectile projectile, byte kind, byte flags,
-            Vector2 position, Vector2 normal)
+            Vector2 position, Vector2 normal, SpeculativeRigidbody target = null)
         {
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController primary = gm != null ? gm.PrimaryPlayer : null;
@@ -728,15 +779,47 @@ namespace EtgMultiplayer
                 localGunId = projectile.PossibleSourceGun.PickupObjectId;
             ushort wireGunId = localGunId >= 0 ? ToWireGunId(localGunId) : NoRemoteGun;
 
-            if (!compatProjectileImpactSenderLimiter.Allow(ImpactVfxNowSeconds(), wireGunId, kind, position.x, position.y))
+            bool shark = kind == CompatProjectileImpactVfxKind.Enemy && projectile is SharkProjectile
+                && !projectile.hitEffects.alwaysUseMidair;
+            bool tiger = kind == CompatProjectileImpactVfxKind.Enemy && projectile is TigerProjectile;
+            PendingEnemyHit deferred = null;
+            uint packedScale = 0;
+            if (shark || tiger)
             {
-                return;
+                if (target == null || target.gameActor == null || wireGunId == NoRemoteGun) return;
+                if (shark && IsClient)
+                {
+                    if (currentSharkHit == null || currentSharkHit.projectileId != projectile.GetInstanceID()
+                        || !IsCurrentHit(currentSharkHit.ticket, out deferred)) return;
+                }
+                if (shark && !IsClient && (target.healthHaver == null || target.healthHaver.GetCurrentHealth() > 0f))
+                {
+                    flags |= CompatProjectileImpactVfxRules.SharkSurvived;
+                    position = target.UnitCenter;
+                }
+                else
+                {
+                    if (tiger) flags |= CompatProjectileImpactVfxRules.Tiger;
+                    else if (!IsClient) flags |= CompatProjectileImpactVfxRules.SharkKilled;
+                    if (position.x > target.UnitCenter.x) flags |= CompatProjectileImpactVfxRules.ContactRight;
+                    position = target.UnitBottomCenter;
+                    Vector3 scale = projectile.sprite != null ? projectile.sprite.scale : Vector3.one;
+                    packedScale = CompatProjectileImpactVfxWire.ScaleCode(scale.x)
+                        | (CompatProjectileImpactVfxWire.ScaleCode(scale.y) << 10)
+                        | (CompatProjectileImpactVfxWire.ScaleCode(scale.z) << 20);
+                }
             }
 
+            if (deferred == null && !compatProjectileImpactSenderLimiter.Allow(
+                ImpactVfxNowSeconds(), wireGunId, kind, position.x, position.y)) return;
+
+            // Reserve the projectile now so the shark's next-frame destruction
+            // cannot overtake its impact. Allocate sequence and budget at send.
             uint eventKey;
             uint sequence;
-            if (!compatProjectileImpactSender.TryRecord(projectile.GetInstanceID(), kind, flags,
-                out eventKey, out sequence))
+            byte maskFlags = deferred == null ? flags : CompatProjectileImpactVfxRules.FlagPlayProjectileDeathVfx;
+            if (!compatProjectileImpactSender.TryRecord(projectile.GetInstanceID(), kind, maskFlags,
+                out eventKey, out sequence, deferred != null))
             {
                 return;
             }
@@ -761,10 +844,42 @@ namespace EtgMultiplayer
                 NormalY = normal.y,
                 VelX = velocity.x,
                 VelY = velocity.y,
-                RotationDeg = rotationDeg
+                RotationDeg = shark || tiger ? 0f : rotationDeg,
+                PackedScale = packedScale
             };
 
-            SendImpactVfxNow(ref ev);
+            if (deferred != null)
+                DeferSharkImpact(deferred, currentSharkHit.enemyId, ev, target.UnitCenter);
+            else SendImpactVfxNow(ref ev);
+        }
+
+        // The captured values outlive despawn/pooling; no Unity target is needed at ACK time.
+        private void DeferSharkImpact(PendingEnemyHit hit, int enemyId, CompatProjectileImpactVfxEvent ev, Vector2 center)
+        {
+            hit.confirmSharkImpact = delegate(byte[] ack)
+            {
+                PendingEnemyHit confirmed;
+                if (ack.Length < 22 || !TryGetAckHit(BitConverter.ToUInt32(ack, 8), out confirmed)
+                    || BitConverter.ToUInt16(ack, 20) != enemyId || !sessionStarted
+                    || settlementPending || settlementFinalized || CheckpointLocalBlocked) return;
+                float applied = BitConverter.ToSingle(ack, 12);
+                float remaining = BitConverter.ToSingle(ack, 16);
+                if (!IsFinite(applied) || applied <= 0f || !IsFinite(remaining)) return;
+
+                confirmed.confirmSharkImpact = null;
+                if (remaining <= 0f) ev.Flags |= CompatProjectileImpactVfxRules.SharkKilled;
+                else
+                {
+                    ev.Flags = (byte)((ev.Flags & CompatProjectileImpactVfxRules.FlagPlayProjectileDeathVfx)
+                        | CompatProjectileImpactVfxRules.SharkSurvived);
+                    ev.PosX = center.x;
+                    ev.PosY = center.y;
+                }
+                if (!compatProjectileImpactSenderLimiter.Allow(
+                    ImpactVfxNowSeconds(), ev.WireGunId, ev.Kind, ev.PosX, ev.PosY)) return;
+                ev.Sequence = compatProjectileImpactSender.NextSequence();
+                SendImpactVfxNow(ref ev);
+            };
         }
 
         private byte[] impactVfxScratch = new byte[CompatProjectileImpactVfxWire.PacketSize];
@@ -809,12 +924,13 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private ProjectileImpactVFXPool ResolveCompatImpactVfxPool(ushort wireGunId)
+        private ProjectileImpactVFXPool ResolveCompatImpactVfxPool(ushort wireGunId, out Projectile prefab)
         {
+            prefab = null;
             if (wireGunId == NoRemoteGun) return null;
             Gun gun = ResolveWireGun(wireGunId);
             if (gun == null) return null;
-            Projectile prefab = gun.DefaultModule != null ? gun.DefaultModule.GetCurrentProjectile() : null;
+            prefab = gun.DefaultModule != null ? gun.DefaultModule.GetCurrentProjectile() : null;
             if (prefab == null && gun.Volley != null && gun.Volley.projectiles != null
                 && gun.Volley.projectiles.Count > 0 && gun.Volley.projectiles[0] != null)
             {
@@ -829,7 +945,8 @@ namespace EtgMultiplayer
         {
             if (!compatProjectileImpactReceiverLimiter.Allow(ImpactVfxNowSeconds(), ev.WireGunId, ev.Kind, ev.PosX, ev.PosY))
                 return;
-            ProjectileImpactVFXPool pool = ResolveCompatImpactVfxPool(ev.WireGunId);
+            Projectile prefab;
+            ProjectileImpactVFXPool pool = ResolveCompatImpactVfxPool(ev.WireGunId, out prefab);
             if (pool == null) return;
 
             Vector3 impact = new Vector3(ev.PosX, ev.PosY, ev.PosY - 1f);
@@ -861,10 +978,18 @@ namespace EtgMultiplayer
                         break;
 
                     case CompatProjectileImpactVfxKind.Enemy:
+                        // A taped module can report its held gun's ordinary projectile prefab.
+                        if (ev.EnemyPool != 0 && TryReplayCompatAnimalImpact(prefab, ref ev, normal, velocity))
+                            break;
                         if (pool.alwaysUseMidair)
-                            ReplayCompatMidairPoolVfx(pool, impact, ref ev, false);
+                        {
+                            // Animal pool/side bits overlap the midair rotation/flip bits.
+                            CompatProjectileImpactVfxEvent midair = ev;
+                            midair.Flags &= CompatProjectileImpactVfxRules.FlagPlayProjectileDeathVfx;
+                            ReplayCompatMidairPoolVfx(pool, impact, ref midair, false);
+                        }
                         else
-                            pool.HandleEnemyImpact(impact, 0f, null, normal, velocity, playDeath);
+                            ReplayCompatEnemyImpact(pool, impact, normal, velocity, playDeath);
                         break;
 
                     case CompatProjectileImpactVfxKind.Object:
@@ -896,6 +1021,111 @@ namespace EtgMultiplayer
                 if (compatProjectileImpactReplayDepth > 0) compatProjectileImpactReplayDepth--;
                 pool.suppressHitEffectsIfOffscreen = prevSuppressOffscreen;
             }
+        }
+
+        // Choose once: VFXPool.SpawnAtPosition would call GetEffect again, advancing
+        // SequentialGroups or re-rolling RandomGroups after we validated a different group.
+        private static VFXComplex SelectCompatImpactEffect(VFXPool pool)
+        {
+            if (pool == null || pool.type == VFXPoolType.None) return null;
+            return FilterCompatImpactEffect(pool.GetEffect());
+        }
+
+        private static VFXComplex FilterCompatImpactEffect(VFXComplex group)
+        {
+            if (group == null || group.effects == null) return null;
+
+            bool playable = false;
+            bool hasNullEntry = false;
+            foreach (VFXObject entry in group.effects)
+            {
+                if (entry == null) hasNullEntry = true;
+                else if (entry.effect != null) playable = true;
+            }
+            if (!playable) return null;
+            if (!hasNullEntry) return group;
+
+            // Native VFXComplex skips missing prefabs but dereferences every entry.
+            // Filter malformed groups only, without changing the shared template.
+            return new VFXComplex { effects = Array.FindAll(group.effects, entry => entry != null) };
+        }
+
+        private static void ReplayCompatEnemyImpact(ProjectileImpactVFXPool pool, Vector3 impact,
+            Vector2 normal, Vector2 velocity, bool playDeath)
+        {
+            if (pool.enemy == null) return;
+            // Match HandleEnemyImpact's non-object depth and death callback. A missing
+            // or unusable death group must not suppress a valid ordinary impact.
+            float? height = Projectile.CurrentProjectileDepth == 0.8f ? (float?)null : Projectile.CurrentProjectileDepth;
+            VFXComplex hit = SelectCompatImpactEffect(pool.enemy);
+            if (hit != null) hit.SpawnAtPosition(impact, 0f, null, normal, velocity, height);
+            if (!playDeath || !pool.HasProjectileDeathVFX) return;
+            VFXComplex death = SelectCompatImpactEffect(pool.deathEnemy);
+            if (death != null) death.SpawnAtPosition(impact, 0f, null, normal, velocity, height, false, pool.SpawnVFXEnemy);
+        }
+
+        // A false result means no specialized VFX was dispatched; generic replay may take over.
+        private static bool TryReplayCompatAnimalImpact(Projectile prefab, ref CompatProjectileImpactVfxEvent ev,
+            Vector2 normal, Vector2 velocity)
+        {
+            SharkProjectile shark = prefab as SharkProjectile;
+            bool tiger = ev.EnemyPool == CompatProjectileImpactVfxRules.Tiger;
+            if (tiger ? !(prefab is TigerProjectile) : shark == null) return false;
+            Vector3 position = new Vector3(ev.PosX, ev.PosY, 0f);
+            if (ev.EnemyPool == CompatProjectileImpactVfxRules.SharkSurvived)
+            {
+                VFXComplex survived = SelectCompatImpactEffect(shark.enemyNotKilledPool);
+                if (survived == null) return false;
+                survived.SpawnAtPosition(position, 0f, null, normal, velocity);
+                return true;
+            }
+
+            VFXPool pool = tiger ? prefab.hitEffects.deathEnemy : prefab.hitEffects.enemy;
+            bool right = (ev.Flags & CompatProjectileImpactVfxRules.ContactRight) != 0;
+            int side = right ? 0 : 1;
+            if (pool == null || pool.effects == null || pool.effects.Length <= side
+                || pool.effects[side] == null || pool.effects[0] == null) return false;
+            VFXComplex group = pool.effects[side];
+            VFXObject[] selected = group.effects;
+            if (selected == null || selected.Length == 0 || selected[0] == null || selected[0].effect == null) return false;
+            VFXObject[] anchor = pool.effects[0].effects;
+            if (anchor == null || anchor.Length == 0 || anchor[0] == null || anchor[0].effect == null) return false;
+            tk2dSprite sprite = anchor[0].effect.GetComponent<tk2dSprite>();
+            if (sprite == null) return false;
+            group = FilterCompatImpactEffect(group);
+            if (group == null) return false;
+            Vector3 scale = new Vector3(CompatProjectileImpactVfxWire.ScaleValue(ev.PackedScale),
+                CompatProjectileImpactVfxWire.ScaleValue(ev.PackedScale >> 10),
+                CompatProjectileImpactVfxWire.ScaleValue(ev.PackedScale >> 20));
+            position -= (Vector3)sprite.GetRelativePositionFromAnchor(tk2dBaseSprite.Anchor.MiddleCenter);
+            position += tiger ? new Vector3(right ? 1f : -1f, 2f, 0f) : new Vector3(1.125f, 0.5f, 0f);
+            position -= Vector3.Scale(tiger ? new Vector3(2f, 4f, 0f) : new Vector3(2.25f, 1f, 0f),
+                scale - Vector3.one);
+
+            group.SpawnAtPosition(position, 0f, null, normal, velocity, -3f, false,
+                delegate(GameObject effect, Vector3 pos, Quaternion rotation, bool ignoresPools)
+                {
+                    GameObject visual = SpawnManager.SpawnVFX(effect, pos, rotation, ignoresPools);
+                    tk2dBaseSprite instance = visual != null ? visual.GetComponent<tk2dBaseSprite>() : null;
+                    if (instance != null)
+                    {
+                        instance.scale = scale;
+                        if (!tiger)
+                        {
+                            instance.depthUsesTrimmedBounds = true;
+                            instance.HeightOffGround = -3f;
+                        }
+                        instance.UpdateZDepth();
+                    }
+                    return visual;
+                });
+            if (!tiger && shark.ParticlesPrefab != null)
+            {
+                GameObject particles = SpawnManager.SpawnParticleSystem(shark.ParticlesPrefab.gameObject,
+                    new Vector3(ev.PosX, ev.PosY, ev.PosY), Quaternion.identity);
+                if (particles != null) particles.GetComponent<ParticleSystem>().Play();
+            }
+            return true;
         }
 
         private static void ReplayCompatMidairPoolVfx(ProjectileImpactVFXPool pool, Vector3 position,

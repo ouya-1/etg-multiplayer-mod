@@ -1,0 +1,61 @@
+#requires -Version 7.0
+$ErrorActionPreference = 'Stop'
+$project = Split-Path -Parent $PSScriptRoot
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$sources = @(
+    (Join-Path $project 'src\EtgMultiplayerDifficultyRules.cs')
+    (Join-Path $project 'src\EtgMultiplayerScoreboard.cs')
+    (Join-Path $PSScriptRoot 'DifficultySettlementTests.cs')
+)
+$out = Join-Path $project ('build\DifficultySettlement-' + [guid]::NewGuid())
+$null = New-Item -ItemType Directory -Path $out
+$exe = Join-Path $out 'DifficultySettlementTests.exe'
+try {
+    & $csc /nologo /codepage:65001 /langversion:5 /define:ETGM_DIFFICULTY_OFFLINE_TEST /target:exe "/out:$exe" @sources
+    if ($LASTEXITCODE) { throw 'Difficulty settlement compilation failed.' }
+    & $exe
+    if ($LASTEXITCODE) { throw 'Difficulty settlement tests failed.' }
+}
+finally {
+    if (Test-Path -LiteralPath $exe) { Remove-Item -LiteralPath $exe }
+    [IO.Directory]::Delete($out)
+}
+
+# Inspect the Unity branch as syntax only. Match code in the relevant method, not comments.
+Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
+function Read-Plugin($name) {
+    $source = Get-Content -LiteralPath "$project/src/EtgMultiplayer$name.cs" -Raw
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source)
+    $tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+}
+function Assert-Code($plugin, $method, [string[]]$expected) {
+    $node = if ($method) {
+        $plugin.Members | Where-Object { $_.Identifier.ValueText -ceq $method }
+    } else { $plugin }
+    if (!$node) { throw "Missing plugin or method: $method" }
+    $code = $node.DescendantTokens().Text -join ''
+    foreach ($part in $expected) {
+        if (!$code.Contains($part)) { throw "Missing settlement wiring in $method : $part" }
+    }
+}
+
+$score = Read-Plugin Scoreboard
+Assert-Code $score '' @('MsgSettlement=0x54;', 'SettlementHeaderSize=92;',
+    'SettlementDifficultyPresetOffset=88;', 'SettlementDifficultyModesOffset=89;')
+Assert-Code $score FreezeSettlement @('GetLockedRunDifficultyRules()', 'FrozenDifficultyPresetId=rules.PresetId;',
+    'FrozenDifficultyModesMask=DifficultySettlementFormat.PackModesMask(rules);')
+Assert-Code $score BuildSettlementPacket @('newbyte[SettlementHeaderSize+4*SettlementRecordSize]',
+    'packet[SettlementDifficultyPresetOffset]=FrozenDifficultyPresetId;',
+    'packet[SettlementDifficultyModesOffset]=FrozenDifficultyModesMask;',
+    'SettlementHeaderSize+slot*SettlementRecordSize')
+Assert-Code $score HandleSettlement @('preset=packet[SettlementDifficultyPresetOffset];',
+    'modes=packet[SettlementDifficultyModesOffset];', 'packet[90]!=0', 'packet[91]!=0',
+    'SettlementHeaderSize+i*SettlementRecordSize', 'FrozenDifficultyPresetId=preset;', 'FrozenDifficultyModesMask=modes;')
+Assert-Code $score ResetSettlement @('FrozenDifficultyPresetId=0;', 'FrozenDifficultyModesMask=0;')
+$badge = 'DifficultySettlementFormat.FormatSettlementBadge(FrozenDifficultyPresetId,FrozenDifficultyModesMask,UiLanguageIsChinese())'
+Assert-Code (Read-Plugin TeamSettlement) DrawTeamSettlement $badge
+Assert-Code (Read-Plugin DeathSummary) DrawDeathSummaryDifficulty $badge
+Assert-Code (Read-Plugin Hud) DrawTeamVitals @('GetActiveFloorDifficultyRules().PresetId', 'GetActiveFloorPlayerCount()',
+    'DifficultySettlementFormat.FormatPresetLabel(presetId,chinese)',
+    'totalHeight=badgeHeight+visibleRows*42f*scale;', 'y+=badgeHeight;', 'teamVitalsBottom=occupiesLeftTopColumn?Mathf.Max(0f,y-viewport.y)')
+'DIFFICULTY_SETTLEMENT: 0x54, reset and UI static wiring passed (Unity not run)'

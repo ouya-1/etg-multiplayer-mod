@@ -54,6 +54,450 @@ namespace EtgMultiplayer
         // 单设备预览：cfgDebugFakeJoin 打开后 F7/F8 增减假人格子（只改显示，不进会话）。
         private int steamBoardFakeCount;
 
+        private LobbyFrame ruleCard, ruleDialogFrame;
+        private dfLabel ruleTitle, rulePlayers, rulePreset, ruleSummary, ruleChallenge, rulePreview, ruleDraftPreview;
+        private dfButton rulePrevious, ruleNext, ruleCustom, ruleCancel, ruleApply, ruleReset;
+        private readonly dfButton[] ruleChecks = new dfButton[3], ruleTabs = new dfButton[4],
+            ruleLoads = new dfButton[3], ruleMinus = new dfButton[6], rulePlus = new dfButton[6];
+        private readonly dfLabel[] ruleNames = new dfLabel[6], ruleValues = new dfLabel[6];
+        private readonly byte[] ruleBits = { RunDifficultyRules.FlagScaleByPlayers,
+            RunDifficultyRules.FlagEnhancedBoss, RunDifficultyRules.FlagElites };
+        private dfPanel ruleDialog;
+        private readonly LobbyNavigation ruleNavigation = new LobbyNavigation();
+        private RunDifficultyRules ruleDraft;
+        private DifficultyPresetId ruleTemplate;
+        private int rulePage;
+
+        private static RunDifficultyRules RuleTemplate(DifficultyPresetId id, RunDifficultyRules source)
+        {
+            RunDifficultyRules result = RunDifficultyRules.CreatePreset(id);
+            result.ChallengeMode = source.ChallengeMode;
+            result.Flags |= (byte)(source.Flags & (RunDifficultyRules.FlagRainbow |
+                RunDifficultyRules.FlagTurbo | RunDifficultyRules.FlagBlessedHint));
+            return result;
+        }
+
+        private void ChangeRulePreset(int direction)
+        {
+            int current = GetAuthoritativeLobbyDifficultyPresetCode();
+            int index = current == (int)DifficultyPresetId.Custom ? (direction < 0 ? 2 : 0)
+                : (current + direction + 3) % 3;
+            TryCommitHostLobbyDifficulty(RuleTemplate((DifficultyPresetId)index, GetAuthoritativeLobbyDifficultyRules()));
+        }
+
+        private void EnsureRuleCard()
+        {
+            ruleCard = LobbyMakeFrame(networkMenu, "EtgmDungeonRules", UiTheme.Border, UiTheme.Band, true);
+            ruleTitle = CreateNetworkMenuLabel("EtgmRuleTitle", 0, 32);
+            rulePlayers = CreateNetworkMenuLabel("EtgmRulePlayers", 0, 32);
+            rulePlayers.TextAlignment = TextAlignment.Right;
+            rulePrevious = CreateNetworkMenuButton("EtgmRulePrevious", 0, delegate { ChangeRulePreset(-1); });
+            ruleNext = CreateNetworkMenuButton("EtgmRuleNext", 0, delegate { ChangeRulePreset(1); });
+            rulePrevious.Text = "◀";
+            ruleNext.Text = "▶";
+            rulePreset = CreateNetworkMenuLabel("EtgmRulePreset", 0, 44);
+            rulePreset.TextAlignment = TextAlignment.Center;
+            rulePreset.VerticalAlignment = dfVerticalAlignment.Middle;
+            ruleCustom = CreateNetworkMenuButton("EtgmRuleCustom", 0, delegate
+            {
+                ruleDraft = GetAuthoritativeLobbyDifficultyRules();
+                ruleTemplate = ruleDraft.ClassifyPreset();
+                if (ruleTemplate == DifficultyPresetId.Custom) ruleTemplate = DifficultyPresetId.Normal;
+                rulePage = 0;
+                ruleDialog.IsVisible = true;
+                ruleDialog.BringToFront();
+                dfGUIManager.PushModal(ruleDialog);
+                LayoutSteamBoard();
+                ruleTabs[0].Focus();
+            });
+            ruleSummary = CreateNetworkMenuLabel("EtgmRuleSummary", 0, 60);
+            for (int i = 0; i < ruleChecks.Length; ++i)
+            {
+                byte bit = ruleBits[i];
+                ruleChecks[i] = CreateNetworkMenuButton("EtgmRuleCheck" + i, 0, delegate
+                {
+                    RunDifficultyRules rules = GetAuthoritativeLobbyDifficultyRules();
+                    rules.SetFlag(bit, !rules.HasFlag(bit));
+                    TryCommitHostLobbyDifficulty(rules.NormalizedForLobby());
+                });
+            }
+            networkLobbyNavigation.BoardAnchor = networkSteamStartButton;
+            networkLobbyNavigation.BoardActions = new List<dfControl> { rulePrevious, ruleNext, ruleCustom,
+                ruleChecks[0], ruleChecks[1], ruleChecks[2] };
+            ruleChallenge = CreateNetworkMenuLabel("EtgmRuleChallenge", 0, 44);
+            ruleChallenge.VerticalAlignment = dfVerticalAlignment.Middle;
+            rulePreview = CreateNetworkMenuLabel("EtgmRulePreview", 0, 52);
+            ShowRuleCard(false);
+            EnsureRuleDialog();
+        }
+
+        private void ShowRuleCard(bool show)
+        {
+            LobbyShowFrame(ruleCard, show);
+            ruleTitle.IsVisible = rulePlayers.IsVisible = rulePreset.IsVisible = ruleSummary.IsVisible =
+                ruleChallenge.IsVisible = rulePreview.IsVisible = show;
+            foreach (dfControl action in networkLobbyNavigation.BoardActions) action.IsVisible = show;
+        }
+
+        private static string RuleHpPreview(RunDifficultyRules rules, int n)
+        {
+            string hp = MenuText("Mob HP ×", "普通小怪生命 ×") + rules.ComputeEffectiveMobHpMultiplier(n).ToString("0.00##")
+                + MenuText(" · Unjammed boss HP ×", " · 未黑化 Boss 生命 ×")
+                + rules.ComputeEffectiveBossHpMultiplier(n).ToString("0.00##");
+            return EtgMultiplayerMod.DifficultyScalingPolicy.ShouldForceJamBoss(true, rules)
+                ? hp + MenuText(" · All main bosses jammed", " · 全部正式 Boss 强制黑化") : hp;
+        }
+
+        private static string RuleBlankPreview(DifficultyPresetId preset)
+        {
+            return preset == DifficultyPresetId.Hard || preset == DifficultyPresetId.Hell
+                ? MenuText("Blank cap (boss fights only): 2 each (2P), 1 each (3-4P)",
+                    "每场 Boss 战每人空响：2 人 2 次，3-4 人 1 次；非 Boss 战不限")
+                : MenuText("No cap on blank use", "空响不限次");
+        }
+
+        private void TickRuleCard()
+        {
+            ShowRuleCard(true);
+            bool ready = HasReceivedAuthoritativeLobbyDifficulty();
+            bool edit = CanLocalHostEditLobbyDifficulty();
+            int n = GetLobbyPreviewPlayerCount();
+            RunDifficultyRules r = GetAuthoritativeLobbyDifficultyRules();
+            string sync = MenuText("Syncing...", "同步中...");
+            ruleTitle.Text = MenuText("Dungeon Rules", "地牢规则");
+            rulePlayers.Text = n + MenuText(n == 1 ? " Player" : " Players", " 人队伍");
+            rulePrevious.IsEnabled = ruleNext.IsEnabled = edit;
+            ruleCustom.Text = MenuText("Custom", "自定义难度设置");
+            rulePreset.Text = ready ? FormatDifficultyPresetLabel(r.PresetId) : sync;
+            for (int i = 0; i < ruleChecks.Length; ++i)
+            {
+                ruleChecks[i].IsEnabled = edit;
+                ruleChecks[i].Text = (!ready ? "[?] " : r.HasFlag(ruleBits[i]) ? "[✓] " : "[ ] ")
+                    + (i == 0 ? MenuText("Player scaling", "人数平衡")
+                    : i == 1 ? MenuText("Enhanced bosses", "强化 Boss") : MenuText("Elites", "精英敌人"));
+            }
+            byte tier = ready ? r.EvaluateRewardTier() : (byte)0;
+            ruleSummary.Text = !ready ? sync : MenuText("Rescue ", "救援 ")
+                + ((n > 2 ? r.TeamRescueMs : r.DuoRescueMs) / 1000f).ToString("0.#")
+                + MenuText("s · Hearts ", " 秒 · 拉起 ") + (r.RescueHalfHearts / 2f).ToString("0.#")
+                + MenuText(" / Armor ", " 心 / ") + r.RescueArmor
+                + MenuText(" · Shells ", " 甲 · 弹壳 ") + r.ShellBudgetBps / 100 + "%"
+                + MenuText(" · Boss credits ", " · Boss 霸权币 ")
+                + (tier == 2 ? "×2" : tier == 1 ? "+1" : MenuText("normal", "原样"))
+                + MenuText("\nRegular keys shared · Buy separately · 3P markup after 1F, 4P always",
+                    "\n普通钥匙共享 · 商店各买各的 · 3 人首层后加价，4 人全程加价");
+            ruleChallenge.Text = MenuText("Challenge: ", "挑战模式：") + (!ready ? sync :
+                r.ChallengeMode == 2 ? MenuText("Double", "双倍") : r.ChallengeMode == 1
+                ? MenuText("Standard", "标准") : MenuText("Off", "关闭"));
+            rulePreview.Text = ready ? RuleHpPreview(r, n) + "\n" + RuleBlankPreview((DifficultyPresetId)r.PresetId) : "";
+            if (!ruleDialog.IsVisible) return;
+            if (!dfGUIManager.ModalStackContainsControl(ruleDialog)) { CloseRuleDialog(false); return; }
+            // TickNativeNetworkMenu 稍后复用本帧的消费标记，避免一次取消连退两层。
+            if (dfGUIManager.GetModalControl() == ruleDialog && (Input.GetKeyDown(KeyCode.Escape)
+                || (BraveInput.PlayerlessInstance != null && BraveInput.PlayerlessInstance.ActiveActions != null
+                    && BraveInput.PlayerlessInstance.ActiveActions.CancelAction.WasPressed)))
+            {
+                panelEscapeConsumedFrame = Time.frameCount;
+                CloseRuleDialog(true);
+            }
+        }
+
+        private void LayoutRuleCard(float w, float h, float s)
+        {
+            LobbyPlaceFrame(ruleCard, 36, 176, w - 422, 344, s);
+            float width = w - 462;
+            LobbyPlace(ruleTitle, 56, 188, width / 2, 32, s);
+            LobbyHeading(ruleTitle, 23);
+            LobbyPlace(rulePlayers, 56 + width / 2, 188, width / 2, 32, s);
+            LobbyLabelStyle(rulePlayers, 18);
+            LobbyPlace(rulePrevious, 56, 228, 64, 44, s);
+            LobbyPlace(rulePreset, 120, 228, width / 2 - 128, 44, s);
+            LobbyHeading(rulePreset, 21);
+            LobbyPlace(ruleNext, 56 + width / 2 - 64, 228, 64, 44, s);
+            LobbyPlace(ruleCustom, 76 + width / 2, 228, width / 2 - 20, 44, s);
+            LobbyPlace(ruleSummary, 56, 284, width, 60, s);
+            LobbyLabelStyle(ruleSummary, 17);
+            for (int i = 0; i < 3; i++)
+                LobbyPlace(ruleChecks[i], 56 + i * (width + 12) / 3, 352, (width - 24) / 3, 44, s);
+            LobbyPlace(ruleChallenge, 76 + width / 2, 408, width / 2 - 20, 44, s);
+            LobbyLabelStyle(ruleChallenge, 18);
+            LobbyPlace(rulePreview, 56, 464, width, 52, s);
+            LobbyLabelStyle(rulePreview, 16);
+            rulePreview.Color = LobbySky;
+            if (ruleDialog.IsVisible) LayoutRuleDialog(w, h, s);
+        }
+
+        private enum RuleUnit { Switch, Percent, Time, Number, Revive }
+
+        private sealed class RuleStep
+        {
+            public readonly string English, Chinese;
+            public readonly int Min, Max, Step;
+            public readonly RuleUnit Unit;
+            public readonly Func<int> Read;
+            public readonly Action<int> Write;
+
+            public RuleStep(string en, string zh, int min, int max, int step, RuleUnit unit,
+                Func<int> read, Action<int> write)
+            {
+                English = en; Chinese = zh;
+                Min = min; Max = max; Step = step; Unit = unit;
+                Read = read; Write = write;
+            }
+
+            public int Value()
+            {
+                int v = Read();
+                return Unit == RuleUnit.Revive && v == RunDifficultyRules.BossReviveVanillaSentinel ? 0 : v;
+            }
+
+            public string Format(int v)
+            {
+                if (Unit == RuleUnit.Switch) return v == 0 ? MenuText("Off", "关") : MenuText("On", "开");
+                if (Unit == RuleUnit.Percent) return v / 100 + "%";
+                if (Unit == RuleUnit.Time) return (v / 1000f).ToString("0.#") + MenuText(" s", " 秒");
+                if (Unit == RuleUnit.Revive && v == 0) return MenuText("Vanilla", "原样");
+                return v.ToString();
+            }
+        }
+
+        private RuleStep[][] rulePages;
+
+        // 原样只允许 255/255；任一项离开原样时另一项从 1 起步。
+        private void SetBossReviveValue(bool armor, int value)
+        {
+            if (value == 0)
+                ruleDraft.BossReviveHalfHearts = ruleDraft.BossReviveArmor = RunDifficultyRules.BossReviveVanillaSentinel;
+            else
+            {
+                if (ruleDraft.BossReviveArmor == RunDifficultyRules.BossReviveVanillaSentinel)
+                    ruleDraft.BossReviveHalfHearts = ruleDraft.BossReviveArmor = 1;
+                if (armor) ruleDraft.BossReviveArmor = (byte)value;
+                else ruleDraft.BossReviveHalfHearts = (byte)value;
+            }
+        }
+
+        private void StepRule(int row, int direction)
+        {
+            RuleStep item = rulePages[rulePage][row];
+            item.Write(Mathf.Clamp(item.Value() + direction * item.Step, item.Min, item.Max));
+        }
+
+        private dfButton RuleDialogButton(string name, MouseEventHandler click)
+        {
+            dfButton button = ruleDialog.AddControl<LobbyMenuButton>();
+            button.name = "EtgmRule" + name;
+            button.Font = networkMainMenu.NewGameButton.Font;
+            button.Pivot = dfPivotPoint.TopLeft;
+            button.AutoSize = false;
+            button.IsInteractive = button.CanFocus = true;
+            button.Click += click;
+            LobbyButtonStyle(button, networkAddressInput.Atlas, "input-fill", LobbyButtonKind.Secondary);
+            return button;
+        }
+
+        private dfLabel RuleDialogLabel(string name)
+        {
+            dfLabel label = ruleDialog.AddControl<dfLabel>();
+            label.name = "EtgmRule" + name;
+            LabelFont.Apply(label, networkMainMenu.NewGameButton.Font);
+            label.Pivot = dfPivotPoint.TopLeft;
+            label.VerticalAlignment = dfVerticalAlignment.Middle;
+            LobbyLabelStyle(label, 18);
+            return label;
+        }
+
+        private void EnsureRuleDialog()
+        {
+            rulePages = new RuleStep[][]
+            {
+                new RuleStep[]
+                {
+                    new RuleStep("Player scaling", "人数动态平衡", 0, 1, 1, RuleUnit.Switch,
+                        () => ruleDraft.HasFlag(RunDifficultyRules.FlagScaleByPlayers) ? 1 : 0,
+                        v => ruleDraft.SetFlag(RunDifficultyRules.FlagScaleByPlayers, v != 0)),
+                    new RuleStep("Mob HP", "小怪生命", 5000, 30000, 500, RuleUnit.Percent,
+                        () => ruleDraft.MobHpBps,
+                        v => ruleDraft.MobHpBps = (ushort)v),
+                    new RuleStep("Boss HP", "Boss 生命", 5000, 30000, 500, RuleUnit.Percent,
+                        () => ruleDraft.BossHpBps,
+                        v => ruleDraft.BossHpBps = (ushort)v)
+                },
+                new RuleStep[]
+                {
+                    new RuleStep("Mob movement speed", "小怪移速", 7500, 15000, 500, RuleUnit.Percent,
+                        () => ruleDraft.MobMoveBps,
+                        v => ruleDraft.MobMoveBps = (ushort)v),
+                    new RuleStep("Mob attack rate", "小怪攻击频率", 7500, 15000, 500, RuleUnit.Percent,
+                        () => ruleDraft.MobAttackRateBps,
+                        v => ruleDraft.MobAttackRateBps = (ushort)v),
+                    new RuleStep("Mob shot speed", "小怪弹速", 8000, 12000, 500, RuleUnit.Percent,
+                        () => ruleDraft.MobShotSpeedBps,
+                        v => ruleDraft.MobShotSpeedBps = (ushort)v),
+                    new RuleStep("Boss attack interval", "Boss 攻击间隔", 8000, 12000, 500, RuleUnit.Percent,
+                        () => ruleDraft.BossIntervalBps,
+                        v => ruleDraft.BossIntervalBps = (ushort)v),
+                    new RuleStep("Enhanced bosses", "强化 Boss", 0, 1, 1, RuleUnit.Switch,
+                        () => ruleDraft.HasFlag(RunDifficultyRules.FlagEnhancedBoss) ? 1 : 0,
+                        v => ruleDraft.SetFlag(RunDifficultyRules.FlagEnhancedBoss, v != 0))
+                },
+                new RuleStep[]
+                {
+                    new RuleStep("Extra mob jam chance (pp)", "小怪额外黑化（百分点）", 0, 100, 1, RuleUnit.Number,
+                        () => ruleDraft.MobJamPp,
+                        v => ruleDraft.MobJamPp = (byte)v),
+                    new RuleStep("Extra boss jam chance (pp)", "Boss 额外黑化（百分点）", 0, 100, 1, RuleUnit.Number,
+                        () => ruleDraft.BossJamPp,
+                        v => ruleDraft.BossJamPp = (byte)v),
+                    new RuleStep("Force jam eligible bosses", "适配 Boss 强制黑化", 0, 1, 1, RuleUnit.Switch,
+                        () => ruleDraft.HasFlag(RunDifficultyRules.FlagForceJamEligibleBoss) ? 1 : 0,
+                        v => ruleDraft.SetFlag(RunDifficultyRules.FlagForceJamEligibleBoss, v != 0)),
+                    new RuleStep("Elite enemies", "精英敌人", 0, 1, 1, RuleUnit.Switch,
+                        () => ruleDraft.HasFlag(RunDifficultyRules.FlagElites) ? 1 : 0,
+                        v => ruleDraft.SetFlag(RunDifficultyRules.FlagElites, v != 0))
+                },
+                new RuleStep[]
+                {
+                    new RuleStep("Rescue (2 players)", "双人救援时间", 2000, 6000, 500, RuleUnit.Time,
+                        () => ruleDraft.DuoRescueMs,
+                        v => ruleDraft.DuoRescueMs = (ushort)v),
+                    new RuleStep("Rescue (3–4 players)", "三至四人救援时间", 2000, 6000, 500, RuleUnit.Time,
+                        () => ruleDraft.TeamRescueMs,
+                        v => ruleDraft.TeamRescueMs = (ushort)v),
+                    new RuleStep("Rescue: half-hearts", "现场复活（半心数）", 1, 4, 1, RuleUnit.Number,
+                        () => ruleDraft.RescueHalfHearts,
+                        v => ruleDraft.RescueHalfHearts = (byte)v),
+                    new RuleStep("Rescue: armor", "现场复活（护甲）", 1, 4, 1, RuleUnit.Number,
+                        () => ruleDraft.RescueArmor,
+                        v => ruleDraft.RescueArmor = (byte)v),
+                    new RuleStep("Post-boss: half-hearts", "战后复活（半心数）", 0, 4, 1, RuleUnit.Revive,
+                        () => ruleDraft.BossReviveHalfHearts,
+                        v => SetBossReviveValue(false, v)),
+                    new RuleStep("Post-boss: armor", "战后复活（护甲）", 0, 4, 1, RuleUnit.Revive,
+                        () => ruleDraft.BossReviveArmor,
+                        v => SetBossReviveValue(true, v))
+                }
+            };
+            ruleDialog = networkMenu.AddControl<dfPanel>();
+            ruleDialog.name = "EtgmRuleDialog";
+            ruleDialog.BackgroundSprite = "";
+            ruleDialog.Pivot = dfPivotPoint.TopLeft;
+            ruleDialogFrame = LobbyMakeFrame(ruleDialog, "EtgmRuleDialogFrame", UiTheme.Brass, UiTheme.Band, true);
+            List<dfControl> order = new List<dfControl>();
+            for (int i = 0; i < ruleTabs.Length; i++)
+            {
+                int tab = i;
+                ruleTabs[i] = RuleDialogButton("Tab" + i, delegate { rulePage = tab; });
+                order.Add(ruleTabs[i]);
+            }
+            for (int i = 0; i < ruleNames.Length; i++)
+            {
+                int row = i;
+                ruleNames[i] = RuleDialogLabel("Name" + i);
+                ruleValues[i] = RuleDialogLabel("Value" + i);
+                ruleValues[i].TextAlignment = TextAlignment.Center;
+                ruleMinus[i] = RuleDialogButton("Minus" + i, delegate { StepRule(row, -1); });
+                rulePlus[i] = RuleDialogButton("Plus" + i, delegate { StepRule(row, 1); });
+                ruleMinus[i].Text = "-";
+                rulePlus[i].Text = "+";
+                order.Add(ruleMinus[i]);
+                order.Add(rulePlus[i]);
+            }
+            ruleDraftPreview = RuleDialogLabel("DraftPreview");
+            ruleDraftPreview.Color = LobbySky;
+            for (int i = 0; i < ruleLoads.Length; i++)
+            {
+                DifficultyPresetId preset = (DifficultyPresetId)i;
+                ruleLoads[i] = RuleDialogButton("Load" + i, delegate
+                {
+                    ruleTemplate = preset;
+                    ruleDraft = RuleTemplate(preset, ruleDraft);
+                });
+                order.Add(ruleLoads[i]);
+            }
+            ruleReset = RuleDialogButton("Reset", delegate { ruleDraft = RuleTemplate(ruleTemplate, ruleDraft); });
+            ruleCancel = RuleDialogButton("Cancel", delegate { CloseRuleDialog(true); });
+            ruleApply = RuleDialogButton("Apply", delegate
+            {
+                if (TryCommitHostLobbyDifficulty(ruleDraft.NormalizedForLobby(), true)) CloseRuleDialog(true);
+            });
+            LobbyButtonStyle(ruleApply, networkAddressInput.Atlas, "input-fill", LobbyButtonKind.Primary);
+            order.Add(ruleReset);
+            order.Add(ruleCancel);
+            order.Add(ruleApply);
+            ruleNavigation.Reset(order);
+            ruleDialog.IsVisible = false;
+        }
+
+        private void CloseRuleDialog(bool returnFocus)
+        {
+            if (dfGUIManager.GetModalControl() == ruleDialog) dfGUIManager.PopModal();
+            ruleDialog.IsVisible = false;
+            ruleDraft = default(RunDifficultyRules);
+            if (returnFocus) ruleCustom.Focus();
+        }
+
+        private void LayoutRuleDialog(float w, float h, float s)
+        {
+            bool edit = CanLocalHostEditLobbyDifficulty();
+            bool ready = HasReceivedAuthoritativeLobbyDifficulty();
+            if (!edit) ruleDraft = GetAuthoritativeLobbyDifficultyRules();
+            LobbyPlace(ruleDialog, (w - 960) / 2, (h - 540) / 2, 960, 540, s);
+            LobbyPlaceFrame(ruleDialogFrame, 0, 0, 960, 540, s);
+            ruleTabs[0].Text = MenuText("Players & HP", "人数与生命");
+            ruleTabs[1].Text = MenuText("Move & Attack", "移动与攻击");
+            ruleTabs[2].Text = MenuText("Jam & Elites", "黑化与精英");
+            ruleTabs[3].Text = MenuText("Down & Rescue", "倒地与救援");
+            for (int i = 0; i < ruleTabs.Length; i++)
+            {
+                LobbyPlace(ruleTabs[i], 24 + 230 * i, 20, 222, 46, s);
+                LobbyButtonStyle(ruleTabs[i], networkAddressInput.Atlas, "input-fill",
+                    i == rulePage ? LobbyButtonKind.Selected : LobbyButtonKind.Secondary);
+            }
+            RuleStep[] page = rulePages[rulePage];
+            for (int i = 0; i < ruleNames.Length; i++)
+            {
+                bool visible = i < page.Length;
+                ruleNames[i].IsVisible = ruleValues[i].IsVisible = ruleMinus[i].IsVisible = rulePlus[i].IsVisible = visible;
+                if (!visible) continue;
+                RuleStep item = page[i];
+                int v = item.Value();
+                float y = 80 + 50 * i;
+                LobbyPlace(ruleNames[i], 36, y, 528, 42, s);
+                LobbyPlace(ruleMinus[i], 580, y, 68, 42, s);
+                LobbyPlace(ruleValues[i], 648, y, 208, 42, s);
+                LobbyPlace(rulePlus[i], 856, y, 68, 42, s);
+                ruleNames[i].Text = MenuText(item.English, item.Chinese);
+                ruleValues[i].Text = ready ? item.Format(v) : "...";
+                bool focusPlus = edit && v == item.Min && ruleMinus[i].HasFocus;
+                bool focusMinus = edit && v == item.Max && rulePlus[i].HasFocus;
+                ruleMinus[i].IsEnabled = edit && v > item.Min;
+                rulePlus[i].IsEnabled = edit && v < item.Max;
+                if (focusPlus) rulePlus[i].Focus();
+                if (focusMinus) ruleMinus[i].Focus();
+            }
+            int n = GetLobbyPreviewPlayerCount();
+            LobbyPlace(ruleDraftPreview, 36, 382, 888, 66, s);
+            DifficultyPresetId draftPreset = ruleDraft.ClassifyPreset();
+            ruleDraftPreview.Text = !ready ? MenuText("Syncing...", "同步中...") :
+                FormatDifficultyPresetLabel((byte)draftPreset) + " · " + n + MenuText("P · ", " 人 · ")
+                + RuleBlankPreview(draftPreset) + "\n" + RuleHpPreview(ruleDraft, n);
+            for (int i = 0; i < ruleLoads.Length; ++i)
+            {
+                ruleLoads[i].IsVisible = ruleLoads[i].IsEnabled = edit;
+                ruleLoads[i].Text = MenuText("Load ", "载入") + FormatDifficultyPresetLabel((byte)i);
+                LobbyPlace(ruleLoads[i], 24 + 154 * i, 466, 146, 48, s);
+            }
+            ruleReset.Text = MenuText("Restore preset", "恢复预设");
+            ruleCancel.Text = edit ? MenuText("Cancel", "取消") : MenuText("Close", "关闭");
+            ruleApply.Text = MenuText("Apply", "应用");
+            ruleReset.IsVisible = ruleReset.IsEnabled = ruleApply.IsVisible = ruleApply.IsEnabled = edit;
+            LobbyPlace(ruleReset, 486, 466, 180, 48, s);
+            LobbyPlace(ruleCancel, edit ? 684 : 814, 466, 122, 48, s);
+            LobbyPlace(ruleApply, 814, 466, 122, 48, s);
+            ruleNavigation.Refresh(ruleDialog);
+        }
+
         private void EnsureSteamBoardControls()
         {
             if (steamBoardControlsBuilt || networkMenu == null) return;
@@ -91,6 +535,8 @@ namespace EtgMultiplayer
             });
             networkLanSwitchButton.IsVisible = false;
             EnsureMidRunJoinButton();
+            EnsureRuleCard();
+            networkFriendlyGoopButton.BringToFront();
             steamBoardSlotBg = new dfTextureSprite[SteamLobbySession.Capacity];
             steamBoardSlotIcon = new dfTextureSprite[SteamLobbySession.Capacity];
             steamBoardSlotName = new dfLabel[SteamLobbySession.Capacity];
@@ -168,6 +614,11 @@ namespace EtgMultiplayer
 
         private void HideSteamBoardControls()
         {
+            if (ruleDialog != null)
+            {
+                CloseRuleDialog(false);
+                ShowRuleCard(false);
+            }
             if (teamRoomNotice != null) teamRoomNotice.IsVisible = false;
             if (networkMidRunJoinButton != null && networkMenuView != NetworkMenuView.SteamCreate
                 && networkMenuView != NetworkMenuView.Choose)
@@ -208,6 +659,7 @@ namespace EtgMultiplayer
             if (networkMenuView != NetworkMenuView.Steam) return;
             if (!TeamRoomOpen()) return;
             EnsureSteamBoardControls();
+            TickRuleCard();
             bool dualStackHost = !IsClient && SteamHasLobby && UsesUdpTransport;
             if (networkSteamCopyButton != null)
                 networkSteamCopyButton.Text = Time.unscaledTime < steamBoardCopyFeedbackUntil
@@ -238,7 +690,7 @@ namespace EtgMultiplayer
             }
             if (networkFriendlyGoopButton != null)
             {
-                bool canEditGoop = !IsClient && (hosting || SteamIsHostSide()) && !teamEntryCommitted;
+                bool canEditGoop = CanLocalHostEditLobbyDifficulty();
                 bool friendlyGoopOn = FoyerLobbyRules.FriendlyGoopDamageAllowed(lobbyRules);
                 networkFriendlyGoopButton.IsVisible = true;
                 networkFriendlyGoopButton.IsEnabled = canEditGoop;
@@ -335,7 +787,7 @@ namespace EtgMultiplayer
             }
             if (networkFriendlyGoopButton != null && networkFriendlyGoopButton.IsVisible)
             {
-                LobbyPlace(networkFriendlyGoopButton, w - 324, h - 122, 288, 44, s);
+                LobbyPlace(networkFriendlyGoopButton, 56, 408, (w - 462) / 2, 44, s);
                 networkFriendlyGoopButton.Text = MenuText("FRIENDLY GOOP DMG", "友方火毒伤害");
                 LobbyButtonIcon(networkFriendlyGoopButton,
                     FoyerLobbyRules.FriendlyGoopDamageAllowed(lobbyRules) ? "browser_check_on" : "browser_check_off",
@@ -360,8 +812,7 @@ namespace EtgMultiplayer
                 steamRoomVisibility == SteamRoomVisibility.Public ? "browser_check_on" : "browser_check_off", true, false);
             LobbyButtonIcon(networkSteamFriendsButton,
                 steamRoomVisibility == SteamRoomVisibility.Friends ? "browser_check_on" : "browser_check_off", true, false);
-            LobbyPlace(menuGate, sceneW / 2 - 144, 200, 288, 288, s);
-            LobbyPlace(menuGateCaption, sceneW / 2 - 184, 490, 368, 38, s);
+            LayoutRuleCard(w, h, s);
             LobbyPlace(menuDivider, w - 350, 112, 1, h - 224, s);
             if (networkSteamMembers != null) networkSteamMembers.IsVisible = false;
         }

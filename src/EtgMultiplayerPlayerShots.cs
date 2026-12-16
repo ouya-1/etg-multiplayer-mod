@@ -13,6 +13,8 @@ namespace EtgMultiplayer
         private const byte MsgPlayerShotEnds = 0x78;
         private const int PlayerShotRecordSize = 52;
         private const byte PlayerShotTerminalReplay = 0x10;
+        private const byte PlayerShotDerivedVisual = 0x40; // visual projectile, not an independent gun discharge
+        private const int CloneShotSource820 = int.MinValue;
         private readonly Dictionary<Projectile, PlayerShot> localPlayerShots = new Dictionary<Projectile, PlayerShot>(PlayerShotLocalCapacity);
         private const int TeammateShotCapacity = 1024;
         private readonly Dictionary<ulong, PlayerShot> teammateShots = new Dictionary<ulong, PlayerShot>(TeammateShotCapacity);
@@ -33,7 +35,7 @@ namespace EtgMultiplayer
                 public bool undrawn;
                 public ushort template;
                 public byte module, variant, kind;
-                public bool shell;
+                public bool shell, derivedVisual;
                 public float firstSeen;
             }
             public readonly Dictionary<uint, Timeout> silent = new Dictionary<uint, Timeout>();
@@ -335,7 +337,7 @@ namespace EtgMultiplayer
             // #246：共享表现钟（源时间映射/≤120ms 有界外推/单帧回正限速）；0x77 无重定位位。
             public SourceSampleClock clock;
             public tk2dSprite visual;
-            public bool shell, neutralVisual;
+            public bool shell, neutralVisual, derivedVisual;
             public ReplaySpriteMesh mesh;
             public PlayerShotAfterImage afterImage;
             public float height;
@@ -420,6 +422,7 @@ namespace EtgMultiplayer
             shot.visual = null;
             shot.shell = false;
             shot.neutralVisual = false;
+            shot.derivedVisual = false;
             if (localOnly) shot.mesh = null;
             else if (shot.mesh == null) shot.mesh = new ReplaySpriteMesh();
             else shot.mesh.Reset();
@@ -822,6 +825,8 @@ namespace EtgMultiplayer
                 shot.ownerLease = owner;
                 shot.frame.id = ++nextPlayerShotId;
                 shot.frame.projectile = projectile;
+                int source;
+                shot.derivedVisual = firedShotSources.TryGetValue(projectile, out source) && source == CloneShotSource820;
                 if (description == null)
                 {
                     shot.shell = true;
@@ -993,6 +998,7 @@ namespace EtgMultiplayer
                     ProjectileWire.WriteSingle(packet, o + 40, frame.scale.y);
                     ProjectileWire.WriteSingle(packet, o + 44, shot.height);
                 }
+                if (shot.derivedVisual) packet[o + 9] |= PlayerShotDerivedVisual;
                 if (acceptsShell && shot.shell)
                 {
                     packet[o + 8] = CompatShotShell.Kind;
@@ -1087,7 +1093,7 @@ namespace EtgMultiplayer
                 float height = BitConverter.ToSingle(packet, o + 44);
                 ushort template = BitConverter.ToUInt16(packet, o + 4);
                 bool neutral = kind == CompatShotShell.Kind && template == NoRemoteGun;
-                int allowedFlags = 15 | PlayerShotTerminalReplay;
+                int allowedFlags = 15 | PlayerShotTerminalReplay | PlayerShotDerivedVisual;
                 if (kind == CompatShotShell.Kind && !neutral) allowedFlags |= CompatShotShell.ChargedArt;
                 if (id == 0 || duplicate || kind < 1 || kind > CompatShotShell.Kind || (flags & ~allowedFlags) != 0
                     || (neutral && (packet[o + 6] != 0 || packet[o + 7] != 0))
@@ -1117,8 +1123,9 @@ namespace EtgMultiplayer
             frame.id = BitConverter.ToUInt32(packet, o); frame.template = BitConverter.ToUInt16(packet, o + 4);
             frame.module = packet[o + 6]; frame.variant = packet[o + 7];
             shot.shell = packet[o + 8] == CompatShotShell.Kind;
+            shot.derivedVisual = (packet[o + 9] & PlayerShotDerivedVisual) != 0;
             frame.kind = CompatShotShell.ArtKind(packet[o + 8], frame.template, packet[o + 9]);
-            frame.flags = (byte)(packet[o + 9] & ~CompatShotShell.ChargedArt);
+            frame.flags = (byte)(packet[o + 9] & ~(CompatShotShell.ChargedArt | PlayerShotDerivedVisual));
             frame.spriteId = BitConverter.ToUInt16(packet, o + 10);
             frame.position = new Vector3(BitConverter.ToSingle(packet, o + 12),
                 BitConverter.ToSingle(packet, o + 16), BitConverter.ToSingle(packet, o + 20));
@@ -1139,7 +1146,7 @@ namespace EtgMultiplayer
             var frame = shot.frame;
             endedTeammateShotsBySlot[frame.owner].Remember(frame.id, new SlotEndedShots.Timeout {
                 sequence = frame.sequence, template = frame.template, module = frame.module, variant = frame.variant,
-                kind = frame.kind, shell = shot.shell, firstSeen = shot.firstSeen
+                kind = frame.kind, shell = shot.shell, derivedVisual = shot.derivedVisual, firstSeen = shot.firstSeen
             });
             // Neither silence nor a capacity eviction ends the armed shot.
             DestroyTeammateShot(key, shot, temporary: true);
@@ -1236,6 +1243,7 @@ namespace EtgMultiplayer
                 byte wireKind = packet[o + 8];
                 bool maskedShell = (unknownTemplateMask & (1u << i)) != 0u;
                 bool expectedShell = maskedShell || wireKind == CompatShotShell.Kind;
+                bool derivedVisual = (packet[o + 9] & PlayerShotDerivedVisual) != 0;
                 byte expectedArtKind = maskedShell ? CompatShotShell.Kind : CompatShotShell.ArtKind(wireKind, template, packet[o + 9]);
                 if (existing || resumed)
                 {
@@ -1247,6 +1255,7 @@ namespace EtgMultiplayer
                     }
                     if ((existing ? shot.frame.template : prior.template) != template
                         || (existing ? shot.shell : prior.shell) != expectedShell
+                        || (existing ? shot.derivedVisual : prior.derivedVisual) != derivedVisual
                         || (existing ? shot.frame.kind : prior.kind) != expectedArtKind
                         || (existing ? shot.frame.module : prior.module) != packet[o + 6]
                         || (existing ? shot.frame.variant : prior.variant) != packet[o + 7])
@@ -1273,7 +1282,7 @@ namespace EtgMultiplayer
                         }
                         else table.Remember(id, new SlotEndedShots.Timeout {
                             sequence = sequence, template = template, module = packet[o + 6], variant = packet[o + 7],
-                            kind = expectedArtKind, shell = expectedShell, undrawn = true
+                            kind = expectedArtKind, shell = expectedShell, derivedVisual = derivedVisual, undrawn = true
                         });
                         acceptedRows.Set(i);
                         shotCapacityDrops++;
@@ -1336,7 +1345,7 @@ namespace EtgMultiplayer
                     // 对 id 判定，而不再靠 `presented`（它分不开"从未创建"和"创建了但不可见"，见 `tests` 侧读法）。
                     ShotMakeLog(false, shot.frame);
                     shot.firstSeen = Time.unscaledTime;   // 第 26 轮：存活读数的起点 = 本端首个 0x77 帧。
-                    if (!shot.shell)
+                    if (!shot.shell && !shot.derivedVisual)
                     {
                         LatchRemoteGunShot(shot);
                         NoteTeammateAuthoritativeShot(slot, shot);

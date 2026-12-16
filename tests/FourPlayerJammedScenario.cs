@@ -1132,6 +1132,14 @@ public sealed partial class FourPlayerScenario
     {
         yield return RunFoyerScenario();
         if (failed) yield break;
+        // This four-seat fixture tests the curse table alone. A saved Hard/Hell bonus
+        // would invalidate both zero-curse controls before any rolls are observed.
+        RunDifficultyRules rules = (RunDifficultyRules)InvokeWith("GetActiveFloorDifficultyRules");
+        Check(rules.ActiveFloorPlayerCount == 4, "jammed fixture: four players locked for this floor");
+        Check(rules.MobJamPp == 0 && rules.BossJamPp == 0
+            && !rules.HasFlag(RunDifficultyRules.FlagForceJamEligibleBoss),
+            "jammed fixture: select Normal for curse-only controls (no difficulty jam bonuses)");
+        if (failed) yield break;
         PlayerController player = GameManager.Instance.PrimaryPlayer;
         player.SetInputOverride("etgm-four-test");
         Log("JAMMED-BEGIN role=" + role + " slot=" + Field<byte>("mySlot")

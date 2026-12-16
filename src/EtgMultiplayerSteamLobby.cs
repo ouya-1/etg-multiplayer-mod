@@ -58,6 +58,7 @@ namespace EtgMultiplayer
         // 这里用**白名单**实现——只有列出来的键能被解析，多一个键就是不合格，而不是"忽略未知键"。
         public const string Key = "etgm";
         internal const string PingLocationKey = "etgm_ping_location"; // Separate optional SDK key, not part of the admission record.
+        internal const string DifficultyKey = "etgm_diff"; // 仅供目录展示，不进 etgm 准入或恢复记录。
         public const int MaxProtocol = int.MaxValue;
         public const int MaxTextBytes = 512;
         public const int MaxLabelLength = 24;

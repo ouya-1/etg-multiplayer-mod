@@ -16,6 +16,7 @@ namespace EtgMultiplayer
         private const byte MsgEnvironmentState = 0x7D;
         private const int TableFlipPacketSize = 32;
         private const int EnvironmentPacketSize = 40;
+        private const float ChestFuseDuration = 10f;
         private const byte EnvironmentMinor = 1;
         private const byte EnvironmentMajor = 2;
         private const byte EnvironmentObject = 3;
@@ -96,6 +97,7 @@ namespace EtgMultiplayer
 
             public Vector2 position;
             public float hitPoints;
+            public Vector2? majorBreakDirection;
             public int tableSourceWire;
             public FlippableCover tablePrefab;
             public float lastPublished;
@@ -117,6 +119,7 @@ namespace EtgMultiplayer
             public bool bossRewardChestSpawned;
             public Chest bossRewardChestInstance;
             public Chest fuseChest;
+            public float fuseEndsAt;
             public float fuseKillRepublishUntil;
             public byte switchDirection;
         }
@@ -248,14 +251,11 @@ namespace EtgMultiplayer
             public int id;
             public PlayerConsumables payer;
             public bool ratKey;
-            public bool infiniteKey;
             public float queuedAt;
 
             public void Refund()
             {
-                if (infiniteKey) return;
-                if (ratKey) payer.ResourcefulRatKeys++;
-                else payer.KeyBullets++;
+                if (ratKey) payer.ResourcefulRatKeys++; // Only rat keys are locally escrowed.
             }
         }
         private readonly Dictionary<uint, ChestKeyEscrow> chestKeyEscrows = new Dictionary<uint, ChestKeyEscrow>();
@@ -981,6 +981,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, int> hostBabyDragunEatenPublished = new Dictionary<int, int>();
         private readonly Dictionary<int, int> invisibleBridgeGeneration = new Dictionary<int, int>();
         private readonly Dictionary<int, float> invisibleBridgeRequestAt = new Dictionary<int, float>();
+        private EnvironmentState lightingClientChest;
         private bool replayingChestFuse;
         private float environmentSnapshotTimer;
 
@@ -1325,7 +1326,8 @@ namespace EtgMultiplayer
             InstallTableRageHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(Chest), "Interact", new Type[] { typeof(PlayerController) }),
                 prefix: new HarmonyMethod(hooks, "ChestKeyInteractPrefix"),
-                transpiler: new HarmonyMethod(hooks, "RatChestInteractTranspiler"));
+                transpiler: new HarmonyMethod(hooks, "RatChestInteractTranspiler"),
+                finalizer: new HarmonyMethod(hooks, "ChestSharedKeyFinalizer"));
             MethodInfo chestOpen = AccessTools.Method(typeof(Chest), "Open",
                 new Type[] { typeof(PlayerController) });
             if (chestOpen != null)
@@ -1795,9 +1797,45 @@ namespace EtgMultiplayer
         public static void ChestFuseCountdownPostfix(Chest __instance, ref System.Collections.IEnumerator __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null
-                || __result == null || IsNpcPersonalReward(__instance)) return;
-            __result = plugin.ObserveHostChestFuse(__instance, __result);
+            if (plugin == null || !plugin.sessionStarted || __instance == null || __result == null) return;
+            if (plugin.IsClient)
+            {
+                // Keep the native prefab, but never advance its gameplay countdown on a network replay.
+                EnvironmentState state = plugin.lightingClientChest;
+                if (state != null && state.fuseChest == __instance)
+                    __result = PlayClientChestFuse(state, __instance.extantFuse);
+            }
+            else if (!IsNpcPersonalReward(__instance))
+                __result = plugin.ObserveHostChestFuse(__instance, __result);
+        }
+
+        private static System.Collections.IEnumerator PlayClientChestFuse(EnvironmentState state, ChestFuseController fuse)
+        {
+            Chest chest = state.fuseChest;
+            float length = 0f;
+            foreach (tk2dTiledSprite segment in fuse.fuseSegmentsInOrderOfAppearance)
+                length += segment.dimensions.x;
+            float previousEnd = float.PositiveInfinity;
+            while (state.ledger != null && chest != null && !chest.IsBroken && !chest.IsOpen
+                && !chest.PreventFuse && fuse != null && chest.extantFuse == fuse)
+            {
+                float remaining = state.fuseEndsAt - BraveTime.ScaledTimeSinceStartup;
+                float progress = Mathf.Clamp01(1f - remaining / ChestFuseDuration);
+                fuse.SetFuseCompletion(progress);
+                if (previousEnd != state.fuseEndsAt)
+                {
+                    // Native playback shortens segments gradually. A seek can skip whole trailing segments.
+                    float left = (1f - progress) * length;
+                    foreach (tk2dTiledSprite segment in fuse.fuseSegmentsInOrderOfAppearance)
+                    {
+                        if (left <= 0f) segment.dimensions = segment.dimensions.WithX(0f);
+                        else left -= segment.dimensions.x;
+                    }
+                    previousEnd = state.fuseEndsAt;
+                }
+                if (remaining <= 0f) yield break;
+                yield return null;
+            }
         }
 
         private System.Collections.IEnumerator ObserveHostChestFuse(Chest chest, System.Collections.IEnumerator inner)
@@ -2914,14 +2952,25 @@ namespace EtgMultiplayer
             plugin.CaptureKickableBreak(__instance);
         }
 
-        public static void MajorBreakPostfix(MajorBreakable __instance)
+        public static void MajorBreakPostfix(MajorBreakable __instance, Vector2 __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
             if (plugin.IsExcludedMajorBreakable(__instance)) return;
             Chest chest = __instance.GetComponent<Chest>();
             if (chest != null && plugin.IsChestCarrySourceTerminal(EnvironmentId(EnvironmentChest, chest))) return;
-            plugin.PublishBreakable(__instance, EnvironmentMajor, true, 0f);
+            plugin.PublishBreakable(__instance, EnvironmentMajor, true, 0f, ClampMajorBreakDirection(__0));
+        }
+
+        private static Vector2? ClampMajorBreakDirection(Vector2 direction)
+        {
+            if (!IsFinite(direction.x) || !IsFinite(direction.y)) return null;
+            // Square in double so even extreme finite inputs retain their heading.
+            const float maxSpeed = 256f;
+            double x = direction.x, y = direction.y;
+            double speed = Math.Sqrt(x * x + y * y);
+            if (speed > maxSpeed) direction *= (float)(maxSpeed / speed);
+            return direction;
         }
 
         public static bool MajorDamagePrefix(MajorBreakable __instance, float __0, Vector2 __1, bool __2,
@@ -4380,6 +4429,9 @@ namespace EtgMultiplayer
             state.kind = EnvironmentChest;
             state.position = chest.transform.position;
             state.fuseChest = chest;
+            // StartCoroutine has already consumed the first BraveTime.DeltaTime in TriggerCountdownTimer.
+            if (status == EnvironmentChestFuseLit)
+                state.fuseEndsAt = BraveTime.ScaledTimeSinceStartup - BraveTime.DeltaTime + ChestFuseDuration;
             state.revision++;
             if (state.revision == 0) state.revision = 1;
             if (status == EnvironmentChestFuseExploded) state.destroyed = true;
@@ -4414,7 +4466,10 @@ namespace EtgMultiplayer
                 if (chest.IsBroken || chest.IsOpen || chest.pickedUp) return true;
                 chest.m_hasBeenCheckedForFuses = true;
                 if (chest.extantFuse != null) return true;
-                chest.TriggerCountdownTimer();
+                lightingClientChest = environmentStates[id];
+                lightingClientChest.fuseChest = chest;
+                try { chest.TriggerCountdownTimer(); }
+                finally { lightingClientChest = null; }
                 AkSoundEngine.PostEvent("Play_OBJ_fuse_loop_01", chest.gameObject);
                 return true;
             }
@@ -4469,7 +4524,7 @@ namespace EtgMultiplayer
                 ChestRejectReason reason;
                 if (IsChestCarrySourceTerminal(id))
                     return ReplyEnvironmentTerminalState(id, txn, source);
-                byte answer = OpenChestForClient(id, position, hasPaidKey, out resolvedId, out reason);
+                byte answer = OpenChestForClient(id, position, hasPaidKey, slot, out resolvedId, out reason);
                 EnvironmentState state;
                 if ((answer == EnvironmentAckBusy || answer == EnvironmentAckTerminal)
                     && (reason == ChestRejectReason.None
@@ -4775,7 +4830,7 @@ namespace EtgMultiplayer
             return null;
         }
 
-        private byte OpenChestForClient(int id, Vector2 position, bool hasPaidKey,
+        private byte OpenChestForClient(int id, Vector2 position, bool hasPaidKey, int slot,
             out int resolvedId, out ChestRejectReason reason)
         {
             Chest chest = ResolveAuthoritativeChest(id, position, out resolvedId, out reason);
@@ -4843,9 +4898,31 @@ namespace EtgMultiplayer
                     LogChestDiagThrottled("custom", "[chest-diag][host] reject id=" + resolvedId + " reason=CustomBlocked");
                     return EnvironmentAckTerminal;
                 }
-                if (chest.IsLocked) chest.Unlock();
-                PrepareRatChestBeforeClientOpen(chest);
-                chest.Open(opener);
+                // The old wire bit expresses intent, not proof of a debit.
+                SharedKeyTxOutcome hold = new SharedKeyTxOutcome();
+                if (chest.IsLocked && chest.ChestIdentifier != Chest.SpecialChestIdentifier.RAT
+                    && HasVisibleLockAnimator(chest))
+                {
+                    Vector2 at;
+                    if (!TryCoopPosition(slot, out at) || (at - (Vector2)chest.transform.position).sqrMagnitude > 36f
+                        || !ReserveSharedKeys(slot, SharedKeyTarget(SharedKeyCategory.Chest, resolvedId),
+                            1, SharedKeyCategory.Chest, true, out hold))
+                    {
+                        reason = ChestRejectReason.KeyRequired;
+                        return EnvironmentAckTerminal;
+                    }
+                }
+                try
+                {
+                    if (chest.IsLocked) chest.Unlock();
+                    PrepareRatChestBeforeClientOpen(chest);
+                    chest.Open(opener);
+                }
+                finally
+                {
+                    // Charge the actual unlock once even if a native Open callback throws.
+                    SettleSharedKeys(hold, chest != null && !chest.IsLocked);
+                }
                 if (!chest.pickedUp && !chest.IsOpen && !chest.IsGlitched && !ChestBecameMimic(chest))
                 {
                     reason = ChestRejectReason.Terminal;
@@ -4950,11 +5027,32 @@ namespace EtgMultiplayer
             return chest == null || chest.IsMimic;
         }
 
-        public static bool ChestKeyInteractPrefix(Chest __instance, PlayerController __0)
+        public static Exception ChestSharedKeyFinalizer(Chest __instance, SharedKeyTxOutcome __state, Exception __exception)
         {
+            if (Instance != null && __state.Phase == SharedKeyPhase.Reserved)
+                Instance.SettleSharedKeys(__state, __instance != null && !__instance.IsLocked);
+            return __exception;
+        }
+
+        public static bool ChestKeyInteractPrefix(Chest __instance, PlayerController __0, out SharedKeyTxOutcome __state)
+        {
+            __state = new SharedKeyTxOutcome();
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || plugin.replayingEnvironment
+            if (plugin == null || !plugin.sessionStarted || plugin.replayingEnvironment
                 || __instance == null || NpcPersonalSource(__instance) != null) return true;
+            if (!plugin.IsClient)
+            {
+                if (!plugin.SharedKeysActive || !__instance.IsLocked || __instance.IsLockBroken || __instance.IsSealed
+                    || __instance.ChestIdentifier == Chest.SpecialChestIdentifier.RAT
+                    || !HasVisibleLockAnimator(__instance)) return true;
+                if (__0 == null || !GameManager.HasInstance || __0 != GameManager.Instance.PrimaryPlayer
+                    || __instance.pickedUp || __instance.IsOpen || __instance.IsBroken || __instance.TemporarilyUnopenable)
+                    return false;
+                if (__0.carriedConsumables.KeyBullets <= 0 && !__0.carriedConsumables.InfiniteKeys)
+                    return true; // Preserve the no-key animation.
+                return plugin.ReserveSharedKeys(0, SharedKeyTarget(SharedKeyCategory.Chest,
+                    EnvironmentId(EnvironmentChest, __instance)), 1, SharedKeyCategory.Chest, true, out __state);
+            }
             if (__instance.TemporarilyUnopenable)
             {
                 plugin.LogChestDiagThrottled("client-temp", "[chest-diag][client] blocked TemporarilyUnopenable");
@@ -5023,11 +5121,10 @@ namespace EtgMultiplayer
             plugin.environmentSendsPaced++;
             if (hasPaidKey)
             {
-                bool infiniteKey = !ratKey && payer.InfiniteKeys;
-                plugin.chestKeyEscrows.Add(txn, new ChestKeyEscrow { id = id, payer = payer, ratKey = ratKey,
-                    infiniteKey = infiniteKey, queuedAt = Time.unscaledTime });
+                // For ordinary keys retain only the in-flight request marker.
+                plugin.chestKeyEscrows.Add(txn, new ChestKeyEscrow { id = id, payer = ratKey ? payer : null,
+                    ratKey = ratKey, queuedAt = Time.unscaledTime });
                 if (ratKey) payer.ResourcefulRatKeys--;
-                else if (!infiniteKey) payer.KeyBullets--;
             }
             return false;
         }
@@ -6184,7 +6281,8 @@ namespace EtgMultiplayer
             plugin.PublishBreakable(__instance, EnvironmentMajor, false, __instance.HitPoints);
         }
 
-        private void PublishBreakable(Component component, byte kind, bool destroyed, float hitPoints)
+        private void PublishBreakable(Component component, byte kind, bool destroyed, float hitPoints,
+            Vector2? majorBreakDirection = null)
         {
             if (component == null || !sessionStarted || IsClient) return;
             if (IsNpcPersonalReward(component)) return;
@@ -6204,6 +6302,7 @@ namespace EtgMultiplayer
             state.kind = kind;
             state.position = component.transform.position;
             state.hitPoints = hitPoints;
+            if (destroyed) state.majorBreakDirection = majorBreakDirection;
             Chest chest = component.GetComponent<Chest>();
             state.coopChest = chest != null
                 && chest.overrideOpenAnimName == "coop_chest_open";
@@ -6251,6 +6350,20 @@ namespace EtgMultiplayer
             {
                 packet[EnvironmentFlipDirectionOffset] = state.chestCarrySlot;
                 ProjectileWire.WriteUInt32(packet, 32, state.chestCarryToken);
+            }
+            else if (state.kind == EnvironmentChest && status == EnvironmentChestFuseLit)
+            {
+                // Lit-only extension inside the original 40 bytes. Legacy senders leave @32 zero.
+                packet[32] = 1;
+                ProjectileWire.WriteSingle(packet, 36,
+                    Mathf.Clamp(state.fuseEndsAt - BraveTime.ScaledTimeSinceStartup, 0f, ChestFuseDuration));
+            }
+            else if (state.kind == EnvironmentMajor && status == EnvironmentBroken && state.majorBreakDirection.HasValue)
+            {
+                // Major/Broken only: @26 distinguishes explicit zero velocity from a legacy packet.
+                packet[26] = 1;
+                ProjectileWire.WriteSingle(packet, 32, state.majorBreakDirection.Value.x);
+                ProjectileWire.WriteSingle(packet, 36, state.majorBreakDirection.Value.y);
             }
             // Table births use @32 for their stable pickup source, never the environment ID at @8.
             else if (state.kind == EnvironmentTableSpawn && status == EnvironmentSpawned)
@@ -6373,6 +6486,16 @@ namespace EtgMultiplayer
             if (!IsFinite(position.x) || !IsFinite(position.y) || float.IsNaN(hitPoints) || float.IsInfinity(hitPoints)) return;
             EnvironmentState old;
             environmentStates.TryGetValue(id, out old);
+            float fuseEndsAt = 0f;
+            if (kind == EnvironmentChest && status == EnvironmentChestFuseLit)
+            {
+                float remaining = packet[32] == 1 ? BitConverter.ToSingle(packet, 36) : ChestFuseDuration;
+                fuseEndsAt = BraveTime.ScaledTimeSinceStartup
+                    + (float.IsNaN(remaining) ? ChestFuseDuration : Mathf.Clamp(remaining, 0f, ChestFuseDuration));
+                // Same-revision snapshots can advance an active or deferred fuse, never rewind or relight it.
+                if (old != null && old.kind == kind && old.lastStatus == status && old.revision == revision)
+                    old.fuseEndsAt = Mathf.Min(old.fuseEndsAt, fuseEndsAt);
+            }
             ShrineChestResult birth = hasBirth ? new ShrineChestResult {
                 prefab = packet[40], lootKind = packet[41], chestType = packet[42], identifier = packet[43],
                 flags = BitConverter.ToUInt16(packet, 44), x = position.x, y = position.y,
@@ -6391,7 +6514,7 @@ namespace EtgMultiplayer
                 DeferEnvironmentReplay(id, packet);
                 environmentStates[id] = new EnvironmentState {
                     id = id, kind = kind, revision = revision, position = position,
-                    hitPoints = hitPoints,
+                    hitPoints = hitPoints, fuseEndsAt = fuseEndsAt,
                     destroyed = status == EnvironmentBroken
                         || (kind == EnvironmentChest && (status == EnvironmentChestFuseExploded || status == EnvironmentChestMimicTransformed)),
                     lastStatus = status,
@@ -6402,7 +6525,7 @@ namespace EtgMultiplayer
                     bossRewardChestSpawned = old != null && old.bossRewardChestSpawned,
                     bossRewardChestInstance = old == null ? null : old.bossRewardChestInstance,
                     chestCarrySlot = packet[EnvironmentFlipDirectionOffset],
-                    chestCarryToken = BitConverter.ToUInt32(packet, 32)
+                    chestCarryToken = status == EnvironmentChestCarried ? BitConverter.ToUInt32(packet, 32) : 0u
                 };
                 return;
             }
@@ -6460,7 +6583,7 @@ namespace EtgMultiplayer
                         + " revision=" + revision + " pos=" + position);
             }
             EnvironmentState state = new EnvironmentState { id = id, kind = kind, revision = revision,
-                position = position, hitPoints = hitPoints,
+                position = position, hitPoints = hitPoints, fuseEndsAt = fuseEndsAt,
                 destroyed = status == EnvironmentBroken
                     || (kind == EnvironmentChest && (status == EnvironmentChestFuseExploded || status == EnvironmentChestMimicTransformed)),
                 lastStatus = status,
@@ -6694,11 +6817,15 @@ namespace EtgMultiplayer
                 else if (kind == EnvironmentMajor)
                 {
                     MajorBreakable major = (MajorBreakable)target;
+                    if (major.IsDestroyed) return true;
                     Chest chest = major.GetComponent<Chest>();
                     if (BossRewardChestSpawning(chest)) return false;
                     if (chest != null && ChangeCoopChest(chest, environmentStates[id].coopChest).routine != null) return false;
                     replayingCoopChestBreak = chest != null && environmentStates[id].chestRevival;
-                    major.Break(position - (Vector2)target.transform.position);
+                    Vector2? direction = null;
+                    if (packet[24] == EnvironmentBroken && packet[26] == 1)
+                        direction = ClampMajorBreakDirection(new Vector2(BitConverter.ToSingle(packet, 32), BitConverter.ToSingle(packet, 36)));
+                    major.Break(direction ?? position - (Vector2)target.transform.position);
                     return major.IsDestroyed;
                 }
                 else if (kind == EnvironmentObject)

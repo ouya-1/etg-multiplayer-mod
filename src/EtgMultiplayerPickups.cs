@@ -612,7 +612,8 @@ namespace EtgMultiplayer
                 {
                     if ((state.flags & 1) == 0 && drop.heartStorageTransaction == 0)
                         RegisterPersonalWorldLoot(drop.pickup, state, IsPersonalBossDrop(drop.pickup, state));
-                    else RegisterOwnedHostPickup(state.pickupId, drop.pickup, participantId);
+                    else RegisterOwnedHostPickup(state.pickupId, drop.pickup,
+                        IsOrdinarySharedKey(drop.pickup) ? Guid.Empty : participantId);
                     return;
                 }
                 if ((state.flags & 1) == 0 && drop.heartStorageTransaction == 0)
@@ -858,6 +859,16 @@ namespace EtgMultiplayer
             }
         }
 
+        private float pickupStateBlockLogAt;
+
+        private void LogPickupStateBlockThrottled(PickupObject pickup)
+        {
+            float now = Time.unscaledTime;
+            if (now < pickupStateBlockLogAt) return;
+            pickupStateBlockLogAt = now + 1f;
+            LogBoth("PICKUP-BLOCK reason=unmapped-or-uncapturable id=" + pickup.PickupObjectId);
+        }
+
         private bool FilterEquipmentPickup(PickupObject pickup, PlayerController player)
         {
             if (pickup == null || pickup.IsBeingSold || ClientRecoveryBlocked || CheckpointLocalBlocked)
@@ -894,9 +905,20 @@ namespace EtgMultiplayer
                     && GameManager.Instance.Dungeon.data != null
                     ? pickup.transform.position.GetAbsoluteRoom() : null;
                 bool inOpenedSecret = IsOpenedSecretRoom(pickupRoom);
-                if (!(pickup is NPCCellKeyItem) && !inOpenedSecret) return true;
+                bool ordinary = IsOrdinarySharedKey(pickup);
+                if (!(pickup is NPCCellKeyItem) && !inOpenedSecret && !ordinary) return true;
                 if (IsClient) return false;
-                RegisterPersonalWorldLoot(pickup, CapturePickupState(pickup), false);
+                // OnPreCollision sets the native picked-up latch BEFORE Pickup.
+                // A contact earlier than the ground registrar must still enter
+                // arbitration, not be mistaken for an already consumed drop.
+                if (ordinary && KeyPickedUpField != null) KeyPickedUpField.SetValue(pickup, false);
+                PickupState state = CapturePickupState(pickup);
+                if (state == null)
+                {
+                    LogPickupStateBlockThrottled(pickup);
+                    return false;
+                }
+                RegisterPersonalWorldLoot(pickup, state, false);
                 if (!netPickupsByObject.TryGetValue(instanceId, out entry)) return false;
             }
             if (entry.owner != Guid.Empty && entry.owner != participantId) return false;
@@ -906,7 +928,8 @@ namespace EtgMultiplayer
             if (entry.state.kind == 4 && !CanCollectWorldConsumable(pickup, player)) return false;
             if (!IsClient)
             {
-                if (TryAcquireSharedPickup(entry.state, pickup, player)) CommitHostPickup(entry, 0);
+                if (IsOrdinarySharedKey(pickup) || TryAcquireSharedPickup(entry.state, pickup, player))
+                    CommitHostPickup(entry, 0);
                 return false;
             }
             if (!entry.pendingClaim && mySlot > 0)
@@ -937,6 +960,33 @@ namespace EtgMultiplayer
                 PickupWireBytes.Write(packet, 16, position.y);
             }
             SendWorldPacket(packet, manualPeer);
+        }
+
+        // Bottle suction has a five-unit reach. Require the live, host-owned
+        // pickup plus a fresh holder snapshot before consuming the ground key.
+        private bool RetireSharedBottleKey(Peer connection, int id)
+        {
+            int slot = connection.assignedSlot;
+            NetPickup entry;
+            PlayerVitals vitals;
+            Vector2 position;
+            if (!netPickupsById.TryGetValue(id, out entry) || entry.claimed || entry.pedestalVariant != 0
+                || entry.pickup == null || entry.pickup.IsBeingSold || !IsOrdinarySharedKey(entry.pickup)
+                || (entry.owner != Guid.Empty && entry.owner != connection.participantId)
+                || !TryCoopPosition(slot, out position)
+                || !((position - (Vector2)entry.pickup.transform.position).sqrMagnitude < 25f)
+                || !PickupObjectDatabase.HasInstance || !playerVitals.TryGetValue(slot, out vitals)
+                || (vitals.flags & 1) != 0 || Time.unscaledTime - vitals.lastPacket > 3f
+                || string.IsNullOrEmpty(vitals.equipText)) return false;
+            foreach (string part in vitals.equipText.Split(','))
+            {
+                int itemId;
+                if (!int.TryParse(part, out itemId) || itemId <= 0
+                    || !(PickupObjectDatabase.GetById(itemId) is EmptyBottleItem)) continue;
+                CommitHostPickup(entry, byte.MaxValue);
+                return entry.claimed;
+            }
+            return false;
         }
 
         private bool ClaimIsInReach(int slot, NetPickup entry)
@@ -1013,7 +1063,11 @@ namespace EtgMultiplayer
             outcome.packet = BuildPickupMessage(MsgPickupRemove, entry.netId, entry.state,
                 entry.position, outcome.winner, slot);
             if (outcome.packet == null) return;
+            // Slot 255 retires an object (theft, destruction, carryover), not a winning claim.
+            KeyBulletPickup shared = slot <= MaxPeers ? OrdinarySharedKey(entry.state, entry.pickup) : null;
+            if (shared != null && !CreditSharedKeyPickup(entry.netId, shared)) return;
             entry.claimed = true;
+            if (shared != null && slot == 0) NoteSharedKeyCollected();
             NotifyHostPickupClaimedForRatTheft(entry, slot);
             if (participantId != Guid.Empty) outcome.beneficiaries.Add(participantId);
             foreach (Peer participant in participants.Values)
@@ -1027,7 +1081,7 @@ namespace EtgMultiplayer
             if (slot == 0) pickupAcquisitions.Remove(entry.state);
             if (slot != 0 && slot <= MaxPeers && entry.state.pickupId == 600) ApplySpreadAmmoTeammateShare();
             CommitNpcRewardPickup(entry.pickup);
-            UnregisterPickup(entry, slot == 0);
+            UnregisterPickup(entry, slot == 0 && shared == null);
             foreach (Peer peer in peers.Values)
                 if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout) SendPickupOutcomePacket(outcome.packet, peer);
             if (slot <= MaxPeers) CommitRainbowChoice(entry);
@@ -1046,6 +1100,7 @@ namespace EtgMultiplayer
             int netId = nextPickupNetId++;
             byte[] packet = BuildPickupMessage(MsgPickupRemove, netId, state, position, winner, slot);
             if (packet == null) return false;
+            if (IsOrdinarySharedKey(prefab) && !CreditSharedKeyPickup(netId, (KeyBulletPickup)prefab)) return false;
             PickupOutcome outcome = new PickupOutcome();
             outcome.state = state;
             outcome.slot = slot;
@@ -1175,6 +1230,12 @@ namespace EtgMultiplayer
 
         private void DestroyGroundPickup(PickupObject pickup, string reason)
         {
+            if (pickup != null)
+                DestroyGroundPickup(pickup, reason, pickup.GetComponentInParent<DebrisObject>());
+        }
+
+        private void DestroyGroundPickup(PickupObject pickup, string reason, DebrisObject debris)
+        {
             if (pickup == null || LocalGameReclaimed(pickup)) return;
             TraceNpcRewardOrigin(pickup, "destroy:" + reason);
             npcRewardOrigins.Remove(pickup);
@@ -1189,8 +1250,15 @@ namespace EtgMultiplayer
             }
             retiredPickupObjects.Add(pickup.GetInstanceID());
             DetachPickupInteraction(pickup);
-            DebrisObject debris = pickup.GetComponentInParent<DebrisObject>();
-            GameObject root = debris != null ? debris.gameObject : pickup.gameObject;
+            // Escrow disables the shell. Check its current hierarchy even when inactive.
+            GameObject shell = debris != null ? debris.gameObject : null;
+            GameObject root = pickup.gameObject;
+            if (shell != null && (root == shell || pickup.transform.IsChildOf(shell.transform)))
+                root = shell;
+            if (reason == "pending-cancel")
+                LogBoth("drop ack: pickup=" + pickup.GetInstanceID()
+                    + " escrowRoot=" + (shell != null ? shell.GetInstanceID() : 0)
+                    + " destroyRoot=" + root.GetInstanceID());
             root.SetActive(false);
             UnityEngine.Object.Destroy(root);
         }
@@ -1581,7 +1649,14 @@ namespace EtgMultiplayer
                 if (sourceFloor < myFloor) mine = false;
             }
             bool granted = false;
-            if (mine)
+            if (mine && OrdinarySharedKey(outcome.state, outcome.localPickup) != null)
+            {
+                // The removal acknowledges the winner; only the host snapshot changes the balance.
+                NoteSharedKeyCollected();
+                DestroyGroundPickup(outcome.localPickup, "shared-key");
+                granted = true;
+            }
+            else if (mine)
             {
                 if (!LocalVitalsReady() || mySlot == 0 || localDowned || settlementPending || settlementFinalized)
                 {
@@ -1855,7 +1930,7 @@ namespace EtgMultiplayer
                 SendPickupRetract(retractNetId, operation);
                 return;
             }
-            DestroyGroundPickup(pending.escrow.pickup, "pending-cancel");
+            DestroyGroundPickup(pending.escrow.pickup, "pending-cancel", pending.escrow.debris);
             pendingDrops.Remove(operation);
             MarkClientRecoveryDirty();
         }
@@ -2152,7 +2227,7 @@ namespace EtgMultiplayer
             ClearPickupAcquisitions();
             ResetPersonalLootRunHistory();
             foreach (PendingDrop drop in pendingDrops.Values)
-                DestroyGroundPickup(drop.escrow.pickup, "session-teardown");
+                DestroyGroundPickup(drop.escrow.pickup, "session-teardown", drop.escrow.debris);
             pendingDrops.Clear();
             pendingDropCursor = 0;
             foreach (PickupOutcome outcome in pickupOutcomes.Values)

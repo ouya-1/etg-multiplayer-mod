@@ -21,7 +21,7 @@ ROOT_FILES = {
     "refactor_v2.py", "refactor_v3.py",
 }
 ROOT_DIRS = {"src", "tests", "tools", "docs", "native", "assets", "img",
-             "solutionSpace"}
+             "solutionSpace", "etg-test-lab"}
 BLOCKED_DIRS = {
     "bin", "obj", "build", "__pycache__", "node_modules", ".codegraph", ".zcode",
     "decompiled", "save_backup", "dist", "\u539f\u7248\u6e38\u620f\u903b\u8f91",

@@ -13,6 +13,7 @@ namespace EtgMultiplayer
         private WireSessionKey gunslingerRelayRun;
         private float gunslingerRelayDeadline;
         private QuickRestartOptions gunslingerRelayOptions;
+        private RunDifficultyRules gunslingerRelayRules;
 
         private void InstallGunslingerRelayHooks(Harmony harmony)
         {
@@ -75,6 +76,9 @@ namespace EtgMultiplayer
             ReleaseRecoveryProtection();
             ClearEnemies();
             ResetNpcContributions();
+            // StartSession resets the floor state before locking the new run.
+            gunslingerRelayRules = lockedRunDifficultyRules;
+            gunslingerRelayRules.ChallengeMode = (byte)options.ChallengeMode;
             gunslingerRelayStarting = true;
             try
             {

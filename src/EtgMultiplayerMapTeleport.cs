@@ -22,19 +22,12 @@ namespace EtgMultiplayer
     //   （遗留 1 的另一半"传送到已访问房间" = 上面第 2 步的授权语义本身，同一入口完成。）
     public partial class EtgMultiplayerPlugin
     {
-        private const float MapTeleportRetryInterval = 0.5f;
-        private const int MapTeleportMaxAttempts = 6;      // 6 × 0.5s = 3s 后放弃（fail closed）
-
         private static FieldInfo mapTeleportTargetField;
         private bool mapTeleportHooksInstalled;
 
         // 客户端：在途请求（同时最多一笔）。
-        private uint mapTeleportTxnCounter;
-        private uint mapTeleportPendingTxn;
+        private readonly MapTeleportRequest mapTeleportRequest = new MapTeleportRequest();
         private RoomHandler mapTeleportPendingRoom;
-        private int mapTeleportPendingFloor;
-        private float mapTeleportPendingNextAt;
-        private int mapTeleportPendingAttempts;
 
         // A granted transaction owns the same floor/room/txn until arrival or cancellation.
         private const float MapTeleportArrivalWindow = 4f;
@@ -125,57 +118,48 @@ namespace EtgMultiplayer
                 else mapTeleportBlocked++;
                 return;
             }
-            uint txn = ++mapTeleportTxnCounter;
-            if (txn == 0u) txn = ++mapTeleportTxnCounter;   // 0 保留不用
-            mapTeleportPendingTxn = txn;
+            mapTeleportRequest.Begin(myFloor);
             mapTeleportPendingRoom = target;
-            mapTeleportPendingFloor = myFloor;
-            mapTeleportPendingAttempts = 0;
-            mapTeleportPendingNextAt = 0f;
             SendMapTeleportRequest();
         }
 
         private void SendMapTeleportRequest()
         {
             RoomHandler room = mapTeleportPendingRoom;
-            if (room == null || mapTeleportPendingTxn == 0u || !HasManualPeer) return;
+            if (room == null || mapTeleportRequest.Id == 0u || !HasManualPeer) return;
             // Both ends identify a room by its exact base cell on the current floor.
             IntVector2 basePos = room.area.basePosition;
-            byte[] packet = MapTeleportWire.BuildRequest(mySlot, mapTeleportPendingTxn,
+            byte[] packet = MapTeleportWire.BuildRequest(mySlot, mapTeleportRequest.Id,
                 basePos.x, basePos.y);
             // `SendWorldPacket` 是 void：会话闸门挡掉时内部计入 `worldPacketsDroppedNoSession`，
             // 这里照发不误 —— 重发节奏由 attempts/nextAt 驱动，超时自然放弃（fail closed）。
             SendWorldPacket(packet, manualPeer);
             mapTeleportRequestsSent++;
-            if (mapTeleportPendingAttempts > 0) mapTeleportRequestRetries++;
-            mapTeleportPendingAttempts++;
-            mapTeleportPendingNextAt = Time.unscaledTime + MapTeleportRetryInterval;
+            if (mapTeleportRequest.Attempts > 0) mapTeleportRequestRetries++;
+            mapTeleportRequest.RecordSend(Time.unscaledTime);
+        }
+
+        private MapTeleportRequest.Step AdvanceMapTeleportRequest(float now)
+        {
+            MapTeleportRequest.Step step = mapTeleportRequest.Evaluate(myFloor, now, mapTeleportArrival != null);
+            if (step == MapTeleportRequest.Step.Timeout) mapTeleportTimeouts++;
+            if (step == MapTeleportRequest.Step.Timeout || step == MapTeleportRequest.Step.Cancel)
+                ResetMapTeleportPending();
+            return step;
         }
 
         // 每帧推进（与 `TickChestCarry` 同段挂接）：有界重发，超时放弃（fail closed）。
         private void TickMapTeleport(float dt)
         {
-            if (mapTeleportPendingTxn == 0u) return;
-            if (mapTeleportPendingFloor != myFloor || !IsClient || !sessionStarted || mapTeleportPendingRoom == null)
+            if (mapTeleportRequest.Id == 0u) return;
+            if (!IsClient || !sessionStarted || mapTeleportPendingRoom == null)
             {
                 ResetMapTeleportPending();
                 return;
             }
             float now = Time.unscaledTime;
-            if (mapTeleportArrival != null)
-            {
-                ObserveMapTeleportArrival(now);
-                return;
-            }
-            // The final send owns its entire interval, just like the first five.
-            if (now < mapTeleportPendingNextAt) return;
-            if (mapTeleportPendingAttempts >= MapTeleportMaxAttempts)
-            {
-                mapTeleportTimeouts++;
-                ResetMapTeleportPending();
-                return;
-            }
-            SendMapTeleportRequest();
+            if (AdvanceMapTeleportRequest(now) == MapTeleportRequest.Step.Retry) SendMapTeleportRequest();
+            else if (mapTeleportArrival != null) ObserveMapTeleportArrival(now);
         }
 
         private void ResetMapTeleportPending()
@@ -183,11 +167,8 @@ namespace EtgMultiplayer
             if (mapTeleportArrival != null) mapTeleportCancelled++;
             mapTeleportArrival = null;
             mapTeleportArrivalUntil = 0f;
-            mapTeleportPendingTxn = 0u;
+            mapTeleportRequest.Clear();
             mapTeleportPendingRoom = null;
-            mapTeleportPendingFloor = 0;
-            mapTeleportPendingAttempts = 0;
-            mapTeleportPendingNextAt = 0f;
         }
 
         // ---------------------------------------------------------------- 客户端：收 verdict
@@ -203,14 +184,8 @@ namespace EtgMultiplayer
                 return;
             }
             // Packets can be handled before the tick on the deadline frame.
-            if (mapTeleportPendingFloor != myFloor) ResetMapTeleportPending();
-            else if (mapTeleportArrival == null && mapTeleportPendingAttempts >= MapTeleportMaxAttempts
-                && Time.unscaledTime >= mapTeleportPendingNextAt)
-            {
-                mapTeleportTimeouts++;
-                ResetMapTeleportPending();
-            }
-            if (txn != mapTeleportPendingTxn || mapTeleportPendingRoom == null || mapTeleportArrival != null)
+            AdvanceMapTeleportRequest(Time.unscaledTime);
+            if (txn != mapTeleportRequest.Id || mapTeleportPendingRoom == null || mapTeleportArrival != null)
             {
                 // Late, superseded or duplicate verdict: never dispatch twice.
                 mapTeleportStaleVerdicts++;

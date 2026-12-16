@@ -126,8 +126,7 @@ namespace EtgMultiplayer
                         && (opcode != MsgSuperhotReport || BitConverter.ToInt32(data, offset + 16) >= 0);
                     return true;
                 case MsgBossState:
-                    valid = length >= 12 && count <= 12 && data[header + 1] == ProtocolRevision
-                        && length == 12 + count * BossRecordSize;
+                    valid = IsCompleteBossState(length, count, data[header + 1]);
                     return true;
                 case MsgRoomState:
                     valid = length >= 12 && count <= 128 && data[header + 1] == ProtocolRevision
@@ -168,6 +167,12 @@ namespace EtgMultiplayer
                     if (opcode >= 0xE0) return TryValidateTopWorldRange(data, offset, length, opcode, out valid);
                     return TryValidateHighWorldRange(data, offset, length, opcode, out valid);
             }
+        }
+
+        private static bool IsCompleteBossState(int length, int count, byte revision)
+        {
+            return length >= 12 && count <= 12 && revision == ProtocolRevision
+                && length == 12 + count * BossRecordSize;
         }
 
         private static bool IsCompleteEnemySpawn(byte[] data, int offset, int length)

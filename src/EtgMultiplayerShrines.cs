@@ -78,7 +78,20 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         // 开关（默认开；由 `Config.Bind("Gameplay","ShrineAuthorityV2",true,…)` 控制）。
-        public static bool ShrineAuthorityEnabled = true;
+        private static bool configuredShrineAuthority = true;
+        // CaptureShrineLease snapshots this value as well as ShrineAuthorityOn().
+        // Keep both gates open for shared keys, without rewriting the saved preference.
+        public static bool ShrineAuthorityEnabled
+        {
+            get { return configuredShrineAuthority || (Instance != null && Instance.SharedKeysActive); }
+            set { configuredShrineAuthority = value; }
+        }
+
+        private bool UseShrineAuthority(Component shrine)
+        {
+            return sessionStarted && SharedKeySettlement.UseAuthority(configuredShrineAuthority,
+                SharedKeysActive, !configuredShrineAuthority && DescribeSharedShrine(shrine) != null);
+        }
 
         private const byte MsgShrineUse = ShrineRules.MsgUse;
         private const byte MsgShrineState = ShrineRules.MsgState;
@@ -138,8 +151,167 @@ namespace EtgMultiplayer
         // 已提交神龛中继按层重播无独立超时分支（执行前超时记入 shrineRequestsExpired），主机掷点去重已统一收归 shrineLedger（记入 shrineRequestsDuplicate）。
         private float shrineReadyLogged;
 
+        // Keep the key lease attached to the existing shrine transaction.
+        // A replayed outcome, cancellation or timeout never pays a second time.
+        private sealed class SharedShrineKeys
+        {
+            public Guid player;
+            public int cost, reward, limit;
+            public bool random, received;
+            public float expires;
+            public SharedKeyTxOutcome hold;
+            public readonly List<int> costs = new List<int>();
+            public readonly List<int> rewards = new List<int>();
+        }
+
+        private readonly Dictionary<ShrineTransactionKey, SharedShrineKeys> sharedKeyShrines =
+            new Dictionary<ShrineTransactionKey, SharedShrineKeys>();
+        private SharedShrineKeys sharedShrineRoll;
+
+        private static void InstallSharedShrineKeyHooks(Harmony harmony)
+        {
+            Type hooks = typeof(EtgMultiplayerPlugin);
+            Type[] args = { typeof(PlayerController) };
+            harmony.Patch(AccessTools.Method(typeof(ShrineCost), "CheckCost", args),
+                prefix: new HarmonyMethod(hooks, "SharedShrineCheckPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(ShrineCost), "ApplyCost", args),
+                prefix: new HarmonyMethod(hooks, "SharedShrineCostPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(ShrineBenefit), "ApplyBenefit", args),
+                prefix: new HarmonyMethod(hooks, "SharedShrineBenefitPrefix"));
+        }
+
+        public static bool SharedShrineCheckPrefix(ShrineCost __instance, PlayerController __0, ref bool __result)
+        {
+            EtgMultiplayerPlugin p = Instance;
+            if (p == null || !p.SharedKeysActive || __instance.costType != ShrineCost.CostType.KEY) return true;
+            __result = __0 != null && __0.carriedConsumables != null
+                && (IsLocalPlayerHoldingInfiniteKey(__0) || __0.carriedConsumables.KeyBullets >= __instance.cost);
+            if (p.sharedShrineRoll != null && !p.IsClient)
+                __result = p.sharedShrineRoll.limit >= __instance.cost;
+            return false;
+        }
+
+        public static bool SharedShrineCostPrefix(ShrineCost __instance)
+        {
+            EtgMultiplayerPlugin p = Instance;
+            if (p == null || !p.SharedKeysActive || __instance.costType != ShrineCost.CostType.KEY) return true;
+            if (p.sharedShrineRoll != null && p.sharedShrineRoll.random)
+                p.sharedShrineRoll.cost = Math.Max(0, __instance.cost);
+            return false;
+        }
+
+        public static bool SharedShrineBenefitPrefix(ShrineBenefit __instance)
+        {
+            EtgMultiplayerPlugin p = Instance;
+            if (p == null || !p.SharedKeysActive || __instance.benefitType != ShrineBenefit.BenefitType.KEY) return true;
+            if (p.sharedShrineRoll != null && p.sharedShrineRoll.random)
+                p.sharedShrineRoll.reward = Math.Max(0, Mathf.RoundToInt(__instance.amount));
+            return false;
+        }
+
+        private static SharedShrineKeys DescribeSharedShrine(Component shrine)
+        {
+            AdvancedShrineController advanced = shrine as AdvancedShrineController;
+            if (advanced == null || advanced.IsBlankShrine || advanced.IsLegendaryHeroShrine
+                || advanced.IsHealthArmorSwapShrine) return null;
+            SharedShrineKeys keys = new SharedShrineKeys { random = advanced.IsRNGShrine };
+            if (advanced.Costs != null)
+                foreach (ShrineCost cost in advanced.Costs)
+                    if (cost != null && cost.costType == ShrineCost.CostType.KEY && cost.cost > 0)
+                    {
+                        keys.costs.Add(cost.cost);
+                        if (!keys.random) keys.cost += cost.cost;
+                    }
+            if (advanced.Benefits != null)
+                foreach (ShrineBenefit benefit in advanced.Benefits)
+                    if (benefit != null && benefit.benefitType == ShrineBenefit.BenefitType.KEY)
+                    {
+                        int amount = Math.Max(0, Mathf.RoundToInt(benefit.amount));
+                        keys.rewards.Add(amount);
+                        if (!keys.random) keys.reward += amount;
+                    }
+            return keys.costs.Count == 0 && keys.rewards.Count == 0 ? null : keys;
+        }
+
+        private bool BeginSharedShrineKeys(ShrineTransactionKey key, Component shrine, out SharedShrineKeys keys)
+        {
+            keys = DescribeSharedShrine(shrine);
+            if (keys == null) return true;
+            if (!SharedKeyHostReady()) return false;
+            keys.player = ParticipantForSlot(key.slot);
+            keys.expires = Time.unscaledTime + ShrineReservationTimeoutSeconds;
+            keys.limit = keys.cost;
+            if (keys.random)
+            {
+                // Dice chooses a single cost inside native code. Hold at most
+                // the largest payable key option; never debit all the options.
+                int available = HostVerifiedInfiniteKey(key.slot) ? int.MaxValue
+                    : sharedKeyLedger.SharedKeyCount - sharedKeyLedger.TotalReserved;
+                foreach (int n in keys.costs) if (n <= available) keys.limit = Math.Max(n, keys.limit);
+            }
+            if (keys.limit > 0 && !ReserveSharedKeys(key.slot, 0x2000000000000000L | (uint)key.shrineId,
+                keys.limit, SharedKeyCategory.Lock, true, out keys.hold)) return false;
+            sharedKeyShrines[key] = keys;
+            return true;
+        }
+
+        private void FinishSharedShrineKeys(ShrineTransactionKey key, bool success)
+        {
+            SharedShrineKeys keys;
+            if (!sharedKeyShrines.TryGetValue(key, out keys)) return;
+            sharedKeyShrines.Remove(key);
+            if (ReferenceEquals(keys, sharedShrineRoll)) sharedShrineRoll = null;
+            if (!success || keys.cost > keys.limit || keys.player != ParticipantForSlot(key.slot))
+            {
+                SettleSharedKeys(keys.hold, false);
+                return;
+            }
+            if (keys.hold.ReservedCost > keys.cost)
+            {
+                SettleSharedKeys(keys.hold, false);
+                if (keys.cost > 0 && !ReserveSharedKeys(key.slot, 0x2000000000000000L | (uint)key.shrineId,
+                    keys.cost, SharedKeyCategory.Lock, false, out keys.hold)) return;
+            }
+            if (keys.cost > 0) SettleSharedKeys(keys.hold, true);
+            else if (keys.hold.ReservedCost == 0) SettleSharedKeys(keys.hold, false);
+            if (keys.reward > 0 && sharedKeyLedger.TryCreditDirect(keys.player, ++sharedKeyNextTx, keys.reward,
+                SharedKeyReason.Shrine)) BroadcastSharedKeySnapshot();
+        }
+
+        private void CompleteSharedShrineNative(ShrineNativeInvocation invocation, Exception error)
+        {
+            if (invocation.finished) return;
+            try { FinishShrineNative(invocation, error); }
+            finally
+            {
+                if (invocation.transaction != null)
+                    FinishSharedShrineKeys(ShrineUseLedger.KeyOf(invocation.transaction.request),
+                        invocation.transaction.nativeSucceeded);
+            }
+        }
+
+        // Only a Dice roll needs a receipt. The host already knows every
+        // deterministic cost/benefit from its own shrine, not from the peer.
+        private void ReceiveSharedKeyShrineReceipt(SharedKeyPacket packet, Peer connection)
+        {
+            if (packet.Phase != SharedKeyPhase.Credit || packet.Category != SharedKeyCategory.Direct
+                || packet.TargetId <= 0 || packet.TargetId > int.MaxValue || packet.Draw == 0
+                || packet.Flags != 0 || packet.Token != 0 || currentEnvelopeBinding == 0) return;
+            ShrineTransactionKey key = new ShrineTransactionKey((int)packet.TargetId, connection.assignedSlot,
+                currentEnvelopeBinding, packet.Draw);
+            SharedShrineKeys keys;
+            if (!sharedKeyShrines.TryGetValue(key, out keys) || keys.player != connection.participantId
+                || !keys.random || keys.received || packet.Cost > keys.limit
+                || (packet.Cost != 0 && !keys.costs.Contains(packet.Cost))
+                || (packet.Amount != 1 && !keys.rewards.Contains(packet.Amount - 1))) return;
+            keys.cost = packet.Cost;
+            keys.reward = packet.Amount - 1; // Wire.Credit requires a positive amount, including a no-key roll.
+            keys.received = true;
+        }
+
         private sealed class PendingShrineInteraction
         {
+            public byte[] sharedKeyReceipt;
             public int shrineId;
             public uint txn;
             public Component shrine;
@@ -321,7 +493,20 @@ namespace EtgMultiplayer
             if (plugin == null || shrine == null) return true;
             try
             {
-                return plugin.GateShrineTransaction(shrine, player, false, out state);
+                if (!plugin.UseShrineAuthority(shrine)) return true;
+                if (!plugin.GateShrineTransaction(shrine, player, false, out state)) return false;
+                ShrineNativeInvocation local = state as ShrineNativeInvocation;
+                if (local != null && local.transaction != null && plugin.SharedKeysActive)
+                {
+                    SharedShrineKeys keys;
+                    if (!plugin.BeginSharedShrineKeys(ShrineUseLedger.KeyOf(local.transaction.request), shrine, out keys))
+                    {
+                        local.costRejected = true;
+                        return false;
+                    }
+                    plugin.sharedShrineRoll = keys;
+                }
+                return true;
             }
             catch (Exception e)
             {
@@ -336,13 +521,13 @@ namespace EtgMultiplayer
         public static void ShrineEffectPostfix(object __state)
         {
             ShrineNativeInvocation invocation = __state as ShrineNativeInvocation;
-            if (invocation != null) invocation.plugin.FinishShrineNative(invocation, null);
+            if (invocation != null) invocation.plugin.CompleteSharedShrineNative(invocation, null);
         }
 
         public static Exception ShrineEffectFinalizer(Exception __exception, object __state)
         {
             ShrineNativeInvocation invocation = __state as ShrineNativeInvocation;
-            if (invocation != null) invocation.plugin.FinishShrineNative(invocation, __exception);
+            if (invocation != null) invocation.plugin.CompleteSharedShrineNative(invocation, __exception);
             return __exception;
         }
 
@@ -357,7 +542,7 @@ namespace EtgMultiplayer
         public static void ShrineConversationPostfix(Component __instance, ref IEnumerator __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.ShrineAuthorityOn() && __result != null)
+            if (plugin != null && __result != null && plugin.UseShrineAuthority(__instance))
                 __result = new ShrineConversationIterator(plugin, __instance, __result);
         }
 
@@ -366,7 +551,7 @@ namespace EtgMultiplayer
         {
             __state = null;
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || __instance == null || !__instance.IsBlankShrine) return true;
+            if (plugin == null || __instance == null || !__instance.IsBlankShrine || !configuredShrineAuthority) return true;
             try
             {
                 return plugin.GateShrineTransaction(__instance,
@@ -763,6 +948,7 @@ namespace EtgMultiplayer
                 shrineLedger.Decide(failed);
             }
             Component shrine = exists ? transaction.shrine : kind == ShrineUseKind.Consumption ? FindShrine(fields.shrineId) : null;
+            if (!exists && kind == ShrineUseKind.Consumption && !UseShrineAuthority(shrine)) return;
             ShrineKind shrineKind = shrine != null ? ShrineRules.Classify(ShrineMarkersOf(shrine)) : ShrineKind.Unknown;
             ShrineRule rule = ShrineRules.RuleOf(shrineKind);
             bool hostRoll = (fields.flags & ShrineRules.UseFlagHostRollRequested) != 0;
@@ -788,7 +974,17 @@ namespace EtgMultiplayer
             }
             if (!exists && kind != ShrineUseKind.Consumption && kind != ShrineUseKind.Cancel) return;
             if (!exists && shrineTransactions.Count >= ShrineUseLedger.MaxVerdicts) return;
+            SharedShrineKeys keys;
+            if (sharedKeyShrines.TryGetValue(key, out keys) && keys.random && !keys.received
+                && kind == ShrineUseKind.OutcomeRequest && !rule.hostExecutes) return;
             ShrineDecision decision = shrineLedger.Decide(request, Time.unscaledTime);
+            if (!exists && decision.verdict == ShrineVerdict.Reserved && SharedKeysActive
+                && !BeginSharedShrineKeys(key, shrine, out keys))
+            {
+                ShrineUseRequest cancel = request;
+                cancel.kind = ShrineUseKind.Cancel;
+                decision = shrineLedger.Decide(cancel);
+            }
             if (!exists)
             {
                 transaction = new ShrineAuthorityTransaction { request = request, shrine = shrine,
@@ -800,8 +996,14 @@ namespace EtgMultiplayer
             {
                 transaction.nativeAttempted = true;
                 bool costRejected;
-                bool ran = InvokeReservedShrineNative(shrine, transaction.player, transaction.lease,
-                    hostRoll, hostRoll || rule.worldObjectBenefit, out transaction.outcome, out transaction.cell, out costRejected);
+                bool ran;
+                sharedShrineRoll = keys;
+                try
+                {
+                    ran = InvokeReservedShrineNative(shrine, transaction.player, transaction.lease,
+                        hostRoll, hostRoll || rule.worldObjectBenefit, out transaction.outcome, out transaction.cell, out costRejected);
+                }
+                finally { sharedShrineRoll = null; }
                 transaction.failed = !ran || !ShrineLeaseCurrent(transaction.lease);
                 if (!ShrineLeaseCurrent(transaction.lease)) return;
                 transaction.nativeSucceeded = ran && !costRejected;
@@ -822,6 +1024,8 @@ namespace EtgMultiplayer
             if (decision.verdict == ShrineVerdict.Granted) shrineRequestsGranted++;
             else if (decision.verdict == ShrineVerdict.Spent) shrineRequestsSpent++;
             else if (decision.verdict == ShrineVerdict.Rejected || decision.verdict == ShrineVerdict.Failed) shrineRequestsRejected++;
+            if (decision.verdict != ShrineVerdict.Reserved)
+                FinishSharedShrineKeys(key, decision.verdict == ShrineVerdict.Granted);
             PublishShrineDecision(transaction, decision, pending.source, true);
         }
 
@@ -851,7 +1055,7 @@ namespace EtgMultiplayer
             ShrineLease lease;
             ShrineStateFields fields;
             if (!TryShrineHostLease(out lease) || !ShrineRules.ReadState(data, ProtocolRevision, out fields)) return;
-            if (fields.donationRevision > shrineLedger.beholsterDonationRevision)
+            if (configuredShrineAuthority && fields.donationRevision > shrineLedger.beholsterDonationRevision)
             {
                 shrineLedger.beholsterDonationMask = fields.donationMask;
                 shrineLedger.beholsterDonationRevision = fields.donationRevision;
@@ -1148,6 +1352,7 @@ namespace EtgMultiplayer
 
         private void InitializeBeholsterRecipe()
         {
+            if (!configuredShrineAuthority) return;
             ApplyRestoredShrineMeta();
             if (IsClient || shrineLedger.beholsterDonationRevision != 0 || !GameStatsManager.HasInstance) return;
             for (byte slot = 1; slot <= ShrineRules.DonationSlotCount; slot++)
@@ -1160,7 +1365,7 @@ namespace EtgMultiplayer
         public static bool BeholsterRecipeReadyPrefix(ref bool __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.ShrineAuthorityOn()) return true;
+            if (plugin == null || !configuredShrineAuthority || !plugin.ShrineAuthorityOn()) return true;
             plugin.InitializeBeholsterRecipe();
             if (plugin.shrineLedger.beholsterDonationRevision != 0) return true;
             __result = false;
@@ -1170,7 +1375,7 @@ namespace EtgMultiplayer
         public static bool BeholsterReadFlag(GameStatsManager stats, GungeonFlags flag, BeholsterShrineController shrine)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.ShrineAuthorityOn()) return stats.GetFlag(flag);
+            if (plugin == null || !configuredShrineAuthority || !plugin.ShrineAuthorityOn()) return stats.GetFlag(flag);
             plugin.InitializeBeholsterRecipe();
             byte mask;
             if (!plugin.beholsterCompletionMasks.TryGetValue(shrine, out mask))
@@ -1185,7 +1390,7 @@ namespace EtgMultiplayer
         public static void BeholsterCompletionPostfix(BeholsterShrineController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.ShrineAuthorityOn())
+            if (plugin != null && configuredShrineAuthority && plugin.ShrineAuthorityOn())
             {
                 plugin.beholsterCompletionMasks[__instance] = ShrineMeta.DonationMaskAll;
                 InvokeNoArg(__instance, typeof(BeholsterShrineController), "UpdateSpriteVisibility");
@@ -1345,6 +1550,8 @@ namespace EtgMultiplayer
                         pending.attempts++;
                         try
                         {
+                            if (pending.sharedKeyReceipt != null && !pending.failed && !pending.cancelled)
+                                TrySendWorldPacketToPeer(pending.sharedKeyReceipt, pending.lease.host);
                             TrySendWorldPacketToPeer(pending.packet, pending.lease.host);
                             shrineRequestsSent++;
                         }
@@ -1362,7 +1569,7 @@ namespace EtgMultiplayer
                 if (!IsClient && hosting)
                 {
                     PruneStaleShrineReservations(now);
-                    if (shrineLedger.beholsterDonationRevision != 0 && now >= beholsterRecipeSendAt)
+                    if (configuredShrineAuthority && shrineLedger.beholsterDonationRevision != 0 && now >= beholsterRecipeSendAt)
                     {
                         beholsterRecipeSendAt = now + ShrineStateRepeatSeconds;
                         byte[] recipe = ShrineRules.BuildState(ProtocolRevision, 0, 0, ShrineVerdict.Recipe, 0, 0, 0,
@@ -1463,8 +1670,22 @@ namespace EtgMultiplayer
             ShrineOutcome outcome;
             IntVector2 cell;
             bool costRejected;
-            bool success = InvokeReservedShrineNative(shrine, pending.player, pending.lease, false,
-                rule.worldObjectBenefit, out outcome, out cell, out costRejected, pending.donationMask);
+            bool success;
+            SharedShrineKeys keys = SharedKeysActive ? DescribeSharedShrine(shrine) : null;
+            sharedShrineRoll = keys;
+            try
+            {
+                success = InvokeReservedShrineNative(shrine, pending.player, pending.lease, false,
+                    rule.worldObjectBenefit, out outcome, out cell, out costRejected, pending.donationMask);
+            }
+            finally { sharedShrineRoll = null; }
+            if (success && !costRejected && keys != null && keys.random && sharedKeyRun != Guid.Empty)
+                pending.sharedKeyReceipt = SharedKeyWire.Encode(new SharedKeyPacket {
+                    MessageCode = SharedKeyWire.Request, Phase = SharedKeyPhase.Credit,
+                    Category = SharedKeyCategory.Direct, Reason = SharedKeyReason.Shrine,
+                    RunId = sharedKeyRun, FloorGeneration = sharedKeyFloor, PlayerId = participantId,
+                    TxId = ++sharedKeyNextTx, Draw = pending.txn, TargetId = pending.shrineId,
+                    Cost = keys.cost, Amount = keys.reward + 1 });
             if (!PendingShrineCurrent(pending)) return false;
             if (!success)
             {
@@ -1508,6 +1729,15 @@ namespace EtgMultiplayer
         private void PruneStaleShrineReservations(float now)
         {
             shrineLedger.ReleaseExpiredReservations(now, ShrineReservationTimeoutSeconds, shrineNativeInvocation != null);
+            if (sharedKeyShrines.Count != 0)
+                foreach (ShrineTransactionKey key in new List<ShrineTransactionKey>(sharedKeyShrines.Keys))
+                {
+                    if (key.slot == 0 && shrineNativeInvocation != null) continue;
+                    Peer owner = FindPeerBySlot(key.slot);
+                    if (sharedKeyShrines[key].expires <= now || owner == null
+                        || owner.recoveryRequired || owner.lastRx >= EffectivePeerTimeout(owner))
+                        FinishSharedShrineKeys(key, false);
+                }
             for (int slot = 1; slot <= MaxPeers; slot++)
             {
                 Peer peer = FindPeerBySlot(slot);

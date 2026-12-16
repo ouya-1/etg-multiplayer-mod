@@ -722,7 +722,13 @@ namespace EtgMultiplayer
         // v0.399.0: #377 Wave 3 protocol upgrades: MsgPlayerPoseBatch (0x0A), MsgEnemyHitBatch (0x39) + MsgEnemyHitBatchAck (0x3A), 0xC8 Downwell same-source batching, and 0x79 StraightBeamKind=4; wire byte 255 unchanged.
         // v0.400.0: #2311 #23 0x30 [7] bit 0 marks birth members; wire byte 255 unchanged.
         // v0.403.0: 40-round full-mod audit & hardening (R1-R40) + 20261214-1 live fixes (#2386-#2389); wire byte 255 unchanged.
-        public const int CompatibilityRevision = 403;
+        // v0.404.0: #2367 lobby difficulty snapshot and revision-bound ready requests.
+        // v0.405.0: A0/A1 also carry 104-byte 'K' frames; FF is a floor-scoped host BBC1 snapshot.
+        // v0.406.0: #2400 PlayerMesh flags bit 0x10 marks primary beam mesh; #2401 0xB9 bleed request carries exact amount & source gun id.
+        // v0.407.0: #820 companion kind 5 (Shadow Clone); wire byte remains 255.
+        // v0.408.0: #820 flags bit 0x40 in 0x77 identifies derived clone projectiles, not gun discharge.
+        // Compatibility 409: Iron Key (pickup 147) now settles through the team key ledger.
+        public const int CompatibilityRevision = 409;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
@@ -733,6 +739,8 @@ namespace EtgMultiplayer
         public const byte MsgEnemyTransmogrify = 0x1F;
         public const byte MsgEnemyHitBatch = 0x39;
         public const byte MsgEnemyHitBatchAck = 0x3A;
+        public const byte MsgBlankBossCap = 0xFF;
+        public const int BlankBossCapPacketSize = 8 + 52; // ETGM header + BBC1
         public const int OffsetMagic = 0;
         public const int OffsetEnvelopeType = 4;
         public const int OffsetScope = 5;

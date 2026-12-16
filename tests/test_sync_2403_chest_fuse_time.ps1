@@ -1,0 +1,242 @@
+# Issue 2403. Exercise the real packet builder, receive/duplicate paths, hooks and replay with offline Unity stubs.
+$ErrorActionPreference = 'Stop'
+$src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\EtgMultiplayerEnvironment.cs'))
+function Member([string]$signature) {
+    $m = [regex]::Match($src, '(?ms)^        ' + [regex]::Escape($signature) + '.*?^        \}')
+    if (!$m.Success) { throw "Missing source member: $signature" }
+    $m.Value
+}
+function Slice([string]$body, [string]$from, [string]$until) {
+    $a = $body.IndexOf($from, [StringComparison]::Ordinal)
+    if ($a -lt 0) { throw "Missing section: $from" }
+    $b = $body.IndexOf($until, $a, [StringComparison]::Ordinal)
+    if ($b -lt 0) { throw "Missing section end: $until" }
+    $body.Substring($a, $b - $a)
+}
+$receive = Member 'private void HandleEnvironmentState('
+$members = @(
+    Slice $src 'private const byte MsgTableFlip' 'private readonly HashSet<int> completedMimicChestSources'
+    Member 'private sealed class EnvironmentState'
+    Member 'private sealed class EnvironmentLedger'
+    Member 'public static void ChestTriggerCountdownPostfix('
+    Member 'public static void ChestFuseCountdownPostfix('
+    Member 'private static System.Collections.IEnumerator PlayClientChestFuse('
+    Member 'private System.Collections.IEnumerator ObserveHostChestFuse('
+    Member 'public static bool ChestExplodeInSadnessPrefix('
+    Member 'private void PublishChestFuseState('
+    Member 'private bool TryReplayChestFuse('
+    Member 'private byte[] BuildEnvironmentStatePacket('
+) -join [Environment]::NewLine
+# Keep the actual size checks, state admission, recovery, revision gate and fuse dispatch.
+$reader = @(
+    Slice $receive 'if (!IsClient || (packet.Length != EnvironmentPacketSize' 'if (packet[25] == RatMazeWire.EnvironmentKind)'
+    Slice $receive 'int id = BitConverter.ToInt32(packet, 8);' 'if (verboseLogs)'
+    Slice $receive 'EnvironmentState state = new EnvironmentState' 'if (kind == EnvironmentDragunBridge)'
+    Slice $receive 'if (kind == EnvironmentChest && IsChestFuseStatus(status))' 'if (status == EnvironmentTriggered && kind == EnvironmentTrap)'
+) -join [Environment]::NewLine
+$harness = @"
+using System;
+using System.Collections;
+using System.Collections.Generic;
+class EtgMultiplayerPlugin
+{
+    $members
+
+    void HandleEnvironmentState(byte[] packet)
+    {
+        $reader
+    }
+
+    const byte ProtocolRevision = 255, EnvironmentChestCarried = 7, EnvironmentTruthChestUnsealed = 8,
+        EnvironmentChestFuseLit = 9, EnvironmentChestFuseKilled = 10, EnvironmentChestFuseExploded = 11,
+        EnvironmentChestMimicTransformed = 12, EnvironmentColumnCracked = 6, EnvironmentDragunBridge = 7;
+    const int BossRewardChestPacketSize = 50, MaxPeers = 4;
+    const uint Magic = 1;
+    static EtgMultiplayerPlugin Instance;
+    EnvironmentLedger environmentStates = new EnvironmentLedger();
+    EnvironmentState lightingClientChest;
+    bool IsClient, replayingChestFuse, held, verboseLogs, sessionStarted = true;
+    int environmentColumnRegressions;
+    byte[] sent;
+    Chest target = new Chest();
+    Dictionary<int, byte[]> pendingEnvironmentReplays = new Dictionary<int, byte[]>();
+    HashSet<int> pendingEnvironmentStates = new HashSet<int>();
+    class EnvironmentDue { public void Wake() {} }
+    class FlippableCover {}
+    class DraGunRoomPlaceable {}
+    class ShrineChestResult { public byte prefab, lootKind, chestType, identifier; public ushort flags; public float x,y,z; }
+    static class Time { public static float unscaledTime; }
+    static class BraveTime { public static float ScaledTimeSinceStartup, DeltaTime; }
+    static class Mathf {
+        public static float Min(float a, float b) { return Math.Min(a,b); }
+        public static float Clamp(float x, float a, float b) { return Math.Max(a, Math.Min(x,b)); }
+        public static float Clamp01(float x) { return Clamp(x,0,1); }
+    }
+    static class ProjectileWire {
+        public static void WriteUInt32(byte[] p,int i,uint v) { BitConverter.GetBytes(v).CopyTo(p,i); }
+        public static void WriteUInt16(byte[] p,int i,ushort v) { BitConverter.GetBytes(v).CopyTo(p,i); }
+        public static void WriteSingle(byte[] p,int i,float v) { BitConverter.GetBytes(v).CopyTo(p,i); }
+    }
+    public struct Vector2 {
+        public float x,y;
+        public Vector2(float x,float y) { this.x=x; this.y=y; }
+        public Vector2 WithX(float v) { return new Vector2(v,y); }
+    }
+    public class tk2dTiledSprite {
+        public Vector2 dimensions;
+        public tk2dTiledSprite(float width) { dimensions = new Vector2(width,1); }
+    }
+    public class ChestFuseController {
+        public float progress;
+        public tk2dTiledSprite[] fuseSegmentsInOrderOfAppearance = {
+            new tk2dTiledSprite(15), new tk2dTiledSprite(50), new tk2dTiledSprite(35) };
+        public void SetFuseCompletion(float t) {
+            progress = t;
+            float left = (1f-t)*100f;
+            foreach (var s in fuseSegmentsInOrderOfAppearance) {
+                if (left > s.dimensions.x) left -= s.dimensions.x;
+                else s.dimensions = s.dimensions.WithX(left);
+            }
+        }
+    }
+    public class Chest {
+        public bool IsBroken, IsOpen, PreventFuse, pickedUp, m_hasBeenCheckedForFuses;
+        public ChestFuseController extantFuse;
+        public IEnumerator timer;
+        public int starts, nativeSteps, explosions, sounds;
+        public Chest transform { get { return this; } }
+        public Chest gameObject { get { return this; } }
+        public Vector2 position;
+        IEnumerator Native() { nativeSteps++; yield return null; }
+        public void TriggerCountdownTimer() {
+            starts++; extantFuse = new ChestFuseController(); timer = Native();
+            ChestFuseCountdownPostfix(this, ref timer); timer.MoveNext();
+            ChestTriggerCountdownPostfix(this);
+        }
+        public void ForceKillFuse() { extantFuse = null; }
+        public void ExplodeInSadness() { if (ChestExplodeInSadnessPrefix(this)) { explosions++; IsBroken=true; } }
+    }
+    static class StaticReferenceManager { public static Chest[] AllChests = new Chest[0]; }
+    static class AkSoundEngine { public static void PostEvent(string s,Chest c) { if (s.StartsWith("Play")) c.sounds++; } }
+    static bool IsFinite(float x) { return !float.IsNaN(x) && !float.IsInfinity(x); }
+    static bool IsNpcPersonalReward(Chest c) { return false; }
+    static bool IsChestFuseStatus(byte s) { return s>=9 && s<=11; }
+    static bool ShouldApplyChestFuseTransition(bool broken,bool open,byte old,byte next) { return !broken && !open; }
+    static bool IsChestCarrySourceTerminal(int id) { return false; }
+    int ResolveChestIdAlias(int id) { return id; }
+    int EnvironmentId(byte kind,Chest c) { return 1; }
+    Chest FindTruthChest(int id) { return target; }
+    Chest FindChestCarrySource(int id,Vector2 pos) { return null; }
+    bool TryReplayChestCarrySource(int id,Vector2 pos) { return true; }
+    bool ReadFoldingTableSource(EnvironmentState s,int id) { return true; }
+    bool ClientRecoveryEnvironmentHeld() { return held; }
+    bool EnvironmentReplayAllowed() { return !held; }
+    void LogBoth(string text) {}
+    void ConfirmEnvironmentApplied(byte[] p) {}
+    void ClearPendingEnvironmentRequestsForObject(int id) {}
+    void ClearPendingEnvironmentReplay(int id) { pendingEnvironmentReplays.Remove(id); }
+    void DeferEnvironmentReplay(int id, byte[] p, bool readyForUpdate=false) { pendingEnvironmentReplays[id]=p; }
+    void PublishEnvironmentState(EnvironmentState s,byte status) {
+        sent = BuildEnvironmentStatePacket(s,status); s.lastStatus=status;
+    }
+
+    static void Check(bool ok, string what) { if (!ok) throw new Exception(what); }
+    static void Near(float got,float expected,string what) {
+        Check(Math.Abs(got-expected)<0.0001f, what + ": " + got + " != " + expected);
+    }
+    static EtgMultiplayerPlugin Client(byte[] p, bool hold=false) {
+        Instance = new EtgMultiplayerPlugin { IsClient=true, held=hold };
+        Instance.HandleEnvironmentState(p);
+        return Instance;
+    }
+    static byte[] Sample(byte[] template, float seconds) {
+        byte[] p=(byte[])template.Clone(); ProjectileWire.WriteSingle(p,36,seconds); return p;
+    }
+    static void Main() {
+        var host = Instance = new EtgMultiplayerPlugin();
+        BraveTime.ScaledTimeSinceStartup = BraveTime.DeltaTime = 0.1f;
+        host.target.TriggerCountdownTimer();
+        Check(host.target.nativeSteps==1, "host native countdown");
+        Near(BitConverter.ToSingle(host.sent,36),9.9f,"first frame");
+        var s = host.environmentStates[1];
+        Time.unscaledTime=200f;
+        Near(BitConverter.ToSingle(host.BuildEnvironmentStatePacket(s,s.lastStatus),36),9.9f,"pause");
+        BraveTime.ScaledTimeSinceStartup=5.8f;
+        var late=host.BuildEnvironmentStatePacket(s,s.lastStatus);
+        Check(late.Length==40 && late[27]==0 && late[32]==1 && BitConverter.ToUInt32(late,12)==1,"wire");
+        Near(BitConverter.ToSingle(late,36),4.2f,"republished time");
+        s.bossRewardChest=new ShrineChestResult { prefab=2,lootKind=1,z=3 };
+        var boss=host.BuildEnvironmentStatePacket(s,s.lastStatus);
+        Check(boss.Length==50 && boss[27]==8 && boss[40]==2 && BitConverter.ToSingle(boss,46)==3,"boss birth");
+        s.bossRewardChest=null;
+        s.chestCarrySlot=2; s.chestCarryToken=1234;
+        var carry=host.BuildEnvironmentStatePacket(s,EnvironmentChestCarried);
+        Check(carry[26]==2 && BitConverter.ToUInt32(carry,32)==1234 && BitConverter.ToSingle(carry,36)==0,"carry");
+
+        BraveTime.ScaledTimeSinceStartup=100;
+        var c=Client(late);
+        var chest=c.target;
+        var fuse=chest.extantFuse;
+        Near(fuse.progress,0.58f,"late first frame");
+        Near(fuse.fuseSegmentsInOrderOfAppearance[2].dimensions.x,0,"skipped segment");
+        c.HandleEnvironmentState(late);
+        BraveTime.ScaledTimeSinceStartup+=0.5f;
+        c.HandleEnvironmentState(late); chest.timer.MoveNext();
+        Near(fuse.progress,0.63f,"duplicate cannot rewind");
+        c.HandleEnvironmentState(Sample(late,1)); chest.timer.MoveNext();
+        Near(fuse.progress,0.90f,"same revision correction");
+        c.HandleEnvironmentState(late); chest.timer.MoveNext();
+        Near(fuse.progress,0.90f,"stale sample");
+        Check(chest.starts==1 && chest.sounds==1 && chest.nativeSteps==0,"single visual only");
+        BraveTime.ScaledTimeSinceStartup+=1;
+        Check(!chest.timer.MoveNext() && chest.explosions==0 && !chest.IsBroken,"expiry waits for host");
+        Near(fuse.progress,1,"visual expiry");
+        host.PublishChestFuseState(host.target,EnvironmentChestFuseExploded);
+        c.HandleEnvironmentState(host.sent); c.HandleEnvironmentState(host.sent); c.HandleEnvironmentState(late);
+        Check(chest.explosions==1 && chest.starts==1,"one host terminal");
+
+        var legacy=(byte[])late.Clone(); Array.Clear(legacy,32,8);
+        c=Client(legacy);
+        Near(c.target.extantFuse.progress,0,"legacy default 10s");
+        c.HandleEnvironmentState(late); c.target.timer.MoveNext();
+        Near(c.target.extantFuse.progress,0.58f,"legacy upgraded in place");
+        float[] input={-2,0,10,12,float.NaN,float.NegativeInfinity,float.PositiveInfinity};
+        float[] expected={1,1,0,0,0,1,0};
+        for (int i=0;i<input.Length;i++) {
+            c=Client(Sample(late,input[i]));
+            Near(c.target.extantFuse.progress,expected[i],"boundary "+input[i]);
+            Check(c.target.explosions==0 && c.target.nativeSteps==0,"boundary authority");
+        }
+        c=Client(boss,true);
+        Check(c.pendingEnvironmentReplays.ContainsKey(1) && c.environmentStates[1].chestCarryToken==0,"held");
+        c.HandleEnvironmentState(Sample(boss,3)); BraveTime.ScaledTimeSinceStartup+=1;
+        c.held=false;
+        c.TryReplayChestFuse(1,new Vector2(),EnvironmentChestFuseLit);
+        Near(c.target.extantFuse.progress,0.8f,"deferred seek");
+        var killed=(byte[])late.Clone(); killed[24]=EnvironmentChestFuseKilled; ProjectileWire.WriteUInt32(killed,12,2);
+        c.HandleEnvironmentState(killed); c.HandleEnvironmentState(late);
+        Check(!c.target.timer.MoveNext() && c.target.extantFuse==null && c.target.explosions==0,"killed stays off");
+        Console.WriteLine("PASS #2403: 40/50-byte wire, late 4.2s, pause, legacy, bounds, repeat, deferred, host-only terminal.");
+    }
+}
+"@
+
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if (!(Test-Path -LiteralPath $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
+$root = Get-Item -LiteralPath 'C:\workbase'
+if ($root.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Expected a plain scratch directory' }
+$dir = Join-Path $root.FullName ('sync_2403_' + [Guid]::NewGuid().ToString('N'))
+$cs = Join-Path $dir 'Fuse.cs'
+$exe = Join-Path $dir 'Fuse.exe'
+$null = New-Item -ItemType Directory -Path $dir
+try {
+    [IO.File]::WriteAllText($cs, $harness, [Text.Encoding]::UTF8)
+    & $csc /nologo /langversion:5 /nowarn:0649 /target:exe "/out:$exe" $cs
+    if ($LASTEXITCODE) { throw "csc failed: $LASTEXITCODE" }
+    & $exe
+    if ($LASTEXITCODE) { throw "Fuse regression failed: $LASTEXITCODE" }
+} finally {
+    [IO.File]::Delete($exe)
+    [IO.File]::Delete($cs)
+    [IO.Directory]::Delete($dir)
+}

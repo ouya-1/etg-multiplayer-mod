@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
 using Dungeonator;
+using EtgMultiplayerMod;
 using HarmonyLib;
 using UnityEngine;
 
@@ -265,11 +266,23 @@ namespace EtgMultiplayer
                 player.specRigidbody.enabled = true;
                 player.gameObject.SetActive(true);
                 player.sprite.renderer.enabled = true;
+                CoopLife receipt = GetCoopLife(mySlot);
+                bool isMidRunWait = receipt.reason == LifeReasonMidRunWait || localMidRunGhostWaiting;
                 EnsureBossRevivalSafePosition(player);
                 AccessTools.Method(typeof(PlayerController), "ResurrectFromBossKill").Invoke(player, null);
                 if (bossNativeRevival != null)
                 {
                     while (bossNativeRevival.MoveNext()) yield return bossNativeRevival.Current;
+                    HealthHaver health = player.healthHaver;
+                    bool isRobot = player.characterIdentity == PlayableCharacters.Robot
+                        || player.ForceZeroHealthState || health.GetMaxHealth() <= 0f;
+                    float targetHealth, targetArmor;
+                    if (receipt.revival == CoopRevivalKind.Boss && DifficultyRewardsPolicy.TryGetBossReviveVitals(
+                        GetActiveFloorDifficultyRules(), isRobot, isMidRunWait, out targetHealth, out targetArmor))
+                    {
+                        if (!isRobot) health.ForceSetCurrentHealth(Mathf.Min(targetHealth, health.GetMaxHealth()));
+                        health.Armor = targetArmor;
+                    }
                 }
                 bossRevival = null;
                 RestoreCoopPlayer(false);
