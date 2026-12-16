@@ -60,11 +60,11 @@ namespace EtgMultiplayer
         }
     }
 
-#if !ETGM_DIFFICULTY_OFFLINE_TEST
     public partial class EtgMultiplayerPlugin
     {
         private BlankBossEncounterState blankBossCap;
         private BlankBossEncounterState pendingBlankBossCap;
+#if !ETGM_DIFFICULTY_OFFLINE_TEST
         private RoomHandler blankBossRoom;
         private string blankBossGroup;
         private bool blankBossPhasePending;
@@ -335,6 +335,7 @@ namespace EtgMultiplayer
             return BlankBossEncounterState.FormatHudCapLabel(state.GetRemainingForPlayer(participantId),
                 state.PerPlayerCap, UiLanguageIsChinese());
         }
+#endif
 
         // Scope only the player-input call site, never ForceBlank itself. OnUsedPlayerItem
         // can fire unrelated effects BEFORE DoEffect; they don't inherit an armed token.
@@ -350,6 +351,7 @@ namespace EtgMultiplayer
         [ThreadStatic] private static BlankBossUse blankBossUse;
         private static Action<PlayerController> nativeInputBlank;
 
+#if !ETGM_DIFFICULTY_OFFLINE_TEST
         private void InstallBlankBossCapHooks(Harmony harmony)
         {
             Type hooks = typeof(EtgMultiplayerPlugin);
@@ -361,7 +363,7 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(hooks, "BlankBossUseItemPrefix"),
                 finalizer: new HarmonyMethod(hooks, "BlankBossUseItemFinalizer"));
             harmony.Patch(AccessTools.Method(typeof(ReusableBlankitem), "DoEffect", new Type[] { typeof(PlayerController) }),
-                prefix: new HarmonyMethod(hooks, "BlankBossElderEffectPrefix"));
+                prefix: new HarmonyMethod(hooks, "BlankBossItemEffectPrefix"));
         }
 
         private static IEnumerable<CodeInstruction> BlankBossInputTranspiler(IEnumerable<CodeInstruction> instructions)
@@ -383,6 +385,7 @@ namespace EtgMultiplayer
             }
             if (calls != 1) throw new InvalidOperationException("Expected one manual DoConsumableBlank input site");
         }
+#endif
 
         private bool TryBeginBlankBossUse(PlayerController player, ReusableBlankitem item)
         {
@@ -393,7 +396,7 @@ namespace EtgMultiplayer
             int remaining;
             if (!state.CanLocalPlayerUseManualBlank(participantId, false, out remaining))
             {
-                ShowLayoutNotice(MenuText("No Boss Blanks left", "本场 Boss 空响次数已用完"), 1.15f);
+                ShowLayoutNotice(MenuText("Normal blank limit reached for this boss", "本场 Boss 普通空响次数已用完"), 1.15f);
                 return false;
             }
             blankBossUse = new BlankBossUse { State = state, Encounter = state.ActiveEncounterId,
@@ -424,7 +427,11 @@ namespace EtgMultiplayer
             blankBossUse = null;
             EtgMultiplayerPlugin plugin = Instance;
             ReusableBlankitem item = __instance.CurrentItem as ReusableBlankitem;
-            return item == null || plugin == null || plugin.TryBeginBlankBossUse(__instance, item);
+            // Leave only Elder Blank's own UseItem -> ForceBlank unmarked.
+            // Owning it never exempts the blank key or another item's use.
+            const int elderBlankId = 499;
+            return item == null || plugin == null || item.PickupObjectId == elderBlankId
+                || plugin.TryBeginBlankBossUse(__instance, item);
         }
 
         private static void BlankBossUseItemFinalizer(object __state)
@@ -432,7 +439,7 @@ namespace EtgMultiplayer
             blankBossUse = __state as BlankBossUse;
         }
 
-        private static void BlankBossElderEffectPrefix(ReusableBlankitem __instance, PlayerController user)
+        private static void BlankBossItemEffectPrefix(ReusableBlankitem __instance, PlayerController user)
         {
             BlankBossUse use = blankBossUse;
             if (use != null && use.Player == user && use.Item == __instance) use.Armed = true;
@@ -456,6 +463,7 @@ namespace EtgMultiplayer
             encounterId = BlankBossManualPolicy.Consume(use.State, participantId, use.State == pendingBlankBossCap);
         }
 
+#if !ETGM_DIFFICULTY_OFFLINE_TEST
         // Check only the causal head, immediately before replay. A marked zero
         // can bind only to this connection's currently occupied, live boss room.
         partial void ResolveBlankBossCapPlayer(PeerHandle source, int requested, ref Guid playerId, ref int encounterId)
@@ -484,6 +492,6 @@ namespace EtgMultiplayer
             if (blankBossCap.RecordPlayerUse(playerId, encounterId) && pending && blankBossCapOpcode != 0)
                 SendWorldPacket(BuildBlankBossCapPacket(playerId), source);
         }
-    }
 #endif
+    }
 }
