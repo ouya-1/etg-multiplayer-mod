@@ -1959,29 +1959,69 @@ namespace EtgMultiplayer
             }
         }
 
+        // Unity 停止协程、释放场景对象时可能抛异常；日志本身也不能截断后续清理。
+        private void RunCleanupStepIsolated(string phase, string domain, Action action)
+        {
+            try { action(); }
+            catch (Exception error)
+            {
+                try { LogBoth("Cleanup failed phase=" + phase + " domain=" + domain + ": " + error); }
+                catch (Exception) { }
+            }
+        }
+
+        private void ClearTransientRevivals(string phase)
+        {
+            RunCleanupStepIsolated(phase, "ClearBossRevival", ClearBossRevival);
+            RunCleanupStepIsolated(phase, "ClearChestRevival", ClearChestRevival);
+            RunCleanupStepIsolated(phase, "ClearCookieRevival", ClearCookieRevival);
+            RunCleanupStepIsolated(phase, "SetCoopChestMode", delegate { SetCoopChestMode(false); });
+        }
+
+        private void ClearClientLinkEffects(string phase)
+        {
+            RunCleanupStepIsolated(phase, "ClearPlayerShotState", delegate { ClearPlayerShotState(); });
+            RunCleanupStepIsolated(phase, "ClearCoopPastDuel", ClearCoopPastDuel);
+            RunCleanupStepIsolated(phase, "ClearSuperhotClock", ClearSuperhotClock);
+            RunCleanupStepIsolated(phase, "ClearNetworkChallengeRooms", ClearNetworkChallengeRooms);
+            RunCleanupStepIsolated(phase, "ClearRoomChallengePlaceables", ClearRoomChallengePlaceables);
+            RunCleanupStepIsolated(phase, "ClearGhostCorpses", ClearGhostCorpses);
+            RunCleanupStepIsolated(phase, "ClearAuthoredAudioPlayback", ClearAuthoredAudioPlayback);
+        }
+
+        // 幽灵等待条件、席位释放和连接计时仍由各入口处理；这里不改身份、楼层或恢复日志。
+        private void ClearClientLinkPresentation(string phase)
+        {
+            RunCleanupStepIsolated(phase, "ResetMapTeleportPending", ResetMapTeleportPending);
+            RunCleanupStepIsolated(phase, "EndClientBossIntro", EndClientBossIntro);
+            RunCleanupStepIsolated(phase, "ClearClientDisconnectExtras", ClearClientDisconnectExtras);
+            RunCleanupStepIsolated(phase, "ClearBossDeathView", ClearBossDeathView);
+            RunCleanupStepIsolated(phase, "ResetCameraZoomLeases", ResetCameraZoomLeases);
+            RunCleanupStepIsolated(phase, "ClearBossMusicState", ClearBossMusicState);
+            RunCleanupStepIsolated(phase, "ClearTreadnaughtPresentation", ClearTreadnaughtPresentation);
+        }
+
         // 清层只退本层的复活、幽灵和救援工作，不动局内身份、死亡记录与收发序号。
         // 有目标层才结转生命；清局传 null，不能虚构一次过层复活或推进旧局的 lifeRevision。
         private void PrepareCoopFloorLoad(int? nextFloor)
         {
-            coopSignals.Clear();
-            ClearBossRevival();
-            ClearChestRevival();
-            ClearCookieRevival();
-            SetCoopChestMode(false);
-            ClearHeroSacrifice();
-            ClearGunSoulReset();
-            ClearGunSoulRecoveryWorld();
-            ClearGhostShots();
-            ClearGhostCorpses();
-            ReleaseMinimapMarkers();
-            ClearGhostExploration();
-            ghostExploredRooms.Clear();
-            ClearRevivalTraversalTrace();
+            string phase = nextFloor.HasValue ? "floor-load" : "session-reset";
+            RunCleanupStepIsolated(phase, "coopSignals", coopSignals.Clear);
+            ClearTransientRevivals(phase);
+            RunCleanupStepIsolated(phase, "ClearHeroSacrifice", ClearHeroSacrifice);
+            RunCleanupStepIsolated(phase, "ClearGunSoulReset", ClearGunSoulReset);
+            RunCleanupStepIsolated(phase, "ClearGunSoulRecoveryWorld", ClearGunSoulRecoveryWorld);
+            RunCleanupStepIsolated(phase, "ClearGhostShots", delegate { ClearGhostShots(); });
+            RunCleanupStepIsolated(phase, "ClearGhostCorpses", ClearGhostCorpses);
+            RunCleanupStepIsolated(phase, "ReleaseMinimapMarkers", ReleaseMinimapMarkers);
+            RunCleanupStepIsolated(phase, "ClearGhostExploration", delegate { ClearGhostExploration(); });
+            RunCleanupStepIsolated(phase, "ghostExploredRooms", ghostExploredRooms.Clear);
+            RunCleanupStepIsolated(phase, "ClearRevivalTraversalTrace", ClearRevivalTraversalTrace);
             localDownAnchor = Vector2.zero;
             localGhostSpeed = 0f;
             wipeHoldSeconds = 0f;
             coopLifeSendTimer = 0f;
-            rescueChannels.Clear();
+            RunCleanupStepIsolated(phase, "rescueChannels", rescueChannels.Clear);
             localRescueTarget = -1;
 
             if (!nextFloor.HasValue) return;

@@ -1315,49 +1315,36 @@ namespace EtgMultiplayer
         private void ResetCurrentClientForReconnect()
         {
             coopSignals.Clear();
-            ResetRatMazeRecoveryBaseline();
-            if (gunSoulReset != null) BeginGunSoulWorldRecovery();
-            ClearBossRevival();
-            ClearChestRevival();
-            ClearCookieRevival();
-            SetCoopChestMode(false);
-            ClearHeroSacrifice();
-            CancelLocalClone();
+            const string cleanupPhase = "reconnect";
+            RunCleanupStepIsolated(cleanupPhase, "ResetRatMazeRecoveryBaseline", ResetRatMazeRecoveryBaseline);
+            if (gunSoulReset != null) RunCleanupStepIsolated(cleanupPhase, "BeginGunSoulWorldRecovery", BeginGunSoulWorldRecovery);
+            ClearTransientRevivals(cleanupPhase);
+            RunCleanupStepIsolated(cleanupPhase, "ClearHeroSacrifice", delegate { ClearHeroSacrifice(); });
+            RunCleanupStepIsolated(cleanupPhase, "CancelLocalClone", delegate { CancelLocalClone(); });
             admissionAttemptId = Guid.NewGuid();
             pendingDrillRoomEvents.Clear();
-            ReleaseDrillRoomsOnDisconnect();
-            ClearBossAssemblies();
-            ClearPastScene();
-            ClearPingSnapshot();
-            ClearPlayerShotState();
-            ClearCoopPastDuel();
-            ClearSuperhotClock();
-            ClearNetworkChallengeRooms();
-            ClearRoomChallengePlaceables();
-            ClearGhostCorpses();
-            ClearAuthoredAudioPlayback();
-            ClearClientInventoryPreparation();
+            RunCleanupStepIsolated(cleanupPhase, "ReleaseDrillRoomsOnDisconnect", delegate { ReleaseDrillRoomsOnDisconnect(); });
+            RunCleanupStepIsolated(cleanupPhase, "ClearBossAssemblies", delegate { ClearBossAssemblies(); });
+            RunCleanupStepIsolated(cleanupPhase, "ClearPastScene", delegate { ClearPastScene(); });
+            RunCleanupStepIsolated(cleanupPhase, "ClearPingSnapshot", delegate { ClearPingSnapshot(); });
+            ClearClientLinkEffects(cleanupPhase);
+            RunCleanupStepIsolated(cleanupPhase, "ClearClientInventoryPreparation", delegate { ClearClientInventoryPreparation(); });
             if (personalPauseActive)
             {
-                EndPersonalBook();
-                HandoffPersonalPause();
+                RunCleanupStepIsolated(cleanupPhase, "EndPersonalBook", delegate { EndPersonalBook(); });
+                RunCleanupStepIsolated(cleanupPhase, "HandoffPersonalPause", delegate { HandoffPersonalPause(); });
             }
             clientRecoveryHandshake = null;
             foreach (Peer existing in new System.Collections.Generic.List<Peer>(peers.Values))
                 DiscardConnectionWork(existing);
             peers.Clear();
-            foreach (int slot in new System.Collections.Generic.List<int>(remotePlayers.Keys)) RemoveRemotePlayer(slot);
-            ClearGhosts();
-            ResetMidRunJoinState(localDowned && localMidRunGhostWaiting);
-            ResetMapTeleportPending();
-            EndClientBossIntro();
-            ClearClientDisconnectExtras();
-            ClearBossDeathView();
-            ResetCameraZoomLeases();
-            ClearBossMusicState();
-            ClearTreadnaughtPresentation();
+            foreach (int slot in new System.Collections.Generic.List<int>(remotePlayers.Keys))
+                RunCleanupStepIsolated(cleanupPhase, "RemoveRemotePlayer", delegate { RemoveRemotePlayer(slot); });
+            RunCleanupStepIsolated(cleanupPhase, "ClearGhosts", delegate { ClearGhosts(); });
+            RunCleanupStepIsolated(cleanupPhase, "ResetMidRunJoinState", delegate { ResetMidRunJoinState(localDowned && localMidRunGhostWaiting); });
+            ClearClientLinkPresentation(cleanupPhase);
             sessionAuthority.ReleaseSlot();
-            ClearPendingEnemyHits();
+            RunCleanupStepIsolated(cleanupPhase, "ClearPendingEnemyHits", ClearPendingEnemyHits);
             hasRosterRevision = false;
             sinceLastRx = PeerTimeout;
             helloTimer = 0f;

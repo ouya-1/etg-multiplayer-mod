@@ -103,16 +103,22 @@ namespace EtgMultiplayer
         // 严格长度是刻意的——截断的数据报绝不能被半解码成"某几个敌人的血量"。
         public static bool Validate(byte[] data, byte revision)
         {
-            if (data == null || data.Length < HeaderSize) return false;
-            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;
-            if (data[4] != Message || data[7] != revision) return false;
-            if (data[5] > ModeSpawn) return false;
-            int count = data[6];
+            return ValidateRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        // Whole packets and borrowed slices must pass the same checks before any HP is applied.
+        public static bool ValidateRange(byte[] data, int offset, int length, byte revision)
+        {
+            if (data == null || length < HeaderSize || offset < 0 || offset > data.Length - length) return false;
+            if (BitConverter.ToUInt32(data, offset) != WireProtocol.Magic) return false;
+            if (data[offset + 4] != Message || data[offset + 7] != revision) return false;
+            if (data[offset + 5] > ModeSpawn) return false;
+            int count = data[offset + 6];
             if (count <= 0 || count > MaxRecords) return false;
-            if (data.Length != HeaderSize + RecordSize * count) return false;
+            if (length != HeaderSize + RecordSize * count) return false;
             for (int i = 0; i < count; i++)
             {
-                int off = HeaderSize + i * RecordSize;
+                int off = offset + HeaderSize + i * RecordSize;
                 if (!Finite(BitConverter.ToSingle(data, off + CurrentOffset))) return false;
                 if (!Finite(BitConverter.ToSingle(data, off + MaxOffset))) return false;
             }

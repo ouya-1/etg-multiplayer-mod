@@ -1,11 +1,11 @@
 #requires -Version 7.0
 param(
-    [ValidateSet('Inventory','Projection','Integrated','Final')][string]$Mode = 'Inventory',
+    [ValidateSet('Inventory','Projection','Integrated','Final')][string]$Mode = 'Integrated',
     [ValidatePattern('^[0-9a-f]{8,40}$')][string]$Baseline = '68f9f7f9',
     [ValidateSet('All','Core','Session','Combat','Cross','B01','B02','B03','B04','B05','B06')][string]$Group = 'All'
 )
 $ErrorActionPreference = 'Stop'
-if ($Mode -ne 'Inventory') { throw "NOT RUN: $Mode ($Group) needs the later domain fixtures and integration gates." }
+
 . (Join-Path $PSScriptRoot 'PacketDomainProjection.ps1')
 
 function Assert-Owners($Rows) {
@@ -105,7 +105,7 @@ namespace EtgMultiplayer {
     throw 'Lookup accepted ref instead of out'
 }
 
-function Test-InputAdapters($Index) {
+function Test-InputAdapters($Index, $section) {
     # Use the production adapter, scratch, copy, slice and budget, with no game references.
     $type = 'EtgMultiplayer.EtgMultiplayerPlugin'
     $members = New-TestProjection -Index $Index -MemberIds @(
@@ -113,18 +113,83 @@ function Test-InputAdapters($Index) {
         "M:$type.CopyPacket(System.Byte[],System.Int32,System.Int32)"
     )
     $slice = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketSlice'
-    $budget = Get-TestMember -Index $Index -Id 'F:EtgMultiplayer.WireProtocol.DatagramBudget'
+    $wire = New-TestProjection -Index $Index -MemberIds @(
+        'F:EtgMultiplayer.WireProtocol.DatagramBudget', 'F:EtgMultiplayer.WireProtocol.EnvelopeSize',
+        'F:EtgMultiplayer.WireProtocol.MaxInnerPayload', 'F:EtgMultiplayer.WireProtocol.Revision',
+        'F:EtgMultiplayer.WireProtocol.Magic'
+    )
+    $health = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.EnemyHealthWire'
+    $projectile = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.ProjectileWire'
+    $revision = Get-TestMember -Index $Index -Id "F:$type.ProtocolRevision"
     $program = @"
 using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
 namespace EtgMultiplayer {
 $($slice.Source)
-public static class WireProtocol { $($budget.Source) }
+$($health.Source)
+$($projectile.Source)
+public static class WireProtocol { $($wire.Code) }
 public partial class EtgMultiplayerPlugin {
 $($members.Code)
+    $($revision.Source)
+    private static bool ActorsC2(byte[] data, int offset, int length, byte opcode, out bool valid) {
+        switch (opcode) {
+            $($section.ToString())
+            default: valid = false; return false;
+        }
+    }
     private static int passed;
     private static void Check(bool ok, string label) {
         if (!ok) throw new Exception(label);
         passed++;
+    }
+    private static void Probe(byte[] packet, bool expected) {
+        byte[] frame = new byte[packet.Length + 13];
+        Buffer.BlockCopy(packet, 0, frame, 7, packet.Length);
+        bool valid;
+        Check(EnemyHealthWire.Validate(packet, ProtocolRevision) == expected, "C2 whole");
+        Check(ActorsC2(frame, 7, packet.Length, 0xC2, out valid) && valid == expected, "C2 shifted");
+    }
+    private static void TestHealth() {
+        Check(EnemyHealthWire.MaxRecords == 82, "capacity");
+        foreach (int n in new int[] { 0, 1, 82, 83 }) {
+            byte[] p = new byte[8 + 14*n];
+            ProjectileWire.WriteUInt32(p, 0, WireProtocol.Magic);
+            p[4] = 0xC2; p[6] = (byte)n; p[7] = ProtocolRevision;
+            for (byte m = 0; m <= 3; m++) {
+                p[5] = m;
+                Probe(p, m <= 2 && (n == 1 || n == 82));
+            }
+            if (n != 82) continue;
+            p[5] = 0;
+            foreach (int i in new int[] { 0, 4, 7 }) {
+                p[i] ^= 1; Probe(p, false); p[i] ^= 1;
+            }
+            foreach (int field in new int[] { 2, 6 }) {
+                int at = 8 + 81*14 + field;
+                foreach (float v in new float[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity }) {
+                    ProjectileWire.WriteSingle(p, at, v); Probe(p, false);
+                }
+                ProjectileWire.WriteSingle(p, at, -float.MaxValue); Probe(p, true);
+            }
+            byte[] shifted = new byte[p.Length + 11];
+            Buffer.BlockCopy(p, 0, shifted, 5, p.Length);
+            long start = 0;
+            for (int i = -256; i < 8192; ++i) {
+                if (i == 0) start = GC.GetAllocatedBytesForCurrentThread();
+                bool valid;
+                if (!EnemyHealthWire.Validate(p, ProtocolRevision)
+                    || !ActorsC2(shifted, 5, p.Length, 0xC2, out valid) || !valid)
+                    throw new Exception("C2 warmed validation failed");
+            }
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+            if (bytes != 0) throw new Exception("C2 allocated " + bytes);
+            Check(!EnemyHealthWire.ValidateRange(p, int.MaxValue, p.Length, ProtocolRevision), "offset overflow");
+            Check(!EnemyHealthWire.ValidateRange(p, 1, int.MaxValue, ProtocolRevision), "length overflow");
+            Array.Resize(ref p, p.Length + 1); Probe(p, false);
+            Array.Resize(ref p, p.Length - 2); Probe(p, false);
+        }
     }
     public static void Main() {
         Check(string.Join(",", Enum.GetNames(typeof(PacketEntry))) == "Whole,Slice,Shape", "entry kinds");
@@ -145,6 +210,7 @@ $($members.Code)
         byte[] large = PacketInput.Exact(b, 17, n + 1);
         Check(large.Length == n + 1 && large[0] == 201 && large[n] == b[n + 17], "large slice copy");
         Check(large != PacketInput.Exact(b, 17, n + 1), "no large scratch");
+        TestHealth();
         Console.WriteLine(passed);
     }
 }
@@ -162,8 +228,8 @@ $($members.Code)
         & $csc.FullName /nologo /noconfig /langversion:5 /target:exe "/out:$exe" $src
         if ($LASTEXITCODE) { throw "C# 5 adapter compilation exit $LASTEXITCODE" }
         $count = & $exe
-        if ($LASTEXITCODE -or $count -ne '9') { throw "Adapter exit $LASTEXITCODE checks=$count" }
-        Write-Host "PASS adapter $count/9 (.NET Framework csc /langversion:5)"
+        if ($LASTEXITCODE -or $count -ne '70') { throw "Adapter exit $LASTEXITCODE checks=$count" }
+        Write-Host "PASS adapters 9 + C2 61 = $count; C2 warm=8192 allocated=0B (.NET Framework csc /langversion:5)"
     } finally {
         $env:TEMP,$env:TMP = $previous
         foreach ($path in $src,$exe) { if (Test-Path -LiteralPath $path) { (Get-TestInputPlainItem $path).Delete() } }
@@ -171,10 +237,6 @@ $($members.Code)
     }
 }
 
-$commit = git --no-pager --no-optional-locks --no-replace-objects --no-lazy-fetch -C (Split-Path -Parent $PSScriptRoot) rev-parse --verify "$Baseline^{commit}"
-if ($LASTEXITCODE -or $commit -cne '68f9f7f98818be122b3e271238a0345cee4ea23c') {
-    throw 'Inventory requires the frozen 68f9f7f9 baseline.'
-}
 $rows = @(Get-PacketDomainMap | Sort-Object Opcode)
 $map = Assert-Owners $rows
 $swapped = @($rows | ForEach-Object { $_.PSObject.Copy() })
@@ -190,30 +252,64 @@ $sets = @{ All='B01 B02 B03 B04 B05 B06'; Session='B01 B02 B03 B05'; Combat='B01
 $focus = if ($Group -eq 'Core') { $sets.All } elseif ($sets[$Group]) { $sets[$Group] } else { $Group }
 $summary = foreach ($domain in $focus.Split(' ')) { "$domain=$(@(Get-PacketDomainMap -Domain $domain).Count)" }
 Write-Host "PASS owners 255/255 ($Group focus: $summary); negative controls 3/3 (duplicate, missing, wrong-domain swap)"
-$old = New-PacketDomainIndex -Baseline $Baseline
-$reference = Assert-Inventory $old $Baseline $map
-$current = New-PacketDomainIndex
-$null = Assert-Inventory $current 'worktree' $map $reference
-# B00 precedes the six validators. Check each real nested type when it exists;
-# an absent domain is pending, never a passing production projection.
-$present = 0
-foreach ($domain in $sets.All.Split(' ')) {
-    $expected = @(Get-PacketDomainMap -Domain $domain)
-    if (!$current.Compilation.GetTypeByMetadataName($expected[0].TypeName)) { continue }
-    $validator = Get-PacketDomainValidator $current $domain
-    $seen = @{}
-    foreach ($case in Get-PacketOuterCases $current $validator) {
-        if ($map[$case.Opcode].Domain -cne $domain) { throw ('WrongDomain {0}: 0x{1:X2}' -f $domain,$case.Opcode) }
-        if ($seen.ContainsKey($case.Opcode)) { throw ('Duplicate {0}: 0x{1:X2}' -f $domain,$case.Opcode) }
-        $seen[$case.Opcode] = $true
+# Legacy tables exist only at the frozen commit, never in the current checkout.
+if ($Mode -eq 'Inventory') {
+    $commit = git --no-pager --no-optional-locks --no-replace-objects --no-lazy-fetch -C (Split-Path -Parent $PSScriptRoot) rev-parse --verify "$Baseline^{commit}"
+    if ($LASTEXITCODE -or $commit -cne '68f9f7f98818be122b3e271238a0345cee4ea23c') {
+        throw 'Inventory requires the frozen 68f9f7f9 baseline.'
     }
-    foreach ($op in $expected.Opcode) {
-        if (!$seen.ContainsKey($op)) { throw ('Missing {0}: 0x{1:X2}' -f $domain,$op) }
-    }
-    $present++
+    $old = New-PacketDomainIndex -Baseline $Baseline
+    $null = Assert-Inventory $old $Baseline $map
 }
-Write-Host "Candidate validator tables found=$present/6 pending=$(6-$present)"
+$current = New-PacketDomainIndex
+
+# Compare executable syntax only; comments cannot fake a route.
+function Tokens($node) { ($node.DescendantTokens() | ForEach-Object Text) -join '' }
+$owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
+function PluginMethod([string]$name) {
+    Get-TestMember -Index $current -TypeName $owner -Kind Method -Name $name
+}
+$core = PluginMethod TryValidatePacketCore
+$order = 'Player','Actors','Combat','World','Economy','Session'
+$calls = foreach ($d in $order) { "Packet$d.TryValidate(data,offset,length,opcode,entry,outvalid)" }
+if ((Tokens $core.Node.Body) -cne ('{return' + ($calls -join '||') + ';}')) {
+    throw 'PacketValidation: expected six ownership routes with unchanged arguments'
+}
+$entries = Get-PacketEntryMembers $current
+$paths = @{
+    Whole = 'returnIsCompletePacketCore(data,0,data==null?0:data.Length,PacketEntry.Whole);'
+    Slice = 'returnIsCompletePacketCore(data,offset,length,PacketEntry.Slice);'
+    Range = 'returnTryValidatePacketCore(data,offset,length,opcode,PacketEntry.Slice,outvalid);'
+    Shape = 'returnTryValidatePacketCore(data,offset,length,opcode,PacketEntry.Shape,outvalid);'
+}
+foreach ($key in $paths.Keys) {
+    if ((Tokens $entries[$key].Node.Body.Statements.Last()) -cne $paths[$key]) { throw "Entry drift: $key" }
+}
+$complete = PluginMethod IsCompletePacketCore
+if ((Tokens $complete.Node.Body.Statements.Last()) -cne 'returnTryReadPacketOpcode(data,offset,length,outopcode)&&TryValidatePacketCore(data,offset,length,opcode,entry,outvalid)&&valid;') {
+    throw 'IsCompletePacketCore must require both ownership and validity'
+}
+$seen = @{}
+foreach ($domain in $sets.All.Split(' ')) {
+    $validator = Get-PacketDomainValidator $current $domain
+    foreach ($case in Get-PacketOuterCases $current $validator) {
+        $op = $case.Opcode
+        if ($seen.ContainsKey($op)) { throw ('Duplicate case 0x{0:X2}' -f $op) }
+        if (!$map.ContainsKey($op) -or $map[$op].Domain -cne $domain) { throw ('WrongDomain {0}: 0x{1:X2}' -f $domain,$op) }
+        $seen.Add($op,$case)
+    }
+}
+foreach ($op in 1..255) { if (!$seen.ContainsKey($op)) { throw ('Missing case 0x{0:X2}' -f $op) } }
+Write-Host "PASS PacketValidation Whole/Slice/Range/Shape -> $order; unique labels=$($seen.Count)/255 duplicate cases=0"
+$section = $seen[0xC2].Section
+$wrapper = Get-TestMember -Index $current -Id 'M:EtgMultiplayer.EnemyHealthWire.Validate(System.Byte[],System.Byte)'
+$handler = PluginMethod HandleEnemyHealth
+if ((Tokens $section) -cne 'caseEnemyHealthWire.Message:valid=EnemyHealthWire.ValidateRange(data,offset,length,ProtocolRevision);returntrue;' -or
+    (Tokens $wrapper.Node.Body) -cne '{returnValidateRange(data,0,data==null?0:data.Length,revision);}' -or
+    (Tokens $handler.Node.Body.Statements[1]) -cne 'if(!EnemyHealthWire.Validate(data,ProtocolRevision))return;' -or
+    !(Tokens $handler.Node.Body).Contains('EnemyHealthWire.ReadRecord(data,i,outrawId,outcurrent,outmax,outseq)')) {
+    throw 'C2 must share EnemyHealthWire.ValidateRange before decoding'
+}
+Write-Host 'PASS 0xC2 PacketActors and HandleEnemyHealth share EnemyHealthWire.ValidateRange'
 Test-ValidatorLookup $current
-Write-Host 'PASS metadata self-test 2/2 (overload, ref/out; fixture only)'
-Test-InputAdapters $current
-Write-Host 'PASS Inventory only. Domain behavior, entry integration and final cleanup NOT RUN.'
+Test-InputAdapters $current $section

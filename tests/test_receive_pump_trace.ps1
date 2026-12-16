@@ -13,6 +13,11 @@ $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLangu
 # Get each projection's own dependencies. Never check out the baseline over the worktree.
 function Unit($name) {
     $relative = "src/EtgMultiplayer$name.cs"
+    if (!$revision -and $name -eq 'ModReceivePump') {
+        $pump = @(Get-ChildItem -LiteralPath (Join-Path $repo 'src') -Recurse -File -Force -Filter 'EtgMultiplayerModReceivePump.cs')
+        if ($pump.Count -ne 1) { throw "Expected one EtgMultiplayerModReceivePump.cs, found $($pump.Count)" }
+        return [IO.File]::ReadAllText($pump[0].FullName)
+    }
     if (!$revision) { return [IO.File]::ReadAllText((Join-Path $repo $relative)) }
     $lines = git --no-optional-locks -C $repo cat-file blob "${revision}:$relative"
     if ($LASTEXITCODE) { throw "Missing $relative in $revision" }

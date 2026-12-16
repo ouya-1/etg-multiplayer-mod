@@ -331,9 +331,11 @@ try {
     # Every input identity is captured once, here, and reused by the report - the finally block must
     # never have to read a file to describe what ran.
     $retirementSource = Join-Path $sourceRoot 'EtgMultiplayerActiveEffectRetirementRules.cs'
-    $loggingSource = Join-Path $sourceRoot 'EtgMultiplayerModLoggingShutdown.cs'
+    $loggingSource = @(Get-ChildItem -LiteralPath $sourceRoot -Recurse -File -Force -Filter 'EtgMultiplayerModLoggingShutdown.cs' | ForEach-Object FullName)
+    if ($loggingSource.Count -gt 1) { throw "Ambiguous EtgMultiplayerModLoggingShutdown.cs under $sourceRoot" }
     $inputPaths += @(& $extractor -Source $sourceRoot -Domain ActiveEffects -PathsOnly | Where-Object { $_ -ne $product })
-    $inputPaths += @($retirementSource, $loggingSource | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+    $inputPaths += @($retirementSource | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+    $inputPaths += $loggingSource
     $identityBefore = @($inputPaths | ForEach-Object { Identity $_ })
     $unreadableInputs = @($identityBefore | Where-Object { -not $_.readable } | ForEach-Object { $_.path })
     $extractIdentity = Identity $extractor
@@ -751,7 +753,7 @@ try {
             'EtgMultiplayerCombat.cs' = @('IsFinite')
             'EtgMultiplayerRadialSlowComposition.cs' = @('ComposeRadialSlow')
         }
-        if (Test-Path -LiteralPath $loggingSource -PathType Leaf) {
+        if ($loggingSource.Count) {
             $selection['EtgMultiplayerMod.cs'] = @('Magic', 'MaxPeers')
             $selection['EtgMultiplayerModLoggingShutdown.cs'] = @('verboseLogs')
         }

@@ -32,7 +32,9 @@ if ($Baseline) {
 }
 $stub = Read 'tests/PlayerShotModelTests.cs'
 $prior = Read 'tests/test_r31_b_playershots.ps1'
-$mod = Read 'src/EtgMultiplayerModSendCoalesce.cs'
+$coalesce = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter 'EtgMultiplayerModSendCoalesce.cs')
+if ($coalesce.Count -ne 1) { throw "Expected one EtgMultiplayerModSendCoalesce.cs, found $($coalesce.Count)" }
+$mod = Read ([IO.Path]::GetRelativePath($root, $coalesce[0].FullName))
 $net = Read 'src/EtgMultiplayerProjectileNativeCapture.cs'
 $shots = Read 'src/EtgMultiplayerPlayerShots.cs'
 $wire = Read 'src/EtgMultiplayerProtocol.cs'

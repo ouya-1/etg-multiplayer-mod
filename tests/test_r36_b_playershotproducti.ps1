@@ -52,7 +52,9 @@ function Probe($name,$code,$units) {
 # Borrow fixture C# text only; do not execute earlier runners.
 $stub=Read (Join-Path $PSScriptRoot 'PlayerShotModelTests.cs')
 $prior=Read (Join-Path $PSScriptRoot 'test_r31_b_playershots.ps1')
-$mod=Read (Unit ModSendCoalesce)
+$coalesce=@(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter 'EtgMultiplayerModSendCoalesce.cs')
+if($coalesce.Count -ne 1){throw "Expected one EtgMultiplayerModSendCoalesce.cs, found $($coalesce.Count)"}
+$mod=Read $coalesce[0].FullName
 $net=Read (Unit ProjectileNativeCapture)
 $shots=Read (Unit PlayerShots)
 $wire=Read (Unit Protocol)

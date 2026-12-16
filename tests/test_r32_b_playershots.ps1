@@ -33,7 +33,9 @@ $shots = Candidate 'src/EtgMultiplayerPlayerShots.cs'
 $producer = Candidate 'src/EtgMultiplayerPlayerShotProduction.cs'
 $stub = Read 'tests/PlayerShotModelTests.cs'
 $net = Read 'src/EtgMultiplayerProjectileNativeCapture.cs'
-$mod = Read 'src/EtgMultiplayerModSendCoalesce.cs'
+$coalesce = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter 'EtgMultiplayerModSendCoalesce.cs')
+if ($coalesce.Count -ne 1) { throw "Expected one EtgMultiplayerModSendCoalesce.cs, found $($coalesce.Count)" }
+$mod = Read ([IO.Path]::GetRelativePath($root, $coalesce[0].FullName))
 $wire = Read 'src/EtgMultiplayerProtocol.cs'
 $cs = 'using System.Text;' + [char]10 + (Slice $stub 'using System;' 'internal static class CompatShotShell')
 $cs = $cs.Replace('public class Collection {','public class Collection { public int GetInstanceID() { return GetHashCode(); }')

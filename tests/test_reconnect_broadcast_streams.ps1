@@ -30,6 +30,12 @@ function Write-NewText([string]$Path, [string]$Text) {
 }
 function Read-Plugin([string]$File) {
     $path = Join-Path $source $File
+    if ($File -eq 'EtgMultiplayerModReceivePump.cs') {
+        $pump = @(Get-ChildItem -LiteralPath $source -Recurse -File -Force -Filter $File)
+        if ($pump.Count -ne 1) { throw "Expected one $File under $source, found $($pump.Count)" }
+        $path = $pump[0].FullName
+        No-Reparse $path
+    }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path))
     $errors = @($tree.GetDiagnostics() | Where-Object { $_.Severity.ToString() -eq 'Error' })
     if ($errors.Count) { throw "Source parse failed: $File $errors" }

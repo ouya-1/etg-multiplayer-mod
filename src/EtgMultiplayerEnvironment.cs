@@ -259,18 +259,16 @@ namespace EtgMultiplayer
             }
         }
         private readonly Dictionary<uint, ChestKeyEscrow> chestKeyEscrows = new Dictionary<uint, ChestKeyEscrow>();
-        // Until Stage 2.7 other partials still increment this field, and probes access it by name.
-        // Keep it as the single stored value; the cursor is a stack-local value on each call.
-        private uint environmentRequestCounter;
+        private readonly EtgMultiplayerEnvTransactionCursor environmentRequestCursor = new EtgMultiplayerEnvTransactionCursor();
 
         private uint ResolveEnvironmentTransaction(uint txn = 0u)
         {
-            EnvTransactionCursor cursor = new EnvTransactionCursor(environmentRequestCounter);
-            if (txn == 0u) txn = cursor.Next();
-            else cursor.Observe(txn);
-            environmentRequestCounter = cursor.Current;
-            return txn;
+            return environmentRequestCursor.Resolve(txn);
         }
+
+        private uint NextEnvironmentRequestId() { return ResolveEnvironmentTransaction(); }
+        private uint PeekEnvironmentRequestId() { return environmentRequestCursor.Current; }
+        private void ResetEnvironmentRequestCursor() { environmentRequestCursor.Reset(); }
 
         // The request deadline is anchored to the first send and never moves:
         // retries get their own schedule so a host that never answers still
@@ -1320,9 +1318,7 @@ namespace EtgMultiplayer
             // P2-2 (H2): the client transaction counter is the other half of the same
             // lifecycle - it must not keep counting across a floor boundary that resets the
             // ledger, or the ledger and the counter stay permanently out of step.
-            EnvTransactionCursor cursor = new EnvTransactionCursor(environmentRequestCounter);
-            cursor.Reset();
-            environmentRequestCounter = cursor.Current;
+            ResetEnvironmentRequestCursor();
             // P2-3 (M12): a client's queued sends belong to the floor that produced them;
             // replaying them onto the next floor would break terrain the host rebuilt.
             pendingEnvironmentSends.Clear();

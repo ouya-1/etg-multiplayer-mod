@@ -131,7 +131,7 @@ namespace EtgMultiplayer
                     valid = DemonWallDeathWire.ValidateRange(data, offset, length, ProtocolRevision);
                     return true;
                 case EnemyHealthWire.Message:
-                    valid = ValidEnemyHealth(data, offset, length, data[offset + 6], data[offset + 7]);
+                    valid = EnemyHealthWire.ValidateRange(data, offset, length, ProtocolRevision);
                     return true;
                 case EnemySubPartsWire.Message:
                     valid = EnemySubPartsWire.ValidateRange(data, offset, length, ProtocolRevision);
@@ -223,19 +223,6 @@ namespace EtgMultiplayer
                     byte flags = data[offset + 10 + 3 * record];
                     if (flags != CompanionAdmission.DeathFlagsSilentRetire
                         && (flags & ~(byte)(3 | CompanionAdmission.DeathFlagsDisplacerImage)) != 0) return false;
-                }
-                return true;
-            }
-            private static bool ValidEnemyHealth(byte[] data, int offset, int length, int count, byte revision)
-            {
-                if (revision != ProtocolRevision || data[offset + 5] > EnemyHealthWire.ModeSpawn
-                    || count <= 0 || count > EnemyHealthWire.MaxRecords
-                    || length != EnemyHealthWire.HeaderSize + EnemyHealthWire.RecordSize * count) return false;
-                for (int record = 0; record < count; record++)
-                {
-                    int entry = offset + EnemyHealthWire.HeaderSize + record * EnemyHealthWire.RecordSize;
-                    if (!IsFinite(BitConverter.ToSingle(data, entry + EnemyHealthWire.CurrentOffset))
-                        || !IsFinite(BitConverter.ToSingle(data, entry + EnemyHealthWire.MaxOffset))) return false;
                 }
                 return true;
             }

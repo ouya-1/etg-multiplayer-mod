@@ -1159,7 +1159,7 @@ namespace EtgMultiplayer
             bool sent = plugin.SendCustomEnvironmentTrapRequest(EnvironmentId(EnvironmentTrap, __0.transform),
                 center, BracketKeyTrapAction);
             plugin.LogBoth("BRACKET-KEY request slot=" + plugin.mySlot + " center=" + center
-                + (sent ? " txn=" + plugin.environmentRequestCounter : " not queued"));
+                + (sent ? " txn=" + plugin.PeekEnvironmentRequestId() : " not queued"));
             __state = __instance.PreventsReinforcements;
             __instance.PreventsReinforcements = false;
             clientProjectileRoomTargetsDepth++;

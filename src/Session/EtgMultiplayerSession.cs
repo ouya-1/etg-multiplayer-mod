@@ -1464,46 +1464,33 @@ namespace EtgMultiplayer
             if (unheldLobbyDisconnect || old.participantId == Guid.Empty) hitHistories.Remove(old);
             if (IsClient)
             {
-                ResetRatMazeRecoveryBaseline();
-                if (gunSoulReset != null) BeginGunSoulWorldRecovery();
-                ClearBossRevival();
-                ClearChestRevival();
-                ClearCookieRevival();
-                SetCoopChestMode(false);
+                const string cleanupPhase = "disconnect";
+                RunCleanupStepIsolated(cleanupPhase, "ResetRatMazeRecoveryBaseline", ResetRatMazeRecoveryBaseline);
+                if (gunSoulReset != null) RunCleanupStepIsolated(cleanupPhase, "BeginGunSoulWorldRecovery", BeginGunSoulWorldRecovery);
+                ClearTransientRevivals(cleanupPhase);
                 admissionAttemptId = Guid.NewGuid();
                 pendingDrillRoomEvents.Clear();
-                ReleaseDrillRoomsOnDisconnect();
-                ClearBossAssemblies();
-                ClearHeroSacrifice();
-                ClearPastScene();
-                CancelLocalClone();
-                ClearPingSnapshot();
-                ClearPlayerShotState();
-                ClearCoopPastDuel();
-                ClearSuperhotClock();
-                ClearNetworkChallengeRooms();
-                ClearRoomChallengePlaceables();
-                ClearGhostCorpses();
-                ClearAuthoredAudioPlayback();
+                RunCleanupStepIsolated(cleanupPhase, "ReleaseDrillRoomsOnDisconnect", delegate { ReleaseDrillRoomsOnDisconnect(); });
+                RunCleanupStepIsolated(cleanupPhase, "ClearBossAssemblies", delegate { ClearBossAssemblies(); });
+                RunCleanupStepIsolated(cleanupPhase, "ClearHeroSacrifice", delegate { ClearHeroSacrifice(); });
+                RunCleanupStepIsolated(cleanupPhase, "ClearPastScene", delegate { ClearPastScene(); });
+                RunCleanupStepIsolated(cleanupPhase, "CancelLocalClone", delegate { CancelLocalClone(); });
+                RunCleanupStepIsolated(cleanupPhase, "ClearPingSnapshot", delegate { ClearPingSnapshot(); });
+                ClearClientLinkEffects(cleanupPhase);
                 if (personalPauseActive)
                 {
-                    EndPersonalBook();
-                    HandoffPersonalPause();
+                    RunCleanupStepIsolated(cleanupPhase, "EndPersonalBook", delegate { EndPersonalBook(); });
+                    RunCleanupStepIsolated(cleanupPhase, "HandoffPersonalPause", delegate { HandoffPersonalPause(); });
                 }
-                foreach (int slot in remotePlayers.Keys) RemoveDoctorParticipant(slot);
-                ClearGhosts();
-                ClearRemotePlayers();
+                foreach (int slot in remotePlayers.Keys)
+                    RunCleanupStepIsolated(cleanupPhase, "RemoveDoctorParticipant", delegate { RemoveDoctorParticipant(slot); });
+                RunCleanupStepIsolated(cleanupPhase, "ClearGhosts", delegate { ClearGhosts(); });
+                RunCleanupStepIsolated(cleanupPhase, "ClearRemotePlayers", delegate { ClearRemotePlayers(); });
                 // A link drop retains the local ghost waiter and the journal for authenticated rebind.
-                ResetMidRunJoinState(preserveLocalGhostWait: true);
-                ResetMapTeleportPending();
-                EndClientBossIntro();
-                ClearClientDisconnectExtras();
-                ClearBossDeathView();
-                ResetCameraZoomLeases();
-                ClearBossMusicState();
-                ClearTreadnaughtPresentation();
+                RunCleanupStepIsolated(cleanupPhase, "ResetMidRunJoinState", delegate { ResetMidRunJoinState(preserveLocalGhostWait: true); });
+                ClearClientLinkPresentation(cleanupPhase);
                 sessionAuthority.ReleaseSlot();
-                ClearPendingEnemyHits();
+                RunCleanupStepIsolated(cleanupPhase, "ClearPendingEnemyHits", ClearPendingEnemyHits);
                 hasRosterRevision = false;
                 link = LinkState.Connecting;
                 linkError = "Host timed out; reconnecting.";

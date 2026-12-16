@@ -59,7 +59,7 @@ namespace EtgMultiplayer
             state.reported = true;
             state.localActive = active;
             state.reportAt = Time.unscaledTime;
-            uint txn = ++plugin.environmentRequestCounter;
+            uint txn = plugin.NextEnvironmentRequestId();
             byte[] packet = plugin.BuildEnvironmentRequestPacket(id, EnvironmentCursePot, 0f, position, txn);
             packet[24] = EnvironmentTrapRequest;
             packet[EnvironmentFlipDirectionOffset] = (byte)(active ? 1 : 0);

@@ -23,7 +23,9 @@ function Slice($s,$a,$b) {
     $s.Substring($i,$j-$i)
 }
 $shots = Read 'src/EtgMultiplayerPlayerShots.cs'
-$mod = Read 'src/EtgMultiplayerModSendCoalesce.cs'
+$coalesce = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter 'EtgMultiplayerModSendCoalesce.cs')
+if ($coalesce.Count -ne 1) { throw "Expected one EtgMultiplayerModSendCoalesce.cs, found $($coalesce.Count)" }
+$mod = Read ([IO.Path]::GetRelativePath($root, $coalesce[0].FullName))
 if ($Baseline) {
     $env:GIT_NO_LAZY_FETCH = '1'
     $before = git --no-pager --no-optional-locks -c core.fsmonitor=false -C $root show --no-ext-diff --no-textconv HEAD:src/EtgMultiplayerPlayerShots.cs
