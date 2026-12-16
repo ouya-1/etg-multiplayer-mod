@@ -16,7 +16,7 @@ $schema = [regex]::Match($lobby, 'public const int SchemaVersion = (\d+);').Grou
 $admit = [regex]::Matches($lobby, '(?ms)^        public bool (?:MatchesCapabilities|MatchesTransport)\(.*?^        \}')
 $finish = [regex]::Match($pickups, '(?ms)^        private void FinishClientPickupOutcome\(.*?^        \}').Value
 $sharedRemoval = [regex]::Match($finish, '(?ms)^            if \(mine && OrdinarySharedKey.*?^            \}').Value
-if ($compat -ne '409' -or !$schema -or $admit.Count -ne 2 -or !$sharedRemoval -or
+if ($compat -ne '410' -or !$schema -or $admit.Count -ne 2 -or !$sharedRemoval -or
     !$finish.Contains('if (completedPickupGrants.Contains(id)) return;') -or
     !$finish.Contains('completedPickupGrants.Add(id);')) { throw 'Missing shared-key compatibility/removal contract' }
 $lobbyMethods = ($admit | ForEach-Object Value) -join "`n"
@@ -84,11 +84,13 @@ $(Method 'ApplySharedKeyMirror')
     static void MixedCompatibility() {
         const int current = $compat, old = 408;
         var a = new Lobby { Protocol = current };
-        var b = new Lobby { Protocol = old };
-        if (!a.MatchesCapabilities(current, 5, "fixture", "sockets")
-            || a.MatchesCapabilities(old, 5, "fixture", "sockets")
-            || b.MatchesCapabilities(current, 5, "fixture", "sockets"))
-            throw new Exception("409 <-> 408 admission");
+        foreach (int previous in new int[] { old, 409 }) {
+            var b = new Lobby { Protocol = previous };
+            if (!a.MatchesCapabilities(current, 5, "fixture", "sockets")
+                || a.MatchesCapabilities(previous, 5, "fixture", "sockets")
+                || b.MatchesCapabilities(current, 5, "fixture", "sockets"))
+                throw new Exception(current + " <-> " + previous + " admission");
+        }
     }
 
     void Run(int id, int amount) {
@@ -125,7 +127,7 @@ $(Method 'ApplySharedKeyMirror')
             new Pickups().Run(147, 1);
             new Pickups().Run(147, 2);
             MixedCompatibility();
-            Console.WriteLine("PASS: 3 shared ground key cases (host credit, client replay/mirror); mixed 408/409 blocked both ways");
+            Console.WriteLine("PASS: 3 shared ground key cases (host credit, client replay/mirror); 408/410 and 409/410 blocked both ways");
             return 0;
         } catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }
     }

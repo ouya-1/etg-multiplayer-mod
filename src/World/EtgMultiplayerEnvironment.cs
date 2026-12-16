@@ -57,6 +57,31 @@ namespace EtgMultiplayer
         // (kind==Column && status==ColumnCracked).
         private const byte EnvironmentColumnCracked = 6;
 
+        // Wire values are not ordered. Keep the two revision streams independent;
+        // only the presentation of a particular native Chest joins their outcomes.
+        internal enum ChestEnd : byte { Live, Opened, Broken, Retired }
+
+        internal static ChestEnd ChestEndFor(byte kind, byte status)
+        {
+            if (kind == EnvironmentMajor)
+                return status == EnvironmentBroken ? ChestEnd.Broken : ChestEnd.Live;
+            if (kind != EnvironmentChest) return ChestEnd.Live;
+            if (status == EnvironmentChestCarried || status == EnvironmentChestMimicTransformed)
+                return ChestEnd.Retired;
+            if (status == EnvironmentBroken || status == EnvironmentChestFuseExploded)
+                return ChestEnd.Broken;
+            return status == EnvironmentOpened ? ChestEnd.Opened : ChestEnd.Live;
+        }
+
+        internal sealed class ChestTerminalView
+        {
+            internal ChestEnd end;
+            internal string animation;
+            internal float finishAt;
+            internal tk2dSpriteAnimationClip originalBreak;
+            internal bool visualOpen; // custom shell visuals do not grant gameplay state
+        }
+
         internal sealed class EnvironmentState
         {
             public int id;
@@ -385,6 +410,8 @@ namespace EtgMultiplayer
         // Retained for sibling partial files (EtgMultiplayerHangingInteraction / EtgMultiplayerMasteryHiddenFloor).
         private static readonly FieldInfo NativeHangingHasFallen = AccessTools.Field(typeof(HangingObjectController), "m_hasFallen");
         private static readonly FieldInfo ChestExtantFuseField = AccessTools.Field(typeof(Chest), "extantFuse");
+        private static readonly FieldInfo ChestBreakOverride = AccessTools.Field(typeof(Chest), "overrideBreakAnimName");
+        private static readonly FieldInfo ChestSpawnPending = AccessTools.Field(typeof(Chest), "m_temporarilyUnopenable");
         private static readonly MethodInfo ChestExplodeInSadnessMethod = AccessTools.Method(typeof(Chest), "ExplodeInSadness");
         private static readonly FieldInfo GungeonEggBrokenField = AccessTools.Field(typeof(GungeonEggItem), "m_isBroken");
         private static readonly MethodInfo GungeonEggHatchMethod = AccessTools.Method(typeof(GungeonEggItem), "HatchToDragun");
@@ -726,6 +753,8 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(hooks, "CoopChestGivePrefix"));
             harmony.Patch(NativeChestResurrection,
                 transpiler: new HarmonyMethod(hooks, "ChestResurrectionTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(Chest), "SpawnBehavior_CR"),
+                postfix: new HarmonyMethod(hooks, "ChestTerminalSpawnPostfix"));
             MethodInfo chestRoomEntered = AccessTools.Method(typeof(Chest), "RoomEntered",
                 new Type[] { typeof(PlayerController) });
             if (chestRoomEntered != null)
@@ -912,6 +941,7 @@ namespace EtgMultiplayer
             environmentState.environmentSnapshotTimer = 0.75f;
             if (IsClient)
             {
+                if (!ClientRecoveryEnvironmentHeld()) RepairTerminalChests();
                 foreach (EnvironmentState state in environmentState.environmentStates.Values)
                     if (state.kind == EnvironmentSellPit && !state.terminalTrigger) ApplySellPitState(state);
                 // Bounded per tick: a room's whole snapshot arrives at once and
@@ -1176,6 +1206,7 @@ namespace EtgMultiplayer
             coopChestTransforms.Clear();
             // 冻结 id 属于"这一层那些对象"：换层后实例全换，冻结表必须跟着换（否则新对象会继承旧 id）。
             environmentState.environmentFrozenIdByInstance.Clear();
+            environmentState.chestTerminalViews.Clear();
             environmentState.chestFrozenIdByInstance.Clear();
             environmentState.chestIdAliases.Clear();
             environmentState.pendingUnlockedChestOpens.Clear();

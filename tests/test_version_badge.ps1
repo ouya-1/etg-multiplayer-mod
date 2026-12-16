@@ -126,7 +126,8 @@ if ($version.Groups[1].Value -ne $revision.Groups[1].Value) {
         $revision.Groups[1].Value + ' (rule 0.<CompatibilityGen>.<DeploySeq>; reset DeploySeq to 0 when compatibility moves)')
 }
 # Lightweight result and raw logs remain; only this run's copied sources and exe are regenerable.
-$result.wiringChecks = 5
+if ($revision.Groups[1].Value -ne '410' -or $version.Groups[2].Value -ne '0') { throw 'Expected M6 badge 0.410.0' }
+$result.wiringChecks = 6
 $result.versionRule = ('0.' + $revision.Groups[1].Value + '.' + $version.Groups[2].Value)
 $result.status = 'passed'
 } catch {

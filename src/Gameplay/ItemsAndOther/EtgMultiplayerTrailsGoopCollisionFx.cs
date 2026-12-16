@@ -466,7 +466,9 @@ namespace EtgMultiplayer
         {
             if (ClientItemAuthorityPrefix() || __instance == null) return true;
             Gun gun = __instance.GetComponent<Gun>();
-            if (gun != null && gun.PickupObjectId == 550) return true;
+            // #196 OnReloadPressed (even full clip): keep the native delayed animation.
+            // Client terrain writes remain blocked; the delayed postfix sends the intent.
+            if (gun != null && (gun.PickupObjectId == 550 || gun.PickupObjectId == 196)) return true;
             GameObject spawnObject = __instance.SpawnObject;
             if (spawnObject == null || spawnObject.GetComponent<Projectile>() != null) return true;
             bool isGoopOrManaged = (gun != null && gun.PickupObjectId == 196)
@@ -515,6 +517,11 @@ namespace EtgMultiplayer
             if (gun == null || gun.barrelOffset == null) yield break;
             Vector2 p1 = gun.barrelOffset.position.XY();
             Vector2 delta = (gun.barrelOffset.rotation * Vector3.right * 2.5f).XY();
+            if (gun.PickupObjectId == 196)
+            {
+                SendGunGoop(gun, null, GoopWire.GunIgnite, p1, p1 + delta, null);
+                yield break;
+            }
             float deg = BraveMathCollege.Atan2Degrees(delta);
             int packed = MasteryHiddenFloorRules.PackGoopLineParams(
                 MasteryHiddenFloorRules.GoopLineModeIgnite, deg, 2.5f, 2f);
@@ -709,7 +716,6 @@ namespace EtgMultiplayer
                 hh != null && hh.IsDead,
                 actor.IsGone,
                 hh != null && hh.IsVulnerable,
-                hh != null && hh.CanCurrentlyBeKilled,
                 actor.IsHarmlessEnemy,
                 hh != null && hh.IsBoss,
                 hh != null && hh.IsSubboss,
@@ -971,12 +977,9 @@ namespace EtgMultiplayer
                     __0.MyRigidbody.RegisterTemporaryCollisionException(__0.OtherRigidbody, 0.5f);
                     return false;
                 }
-                if (!IsActorEligibleForCheeseEat(actor, enemy.predictedEaten))
-                {
-                    __0.MyRigidbody.RegisterTemporaryCollisionException(__0.OtherRigidbody, 0.5f);
-                    return false;
-                }
-                __0.MyRigidbody.RegisterTemporaryCollisionException(__0.OtherRigidbody, 0.5f);
+                // The pre-collision predicate already skips predictedEaten. Never install
+                // a second native exception that would survive a rejection during overlap.
+                if (!IsActorEligibleForCheeseEat(actor, enemy.predictedEaten)) return false;
                 if (plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, CheeseWheelEatEnemyTrapAction))
                 {
                     enemy.predictedEaten = true;

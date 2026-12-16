@@ -493,7 +493,7 @@ namespace EtgMultiplayer
         private void HandleParticipantHello(byte[] packet, PeerHandle endpoint)
         {
             if (IsClient || !hosting) return;
-            if (packet[6] != ProtocolRevision || packet.Length != ContentManifest.HelloSize + CompatCatalogHello.TrailerBytes
+            if (packet.Length != ContentManifest.HelloSize + CompatCatalogHello.TrailerBytes || packet[6] != ProtocolRevision
                 || (packet[7] & HelloRequesterBoundBlankAck) == 0
                 || BitConverter.ToInt32(packet, ContentManifest.HelloCompatibilityOffset)
                     != WireProtocol.CompatibilityRevision)

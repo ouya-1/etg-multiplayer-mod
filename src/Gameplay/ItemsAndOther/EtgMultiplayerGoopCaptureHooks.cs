@@ -188,6 +188,7 @@ namespace EtgMultiplayer
 
         private void InstallGoopAuthorityHooks(Harmony harmony)
         {
+            GunGoopScope.Install(harmony);
             Type manager = typeof(DeadlyDeadlyGoopManager);
             foreach (string name in new string[] { "AddGoopCircle", "AddGoopRing", "AddGoopLine",
                 "AddGoopRect", "RemoveGoopCircle", "IgniteGoopCircle", "FreezeGoopCircle",

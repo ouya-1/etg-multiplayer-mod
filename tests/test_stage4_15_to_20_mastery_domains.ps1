@@ -2,7 +2,11 @@
 # Offline C# 5 fixtures for the exact production members, with native game seams stubbed.
 $ErrorActionPreference='Stop'
 $src=Join-Path $PSScriptRoot '../src'
-function Source($n){Get-Content -Raw -LiteralPath (Join-Path $src "EtgMultiplayer$n.cs")}
+function Source($n){
+    $files=@(Get-ChildItem -LiteralPath $src -Recurse -File -Filter "EtgMultiplayer$n.cs")
+    if($files.Count -ne 1){throw "Expected one $n"}
+    Get-Content -Raw -LiteralPath $files[0].FullName
+}
 function One($s,$pattern){
     $m=[regex]::Matches($s,$pattern)
     if($m.Count -ne 1){throw "Expected one source match: $pattern"}
@@ -90,6 +94,10 @@ $gates
  bool IsClient=true,sessionStarted=true,hosting=true;
  int activeItemFairyGrants=1,myFloor=1,hostFloorCounter=1,applyingHealthHitSlot=9,applyingEffectAttributionSlot=11;
  int sends,hits,acks; byte lastAck;
+ EtgMultiplayerPlugin activeEffectsState {get{return this;}}
+ int BeginEffectAttributionScope(int slot){int old=applyingEffectAttributionSlot; applyingEffectAttributionSlot=slot;return old;}
+ void EndEffectAttributionScope(int slot){applyingEffectAttributionSlot=slot;}
+ EtgMultiplayerPlugin projectilesState {get{return this;}}
  float hostCheeseLastEatAudioAt;
  string tickTrace="";
  static int clientBeamTransmogItemId,clientAuthoritativeBulletClearDepth,clientProjectileRoomTargetsDepth,clientReplicaHasActiveEnemiesDepth,clientDirectStunForwardDepth,pendingPlayerExplosionSource;
@@ -140,6 +148,7 @@ $members
    try{ApplySackKnightPoisonTrapPrefix(p,7,1,3,new PeerHandle(),Vector2.zero,SackKnightPoisonTrapAction);}
    catch(InvalidOperationException){threw=true;}
    Check(threw&&p.applyingHealthHitSlot==9,"poison restores previous owner even if native ApplyEffect throws");
+   actor.healthHaver.CanCurrentlyBeKilled=false;
    p.TryExecuteHostCheeseEat(7,1,4,new PeerHandle(),false);
    Check(actor.erases==1&&p.lastAck==EnvironmentAckApplied&&p.applyingEffectAttributionSlot==11,"Cheese awards once and restores attribution");
    p.TryExecuteHostCheeseEat(7,1,5,new PeerHandle(),false);

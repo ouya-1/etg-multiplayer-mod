@@ -457,7 +457,7 @@ $cs += @'
         }
         public static int Run() {
             Check(Wire403.Revision == 255 && Wire403.CompatibilityRevision == 403, "ad05db88 protocol");
-            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 409
+            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 410
                 && PlayerShotProductionScanBudget == 256 && PlayerShotSendBudget == 12 && Warm >= 5000,"protocol/budget");
             registry.Register(LongKey,new object()); registry.Register(MidKey,new object()); registry.Register("v:q",new object());
             int tests=0, failures=0;

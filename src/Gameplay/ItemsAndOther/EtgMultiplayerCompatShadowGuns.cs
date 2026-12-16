@@ -163,6 +163,28 @@ namespace EtgMultiplayer
             }
         }
 
+        // The approved shadow prefab has no passive items. Classify the *whole*
+        // discharge before the first setter: a modified base module belongs on 0x77
+        // just like its clones. A one-element modifiedVolley alone is not evidence:
+        // PlayerStats builds one even for a plain, unmodified single-module gun.
+        private static bool CanShadowDirectShot(Gun gun, Gun stock, ProjectileModule module)
+        {
+            if (stock == null || gun.IsHeroSword || module.IsDuctTapeModule || module.isExternalAddedModule
+                || module.CloneSourceIndex >= 0 || module.mirror
+                || (module.shootStyle != ProjectileModule.ShootStyle.SemiAutomatic
+                    && module.shootStyle != ProjectileModule.ShootStyle.Automatic)) return false;
+            ProjectileVolleyData live = gun.Volley;
+            if (live != null && (live.projectiles.Count != 1 || live.projectiles[0] != module)) return false;
+            if (live == null && gun.singleModule != module) return false;
+            ProjectileVolleyData original = stock.RawSourceVolley;
+            if (original != null && original.projectiles.Count != 1) return false;
+            ProjectileModule basis = original == null ? stock.singleModule : original.projectiles[0];
+            return basis != null && basis.shootStyle == module.shootStyle && !basis.mirror
+                && basis.angleFromAim == module.angleFromAim && basis.angleVariance == module.angleVariance
+                && basis.alternateAngle == module.alternateAngle && basis.inverted == module.inverted
+                && basis.positionOffset == module.positionOffset;
+        }
+
         // Owner fills PossibleSourceGun from CurrentGun even for an item-spawned shot.
         // Only the firing event is evidence. Added modules aren't on the shadow prefab;
         // a derived beam's inherited Gun is a visual hint, not evidence it will be drawn.
@@ -175,23 +197,41 @@ namespace EtgMultiplayer
             {
                 Projectile lastProj = gun.LastProjectile;
                 int source = module.IsDuctTapeModule || module.isExternalAddedModule ? -1 : gun.PickupObjectId;
-                if (source >= 0 && plugin.NeedsSynergyRelay(gun, player, lastProj, source))
-                    source = EncodeForcedRelaySource(source);
-                plugin.firedShotSources[lastProj] = source;
-                // A setter in the native volley is evidence of a discharge, not a held trigger.
-                if (source < 0 || plugin.pickupWireMap == null || plugin.pickupWireMap.ShadowGun(source) == null
-                    || (module.shootStyle != ProjectileModule.ShootStyle.SemiAutomatic
-                        && module.shootStyle != ProjectileModule.ShootStyle.Automatic)
-                    || gun.HasShootStyle(ProjectileModule.ShootStyle.Charged)
-                    || gun.HasShootStyle(ProjectileModule.ShootStyle.Beam)) return;
-                if (gun == player.CurrentGun) plugin.weaponsState.primaryShot.Note(gun);
-                else if (gun == player.CurrentSecondaryGun) plugin.weaponsState.secondaryShot.Note(gun);
+                if (lastProj == null) return;
+                if (source < 0 || module.shootStyle == ProjectileModule.ShootStyle.Beam)
+                {
+                    plugin.firedShotSources[lastProj] = source;
+                    return;
+                }
+                // Until positively confirmed, retain the source for template resolution
+                // but never skip a real projectile (including final/reload volleys).
+                plugin.firedShotSources[lastProj] = EncodeForcedRelaySource(source);
+                if (!plugin.ShadowPlayerGunsEnabled || plugin.pickupWireMap == null
+                    || !CanShadowDirectShot(gun, plugin.pickupWireMap.ShadowGun(source), module)
+                    || plugin.NeedsSynergyRelay(gun, player, lastProj, source)) return;
+                if (gun == player.CurrentGun) plugin.weaponsState.primaryShot.Begin(gun, lastProj);
+                else if (gun == player.CurrentSecondaryGun) plugin.weaponsState.secondaryShot.Begin(gun, lastProj);
             }
+        }
+
+        private void ConfirmDirectShadowShot(Projectile projectile)
+        {
+            int source;
+            if (!firedShotSources.TryGetValue(projectile, out source)
+                || source > -2 || source == CloneShotSource820) return;
+            PlayerController owner = projectile.Owner as PlayerController;
+            if (owner == null || owner != GameManager.Instance.PrimaryPlayer || owner is PlayerSpaceshipController) return;
+            if (weaponsState.primaryShot.Confirm(owner.CurrentGun, projectile)
+                || weaponsState.secondaryShot.Confirm(owner.CurrentSecondaryGun, projectile))
+                firedShotSources[projectile] = DecodeShotSourceId(source);
         }
 
         public static void ForgetFiredShot(Projectile __instance)
         {
-            if (Instance != null) Instance.firedShotSources.Remove(__instance);
+            if (Instance == null) return;
+            Instance.weaponsState.primaryShot.Forget(__instance);
+            Instance.weaponsState.secondaryShot.Forget(__instance);
+            Instance.firedShotSources.Remove(__instance);
         }
 
         // Batch 2 (#12/#10): propagate source gun ownership to derived beams without blindly

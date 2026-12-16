@@ -42,7 +42,10 @@ namespace EtgMultiplayer
         {
             Projectile projectile = bullet != null ? bullet.Projectile : null;
             if (projectile == null || __instance == null) return;
-            EnemyBankProjectileCreated(__instance, bullet.BankName, projectile.gameObject);
+            // CreateProjectileFromBank usually captured this same borrow already.
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.projectilesState.hostProjectileIds.ContainsKey(projectile)) return;
+            plugin.CaptureBankProjectile(__instance, bullet.BankName, projectile.gameObject, projectile);
         }
 
         public static void EnemyBulletScriptInitializing(BulletScriptSource __instance)
@@ -64,7 +67,23 @@ namespace EtgMultiplayer
                 plugin.projectilesState.enemyScriptOwners.Remove(__instance.BulletManager);
         }
 
-        private static int MeduziBankProjectileIndex(AIBulletBank bank, string bulletName, Projectile projectile)
+        // Bank entries name prefabs, never pooled live instances. Recheck a Unity-destroyed
+        // component and discard all templates on floor teardown.
+        private Projectile BankProjectileComponent(GameObject prefab)
+        {
+            Projectile component;
+            if (projectilesState.bankProjectileComponents.TryGetValue(prefab, out component) && component != null)
+                return component;
+            component = prefab.GetComponent<Projectile>();
+            if (component != null)
+            {
+                if (projectilesState.bankProjectileComponents.Count >= 512) projectilesState.bankProjectileComponents.Clear();
+                projectilesState.bankProjectileComponents[prefab] = component;
+            }
+            return component;
+        }
+
+        private int MeduziBankProjectileIndex(AIBulletBank bank, string bulletName, Projectile projectile)
         {
             AIBulletBank original = bank != null && bank.aiActor != null ? bank.aiActor.bulletBank : null;
             if (original == null || projectile == null) return -1;
@@ -75,7 +94,7 @@ namespace EtgMultiplayer
             {
                 AIBulletBank.Entry entry = original.Bullets[i];
                 if (entry.BulletObject != null
-                    && ProjectileMatches(entry.BulletObject.GetComponent<Projectile>(), projectile, true))
+                    && ProjectileMatches(BankProjectileComponent(entry.BulletObject), projectile, true))
                     return i;
             }
             return -1;
@@ -85,48 +104,63 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __result == null || __instance == null) return;
-            if (plugin.TryCaptureForgeHammerProjectile(__instance, bulletName, __result)) return;
+            plugin.CaptureBankProjectile(__instance, bulletName, __result, null);
+        }
+
+        private void CaptureBankProjectile(AIBulletBank bank, string bulletName, GameObject created, Projectile actual)
+        {
+            // One burst typically uses one bank. Cache its fixed components, not the
+            // owner, trap binding or selected bullet (all can change during a burst).
+            if (projectilesState.inspectedBank != bank)
+            {
+                projectilesState.inspectedBank = bank;
+                projectilesState.bankHammer = bank.GetComponent<ForgeHammerController>();
+                projectilesState.bankStatue = bank.GetComponent<BossStatuesController>();
+            }
+            if (projectilesState.bankHammer != null && TryCaptureForgeHammerProjectile(bank, bulletName, created)) return;
             // P5-19②（用户裁定 2026-09-22）："LotJ 镰刀弹幕纳入敌人弹丸通道"。`SuperReaperController`
             // 不登记进 `enemyStates`，它的 bank 走**无主**形态那条路（炮塔同款的登记/抑制/指纹索引），
             // 所以在两个分支之前统一短路：`IsLotJBank` 按父子链判、不依赖 `aiActor`/`gameActor` 的
             // 取值 ⇒ prefab 带不带 AIActor（`LOTJ-PROBE: aiactor=0/1` 的两种实机形态）都由这一处覆盖。
-            if (plugin.IsLotJBank(__instance))
+            if (IsLotJBank(bank))
             {
-                plugin.HandleTrapBankProjectile(__instance, bulletName, __result, true);
+                HandleTrapBankProjectile(bank, bulletName, created, true);
                 return;
             }
-            if (IsStatueRootBank(__instance))
+            if (projectilesState.bankStatue != null && projectilesState.bankStatue.bulletBank == bank)
             {
-                plugin.HandleTrapBankProjectile(__instance, bulletName, __result, false);
+                HandleTrapBankProjectile(bank, bulletName, created, false);
                 return;
             }
             int owner;
-            bool scriptOwner = plugin.projectilesState.enemyScriptOwners.TryGetValue(__instance, out owner);
-            if (__instance.aiActor == null && !scriptOwner)
+            bool scriptOwner = projectilesState.enemyScriptOwners.TryGetValue(bank, out owner);
+            if (bank.aiActor == null && !scriptOwner)
             {
-                plugin.HandleTrapBankProjectile(__instance, bulletName, __result, false);
+                HandleTrapBankProjectile(bank, bulletName, created, false);
                 return;
             }
-            if (plugin.IsClient || !plugin.hosting) return;
-            if (!scriptOwner && !plugin.TryFindEnemyActor(__instance.aiActor, out owner))
+            if (IsClient || !hosting) return;
+            if (actual == null) actual = created.GetComponent<Projectile>();
+            if (actual == null || projectilesState.hostProjectileIds.ContainsKey(actual)) return;
+            if (!scriptOwner && !TryFindEnemyActor(bank.aiActor, out owner))
             {
-                owner = plugin.EnemyVfxDyingIdFor(__instance.aiActor);
+                owner = EnemyVfxDyingIdFor(bank.aiActor);
                 if (owner < 0) return;
             }
-            int index = __instance.Bullets.IndexOf(__instance.GetBullet(bulletName));
-            if (__instance.aiActor != null && __instance.aiActor.EnemyGuid == "c367f00240a64d5d9f3c26484dc35833")
+            int index;
+            if (bank.aiActor != null && bank.aiActor.EnemyGuid == "c367f00240a64d5d9f3c26484dc35833")
             {
                 // GetBullet can fall back to `default` when a requested name is missing.
                 // A temporary bank shares BulletObject with the authored bank: use that
                 // exact resource reference rather than silently using the fallback entry.
-                Projectile actual = __result.GetComponent<Projectile>();
-                index = MeduziBankProjectileIndex(__instance, bulletName, actual);
-                if (plugin.projectilesState.meduziBankCaptureLogs.Add(__instance.GetInstanceID()))
-                    plugin.LogBoth("meduzi bank projectile host bank=" + __instance.name + " aiActor=" + __instance.aiActor.name
+                index = MeduziBankProjectileIndex(bank, bulletName, actual);
+                if (projectilesState.meduziBankCaptureLogs.Add(bank.GetInstanceID()))
+                    LogBoth("meduzi bank projectile host bank=" + bank.name + " aiActor=" + bank.aiActor.name
                         + " bullet=" + bulletName + " index=" + index + " owner=" + (actual != null && actual.Owner != null ? 1 : 0));
             }
+            else index = bank.Bullets.IndexOf(bank.GetBullet(bulletName));
             if (index < 0 || index > ushort.MaxValue) return;
-            plugin.RegisterHostProjectile(__result.GetComponent<Projectile>(), owner, 0, (ushort)index, 0, 0);
+            RegisterHostProjectile(actual, owner, 0, (ushort)index, 0, 0);
         }
 
         // Only the controller's own serialized root bank owns the opening rings/cross.
@@ -339,12 +373,11 @@ namespace EtgMultiplayer
             // 不得再认领。否则会铸出新的敌方网络 id、写进 `hostProjectileIds`，随后池复用时的
             // `ForgetLocalPlayerShot` 又丢掉玩家通道条目，对象被两条通道各复制一次且都不落定。
             if (localPlayerShots.ContainsKey(projectile)) return;
-            if (projectile.GetComponent<BeamController>() != null) return;
             AIActor actor = projectile.Owner as AIActor;
             if (actor == null && projectile.Owner == null && projectile.Shooter != null)
                 actor = projectile.Shooter.aiActor;
             int owner;
-            if (actor == null || actor.CompanionOwner != null) return;
+            if (actor == null || actor.CompanionOwner != null || projectile.GetComponent<BeamController>() != null) return;
             if (rescan) projectilesState.enemyRescanLookups++;
             if (!TryFindEnemyActor(actor, out owner)) return;
             AIBulletBank bank = actor.bulletBank;
@@ -354,7 +387,7 @@ namespace EtgMultiplayer
                     for (int i = 0; i < bank.Bullets.Count; i++)
                     {
                         GameObject bullet = bank.Bullets[i].BulletObject;
-                        if (bullet != null && ProjectileMatches(bullet.GetComponent<Projectile>(), projectile, pass == 0))
+                        if (bullet != null && ProjectileMatches(BankProjectileComponent(bullet), projectile, pass == 0))
                         { RegisterHostProjectile(projectile, owner, 0, (ushort)i, 0, 0); return; }
                     }
             }
@@ -438,6 +471,7 @@ namespace EtgMultiplayer
             state.id = ++projectilesState.nextProjectileId;
             if (state.id == 0) state.id = ++projectilesState.nextProjectileId;
             state.projectile = projectile;
+            state.loopBlocked = null;
             state.owner = owner;
             state.kind = kind;
             state.template = template;
@@ -578,10 +612,7 @@ namespace EtgMultiplayer
             {
                 NetworkProjectile state = plugin.projectilesState.hostProjectiles[id];
                 state.terminalEffects |= 1;
-                state.terminalExplosion = new RemoteProjectileExplosion {
-                    position = cd != null ? cd.Contact : __instance.specRigidbody.UnitCenter,
-                    sourceNormal = sourceNormal
-                };
+                state.SetTerminalExplosion(cd != null ? cd.Contact : __instance.specRigidbody.UnitCenter, sourceNormal);
             }
         }
 
@@ -612,10 +643,7 @@ namespace EtgMultiplayer
             if (!plugin.projectilesState.hostProjectileIds.TryGetValue(projectile, out id)) return;
             NetworkProjectile state = plugin.projectilesState.hostProjectiles[id];
             if (state.terminalCollision != null) return;
-            state.terminalCollision = new RemoteProjectileCollision {
-                x = collision.Contact.x, y = collision.Contact.y,
-                normalX = collision.Normal.x, normalY = collision.Normal.y
-            };
+            state.SetTerminalImpact(collision.Contact, collision.Normal);
             state.terminalEffects |= kind;
             if (projectileDeath) state.terminalEffects |= 64;
         }
@@ -637,6 +665,23 @@ namespace EtgMultiplayer
             NetworkProjectile state;
             if (!projectilesState.hostProjectiles.TryGetValue(id, out state)) return;
             UnlinkHostProjectile(id, state.projectile);
+            if (state.terminalEffects == 0 && state.terminalCollision == null && state.terminalExplosion == null)
+            {
+                // Retire immediately. Only IDs survive until the end of this frame,
+                // never the pooled projectile or its mutable state.
+                ReturnHostNetworkProjectile(state);
+                int frame = Time.frameCount;
+                if (projectilesState.plainRemoveFrame != frame)
+                {
+                    FlushPlainProjectileRemoves();
+                    projectilesState.plainRemoveFrame = frame;
+                }
+                projectilesState.scratchPlainRemoveIds.Add(id);
+                if (projectilesState.scratchPlainRemoveIds.Count == 64) FlushPlainProjectileRemoves();
+                return;
+            }
+            // Preserve reliable order across plain / FX / plain runs.
+            FlushPlainProjectileRemoves();
             bool hasExplosion = (state.terminalEffects & 1) != 0 && state.terminalExplosion != null;
             byte[] packet = hasExplosion ? projectilesState.projectileExplosionPacket
                 : state.terminalCollision == null ? projectilesState.projectileRemovePacket : projectilesState.projectileImpactPacket;
@@ -691,30 +736,8 @@ namespace EtgMultiplayer
 
         private void RemoveHostProjectilesBatched(List<uint> ids)
         {
-            if (ids == null || ids.Count == 0) return;
-            if (ids.Count == 1)
-            {
-                RemoveHostProjectile(ids[0]);
-                return;
-            }
-            projectilesState.scratchPlainRemoveIds.Clear();
-            for (int i = 0; i < ids.Count; i++)
-            {
-                uint id = ids[i];
-                NetworkProjectile state;
-                if (!projectilesState.hostProjectiles.TryGetValue(id, out state)) continue;
-                bool hasSpecial = state.terminalEffects != 0 || state.terminalCollision != null || state.terminalExplosion != null;
-                if (hasSpecial)
-                {
-                    RemoveHostProjectile(id);
-                    continue;
-                }
-                UnlinkHostProjectile(id, state.projectile);
-                ReturnHostNetworkProjectile(state);
-                projectilesState.scratchPlainRemoveIds.Add(id);
-                if (projectilesState.scratchPlainRemoveIds.Count == 64) FlushPlainProjectileRemoves();
-            }
-            if (projectilesState.scratchPlainRemoveIds.Count > 0) FlushPlainProjectileRemoves();
+            // Tick and native death callbacks share the same ordered 0x31 queue.
+            for (int i = 0; i < ids.Count; i++) RemoveHostProjectile(ids[i]);
         }
 
         private void FlushPlainProjectileRemoves()

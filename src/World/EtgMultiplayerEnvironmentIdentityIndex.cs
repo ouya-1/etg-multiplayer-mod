@@ -130,6 +130,37 @@ namespace EtgMultiplayer
             environmentState.environmentFrozenIdByInstance[instance] = frozen;
         }
 
+        private ChestEnd ChestLedgerEnd(int id, byte kind)
+        {
+            EnvironmentState state;
+            return id > 0 && environmentState.environmentStates.TryGetValue(id, out state) && state.kind == kind
+                ? ChestEndFor(kind, state.lastStatus) : ChestEnd.Live;
+        }
+
+        private ChestEnd CurrentChestEnd(Chest chest, int incomingChestId)
+        {
+            int id = EnvironmentId(EnvironmentChest, chest);
+            if (environmentState.completedMimicChestSources.Contains(id) || IsChestCarrySourceTerminal(id))
+                return ChestEnd.Retired;
+            ChestEnd end = ChestLedgerEnd(id, EnvironmentChest);
+            if (incomingChestId != id && incomingChestId > 0)
+            {
+                ChestEnd other = ChestLedgerEnd(incomingChestId, EnvironmentChest);
+                if (other > end) end = other;
+            }
+            ChestTerminalView view;
+            if (environmentState.chestTerminalViews.TryGetValue(chest, out view) && view.end > end)
+                end = view.end;
+            if (end == ChestEnd.Retired) return end;
+            // The Major must be the component on the same object, never a nearby
+            // breakable or a revision compared against this chest's revision.
+            MajorBreakable major = chest.GetComponent<MajorBreakable>();
+            if (chest.IsBroken || (major != null && (major.IsDestroyed
+                || ChestLedgerEnd(EnvironmentId(EnvironmentMajor, major), EnvironmentMajor) == ChestEnd.Broken)))
+                return ChestEnd.Broken;
+            return end == ChestEnd.Live && chest.IsOpen ? ChestEnd.Opened : end;
+        }
+
         internal void ReFreezeEnvironmentChestId(Chest chest)
         {
             if (chest == null || chest.transform == null || IsNpcPersonalReward(chest)) return;

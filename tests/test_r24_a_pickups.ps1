@@ -598,7 +598,7 @@ $cs += @'
             catch(Exception ex){Check(false,ex.GetType().Name+": "+ex.Message);}
         }
         static int Main(){
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==409,"pinned wire/compat");
+            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410,"pinned wire/compat");
             Run(delegate {new EtgMultiplayerPlugin().Rejoin(1);});
             Run(delegate {new EtgMultiplayerPlugin().Rejoin(2);});
             foreach(bool sack in new[]{false,true})

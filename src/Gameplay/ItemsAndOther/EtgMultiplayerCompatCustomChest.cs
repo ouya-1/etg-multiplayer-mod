@@ -300,9 +300,10 @@ namespace EtgMultiplayer
             bool isOpen, bool playStateAnim, out string resolvedOpenAnim)
         {
             resolvedOpenAnim = null;
-            if (target == null || def == null || def.ShellPrefab == null) return false;
+            if (target == null || target.IsBroken || def == null || def.ShellPrefab == null) return false;
+            isOpen |= target.IsOpen;
             Chest shell = def.ShellPrefab;
-            if (target.sprite != null && shell.sprite != null && shell.sprite.Collection != null)
+            if (!isOpen && target.sprite != null && shell.sprite != null && shell.sprite.Collection != null)
                 target.sprite.SetSprite(shell.sprite.Collection, shell.sprite.spriteId);
             if (target.spriteAnimator != null && shell.spriteAnimator != null && shell.spriteAnimator.Library != null)
                 target.spriteAnimator.Library = shell.spriteAnimator.Library;
@@ -478,7 +479,7 @@ namespace EtgMultiplayer
             state.Revision = msg.Revision;
             state.X = msg.X;
             state.Y = msg.Y;
-            state.IsOpen = msg.IsOpen;
+            state.IsOpen |= msg.IsOpen;
             state.Key = CompatCustomChestWire.DecodeKey(packet, msg);
             CompatCustomChestVisualDef resolved;
             CompatApi.CustomChestVisuals.TryResolve(state.Key, out resolved);
@@ -505,8 +506,18 @@ namespace EtgMultiplayer
             EnvironmentState envState;
             if (environmentState.environmentStates.TryGetValue(state.ChestId, out envState) && envState.coopChest)
                 return false;
+            ChestEnd end = CurrentChestEnd(chest, state.ChestId);
+            if (end >= ChestEnd.Broken || (!state.IsOpen && end == ChestEnd.Opened))
+            {
+                state.ShellApplied = true;
+                return true;
+            }
+            ChestTerminalView view = ChestView(chest);
             string resolvedOpenAnim;
-            if (!CompatCustomChestVisualApplier.ApplyShellVisual(chest, def, state.IsOpen, true, out resolvedOpenAnim))
+            if (!CompatCustomChestVisualApplier.ApplyShellVisual(chest, def, state.IsOpen,
+                view.end == ChestEnd.Live, out resolvedOpenAnim)) return false;
+            view.visualOpen |= state.IsOpen;
+            if (view.end == ChestEnd.Opened && !TrackChestEnd(chest, ChestEnd.Opened, resolvedOpenAnim, false))
                 return false;
             state.ShellApplied = true;
             state.LastAppliedOpen = state.IsOpen;
@@ -527,6 +538,8 @@ namespace EtgMultiplayer
                 return false;
             }
             state.Resolved = def;
+            if (CurrentChestEnd(chest, chestId) >= ChestEnd.Broken) return false;
+            ChestView(chest);
             string resolvedOpenAnim;
             if (!CompatCustomChestVisualApplier.ApplyShellVisual(chest, def, true, false, out resolvedOpenAnim))
                 return false;

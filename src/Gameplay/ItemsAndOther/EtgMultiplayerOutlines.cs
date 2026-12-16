@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using UnityEngine;
@@ -22,19 +21,29 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private sealed class RemoteOutline
+        // A missing/unsupported child is also a cached result for this body.
+        private struct OutlineBinding
         {
-            public tk2dBaseSprite body;
-            public tk2dBaseSprite sprite;
-            public Material material;      // the instance this mod created for this body
+            public tk2dBaseSprite body, sprite;
+            public Renderer renderer;
+            public Material material;
+            public Shader shader;
             public Color color;
-            public bool visible = true;
-            public long created;
+
+            public bool Matches()
+            {
+                return body != null && sprite != null && sprite.IsBraveOutlineSprite
+                    && sprite.transform.parent == body.transform && renderer != null && material != null
+                    && renderer.sharedMaterial == material && material.shader == shader;
+            }
         }
 
-        private readonly Dictionary<int, RemoteOutline> remoteOutlines =
-            new Dictionary<int, RemoteOutline>();
-        private readonly List<int> scratchOutlineSlots = new List<int>();
+        private readonly OutlineBinding[] remoteOutlines = new OutlineBinding[MaxPeers + 1];
+        private OutlineBinding localOutline;
+        private PlayerController localOutlineOwner;
+        private Color localOutlineOriginal;
+        private int localOutlineSlot, localOutlineMissingCount;
+        private bool localOutlineFlashing;
         // Plan 11.5: "低亮度 slot/participant colorIndex".  The slot colours already exist for
         // ghosts; dimming them keeps a teammate's outline from reading as a game effect.
         private const float OutlineLuminance = 0.55f;
@@ -88,66 +97,138 @@ namespace EtgMultiplayer
 
         private const float OutlineCpuBudgetMs = 0.2f;
 
-        // Called from the ghost drive the frame a body exists (and again if the body was rebuilt).
-        // Idempotent: the manager is asked to add an outline only when this body does not have one
-        // of ours yet, so nothing is removed and re-added per frame.
-        private void EnsureRemoteOutline(int slot, tk2dBaseSprite body)
+        // Borrow only the native NORMAL child. Never enable the local body or
+        // touch its shader, shared atlas, or Eevee's four directional outlines.
+        private void TickLocalOutline()
         {
-            if (body == null) return;
-            RemoteOutline existing;
-            if (remoteOutlines.TryGetValue(slot, out existing))
+            bool client = IsClient;
+            PlayerController player = cfgHighlightSelf != null && cfgHighlightSelf.Value
+                && (client ? mySlot > 0 && link == LinkState.Connected : hosting)
+                && GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            tk2dBaseSprite body = player != null && player.characterIdentity != PlayableCharacters.Eevee
+                ? player.sprite : null;
+            if (body == null || localOutlineOwner != player || localOutline.body != body)
             {
-                if (existing.body == body && existing.sprite != null && existing.material != null) return;
-                // A rebuilt body (identity change, character switch): the old outline belongs to
-                // the old body and has to go with it before a new one is made.
-                if (existing.body != body) outlineRebinds++;
+                RestoreLocalOutline();
+                if (body == null) return;
+                localOutlineOwner = player;
+                localOutline.body = body;
+                localOutlineMissingCount = -1;
+            }
+            // FlashOnHit interpolates the outline itself. Never capture white as
+            // the native colour or write over an in-progress flash.
+            if (player.OverrideColorOverridden) { localOutlineFlashing = true; return; }
+            bool afterFlash = localOutlineFlashing;
+            localOutlineFlashing = false;
+            int slot = client ? mySlot : 0;
+            if (localOutline.sprite != null && localOutline.sprite.transform.parent == body.transform)
+            {
+                if (!localOutline.Matches()) return; // material replaced by another effect
+                Color current = localOutline.material.GetColor(RemoteOverrideColorId);
+                if (current == localOutline.color && slot == localOutlineSlot) return;
+                if (current != localOutline.color && !(afterFlash && current == localOutlineOriginal)) return;
+            }
+            else
+            {
+                int children = body.transform.childCount;
+                if (ReferenceEquals(localOutline.sprite, null) && localOutlineMissingCount == children) return;
+                localOutline = default(OutlineBinding);
+                localOutline.body = body;
+                localOutlineMissingCount = children;
+                Transform node = body.transform.Find("BraveOutlineSprite");
+                if (node == null) return;
+                tk2dBaseSprite child = node.GetComponent<tk2dBaseSprite>();
+                if (child == null || !child.IsOutlineSprite || !child.IsBraveOutlineSprite) return;
+                Renderer renderer = child.renderer;
+                Material material = renderer != null ? renderer.sharedMaterial : null;
+                if (material == null || material.shader == null || material.shader.name != "Brave/Internal/SinglePassOutline"
+                    || !material.HasProperty(RemoteOverrideColorId)) return;
+                Color original = material.GetColor(RemoteOverrideColorId);
+                if (original != player.outlineColor) return;
+                localOutline.sprite = child;
+                localOutline.renderer = renderer;
+                localOutline.material = material;
+                localOutline.shader = material.shader;
+                localOutlineOriginal = original;
+                outlineCreatedThisFrame = true;
+            }
+            localOutlineSlot = slot;
+            localOutline.color = OutlineColorForSlot(slot);
+            localOutline.material.SetColor(RemoteOverrideColorId, localOutline.color);
+            // EndFlashOnHit may replay sourceColors even after the white phase.
+            if (player.healthHaver != null)
+                player.healthHaver.UpdateCachedOutlineColor(localOutline.material, localOutline.color);
+        }
+
+        private void RestoreLocalOutline()
+        {
+            if (ReferenceEquals(localOutlineOwner, null)) return;
+            if (localOutline.Matches())
+            {
+                bool flashing = localOutlineOwner != null && localOutlineOwner.OverrideColorOverridden;
+                if (flashing || localOutline.material.GetColor(RemoteOverrideColorId) == localOutline.color)
+                {
+                    if (localOutlineOwner != null && localOutlineOwner.healthHaver != null)
+                        localOutlineOwner.healthHaver.UpdateCachedOutlineColor(localOutline.material, localOutlineOriginal);
+                    if (!flashing) localOutline.material.SetColor(RemoteOverrideColorId, localOutlineOriginal);
+                }
+            }
+            localOutlineOwner = null;
+            localOutline = default(OutlineBinding);
+            localOutlineFlashing = false;
+        }
+
+        private bool HighlightTeammates
+        {
+            get { return cfgHighlightTeammates == null || cfgHighlightTeammates.Value; }
+        }
+
+        private void EnsureRemoteOutline(int slot, tk2dBaseSprite body, byte character)
+        {
+            OutlineBinding old = remoteOutlines[slot];
+            if (!ReferenceEquals(old.body, null))
+            {
+                if (old.body == body)
+                {
+                    // Actual null: cold creation skipped or unavailable. Unity fake
+                    // null: a previously bound child was destroyed and can be rebuilt.
+                    if (ReferenceEquals(old.sprite, null) || old.sprite != null) return;
+                    outlineMissingChild++;
+                }
+                else outlineRebinds++;
                 ReleaseRemoteOutline(slot, "body-rebuilt", false);
             }
-            RemoteOutline binding = new RemoteOutline();
-            binding.body = body;
-            binding.color = OutlineColorForSlot(slot);
-            binding.created = (long)(Time.unscaledTime * 1000f);
+            if (body == null || !HighlightTeammates) return;
+            remoteOutlines[slot].body = body;
+            if (character == (byte)PlayableCharacters.Eevee) { outlineEeveeSkipped++; return; }
+            // Native Add removes any existing outline first. Do not take one over.
+            if (FindOutlineChild(body) != null) { outlineForeignSkipped++; return; }
+            outlineCreatedThisFrame = true;
+            long start = Stopwatch.GetTimestamp();
             try
             {
-                // The native call adds the child, subscribes the manager's SpriteChanged handler
-                // and builds the material instance this mod then owns.
-                GhostCostume costume;
-                if (ghostCostumes.TryGetValue(slot, out costume)
-                    && costume.character == (byte)PlayableCharacters.Eevee)
-                {
-                    // 原生对 Eevee 用的是 OutlineType.EEVEE，它要求身体的父对象上有
-                    // CharacterAnimationRandomizer；幽灵体是剥掉逻辑的 prefab，没有这个组件。如实
-                    // 跳过并计数，而不是照着 NORMAL 画一条原生不会画的描边。
-                    outlineEeveeSkipped++;
-                    return;
-                }
-                long createStart = Stopwatch.GetTimestamp();
-                SpriteOutlineManager.AddOutlineToSprite(body, binding.color, NativeOutlineZOffset,
+                Color color = OutlineColorForSlot(slot);
+                SpriteOutlineManager.AddOutlineToSprite(body, color, NativeOutlineZOffset,
                     NativeOutlineLuminanceCutoff, SpriteOutlineManager.OutlineType.NORMAL);
-                float createMs = (float)((Stopwatch.GetTimestamp() - createStart) * 1000.0 / Stopwatch.Frequency);
-                if (createMs > outlineCreateWorstMs) outlineCreateWorstMs = createMs;
                 tk2dBaseSprite child = FindOutlineChild(body);
-                if (child == null)
-                {
-                    // DISABLE_OUTLINES in the debug settings makes the native call a no-op; a
-                    // missing child is reported instead of leaving a binding that pretends to work.
-                    outlineUnavailable++;
-                    return;
-                }
-                binding.sprite = child;
+                if (child == null || !child.IsBraveOutlineSprite) { outlineUnavailable++; return; }
                 Renderer renderer = child.renderer;
-                binding.material = (renderer != null) ? renderer.sharedMaterial : null;
-                binding.visible = (renderer != null) ? renderer.enabled : true;
-                remoteOutlines[slot] = binding;
+                Material material = renderer != null ? renderer.sharedMaterial : null;
+                if (material == null) { outlineUnavailable++; return; }
+                remoteOutlines[slot].sprite = child;
+                remoteOutlines[slot].renderer = renderer;
+                remoteOutlines[slot].material = material;
+                remoteOutlines[slot].shader = material.shader;
                 outlineCreated++;
-                outlineCreatedThisFrame = true;
-                CountOutlineSprites();
+                outlineSpritesLive++;
             }
             catch (Exception e)
             {
                 outlineUnavailable++;
                 LogBoth("outline for slot " + slot + " failed: " + e.Message);
             }
+            float elapsed = (float)((Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency);
+            if (elapsed > outlineCreateWorstMs) outlineCreateWorstMs = elapsed;
         }
 
         private static tk2dBaseSprite FindOutlineChild(tk2dBaseSprite body)
@@ -163,64 +244,29 @@ namespace EtgMultiplayer
 
         private void SetRemoteOutlineVisible(int slot, bool value)
         {
-            RemoteOutline binding;
-            if (!remoteOutlines.TryGetValue(slot, out binding)) return;
-            if (binding.body == null || binding.sprite == null)
-            {
-                outlineMissingChild++;
-                remoteOutlines.Remove(slot);
-                return;
-            }
-            if (binding.visible == value) return;
-            try
-            {
-                // The native toggle, not a bare renderer write: it covers the outline children of
-                // everything attached to the body, which is what the game itself does when it
-                // hides a player.
-                SpriteOutlineManager.ToggleOutlineRenderers(binding.body, value);
-            }
-            catch (Exception) { }
-            binding.visible = value;
+            OutlineBinding binding = remoteOutlines[slot];
+            if (!binding.Matches() || binding.renderer.enabled == value) return;
+            binding.renderer.enabled = value;
             outlineToggles++;
         }
 
         private void ReleaseRemoteOutline(int slot, string reason, bool count)
         {
-            RemoteOutline binding;
-            if (!remoteOutlines.TryGetValue(slot, out binding)) return;
-            remoteOutlines.Remove(slot);
-            try
-            {
-                Renderer renderer = binding.sprite != null ? binding.sprite.renderer : null;
-                bool ours = renderer != null && binding.material != null
-                    && renderer.sharedMaterial == binding.material;
-                if (binding.sprite != null && ours)
-                {
-                    // Only what this mod made is removed: the child is destroyed by the native call
-                    // and the material instance (created by AddOutlineToSprite for this body) is
-                    // destroyed with it, so nothing shared is touched and nothing leaks.
-                    SpriteOutlineManager.RemoveOutlineFromSprite(binding.body, false);
-                    if (binding.material != null) UnityEngine.Object.Destroy(binding.material);
-                    if (count) outlineReleased++;
-                }
-                else if (binding.sprite != null)
-                {
-                    // Someone else owns the outline on this body now: leave it alone.
-                    outlineForeignSkipped++;
-                }
-            }
-            catch (Exception) { }
-            if (binding.sprite != null) binding.sprite = null;
-            binding.material = null;
-            CountOutlineSprites();
-        }
-
-        private void CountOutlineSprites()
-        {
-            int total = 0;
-            foreach (KeyValuePair<int, RemoteOutline> kv in remoteOutlines)
-                if (kv.Value.sprite != null) total++;
-            outlineSpritesLive = total;
+            // Orphan cleanup can pass a ghost key after its slot mapping was lost.
+            if ((uint)slot >= (uint)remoteOutlines.Length) return;
+            OutlineBinding binding = remoteOutlines[slot];
+            remoteOutlines[slot] = default(OutlineBinding);
+            if (ReferenceEquals(binding.sprite, null)) return;
+            outlineSpritesLive--;
+            if (!binding.Matches()) { outlineForeignSkipped++; return; }
+            // Native RemoveOutlineFromSprite destroys *all* Brave children. Undo
+            // our own subscription and child only, including after an external add.
+            binding.body.SpriteChanged -= SpriteOutlineManager.HandleSpriteChanged;
+            binding.body.DetachRenderer(binding.sprite);
+            binding.sprite.transform.parent = null;
+            UnityEngine.Object.Destroy(binding.sprite.gameObject);
+            UnityEngine.Object.Destroy(binding.material);
+            if (count) outlineReleased++;
         }
 
         private string DescribeOutlines()

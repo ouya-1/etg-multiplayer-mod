@@ -586,6 +586,7 @@ namespace EtgMultiplayer
                 if (playerShotRangeUncapped == 1 && Instance.verboseLogs)
                     Instance.LogBoth("extended player projectile range (SkipDistanceElapsedCheck) for eligible shots");
             }
+            if (Instance != null && Instance.sessionStarted && p != null) Instance.ConfirmDirectShadowShot(p);
             if (Instance != null) Instance.CaptureLocalPlayerShot(p);
         }
 
@@ -1375,7 +1376,6 @@ namespace EtgMultiplayer
                     if (!shot.shell && !shot.derivedVisual)
                     {
                         LatchRemoteGunShot(shot);
-                        NoteTeammateAuthoritativeShot(slot, shot);
                         SpawnRemoteFireCasing(shot);
                     }
                 }

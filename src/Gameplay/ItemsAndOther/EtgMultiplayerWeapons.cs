@@ -656,6 +656,54 @@ namespace EtgMultiplayer
         // its reload/charge/VFX must never be relabelled as a retransmission of this shot.
         private const byte ShadowShotBit = 0x80;
 
+        // A setter identifies the hand. Only the corresponding post-process callback can
+        // confirm that the live projectile is still reproducible on the stock shadow.
+        // Reserve at most one direct discharge per pose sample: a second one must take
+        // 0x77 rather than coalescing into the automatic-fire pulse.
+        internal struct ShadowShotHand
+        {
+            private ShadowShotPulse pulse;
+            private Gun gun;
+            private Projectile candidate;
+            private bool unsampled;
+            private int lastFrame;
+            private Gun lastGun;
+
+            internal void Begin(Gun fired, Projectile projectile)
+            {
+                gun = fired;
+                candidate = projectile;
+            }
+
+            internal void Forget(Projectile projectile)
+            {
+                if (!ReferenceEquals(candidate, projectile)) return;
+                candidate = null;
+                gun = null;
+            }
+
+            internal bool Confirm(Gun held, Projectile projectile)
+            {
+                if (!ReferenceEquals(candidate, projectile)) return false;
+                Gun fired = gun;
+                Forget(projectile);
+                if (fired == null || fired != held || unsampled
+                    || (lastGun == fired && lastFrame == Time.frameCount)
+                    || ShadowShotRequiresAuthoritativeRelay(projectile)) return false;
+                pulse.Note(fired);
+                lastGun = fired;
+                lastFrame = Time.frameCount;
+                unsampled = true;
+                return true;
+            }
+
+            internal byte Sample(Gun held, byte phase, ref ushort operationId, ushort before)
+            {
+                unsampled = false;
+                return pulse.Sample(held, phase, ref operationId, before);
+            }
+        }
+
         // ---- #223 Hero Sword slash witness ------------------------------------------------
         // Native facts only: the gun is a sword (Gun.IsHeroSword) and its own animator is
         // playing the shoot clip that Gun.Attack starts ONLY inside the legal branch

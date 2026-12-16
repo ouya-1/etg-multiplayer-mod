@@ -698,11 +698,21 @@ public sealed partial class FourPlayerScenario
             foreach (string other in ActiveRoles())
             {
                 if (other == role) continue;
-                GameObject otherGhost = Map("ghosts")[Array.IndexOf(Roles, other)] as GameObject;
+                int otherSlot = Array.IndexOf(Roles, other);
+                GameObject otherGhost = Map("ghosts")[otherSlot] as GameObject;
                 tk2dBaseSprite otherBody = GhostBodySprite(otherGhost);
                 tk2dBaseSprite otherOutline = OutlineSpriteOf(otherBody);
-                if (otherOutline != null && otherOutline.renderer != null)
-                    materials.Add(otherOutline.renderer.sharedMaterial);
+                Material material = otherOutline != null && otherOutline.renderer != null
+                    ? otherOutline.renderer.sharedMaterial : null;
+                CheckProduct(material != null, "missing outline material slot=" + otherSlot + " (" + stage + ")");
+                if (material == null) continue;
+                materials.Add(material);
+                Color color = material.GetColor("_OverrideColor");
+                Color expected = SlotOutlineColor(otherSlot);
+                CheckProduct(Mathf.Abs(color.r - expected.r) < 0.02f && Mathf.Abs(color.g - expected.g) < 0.02f
+                    && Mathf.Abs(color.b - expected.b) < 0.02f && Mathf.Abs(color.a - expected.a) < 0.02f,
+                    "slot " + otherSlot + " outline (" + stage + ") got=" + color.ToString("F2")
+                    + " expected=" + expected.ToString("F2"));
             }
             bool distinct = materials.Count >= 2;
             for (int i = 0; i < materials.Count && distinct; i++)
@@ -710,15 +720,6 @@ public sealed partial class FourPlayerScenario
                     if (materials[i] == materials[j]) distinct = false;
             CheckProduct(distinct, "every remote body owns its own outline material instance (" + stage
                 + ") materials=" + materials.Count);
-            if (materials.Count > 0 && materials[0] != null)
-            {
-                Color color = materials[0].GetColor("_OverrideColor");
-                Color expected = SlotOutlineColor(slot);
-                CheckProduct(Mathf.Abs(color.r - expected.r) < 0.02f && Mathf.Abs(color.g - expected.g) < 0.02f
-                    && Mathf.Abs(color.b - expected.b) < 0.02f,
-                    "the outline uses the slot's own dimmed colour (" + stage + ") got=" + color.ToString("F2")
-                    + " expected=" + expected.ToString("F2"));
-            }
 
             // The native hide: the shooter's own game stops drawing its body, and the receiver
             // must mirror that instead of keeping a body the shooter is not drawing.
@@ -1066,9 +1067,15 @@ public sealed partial class FourPlayerScenario
     // (slot colour at 55% luminance) instead of being copied out of the product's state.
     private Color SlotOutlineColor(int slot)
     {
-        Color[] palette = StaticField<Color[]>("GhostColors");
-        if (palette == null || palette.Length == 0) return new Color(-1f, -1f, -1f, 1f);
-        Color baseColor = palette[Mathf.Clamp(slot - 1, 0, palette.Length - 1)];
+        Color baseColor;
+        switch (slot)
+        {
+            case 0: baseColor = new Color(0.50f, 0.95f, 0.45f); break;
+            case 1: baseColor = new Color(0.40f, 0.90f, 1.00f); break;
+            case 2: baseColor = new Color(1.00f, 0.85f, 0.30f); break;
+            case 3: baseColor = new Color(1.00f, 0.45f, 0.70f); break;
+            default: throw new ArgumentOutOfRangeException("slot");
+        }
         return new Color(baseColor.r * 0.55f, baseColor.g * 0.55f, baseColor.b * 0.55f, 1f);
     }
 

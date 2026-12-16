@@ -1,3 +1,4 @@
+#if !M6
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -691,3 +692,218 @@ namespace EtgMultiplayer
         }
     }
 }
+#else
+// The real setter observer, hand confirmation, operation pulse, receive gate
+// and 0x77 record writer are compiled by test_m6_chest_volley.ps1.
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace UnityEngine
+{
+    public static class Time { public static int frameCount; }
+}
+
+namespace EtgMultiplayer
+{
+    public class PlayerController { public Gun CurrentGun, CurrentSecondaryGun; }
+    public class PlayerSpaceshipController : PlayerController {}
+    public class Projectile { public PlayerController Owner; public bool special; }
+    public class ProjectileModule
+    {
+        public enum ShootStyle { SemiAutomatic, Automatic, Beam, Charged, Burst }
+        public ShootStyle shootStyle;
+        public bool IsDuctTapeModule, isExternalAddedModule, mirror, inverted, alternateAngle;
+        public int CloneSourceIndex = -1;
+        public float angleFromAim, angleVariance, positionOffset;
+    }
+    public class ProjectileVolleyData { public List<ProjectileModule> projectiles = new List<ProjectileModule>(); }
+    public class Gun
+    {
+        public PlayerController CurrentOwner;
+        public int PickupObjectId = 38;
+        public bool IsHeroSword;
+        public ProjectileModule singleModule = new ProjectileModule();
+        public ProjectileModule DefaultModule { get { return Volley == null ? singleModule : Volley.projectiles[0]; } }
+        public ProjectileVolleyData Volley, RawSourceVolley;
+        public Projectile LastProjectile;
+    }
+    static class AllocA1Pilot
+    {
+        internal const int PlayerShotWireBit = 1;
+        internal static bool legacy;
+        internal static bool Legacy(int bit) { return legacy; }
+    }
+    static class CompatShotShell { public const byte Kind = 3, ChargedArt = 0x20; }
+    class GameManager
+    {
+        public static readonly GameManager Instance = new GameManager();
+        public readonly PlayerController PrimaryPlayer = new PlayerController();
+    }
+    public partial class EtgMultiplayerPlugin
+    {
+        private static EtgMultiplayerPlugin Instance;
+        private bool sessionStarted = true;
+        private class Toggle { public bool Value = true; }
+        private readonly Toggle cfgShadowPlayerGuns = new Toggle();
+        private bool coopPastDuelActive;
+        private class Catalog
+        {
+            public Gun stock = new Gun();
+            public Gun ShadowGun(int id) { return id == stock.PickupObjectId ? stock : null; }
+        }
+        private class Hands { public ShadowShotHand primaryShot, secondaryShot; }
+        private readonly Hands weaponsState = new Hands();
+        private readonly Catalog pickupWireMap = new Catalog();
+        private static bool ShadowShotRequiresAuthoritativeRelay(Projectile p) { return p.special; }
+        private bool NeedsSynergyRelay(Gun gun, PlayerController owner, Projectile p, int source) { return false; }
+        private class Vec { public float x, y, z; }
+        private class NetworkProjectile
+        {
+            public uint id;
+            public ushort template = 38, spriteId;
+            public byte module, variant, kind = 1, flags;
+            public float angle;
+            public Vec position = new Vec(), velocity = new Vec(), scale = new Vec();
+        }
+        private class Color { public byte r, g, b, a; }
+        private class PlayerShot
+        {
+            public object ownerLease;
+            public NetworkProjectile frame = new NetworkProjectile();
+            public bool derivedVisual, shell;
+            public float height;
+            public Color color = new Color();
+        }
+        private readonly object localPlayerShotOwner = new object();
+        private byte[] BuildPlayerShotHeader(byte op, int n, int stride, uint millis, byte[] buffer)
+        {
+            byte[] data = new byte[PlayerShotHeaderSize + n * stride];
+            data[4] = op; data[6] = (byte)n;
+            return data;
+        }
+        private static int checks;
+        private static void Check(bool ok, string message)
+        {
+            if (!ok) throw new InvalidOperationException("volley: " + message);
+            checks++;
+        }
+        private bool Fire(Gun gun, ProjectileModule module, bool special)
+        {
+            Projectile p = new Projectile { Owner = gun.CurrentOwner, special = special };
+            gun.LastProjectile = p;
+            RememberFiredShot(gun, module);
+            ConfirmDirectShadowShot(p);
+            bool shadow = ShadowDrawsPlayerShot(p.Owner, p);
+            Check(PlayerShotSourceId(p) == (module.IsDuctTapeModule || module.isExternalAddedModule ? -1 : 38),
+                "source ownership");
+            ForgetFiredShot(p);
+            Check(!firedShotSources.ContainsKey(p), "pool boundary");
+            return shadow;
+        }
+        private void Volley(int item, params float[] angles)
+        {
+            PlayerController owner = GameManager.Instance.PrimaryPlayer;
+            Gun hand = owner.CurrentGun;
+            hand.Volley = new ProjectileVolleyData();
+            for (int i = 0; i < angles.Length; i++)
+                hand.Volley.projectiles.Add(new ProjectileModule { angleFromAim = angles[i], CloneSourceIndex = i == 0 ? -1 : 0 });
+            Time.frameCount++;
+            List<PlayerShot> rows = new List<PlayerShot>();
+            for (int i = 0; i < angles.Length; i++)
+            {
+                ProjectileModule module = hand.Volley.projectiles[i];
+                if (Fire(hand, module, false)) continue;
+                PlayerShot shot = new PlayerShot { ownerLease = localPlayerShotOwner };
+                shot.frame.id = (uint)i + 1;
+                shot.frame.angle = module.angleFromAim;
+                double r = Math.PI * module.angleFromAim / 180.0;
+                shot.frame.velocity.x = (float)Math.Cos(r);
+                shot.frame.velocity.y = (float)Math.Sin(r);
+                rows.Add(shot);
+            }
+            Check(rows.Count == angles.Length, "all real modules #" + item);
+            ushort op = 17, last = 17;
+            byte state = weaponsState.primaryShot.Sample(hand, PhaseFire, ref op, op);
+            Check(!TakeShadowShot((byte)(state | 1), op, ref last), "no held-fire double draw #" + item);
+            for (int legacy = 0; legacy < 2; legacy++)
+            {
+                AllocA1Pilot.legacy = legacy != 0;
+                byte[] wire = BuildPlayerShotPacket(rows, 0, rows.Count, 5);
+                Check(wire[4] == 0x77 && wire[6] == angles.Length && wire.Length == 24 + 52 * angles.Length, "wire length");
+                for (int i = 0; i < angles.Length; i++)
+                {
+                    int o = 24 + 52 * i;
+                    Check(BitConverter.ToUInt32(wire, o) == i + 1 && BitConverter.ToSingle(wire, o + 32) == angles[i]
+                        && BitConverter.ToSingle(wire, o + 24) == rows[i].frame.velocity.x
+                        && BitConverter.ToSingle(wire, o + 28) == rows[i].frame.velocity.y
+                        && (wire[o + 9] & PlayerShotDerivedVisual) == 0, "identity, direction and flags #" + item);
+                }
+            }
+            hand.Volley = null;
+        }
+
+        static int Main()
+        {
+            var plugin = Instance = new EtgMultiplayerPlugin();
+            PlayerController owner = GameManager.Instance.PrimaryPlayer;
+            Gun a = owner.CurrentGun = new Gun { CurrentOwner = owner };
+            Gun b = owner.CurrentSecondaryGun = new Gun { CurrentOwner = owner };
+            ushort opA = 0, opB = 0, lastA = 0, lastB = 0;
+            plugin.cfgShadowPlayerGuns.Value = false;
+            Check(!plugin.Fire(a, a.singleModule, false), "disabled local shadow always relays");
+            plugin.cfgShadowPlayerGuns.Value = true;
+            Check(plugin.Fire(a, a.singleModule, false), "plain direct shot before passive");
+            byte sample = plugin.weaponsState.primaryShot.Sample(a, PhaseFire, ref opA, opA);
+            Check(TakeShadowShot(sample, opA, ref lastA) && !TakeShadowShot(sample, opA, ref lastA), "dedupe operation");
+            // Illustrative input directions; these do not assert the passive's authored offsets.
+            plugin.Volley(287, 4f, 179f);
+            plugin.Volley(241, -12f, 1f, 13f);
+            plugin.Volley(0, 27f);
+            a.Volley = new ProjectileVolleyData();
+            ProjectileModule single = new ProjectileModule();
+            a.Volley.projectiles.Add(single);
+            Time.frameCount++;
+            Check(plugin.Fire(a, single, false), "unmodified rebuilt module after passive removal");
+            Check(plugin.Fire(b, b.singleModule, false), "other hand same gun id");
+            Check(!plugin.Fire(a, single, false), "additional discharge before sample takes 0x77");
+            sample = plugin.weaponsState.primaryShot.Sample(a, PhaseFire, ref opA, opA);
+            byte other = plugin.weaponsState.secondaryShot.Sample(b, PhaseReload, ref opB, opB);
+            Check(TakeShadowShot(sample, opA, ref lastA) && TakeShadowShot(other, opB, ref lastB), "independent hand ops");
+            Check(!TakeShadowShot(other, opB, ref lastB) && !TakeShadowShot(sample, 1, ref lastA), "retries and stale op");
+            lastB = 65535;
+            Check(TakeShadowShot(ShadowShotBit, 1, ref lastB), "operation wrap");
+            Check(!TakeShadowShot(1, 2, ref lastB) && !TakeShadowShot(ShadowShotBit, 0, ref lastB), "positive event required");
+            Time.frameCount++;
+            Check(!plugin.Fire(a, single, true), "post-process motion override");
+            single.CloneSourceIndex = 0;
+            Check(!plugin.Fire(a, single, false), "single clone source");
+            single.CloneSourceIndex = -1;
+            single.angleVariance = 10;
+            Check(!plugin.Fire(a, single, false), "angle spread");
+            single.angleVariance = 0;
+            single.mirror = true;
+            Check(!plugin.Fire(a, single, false), "mirror");
+            single.mirror = false;
+            single.isExternalAddedModule = true;
+            Check(!plugin.Fire(a, single, false), "external module");
+            single.isExternalAddedModule = false;
+            single.IsDuctTapeModule = true;
+            Check(!plugin.Fire(a, single, false), "duct tape");
+            single.IsDuctTapeModule = false;
+            single.shootStyle = ProjectileModule.ShootStyle.Charged;
+            Check(!plugin.Fire(a, single, false), "charged route");
+            single.shootStyle = ProjectileModule.ShootStyle.Burst;
+            Check(!plugin.Fire(a, single, false), "burst route");
+            single.shootStyle = ProjectileModule.ShootStyle.Beam;
+            Check(plugin.Fire(a, single, false), "beam remains separate");
+            Check(DecodeShotSourceId(CloneShotSource820) == -1 && !IsShadowEligibleSource(CloneShotSource820), "#820 source");
+            var clone = new PlayerShot { derivedVisual = true, ownerLease = plugin.localPlayerShotOwner };
+            byte[] packet = plugin.BuildPlayerShotPacket(new List<PlayerShot> { clone }, 0, 1, 1);
+            Check(PlayerShotDerivedVisual == 0x40 && packet[24 + 9] == 0x40 && MsgPlayerShotEnds == 0x78, "#820 bit, retire channel");
+            Console.WriteLine("VOLLEY passed=" + checks + " failed=0");
+            return 0;
+        }
+    }
+}
+#endif

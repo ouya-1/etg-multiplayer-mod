@@ -10,6 +10,10 @@ namespace UnityEngine
     {
         public float x, y;
         public Vector2(float x, float y) { this.x = x; this.y = y; }
+        public static Vector2 zero { get { return new Vector2(); } }
+        public static Vector2 operator *(Vector2 a, float b) { return new Vector2(a.x * b, a.y * b); }
+        public static explicit operator Vector2(Vector3 p) { return new Vector2(p.x, p.y); }
+        public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
     }
 
     public struct Vector3
@@ -21,6 +25,7 @@ namespace UnityEngine
     public class GameObject
     {
         public bool activeSelf = true;
+        public bool activeInHierarchy { get { return activeSelf; } }
         public void SetActive(bool value) { activeSelf = value; }
     }
 
@@ -94,6 +99,8 @@ public class tk2dBaseSprite
     public tk2dSpriteCollectionData Collection;
     public int spriteId;
     public int SetSpriteCalls;
+    public class Renderer { public bool enabled = true; }
+    public Renderer renderer = new Renderer();
 
     public void SetSprite(tk2dSpriteCollectionData collection, int id)
     {
@@ -119,6 +126,7 @@ public class tk2dSpriteAnimationClip
 {
     public string name;
     public tk2dSpriteAnimationFrame[] frames;
+    public float fps = 10f;
 }
 
 public class tk2dSpriteAnimation
@@ -144,16 +152,22 @@ public class tk2dSpriteAnimator : Component
     public int PlayCalls;
     public int StopCalls;
     public string LastPlayed;
+    public bool Playing;
+    public void Play() { PlayCalls++; }
+    public void Play(tk2dSpriteAnimationClip clip) { Play(clip.name); }
+    public bool IsPlaying(tk2dSpriteAnimationClip clip) { return Playing && clip != null && LastPlayed == clip.name; }
 
     public void Play(string clipName)
     {
         PlayCalls++;
         LastPlayed = clipName;
+        Playing = true;
     }
 
     public void Stop()
     {
         StopCalls++;
+        Playing = false;
     }
 
     public tk2dSpriteAnimationClip GetClipByName(string clipName)
@@ -173,7 +187,28 @@ public class Chest : Component
     public string spawnAnimName = "vanilla_closed";
     public string openAnimName = "vanilla_open";
     public bool IsOpen;
+    public bool IsBroken;
     public bool pickedUp;
+#if M6
+    public enum SpecialChestIdentifier { NORMAL, SECRET_RAINBOW, RAT }
+    public SpecialChestIdentifier ChestIdentifier;
+    public string breakAnimName = "break", overrideBreakAnimName, overrideOpenAnimName;
+    public bool IsMirrorChest, IsTruthChest, IsMimic, TemporarilyUnopenable, m_hasBeenCheckedForFuses;
+    public MajorBreakable majorBreakable;
+    public T GetComponent<T>() where T : class { return majorBreakable as T; }
+    public tk2dSpriteAnimator[] SubAnimators;
+    public class Body { public bool enabled = true; }
+    public Body specRigidbody = new Body();
+    public GameObject VFX_PreSpawn;
+    public object extantFuse;
+    public int explosions, exchanges;
+    public void ForceKillFuse() { extantFuse = null; }
+    public void TriggerCountdownTimer() { extantFuse = new object(); }
+    public void ExplodeInSadness() { explosions++; IsBroken = true; pickedUp = true; }
+    public void StartCoroutine(object coroutine) { exchanges++; }
+    public void RevealSecretRainbow() {}
+    public void DeregisterChestOnMinimap() {}
+#endif
     public bool IsLocked;
 
     public int OpenCalls;
@@ -198,7 +233,7 @@ namespace EtgMultiplayer
         public PeerHandle(int id) { PeerId = id; }
     }
 
-    internal sealed class EnvironmentState
+    internal sealed partial class EnvironmentState
     {
         public bool coopChest;
     }
@@ -246,6 +281,10 @@ namespace EtgMultiplayer
 
         internal int EnvironmentId(byte kind, Component component)
         {
+#if M6
+            MajorBreakable major = component as MajorBreakable;
+            if (major != null) return major.id;
+#endif
             Chest chest = component as Chest;
             if (chest == null) return 0;
             int id;
@@ -292,7 +331,7 @@ internal static class CompatChestReconnectTests
     private static int passed;
     private static int failed;
 
-    private static void Check(string name, bool condition)
+    internal static void Check(string name, bool condition)
     {
         if (condition)
         {
@@ -306,13 +345,14 @@ internal static class CompatChestReconnectTests
         }
     }
 
-    private static Chest MakeChest(string colName, int closedSpriteId, int openLastSpriteId,
+    internal static Chest MakeChest(string colName, int closedSpriteId, int openLastSpriteId,
         string closedAnim, string openAnim, Vector3 pos, RoomHandler room)
     {
         tk2dSpriteCollectionData col = new tk2dSpriteCollectionData(colName);
         tk2dSpriteAnimation lib = new tk2dSpriteAnimation(colName + "_lib");
         lib.AddClip(closedAnim, col, closedSpriteId, closedSpriteId + 1);
         lib.AddClip(openAnim, col, openLastSpriteId - 2, openLastSpriteId - 1, openLastSpriteId);
+        lib.AddClip("break", col, openLastSpriteId + 1, openLastSpriteId + 2);
 
         Chest c = new Chest();
         c.transform.position = pos;
@@ -455,6 +495,27 @@ internal static class CompatChestReconnectTests
             && reconnectChest.spriteAnimator.PlayCalls == 0
             && reconnectChest.DetermineContentsCalls == 0
             && reconnectChest.SpewContentsCalls == 0);
+
+#if M6
+        // A newer reconnect snapshot has an independent revision, not authority
+        // to repaint a confirmed terminal as closed.
+        int key = EtgMultiplayerPlugin.NetworkRoomKey(roomA.area.basePosition);
+        byte[] laterClosed = CompatChestReconnectWire.Build(7u, 2, key, 501, 20u,
+            posA.x, posA.y, false, "mod.alpha:gold_vault", 255);
+        reconnectChest.sprite.spriteId = 700;
+        reconnectChest.IsMimic = true;
+        reconnectChest.LockAnimator.gameObject = reconnectChest.gameObject;
+        reconnectChest.spriteAnimator.Play("breathe");
+        reconnectChest.specRigidbody.enabled = false;
+        roomA.RegisterInteractable(reconnectChest);
+        Check("newer-closed-cannot-regress-open",
+            reconnectClient.HandleCompatChestReconnectSnapshot(laterClosed)
+            && reconnectChest.sprite.spriteId == 709 && reconnectChest.IsOpen && !reconnectChest.IsMimic
+            && !reconnectChest.spriteAnimator.Playing && reconnectChest.specRigidbody.enabled
+            && !roomA.IsRegistered(reconnectChest));
+        Check("lock-cannot-hide-root", reconnectChest.gameObject.activeInHierarchy);
+        reconnectClient.TestChestReplay(roomA);
+#endif
 
         // 4. Unregistered visual key -> safe vanilla silent terminal fallback
         Vector3 posFallback = new Vector3(16.0f, 10.25f, 0f);

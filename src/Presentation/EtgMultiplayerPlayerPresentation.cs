@@ -162,6 +162,7 @@ namespace EtgMultiplayer
             long start = Stopwatch.GetTimestamp();
             bool sampleAlloc = (presentationTicks & 15) == 0;
             long heapBefore = sampleAlloc ? GC.GetTotalMemory(false) : 0L;
+            TickLocalOutline();
             int applied = 0;
             presentationTicks++;
             foreach (KeyValuePair<int, Peer> kv in remotePlayers)
@@ -301,7 +302,8 @@ namespace EtgMultiplayer
                         ApplyRemoteMetalSkin(key, body, peer.remoteMetalSkin);
                     ApplyRemoteHollowPresentation(state, body, peer.remoteHollow, drawVisible);
                 }
-                SetRemoteOutlineVisible(peer.assignedSlot, drawVisible);
+                EnsureRemoteOutline(peer.assignedSlot, body, peer.charIdentity);
+                SetRemoteOutlineVisible(peer.assignedSlot, drawVisible && HighlightTeammates);
                 ApplyScarfVisibility(peer.assignedSlot, drawVisible);
                 if (SetRemoteGunVisible(peer, ghost, drawVisible && !downed) && downed)
                     presentationDownedGunHidden++;

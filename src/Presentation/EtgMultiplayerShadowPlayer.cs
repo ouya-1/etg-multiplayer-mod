@@ -88,7 +88,6 @@ namespace EtgMultiplayer
         private static readonly List<Renderer> shadowDiscardRenderersScratch =
             new List<Renderer>(8);
         private static bool shadowDiscardActiveShot;
-        private const float DynamicRelayLatchSeconds = 0.75f;
 
         private sealed class ShadowPeerRig
         {
@@ -99,18 +98,12 @@ namespace EtgMultiplayer
             public ushort activeGunId = NoRemoteGun;
             public bool wasFiring;
             public ushort lastPrimaryShot, lastSecondaryShot;
-            public bool primaryFireHeld;
-            public float semiAutoTimer;
-            public float activeDynamicRelayUntil;
             public float primaryBeamRestartNextAt;
             public float primaryBeamRestartBackoff;
             public bool primaryTrickAlternate;
             public Gun secondaryGun;
             public ushort secondaryGunId = NoRemoteGun;
             public bool secondaryWasFiring;
-            public bool secondaryFireHeld;
-            public float secondarySemiAutoTimer;
-            public float secondaryDynamicRelayUntil;
             public float secondaryBeamRestartNextAt;
             public float secondaryBeamRestartBackoff;
             public bool secondaryTrickAlternate;
@@ -1182,7 +1175,7 @@ namespace EtgMultiplayer
                 NeutralizeShadowProjectile(__instance);
             else if (Instance != null && Instance.firedShotSources.Count != 0 &&
                 (!(__0 is PlayerController) || __0 != GameManager.Instance.PrimaryPlayer))
-                Instance.firedShotSources.Remove(__instance);
+                ForgetFiredShot(__instance);
         }
 
         internal static bool ShadowShotRequiresAuthoritativeRelay(Projectile p)
@@ -1217,33 +1210,14 @@ namespace EtgMultiplayer
             return intrinsicRequiresRelay || dynamicAuthoritativeRelayActive;
         }
 
-        internal static bool StepSemiAutoHoldTimer(bool wantFire, bool sustainedHold, bool isSemiAutomatic,
-            bool isCharged, float deltaTime, float repeatCooldown, ref float timer)
+        // 0x77 has neither a hand nor an operation ID. Never infer either from
+        // template/time. Each hand consumes its own positive pose pulse once.
+        private static bool TakeShadowShot(byte state, ushort operationId, ref ushort lastShot)
         {
-            if (!wantFire || !sustainedHold || !isSemiAutomatic || isCharged)
-            {
-                timer = 0f;
-                return false;
-            }
-            if (deltaTime > 0f) timer += deltaTime;
-            return timer > repeatCooldown;
-        }
-
-        private void NoteTeammateAuthoritativeShot(int slot, PlayerShot shot)
-        {
-            if (!ShadowPlayerGunsEnabled || shot == null || shot.shell || shot.frame == null) return;
-            ShadowPeerRig rig;
-            if (!shadowPeers.TryGetValue(slot, out rig) || rig == null) return;
-            int localGunId = FromWireGunId(shot.frame.template);
-            if (localGunId < 0) return;
-            bool matchesActive = rig.activeGun != null && rig.activeGunId == localGunId;
-            bool matchesSecondary = rig.secondaryGun != null && rig.secondaryGunId == localGunId;
-            if (!matchesActive && !matchesSecondary) return;
-            Projectile prefab = ResolvePlayerShotPrefab(shot.frame);
-            if (prefab == null || ShadowShotRequiresAuthoritativeRelay(prefab)) return;
-            float until = Time.unscaledTime + DynamicRelayLatchSeconds;
-            if (matchesActive) rig.activeDynamicRelayUntil = until;
-            if (matchesSecondary) rig.secondaryDynamicRelayUntil = until;
+            if ((state & ShadowShotBit) == 0 || operationId == 0
+                || (lastShot != 0 && unchecked((short)(operationId - lastShot)) <= 0)) return false;
+            lastShot = operationId;
+            return true;
         }
 
         private static ExplosionData MakeSilentNoOpExplosion()
@@ -1764,9 +1738,6 @@ namespace EtgMultiplayer
                 rig.secondaryGun = null;
                 rig.secondaryGunId = gunId;
                 rig.secondaryWasFiring = false;
-                rig.secondaryFireHeld = false;
-                rig.secondarySemiAutoTimer = 0f;
-                rig.secondaryDynamicRelayUntil = 0f;
                 rig.secondaryBeamRestartNextAt = 0f;
                 rig.secondaryBeamRestartBackoff = 0.15f;
                 rig.secondaryTrickAlternate = false;
@@ -1778,9 +1749,6 @@ namespace EtgMultiplayer
                 rig.activeGun = null;
                 rig.activeGunId = gunId;
                 rig.wasFiring = false;
-                rig.primaryFireHeld = false;
-                rig.semiAutoTimer = 0f;
-                rig.activeDynamicRelayUntil = 0f;
                 rig.primaryBeamRestartNextAt = 0f;
                 rig.primaryBeamRestartBackoff = 0.15f;
                 rig.primaryTrickAlternate = false;
@@ -1887,8 +1855,7 @@ namespace EtgMultiplayer
             if (gun == null) return;
             bool isSecondary = rig != null && object.ReferenceEquals(gun, rig.secondaryGun);
             bool prevDiscard = shadowDiscardActiveShot;
-            shadowDiscardActiveShot = rig != null
-                && Time.unscaledTime < (isSecondary ? rig.secondaryDynamicRelayUntil : rig.activeDynamicRelayUntil);
+            shadowDiscardActiveShot = true;
             shadowActionDepth++;
             try
             {
@@ -1915,9 +1882,7 @@ namespace EtgMultiplayer
                 if (gun.LaserSight != null && gun.LaserSight.renderer != null && gun.LaserSight.renderer.enabled)
                     gun.LaserSight.renderer.enabled = false;
 
-                bool held = phase != PhaseReload && ((state & 1) != 0 || phase == PhaseFire || phase == PhaseCharge || phase == PhaseSlash);
-                bool shot = (state & ShadowShotBit) != 0 && operationId != 0 && operationId != lastShot;
-                if (shot) lastShot = operationId;
+                bool held = false;
                 try
                 {
                     if (gun.IsTrickGun && rig != null)
@@ -1926,6 +1891,13 @@ namespace EtgMultiplayer
                         if (isSecondary) SwapShadowTrickGunForm(rig, gun, wantAlt, ref rig.secondaryTrickAlternate, ref wasFiring);
                         else SwapShadowTrickGunForm(rig, gun, wantAlt, ref rig.primaryTrickAlternate, ref wasFiring);
                     }
+                    bool isBeamGun = gun.HasShootStyle(ProjectileModule.ShootStyle.Beam);
+                    // Held fire drives only continuous beams. Even if a beam gun has
+                    // ordinary side modules, those bodies arrive individually via 0x77.
+                    held = isBeamGun && phase != PhaseReload
+                        && ((state & 1) != 0 || phase == PhaseFire || phase == PhaseCharge || phase == PhaseSlash);
+                    bool shot = !isBeamGun && TakeShadowShot(state, operationId, ref lastShot);
+                    shadowDiscardActiveShot = !shot;
                     if (held || shot)
                     {
                         gun.LocalInfiniteAmmo = true;
@@ -1951,14 +1923,7 @@ namespace EtgMultiplayer
                         if (gun.ClipCapacity > 0 && gun.ClipShotsRemaining <= 1)
                             gun.MoveBulletsIntoClip(gun.ClipCapacity);
                         if (gun.IsReloading) gun.ClearReloadData();
-                        if (wasFiring && shot && (!held
-                            || (gun.DefaultModule != null && gun.DefaultModule.shootStyle == ProjectileModule.ShootStyle.SemiAutomatic)))
-                        {
-                            RestoreShadowGunPrimaryBeams(gun);
-                            gun.CeaseAttack(false, null);
-                            wasFiring = false;
-                        }
-                        bool isBeamGun = gun.HasShootStyle(ProjectileModule.ShootStyle.Beam);
+                        if (shot) gun.ClearCooldowns(); // visual rig only; two queued events may arrive together
                         bool hasLiveBeam = isBeamGun && HasLiveActiveBeam(gun);
                         if (hasLiveBeam && rig != null)
                         {
@@ -1988,54 +1953,16 @@ namespace EtgMultiplayer
                                 }
                             }
                             gun.Attack(null, null);
-                            if (rig != null)
-                            {
-                                if (isSecondary) rig.secondarySemiAutoTimer = 0f;
-                                else rig.semiAutoTimer = 0f;
-                            }
                         }
-                        else if (held)
-                        {
-                            bool isSemiAuto = gun.DefaultModule != null
-                                && gun.DefaultModule.shootStyle == ProjectileModule.ShootStyle.SemiAutomatic;
-                            bool isCharged = gun.HasShootStyle(ProjectileModule.ShootStyle.Charged);
-                            bool sustainedHold = rig != null && (isSecondary ? rig.secondaryFireHeld : rig.primaryFireHeld);
-                            float timer = rig != null ? (isSecondary ? rig.secondarySemiAutoTimer : rig.semiAutoTimer) : 0f;
-                            float fakeCooldown = BraveInput.HasInstanceForPlayer(0)
-                                ? BraveInput.ControllerFakeSemiAutoCooldown : 0.25f;
-                            if (StepSemiAutoHoldTimer(true, sustainedHold, isSemiAuto, isCharged,
-                                BraveTime.DeltaTime, fakeCooldown, ref timer))
-                            {
-                                RestoreShadowGunPrimaryBeams(gun);
-                                gun.CeaseAttack(false, null);
-                                if (gun.Attack(null, null) == Gun.AttackResult.Success) timer = 0f;
-                            }
-                            else
-                            {
-                                gun.ContinueAttack(true, null);
-                            }
-                            if (rig != null)
-                            {
-                                if (isSecondary) rig.secondarySemiAutoTimer = timer;
-                                else rig.semiAutoTimer = timer;
-                            }
-                        }
+                        else if (held) gun.ContinueAttack(true, null);
                         wasFiring = true;
                     }
                     if (!held)
                     {
                         if (rig != null)
                         {
-                            if (isSecondary)
-                            {
-                                rig.secondarySemiAutoTimer = 0f;
-                                rig.secondaryBeamRestartBackoff = 0.15f;
-                            }
-                            else
-                            {
-                                rig.semiAutoTimer = 0f;
-                                rig.primaryBeamRestartBackoff = 0.15f;
-                            }
+                            if (isSecondary) rig.secondaryBeamRestartBackoff = 0.15f;
+                            else rig.primaryBeamRestartBackoff = 0.15f;
                         }
                         if (wasFiring)
                         {
@@ -2114,7 +2041,6 @@ namespace EtgMultiplayer
 
             if (rig.activeGunId != primaryGunId)
                 EquipShadowGun(rig, primaryGunId, false);
-            rig.primaryFireHeld = !primaryOut && (p.remoteGunState & 1) != 0;
             if (rig.activeGun != null)
             {
                 if (desc != null && desc.gunId == primaryGunId && primaryOffset.sqrMagnitude < 1e-6f)
@@ -2153,7 +2079,6 @@ namespace EtgMultiplayer
             if (hasSecSample) secondaryGunId = desc.secondaryGunId;
             if (rig.secondaryGunId != secondaryGunId)
                 EquipShadowGun(rig, secondaryGunId, true);
-            rig.secondaryFireHeld = secondaryGunId != NoRemoteGun && hasSecSample && (secSample.state & 1) != 0;
             if (hasSecSample && rig.secondaryGun != null && rig.secondaryGunId == secondaryGunId)
             {
                 Vector2 offset = secSample.offset.sqrMagnitude < 1e-6f && desc != null
@@ -2224,7 +2149,7 @@ namespace EtgMultiplayer
                 if (hidden.renderer != null) hidden.renderer.enabled = true;
             hiddenShadowPrimaryBeams.Clear();
             Array.Clear(primaryInbox, 0, primaryInbox.Length);
-            weaponsState.primaryShot = weaponsState.secondaryShot = default(ShadowShotPulse);
+            weaponsState.primaryShot = weaponsState.secondaryShot = default(ShadowShotHand);
             shadowDriveErrorGunIds.Clear();
             if (!sessionStarted)
             {

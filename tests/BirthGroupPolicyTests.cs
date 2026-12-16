@@ -94,6 +94,30 @@ namespace EtgMultiplayer
                 return true;
             });
 
+            Case("M6-BirthBatch", delegate
+            {
+                BirthBatchPlan plan = new BirthBatchPlan();
+                int duplicates = 0;
+                foreach (int size in new int[] { 1, 22, 23, 64, 76, 120, 128, 129, 512 })
+                {
+                    plan.ResetBatch();
+                    if (plan.TryAdd(17u, 0u, false)) return false;
+                    for (int i = 0; i < size; i++)
+                    {
+                        uint id = unchecked(uint.MaxValue - (uint)(i * 37));
+                        if (!plan.TryAdd(id, 1u, true)) return false;
+                        if (plan.TryAdd(id, 2u, true)) return false;
+                        if (i < 511) duplicates++;
+                    }
+                    if (plan.Count != size || plan.DuplicateMembers != duplicates ||
+                        plan.ChunkCount != (size + 21) / 22 || !BirthGroupPolicy.CanCommitWholeGroup(0, size)) return false;
+                }
+                if (!plan.IsFull || plan.TryAdd(12345u, 2u, true)) return false;
+                plan.Reset();
+                return plan.TryAdd(uint.MaxValue, 1u, true) && plan.DuplicateMembers == 0
+                    && plan.SkippedNotFrameCertain == 0 && !BirthGroupPolicy.CanCommitWholeGroup(1, 128);
+            });
+
             Case("B3", delegate
             {
                 BirthGroupLedger ledger = new BirthGroupLedger();

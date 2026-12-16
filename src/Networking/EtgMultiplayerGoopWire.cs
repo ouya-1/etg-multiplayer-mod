@@ -116,6 +116,41 @@ namespace EtgMultiplayer
         // Request: magic(4) type(1) revision(1) floor(2) cut(4) want(1) reserved(1)
         public const int RequestSize = 14;
 
+        // Compatibility 410: one native call, one sequence, up to 56 XY pairs.
+        // The 14-byte repair/watermark reader never accepts this subtype.
+        public const int GunHeader = 26, GunMaxPoints = 56;
+        public const byte GunLine = 1, GunBeam = 2, GunCollision = 3, GunIgnite = 4;
+
+        public static byte[] GunRequest(ushort floor, uint binding, byte slot, uint sequence,
+            ushort gun, byte module, ushort synergy, byte phase, int count, byte revision)
+        {
+            if (count < 1 || count > GunMaxPoints) throw new ArgumentOutOfRangeException("count");
+            byte[] data = new byte[GunHeader + 8 * count];
+            WriteMagic(data);
+            data[4] = MsgGoopRequest; data[5] = revision;
+            WriteUInt16(data, 6, floor); WriteUInt32(data, 8, binding);
+            data[12] = 0x80; data[13] = phase; data[14] = slot; data[15] = (byte)count;
+            WriteUInt32(data, 16, sequence); WriteUInt16(data, 20, gun);
+            data[22] = module; WriteUInt16(data, 23, synergy);
+            return data;
+        }
+
+        public static bool GunRequestValid(byte[] d, int p, int n, byte revision)
+        {
+            if (d == null || p < 0 || n < GunHeader || p > d.Length - n
+                || ReadUInt32(d, p) != 0x4D475445u || d[p+4] != MsgGoopRequest || d[p+5] != revision
+                || ReadUInt16(d,p+6) == 0 || ReadUInt32(d,p+8) == 0 || d[p+12] != 0x80
+                || d[p+14] < 1 || d[p+14] > 3 || ReadUInt32(d,p+16) == 0
+                || ReadUInt16(d,p+20) == 0 || d[p+22] >= 16 || d[p+25] != 0) return false;
+            int count = d[p+15], phase = d[p+13];
+            if (phase < GunLine || phase > GunIgnite || count < 1 || count > GunMaxPoints
+                || n != GunHeader + count * 8 || (phase != GunBeam && count != (phase == GunCollision ? 1 : 2)))
+                return false;
+            for (int i = GunHeader; i < n; i += 4)
+                if (!(Math.Abs(ReadSingle(d, p+i)) <= 100000f)) return false;
+            return true;
+        }
+
         // Definitions: magic(4) type(1) revision(1) count(2) then entries of
         // index(2) nameHash(4) contentHash(8) nameLen(1) name(nameLen)
         public const int DefinitionsHeaderSize = 8;
@@ -338,7 +373,8 @@ namespace EtgMultiplayer
                 case MsgGoopOps:
                     return ValidateOps(data, revision, out error);
                 case MsgGoopRequest:
-                    return ValidateRequest(data, revision, out error);
+                    return data.Length == RequestSize ? ValidateRequest(data, revision, out error)
+                        : GunRequestValid(data, 0, data.Length, revision);
                 case MsgGoopDefinitions:
                     return ValidateDefinitionsShape(data, 0, data.Length, revision);
                 case MsgGoopBaselineBegin:

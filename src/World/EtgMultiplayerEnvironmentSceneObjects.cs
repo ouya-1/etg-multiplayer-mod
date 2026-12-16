@@ -648,6 +648,9 @@ namespace EtgMultiplayer
                 }
             }
             if (chest == null) return false;
+            ChestEnd current = CurrentChestEnd(chest, id);
+            if (current == ChestEnd.Retired || (current != ChestEnd.Live && status != EnvironmentChestFuseExploded))
+                return true;
             if (status == EnvironmentChestFuseLit)
             {
                 if (chest.IsBroken || chest.IsOpen || chest.pickedUp) return true;
@@ -666,13 +669,14 @@ namespace EtgMultiplayer
                 AkSoundEngine.PostEvent("stop_obj_fuse_loop_01", chest.gameObject);
                 return true;
             }
-            if (chest.IsBroken) return true;
+            if (chest.IsBroken) return TrackChestEnd(chest, ChestEnd.Broken, null, false);
+            StopChestIdle(chest);
             chest.ForceKillFuse();
             try
             {
                 environmentState.replayingChestFuse = true;
                 chest.ExplodeInSadness();
-                return chest.IsBroken;
+                return TrackChestEnd(chest, ChestEnd.Broken, null, true);
             }
             catch (Exception e) { LogBoth("Chest fuse explode replay failed: " + e.Message); return false; }
             finally { environmentState.replayingChestFuse = false; }
@@ -1225,9 +1229,7 @@ namespace EtgMultiplayer
             catch (Exception) { }
             try
             {
-                chest.pickedUp = true;
-                RoomHandler room = chest.transform.position.GetAbsoluteRoom();
-                if (room != null && room.IsRegistered(chest)) room.DeregisterInteractable(chest);
+                TrackChestEnd(chest, ChestEnd.Retired, null, false);
                 chest.DeregisterChestOnMinimap();
                 UnityEngine.Object.Destroy(chest.gameObject);
                 environmentState.completedMimicChestSources.Add(id);
@@ -1285,66 +1287,242 @@ namespace EtgMultiplayer
             return true;
         }
 
+        // SpawnBehavior_CR can resume after an open/break and re-enable collision,
+        // register the interactable or play the idle/knock clip. Stop just this
+        // iterator, never the chest's unrelated revival or reward coroutines.
+        public static void ChestTerminalSpawnPostfix(Chest __instance, ref System.Collections.IEnumerator __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted && plugin.IsClient && __instance != null
+                && __result != null && !IsNpcPersonalReward(__instance))
+                __result = plugin.GuardChestSpawn(__instance, __result);
+        }
+
+        private System.Collections.IEnumerator GuardChestSpawn(Chest chest, System.Collections.IEnumerator spawn)
+        {
+            try
+            {
+                while (chest != null)
+                {
+                    ChestTerminalView view;
+                    if (environmentState.chestTerminalViews.TryGetValue(chest, out view) && view.end != ChestEnd.Live)
+                    {
+                        if (chest.TemporarilyUnopenable && ChestSpawnPending != null)
+                            ChestSpawnPending.SetValue(chest, false);
+                        if (chest.majorBreakable != null && view.end != ChestEnd.Retired)
+                            chest.majorBreakable.TemporarilyInvulnerable = false;
+                        if (chest.VFX_PreSpawn != null) chest.VFX_PreSpawn.SetActive(false);
+                        RepairChestView(chest, view);
+                        yield break;
+                    }
+                    if (!spawn.MoveNext()) yield break;
+                    yield return spawn.Current;
+                }
+            }
+            finally
+            {
+                IDisposable disposable = spawn as IDisposable;
+                if (disposable != null) disposable.Dispose();
+            }
+        }
+
+        private static string ChestBreakAnimation(Chest chest)
+        {
+            string name = ChestBreakOverride == null ? null : ChestBreakOverride.GetValue(chest) as string;
+            return string.IsNullOrEmpty(name) ? chest.breakAnimName : name;
+        }
+
+        private static tk2dSpriteAnimationClip ChestClip(Chest chest, string name)
+        {
+            return chest.spriteAnimator != null && !string.IsNullOrEmpty(name)
+                ? chest.spriteAnimator.GetClipByName(name) : null;
+        }
+
+        // A visual adapter may replace the animation library with a shell which
+        // only has closed/open clips. Retain the actual instance's break art.
+        private ChestTerminalView ChestView(Chest chest)
+        {
+            ChestTerminalView view;
+            if (!environmentState.chestTerminalViews.TryGetValue(chest, out view))
+            {
+                view = new ChestTerminalView { originalBreak = ChestClip(chest, ChestBreakAnimation(chest)) };
+                environmentState.chestTerminalViews.Add(chest, view);
+            }
+            return view;
+        }
+
+        private static void StopChestIdle(Chest chest)
+        {
+            if (chest.IsMimic && ChestIsMimicField != null) ChestIsMimicField.SetValue(chest, false);
+            if (chest.spriteAnimator != null && chest.spriteAnimator.Playing) chest.spriteAnimator.Stop();
+        }
+
+        private bool TrackChestEnd(Chest chest, ChestEnd end, string animation, bool animate)
+        {
+            ChestTerminalView view = ChestView(chest);
+            if (view.end > end) return true;
+            if (view.end < end)
+            {
+                view.end = end;
+                view.finishAt = 0f;
+                view.animation = end == ChestEnd.Broken ? ChestBreakAnimation(chest) : animation;
+                tk2dSpriteAnimationClip clip = ChestClip(chest, view.animation);
+                if (animate && clip != null && clip.frames != null && clip.frames.Length > 0 && clip.fps > 0f)
+                {
+                    // Preserve a native break already in progress. A replay never
+                    // restarts the intro, even when the first render was interrupted.
+                    view.finishAt = BraveTime.ScaledTimeSinceStartup + clip.frames.Length / clip.fps;
+                    if (!chest.spriteAnimator.IsPlaying(clip))
+                    {
+                        StopChestIdle(chest);
+                        chest.spriteAnimator.Play(clip);
+                    }
+                }
+            }
+            else if (end == ChestEnd.Opened && !string.IsNullOrEmpty(animation))
+                view.animation = animation;
+            return RepairChestView(chest, view);
+        }
+
+        private static bool RepairChestView(Chest chest, ChestTerminalView view)
+        {
+            // No native Open, Break, explosion, key transaction, loot, sound or
+            // revival here. This also runs after the environment receipt is sent.
+            if (chest.IsMimic && ChestIsMimicField != null) ChestIsMimicField.SetValue(chest, false);
+            chest.pickedUp = true;
+            chest.IsLocked = false;
+            chest.m_hasBeenCheckedForFuses = true;
+            if (chest.extantFuse != null) chest.ForceKillFuse();
+            if (chest.LockAnimator != null && chest.LockAnimator.gameObject != chest.gameObject
+                && chest.LockAnimator.gameObject.activeSelf) chest.LockAnimator.gameObject.SetActive(false);
+            RoomHandler room = chest.transform.position.GetAbsoluteRoom();
+            if (room != null && room.IsRegistered(chest)) room.DeregisterInteractable(chest);
+            bool open = view.end == ChestEnd.Opened;
+            if (chest.specRigidbody != null && !chest.IsMirrorChest && chest.specRigidbody.enabled != open)
+                chest.specRigidbody.enabled = open;
+            if (view.end == ChestEnd.Retired)
+            {
+                StopChestIdle(chest);
+                return true;
+            }
+            if (open)
+            {
+                chest.IsOpen = true;
+                if (chest.majorBreakable != null) chest.majorBreakable.usesTemporaryZeroHitPointsState = false;
+            }
+            else chest.IsBroken = true;
+
+            tk2dSpriteAnimator animator = chest.spriteAnimator;
+            if (animator == null || chest.sprite == null)
+            {
+                StopChestIdle(chest);
+                return false;
+            }
+            if (!chest.IsMirrorChest && chest.sprite.renderer != null && !chest.sprite.renderer.enabled)
+                chest.sprite.renderer.enabled = true;
+            tk2dSpriteAnimationClip clip = ChestClip(chest, view.animation);
+            if (clip == null && !open) clip = view.originalBreak;
+            if (animator.Playing)
+            {
+                if (BraveTime.ScaledTimeSinceStartup < view.finishAt && animator.IsPlaying(clip)) return false;
+                animator.Stop();
+            }
+            view.finishAt = 0f;
+            return CompatChestReconnectApplier.ApplyStaticFrame(chest, clip, true);
+        }
+
+        private void RepairTerminalChests()
+        {
+            foreach (KeyValuePair<Chest, ChestTerminalView> entry in environmentState.chestTerminalViews)
+            {
+                Chest chest = entry.Key;
+                ChestTerminalView view = entry.Value;
+                if (chest == null || view.end == ChestEnd.Live || view.end == ChestEnd.Retired
+                    || !chest.gameObject.activeInHierarchy) continue;
+                // A stronger deferred event owns its own native work. Never paint
+                // the weaker view over it, even for one maintenance tick.
+                ChestEnd strongest = CurrentChestEnd(chest, 0);
+                if (strongest > view.end)
+                {
+                    // A completed native break needs no second Break call or packet.
+                    if (strongest == ChestEnd.Broken && (chest.IsBroken
+                        || (chest.majorBreakable != null && chest.majorBreakable.IsDestroyed)))
+                        TrackChestEnd(chest, ChestEnd.Broken, null, false);
+                    continue;
+                }
+                RepairChestView(chest, view);
+            }
+        }
+
+        private bool ReplayRetiredChestCarry(int id, Vector2 position)
+        {
+            Chest chest = FindChestCarrySource(id, position);
+            if (!TryReplayChestCarrySource(id, position)) return false;
+            if (chest != null) TrackChestEnd(chest, ChestEnd.Retired, null, false);
+            return true;
+        }
+
+        private bool TryReplayBrokenChest(int id, Vector2 position)
+        {
+            int resolved = ResolveChestIdAlias(id);
+            Chest chest = FindTruthChest(resolved) ?? FindChestCarrySource(resolved, position);
+            if (chest == null) return false;
+            if (CurrentChestEnd(chest, id) == ChestEnd.Retired) return true;
+            return TrackChestEnd(chest, ChestEnd.Broken, null, !chest.IsBroken);
+        }
+
         private bool TryReplayChestOpen(int id, Vector2 position)
         {
-            if (IsChestCarrySourceTerminal(id)) return true;
-            int resolvedId;
-            ChestRejectReason unusedReason;
-            Chest chest = ResolveAuthoritativeChest(id, position, out resolvedId, out unusedReason);
+            if (IsChestCarrySourceTerminal(id) || environmentState.completedMimicChestSources.Contains(id)) return true;
+            int resolvedId = ResolveChestIdAlias(id);
+            // A late replay cannot adopt the next nearby unopened chest once
+            // the original has been transformed or carried away.
+            Chest chest = FindTruthChest(resolvedId) ?? FindChestCarrySource(resolvedId, position);
             if (chest == null) return false;
-            if (chest.IsTruthChest)
+            ChestEnd strongest = CurrentChestEnd(chest, id);
+            if (strongest == ChestEnd.Retired) return true;
+            if (strongest == ChestEnd.Broken)
             {
-                if (chest.IsBroken) return true;
-                ApplyTruthChestUnseal(chest);
+                // If a break is still queued, it owns the transition.
+                if (!chest.IsBroken && (chest.majorBreakable == null || !chest.majorBreakable.IsDestroyed))
+                    return true;
+                return TrackChestEnd(chest, ChestEnd.Broken, null, false);
             }
-            if (chest.pickedUp && chest.IsOpen) return true;
             EnvironmentState chestState;
             environmentState.environmentStates.TryGetValue(id, out chestState);
             if (chestState == null && resolvedId > 0 && resolvedId != id)
                 environmentState.environmentStates.TryGetValue(resolvedId, out chestState);
             bool isCoopChest = chestState != null && chestState.coopChest;
-            bool isChestRevival = chestState != null && chestState.chestRevival;
             if (ChangeCoopChest(chest, isCoopChest).routine != null) return false;
-            // Visual-only replay.  The authoritative loot arrives through the
-            // host's personal-reward path; running the native Open here would
-            // roll the client's own DetermineContents, duplicate (destroyed)
-            // ground loot and diverge on gamble-chest results and mimic
-            // transformations, all of which the host already decides.
             try
             {
-                if (chest.ChestIdentifier == Chest.SpecialChestIdentifier.SECRET_RAINBOW)
-                    chest.RevealSecretRainbow();
-                chest.pickedUp = true;
-                chest.IsOpen = true;
-                ClearReplayChestLock(chest);
-                RoomHandler room = chest.transform.position.GetAbsoluteRoom();
-                if (room != null && room.IsRegistered(chest)) room.DeregisterInteractable(chest);
-                MajorBreakable major = chest.GetComponent<MajorBreakable>();
-                if (major != null) major.usesTemporaryZeroHitPointsState = false;
-                string anim = chest.overrideOpenAnimName;
-                if (string.IsNullOrEmpty(anim)) anim = chest.openAnimName;
-                string customOpenAnim;
-                if (!isCoopChest
-                    && (TryApplyCustomChestOpenVisual(id, chest, out customOpenAnim)
-                        || (resolvedId > 0 && resolvedId != id && TryApplyCustomChestOpenVisual(resolvedId, chest, out customOpenAnim))))
-                    anim = customOpenAnim;
-                if (!string.IsNullOrEmpty(anim) && chest.spriteAnimator != null)
-                    chest.spriteAnimator.Play(anim);
-                if (isChestRevival) chest.StartCoroutine(RunChestExchange(chest, true));
-                else AkSoundEngine.PostEvent("play_obj_chest_open_01", chest.gameObject);
-                if (chest.ChestIdentifier == Chest.SpecialChestIdentifier.RAT)
-                    foreach (tk2dSpriteAnimator subAnimator in chest.SubAnimators)
-                        subAnimator.Play();
-                return chest.IsOpen;
+                bool first = !chest.IsOpen && !chest.pickedUp;
+                if (first)
+                {
+                    if (chest.IsTruthChest) ApplyTruthChestUnseal(chest);
+                    if (chest.ChestIdentifier == Chest.SpecialChestIdentifier.SECRET_RAINBOW)
+                        chest.RevealSecretRainbow();
+                    StopChestIdle(chest);
+                    chest.DeregisterChestOnMinimap();
+                }
+                string anim = string.IsNullOrEmpty(chest.overrideOpenAnimName)
+                    ? chest.openAnimName : chest.overrideOpenAnimName;
+                string custom;
+                if (first && !isCoopChest
+                    && (TryApplyCustomChestOpenVisual(id, chest, out custom)
+                        || (resolvedId > 0 && resolvedId != id && TryApplyCustomChestOpenVisual(resolvedId, chest, out custom))))
+                    anim = custom;
+                bool verified = TrackChestEnd(chest, ChestEnd.Opened, anim, first);
+                if (first)
+                {
+                    if (chestState != null && chestState.chestRevival) chest.StartCoroutine(RunChestExchange(chest, true));
+                    else AkSoundEngine.PostEvent("play_obj_chest_open_01", chest.gameObject);
+                    if (chest.ChestIdentifier == Chest.SpecialChestIdentifier.RAT && chest.SubAnimators != null)
+                        foreach (tk2dSpriteAnimator sub in chest.SubAnimators) if (sub != null) sub.Play();
+                }
+                return verified;
             }
             catch (Exception e) { LogBoth("Chest replay failed: " + e.Message); return false; }
-        }
-
-        private static void ClearReplayChestLock(Chest chest)
-        {
-            if (chest == null) return;
-            if (chest.IsLocked) chest.IsLocked = false;
-            if (chest.LockAnimator != null) chest.LockAnimator.PlayAndDestroyObject(chest.LockOpenAnim);
         }
     }
 }

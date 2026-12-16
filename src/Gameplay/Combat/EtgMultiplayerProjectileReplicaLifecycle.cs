@@ -418,7 +418,7 @@ namespace EtgMultiplayer
                 AIBulletBank bank = bankSource.bulletBank;
                 if (bank == null || state.template >= bank.Bullets.Count) return null;
                 GameObject prefab = bank.Bullets[state.template].BulletObject;
-                if (prefab != null) return prefab.GetComponent<Projectile>();
+                if (prefab != null) return BankProjectileComponent(prefab);
                 Gun gun = bankSource.aiShooter != null ? bankSource.aiShooter.EquippedGun : null;
                 return gun != null ? gun.DefaultModule.projectiles[0] : null;
             }
@@ -652,6 +652,7 @@ namespace EtgMultiplayer
                 state.visualPrimed = false;
                 state.appliedStoppingTrail = false;
                 state.projectile = projectile;
+                state.loopBlocked = null;
                 if (staged)
                 {
                     // 准备期不进 live 映射（§22.1①）；反射投影延后到 commit（§19.3-R3）。
@@ -966,16 +967,48 @@ namespace EtgMultiplayer
             return result;
         }
 
-        private static tk2dSpriteAnimationClip FindLoop(Projectile p, int id, bool host, out int index)
+        internal sealed partial class NetworkProjectile
+        {
+            // Lazy once per borrow, reset at both host and replica assignment.
+            internal bool? loopBlocked;
+
+            // ResetForPool clears the active references. Retain only the numeric
+            // storage, initialized lazily and fully overwritten on every reuse.
+            private RemoteProjectileCollision impactScratch;
+            private RemoteProjectileExplosion explosionScratch;
+
+            internal void SetTerminalImpact(Vector2 contact, Vector2 normal)
+            {
+                if (impactScratch == null) impactScratch = new RemoteProjectileCollision();
+                impactScratch.x = contact.x;
+                impactScratch.y = contact.y;
+                impactScratch.normalX = normal.x;
+                impactScratch.normalY = normal.y;
+                terminalCollision = impactScratch;
+            }
+
+            internal void SetTerminalExplosion(Vector2 position, Vector2 sourceNormal)
+            {
+                if (explosionScratch == null) explosionScratch = new RemoteProjectileExplosion();
+                explosionScratch.position = position;
+                explosionScratch.sourceNormal = sourceNormal;
+                terminalExplosion = explosionScratch;
+            }
+        }
+
+        private static tk2dSpriteAnimationClip FindLoop(NetworkProjectile state, int id, bool host, out int index)
         {
             index = 0;
-            if (p == null || p.sprite == null || p.sprite.Collection == null || p.spriteAnimator == null) return null;
+            Projectile p = state.projectile;
+            if (p == null) return null;
+            var sprite = p.sprite;
             var animator = p.spriteAnimator;
+            if (sprite == null || sprite.Collection == null || animator == null) return null;
             if (animator.Library == null || animator.DefaultClipId < 0 ||
                 animator.Library.clips == null || animator.DefaultClipId >= animator.Library.clips.Length) return null;
             var defaultClip = animator.Library.clips[animator.DefaultClipId];
             if (defaultClip == null) return null;
-            if (host && (!animator.enabled || !animator.Playing || animator.CurrentClip != defaultClip || p.sprite.spriteId != id)) return null;
+            if (host && (!animator.enabled || !animator.Playing || animator.CurrentClip != defaultClip || sprite.spriteId != id)) return null;
             var clip = defaultClip;
             LoopFrames frames;
             if (!loopCache.TryGetValue(clip, out frames))
@@ -984,16 +1017,17 @@ namespace EtgMultiplayer
                 frames = ClassifyLoop(clip);
                 loopCache.Add(clip, frames);
             }
-            if (frames == null || frames.collection != p.sprite.Collection ||
-                !frames.indices.TryGetValue(id, out index) ||
-                p.GetComponent("ChallengeFriendlyFire") != null || p.GetComponent("CoopPastDuel") != null) return null;
-            return clip;
+            if (frames == null || frames.collection != sprite.Collection || !frames.indices.TryGetValue(id, out index))
+                return null;
+            if (!state.loopBlocked.HasValue)
+                state.loopBlocked = p.GetComponent("ChallengeFriendlyFire") != null || p.GetComponent("CoopPastDuel") != null;
+            return state.loopBlocked.Value ? null : clip;
         }
 
         private static tk2dSpriteAnimationClip HostLoop(NetworkProjectile state)
         {
             int index;
-            return FindLoop(state.projectile, state.spriteId, true, out index);
+            return FindLoop(state, state.spriteId, true, out index);
         }
 
         private static bool LoopSpriteDirty(NetworkProjectile state, bool drift, float now)
@@ -1036,7 +1070,7 @@ namespace EtgMultiplayer
                 return;
             }
             int anchor;
-            var clip = FindLoop(p, state.spriteId, false, out anchor);
+            var clip = FindLoop(state, state.spriteId, false, out anchor);
             int id = state.spriteId;
             if (clip == null || clip != state.clientLoopClip) state.loopAnimElapsed = 0f;
             state.clientLoopClip = clip;
@@ -1158,17 +1192,15 @@ namespace EtgMultiplayer
                     && !projectilesState.preparedProjectiles.TryGetValue(id, out state)) state = null;
                 if (state != null && (packet[7] & 56) != 0)
                 {
-                    state.terminalCollision = new RemoteProjectileCollision {
-                        x = BitConverter.ToSingle(packet, 12), y = BitConverter.ToSingle(packet, 16),
-                        normalX = BitConverter.ToSingle(packet, 20), normalY = BitConverter.ToSingle(packet, 24)
-                    };
+                    state.SetTerminalImpact(
+                        new Vector2(BitConverter.ToSingle(packet, 12), BitConverter.ToSingle(packet, 16)),
+                        new Vector2(BitConverter.ToSingle(packet, 20), BitConverter.ToSingle(packet, 24)));
                 }
                 if (state != null && packet.Length == 44)
                 {
-                    state.terminalExplosion = new RemoteProjectileExplosion {
-                        position = new Vector2(BitConverter.ToSingle(packet, 28), BitConverter.ToSingle(packet, 32)),
-                        sourceNormal = new Vector2(BitConverter.ToSingle(packet, 36), BitConverter.ToSingle(packet, 40))
-                    };
+                    state.SetTerminalExplosion(
+                        new Vector2(BitConverter.ToSingle(packet, 28), BitConverter.ToSingle(packet, 32)),
+                        new Vector2(BitConverter.ToSingle(packet, 36), BitConverter.ToSingle(packet, 40)));
                 }
             }
             for (int i = 0; i < packet[6]; i++)

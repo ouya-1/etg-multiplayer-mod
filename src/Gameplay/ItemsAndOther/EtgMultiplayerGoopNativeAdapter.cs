@@ -1009,6 +1009,7 @@ namespace EtgMultiplayer
             goopDigestCells = 0; goopDigestManagers = 0; goopDigestSum = 0u; goopDigestSampleCount = 0;
             goopDigestRawCells = 0; goopDigestRawSum = 0u;
             goopDigestStateCells = 0; goopDigestStateSum = 0u;
+            long burning = 0, electrified = 0, frozen = 0;
             goopDigestText.Length = 0;
             try
             {
@@ -1046,6 +1047,9 @@ namespace EtgMultiplayer
                         stateHash *= 2246822519u; stateHash ^= stateHash >> 13;
                         stateSum += stateHash;
                         stateCells++;
+                        if ((stateBits & 1) != 0) burning++;
+                        if ((stateBits & 2) != 0) electrified++;
+                        if ((stateBits & 4) != 0) frozen++;
                         if (data.remainingLifespan <= fade) continue;
                         sum += h;
                         cells++;
@@ -1055,6 +1059,8 @@ namespace EtgMultiplayer
                     goopDigestManagers++;
                     goopDigestSum += sum;
                     goopDigestRawSum += rawSum;
+                    goopDigestStateCells += stateCells;
+                    goopDigestStateSum += stateSum;
                     // The per-definition sample is bounded: at most four definitions, so one diag
                     // line always carries the attribution without growing with the floor.  The lifespan
                     // parameters ride along because the op-expiry arithmetic uses them (`lifespan +
@@ -1081,7 +1087,8 @@ namespace EtgMultiplayer
             return goopDigestCells + "/" + goopDigestSum.ToString("X8")
                 + "[raw" + goopDigestRawCells + "/" + goopDigestRawSum.ToString("X8")
                 + " st" + goopDigestStateCells + "/" + goopDigestStateSum.ToString("X8")
-                + " m" + goopDigestManagers + " " + sample + "]";
+                + " m" + goopDigestManagers + " fire=" + burning + " electric=" + electrified
+                + " frozen=" + frozen + " " + sample + "]";
         }
 
         // Definition names are few and short; the digest runs once per diag line, so hashing the name

@@ -1,13 +1,48 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+#if M6
+using System.Reflection;
+using Dungeonator;
+using UnityEngine;
+
+public class MajorBreakable : Component
+{
+    public Chest chest;
+    public int id, breaks, damage;
+    public bool IsDestroyed, TemporarilyInvulnerable, usesTemporaryZeroHitPointsState = true;
+    public float HitPoints = 10;
+    public T GetComponent<T>() where T : class { return chest as T; }
+    public void ApplyDamage(float delta, Vector2 direction, bool explosion, bool a, bool b)
+    {
+        damage++; HitPoints -= delta;
+        chest.sprite.spriteId = 7; // temporary zero-HP art, not destruction
+    }
+    public void Break(Vector2 direction) { breaks++; IsDestroyed = true; chest.IsBroken = true; }
+}
+public class PlayerController {}
+static class BraveTime { public static float ScaledTimeSinceStartup; }
+static class Mathf
+{
+    public static float Min(float x, float y) { return Math.Min(x, y); }
+    public static float Clamp(float x, float min, float max) { return Math.Max(min, Math.Min(max, x)); }
+}
+static class AkSoundEngine
+{
+    public static int opens;
+    public static void PostEvent(string name, GameObject target) { if (name == "play_obj_chest_open_01") opens++; }
+}
+static class StaticReferenceManager { public static List<Chest> AllChests = new List<Chest>(); }
+#endif
 
 class Time { public static float unscaledTime; }
+#if !M6
 struct Vector2
 {
     public float x, y;
     public Vector2(float x, float y) { this.x = x; this.y = y; }
 }
+#endif
 class BasicTrapController { public void Trigger() {} }
 class HangingObjectController {}
 class PressureDoorWire { public const byte EnvironmentKind = 8; }
@@ -42,6 +77,7 @@ class DemonFaceWaterWire
     public const byte EnvironmentKind = 15;
     public static DemonFaceWaterEvent Read(byte[] packet) { throw new NotSupportedException("Water wire is outside this fixture"); }
 }
+#if !M6
 class EnvironmentTerminalReplayTests
 {
     static class RatTrapdoorWire { public const int Header = 40; public const byte EnvironmentKind = 19, State = 1; public static object Read(byte[] packet) { throw new NotSupportedException(); } }
@@ -406,3 +442,254 @@ class EnvironmentTerminalReplayTests
         Console.WriteLine("checks=" + checks + " failures=0 nativeUnityExecution=false");
     }
 }
+#else
+// M6 uses the real 0x7D writer, receiver, lookup/precedence, spawn guard and
+// visual repair methods. Room objects and transport/native callbacks are local fakes.
+namespace EtgMultiplayer
+{
+    internal static class CompatPickupCatalog { public const int MaxKeyBytes = 128; }
+    internal sealed class ShrineChestResult
+    {
+        public byte prefab, lootKind, chestType, identifier;
+        public ushort flags;
+        public float x, y, z;
+    }
+    internal sealed partial class EnvironmentState
+    {
+        public int id, tableSourceWire, snapshotReplayCycles;
+        public byte kind, lastStatus, chestCarrySlot;
+        public uint revision, chestCarryToken;
+        public Vector2 position;
+        public Vector2? majorBreakDirection;
+        public float hitPoints, fuseEndsAt, replayOnSnapshotAt, dragunBridgeDiscoveryAt;
+        public bool destroyed, terminalTrigger, chestRevival, truthChest, chestCarryApplied, terminalApplied;
+        public ShrineChestResult bossRewardChest;
+        public bool bossRewardChestSpawned;
+        public Chest bossRewardChestInstance, fuseChest;
+        public object waitingDragunBridge;
+    }
+    public partial class EtgMultiplayerPlugin
+    {
+        private static class RatTrapdoorWire
+        {
+            public const int Header = 40;
+            public const byte EnvironmentKind = 19, State = 1;
+            public static object Read(byte[] packet) { throw new NotSupportedException(); }
+        }
+        private static class RatMazeWire { public const byte EnvironmentKind = 20; }
+        private static class RatBossRoomWire { public const byte EnvironmentKind = 21; }
+        private static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
+        private const byte EnvironmentCursePot = 13, EnvironmentSellPit = 16, EnvironmentDragunBridge = 7;
+        private const byte EnvironmentTruthChestUnsealed = 8;
+        private const int BossRewardChestPacketSize = 50, MaxPeers = 3, EnvironmentSourceState = 0;
+        private const uint Magic = WireProtocol.Magic;
+        private static readonly FieldInfo ChestBreakOverride = typeof(Chest).GetField("overrideBreakAnimName");
+        private static readonly FieldInfo ChestIsMimicField = typeof(Chest).GetField("IsMimic");
+        private static readonly FieldInfo ChestSpawnPending = typeof(Chest).GetField("TemporarilyUnopenable");
+        private EtgMultiplayerPlugin environmentState { get { return this; } }
+        private readonly Dictionary<Chest, ChestTerminalView> chestTerminalViews = new Dictionary<Chest, ChestTerminalView>();
+        private readonly HashSet<int> completedMimicChestSources = new HashSet<int>();
+        private readonly Dictionary<int, byte[]> pendingEnvironmentReplays = new Dictionary<int, byte[]>();
+        private readonly Dictionary<int, byte[]> pendingEnvironmentStates = new Dictionary<int, byte[]>();
+        private readonly bool[] environmentKindWarm = new bool[8];
+        private EnvironmentState lightingClientChest;
+        private bool replayingCoopChestBreak, replayingChestFuse, replayingEnvironment, verboseLogs, hold, TransportReady;
+        private int environmentColumnRegressions;
+        private void HandleRatTrapdoorState(object value) { throw new NotSupportedException(); }
+        private void HandleRatMazeState(byte[] p) { throw new NotSupportedException(); }
+        private void HandleRatBossRoomPacket(byte[] p) { throw new NotSupportedException(); }
+        private void HandleNpcBlocknerState(byte[] p) { throw new NotSupportedException(); }
+        private void HandleSellPitState(byte[] p) { throw new NotSupportedException(); }
+        private void HandleCursePotState(byte[] p) { throw new NotSupportedException(); }
+        private void HandleDemonFaceWaterState(DemonFaceWaterEvent ev) { throw new NotSupportedException(); }
+        private void HandleCrestDoorState(byte[] p) { throw new NotSupportedException(); }
+        private void HandleKickableState(byte[] p) { throw new NotSupportedException(); }
+        private void HandleFireplaceState(byte[] p) { throw new NotSupportedException(); }
+        private void HandlePressureDoorState(byte[] p) { throw new NotSupportedException(); }
+        private void HandleTorchState(TorchEvent ev) { throw new NotSupportedException(); }
+        private void TryReplayDragunBridge(EnvironmentState state) { throw new NotSupportedException(); }
+        private bool TrySpawnFoldingTable(EnvironmentState state) { throw new NotSupportedException(); }
+        private bool ReadFoldingTableSource(EnvironmentState state, int value) { throw new NotSupportedException(); }
+        private void BroadcastWorldPacket(byte[] p) { throw new NotSupportedException(); }
+        private void EnvironmentLogThrottled(string key, string message) {}
+        private void LogBoth(string text) { throw new InvalidOperationException(text); }
+        private bool ClientRecoveryEnvironmentHeld() { return hold; }
+        private bool EnvironmentReplayAllowed() { return true; }
+        private bool TryReplayBossRewardChestBirth(int id) { return true; }
+        private bool BossRewardChestSpawning(Chest chest) { return false; }
+        private int ResolveChestIdAlias(int id) { return id; }
+        private bool IsChestCarrySourceTerminal(int id)
+        {
+            EnvironmentState state;
+            return environmentStates.TryGetValue(id, out state) && state.lastStatus == EnvironmentChestCarried;
+        }
+        private bool TryReplayChestCarrySource(int id, Vector2 p) { return true; }
+        private static bool IsNpcPersonalReward(Chest chest) { return false; }
+        private void ApplyTruthChestUnseal(Chest chest) {}
+        private object RunChestExchange(Chest chest, bool delay) { return null; }
+        private class Coop { public object routine; }
+        private Coop ChangeCoopChest(Chest chest, bool coop) { return new Coop(); }
+        private void DeferEnvironmentReplay(int id, byte[] packet, bool readyForUpdate = false) { pendingEnvironmentReplays[id] = packet; }
+        private void ClearPendingEnvironmentReplay(int id) { pendingEnvironmentReplays.Remove(id); }
+        private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0) {}
+        private void ConfirmEnvironmentApplied(byte[] p) { environmentStates[BitConverter.ToInt32(p, 8)].terminalApplied = true; }
+        private Component FindEnvironmentObject(int id, byte kind, Vector2 pos, int source, bool indexedOnly = false)
+        {
+            foreach (Chest c in testWorldChests.Values)
+                if (c.majorBreakable != null && c.majorBreakable.id == id) return c.majorBreakable;
+            return null;
+        }
+        private bool TryReplayEnvironmentState(byte[] p, Component target = null, bool indexedOnly = false)
+        {
+            int id = BitConverter.ToInt32(p, 8);
+            if (p[25] == EnvironmentMajor) return TryReplayBrokenMajor((MajorBreakable)target, id, Vector2.zero, p);
+            if (p[24] == EnvironmentBroken) return TryReplayBrokenChest(id, Vector2.zero);
+            if (p[24] == EnvironmentChestCarried) return ReplayRetiredChestCarry(id, Vector2.zero);
+            if (p[24] == EnvironmentChestMimicTransformed)
+            {
+                completedMimicChestSources.Add(id); // native object destruction is not simulated
+                return TrackChestEnd(testWorldChests[id], ChestEnd.Retired, null, false);
+            }
+            throw new NotSupportedException();
+        }
+        private Chest MakeInstance(int id, RoomHandler room)
+        {
+            Chest c = CompatChestReconnectTests.MakeChest("native", 10, 19, "closed", "open", new Vector3(id, 7, 0), room);
+            c.majorBreakable = new MajorBreakable { id = id + 1000, chest = c };
+            testWorldChests[id] = c;
+            testChestIds[c] = id;
+            return c;
+        }
+        private void Deliver(int id, byte kind, byte status, uint revision)
+        {
+            byte[] packet = BuildEnvironmentStatePacket(new EnvironmentState
+                { id = id, kind = kind, revision = revision, chestCarryToken = 1 }, status);
+            if (packet.Length != 40 || packet[4] != 0x7D) throw new InvalidOperationException("environment wire changed");
+            HandleEnvironmentState(packet);
+        }
+        private static System.Collections.IEnumerator SpawnTail(Chest chest)
+        {
+            yield return null;
+            chest.sprite.spriteId = 10;
+            chest.spriteAnimator.Play("idle");
+        }
+        internal void TestChestReplay(RoomHandler room)
+        {
+            Action<string, bool> check = CompatChestReconnectTests.Check;
+            Instance = this;
+            Chest c = MakeInstance(510, room);
+            c.IsMimic = true;
+            c.spriteAnimator.Play("breathe");
+            c.specRigidbody.enabled = false;
+            c.sprite.renderer.enabled = false;
+            c.TemporarilyUnopenable = true;
+            c.majorBreakable.TemporarilyInvulnerable = true;
+            System.Collections.IEnumerator spawn = SpawnTail(c);
+            ChestTerminalSpawnPostfix(c, ref spawn);
+            check("spawn-start", spawn.MoveNext());
+            Deliver(510, EnvironmentChest, EnvironmentOpened, 100);
+            check("open-pending-not-ack-on-flags", c.IsOpen && !environmentStates[510].terminalApplied && !c.IsMimic);
+            check("spawn-no-reoccupation", !spawn.MoveNext() && !c.TemporarilyUnopenable && !c.majorBreakable.TemporarilyInvulnerable
+                && c.specRigidbody.enabled && !room.IsRegistered(c));
+            BraveTime.ScaledTimeSinceStartup += 4f;
+            check("verified-open-frame", TryReplayChestOpen(510, Vector2.zero) && c.sprite.spriteId == 19
+                && !c.spriteAnimator.Playing && c.sprite.renderer.enabled && !c.majorBreakable.usesTemporaryZeroHitPointsState);
+            c.sprite.spriteId = 10;
+            c.spriteAnimator.Play("breathe");
+            c.IsMimic = true;
+            room.RegisterInteractable(c);
+            RepairTerminalChests();
+            check("reenter-open-repair", c.sprite.spriteId == 19 && !c.IsMimic && !c.spriteAnimator.Playing && !room.IsRegistered(c));
+            int writes = c.sprite.SetSpriteCalls;
+            Deliver(510, EnvironmentChest, EnvironmentSpawned, 101);
+            Deliver(1510, EnvironmentMajor, EnvironmentAlive, 1);
+            RepairTerminalChests();
+            check("late-alive-no-zero-hp-art", c.majorBreakable.damage == 0 && c.sprite.SetSpriteCalls == writes
+                && environmentStates[510].lastStatus == EnvironmentOpened);
+            Deliver(1510, EnvironmentMajor, EnvironmentBroken, 2);
+            BraveTime.ScaledTimeSinceStartup += 4f;
+            RepairTerminalChests();
+            check("open-then-broken", c.IsBroken && c.sprite.spriteId == 21 && !c.specRigidbody.enabled);
+            Deliver(510, EnvironmentChest, EnvironmentOpened, 102);
+            Deliver(1510, EnvironmentMajor, EnvironmentAlive, 3);
+            Deliver(1510, EnvironmentMajor, EnvironmentBroken, 4);
+            check("separate-revision-no-repeat-break", environmentStates[1510].revision == 4 && environmentStates[510].revision == 102
+                && c.majorBreakable.breaks == 1 && c.sprite.spriteId == 21 && !c.specRigidbody.enabled);
+            check("repair-no-gameplay", AkSoundEngine.opens == 1 && c.OpenCalls == 0 && c.DetermineContentsCalls == 0
+                && c.SpewContentsCalls == 0 && c.exchanges == 0);
+            Chest damaged = MakeInstance(511, room);
+            Deliver(1511, EnvironmentMajor, EnvironmentAlive, 10);
+            check("temporary-zero-is-not-broken", !damaged.IsBroken && damaged.sprite.spriteId == 7 && damaged.majorBreakable.damage == 1);
+            Deliver(1511, EnvironmentMajor, EnvironmentBroken, 11);
+            Deliver(511, EnvironmentChest, EnvironmentOpened, 1);
+            BraveTime.ScaledTimeSinceStartup += 4f;
+            RepairTerminalChests();
+            check("broken-before-open", !damaged.IsOpen && damaged.sprite.spriteId == 21 && !damaged.specRigidbody.enabled);
+            damaged.sprite.spriteId = 10;
+            damaged.specRigidbody.enabled = true;
+            RepairTerminalChests();
+            check("broken-self-heal", damaged.sprite.spriteId == 21 && !damaged.specRigidbody.enabled);
+            Chest fused = MakeInstance(512, room);
+            fused.IsMimic = true;
+            Deliver(512, EnvironmentChest, EnvironmentChestFuseLit, 1);
+            Deliver(512, EnvironmentChest, EnvironmentChestFuseExploded, 2);
+            Deliver(512, EnvironmentChest, EnvironmentChestFuseExploded, 3);
+            Deliver(512, EnvironmentChest, EnvironmentOpened, 4);
+            BraveTime.ScaledTimeSinceStartup += 4f;
+            RepairTerminalChests();
+            check("fuse-broken-once", fused.explosions == 1 && !fused.IsMimic && fused.sprite.spriteId == 21
+                && fused.extantFuse == null && !fused.specRigidbody.enabled);
+            Chest late = MakeInstance(513, room);
+            late.spriteAnimator.Library.Clips.Remove("open");
+            Deliver(513, EnvironmentChest, EnvironmentOpened, 1);
+            check("missing-clip-not-ack", late.IsOpen && !environmentStates[513].terminalApplied
+                && !TryReplayChestOpen(513, Vector2.zero));
+            late.spriteAnimator.Library.AddClip("open", late.sprite.Collection, 17, 19);
+            RepairTerminalChests();
+            check("late-clip-repair", late.sprite.spriteId == 19 && TryReplayChestOpen(513, Vector2.zero) && AkSoundEngine.opens == 2);
+            late.majorBreakable.IsDestroyed = true;
+            late.spriteAnimator.Play("idle");
+            RepairTerminalChests();
+            check("native-break-after-open-no-packet", late.IsBroken && late.sprite.spriteId == 21
+                && !late.spriteAnimator.Playing && !late.specRigidbody.enabled && late.majorBreakable.breaks == 0);
+            Chest native = MakeInstance(514, room);
+            native.majorBreakable.IsDestroyed = true;
+            Deliver(1514, EnvironmentMajor, EnvironmentBroken, 1);
+            check("native-flag-only-repaired", native.sprite.spriteId == 21 && native.majorBreakable.breaks == 0 && native.IsBroken);
+            Chest carry = MakeInstance(515, room);
+            carry.spriteAnimator.Play("spawn");
+            Deliver(515, EnvironmentChest, EnvironmentChestCarried, 2);
+            Deliver(1515, EnvironmentMajor, EnvironmentBroken, 20);
+            check("retired-carry-no-break", carry.majorBreakable.breaks == 0 && !carry.spriteAnimator.Playing && !carry.specRigidbody.enabled);
+            Deliver(511, EnvironmentChest, EnvironmentChestMimicTransformed, 2);
+            hold = true;
+            Deliver(511, EnvironmentChest, EnvironmentOpened, 3);
+            hold = false;
+            check("retired-wins-during-recovery", CurrentChestEnd(damaged, 511) == ChestEnd.Retired
+                && environmentStates[511].lastStatus == EnvironmentChestMimicTransformed);
+            Chest broken = MakeInstance(516, room);
+            Deliver(516, EnvironmentChest, EnvironmentBroken, 9);
+            Deliver(516, EnvironmentChest, EnvironmentOpened, 8);
+            BraveTime.ScaledTimeSinceStartup += 4f;
+            RepairTerminalChests();
+            check("chest-broken-alone", broken.IsBroken && !broken.IsOpen && broken.sprite.spriteId == 21);
+            string customKey = "mod.m6:custom";
+            Chest shell = MakeInstance(517, room);
+            shell.spriteAnimator.Library.Clips.Remove("break");
+            shell.spriteAnimator.Library.AddClip("alt", shell.sprite.Collection, 54, 55);
+            check("register-custom-shell", CompatApi.RegisterCustomChestVisual(customKey, shell, "closed", "alt"));
+            Chest adapter = MakeInstance(518, room);
+            HandleCustomChestVisualState(CompatCustomChestWire.Build(518, 1, 518, 7, false, customKey, 255));
+            Deliver(518, EnvironmentChest, EnvironmentOpened, 10);
+            BraveTime.ScaledTimeSinceStartup += 4f;
+            RepairTerminalChests();
+            check("custom-open-frame", adapter.sprite.spriteId == 55);
+            Deliver(1518, EnvironmentMajor, EnvironmentBroken, 1);
+            HandleCustomChestVisualState(CompatCustomChestWire.Build(518, 2, 518, 7, false, customKey, 255));
+            HandleCompatChestReconnectSnapshot(CompatChestReconnectWire.Build(7, 2, NetworkRoomKey(room.area.basePosition),
+                518, 99, 518, 7, true, "mod.alpha:gold_vault", 255));
+            check("shell-and-reconnect-never-cover-break", adapter.sprite.spriteId == 21 && !adapter.specRigidbody.enabled);
+        }
+    }
+}
+#endif

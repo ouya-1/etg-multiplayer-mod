@@ -186,10 +186,6 @@ namespace EtgMultiplayer
                             p.smoothVel *= 0.5f;
                         }
                         DriveGhostAnimation(p, kv.Key, go);
-                        // R8.4: the outline is created once per body (idempotent - the native
-                        // manager keeps the child in step with SpriteChanged, nothing is added or
-                        // removed per frame), so this is a lookup on the frames after the first.
-                        EnsureRemoteOutline(p.assignedSlot, BodySpriteFor(kv.Key, go));
                         // R8.2/R8.3: the gun uses the same sample time as the body it belongs to
                         // (both are driven from this ghost's interpolated pose in the same tick).
                         UpdateRemoteGunVisual(p, go);
@@ -1031,6 +1027,7 @@ namespace EtgMultiplayer
 
         private void ClearGhosts()
         {
+            RestoreLocalOutline();
             DrawSmoothing.ClearAll();
             ClearShadowPlayers();
             ClearGhostShots();
@@ -1388,6 +1385,15 @@ namespace EtgMultiplayer
             bool nextDropInfoOn = PanelToggle(dropInfoOn,
                 MenuText("Left Info Panel (" + DropInfoToggleKey + ")", "左侧图鉴面板 (" + DropInfoToggleKey + ")"));
             if (nextDropInfoOn != dropInfoOn) SetDropInfoPanelEnabled(nextDropInfoOn);
+            bool self = PanelToggle(cfgHighlightSelf.Value, MenuText("Local Player Highlight", "角色高亮（自己）"));
+            bool team = PanelToggle(HighlightTeammates, MenuText("Teammate Highlight", "队友高亮"));
+            if (self != cfgHighlightSelf.Value || team != HighlightTeammates)
+            {
+                if (self != cfgHighlightSelf.Value) cfgHighlightSelf.Value = self;
+                if (team != HighlightTeammates) cfgHighlightTeammates.Value = team;
+                try { Config.Save(); }
+                catch (Exception e) { LogBoth("保存高亮开关失败: " + e.Message); }
+            }
             if (GUILayout.Button(panelDiagnosticsOpen
                 ? MenuText("[-] Diagnostics", "[-] 收起诊断")
                 : MenuText("[+] Diagnostics", "[+] 展开诊断"), GUILayout.Height(26)))

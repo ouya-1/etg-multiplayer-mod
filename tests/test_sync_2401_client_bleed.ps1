@@ -36,7 +36,7 @@ $environment = (Read-Source 'EtgMultiplayerEnvironment.cs') + [Environment]::New
     (Read-Source 'EtgMultiplayerEnvironmentRequests.cs')
 $ledger = Plain (Resolve-EtgmSrc 'EtgMultiplayerTransactionLedger.cs')
 $protocol = Read-Source 'EtgMultiplayerProtocol.cs'
-if ($protocol -notmatch 'CompatibilityRevision\s*=\s*409;') { throw 'Expected working compatibility 409' }
+if ($protocol -notmatch 'CompatibilityRevision\s*=\s*410;') { throw 'Expected working compatibility 410' }
 $batch = [regex]::Match($mastery, '(?m)^        private const float ClientBleedBatchSeconds[\s\S]*?^        private readonly Queue<long> clientBleedSentinels[^\r\n]*')
 $statusFields = [regex]::Matches($mastery, '(?m)^        private (?:const byte Client(?:Bleed|Cheese)StatusTrapAction|const string ClientBleedRuntimeIdentifier|static GameActor(?:Bleed|Cheese)Effect cachedStandard(?:BleedTemplate|CheeseEffect))\b[^;\r\n]*;')
 if ($statusFields.Count -ne 5) { throw 'Missing product status fields' }

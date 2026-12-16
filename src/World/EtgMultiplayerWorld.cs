@@ -1412,7 +1412,11 @@ namespace EtgMultiplayer
         {
             if (packet[4] == MsgPickupDrop) HandlePickupDrop(packet, source);
             else if (packet[4] == MsgPickupRetract) HandlePickupRetract(packet, source);
-            else if (packet[4] == MsgGoopRequest) HandleGoopRequest(packet, connection);
+            else if (packet[4] == MsgGoopRequest)
+            {
+                if (packet.Length == GoopWire.RequestSize) HandleGoopRequest(packet, connection);
+                else HandleGunGoop(packet, connection);
+            }
             else if (packet[4] == MsgCoinClaim) HandleCoinClaim(packet, connection);
             else if (packet[4] == MsgCoinAnnounce) HandleCoinAnnounce(packet, connection);
             else if (packet[4] == MsgCoinGrantAck) HandleCoinGrantAck(packet, connection);

@@ -371,7 +371,11 @@ namespace EtgMultiplayer
             if (target == null) target = FindEnvironmentObject(id, EnvironmentMajor, position, EnvironmentSourceState);
             if (target == null) return false;
             MajorBreakable major = (MajorBreakable)target;
-            if (BossRewardChestSpawning(major.GetComponent<Chest>())) return false;
+            Chest chest = major.GetComponent<Chest>();
+            if (BossRewardChestSpawning(chest)) return false;
+            // An old HP snapshot (including temporary zero HP) may replace the
+            // sprite or call OnDamaged. Neither is valid after a chest terminal.
+            if (chest != null && CurrentChestEnd(chest, 0) != ChestEnd.Live) return true;
             if (major.IsDestroyed) return true;
             float delta = major.HitPoints - hitPoints;
             if (delta <= 0f) return true;
@@ -814,6 +818,10 @@ namespace EtgMultiplayer
             if (!IsFinite(position.x) || !IsFinite(position.y) || float.IsNaN(hitPoints) || float.IsInfinity(hitPoints)) return;
             EnvironmentState old;
             environmentState.environmentStates.TryGetValue(id, out old);
+            // Keep the stronger terminal, including while recovery is holding
+            // native replay. Never borrow a revision from the other component.
+            if (old != null && old.kind == kind && ChestEndFor(kind, status) < ChestEndFor(kind, old.lastStatus))
+                return;
             float fuseEndsAt = 0f;
             if (kind == EnvironmentChest && status == EnvironmentChestFuseLit)
             {
@@ -866,7 +874,7 @@ namespace EtgMultiplayer
                         && !environmentState.pendingEnvironmentReplays.ContainsKey(id))
                     {
                         if (!EnvironmentReplayAllowed()) DeferEnvironmentReplay(id, packet, readyForUpdate: true);
-                        else if (!TryReplayChestCarrySource(id, old.position)) DeferEnvironmentReplay(id, packet);
+                        else if (!ReplayRetiredChestCarry(id, old.position)) DeferEnvironmentReplay(id, packet);
                     }
                     return;
                 }
@@ -1013,12 +1021,13 @@ namespace EtgMultiplayer
             byte kind = packet[25];
             Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
             if (kind == EnvironmentChest && packet[24] == EnvironmentChestCarried)
-                return TryReplayChestCarrySource(id, position);
+                return ReplayRetiredChestCarry(id, position);
             if (kind == EnvironmentChest && packet[24] == EnvironmentTruthChestUnsealed)
                 return TryReplayTruthChestUnseal(id);
             if (kind == EnvironmentChest && IsChestFuseStatus(packet[24]))
                 return TryReplayChestFuse(id, position, packet[24]);
-            if (kind == EnvironmentChest && packet[24] == EnvironmentBroken) return true;
+            if (kind == EnvironmentChest && packet[24] == EnvironmentBroken)
+                return TryReplayBrokenChest(id, position);
             if (kind == EnvironmentChest && packet[24] == EnvironmentChestMimicTransformed)
                 return TryReplayChestMimicTransformed(id, position);
             if (kind == EnvironmentPedestal && packet[24] == EnvironmentBroken)
@@ -1144,17 +1153,7 @@ namespace EtgMultiplayer
                 }
                 else if (kind == EnvironmentMajor)
                 {
-                    MajorBreakable major = (MajorBreakable)target;
-                    if (major.IsDestroyed) return true;
-                    Chest chest = major.GetComponent<Chest>();
-                    if (BossRewardChestSpawning(chest)) return false;
-                    if (chest != null && ChangeCoopChest(chest, environmentState.environmentStates[id].coopChest).routine != null) return false;
-                    replayingCoopChestBreak = chest != null && environmentState.environmentStates[id].chestRevival;
-                    Vector2? direction = null;
-                    if (packet[24] == EnvironmentBroken && packet[26] == 1)
-                        direction = ClampMajorBreakDirection(new Vector2(BitConverter.ToSingle(packet, 32), BitConverter.ToSingle(packet, 36)));
-                    major.Break(direction ?? position - (Vector2)target.transform.position);
-                    return major.IsDestroyed;
+                    return TryReplayBrokenMajor((MajorBreakable)target, id, position, packet);
                 }
                 else if (kind == EnvironmentObject)
                     ((BreakableObject)target).Break();
@@ -1162,6 +1161,23 @@ namespace EtgMultiplayer
             }
             catch (Exception e) { LogBoth("Environment replay failed: " + e.Message); return false; }
             finally { environmentState.replayingEnvironment = false; replayingCoopChestBreak = false; }
+        }
+
+        private bool TryReplayBrokenMajor(MajorBreakable major, int id, Vector2 position, byte[] packet)
+        {
+            Chest chest = major.GetComponent<Chest>();
+            if (chest != null && CurrentChestEnd(chest, 0) == ChestEnd.Retired) return true;
+            if (major.IsDestroyed)
+                return chest == null || TrackChestEnd(chest, ChestEnd.Broken, null, false);
+            if (BossRewardChestSpawning(chest)) return false;
+            if (chest != null && ChangeCoopChest(chest, environmentState.environmentStates[id].coopChest).routine != null) return false;
+            replayingCoopChestBreak = chest != null && environmentState.environmentStates[id].chestRevival;
+            Vector2? direction = null;
+            if (packet[24] == EnvironmentBroken && packet[26] == 1)
+                direction = ClampMajorBreakDirection(new Vector2(BitConverter.ToSingle(packet, 32), BitConverter.ToSingle(packet, 36)));
+            if (chest != null) StopChestIdle(chest);
+            major.Break(direction ?? position - (Vector2)major.transform.position);
+            return major.IsDestroyed && (chest == null || TrackChestEnd(chest, ChestEnd.Broken, null, true));
         }
 
         private bool ReadFoldingTableSource(EnvironmentState state, int wire)

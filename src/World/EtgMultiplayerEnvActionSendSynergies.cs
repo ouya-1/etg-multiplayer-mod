@@ -106,7 +106,8 @@ namespace EtgMultiplayer
                     customId = EnvironmentWirePickupId(customId);
                     break;
             }
-            if (customId <= 0 || !TransportReady || !HasManualPeer) return false;
+            if (direction == CheeseWheelEatEnemyTrapAction ? customId < 0 || customId > ushort.MaxValue : customId <= 0) return false;
+            if (!TransportReady || !HasManualPeer) return false;
             if (environmentState.pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity) return false;
             if (!IsFinite(position.x) || !IsFinite(position.y)) return false;
             uint txn = ResolveEnvironmentTransaction();
@@ -117,7 +118,7 @@ namespace EtgMultiplayer
                 ProjectileWire.WriteUInt32(packet, 32, unchecked((uint)sourceWire));
             DispatchEnvironmentRequest(packet, customId, txn);
             // Dispatch may reject a terminal request before registering it or pacing it.
-            if (direction == SupplyDropTrapAction || direction == RemoteMineDetonateTrapAction
+            if (direction == CheeseWheelEatEnemyTrapAction || direction == SupplyDropTrapAction || direction == RemoteMineDetonateTrapAction
                 || direction == ClientBleedStatusTrapAction)
                 return environmentState.pendingEnvironmentRequests.ContainsKey(txn) || environmentState.pendingEnvironmentSends.Contains(packet);
             return true;

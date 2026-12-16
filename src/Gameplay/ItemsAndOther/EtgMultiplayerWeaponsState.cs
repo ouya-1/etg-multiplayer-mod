@@ -108,7 +108,7 @@ namespace EtgMultiplayer
         internal Vector2 remoteChargeLastAnchorOffset;
         internal string remoteChargeLastRetire = "";
 
-        internal EtgMultiplayerPlugin.ShadowShotPulse primaryShot, secondaryShot;
+        internal EtgMultiplayerPlugin.ShadowShotHand primaryShot, secondaryShot;
         internal ushort localOperationId;
         internal ushort localSecondaryOperationId;
         internal byte lastLocalPhase = EtgMultiplayerPlugin.PhaseIdle;

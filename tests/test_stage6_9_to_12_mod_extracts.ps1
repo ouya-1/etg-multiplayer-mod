@@ -413,13 +413,13 @@ $code = @(
         Check(recentEnemyRemovals.Count==0 && pendingEnemyRemovals.Count==0, "expiry");
     }
     public static string Verify() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==409 && PluginVersion=="0.409.2","compatibility");
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==410 && PluginVersion=="0.410.0","compatibility");
         new EtgMultiplayerPlugin().Sending();
         byte[] snap=new EtgMultiplayerPlugin().Sampling();
         new EtgMultiplayerPlugin().Routing(snap);
         new EtgMultiplayerPlugin().Session();
         new EtgMultiplayerPlugin().Resends();
-        return "STAGE6_9_TO_12 PASS checks="+checks+" failures=0 wire=255/409/0.409.2 C#5 offline; native=false";
+        return "STAGE6_9_TO_12 PASS checks="+checks+" failures=0 wire=255/410/0.410.0 C#5 offline; native=false";
     }
 } }
 '@

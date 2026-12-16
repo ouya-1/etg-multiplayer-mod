@@ -89,6 +89,8 @@ namespace EtgMultiplayer
 
         internal readonly Dictionary<int, EtgMultiplayerPlugin.FrozenEnvironmentId> environmentFrozenIdByInstance =
             new Dictionary<int, EtgMultiplayerPlugin.FrozenEnvironmentId>();
+        internal readonly Dictionary<Chest, EtgMultiplayerPlugin.ChestTerminalView> chestTerminalViews =
+            new Dictionary<Chest, EtgMultiplayerPlugin.ChestTerminalView>();
         internal readonly Dictionary<int, int> chestFrozenIdByInstance = new Dictionary<int, int>(256);
         internal readonly Dictionary<int, int> chestIdAliases = new Dictionary<int, int>(64);
         internal readonly Dictionary<int, float> pendingUnlockedChestOpens = new Dictionary<int, float>();

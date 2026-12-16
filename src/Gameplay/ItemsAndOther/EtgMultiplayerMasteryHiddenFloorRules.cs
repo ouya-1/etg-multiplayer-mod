@@ -2502,7 +2502,7 @@ namespace EtgMultiplayer
             bool isLocalOwner,
             int enemyId)
         {
-            return isClient && sessionActive && isLocalOwner && enemyId > 0;
+            return isClient && sessionActive && isLocalOwner && enemyId >= 0 && enemyId <= ushort.MaxValue;
         }
 
         public static bool CanCheeseWheelEatEnemy(
@@ -2511,7 +2511,6 @@ namespace EtgMultiplayer
             bool isDead,
             bool isGone,
             bool isVulnerable,
-            bool canCurrentlyBeKilled,
             bool isHarmlessEnemy,
             bool isBoss,
             bool isSubboss,
@@ -2526,7 +2525,6 @@ namespace EtgMultiplayer
                 && !isDead
                 && !isGone
                 && isVulnerable
-                && canCurrentlyBeKilled
                 && !isHarmlessEnemy
                 && !isBoss
                 && !isSubboss
@@ -2544,7 +2542,7 @@ namespace EtgMultiplayer
             byte expectedAction,
             int enemyId)
         {
-            return isAuthoritativeHost && sessionActive && action == expectedAction && enemyId > 0;
+            return isAuthoritativeHost && sessionActive && action == expectedAction && enemyId >= 0 && enemyId <= ushort.MaxValue;
         }
 
         public static bool ShouldForwardClientKthuliberSoulDamage(

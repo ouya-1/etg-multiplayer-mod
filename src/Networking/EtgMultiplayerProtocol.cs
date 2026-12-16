@@ -728,7 +728,8 @@ namespace EtgMultiplayer
         // v0.407.0: #820 companion kind 5 (Shadow Clone); wire byte remains 255.
         // v0.408.0: #820 flags bit 0x40 in 0x77 identifies derived clone projectiles, not gun discharge.
         // Compatibility 409: Iron Key (pickup 147) now settles through the team key ledger.
-        public const int CompatibilityRevision = 409;
+        // v0.410.0: M6 client goop intents; reject 409 in Hello and SlotAssign before entry.
+        public const int CompatibilityRevision = 410;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

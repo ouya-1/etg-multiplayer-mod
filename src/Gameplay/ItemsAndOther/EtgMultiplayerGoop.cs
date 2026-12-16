@@ -562,6 +562,7 @@ namespace EtgMultiplayer
 
         private void ClearGoopState()
         {
+            Array.Clear(gunGoopWindows, 0, gunGoopWindows.Length);
             goopState.goopOpsAreaOutOfRangeLogs = 0;
             ClearPendingGoopBaselineRefusal();
             ResetGoopFloods();

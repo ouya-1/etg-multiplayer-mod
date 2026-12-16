@@ -646,7 +646,9 @@ namespace EtgMultiplayer
                 : demonFace ? new Vector2(water.X, water.Y)
                 : crest ? new Vector2(crestValue.X, crestValue.Y)
                 : new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
-            if (!torch && !demonFace && !crest && !ratTrapdoor && ((bigShotgun ? id < 0 : id <= 0) || kind < EnvironmentMinor || (!fireplace && !kickable && !blockner && !bigShotgun && kind > EnvironmentTrap) || txn == 0
+            bool cheeseEat = status == EnvironmentTrapRequest && kind == EnvironmentTrap
+                && packet[EnvironmentFlipDirectionOffset] == CheeseWheelEatEnemyTrapAction;
+            if (!torch && !demonFace && !crest && !ratTrapdoor && ((cheeseEat ? id < 0 || id > ushort.MaxValue : bigShotgun ? id < 0 : id <= 0) || kind < EnvironmentMinor || (!fireplace && !kickable && !blockner && !bigShotgun && kind > EnvironmentTrap) || txn == 0
                 || !IsFinite(position.x) || !IsFinite(position.y))) return;
             if (status == EnvironmentTrapRequest && kind != EnvironmentTrap && !fireplace && !kickable && !demonFace && !blockner && !bigShotgun && !ratTrapdoor) return;
             if (status == EnvironmentFlipRequest)
@@ -1418,6 +1420,7 @@ namespace EtgMultiplayer
                 if (IsTerminalEnvironmentRequest(packet))
                 {
                     environmentState.pendingEnvironmentSends.RemoveAt(index);
+                    ClearPredictedCheeseEat(packet, BitConverter.ToInt32(packet, 8));
                     if (packet[25] == EnvironmentChest)
                         SettleChestKey(BitConverter.ToUInt32(packet, 12), EnvironmentAckTerminal);
                     EnvironmentLogThrottled("terminal-send-suppressed", "Environment terminal suppress source=dequeue id="

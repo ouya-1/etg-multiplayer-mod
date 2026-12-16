@@ -27,8 +27,8 @@ if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path -Parent $PSScriptRoot
 $sourceRoot = if ($SourceDirectory) { (Resolve-Path -LiteralPath $SourceDirectory).Path } else { Join-Path $project 'src' }
 $testsRoot = if ($TestsDirectory) { (Resolve-Path -LiteralPath $TestsDirectory).Path } else { Join-Path $project 'tests' }
-$protocolPath = Join-Path $sourceRoot 'EtgMultiplayerProtocol.cs'
-$identityPath = Join-Path $sourceRoot 'EtgMultiplayerIdentity.cs'
+$protocolPath = Join-Path $sourceRoot 'Networking/EtgMultiplayerProtocol.cs'
+$identityPath = Join-Path $sourceRoot 'Session/EtgMultiplayerIdentity.cs'
 $ownedRunnerPath = Join-Path $testsRoot 'test_owned_presentation.ps1'
 $ownedFixturePath = Join-Path $testsRoot 'OwnedPresentationTests.cs'
 $r13FixturePath = Join-Path $testsRoot 'R13ContractTests.cs'
@@ -159,9 +159,11 @@ $v7Ok = ($v7a -and $v7b -and $v7c)
 Add-Result 'V7' $v7Ok ('symbol=' + $v7a + ' neighbours=' + $v7b + ' noBareCurrent=' + $v7c)
 
 # ---- C2 接纳版本与插件版本 ------------------------------------------------------------
-$modText = Read-Text (Join-Path $sourceRoot 'EtgMultiplayerMod.cs')
+$modText = Read-Text (Join-Path $sourceRoot 'Runtime/EtgMultiplayerMod.cs')
 $version = [regex]::Match($modText, 'public const string PluginVersion = "0\.(\d+)\.(\d+)";')
 Add-Result 'C2' ($version.Success -and [int]$version.Groups[1].Value -eq $compatibility) ('pluginVersion=' + $version.Value)
+
+Add-Result 'C3' ($revision -eq 255 -and $compatibility -eq 410 -and $version.Groups[2].Value -eq '0') 'M6 expected=255/410/0.410.0'
 
 # ---- 汇总 ---------------------------------------------------------------------------
 $failureCount = $failures.Count

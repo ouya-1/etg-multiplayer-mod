@@ -46,7 +46,9 @@ namespace EtgMultiplayer
                         return true;
                     case MsgGoopRequest:
                         GoopWireError requestError;
-                        valid = GoopWire.ValidateRequestRange(data, offset, length, ProtocolRevision, out requestError);
+                        valid = length == GoopWire.RequestSize
+                            ? GoopWire.ValidateRequestRange(data, offset, length, ProtocolRevision, out requestError)
+                            : GoopWire.GunRequestValid(data, offset, length, ProtocolRevision);
                         return true;
                     case MsgGoopDefinitions:
                         valid = GoopWire.ValidateDefinitionsShape(data, offset, length, ProtocolRevision);

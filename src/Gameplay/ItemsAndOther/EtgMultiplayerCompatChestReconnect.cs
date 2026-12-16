@@ -271,10 +271,12 @@ namespace EtgMultiplayer
         {
             usedCustomShell = false;
             if (target == null) return false;
+            if (target.IsBroken) return true;
+            isOpen |= target.IsOpen;
             if (def != null && def.ShellPrefab != null)
             {
                 Chest shell = def.ShellPrefab;
-                if (target.sprite != null && shell.sprite != null && shell.sprite.Collection != null)
+                if (!isOpen && target.sprite != null && shell.sprite != null && shell.sprite.Collection != null)
                     target.sprite.SetSprite(shell.sprite.Collection, shell.sprite.spriteId);
                 if (target.spriteAnimator != null && shell.spriteAnimator != null && shell.spriteAnimator.Library != null)
                     target.spriteAnimator.Library = shell.spriteAnimator.Library;
@@ -292,35 +294,39 @@ namespace EtgMultiplayer
                 target.pickedUp = true;
                 target.IsOpen = true;
                 if (target.IsLocked) target.IsLocked = false;
-                if (target.LockAnimator != null) target.LockAnimator.gameObject.SetActive(false);
+                if (target.LockAnimator != null && target.LockAnimator.gameObject != target.gameObject)
+                    target.LockAnimator.gameObject.SetActive(false);
                 if (room != null && room.IsRegistered(target)) room.DeregisterInteractable(target);
                 string openAnim = (def != null && !string.IsNullOrEmpty(def.OpenAnimName))
                     ? def.OpenAnimName
                     : target.openAnimName;
-                ApplyStaticClipFrame(target, openAnim, true);
+                return ApplyStaticClipFrame(target, openAnim, true);
             }
             else
             {
-                target.IsOpen = false;
-                target.pickedUp = false;
                 bool hasDefClosed = def != null && !string.IsNullOrEmpty(def.ClosedAnimName);
                 string closedAnim = hasDefClosed ? def.ClosedAnimName : target.spawnAnimName;
                 bool useLastFrame = !hasDefClosed || def.ClosedAnimIsSpawnFallback;
-                ApplyStaticClipFrame(target, closedAnim, useLastFrame);
+                return ApplyStaticClipFrame(target, closedAnim, useLastFrame);
             }
-            return true;
         }
 
-        private static void ApplyStaticClipFrame(Chest target, string clipName, bool useLastFrame)
+        private static bool ApplyStaticClipFrame(Chest target, string clipName, bool useLastFrame)
         {
-            if (target.sprite == null || target.spriteAnimator == null || string.IsNullOrEmpty(clipName)) return;
-            tk2dSpriteAnimationClip clip = target.spriteAnimator.GetClipByName(clipName);
-            if (clip == null || clip.frames == null || clip.frames.Length == 0) return;
-            int index = useLastFrame ? clip.frames.Length - 1 : 0;
-            tk2dSpriteAnimationFrame frame = clip.frames[index];
-            if (frame == null) return;
-            if (frame.spriteCollection != null) target.sprite.SetSprite(frame.spriteCollection, frame.spriteId);
-            else target.sprite.SetSprite(frame.spriteId);
+            if (target.spriteAnimator == null || string.IsNullOrEmpty(clipName)) return false;
+            return ApplyStaticFrame(target, target.spriteAnimator.GetClipByName(clipName), useLastFrame);
+        }
+
+        internal static bool ApplyStaticFrame(Chest target, tk2dSpriteAnimationClip clip, bool useLastFrame)
+        {
+            if (target.sprite == null || clip == null || clip.frames == null || clip.frames.Length == 0) return false;
+            tk2dSpriteAnimationFrame frame = clip.frames[useLastFrame ? clip.frames.Length - 1 : 0];
+            if (frame == null || frame.spriteId < 0) return false;
+            tk2dSpriteCollectionData collection = frame.spriteCollection ?? target.sprite.Collection;
+            if (collection == null) return false;
+            if (target.sprite.Collection != collection || target.sprite.spriteId != frame.spriteId)
+                target.sprite.SetSprite(collection, frame.spriteId);
+            return target.sprite.Collection == collection && target.sprite.spriteId == frame.spriteId;
         }
     }
 
@@ -499,13 +505,15 @@ namespace EtgMultiplayer
                 clientChestReconnectStates[msg.ChestId] = state;
             }
 
+            bool alreadyOpen = state.SessionEpoch == msg.SessionEpoch
+                && state.FloorGeneration == msg.FloorGeneration && state.IsOpen;
             state.SessionEpoch = msg.SessionEpoch;
             state.FloorGeneration = msg.FloorGeneration;
             state.RoomKey = msg.RoomKey;
             state.Revision = msg.Revision;
             state.X = msg.X;
             state.Y = msg.Y;
-            state.IsOpen = msg.IsOpen;
+            state.IsOpen = alreadyOpen || msg.IsOpen;
             state.Key = CompatChestReconnectWire.DecodeKey(packet, msg);
             state.Applied = false;
             state.UsedCustomShell = false;
@@ -526,12 +534,23 @@ namespace EtgMultiplayer
             if (environmentState.environmentStates.TryGetValue(state.ChestId, out envState) && envState.coopChest)
                 return false;
 
+            ChestEnd end = CurrentChestEnd(chest, state.ChestId);
+            if (end >= ChestEnd.Broken || (!state.IsOpen && (end == ChestEnd.Opened || ChestView(chest).visualOpen)))
+            {
+                // The stronger environment event owns the art, including while
+                // a deferred break or retirement is waiting for native replay.
+                state.Applied = true;
+                return true;
+            }
             CompatChestReconnectShellDef def;
             CompatApi.ChestReconnectVisuals.TryResolve(state.Key, out def);
+            ChestView(chest); // retain break art before changing the library
             bool usedCustomShell;
-            if (!CompatChestReconnectApplier.ApplySilentTerminalState(
-                chest, room, def, state.IsOpen, out usedCustomShell))
-                return false;
+            bool applied = CompatChestReconnectApplier.ApplySilentTerminalState(
+                chest, room, def, state.IsOpen, out usedCustomShell);
+            if (state.IsOpen)
+                applied = TrackChestEnd(chest, ChestEnd.Opened, chest.openAnimName, false);
+            if (!applied) return false;
             state.Applied = true;
             state.UsedCustomShell = usedCustomShell;
             return true;

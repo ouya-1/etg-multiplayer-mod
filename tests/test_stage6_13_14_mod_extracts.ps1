@@ -313,12 +313,12 @@ $code = @(
             ReferenceEquals(callback.Target,this), "cached per-instance callback and buffer");
     }
     public static string Verify() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==409 && PluginVersion=="0.409.2","protocol");
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==410 && PluginVersion=="0.410.0","protocol");
         new EtgMultiplayerPlugin().Poses();
         new EtgMultiplayerPlugin().Children();
         new EtgMultiplayerPlugin().Panel();
         new EtgMultiplayerPlugin().Windows();
-        return "STAGE6_13_14 PASS checks="+checks+" failures=0 wire=255/409/0.409.2 C#5 offline; native=false";
+        return "STAGE6_13_14 PASS checks="+checks+" failures=0 wire=255/410/0.410.0 C#5 offline; native=false";
     }
 } }
 '@

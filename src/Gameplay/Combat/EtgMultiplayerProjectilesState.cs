@@ -8,6 +8,10 @@ namespace EtgMultiplayer
     {
         // Keep field initializers in declaration order across all five projectile roles.
         internal readonly Dictionary<AIBulletBank, int> enemyScriptOwners = new Dictionary<AIBulletBank, int>();
+        internal readonly Dictionary<GameObject, Projectile> bankProjectileComponents = new Dictionary<GameObject, Projectile>();
+        internal AIBulletBank inspectedBank;
+        internal ForgeHammerController bankHammer;
+        internal BossStatuesController bankStatue;
 
         internal readonly Dictionary<uint, EtgMultiplayerPlugin.NetworkProjectile> hostProjectiles = new Dictionary<uint, EtgMultiplayerPlugin.NetworkProjectile>();
         internal readonly Dictionary<uint, EtgMultiplayerPlugin.NetworkProjectile> remoteProjectiles = new Dictionary<uint, EtgMultiplayerPlugin.NetworkProjectile>();
@@ -93,8 +97,8 @@ namespace EtgMultiplayer
 
         internal readonly BirthBatchPlan birthBatchPlan = new BirthBatchPlan();
         internal readonly EtgMultiplayerPlugin.BirthBatchMember[] birthSlots = new EtgMultiplayerPlugin.BirthBatchMember[BirthGroupPolicy.MaxGroupMembers];
-        internal readonly List<EtgMultiplayerPlugin.BirthBatchMember> birthBatchMembers = new List<EtgMultiplayerPlugin.BirthBatchMember>();
-        internal readonly List<EtgMultiplayerPlugin.BirthBatchMember> scratchBirthBatchMembers = new List<EtgMultiplayerPlugin.BirthBatchMember>();
+        internal readonly List<EtgMultiplayerPlugin.BirthBatchMember> birthBatchMembers = new List<EtgMultiplayerPlugin.BirthBatchMember>(BirthGroupPolicy.MaxGroupMembers);
+        internal readonly List<EtgMultiplayerPlugin.BirthBatchMember> scratchBirthBatchMembers = new List<EtgMultiplayerPlugin.BirthBatchMember>(BirthGroupPolicy.MaxGroupMembers);
         internal readonly Dictionary<uint, EtgMultiplayerPlugin.NetworkProjectile> preparedProjectiles = new Dictionary<uint, EtgMultiplayerPlugin.NetworkProjectile>();
         internal readonly Dictionary<Projectile, uint> preparedProjectileIds = new Dictionary<Projectile, uint>();
         internal readonly Dictionary<uint, EtgMultiplayerPlugin.PreparedHideState> preparedHideStates = new Dictionary<uint, EtgMultiplayerPlugin.PreparedHideState>();
@@ -124,6 +128,9 @@ namespace EtgMultiplayer
         internal long birthGroupCommitTombstoned;
         internal double birthGroupCommitEnableTotalMs, birthGroupCommitEnableMaxMs;
         internal long birthGroupCommitFrames;
+        internal double birthGroupCommitBatchLastMs, birthGroupCommitBatchMaxMs;
+        internal uint birthGroupCommitBatchKey;
+        internal int birthGroupCommitBatchMembers;
 
         internal readonly Stack<EtgMultiplayerPlugin.NetworkProjectile> clientProjectileStatePool = new Stack<EtgMultiplayerPlugin.NetworkProjectile>();
         internal readonly Stack<EtgMultiplayerPlugin.NetworkProjectile> hostProjectileStatePool = new Stack<EtgMultiplayerPlugin.NetworkProjectile>();
@@ -145,6 +152,7 @@ namespace EtgMultiplayer
         internal readonly HashSet<Projectile> unresolvedEnemyProjectiles = new HashSet<Projectile>();
         internal Action<Projectile> cachedOnNetworkProjectileDestroyed;
 
+        internal int plainRemoveFrame = -1;
         internal readonly List<uint> scratchPlainRemoveIds = new List<uint>(64);
         internal readonly byte[][] plainProjectileRemovePackets = new byte[65][];
 

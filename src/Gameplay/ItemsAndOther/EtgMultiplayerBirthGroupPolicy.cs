@@ -98,7 +98,15 @@ namespace EtgMultiplayer
         private int count;
         private uint batchKey;
         private uint lastBatchKey;
-        private readonly List<uint> memberIds = new List<uint>();
+        // CaptureBirthGroupMember appends to birthBatchMembers in capture order; never
+        // enumerate this set for sending. Mono's HashSet has no capacity constructor.
+        private readonly HashSet<uint> memberIds = new HashSet<uint>();
+
+        internal BirthBatchPlan()
+        {
+            for (uint i = 0; i < BirthGroupPolicy.MaxGroupMembers; i++) memberIds.Add(i);
+            memberIds.Clear();
+        }
 
         internal int Count { get { return count; } }
         internal uint BatchKey { get { return batchKey; } }
@@ -132,10 +140,7 @@ namespace EtgMultiplayer
         {
             if (!frameCertain) { SkippedNotFrameCertain++; return false; }
             if (count >= BirthGroupPolicy.MaxGroupMembers) return false;
-            for (int i = 0; i < memberIds.Count; i++)
-            {
-                if (memberIds[i] == id) { DuplicateMembers++; return false; }
-            }
+            if (!memberIds.Add(id)) { DuplicateMembers++; return false; }
             if (count == 0)
             {
                 uint key = captureMillis;
@@ -144,7 +149,6 @@ namespace EtgMultiplayer
                 batchKey = key;
                 lastBatchKey = key;
             }
-            memberIds.Add(id);
             count++;
             return true;
         }

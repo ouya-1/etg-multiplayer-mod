@@ -689,7 +689,7 @@ public sealed class EtgMultiplayerPlugin {
             &&h.roomLedger["R36"].damage==2*(N+2304)+1,"warm attribution coverage");
     }
     public static int Run(){
-        Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==409
+        Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==410
             &&HostHitQueueCapacityPerConnection==256&&HostHitsPerFrameDrain==4,"wire / budget");
 #if OLDHOST && !OLDCLIENT || OLDCLIENT && !OLDHOST
         Controls();

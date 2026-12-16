@@ -40,6 +40,8 @@ namespace EtgMultiplayer
             if (state == null) return;
             if (projectilesState.birthBatchMembers.Count >= BirthGroupPolicy.MaxGroupMembers)
             {
+                // A duplicate of the 512th member is not a new sub-batch.
+                if (state.birthBatchPending) return;
                 // F17：一帧 >512 按捕获序拆子批（先 flush 当前子批），不截断/不减弹。
                 projectilesState.birthGroupOversizeSplits++;
                 FlushBirthGroupBatch(false);
@@ -321,6 +323,8 @@ namespace EtgMultiplayer
                 if (!releaseUnprepared) return;
             }
             else frameCommitted += ready; // Charge attempts, including tombstones.
+            // Measure the complete first-visibility pass, not just its slowest member.
+            double groupStart = admitted && ready > 0 ? BirthGroupNowMs() : 0.0;
             projectilesState.scratchBirthGroupMemberIds.Clear();
             projectilesState.birthGroupLedger.CopyGroupMemberIds(key, projectilesState.scratchBirthGroupMemberIds);
             for (int i = 0; i < projectilesState.scratchBirthGroupMemberIds.Count; i++)
@@ -355,6 +359,14 @@ namespace EtgMultiplayer
                     projectilesState.birthGroupLedger.NotePrepareFailed(key, id, now);
             }
             if (projectilesState.birthGroupLedger.GroupPreparedOutstanding(key) == 0) projectilesState.birthGroupLedger.NoteGroupFinished(key);
+            if (admitted && ready > 0)
+            {
+                double elapsed = BirthGroupNowMs() - groupStart;
+                projectilesState.birthGroupCommitBatchKey = key;
+                projectilesState.birthGroupCommitBatchMembers = ready;
+                projectilesState.birthGroupCommitBatchLastMs = elapsed;
+                if (elapsed > projectilesState.birthGroupCommitBatchMaxMs) projectilesState.birthGroupCommitBatchMaxMs = elapsed;
+            }
         }
 
 
@@ -402,9 +414,10 @@ namespace EtgMultiplayer
                 commitIgnoreMask |= CollisionMask.LayerToMask(CollisionLayer.PlayerHitBox);
             AddTrackedCollisionLayerIgnoreOverride(projectile, commitIgnoreMask);
             projectile.UpdateCollisionMask();
-            projectile.specRigidbody.CollideWithTileMap = false;
-            projectile.specRigidbody.Velocity = initialVelocity;
-            projectile.specRigidbody.Reinitialize();
+            SpeculativeRigidbody rigidbody = projectile.specRigidbody;
+            rigidbody.CollideWithTileMap = false;
+            rigidbody.Velocity = initialVelocity;
+            rigidbody.Reinitialize();
             RestorePreparedHideRenderers(hide);
             ApplyProjectileVisual(state);
             if (hide != null) projectile.enabled = hide.projectileEnabled;
@@ -447,7 +460,8 @@ namespace EtgMultiplayer
             PreparedHideState hide = projectilesState.preparedHidePool.Count > 0 ? projectilesState.preparedHidePool.Pop() : new PreparedHideState();
             hide.projectile = projectile;
             hide.projectileEnabled = projectile.enabled;
-            hide.rigidbodyEnabled = projectile.specRigidbody != null && projectile.specRigidbody.enabled;
+            SpeculativeRigidbody rigidbody = projectile.specRigidbody;
+            hide.rigidbodyEnabled = rigidbody != null && rigidbody.enabled;
             projectilesState.preparedHideStates[state.id] = hide;
             go.GetComponentsInChildren<Renderer>(true, projectilesState.scratchProjectileRenderers);
             for (int i = 0; i < projectilesState.scratchProjectileRenderers.Count; i++)
@@ -476,10 +490,10 @@ namespace EtgMultiplayer
                 body.simulated = false;
             }
             projectilesState.scratchProjectileRigidbodies.Clear();
-            if (projectile.specRigidbody != null)
+            if (rigidbody != null)
             {
-                projectile.specRigidbody.enabled = false;
-                projectile.specRigidbody.Velocity = Vector2.zero;
+                rigidbody.enabled = false;
+                rigidbody.Velocity = Vector2.zero;
             }
             projectile.collidesWithPlayer = false;
             projectile.enabled = false;
@@ -579,6 +593,13 @@ namespace EtgMultiplayer
             projectilesState.birthBatchMembers.Clear();
             projectilesState.scratchBirthBatchMembers.Clear();
             projectilesState.birthBatchPlan.Reset();
+            // A new floor may reuse the same IDs. Do not send the old floor's 0x31 tail into it.
+            projectilesState.scratchPlainRemoveIds.Clear();
+            projectilesState.plainRemoveFrame = -1;
+            projectilesState.bankProjectileComponents.Clear();
+            projectilesState.inspectedBank = null;
+            projectilesState.bankHammer = null;
+            projectilesState.bankStatue = null;
             foreach (NetworkProjectile state in projectilesState.pendingProjectiles.Values) state.birthGroupKey = 0u;
             projectilesState.birthGroupLedger.Reset();
             projectilesState.birthGroupLedger.SetEnabled(!birthGroupOff);
@@ -592,6 +613,9 @@ namespace EtgMultiplayer
             projectilesState.birthGroupCommitTombstoned = 0;
             projectilesState.birthGroupCommitEnableTotalMs = projectilesState.birthGroupCommitEnableMaxMs = 0.0;
             projectilesState.birthGroupCommitFrames = 0;
+            projectilesState.birthGroupCommitBatchKey = 0u;
+            projectilesState.birthGroupCommitBatchMembers = 0;
+            projectilesState.birthGroupCommitBatchLastMs = projectilesState.birthGroupCommitBatchMaxMs = 0.0;
             projectilesState.birthGroupBatchesSent = projectilesState.birthGroupMembersSent = projectilesState.birthGroupPacketsSent = 0;
             projectilesState.birthGroupSealsSent = projectilesState.birthGroupBytesSent = projectilesState.birthGroupMaxBatch = projectilesState.birthGroupLateCaptures = 0;
             projectilesState.birthGroupFlushFailures = projectilesState.birthGroupFlushAbandoned = projectilesState.birthGroupFallbackFlushes = 0;
@@ -618,7 +642,8 @@ namespace EtgMultiplayer
                 + " unprepared/" + projectilesState.birthGroupLedger.UnpreparedAtDeadline
                 + " split/" + birthGroupCommitSplitMembers + "/" + birthGroupCommitSplitFrames
                 + " held/" + projectilesState.birthGroupLedger.HeldInPendingCount + " prepared/" + projectilesState.preparedProjectiles.Count
-                + " commitMs/" + projectilesState.birthGroupCommitEnableMaxMs.ToString("0.00"));
+                + " commitMs/" + projectilesState.birthGroupCommitEnableMaxMs.ToString("0.00")
+                + " groupMaxMs/" + projectilesState.birthGroupCommitBatchMaxMs.ToString("0.00"));
         }
 
         // native 诊断桥（#25 tombstone 计数先例）：返回一行有界计数，不改变行为。
@@ -647,7 +672,11 @@ namespace EtgMultiplayer
                 + ";splitFrames=" + inst.birthGroupCommitSplitFrames
                 + ";prepared=" + inst.projectilesState.preparedProjectiles.Count
                 + ";held=" + inst.projectilesState.birthGroupLedger.HeldInPendingCount
-                + ";commitMaxMs=" + inst.projectilesState.birthGroupCommitEnableMaxMs.ToString("0.00");
+                + ";commitMaxMs=" + inst.projectilesState.birthGroupCommitEnableMaxMs.ToString("0.00")
+                + ";groupKey=" + inst.projectilesState.birthGroupCommitBatchKey
+                + ";groupReady=" + inst.projectilesState.birthGroupCommitBatchMembers
+                + ";groupMs=" + inst.projectilesState.birthGroupCommitBatchLastMs.ToString("0.00")
+                + ";groupMaxMs=" + inst.projectilesState.birthGroupCommitBatchMaxMs.ToString("0.00");
         }
     }
 }
