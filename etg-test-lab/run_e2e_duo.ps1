@@ -7,7 +7,7 @@
     .\run_e2e_duo.ps1 -Scenario kickable
 #>
 param(
-    [ValidateSet('foyer','kickable','quarantine','drill','bullat','gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep','shrine_sell_sweep','shrine_pair_sweep','chest_key_sweep','shop_sweep','boss_arena_sweep','companion_sweep')][string]$Scenario = 'kickable',
+    [ValidateSet('foyer','kickable','quarantine','drill','bullat','gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep','shrine_sell_sweep','shrine_pair_sweep','chest_key_sweep','shop_sweep','boss_arena_sweep','companion_sweep','refactor_live_verify')][string]$Scenario = 'kickable',
     [ValidateSet('headless','desktop')][string]$Mode = 'headless',
     [string]$CandidateDll = '',
     [ValidateRange(1,2147483647)][int]$Seed = 892748981,
@@ -44,7 +44,10 @@ $Scenario = $Scenario.ToLowerInvariant()
 if ($Scenario -eq 'shrine_sell_sweep' -and -not $SkipCompare) {
     throw 'Run sweep\run_shrine_sell_sweep.ps1 for Cleanse and SellPit analysis.'
 }
-if ($Scenario -in @('shrine_pair_sweep','chest_key_sweep') -and -not $SkipCompare) {
+if ($Scenario -eq 'refactor_live_verify' -and $env:ETG_LAB_REFACTOR_CASE -cnotin @('deploy_hooks','lifecycle_revive','map_teleport_dwell','exit_foyer_cleanup')) {
+    throw 'Select cases through sweep\run_refactor_live_verify.ps1.'
+}
+if ($Scenario -in @('shrine_pair_sweep','chest_key_sweep','refactor_live_verify') -and -not $SkipCompare) {
     throw "Run sweep\run_$Scenario.ps1 for scenario-specific analysis."
 }
 if ($Scenario -eq 'pickup_sweep') {
@@ -237,7 +240,7 @@ function New-RoleRuntime([string]$RoleName) {
 }
 
 [IO.File]::WriteAllText((Join-Path $tempRun 'lab-owned.txt'), $tempRun)
-if ($Scenario -in @('gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep','shrine_sell_sweep','shrine_pair_sweep','chest_key_sweep','shop_sweep','boss_arena_sweep','companion_sweep')) { Write-NewEvidence (Join-Path $tempRun 'sweep-output.txt') $OutDir }
+if ($Scenario -in @('gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep','shrine_sell_sweep','shrine_pair_sweep','chest_key_sweep','shop_sweep','boss_arena_sweep','companion_sweep','refactor_live_verify')) { Write-NewEvidence (Join-Path $tempRun 'sweep-output.txt') $OutDir }
 $hostRt = New-RoleRuntime 'host'
 $cliRt  = New-RoleRuntime 'client'
 
@@ -364,6 +367,7 @@ $runObj = [ordered]@{
     }
     residualEtgCount = $residual
 }
+if ($Scenario -eq 'refactor_live_verify') { $runObj['refactorCase'] = $env:ETG_LAB_REFACTOR_CASE }
 if ($Scenario -eq 'pickup_sweep') { $runObj['pickupIds'] = $orderedPickupIds }
 if ($Scenario -eq 'shop_sweep') { $runObj['shopCases'] = $orderedCases }
 if ($Scenario -eq 'companion_sweep') { $runObj['companionCases'] = $selectedCompanions }

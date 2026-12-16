@@ -1,0 +1,244 @@
+"""Grade a single fresh refactor duo: PASS=0, observed FAIL=1, missing proof INVALID=2."""
+import argparse
+import json
+import math
+from pathlib import Path
+import re
+import stat
+
+SCENARIO = "refactor_live_verify"
+ROLES = ("host", "client")
+EVENTS = {
+    "deploy_hooks": ["deploy_hooks"],
+    "lifecycle_revive": ["life_down", "life_rescuing", "life_alive"],
+    "map_teleport_dwell": ["map_pad", "map_request", "map_arrived"],
+    "exit_foyer_cleanup": ["foyer_before", "foyer_clean"],
+}
+TYPES = ["EnvTransactionCursor", "HiddenFloorEntryDwell", "MapTeleportAdmissionRules",
+         "MapTeleportArrivalRules", "MapTeleportRequest", "ClientHitCallbackAckHistory"]
+ERROR = re.compile(r"\bhook\s+failed\b|\bprobe_hook_warn\b|\b[\w.]*Exception\b|"
+                   r"foyer restart teardown failed|map teleport (?:cancelled|check failed):", re.I)
+EXIT = {"PASS": 0, "FAIL": 1, "INVALID": 2}
+
+
+def safe(path):
+    if path.is_symlink() or (path.exists() and getattr(path.lstat(), "st_file_attributes", 0)
+                             & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)):
+        raise ValueError("redirected archive path: " + path.name)
+    return path
+
+
+def unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate JSON field")
+    return result
+
+
+def decode(raw):
+    value = json.loads(raw, object_pairs_hook=unique)
+    if not isinstance(value, dict):
+        raise ValueError("expected JSON object")
+    return value
+
+
+def exact(data, **fields):
+    return isinstance(data, dict) and all(type(data.get(k)) is type(v) and data[k] == v for k, v in fields.items())
+
+
+def analyze(root, expected=None, launcher_exit=None):
+    invalid, failed, proof = [], [], {}
+    result = {"scenario": SCENARIO, "caseId": expected, "issues": {"FAIL": failed, "INVALID": invalid}, "roles": proof}
+
+    def read(name):
+        try:
+            return decode(safe(root / name).read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError, RecursionError) as exc:
+            invalid.append(f"{name}: {exc}")
+            return {}
+
+    run = read("run.json")
+    case = run.get("refactorCase")
+    if not isinstance(case, str) or case not in EVENTS or (expected and case != expected):
+        invalid.append("missing or unexpected refactorCase")
+        case = expected
+    result.update(caseId=case, mode=run.get("mode"), seed=run.get("seed"), elapsedSec=run.get("elapsedSec"))
+    if (launcher_exit not in (None, 0) or run.get("scenario") != SCENARIO or run.get("runnerError", True)
+            or run.get("mode") not in ("desktop", "headless") or type(run.get("seed")) is not int
+            or run["seed"] <= 0 or not exact(run, residualEtgCount=0)):
+        invalid.append("unclean or incomplete run manifest/launcher")
+    elapsed = run.get("elapsedSec")
+    if type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed <= 0:
+        invalid.append("missing or invalid duration")
+    elif elapsed >= 120:
+        failed.append(f"duo elapsed {elapsed}s (budget <120s)")
+    processes = run.get("roles")
+    for role in ROLES:
+        proc = processes.get(role) if isinstance(processes, dict) else None
+        if not exact(proc, exitCode=0, eventsFile=role + ".events.ndjson", logFile=role + ".BepInEx.log"):
+            invalid.append(f"{role}: invalid process receipt")
+        if not exact(read(role + ".driver.json"), role=role, stage="scenario_done", detail=SCENARIO, ready=role == "host"):
+            invalid.append(f"{role}: missing completed driver state")
+        for suffix in ("BepInEx.log", "unity.log"):
+            name = role + "." + suffix
+            try:
+                with safe(root / name).open(encoding="utf-8-sig") as stream:
+                    content = False
+                    for n, line in enumerate(stream, 1):
+                        content |= bool(line.strip())
+                        match = ERROR.search(line)
+                        if match:
+                            failed.append(f"{name}:{n}: {match.group()}")
+                            break
+                    if not content:
+                        invalid.append(name + ": empty")
+            except (ValueError, OSError) as exc:
+                invalid.append(f"{name}: {exc}")
+
+        data = proof[role] = {}
+        steps = []
+        order = ["case_begin", *EVENTS.get(case, []), "case_end"]
+        if case == "map_teleport_dwell" and role == "host":
+            order.remove("map_request")
+        name = role + ".events.ndjson"
+        try:
+            with safe(root / name).open(encoding="utf-8-sig") as stream:
+                for n, line in enumerate(stream, 1):
+                    try:
+                        row = decode(line)
+                    except (ValueError, RecursionError):
+                        invalid.append(f"{name}:{n}: invalid JSON")
+                        continue
+                    t, p = row.get("type"), row.get("payload")
+                    if not exact(row, role=role, seq=n) or not isinstance(t, str) or not isinstance(p, dict):
+                        invalid.append(f"{name}:{n}: role, sequence or payload")
+                        continue
+                    if t in ("probe_hook_warn", "product_error", "unity_error", "bepinex_error"):
+                        failed.append(f"{name}:{n}: {t}: {str(p)[:160]}")
+                    if t in ("probe_drop", "probe_overflow", "probe_warn"):
+                        invalid.append(f"{name}:{n}: {t}")
+                    if t == "probe_awake":
+                        steps.append(t)
+                    elif t == "driver_milestone":
+                        stage = p.get("stage")
+                        if stage in ("driver_error", "scenario_failed", "refactor_incomplete"):
+                            invalid.append(f"{role}: {stage}: {p.get('detail')}")
+                        if stage in ("driver_started", "scenario_done") and p.get("detail") != SCENARIO:
+                            invalid.append(f"{role}: wrong scenario at {stage}")
+                        if stage == "refactor_ready" and p.get("detail") != case:
+                            invalid.append(f"{role}: case selection mismatch")
+                        if stage in ("driver_started", "lobby_synced", "floor1_loaded", "refactor_ready", "scenario_done",
+                                     "refactor_damage", "refactor_restart"):
+                            steps.append(stage)
+                    elif t in ("case_begin", "case_end") or any(t in events for events in EVENTS.values()):
+                        steps.append(t)
+                        floor = 0 if case == "exit_foyer_cleanup" and t in ("foyer_clean", "case_end") else 1
+                        if not exact(row, floor=floor) or not exact(p, caseId=case, floor=floor):
+                            invalid.append(f"{role}: {t} floor or case mismatch")
+                        data[t] = p
+                        if t == "case_end" and p.get("status") != "ok":
+                            (failed if p.get("status") == "error" else invalid).append(
+                                f"{role}: {p.get('status')}: {p.get('detail')}")
+        except (ValueError, OSError) as exc:
+            invalid.append(f"{name}: {exc}")
+
+        if role == "host" and case == "lifecycle_revive":
+            order.insert(1, "refactor_damage")
+        if role == "host" and case == "exit_foyer_cleanup":
+            order.insert(2, "refactor_restart")
+        if (set(steps[:2]) != {"driver_started", "probe_awake"} or
+                steps[2:] != ["lobby_synced", "floor1_loaded", "refactor_ready", *order, "scenario_done"]):
+            invalid.append(f"{role}: incomplete, duplicate or unordered milestones: {steps[:20]}")
+
+        def check(kind, **values):
+            p = data.get(kind, {})
+            for key, value in values.items():
+                if type(p.get(key)) is not type(value):
+                    invalid.append(f"{role}: {kind}.{key} missing or malformed")
+                elif p[key] != value:
+                    failed.append(f"{role}: {kind}.{key} expected {value!r}, got {p[key]!r}")
+
+        def minimum(kind, key, limit=1):
+            value = data.get(kind, {}).get(key)
+            if type(value) is not int:
+                invalid.append(f"{role}: {kind}.{key} missing or malformed")
+            elif value < limit:
+                failed.append(f"{role}: {kind}.{key}={value} < {limit}")
+
+        begin = data.get("case_begin", {})
+        receipt = begin.get("receipt")
+        if not isinstance(receipt, str) or not re.fullmatch(r"tt_castle\|1\|[1-9]\d*\|-?\d+\|[1-9]\d*\|[1-9]\d*", receipt):
+            invalid.append(f"{role}: missing F1 epoch/layout/binding")
+        if not re.fullmatch(r"-?\d+\|-?\d+", str(begin.get("origin"))):
+            invalid.append(f"{role}: missing entrance cell")
+        if case == "deploy_hooks":
+            check("deploy_hooks", plugin="EtgMultiplayer.EtgMultiplayerPlugin", guid="com.local.etg.multiplayer",
+                  version="0.409.0", wire=255, compat=409, types=TYPES)
+            minimum("deploy_hooks", "ownedMethods")
+        elif case == "lifecycle_revive":
+            check("life_down", death=1, phase=1, localDowned=role == "host")
+            check("life_rescuing", death=1, rescuer=1)
+            check("life_alive", death=1, revivedDeaths=1, reviveFloor=1, phase=0, peerPhase=0, localPhase=0)
+            hp = data.get("life_alive", {}).get("health")
+            if type(hp) not in (float, int) or not math.isfinite(hp):
+                invalid.append(f"{role}: invalid health")
+            elif hp <= 0:
+                failed.append(f"{role}: no health after rescue")
+        elif case == "map_teleport_dwell":
+            target = data.get("map_pad", {}).get("target")
+            if not isinstance(target, str) or not re.fullmatch(r"-?\d+\|-?\d+", target):
+                invalid.append(f"{role}: missing pad cell")
+            check("map_pad", dwellIdle=True)
+            check("map_arrived", target=target, local=target, peer=target, dwellIdle=True)
+            minimum("map_arrived", "stableMs", 1000)
+            if role == "host":
+                minimum("map_arrived", "grants")
+            else:
+                check("map_request", target=target)
+                minimum("map_request", "txn")
+                minimum("map_arrived", "requests")
+                check("map_arrived", executed=1)
+        elif case == "exit_foyer_cleanup":
+            check("foyer_before", sequence=0)
+            minimum("foyer_before", "epoch")
+            if isinstance(receipt, str) and len(receipt.split("|")) == 6:
+                if str(data.get("foyer_before", {}).get("epoch")) != receipt.split("|")[2]:
+                    invalid.append(f"{role}: restart epoch differs from floor receipt")
+            minimum("foyer_clean", "sequence")
+            minimum("foyer_clean", "stableMs", 1000)
+            check("foyer_clean", epoch=0, hostFloor=0, myFloor=0, members=3, foyerMask=3, input="AllInput",
+                  locked=False, session=False, descriptor=False, foyer=True)
+
+    for kind, key in (("case_begin", "receipt"), ("case_begin", "origin"), ("map_pad", "target"),
+                      ("foyer_before", "epoch"), ("foyer_clean", "sequence")):
+        h, c = (proof[r].get(kind, {}).get(key) for r in ROLES)
+        if h is not None and c is not None and h != c:
+            failed.append(f"peer mismatch: {kind}.{key}")
+    result["verdict"] = "FAIL" if failed else "INVALID" if invalid else "PASS"
+    return result
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--run-dir", type=Path, required=True)
+    ap.add_argument("--case", choices=EVENTS)
+    ap.add_argument("--launcher-exit", type=int)
+    args = ap.parse_args()
+    root = args.run_dir.absolute()
+    try:
+        if ".." in root.parts:
+            raise ValueError("parent traversal")
+        for p in reversed([root, *root.parents]):
+            safe(p)
+        result = analyze(root, args.case, args.launcher_exit)
+        if root.is_dir():
+            safe(root / (SCENARIO + "_summary.json")).write_text(
+                json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    except (OSError, ValueError, RecursionError, OverflowError) as exc:
+        result = dict(scenario=SCENARIO, caseId=args.case, verdict="INVALID", error=str(exc))
+    print(json.dumps(result, ensure_ascii=True, allow_nan=False))
+    return EXIT[result["verdict"]]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

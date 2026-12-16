@@ -139,7 +139,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             string run = Env("RUN_ID");
             if ((role != "host" && role != "client") || !IsRunId(run)
                 || Array.IndexOf(new string[] { "foyer", "kickable", "quarantine", "drill", "bullat", "gun_sweep", "synergy_sweep", "item_sweep", "enemy_sweep", "pickup_sweep", "shrine_sell_sweep",
-                    "shrine_pair_sweep", "chest_key_sweep", "shop_sweep", "boss_arena_sweep", "companion_sweep" }, scenario) < 0)
+                    "shrine_pair_sweep", "chest_key_sweep", "shop_sweep", "boss_arena_sweep", "companion_sweep", "refactor_live_verify" }, scenario) < 0)
                 throw new InvalidOperationException("Invalid role/run/scenario.");
             shared = CheckedPath(Path.Combine(Environment.GetEnvironmentVariable("TEMP"), "etg-test-lab-" + run.ToLowerInvariant()));
             output = Path.Combine(shared, role);
@@ -410,6 +410,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         if (step == 6)
         {
             if (!PeerFile("host-floor.ok") || !PeerFile("client-floor.ok")) return;
+            if (scenario == "refactor_live_verify") { RefactorTick(mod); return; }
             if (scenario == "boss_arena_sweep") { BossArenaSweep(mod); return; }
             if (scenario != "kickable")
             {
@@ -960,6 +961,252 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             catch (Exception writeFailure) { Logger.LogError(writeFailure); }
             finally { FlushProbe(); Application.Quit(); }
         }
+    }
+
+    // One case per fresh duo. Keep ticking across QuickRestart, including frames without a player.
+    IEnumerator refactorRun;
+    string refactorCase, refactorWait;
+    bool refactorStarted, refactorAction;
+    static bool refactorInteract;
+
+    void RefactorEvent(string kind, string fields)
+    {
+        EmitEvent(kind, "{\"caseId\":" + Quote(refactorCase) + ",\"floor\":" + Floor() + fields + "}");
+    }
+
+    void RefactorTick(EtgMultiplayerPlugin mod)
+    {
+        if (refactorRun == null)
+        {
+            refactorCase = Env("REFACTOR_CASE");
+            refactorWait = "paired castle entrance";
+            sweepDeadline = SynNow + 25;
+            refactorRun = RefactorVerify(mod).GetEnumerator();
+        }
+        try
+        {
+            if (PeerFile((role == "host" ? "client" : "host") + "-refactor-stop")) throw new TimeoutException("peer stopped");
+            if (SynNow > sweepDeadline) throw new TimeoutException(refactorWait);
+            if (refactorRun.MoveNext()) return;
+            RefactorEvent("case_end", ",\"status\":\"ok\"");
+        }
+        catch (TimeoutException e)
+        {
+            refactorInteract = false;
+            string status = refactorAction && e.Message == refactorWait ? "error" : "incomplete";
+            Mark("refactor_" + status, e.Message);
+            if (refactorStarted) RefactorEvent("case_end", ",\"status\":" + Quote(status) + ",\"detail\":" + Quote(e.Message));
+            OwnFile(role + "-refactor-stop", status);
+        }
+        Done();
+    }
+
+    // Only simulate the held input; product range, identity, channel, receipt and recovery stay intact.
+    static void RefactorHeld(ref bool __result) { if (refactorInteract) __result = true; }
+
+    static bool RefactorAlive(EtgMultiplayerPlugin mod, PlayerController p)
+    {
+        return p != null && p.healthHaver != null && !p.healthHaver.IsDead && p.healthHaver.GetCurrentHealth() > 0f
+            && !p.IsGhost && !p.IsInputOverridden && p.CurrentInputState == PlayerInputState.AllInput
+            && !(bool)Member(mod, "localDowned") && (byte)Member(mod, "localLifePhase") == 0;
+    }
+
+    // This is an off-entry invariant, not a claim to have opened a hidden floor.
+    static bool RefactorDwellIdle(EtgMultiplayerPlugin mod)
+    {
+        object state = Member(mod, "hiddenFloorEntryDwell");
+        foreach (string field in new[] { "abbey", "secretStairs", "sellPit" })
+        {
+            float[] slots = (float[])Member(state, field);
+            if (slots.Length != 4 || slots.Any(v => v != 0f)) return false;
+        }
+        return true;
+    }
+
+    IEnumerable RefactorVerify(EtgMultiplayerPlugin mod)
+    {
+        bool host = role == "host";
+        int remote = host ? 1 : 0;
+        string receipt;
+        PlayerController p;
+        while ((receipt = ArenaFloorReceipt(mod, "tt_castle")) == null
+            || !RefactorAlive(mod, GameManager.Instance.PrimaryPlayer)
+            || !(bool)ArenaCall(mod, "CoopSlotConnected", remote) || !(bool)ArenaCall(mod, "LocalVitalsReady"))
+            yield return null;
+        p = GameManager.Instance.PrimaryPlayer;
+        SSSafeRoom(p, p.CurrentRoom);
+        string room = SSRoomKey(p.CurrentRoom);
+        foreach (object tick in NpcBarrier("refactor-floor", refactorCase + "|" + receipt + "|" + room)) yield return tick;
+        refactorStarted = true;
+        Mark("refactor_ready", refactorCase);
+        RefactorEvent("case_begin", ",\"receipt\":" + Quote(receipt) + ",\"origin\":" + Quote(room));
+        uint epoch = (uint)Member(mod, "sessionEpoch");
+        sweepDeadline = SynNow + 12;
+        if (refactorCase == "deploy_hooks")
+        {
+            Type plugin = mod.GetType();
+            Assembly assembly = plugin.Assembly;
+            BepInPlugin info = (BepInPlugin)Attribute.GetCustomAttribute(plugin, typeof(BepInPlugin));
+            Type protocol = assembly.GetType("EtgMultiplayer.WireProtocol", true);
+            string[] names = { "EnvTransactionCursor", "HiddenFloorEntryDwell", "MapTeleportAdmissionRules",
+                "MapTeleportArrivalRules", "MapTeleportRequest", "ClientHitCallbackAckHistory" };
+            int owned = Harmony.GetAllPatchedMethods().Count(method => {
+                Patches patches = Harmony.GetPatchInfo(method);
+                return patches != null && patches.Owners.Contains("com.local.etg.multiplayer");
+            });
+            RefactorEvent("deploy_hooks", ",\"plugin\":" + Quote(plugin.FullName) + ",\"guid\":" + Quote(info.GUID)
+                + ",\"version\":" + Quote(info.Version.ToString()) + ",\"wire\":" + protocol.GetField("Revision", Static).GetValue(null)
+                + ",\"compat\":" + protocol.GetField("CompatibilityRevision", Static).GetValue(null)
+                + ",\"ownedMethods\":" + owned + ",\"types\":[" + String.Join(",", names.Where(n =>
+                    assembly.GetType("EtgMultiplayer." + n) != null).Select(Quote).ToArray()) + "]");
+            Mark("deploy_hooks_observed", "ownedMethods=" + owned);
+        }
+        else if (refactorCase == "lifecycle_revive")
+        {
+            IDictionary lives = (IDictionary)Member(mod, "coopLives");
+            refactorWait = "two fresh life records";
+            while (!lives.Contains(0) || !lives.Contains(1) || (host && !p.healthHaver.IsVulnerable)) yield return null;
+            if ((int)Member(lives[0], "deaths") != 0 || (bool)Member(lives[1], "downed"))
+                throw new TimeoutException("unexpected initial lives");
+            if (!host)
+            {
+                new Harmony("etg.testlab.driver.rescue").Patch(AccessTools.Method(mod.GetType(), "RescueActionHeld"),
+                    postfix: new HarmonyMethod(typeof(EtgLabDriver), "RefactorHeld"));
+                object[] args = { 0, Vector2.zero };
+                while (!(bool)ArenaCall(mod, "TryCoopPosition", args)
+                    || ((Vector2)args[1] - p.CenterPosition).sqrMagnitude > 2.25f)
+                {
+                    if ((Vector2)args[1] != Vector2.zero) Move(p, (Vector2)args[1]);
+                    yield return null;
+                }
+                Release();
+            }
+            foreach (object tick in NpcBarrier("refactor-life", receipt)) yield return tick;
+            if (host)
+            {
+                if (p.healthHaver.Armor != 0 || !p.healthHaver.IsVulnerable) throw new TimeoutException("host not vulnerable");
+                Mark("refactor_damage", "host");
+                p.healthHaver.ForceSetCurrentHealth(0.5f);
+                p.healthHaver.ApplyDamage(0.5f, Vector2.right, "Lab rescue", CoreDamageTypes.None,
+                    DamageCategory.Unstoppable, true, null, true);
+            }
+            refactorAction = true;
+            refactorWait = "host down not observed";
+            while (!(bool)Member(lives[0], "downed") || (host && !(bool)Member(mod, "localDowned"))) yield return null;
+            int death = (int)Member(lives[0], "deaths");
+            RefactorEvent("life_down", ",\"death\":" + death + ",\"phase\":" + Member(lives[0], "phase")
+                + ",\"localDowned\":" + ((bool)Member(mod, "localDowned") ? "true" : "false"));
+            foreach (object tick in NpcBarrier("refactor-down", death.ToString(Invariant))) yield return tick;
+            refactorWait = "rescue channel";
+            sweepDeadline = SynNow + 18;
+            refactorInteract = !host;
+            while ((byte)Member(lives[0], "phase") != 2) yield return null;
+            RefactorEvent("life_rescuing", ",\"death\":" + Member(lives[0], "deaths") + ",\"rescuer\":" + Member(lives[0], "rescuer"));
+            refactorWait = "alive after rescue";
+            while ((bool)Member(lives[0], "downed") || (byte)Member(lives[0], "phase") != 0
+                || (byte)Member(lives[1], "phase") != 0 || !RefactorAlive(mod, p)) yield return null;
+            refactorInteract = false;
+            RefactorEvent("life_alive", ",\"death\":" + Member(lives[0], "deaths") + ",\"revivedDeaths\":" + Member(lives[0], "revivedDeaths")
+                + ",\"reviveFloor\":" + Member(lives[0], "reviveFloor") + ",\"phase\":" + Member(lives[0], "phase")
+                + ",\"peerPhase\":" + Member(lives[1], "phase") + ",\"localPhase\":" + Member(mod, "localLifePhase")
+                + ",\"health\":" + PickupNum(p.healthHaver.GetCurrentHealth()));
+            Mark("refactor_alive", "death=" + death);
+        }
+        else if (refactorCase == "map_teleport_dwell")
+        {
+            // Prefer the already shared room (native same-room jump still needs positive arrival evidence).
+            RoomHandler target = null;
+            refactorWait = "no admissible active pad";
+            if (!host)
+            {
+                while (target == null)
+                {
+                    target = GameManager.Instance.Dungeon.data.rooms.Where(r => r != null && r.area != null)
+                        .OrderBy(r => r == p.CurrentRoom ? 0 : 1)
+                        .FirstOrDefault(r => (bool)ArenaCall(mod, "CanDispatchMapTeleport", r, null));
+                    if (target == null) yield return null;
+                }
+                OwnFile("refactor-pad", SSRoomKey(target));
+            }
+            else
+            {
+                string id;
+                while ((id = PickupRead("refactor-pad")) == null) yield return null;
+                target = GameManager.Instance.Dungeon.data.rooms.FirstOrDefault(r => r != null && r.area != null && SSRoomKey(r) == id);
+                if (target == null || !(bool)ArenaCall(mod, "CanGrantMapTeleport", target))
+                    throw new TimeoutException("host cannot grant pad");
+            }
+            string pad = SSRoomKey(target);
+            long grants = (long)Member(mod, "mapTeleportGranted"), executed = (long)Member(mod, "mapTeleportExecuted");
+            long sent = (long)Member(mod, "mapTeleportRequestsSent");
+            RefactorEvent("map_pad", ",\"target\":" + Quote(pad) + ",\"dwellIdle\":" + (RefactorDwellIdle(mod) ? "true" : "false"));
+            foreach (object tick in NpcBarrier("refactor-map", pad)) yield return tick;
+            refactorWait = "map grant, native arrival and stable paired room";
+            refactorAction = true;
+            sweepDeadline = SynNow + 14;
+            if (!host)
+            {
+                ArenaCall(mod, "RequestMapTeleport", target);
+                RefactorEvent("map_request", ",\"target\":" + Quote(pad) + ",\"txn\":" + Member(Member(mod, "mapTeleportRequest"), "Id"));
+            }
+            else if (p.CurrentRoom != target) p.AttemptTeleportToRoom(target);
+            double stable = -1;
+            object[] pose = { remote, Vector2.zero };
+            while (true)
+            {
+                bool arrived = host ? (long)Member(mod, "mapTeleportGranted") > grants
+                    : (long)Member(mod, "mapTeleportExecuted") > executed && Member(mod, "mapTeleportArrival") == null
+                        && (uint)Member(Member(mod, "mapTeleportRequest"), "Id") == 0;
+                if (!arrived || !RefactorAlive(mod, p) || p.CurrentRoom != target || !(bool)ArenaCall(mod, "TryCoopPosition", pose)
+                    || ((Vector2)pose[1]).GetAbsoluteRoom() != target || !RefactorDwellIdle(mod)) stable = -1;
+                else if (stable < 0) stable = SynNow;
+                else if (SynNow - stable >= 1.0) break;
+                yield return null;
+            }
+            RefactorEvent("map_arrived", ",\"target\":" + Quote(pad) + ",\"local\":" + Quote(SSRoomKey(p.CurrentRoom))
+                + ",\"peer\":" + Quote(SSRoomKey(((Vector2)pose[1]).GetAbsoluteRoom())) + ",\"stableMs\":" + (int)((SynNow - stable) * 1000)
+                + ",\"grants\":" + ((long)Member(mod, "mapTeleportGranted") - grants) + ",\"executed\":" + ((long)Member(mod, "mapTeleportExecuted") - executed)
+                + ",\"requests\":" + ((long)Member(mod, "mapTeleportRequestsSent") - sent) + ",\"dwellIdle\":" + (RefactorDwellIdle(mod) ? "true" : "false"));
+            Mark("refactor_arrived", pad);
+        }
+        else if (refactorCase == "exit_foyer_cleanup")
+        {
+            string sequence = host ? "foyerRestartSequence" : "appliedFoyerRestartSequence";
+            byte before = (byte)Member(mod, sequence);
+            RefactorEvent("foyer_before", ",\"sequence\":" + before + ",\"epoch\":" + epoch);
+            foreach (object tick in NpcBarrier("refactor-exit", receipt)) yield return tick;
+            refactorWait = "coordinated 0x83 foyer, run retirement and input release";
+            refactorAction = true;
+            sweepDeadline = SynNow + 40;
+            if (host) { Mark("refactor_restart", "RestartToFoyer"); ArenaCall(mod, "RestartToFoyer"); }
+            double stable = -1;
+            while (true)
+            {
+                GameManager gm = GameManager.Instance;
+                p = gm.PrimaryPlayer;
+                if (!gm.IsFoyer || gm.IsLoadingLevel || gm.IsPaused || p == null || p.IsInputOverridden
+                    || p.CurrentInputState != PlayerInputState.AllInput || (bool)Member(mod, "sessionStarted")
+                    || (uint)Member(mod, "sessionEpoch") != 0 || Member(mod, "currentFloorDescriptor") != null
+                    || (int)Member(mod, "hostFloorCounter") != 0 || (int)Member(mod, "myFloor") != 0
+                    || (byte)Member(mod, sequence) == before || (byte)Member(mod, "lobbyMembers") != 3
+                    || (byte)Member(mod, "lobbyFoyerMask") != 3) stable = -1;
+                else if (stable < 0) stable = SynNow;
+                else if (SynNow - stable >= 1.0) break;
+                yield return null;
+            }
+            RefactorEvent("foyer_clean", ",\"sequence\":" + Member(mod, sequence) + ",\"epoch\":" + Member(mod, "sessionEpoch")
+                + ",\"hostFloor\":" + Member(mod, "hostFloorCounter") + ",\"myFloor\":" + Member(mod, "myFloor")
+                + ",\"members\":" + Member(mod, "lobbyMembers") + ",\"foyerMask\":" + Member(mod, "lobbyFoyerMask")
+                + ",\"input\":" + Quote(p.CurrentInputState.ToString()) + ",\"locked\":" + (p.IsInputOverridden ? "true" : "false")
+                + ",\"session\":" + ((bool)Member(mod, "sessionStarted") ? "true" : "false")
+                + ",\"descriptor\":" + (Member(mod, "currentFloorDescriptor") == null ? "false" : "true")
+                + ",\"foyer\":" + (GameManager.Instance.IsFoyer ? "true" : "false") + ",\"stableMs\":" + (int)((SynNow - stable) * 1000));
+            Mark("refactor_foyer_clean", "restart=" + Member(mod, sequence));
+            yield break;
+        }
+        else throw new TimeoutException("unknown refactor case");
+        if (Floor() != 1 || (uint)Member(mod, "sessionEpoch") != epoch || !(bool)ArenaCall(mod, "CoopSlotConnected", remote)
+            || !RefactorAlive(mod, p)) throw new TimeoutException("lost live floor pair");
     }
 
     // Insert inside EtgLabDriver. Add "gun_sweep" to Awake's scenario list.
