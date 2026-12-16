@@ -81,7 +81,8 @@ if ((Member World 'private static bool CanBorrowEnvelopeInner(') -match 'MsgBoss
 Require Mod 'if (IsClient) DispatchBossFlagProgress(data);'
 Require Floors 'networkRestartLockedPlayer = gm.PrimaryPlayer;'
 Require Floors 'if (newSession) RefreshBossFlagProgressRun();'
-$units = 'Protocol','ReliableStream','PacketSlice','ProjectileWire','CompatCatalogHello','TeamEntryWire','PoseBufferSlot' |
+$units = 'Protocol','ReliableStream','PacketSlice','ProjectileWire','CompatCatalogHello','TeamEntryWire',
+    'PoseBufferSlot','DifficultyRules','DoorLockWire','SharedKeysCore' |
     ForEach-Object { Unit $_ }
 $flags = [regex]::Matches((Source BossFlagProgress),'\bGungeonFlags\.(\w+)') |
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
@@ -117,7 +118,7 @@ namespace EtgMultiplayer {
         public PlayableCharacters characterIdentity;
         public bool IsTemporaryEeveeForUnlock,IsUsingAlternateCostume,CharacterUsesRandomGuns;
     }
-    public struct QuickRestartOptions {}
+    public struct QuickRestartOptions {public byte ChallengeMode;}
     public class GameManager {
         public static bool HasInstance=true;
         public static GameManager Instance=new GameManager();
@@ -195,6 +196,7 @@ namespace EtgMultiplayer {
         Floor currentFloorDescriptor;
         PlayerController networkRestartLockedPlayer;
         bool coordinatedRestart,nextFloorRestartsRun;
+        RunDifficultyRules lockedRunDifficultyRules=RunDifficultyRules.CreateNormal();
         void StartSession(bool restart){sessionEpoch++;hostFloorCounter=0;}
         void ReleaseRecoveryProtection(){}
         void ClearEnemies(){}
@@ -248,7 +250,10 @@ namespace EtgMultiplayer {
             DispatchBossFlagProgress(data);
         }
 '@
-    Part World 'private void HandleClientWorldPacket(' 'if (packet[4] == CrestOfferingWire.Message'
+    # EA must be consumed by the real sender gate and pre-recovery route, before gameplay dispatch.
+    Part World 'private void HandleClientWorldPacket(' 'if (connection.recoveryRequired'
+    'throw new Exception("ACK reached gameplay dispatch");}'
+    Part World 'private bool TryUpBeforeRecovery(' 'if (packet[4] == CrestOfferingWire.Message'
     Part World 'if (packet[4] == MsgBossFlagProgressAck)' 'if (packet[4] == DrillRoomWire.Message'
     'throw new Exception();}'
     Member World 'private bool TryGetClientWorldSender('
@@ -256,7 +261,8 @@ namespace EtgMultiplayer {
     foreach ($signature in 'private byte[] WrapWithScope(','private byte[] WrapWorldPacket(',
         'private bool IsWorldSessionEnvelopeReady(','private ushort CurrentWorldFloor(','private void SendWorldPacket(',
         'private static bool TryReadWorldPayload(','private static bool TryPrepareWorldEnvelope(',
-        'private void DispatchWorldEnvelope(') { Member World $signature }
+        'private void DispatchWorldEnvelope(','private bool AdmitWorldEnvelope(',
+        'private void DeliverWorldInner(') { Member World $signature }
     Member PacketValidation 'private static byte[] CopyPacket('
     Member PacketValidation 'private static bool TryValidatePacketRange('
     Part PacketValidation 'private static bool TryValidatePacketShape(' 'int header = offset + 6;'
@@ -315,8 +321,9 @@ namespace EtgMultiplayer {
             // Identity writes unbound offers (as in 019f7d0d). Only the new SendTo stamps them.
             byte[] oldHello=c.Hello(),offer=c.Hello(),oldSlot=h.BuildSlotAssignment(p),slot=h.BuildSlotAssignment(p);
             c.SendTo(offer,c.manualPeer);h.SendTo(slot,p.handle);
-            Check(BitConverter.ToInt32(oldHello,60)==403 && BitConverter.ToInt32(offer,60)==403
-                && TeamEntryWire.Valid(slot,255) && TeamEntryWire.Valid(oldSlot,255),"same C402 shapes");
+            Check(BitConverter.ToInt32(oldHello,60)==WireProtocol.CompatibilityRevision
+                && BitConverter.ToInt32(offer,60)==WireProtocol.CompatibilityRevision
+                && TeamEntryWire.Valid(slot,255) && TeamEntryWire.Valid(oldSlot,255),"same C409 shapes");
             h.HandleSessionHello(oldHello,p.handle);
             Check(h.admitted==0&&h.protocolMismatchRejects==1&&h.Sent[6]==RejectReasonProtocol,"old client refused before seat");
             h.HandleParticipantHello(offer,p.handle);
@@ -329,7 +336,7 @@ namespace EtgMultiplayer {
             h.HandleParticipantHello(oldHello,p.handle);h.HandleSessionHello(offer,p.handle);
             Check(h.admitted==2&&c.TryAdmitSlotAssignment(slot),"like versions admitted");
             c.wireSessionId=wire;c.mySlot=1;c.localOriginBinding=p.originBinding;
-            Warm("C402 Hello + SlotAssign",delegate{
+            Warm("C409 Hello + SlotAssign",delegate{
                 c.SendTo(offer,c.manualPeer);h.HandleSessionHello(c.Sent,p.handle);
                 h.SendTo(slot,p.handle);Check(c.TryAdmitSlotAssignment(h.Sent),"matching assignment");
             });
@@ -487,7 +494,7 @@ namespace EtgMultiplayer {
             Check(h.pendingBossFlagProgress.Count==0,"equal-size nested progress did not overwrite caller");
         }
         public static string Run(){
-            Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==403,"revisions");
+            Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==409,"revisions");
             Admission();
             AchievementPath(true,false,false);AchievementPath(false,false,false);
             AchievementPath(true,true,false);AchievementPath(false,true,false);AchievementPath(true,true,true);

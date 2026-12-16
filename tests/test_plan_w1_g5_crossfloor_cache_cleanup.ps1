@@ -34,7 +34,7 @@ foreach ($path in 'Session','Floors') {
     if (!(Source $path).Contains('ClearEnemies();')) { throw "Missing $path reset" }
 }
 $hidden = (Get-TestMember -Index $index -Id "M:$owner.ClearMasteryAndHiddenFloorState").Source
-$hiddenReset = (Part $hidden 'sleepingGunslingCacheDungeon = null;' 'ClearGunslingNpcCache();') + 'ClearGunslingNpcCache();'
+$hiddenReset = Part $hidden 'sleepingGunslingCacheDungeon = null;' 'ownedClientBlinkIterators.Clear();'
 $shots=Method $p 'private void ClearProjectileState()'
 $accept = Get-TestMember -Index $index -Id "M:$owner.AcceptSleepingNpcGunslingTargetPostfix(EtgMultiplayer.EtgMultiplayerPlugin,System.Int32)"
 $rescan = @($accept.Node.Body.Statements | Where-Object {
@@ -43,6 +43,13 @@ $rescan = @($accept.Node.Body.Statements | Where-Object {
     $_.Condition.Expression.ToString() -ceq 'TrapAndNpcLookupRules.NeedsGunslingNpcRescan'
 })
 if ($rescan.Count -ne 1) { throw "Expected one sleeping gunsling rescan statement: $($accept.Path):$($accept.Line)" }
+# The fixture stops at the cache loop. Never silently omit intervening statements.
+$statements = $accept.Node.Body.Statements
+$next = $statements[$statements.IndexOf($rescan[0]) + 1]
+if ($next -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ForStatementSyntax] -or
+    $next.Condition.Right.ToString() -cne 'sleepingGunslingCache.Length') {
+    throw "Expected sleeping cache loop immediately after rescan: $($accept.Path):$($accept.Line)"
+}
 $sleepLookup = $rescan[0].ToString()
 $npcLookup=$(Part $n 'if (!object.ReferenceEquals(gunslingNpcCacheDungeon, dungeon)' 'for (int i = 0; i < gunslingNpcCache.Length;')
 $code=@"

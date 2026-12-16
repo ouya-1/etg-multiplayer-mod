@@ -3,6 +3,8 @@
 $ErrorActionPreference = 'Stop'
 $src = Join-Path $PSScriptRoot '../src'
 $mastery = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerMasteryHiddenFloor.cs')
+$achievements = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerMasteryAchievements.cs')
+$entries = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerHiddenFloorEntries.cs')
 $rules = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerMasteryHiddenFloorRules.cs')
 $helper = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerHiddenFloorEntryDwell.cs')
 function Extract($source, $pattern) {
@@ -15,9 +17,9 @@ function Member($source, $name) {
 }
 $edges = @(
     Extract $mastery '(?m)^        private readonly HiddenFloorEntryDwell hiddenFloorEntryDwell = [^;]+;'
-    Member $mastery ClearMasteryTemplates
-    Member $mastery TickHiddenFloorForLivingRemotes
-    (Extract $mastery '(?ms)^        private void TickRemoteHiddenFloorEntries\(.*?(?=^            for \(int i = 0; i < hiddenFloorCache\.HellDragZones\.Length)') + '        }'
+    Member $achievements ClearMasteryTemplates
+    Member $entries TickHiddenFloorForLivingRemotes
+    (Extract $entries '(?ms)^        private void TickRemoteHiddenFloorEntries\(.*?(?=^            for \(int i = 0; i < hiddenFloorCache\.HellDragZones\.Length)') + '        }'
     (Extract $mastery '(?ms)^        private void ClearMasteryAndHiddenFloorState\(.*?(?=^            fireplaceExtinguishRequestAt.Clear\(\);)') + '        }'
 ) -join [Environment]::NewLine
 $gates = @(
