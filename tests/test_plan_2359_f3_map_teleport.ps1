@@ -25,6 +25,7 @@ $cs = @(
     (Read-Unit MapTeleport)
     (Read-Unit MapTeleportRequest)
     (Read-Unit MapTeleportArrivalRules)
+    (Read-Unit MapTeleportAdmissionRules)
     $wire.Substring($wire.IndexOf('namespace EtgMultiplayer'))
     @'
 namespace HarmonyLib {

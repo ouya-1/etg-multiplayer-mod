@@ -225,8 +225,8 @@ namespace EtgMultiplayer
 
             players = manager.AllPlayers;
             if (players == null || players.Length == 0) return false;
-            bool tutorialTarget = manager.InTutorial && string.Equals(target.GetRoomName(),
-                "Tutorial_Room_0065_teleporter", StringComparison.OrdinalIgnoreCase);
+            bool tutorialTarget = manager.InTutorial
+                && MapTeleportAdmissionRules.IsTutorialTarget(target.GetRoomName());
             bool allInTarget = true;
             try
             {
@@ -237,10 +237,13 @@ namespace EtgMultiplayer
                         || player.CurrentRoom == null || player.CurrentRoom.CompletelyPreventLeaving) return false;
                     bool sameRoom = player.CurrentRoom == target;
                     if (!sameRoom) allInTarget = false;
-                    if (!(player.CurrentRoom.CanTeleportFromRoom() && target.CanTeleportToRoom())
-                        && !(tutorialTarget && sameRoom)) return false;
+                    // Keep the destination query lazy and evaluate native doors before the tutorial exception.
+                    bool nativeDoorsOpen = player.CurrentRoom.CanTeleportFromRoom() && target.CanTeleportToRoom();
+                    if (!MapTeleportAdmissionRules.CanDispatchTraveller(nativeDoorsOpen, tutorialTarget, sameRoom))
+                        return false;
                 }
-                return HasActiveMapTeleporter(target, tutorialTarget && allInTarget);
+                return HasActiveMapTeleporter(target,
+                    MapTeleportAdmissionRules.MayUseTutorialBypass(tutorialTarget, allInTarget));
             }
             catch (Exception error)
             {
@@ -333,7 +336,11 @@ namespace EtgMultiplayer
         {
             // The native exit query checks ordinary doors without imposing the host's
             // TeleportersActive / fog on the requester. The client still checks both ends.
-            try { return MapTeleportRoomOpen(room) && room.CanTeleportFromRoom(); }
+            try
+            {
+                bool roomOpen = MapTeleportRoomOpen(room);
+                return MapTeleportAdmissionRules.CanGrantHostRoom(roomOpen, roomOpen && room.CanTeleportFromRoom());
+            }
             catch (Exception error)
             {
                 LogBoth("Map teleport room check failed: " + error.Message);
@@ -362,15 +369,14 @@ namespace EtgMultiplayer
             // off-map cells. Match the exact origin in this floor's room table instead.
             if (sessionStarted && !IsClient && gm != null && !gm.IsLoadingLevel
                 && gm.Dungeon != null && gm.Dungeon.data != null && gm.Dungeon.data.rooms != null
-                && roomX == Math.Floor(roomX) && roomY == Math.Floor(roomY)
-                && roomX >= -100000f && roomX <= 100000f && roomY >= -100000f && roomY <= 100000f)
+                && MapTeleportAdmissionRules.ValidHostCoordinates(roomX, roomY))
             {
                 RoomHandler resolved = null;
                 foreach (RoomHandler room in gm.Dungeon.data.rooms)
                 {
                     if (room == null || room.area == null) continue;
                     IntVector2 origin = room.area.basePosition;
-                    if (origin.x != (int)roomX || origin.y != (int)roomY) continue;
+                    if (!MapTeleportAdmissionRules.IsExactBaseCell(origin.x, origin.y, roomX, roomY)) continue;
                     if (resolved != null) { resolved = null; break; }
                     resolved = room;
                 }
