@@ -1,6 +1,6 @@
 # ETG 联机测试脚本速查手册
 
-从仓库根目录进入 `etg-test-lab` 后执行下列示例。`sweep/` 下 11 对脚本按场景排列；`../tests/test_shared_keys.ps1` 是单独的离线回归。
+从仓库根目录进入 `etg-test-lab` 后执行下列示例。`sweep/` 下 12 对脚本按场景排列；`../tests/test_shared_keys.ps1` 是单独的离线回归。
 
 | 目标 | 入口脚本 | 离线分析 / 复核 |
 |---|---|---|
@@ -17,6 +17,7 @@
 | 同伴原生生成、双端可见与退役 | `sweep/run_companion_sweep.ps1` | `sweep/analyze_companion_sweep.py` |
 | 共享钥匙：普通 C 锁箱 / D 锁箱转木箱怪 | `sweep/run_chest_key_sweep.ps1` | `sweep/analyze_chest_key_sweep.py` |
 | 个人商店与共享钥匙交易 | `sweep/run_shop_sweep.ps1` | `sweep/analyze_shop_sweep.py` |
+| 重构实机验证（四例） | `sweep/run_refactor_live_verify.ps1` | `sweep/analyze_refactor_live_verify.py` |
 | 共享钥匙 C# 5 离线回归 | `../tests/test_shared_keys.ps1` | 无参数，不启动游戏 |
 | 运行时实体目录导出 | `catalog/export_catalog.ps1` | `catalog/summarize_catalog.py` |
 | 静态 IL 审计 | `etg-audit/run_audit.ps1` | `etg-audit/test_audit_baseline.ps1` |
@@ -33,12 +34,12 @@ $cat = '.\catalog\catalog.json'
 $tag = Get-Date -Format yyyyMMdd_HHmmss_fff
 ```
 
-- `sweep/run_*.ps1` 实跑会启动 Host + Client，并调用对应分析器。带 `-ValidateOnly` 的预检命令不启动；适用于 Boss 专用房、下述五套交互入口及同伴专项。预检成功不算 GREEN。
-- 每次只跑一对。`-OutDir` 省略时自动取时间戳加场景标识；指定时使用 `runs\` 下全新、独占、无重解析点的直接子目录。枪械续跑例外见第 2 节。重跑示例前刷新 `$tag`。
+- `sweep/run_*.ps1` 实跑会启动 Host + Client，并调用对应分析器。带 `-ValidateOnly` 的预检命令不启动；适用于 Boss 专用房、下述五套交互入口、同伴专项及重构实机验证（§5.10）。预检成功不算实测通过。
+- 每次只跑一对。支持 `-OutDir` 的入口，省略时自动取时间戳加场景标识；指定时使用 `runs\` 下全新、独占、无重解析点的直接子目录。枪械续跑例外见第 2 节。重跑示例前刷新 `$tag`。
 - 核对每次双开的 `run.json`：`roles.host.exitCode`、`roles.client.exitCode`、`residualEtgCount` 均为 0，`runnerError` 为空。进程正常退出不等于所有用例通过。
 - 连续跑多个分片时，必须用独立子进程 `pwsh -NoProfile -File ...` 串行调用，避免同一进程内 `Add-Type` 重复加载程序集冲突。
 - 无头模式（`-Mode headless`）验证网络事件、实体状态与同步逻辑，不替代桌面端画面、Shader 与实际听感检查。
-- **离线复核**：示例中的 Python 命令可单独对已有归档执行，须把目录变量指向相应证据。分析器会写入报告；有的会覆盖同名文件，同伴分析器则拒绝覆盖。保留原件时应对副本操作。唯一会启动游戏的分析器选项是 `analyze_sweep.py --drive`。
+- **离线复核**：示例中的 Python 命令可单独对已有归档执行，须把目录变量指向相应证据。分析器会写入报告；有的会覆盖同名文件，同伴分析器则拒绝覆盖。保留原件时应对副本操作，或使用重构实机分析器的 `--no-write`。唯一会启动游戏的分析器选项是 `analyze_sweep.py --drive`。
 - 扫测报告通常用 `0=GREEN`、`1=RED`、`2=YELLOW`（缺证或未完成）。以报告的用例和聚合结论为准；参数错误、路径错误、预检失败不是扫测结论。
 
 ### 协同、道具、敌人的分片参数
@@ -57,7 +58,7 @@ python .\compare\test_compare_self.py
 ```
 
 - **单场景（`-Scenario`）**：`foyer`（大厅同步）、`kickable`（踢桶滚动）、`quarantine`（客机原生怪隔离）、`drill`（电钻循环音效清理）、`bullat`（子弹蝙蝠动画）。
-- **扫测场景**：`gun_sweep`、`synergy_sweep`、`item_sweep`、`enemy_sweep`、`boss_arena_sweep`、`pickup_sweep`、`shrine_sell_sweep`、`shrine_pair_sweep`、`chest_key_sweep`、`shop_sweep`、`companion_sweep` 由各自入口传入目标，走 `-SkipCompare` 与专用分析器。
+- **扫测场景**：`gun_sweep`、`synergy_sweep`、`item_sweep`、`enemy_sweep`、`boss_arena_sweep`、`pickup_sweep`、`shrine_sell_sweep`、`shrine_pair_sweep`、`chest_key_sweep`、`shop_sweep`、`companion_sweep`、`refactor_live_verify` 由各自入口传入目标，走 `-SkipCompare` 与专用分析器。
 - **`compare_run.py`**：仅用于上述 5 个单场景，退出码 `0=PASS`、`1=FAIL`、`2=INVALID`。`test_compare_self.py` 为合成日志离线自测。
 
 ## 2. 枪械扫测（`sweep/run_sweep.ps1`）
@@ -304,6 +305,33 @@ python -I -S -B .\sweep\analyze_companion_sweep.py --run-dir $cs --cases 'portab
 ```powershell
 # 当前在 etg-test-lab/；从仓库根目录执行则去掉开头的 ..\
 pwsh -NoProfile -File ..\tests\test_shared_keys.ps1
+```
+
+### 5.10 重构实机验证（`refactor_live_verify`）
+
+用四次独立的双端运行检查重构后的关键路径。每个用例从同种子 F1 开始，分别归档到 `runs\yyyyMMdd_HHmmss_fff_refactor_live_verify_<用例>`；不接受 `-OutDir`。双端须正常退出、无残留、Driver 均完成且事件顺序正确；F1 会话凭据与入口格必须一致。无头模式不替代画面或听感验收。
+
+| 用例名 | 分析器要求的证据 |
+|---|---|
+| `deploy_hooks` | 双端插件 `0.409.0`、wire `255`、compat `409`、六个迁移类型和至少一个该插件自有的 Harmony 挂点；不证明每个挂点均已加载。 |
+| `lifecycle_revive` | 主机倒地、槽位 1 救援、双端按顺序看到复活；同一次死亡计入一次复活，F1 双端恢复存活且生命值为正。 |
+| `map_teleport_dwell` | 双端识别同一个非入口原生传送格且通过准入检查；客机有请求事务、获准后执行一次，主机有批准记录；双端到达同一格并稳定至少 1 秒，准备和到达时均报告驻留空闲。不等于覆盖隐藏楼层入口的实际驻留流程。 |
+| `exit_foyer_cleanup` | 从同一 F1 纪元返回大厅，双端确认同一重启序号；纪元、双方楼层归零，楼层会话和描述符清除，成员状态一致、输入解锁。双端 `foyer_clean.loading=false`、`foyer_clean.paused=false`，稳定至少 1 秒。 |
+
+- **PowerShell**：`-Mode headless|desktop`（默认 `headless`）、`-TimeoutSec`（每对默认 110，范围 1–3600）、`-Seed`（默认 892748981，范围 1–2147483647）、`-CandidateDll`（仓库内 DLL；从本目录看默认为 `..\build\EtgMultiplayerMod.dll`）、`-Cases`（默认按表跑四例；逗号清单或字符串数组，保留顺序，区分大小写，拒绝空项、重复或未知名称）、`-ValidateOnly`。
+- **预检** `-ValidateOnly` 只打印 JSON 计划，不创建归档目录、不启动游戏。脚本接线通过返回 0，接线缺失返回 2；须另看 `candidateReady` 和 `missingRuntime`，而且预检不检查 Python。启动器从仓库上一级寻找游戏和运行依赖，不会回退到其他安装。
+- **Python**：`--run-dir` 必填；`--case` 可选，省略则读 `run.json.refactorCase`；`--launcher-exit` 可选，用于提供启动器的退出码。默认打印 JSON 并写入或覆盖归档中的 `refactor_live_verify_summary.json`；加 `--no-write` 只输出 JSON，不改归档（按示例保留 `-B`，不生成 Python 字节码缓存）。
+- **判定**：`0=PASS`、`1=FAIL`、`2=INVALID`（如缺证、运行不完整或启动器非零但未发现可判定的失败）。实测总耗时超过 `run.json.timeoutSec` 算 FAIL；旧归档缺此字段时，只有省略 `--launcher-exit` 的独立复核才用 180 秒。批次 FAIL 优先于 INVALID；启动器非零即停止后续用例。参数错误或预检退出码不是实测结论。
+- **日志与噪声**：分析器检查双端 BepInEx、Unity 和事件流；不会把 Mod/Harmony 错误、`probe_hook_warn` 或异常归为正常启动噪声。普通原版无头白名单（例如 SteamAPI、XInput）与 Brent 分开。Brent 沿用启动期过滤，仅限 `headless`、精确文案 `Deregistering an unregistered interactable. Talk to Brent.`，日志与事件共用每端最多 4 条的额度。
+- **回大厅的 Brent 例外（仅事件流）**：`exit_foyer_cleanup` 在 `floor=0` 可凭相邻的同端 `foyer_brent` 豁免上述精确文案。该事件及载荷均须标记 `floor=0`，载荷 `caseId` 须为 `exit_foyer_cleanup`，`caller` 须包含原版 `FoyerAlternateGunShrineController+<Start>`，且不含 `EtgMultiplayer` 或其他 Mod 标记。`unity_error` 须紧跟该事件，且为 `level=Error`、消息及栈无异常或 Mod 标记。如还要豁免对应的 `bepinex_error`，序列必须是 `bepinex_error` → `foyer_brent` → `unity_error`，两条错误须同帧、同楼层、同文案；`foyer_brent` 自身可以不同帧。此例外仍受上述模式和额度限制，不用于放宽纯文本日志的过滤。
+
+```powershell
+pwsh -NoProfile -File .\sweep\run_refactor_live_verify.ps1 -ValidateOnly
+# 不传 -Cases 则串行实跑全部四例；以下仅跑两例。
+pwsh -NoProfile -File .\sweep\run_refactor_live_verify.ps1 -Mode headless -TimeoutSec 110 -Cases 'deploy_hooks,map_teleport_dwell'
+# 将目录名换成实际归档，只读复核其中一例。
+$rv = '.\runs\YYYYMMDD_HHMMSS_fff_refactor_live_verify_map_teleport_dwell'
+python -I -S -B .\sweep\analyze_refactor_live_verify.py --run-dir $rv --case map_teleport_dwell --no-write
 ```
 
 ## 6. 多分片串行模板

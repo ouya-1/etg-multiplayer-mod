@@ -24,7 +24,8 @@ TYPES = ["EnvTransactionCursor", "HiddenFloorEntryDwell", "MapTeleportAdmissionR
          "MapTeleportArrivalRules", "MapTeleportRequest", "ClientHitCallbackAckHistory"]
 ERROR = re.compile(r"\bhook\s+failed\b|\bprobe_hook_warn\b|\b[\w.]*Exception\b|"
                    r"foyer restart teardown failed|map teleport (?:cancelled|check failed):", re.I)
-MOD_ERROR = re.compile(r"Etg\s*Multiplayer|Etgm|Harmony|BepInEx|\b\w*mods?\b|\b(?!XInputInterface32\b)\w+\.dll\b", re.I)
+MOD_ERROR = re.compile(r"Etg\s*Multiplayer|Etgm|Harmony|BepInEx|MOD_ERROR|\b\w*mods?\b|\b(?!XInputInterface32\b)\w+\.dll\b", re.I)
+BRENT_CALLER = "FoyerAlternateGunShrineController+<Start>"
 UNITY_LOG = re.compile(r"^\s*\[error\s*:\s*Unity Log\s*\]\s*", re.I)
 EXIT = {"PASS": 0, "FAIL": 1, "INVALID": 2}
 
@@ -43,8 +44,15 @@ def unique(pairs):
     return result
 
 
+def finite_number(raw):
+    value = float(raw)
+    if not math.isfinite(value):
+        raise ValueError("non-finite JSON number: " + raw)
+    return value
+
+
 def decode(raw):
-    value = json.loads(raw, object_pairs_hook=unique)
+    value = json.loads(raw, object_pairs_hook=unique, parse_constant=finite_number, parse_float=finite_number)
     if not isinstance(value, dict):
         raise ValueError("expected JSON object")
     return value
@@ -54,12 +62,13 @@ def exact(data, **fields):
     return isinstance(data, dict) and all(k in data and type(data[k]) is type(v) and data[k] == v for k, v in fields.items())
 
 
-def unity_noise(noise, mode, events, n, startup_end):
+def unity_noise(noise, mode, events, n, startup_end, brent_pairs):
     event = events[n]
-    p = event["payload"]
+    proven = n in brent_pairs
+    p = brent_pairs.get(n, event["payload"])
     # ProbeListener omits the logger name. A BepInEx error is not Unity noise
     # unless the native Unity callback corroborates it in the same frame.
-    if event["type"] == "bepinex_error":
+    if event["type"] == "bepinex_error" and not proven:
         twin = events.get(n + 1)
         if (set(p) != {"message"} or not exact(twin, type="unity_error", frame=event.get("frame"), floor=event.get("floor"))
                 or twin["payload"].get("message") != p["message"]):
@@ -70,10 +79,11 @@ def unity_noise(noise, mode, events, n, startup_end):
     if (p.get("level") != "Error" or set(p) - {"message", "stack", "level"}
             or not isinstance(msg, str) or not isinstance(stack, str) or type(frame) is not int
             or "floor" not in event or type(floor) not in (type(None), int, str)
+            or (proven and stack and BRENT_CALLER not in stack)
             or ERROR.search(msg + "\n" + stack) or MOD_ERROR.search(msg + "\n" + stack)):
         return False
     early = (n <= startup_end and floor in (None, -1, 0) and (0 <= frame <= 60 or n <= 35))
-    return noise.filtered(mode, dict(compare.event_ref(event), floor=floor, frame=frame), msg, early, stack)
+    return noise.filtered(mode, dict(compare.event_ref(event), floor=floor, frame=frame), msg, early or proven, stack)
 
 
 def analyze(root, expected=None, launcher_exit=None):
@@ -89,6 +99,8 @@ def analyze(root, expected=None, launcher_exit=None):
             return {}
 
     run = read("run.json")
+    if invalid:  # Without a mode, ordinary startup noise would be misreported as FAIL.
+        return dict(result, verdict="INVALID", filteredNoiseCount=0)
     case = run.get("refactorCase")
     if not isinstance(case, str) or case not in EVENTS or (expected and case != expected):
         invalid.append("missing or unexpected refactorCase")
@@ -140,6 +152,7 @@ def analyze(root, expected=None, launcher_exit=None):
         data = proof[role] = {}
         steps = []
         errors, startup_end = {}, math.inf
+        brent_callers = {}
         order = ["case_begin", *EVENTS.get(case, []), "case_end"]
         if case == "map_teleport_dwell" and role == "host":
             order.remove("map_request")
@@ -151,13 +164,20 @@ def analyze(root, expected=None, launcher_exit=None):
                         row = decode(line)
                     except (ValueError, RecursionError):
                         invalid.append(f"{name}:{n}: invalid JSON")
-                        continue
+                        return dict(result, verdict="INVALID", filteredNoiseCount=noise.count)
                     t, p = row.get("type"), row.get("payload")
                     if not exact(row, role=role, seq=n) or not isinstance(t, str) or not isinstance(p, dict):
                         invalid.append(f"{name}:{n}: role, sequence or payload")
                         continue
                     if t in ("unity_error", "bepinex_error"):
                         errors[n] = row
+                    elif (t == "foyer_brent" and case == "exit_foyer_cleanup"
+                          and "foyer_before" in data and "foyer_clean" not in data):
+                        caller = p.get("caller")
+                        if (exact(row, floor=0) and exact(p, caseId=case, floor=0)
+                                and type(row.get("frame")) is int and isinstance(caller, str)
+                                and BRENT_CALLER in caller and not MOD_ERROR.search(caller)):
+                            brent_callers[n] = row["frame"]
                     if t in ("probe_hook_warn", "product_error", "harmony_error", "mod_error"):
                         failed.append(f"{name}:{n}: {t}: {str(p)[:160]}")
                     if t in ("probe_drop", "probe_overflow", "probe_warn"):
@@ -189,8 +209,19 @@ def analyze(root, expected=None, launcher_exit=None):
         except (ValueError, OSError) as exc:
             invalid.append(f"{name}: {exc}")
 
+        # One probe certifies only its immediate BepInEx/Unity neighbors. Both
+        # callbacks must pass the same Unity payload checks, including the stack.
+        brent_pairs = {}
+        for n, frame in brent_callers.items():
+            bep, unity = errors.get(n - 1), errors.get(n + 1)
+            if (exact(bep, type="bepinex_error", floor=0) and bep["payload"] == {"message": compare.BRENT}
+                    and type(bep.get("frame")) is int and abs(bep["frame"] - frame) <= 2
+                    and exact(unity, type="unity_error", floor=0, frame=bep["frame"])
+                    and unity["payload"].get("message") == compare.BRENT):
+                brent_pairs[n - 1] = brent_pairs[n + 1] = unity["payload"]
+
         for n, event in errors.items():
-            if not unity_noise(noise, run.get("mode"), errors, n, startup_end):
+            if not unity_noise(noise, run.get("mode"), errors, n, startup_end, brent_pairs):
                 failed.append(f"{name}:{n}: {event['type']}: {str(event['payload'])[:160]}")
 
         if role == "host" and case == "lifecycle_revive":
@@ -266,7 +297,7 @@ def analyze(root, expected=None, launcher_exit=None):
             minimum("foyer_clean", "sequence")
             minimum("foyer_clean", "stableMs", 1000)
             check("foyer_clean", epoch=0, hostFloor=0, myFloor=0, members=3, foyerMask=3,
-                  locked=False, session=False, descriptor=False, foyer=True)
+                  locked=False, session=False, descriptor=False, foyer=True, loading=False, paused=False)
             state = data.get("foyer_clean", {}).get("input")
             if not isinstance(state, str):
                 invalid.append(f"{role}: foyer_clean.input missing or malformed")

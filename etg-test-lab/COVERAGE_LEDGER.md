@@ -162,6 +162,30 @@
 - **版本边界**：本批 4 项协同与此前 `#147` 的双端加载日志为 `0.408.0`；本批 Forge、Bullet Hell、敌人、`#600` 和木箱怪均为 `0.409.0`。这些是同版本双开，不是混版拒绝实测。
 - **敌人副本过期清理**：`src/EtgMultiplayerMod.cs` 的 `TickEnemyGhosts` 对已采样且未终止的副本，以最近收包、创建和解除停放时间的最大值判断超时，不改真实收包时间。停放过且尚未收到首个姿态的非终态副本继续等待，避免预载阶段体刚恢复就被旧缓存时间戳误删。
 
+### 11. #2419–#2473 重构收尾实机验证
+
+- **候选与验收工具分开记账。** 12 份归档的 `run.json.modSha256` 均为候选 `aa4c5213` 的 `4016E1550BBC329C663CDC7BB94D18667285192224D476B15217F5549EF63219`，双端 BepInEx 均加载 `0.409.0`；部署事件另证实 `com.local.etg.multiplayer`、wire `255`、compat `409`。`dc9b1c4a` 引入验证套件，`585c4f83` 加强分析和夹具，本节是文档收尾记录；它们不是此表的运行候选，也不表示用这些提交另验了 DLL。
+- **统一以 `run.json.elapsedSec` 记耗时，最终状态取对应归档报告。** 六个 sweep 的清单近似耗时与此字段不同，所核归档与准备说明没有独立的外层墙钟记录，不混用。12 次均为 headless，`residualEtgCount=0`；进程退出和 `case_end=ok` 不替代归档判定。
+
+| 场景 / 用例 | 归档（`runs/`） | 用时（秒） | 归档判定 | 证据 / 限制 |
+|---|---|---:|---|---|
+| `foyer` | `20261216_144216_foyer` | 69.47 | PASS | `result.json` 关联双端大厅就绪及场景结束；不含回厅。 |
+| `kickable` | `20261216_144327_kickable` | 93.17 | PASS | `result.json` 关联双端首层事件、客机注销 seq 111 和后续对象快照。 |
+| `chest_key_sweep` | `20261216_144521_436_chest_key_sweep` | 94.39 | GREEN | `chest_key_case` 1/1；只计这次普通锁箱回归。 |
+| `shrine_pair_sweep` | `20261216_144657_380_shrine_pair_sweep` | 95.17 | GREEN | `yv_case`、`glass_case` 2/2。 |
+| `shrine_sell_sweep` | `20261216_144834_197_shrine_sell_sweep` | 96.34 | GREEN | `shrine_case`、`sellpit_case` 2/2。 |
+| `companion_sweep`（烟测） | `20261216_145012_117_companion_sweep` | 112.57 | GREEN | `simple_turtle`、`portable_turret`，仅全套 4 项的 2 项，`fullSuite=false`。 |
+| `shop_sweep`（烟测） | `20261216_145206_249_shop_sweep` | 96.67 | GREEN | `shop_key_buy`、`shop_flynt_keypay`，仅全套 4 项的 2 项，`fullSuite=false`。 |
+| `pickup_sweep`（烟测） | `20261216_145344_623_pickup_sweep` | 105.81 | GREEN | `#67`、`#147`、`#727` 各含 Host/Client 两阶段，6/6；仅 3 种拾取物。 |
+| `deploy_hooks` | `20261216_145551_065_refactor_live_verify_deploy_hooks` | 88.10 | PASS（复算） | 双端均见 6 个迁移类型、插件自有挂点 1623/1621（Host seq 230 / Client 106）；最终摘要 `filteredNoiseCount=70`。 |
+| `lifecycle_revive` | `20261216_145551_065_refactor_live_verify_lifecycle_revive` | 95.13 | PASS（复算） | 双端记录倒地→救援→复活，`death=1`、`revivedDeaths=1`，恢复后生命值 1/3；最终摘要 `filteredNoiseCount=70`。 |
+| `map_teleport_dwell` | `20261216_152125_182_refactor_live_verify_map_teleport_dwell` | 93.57 | PASS（原始实测） | 目标格 (126,46)，客机 `txn=1`，双端同格到达并稳定 1010 ms（Host seq 246 / Client 122），`filteredNoiseCount=70`。`dwellIdle=true` 只证非入口处空闲。 |
+| `exit_foyer_cleanup` | `20261216_152125_182_refactor_live_verify_exit_foyer_cleanup` | 89.43 | PASS（复算） | 双端 `foyer_clean`：epoch/楼层归零、会话未运行、输入未锁，分别稳定 1008/1014 ms；最终摘要 `filteredNoiseCount=110`，调用栈见下。 |
+
+- **归档合计：12/12 PASS/GREEN（6 PASS、6 GREEN）。** 摘要来源：前两项 `result.json`、六个 sweep 的 `<scenario>_summary.json`、末四项 `refactor_live_verify_summary.json`。`deploy_hooks`、`lifecycle_revive`、`exit_foyer_cleanup` 以最终版分析器对原始实机日志离线复算为 PASS，未重跑游戏；`map_teleport_dwell` 原实测即为 PASS。
+- 回厅用例双端 `foyer_brent`（Host seq 244 / Client 127）的原始调用栈为 `FoyerAlternateGunShrineController+<Start>c__Iterator0.MoveNext()` → `Dungeonator.RoomHandler.DeregisterInteractable`（DMD 包装帧）→ `Debug.LogError`，没有 EtG Multiplayer 调用帧。最终分析器按该证据过滤本次回厅噪声，不把其他同文告警一律豁免。
+- 同伴、商店、拾取物的三次烟测不增加全量目录覆盖数。隐藏入口真实停留 **2 秒**及触发转换仍需专门实机场景；地图传送 PASS 不代替该验收。
+
 ---
 
 ## 二、Gitea Issues 进度索引
