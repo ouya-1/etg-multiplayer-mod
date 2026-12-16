@@ -66,16 +66,7 @@ namespace EtgMultiplayer
         {
             GameManager gm = GameManager.Instance;
             if (!hosting || IsClient || !sessionStarted || gm == null || gm.IsLoadingLevel) return;
-            if (!skipRewardAckWait)
-            {
-                int unconfirmed;
-                if (HasPendingCoopPastRewardAcks(out unconfirmed))
-                {
-                    if (coopPastExitWaitRoutine == null)
-                        coopPastExitWaitRoutine = StartCoroutine(WaitCoopPastRewardsThenExitCR(true));
-                    return;
-                }
-            }
+            if (!skipRewardAckWait && DeferExitForRewardAcks(toFoyer: true)) return;
             if (enteringFoyerRestart) return;
             enteringFoyerRestart = true;
             try
@@ -232,20 +223,11 @@ namespace EtgMultiplayer
             ReleaseRecoveryProtection();
         }
 
-        // Tears the finished run down while keeping the network session
-        // (peers, slots, roster) intact, then reloads the Breach with the
-        // same character through a native quick restart targeting floor 0
-        // (dungeonFloors[0] is tt_foyer).
-        private void EnterFoyerRestart()
+        // Retire only the run. Unlike ResetLocalSessionState this keeps the wire,
+        // roster, slots and restart relay. Recovery and lobby still need the old
+        // session flags, even if one of the world cleanup calls fails.
+        private void RetireRunForFoyer()
         {
-            GameManager gm = GameManager.Instance;
-            if (gm == null) return;
-            bool keepCharacterEntry = gm.IsFoyer && gm.PrimaryPlayer == null;
-            gunslingerRelayPending = false;
-            if (GameManager.LastUsedPlayerPrefab != null
-                && GameManager.LastUsedPlayerPrefab.GetComponent<PlayerController>().characterIdentity == PlayableCharacters.Gunslinger
-                && !GameStatsManager.Instance.GetFlag(GungeonFlags.GUNSLINGER_UNLOCKED))
-                GameManager.LastUsedPlayerPrefab = (GameObject)ResourceCache.Acquire("PlayerEevee");
             try
             {
                 ReleaseRecoveryProtection();
@@ -272,6 +254,19 @@ namespace EtgMultiplayer
             pendingStartSeen = false;
             followLoadTimer = startLoadTimer = -1f;
             hasPendingRoomSeal = false;
+        }
+
+        private void EnterFoyerRestart()
+        {
+            GameManager gm = GameManager.Instance;
+            if (gm == null) return;
+            bool keepCharacterEntry = gm.IsFoyer && gm.PrimaryPlayer == null;
+            gunslingerRelayPending = false;
+            if (GameManager.LastUsedPlayerPrefab != null
+                && GameManager.LastUsedPlayerPrefab.GetComponent<PlayerController>().characterIdentity == PlayableCharacters.Gunslinger
+                && !GameStatsManager.Instance.GetFlag(GungeonFlags.GUNSLINGER_UNLOCKED))
+                GameManager.LastUsedPlayerPrefab = (GameObject)ResourceCache.Acquire("PlayerEevee");
+            RetireRunForFoyer();
             if (gm.IsPaused) gm.ForceUnpause();
             if (keepCharacterEntry)
             {

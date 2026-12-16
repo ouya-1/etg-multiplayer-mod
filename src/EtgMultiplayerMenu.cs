@@ -370,16 +370,7 @@ namespace EtgMultiplayer
 
         private void LeaveMultiplayerToMainMenuInternal(bool skipRewardAckWait)
         {
-            if (!skipRewardAckWait && hosting && !IsClient)
-            {
-                int unconfirmed;
-                if (HasPendingCoopPastRewardAcks(out unconfirmed))
-                {
-                    if (coopPastExitWaitRoutine == null)
-                        coopPastExitWaitRoutine = StartCoroutine(WaitCoopPastRewardsThenExitCR(false));
-                    return;
-                }
-            }
+            if (!skipRewardAckWait && hosting && !IsClient && DeferExitForRewardAcks(toFoyer: false)) return;
             if (leavingSession) return;
             leavingSession = true;
             bool deferredTeardown = false;
@@ -404,14 +395,11 @@ namespace EtgMultiplayer
                 }
                 else if (IsClient && HasManualPeer)
                 {
-                    byte[] clientLeave = BuildPacket(MsgLeaveSession, 0, Vector3.zero);
-                    for (int attempt = 0; attempt < NativeLeaveSendCount; attempt++)
-                        SendTo(clientLeave, manualPeer);
+                    NotifyManualPeerOfLeave(BuildPacket(MsgLeaveSession, 0, Vector3.zero));
                     LogBoth("Pause-menu save-and-exit: MsgLeaveSession to host x"
                         + NativeLeaveSendCount + " (client leave path).");
                 }
-                bool clearRunMidGameSave = sessionStarted || settlementPending || settlementFinalized
-                    || myFloor > 0 || hostFloorCounter > 0;
+                bool clearRunMidGameSave = ShouldClearRunMidGameSave();
                 bool useSteamFlushDelay = SteamHasLobby
                     || activeTransportKind == TransportKind.Steam
                     || activeTransportKind == TransportKind.Hybrid;
@@ -459,25 +447,7 @@ namespace EtgMultiplayer
 
         private void FinishLeaveMultiplayerTeardown(bool clearRunMidGameSave)
         {
-            ReleaseRecoveryProtection();
-            // R13（计划 16.3）：退出联机时把 Steam lobby 与 P2P 一起放掉（幂等），
-            // 但**不**碰游戏自己的 Steam runtime。
-            ResetSequentialPastQueue();
-            ResetLocalSessionState();
-            if (clearRunMidGameSave)
-            {
-                try
-                {
-                    SaveManager.DeleteCurrentSlotMidGameSave();
-                    LogBoth("Deleted multiplayer mid-game save on session exit.");
-                }
-                catch (Exception saveError)
-                {
-                    LogBoth("Failed to delete multiplayer mid-game save: " + saveError.Message);
-                }
-            }
-            SteamSessionTeardown("leave-multiplayer");
-            linkError = "";
+            RetireSessionForMainMenu(clearRunMidGameSave, hostInitiated: false);
             if (GameManager.HasInstance)
             {
                 GameManager gm = GameManager.Instance;
@@ -1249,6 +1219,13 @@ namespace EtgMultiplayer
             }
         }
 
+        // Fresh entry and pre-run retry have no old room to retire.
+        private void ClearPeersAndEnemiesForEntry()
+        {
+            ClearPeerState();
+            ClearEnemies();
+        }
+
         private bool BeginClientConnection(string address)
         {
             if (listenFailed)
@@ -1277,14 +1254,13 @@ namespace EtgMultiplayer
                 linkError = MenuText("UDP port unavailable.", "UDP \u7aef\u53e3\u4e0d\u53ef\u7528\u3002");
                 return false;
             }
+            // Validate first. A reconnect keeps the run; only replacement leaves the
+            // old binding, and it must finish before preparing the new recovery.
             if (ReconnectCurrentClient(handle)) return true;
             if (hosting || (HasManualPeer && !manualPeer.Equals(handle)))
                 LeaveNetworkSession("replace-session", true);
             else
-            {
-                ClearPeerState();
-                ClearEnemies();
-            }
+                ClearPeersAndEnemiesForEntry();
             PrepareClientRecovery(handle);
             hosting = false;
             sessionStarted = false;
@@ -1395,8 +1371,7 @@ namespace EtgMultiplayer
                 networkMenuStatus.Text = linkError;
                 return;
             }
-            ClearPeerState();
-            ClearEnemies();
+            ClearPeersAndEnemiesForEntry();
             ClearManualPeer();
             sessionStarted = false;
             hosting = true;
@@ -1424,6 +1399,19 @@ namespace EtgMultiplayer
             AccessTools.Method(typeof(MainMenuFoyerController), "NewGameInternal").Invoke(menu, null);
         }
 
+        // Cancelling a pending join releases only a pending/entered Steam lobby.
+        // It must not clear room notices or load another scene.
+        private void CancelPendingMenuJoin()
+        {
+            if (HasManualPeer)
+                NotifyManualPeerOfLeave(BuildPacket(MsgLeaveSession, 0, Vector3.zero));
+            ResetLocalSessionState();
+            linkError = "";
+            if (steamJoining || (steamLobby != null && steamLobby.CurrentLobbyId.Length > 0))
+                LeaveSteamLobby("menu-cancel");
+            ClearPendingSteamJoin();
+        }
+
         private void BackFromNetworkMenu()
         {
             if (networkMenuView == NetworkMenuView.Closed || networkMenuBackFrame == Time.frameCount) return;
@@ -1435,18 +1423,7 @@ namespace EtgMultiplayer
             }
             if (networkMenuView == NetworkMenuView.Connecting)
             {
-                if (HasManualPeer)
-                {
-                    byte[] leave = BuildPacket(MsgLeaveSession, 0, Vector3.zero);
-                    for (int attempt = 0; attempt < NativeLeaveSendCount; attempt++) SendTo(leave, manualPeer);
-                }
-                ResetLocalSessionState();
-                linkError = "";
-                // 取消一次 Steam 加入要把 lobby 一起退掉（幂等：没进过也安全）。
-                if (steamJoining || (steamLobby != null && steamLobby.CurrentLobbyId.Length > 0))
-                    LeaveSteamLobby("menu-cancel");
-                steamJoining = false;
-                steamJoinLobbyTarget = "";
+                CancelPendingMenuJoin();
                 SetNetworkMenuView(connectionFromBrowser ? NetworkMenuView.SteamBrowser : NetworkMenuView.Join);
                 connectionFromBrowser = false;
             }
