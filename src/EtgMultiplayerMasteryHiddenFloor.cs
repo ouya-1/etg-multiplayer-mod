@@ -420,9 +420,7 @@ namespace EtgMultiplayer
         private bool remoteMimicToothHeldOnFloor;
         private int clientMimicChestBrokenFloor = int.MinValue;
         private readonly HashSet<int> clientMimicChestBrokenIds = new HashSet<int>();
-        private readonly uint[] clientHitCallbackAckRing = new uint[64];
-        private int clientHitCallbackAckCursor;
-        private uint clientHitCallbackAckEpoch = 0;
+        private readonly ClientHitCallbackAckHistory clientHitCallbackAckHistory = new ClientHitCallbackAckHistory();
         private readonly Dictionary<int, float> localMagazineRackIds = new Dictionary<int, float>();
         private int replayedMagazineRackFloor = int.MinValue;
         private readonly HashSet<int> replayedMagazineRackIds = new HashSet<int>();
@@ -5569,24 +5567,6 @@ namespace EtgMultiplayer
             }
         }
 
-        private bool ClientHitCallbackAckSeen(uint sequence)
-        {
-            // A nested batch can deliver ACK 1 while another sequence is still pending.
-            if (clientHitCallbackAckEpoch != sessionEpoch)
-            {
-                Array.Clear(clientHitCallbackAckRing, 0, clientHitCallbackAckRing.Length);
-                clientHitCallbackAckCursor = 0;
-                clientHitCallbackAckEpoch = sessionEpoch;
-            }
-            for (int i = 0; i < clientHitCallbackAckRing.Length; i++)
-            {
-                if (clientHitCallbackAckRing[i] == sequence) return true;
-            }
-            clientHitCallbackAckRing[clientHitCallbackAckCursor] = sequence;
-            clientHitCallbackAckCursor = (clientHitCallbackAckCursor + 1) % clientHitCallbackAckRing.Length;
-            return false;
-        }
-
         private static void ClientConfirmedHitCallbacksPrefix(EtgMultiplayerPlugin __instance, byte[] data)
         {
             if (__instance == null || !__instance.IsClient || !__instance.sessionStarted || data == null || data.Length < 22)
@@ -5601,7 +5581,7 @@ namespace EtgMultiplayer
             if (!MasteryHiddenFloorRules.ShouldDispatchClientConfirmedHitCallbacks(
                 __instance.IsClient, __instance.sessionStarted, hasPending,
                 applied, IsFinite(applied), IsFinite(remaining),
-                hasPending && applied > 0f && __instance.ClientHitCallbackAckSeen(sequence)))
+                hasPending && applied > 0f && __instance.clientHitCallbackAckHistory.SeenOrRecord(__instance.sessionEpoch, sequence)))
             {
                 return;
             }

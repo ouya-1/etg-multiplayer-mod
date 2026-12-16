@@ -50,6 +50,7 @@ $t=Src HealthEffects $oldHost
 $a=Src ActiveEffects $oldClient
 $punch=Src PunchoutStars
 $m=Src MasteryHiddenFloor
+$callbackHistory=Src ClientHitCallbackAckHistory
 $rules=Src MasteryHiddenFloorRules
 $world=Src World
 $wire=Src Protocol
@@ -69,6 +70,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using System.Text;
+using EtgMultiplayer;
 #if OLDHOST
 using HealthState = System.Nullable<System.Int32>;
 using FreezeState = System.Object;
@@ -117,8 +119,7 @@ public sealed class EtgMultiplayerPlugin {
     foreach ($name in 'LifeOrbHitAckPrefix','ObserveLifeOrbAck','ConfirmLifeOrbHit','LifeOrbAckSeen','LifeOrbDealtHandler') {Member $a $name}
     Part $punch 'private const int PunchoutGunId' 'private void InstallPunchoutStarHooks('
     foreach ($name in 'PunchoutHitAckPrefix','ObservePunchoutAck','BindPunchoutHandler','ConfirmPunchoutHit','PunchoutAckSeen','PunchoutLog') {Member $punch $name}
-    foreach ($name in 'clientHitCallbackAckRing','clientHitCallbackAckCursor','clientHitCallbackAckEpoch') {Field $m $name}
-    Member $m ClientHitCallbackAckSeen
+    Field $m clientHitCallbackAckHistory
     Member $m ClientConfirmedHitCallbacksPrefix
     'static class MasteryHiddenFloorRules {'
     foreach ($name in 'ShouldDispatchClientConfirmedHitCallbacks','ShouldInvokeClientDealtDamageContextCallback',
@@ -690,6 +691,7 @@ public sealed class EtgMultiplayerPlugin {
     }
 }
 '@
+    $callbackHistory
 )
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $tmp=Join-Path $root ('.r36a-'+[guid]::NewGuid().ToString('N'))

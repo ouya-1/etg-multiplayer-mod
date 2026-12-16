@@ -5,6 +5,7 @@ $src = Join-Path $PSScriptRoot '../src'
 $combat = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerCombat.cs')
 $effects = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerActiveEffects.cs')
 $mastery = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerMasteryHiddenFloor.cs')
+$callbackHistory = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerClientHitCallbackAckHistory.cs')
 $rules = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerMasteryHiddenFloorRules.cs')
 $session = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerSession.cs')
 $mod = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerMod.cs')
@@ -31,20 +32,25 @@ $members = @(
                       'hitAckScratchDepth','hitAckOwners','currentHitAckBatch','hitSourceBySlot') {
         Extract $combat $name -field
     }
-    $a = $combat.IndexOf('        private const int HitCapacity =')
+    # Host-native Shark collision binding is outside this client ACK fixture.
+    foreach ($name in 'HitCapacity','MaxHitAckRecords','MaxHitAckDepth') { Extract $combat $name -field }
+    $a = $combat.IndexOf('        private sealed class PendingEnemyHit')
+    if ($a -lt 0) { throw 'Missing pending hit implementation' }
     $b = $combat.IndexOf('        [System.Runtime.InteropServices.StructLayout', $a)
-    if ($a -lt 0 -or $b -le $a) { throw 'Missing hit ownership implementation' }
+    if ($b -le $a) { throw 'Missing hit ownership implementation' }
     $combat.Substring($a, $b - $a)
     foreach ($name in 'nestedHitReceive','hitReceiveDepth','envelopeBorrowBuffers') { Extract $world $name -field }
     foreach ($name in 'DispatchClientWorldPacket','BorrowEnvelopeInnerBuffer','IsWorldSessionEnvelopeReady') { Extract $world $name }
     Extract $burst EnemyHitNativePlayerLifeOrbBurst -field
     Extract $session sessionEpoch -field
-    foreach ($name in 'lifeOrbAckRing','lifeOrbAckCursor','lifeOrbAckEpoch') {
+    foreach ($name in 'lifeOrbAckRing','lifeOrbAckCursor','lifeOrbAckEpoch',
+                      'lifeOrbDealtHandler','lifeOrbDealtHandlerResolved','deliverOrbHit') {
         Extract $effects $name -field
     }
-    foreach ($name in 'clientHitCallbackAckRing','clientHitCallbackAckCursor','clientHitCallbackAckEpoch') {
-        Extract $mastery $name -field
-    }
+    $orbDelegate = [regex]::Matches($effects, '(?m)^        private delegate void DeliverOrbHit\([^;{}]+\);')
+    if ($orbDelegate.Count -ne 1) { throw 'Expected one production DeliverOrbHit delegate' }
+    $orbDelegate[0].Value
+    Extract $mastery clientHitCallbackAckHistory -field
     foreach ($name in 'PunchoutGunId','PunchoutAckRingSize','punchoutHooked','punchoutAckDelivered',
              'punchoutAckMissed','punchoutAckDedup','punchoutAckNotFatal','punchoutAckUnavailable','punchoutAckErrors',
              'punchoutAckRingSeq','punchoutAckRingEpoch','punchoutAckRingCursor','punchoutHandleEnemyHit',
@@ -53,7 +59,6 @@ $members = @(
     }
     foreach ($name in 'PunchoutHitAckPrefix','ObservePunchoutAck','BindPunchoutHandler','ConfirmPunchoutHit',
              'PunchoutAckSeen','PunchoutLog') { Extract $punch $name }
-    Extract $mastery ClientHitCallbackAckSeen
     Extract $mastery ClientConfirmedHitCallbacksPrefix
     foreach ($name in 'ValidHitHeader','ValidateEnemyHitBatchAckPacket','WriteCombatUInt32',
                       'ValidateEnemyHitBatchAckRange','ReadHitAckRecord','HandleEnemyHitBatchAck','RemoteHitSource') {
@@ -61,7 +66,7 @@ $members = @(
     }
     # Wrap the real removal body so a simulated Harmony prefix runs before it.
     (Extract $combat HandleEnemyHitAck).Replace('void HandleEnemyHitAck(', 'void HandleEnemyHitAckBody(')
-    foreach ($name in 'LifeOrbHitAckPrefix','ObserveLifeOrbAck','ConfirmLifeOrbHit','LifeOrbAckSeen') {
+    foreach ($name in 'LifeOrbHitAckPrefix','ObserveLifeOrbAck','ConfirmLifeOrbHit','LifeOrbAckSeen','LifeOrbDealtHandler') {
         Extract $effects $name
     }
 ) -join [Environment]::NewLine
@@ -83,6 +88,7 @@ $code = @"
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using EtgMultiplayer;
 
 namespace Test_$([Guid]::NewGuid().ToString('N')) {
 public sealed class EtgMultiplayerPlugin
@@ -157,9 +163,10 @@ $callbackRules
     int lifeOrbConfirmDedup, lifeOrbConfirmDelivered, lifeOrbConfirmMissed;
     int lifeOrbHookLogs, lifeOrbA2aUnavailable;
     void LogBoth(string text) { }
-    static MethodInfo LifeOrbDealtHandler() {
-        return typeof(LifeOrbGunModifier).GetMethod("HandlePlayerDealtDamage",
-            BindingFlags.NonPublic | BindingFlags.Instance);
+    static class AccessTools {
+        public static MethodInfo Method(Type type, string name, Type[] args) {
+            return type.GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance, null, args, null);
+        }
     }
     struct Delivery { public float damage; public bool fatal; public HealthHaver target; }
     List<Delivery> deliveries = new List<Delivery>();
@@ -448,10 +455,10 @@ $members
         onGeneralDamage = delegate(float damage) {
             if (damage != 2 || nested) return;
             nested = true;
-            bool inBoth = Array.IndexOf(lifeOrbAckRing, 2u) >= 0 && Array.IndexOf(clientHitCallbackAckRing, 2u) >= 0;
+            bool inBoth = Array.IndexOf(lifeOrbAckRing, 2u) >= 0 && clientHitCallbackAckHistory.Contains(2u);
             Dispatch(true, fill);
             evicted = inBoth && hitAckScratchDepth == 1 && pendingEnemyHits.ContainsKey(2)
-                && Array.IndexOf(lifeOrbAckRing, 2u) < 0 && Array.IndexOf(clientHitCallbackAckRing, 2u) < 0;
+                && Array.IndexOf(lifeOrbAckRing, 2u) < 0 && !clientHitCallbackAckHistory.Contains(2u);
             Dispatch(true, Ack(1, 1, 4), Ack(2, 2, 4));
         };
         Dispatch(true, Ack(2, 2, 4), Ack(3, 3, 4));
@@ -538,7 +545,7 @@ $members
         Dispatch(batched, Ack(1, 11, 4), Ack(2, 12, 4));
         Check(deliveries.Count == 4 && deliveries[2].damage == 11 && deliveries[3].damage == 12
             && generalHits.Count == 4 && generalHits[2] == 11 && generalHits[3] == 12
-            && lifeOrbAckCursor == 2 && clientHitCallbackAckCursor == 2 && pendingEnemyHits.Count == 0,
+            && lifeOrbAckCursor == 2 && clientHitCallbackAckHistory.Cursor == 2 && pendingEnemyHits.Count == 0,
             "new session did not reset both ACK rings");
     }
     void HitKinds(bool batched) {
@@ -659,6 +666,7 @@ $members
     }
 }
 }
+$callbackHistory
 "@
 $type = Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+' -PassThru |
     Where-Object Name -eq 'EtgMultiplayerPlugin'
