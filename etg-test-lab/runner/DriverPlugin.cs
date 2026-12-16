@@ -1310,13 +1310,13 @@ public sealed class EtgLabDriver : BaseUnityPlugin
     // Alternatively use <shared>\checkpoint.json and preserve it before cleanup.
 
     int[] sweepIds;
-    int sweepIndex, sweepPhase;
-    double sweepStarted, sweepDue, sweepDeadline, sweepWarmupUntil;
-    string sweepCheckpoint, sweepFields, sweepError, sweepNote;
+    int sweepIndex;
+    double sweepDeadline;
+    string sweepCheckpoint, sweepNote;
     GunInventory sweepInventory;
     Gun[] sweepOriginal;
     Gun sweepGun;
-    bool sweepAttacked, sweepFired, sweepCleaned;
+    bool sweepFired;
     int sweepEffective;
     static readonly MethodInfo EffectiveMethod =
         typeof(EtgMultiplayerPlugin).GetMethod("EffectiveGunPickupId",
@@ -1413,6 +1413,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             && (File.GetAttributes(sweepCheckpoint) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidOperationException("Redirected checkpoint file.");
         Put(sweepCheckpoint, "{\"currentIndex\":" + sweepIndex.ToString(Invariant)
+            + ",\"directions\":" + Quote(sweepDirections) + ",\"leg\":" + Quote(sweepLeg)
             + ",\"currentId\":" + sweepIds[sweepIndex].ToString(Invariant)
             + ",\"completedIds\":[" + completed + "]"
             + ",\"lastStage\":" + Quote(stage)
@@ -1435,6 +1436,8 @@ public sealed class EtgLabDriver : BaseUnityPlugin
     {
         // Actual native projectile callback, not AttackResult.Success alone.
         if (projectile == null || sweepGun == null) return;
+        localBirths++;
+        PickupProbe("GunGateBirth", projectile);
         sweepFired = true;
         if (sweepEffective == -2) return;
         try
@@ -1486,259 +1489,321 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         return matches == 1;
     }
 
-    void SweepFailure(Exception error)
-    {
-        string message = error.GetBaseException().Message;
-        sweepError = String.IsNullOrEmpty(sweepError)
-            ? message : sweepError + "; " + message;
-    }
+    IEnumerator gunRun;
+    string sweepLeg, sweepDirections;
+    bool gateStop;
+    int clientLabSlot, localBirths;
 
-    void EmitSweepEnd(bool client)
+    IEnumerable ReadClientSlot(EtgMultiplayerPlugin mod)
     {
-        long elapsed = (long)((watch.Elapsed.TotalSeconds - sweepStarted) * 1000.0);
-        string detail = client ? "Protocol acknowledgement only; no client gun created."
-            : String.IsNullOrEmpty(sweepError) ? sweepNote : sweepError + "; " + sweepNote;
-        EmitEvent("case_end", "{" + sweepFields
-            + ",\"status\":" + Quote(client || String.IsNullOrEmpty(sweepError) ? "ok" : "error")
-            + ",\"fired\":" + (!client && sweepFired ? "true" : "false")
-            + ",\"cleaned\":" + (client || sweepCleaned ? "true" : "false")
-            + (client || sweepEffective == -1 ? "" : ",\"effectivePickupObjectId\":"
-                + (sweepEffective < 0 ? "null" : sweepEffective.ToString(Invariant)))
-            + ",\"elapsedMs\":" + elapsed.ToString(Invariant)
-            + ",\"detail\":" + Quote(detail) + "}");
-    }
-
-    void NextSweepCase()
-    {
-        sweepIndex++;
-        sweepPhase = 0;
-        sweepGun = null;
-        sweepOriginal = null;
-        sweepInventory = null;
-        sweepDeadline = watch.Elapsed.TotalSeconds + 8.0;
-        if (sweepIndex == sweepIds.Length) Done();
+        sweepDeadline = SynNow + 10;
+        if (role == "client") OwnFile("gate-slot", Member(mod, "mySlot").ToString());
+        string assigned;
+        while ((assigned = PickupRead("gate-slot")) == null) yield return null;
+        clientLabSlot = Int32.Parse(assigned, Invariant);
+        CheckSyn(clientLabSlot > 0 && clientLabSlot < 255, "No assigned client slot");
     }
 
     void GunSweep(EtgMultiplayerPlugin mod, PlayerController player)
     {
-        if (sweepIds == null) InitGunSweep();
-        if (sweepIndex >= sweepIds.Length) return;
-
-        bool client = role == "client";
-        if (player == null || player.inventory == null || player.CurrentRoom == null
-            || Floor() != 1 || !(bool)Member(mod, "sessionStarted")
-            || (bool)Member(mod, "IsClient") != client)
-            throw new InvalidOperationException("Sweep lost its live Floor 1 session.");
-
-        double now = watch.Elapsed.TotalSeconds;
-        int id = sweepIds[sweepIndex];
-        string textId = id.ToString(Invariant);
-        string suffix = sweepIndex.ToString(Invariant) + ".txt";
-        string begin = "sweep-begin-" + suffix;
-        string end = "sweep-end-" + suffix;
-        string ack = "client-end-" + suffix;
-
-        if (sweepPhase == 0)
+        if (gunRun == null)
         {
-            if (!client && sweepIndex == 0)
+            InitGunSweep();
+            gunRun = GunRounds(mod, player, false).GetEnumerator();
+        }
+        CheckSyn(player != null && player.inventory != null && player.CurrentRoom != null
+            && Floor() == 1 && (bool)Member(mod, "sessionStarted")
+            && (bool)Member(mod, "IsClient") == (role == "client"), "Lost live gun session");
+        if (!gunRun.MoveNext()) Done();
+    }
+
+    IEnumerable GunRounds(EtgMultiplayerPlugin mod, PlayerController p, bool regression)
+    {
+        sweepDirections = regression ? "both" : (Env("SWEEP_DIRECTIONS") ?? "host").ToLowerInvariant();
+        CheckSyn(sweepDirections == "host" || sweepDirections == "client" || sweepDirections == "both", "Bad sweep directions");
+        if (regression) sweepIds = new[] { 177, 345, 21 };
+        else { double warm = SynNow + 3; while (SynNow < warm) yield return null; }
+        if (!regression) foreach (object t in ReadClientSlot(mod)) yield return null;
+        InstallSweepGuard();
+        for (sweepIndex = 0; sweepIndex < sweepIds.Length; sweepIndex++)
+        {
+            foreach (string actor in new[] { "host", "client" })
             {
-                if (sweepWarmupUntil <= 0.0) sweepWarmupUntil = now + 3.0;
-                if (now < sweepWarmupUntil) return;
+                if (sweepDirections != "both" && sweepDirections != actor) continue;
+                sweepLeg = actor;
+                if (!regression && role == "host") WriteSweepCheckpoint(false);
+                foreach (object t in GunLeg(p, actor, regression)) yield return null;
+                if (gateStop) yield break;
             }
-            if (client && !SweepSignal(begin, textId)) return;
-            sweepStarted = now;
-            sweepError = null;
-            sweepNote = "";
-            sweepFired = sweepAttacked = sweepCleaned = false;
-            sweepEffective = -1;
-            if (!client) WriteSweepCheckpoint(false);
+            // A completed ID is atomic across its requested directions.
+            if (!regression && role == "host") WriteSweepCheckpoint(true);
+        }
+    }
 
-            Gun prefab = null;
-            try { prefab = PickupObjectDatabase.GetById(id) as Gun; }
-            catch (Exception e) { SweepFailure(e); }
+    int[] Census(string phase, int epoch, bool publish)
+    {
+        return (int[])PickupProbe("GunGateCensus", phase, epoch, publish);
+    }
 
-            sweepFields = "\"caseId\":" + Quote("gun_" + textId)
-                + ",\"category\":\"guns\",\"id\":" + textId + ",\"pickupObjectId\":" + textId
-                + ",\"name\":" + Quote(prefab == null ? null : prefab.name)
-                + ",\"index\":" + sweepIndex.ToString(Invariant)
-                + ",\"total\":" + sweepIds.Length.ToString(Invariant);
-            EmitEvent("case_begin", "{" + sweepFields + "}");
-
-            if (client)
-            {
-                sweepPhase = 1;
-                sweepDeadline = now + 8.0;
-                return;
-            }
-
-            OwnFile(begin, textId);
-            sweepInventory = player.inventory;
+    IEnumerable GunLeg(PlayerController p, string actor, bool regression)
+    {
+        bool local = role == actor;
+        int id = sweepIds[sweepIndex], slot = actor == "host" ? 0 : clientLabSlot;
+        bool needMuzzle = id == 177 || id == 345;
+        bool bsg = id == 21;
+        double start = SynNow;
+        // Both roles budget for charge and two possible quiet epochs, not a longer peer tail.
+        sweepDeadline = start + (bsg ? 48 : 36);
+        string tag = "gun_" + id + "_" + actor;
+        string fields = "{\"caseId\":" + Quote(tag) + ",\"pickupObjectId\":" + id
+            + ",\"actor\":" + Quote(actor) + ",\"actorSlot\":" + slot + ",\"clientSlot\":" + clientLabSlot
+            + ",\"index\":" + sweepIndex + ",\"total\":" + sweepIds.Length
+            + ",\"roomKey\":" + Quote(SSRoomKey(p.CurrentRoom)) + ",\"run\":" + Quote(Env("RUN_ID"));
+        EmitEvent(regression ? "gun_begin" : "case_begin", fields + "}");
+        sweepGun = null;
+        sweepNote = "";
+        sweepFired = false;
+        sweepEffective = -1;
+        localBirths = 0;
+        if (local)
+        {
+            Gun prefab = PickupObjectDatabase.GetById(id) as Gun;
+            sweepInventory = p.inventory;
             sweepOriginal = sweepInventory.AllGuns.ToArray();
-            try
-            {
-                if (prefab == null || prefab.PickupObjectId != id)
-                    throw new InvalidOperationException("ID does not resolve to the requested Gun.");
-                if (sweepInventory.ContainsGun(id))
-                    throw new InvalidOperationException("Already owned; refusing to modify starter or existing gun.");
-                if (sweepInventory.maxGuns > 0
-                    && sweepInventory.GunCountModified >= sweepInventory.maxGuns)
-                    throw new InvalidOperationException("Inventory full; refusing to drop an existing gun.");
-
-                Gun added = sweepInventory.AddGunToInventory(prefab, true);
-                if (added == null || ReferenceEquals(added, prefab)
-                    || Array.IndexOf(sweepOriginal, added) >= 0)
-                    throw new InvalidOperationException("No new owned clone returned.");
-                sweepGun = added;
-                if (!OwnsSweepGun(player) || !ReferenceEquals(player.CurrentGun, sweepGun))
-                    throw new InvalidOperationException("Clone ownership or equip check failed.");
-                sweepGun.PostProcessProjectile += SweepProjectile;
-                sweepPhase = 1;
-            }
-            catch (Exception e)
-            {
-                SweepFailure(e);
-                sweepPhase = 3;
-                sweepDue = now;
-            }
-            return;
+            CheckSyn(prefab != null && prefab.PickupObjectId == id && !sweepInventory.ContainsGun(id)
+                && (sweepInventory.maxGuns <= 0 || sweepInventory.GunCountModified < sweepInventory.maxGuns),
+                "Need a free clone slot and unowned gun " + tag);
+            sweepGun = sweepInventory.AddGunToInventory(prefab, true);
+            CheckSyn(sweepGun != null && sweepGun != prefab && OwnsSweepGun(p) && p.CurrentGun == sweepGun,
+                "Unverified equipped clone " + tag);
+            sweepGun.PostProcessProjectile += SweepProjectile;
         }
-
-        if (client)
+        PickupProbe("BeginGunGate", tag, id, slot, local, sweepGun);
+        bool baseline = true, valid = true;
+        int epoch = 0;
+        try
         {
-            if (sweepPhase == 1)
+            foreach (object tick in RegressionBarrier(tag + ".equipped")) yield return null;
+            // A continuous root is captured on the first real fire edge. Let the
+            // receiving primary hand bind before releasing the existing armed barrier.
+            double baselineEnd = SynNow + .30, due = SynNow + 3, sample = 0;
+            int boundSamples = 0;
+            do
             {
-                if (!SweepSignal(end, textId)) return;
-                sweepDue = now + .15;
-                sweepPhase = 2;
-                return;
-            }
-            if (now < sweepDue) return;
-            EmitSweepEnd(true);
-            OwnFile(ack, textId);
-            NextSweepCase();
-            return;
-        }
-
-        if (sweepPhase == 1 || sweepPhase == 2)
-        {
-            try
+                bool log = SynNow >= sample;
+                var b = Census("base", 0, log);
+                if (log) sample = SynNow + .1;
+                baseline &= b[0] == 0 && b[1] == 0 && b[4] == 0;
+                valid &= b[3] == 1;
+                if (!local && needMuzzle && b[7] == 0) boundSamples = 0;
+                else if (log) boundSamples++;
+                yield return null;
+            } while ((SynNow < baselineEnd || boundSamples < 3) && SynNow < due && valid);
+            if (boundSamples < 3 || !valid) throw new TimeoutException("Unbound gun census: " + tag);
+            EmitEvent("gun_armed", fields + ",\"baseline\":" + SynBool(baseline) + "}");
+            PickupProbe("GunGateFire");
+            foreach (object tick in RegressionBarrier(tag + ".armed")) yield return null;
+            bool autoReload = false;
+            if (local)
             {
-                if (!OwnsSweepGun(player) || !ReferenceEquals(player.CurrentGun, sweepGun))
-                    throw new InvalidOperationException("Owned clone changed during attack.");
-                if (sweepPhase == 1)
+                double hold = needMuzzle ? 1.15 : .45;
+                var module = sweepGun.DefaultModule;
+                bool charged = module != null && module.shootStyle == ProjectileModule.ShootStyle.Charged;
+                // BSG charges on BraveTime, not the driver's wall clock. The cap is a
+                // watchdog; only a native ready tier can authorize the release.
+                if (bsg) hold = 8;
+                else if (charged)
                 {
-                    if (!sweepAttacked)
+                    hold = 1.4;
+                    if (module.chargeProjectiles != null)
                     {
-                        sweepAttacked = true;
-                        InstallSweepGuard();
-                        sweepHoldGun = sweepGun;
-                        Gun.AttackResult result = sweepGun.Attack();
-                        sweepNote = "Attack=" + result;
-                        double holdSec = .45;
-                        if (sweepGun.DefaultModule != null && sweepGun.DefaultModule.shootStyle == ProjectileModule.ShootStyle.Charged)
-                        {
-                            double need = 1.4;
-                            if (sweepGun.DefaultModule.chargeProjectiles != null)
-                            {
-                                float minCharge = float.MaxValue;
-                                for (int ci = 0; ci < sweepGun.DefaultModule.chargeProjectiles.Count; ci++)
-                                {
-                                    ProjectileModule.ChargeProjectile cp = sweepGun.DefaultModule.chargeProjectiles[ci];
-                                    if (cp != null && cp.Projectile != null && cp.ChargeTime < minCharge)
-                                        minCharge = cp.ChargeTime;
-                                }
-                                if (minCharge < float.MaxValue)
-                                    need = Math.Max(.6, Math.Min(4.5, minCharge + .35));
-                            }
-                            holdSec = need;
-                        }
-                        sweepDue = now + holdSec;
-                        return;
+                        float minimum = module.chargeProjectiles.Where(x => x != null && x.Projectile != null)
+                            .Select(x => x.ChargeTime).DefaultIfEmpty(1f).Min();
+                        hold = Math.Max(.6, Math.Min(4.5, minimum + .35));
                     }
-                    if (now < sweepDue)
+                }
+                sweepHoldGun = sweepGun;
+                double pressed = SynNow;
+                sweepNote = "Attack=" + sweepGun.Attack();
+                due = pressed + hold;
+                while (SynNow < due && (!bsg || !sweepGun.HasChargedProjectileReady))
+                {
+                    sweepGun.ContinueAttack();
+                    bool log = SynNow >= sample;
+                    var b = Census("fire", 0, log);
+                    if (log) sample = SynNow + .1;
+                    valid &= b[3] == 1;
+                    if (module != null && module.shootStyle == ProjectileModule.ShootStyle.Beam
+                        && sweepGun.ActiveBeams != null && sweepGun.ActiveBeams.Count > 0 && b[0] > 0) sweepFired = true;
+                    yield return null;
+                }
+                // Keep idle input suppressed. Do not force a reload, switch or clear effects.
+                bool ready = !bsg || (charged && sweepGun.HasChargedProjectileReady);
+                int beforeRelease = localBirths;
+                bool released = sweepGun.CeaseAttack(ready);
+                string release = "";
+                if (bsg)
+                {
+                    valid &= ready && released && beforeRelease == 0 && localBirths > 0;
+                    autoReload = sweepGun.ClipCapacity == 1;
+                    release = ",\"chargeReady\":" + SynBool(ready) + ",\"released\":" + SynBool(released)
+                        + ",\"heldMs\":" + (int)((SynNow - pressed) * 1000) + ",\"clipCapacity\":" + sweepGun.ClipCapacity
+                        + ",\"beforeRelease\":" + beforeRelease;
+                }
+                EmitEvent("gun_stop", fields + ",\"fired\":" + SynBool(sweepFired) + ",\"births\":" + localBirths + release + "}");
+                OwnFile(tag + ".stop", tag);
+            }
+            else while (!SweepSignal(tag + ".stop", tag))
+            {
+                bool log = SynNow >= sample;
+                valid &= Census("fire", 0, log)[3] == 1;
+                if (log) sample = SynNow + .1;
+                yield return null;
+            }
+
+            // Clock domains are independent. Only a matching epoch barrier starts the peer's timer.
+            // If a late local birth invalidates quiet, the fixed peer deadline does NOT move.
+            bool bsgDrawn = false;
+            while (++epoch <= 2)
+            {
+                string key = tag + "." + epoch;
+                string result;
+                if (local)
+                {
+                    int zeros = 0, births = localBirths;
+                    bool reloadSeen = false;
+                    due = SynNow + (bsg ? 12 : 8);
+                    sample = SynNow + .1;
+                    while (zeros < 3 && SynNow < due)
                     {
-                        sweepGun.ContinueAttack();
-                        if (!sweepFired && sweepGun.DefaultModule != null
-                            && sweepGun.DefaultModule.shootStyle == ProjectileModule.ShootStyle.Beam
-                            && UnityEngine.Object.FindObjectOfType<BeamController>() != null)
-                        {
-                            sweepFired = true;
-                        }
-                        return;
+                        CheckSyn(OwnsSweepGun(p) && p.CurrentGun == sweepGun, "Owner switched before quiet");
+                        bool log = SynNow >= sample;
+                        var c = Census("settle", epoch, log);
+                        // A one-shot BSG schedules its own reload on CeaseAttack.
+                        // It interrupts the quiet streak, not the integrity of the entire leg.
+                        bool reloading = sweepGun.IsReloading;
+                        reloadSeen |= reloading;
+                        valid &= c[3] == 1 && (!reloading || autoReload);
+                        if (reloading || c[0] != 0 || births != localBirths) zeros = 0;
+                        else if (log) zeros++;
+                        births = localBirths;
+                        if (log) sample = SynNow + .1;
+                        if (zeros < 3) yield return null;
                     }
-                    sweepPhase = 2;
+                    bool quiet = zeros == 3 && valid && baseline && sweepFired;
+                    EmitEvent(quiet ? "owner_quiet" : "owner_unproven", fields + ",\"epoch\":" + epoch
+                        + ",\"births\":" + births + ",\"zeros\":" + zeros + ",\"valid\":" + SynBool(valid)
+                        + ",\"reloadSeen\":" + SynBool(reloadSeen) + ",\"reloading\":" + SynBool(sweepGun.IsReloading) + "}");
+                    OwnFile(key + ".quiet", quiet ? "quiet" : "unproven");
+                    bool revoked = false;
+                    do
+                    {
+                        bool log = SynNow >= sample;
+                        var c = Census("owner_wait", epoch, log);
+                        if (log) sample = SynNow + .1;
+                        valid &= c[3] == 1;
+                        revoked |= c[0] != 0 || births != localBirths || sweepGun.IsReloading;
+                        CheckSyn(OwnsSweepGun(p) && p.CurrentGun == sweepGun, "Owner switched during tail");
+                        result = PickupRead(key + ".tail");
+                        if (result == null) yield return null;
+                    } while (result == null);
+                    if (quiet && revoked)
+                    {
+                        EmitEvent("quiet_revoked", fields + ",\"epoch\":" + epoch + "}");
+                        result = epoch == 1 ? "retry" : "unproven";
+                    }
+                    if (!valid || !quiet) result = "unproven";
+                    OwnFile(key + ".decision", result);
                 }
-                sweepHoldGun = null;
-                sweepGun.CeaseAttack();
-                bool reload = sweepGun.Reload();
-                sweepNote += "; Reload=" + reload;
-                sweepDue = now + .45;
-                sweepPhase = 3;
-            }
-            catch (Exception e)
-            {
-                sweepHoldGun = null;
-                SweepFailure(e);
-                sweepPhase = 3;
-                sweepDue = now;
-            }
-            return;
-        }
-
-        if (sweepPhase == 3)
-        {
-            if (now < sweepDue) return;
-            if (!ReferenceEquals(sweepGun, null))
-            {
-                try
+                else
                 {
-                    if (!OwnsSweepGun(player))
-                        throw new InvalidOperationException("Clone lost or ownership ambiguous.");
-                    sweepGun.CeaseAttack(false);
+                    string state;
+                    while ((state = PickupRead(key + ".quiet")) == null)
+                    {
+                        bool log = SynNow >= sample;
+                        var c = Census("drain", epoch, log);
+                        valid &= c[3] == 1;
+                        if (bsg && epoch == 1 && log && c[2] != 0 && c[8] > 0) bsgDrawn = true;
+                        if (log) sample = SynNow + .1;
+                        yield return null;
+                    }
+                    result = "unproven";
+                    if (state == "quiet")
+                    {
+                        // Do not accept a first presentation that only appeared in the tail.
+                        var witness = Census("drain", epoch, true);
+                        valid &= witness[3] == 1;
+                        if (bsg && epoch == 1 && witness[2] != 0 && witness[8] > 0) bsgDrawn = true;
+                        double at = SynNow;
+                        float sim = BraveTime.ScaledTimeSinceStartup;
+                        EmitEvent("tail_begin", fields + ",\"epoch\":" + epoch + "}");
+                        int zeros = 0;
+                        sample = 0;
+                        while (SynNow - at < 2.0 || (BraveTime.ScaledTimeSinceStartup - sim < .8f && SynNow - at < 4.0))
+                        {
+                            bool log = SynNow >= sample;
+                            var c = Census("tail", epoch, log);
+                            valid &= c[3] == 1;
+                            if (c[0] + c[1] + c[4] != 0) zeros = 0;
+                            else if (log) zeros++;
+                            if (log) sample = SynNow + .1;
+                            yield return null;
+                        }
+                        var last = Census("final", epoch, true);
+                        int ms = (int)((SynNow - at) * 1000), simMs = (int)((BraveTime.ScaledTimeSinceStartup - sim) * 1000);
+                        bool eligible = valid && last[3] == 1 && baseline && ms >= 2000 && simMs >= 800;
+                        // Invisible native shots can prove life, never presentation.
+                        // These two legs must also have a drawable, bound remote muzzle.
+                        bool presented = needMuzzle
+                            ? last[7] != 0 && witness[5] != 0 && (witness[2] != 0 || witness[6] != 0)
+                            : bsg ? bsgDrawn : last[2] != 0;
+                        if (eligible && (last[0] > 0 || last[1] > 0)) result = "residual";
+                        else if (eligible && presented && last[4] == 0 && zeros >= 3) result = "clear";
+                        EmitEvent("tail_end", fields + ",\"epoch\":" + epoch + ",\"alive\":" + last[0]
+                            + ",\"muzzle\":" + last[1] + ",\"zeros\":" + zeros + ",\"realMs\":" + ms
+                            + ",\"simMs\":" + simMs + ",\"valid\":" + SynBool(eligible)
+                            + ",\"presented\":" + SynBool(presented) + "}");
+                        // Freeze the deadline result first. A resurrection before cleanup
+                        // invalidates a clear sample; a late disappearance cannot undo RED.
+                        double guard = SynNow + .15;
+                        while (result == "clear" && SynNow < guard)
+                        {
+                            yield return null;
+                            var late = Census("late", epoch, true);
+                            if (late[0] > 0 || late[1] > 0) result = "residual";
+                            else if (late[3] == 0 || late[4] != 0 || (needMuzzle && late[7] == 0))
+                                result = "unproven";
+                        }
+                    }
+                    OwnFile(key + ".tail", result);
+                    while ((result = PickupRead(key + ".decision")) == null) yield return null;
                 }
-                catch (Exception e) { SweepFailure(e); }
-
-                try
-                {
-                    if (!OwnsSweepGun(player))
-                        throw new InvalidOperationException("Refusing to destroy an unverified gun.");
-                    sweepGun.PostProcessProjectile -= SweepProjectile;
-                    sweepInventory.DestroyGun(sweepGun);
-                }
-                catch (Exception e) { SweepFailure(e); }
+                if (result == "retry") continue;
+                gateStop = result != "clear";
+                EmitEvent("gun_decision", fields + ",\"epoch\":" + epoch + ",\"outcome\":" + Quote(result) + "}");
+                foreach (object tick in RegressionBarrier(tag + ".frozen")) yield return null;
+                break;
             }
-            sweepPhase = 4;
-            return; // Unity Destroy is deferred; verify on the next frame.
         }
-
-        if (sweepPhase == 4)
+        finally
         {
-            sweepCleaned = sweepGun == null
-                && ReferenceEquals(player.inventory, sweepInventory)
-                && sweepInventory.AllGuns.Count == sweepOriginal.Length;
-            for (int i = 0; sweepCleaned && i < sweepOriginal.Length; i++)
-                sweepCleaned = sweepOriginal[i] != null
-                    && ReferenceEquals(sweepInventory.AllGuns[i], sweepOriginal[i]);
-
-            if (!sweepCleaned) SweepFailure(new InvalidOperationException("Inventory cleanup unverified."));
-            if (!sweepFired && String.IsNullOrEmpty(sweepError))
-                SweepFailure(new InvalidOperationException("No native projectile observed."));
-            EmitSweepEnd(false);
-            OwnFile(end, textId);
-            sweepDeadline = watch.Elapsed.TotalSeconds + 8.0;
-            sweepPhase = 5;
-            return;
+            sweepHoldGun = null;
+            PickupProbe("EndGunGate");
+            if (local && sweepGun != null)
+            {
+                CheckSyn(OwnsSweepGun(p), "Refusing unverified cleanup");
+                sweepGun.PostProcessProjectile -= SweepProjectile;
+                sweepInventory.DestroyGun(sweepGun);
+            }
         }
-
-        if (sweepPhase == 5)
-        {
-            if (!SweepSignal(ack, textId)) return;
-            if (!sweepCleaned)
-                throw new InvalidOperationException("Unsafe inventory state; aborting shard.");
-            // Completed means both case_end records exist, not that the case passed.
-            WriteSweepCheckpoint(true);
-            NextSweepCase();
-        }
+        yield return null;
+        bool clean = !local || (sweepGun == null && p.inventory == sweepInventory && sweepInventory.AllGuns.SequenceEqual(sweepOriginal));
+        EmitEvent(regression ? "gun_end" : "case_end", fields + ",\"status\":" + Quote(clean ? "ok" : "error")
+            + ",\"fired\":" + SynBool(local && sweepFired) + ",\"cleaned\":" + SynBool(clean)
+            + ",\"effectivePickupObjectId\":" + (sweepEffective == -1 ? id : sweepEffective)
+            + ",\"elapsedMs\":" + (long)((SynNow - start) * 1000) + ",\"detail\":" + Quote(sweepNote) + "}");
+        CheckSyn(clean, "Contaminated gun inventory");
+        foreach (object tick in RegressionBarrier(tag + ".end")) yield return null;
     }
 
     IEnumerator synRun;
@@ -5448,6 +5513,26 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         while (SynNow < warm) yield return null;
         if (!(bool)PickupProbe("PickupReady")) throw new TimeoutException("Pickup probe hooks are unavailable");
         RoomHandler room = player.CurrentRoom;
+        bool five = Env("REGRESSION_5BUGS") == "1";
+        bool regression = five || Env("REGRESSION_4BUGS") == "1";
+        if (regression)
+        {
+            CheckSyn(ids.SequenceEqual(five ? new[] { 67, 147, 74 } : new[] { 67, 147 }), "Incorrect regression roster");
+            if (five) foreach (object tick in ReadClientSlot(mod)) yield return null;
+            EmitEvent(five ? "reg5_begin" : "reg4_begin", "{\"run\":" + Quote(Env("RUN_ID")) + ",\"seed\":" + seed
+                + ",\"roomKey\":" + Quote(SSRoomKey(room))
+                + (five ? ",\"clientSlot\":" + clientLabSlot : "") + "}");
+            if (five)
+            {
+                foreach (object tick in GunRounds(mod, player, true)) yield return null;
+                if (gateStop)
+                {
+                    EmitEvent("reg5_abort", "{\"after\":" + Quote("gun_" + sweepIds[sweepIndex] + "_" + sweepLeg)
+                        + ",\"clientSlot\":" + clientLabSlot + "}");
+                    yield break;
+                }
+            }
+        }
         for (int i = 0; i < ids.Length; i++)
         {
             string[] phases = ids[i] == 297 ? new[] { "host" } : ids[i] == 73 || ids[i] == 78 || ids[i] == 600
@@ -5462,6 +5547,8 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 finally { IDisposable disposable = item as IDisposable; if (disposable != null) disposable.Dispose(); }
             }
         }
+        if (regression)
+            foreach (object tick in Regression4(mod, player, room)) yield return null;
     }
 
     static string PickupNum(float value)
@@ -5566,7 +5653,7 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             ? "heart" : ammo != null && ammo.mode == AmmoPickup.AmmoPickupMode.FULL_AMMO ? "ammo" : null;
         if (kind == null) throw new TimeoutException("Unsupported native pickup in sweep: " + id);
         bool personal = kind != "key" && !coin;
-        bool keyWitness = (id == 147 && sharedKey) || kind == "rat_key";
+        bool keyWitness = ((id == 67 || id == 147) && sharedKey) || kind == "rat_key";
         float amount = sharedKey ? keyPickup.numberKeyBullets : kind == "rat_key" ? 1f : coin ? money.currencyValue
             : kind == "armor" ? health.armorAmount : kind == "heart" ? health.healAmount : 0f;
         fields += ",\"kind\":" + Quote(kind) + ",\"actor\":" + Quote(actorRole)
@@ -5703,6 +5790,11 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 + ",\"hostNetId\":" + hostId.ToString(Invariant) + ",\"clientNetId\":" + clientId.ToString(Invariant)
                 + ",\"netId\":" + localId.ToString(Invariant) + ",\"targetNetId\":" + target.ToString(Invariant)
                 + ",\"actorSlot\":" + actorSlot.ToString(Invariant) + ",\"objectId\":" + local.ObjectId.ToString(Invariant);
+            if (id == 67 || id == 147 || id == 74 || id == 68 || id == 70)
+            {
+                idsFields += ",\"playerEmitter\":" + player.gameObject.GetInstanceID();
+                PickupProbe("BeginPickupAudio", idsFields);
+            }
             EmitEvent("pickup_bound", idsFields + ",\"visible\":true,\"before\":" + PickupNum(before)
                 + ",\"capacity\":" + PickupNum(resource.Capacity) + ",\"amount\":" + PickupNum(amount)
                 + ",\"heartStock\":" + stockBefore.ToString(Invariant)
@@ -5882,8 +5974,636 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         OwnFile(tag + "." + role + ".restored", tag);
         while (!SweepSignal(tag + "." + other + ".restored", tag)) yield return null;
         EmitEvent("case_end", fields + ",\"status\":" + Quote(extraOk ? "ok" : "incomplete") + "}");
+        PickupProbe("EndPickupAudio");
         OwnFile(tag + "." + role + ".end", tag);
         while (!SweepSignal(tag + "." + other + ".end", tag)) yield return null;
+    }
+
+    // Opt in through the *existing* pickup_sweep launch contract. No second launcher,
+    // synthetic traffic, pose writes, client-side enemy spawns or injected damage.
+    IEnumerable Regression4(EtgMultiplayerPlugin mod, PlayerController p, RoomHandler room)
+    {
+        sweepDeadline = SynNow + 8;
+        if (role == "client") OwnFile("reg4-slot", Member(mod, "mySlot").ToString());
+        string assigned;
+        while ((assigned = PickupRead("reg4-slot")) == null) yield return null;
+        int slot = Int32.Parse(assigned, Invariant);
+        CheckSyn(slot > 0 && slot < 255, "Missing client slot");
+        string[] bats = { BullatGuid, "2d4f8b5404614e7d8b235006acde427a",
+            "b4666cb6ef4f4b038ba8924fd8adf38f", "7ec3e8146f634c559a7d58b19191cd43" };
+        foreach (string guid in bats)
+            foreach (object tick in RegressionEnemy(mod, p, room, "bat-" + guid, guid, null)) yield return null;
+
+        InstallGlaiveWatch();
+        foreach (string actor in new[] { "host", "client" })
+            foreach (object tick in RegressionEnemy(mod, p, room, "glaive-" + actor,
+                    "01972dee89fc4404a5c408d50007dad5", actor)) yield return null;
+        if (Env("REGRESSION_5BUGS") == "1")
+        {
+            foreach (string kind in new[] { "boomerang", "homing" })
+                foreach (object tick in RegressionEnemy(mod, p, room, kind + "-client",
+                    "01972dee89fc4404a5c408d50007dad5", "client")) yield return null;
+        }
+        // The mask can create a companion; run these after both isolated target trials.
+        foreach (string actor in new[] { "host", "client" })
+            foreach (object tick in RegressionMask(mod, p, room, actor, actor == "host" ? 0 : slot)) yield return null;
+        EmitEvent(Env("REGRESSION_5BUGS") == "1" ? "reg5_end" : "reg4_end", "{\"clientSlot\":" + slot + "}");
+    }
+
+    IEnumerable RegressionBarrier(string tag)
+    {
+        OwnFile(tag + "." + role, tag);
+        while (!SweepSignal(tag + (role == "host" ? ".client" : ".host"), tag)) yield return null;
+    }
+
+    static int ReadSpriteFrame(tk2dSpriteAnimator animator, out tk2dSpriteAnimationClip clip)
+    {
+        // A replica may bind before its first pose. tk2d's getter dereferences the clip.
+        clip = animator == null ? null : animator.CurrentClip;
+        return clip != null && clip.frames != null && clip.frames.Length > 0 ? animator.CurrentFrame : -1;
+    }
+
+    // Sample the rendered root, not arbitrary animated children, desired frames or pose packets.
+    void RegressionBody(string fields, tk2dBaseSprite body, tk2dSpriteAnimator animator,
+        tk2dSpriteAnimation mask, string evidence = "reg4_body")
+    {
+        var clip = animator == null ? null : animator.CurrentClip;
+        bool linked = body != null && animator != null && animator.Sprite == body;
+        bool visible = linked && body.renderer != null && body.gameObject.activeInHierarchy
+            && body.renderer.enabled && body.Collection != null;
+        bool inLibrary = animator != null && animator.Library != null && animator.Library.clips != null
+            && clip != null && Array.IndexOf(animator.Library.clips, clip) >= 0;
+        bool legal = clip != null && clip.frames != null && clip.frames.Length > 0
+            && (clip.wrapMode != tk2dSpriteAnimationClip.WrapMode.LoopSection
+                || (clip.loopStart >= 0 && clip.loopStart < clip.frames.Length));
+        int f = legal ? animator.CurrentFrame : -1;
+        bool valid = legal && f >= 0 && f < clip.frames.Length && clip.frames[f] != null;
+        fields += ",\"visible\":" + SynBool(visible) + ",\"inLibrary\":" + SynBool(inLibrary)
+            + ",\"simMs\":" + (long)(BraveTime.ScaledTimeSinceStartup * 1000f)
+            + ",\"valid\":" + SynBool(valid) + ",\"invalidClip\":" + SynBool(clip != null && !valid);
+        if (!visible || !valid)
+        {
+            EmitEvent(evidence, fields + ",\"currentFrame\":" + f + "}");
+            return;
+        }
+        var expected = clip.frames[f];
+        float fps = animator.ClipFps == 0 ? clip.fps : animator.ClipFps;
+        Material material = body.renderer.sharedMaterial;
+        EmitEvent(evidence, fields + ",\"body\":" + body.GetInstanceID() + ",\"animator\":" + animator.GetInstanceID()
+            + ",\"wrap\":" + Quote(clip.wrapMode.ToString()) + ",\"loopStart\":" + clip.loopStart
+            + ",\"texture\":" + SynBool(material != null && material.mainTexture != null)
+            + ",\"library\":" + (animator.Library == null ? 0 : animator.Library.GetInstanceID())
+            + ",\"masked\":" + SynBool(mask != null && animator.Library == mask)
+            + ",\"clip\":" + Quote(clip.name) + ",\"frames\":" + clip.frames.Length
+            + ",\"currentFrame\":" + f + ",\"spriteId\":" + body.spriteId + ",\"expectedId\":" + expected.spriteId
+            + ",\"sameCollection\":" + SynBool(body.Collection == expected.spriteCollection)
+            + ",\"fps\":" + PickupNum(fps) + ",\"playing\":" + SynBool(animator.Playing)
+            + ",\"paused\":" + SynBool(animator.Paused) + "}");
+    }
+
+    sealed class RegressionTarget
+    {
+        public AIActor actor;
+        public string guid;
+        public int wire = -1;
+    }
+
+    IEnumerable BindRegressionTarget(EtgMultiplayerPlugin mod, RoomHandler room, string tag,
+        RegressionTarget target, Vector2 hostAt, Vector2 peerAt, bool preload)
+    {
+        IDictionary states = (IDictionary)Member(mod, "enemyStates");
+        if (role == "host")
+        {
+            string scan;
+            IntVector2? at = null;
+            if (preload)
+            {
+                // Place the dormant body nearer to the thrower than the valid target.
+                // Without this challenge, a one-target throw can pass even with no filter.
+                var cells = PickupCells(room, peerAt, new[] { 2f, 1.5f, 2.5f });
+                // Challenge #284 along the approach, not behind the player. The
+                // actual distances are still measured at the first native choice.
+                if (tag == "homing-client-hidden") cells = cells.OrderBy(q => (q - hostAt).sqrMagnitude);
+                foreach (Vector2 q in cells)
+                    if (EnemyStandCell(GameManager.Instance.Dungeon, room, q.ToIntVector2())
+                        && Vector2.Distance(q, hostAt) >= 2 && Vector2.Distance(q, peerAt) < Vector2.Distance(hostAt, peerAt))
+                    { at = q.ToIntVector2(); break; }
+            }
+            else if (tag == "boomerang-client" || tag == "homing-client")
+            {
+                foreach (Vector2 q in PickupCells(room, peerAt, new[] { 4f, 4.5f, 5f }))
+                    if (EnemyStandCell(GameManager.Instance.Dungeon, room, q.ToIntVector2())
+                        && Vector2.Distance(q, hostAt) >= 2 && Vector2.Distance(q, peerAt) >= 3.5f)
+                    { at = q.ToIntVector2(); break; }
+            }
+            else at = FindSafeEnemyCell(room, hostAt, peerAt, IntVector2.One, true, out scan);
+            if (!at.HasValue) throw new TimeoutException("No clear regression cell for " + tag);
+            if (preload)
+            {
+                var data = new PrototypePlacedObjectData { enemyBehaviourGuid = target.guid,
+                    fieldData = new List<PrototypePlacedObjectFieldData>() };
+                var go = (GameObject)ArenaCall(room, "PreloadReinforcementObject", data, at.Value - room.area.basePosition, true);
+                target.actor = go == null ? null : go.GetComponent<AIActor>();
+                CheckSyn(target.actor != null && target.actor.IsInReinforcementLayer && !go.activeInHierarchy,
+                    "Native reinforcement preload did not leave a dormant enemy");
+                target.actor.IsGone = true;
+                target.actor.specRigidbody.CollideWithOthers = false;
+            }
+            else
+            {
+                target.actor = AIActor.Spawn(EnemyDatabase.GetOrLoadByGuid(target.guid), at.Value, room, false);
+                CheckSyn(target.actor != null, "Native spawn failed: " + tag);
+                if (!tag.StartsWith("bat-", StringComparison.Ordinal) && target.actor.behaviorSpeculator != null)
+                    target.actor.behaviorSpeculator.enabled = false; // stationary normal target; no health/collision overrides
+            }
+            while (target.wire <= 0)
+            {
+                if (target.actor == null || SynNow > sweepDeadline) throw new TimeoutException("Missing host enemy binding: " + tag);
+                foreach (DictionaryEntry pair in states)
+                    if (ReferenceEquals(Member(pair.Value, "actor"), target.actor)) { target.wire = (int)pair.Key; break; }
+                if (target.wire <= 0) yield return null;
+            }
+            OwnFile(tag + ".wire", target.wire.ToString(Invariant));
+        }
+        else
+        {
+            string value;
+            while ((value = PickupRead(tag + ".wire")) == null) yield return null;
+            target.wire = Int32.Parse(value, Invariant);
+        }
+        while (true)
+        {
+            if (SynNow >= sweepDeadline) throw new TimeoutException("Incomplete paired enemy binding: " + tag);
+            object state = states[target.wire];
+            AIActor a = state == null ? null : Member(state, "actor") as AIActor;
+            if (a != null && a.EnemyGuid == target.guid && a.GetComponent<NativeEnemyQuarantine>() == null
+                && a.specRigidbody != null && a.healthHaver != null && !a.healthHaver.IsDead
+                && GameManager.Instance.Dungeon.GetRoomFromPosition(((Vector2)a.transform.position).ToIntVector2()) == room
+                && (preload ? !a.gameObject.activeInHierarchy && a.IsGone : a.gameObject.activeInHierarchy && !a.IsGone
+                    && (tag.StartsWith("bat-", StringComparison.Ordinal) || CanCollide(a))))
+            {
+                CheckSyn(role == "client" || a == target.actor, "Host enemy binding changed");
+                target.actor = a;
+                break;
+            }
+            yield return null;
+        }
+        EmitEvent("reg4_target", "{\"tag\":" + Quote(tag) + ",\"guid\":" + Quote(target.guid) + ",\"wire\":" + target.wire
+            + ",\"object\":" + target.actor.GetInstanceID() + ",\"registered\":" + SynBool(!EnemyRoomUnregistered(room, target.actor))
+            + ",\"preloaded\":" + SynBool(target.actor.IsInReinforcementLayer)
+            + ",\"active\":" + SynBool(target.actor.gameObject.activeInHierarchy) + ",\"gone\":" + SynBool(target.actor.IsGone)
+            + ",\"collidable\":" + SynBool(CanCollide(target.actor)) + "}");
+    }
+
+    static bool CanCollide(AIActor a)
+    {
+        return a != null && a.gameObject.activeInHierarchy && a.specRigidbody != null
+            && a.specRigidbody.enabled && a.specRigidbody.CollideWithOthers;
+    }
+
+    IEnumerable RegressionEnemy(EtgMultiplayerPlugin mod, PlayerController p, RoomHandler room, string tag, string guid, string actor)
+    {
+        SSSafeRoom(p, room);
+        sweepDeadline = SynNow + 22;
+        string fields = "{\"tag\":" + Quote(tag);
+        EmitEvent("reg4_case_begin", fields + "}");
+        OwnFile(tag + ".position." + role, SSPosition(p.CenterPosition));
+        string other;
+        while ((other = PickupRead(tag + ".position." + (role == "host" ? "client" : "host"))) == null) yield return null;
+        var main = new RegressionTarget { guid = guid };
+        var hidden = new RegressionTarget { guid = "05cb719e0178478685dc610f8b3e8bfc" };
+        bool host = role == "host";
+        int damageEvents = 0;
+        float measuredHp = -1;
+        HealthHaver.OnDamagedEvent onDamage = delegate(float remaining, float maximum, CoreDamageTypes types,
+            DamageCategory category, Vector2 direction) { damageEvents++; measuredHp = remaining; };
+        try
+        {
+            foreach (object tick in BindRegressionTarget(mod, room, tag, main, p.CenterPosition, SSParsePosition(other), false))
+                yield return null;
+            if (actor != null)
+                foreach (object tick in BindRegressionTarget(mod, room, tag + "-hidden", hidden,
+                        main.actor.CenterPosition, actor == role ? p.CenterPosition : SSParsePosition(other), true))
+                    yield return null;
+            foreach (object tick in RegressionBarrier(tag + ".bound")) yield return null;
+            if (actor == null)
+            {
+                double stop = SynNow + 1.6;
+                while (SynNow < stop && main.actor != null && !main.actor.healthHaver.IsDead)
+                {
+                    object state = ((IDictionary)Member(mod, "enemyStates"))[main.wire];
+                    if (state == null || !ReferenceEquals(Member(state, "actor"), main.actor)) break;
+                    RegressionBody(fields + ",\"wire\":" + main.wire + ",\"object\":" + main.actor.GetInstanceID(),
+                        main.actor.sprite, main.actor.spriteAnimator, null);
+                    yield return null;
+                }
+            }
+            else
+            {
+                float before = main.actor.healthHaver.GetCurrentHealth();
+                float beforeHidden = hidden.actor.healthHaver.GetCurrentHealth();
+                if (host) main.actor.healthHaver.OnDamaged += onDamage;
+                foreach (object tick in RegressionBarrier(tag + ".armed")) yield return null;
+                if (role == actor)
+                {
+                    IEnumerable trial = tag.StartsWith("glaive-", StringComparison.Ordinal)
+                        ? FireRegressionGlaive(p, room, main.actor, hidden.actor, fields)
+                        : TargetItem(p, main.actor, hidden.actor, fields, tag == "boomerang-client" ? 448 : 284);
+                    foreach (object tick in trial) yield return null;
+                    OwnFile(tag + ".fired", tag);
+                }
+                else while (!SweepSignal(tag + ".fired", tag)) yield return null;
+                double settle = SynNow + .8;
+                while (SynNow < settle) yield return null;
+                if (host)
+                {
+                    // Despawn alone is never a damage witness.
+                    float after = main.actor == null ? measuredHp : main.actor.healthHaver.GetCurrentHealth();
+                    EmitEvent("reg4_health", fields + ",\"wire\":" + main.wire
+                        + ",\"before\":" + PickupNum(before) + ",\"after\":" + PickupNum(after)
+                        + ",\"damageEvents\":" + damageEvents
+                        + ",\"hiddenDamaged\":" + SynBool(hidden.actor != null
+                            && hidden.actor.healthHaver.GetCurrentHealth() < beforeHidden)
+                        + ",\"hiddenDormant\":" + SynBool(hidden.actor != null && hidden.actor.IsGone
+                            && !hidden.actor.gameObject.activeInHierarchy && !CanCollide(hidden.actor)) + "}");
+                }
+            }
+            foreach (object tick in RegressionBarrier(tag + ".observed")) yield return null;
+        }
+        finally
+        {
+            if (host && hidden.actor != null)
+            {
+                if (!EnemyRoomUnregistered(room, hidden.actor)) room.DeregisterEnemy(hidden.actor, true);
+                UnityEngine.Object.Destroy(hidden.actor.gameObject);
+            }
+            if (host && main.actor != null)
+            {
+                if (actor != null) main.actor.healthHaver.OnDamaged -= onDamage;
+                if (!main.actor.healthHaver.IsDead) main.actor.EraseFromExistence(true);
+            }
+        }
+        double until = SynNow + 4;
+        while ((main.actor != null || hidden.actor != null) && SynNow < until) yield return null;
+        EmitEvent("reg4_case_end", fields + ",\"clean\":" + SynBool(main.actor == null && hidden.actor == null
+            && EnemyRoomUnregistered(room, main.actor) && (actor == null || EnemyRoomUnregistered(room, hidden.actor))) + "}");
+        foreach (object tick in RegressionBarrier(tag + ".end")) yield return null;
+    }
+
+    // Observe the actual queue after target selection and before every steering tick.
+    // Only the actor's #656 PostProcessProjectile instance can contribute a hit.
+    sealed class GlaiveWatch
+    {
+        public AIActor normal, hidden;
+        public PlayerController player;
+        public Projectile shot;
+        public int count, id, gathers, moves, first, hits, hiddenQueued, unexpected;
+        public bool ended, owner, invalidFixture, nearer;
+        public double start, finish;
+
+        public void Created(Projectile projectile)
+        {
+            if (++count != 1 || !(projectile is BoomerangProjectile)) return;
+            Track(projectile);
+        }
+
+        void Track(Projectile projectile)
+        {
+            shot = projectile;
+            id = shot.GetInstanceID();
+            owner = shot.Owner == player;
+            start = Time.realtimeSinceStartup;
+            shot.OnDestruction += Ended;
+            shot.OnHitEnemy += Hit;
+        }
+        public void Ended(Projectile projectile)
+        {
+            if (ReferenceEquals(projectile, shot)) { ended = true; finish = Time.realtimeSinceStartup; }
+        }
+        public void Hit(Projectile projectile, SpeculativeRigidbody body, bool killed)
+        {
+            if (ReferenceEquals(projectile, shot) && body != null && ReferenceEquals(body.aiActor, normal)) hits++;
+            if (ReferenceEquals(projectile, shot) && body != null && ReferenceEquals(body.aiActor, hidden)) hiddenQueued++;
+        }
+        public void Observe(bool gather)
+        {
+            if (gather)
+            {
+                gathers++;
+                if (normal != null && hidden != null)
+                {
+                    Vector2 from = ((BoomerangProjectile)shot).UsesMouseAimPoint ?
+                        (Vector2)player.unadjustedAimPoint : (Vector2)shot.transform.position;
+                    nearer = (hidden.CenterPosition - from).sqrMagnitude < (normal.CenterPosition - from).sqrMagnitude;
+                }
+            }
+            else moves++;
+            if (hidden == null || hidden.gameObject.activeInHierarchy || !hidden.IsGone || CanCollide(hidden))
+                invalidFixture = true;
+            var queue = (Queue<AIActor>)Member(shot, "RemainingEnemiesToHit");
+            if (gather && queue.Count > 0 && queue.Peek() != null) first = queue.Peek().GetInstanceID();
+            foreach (AIActor a in queue)
+                if (ReferenceEquals(a, hidden)) hiddenQueued++;
+                else if (!ReferenceEquals(a, normal)) unexpected++;
+        }
+    }
+
+    static GlaiveWatch glaiveWatch;
+
+    static void GlaiveGathered(BoomerangProjectile __instance)
+    {
+        if (glaiveWatch != null && ReferenceEquals(glaiveWatch.shot, __instance)) glaiveWatch.Observe(true);
+    }
+    static void GlaiveMoving(BoomerangProjectile __instance)
+    {
+        if (glaiveWatch != null && ReferenceEquals(glaiveWatch.shot, __instance)) glaiveWatch.Observe(false);
+    }
+    static void GlaiveCollision(BoomerangProjectile __instance, CollisionData __0)
+    {
+        if (glaiveWatch != null && ReferenceEquals(glaiveWatch.shot, __instance))
+            glaiveWatch.Hit(__instance, __0.OtherRigidbody, false);
+    }
+    static void InstallGlaiveWatch()
+    {
+        var h = new Harmony("etg.testlab.driver.regression4");
+        var gathered = new HarmonyMethod(typeof(EtgLabDriver), "GlaiveGathered");
+        gathered.priority = Priority.Last;
+        h.Patch(AccessTools.Method(typeof(BoomerangProjectile), "GatherTargetEnemies"), null, gathered);
+        h.Patch(AccessTools.Method(typeof(BoomerangProjectile), "Move"),
+            new HarmonyMethod(typeof(EtgLabDriver), "GlaiveMoving"));
+        h.Patch(AccessTools.Method(typeof(BoomerangProjectile), "HandleRigidbodyCollision"), null,
+            new HarmonyMethod(typeof(EtgLabDriver), "GlaiveCollision"));
+        InstallSweepGuard();
+    }
+
+    IEnumerable TargetItem(PlayerController p, AIActor normal, AIActor hidden, string fields, int id)
+    {
+        var w = id == 448 ? new GlaiveWatch { normal = normal, hidden = hidden, player = p } : null;
+        Vector2? aim = p.forceAimPoint;
+        var before = p.activeItems.ToArray();
+        var passives = p.passiveItems.ToArray();
+        int selected = (int)SelectedItemIndexField.GetValue(p);
+        var capacity = new StatModifier { statToBoost = PlayerStats.StatType.AdditionalItemCapacity,
+            modifyType = StatModifier.ModifyMethod.ADDITIVE, amount = 1 };
+        Gun originalGun = p.CurrentGun, gun = originalGun;
+        var inv = p.inventory;
+        CheckSyn(!p.HasPassiveItem(id) && !p.HasActiveItem(id), "Pre-owned target item");
+        bool acquired = false, used = false;
+        try
+        {
+            if (id == 448)
+            {
+                glaiveWatch = w;
+                p.ownerlessStatModifiers.Add(capacity);
+                p.stats.RecalculateStats(p, false, false);
+            }
+            else
+            {
+                PickupProbe("InstallHoming");
+                // A single-shot ordinary projectile gives #284 its native low-rate
+                // chance scalar. Never edit the chance, RNG, projectile or target HP.
+                if (!inv.ContainsGun(12) && (inv.maxGuns <= 0 || inv.GunCountModified < inv.maxGuns))
+                {
+                    Gun prefab = PickupObjectDatabase.GetById(12) as Gun;
+                    CheckSyn(prefab != null && prefab.PickupObjectId == 12, "Missing #284 fixture prefab");
+                    gun = inv.AddGunToInventory(prefab, true);
+                    CheckSyn(gun != null && gun != prefab && gun == p.CurrentGun && gun.CurrentOwner == p,
+                        "Missing #284 test gun clone");
+                }
+            }
+            LootEngine.GivePrefabToPlayer(PickupObjectDatabase.GetById(id).gameObject, p);
+            p.forceAimPoint = id == 448 ? hidden.CenterPosition : normal.CenterPosition;
+            double ready = SynNow + .6;
+            while (SynNow < ready) yield return null;
+            if (id == 448)
+            {
+                var item = p.activeItems.OfType<SpawnObjectPlayerItem>().SingleOrDefault(a => a.PickupObjectId == id);
+                acquired = item != null;
+                if (acquired)
+                {
+                    SelectedItemIndexField.SetValue(p, p.activeItems.IndexOf(item));
+                    if (p.CurrentItem == item && item.CanBeUsed(p))
+                    {
+                        UseItemMethod.Invoke(p, null);
+                        used = true;
+                        GameObject go = Member(item, "spawnedPlayerObject") as GameObject;
+                        if (go != null && w.count == 0)
+                        {
+                            var shot = go.GetComponentInChildren<BoomerangProjectile>();
+                            if (shot != null) w.Created(shot);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                var item = p.passiveItems.OfType<HomingBulletsPassiveItem>().SingleOrDefault(a => a.PickupObjectId == id);
+                acquired = item != null;
+                PickupProbe("BeginHoming", p, gun, item, normal, hidden);
+                double attempts = SynNow + 4;
+                while (acquired && gun != null && gun == p.CurrentGun && CanCollide(normal)
+                    && !normal.healthHaver.IsDead && SynNow < attempts && !(bool)PickupProbe("HomingBound"))
+                {
+                    if (gun.Attack() == Gun.AttackResult.Success) used = true;
+                    gun.CeaseAttack();
+                    if ((bool)PickupProbe("HomingBound")) break;
+                    double delay = SynNow + .18;
+                    while (SynNow < delay) yield return null;
+                }
+            }
+            double limit = SynNow + 6;
+            if (id == 284)
+            {
+                if ((bool)PickupProbe("HomingBound"))
+                    while (SynNow < limit && !(bool)PickupProbe("HomingRetired")) yield return null;
+            }
+            else while (used && (!w.ended || (w.shot != null && w.shot.gameObject.activeInHierarchy)) && SynNow < limit)
+                yield return null;
+            string proof = id == 284 ? (string)PickupProbe("HomingResult")
+                : ",\"shotId\":" + w.id + ",\"owned\":" + SynBool(w.owner)
+                + ",\"gathers\":" + w.gathers + ",\"moves\":" + w.moves + ",\"first\":" + w.first
+                + ",\"hiddenNearer\":" + SynBool(w.nearer) + ",\"hiddenQueued\":" + w.hiddenQueued
+                + ",\"unexpected\":" + w.unexpected + ",\"normalHit\":" + SynBool(w.hits > 0)
+                + ",\"fixture\":" + SynBool(!w.invalidFixture) + ",\"retired\":"
+                + SynBool(w.ended && (w.shot == null || !w.shot.gameObject.activeInHierarchy));
+            EmitEvent("reg4_selector", fields + ",\"pickupId\":" + id + ",\"acquired\":" + SynBool(acquired)
+                + ",\"used\":" + SynBool(used) + proof + "}");
+        }
+        finally
+        {
+            glaiveWatch = null;
+            p.forceAimPoint = aim;
+            if (id == 284) PickupProbe("EndHoming");
+            else if (w.shot != null) { w.shot.OnHitEnemy -= w.Hit; w.shot.OnDestruction -= w.Ended; }
+            if (id == 448 && p.HasActiveItem(id)) p.RemoveActiveItem(id);
+            if (id == 284 && p.HasPassiveItem(id)) p.RemovePassiveItem(id);
+            if (gun != null && gun != originalGun && inv.AllGuns.Contains(gun))
+            {
+                inv.DestroyGun(gun);
+                if (p.CurrentGun != originalGun && inv.AllGuns.Contains(originalGun) && inv.AllGuns.Contains(p.CurrentGun))
+                    inv.ChangeGun(inv.AllGuns.IndexOf(originalGun) - inv.AllGuns.IndexOf(p.CurrentGun));
+            }
+            p.ownerlessStatModifiers.Remove(capacity);
+            p.stats.RecalculateStats(p, false, false);
+            SelectedItemIndexField.SetValue(p, selected);
+        }
+        CheckSyn(before.SequenceEqual(p.activeItems) && passives.SequenceEqual(p.passiveItems)
+            && (id != 284 || (p.CurrentGun == originalGun && (gun == originalGun || !inv.AllGuns.Contains(gun)))),
+            "Target item or gun fixture not retired");
+    }
+
+    IEnumerable FireRegressionGlaive(PlayerController p, RoomHandler room, AIActor normal, AIActor hidden, string fields)
+    {
+        Gun prefab = PickupObjectDatabase.GetById(656) as Gun;
+        GunInventory inv = p.inventory;
+        CheckSyn(prefab != null && !inv.ContainsGun(656) && (inv.maxGuns <= 0 || inv.GunCountModified < inv.maxGuns),
+            "Need a free #656 inventory slot");
+        Gun gun = inv.AddGunToInventory(prefab, true);
+        CheckSyn(gun != null && gun != prefab && gun.PickupObjectId == 656 && gun == p.CurrentGun, "Missing equipped #656");
+        Vector2? savedAim = p.forceAimPoint;
+        var w = new GlaiveWatch { normal = normal, hidden = hidden, player = p };
+        try
+        {
+            gun.PostProcessProjectile += w.Created;
+            glaiveWatch = w;
+            p.forceAimPoint = hidden.CenterPosition;
+            double readyAt = SynNow + .65;
+            while (SynNow < readyAt) yield return null;
+            bool fixture = p.CurrentRoom == room && CanCollide(normal) && !normal.IsGone
+                && !normal.healthHaver.IsDead && hidden != null && !hidden.gameObject.activeInHierarchy && hidden.IsGone;
+            float charge = gun.DefaultModule.chargeProjectiles.Where(x => x != null && x.Projectile != null)
+                .Max(x => x.ChargeTime);
+            sweepHoldGun = gun;
+            gun.Attack();
+            float chargeUntil = Time.time + charge + .35f;
+            while (Time.time < chargeUntil && SynNow < sweepDeadline && w.count == 0)
+            {
+                gun.ContinueAttack();
+                yield return null;
+            }
+            sweepHoldGun = null;
+            gun.CeaseAttack();
+            double due = SynNow + 6;
+            while ((!w.ended || (w.shot != null && w.shot.gameObject.activeInHierarchy)) && SynNow < due)
+                yield return null;
+            bool retired = w.ended && (w.shot == null || !w.shot.gameObject.activeInHierarchy);
+            EmitEvent("reg4_glaive", fields + ",\"gunId\":" + gun.PickupObjectId + ",\"shotId\":" + w.id
+                + ",\"owned\":" + SynBool(w.owner) + ",\"count\":" + w.count + ",\"gathers\":" + w.gathers
+                + ",\"moves\":" + w.moves + ",\"first\":" + w.first + ",\"normalHit\":" + SynBool(w.hits > 0)
+                + ",\"hiddenNearer\":" + SynBool(w.nearer)
+                + ",\"hiddenQueued\":" + w.hiddenQueued + ",\"unexpected\":" + w.unexpected
+                + ",\"fixture\":" + SynBool(fixture && !w.invalidFixture) + ",\"retired\":" + SynBool(retired)
+                + ",\"flightMs\":" + (w.ended ? (int)((w.finish - w.start) * 1000) : -1) + "}");
+        }
+        finally
+        {
+            sweepHoldGun = null;
+            p.forceAimPoint = savedAim;
+            glaiveWatch = null;
+            if (w.shot != null) { w.shot.OnHitEnemy -= w.Hit; w.shot.OnDestruction -= w.Ended; }
+            if (gun != null && inv.AllGuns.Contains(gun))
+            {
+                gun.PostProcessProjectile -= w.Created;
+                inv.DestroyGun(gun);
+            }
+        }
+    }
+
+    static Vector2 MaskWalkGoal(RoomHandler room, Vector2 start)
+    {
+        foreach (Vector2 dir in PickupDirections)
+        {
+            bool safe = true;
+            for (int i = 1; i <= 12; i++)
+                if (!EnemyStandCell(GameManager.Instance.Dungeon, room, (start + dir * (i * .5f)).ToIntVector2()))
+                { safe = false; break; }
+            if (safe) return start + dir * 5.5f;
+        }
+        throw new TimeoutException("No clear #607 walk/roll lane");
+    }
+
+    IEnumerable RegressionMask(EtgMultiplayerPlugin mod, PlayerController p, RoomHandler room, string actor, int slot)
+    {
+        string tag = "mask-" + actor;
+        bool extended = scenario == "item_sweep" || Env("REGRESSION_5BUGS") == "1";
+        bool acting = role == actor;
+        sweepDeadline = SynNow + 22;
+        string fields = "{\"tag\":" + Quote(tag) + ",\"slot\":" + slot;
+        EmitEvent("reg4_case_begin", fields + "}");
+        var prefab = PickupObjectDatabase.GetById(607) as BankMaskItem;
+        CheckSyn(prefab != null && prefab.OverrideAnimLib != null && !p.HasPassiveItem(607), "Invalid #607 baseline");
+        Vector2 start = p.CenterPosition, goal = acting ? MaskWalkGoal(room, start) : start;
+        BankMaskItem mask = null;
+        float walked = 0;
+        bool picked = false, rolled = false, dropped = false;
+        try
+        {
+            foreach (string stage in extended ? new[] { "base", "wear", "walk", "roll", "restore", "rewalk" }
+                                              : new[] { "base", "wear", "walk", "roll", "restore" })
+            {
+                foreach (object tick in RegressionBarrier(tag + "." + stage + ".ready")) yield return null;
+                string done = tag + "." + stage + ".done";
+                if (acting)
+                {
+                    if (stage == "wear")
+                    {
+                        LootEngine.GivePrefabToPlayer(prefab.gameObject, p);
+                        mask = p.passiveItems.OfType<BankMaskItem>().SingleOrDefault(x => x.PickupObjectId == 607);
+                        picked = mask != null && mask != prefab && p.OverrideAnimationLibrary == prefab.OverrideAnimLib;
+                    }
+                    if (stage == "roll") rolled = p.ForceStartDodgeRoll((start - p.CenterPosition).normalized);
+                    if (stage == "restore" && mask != null)
+                    {
+                        DebrisObject drop = p.DropPassiveItem(mask);
+                        dropped = drop != null && !p.HasPassiveItem(607) && p.OverrideAnimationLibrary == null;
+                        if (extended && dropped) UnityEngine.Object.Destroy(drop.gameObject);
+                    }
+                    bool sawRoll = false;
+                    bool walking = stage == "walk" || stage == "rewalk";
+                    double until = SynNow + (walking ? 1.15 : stage == "roll" ? 1.05 : .8);
+                    while (SynNow < until)
+                    {
+                        CheckSyn(p.CurrentRoom == room, "Left mask fixture room");
+                        if (walking)
+                        {
+                            Move(p, goal);
+                            walked = Mathf.Max(walked, Vector2.Distance(start, p.CenterPosition));
+                        }
+                        if (stage == "roll" && p.IsDodgeRolling) sawRoll = true;
+                        yield return null;
+                    }
+                    if (walking) Release();
+                    if (stage == "roll") rolled &= sawRoll;
+                    if (extended)
+                        RegressionBody(fields + ",\"stage\":" + Quote(stage) + ",\"requestedMask\":"
+                            + SynBool(p.OverrideAnimationLibrary == prefab.OverrideAnimLib), p.sprite, p.spriteAnimator,
+                            prefab.OverrideAnimLib, "reg4_actor_pose");
+                    OwnFile(done, tag);
+                }
+                else
+                {
+                    while (!SweepSignal(done, tag))
+                    {
+                        var ghost = ((IDictionary)Member(mod, "ghosts"))[slot] as GameObject;
+                        object body = ((IDictionary)Member(mod, "ghostBodies"))[slot];
+                        if (ghost != null && body != null && ReferenceEquals(Member(body, "ghost"), ghost))
+                            RegressionBody(fields + ",\"stage\":" + Quote(stage) + ",\"ghost\":" + ghost.GetInstanceID(),
+                                (tk2dBaseSprite)Member(body, "animatorSprite"), (tk2dSpriteAnimator)Member(body, "animator"),
+                                prefab.OverrideAnimLib);
+                        else if (extended)
+                            EmitEvent("reg4_body", fields + ",\"stage\":" + Quote(stage) + ",\"visible\":false}");
+                        yield return null;
+                    }
+                }
+            }
+            if (acting)
+                EmitEvent("reg4_mask", fields + ",\"pickupId\":607,\"picked\":" + SynBool(picked)
+                    + ",\"distance\":" + PickupNum(walked) + ",\"rolled\":" + SynBool(rolled)
+                    + ",\"dropped\":" + SynBool(dropped) + "}");
+        }
+        finally { Release(); }
+        EmitEvent("reg4_case_end", fields + ",\"clean\":" + SynBool(!p.HasPassiveItem(607)) + "}");
+        foreach (object tick in RegressionBarrier(tag + ".end")) yield return null;
     }
 
     IEnumerator itemRun;
@@ -6212,6 +6932,9 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         CheckSyn(actorRole == "host" || actorRole == "client", "Bad ITEM_ACTOR: " + actorRole);
         string targetMode = (Env("ITEM_TARGET") ?? "").Trim().ToLowerInvariant();
         bool isActor = role == actorRole;
+        foreach (object tick in ReadClientSlot(mod)) yield return null;
+        int actorSlot = actorRole == "host" ? 0 : clientLabSlot;
+        PickupProbe("SetItemObserverSlot", isActor ? -1 : actorSlot);
         StatModifier capMod = null;
         if (isActor)
         {
@@ -6241,6 +6964,17 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                 + ",\"index\":" + i.ToString(Invariant) + ",\"total\":" + specs.Length.ToString(Invariant);
             double start = SynNow;
             sweepDeadline = start + (clone820 ? 45.0 : 30.0);
+            if (kind == "passive" && id == 607)
+            {
+                EmitEvent("case_begin", j + ",\"actorSlot\":" + actorSlot + "}");
+                PassiveItem[] beforeMask = p.passiveItems.ToArray();
+                foreach (object tick in RegressionMask(mod, p, p.CurrentRoom, actorRole, actorSlot)) yield return null;
+                bool restored = beforeMask.SequenceEqual(p.passiveItems);
+                EmitEvent("case_end", j + ",\"actorSlot\":" + actorSlot + ",\"cleaned\":" + SynBool(restored)
+                    + ",\"status\":" + Quote(restored ? "ok" : "error") + "}");
+                CheckSyn(restored, "Mask inventory not restored");
+                continue;
+            }
             if (!isActor)
             {
                 while (!SweepSignal("item-begin-" + f, key)) yield return null;
@@ -7001,6 +7735,15 @@ public sealed class EtgLabDriver : BaseUnityPlugin
         return result;
     }
 
+    static double BodyWindow(AIActor actor)
+    {
+        var animator = actor == null ? null : actor.spriteAnimator;
+        var clip = animator == null ? null : animator.CurrentClip;
+        if (clip == null) return 1.6;
+        float fps = animator.ClipFps == 0 ? clip.fps : animator.ClipFps;
+        return fps > .0001f ? Math.Min(4.0, Math.Max(1.6, 3.5 / fps)) : 1.6;
+    }
+
     sealed class EnemyFrames
     {
         internal int samples;
@@ -7036,9 +7779,9 @@ public sealed class EtgLabDriver : BaseUnityPlugin
             tk2dSpriteAnimator animator = node.GetComponentInParent<tk2dSpriteAnimator>();
             if (animator == null || animator.GetComponentInParent<AIActor>() != replica) animator = null;
             int animatorId = animator != null ? animator.GetInstanceID() : 0;
-            tk2dSpriteAnimationClip clip = animator != null ? animator.CurrentClip : null;
+            tk2dSpriteAnimationClip clip;
+            int frame = ReadSpriteFrame(animator, out clip);
             string name = clip == null ? null : clip.name;
-            int frame = clip == null ? -1 : animator.CurrentFrame;
             if (animatorId != 0 && frame >= 0 && !String.IsNullOrEmpty(name) && seenAnimators.Add(animatorId))
             {
                 KeyValuePair<string,int> before;
@@ -7216,15 +7959,25 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                         }
                     }
                     OwnFile("enemy-seen-" + f, guid);
-                    if (seen)
-                    for (int n = 1; n <= 5; n++)
+                    if (seen && matched)
                     {
-                        double dwell = SynNow + 0.10;
-                        while (SynNow < dwell) yield return null;
-                        if (replica == null) break;
-                        if (matched && guid == EnemyGrenade) grenadeAt = replica.CenterPosition;
-                        SampleEnemy(replica, proof, j, wire, n);
+                        int n = 1;
+                        double next = SynNow + .10, until = SynNow + BodyWindow(replica);
+                        while (SynNow < until && replica != null && states.Contains(wire)
+                            && ReferenceEquals(Member(states[wire], "actor"), replica))
+                        {
+                            RegressionBody(j + ",\"wireId\":" + wire + ",\"object\":" + replica.GetInstanceID(),
+                                replica.sprite, replica.spriteAnimator, null, "body_pose");
+                            if (n <= 5 && SynNow >= next)
+                            {
+                                if (guid == EnemyGrenade) grenadeAt = replica.CenterPosition;
+                                SampleEnemy(replica, proof, j, wire, n++);
+                                next = SynNow + .10;
+                            }
+                            yield return null;
+                        }
                     }
+                    OwnFile("enemy-sampled-" + f, guid);
                     if (marine && hostSpawned)
                         OwnFile("enemy-marine-proof-" + f, guid + (seen && matched && proof.visible ? ":ok" : ":unverified"));
                     while (!SweepSignal("enemy-end-" + f, guid)) yield return null;
@@ -7406,8 +8159,15 @@ public sealed class EtgLabDriver : BaseUnityPlugin
                     while (!SweepSignal("enemy-seen-" + f, guid)) yield return null;
                     if (spawnedOk)
                     {
-                        double observe = SynNow + 0.65;
-                        while (SynNow < observe) yield return null;
+                        double observe = SynNow + BodyWindow(spawned);
+                        while (SynNow < observe && spawned != null && wireId >= 0 && states.Contains(wireId)
+                            && ReferenceEquals(Member(states[wireId], "actor"), spawned))
+                        {
+                            RegressionBody(j + ",\"wireId\":" + wireId + ",\"object\":" + spawned.GetInstanceID(),
+                                spawned.sprite, spawned.spriteAnimator, null, "body_pose");
+                            yield return null;
+                        }
+                        while (!SweepSignal("enemy-sampled-" + f, guid)) yield return null;
                         if (marine)
                         {
                             string witness;

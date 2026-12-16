@@ -186,7 +186,7 @@ namespace EtgMultiplayer
                 Transform child = view.vfx;
                 tk2dSpriteAnimator animator = view.vfxAnimator;
                 tk2dSpriteAnimationClip clip = animator == null ? null : animator.CurrentClip;
-                bool clipPresent = clip != null && clip.frames != null && clip.frames.Length > 0 && clip.name != null;
+                bool clipPresent = IsReplicaLoopSectionStartValid(clip) && clip.name != null;
                 int frame = 0;
                 if (clipPresent) frame = Mathf.Clamp(animator.CurrentFrame, 0, clip.frames.Length - 1);
                 bool visible = false;
@@ -321,10 +321,26 @@ namespace EtgMultiplayer
             if (record.childHash == EnemyChildPoseWire.HashText(EnemyChildPoseWire.VfxPath))
             {
                 tk2dSpriteAnimator animator = view.vfxAnimator;
+                bool enabled = (record.flags & EnemyChildPoseWire.FlagEnabled) != 0;
+                bool visible = (record.flags & EnemyChildPoseWire.FlagVisible) != 0;
+                Renderer renderer = view.vfxSprite != null ? view.vfxSprite.renderer : null;
+                tk2dSpriteAnimationClip clip = animator != null && record.clipHash != 0u
+                    ? FindEnemyChildPoseClip(animator, record.clipHash) : null;
+                bool playable = animator != null && PrepareEnemyChildReplicaAnimator(animator, clip);
+                bool enableChanged = false;
+                if (animator != null && animator.enabled != enabled)
+                {
+                    try
+                    {
+                        animator.enabled = enabled;
+                        enableChanged = true;
+                        if (enabled) childAnimatorEnabled++;
+                    }
+                    catch (Exception) { }
+                }
                 if (record.clipHash != 0u && animator != null)
                 {
-                    tk2dSpriteAnimationClip clip = FindEnemyChildPoseClip(animator, record.clipHash);
-                    if (clip == null || clip.frames == null || clip.frames.Length == 0)
+                    if (!playable)
                     {
                         childClipUnresolved++;
                     }
@@ -332,11 +348,6 @@ namespace EtgMultiplayer
                     {
                         childClipResolved++;
                         clipResolved = true;
-                        if (!animator.enabled)
-                        {
-                            try { animator.enabled = true; childAnimatorEnabled++; }
-                            catch (Exception) { }
-                        }
                         int frame = Mathf.Clamp((int)record.frame, 0, clip.frames.Length - 1);
                         try
                         {
@@ -351,33 +362,53 @@ namespace EtgMultiplayer
                                 float startTime = (effectiveFps > 0f && frame > 0)
                                     ? Mathf.Min(frame / effectiveFps, (clip.frames.Length - 0.01f) / effectiveFps)
                                     : 0f;
-                                animator.Play(clip, startTime, fpsKnown ? record.clipFps : 0f);
+                                animator.Play(clip, startTime, fpsKnown ? record.clipFps : 0f, !enabled);
+                                if (ShouldCorrectShortChildLoop(frame, frame, clip, true))
+                                    AlignShortChildLoopFrame(animator, view.vfxSprite, clip, frame);
                             }
                             else
                             {
                                 if (fpsKnown && animator.ClipFps != record.clipFps)
                                     animator.ClipFps = record.clipFps;
-                                if (EnemyChildPlayback.Drift(animator.CurrentFrame, frame, clip) > EnemyChildPoseFrameDriftMax)
+                                int currentFrame = EnemyChildPlayback.ReadFrame(animator);
+                                bool waking = visible && renderer != null && !renderer.enabled;
+                                // Parent visibility can keep a wire-visible vfx hidden across many samples.
+                                EnemyState state;
+                                if (waking && enemyStates.TryGetValue(record.id, out state) && state.actor == view.actor)
+                                    waking = state.visible;
+                                bool stopped = enabled && visible && !animator.Playing;
+                                bool resuming = ShouldResumeShortChildLoop(animator, clip, enabled && visible);
+                                bool shortCorrection = ShouldCorrectShortChildLoop(currentFrame, frame, clip,
+                                    enableChanged || waking || stopped || resuming);
+                                if (enableChanged || shortCorrection || EnemyChildPlayback.Drift(currentFrame, frame, clip)
+                                    > EnemyChildPoseFrameDriftMax)
                                 {
                                     long key = ((long)record.id << 32) | record.childHash;
                                     float lastNudge;
-                                    if (!enemyChildPoseNudgeAt.TryGetValue(key, out lastNudge)
+                                    if (enableChanged || (shortCorrection && (waking || resuming))
+                                        || !enemyChildPoseNudgeAt.TryGetValue(key, out lastNudge)
                                         || Time.unscaledTime - lastNudge >= EnemyChildPoseNudgeSeconds)
                                     {
                                         enemyChildPoseNudgeAt[key] = Time.unscaledTime;
-                                        // SetFrame不移动播放头，必须同步clipTime才能保留纠偏。
-                                        animator.clipTime = frame;
-                                        animator.SetFrame(frame, false);
+                                        if (shortCorrection)
+                                        {
+                                            if (stopped) animator.Play(clip, 0f, fpsKnown ? record.clipFps : 0f, true);
+                                            AlignShortChildLoopFrame(animator, view.vfxSprite, clip, frame);
+                                        }
+                                        else
+                                        {
+                                            animator.clipTime = frame;
+                                            animator.SetFrame(frame, false);
+                                        }
                                     }
                                 }
                             }
+                            if (ShouldResumeShortChildLoop(animator, clip, enabled && visible)) animator.Resume();
                         }
                         catch (Exception) { childClipUnresolved++; }
                     }
                 }
-                if (view.vfxSprite != null && view.vfxSprite.renderer != null)
-                    ApplyEnemyChildVisibility(record.id, view.actor, view.vfxSprite.renderer,
-                        (record.flags & EnemyChildPoseWire.FlagVisible) != 0);
+                if (renderer != null) ApplyEnemyChildVisibility(record.id, view.actor, renderer, visible);
                 ApplyEnemyChildPoseTransform(view.vfx, record);
             }
             else

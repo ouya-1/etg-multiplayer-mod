@@ -17,33 +17,15 @@ from pathlib import Path
 LAB = Path(__file__).resolve().parent.parent
 RUNS = LAB / "runs"
 ROLES = ("host", "client")
-BRENT = "Deregistering an unregistered interactable. Talk to Brent."
-BEP = re.compile(r"^\s*\[(?:error|fatal)\s*:", re.I)
-MILESTONE = re.compile(r"\b(?:lobby_synced|floor\d+_loaded|case_begin)\b", re.I)
-sys.path.insert(0, str(LAB / "compare"))
-try:
-    from compare_run import HEADLESS_VANILLA_NOISE as TOKENS
-except ImportError:
-    TOKENS = ()
-finally:
-    sys.path.pop(0)
+sys.path.insert(0, str(LAB / "sweep"))
+from sweep_gates import read_role, strict_json, validate_duo, grade_projectile_tail
 
 
 def integer(x):
     return type(x) is int and 0 <= x <= 2147483647
 
 
-def parse(s):
-    def unique(pairs):
-        d = {}
-        for k, v in pairs:
-            if k in d:
-                raise ValueError("duplicate JSON key: " + k)
-            d[k] = v
-        return d
-    def bad(x):
-        raise ValueError("non-finite JSON value: " + x)
-    return json.loads(s, object_pairs_hook=unique, parse_constant=bad)
+parse = strict_json
 
 
 def plain(p):
@@ -167,7 +149,7 @@ def drive(root, args):
     if LAB.parent not in candidate.parents:
         raise ValueError("candidate outside mod repository")
     cfg = dict(ids=ids, seed=args.seed, sha256=digest(candidate),
-               size=args.size, timeout=args.timeout)
+               size=args.size, timeout=args.timeout, directions=args.directions, gateVersion=2)
     root.mkdir(parents=True, exist_ok=True)
     sp = root / "sweep_state.json"
     # .sweep.lock may survive an interrupted initial acquisition; it is never evidence.
@@ -186,10 +168,14 @@ def drive(root, args):
                 raise RuntimeError("RESIDUAL_ETG nonzero; stopped without killing")
             if history and not history[-1].get("settled"):
                 a = history[-1]
-                if time.time() < a["started"] + args.timeout + 30:
+                if time.time() < a["started"] + args.timeout + 210:
                     raise RuntimeError("previous launcher may still be active; retry later")
                 a.update(interrupted=True, residual=0)
                 settle(root, state, a)
+            if history and not history[-1].get("clean"):
+                state["blocked"] = "Stopped after incomplete or contaminated shard. Preserve evidence; retry in a fresh directory."
+                write(sp, state)
+                break
             finished = {x for a in history for x in a.get("completedIds", [])}
             finished.update(a["crashId"] for a in history if a.get("crashId") is not None)
             todo = [x for x in ids if x not in finished]
@@ -212,6 +198,7 @@ def drive(root, args):
             plain(stage).mkdir()
             env = os.environ.copy()
             env["ETG_LAB_SWEEP_IDS"] = ",".join(map(str, a["ids"]))
+            env["ETG_LAB_SWEEP_DIRECTIONS"] = args.directions
             env["ETG_LAB_SWEEP_CHECKPOINT"] = str(stage / "checkpoint.json")
             cmd = ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(LAB / "run_e2e_duo.ps1"),
                    "-Scenario", "gun_sweep", "-Mode", "headless", "-SkipCompare",
@@ -221,7 +208,7 @@ def drive(root, args):
             with (root / (a["dir"] + ".launcher.log")).open("xb") as log:
                 proc = subprocess.Popen(cmd, env=env, stdout=log, stderr=log)
                 try:
-                    a["exitCode"] = proc.wait(timeout=args.timeout)
+                    a["exitCode"] = proc.wait(timeout=args.timeout + 180)
                 except subprocess.TimeoutExpired:
                     a["timedOut"] = True
                     # 只终止本轮启动器；现有 Kill-on-close Job 回收该轮游戏。
@@ -343,222 +330,96 @@ def analyze(root, state):
 
         try:
             r = read(d / "run.json")
-            if not isinstance(r, dict) or not valid_run(r, cfg) or r.get("residualEtgCount") != 0:
-                raise ValueError("unexpected SHA, seed, scenario or residual not verified")
-            if r.get("runnerError") or any(r.get("roles", {}).get(role, {}).get("exitCode") != 0 for role in ROLES):
-                issue(None, "YELLOW", "RUNNER_ERROR", shard, detail=r.get("runnerError") or "nonzero exit")
+            if not isinstance(r, dict) or not valid_run(r, cfg):
+                raise ValueError("Unexpected scenario, build or seed")
         except (OSError, ValueError, TypeError) as ex:
+            r = {}
             issue(None, "YELLOW", "RUN_METADATA", shard, detail=ex)
-            for i in done:
-                issue(i, "YELLOW", "UNVERIFIED_BUILD", shard)
+        actors = ROLES if cfg.get("directions") == "both" else (cfg.get("directions", "host"),)
+        if any(actor not in ROLES for actor in actors):
+            raise ValueError("unknown direction")
+        try:
+            current_checkpoint = read(d / "checkpoint.json")
+            if (checkpoint(d, batch)[0] != done or current_checkpoint.get("directions") != cfg.get("directions")
+                    or current_checkpoint.get("leg") not in actors
+                    or (done == batch and current_checkpoint.get("leg") != actors[-1])):
+                raise ValueError("Direction/checkpoint mismatch")
+        except (OSError, TypeError, ValueError, KeyError, AttributeError) as ex:
+            issue(None, "YELLOW", "UNVERIFIED_CHECKPOINT", shard, detail=ex)
 
-        sync_caps, sync_hits, sync_faults = [], [], []
-        begin_ms, end_ms = {}, {}
-        routes = {"shadow_projectile", "shadow_beam", "shot77", "mesh79_generic", "mesh79_primary"}
-        paired = {}
+        streams = {}
+        expected = [f"gun_{i}_{actor}" for i in batch for actor in actors]
         for role in ROLES:
-            current, last, pos, started = None, 0, 0, {}
-            ends, pending = {}, {}
-            audio_valid, audio_done = True, False
-            early, budget, awake = True, 0, False
+            rows, errors = read_role(d, role)
+            streams[role] = rows
+            for err in errors:
+                issue(None, "RED", "DUO_VETO", shard, role, detail=err)
+            pending, current, pos = {}, None, 0
+            audio = True
+            if sum(x["type"] == "probe_awake" for x in rows) != 1:
+                issue(None, "YELLOW", "PROBE_AWAKE", shard, role)
+            for e in rows:
+                kind, p, seq = e["type"], e["payload"], e["seq"]
+                if kind in ("case_begin", "case_end"):
+                    if (pos >= len(expected) or p.get("caseId") != expected[pos]
+                            or p.get("pickupObjectId") != batch[pos // len(actors)]
+                            or p.get("index") != pos // len(actors) or p.get("total") != len(batch)
+                            or (kind == "case_begin") != (current is None)):
+                        issue(None, "YELLOW" if "directions" not in cfg else "RED", "DIRECTION_ORDER",
+                              shard, role, seq, p.get("caseId"))
+                        continue
+                    if kind == "case_begin":
+                        current = p["pickupObjectId"]
+                    else:
+                        current = None
+                        pos += 1
+                if kind == "audio_event" and audio:
+                    problem = audio_step(pending, p, current, seq)
+                    if problem:
+                        issue(None, "YELLOW", problem, shard, role, seq)
+                        audio = False
+                if kind == "driver_milestone" and p.get("stage") == "scenario_done":
+                    audio = False
+            if pos != len(expected) or current is not None:
+                issue(None, "YELLOW", "INCOMPLETE_DIRECTION_ROSTER", shard, role)
+            for play, (origin, start, name, emitter) in pending.items():
+                if origin is not None:
+                    issue(origin, "RED", "U6_UNCLOSED_LOOP", shard, role, start,
+                          f"eventName={name} playingId={play} emitterId={emitter}")
 
-            def noise(message, allowed):
-                nonlocal budget
-                msg = message.strip()
-                if not allowed:
-                    return False
-                if BRENT in msg:
-                    if msg != BRENT or budget >= 4:
-                        return False
-                    budget += 1
-                elif not any(t in msg for t in TOKENS):
-                    return False
-                filtered[role] += 1
-                return True
-
-            try:
-                with plain(d / (role + ".events.ndjson")).open(encoding="utf-8-sig") as f:
-                    for line in f:
-                        e = parse(line)
-                        p, seq, tag = e["payload"], e["seq"], e["type"]
-                        if (e["role"] != role or not integer(seq) or seq <= last
-                                or not isinstance(p, dict) or not isinstance(tag, str)
-                                or type(e.get("frame")) is not int or "floor" not in e):
-                            raise ValueError("bad role/sequence/event")
-                        last = seq
-                        if role == "client":
-                            if tag == "client_sync_capability":
-                                sync_caps.append((seq, p))
-                            elif tag == "probe_hook_warn" and p.get("hook") == "client_sync":
-                                sync_faults.append(seq)
-                            elif tag == "client_sync_witness":
-                                gun, stamp = p.get("pickupObjectId"), e.get("tMonoMs")
-                                if (p.get("version") == 1 and integer(gun)
-                                        and (gun in batch or (current == 545 and gun == 544 and p.get("route") == "shadow_projectile"))
-                                        and p.get("caseId") == "gun_" + str(gun)
-                                        and type(p.get("remoteSlot")) is int and p["remoteSlot"] == 0
-                                        and p.get("route") in routes
-                                        and all(type(p.get(k)) is int and p[k] != 0
-                                                for k in ("entityId", "visualId"))
-                                        and type(stamp) in (int, float) and math.isfinite(stamp)
-                                        and 0 <= stamp and len(sync_hits) < 16 * len(batch)):
-                                    sync_hits.append((seq, stamp, p))
-                                else:
-                                    sync_faults.append(seq)
-                        if tag == "probe_awake":
-                            awake = True
-                        if tag == "driver_milestone" and p.get("stage") in ("lobby_synced", "floor1_loaded"):
-                            early = False
-                        if tag == "probe_hook_warn" and p.get("hook") in ("flush_error", "event_queue"):
-                            raise ValueError("probe lost evidence")
-                        if tag in ("case_begin", "case_end"):
-                            early = False
-                            i = p.get("pickupObjectId", p.get("id"))
-                            if (not integer(i) or i not in batch or p.get("caseId") != "gun_" + str(i)
-                                    or ("id" in p and p["id"] != i)
-                                    or ("index" in p and p["index"] != pos)
-                                    or ("total" in p and p["total"] != len(batch))):
-                                raise ValueError("invalid case identity/index")
-                            if role == "client":
-                                stamp = e.get("tMonoMs")
-                                if type(stamp) not in (int, float) or not math.isfinite(stamp) or stamp < 0:
-                                    sync_faults.append(seq)
-                                elif tag == "case_begin":
-                                    begin_ms[i] = (seq, stamp)
-                                else:
-                                    end_ms[i] = (seq, stamp)
-                            if tag == "case_begin":
-                                if current is not None or pos >= len(batch) or batch[pos] != i or i in started:
-                                    raise ValueError("duplicate or unordered case_begin")
-                                current = i
-                                started[i] = seq
-                            else:
-                                if current != i or i in ends:
-                                    raise ValueError("unpaired case_end")
-                                ends[i] = (started[i], seq, p)
-                                if p.get("status") != "ok":
-                                    issue(i, "RED" if p.get("status") else "YELLOW", "CASE_STATUS",
-                                          shard, role, seq, p.get("detail", p.get("status")))
-                                if role == "host":
-                                    for key in ("fired", "cleaned"):
-                                        if p.get(key) is not True:
-                                            issue(i, "RED" if p.get(key) is False else "YELLOW",
-                                                  "HOST_" + key.upper(), shard, role, seq)
-                                current = None
-                                pos += 1
-                            continue
-                        if tag in ("unity_error", "bepinex_error"):
-                            msg = p.get("message")
-                            if not isinstance(msg, str):
-                                raise ValueError("malformed error")
-                            lifecycle_noise = (current is None and any(t in msg for t in (
-                                "SETTING GLOBAL RUN SEED TO:",
-                                "DOING STARTUP SEED DATA",
-                                "DELETING CURRENT MID GAME SAVE",
-                            )))
-                            allowed = lifecycle_noise or (early and e["floor"] in (None, -1, 0) and (0 <= e["frame"] <= 60 or seq <= 35))
-                            if not noise(msg, allowed):
-                                issue(current, "RED", "U1_ERROR", shard, role, seq, msg)
-                        if tag == "driver_error" or (tag == "driver_milestone" and p.get("stage") == "scenario_failed"):
-                            issue(current, "RED", "DRIVER_ERROR", shard, role, seq, p)
-                        if (tag == "driver_milestone" and p.get("stage") == "scenario_done"
-                                and current is None and pos == len(batch)):
-                            audio_done = True
-                        if tag == "probe_hook_warn" and p.get("hook") == "audio_event":
-                            audio_valid = False
-                            issue(current, "YELLOW", "AUDIO_PROBE", shard, role, seq, p)
-                        if tag == "audio_event" and audio_valid and not audio_done:
-                            problem = audio_step(pending, p, current, seq)
-                            if problem:
-                                issue(current, "YELLOW", problem, shard, role, seq, p)
-                                audio_valid = False
-                if not awake:
-                    raise ValueError("probe_awake missing")
-                if current is not None and current != crash:
-                    issue(current, "YELLOW", "U2_OPEN_CASE", shard, role, last)
-                if audio_valid:
-                    for play, (origin, start, name, emitter) in pending.items():
-                        if origin in ends:
-                            issue(origin, "RED", "U6_UNCLOSED_LOOP", shard, role, start,
-                                  f"eventName={name} playingId={play} emitterId={emitter}")
-                else:
-                    for i in ends:
-                        issue(i, "YELLOW", "AUDIO_EVIDENCE_UNAVAILABLE", shard, role)
-                paired[role] = ends
-            except (OSError, ValueError, KeyError, TypeError, AttributeError) as ex:
-                issue(None, "YELLOW", "EVENT_STREAM", shard, role, last, ex)
-                paired[role] = {}
-
-            try:
-                startup = True
-                with plain(d / (role + ".BepInEx.log")).open(encoding="utf-8-sig") as f:
-                    for n, line in enumerate(f, 1):
-                        if MILESTONE.search(line):
-                            startup = False
-                        if BEP.match(line) or BRENT in line:
-                            msg = re.sub(r"^\s*\[[^]]+\]\s*", "", line, count=1)
-                            if not noise(msg, startup and n <= 120):
-                                issue(None, "RED", "U1_LOG", shard, role, n, msg.strip())
-            except (OSError, UnicodeError) as ex:
-                issue(None, "YELLOW", "MISSING_LOG", shard, role, detail=ex)
-                for i in done:
-                    issue(i, "YELLOW", "MISSING_LOG", shard, role)
-
-        for i in done:
-            if not all(i in paired.get(role, {}) for role in ROLES):
-                issue(i, "YELLOW", "U2_MISSING_ROLE_WINDOW", shard)
-                continue
-            windows[i] += 1
-            if windows[i] > 1:
-                issue(i, "YELLOW", "U2_DUPLICATE_COMPLETION", shard)
+        for veto in validate_duo(r, streams, a.get("exitCode"), "gun_sweep"):
+            issue(None, veto["status"], "DUO_GATE", shard, detail=veto["detail"])
+        if type(a.get("residual")) is int and a["residual"] > 0:
+            issue(None, "RED", "RESIDUAL_ETG", shard)
+        for i in batch:  # In-progress legs can contain a confirmed leak. Don't discard the evidence.
             item = records[i]
-            if paired["host"][i][2].get("fired") is True:
-                item["clientSynced"] = None
-                item["clientSyncEvidence"] = None
-                reason = "missing or unreliable presentation capability or case boundary"
-                j = batch.index(i)
-                prev = end_ms.get(batch[j - 1]) if j else (0, 0.0)
-                if (windows[i] == 1 and not sync_faults and len(sync_caps) == 1
-                        and i in begin_ms and i in end_ms and prev is not None):
-                    cap_seq, cap = sync_caps[0]
-                    lo, start = begin_ms[i]
-                    hi, finish = end_ms[i]
-                    if (cap.get("version") == 1 and cap_seq < lo < hi and start <= finish
-                            and all(cap.get(k) is True for k in ("shadow", "shot77", "mesh79"))):
-                        h = paired["host"][i][2]
-                        eff = h.get("effectivePickupObjectId", i)
-                        alias = (i == 545 and integer(eff) and eff == 544)
-                        valid = (integer(eff) and (eff == i or alias)
-                                 and h.get("status") == "ok"
-                                 and h.get("fired") is True and h.get("cleaned") is True)
-                        hit = next(((s, tm, w) for s, tm, w in sync_hits
-                                    if valid and w["pickupObjectId"] == eff
-                                    and max(prev[0], cap_seq) < s < hi
-                                    and max(prev[1], start - 150.0) <= tm <= finish
-                                    and ((s < lo and tm <= start) or (s > lo and tm >= start))
-                                    and (not alias or (
-                                        w["route"] == "shadow_projectile"
-                                        and s > lo and tm >= start
-                                        and 544 not in batch[:j]))), None)
-                        item["clientSynced"] = hit is not None
-                        if hit:
-                            s, tm, w = hit
-                            item["clientSyncEvidence"] = dict(
-                                w, shard=shard, seq=s, tMonoMs=tm,
-                                requestedId=i, effectiveId=eff)
-                            reason = None
-                        else:
-                            reason = "no attributable client presentation witness in case window"
-                if reason:
-                    issue(i, "YELLOW", "CLIENT_SYNC_MISSING", shard, "client",
-                          paired["client"][i][1], reason)
-            item["evidence"] = {role: {"shard": shard, "beginSeq": paired[role][i][0],
-                                       "endSeq": paired[role][i][1]} for role in ROLES}
-            ms = paired["host"][i][2].get("elapsedMs")
-            if type(ms) in (int, float) and math.isfinite(ms) and ms >= 0:
-                item["elapsedMs"] = ms
+            if i in done:
+                windows[i] += 1
+                if windows[i] > 1:
+                    issue(i, "YELLOW", "DUPLICATE_COMPLETION", shard)
+            for actor in actors:
+                leg = grade_projectile_tail(streams, i, actor)
+                item.setdefault("legs", []).append(dict(leg, shard=shard))
+                for problem in leg["issues"]:
+                    code = problem["detail"].split()[0]
+                    issue(i, problem["status"], code, shard, actor, detail=problem["detail"])
+                hit = leg["witness"].get("hit")
+                if actor == "host":
+                    item["clientSynced"] = hit is not None
+                    item["clientSyncEvidence"] = dict(hit, shard=shard) if hit else None
+                else:
+                    item["hostSynced"] = hit is not None
+                    item["hostSyncEvidence"] = dict(hit, shard=shard) if hit else None
+                for ev in streams[actor]:
+                    if ev["type"] == "case_end" and ev["payload"].get("caseId") == leg["caseId"]:
+                        ms = ev["payload"].get("elapsedMs")
+                        if integer(ms):
+                            item["elapsedMs"] = item.get("elapsedMs", 0) + ms
 
     for i, row in records.items():
+        for entry in global_issues:
+            if entry["shard"] in row["attempts"]:
+                row["issues"].append(entry)
         if not windows[i] and not any(x["color"] == "RED" for x in row["issues"]):
             issue(i, "YELLOW", "NO_CONFIRMED_COMPLETION", "")
         colors = {x["color"] for x in row["issues"]}
@@ -584,13 +445,10 @@ def analyze(root, state):
     md = ["# 枪械巡检", "", f"SHA256: {cfg['sha256']} · Seed: {cfg['seed']}", "",
           f"总数 {len(ids)}：GREEN {totals['GREEN']} / RED {totals['RED']} / YELLOW {totals['YELLOW']}。",
           f"分片总耗时 {timing['shardSeconds']} 秒；用例耗时中位数 {timing['medianCaseMs']} ms。", "",
-          "| ID | 名称 | 状态 | 客端同步 | 分片数 | 耗时 ms | 问题 |", "|---:|---|---|---|---:|---:|---|"]
+          "| ID | 名称 | 状态 | 各方向尾窗 | 分片数 | 耗时 ms | 问题 |", "|---:|---|---|---|---:|---:|---|"]
     for row in records.values():
         problems = ", ".join(sorted({x["code"] for x in row["issues"]}))
-        sync = {True: "已观察", False: "未观察", None: "未知"}[row["clientSynced"]]
-        witness = row.get("clientSyncEvidence")
-        if witness:
-            sync += " " + witness["route"] + " #" + str(witness["seq"])
+        sync = ", ".join(f"{leg['actor']}→peer: {leg['status']}" for leg in row.get("legs", [])) or "无证据"
         md.append(f"| {row['id']} | {esc(row['name'])} | {row['color']} | {esc(sync)} | "
                   f"{len(row['attempts'])} | {row.get('elapsedMs', '-')} | {problems} |")
     md += ["", "## 聚合签名", ""]
@@ -609,7 +467,8 @@ def main():
     p.add_argument("--ids")
     p.add_argument("--seed", type=int, default=892748981)
     p.add_argument("--size", type=int, default=10)
-    p.add_argument("--timeout", type=int, default=180)
+    p.add_argument("--timeout", type=int, default=360)
+    p.add_argument("--directions", type=str.lower, choices=("host", "client", "both"), default="host")
     args = p.parse_args()
     root = plain(Path(os.path.abspath(args.sweep_dir)))
     if root.parent != RUNS or not re.fullmatch(r"[A-Za-z0-9_-]+_gun_sweep", root.name):

@@ -539,8 +539,14 @@ namespace EtgMultiplayer
                     {
                         hostPlayer.carriedConsumables.Currency += amount;
                         personalCoinsReturned++;
-                        if (collectorSlot != 0)
-                            TryPlayCoinAudio("Play_OBJ_coin_small_01", hostPlayer.gameObject);
+                        // The owner credit, not the flight target, owns the personal cue.
+                        try
+                        {
+                            CurrencyPickup source = coin.pickup != null ? coin.pickup : CoinPickupFromWire(coin.pickupObjectId);
+                            if (source != null)
+                                TryPlayCoinAudio(CoinPickupEventName(source.PickupObjectId), hostPlayer.gameObject);
+                        }
+                        catch (Exception) { /* Presentation cannot change the credit. */ }
                     }
                     else
                     {
@@ -600,7 +606,8 @@ namespace EtgMultiplayer
                 {
                     localPlayer.carriedConsumables.Currency += amount;
                     personalCoinsCreditsApplied++;
-                    TryPlayCoinAudio("Play_OBJ_coin_small_01", localPlayer.gameObject);
+                    try { TryPlayCoinAudio(PersonalCoinPickupEventName(coinId, revision, ownerSlot, amount), localPlayer.gameObject); }
+                    catch (Exception) { /* Still acknowledge the credited coin. */ }
                     LogBoth("Personal coin credit applied: coin=" + coinId + " +" + amount
                         + " (collected by slot" + collectorSlot + ")");
                 }

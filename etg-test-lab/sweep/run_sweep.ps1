@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory,ParameterSetName='Selected')][string]$Ids,
     [Parameter(Mandatory,ParameterSetName='All')][switch]$AllGuns,
     [ValidateRange(1,500)][int]$ShardSize = 10,
-    [ValidateRange(1,3600)][int]$TimeoutPerShardSec = 180,
+    [ValidateRange(1,3600)][int]$TimeoutPerShardSec = 360,
+    [ValidateSet('Both','Host','Client')][string]$Directions = 'Host',
     [string]$CandidateDll = '',
     [int]$Seed = 892748981,
     [string]$OutDir = ''
@@ -54,6 +55,6 @@ if ([IO.Path]::GetDirectoryName($OutDir) -ine $runs -or
 }
 $driveArgs = @('--sweep-dir',$OutDir,'--drive','--candidate',$CandidateDll,
                '--ids',($numbers -join ','),'--seed',$Seed,'--size',$ShardSize,
-               '--timeout',$TimeoutPerShardSec)
+               '--timeout',$TimeoutPerShardSec,'--directions',$Directions.ToLowerInvariant())
 & python -I -S -B $analyzer @driveArgs
 exit $LASTEXITCODE

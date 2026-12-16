@@ -904,8 +904,12 @@ namespace EtgMultiplayer
             frame.x = position.x;
             frame.y = position.y;
             frame.flags = data[6];
-            frame.clip = data[7];
-            frame.frame = data[20];
+            frame.overrideAnimKind = player.remoteOverrideAnimKind;
+            if (frame.overrideAnimKind != PlayoutFrame.UnknownOverrideAnimKind)
+            {
+                frame.clip = data[7];
+                frame.frame = data[20];
+            }
             frame.sprX = (data[21] - 128) / 8f;
             frame.gunId = player.remoteGunId;
             frame.gunAngle = player.remoteGunAngle;

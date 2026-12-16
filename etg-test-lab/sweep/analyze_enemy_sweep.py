@@ -3,22 +3,12 @@ import json
 import math
 import os
 import sys
+from pathlib import Path
 
+# The lab launchers also use python -I -S.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sweep_gates import read_role, strict_json, grade_replica_progress, validate_duo
 
-def load_ndjson(path):
-    rows = []
-    if not os.path.exists(path):
-        return rows
-    with open(path, "r", encoding="utf-8", errors="replace") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rows.append(json.loads(line))
-            except Exception:
-                pass
-    return rows
 
 
 DOOR_MIMIC = "9189f46c47564ed588b9108965f975c9"
@@ -172,7 +162,7 @@ def bind_sample_count(guid, wire, host_end, events, rows):
     return len(frames), None
 
 
-def grade_enemy(guid, host, client, rows, errors, healthy, binding=None):
+def grade_enemy(guid, host, client, rows, errors, healthy, binding=None, roots=None):
     if errors:
         return "RED", "runtime_error:" + ",".join(errors)
     if not host or not client:
@@ -292,6 +282,11 @@ def grade_enemy(guid, host, client, rows, errors, healthy, binding=None):
         return "YELLOW", "CRITTER_SHORT_LIVED_BIND_ONLY"
     if count < 2 or not (child or changed):
         return "YELLOW", f"weak replica evidence(samples={count},child={child},frameChanged={changed})"
+    if not roots:
+        return "YELLOW", "ROOT_PROGRESS_UNPROVEN"
+    status, why = grade_replica_progress(roots, wire)
+    if status != "GREEN":
+        return status, why
     return "GREEN", f"enemy_synced(wireId={wire},samples={count},child={child},frameChanged={changed})"
 
 
@@ -303,25 +298,32 @@ def main():
     ap.add_argument("--suite", default="Pilot")
     ap.add_argument("--shard-index", type=int, default=0)
     ap.add_argument("--shard-count", type=int, default=1)
+    ap.add_argument("--launcher-exit", type=int)
+    ap.add_argument("--seed", type=int)
     args = ap.parse_args()
 
     manifest_path = os.path.join(args.run_dir, "run.json")
-    manifest = json.load(open(manifest_path, "r", encoding="utf-8")) if os.path.exists(manifest_path) else {}
+    manifest = strict_json(Path(manifest_path).read_text(encoding="utf-8-sig")) if os.path.exists(manifest_path) else {}
     cat = json.load(open(args.catalog, "r", encoding="utf-8"))
     enemy_meta = {}
     for key in ("enemies", "bosses"):
         for x in cat.get(key, []):
             enemy_meta[str(x.get("myGuid"))] = x
 
-    host_events = load_ndjson(os.path.join(args.run_dir, "host.events.ndjson"))
-    client_events = load_ndjson(os.path.join(args.run_dir, "client.events.ndjson"))
+    host_events, host_errors = read_role(args.run_dir, "host")
+    client_events, client_errors = read_role(args.run_dir, "client")
+    gate_errors = host_errors + client_errors
+    checks = validate_duo(manifest, {"host": host_events, "client": client_events},
+                          args.launcher_exit, "enemy_sweep", require_launcher=False)
+    gate_errors.extend(x["detail"] for x in checks if x["status"] == "RED")
+    gate_missing = [x["detail"] for x in checks if x["status"] == "YELLOW"]
+    if args.seed is not None and manifest.get("seed") != args.seed:
+        gate_missing.append("seed mismatch")
 
     host_end = {}
     host_terminals, bind_windows, probe_targets = {}, {}, set()
     current = None
     client_sync = {}
-    host_errors = []
-    client_errors = []
     samples = {}
     host_case_errors = error_windows(host_events)
     client_case_errors = error_windows(client_events)
@@ -332,8 +334,6 @@ def main():
         if t == "case_end" and p.get("guid"):
             host_end[p["guid"].lower()] = p
             host_terminals[p["guid"].lower()] = ev
-        elif t in ERROR_TYPES:
-            host_errors.append(ev)
 
     for ev in client_events:
         t = ev.get("type")
@@ -352,14 +352,13 @@ def main():
             client_sync[p["guid"].lower()] = p
         elif t == "enemy_replica_sample" and p.get("guid"):
             samples.setdefault(p["guid"].lower(), []).append(p)
-        elif t in ERROR_TYPES:
-            client_errors.append(ev)
 
     roles = manifest.get("roles") or {}
     host_exit = (roles.get("host") or {}).get("exitCode")
     client_exit = (roles.get("client") or {}).get("exitCode")
     residual = manifest.get("residualEtgCount")
-    run_healthy = (host_exit == 0 and client_exit == 0 and residual == 0 and not manifest.get("runnerError"))
+    run_healthy = (host_exit == 0 and client_exit == 0 and residual == 0
+                   and not manifest.get("runnerError") and not gate_errors and not gate_missing)
 
     guids = [g.strip().lower() for g in args.guids.split(",") if g.strip()]
     results = []
@@ -374,9 +373,16 @@ def main():
         binding = None
         if g in SHORT_LIVED and g in probe_targets:
             binding = host_terminals.get(g), bind_windows.get(g, [])
+        roots = {role: [x for x in stream if x["type"] == "body_pose"
+                        and x["payload"].get("guid") == g] for role, stream in
+                 (("host", host_events), ("client", client_events))}
         verdict, reason = grade_enemy(g, h, c, samples.get(g, []),
-                                      host_case_errors.get(g, []) + client_case_errors.get(g, []), run_healthy, binding)
+                                      host_case_errors.get(g, []) + client_case_errors.get(g, []), run_healthy, binding, roots)
 
+        if gate_errors:
+            verdict, reason = "RED", f"duo veto: {gate_errors[0]}; case: {reason}"
+        elif not run_healthy and verdict == "GREEN":
+            verdict, reason = "YELLOW", "incomplete duo; " + reason
         counts[verdict] += 1
         results.append({
             "guid": g,
@@ -401,6 +407,9 @@ def main():
         "residualEtgCount": residual,
         "hostErrorCount": len(host_errors),
         "clientErrorCount": len(client_errors),
+        "gateErrors": gate_errors,
+        "gateMissing": gate_missing,
+        "launcherExit": args.launcher_exit,
         "counts": counts,
         "cases": results,
     }

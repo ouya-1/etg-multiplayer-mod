@@ -402,9 +402,41 @@ namespace EtgMultiplayer
             }
         }
 
+        private static string CoinPickupEventName(int pickupId)
+        {
+            // The replica carries a stock pickup id even if its sprite is renamed or unavailable.
+            if (pickupId == 74) return "Play_OBJ_coin_large_01";
+            return pickupId == 70 ? "Play_OBJ_coin_medium_01" : "Play_OBJ_coin_small_01";
+        }
+
+        private string PersonalCoinPickupEventName(uint coinId, uint revision, byte ownerSlot, int amount)
+        {
+            WorldCoin coin;
+            if (worldCoins.TryGetValue(coinId, out coin) && coin.floor == myFloor && !coin.isMeta
+                && coin.personalOwnerSlot == ownerSlot && coin.amount == amount && coin.revision < revision)
+            {
+                CurrencyPickup pickup = coin.pickup != null ? coin.pickup : CoinPickupFromWire(coin.pickupObjectId);
+                if (pickup != null) return CoinPickupEventName(pickup.PickupObjectId);
+            }
+
+            // Remove may arrive first. A native wallet spill uses the stock denominations;
+            // use the credit amount only when it identifies one unambiguous stock prefab.
+            if (!PickupObjectDatabase.HasInstance) return null;
+            CurrencyPickup gold = PickupObjectDatabase.GetById(74) as CurrencyPickup;
+            CurrencyPickup silver = PickupObjectDatabase.GetById(70) as CurrencyPickup;
+            CurrencyPickup bronze = PickupObjectDatabase.GetById(68) as CurrencyPickup;
+            if (gold == null || silver == null || bronze == null || gold.IsMetaCurrency || silver.IsMetaCurrency
+                || bronze.IsMetaCurrency || gold.PickupObjectId != 74 || silver.PickupObjectId != 70 || bronze.PickupObjectId != 68
+                || bronze.currencyValue <= 0 || bronze.currencyValue >= silver.currencyValue
+                || silver.currencyValue >= gold.currencyValue) return null;
+            if (amount == gold.currencyValue) return CoinPickupEventName(74);
+            if (amount == silver.currencyValue) return CoinPickupEventName(70);
+            return amount == bronze.currencyValue ? CoinPickupEventName(68) : null;
+        }
+
         private void TryPlayCoinAudio(string eventName, GameObject target)
         {
-            if (target == null) return;
+            if (eventName == null || target == null) return;
             float now = Time.unscaledTime;
             if (now - lastCoinSoundAt < CoinAudioThrottleSeconds) return;
             lastCoinSoundAt = now;

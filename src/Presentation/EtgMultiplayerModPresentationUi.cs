@@ -133,6 +133,7 @@ namespace EtgMultiplayer
                             {
                                 target = new Vector3(px, py, p.netPos.z);
                                 p.presClip = shown.clip;
+                                p.presOverrideAnimKind = shown.overrideAnimKind;
                                 p.presClipFlags = shown.flags;
                                 p.presFrame = shown.frame;
                                 p.presFlip = (shown.flags & FlagFlipX) != 0;
@@ -149,6 +150,7 @@ namespace EtgMultiplayer
                         {
                             playoutLegacyFrames++;
                             p.presClip = p.clipIndex;
+                            p.presOverrideAnimKind = p.remoteOverrideAnimKind;
                             p.presClipFlags = p.clipFlags;
                             p.presFrame = p.clipFrame;
                             p.presFlip = p.flipX;
@@ -643,6 +645,12 @@ namespace EtgMultiplayer
             }
         }
 
+        private static tk2dSpriteAnimationClip NamedPoseClip(tk2dSpriteAnimationClip[] clips, string name)
+        {
+            int index = PoseClipIndexByName(clips, name);
+            return index >= 0 ? clips[index] : null;
+        }
+
         private void DriveGhostAnimation(Peer p, int key, GameObject go)
         {
             try
@@ -688,8 +696,16 @@ namespace EtgMultiplayer
                 // search): scanning the children every frame allocated an array per frame.
                 GhostBody ghostBody = GhostBodyFor(key, go);
                 tk2dSpriteAnimator anim = ghostBody.animator;
-                if (anim == null || anim.Library == null || anim.Library.clips == null) return;
-                ApplyRemoteCostume(p, anim);
+                if (anim == null) return;
+                anim.playAutomatically = false;
+                // A bad CurrentClip is also dangerous in tk2d's own LateUpdate, even when
+                // this pose is skipped. Stop without reading frame zero or resetting the sprite.
+                if (anim.CurrentClip != null && !PlayablePoseClip(anim.CurrentClip))
+                {
+                    anim.Stop();
+                    anim.ForceClearCurrentClip();
+                }
+                if (!ApplyRemoteCostume(p, anim)) return;
 
                 // #619：飞船形态不能按索引映射 clip。主机发的是**常规角色**的 clip 索引，
                 // 而 `PlayerCoopShip` 的库是另一套（shared_auto_002 的
@@ -710,14 +726,10 @@ namespace EtgMultiplayer
                     // （先用 `FlagFireCaptured` 试过：飞船走的是
                     // `bulletBank.CreateProjectileFromBank`，不经武器 muzzle pool，
                     // 那个位在飞船形态下不会置起。）
-                    tk2dSpriteAnimationClip[] shipClips = anim.Library != null ? anim.Library.clips : null;
-                    tk2dSpriteAnimationClip want = null;
-                    if (shipClips != null && p.presClip < shipClips.Length) want = shipClips[p.presClip];
-                    if (want == null && shipClips != null && shipClips.Length > 0)
-                    {
-                        want = anim.GetClipByName("idle_e");
-                        if (want == null) want = shipClips[0];
-                    }
+                    tk2dSpriteAnimationClip[] shipClips = anim.Library.clips;
+                    tk2dSpriteAnimationClip want = p.presClip < shipClips.Length ? shipClips[p.presClip] : null;
+                    if (!PlayablePoseClip(want)) want = NamedPoseClip(shipClips, "idle_e");
+                    if (want == null && PlayablePoseClip(shipClips[0])) want = shipClips[0];
                     if (want != null && anim.CurrentClip != want) anim.Play(want);
                     bool firing = want != null && want.name != null && want.name.StartsWith("fire");
                     tk2dBaseSprite shipSpr = ghostBody.animatorSprite;
@@ -793,7 +805,7 @@ namespace EtgMultiplayer
                         LogBoth("SHIP-ANIM firing=" + (firing ? 1 : 0)
                             + " lib=" + (anim.Library != null ? anim.Library.name : "-")
                             + " clip=" + (anim.CurrentClip != null ? anim.CurrentClip.name : "-")
-                            + " frame=" + anim.CurrentFrame
+                            + " frame=" + (PlayablePoseClip(anim.CurrentClip) ? EnemyChildPlayback.ReadFrame(anim) : -1)
                             + " id=" + (s2 != null ? s2.spriteId : -1)
                             + " obj=" + (s2 != null ? s2.gameObject.name : "-")
                             + " mat=" + (m2 != null ? m2.name : "-")
@@ -817,19 +829,28 @@ namespace EtgMultiplayer
                 if ((p.presClipFlags & FlagPilotPose) != 0)
                 {
                     tk2dSpriteAnimation common = PilotPoseLibrary;
-                    tk2dSpriteAnimationClip named = p.presClip != byte.MaxValue && common != null && p.presClip < common.clips.Length
-                        ? common.clips[p.presClip] : null;
-                    poseClip = named != null && common != anim.Library ? anim.GetClipByName(named.name) : named;
+                    tk2dSpriteAnimationClip named = p.presClip != byte.MaxValue && common != null
+                        && common.clips != null && p.presClip < common.clips.Length ? common.clips[p.presClip] : null;
+                    poseClip = named != null && common != anim.Library ? NamedPoseClip(clips, named.name) : named;
                     localFallback = poseClip == null;
                 }
                 else if (CompatShadowCharacter.IsCustomIdentity(p.charIdentity)
-                    && p.remoteOverrideAnimKind == OverrideAnimNone)
+                    && p.presOverrideAnimKind == OverrideAnimNone)
                 {
                     // An older native pose can outlive its announced body in the playout history.
                     // Its private library index says nothing about the new custom body's action.
                     localFallback = true;
                 }
-                if (localFallback) poseClip = anim.GetClipByName("idle") ?? anim.DefaultClip;
+                if (localFallback || !PlayablePoseClip(poseClip))
+                {
+                    // Keep a valid current action on a bad sample; after a swap choose only
+                    // a validated idle from the new library, never the old library's default ID.
+                    poseClip = localFallback || anim.CurrentClip == null ? NamedPoseClip(clips, "idle") : null;
+                    if (poseClip == null && localFallback && p.presOverrideAnimKind == OverrideAnimNone
+                        && (uint)anim.DefaultClipId < (uint)clips.Length && PlayablePoseClip(clips[anim.DefaultClipId]))
+                        poseClip = clips[anim.DefaultClipId];
+                    localFallback = true;
+                }
                 bool clipChanged = poseClip != null && anim.CurrentClip != poseClip;
                 // 用户 2026-09-23 现场（"自从开始 3 非主机不同延迟测试，角色就一直闪烁"）：
                 // 旧代码把"相位漂移 > 2 帧"和"换 clip"一样处理 —— 都 `anim.Play(clip, startTime)`，
@@ -838,8 +859,8 @@ namespace EtgMultiplayer
                 // 现在：换 clip 才 `Play`（必须重启）；同一条 clip 内的相位漂移只**挪播放头**
                 // （原生 `SetFrame(frame, triggerEvent:false)`），并且**限流**（0.2s 最多一次），
                 // 抖动再快也不会把动画打成频闪。
-                int frameDrift = (!localFallback && !clipChanged && anim.CurrentClip != null)
-                    ? Mathf.Abs(anim.CurrentFrame - (int)p.presFrame) : 0;
+                int frameDrift = (!localFallback && !clipChanged && poseClip != null)
+                    ? Mathf.Abs(EnemyChildPlayback.ReadFrame(anim) - (int)p.presFrame) : 0;
                 // 对照计数：**旧逻辑**（阈值 2 帧、`Play` 重启）会触发多少次 —— 用来量化
                 // "抖动把动画打成频闪"这件事，而不是只给一句结论。
                 if (frameDrift > 2) ghostFrameWouldRestart++;
@@ -854,12 +875,9 @@ namespace EtgMultiplayer
                 }
                 else if (drifted && Time.unscaledTime - p.ghostFrameNudgeAt >= GhostFrameNudgeSeconds)
                 {
-                    tk2dSpriteAnimationClip c = poseClip;
-                    // 空帧表的 clip 不能 `SetFrame`（`Clamp(x, 0, -1)` 会把 -1 递进去）。
-                    if (c == null || c.frames == null || c.frames.Length == 0) return;
                     p.ghostFrameNudgeAt = Time.unscaledTime;
                     ghostFrameNudges++;
-                    anim.SetFrame(Mathf.Clamp((int)p.presFrame, 0, c.frames.Length - 1), false);
+                    EnemyChildPlayback.Seek(anim, Mathf.Clamp((int)p.presFrame, 0, poseClip.frames.Length - 1), true);
                 }
                 tk2dBaseSprite bodySpr = ghostBody.animatorSprite;
                 if (bodySpr != null)
@@ -979,54 +997,36 @@ namespace EtgMultiplayer
             return bestAnimator;
         }
 
-        private void ApplyRemoteCostume(Peer p, tk2dSpriteAnimator anim)
+        private bool ApplyRemoteCostume(Peer p, tk2dSpriteAnimator anim)
         {
+            // Buffered and latest poses both keep the last valid animation on an unconfirmed library.
+            if (p.presOverrideAnimKind == PlayoutFrame.UnknownOverrideAnimKind) return false;
             GhostCostume costume;
-            if (!ghostCostumes.TryGetValue(p.assignedSlot, out costume)) return;
-            bool alternate = (p.presClipFlags & FlagPilotPose) != 0
-                ? (p.presClipFlags & FlagAltCostume) != 0 : p.remoteAltCostume;
-            byte overrideKind = p.remoteOverrideAnimKind;
-            tk2dSpriteAnimation overrideLib = ResolveOverrideAnimationLibrary(overrideKind);
-            if (overrideKind != OverrideAnimNone && overrideLib == null)
-            {
-                costumeMissing++;
-                return;
-            }
-            tk2dSpriteAnimation target = overrideLib != null
-                ? overrideLib
+            if (!ghostCostumes.TryGetValue(p.assignedSlot, out costume)) return false;
+            bool alternate = (p.presClipFlags & FlagAltCostume) != 0;
+            byte overrideKind = p.presOverrideAnimKind;
+            tk2dSpriteAnimation target = overrideKind != OverrideAnimNone
+                ? ResolveOverrideAnimationLibrary(overrideKind)
                 : (alternate ? costume.altLibrary : costume.baseLibrary);
-            if (overrideLib == null && alternate && costume.altLibrary == null)
+            if (target == null || target.clips == null || target.clips.Length == 0)
             {
                 costumeMissing++;
-                return;
+                return false; // The sample's index cannot address the previous library.
             }
-            if (costume.overrideApplied == overrideKind
-                && (overrideLib != null || costume.altApplied == alternate)
-                && anim.Library == target)
-                return;
-            if (target == null || anim.Library == target)
+            if (anim.Library == target && costume.overrideApplied == overrideKind && costume.altApplied == alternate)
+                return true;
+            if (anim.Library != target)
             {
-                costume.overrideApplied = overrideKind;
-                costume.altApplied = alternate;
-                return;
-            }
-            try
-            {
+                // StopAndResetFrame reads frames[0]; Play(oldName) can select an empty
+                // placeholder. Let the same sample choose the new clip once, below.
+                anim.Stop();
+                anim.ForceClearCurrentClip();
                 anim.Library = target;
-                anim.StopAndResetFrame();
-                if (anim.CurrentClip != null) anim.Play(anim.CurrentClip.name);
-                costume.overrideApplied = overrideKind;
-                costume.altApplied = alternate;
                 costumeSwaps++;
-                // The clip index in the pose belongs to the shooter's current library, so the clip
-                // is re-resolved from the swapped-in library on the next drive (the current clip
-                // is a different object now, which is what forces the resync).
             }
-            catch (Exception e)
-            {
-                costumeMissing++;
-                LogBoth("costume swap for slot " + p.assignedSlot + " failed: " + e.Message);
-            }
+            costume.overrideApplied = overrideKind;
+            costume.altApplied = alternate;
+            return true;
         }
 
         private void ClearGhosts()

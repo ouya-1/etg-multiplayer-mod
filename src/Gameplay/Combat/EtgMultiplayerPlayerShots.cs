@@ -252,6 +252,32 @@ namespace EtgMultiplayer
             playerShotRangeOverrides.Add(projectile);
             projectile.SkipDistanceElapsedCheck = true;
         }
+
+        // Half the native 270-pixel view at 16 pixels/unit. Preserve close-range ends without
+        // depending on either peer's current zoom, or capping ordinary room-crossing shots.
+        private const float ShortPlayerShotRange = 270f / (2f * 16f);
+
+        private bool ApplyPlayerShotRange(Projectile p)
+        {
+            ProjectileData data = p.baseData;
+            if (data != null && data.range >= 0f && !float.IsInfinity(data.range)
+                && (data.range <= ShortPlayerShotRange || (data.UsesCustomAccelerationCurve
+                    ? data.AccelerationCurve != null && data.AccelerationCurve.Evaluate(1f) == 0f
+                    : data.damping > 0f))
+                && !p.ManualControl && !p.IsBulletScript && p.OverrideMotionModule == null
+                && p.PreMoveModifiers == null && p.ModifyVelocity == null
+                && p.DestroyMode == Projectile.ProjectileDestroyMode.Destroy && p.GetComponent<BeamController>() == null)
+            {
+                // Owner is assigned before Gun applies stat multipliers and post-processing.
+                // Reconsider only our own override, never a native or third-party skip.
+                if (p.SkipDistanceElapsedCheck && playerShotRangeOverrides.Contains(p)) RestoreProjectileRange(p);
+                return false;
+            }
+            if (p.SkipDistanceElapsedCheck) return false;
+            UncapPlayerShotRange(p);
+            return true;
+        }
+
         // P3-2: why a local projectile did not enter 0x77.  `notReady` is the charge-shot
         // "sprite not built yet" population (the periodic rescan retries it), `unresolved` is
         // the template-resolution failure, `tiled` counts the tiled sprites that are now
@@ -544,20 +570,21 @@ namespace EtgMultiplayer
         // 而 `baseData.range` 是武器射程（`decompiled/Gun.cs:4566` 按 `RangeMultiplier` 缩放），
         // ETG 玩家武器射程本来就只有屏幕尺度。弹幕一死，射出端立刻发结束包、收端复制体销毁
         // （`[shots-end] livedMs` 7114 条样本：中位数 421ms、p90 1027ms）⇒ 观感就是"刚出屏幕就没了"。
-        // 这里用原生自带的开关 `Projectile.SkipDistanceElapsedCheck`（`Projectile.cs:530`）把它改成
-        // "**只由命中决定寿命**"：打到墙/敌人/机关才消失，不再有射程上限。
-        // 只对**玩家**弹幕生效（本钩子挂在 `PlayerController.DoPostProcessProjectile` 上），敌人弹幕的
-        // AI 射程语义原样不动。代价：玩家弹幕会飞出原射程（房间有墙，实际表现为"能打满整间"）。
+        // 普通长程弹保留超距；短程和减速弹由两端按相同规则保留原生距离检查。敌弹不变。
         public static void PlayerShotCreated(Projectile p)
         {
-            if (IsShadowProjectile(p) || IsShadowPlayer(p != null ? p.Owner as GameActor : null)) return;
-            if (Instance != null && Instance.sessionStarted && p != null
-                && p.Owner is PlayerController && !p.SkipDistanceElapsedCheck)
+            if (IsShadowProjectile(p))
             {
-                Instance.UncapPlayerShotRange(p);
+                if (p.enabled && Instance != null && Instance.sessionStarted) Instance.ApplyPlayerShotRange(p);
+                return;
+            }
+            if (IsShadowPlayer(p != null ? p.Owner as GameActor : null)) return;
+            if (Instance != null && Instance.sessionStarted && p != null
+                && p.Owner is PlayerController && Instance.ApplyPlayerShotRange(p))
+            {
                 playerShotRangeUncapped++;
                 if (playerShotRangeUncapped == 1 && Instance.verboseLogs)
-                    Instance.LogBoth("player projectile range cap disabled (SkipDistanceElapsedCheck) - bullets now end only on contact");
+                    Instance.LogBoth("extended player projectile range (SkipDistanceElapsedCheck) for eligible shots");
             }
             if (Instance != null) Instance.CaptureLocalPlayerShot(p);
         }
@@ -792,7 +819,7 @@ namespace EtgMultiplayer
             // original guard folded this in with the rest and left no trace.
             if (projectile.Owner != GameManager.Instance.PrimaryPlayer) { playerShotForeignOwner++; return; }
             // Split/secondary shots may bypass the player's post-process callback.
-            UncapPlayerShotRange(projectile);
+            ApplyPlayerShotRange(projectile);
             if (ShadowDrawsPlayerShot(GameManager.Instance.PrimaryPlayer, projectile))
             {
                 TrackCoopPastDuelShadowProjectile(projectile);

@@ -104,6 +104,36 @@ namespace EtgMultiplayer
             LogBoth("WEAPON: " + operation + " failed: " + (error == null ? "send rejected" : error.Message));
         }
 
+        // Gun.ContinueAttack keeps IsFiring set even after a blocked muzzle clears this
+        // instance's loop. Read the actual latch without boxing a bool on every pose.
+        private static readonly Func<Gun, bool> ContinuousMuzzleOut = BuildContinuousMuzzleReader();
+
+        private static Func<Gun, bool> BuildContinuousMuzzleReader()
+        {
+            System.Reflection.FieldInfo field = AccessTools.Field(typeof(Gun), "m_isContinuousMuzzleFlashOut");
+            if (field == null) return null;
+            try
+            {
+                var getter = new System.Reflection.Emit.DynamicMethod("Etgm_ContinuousMuzzleOut",
+                    typeof(bool), new Type[] { typeof(Gun) }, typeof(Gun), true);
+                var il = getter.GetILGenerator();
+                il.Emit(System.Reflection.Emit.OpCodes.Ldarg_0);
+                il.Emit(System.Reflection.Emit.OpCodes.Ldfld, field);
+                il.Emit(System.Reflection.Emit.OpCodes.Ret);
+                return (Func<Gun, bool>)getter.CreateDelegate(typeof(Func<Gun, bool>));
+            }
+            catch (Exception) { return null; }
+        }
+
+        private static bool GunFireActive(Gun gun)
+        {
+            if (!gun.IsFiring) return false;
+            if (!gun.usesContinuousMuzzleFlash || ContinuousMuzzleOut == null || ContinuousMuzzleOut(gun)) return true;
+            // Beam loops have their own presentation and don't depend on a muzzle pool.
+            ProjectileModule module = gun.DefaultModule;
+            return module != null && module.shootStyle == ProjectileModule.ShootStyle.Beam;
+        }
+
         // The native phase of the held weapon, as far as this process can read it.  A phase is
         // reported only when the native state actually says so; anything unreadable stays Idle.
         private static byte GunPhase(Gun gun, PlayerController player)
@@ -130,7 +160,7 @@ namespace EtgMultiplayer
                 if (gun.IsReloading || (gun.IsHeroSword && gun.spriteAnimator != null
                     && !string.IsNullOrEmpty(gun.reloadAnimation)
                     && gun.spriteAnimator.IsPlaying(gun.reloadAnimation))) return PhaseReload;
-                if (gun.IsFiring) return PhaseFire;
+                if (GunFireActive(gun)) return PhaseFire;
                 if (gun.DidTransformGunThisFrame) return PhaseTransform;
             }
             catch (Exception) { }
@@ -276,7 +306,8 @@ namespace EtgMultiplayer
             byte flags = 0;
             try
             {
-                if (gun.IsFiring) flags |= 1;
+                // DriveShadowGun also reads bit 0 as a hold independently of the phase.
+                if (GunFireActive(gun)) flags |= 1;
                 if (gun.IsReloading) flags |= 2;
                 if (gun.IsCharging) flags |= 4;
                 if (player.IsDodgeRolling) flags |= 8;

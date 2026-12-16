@@ -795,7 +795,10 @@ namespace EtgMultiplayer
         private void IngestWeaponFooter(Peer peer, byte[] data)
         {
             if (peer == null) return;
-            if (!WeaponFooterValid(data))
+            bool validFooter = WeaponFooterValid(data);
+            // Publish the library kind (or its absence) before the refused-footer return.
+            IngestDeathPresentation(peer, validFooter ? data : null);
+            if (!validFooter)
             {
                 // A build with a different pose layout: keep the body pose (which is validated
                 // separately) and show no gun rather than a wrong one.
@@ -811,7 +814,6 @@ namespace EtgMultiplayer
                 return;
             }
             peer.remoteGunId = FromWireGunId(BitConverter.ToUInt16(data, WeaponFooterOffset + 1));
-            IngestDeathPresentation(peer, data);
             peer.remoteGunSprite = BitConverter.ToUInt16(data, WeaponFooterOffset + 3);
             peer.remoteGunAngle = BitConverter.ToUInt16(data, WeaponFooterOffset + 5);
             peer.remoteGunState = data[WeaponFooterOffset + 7];
@@ -903,6 +905,8 @@ namespace EtgMultiplayer
                     secondary.present = false;
             }
             remoteSecondarySamples[peer.assignedSlot] = secondary;
+            // Several accepted poses can precede one draw. Don't lose the stop between two bursts.
+            ObserveRemoteMuzzlePhases(peer, secondary);
         }
         private readonly RemoteReloadOrigin[] remoteReloadOrigins = new RemoteReloadOrigin[MaxPeers + 1];
         private const int RemoteReloadLogLimit = 60;
@@ -1060,16 +1064,6 @@ namespace EtgMultiplayer
                 else LogBoth("gun presentation: VFXPool.SpawnAtPosition(Vector3) not found");
             }
             catch (Exception e) { LogBoth("gun presentation: pool capture patch failed: " + e); }
-            try
-            {
-                var spawn = AccessTools.Method(typeof(SpawnManager), "SpawnVFX", new Type[] {
-                    typeof(GameObject), typeof(Vector3), typeof(Quaternion), typeof(bool) });
-                if (spawn != null)
-                    harmony.Patch(spawn,
-                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CaptureGunVfxSpawned"));
-                else LogBoth("gun presentation: SpawnManager.SpawnVFX not found");
-            }
-            catch (Exception e) { LogBoth("gun presentation: spawned-VFX capture patch failed: " + e); }
             foreach (Type[] signature in new[] {
                 new Type[] { typeof(GameObject) },
                 new Type[] { typeof(GameObject), typeof(PathologicalGames.PrefabPool) } })

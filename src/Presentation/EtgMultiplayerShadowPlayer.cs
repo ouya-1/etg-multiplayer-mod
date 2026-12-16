@@ -434,6 +434,16 @@ namespace EtgMultiplayer
                 count++;
             }
 
+            // Read the native distance after HandleRange, before the next Move. No per-projectile
+            // delegate or timer, and no separate scan of the shadow projectile set.
+            MethodInfo handleRange = AccessTools.Method(typeof(Projectile), "HandleRange", Type.EmptyTypes);
+            if (handleRange != null)
+            {
+                harmony.Patch(handleRange, postfix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin), "RetireSpentShadowProjectile"));
+                count++;
+            }
+
             MethodInfo onRigid = AccessTools.Method(typeof(Projectile), "OnRigidbodyCollision",
                 new Type[] { typeof(CollisionData) });
             if (onRigid != null)
@@ -1275,6 +1285,42 @@ namespace EtgMultiplayer
             }
         }
 
+        private static void RetireSpentShadowProjectile(Projectile __instance)
+        {
+            Projectile p = __instance;
+            ProjectileData data = p.baseData;
+            if (p.SkipDistanceElapsedCheck || data == null || !(data.damping > 0f || data.UsesCustomAccelerationCurve)
+                || !IsShadowProjectile(p) || p.GetType() != typeof(Projectile) || !p.enabled
+                || p.ManualControl || p.IsBulletScript || p.OverrideMotionModule != null
+                || p.PreMoveModifiers != null || p.ModifyVelocity != null
+                || p.DestroyMode != Projectile.ProjectileDestroyMode.Destroy
+                || !(p.LocalDeltaTime > 0f) || !(data.speed > 0f) || float.IsInfinity(data.range)) return;
+            float distance = p.GetElapsedDistance();
+            if (!(distance > 0f && distance <= data.range)) return; // unlaunched or already ended natively
+            if (data.UsesCustomAccelerationCurve)
+            {
+                // A zero in the middle can be an intentional pause before acceleration.
+                if (data.AccelerationCurve == null || !(data.CustomAccelerationCurveDuration > 0f)
+                    || p.ElapsedTime - data.IgnoreAccelCurveTime < data.CustomAccelerationCurveDuration
+                    || data.AccelerationCurve.Evaluate(1f) != 0f || p.Speed != 0f) return;
+            }
+            else
+            {
+                // Native Move multiplies v by (1 - damping * dt). Its remaining travel is
+                // v / damping. Require even the launch-speed decay bound to fit in half a
+                // physics pixel: a transient zero or a paused frame is not an end signal.
+                double halfPixelSpeed = data.damping / 32.0;
+                if (!(p.Speed >= 0f && p.Speed <= halfPixelSpeed) || data.damping * p.LocalDeltaTime > 1f
+                    || distance + p.Speed / data.damping > data.range
+                    || data.speed * Math.Exp(-data.damping * p.ElapsedTime) > halfPixelSpeed) return;
+            }
+            // DieInAir(true, ...) still explodes and invokes death VFX and OnDestruction.
+            // Run only the Destroy-mode tail: pooled objects cross OnDespawned, unpooled
+            // ones are scheduled for destruction by Despawn and must disappear immediately.
+            if (!IsShadowPlayer(p.Owner) || p.HasDiedInAir || !p.gameObject.activeSelf) return;
+            if (!SpawnManager.Despawn(p.gameObject)) p.gameObject.SetActive(false);
+        }
+
         private static void NeutralizeShadowProjectile(Projectile p)
         {
             if (shadowProjectiles.Add(p)) shadowProjectilesCreated++;
@@ -1398,7 +1444,7 @@ namespace EtgMultiplayer
                 return;
             }
 
-            p.SkipDistanceElapsedCheck = true;
+            if (Instance != null) Instance.ApplyPlayerShotRange(p);
 
             if (beam != null)
             {

@@ -1,7 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [string]$Ids = '67,68,73,120,78',
+    [string]$Ids = '67,68,73,120,78,147,74',
     [ValidateSet('headless','desktop')][string]$Mode = 'headless',
     [ValidateRange(1,3600)][int]$TimeoutSec = 240,
     [ValidateRange(1,2147483647)][int]$Seed = 892748981,

@@ -14,7 +14,7 @@ function Parse-Unit($unit, $opt = $options) {
 
 $domains = [ordered]@{
     Mod = 'Awake Update LateUpdate OnGUI OnApplicationQuit OnDestroy TickFrameActors TickFrameInput RemotePoseFresh IsCompletePacket GameActorBlobShadowBuilder enemyChildAnimBatch peerFloorMismatchSince ghostCostumes RemoteOverrideColorId'
-    ModReplicaPlayback = 'ResolveBlobShadowBuilder BuildReplicaBlobShadow RestoreReplicaNativeVisuals ApplyEnemyChildVisibility ApplyEnemyVisibility InterpEntity InterpEntityHistory MeasureReplicaPresentation ApplyEnemyBodyFrame PendingEnemyChildAnim TrackHostEnemyChild TickEnemyChildAnim HandleEnemyChildAnim ApplyPendingEnemyChildAnim ApplyEnemyChildAnimRecord ResetEnemyChildAnimState'
+    ModReplicaPlayback = 'ResolveBlobShadowBuilder BuildReplicaBlobShadow RestoreReplicaNativeVisuals ApplyEnemyChildVisibility ApplyEnemyVisibility InterpEntity InterpEntityHistory MeasureReplicaPresentation ApplyEnemyBodyFrame IsReplicaLoopSectionStartValid PendingEnemyChildAnim TrackHostEnemyChild TickEnemyChildAnim HandleEnemyChildAnim ApplyPendingEnemyChildAnim ApplyEnemyChildAnimRecord ResetEnemyChildAnimState'
     ModPresentationUi = 'TickFlipMonitor PeerFloorMismatchSeconds TickGhosts GhostCostume MakeGhost MakeFallbackGhost DriveGhostAnimation ApplyRemoteOverrideColor ApplyRemoteCostume ClearGhosts EnumWindowsProc FindOwnWindowHandle WindowLookup EnforceWindowArrangement SyncNetworkPanelInputLock TryGetBraveInput ReleaseNetworkPanelInputLock TryConsumeNetworkPanelEscape CommitRebindKey DrawPanel'
 }
 $members = @{}
@@ -119,7 +119,7 @@ $code = @(
     'return alive; }'
     Project 'panelOpen panelEscapeConsumedFrame NetworkPanelInputSource panelInputLockedPlayer TryGetBraveInput SyncNetworkPanelInputLock ReleaseNetworkPanelInputLock TryConsumeNetworkPanelEscape'
     Project 'EnumWindowsProc windowLookupProc windowLookupClassBuf windowLookupUnity windowLookupResult windowLookupHiddenFallback FindOwnWindowHandle WindowLookup'
-    Project 'IsEnemySampleNewer enemyStates PendingEnemyChildAnim TrackHostEnemyChild'
+    Project 'IsEnemySampleNewer enemyStates PendingEnemyChildAnim TrackHostEnemyChild IsReplicaLoopSectionStartValid'
     foreach ($key in ($members.Keys | Where-Object { $_ -cmatch 'EnemyChildAnim(?!at)|^enemyChildAnim|^hostEnemyChildAnim' } | Sort-Object)) {
         if ($key -cne 'PendingEnemyChildAnim' -and $owner[$key] -in 'Mod','ModReplicaPlayback') { Project $key }
     }
@@ -191,7 +191,7 @@ $code = @(
         public bool enabled=true,activeInHierarchy=true;
         public tk2dBaseSprite() { renderer=gameObject=this; }
     }
-    class tk2dSpriteAnimationClip { public string name="attack_vfx"; public int[] frames=new int[19]; }
+    class tk2dSpriteAnimationClip { public enum WrapMode { Loop, LoopSection, Once, PingPong, RandomFrame, RandomLoop, Single } public string name="attack_vfx"; public int[] frames=new int[19]; public WrapMode wrapMode; public int loopStart; }
     class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips={new tk2dSpriteAnimationClip()}; }
     class tk2dSpriteAnimator {
         public tk2dSpriteAnimation Library=new tk2dSpriteAnimation();
@@ -313,12 +313,12 @@ $code = @(
             ReferenceEquals(callback.Target,this), "cached per-instance callback and buffer");
     }
     public static string Verify() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==409 && PluginVersion=="0.409.1","protocol");
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==409 && PluginVersion=="0.409.2","protocol");
         new EtgMultiplayerPlugin().Poses();
         new EtgMultiplayerPlugin().Children();
         new EtgMultiplayerPlugin().Panel();
         new EtgMultiplayerPlugin().Windows();
-        return "STAGE6_13_14 PASS checks="+checks+" failures=0 wire=255/409/0.409.1 C#5 offline; native=false";
+        return "STAGE6_13_14 PASS checks="+checks+" failures=0 wire=255/409/0.409.2 C#5 offline; native=false";
     }
 } }
 '@

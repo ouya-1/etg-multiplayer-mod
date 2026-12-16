@@ -12,6 +12,7 @@ namespace EtgMultiplayer
     {
         private readonly List<AIActor> playerProjectileTargets = new List<AIActor>();
         private readonly List<AIActor> playerMeleeTargets = new List<AIActor>();
+        private readonly List<AIActor> boomerangTargets = new List<AIActor>();
 
         // List-returning hooks keep their scratch until the native consumer exits. A chain
         // or melee callback can synchronously start another query, even for the same room.
@@ -43,6 +44,12 @@ namespace EtgMultiplayer
                 prefix: begin, transpiler: replace, finalizer: end);
             harmony.Patch(AccessTools.Method(typeof(CerebralBoreProjectile), "AcquireTarget"),
                 prefix: begin, transpiler: replace, finalizer: end);
+            MethodInfo tigerFind = AccessTools.Method(typeof(TigerProjectile), "FindTarget", Type.EmptyTypes);
+            MethodInfo tigerMoveNext = tigerFind == null ? null : AccessTools.EnumeratorMoveNext(tigerFind);
+            if (tigerMoveNext != null && TigerFindTargetOwnerField(tigerMoveNext.DeclaringType) != null)
+                harmony.Patch(tigerMoveNext, prefix: begin,
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TigerProjectileTargetsTranspiler"),
+                    finalizer: end);
             harmony.Patch(AccessTools.Method(typeof(SpawnProjModifier), "Update"),
                 prefix: begin, transpiler: replace, finalizer: end);
             harmony.Patch(AccessTools.Method(typeof(ChainBulletsModifier), "DoChain"),
@@ -76,7 +83,10 @@ namespace EtgMultiplayer
                 nearbyAction ? "PlayerProjectileNearbyEnemyAction"
                     : meleeTarget ? "PlayerMeleeRoomTargets"
                         : chainTarget ? "PlayerProjectileChainRoomTargets"
-                            : randomTarget ? "PlayerProjectileRandomRoomTarget" : "PlayerProjectileRoomTargets");
+                            : randomTarget ? "PlayerProjectileRandomRoomTarget"
+                                : __originalMethod.DeclaringType == typeof(BoomerangProjectile) ? "BoomerangRoomTargets"
+                                    : __originalMethod.DeclaringType == typeof(CerebralBoreProjectile)
+                                        ? "CerebralBoreRoomTargets" : "PlayerProjectileRoomTargets");
             foreach (CodeInstruction instruction in original)
             {
                 if (!instruction.Calls(query))
@@ -92,6 +102,43 @@ namespace EtgMultiplayer
                     yield return new CodeInstruction(OpCodes.Ldarg_2);
                 else if (randomTarget || __originalMethod.DeclaringType == typeof(HomingModifier))
                     yield return new CodeInstruction(OpCodes.Ldfld, projectile);
+                yield return new CodeInstruction(OpCodes.Call, replacement);
+            }
+        }
+
+        private static FieldInfo TigerFindTargetOwnerField(Type iteratorType)
+        {
+            if (iteratorType == null) return null;
+            FieldInfo found = null;
+            FieldInfo[] fields = iteratorType.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            for (int i = 0; i < fields.Length; i++)
+            {
+                if (fields[i].FieldType != typeof(TigerProjectile)) continue;
+                if (found != null) return null;
+                found = fields[i];
+            }
+            return found;
+        }
+
+        public static IEnumerable<CodeInstruction> TigerProjectileTargetsTranspiler(
+            IEnumerable<CodeInstruction> original, MethodBase __originalMethod)
+        {
+            FieldInfo ownerField = TigerFindTargetOwnerField(__originalMethod.DeclaringType);
+            MethodInfo query = AccessTools.Method(typeof(RoomHandler), "GetActiveEnemies",
+                new Type[] { typeof(RoomHandler.ActiveEnemyType) });
+            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "TigerRoomTargets");
+            foreach (CodeInstruction instruction in original)
+            {
+                if (ownerField == null || !instruction.Calls(query))
+                {
+                    yield return instruction;
+                    continue;
+                }
+                CodeInstruction owner = new CodeInstruction(OpCodes.Ldarg_0);
+                owner.labels.AddRange(instruction.labels);
+                owner.blocks.AddRange(instruction.blocks);
+                yield return owner;
+                yield return new CodeInstruction(OpCodes.Ldfld, ownerField);
                 yield return new CodeInstruction(OpCodes.Call, replacement);
             }
         }
@@ -165,16 +212,122 @@ namespace EtgMultiplayer
             return null;
         }
 
+        private enum PlayerTargetConsumer { Generic, Tiger, CerebralBore }
+
         public static List<AIActor> PlayerProjectileRoomTargets(RoomHandler room,
             RoomHandler.ActiveEnemyType type, Projectile projectile)
         {
+            return PlayerProjectileRoomTargetsForConsumer(room, type, projectile, PlayerTargetConsumer.Generic);
+        }
+
+        public static List<AIActor> TigerRoomTargets(RoomHandler room,
+            RoomHandler.ActiveEnemyType type, Projectile projectile)
+        {
+            return PlayerProjectileRoomTargetsForConsumer(room, type, projectile, PlayerTargetConsumer.Tiger);
+        }
+
+        public static List<AIActor> CerebralBoreRoomTargets(RoomHandler room,
+            RoomHandler.ActiveEnemyType type, Projectile projectile)
+        {
+            return PlayerProjectileRoomTargetsForConsumer(room, type, projectile, PlayerTargetConsumer.CerebralBore);
+        }
+
+        private static List<AIActor> PlayerProjectileRoomTargetsForConsumer(RoomHandler room,
+            RoomHandler.ActiveEnemyType type, Projectile projectile, PlayerTargetConsumer consumer)
+        {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !plugin.IsClient
-                || !(projectile.Owner is PlayerController)
-                || projectile.Owner != GameManager.Instance.PrimaryPlayer)
+                || projectile == null || !(projectile.Owner is PlayerController)
+                || !GameManager.HasInstance || projectile.Owner != GameManager.Instance.PrimaryPlayer)
                 return room.GetActiveEnemies(type);
 
-            return plugin.PlayerReplicaRoomTargets(room, plugin.PlayerTargetResult(plugin.playerProjectileTargets));
+            List<AIActor> targets = plugin.PlayerReplicaRoomTargets(room,
+                plugin.PlayerTargetResult(plugin.playerProjectileTargets));
+            if (consumer == PlayerTargetConsumer.Generic) return targets;
+
+            int kept = 0;
+            for (int i = 0; i < targets.Count; i++)
+            {
+                AIActor actor = targets[i];
+                if (consumer == PlayerTargetConsumer.Tiger ? CanTigerUseReplicaTarget(actor)
+                    : CanCerebralBoreUseReplicaTarget(actor))
+                    targets[kept++] = actor;
+            }
+            targets.RemoveRange(kept, targets.Count - kept);
+            return targets;
+        }
+
+        private static bool CanTigerUseReplicaTarget(AIActor actor)
+        {
+            // The native iterator reads both health and the root body's UnitCenter.
+            return actor != null && actor.healthHaver != null && actor.specRigidbody != null;
+        }
+
+        private static bool CanCerebralBoreUseReplicaTarget(AIActor actor)
+        {
+            // Tracking reads the sprite; boring reads the hitbox and interrupts non-boss AI.
+            return CanTigerUseReplicaTarget(actor) && actor.sprite != null
+                && actor.specRigidbody.HitboxPixelCollider != null
+                && (actor.healthHaver.IsBoss || actor.behaviorSpeculator != null);
+        }
+
+        // Keep Boomerang's native nearest-first, one-per-target queue and return path.
+        // The host also needs to skip native bodies that have not finished entering.
+        public static List<AIActor> BoomerangRoomTargets(RoomHandler room,
+            RoomHandler.ActiveEnemyType type, Projectile projectile)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || type != RoomHandler.ActiveEnemyType.All)
+                return room.GetActiveEnemies(type);
+
+            if (plugin.IsClient)
+            {
+                PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+                if (primary == null || projectile == null || projectile.Owner != primary)
+                    return room.GetActiveEnemies(type);
+
+                List<AIActor> replicas = plugin.PlayerReplicaRoomTargets(
+                    room, plugin.PlayerTargetResult(plugin.boomerangTargets));
+                int kept = 0;
+                for (int i = 0; i < replicas.Count; i++)
+                {
+                    AIActor actor = replicas[i];
+                    if (plugin.CanBoomerangTargetReplica(actor)) replicas[kept++] = actor;
+                }
+                replicas.RemoveRange(kept, replicas.Count - kept);
+                return replicas;
+            }
+
+            List<AIActor> native = room.GetActiveEnemies(type);
+            if (!plugin.hosting || native == null) return native;
+            List<AIActor> targets = plugin.PlayerTargetResult(plugin.boomerangTargets);
+            targets.Clear();
+            for (int i = 0; i < native.Count; i++)
+            {
+                AIActor actor = native[i];
+                if (!BoomerangTargetAlive(actor)) continue;
+                SpeculativeRigidbody body = actor.specRigidbody;
+                if (body != null && body.enabled && body.CollideWithOthers) targets.Add(actor);
+            }
+            return targets;
+        }
+
+        private static bool BoomerangTargetAlive(AIActor actor)
+        {
+            return actor != null && actor.gameObject.activeInHierarchy && !actor.IsGone
+                && (actor.healthHaver == null || !actor.healthHaver.IsDead);
+        }
+
+        private bool CanBoomerangTargetReplica(AIActor actor)
+        {
+            EnemyState state;
+            // hasSampleSeq denotes a full authoritative pose; a position correction alone
+            // is not enough. The authority's hittable bit, not renderer/engaged/AI enabled
+            // or the replica's native body before collision is applied, admits damage proxies.
+            return BoomerangTargetAlive(actor) && TryGetEnemyStateByActor(actor, out state)
+                && state != null && state.actor == actor && state.floor == myFloor
+                && state.hasSampleSeq && !state.clientTerminal && !state.deathObserved
+                && !state.inactive && !state.gone && state.hittable;
         }
 
         public static List<AIActor> PlayerMeleeRoomTargets(RoomHandler room,
@@ -195,6 +348,17 @@ namespace EtgMultiplayer
         }
 
         private List<AIActor> PlayerReplicaRoomTargets(RoomHandler room, List<AIActor> targets)
+        {
+            return CopyPlayerReplicaRoomBucket(room, targets, true);
+        }
+
+        private List<AIActor> PlayerReplicaRoomPresence(RoomHandler room, List<AIActor> targets)
+        {
+            return CopyPlayerReplicaRoomBucket(room, targets, false);
+        }
+
+        private List<AIActor> CopyPlayerReplicaRoomBucket(RoomHandler room, List<AIActor> targets,
+            bool requireHittable)
         {
             targets.Clear();
             Dungeon level = GameManager.Instance.Dungeon;
@@ -227,11 +391,22 @@ namespace EtgMultiplayer
                 replicaTargetFrame = frame;
             }
 
-            // Never hand the cached list to native code: some callers mutate their results.
+            // Cache spatial membership only: an authoritative pose can change readiness
+            // between two lookups in the same frame. Never mutate the shared bucket.
             if (replicaTargetRooms.TryGetValue((object)room ?? dungeon, out bucket))
-                foreach (AIActor actor in bucket)
-                    if (actor != null) targets.Add(actor);
+                AppendPlayerReplicaRoomTargets(bucket, targets, requireHittable);
             return targets;
+        }
+
+        private void AppendPlayerReplicaRoomTargets(List<AIActor> bucket, List<AIActor> targets,
+            bool requireHittable)
+        {
+            for (int i = 0; i < bucket.Count; i++)
+            {
+                AIActor actor = bucket[i];
+                if (actor != null && (!requireHittable || CanBoomerangTargetReplica(actor)))
+                    targets.Add(actor);
+            }
         }
     }
 }

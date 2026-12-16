@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-16 v0.409.2正式发行
+
+- 覆盖自 `v0.409.1` 以来合入的 5 类实机联机缺陷修复 + 同类全量加固 + `etg-test-lab` 门禁升级（外星引擎 `#177`/`#742` 与 14 把持续枪口焰武器停火 0 残留与短程弹幕安全回收、子弹蝙蝠四兄弟短循环动画与子动画加固、神光飞镖 `#656`/回旋镖 `#448`/客机追踪选敌过滤未出场增援怪、共享钥匙 `#67`/`#147` 与 `#74` 大金币/Boss 底座拾取音效补齐、小丑面具 `#607` 跨端除零防呆）。兼容代保持 **409 / wire255**，tag `v0.409.2` 固定 `a80d820002393d589eeab56ac7b187e64019cc16`。[发布说明（大白话版）](RELEASE-v0.409.2.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`；`EtgMultiplayerMod.dll` = `7,903,232` B，SHA256 `F5B71AAB2C2D94E47D03E4639B8A421599513E879E805E1E798FAB240F682BE2`；Harmony 静态校验 424 组补丁 / 17,909 成员引用 0 错 0 警告；无头双端实机 22/22 GREEN；`Build` 470 项、本地 `Verify` 462 项、下载回读 `Verify` 462 项均通过。
+- Gitea Release `id=78`（asset `206`/`207`/`208`）、GitHub Release `id=484895287`（asset `890744724`/`890744843`/`890744975`，脱敏提交 `551651d0`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.409.2`（`is_active=true`）三平台同步完成。
+
 ## 2026-12-16 v0.409.1正式发行
 
 - 覆盖自 `v0.409.0` 以来合入的全部 30 项改动：`#2419–#2473` 渐进重构、`#2474` 重构实机验证套件 12/12 双端验收、`#2475` `#2410/#2411` 尾项门禁加固与台账同步、`#2476` 远古空响弹（`#499`）豁免 Boss 空响配额、`#2477` 联机大厅双栏重设计与勾选框修复。兼容代保持 **409 / wire255**，tag `v0.409.1` 固定 `662106c0ba68ffcdcba463f6f7c0f1288f5cec67`。[发布说明（大白话版）](RELEASE-v0.409.1.md)。

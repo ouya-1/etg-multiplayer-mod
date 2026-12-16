@@ -6,12 +6,16 @@ import json
 import math
 from pathlib import Path
 import re
-import stat
+import sys
+
+# The lab launchers also use python -I -S.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sweep_gates import HeadlessNoise, read_role, row_error, safe, strict_json, grade_pickup_audio, PICKUP_AUDIO
 
 DEFAULT_IDS = [67, 68, 73, 120, 78]
 DEFAULT_KIND = {67: ("key", 1), 68: ("coin", 1), 73: ("heart", 0.5), 120: ("armor", 1), 78: ("ammo", 0)}
 NATIVE = {600: ("spread", ("pickup_spread_native",)), 727: ("rat_key", ("pickup_key_native",)),
-          147: ("key", ("pickup_key_native",)), 297: ("meta", ("pickup_meta_first", "pickup_meta_native"))}
+          67: ("key", ("pickup_key_native",)), 147: ("key", ("pickup_key_native",)), 297: ("meta", ("pickup_meta_first", "pickup_meta_native"))}
 SUPPORTED_KINDS = {**{p: kind for p, (kind, _) in DEFAULT_KIND.items()},
                    70: "coin", 74: "coin", 85: "heart",
                    **{p: kind for p, (kind, _) in NATIVE.items()}}
@@ -26,7 +30,7 @@ FIXTURE_GAPS = {
 NATIVE_EVENTS = {"pickup_snapshot"} | {event for _, events in NATIVE.values() for event in events}
 ROLES = ("host", "client")
 CASE_EVENTS = ("case_begin", "pickup_bound", "pickup_attempt", "pickup_observed", "pickup_cleanup", "case_end")
-ERRORS = {"unity_error", "bepinex_error"}
+KEY_SOUND = "Play_OBJ_key_pickup_01"
 LEVEL = {"GREEN": 0, "YELLOW": 1, "RED": 2}
 EXIT = {"GREEN": 0, "YELLOW": 2, "RED": 1}
 
@@ -75,73 +79,30 @@ def diag(row):
     return str(payload.get("message", payload.get("detail", row["type"])))[:240]
 
 
-def row_error(row):
-    return row["type"] in ERRORS or (row["type"] == "driver_milestone"
-        and row["payload"].get("stage") in ("scenario_failed", "driver_error"))
-
-
-def isolated_headless_noise(row, early, after):
-    if row["type"] not in ERRORS:
-        return False
-    p = row["payload"]
-    msg, stack = p.get("message"), p.get("stack", "")
-    if not isinstance(msg, str) or not isinstance(stack, str) or p.get("level", "Error") != "Error":
-        return False
-    if re.search(r"(EtgLabDriver\.Pickup|RuntimeDiffProbe\.(Pickup|Coin)|EtgMultiplayer\.\S*(Pickup|Coin|Heart|Ammo))", stack):
-        return False
-    msg = msg.strip()
-    if after:
-        return msg == "DELETING CURRENT MID GAME SAVE"
-    if not early:
-        return False
-    if msg in {"DOING STARTUP SEED DATA", "Not able to determine the direction of a wall mimic!"} \
-            or re.fullmatch(r"SETTING GLOBAL RUN SEED TO: [0-9]+", msg):
-        return True
-    if row["seq"] > 60 or row.get("floor") not in (-1, 0, None):
-        return False
-    return msg in {
-        "No mid game save found", "Doing startup foyer checks!",
-        "Something is attempting to get a NONE save flag!", "INSTANTIATING AMMONOMICON ???",
-        "Deregistering an unregistered interactable. Talk to Brent.",
-        "Material doesn't have a float or range property '_StencilVal'",
-        "[Steamworks.NET] SteamAPI_Init() failed. Refer to Valve's documentation or the comment above this line for more information.",
-    } or bool(re.fullmatch(r"async loading bank id: [0-9]+", msg)) or bool(re.fullmatch(
-        r"Failed to load '[^\r\n']*[/\\]XInputInterface32\.dll', expected x64 architecture, "
-        r"but was x86 architecture\. You must recompile your plugin for x64 architecture\.", msg
-    ))
-
-
-def validate_log(raw, role, issues, headless, filtered):
+def validate_log(raw, role, issues, mode, diagnostics):
     rows = []
     last = 0
-    starting, ending = True, False
     for line, row in enumerate(raw, 1):
         if not isinstance(row, dict) or row.get("role") != role or not isinstance(row.get("type"), str) or not (
             isinstance(row.get("payload"), dict) and integer(row.get("seq"), 1, 2**63-1)
         ):
-            finding(issues, "YELLOW", f"{role}: invalid event row {line}.")
+            finding(issues, "RED", f"{role}: invalid event row {line}.")
             continue
         if row["seq"] != last + 1:
-            finding(issues, "YELLOW", f"{role}: non-contiguous sequence at event row {line}.")
+            finding(issues, "RED", f"{role}: non-contiguous sequence at event row {line}.")
         last = row["seq"]
         rows.append(row)
-        if row["type"] == "case_begin":
-            starting = False
-        if row["type"] == "driver_milestone" and row["payload"].get("stage") == "scenario_done":
-            ending = True
-        if row_error(row):
-            if headless and isolated_headless_noise(row, starting, ending):
-                report = filtered[role]
-                report["count"] += 1
-                if len(report["samples"]) < 6:
-                    report["samples"].append({"seq": last, "message": diag(row)})
-            else:
-                finding(issues, "RED", f"{role} seq={last}: {diag(row)}")
         if row["type"] in ("probe_overflow", "probe_drop", "probe_warn", "pickup_incomplete"):
             finding(issues, "YELLOW", f"{role} seq={last}: {diag(row)}")
         hook = str(row["payload"].get("hook", ""))
-        if row["type"] == "probe_hook_warn" and (hook.startswith("pickup") or hook in ("event_queue", "flush_error")):
+        if row["type"] == "probe_hook_warn" and (hook.startswith("pickup") or hook in ("audio_event", "event_queue", "flush_error")):
             finding(issues, "YELLOW", f"{role} seq={last}: incomplete probe evidence ({hook}): {diag(row)}")
+    ignored = HeadlessNoise(mode).events(rows)
+    diagnostics[role] = {"count": len(ignored), "samples": [
+        {"seq": rows[i]["seq"], "type": rows[i]["type"], "message": diag(rows[i])} for i in sorted(ignored)[:10]]}
+    for i, row in enumerate(rows):
+        if i not in ignored and row_error(row):
+            finding(issues, "RED", f"{role} seq={row['seq']} {row['type']}: {diag(row)}")
     for expected in ("probe_awake", "pickup_probe_ready"):
         if sum(r["type"] == expected for r in rows) != 1:
             finding(issues, "YELLOW", f"{role}: missing or duplicate {expected}.")
@@ -202,7 +163,7 @@ def check_native(pickup, role, acting, full, rows, issues):
     b, obs = payload("pickup_bound"), payload("pickup_observed")
     before, value, amount = b.get("before"), obs.get("value"), b.get("amount")
     expect(native, proved=True)
-    shared_key = pickup == 147
+    shared_key = pickup in (67, 147)
     collected = not full and (acting or shared_key)
     if pickup != 600 or acting:
         expect("pickup_observed", changed=collected, lostView=collected)
@@ -338,6 +299,31 @@ def assess_case(index, pickup, phase, case_id, logs, by_case, evidence, used):
         records[role] = chosen
         out["witness"][role] = {k: v["seq"] for k, v in chosen.items()}
 
+    # The original four-bug archive predates transaction-aware audio. Only that
+    # named suite retains the original key proof; five-bug and pickup sweeps are strict.
+    legacy = all(any(t["type"] == "reg4_begin" for t in logs[r]) and not any(
+        t["type"] in ("reg5_begin", "pickup_audio_ready") for t in logs[r]) for r in ROLES)
+    if pickup in PICKUP_AUDIO and not legacy:
+        grade_pickup_audio(pickup, actor, logs, records, issues, out["witness"])
+    elif pickup in (67, 147):
+        witness = records[actor]
+        if all(k in witness for k in ("case_begin", "pickup_attempt", "pickup_observed", "case_end")):
+            calls = [e for e in logs[actor] if e["type"] == "pickup_audio"
+                     and e["payload"].get("eventName") == KEY_SOUND
+                     and witness["case_begin"]["seq"] < e["seq"] < witness["case_end"]["seq"]]
+            out["witness"][actor]["pickup_audio"] = [e["seq"] for e in calls]
+            if not calls:
+                missing(f"{actor}: missing local {KEY_SOUND} PostEvent.")
+            elif len(calls) != 1:
+                red(f"{actor}: {len(calls)} calls to {KEY_SOUND}; expected exactly one.")
+            else:
+                call, p = calls[0], calls[0]["payload"]
+                if not (witness["pickup_attempt"]["seq"] < call["seq"] < witness["pickup_observed"]["seq"]
+                        and p.get("role") == actor and p.get("executedOriginal") is True
+                        and integer(p.get("playingId"), 0)):
+                    red(f"{actor}: skipped, mistimed or invalid key PostEvent.")
+                out["witness"][actor]["playingId"] = p.get("playingId")
+
     expected_kind = SUPPORTED_KINDS.get(pickup)
     if expected_kind is None:
         missing(f"No acceptance contract for pickup #{pickup}: "
@@ -382,9 +368,9 @@ def assess_case(index, pickup, phase, case_id, logs, by_case, evidence, used):
     if native_events:
         amount = h.get("amount")
         if (not all(integer(b.get("amount"), 0 if pickup == 600 else 1) for b in binds.values())
-                or (pickup == 600 and amount != 0) or (pickup in (147, 727) and amount != 1)):
+                or (pickup == 600 and amount != 0) or (pickup in (67, 147, 727) and amount != 1)):
             red("Invalid native pickup amount.")
-        if pickup in (147, 727):
+        if pickup in (67, 147, 727):
             if not all(integer(b.get("numberKeyBullets"), 0) for b in binds.values()):
                 missing("Missing native key prefab count.")
             elif h["numberKeyBullets"] != c["numberKeyBullets"]:
@@ -433,6 +419,9 @@ def assess_case(index, pickup, phase, case_id, logs, by_case, evidence, used):
                 red(f"{role}: native contact occurred before its authorized case attempt.")
             observed_contact = bool(found)
             out["witness"][role]["pickup_contact"] = [e["seq"] for e in found]
+            audio = out["witness"][role].get("pickup_audio", [])
+            if found and audio and audio[0] <= found[0]["seq"]:
+                red(f"{role}: key PostEvent preceded native pickup contact.")
             if not found:
                 missing(f"{role}: no in-case native {path} for this actual local object.")
             elif observed["payload"].get("contact") is not True:
@@ -582,14 +571,13 @@ def analyze(ids, run, raw, launcher_exit=None, input_issues=()):
         record = roles.get(role) if isinstance(roles, dict) else None
         if not isinstance(record, dict) or not integer(record.get("exitCode"), 0, 0):
             finding(issues, "YELLOW", f"{role}: no successful process exit.")
-    logs, by_case, evidence = {}, {}, {}
-    filtered = {role: {"count": 0, "samples": []} for role in ROLES}
+    logs, by_case, evidence, diagnostics = {}, {}, {}, {}
     plan = list(phases(ids))
     valid_cases = {case_id: i for i, (_, _, _, case_id) in enumerate(plan)}
     events = {case_id: case_events(pickup) for _, pickup, _, case_id in plan}
     has_native = any(i in NATIVE for i in ids)
     for role in ROLES:
-        logs[role] = validate_log(raw.get(role, []), role, issues, run.get("mode") == "headless", filtered)
+        logs[role] = validate_log(raw.get(role, []), role, issues, run.get("mode"), diagnostics)
         by_case[role] = defaultdict(list)
         evidence[role] = defaultdict(list)
         last_case = -1
@@ -627,30 +615,15 @@ def analyze(ids, run, raw, launcher_exit=None, input_issues=()):
                     evidence[role][(event, d, p["netId"])].append(r)
     used = set()
     cases = [assess_case(*case, logs, by_case, evidence, used) for case in plan]
+    # A failure outside a case invalidates the entire launch, including early successes.
+    if issues:
+        for case in cases:
+            case["status"] = max(case["status"], level(issues), key=LEVEL.get)
     status = max([level(issues)] + [x["status"] for x in cases], key=LEVEL.get)
     return {"scenario": "pickup_sweep", "status": status, "pickupIds": ids,
             "phaseCounts": {k: sum(r["status"] == k for r in cases) for k in LEVEL},
-            "issues": issues, "cases": cases, "filteredHeadlessDiagnostics": filtered}
-
-
-def safe(path):
-    if path.exists() or path.is_symlink():
-        if getattr(path.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT or path.is_symlink():
-            raise ValueError(f"Reparse/symlink path is not allowed: {path}")
-    return path
-
-
-def strict_json(text):
-    def bad_constant(value):
-        raise ValueError(f"Non-finite JSON number: {value}")
-    def unique_pairs(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError(f"Duplicate JSON field: {key}")
-            result[key] = value
-        return result
-    return json.loads(text, parse_constant=bad_constant, object_pairs_hook=unique_pairs)
+            "issues": issues, "cases": cases,
+            "filteredHeadlessDiagnostics": diagnostics}
 
 
 def read_inputs(run_dir):
@@ -661,17 +634,9 @@ def read_inputs(run_dir):
         run = {}
         finding(issues, "YELLOW", f"run.json unavailable or invalid: {exc}")
     for role in ROLES:
-        source = run_dir / f"{role}.events.ndjson"
-        raw[role] = []
-        try:
-            with safe(source).open(encoding="utf-8-sig") as stream:
-                for line_no, line in enumerate(stream, 1):
-                    try:
-                        raw[role].append(strict_json(line))
-                    except (ValueError, UnicodeError):
-                        finding(issues, "YELLOW", f"{source.name}: invalid JSON at line {line_no}.")
-        except (OSError, UnicodeError, ValueError) as exc:
-            finding(issues, "YELLOW", f"{source.name} unavailable: {exc}")
+        raw[role], errors = read_role(run_dir, role, grade_events=False)
+        for error in errors:
+            finding(issues, "RED", error)
     return run, raw, issues
 
 
@@ -680,9 +645,7 @@ def report(summary):
     out = [f"# Pickup sweep: {summary['status']}", "", f"Phases: {counts}.",
            "", "Shared keys/casings: both role views retire. Personal consumables: only the acting network ID "
            "is awarded; the other role's own visible sibling is retained until explicit lab cleanup.",
-           "", "Visibility is active-object/renderer evidence, not a visual or audio acceptance test.", "",
-           "Known headless startup/shutdown diagnostics (retained in JSON): " + ", ".join(
-               f"{r}={summary['filteredHeadlessDiagnostics'][r]['count']}" for r in ROLES) + ".", ""]
+           "", "Headless: only verified vanilla diagnostics excluded; the local key PostEvent proves a call, not audible sound.", ""]
     if 297 in summary["pickupIds"]:
         out.append("Meta: same coin ID, host then client, one personal credit each and no team income.\n")
     for issue in summary["issues"]:

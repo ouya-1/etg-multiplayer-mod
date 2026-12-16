@@ -3,10 +3,15 @@
 $ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path $PSScriptRoot -Parent) 'src'
 . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
-$authority = Get-SessionAuthorityProjection $src
+$authority = Get-SessionAuthorityProjection (Join-Path $src Session)
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
     [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
-function Read-Unit($unit) { [IO.File]::ReadAllText((Join-Path $src "EtgMultiplayer$unit.cs")) }
+$sourceFiles = @(Get-EtgmSourceFile $src)
+function Read-Unit($unit) {
+    $hits = $sourceFiles.Where({ $_.Name -ceq "EtgMultiplayer$unit.cs" })
+    if ($hits.Count -ne 1) { throw "Expected one source for $unit, found $($hits.Count)" }
+    [IO.File]::ReadAllText($hits[0].FullName)
+}
 function Parse-Unit($unit, $parse = $options) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Unit $unit), $parse, $unit)
     foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$d" } }
@@ -59,7 +64,7 @@ foreach ($m in @($protocol.Members; $units.Mod)) {
     }
 }
 if ($constants.Revision -cne '255' -or $constants.CompatibilityRevision -cne '409' -or
-    $constants.PluginVersion -cne '"0.409.1"') { throw 'Protocol or plugin version changed' }
+    $constants.PluginVersion -cne '"0.409.2"') { throw 'Protocol or plugin version changed' }
 . (Join-Path $PSScriptRoot 'test_simple_packet_range.ps1') -ProjectionOnly
 $index = New-PacketDomainIndex
 $heartbeat = @(Get-PacketOuterCases $index (Get-PacketDomainValidator $index B01) | Where-Object Name -ceq 'MsgHeartbeat')
@@ -92,7 +97,16 @@ $code = @(
     'public partial class EtgMultiplayerPlugin {'
     $authority.Members
     Select-Code Mod $base
-    New-B08Projection -Index $index -Codes $heartbeat.Opcode -ModTest
+    & {
+        # Restrict the two flat-layout lookups in the shared projection to this call.
+        function Join-Path($Path, $ChildPath) {
+            if ($ChildPath -cin '../src/EtgMultiplayerPacketInput.cs','../src/EtgMultiplayerPacketSlice.cs') {
+                $ChildPath = $ChildPath.Replace('../src/', '../src/Networking/')
+            }
+            Microsoft.PowerShell.Management\Join-Path $Path $ChildPath
+        }
+        New-B08Projection -Index $index -Codes $heartbeat.Opcode -ModTest
+    }
     Select-Code ModReceivePump '*' 'IsBudgetExemptDatagram'
     Select-Code ModNetworkHeartbeat '*' 'StartListen ApplyPendingConnectTarget ConnectionText ConnectionMatches'
     Select-Code ModLoggingShutdown $logging
@@ -285,7 +299,15 @@ $code = @(
     static class FloorWindowState { public static string PoseGate(bool a, bool b, bool c) { return null; } }
     bool ClientFloorEstablished() { return true; }
     bool GhostWantsShip() { return false; }
-    int ClassifyOverrideAnimationLibrary(PlayerController p) { return OverrideAnimNone; }
+    static byte ClassifyOverrideAnimationLibrary(PlayerController p, tk2dSpriteAnimation library) { return OverrideAnimNone; }
+    static bool PlayablePoseClip(tk2dSpriteAnimationClip clip) { return clip != null; }
+    static int PoseClipIndexByName(tk2dSpriteAnimationClip[] clips, string name) {
+        for (int i = 0; i < clips.Length; i++) if (clips[i] != null && clips[i].name == name) return i;
+        return -1;
+    }
+    static class EnemyChildPlayback {
+        public static int ReadFrame(tk2dSpriteAnimator animator) { return animator.CurrentFrame; }
+    }
     bool LocalMetalSkinActive(PlayerController p) { return false; }
     tk2dSpriteAnimation PilotPoseLibrary;
     bool ClientUplinkMuted, pendingStartSeen, verboseLogs;
@@ -293,7 +315,8 @@ $code = @(
     float identityAnnounceTimer, followLoadTimer;
     const ushort NoRemoteGun = 0;
     // Only the pose prefix is exercised. Footers and actual transport submission are seams.
-    const int OverrideAnimNone = 0, PlayerStatePacketSize = PacketSize + 8;
+    const byte OverrideAnimNone = 0;
+    const int PlayerStatePacketSize = PacketSize + 8;
     readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
     void WriteWeaponFooter(byte[] b) {} void WriteRoomFootprint(byte[] b) {}
     byte[] lastPose;
@@ -403,7 +426,7 @@ $code = @(
         new EtgMultiplayerPlugin().Heartbeats();
         new EtgMultiplayerPlugin().Shutdown(true);
         new EtgMultiplayerPlugin().Shutdown(false);
-        return "STAGE6_7_8_15 PASS checks=" + checks + " failures=0 wire=255/409/0.409.1 C#5 in-memory; native=false";
+        return "STAGE6_7_8_15 PASS checks=" + checks + " failures=0 wire=255/409/0.409.2 C#5 in-memory; native=false";
     }
 }
     public class Pool { public bool IsClosed; }

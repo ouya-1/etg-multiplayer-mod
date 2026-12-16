@@ -18,6 +18,8 @@
 | 共享钥匙：普通 C 锁箱 / D 锁箱转木箱怪 | `sweep/run_chest_key_sweep.ps1` | `sweep/analyze_chest_key_sweep.py` |
 | 个人商店与共享钥匙交易 | `sweep/run_shop_sweep.ps1` | `sweep/analyze_shop_sweep.py` |
 | 重构实机验证（四例） | `sweep/run_refactor_live_verify.ps1` | `sweep/analyze_refactor_live_verify.py` |
+| 四类联机缺陷实机回归（12 例） | `sweep/run_regression_4bugs.ps1` | `sweep/analyze_regression_4bugs.py` / `test_regression_4bugs.py` |
+| 五类联机缺陷实机回归（22 例，含外星引擎双向残留与 G1–G5 门禁） | `sweep/run_regression_5bugs.ps1` | `sweep/analyze_regression_5bugs.py` / `test_regression_5bugs.py` |
 | 共享钥匙 C# 5 离线回归 | `../tests/test_shared_keys.ps1` | 无参数，不启动游戏 |
 | 运行时实体目录导出 | `catalog/export_catalog.ps1` | `catalog/summarize_catalog.py` |
 | 静态 IL 审计 | `etg-audit/run_audit.ps1` | `etg-audit/test_audit_baseline.ps1` |
@@ -66,7 +68,7 @@ python .\compare\test_compare_self.py
 用于目录中 379 把枪械的 Host 发射 + Client 影子枪 / `shot77` / `mesh79` 同步验证。
 
 - `run_sweep.ps1` 三选一：`-Pilot10`（默认，`0,1,2,8,10,20,21,54,149,177`）、`-Ids`（逗号分隔、不重复的非负 Int32，无多余前导零）、`-AllGuns`（按目录 ID 升序）。
-- 可选 `-ShardSize`（默认 10，1–500）、`-TimeoutPerShardSec`（默认 180，1–3600）、`-CandidateDll`（仓库内候选 DLL）、`-Seed`（默认 892748981，传给双开入口的范围 1–2147483647）、`-OutDir`（目录名匹配 `[A-Za-z0-9_-]+_gun_sweep`）。
+- 可选 `-Directions`（`Both` / `Host` / `Client`，支持双向发射与停火后尾窗残留门禁 G1–G5，共用 `sweep/sweep_gates.py`）、`-ShardSize`（默认 10，1–500）、`-TimeoutPerShardSec`（默认 180，1–3600）、`-CandidateDll`（仓库内候选 DLL）、`-Seed`（默认 892748981，传给双开入口的范围 1–2147483647）、`-OutDir`（目录名匹配 `[A-Za-z0-9_-]+_gun_sweep`）。
 - `analyze_sweep.py` 必填 `--sweep-dir`。默认读取 `sweep_state.json` 和分片证据，写 `sweep_report.md` / `sweep_report.json`。加 `--drive` 会启动或续跑，须同时传 `--candidate`、`--ids`；`--seed`、`--size`、`--timeout` 的默认值分别为 892748981、10、180，分片大小和超时范围同上。续跑要求 DLL、种子、ID 顺序、分片大小和超时与原状态一致。
 
 ```powershell
@@ -332,6 +334,23 @@ pwsh -NoProfile -File .\sweep\run_refactor_live_verify.ps1 -Mode headless -Timeo
 # 将目录名换成实际归档，只读复核其中一例。
 $rv = '.\runs\YYYYMMDD_HHMMSS_fff_refactor_live_verify_map_teleport_dwell'
 python -I -S -B .\sweep\analyze_refactor_live_verify.py --run-dir $rv --case map_teleport_dwell --no-write
+```
+
+### 5.11 五类联机缺陷专项实机回归（`regression_4bugs` / `regression_5bugs`）
+
+在 `sweep/sweep_gates.py` 基础上，将实机联机暴露的 5 类问题（持续枪口焰/短射程弹幕残留、共享拾取音效、短循环子动画/实体动画停滞、未出场增援追踪过滤、跨端动画库失效除零）固化为严格顺序栅栏与停火尾窗门禁，并同步回灌到 `analyze_{sweep,enemy_sweep,pickup_sweep,item_sweep,synergy_sweep}.py`：
+
+- `sweep/run_regression_4bugs.ps1`（12 例）：覆盖 Bullat/Shotgat/Grenat/Spirat 动画推进、神光飞镖 (`#656`) / 回旋镖 (`#448`) 增援过滤、共享钥匙 (`#67`/`#147`) 双端拾取 `PostEvent`、小丑面具 (`#607`) 双端无除零异常。
+- `sweep/run_regression_5bugs.ps1`（22 例）：在 4bugs 基础上扩展外星引擎 (`#177`)、持续枪口焰对照 (`#345`)、充能单发对照 (`#21` BSG) 主客双向开火与停火尾窗 0 残留校验、金币 (`#74`) 大额音效校验、以及客机 `#284 Homing Bullets` 真实选敌/命中/退役校验。
+
+```powershell
+# 仅预检，不启动游戏：
+pwsh -NoProfile -File .\sweep\run_regression_5bugs.ps1 -ValidateOnly
+# 无头双开实跑 22 例并自动分析：
+pwsh -NoProfile -File .\sweep\run_regression_5bugs.ps1 -CandidateDll '..\build\EtgMultiplayerMod.dll'
+# 离线单测（不启动游戏）：
+python -I -S -B .\sweep\test_regression_4bugs.py
+python -I -S -B .\sweep\test_regression_5bugs.py
 ```
 
 ## 6. 多分片串行模板

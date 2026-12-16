@@ -899,8 +899,8 @@ namespace EtgMultiplayer
                 if (hostPlayer != null && hostPlayer.carriedConsumables != null)
                 {
                     hostPlayer.carriedConsumables.Currency += hostDeferredPersonalCurrency;
+                    // This catch-up is an aggregate wallet correction, not one identifiable pickup.
                     hostDeferredPersonalCurrency = 0;
-                    TryPlayCoinAudio("Play_OBJ_coin_small_01", hostPlayer.gameObject);
                 }
             }
 
@@ -1039,9 +1039,9 @@ namespace EtgMultiplayer
                                 lastCoinBloopAt = now;
                                 GameManager.Instance.PrimaryPlayer.BloopItemAboveHead(display.sprite, display.overrideBloopSpriteName);
                             }
-                            string sfx = display.sprite != null && display.sprite.name.Contains("Silver")
-                                ? "Play_OBJ_coin_medium_01" : "Play_OBJ_coin_small_01";
-                            TryPlayCoinAudio(sfx, GameManager.Instance.PrimaryPlayer.gameObject);
+                            if (flight.coin.personalOwnerSlot < 0)
+                                TryPlayCoinAudio(CoinPickupEventName(display.PickupObjectId),
+                                    GameManager.Instance.PrimaryPlayer.gameObject);
                         }
                         catch (Exception) { }
                     }

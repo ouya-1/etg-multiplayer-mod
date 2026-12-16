@@ -11,7 +11,9 @@ param(
     [ValidateRange(0,99)][int]$ShardIndex = 0,
     [ValidateRange(1,100)][int]$ShardCount = 1,
     [string]$OutDir = '',
-    [ValidateRange(1,3600)][int]$TimeoutSec = 180
+    [ValidateRange(1,3600)][int]$TimeoutSec = 180,
+    [string]$CandidateDll = '',
+    [ValidateRange(1,2147483647)][int]$Seed = 892748981
 )
 $ErrorActionPreference = 'Stop'
 if ($ShardIndex -ge $ShardCount) { throw "ShardIndex ($ShardIndex) must be < ShardCount ($ShardCount)." }
@@ -88,7 +90,7 @@ $env:ETG_LAB_ITEM_SPEC = $Specs
 $env:ETG_LAB_ITEM_ACTOR = $ActorRole.ToLowerInvariant()
 $env:ETG_LAB_ITEM_TARGET = $TargetMode.ToLowerInvariant()
 try {
-    & $launcher -Scenario item_sweep -Mode headless -TimeoutSec $TimeoutSec -OutDir $OutDir -SkipCompare
+    & $launcher -Scenario item_sweep -Mode headless -TimeoutSec $TimeoutSec -OutDir $OutDir -SkipCompare -CandidateDll $CandidateDll -Seed $Seed
     $launchExit = $LASTEXITCODE
 } finally {
     if ($null -eq $prevSpec) { Remove-Item Env:ETG_LAB_ITEM_SPEC -ErrorAction SilentlyContinue }
@@ -100,5 +102,5 @@ try {
 }
 
 Write-Host "Launcher exit=$launchExit OutDir=$OutDir"
-python $analyzer --run-dir $OutDir --catalog $catalog --specs $Specs --suite $Suite --actor-role $ActorRole.ToLowerInvariant() --shard-index $ShardIndex --shard-count $ShardCount
+python $analyzer --run-dir $OutDir --catalog $catalog --specs $Specs --suite $Suite --actor-role $ActorRole.ToLowerInvariant() --shard-index $ShardIndex --shard-count $ShardCount --launcher-exit $launchExit --seed $Seed
 exit $LASTEXITCODE

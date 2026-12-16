@@ -671,7 +671,7 @@ namespace EtgMultiplayer
                 && plugin.sessionStarted
                 && __instance != null)
             {
-                List<AIActor> targets = plugin.PlayerReplicaRoomTargets(
+                List<AIActor> targets = plugin.PlayerReplicaRoomPresence(
                     __instance, plugin.clientProjectileRoomTargetsScratch);
                 bool found = false;
                 for (int i = 0; i < targets.Count; i++)

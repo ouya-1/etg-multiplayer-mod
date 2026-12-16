@@ -186,6 +186,19 @@
 - 回厅用例双端 `foyer_brent`（Host seq 244 / Client 127）的原始调用栈为 `FoyerAlternateGunShrineController+<Start>c__Iterator0.MoveNext()` → `Dungeonator.RoomHandler.DeregisterInteractable`（DMD 包装帧）→ `Debug.LogError`，没有 EtG Multiplayer 调用帧。最终分析器按该证据过滤本次回厅噪声，不把其他同文告警一律豁免。
 - 同伴、商店、拾取物的三次烟测不增加全量目录覆盖数。隐藏入口真实停留 **2 秒**及触发转换仍需专门实机场景；地图传送 PASS 不代替该验收。
 
+### 12. 五类联机缺陷修复与测试实验室门禁升级实机回归（`0.409.1`）
+
+- **候选与版本**：`PluginVersion = "0.409.1"`（wire `255`、compat `409` 不变），最终实机候选 `build/EtgMultiplayerMod.dll` 的 `modSha256 = 9291A1B877534A3151BA8D168FB71707C68574FA49F30AB323E770305FB00BAD`。
+- **实机双端回归归档**：
+  - `runs/20261216_194240_346_regression_4bugs`（`run_regression_4bugs.ps1`，`hostExit=0`, `clientExit=0`, `residualEtgCount=0`）：**12/12 GREEN**（Bullat 家族 4 例、神光飞镖/回旋镖 3 例、共享钥匙 `#67/#147` 音效 4 例、小丑面具 `#607` 双端 2 例）。
+  - `runs/20261216_215032_592_regression_5bugs`（`run_regression_5bugs.ps1`，`elapsedSec=184.84`, `hostExit=0`, `clientExit=0`, `residualEtgCount=0`）：**22/22 GREEN（0 YELLOW / 0 RED）**：
+    - 持续枪口焰 & 停火尾窗 0 残留（双向）：`gun_177_{host,client}`（peaks `shadow=3, muzzle=2`，尾窗 0 残留）、`gun_345_{host,client}`（peaks `shadow=5, drawable=5, muzzle=1`，尾窗 0 残留）、`gun_21_{host,client}`（充能释放 + 排空 `drawable=1, shot77=1`，尾窗 0 残留）。
+    - 拾取音效（双向）：`pickup_67_{host,client}`、`pickup_147_{host,client}`、`pickup_74_{host,client}`（6/6 GREEN）。
+    - 短循环动画：`Bullat`、`Shotgat`、`Grenat`、`Spirat`（4/4 GREEN）。
+    - 增援过滤与追踪选敌：`glaive-{host,client}`、`boomerang-client`、`homing-client`（`#284`: `hooked=True, births=1, itemCalls=1, changes=1, gathers=7, moves=7, normalHit=True, retired=True`，4/4 GREEN）。
+    - 跨端动画库安全：`mask-{host,client}`（2/2 GREEN）。
+- **实验室门禁升级（`sweep_gates.py` + G1–G5）**：`run_sweep.ps1` 支持 `-Directions Both|Host|Client` 与停火尾窗残留门禁，且同步接入 `analyze_{sweep,enemy_sweep,pickup_sweep,item_sweep,synergy_sweep}.py`；离线单测 `test_regression_4bugs.py`（214 项）与 `test_regression_5bugs.py`（388 项）全部通过，Harmony 契约校验 `Errors=0, Warnings=0`。
+
 ---
 
 ## 二、Gitea Issues 进度索引

@@ -169,7 +169,7 @@ namespace EtgMultiplayer
             public readonly PlayoutClock playoutClock = new PlayoutClock();
             public readonly PlayoutHistory playoutHistory = new PlayoutHistory();
             public byte clipFlags, presClipFlags;
-            public byte presClip, presFrame;
+            public byte presClip, presFrame, presOverrideAnimKind;
             public float ghostFrameNudgeAt = -99f;
             public bool presFlip;
             public float presSprX;
@@ -633,7 +633,8 @@ namespace EtgMultiplayer
         private tk2dSpriteAnimationClip localPoseClip;
         private tk2dSpriteAnimationClip[] localPoseClips;
         private bool localPosePilot;
-        private int localPoseClipIndex;
+        private int localPoseClipIndex = -1;
+        private byte localPoseOverrideKind;
 
         private void TickSend(float dt)
         {
@@ -692,18 +693,12 @@ namespace EtgMultiplayer
                 if (TryGetLocalPlayerPosition(out pos))
                 {
                     type = MsgPlayerState;
+                    localPoseOverrideKind = OverrideAnimNone;
                     try
                     {
                         PlayerController pc = GameManager.Instance.PrimaryPlayer;
                         int character = (int)pc.characterIdentity;
                         if ((uint)character <= MaxLobbyCharacterIdentity) ident = (byte)character;
-                        bool pilotPose = CompatShadowCharacter.IsCustomIdentity(character) && !GhostWantsShip()
-                            && ClassifyOverrideAnimationLibrary(pc) == OverrideAnimNone;
-                        if (pilotPose)
-                        {
-                            flags |= FlagPilotPose;
-                            clipIdx = byte.MaxValue; // Position may be ready before the first animation.
-                        }
                         tk2dBaseSprite ps = pc.sprite;
                         if (ps != null && ps.FlipX) flags |= FlagFlipX;
                         // R8.4: the shooter is the only authority on whether its own game is
@@ -733,23 +728,46 @@ namespace EtgMultiplayer
                             localPoseAnimator = ps.GetComponent<tk2dSpriteAnimator>();
                         }
                         tk2dSpriteAnimator pa = ps != null ? localPoseAnimator : null;
-                        if (pa != null && pa.CurrentClip != null && pa.Library != null && pa.Library.clips != null)
+                        tk2dSpriteAnimation sourceLibrary = pa != null ? pa.Library : null;
+                        localPoseOverrideKind = ClassifyOverrideAnimationLibrary(pc, sourceLibrary);
+                        bool pilotPose = CompatShadowCharacter.IsCustomIdentity(character) && !GhostWantsShip()
+                            && localPoseOverrideKind == OverrideAnimNone;
+                        if (pilotPose)
                         {
-                            tk2dSpriteAnimation library = pilotPose ? PilotPoseLibrary : pa.Library;
+                            flags |= FlagPilotPose;
+                            clipIdx = byte.MaxValue; // Position may be ready before the first animation.
+                        }
+                        if (sourceLibrary != null)
+                        {
+                            tk2dSpriteAnimation library = pilotPose ? PilotPoseLibrary : sourceLibrary;
                             tk2dSpriteAnimationClip[] clips = library != null ? library.clips : null;
-                            if (localPoseClip != pa.CurrentClip || localPosePilot != pilotPose || localPoseClips != clips)
+                            tk2dSpriteAnimationClip current = PlayablePoseClip(pa.CurrentClip) ? pa.CurrentClip : null;
+                            if (localPoseClip != current || localPosePilot != pilotPose || localPoseClips != clips)
                             {
-                                localPoseClip = pa.CurrentClip;
+                                localPoseClip = current;
                                 localPoseClips = clips;
                                 localPosePilot = pilotPose;
-                                localPoseClipIndex = clips == null ? -1 : pilotPose
-                                    ? library.GetClipIdByName(localPoseClip.name) : Array.IndexOf(clips, localPoseClip);
+                                localPoseClipIndex = -1;
+                                if (clips != null && current != null)
+                                {
+                                    // During a swap CurrentClip can still be from the old library.
+                                    if (!pilotPose) localPoseClipIndex = Array.IndexOf(clips, current);
+                                    if (localPoseClipIndex < 0)
+                                        localPoseClipIndex = PoseClipIndexByName(clips, current.name);
+                                }
                             }
                             int idx = localPoseClipIndex;
-                            if ((uint)idx <= (pilotPose ? 254u : 255u)) clipIdx = (byte)idx;
+                            if ((uint)idx <= (pilotPose ? 254u : 255u))
+                            {
+                                clipIdx = (byte)idx;
+                                frameIdx = (byte)Mathf.Clamp(EnemyChildPlayback.ReadFrame(pa), 0, 255);
+                            }
+                            else if (!pilotPose && clips != null)
+                            {
+                                int idle = PoseClipIndexByName(clips, "idle");
+                                if ((uint)idle <= 255u) clipIdx = (byte)idle;
+                            }
                         }
-                        if (!pilotPose || (pa != null && pa.CurrentClip != null))
-                            frameIdx = (byte)Mathf.Clamp(pa != null ? pa.CurrentFrame : 0, 0, 255);
                         if (ps != null)
                         {
                             // the game compensates the asymmetric sprite anchor on
