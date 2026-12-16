@@ -30,7 +30,6 @@ namespace EtgMultiplayer
         private RoomHandler mapTeleportPendingRoom;
 
         // A granted transaction owns the same floor/room/txn until arrival or cancellation.
-        private const float MapTeleportArrivalWindow = 4f;
         private struct MapTeleportTraveller
         {
             public PlayerController player;
@@ -262,7 +261,7 @@ namespace EtgMultiplayer
 
             MapTeleportTraveller[] travellers = new MapTeleportTraveller[players.Length];
             mapTeleportArrival = travellers;
-            mapTeleportArrivalUntil = Time.unscaledTime + MapTeleportArrivalWindow;
+            mapTeleportArrivalUntil = MapTeleportArrivalRules.Deadline(Time.unscaledTime);
             try
             {
                 for (int i = 0; i < players.Length; i++)
@@ -287,7 +286,8 @@ namespace EtgMultiplayer
         private void ObserveMapTeleportArrival(float now)
         {
             GameManager manager = GameManager.Instance;
-            if (now >= mapTeleportArrivalUntil || !MapTeleportClientReady(manager, mapTeleportPendingRoom))
+            if (MapTeleportArrivalRules.HasExpired(now, mapTeleportArrivalUntil)
+                || !MapTeleportClientReady(manager, mapTeleportPendingRoom))
             {
                 ResetMapTeleportPending();
                 return;
@@ -307,13 +307,20 @@ namespace EtgMultiplayer
                     ResetMapTeleportPending();
                     return;
                 }
-                if (player.CurrentRoom != mapTeleportPendingRoom) return;
-                // Don't credit walking into the target after a silent refusal. HandleTeleport
-                // takes input synchronously and enables return teleport at completion.
-                if (!traveller.sawInputLock && (traveller.couldReturn || !player.CanReturnTeleport)) return;
+                bool inTargetRoom = player.CurrentRoom == mapTeleportPendingRoom;
+                // Don't credit walking into the target after a silent refusal. Keep native
+                // property reads conditional and in the same order as the original gates.
+                bool canReturn = MapTeleportArrivalRules.NeedsReturnEvidence(inTargetRoom,
+                    traveller.sawInputLock, traveller.couldReturn) && player.CanReturnTeleport;
+                if (!MapTeleportArrivalRules.HasArrivalEvidence(inTargetRoom, traveller.sawInputLock,
+                    traveller.couldReturn, canReturn)) return;
                 // For a same-room jump there is no room transition, so wait for completion.
-                if (traveller.sameRoom && (!player.CanReturnTeleport
-                    || player.CurrentInputState == PlayerInputState.NoInput)) return;
+                if (traveller.sameRoom)
+                {
+                    bool canReturnNow = player.CanReturnTeleport;
+                    if (!MapTeleportArrivalRules.SameRoomComplete(canReturnNow,
+                        canReturnNow && player.CurrentInputState != PlayerInputState.NoInput)) return;
+                }
             }
             mapTeleportArrival = null;
             mapTeleportExecuted++;
