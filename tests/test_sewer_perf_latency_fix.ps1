@@ -17,7 +17,7 @@ function Check([bool]$cond, [string]$name) {
 }
 
 # 1. Static check: zero Resources.FindObjectsOfTypeAll left in EtgMultiplayerEnvironment.cs.
-$envSource = [IO.File]::ReadAllText((Join-Path $projectRoot 'src/EtgMultiplayerEnvironment.cs'))
+$envSource = [IO.File]::ReadAllText((Join-Path $projectRoot 'src/World/EtgMultiplayerEnvironment.cs'))
 Check (-not $envSource.Contains('Resources.FindObjectsOfTypeAll')) 'no-resources-find-objects-of-type-all-in-environment'
 
 # 2. Direct product DLL test for ExtraTrapLookupPolicy.
