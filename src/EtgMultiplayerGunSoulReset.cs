@@ -426,8 +426,7 @@ namespace EtgMultiplayer
                 RestoreCoopPlayer(false);
                 if (localDowned) return false;
                 gunSoulPersonalSequence = gunSoulReset.frame.sequence;
-                localLifePhase = LifePhaseRecovering;
-                localRecoveryStart = Time.unscaledTime;
+                BeginLocalRecovery();
             }
             else ApplyCoopDowningNative(GameManager.Instance.PrimaryPlayer, null);
             Pixelator.Instance.FadeToBlack(gunSoulReset.fadeDuration, true, gunSoulReset.fadeHold);

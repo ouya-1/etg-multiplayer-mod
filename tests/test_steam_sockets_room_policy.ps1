@@ -27,6 +27,7 @@ function Get-PluginMembers([string]$file, [string[]]$names) {
     }
 }
 $hasDifficulty = (Get-ProductText 'src/EtgMultiplayerSteamDirectory.cs').Contains('private void PublishSteamDifficulty(')
+$late = Get-PluginMembers Mod 'LateUpdate'
 $members = @(
     if ($hasDifficulty) {
         Get-PluginMembers SteamDirectory @('PublishSteamDifficulty','steamPublishedDifficulty','steamDifficultyRetryAt')
@@ -34,7 +35,9 @@ $members = @(
     }
     # The fixture has no Unity peer objects; admission consults only the handle keys.
     'private readonly Dictionary<PeerHandle, object> peers = new Dictionary<PeerHandle, object>();'
-    Get-PluginMembers Mod @('LateUpdate','ActiveSteamTransportCapability','SelectedSteamBackendKind','requestedSteamBackend','LinkState')
+    $late
+    if ($late -match '\bTickLateGameplay\s*\(') { Get-PluginMembers Mod 'TickLateGameplay' }
+    Get-PluginMembers Mod @('ActiveSteamTransportCapability','SelectedSteamBackendKind','requestedSteamBackend','LinkState')
     Get-PluginMembers SteamBridge @('BeginSteamHostListener','StartSteamClientConnect','AdmitSteamIncoming','RefuseSteamIncoming','SteamIdText','SteamIsHostSide','OwnSteamId','SteamHasLobby',
         'SteamSocketsConnectTimeoutSeconds','SteamSocketsPendingInboundLimit','SteamSocketsVirtualPort','steamSocketsOperation','steamSocketsAttempt','steamSocketsAttemptHost','steamSocketsFlow',
         'steamSocketsIncomingRefused','steamSocketsAttemptsStarted','steamSocketsRoomPolicy','steamError','steamLobbyId','steamLobby','BeginSteamHostLobby','HandleSteamLobbyCreated',
@@ -99,7 +102,6 @@ if ($NegativeControls) {
     # Mutate only the in-memory copies. A compilation failure cannot satisfy a control.
     Invoke-Suite TrustAnyOwner $plugin ($policy.Replace('SteamMatchmaking.GetLobbyOwner(lobby).m_SteamID == remote.m_SteamID', 'true')) 'owner changed before reconnect'
     Invoke-Suite TrustRemoved ($plugin.Replace('&& !lobbyRemovedSteamIds.Contains(id)', '&& true')) $policy 'removed friend is control-only'
-    $late = Get-PluginMembers Mod 'LateUpdate'
     $birth = 'FlushBirthGroupBatch(false);'; $flush = 'if (steamSocketsTransport != null) steamSocketsTransport.FlushFrame();'
     $swapped = $late.Replace($birth,'/* birth */').Replace($flush,$birth).Replace('/* birth */',$flush)
     Invoke-Suite FlushTooEarly ($plugin.Replace($late,$swapped)) $policy 'this frame must submit birth before flushing its connection'

@@ -1,6 +1,6 @@
 # Compile the actual host prefix and health hooks; stand in for Unity and the session ledger.
 $ErrorActionPreference = 'Stop'
-$floor = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../src/EtgMultiplayerMasteryHiddenFloor.cs')
+$orbitals = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../src/EtgMultiplayerOrbitalsCompanionsDot.cs')
 $health = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../src/EtgMultiplayerHealthEffects.cs')
 function Get-Method($source, $name) {
     $method = [regex]::Match($source, '(?ms)^        private static \w+ ' + $name + '\(.*?^        \}')
@@ -14,7 +14,7 @@ using System.Collections.Generic;
 
 class EtgMultiplayerPlugin
 {
-$(Get-Method $floor ApplySackKnightPoisonTrapPrefix)
+$(Get-Method $orbitals ApplySackKnightPoisonTrapPrefix)
 $(Get-Method $health ApplyOwnedHealthEffect)
 $(Get-Method $health HealthEffectTickPrefix)
 $(Get-Method $health HealthEffectTickFinalizer)
@@ -128,7 +128,7 @@ $(Get-Method $health HealthEffectTickFinalizer)
 "@
 
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$work = Join-Path 'C:\workbase' ('junkan-2398-' + [guid]::NewGuid().ToString('N'))
+$work = Join-Path $PSScriptRoot ('.junkan-2398-' + [guid]::NewGuid().ToString('N'))
 $cs = Join-Path $work 'Test.cs'
 $exe = Join-Path $work 'Test.exe'
 New-Item -ItemType Directory -Path $work | Out-Null

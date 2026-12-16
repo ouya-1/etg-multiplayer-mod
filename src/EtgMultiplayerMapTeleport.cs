@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
 using Dungeonator;
@@ -22,6 +23,15 @@ namespace EtgMultiplayer
     //   （遗留 1 的另一半"传送到已访问房间" = 上面第 2 步的授权语义本身，同一入口完成。）
     public partial class EtgMultiplayerPlugin
     {
+        private static readonly FieldInfo MasteryTeleporterRoomField =
+            AccessTools.Field(typeof(TeleporterController), "m_room");
+        private static readonly FieldInfo MasteryTeleporterActivatedField =
+            AccessTools.Field(typeof(TeleporterController), "m_activated");
+        private static readonly MethodInfo MasteryTeleporterActivateMethod =
+            AccessTools.Method(typeof(TeleporterController), "Activate");
+        private static readonly MethodInfo MasteryMinimapUpdateTeleporterIconMethod =
+            AccessTools.Method(typeof(Minimap), "UpdateTeleporterIconForRoom", new Type[] { typeof(RoomHandler) });
+
         private static FieldInfo mapTeleportTargetField;
         private bool mapTeleportHooksInstalled;
 
@@ -30,7 +40,6 @@ namespace EtgMultiplayer
         private RoomHandler mapTeleportPendingRoom;
 
         // A granted transaction owns the same floor/room/txn until arrival or cancellation.
-        private const float MapTeleportArrivalWindow = 4f;
         private struct MapTeleportTraveller
         {
             public PlayerController player;
@@ -185,13 +194,15 @@ namespace EtgMultiplayer
             }
             // Packets can be handled before the tick on the deadline frame.
             AdvanceMapTeleportRequest(Time.unscaledTime);
-            if (txn != mapTeleportRequest.Id || mapTeleportPendingRoom == null || mapTeleportArrival != null)
+            MapTeleportRequest.Verdict decision = mapTeleportRequest.ClassifyVerdict(txn,
+                mapTeleportPendingRoom != null, mapTeleportArrival != null, verdict == MapTeleportWire.VerdictGrant);
+            if (decision == MapTeleportRequest.Verdict.Stale)
             {
                 // Late, superseded or duplicate verdict: never dispatch twice.
                 mapTeleportStaleVerdicts++;
                 return;
             }
-            if (verdict != MapTeleportWire.VerdictGrant)
+            if (decision == MapTeleportRequest.Verdict.Reject)
             {
                 mapTeleportRejected++;
                 ResetMapTeleportPending();
@@ -224,8 +235,8 @@ namespace EtgMultiplayer
 
             players = manager.AllPlayers;
             if (players == null || players.Length == 0) return false;
-            bool tutorialTarget = manager.InTutorial && string.Equals(target.GetRoomName(),
-                "Tutorial_Room_0065_teleporter", StringComparison.OrdinalIgnoreCase);
+            bool tutorialTarget = manager.InTutorial
+                && MapTeleportAdmissionRules.IsTutorialTarget(target.GetRoomName());
             bool allInTarget = true;
             try
             {
@@ -236,10 +247,13 @@ namespace EtgMultiplayer
                         || player.CurrentRoom == null || player.CurrentRoom.CompletelyPreventLeaving) return false;
                     bool sameRoom = player.CurrentRoom == target;
                     if (!sameRoom) allInTarget = false;
-                    if (!(player.CurrentRoom.CanTeleportFromRoom() && target.CanTeleportToRoom())
-                        && !(tutorialTarget && sameRoom)) return false;
+                    // Keep the destination query lazy and evaluate native doors before the tutorial exception.
+                    bool nativeDoorsOpen = player.CurrentRoom.CanTeleportFromRoom() && target.CanTeleportToRoom();
+                    if (!MapTeleportAdmissionRules.CanDispatchTraveller(nativeDoorsOpen, tutorialTarget, sameRoom))
+                        return false;
                 }
-                return HasActiveMapTeleporter(target, tutorialTarget && allInTarget);
+                return HasActiveMapTeleporter(target,
+                    MapTeleportAdmissionRules.MayUseTutorialBypass(tutorialTarget, allInTarget));
             }
             catch (Exception error)
             {
@@ -260,7 +274,7 @@ namespace EtgMultiplayer
 
             MapTeleportTraveller[] travellers = new MapTeleportTraveller[players.Length];
             mapTeleportArrival = travellers;
-            mapTeleportArrivalUntil = Time.unscaledTime + MapTeleportArrivalWindow;
+            mapTeleportArrivalUntil = MapTeleportArrivalRules.Deadline(Time.unscaledTime);
             try
             {
                 for (int i = 0; i < players.Length; i++)
@@ -285,7 +299,8 @@ namespace EtgMultiplayer
         private void ObserveMapTeleportArrival(float now)
         {
             GameManager manager = GameManager.Instance;
-            if (now >= mapTeleportArrivalUntil || !MapTeleportClientReady(manager, mapTeleportPendingRoom))
+            if (MapTeleportArrivalRules.HasExpired(now, mapTeleportArrivalUntil)
+                || !MapTeleportClientReady(manager, mapTeleportPendingRoom))
             {
                 ResetMapTeleportPending();
                 return;
@@ -305,13 +320,20 @@ namespace EtgMultiplayer
                     ResetMapTeleportPending();
                     return;
                 }
-                if (player.CurrentRoom != mapTeleportPendingRoom) return;
-                // Don't credit walking into the target after a silent refusal. HandleTeleport
-                // takes input synchronously and enables return teleport at completion.
-                if (!traveller.sawInputLock && (traveller.couldReturn || !player.CanReturnTeleport)) return;
+                bool inTargetRoom = player.CurrentRoom == mapTeleportPendingRoom;
+                // Don't credit walking into the target after a silent refusal. Keep native
+                // property reads conditional and in the same order as the original gates.
+                bool canReturn = MapTeleportArrivalRules.NeedsReturnEvidence(inTargetRoom,
+                    traveller.sawInputLock, traveller.couldReturn) && player.CanReturnTeleport;
+                if (!MapTeleportArrivalRules.HasArrivalEvidence(inTargetRoom, traveller.sawInputLock,
+                    traveller.couldReturn, canReturn)) return;
                 // For a same-room jump there is no room transition, so wait for completion.
-                if (traveller.sameRoom && (!player.CanReturnTeleport
-                    || player.CurrentInputState == PlayerInputState.NoInput)) return;
+                if (traveller.sameRoom)
+                {
+                    bool canReturnNow = player.CanReturnTeleport;
+                    if (!MapTeleportArrivalRules.SameRoomComplete(canReturnNow,
+                        canReturnNow && player.CurrentInputState != PlayerInputState.NoInput)) return;
+                }
             }
             mapTeleportArrival = null;
             mapTeleportExecuted++;
@@ -324,7 +346,11 @@ namespace EtgMultiplayer
         {
             // The native exit query checks ordinary doors without imposing the host's
             // TeleportersActive / fog on the requester. The client still checks both ends.
-            try { return MapTeleportRoomOpen(room) && room.CanTeleportFromRoom(); }
+            try
+            {
+                bool roomOpen = MapTeleportRoomOpen(room);
+                return MapTeleportAdmissionRules.CanGrantHostRoom(roomOpen, roomOpen && room.CanTeleportFromRoom());
+            }
             catch (Exception error)
             {
                 LogBoth("Map teleport room check failed: " + error.Message);
@@ -353,15 +379,14 @@ namespace EtgMultiplayer
             // off-map cells. Match the exact origin in this floor's room table instead.
             if (sessionStarted && !IsClient && gm != null && !gm.IsLoadingLevel
                 && gm.Dungeon != null && gm.Dungeon.data != null && gm.Dungeon.data.rooms != null
-                && roomX == Math.Floor(roomX) && roomY == Math.Floor(roomY)
-                && roomX >= -100000f && roomX <= 100000f && roomY >= -100000f && roomY <= 100000f)
+                && MapTeleportAdmissionRules.ValidHostCoordinates(roomX, roomY))
             {
                 RoomHandler resolved = null;
                 foreach (RoomHandler room in gm.Dungeon.data.rooms)
                 {
                     if (room == null || room.area == null) continue;
                     IntVector2 origin = room.area.basePosition;
-                    if (origin.x != (int)roomX || origin.y != (int)roomY) continue;
+                    if (!MapTeleportAdmissionRules.IsExactBaseCell(origin.x, origin.y, roomX, roomY)) continue;
                     if (resolved != null) { resolved = null; break; }
                     resolved = room;
                 }
@@ -398,5 +423,149 @@ namespace EtgMultiplayer
         }
 
         private readonly StringBuilder mapTeleportDiagScratch = new StringBuilder(80);
+
+        private static void TeleporterTeammateActivatePostfix(TeleporterController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null || MasteryTeleporterRoomField == null)
+                return;
+            // The updating controller can be the old fallback, not the hierarchy's current pad.
+            plugin.ReconcileMapTeleporter(MasteryTeleporterRoomField.GetValue(__instance) as RoomHandler);
+        }
+
+        private int mapPadLookups, mapPadSceneScans;
+        private long mapPadLookupTicks;
+
+        private const float MapPadMissRetrySeconds = 0.5f;
+
+        // A pad can be discovered long before activation or the icon refresh can finish.
+        // A managed null is a timed miss; a destroyed Unity object invalidates immediately.
+        private sealed class MapPadBinding
+        {
+            public TeleporterController pad;
+            public Transform parent, hierarchy;
+            public int childCount;
+            public float retryAt;
+            public GameObject refreshedIcon;
+        }
+
+        private readonly Dictionary<RoomHandler, MapPadBinding> mapPadBindings =
+            new Dictionary<RoomHandler, MapPadBinding>();
+
+        private static int MapPadChildCount(RoomHandler room)
+        {
+            return room.hierarchyParent == null ? -1 : room.hierarchyParent.childCount;
+        }
+
+        private MapPadBinding CachedMapPad(RoomHandler room)
+        {
+            MapPadBinding binding;
+            if (!mapPadBindings.TryGetValue(room, out binding)
+                || room.hierarchyParent != binding.hierarchy || MapPadChildCount(room) != binding.childCount)
+                return null;
+            if (ReferenceEquals(binding.pad, null))
+                return Time.unscaledTime < binding.retryAt ? binding : null;
+            if (binding.pad == null || binding.pad.transform.parent != binding.parent
+                || MasteryTeleporterRoomField.GetValue(binding.pad) != room) return null;
+            return binding;
+        }
+
+        private MapPadBinding DiscoverMapPad(RoomHandler room)
+        {
+            bool profile = profileEnabled;
+            long started = profile ? profileClock.ElapsedTicks : 0L;
+            if (profile) mapPadLookups++;
+            TeleporterController pad = room.hierarchyParent == null ? null
+                : room.hierarchyParent.GetComponentInChildren<TeleporterController>(true);
+            if (pad == null)
+            {
+                if (profile) mapPadSceneScans++;
+                List<TeleporterController> pads = room.GetComponentsInRoom<TeleporterController>();
+                if (pads != null && pads.Count > 0) pad = pads[0];
+            }
+            if (profile) mapPadLookupTicks += profileClock.ElapsedTicks - started;
+            if (pad == null || MasteryTeleporterRoomField == null
+                || MasteryTeleporterRoomField.GetValue(pad) != room) pad = null;
+
+            Transform parent = pad == null ? null : pad.transform.parent;
+            MapPadBinding binding;
+            if (!mapPadBindings.TryGetValue(room, out binding)
+                || !ReferenceEquals(binding.pad, pad) || binding.parent != parent)
+            {
+                binding = new MapPadBinding { pad = pad, parent = parent };
+                mapPadBindings[room] = binding;
+            }
+            binding.hierarchy = room.hierarchyParent;
+            binding.childCount = MapPadChildCount(room);
+            if (pad == null) binding.retryAt = Time.unscaledTime + MapPadMissRetrySeconds;
+            return binding;
+        }
+
+        // A visible room alone returns TeleportersActive even with no registered/active pad.
+        private bool HasActiveMapTeleporter(RoomHandler room, bool tutorial)
+        {
+            Minimap map = Minimap.Instance;
+            GameObject icon;
+            if (map == null || !map.RoomToTeleportMap.TryGetValue(room, out icon) || icon == null
+                || MasteryTeleporterActivatedField == null) return false;
+            // Always revalidate selection and dispatch. A nested or count-neutral attachment
+            // can escape the cheap hierarchy stamp; publish it for the next eligible repair.
+            TeleporterController pad = DiscoverMapPad(room).pad;
+            return pad != null && (tutorial || (room.TeleportersActive
+                && (bool)MasteryTeleporterActivatedField.GetValue(pad)));
+        }
+
+        // Dormant pads never run Update. Reconcile the icon independently of the activation
+        // animation; a late registration can install an inactive icon after the reveal.
+        private void ReconcileMapTeleporter(RoomHandler room)
+        {
+            if (!sessionStarted || room == null || !room.RevealedOnMap || room.IsSecretRoom
+                || MasteryTeleporterActivatedField == null || MasteryTeleporterActivateMethod == null
+                || MasteryMinimapUpdateTeleporterIconMethod == null) return;
+            Minimap map = Minimap.Instance;
+            GameObject icon;
+            if (map == null || !map.RoomToTeleportMap.TryGetValue(room, out icon) || icon == null) return;
+
+            MapPadBinding binding = CachedMapPad(room);
+            if (binding != null && (binding.pad == null || (binding.refreshedIcon == icon
+                && room.forceTeleportersActive && icon.activeSelf
+                && (bool)MasteryTeleporterActivatedField.GetValue(binding.pad)))) return;
+
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.IsLoadingLevel || gm.Dungeon == null || gm.Dungeon.data == null
+                || gunSoulReset != null || gunSoulWorldRecovering || (IsClient && ClientRecoveryBlocked)
+                || !IsNetworkRoomAuthoritativelyCleared(room)) return;
+            PlayerController[] locals = gm.AllPlayers;
+            if (locals != null)
+                for (int i = 0; i < locals.Length; i++)
+                    if (locals[i] != null && locals[i].IsInCombat) return;
+            try
+            {
+                if (binding == null) binding = DiscoverMapPad(room);
+                TeleporterController pad = binding.pad;
+                if (pad == null) return;
+                // Even an already visible icon needs its pending refresh after a UI block.
+                binding.refreshedIcon = null;
+                if (!(bool)MasteryTeleporterActivatedField.GetValue(pad))
+                {
+                    MasteryTeleporterActivateMethod.Invoke(pad, null);
+                    if (!(bool)MasteryTeleporterActivatedField.GetValue(pad)) return;
+                }
+
+                room.forceTeleportersActive = true;
+                if (map.TemporarilyPreventMinimap || (GameUIRoot.Instance != null
+                    && GameUIRoot.Instance.DisplayingConversationBar)) return;
+                if (!icon.activeSelf) icon.SetActive(true);
+                MasteryMinimapUpdateTeleporterIconMethod.Invoke(map, new object[] { room });
+                binding.refreshedIcon = icon;
+            }
+            catch (Exception error)
+            {
+                // A partially constructed pad must not abort the room-state pass.
+                if (Time.unscaledTime < nextTeleporterReconcileLogAt) return;
+                nextTeleporterReconcileLogAt = Time.unscaledTime + 5f;
+                LogBoth("Map teleporter not ready: " + error.Message);
+            }
+        }
     }
 }

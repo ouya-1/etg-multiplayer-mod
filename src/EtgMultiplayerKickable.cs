@@ -260,8 +260,7 @@ namespace EtgMultiplayer
                 if (pending.id == binding.id) return;
             foreach (byte[] pending in pendingEnvironmentSends)
                 if (BitConverter.ToInt32(pending, 8) == binding.id) return;
-            uint txn = ++environmentRequestCounter;
-            if (txn == 0) txn = ++environmentRequestCounter;
+            uint txn = ResolveEnvironmentTransaction();
             Vector3 position = binding.item.transform.position;
             var value = new KickableEvent {
                 Id = binding.id, Sequence = txn, Slot = mySlot, X = position.x, Y = position.y

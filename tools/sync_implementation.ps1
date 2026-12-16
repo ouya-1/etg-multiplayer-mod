@@ -17,6 +17,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($NamespaceControl) { $CoinNamespace = $true; $Action = 'recovery-coin-snapshot' }
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 is required.' }
+. (Join-Path $PSScriptRoot 'test_input_index.ps1')
 $project = Split-Path -Parent $PSScriptRoot
 $game = Split-Path -Parent $project
 $local = [IO.Path]::GetFullPath((Join-Path $project 'local'))
@@ -31,7 +32,7 @@ function WriteJson($path, $value) {
     $value | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $path -Encoding utf8
 }
 function Identity($path) {
-    $file = Get-Item -LiteralPath $path
+    $file = Get-Item -LiteralPath $path -Force
     [ordered]@{ path = $file.FullName; size = $file.Length; sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
 }
 if ($Action -eq 'init') {
@@ -70,8 +71,12 @@ if ($Action -eq 'init') {
     })
     $snapshot = Join-Path $Run 'before-src'
     New-Item -ItemType Directory -Path $snapshot | Out-Null
-    Get-ChildItem -LiteralPath (Join-Path $project 'src') -Filter '*.cs' -File |
-        ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $snapshot }
+    $sourceRoot = Join-Path $project 'src'
+    foreach ($file in Get-EtgmSourceFile $sourceRoot) {
+        $target = Join-Path $snapshot ([IO.Path]::GetRelativePath($sourceRoot, $file.FullName))
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+        Copy-Item -LiteralPath $file.FullName -Destination $target
+    }
     $mechanisms = Get-Content -LiteralPath (Join-Path $old 'mechanisms.json') -Raw | ConvertFrom-Json
     $matrix = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'sync_implementation_matrix.json') -Raw | ConvertFrom-Json
     foreach ($group in $matrix.groups) {
@@ -141,8 +146,7 @@ if ($Action -eq 'checkpoint') {
         created = (Get-Date -Format o); status = $progress.status; protocol = $progress.protocol
         source = Identity $matrixPath; progress = Identity $progressPath
         remainingCommon = $progress.remainingCommon; commands = $progress.commands
-        currentSources = @(Get-ChildItem -LiteralPath (Join-Path $project 'src') -Filter '*.cs' -File |
-            Sort-Object Name | ForEach-Object { Identity $_.FullName })
+        currentSources = @(Get-EtgmSourceFile (Join-Path $project 'src') | ForEach-Object { Identity $_.FullName })
     } -Force
     WriteJson (Join-Path $Run "matrix-$Label.json") $matrix
     Write-Output "CHECKPOINT matrix-$Label.json groups=8 status=$($progress.status)"
@@ -236,7 +240,7 @@ $managed = Join-Path $game 'EtG_Data\Managed'
 $switches = @('-nologo', '-utf8output', '-codepage:65001', '-langversion:5', '-optimize+')
 if ($Action -eq 'build') {
     $artifact = Join-Path $out 'EtgMultiplayerMod.dll'
-    $sources = @(Get-ChildItem -LiteralPath $Source -File -Filter '*.cs' | Sort-Object Name | ForEach-Object FullName)
+    $sources = @(Get-EtgmSourceFile $Source | ForEach-Object FullName)
     $names = @('mscorlib', 'System', 'System.Core', 'Assembly-CSharp', 'Assembly-CSharp-firstpass', 'PlayMaker',
         'UnityEngine', 'UnityEngine.CoreModule', 'UnityEngine.ImageConversionModule', 'UnityEngine.PhysicsModule',
         'UnityEngine.Physics2DModule', 'UnityEngine.IMGUIModule', 'UnityEngine.ParticleSystemModule',

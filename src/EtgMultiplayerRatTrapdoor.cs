@@ -193,8 +193,7 @@ namespace EtgMultiplayer
         private void SendRatTrapdoorRequest(RatTrapdoorBinding binding, RatTrapdoorMessage value)
         {
             value.Id = binding.Id; value.X = binding.State.X; value.Y = binding.State.Y;
-            value.Slot = mySlot; value.Sequence = ++environmentRequestCounter;
-            if (value.Sequence == 0) value.Sequence = ++environmentRequestCounter;
+            value.Slot = mySlot; value.Sequence = ResolveEnvironmentTransaction();
             DispatchEnvironmentRequest(RatTrapdoorWire.Build(value, ProtocolRevision), value.Id, value.Sequence);
         }
 

@@ -76,19 +76,7 @@ namespace EtgMultiplayer
         private ClientRecoveryJournal recoveryFlagSearchJournal;
         private float recoveryFlagSearchAt;
         private bool clientRecoveryInventoryPrepared, clientRecoveryArkFactoryReset;
-        private sealed class ClientInventoryPreparation
-        {
-            public PlayerController player;
-            public object inventory, consumables;
-            public ClientRecoveryJournal journal;
-            public Guid wire, run, participant, host;
-            public uint epoch;
-            public byte slot;
-            public int floor;
-            public byte[] bytes;
-            public bool completed;
-        }
-        private ClientInventoryPreparation clientInventoryPreparation;
+        private ClientInventoryPreparation clientInventoryPreparation, clientInventoryPreparationInFlight;
         private uint clientRecoveryCompletedEpoch;
         private uint clientGunSoulRecoverySequence;
         private float clientRecoveryTimer, recoveryHandshakeTimer;
@@ -883,17 +871,6 @@ namespace EtgMultiplayer
             saved.IsGunslinger = gunslinger;
         }
 
-        private void ClearClientDisconnectExtras()
-        {
-            ForceCleanupCheeseWheel(null, null);
-            ClearMinigameAuthority(true);
-            if (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null)
-                GameManager.Instance.PrimaryPlayer.ClearInputOverride("punchout");
-            clientRecoveryInventoryPrepared = false;
-            ClearBossCameraLeaseOnDisconnect();
-            ReleaseClientMechCamera();
-        }
-
         private void ClearClientInventoryPreparation()
         {
             recoveryFlagSearchFoyer = null;
@@ -905,21 +882,38 @@ namespace EtgMultiplayer
             clientInventoryPreparation = null;
         }
 
-        private bool ClientInventoryPreparationMatches(ClientInventoryPreparation prepared,
+        private void RetireClientInventoryPreparation(ClientInventoryPreparation prepared)
+        {
+            if (!ReferenceEquals(clientInventoryPreparation, prepared)) return;
+            if (prepared != null) prepared.phase = ClientInventoryPreparationPhase.Retired;
+            clientRecoveryInventoryPrepared = false;
+        }
+
+        private bool ClientInventoryPreparationOwnerMatches(ClientInventoryPreparation prepared,
             ClientRecoveryJournal journal, PlayerController player)
         {
-            if (prepared == null || Instance != this || !IsClient || !sessionStarted
-                || player == null || !GameManager.HasInstance
+            if (prepared == null || !ReferenceEquals(clientInventoryPreparation, prepared)
+                || prepared.phase == ClientInventoryPreparationPhase.Retired
+                || Instance != this || !IsClient || !sessionStarted
+                || player == null || !GameManager.HasInstance || GameManager.Instance == null
                 || !ReferenceEquals(GameManager.Instance.PrimaryPlayer, player)
                 || !ReferenceEquals(prepared.player, player)
                 || !ReferenceEquals(prepared.inventory, player.inventory)
                 || !ReferenceEquals(prepared.consumables, player.carriedConsumables)
                 || !ReferenceEquals(prepared.journal, journal)
                 || !ReferenceEquals(pendingClientJournal, journal)
+                || !ReferenceEquals(prepared.destination, currentFloorDescriptor)
                 || prepared.wire != wireSessionId || prepared.run != runId
                 || prepared.participant != participantId || prepared.host != ParticipantForSlot(0)
                 || prepared.epoch != sessionEpoch || prepared.slot != mySlot || prepared.floor != myFloor)
                 return false;
+            return true;
+        }
+
+        private bool ClientInventoryPreparationMatches(ClientInventoryPreparation prepared,
+            ClientRecoveryJournal journal, PlayerController player)
+        {
+            if (!ClientInventoryPreparationOwnerMatches(prepared, journal, player)) return false;
             byte[] bytes = EncodeClientJournal(journal);
             if (bytes.Length != prepared.bytes.Length) return false;
             for (int i = 0; i < bytes.Length; i++)
@@ -930,7 +924,7 @@ namespace EtgMultiplayer
         private void RequireClientInventoryPreparation(ClientRecoveryJournal journal, PlayerController player)
         {
             RequireRecovery(clientRecoveryInventoryPrepared && clientInventoryPreparation != null
-                && clientInventoryPreparation.completed
+                && clientInventoryPreparation.phase == ClientInventoryPreparationPhase.Prepared
                 && ClientInventoryPreparationMatches(clientInventoryPreparation, journal, player),
                 "Prepared recovery inventory no longer belongs to this player, floor or snapshot.");
         }
@@ -938,6 +932,7 @@ namespace EtgMultiplayer
         private bool PrepareRecoveryForFloorLoad()
         {
             if (!recoveryRuntimeEnabled || !clientRecoveryRequired || clientRecoveryApplied) return true;
+            if (clientInventoryPreparationInFlight != null) return false;
             TryMatchCrossTransportClientJournal();
             ClientRecoveryJournal journal = pendingClientJournal;
             if (clientRecoveryInventoryPrepared || clientInventoryPreparation != null)
@@ -957,29 +952,51 @@ namespace EtgMultiplayer
             if (journal.floor == myFloor) return true;
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             if (player == null || !NativePlayerInputReady(player)) return false;
+            ClientInventoryPreparation prepared = null;
             try
             {
                 ValidateClientRecoveryAssets(journal);
-                var prepared = new ClientInventoryPreparation {
+                // Character selection can still finish; do not consume an attempt before this check.
+                if ((byte)player.characterIdentity != journal.inventory.character)
+                    throw new InvalidDataException("The saved character must be instantiated before restoring inventory: saved="
+                        + (PlayableCharacters)journal.inventory.character + " actual=" + player.characterIdentity + ".");
+                // A quarantined player can be replaced before any native restore starts.
+                CheckRecoveryInventoryQuarantine(player);
+                prepared = new ClientInventoryPreparation {
                     player = player, inventory = player.inventory, consumables = player.carriedConsumables,
-                    journal = journal, wire = wireSessionId, run = runId, participant = participantId,
+                    journal = journal, destination = currentFloorDescriptor,
+                    wire = wireSessionId, run = runId, participant = participantId,
                     host = ParticipantForSlot(0), epoch = sessionEpoch, slot = mySlot, floor = myFloor,
-                    bytes = EncodeClientJournal(journal) };
+                    bytes = EncodeClientJournal(journal), phase = ClientInventoryPreparationPhase.Restoring };
+                // Consume the attempt before any native inventory/crest/shop/Ark callback can re-enter.
+                clientInventoryPreparation = clientInventoryPreparationInFlight = prepared;
+                RequireRecovery(ClientInventoryPreparationOwnerMatches(prepared, journal, player),
+                    "Recovery preparation owner is unavailable.");
                 // Let the normal transition apply refills and equipment floor callbacks to the saved inventory.
                 ApplyRecoveryInventory(player, journal.inventory, journal.gunSoul);
+                RequireRecovery(ClientInventoryPreparationOwnerMatches(prepared, journal, player),
+                    "Recovery preparation changed during native inventory restoration.");
                 RestoreCrestRecovery(journal.crest, player);
-                if (journal.shop != null) RestoreNpcShopPersonal(player, journal.shop.personal);
+                RequireRecovery(ClientInventoryPreparationOwnerMatches(prepared, journal, player),
+                    "Recovery preparation changed during native crest restoration.");
+                if (journal.shop != null)
+                {
+                    RestoreNpcShopPersonal(player, journal.shop.personal);
+                    RequireRecovery(ClientInventoryPreparationOwnerMatches(prepared, journal, player),
+                        "Recovery preparation changed during native shop restoration.");
+                }
+                bool arkFactoryReset = false;
                 if (!clientHostResumeRequired && currentFloorDescriptor.arkReset != 0
                     && (journal.vitals.flags & 1) == 0 && player.healthHaver.IsAlive)
                 {
-                    ResetArkPlayer(player, currentFloorDescriptor.arkReset);
-                    clientRecoveryArkFactoryReset = currentFloorDescriptor.arkReset == 1;
+                    byte arkReset = currentFloorDescriptor.arkReset;
+                    ResetArkPlayer(player, arkReset);
+                    arkFactoryReset = arkReset == 1;
                 }
-                // Keep a consumed attempt even if a native callback invalidated its source.
-                clientInventoryPreparation = prepared;
                 RequireRecovery(ClientInventoryPreparationMatches(prepared, journal, player),
                     "Recovery preparation changed during native inventory restoration.");
-                prepared.completed = true;
+                if (arkFactoryReset) clientRecoveryArkFactoryReset = true;
+                prepared.phase = ClientInventoryPreparationPhase.Prepared;
                 clientRecoveryInventoryPrepared = true;
                 LogBoth("Client recovery inventory prepared before native floor transition: "
                     + journal.floor + " -> " + myFloor);
@@ -987,9 +1004,14 @@ namespace EtgMultiplayer
             }
             catch (Exception error)
             {
+                RetireClientInventoryPreparation(prepared);
                 RetainMountedCrestBindings(player);
                 SetRecoveryError("Client pre-load restore failed: " + error.Message);
                 return false;
+            }
+            finally
+            {
+                if (ReferenceEquals(clientInventoryPreparationInFlight, prepared)) clientInventoryPreparationInFlight = null;
             }
         }
 
@@ -1370,25 +1392,25 @@ namespace EtgMultiplayer
             steamSocketsBoundPeer = target;
             DropDeferredPacketsFrom(old);
 
-            if (sessionStarted && recoveryRuntimeEnabled)
-            {
-                ResetCurrentClientForReconnect();
-            }
-            else
-            {
-                CancelLocalClone();
-                peers.Clear();
-                foreach (int slot in new System.Collections.Generic.List<int>(remotePlayers.Keys)) RemoveRemotePlayer(slot);
-                ClearGhosts();
-                ResetMapTeleportPending();
-                mySlot = 0;
-                hasRosterRevision = false;
-                sinceLastRx = PeerTimeout;
-                helloTimer = 0f;
-                link = LinkState.Connecting;
-                linkError = "";
-            }
+            if (sessionStarted && recoveryRuntimeEnabled) ResetCurrentClientForReconnect();
+            else ResetUnstartedClientForRebind();
             return true;
+        }
+
+        // Without a recoverable run, reset only link/peer state; do not acquire recovery protection.
+        private void ResetUnstartedClientForRebind()
+        {
+            CancelLocalClone();
+            peers.Clear();
+            foreach (int slot in new System.Collections.Generic.List<int>(remotePlayers.Keys)) RemoveRemotePlayer(slot);
+            ClearGhosts();
+            ResetMapTeleportPending();
+            mySlot = 0;
+            hasRosterRevision = false;
+            sinceLastRx = PeerTimeout;
+            helloTimer = 0f;
+            link = LinkState.Connecting;
+            linkError = "";
         }
 
         private void DrawRecoveryNotice()

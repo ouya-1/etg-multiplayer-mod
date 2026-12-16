@@ -1,9 +1,17 @@
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot -Parent
-$mod=Get-Content (Join-Path $repo 'src/EtgMultiplayerMod.cs') -Raw
-$method=[regex]::Match($mod,'(?ms)^        private void ApplyEnemyBodyFrame\(.*?^        }').Value
-$limits=[regex]::Matches($mod,'private const (?:int|float) ReplicaFrame\w+ = [^;]+;').Value -join "`n"
-if (!$method -or !$limits) { throw 'Missing production method or thresholds' }
+. (Join-Path $repo 'tools/test_input_index.ps1')
+$sources = @(Get-EtgmSourceFile (Join-Path $repo 'src'))
+function Replica-Source([string]$Name) {
+    $hits = @($sources | Where-Object Name -ieq "EtgMultiplayer$Name.cs")
+    if ($hits.Count -ne 1) { throw "Expected one replica source '$Name'; found $($hits.Count)" }
+    $hits[0].FullName
+}
+$playback = [IO.File]::ReadAllText((Replica-Source 'ModReplicaPlayback'))
+$methods=[regex]::Matches($playback,'(?ms)^        private void ApplyEnemyBodyFrame\(.*?^        }')
+$limits=[regex]::Matches($playback,'private const (?:int|float) ReplicaFrame\w+ = [^;]+;').Value -join "`n"
+if ($methods.Count -ne 1 -or !$limits) { throw 'Missing or ambiguous production method or thresholds' }
+$method = $methods[0].Value
 $code=@'
 using System;
 using System.Collections.Generic;
@@ -254,7 +262,7 @@ try {
     $exe=Join-Path $dir 'Probe.exe'
     [IO.File]::WriteAllText($cs,$code.Replace('__LIMITS__',$limits).Replace('__METHOD__',$method))
     $files='ReplicaRootPlayback','EnemyChildPlayback','EnemySnapWire','EnemyGunPoseWire','ProjectileWire' |
-        ForEach-Object {Join-Path $repo "src/EtgMultiplayer$_.cs"}
+        ForEach-Object { Replica-Source $_ }
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /warn:4 /warnaserror+ /optimize+ "/out:$exe" $cs @files
     if($LASTEXITCODE){throw 'Compilation failed'}
     & $exe

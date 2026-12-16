@@ -5,8 +5,8 @@ Roslyn reads byte constants; dispatch and policy checks retain their bounded sou
 Every opcode declared as `const byte Msg*`, `Message`, `AckMessage` or `BonfireMessage` is a message type that must be
 dispatched by one of the three packet chains:
 
-  * src/EtgMultiplayerMod.cs     -> HandleWorldPacket(byte[], PeerHandle)          (host side)
-  * src/EtgMultiplayerWorld.cs   -> HandleClientWorldPacket(byte[], PeerHandle)    (client side)
+  * src/EtgMultiplayerModProtocolIngress.cs -> HandleWorldPacket(byte[], PeerHandle)          (client receiving)
+  * src/EtgMultiplayerWorld.cs   -> HandleClientWorldPacket(byte[], PeerHandle)    (host receiving)
   * src/EtgMultiplayerSession.cs -> control domain (hello / roster / slot / floor / heartbeat)
 
 A type that clears the two inbound gates (IsCompletePacket's shape check and IsWorldPayload's allow-list)
@@ -25,7 +25,7 @@ Two fidelity rules, both load bearing:
   * Comments and string literals are blanked before matching, so a type name mentioned only in a comment
     is not mistaken for a dispatch.
 
-Exit code is non-zero if and only if at least one declared opcode is unreachable (or a domain token cannot
+A reachability failure includes a detached or ambiguous route, an unreachable opcode, or a domain token that cannot
 be resolved to a declaration at all, which means the gate lost the ability to judge, not that the tree is
 clean).  -SelfTest additionally mutates in-memory source overrides and asserts the gate turns red:
 neither the repository tree nor a temporary source copy is written.
@@ -162,21 +162,96 @@ function Get-OpcodeSymbolKey {
 function Get-AuditSource {
     param([string]$Root, [string]$Name, [hashtable]$Overrides)
     if ($Overrides.ContainsKey($Name)) { return [string]$Overrides[$Name] }
-    return [IO.File]::ReadAllText((Join-Path $Root $Name))
+    if (!$Script:AuditFiles.ContainsKey($Name)) { throw "Missing audit source: $Name under $Root" }
+    return [IO.File]::ReadAllText($Script:AuditFiles[$Name])
 }
 
+$Script:DispatchSpecs = @(
+    @{ file='EtgMultiplayerModProtocolIngress.cs'; root='HandleWorldPacket'; routes=@(
+        'TryDownProgressAndActors','TryDownProjectilesAndEconomy','TryDownBossEffects','TryDownPlayerPresentation',
+        'TryDownSceneAndRoom','TryDownActionsAndCorpses','TryDownEnemyAndChallenge','TryDownRunAndEquipment') }
+    @{ file='EtgMultiplayerWorld.cs'; root='HandleClientWorldPacket'; routes=@(
+        'TryUpBeforeRecovery','TryUpAudioAndEffects','TryUpPlayerPresentation','TryUpCombatAndStats',
+        'TryUpTransactions','TryUpRelaysAndObjects','TryUpMotionAndDescriptors') }
+    @{ file='EtgMultiplayerSession.cs'; root=''; routes=@() }
+)
+
+function Get-OpcodeRouteBodies($Spec, $Tree) {
+    if (!$Spec.root) { return }
+    $methods = @($Tree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+        $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+        $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and
+        $_.Parent.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -and
+        $_.Parent.Parent.Name.ToString() -ceq 'EtgMultiplayer'
+    })
+    $root = @($methods | Where-Object { $_.Identifier.ValueText -ceq $Spec.root })
+    if ($root.Count -ne 1 -or !$root[0].Body -or $root[0].ParameterList.Parameters.Count -ne 2) {
+        throw "DISPATCH_ROUTE_ROOT $($Spec.file)::$($Spec.root) matches=$($root.Count)"
+    }
+
+    $routes = [Collections.Generic.List[object]]::new()
+    $ignored = [Collections.Generic.List[object]]::new()
+    $items = $root[0].Body.Statements
+    for ($i = 0; $i -lt $items.Count; $i++) {
+        $line = $items[$i]
+        $call = $null
+        if ($line -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax]) {
+            $call = $line.Condition
+            $body = $line.Statement
+            if ($body -is [Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax] -and $body.Statements.Count -eq 1) {
+                $body = $body.Statements[0]
+            }
+            if ($body -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and
+                $body.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.PostfixUnaryExpressionSyntax] -and
+                $body.Expression.OperatorToken.ValueText -eq '++') {
+                # Entry counters are not dispatch evidence for GoopChunk or RunStats.
+                $ignored.Add($line.Condition.Span)
+            }
+            if ($line.Else -or $body -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax] -or $body.Expression) {
+                continue
+            }
+        } elseif ($i -eq $items.Count - 1 -and $line -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax]) {
+            $call = $line.Expression # A final unconditional call also consumes the route.
+        }
+        if ($call -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+            $call.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax]) {
+            $name = $call.Expression.Identifier.ValueText
+            if ($name -cmatch '^Try(?:Down|Up)') {
+                $routes.Add([pscustomobject]@{ name=$name; argc=$call.ArgumentList.Arguments.Count })
+            }
+        }
+    }
+    $actual = @($routes | ForEach-Object { $_.name }) -join ','
+    if ($actual -cne ($Spec.routes -join ',')) {
+        throw "DISPATCH_ROUTE_UNREACHABLE $($Spec.root) expected=$($Spec.routes -join ',') actual=$actual"
+    }
+
+    [pscustomobject]@{ label=$Spec.root; body=$root[0].Body; ignored=$ignored.ToArray(); helper=$false }
+    foreach ($edge in $routes) {
+        $matches = @($methods | Where-Object { $_.Identifier.ValueText -ceq $edge.name })
+        if ($matches.Count -ne 1) {
+            throw "DISPATCH_ROUTE_TARGET $($Spec.file)::$($edge.name) matches=$($matches.Count)"
+        }
+        $method = $matches[0]
+        if (!$method.Body -or $method.ReturnType.ToString() -cne 'bool' -or
+            $method.Modifiers.ValueText -cnotcontains 'private' -or $method.ParameterList.Parameters.Count -ne $edge.argc) {
+            throw "DISPATCH_ROUTE_SIGNATURE $($Spec.file)::$($edge.name)"
+        }
+        [pscustomobject]@{ label=$edge.name; body=$method.Body; ignored=@(); helper=$true }
+    }
+    foreach ($method in $methods) {
+        $name = $method.Identifier.ValueText
+        if ($name -cmatch '^Try(?:Down|Up)' -and $Spec.routes -cnotcontains $name) {
+            throw "DISPATCH_ROUTE_UNREACHABLE $($Spec.file)::$name (unregistered helper)"
+        }
+    }
+}
 function Invoke-OpcodeReachabilityCheck {
     param([string]$Root, [hashtable]$Overrides = @{})
-
-    $domainSpecs = @(
-        [pscustomobject]@{ file = 'EtgMultiplayerMod.cs';     signature = 'private\s+void\s+HandleWorldPacket\s*\(\s*byte\[\]\s+data\s*,\s*PeerHandle\s+from\s*\)'; label = 'HandleWorldPacket' }
-        [pscustomobject]@{ file = 'EtgMultiplayerWorld.cs';   signature = 'private\s+void\s+HandleClientWorldPacket\s*\(\s*byte\[\]\s+packet\s*,\s*PeerHandle\s+source\s*\)'; label = 'HandleClientWorldPacket' }
-        [pscustomobject]@{ file = 'EtgMultiplayerSession.cs'; signature = ''; label = 'control-domain (whole file)' }
-    )
-
     $docs = @{}
     $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
-    $names = @(@(Get-ChildItem -LiteralPath $Root -Filter '*.cs' -File).Name) + @($Overrides.Keys)
+    $names = @($Script:AuditFiles.Keys) + @($Overrides.Keys)
     foreach ($name in @($names | Sort-Object -Unique)) {
         $raw = Get-AuditSource $Root $name $Overrides
         if ($raw.Length -gt 0 -and $raw[0] -eq [char]0xFEFF) { $raw = $raw.Substring(1) }
@@ -252,41 +327,34 @@ function Invoke-OpcodeReachabilityCheck {
         }
     }
 
-    # ---- reachable domain: the three chain bodies --------------------------------------------------
+    # Follow only explicit reachable same-file helpers, not the full Mod/World classes.
     $domains = New-Object 'System.Collections.Generic.List[object]'
-    foreach ($spec in $domainSpecs) {
+    foreach ($spec in $Script:DispatchSpecs) {
         if (-not $docs.ContainsKey($spec.file)) { throw ("dispatch chain file not found under " + $Root + ": " + $spec.file) }
         $doc = $docs[$spec.file]
-        $start = 0
-        $end = $doc.clean.Length - 1
-        if ($spec.signature) {
-            $m = [regex]::Match($doc.clean, $spec.signature)
-            if (-not $m.Success) { throw ("dispatch chain signature not found in " + $spec.file + ": " + $spec.signature) }
-            $open = -1
-            foreach ($p in $doc.braces.opens) { if ($p -gt $m.Index) { $open = $p; break } }
-            if ($open -lt 0 -or -not $doc.braces.closes.ContainsKey($open)) { throw ("unbalanced dispatch body in " + $spec.file) }
-            $start = [int]$open
-            $end = [int]$doc.braces.closes[$open]
+        $bodies = if ($spec.root) { Get-OpcodeRouteBodies $spec $doc.tree }
+            else { [pscustomobject]@{ label='control-domain (whole file)'; body=$doc.tree.GetRoot(); ignored=@(); helper=$false } }
+        foreach ($body in $bodies) {
+            $start = $body.body.Span.Start
+            $end = $body.body.Span.End - 1
+            $domains.Add([pscustomobject]@{
+                file=$spec.file; label=$body.label; start=$start; end=$end
+                startLine=(Get-LineNumber $doc.lines $start); endLine=(Get-LineNumber $doc.lines $end)
+                ignored=$body.ignored; helper=$body.helper
+            })
         }
-        $domains.Add([pscustomobject]@{
-            file = $spec.file
-            label = $spec.label
-            start = $start
-            end = $end
-            startLine = (Get-LineNumber $doc.lines $start)
-            endLine = (Get-LineNumber $doc.lines $end)
-        })
     }
-
     $evidence = @{}
     $unresolvedTokens = New-Object 'System.Collections.Generic.List[object]'
     $tokenCount = 0
     foreach ($domain in $domains) {
         $doc = $docs[$domain.file]
         $text = $doc.clean.Substring($domain.start, $domain.end - $domain.start + 1)
+        $before = $tokenCount
         foreach ($m in $Script:TokenPattern.Matches($text)) {
-            $tokenCount++
             $absolute = $domain.start + $m.Index
+            if (@($domain.ignored | Where-Object { $_.Contains($absolute) }).Count) { continue }
+            $tokenCount++
             $reference = if ($m.Groups[1].Value) { $m.Groups[1].Value + '.' + $m.Groups[2].Value } else { $m.Groups[2].Value }
             $contextClass = Get-EnclosingClass $doc.ranges $absolute $doc.defaultClass
             $key = Get-OpcodeSymbolKey -Symbols $symbols -ContextClass $contextClass -Reference $reference
@@ -304,6 +372,8 @@ function Invoke-OpcodeReachabilityCheck {
             $evidence[[int]$value].Add($site)
         }
         foreach ($m in $Script:HexTokenPattern.Matches($text)) {
+            $absolute = $domain.start + $m.Index
+            if (@($domain.ignored | Where-Object { $_.Contains($absolute) }).Count) { continue }
             $tokenCount++
             $value = [Convert]::ToInt32($m.Groups[1].Value, 16)
             if (-not $evidence.ContainsKey($value)) { $evidence[$value] = New-Object 'System.Collections.Generic.List[object]' }
@@ -315,6 +385,7 @@ function Invoke-OpcodeReachabilityCheck {
                 isAlias = $false
             })
         }
+        if ($domain.helper -and $tokenCount -eq $before) { throw "DISPATCH_ROUTE_EMPTY $($domain.file)::$($domain.label)" }
     }
 
     # ---- declared values vs reachable values -------------------------------------------------------
@@ -436,8 +507,8 @@ function Invoke-TransportPolicyCheck {
         auditedCount = 0; declaredCount = $declaredCount; reasons = $reasons
     }
 
-    $path = Join-Path $Root 'EtgMultiplayerTransportPolicy.cs'
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+    $path = $Script:AuditFiles['EtgMultiplayerTransportPolicy.cs']
+    if (!$path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) {
         $reasons.Add('policy-file-missing ' + $path)
         return $empty
     }
@@ -683,6 +754,10 @@ function Invoke-TransportPolicyCheck {
         }
     }
     $expectedDeltas = @{
+        # C399 (3ad8f1fc): replaceable pose batch explicitly joins audited State/UnreliableNoDelay.
+        0x0A = 'State'
+        # C405 (199e2b53): host blank-cap control is audited Control/ReliableNoNagle.
+        0xFF = 'Control'
         0x0B = 'Control'; 0x0C = 'Control'; 0x0D = 'Control'; 0x14 = 'Control'; 0x16 = 'Control'
         0x19 = 'Control'; 0x49 = 'Control'; 0x7E = 'Control'; 0x83 = 'Control'; 0x86 = 'Control'
         0xAE = 'Control'; 0x17 = 'Bulk'; 0x4B = 'Bulk'; 0x4C = 'Bulk'; 0x7B = 'State'
@@ -842,10 +917,23 @@ $project = Split-Path -Parent $PSScriptRoot
 if (-not $SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
 $srcRoot = [IO.Path]::GetFullPath($SourceDirectory)
 if (-not (Test-Path -LiteralPath $srcRoot -PathType Container)) { throw "source directory not found: $srcRoot" }
+. (Join-Path $project 'tools/test_input_index.ps1')
+$Script:AuditFiles = @{}
+foreach ($file in Get-EtgmSourceFile $srcRoot) {
+    if ($Script:AuditFiles.ContainsKey($file.Name)) {
+        throw "Ambiguous audit basename $($file.Name): $($Script:AuditFiles[$file.Name]), $($file.FullName)"
+    }
+    $Script:AuditFiles[$file.Name] = $file.FullName
+}
 
 $Script:LineFeedPattern = [System.Text.RegularExpressions.Regex]::new("`n")
 $Script:BracePattern = [System.Text.RegularExpressions.Regex]::new('[{}]')
-$parser = if ($ParserDirectory) { [IO.Path]::GetFullPath($ParserDirectory) } else { Join-Path $project 'tools/sync_audit/bin/Debug/net8.0' }
+$parser = if ($ParserDirectory) { [IO.Path]::GetFullPath($ParserDirectory) } else {
+    $built = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
+    if ((Test-Path -LiteralPath (Join-Path $built 'Microsoft.CodeAnalysis.dll') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $built 'Microsoft.CodeAnalysis.CSharp.dll') -PathType Leaf)) { $built }
+    else { $PSHOME }
+}
 foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) {
     Add-Type -Path (Join-Path $parser "$name.dll")
 }
@@ -864,7 +952,7 @@ $failures = $baseline.unreachable.Count + $baseline.unresolvedAliases.Count + $b
 
 if ($SelfTest) {
     $fixtureName = 'OpcodeParserFixture.cs'
-    if (Test-Path -LiteralPath (Join-Path $srcRoot $fixtureName)) { throw 'self-test fixture would shadow a product source' }
+    if ($Script:AuditFiles.ContainsKey($fixtureName)) { throw 'self-test fixture would shadow a product source' }
     $fixture = @'
 internal static class OpcodeParserDependency {
     public const byte Format = 1, PacketKind = 0xE7;
@@ -920,6 +1008,25 @@ internal static class OpcodeParserFixture {
         if (-not $caught) { $failures++ }
     }
 
+    $routeSpec = $Script:DispatchSpecs[0]
+    $routeSource = Get-AuditSource $srcRoot $routeSpec.file @{}
+    $edge = 'if (TryDownProgressAndActors(type, data, from)) return;'
+    if (!$routeSource.Contains($edge)) { throw 'self-test: missing known downlink edge' }
+    foreach ($mutation in @(
+        @{ label='disconnected-helper'; text=$routeSource.Replace($edge, ''); expect='DISPATCH_ROUTE_UNREACHABLE*' },
+        @{ label='missing-helper'; text=$routeSource.Replace('private bool TryDownProgressAndActors(', 'private bool DetachedProgressAndActors('); expect='DISPATCH_ROUTE_TARGET*matches=0' },
+        @{ label='duplicate-helper'; text=$routeSource.Replace('private bool TryDownProgressAndActors(', 'private bool TryDownProgressAndActors() { return false; } private bool TryDownProgressAndActors('); expect='DISPATCH_ROUTE_TARGET*matches=2' }
+    )) {
+        if ($mutation.text -ceq $routeSource) { throw "self-test: missed edit for $($mutation.label)" }
+        $caught = $false
+        try {
+            $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($mutation.text)
+            $null = @(Get-OpcodeRouteBodies $routeSpec $tree)
+        } catch { if ($_.Exception.Message -notlike $mutation.expect) { throw }; $caught = $true }
+        Write-Output ('OPCODE_REACHABILITY_ROUTE_SELFTEST ' + $mutation.label + ' caught=' + $caught)
+        if (-not $caught) { $failures++ }
+    }
+
     # One complete, single-line else-if branch is removed in memory, never from the worktree.
     $target = $null
     $targetSite = $null
@@ -927,7 +1034,7 @@ internal static class OpcodeParserFixture {
         $sites = $baseline.evidence[$v]
         if ($null -eq $sites -or $sites.Count -ne 1 -or -not $sites[0].isAlias) { continue }
         $site = $sites[0]
-        $lineText = ([IO.File]::ReadAllLines((Join-Path $srcRoot $site.file)))[$site.line - 1]
+        $lineText = ([IO.File]::ReadAllLines($Script:AuditFiles[$site.file]))[$site.line - 1]
         if ($lineText -notmatch '^\s*else if\b') { continue }
         $openCount = @($Script:BracePattern.Matches($lineText) | Where-Object { $_.Value -eq '{' }).Count
         $closeCount = @($Script:BracePattern.Matches($lineText) | Where-Object { $_.Value -eq '}' }).Count

@@ -1,47 +1,62 @@
 #requires -Version 7.0
 $ErrorActionPreference = 'Stop'
-$path = Join-Path $PSScriptRoot '../src/EtgMultiplayerLifecycle.cs'
-$src = [IO.File]::ReadAllText($path)
+$root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $root 'tools/test_input_index.ps1')
+$index = New-TestInputIndex -SourceDirectory (Join-Path $root 'src')
+$type = 'EtgMultiplayer.EtgMultiplayerPlugin'
 
-# Extract the actual methods and records, not a copy of the timer logic.
-function Member([string]$signature) {
-    $pattern = '(?ms)^        private ' + [regex]::Escape($signature) + '.*?^        \}\r?$'
-    $hits = [regex]::Matches($src, $pattern)
-    if ($hits.Count -ne 1) { throw "Expected one member: $signature" }
-    $hits[0].Value
-}
-$constants = '(?m)^        private const (?:int|byte|float) (?:MsgCoopLife|CoopLifeRecordSize|RescueDuration|RescueRadius|RescuePulseTimeout|RecoverySeconds|Life(?:Phase|Profile|Reason)\w+) = .+$'
-$members = @(
-    [regex]::Matches($src, $constants) | ForEach-Object { $_.Value }
-    Member 'sealed class CoopLife'
-    Member 'sealed class RescueChannel'
-    Member 'struct RescueCancellation'
-    Member 'CoopLife GetCoopLife('
-    Member 'static void SetLifePhase('
-    Member 'static bool LifeIsDown('
-    Member 'void TickHostRescues('
-    Member 'bool CommitCoopRevival('
-    '[StructLayout(LayoutKind.Explicit)]'
-    Member 'struct LifecycleWord'
-    Member 'byte[] BuildCoopLifePacket('
-    Member 'void BroadcastCoopLife('
-    Member 'void TickCoopLifecycle('
-) -join [Environment]::NewLine
+# Resolve the lifecycle across partials, including the real duration getter and its floor inputs.
+$fields = @(
+    'MaxPeers Magic MsgCoopLife CoopLifeRecordSize RescueRadius RescuePulseTimeout RecoverySeconds activeFloorDifficultyRules'
+    'LifePhaseAlive LifePhaseDowned LifePhaseReviving LifePhaseCancelled LifePhaseReviveCommitted LifePhaseRecovering'
+    'LifeProfileNone LifeProfileDowned LifeProfileReviving LifeProfileRecovering'
+    'LifeReasonNone LifeReasonLethal LifeReasonProgress LifeReasonRescuerMoved LifeReasonRescuerDamaged'
+    'LifeReasonRescuerLost LifeReasonCommitted LifeReasonRecovered LifeReasonFloorLoad LifeReasonMidRunWait'
+) -split ' '
+$ids = @(
+    foreach ($field in $fields) { "F:$type.$field" }
+    "T:$type.CoopLife"
+    "T:$type.RescueChannel"
+    "T:$type.RescueCancellation"
+    "T:$type.LifecycleWord"
+    "P:$type.RescueDuration"
+    "M:$type.GetActiveFloorPlayerCount"
+    "M:$type.GetActiveFloorDifficultyRules"
+    "M:$type.GetCoopLife(System.Int32)"
+    "M:$type.SetLifePhase($type.CoopLife,System.Byte,System.Byte)"
+    "M:$type.LifeIsDown(System.Byte)"
+    "M:$type.TickHostRescues(System.Single)"
+    "M:$type.CommitCoopRevival(System.Int32,System.Int32,System.Int32,System.Int32,EtgMultiplayer.CoopRevivalKind)"
+    "M:$type.BuildCoopLifePacket"
+    "M:$type.BroadcastCoopLife"
+    "M:$type.TickCoopLifecycle(System.Single)"
+)
+$members = New-TestProjection -Index $index -MemberIds $ids
+$shared = New-TestProjection -Index $index -MemberIds @(
+    'T:EtgMultiplayer.CoopRevivalKind'
+    'T:EtgMultiplayer.DifficultyPresetId'
+    'T:EtgMultiplayer.RunDifficultyRules'
+    'T:EtgMultiplayerMod.DifficultyRewardsPolicy'
+)
 
 $harness = @'
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Mathf = System.Math;
 #pragma warning disable 0649, 0414
+/* shared */
 public sealed class ReviveSnapshot2311
 {
     /* production */
 
-    // Offline environment: four connected, stationary players and no transport.
-    const int MaxPeers = 3;
-    const uint Magic = 0;
-    enum CoopRevivalKind { Ordinary, HeroSacrifice, Chest, ChestImmediate, Boss }
+    // Offline environment: four connected, stationary players on a normal floor and no transport.
+    ReviveSnapshot2311()
+    {
+        activeFloorDifficultyRules = RunDifficultyRules.CreateNormal();
+        activeFloorDifficultyRules.ActiveFloorPlayerCount = MaxPeers + 1;
+    }
     static class Time { public static float unscaledTime; }
     struct Vector2
     {
@@ -188,6 +203,7 @@ public sealed class ReviveSnapshot2311
     }
 }
 '@
-Add-Type -TypeDefinition ($harness.Replace('/* production */', $members)) -CompilerOptions '/langversion:5'
+$code = $harness.Replace('/* shared */', $shared.Code).Replace('/* production */', $members.Code)
+Add-Type -TypeDefinition $code -CompilerOptions $members.CompilerOptions
 [ReviveSnapshot2311]::Test()
 Write-Output 'PASS #2311 item 15: 50/151, 60/181, recovery, later slot, heartbeat and host guards'

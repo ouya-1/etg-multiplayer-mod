@@ -303,7 +303,13 @@ namespace EtgMultiplayer
         public bool Evaluate()
         {
             if (stage != RecoveryStage.CatchingUp || evaluating || notifyingCancellation) return false;
-            if (providers.Count == 0) { lastReason = "waiting-domains=unregistered"; return false; }
+            if (providers.Count == 0)
+            {
+                missingScratch.Clear();
+                missingScratch.Add("unregistered");
+                lastReason = "waiting-domains=unregistered";
+                return false;
+            }
             ulong started = mutation;
             RecoveryBaseline candidate = current;
             missingScratch.Clear();
@@ -315,7 +321,12 @@ namespace EtgMultiplayer
                     IRecoveryDomainProvider provider = providers[i];
                     bool ready = provider.IsReady(candidate);
                     if (started != mutation || stage != RecoveryStage.CatchingUp) return false;
-                    if (!ready) missingScratch.Add(provider.Domain);
+                    if (!ready)
+                    {
+                        string domain = provider.Domain;
+                        if (started != mutation || stage != RecoveryStage.CatchingUp) return false;
+                        missingScratch.Add(domain);
+                    }
                 }
             }
             catch (Exception probe)
@@ -364,12 +375,7 @@ namespace EtgMultiplayer
         public void CancelInstall(string reason)
         {
             if (stage == RecoveryStage.Disposed || notifyingCancellation) return;
-            hasInstalled = false;
-            installed = new RecoveryBaseline();
-            lastReason = "cancelled:" + reason;
-            stage = RecoveryStage.Suspended;
-            mutation++;
-            ReleaseDomains(reason);
+            CloseInstall(RecoveryStage.Suspended, "cancelled:" + reason, reason);
         }
 
         public void Fail(string reason)
@@ -377,11 +383,17 @@ namespace EtgMultiplayer
             if (stage == RecoveryStage.Disposed || notifyingCancellation) return;
             failureReason = reason;
             Failures++;
-            lastReason = "error:" + reason;
-            stage = RecoveryStage.RecoveryError;
+            CloseInstall(RecoveryStage.RecoveryError, "error:" + reason, reason);
+        }
+
+        private void CloseInstall(byte next, string diagnostic, string reason)
+        {
+            stage = next;
             hasInstalled = false;
             installed = new RecoveryBaseline();
+            missingScratch.Clear();
             mutation++;
+            lastReason = diagnostic;
             ReleaseDomains(reason);
         }
 
@@ -399,6 +411,7 @@ namespace EtgMultiplayer
             stage = RecoveryStage.Disposed;
             hasInstalled = false;
             installed = new RecoveryBaseline();
+            missingScratch.Clear();
             mutation++;
             lastReason = "disposed";
             if (notifyingCancellation) return;

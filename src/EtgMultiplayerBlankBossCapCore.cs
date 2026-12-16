@@ -128,7 +128,7 @@ namespace EtgMultiplayer
                 || (localPlayerId != Guid.Empty && remainingBeforeUse > 0);
         }
 
-        // Manual and ReusableBlankitem success paths only. Passive effects never call this method.
+        // Only successfully executed, metered inputs. Elder Blank and passives are unmarked.
         public bool ConsumeLocalManualBlank(Guid localPlayerId)
         {
             return RecordPlayerUse(localPlayerId, ActiveEncounterId);
@@ -136,7 +136,7 @@ namespace EtgMultiplayer
 
         public static string FormatHudCapLabel(int remaining, int cap, bool chinese)
         {
-            return string.Format(CultureInfo.InvariantCulture, chinese ? "Boss\u7a7a\u54cd {0}/{1}" : "Boss Blanks {0}/{1}",
+            return string.Format(CultureInfo.InvariantCulture, chinese ? "Boss \u666e\u901a\u7a7a\u54cd {0}/{1}" : "Boss: Normal Blanks {0}/{1}",
                 remaining, cap);
         }
 

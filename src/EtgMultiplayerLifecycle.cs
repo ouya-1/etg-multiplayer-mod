@@ -693,7 +693,7 @@ namespace EtgMultiplayer
             if (IsClient) ForceCleanupCheeseWheel(player, null);
             localDownAnchor = player.specRigidbody.GetUnitCenter(ColliderType.HitBox);
             ProtectCoopPlayer(player);
-            localDowned = true;
+            SetLocalDowned(true);
             if (recordDeath) localVitals.deaths++;
             localVitals.sequence++;
             vitalsSendTimer = 0f;
@@ -704,7 +704,7 @@ namespace EtgMultiplayer
                 localVitals.flags = (byte)(1 | (player.IsFalling ? 2 : 0) | (localHeroEligible ? 8 : 0));
                 ObserveCoopVitals(0, localVitals.deaths, true, localDownAnchor, localGhostSpeed);
             }
-            localLifePhase = LifePhaseDowned;
+            SetLocalLifePhase(LifePhaseDowned);
             LogBoth("Player DOWN slot=" + mySlot + " death=" + localVitals.deaths + " phase=Downed"
                 + " profile=Downed inventory retained.");
         }
@@ -1034,7 +1034,7 @@ namespace EtgMultiplayer
             if (player == null) return;   // 没有任何可恢复的对象 ⇒ 保持"仍倒地"，让上层重试而不是假装成功
             coopProtectedPlayer = null;
             coopProtectedPlayerId = 0;
-            localDowned = false;
+            SetLocalDowned(false);
             localCloneWaiting = false;
             ReleaseGhostCorpse(IsClient ? mySlot : 0);
             localVitals.sequence++;
@@ -1308,14 +1308,46 @@ namespace EtgMultiplayer
                         + " paused=" + GameManager.Instance.IsPaused + " retries=" + coopReviveRetries);
                 return;
             }
-            localLifePhase = life.reason == LifeReasonFloorLoad ? LifePhaseAlive : LifePhaseRecovering;
-            localRecoveryStart = life.reason == LifeReasonFloorLoad ? 0f : Time.unscaledTime;
+            SetLocalLifePhase(life.reason == LifeReasonFloorLoad ? LifePhaseAlive : LifePhaseRecovering);
+            SetLocalRecoveryStart(life.reason == LifeReasonFloorLoad ? 0f : Time.unscaledTime);
             coopReviveCameraFeedback++;
             BeginRevivalTraversalTrace();
             LogBoth("Player REVIVED slot=" + mySlot + " death=" + localVitals.deaths
                 + " phase=Recovering receiptPhase=" + life.phase + " receiptRevision=" + life.lifeRevision
                 + " receiptFloor=" + life.reviveFloor + " cameraFeedback=" + coopReviveCameraFeedback
                 + (wasDowned ? "" : " (already up)"));
+        }
+
+        private void SetLocalDowned(bool downed)
+        {
+            localDowned = downed;
+        }
+
+        private void SetLocalLifePhase(byte phase)
+        {
+            localLifePhase = phase;
+        }
+
+        private void SetLocalRecoveryStart(float startTime)
+        {
+            localRecoveryStart = startTime;
+        }
+
+        private void BeginLocalRecovery()
+        {
+            BeginLocalRecoveryAt(Time.unscaledTime);
+        }
+
+        private void BeginLocalRecoveryAt(float startTime)
+        {
+            SetLocalLifePhase(LifePhaseRecovering);
+            SetLocalRecoveryStart(startTime);
+        }
+
+        private void SetLocalAliveAndClearRecoveryStart()
+        {
+            SetLocalLifePhase(LifePhaseAlive);
+            SetLocalRecoveryStart(0f);
         }
 
         // R10.1: (visualEnd, invulnerableEnd) - the recovery window closes when this end's own
@@ -1331,7 +1363,7 @@ namespace EtgMultiplayer
                 || (player.healthHaver.IsVulnerable
                     && (player.spriteAnimator == null || !player.spriteAnimator.QueryInvulnerabilityFrame()));
             if (!visualDone || !invulnerableDone) return;
-            localLifePhase = LifePhaseAlive;
+            SetLocalLifePhase(LifePhaseAlive);
             LogBoth("Player RECOVERED slot=" + mySlot + " death=" + localVitals.deaths + " phase=Alive");
         }
 
@@ -1927,7 +1959,9 @@ namespace EtgMultiplayer
             }
         }
 
-        private void PrepareCoopFloorLoad(int floor)
+        // 清层只退本层的复活、幽灵和救援工作，不动局内身份、死亡记录与收发序号。
+        // 有目标层才结转生命；清局传 null，不能虚构一次过层复活或推进旧局的 lifeRevision。
+        private void PrepareCoopFloorLoad(int? nextFloor)
         {
             coopSignals.Clear();
             ClearBossRevival();
@@ -1943,23 +1977,31 @@ namespace EtgMultiplayer
             ClearGhostExploration();
             ghostExploredRooms.Clear();
             ClearRevivalTraversalTrace();
-            foreach (CoopLife life in coopLives.Values) life.revival = CoopRevivalKind.Ordinary;
-            if (!IsClient)
-                foreach (CoopLife life in coopLives.Values)
-                    if (life.phase != LifePhaseAlive)
-                    {
-                        life.revivedDeaths = life.deaths;
-                        life.reviveFloor = floor;
-                        life.anchor = Vector2.zero;
-                        life.anchorFloor = floor;
-                        life.ghostSpeed = 0f;
-                        life.progress = 0f;
-                        life.rescuer = -1;
-                        life.episodeTicks = 0f;
-                        life.recoveryStart = 0f;
-                        life.committedPublished = false;
-                        SetLifePhase(life, LifePhaseAlive, LifeReasonFloorLoad);
-                    }
+            localDownAnchor = Vector2.zero;
+            localGhostSpeed = 0f;
+            wipeHoldSeconds = 0f;
+            coopLifeSendTimer = 0f;
+            rescueChannels.Clear();
+            localRescueTarget = -1;
+
+            if (!nextFloor.HasValue) return;
+            int floor = nextFloor.Value;
+            foreach (CoopLife life in coopLives.Values)
+            {
+                life.revival = CoopRevivalKind.Ordinary;
+                if (IsClient || life.phase == LifePhaseAlive) continue;
+                life.revivedDeaths = life.deaths;
+                life.reviveFloor = floor;
+                life.anchor = Vector2.zero;
+                life.anchorFloor = floor;
+                life.ghostSpeed = 0f;
+                life.progress = 0f;
+                life.rescuer = -1;
+                life.episodeTicks = 0f;
+                life.recoveryStart = 0f;
+                life.committedPublished = false;
+                SetLifePhase(life, LifePhaseAlive, LifeReasonFloorLoad);
+            }
             if (localMidRunGhostWaiting)
             {
                 localMidRunGhostWaiting = false;
@@ -1972,39 +2014,23 @@ namespace EtgMultiplayer
                 PlayerController player = GameManager.Instance.PrimaryPlayer;
                 RestoreCoopPlayerNative(player, false, false, false, true, Color.white, null);
             }
-            localDownAnchor = Vector2.zero;
-            localGhostSpeed = 0f;
             // R10.1: a floor load carries the player; the episode ends in Alive, with the reason the
             // record carries so a receiving end can tell it apart from a completed rescue.
-            if (!localDowned) localLifePhase = LifePhaseAlive;
-            localRecoveryStart = 0f;
-            wipeHoldSeconds = 0f;
-            coopLifeSendTimer = 0f;
-            rescueChannels.Clear();
-            localRescueTarget = -1;
+            if (!localDowned) SetLocalLifePhase(LifePhaseAlive);
+            SetLocalRecoveryStart(0f);
         }
 
         private void ResetCoopSession()
         {
+            // 清层时停止 Boss 复活协程可能抛异常，先撤销这三项跨层工作。
             ResetBossMetaRewardDedup();
             CancelLocalClone();
             ResetSequentialPastQueue();
-            coopSignals.Clear();
-            ClearBossRevival();
-            ClearChestRevival();
-            ClearCookieRevival();
-            SetCoopChestMode(false);
-            ClearHeroSacrifice();
-            ClearGunSoulReset();
-            ClearGunSoulRecoveryWorld();
-            ClearGhostShots();
+            PrepareCoopFloorLoad(nextFloor: null);
+
+            // 清局才归还本地身体并丢弃本局的记录和结算。
             receivedGhostShotSequence = 0;
-            ClearGhostCorpses();
-            ReleaseMinimapMarkers();
             ClearGhostMinimapIcons();
-            ClearGhostExploration();
-            ghostExploredRooms.Clear();
-            ClearRevivalTraversalTrace();
             if (coopProtectedPlayer != null) RestoreCoopPlayer(coopProtectedPlayer.healthHaver.IsDead);
             else if (GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null
                 && GameManager.Instance.PrimaryPlayer.IsGhost)
@@ -2012,12 +2038,11 @@ namespace EtgMultiplayer
                 PlayerController player = GameManager.Instance.PrimaryPlayer;
                 RestoreCoopPlayerNative(player, false, false, false, true, Color.white, null);
             }
+            coopProtectedPlayer = null;
             coopProtectedPlayerId = 0;
-            localDowned = false;
-            localDownAnchor = Vector2.zero;
-            localGhostSpeed = 0f;
-            localLifePhase = LifePhaseAlive;
-            localRecoveryStart = 0f;
+            SetLocalDowned(false);
+            SetLocalAliveAndClearRecoveryStart();
+            localMidRunGhostWaiting = false;
             localCloneWaiting = clonePreparationPending = false;
             preparedCloneFloor = -1;
             teamCloneSlot = localCloneSlot = 0;
@@ -2025,13 +2050,10 @@ namespace EtgMultiplayer
             gameOverRequested = false;
             victorySettlementRequested = false;
             suppressWipeDeathAnimation = false;
-            wipeHoldSeconds = 0f;
-            rescueChannels.Clear();
             rescueSequences.Clear();
             coopLifeRevision = receivedCoopLifeRevision = localRescueSequence = 0;
             hasCoopLifeRevision = false;
-            localRescueTarget = -1;
-            rescueSendTimer = coopLifeSendTimer = 0f;
+            rescueSendTimer = 0f;
             ResetSettlement();
         }
 

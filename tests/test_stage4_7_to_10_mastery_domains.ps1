@@ -1,0 +1,148 @@
+#requires -Version 7.0
+# C# 5 product-slice tests for the four extracted domains; no Unity or game.
+$ErrorActionPreference = 'Stop'
+$src = Join-Path $PSScriptRoot '../src'
+function Source($name) { Get-Content -Raw -LiteralPath (Join-Path $src "EtgMultiplayer$name.cs") }
+function Member($text,$name) {
+    $pattern = '(?ms)^        (?:private|public) [^;{}\r\n]* ' + [regex]::Escape($name) + '(?:<T>)?\([^;{}]*\)\s*(?:where T : Component\s*)?\{.*?^        \}'
+    $m = [regex]::Matches($text,$pattern)
+    if ($m.Count -ne 1) { throw "Expected one member: $name" }
+    $m[0].Value
+}
+$root = Source MasteryHiddenFloor
+$sleep = Source SleepingEnvFinders
+$envSource = Source EnvMechanisms
+$chests = Source ChestMimicPassives
+$remote = Source RemoteOccupancyPassives
+$rules = Source MasteryHiddenFloorRules
+$finderCalls = [regex]::Matches($root,'PatchSleepingEnvFinder\(harmony, hooks, "[^"]+", "(?<hook>[^"]+)"\)')
+if ($finderCalls.Count -ne 10) { throw 'Expected ten registered sleeping finders in the original file' }
+foreach($call in $finderCalls) { $null = Member $sleep $call.Groups['hook'].Value }
+foreach($name in 'ApplySupplyDropTrapPrefix','ApplyFireplaceExtinguishTrapPrefix','ApplyGungeonEggTrapPrefix','TablePitFallPrefix') {
+    $null = Member $envSource $name
+}
+foreach($name in 'ChestBreakLockSyncPostfix','ChestRevealRainbowSyncPostfix','HandleClientMimicDeathCleanup') {
+    $null = Member $chests $name
+}
+foreach($name in 'KeepBelloActiveForRemotePlayerPrefix','PotFairyPreventLonelySuicidePrefix') {
+    $null = Member $remote $name
+}
+$members = @(
+    foreach($name in 'FindSleepingEnvTarget','FindSleepingHangingPostfix') { Member $sleep $name }
+    foreach($name in 'MirrorProjectileCollisionPrefix','ClientChestFuseTimeoutPrefix') { Member $envSource $name }
+    foreach($name in 'HostChestMimicPrefirePrefix','HostChestMimicPrefirePostfix') { Member $chests $name }
+    foreach($name in 'CountRemotePeersHoldingAnyPickupId','ResetRemoteGlobalStatPassivesOnHost','ReconcileRemoteGlobalStatPassivesOnHost') { Member $remote $name }
+) -join [Environment]::NewLine
+$ruleMembers = @(
+    foreach($name in 'ShouldWakeSleepingTargetOnHost','ShouldSuppressRemoteMirrorCollision','ShouldPublishMimicPrefireAchievement',
+        'EquipTextContainsPickupId','ComputeRemoteMultiplierDelta','ComputeStackedReductionFactor') { Member $rules $name }
+) -join [Environment]::NewLine
+$code = @"
+using System;
+using System.Collections.Generic;
+public sealed class EtgMultiplayerPlugin {
+    static class MasteryHiddenFloorRules {
+$ruleMembers
+    }
+    struct Vector2 {public float x;public float sqrMagnitude{get{return x*x;}}
+        public static Vector2 operator -(Vector2 a,Vector2 b){return new Vector2{x=a.x-b.x};}}
+    sealed class Scene {public bool IsValid(){return true;}}
+    sealed class Obj {public Scene scene=new Scene();}
+    sealed class Transform {public Vector2 position;}
+    class Component {public Obj gameObject=new Obj();public Transform transform=new Transform();public int id;}
+    sealed class HangingObjectController : Component {}
+    sealed class Dungeon {public object data=new object();}
+    sealed class GameManager {public static bool HasInstance=true;public static GameManager Instance=new GameManager();public Dungeon Dungeon=new Dungeon();}
+    sealed class Projectile {public static float BaseEnemyBulletSpeedMultiplier=1.2f;}
+    sealed class Body {public Projectile projectile;}
+    sealed class CollisionData { public Body OtherRigidbody; }
+    sealed class Chest {
+        public int id;
+        public bool IsMimic, IsMirrorChest, pickedUp, personal;
+        public int GetInstanceID(){return id;}
+    }
+    sealed class GundromedaStrain { public float percentageHealthReduction=.1f; }
+    sealed class EnemyBulletSpeedItem { public float percentageSpeedReduction=.25f; }
+    sealed class PlayerVitals {public string equipText;}
+    static class AIActor {public static float HealthModifier=2f;}
+    enum Achievement { PREFIRE_ON_MIMIC }
+    static EtgMultiplayerPlugin Instance;
+    const byte EnvironmentTrap=6;
+    const int MaxPeers=3;
+    bool hosting=true,sessionStarted=true,IsClient,replayingChestFuse;
+    static int scans;
+    static HangingObjectController[] candidates;
+    int wakes,achievements;
+    readonly Dictionary<Projectile,int> remoteProjectileIds=new Dictionary<Projectile,int>();
+    readonly HashSet<int> clientChestFuseTimedOut=new HashSet<int>();
+    readonly Dictionary<int,PlayerVitals> playerVitals=new Dictionary<int,PlayerVitals>();
+    readonly int[] cachedGundromedaPickupIds={12,13}, cachedEnemyBulletSpeedPickupIds={34};
+    readonly GundromedaStrain cachedGundromedaPrefab=new GundromedaStrain();
+    readonly EnemyBulletSpeedItem cachedEnemyBulletSpeedPrefab=new EnemyBulletSpeedItem();
+    float appliedRemoteGundromedaFactor=1f,appliedRemoteEnemyBulletSpeedFactor=1f;
+    static T[] HiddenFloorCandidates<T>() where T:Component{scans++;return (T[])(object)candidates;}
+    static int EnvironmentId(byte kind,Component c){return c.id;}
+    static object ResolveHiddenFloorRoom(Component c,Dungeon d){return d.data;}
+    void WakeHiddenFloorRoom(object room,Transform t){wakes++;}
+    static bool IsNpcPersonalReward(Chest chest){return chest.personal;}
+    void PublishBossFlagProgress(int a,int kind){achievements++;}
+    static void EnsureGlobalStatPassiveCaches(){}
+    bool CoopSlotConnected(int slot){return playerVitals.ContainsKey(slot);}
+$members
+    static int checks;
+    static void Check(bool ok,string label){if(!ok)throw new Exception(label);checks++;}
+    static bool Near(float a,float b){return Math.Abs(a-b)<.0001f;}
+    public static void ValidateStage4710(){
+        var plugin=Instance=new EtgMultiplayerPlugin();
+        var first=new HangingObjectController{id=7};
+        first.transform.position=new Vector2{x=2f};candidates=new[]{first};
+        var resolved=new HangingObjectController{id=99};var native=resolved;
+        FindSleepingHangingPostfix(7,new Vector2(),ref resolved);
+        Check(resolved==native&&scans==0&&plugin.wakes==0,"native result wins without fallback");
+        resolved=null;FindSleepingHangingPostfix(7,new Vector2(),ref resolved);
+        Check(resolved==first&&scans==1&&plugin.wakes==1,"missing result resolves and wakes on host");
+        GameManager.Instance.Dungeon=new Dungeon();
+        var replacement=new HangingObjectController{id=7};candidates=new[]{replacement};
+        resolved=null;FindSleepingHangingPostfix(7,new Vector2(),ref resolved);
+        Check(resolved==replacement&&scans==2,"new floor does not reuse old target");
+        resolved=null;plugin.IsClient=true;FindSleepingHangingPostfix(7,new Vector2(),ref resolved);
+        Check(resolved==null&&scans==2,"guest does not wake scene targets");
+        var hit=new CollisionData{OtherRigidbody=new Body{projectile=new Projectile()}};
+        Check(!MirrorProjectileCollisionPrefix(hit),"guest mirror collision is not authoritative");
+        plugin.IsClient=false;
+        Check(MirrorProjectileCollisionPrefix(hit),"host local collision is native");
+        plugin.remoteProjectileIds.Add(hit.OtherRigidbody.projectile,1);
+        Check(!MirrorProjectileCollisionPrefix(hit),"host does not replay mirror collision from remote proxy");
+        plugin.sessionStarted=false;Check(MirrorProjectileCollisionPrefix(hit),"solo mirror remains native");plugin.sessionStarted=true;
+        var chest=new Chest{id=3,IsMimic=true};bool before;
+        HostChestMimicPrefirePrefix(chest,out before);HostChestMimicPrefirePostfix(chest,before);
+        Check(before&&plugin.achievements==0,"mimic did not transform");
+        chest.pickedUp=true;HostChestMimicPrefirePostfix(chest,before);
+        Check(plugin.achievements==1,"eligible before and transformed after awards once");
+        chest.pickedUp=false;chest.IsMirrorChest=true;HostChestMimicPrefirePrefix(chest,out before);
+        chest.pickedUp=true;HostChestMimicPrefirePostfix(chest,before);
+        Check(!before&&plugin.achievements==1,"mirror chest does not award mimic prefire");
+        HostChestMimicPrefirePrefix(new Chest{IsMimic=true,personal=true},out before);
+        Check(!before,"NPC personal rewards are not prefire targets");
+        plugin.IsClient=true;
+        Check(ClientChestFuseTimeoutPrefix(chest)&&plugin.clientChestFuseTimedOut.Contains(3),"client remembers native fuse timeout but allows original");
+        plugin.replayingChestFuse=true;
+        Check(ClientChestFuseTimeoutPrefix(new Chest{id=4})&&!plugin.clientChestFuseTimedOut.Contains(4),"inbound replay does not create outgoing fuse evidence");
+        plugin.IsClient=false;
+        plugin.playerVitals[1]=new PlayerVitals{equipText="12,13,34"};
+        plugin.ReconcileRemoteGlobalStatPassivesOnHost();
+        Check(Near(AIActor.HealthModifier,1.8f)&&Near(Projectile.BaseEnemyBulletSpeedMultiplier,.9f),"one contribution per holder");
+        for(int i=0;i<100;i++)plugin.ReconcileRemoteGlobalStatPassivesOnHost();
+        Check(Near(AIActor.HealthModifier,1.8f)&&Near(Projectile.BaseEnemyBulletSpeedMultiplier,.9f),"steady rescan does not compound factors");
+        plugin.playerVitals[2]=new PlayerVitals{equipText="12"};
+        plugin.ReconcileRemoteGlobalStatPassivesOnHost();
+        Check(Near(AIActor.HealthModifier,1.62f)&&Near(Projectile.BaseEnemyBulletSpeedMultiplier,.9f),"new holder changes only its factor");
+        plugin.hosting=false;plugin.ReconcileRemoteGlobalStatPassivesOnHost();plugin.ReconcileRemoteGlobalStatPassivesOnHost();
+        Check(Near(AIActor.HealthModifier,2f)&&Near(Projectile.BaseEnemyBulletSpeedMultiplier,1.2f),"authority loss restores original factors exactly once");
+        Console.WriteLine("PASS Stage 4.7–4.10: {0} C#5 checks",checks);
+    }
+}
+"@
+$type = Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+' -PassThru |
+    Where-Object Name -eq 'EtgMultiplayerPlugin'
+$type::ValidateStage4710()

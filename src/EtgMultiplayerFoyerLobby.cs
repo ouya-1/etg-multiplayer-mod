@@ -828,16 +828,18 @@ namespace EtgMultiplayer
             bool complete = stats.GetFlag(GungeonFlags.DAISUKE_CHALLENGE_COMPLETE);
             byte paid = (byte)ChallengeManager.ChallengeModeType;
             if (paid == (byte)ChallengeModeType.GunslingKingTemporary) paid = 0;
+            byte effective = DifficultyContinuationWire.ResolveLobbyChallengeMode(p.lobbyDifficulty.ChallengeMode, paid);
             int attempts = (int)stats.GetPlayerStatValue(TrackedStats.CHALLENGE_MODE_ATTEMPTS);
             Vector3 position = p.ruleChallenge.RelativePosition;
             Vector2 size = p.ruleChallenge.Size;
+            float gap = 8f * PanelLayoutScale(p.networkMenu.Size);
             for (byte i = 0; i < p.lobbyChallengeChoices.Length; ++i)
             {
                 byte mode = i;
                 dfButton button = p.lobbyChallengeChoices[i];
                 if (button == null)
                 {
-                    button = p.CreateNetworkMenuButton("EtgmChallenge" + mode, 0, delegate
+                    button = p.CreateNetworkMenuButton("EtgmChallenge" + mode, delegate
                     {
                         RunDifficultyRules next = p.lobbyDifficulty;
                         next.ChallengeMode = mode;
@@ -851,18 +853,18 @@ namespace EtgMultiplayer
                 bool allowed = DifficultyModesPolicy.CanLobbyOverrideAlreadyPaidChallenge(mode, paid);
                 int cost = DifficultyModesPolicy.ComputeChallengeModeCost(mode, paid, attempts);
                 button.IsVisible = true;
-                button.IsEnabled = p.CanLocalHostEditLobbyDifficulty() && unlocked && allowed;
+                bool enabled = p.CanLocalHostEditLobbyDifficulty() && unlocked && allowed;
                 button.Tooltip = !allowed ? MenuText("Already paid at Daisuke.", "已在大助处付款。")
                     : !unlocked ? (!rescued ? MenuText("The host must rescue Daisuke.", "房主尚未解救大助")
                         : MenuText("The host must defeat the Dragun in Challenge Mode.", "房主须先在挑战模式击败枪龙"))
                     : MenuText("Challenge Mode · Hegemony Credits: ", "挑战模式 · 霸权币：") + cost;
-                button.Text = (p.lobbyDifficulty.ChallengeMode == mode ? "✓ " : "")
-                    + (mode == 0 ? MenuText("Off", "关闭") : mode == 1 ? MenuText("Standard", "标准") : MenuText("Double", "双倍"))
-                    + (cost == 0 ? "" : " " + cost);
-                float width = size.x * (i == 0 ? 0.22f : 0.39f);
+                string caption = (mode == 0 ? MenuText("Off", "关闭") : mode == 1 ? MenuText("Standard", "标准")
+                    : MenuText("Double", "双倍")) + (cost == 0 ? "" : " " + cost);
+                float width = (size.x - 2 * gap) * (i == 0 ? 0.24f : 0.38f);
                 button.RelativePosition = position;
                 button.Size = new Vector2(width, size.y);
-                position.x += width;
+                p.SetLobbySegment(button, effective == mode, caption, enabled, false);
+                position.x += width + gap;
             }
         }
 

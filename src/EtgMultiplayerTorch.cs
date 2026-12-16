@@ -96,8 +96,7 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.EnvironmentSceneReady() || !plugin.TransportReady || !plugin.HasManualPeer) return;
             if (!TorchCollisionCanChangeState(torch, projectile.damageTypes, triggerHit)
                 && !(triggerHit && torch.m_isLit && (torch.deployGoop || torch.igniteGoop))) return;
-            uint transaction = ++plugin.environmentRequestCounter;
-            if (transaction == 0) transaction = ++plugin.environmentRequestCounter;
+            uint transaction = plugin.ResolveEnvironmentTransaction();
             Vector3 position = torch.transform.position;
             TorchEvent value = new TorchEvent { Id = EnvironmentId(TorchWire.EnvironmentKind, torch), Revision = transaction,
                 X = position.x, Y = position.y, DamageTypes = (int)projectile.damageTypes | (triggerHit ? 0 : TorchWire.BeamHitFlag),

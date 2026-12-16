@@ -437,7 +437,8 @@ try {
         if ($Target -eq 'Probe') { $sourceFiles += $guardPath }
         if ($Target -eq 'WindowLayout') { $sourceFiles = @($windowSourcePath) }
     } else {
-        $sourceFiles = @(Get-ChildItem -LiteralPath $roots.src -Filter '*.cs' -File | Sort-Object Name | ForEach-Object FullName)
+        . (Join-Path $PSScriptRoot 'test_input_index.ps1')
+        $sourceFiles = @(Get-EtgmSourceFile $roots.src | ForEach-Object FullName)
     }
     if ($sourceFiles.Count -eq 0) { throw 'NO_SOURCES: the source scan found no .cs files' }
     foreach ($folder in $rules.spriteFolders) {

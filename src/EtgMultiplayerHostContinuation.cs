@@ -113,8 +113,8 @@ namespace EtgMultiplayer
                 || !ReferenceEquals(restore.player.inventory, restore.inventory)
                 || !ReferenceEquals(restore.player.carriedConsumables, restore.consumables)
                 || !ReferenceEquals(restore.player.healthHaver, restore.health)
-                || wireSessionId != restore.wire || runId != restore.run || participantId != restore.participant
-                || sessionEpoch != restore.epoch || localOriginBinding != restore.binding
+                || !RecoveryIdentityMatches(restore.client, restore.slot, restore.wire, restore.run,
+                    restore.participant, restore.epoch, restore.binding)
                 || !ReferenceEquals(restore.client ? clientHostCheckpoint : continuingHostCheckpoint, restore.checkpoint)
                 || (restore.client ? !clientHostResumeRequired || mySlot != restore.slot : !hostContinuationPending || restore.slot != 0))
                 return false;
@@ -155,9 +155,10 @@ namespace EtgMultiplayer
             string failure = error.Message;
             try
             {
-                if (restore != null && restore.player != null) RetainMountedCrestBindings(restore.player);
-                if (restore != null && CheckpointNativeRestoreMatches(restore, !restore.floorLoadStarted))
+                if (restore != null && ReferenceEquals(activeCheckpointNativeRestore, restore)
+                    && CheckpointNativeRestoreMatches(restore, !restore.floorLoadStarted))
                 {
+                    RetainMountedCrestBindings(restore.player);
                     RequireCheckpointNativeRestore(restore, !restore.floorLoadStarted);
                     restore.player.SetInputOverride(RecoveryInput);
                     RequireCheckpointNativeRestore(restore, !restore.floorLoadStarted);
@@ -333,6 +334,23 @@ namespace EtgMultiplayer
             foreach (CheckpointPlayer player in checkpoint.players.Values) ValidateRecoveryAssets(player.inventory);
         }
 
+        private static uint NextHostContinuationEpoch(uint previous, uint clock)
+        {
+            uint next = unchecked((int)(clock - previous)) > 0 ? clock : unchecked(previous + 1u);
+            return next == 0 ? 1u : next;
+        }
+
+        private string PersistHostContinuationEpoch(HostCheckpoint checkpoint, uint epoch)
+        {
+            // The decoded candidate is private. Publish no active state until disk has
+            // committed its rebased epoch, so a second crash cannot reissue it.
+            RebaseNpcCheckpoint(checkpoint, epoch);
+            checkpoint.epoch = checkpoint.floor.epoch = epoch;
+            string path = HostCheckpointSlotPath(checkpoint.players[0].nativeSaveSlot, checkpoint.DifficultyMigratedFromLegacy);
+            WriteRecoveryFile(path, 1, EncodeHostCheckpoint(checkpoint));
+            return path;
+        }
+
         private bool BeginHostContinuation()
         {
             bool steamHost = SteamHasLobby && SteamIsHostSide();
@@ -348,15 +366,10 @@ namespace EtgMultiplayer
                     MenuText("This host continuation save belongs to a different save slot; switch back to its original slot.",
                         "这份主机续局记录不属于当前存档槽，请在原槽继续。"));
                 ValidateHostCheckpointAssets(checkpoint);
-                uint candidate = unchecked((uint)Environment.TickCount);
-                uint epoch = unchecked((int)(candidate - checkpoint.epoch)) > 0 ? candidate : checkpoint.epoch + 1;
-                if (epoch == 0) epoch = 1;
-                // Persist the issued epoch before accepting peers, including after a second host crash.
-                RebaseNpcCheckpoint(checkpoint, epoch);
-                checkpoint.epoch = checkpoint.floor.epoch = epoch;
-                string path = HostCheckpointSlotPath(checkpoint.players[0].nativeSaveSlot, checkpoint.DifficultyMigratedFromLegacy);
-                WriteRecoveryFile(path, 1, EncodeHostCheckpoint(checkpoint));
-                hostCheckpointPath = path;
+                RequireRecovery(checkpoint.DifficultyRules.Equals(checkpoint.floor.difficultyRules),
+                    "The checkpoint difficulty does not describe its destination.");
+                uint epoch = NextHostContinuationEpoch(checkpoint.epoch, unchecked((uint)Environment.TickCount));
+                hostCheckpointPath = PersistHostContinuationEpoch(checkpoint, epoch);
                 ClearPeerState();
                 ClearEnemies();
                 ResetCombatSession();

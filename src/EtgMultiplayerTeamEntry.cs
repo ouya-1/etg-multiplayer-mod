@@ -224,6 +224,14 @@ namespace EtgMultiplayer
             CloseTeamRoom("", true);
         }
 
+        private void ClearPendingSteamJoin()
+        {
+            steamJoining = false;
+            steamJoinLobbyTarget = "";
+        }
+
+        // Room leave, panel stop and replacement are immediate. Notify the old
+        // binding before reset; Steam teardown must see the cleared local session.
         private void LeaveNetworkSession(string reason, bool notifyPeers)
         {
             byte[] leave = BuildPacket(MsgLeaveSession, 0, Vector3.zero);
@@ -234,11 +242,10 @@ namespace EtgMultiplayer
                         for (int i = 0; i < NativeLeaveSendCount; i++) SendTo(leave, peer.Key);
             }
             else if (notifyPeers && HasManualPeer)
-                for (int i = 0; i < NativeLeaveSendCount; i++) SendTo(leave, manualPeer);
+                NotifyManualPeerOfLeave(leave);
             ResetLocalSessionState();
             SteamSessionTeardown(reason);
-            steamJoining = false;
-            steamJoinLobbyTarget = "";
+            ClearPendingSteamJoin();
             steamNotice = "";
             steamNoticeUntil = 0f;
         }

@@ -97,8 +97,11 @@ def baseline(project, out):
         by_path[str(p.resolve())]["role"] = "resource_container"
     for p in (project.parent / "EtG_Data/Managed").glob("*.dll"):
         by_path[str(p.resolve())]["role"] = "managed_assembly"
-    for p in (project / "src").glob("*.cs"):
-        by_path[str(p.resolve())]["role"] = "current_product_source"
+    src = project / "src"
+    for p in sorted(src.rglob("*.cs"), key=lambda path: path.relative_to(src).as_posix()):
+        # Keep the exclusions enforced by protected_files.
+        if p.is_file() and (path := str(p.resolve())) in by_path:
+            by_path[path]["role"] = "current_product_source"
     for p in sorted((project / "local/decomp-feasibility-20261008-222848").rglob("*.cs")):
         inputs.append(file_record(p, "reused_decompilation"))
     old = project / "local/decomp-feasibility-20261008-222848/feasibility-summary.json"
@@ -127,7 +130,7 @@ def baseline(project, out):
         "policy": {"markdownRead": False, "gameLaunch": False, "productCompile": False,
                    "deploy": False, "existingTestsRun": False,
                    "saveProof": "No save/config API invoked; protected hashes are not full save isolation proof."},
-        "scope": {"source": "All top-level src/*.cs, matching current build script discovery.",
+        "scope": {"source": "Recursive src/**/*.cs, matching current build script discovery.",
                   "IL": "Three core assemblies plus PlayMaker and script interpreters; dependencies metadata only.",
                   "resource": "Recursive StreamingAssets/Assets, root object containers, scene level*, built-in Resources.",
                   "notSemanticExhaustion": True}

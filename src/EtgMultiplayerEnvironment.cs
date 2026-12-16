@@ -259,7 +259,19 @@ namespace EtgMultiplayer
             }
         }
         private readonly Dictionary<uint, ChestKeyEscrow> chestKeyEscrows = new Dictionary<uint, ChestKeyEscrow>();
+        // Until Stage 2.7 other partials still increment this field, and probes access it by name.
+        // Keep it as the single stored value; the cursor is a stack-local value on each call.
         private uint environmentRequestCounter;
+
+        private uint ResolveEnvironmentTransaction(uint txn = 0u)
+        {
+            EnvTransactionCursor cursor = new EnvTransactionCursor(environmentRequestCounter);
+            if (txn == 0u) txn = cursor.Next();
+            else cursor.Observe(txn);
+            environmentRequestCounter = cursor.Current;
+            return txn;
+        }
+
         // The request deadline is anchored to the first send and never moves:
         // retries get their own schedule so a host that never answers still
         // fails after the total timeout instead of being retried forever.
@@ -5112,8 +5124,7 @@ namespace EtgMultiplayer
             }
             Vector2 position = __instance.transform.position;
             if (!IsFinite(position.x) || !IsFinite(position.y)) return false;
-            uint txn = ++plugin.environmentRequestCounter;
-            if (txn == 0) txn = ++plugin.environmentRequestCounter;
+            uint txn = plugin.ResolveEnvironmentTransaction();
             byte[] pkt = plugin.BuildEnvironmentRequestPacket(id, EnvironmentChest, 1f, position, txn);
             bool hasPaidKey = !phantomLock;
             pkt[6] = hasPaidKey ? (byte)1 : (byte)0;
@@ -5466,8 +5477,7 @@ namespace EtgMultiplayer
             Vector2 position = component.transform.position;
             if (!IsFinite(position.x) || !IsFinite(position.y)
                 || float.IsNaN(damage) || float.IsInfinity(damage)) return;
-            uint txn = ++environmentRequestCounter;
-            if (txn == 0) txn = ++environmentRequestCounter;
+            uint txn = ResolveEnvironmentTransaction();
             byte[] packet = BuildEnvironmentRequestPacket(id, kind, damage, position, txn, sourceDirection,
                 isSourceEnemy, isExplosion, forceDamageOverride);
             DispatchEnvironmentRequest(packet, id, txn);
@@ -5484,8 +5494,7 @@ namespace EtgMultiplayer
             if (id <= 0) return;
             Vector2 position = trap.transform.position;
             if (!IsFinite(position.x) || !IsFinite(position.y)) return;
-            uint txn = ++environmentRequestCounter;
-            if (txn == 0) txn = ++environmentRequestCounter;
+            uint txn = ResolveEnvironmentTransaction();
             byte[] packet = BuildEnvironmentTrapRequestPacket(id, position, txn, direction);
             DispatchEnvironmentRequest(packet, id, txn);
         }
@@ -5515,8 +5524,7 @@ namespace EtgMultiplayer
             if (id <= 0) return;
             Vector2 position = cover.transform.position;
             if (!IsFinite(position.x) || !IsFinite(position.y)) return;
-            uint txn = ++environmentRequestCounter;
-            if (txn == 0) txn = ++environmentRequestCounter;
+            uint txn = ResolveEnvironmentTransaction();
             byte[] packet = BuildEnvironmentFlipRequestPacket(id, direction, position, txn, playerMicroBlank);
             packet[28] = ReferenceEquals(TableNativeFlipper.GetValue(cover), GameManager.Instance.PrimaryPlayer) ? (byte)1 : (byte)0;
             environmentFlipRequests++;
@@ -5675,16 +5683,7 @@ namespace EtgMultiplayer
         // `txn == 0` 保留原有语义（自增取号）。
         private void QueueEnvironmentRequestForTest(int id, byte kind, float damage, Vector2 position, uint txn)
         {
-            if (txn == 0u)
-            {
-                txn = ++environmentRequestCounter;
-                if (txn == 0u) txn = ++environmentRequestCounter;
-            }
-            else if (txn > environmentRequestCounter)
-            {
-                // 显式号必须成为新水位，否则下一次自增会与它撞车。
-                environmentRequestCounter = txn;
-            }
+            txn = ResolveEnvironmentTransaction(txn);
             byte[] packet = BuildEnvironmentRequestPacket(id, kind, damage, position, txn);
             ClientEnvironmentRequest pending = new ClientEnvironmentRequest();
             pending.packet = packet;
@@ -7809,7 +7808,9 @@ namespace EtgMultiplayer
             // P2-2 (H2): the client transaction counter is the other half of the same
             // lifecycle - it must not keep counting across a floor boundary that resets the
             // ledger, or the ledger and the counter stay permanently out of step.
-            environmentRequestCounter = 0;
+            EnvTransactionCursor cursor = new EnvTransactionCursor(environmentRequestCounter);
+            cursor.Reset();
+            environmentRequestCounter = cursor.Current;
             // P2-3 (M12): a client's queued sends belong to the floor that produced them;
             // replaying them onto the next floor would break terrain the host rebuilt.
             pendingEnvironmentSends.Clear();

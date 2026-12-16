@@ -9,21 +9,88 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         public struct Vector2 { }
+        internal sealed class ReusableBlankitem
+        {
+            internal int PickupObjectId;
+            internal bool consumable, IsOnCooldown;
+        }
         public sealed class PlayerController
         {
             public bool IsGhost { get; set; }
             public bool IsDead { get; set; }
             public PlayerController healthHaver { get { return this; } }
             public Vector2 CenterPosition { get { return new Vector2(); } }
+            internal int Blanks;
+            internal object CurrentItem;
+
+            private void ForceBlank()
+            {
+                bool manual;
+                BlankExecutedPrefix(this, out manual);
+                BlankExecutedPostfix(this, null, true, manual);
+            }
+
+            internal void PressBlank(Action beforeForce = null)
+            {
+                nativeInputBlank = delegate(PlayerController user)
+                {
+                    if (user.Blanks <= 0) return;
+                    user.Blanks--;
+                    if (beforeForce != null) beforeForce();
+                    user.ForceBlank();
+                };
+                BlankBossManualInput(this);
+            }
+
+            // Model the native UseItem -> PlayerItem.Use -> DoEffect order.
+            // The return value is the input prefix's decision, not item destruction.
+            internal bool UseItem()
+            {
+                object previous = null;
+                try
+                {
+                    if (!BlankBossUseItemPrefix(this, out previous)) return false;
+                    ReusableBlankitem item = CurrentItem as ReusableBlankitem;
+                    if (item != null && !item.IsOnCooldown)
+                    {
+                        BlankBossItemEffectPrefix(item, this);
+                        ForceBlank();
+                        if (item.consumable) CurrentItem = null;
+                        else item.IsOnCooldown = true;
+                    }
+                    return true;
+                }
+                finally { BlankBossUseItemFinalizer(previous); }
+            }
         }
 
         internal static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, replayingBlank = false, localDowned = false;
-        internal bool Armed;
-        internal int Emits;
+        private readonly bool IsClient;
+        private readonly Guid participantId;
+        internal int Emits, Notices;
         internal byte[] Last;
-        internal BlankBossEncounterState State;
-        internal Guid Player;
+        internal BlankBossEncounterState State { get { return blankBossCap ?? pendingBlankBossCap; } }
+        internal bool Armed { get { return blankBossUse != null && blankBossUse.Armed; } }
+
+        internal EtgMultiplayerPlugin(BlankBossEncounterState state, Guid player, bool pending)
+        {
+            Instance = this;
+            participantId = player;
+            IsClient = pending;
+            if (pending) pendingBlankBossCap = state;
+            else blankBossCap = state;
+        }
+
+        internal bool BeginManual(PlayerController player) { return TryBeginBlankBossUse(player, null); }
+        private void UpdateHostBlankBossCapEncounter() { }
+        private bool LocalBlankBossCapActive(PlayerController player, out BlankBossEncounterState state)
+        {
+            state = State;
+            return state.ActiveEncounterId != 0;
+        }
+        private static string MenuText(string english, string chinese) { return english; }
+        private void ShowLayoutNotice(string message, float seconds) { Notices++; }
 
         private static bool IsShadowPlayer(PlayerController player) { return false; }
         private static float ArgFloat(object[] args, int i, float fallback) { return fallback; }
@@ -32,15 +99,8 @@ namespace EtgMultiplayer
             return args != null && i < args.Length && args[i] is bool ? (bool)args[i] : fallback;
         }
 
-        private void TakeBlankBossUse(PlayerController player, ref bool manual)
-        {
-            manual = BlankBossManualPolicy.TakeManual(ref Armed);
-        }
-
-        private void ConsumeBlankBossCapOnSuccess(PlayerController player, ref int? id)
-        {
-            id = BlankBossManualPolicy.Consume(State, Player, true);
-        }
+        partial void TakeBlankBossUse(PlayerController player, ref bool manual);
+        partial void ConsumeBlankBossCapOnSuccess(PlayerController player, ref int? encounterId);
 
         private void EmitLocalBlank(Vector2 center, float radius, float time, bool silent,
             bool walls, bool objects, string source, int? id)
@@ -77,6 +137,7 @@ namespace EtgMultiplayer
                 EarlyManualUse();
                 HostManualGate();
                 ForceBlankScope();
+                ElderBlankScope();
                 EpochOrder();
             }
             catch (Exception ex)
@@ -86,7 +147,7 @@ namespace EtgMultiplayer
                 if (ex.InnerException != null) Console.Error.WriteLine(ex.InnerException.Message);
                 return 1;
             }
-            Console.WriteLine("BlankBossCapTests: PASS ({0} checks, 10 suites)", checks);
+            Console.WriteLine("BlankBossCapTests: PASS ({0} checks, 11 suites)", checks);
             return 0;
         }
 
@@ -215,14 +276,14 @@ namespace EtgMultiplayer
             Check(state.CanLocalPlayerUseManualBlank(A, true, out remaining)
                 && state.GetPlayerUsedCount(A) == 1, "passive before cap");
             Check(state.CanLocalPlayerUseManualBlank(A, false, out remaining) && remaining == 1
-                && state.ConsumeLocalManualBlank(A), "ReusableBlankitem shares manual counter");
+                && state.ConsumeLocalManualBlank(A), "second ordinary manual blank");
             Check(!state.CanLocalPlayerUseManualBlank(A, false, out remaining) && remaining == 0
                 && !state.ConsumeLocalManualBlank(A), "local decision without host round-trip");
             Check(state.CanLocalPlayerUseManualBlank(A, true, out remaining)
                 && state.GetPlayerUsedCount(A) == 2, "passive even when exhausted");
             Check(state.CanLocalPlayerUseManualBlank(B, false, out remaining) && remaining == 2, "separate player");
-            Check(BlankBossEncounterState.FormatHudCapLabel(1, 2, true) == "Boss\u7a7a\u54cd 1/2", "Chinese HUD");
-            Check(BlankBossEncounterState.FormatHudCapLabel(1, 2, false) == "Boss Blanks 1/2", "English HUD");
+            Check(BlankBossEncounterState.FormatHudCapLabel(1, 2, true) == "Boss \u666e\u901a\u7a7a\u54cd 1/2", "Chinese HUD");
+            Check(BlankBossEncounterState.FormatHudCapLabel(1, 2, false) == "Boss: Normal Blanks 1/2", "English HUD");
             state.EndEncounter();
             Check(state.ActiveEncounterId == 0 && state.PerPlayerCap == 0 && state.GetPlayerUsedCount(A) == 0
                 && state.CanLocalPlayerUseManualBlank(A, false, out remaining), "post-boss wall");
@@ -378,18 +439,16 @@ namespace EtgMultiplayer
 
         private static void ForceBlankScope()
         {
-            EtgMultiplayerPlugin plugin = EtgMultiplayerPlugin.Instance = new EtgMultiplayerPlugin();
+            EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin(new BlankBossEncounterState(Run, 1), A, true);
             EtgMultiplayerPlugin.PlayerController player = new EtgMultiplayerPlugin.PlayerController();
-            plugin.Player = A;
-            plugin.State = new BlankBossEncounterState(Run, 1);
             plugin.State.BeginOrContinueEncounter("twins", 1);
             bool outer, inner;
-            plugin.Armed = true;
+            Check(plugin.BeginManual(player), "arm skipped manual attempt");
             EtgMultiplayerPlugin.BlankExecutedPrefix(player, out outer);
             EtgMultiplayerPlugin.BlankExecutedPostfix(player, null, false, outer);
             Check(outer && !plugin.Armed && plugin.Emits == 0 && plugin.State.GetPlayerUsedCount(A) == 0,
                 "skipped original neither emits nor spends");
-            plugin.Armed = true;
+            Check(plugin.BeginManual(player), "arm next manual attempt");
             EtgMultiplayerPlugin.BlankExecutedPrefix(player, out outer);
             EtgMultiplayerPlugin.BlankExecutedPrefix(player, out inner);
             Check(outer && !inner, "nested MINOR_BLANKABLES cannot steal manual status");
@@ -404,6 +463,65 @@ namespace EtgMultiplayer
                 && plugin.State.GetPlayerUsedCount(A) == 1, "silent passive remains unrestricted");
             EtgMultiplayerPlugin.BlankExecutedPostfix(player, null, false, false);
             Check(plugin.Emits == 3, "skipped passive never broadcasts");
+            EtgMultiplayerPlugin.Instance = null;
+        }
+
+        private static void ElderBlankScope()
+        {
+            foreach (bool pending in new bool[] { false, true })
+            {
+                BlankBossEncounterState fight = new BlankBossEncounterState(Run, 1);
+                int id = fight.BeginOrContinueEncounter("twins", 1);
+                EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin(fight, A, pending);
+                var elder = new EtgMultiplayerPlugin.ReusableBlankitem { PickupObjectId = 499 };
+                var player = new EtgMultiplayerPlugin.PlayerController { Blanks = 4, CurrentItem = elder };
+                Check(player.UseItem() && elder.IsOnCooldown && plugin.Emits == 1
+                    && !EtgMultiplayerPlugin.ReadBlankBossMarker(plugin.Last).HasValue
+                    && player.Blanks == 4 && fight.GetPlayerUsedCount(A) == 0, "Elder Blank free before cap");
+                Check(player.UseItem() && plugin.Emits == 1 && plugin.Notices == 0,
+                    "native cooldown still controls Elder Blank");
+
+                player.PressBlank();
+                Check(player.Blanks == 3 && plugin.Emits == 2 && fight.GetPlayerUsedCount(A) == 1
+                    && EtgMultiplayerPlugin.ReadBlankBossMarker(plugin.Last) == (pending ? 0 : id),
+                    "carrying Elder Blank does not exempt the ordinary blank key");
+                player.PressBlank();
+                Check(player.Blanks == 3 && plugin.Emits == 2 && plugin.Notices == 1,
+                    "exhausted key press blocked before native consumption");
+
+                player.Blanks = 0;
+                elder.IsOnCooldown = false;
+                Check(player.UseItem() && elder.IsOnCooldown && plugin.Emits == 3 && plugin.Notices == 1
+                    && !EtgMultiplayerPlugin.ReadBlankBossMarker(plugin.Last).HasValue
+                    && player.Blanks == 0 && fight.GetPlayerUsedCount(A) == 1,
+                    "Elder Blank still emits at zero inventory and zero quota");
+                var consumable = new EtgMultiplayerPlugin.ReusableBlankitem { PickupObjectId = 9001, consumable = true };
+                player.CurrentItem = consumable;
+                Check(!player.UseItem() && player.CurrentItem == consumable && plugin.Emits == 3,
+                    "same-type consumable is not Elder Blank");
+                player.CurrentItem = new EtgMultiplayerPlugin.ReusableBlankitem { PickupObjectId = 9002 };
+                Check(!player.UseItem() && plugin.Emits == 3, "same type but different ID is not Elder Blank");
+
+                id = fight.BeginOrContinueEncounter("lich", 1);
+                player.Blanks = 2;
+                player.CurrentItem = elder;
+                elder.IsOnCooldown = false;
+                player.PressBlank(delegate
+                {
+                    Check(player.UseItem() && plugin.Emits == 4 && fight.GetPlayerUsedCount(A) == 0
+                        && !EtgMultiplayerPlugin.ReadBlankBossMarker(plugin.Last).HasValue,
+                        "nested Elder Blank cannot steal the armed ordinary token");
+                });
+                Check(player.Blanks == 1 && plugin.Emits == 5 && fight.GetPlayerUsedCount(A) == 1
+                    && EtgMultiplayerPlugin.ReadBlankBossMarker(plugin.Last) == (pending ? 0 : id),
+                    "ordinary input regains its token after nested item");
+
+                id = fight.BeginOrContinueEncounter("dragun", 1);
+                player.CurrentItem = consumable;
+                Check(player.UseItem() && player.CurrentItem == null && plugin.Emits == 6 && fight.GetPlayerUsedCount(A) == 1
+                    && EtgMultiplayerPlugin.ReadBlankBossMarker(plugin.Last) == (pending ? 0 : id),
+                    "other consumable still marked and counted");
+            }
             EtgMultiplayerPlugin.Instance = null;
         }
 

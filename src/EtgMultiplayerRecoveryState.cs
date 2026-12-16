@@ -111,6 +111,23 @@ namespace EtgMultiplayer
             public readonly List<int> mergedGuns = new List<int>();
         }
 
+        // A credential starts before the first native change. Only its owner can publish it.
+        private enum ClientInventoryPreparationPhase { Restoring, Prepared, Retired }
+
+        private sealed class ClientInventoryPreparation
+        {
+            public PlayerController player;
+            public object inventory, consumables;
+            public ClientRecoveryJournal journal;
+            public FloorDescriptor destination;
+            public Guid wire, run, participant, host;
+            public uint epoch;
+            public byte slot;
+            public int floor;
+            public byte[] bytes;
+            public ClientInventoryPreparationPhase phase;
+        }
+
         private sealed class RecoveryInventory
         {
             public byte character, flags;
@@ -491,6 +508,14 @@ namespace EtgMultiplayer
             }
         }
 
+        private void CheckRecoveryInventoryQuarantine(PlayerController player)
+        {
+            for (int i = recoveryInventoryQuarantine.Count - 1; i >= 0; i--)
+                if (recoveryInventoryQuarantine[i] == null) recoveryInventoryQuarantine.RemoveAt(i);
+            RequireRecovery(!recoveryInventoryQuarantine.Contains(player) && recoveryInventoryQuarantine.Count < 8,
+                "An uncertain native inventory restore requires a fresh player instance.");
+        }
+
         private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory,
             GunSoulRecovery gunSoul = null)
         {
@@ -503,10 +528,7 @@ namespace EtgMultiplayer
                 "The saved character must be instantiated before restoring inventory: saved="
                 + (PlayableCharacters)inventory.character + " actual="
                 + (player != null ? player.characterIdentity.ToString() : "none") + ".");
-            for (int i = recoveryInventoryQuarantine.Count - 1; i >= 0; i--)
-                if (recoveryInventoryQuarantine[i] == null) recoveryInventoryQuarantine.RemoveAt(i);
-            RequireRecovery(!recoveryInventoryQuarantine.Contains(player) && recoveryInventoryQuarantine.Count < 8,
-                "An uncertain native inventory restore requires a fresh player instance.");
+            CheckRecoveryInventoryQuarantine(player);
             bool oldGrant = applyingPickupGrant, oldState = applyingPickupState, oldSpawn = spawningSharedPickup;
             bool oldNative = MidGameSaveData.IsInitializingPlayerData, oldNotify = EncounterTrackable.SuppressNextNotification;
             bool oldRecovery = applyingRecovery;

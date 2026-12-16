@@ -20,8 +20,7 @@ namespace EtgMultiplayer
             if (__0 != GameManager.Instance.PrimaryPlayer || !plugin.EnvironmentSceneReady()
                 || !plugin.TransportReady || !plugin.HasManualPeer) return false;
             int id = EnvironmentId(EnvironmentTrap, __instance);
-            uint transaction = ++plugin.environmentRequestCounter;
-            if (transaction == 0) transaction = ++plugin.environmentRequestCounter;
+            uint transaction = plugin.ResolveEnvironmentTransaction();
             byte[] packet = plugin.BuildEnvironmentTrapRequestPacket(id, __instance.transform.position, transaction);
             packet[24] = EnvironmentHangingRequest;
             plugin.DispatchEnvironmentRequest(packet, id, transaction);

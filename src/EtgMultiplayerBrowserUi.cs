@@ -40,7 +40,6 @@ namespace EtgMultiplayer
             LobbyInputStyle(browserSearch);
             browserSearch.Padding = new RectOffset(40, 12, 6, 4);
             browserSearch.Pivot = dfPivotPoint.TopLeft;
-            browserSearch.Size = new Vector2(networkMenu.Width, 34f);
             browserSearch.MaxLength = 48;
             browserSearch.Text = "";
             browserSearch.SelectOnFocus = true;
@@ -55,38 +54,38 @@ namespace EtgMultiplayer
             browserStateIcon.name = "EtgmBrowserStateIcon";
             browserStateIcon.IsInteractive = false;
             browserStateIcon.Size = new Vector2(24f, 24f);
-            browserJoinable = CreateNetworkMenuButton("EtgmBrowserJoinable", 0f, delegate
+            browserJoinable = CreateNetworkMenuButton("EtgmBrowserJoinable", delegate
             {
                 directoryOnlyJoinable = !directoryOnlyJoinable;
                 browserPage = 0;
                 browserFilterDirty = true;
                 RequestSteamDirectory(true);
             });
-            browserCompatible = CreateNetworkMenuButton("EtgmBrowserCompatible", 0f, delegate
+            browserCompatible = CreateNetworkMenuButton("EtgmBrowserCompatible", delegate
             {
                 directoryOnlyCompatible = !directoryOnlyCompatible;
                 browserPage = 0;
                 browserFilterDirty = true;
                 RequestSteamDirectory(true);
             });
-            browserDistance = CreateNetworkMenuButton("EtgmBrowserDistance", 0f, delegate
+            browserDistance = CreateNetworkMenuButton("EtgmBrowserDistance", delegate
             {
                 directoryNearby = !directoryNearby;
                 browserPage = 0;
                 browserFilterDirty = true;
                 RequestSteamDirectory(true);
             });
-            browserPrevious = CreateNetworkMenuButton("EtgmBrowserPrevious", 0f,
+            browserPrevious = CreateNetworkMenuButton("EtgmBrowserPrevious",
                 delegate { if (browserPage > 0) browserPage--; });
-            browserNext = CreateNetworkMenuButton("EtgmBrowserNext", 0f,
+            browserNext = CreateNetworkMenuButton("EtgmBrowserNext",
                 delegate { if ((browserPage + 1) * BrowserRowsPerPage < browserFiltered.Count) browserPage++; });
-            browserJoin = CreateNetworkMenuButton("EtgmBrowserJoin", 0f,
+            browserJoin = CreateNetworkMenuButton("EtgmBrowserJoin",
                 delegate
                 {
                     SteamRoomListing selected = SelectedBrowserRoom();
                     if (selected != null && selected.Joinable) JoinDirectoryRoom(selected.Id);
                 });
-            browserDetails = CreateNetworkMenuLabel("EtgmBrowserDetails", 352f, 40f);
+            browserDetails = CreateNetworkMenuLabel("EtgmBrowserDetails");
             browserDetails.ProcessMarkup = false;
             browserIcons = new dfTextureSprite[networkSteamRoomRows.Length];
             for (int i = 0; i < browserIcons.Length; i++)
@@ -100,21 +99,16 @@ namespace EtgMultiplayer
                 networkSteamRoomRows[i].Padding = new RectOffset(30, 8, 0, 0);
             }
             browserColumnTitles = new dfLabel[5];
-            string[] headings = { "ROOM", "PLAYERS", "PING", "VERSION", "STATUS" };
-            string[] headingsZh = { "房间", "人数", "预测延迟", "版本", "状态" };
-            for (int i = 0; i < headings.Length; i++)
-            {
-                browserColumnTitles[i] = CreateNetworkMenuLabel("EtgmBrowserColumn" + i, 0, 24);
-                browserColumnTitles[i].Text = MenuText(headings[i], headingsZh[i]);
-            }
+            for (int i = 0; i < browserColumnTitles.Length; i++)
+                browserColumnTitles[i] = CreateNetworkMenuLabel("EtgmBrowserColumn" + i);
             browserCells = new dfLabel[BrowserRowsPerPage, 6];
             for (int row = 0; row < BrowserRowsPerPage; row++)
                 for (int col = 0; col < 6; col++)
-                    browserCells[row, col] = CreateNetworkMenuLabel("EtgmBrowserCell" + row + "_" + col, 0, 24);
-            browserDetailTitle = CreateNetworkMenuLabel("EtgmBrowserDetailTitle", 0, 32);
+                    browserCells[row, col] = CreateNetworkMenuLabel("EtgmBrowserCell" + row + "_" + col);
+            browserDetailTitle = CreateNetworkMenuLabel("EtgmBrowserDetailTitle");
             browserDetailTitle.Text = MenuText("ROOM DETAILS", "房间详情");
-            browserPageLabel = CreateNetworkMenuLabel("EtgmBrowserPage", 0, 24);
-            browserEmptyLabel = CreateNetworkMenuLabel("EtgmBrowserEmpty", 0, 60);
+            browserPageLabel = CreateNetworkMenuLabel("EtgmBrowserPage");
+            browserEmptyLabel = CreateNetworkMenuLabel("EtgmBrowserEmpty");
             browserEmptyLabel.TextAlignment = TextAlignment.Center;
             // 选中行左侧 3 像素黄铜竖条（行底色另按状态着色，见 UpdateBrowser）。
             browserSelection = LobbyImage(networkMenu, "EtgmDecorSelection", Texture2D.whiteTexture, UiTheme.Brass);
@@ -150,72 +144,94 @@ namespace EtgMultiplayer
             return null;
         }
 
-        private void LayoutBrowser()
+        // Heading and cells share each boundary; no separately rounded column widths.
+        private static readonly float[] browserColumnEdges = { 0f, 0.42f, 0.54f, 0.70f, 0.86f, 1f };
+
+        private void LayoutBrowser(LobbyLayout page, float width, Vector2 screen, float s)
         {
-            if (networkMenuView != NetworkMenuView.SteamBrowser || browserSearch == null) return;
-            Vector2 screen = networkMenu.GUIManager == null
-                ? new Vector2(PanelDesignWidth, PanelDesignHeight) : networkMenu.GUIManager.GetScreenSize();
-            float s = PanelLayoutScale(screen);
-            float width = screen.x / s, height = screen.y / s, listWidth = width - 406;
-            LobbyPlace(networkSteamStatus, 36, 216, width - 72, 28, s);
-            LobbyLabelStyle(networkSteamStatus, 14);
-            networkSteamStatus.Color = LobbyMuted;
-            LobbyPlace(browserSearch, 36, 168, width - 830, 44, s);
+            // width 是顶栏扣除固定像素角标后的安全右界；卡片与筛选行使用整页宽度。
+            LobbyPlace(networkSteamCreateButton, width - 366,
+                LobbyTopActionY(LobbyScreenScale(s, screen.y, Screen.height)), 220, 44, s);
+            LobbyActionStyle(networkSteamCreateButton, LobbyButtonKind.Secondary, "browser_create", true);
+            float right = page.Width - LobbyMargin;
+            LobbyPlace(browserSearch, LobbyMargin, 158, right - LobbyMargin - 844, LobbyRow, s);
             browserSearch.TextScale = LobbyTextScale(18f, browserSearch.Font.FontSize, LobbyPixelsPerUnit(browserSearch));
+            browserSearch.Padding = new RectOffset(Mathf.RoundToInt(44f * s), 12, 6, 4);
             LobbySyncRing(menuSearchRing, browserSearch, s);
-            LobbyPlace(browserSearchIcon, 48, 178, 24, 24, s);
-            LobbyPlace(browserJoinable, width - 770, 168, 158, 44, s);
-            LobbyPlace(browserCompatible, width - 602, 168, 166, 44, s);
-            LobbyPlace(browserDistance, width - 422, 168, 218, 44, s);
-            LobbyPlace(networkSteamBrowseButton, width - 188, 168, 152, 44, s);
-            // 房间列表与右侧详情各一块带框面板（外框 1 像素 Border + 四角铆钉）；列表框把表头与五行框在里面，
-            // 翻页按钮留在框下沿之外。
-            LobbyPlaceFrame(menuListFrame, 32, 244, width - 398, 362, s);
-            LobbyPlaceFrame(menuDetailFrame, width - 350, 244, 314, 362, s);
-            LobbyPlaceRaw(menuHeaderRule, 36f * s, 280f * s, listWidth * s, LobbyLine(s));
-            float[] fractions = { 0.05f, 0.48f, 0.60f, 0.73f, 0.86f };
-            for (int col = 0; col < 5; col++)
+            LobbyPlace(browserSearchIcon, LobbyMargin + 10, 168, 24, 24, s);
+            LobbyPlace(browserJoinable, right - 828, 158, 208, LobbyRow, s);
+            LobbyPlace(browserCompatible, right - 604, 158, 228, LobbyRow, s);
+            LobbyPlace(browserDistance, right - 360, 158, 188, LobbyRow, s);
+            LobbyPlace(networkSteamBrowseButton, right - 156, 158, 156, LobbyRow, s);
+            SetLobbyCheck(browserJoinable, directoryOnlyJoinable ? LobbyCheckState.Checked : LobbyCheckState.Unchecked,
+                MenuText("Joinable", "仅可加入"), true);
+            SetLobbyCheck(browserCompatible, directoryOnlyCompatible ? LobbyCheckState.Checked : LobbyCheckState.Unchecked,
+                MenuText("Compatible", "仅兼容"), true);
+            LobbyActionStyle(browserDistance, LobbyButtonKind.Secondary);
+            LobbyActionStyle(networkSteamBrowseButton, LobbyButtonKind.Secondary, "browser_refresh", true);
+            LobbyPlace(networkSteamStatus, LobbyMargin, 208, page.Width - 2 * LobbyMargin, 26, s);
+            LobbyLabelStyle(networkSteamStatus, 15);
+            networkSteamStatus.Color = LobbyMuted;
+
+            const float top = 238f;
+            float left = LobbyMargin + LobbyGap, listWidth = page.LeftWidth - 2 * LobbyGap;
+            LobbyPlaceFrame(menuListFrame, LobbyMargin, top, page.LeftWidth, page.Bottom - top, s);
+            LobbyPlaceFrame(menuDetailFrame, page.RightX, top, page.RightWidth, page.Bottom - top, s);
+            LobbyPlaceRaw(menuHeaderRule, left * s, (top + 38) * s, listWidth * s, LobbyLine(s));
+            for (int col = 0; col < browserColumnTitles.Length; col++)
             {
-                LobbyPlace(browserColumnTitles[col], 36 + listWidth * fractions[col], 252,
-                    col == 0 ? listWidth * 0.4f : listWidth * 0.13f, 26, s);
-                LobbyLabelStyle(browserColumnTitles[col], 14);
+                float start = browserColumnEdges[col], end = browserColumnEdges[col + 1];
+                float x = left + 32 + (listWidth - 32) * start;
+                float cellWidth = (listWidth - 32) * (end - start) - 8;
+                LobbyPlace(browserColumnTitles[col], x, top + 9, cellWidth, 26, s);
+                LobbyLabelStyle(browserColumnTitles[col], 15);
                 browserColumnTitles[col].Color = LobbyMuted;
-            }
-            for (int i = 0; i < networkSteamRoomRows.Length; i++)
-            {
-                float y = 286 + 64 * i;
-                LobbyPlace(networkSteamRoomRows[i], 36, y, listWidth, 62, s);
-                LobbyPlace(browserRowLines[i], 36, y + 63, listWidth, 1, s);
-                LobbyPlace(browserIcons[i], 46, y + 20, 20, 20, s);
-                for (int col = 0; col < 6; col++)
+                for (int row = 0; row < BrowserRowsPerPage; row++)
                 {
-                    float x = 36 + listWidth * fractions[col < 2 ? 0 : col - 1];
-                    LobbyPlace(browserCells[i, col], x, y + (col == 0 ? 6 : col == 1 ? 34 : 20),
-                        col < 2 ? listWidth * 0.41f : listWidth * 0.13f - 4, col == 1 ? 22 : 28, s);
-                    // 单元格颜色由 UpdateBrowser 按行数据着色；这里只排版，不能再把颜色冲回默认。
-                    LobbyLabelMetrics(browserCells[i, col], col == 0 ? 20 : col == 1 ? 14 : 16);
+                    float y = top + 44 + 54 * row;
+                    if (col == 0)
+                    {
+                        LobbyPlace(networkSteamRoomRows[row], left, y, listWidth, LobbyAction, s);
+                        LobbyActionStyle(networkSteamRoomRows[row], LobbyButtonKind.Row);
+                        LobbyPlace(browserRowLines[row], left, y + 51, listWidth, 1, s);
+                        LobbyPlace(browserIcons[row], left + 6, y + 14, 20, 20, s);
+                        LobbyPlace(browserCells[row, 0], x, y, cellWidth, 24, s);
+                        LobbyLabelMetrics(browserCells[row, 0], 18);
+                        LobbyPlace(browserCells[row, 1], x, y + 24, cellWidth, 24, s);
+                        LobbyLabelMetrics(browserCells[row, 1], 14);
+                    }
+                    else
+                    {
+                        LobbyPlace(browserCells[row, col + 1], x, y + 12, cellWidth, 26, s);
+                        LobbyLabelMetrics(browserCells[row, col + 1], 16);
+                    }
                 }
             }
-            LobbyPlace(browserStateIcon, 36 + listWidth / 2 - 48, 354, 96, 96, s);
             bool repair = steamAvailabilityReason == SteamGameBridge.InstallFailure;
-            LobbyPlace(browserEmptyLabel, 76, repair ? 326 : 466, listWidth - 80, repair ? 230 : 66, s);
+            LobbyPlace(browserStateIcon, left + listWidth / 2 - 44, top + 86, 88, 88, s);
+            LobbyPlace(browserEmptyLabel, left + LobbyGap, top + (repair ? 58 : 192), listWidth - 2 * LobbyGap,
+                repair ? 232 : 60, s);
             LobbyLabelStyle(browserEmptyLabel, repair ? 18 : 20);
             browserEmptyLabel.WordWrap = repair;
             browserEmptyLabel.Color = !string.IsNullOrEmpty(directoryError) ? LobbyCoral : LobbyMuted;
-            LobbyPlace(browserDetailTitle, width - 332, 264, 278, 32, s);
+
+            float pagerY = page.Bottom - LobbyGap - LobbyRow;
+            LobbyPlace(browserPageLabel, left, pagerY + 10, listWidth - 148, 24, s);
+            LobbyLabelStyle(browserPageLabel, 16);
+            browserPageLabel.Color = LobbyMuted;
+            LobbyPlace(browserPrevious, left + listWidth - 128, pagerY, 56, LobbyRow, s);
+            LobbyPlace(browserNext, left + listWidth - 56, pagerY, 56, LobbyRow, s);
+            LobbyActionStyle(browserPrevious, LobbyButtonKind.Secondary);
+            LobbyActionStyle(browserNext, LobbyButtonKind.Secondary);
+
+            float detailX = page.RightX + LobbyGap, detailWidth = page.RightWidth - 2 * LobbyGap;
+            LobbyPlace(menuGate, detailX, top + LobbyGap, 64, 64, s);
+            LobbyPlace(browserDetailTitle, detailX + 80, top + 32, detailWidth - 80, 32, s);
             LobbyHeading(browserDetailTitle, 22);
-            LobbyPlace(menuGate, width - 241, 306, 96, 96, s);
-            LobbyPlace(browserDetails, width - 332, 420, 278, height - 514, s);
+            float detailsY = top + 96;
+            LobbyPlace(browserDetails, detailX, detailsY, detailWidth, page.Bottom - LobbyGap - detailsY, s);
             LobbyLabelStyle(browserDetails, 18);
             browserDetails.WordWrap = true;
-            LobbyPlace(browserPageLabel, 36, height - 106, 520, 22, s);
-            LobbyLabelStyle(browserPageLabel, 14);
-            browserPageLabel.Color = LobbyMuted;
-            LobbyPlace(browserPrevious, width - 470, height - 112, 48, 26, s);
-            LobbyPlace(browserNext, width - 414, height - 112, 48, 26, s);
-            LobbyPlace(browserJoin, width - 324, height - 66, 288, 48, s);
-            LobbyPlace(networkSteamCreateButton, width - 366,
-                LobbyTopActionY(LobbyScreenScale(s, screen.y, Screen.height)), 220, 44, s);
         }
 
         private bool BrowserFilterDue()
@@ -273,23 +289,18 @@ namespace EtgMultiplayer
         private void UpdateBrowser()
         {
             if (browserSearch == null) return;
-            LayoutBrowser();
             RefreshBrowserFilter();
             bool english = !UiLanguageIsChinese();
             bool repair = steamAvailabilityReason == SteamGameBridge.InstallFailure;
             browserColumnTitles[0].Text = MenuText("ROOM", "房间");
-            browserColumnTitles[1].Text = MenuText("PLAYERS", "人数");
-            browserColumnTitles[2].Text = english ? "Predicted ping" : "预测延迟";
+            browserColumnTitles[1].Text = MenuText("SLOTS", "人数");
+            browserColumnTitles[2].Text = english ? "EST. PING" : "预测延迟";
             browserColumnTitles[3].Text = MenuText("VERSION", "版本");
             browserColumnTitles[4].Text = MenuText("STATUS", "状态");
             browserDetailTitle.Text = MenuText("ROOM DETAILS", "房间详情");
-            browserJoinable.Text = MenuText("JOINABLE ONLY", "仅可加入");
-            browserCompatible.Text = MenuText("COMPATIBLE", "仅兼容版本");
             browserDistance.Text = directoryNearby
-                ? MenuText("SCOPE: NEARBY", "范围：附近")
-                : MenuText("SCOPE: WORLDWIDE", "范围：全球");
-            networkSteamPublicButton.Text = MenuText("PUBLIC ROOMS", "公开房间");
-            networkSteamFriendsButton.Text = MenuText("FRIENDS ROOMS", "好友房间");
+                ? MenuText("Scope: Nearby", "范围：附近")
+                : MenuText("Scope: Global", "范围：全球");
             browserSelection.IsVisible = false;
             for (int i = 0; i < networkSteamRoomRows.Length; i++)
             {
@@ -313,7 +324,7 @@ namespace EtgMultiplayer
                 browserCells[i, 1].Text = FitLobbyLabel(browserCells[i, 1],
                     BrowserDifficultyText(room) + MenuText(" · Host: ", " · 房主：") + room.Host);
                 browserCells[i, 2].Text = room.Members + " / " + room.Capacity;
-                browserCells[i, 3].Text = room.PingText(english);
+                browserCells[i, 3].Text = FitLobbyLabel(browserCells[i, 3], room.PingText(english));
                 browserCells[i, 4].Text = room.Compatible ? (english ? "Match" : "一致") : (english ? "Mismatch" : "不兼容");
                 browserCells[i, 5].Text = room.Joinable ? MenuText("Waiting", "等待中")
                     : room.Members >= room.Capacity ? MenuText("Full", "已满员") : MenuText("Closed", "不可加入");
@@ -375,15 +386,6 @@ namespace EtgMultiplayer
                 : !string.IsNullOrEmpty(directoryError) ? directoryError
                 : browserFiltered.Count == 0 ? MenuText("NO ROOMS MATCH.", "没有符合条件的房间。")
                 : browserFiltered.Count + MenuText(" RESULTS IN THIS SEARCH", " 条本次查询结果")) + note;
-            LobbyButtonIcon(browserJoinable, directoryOnlyJoinable ? "browser_check_on" : "browser_check_off", true, false);
-            LobbyButtonIcon(browserCompatible, directoryOnlyCompatible ? "browser_check_on" : "browser_check_off", true, false);
-            LobbyButtonIcon(networkSteamBrowseButton, "browser_refresh", true, false);
-            LobbyButtonIcon(browserJoin, "browser_join", true, false);
-            LobbyButtonIcon(networkSteamCreateButton, "browser_create", true, false);
-            LobbyButtonIcon(menuRoomIdButton, "browser_join", true, false);
-            LobbyQuietButton(browserJoinable);
-            LobbyQuietButton(browserCompatible);
-            LobbyQuietButton(networkSteamBrowseButton);
         }
 
         private void SelectBrowserRow(int visibleIndex)

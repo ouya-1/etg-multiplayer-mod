@@ -1,0 +1,410 @@
+#requires -Version 7.0
+# #2471/#2472. Check the real partials, then run selected C# 5 members with memory-only endpoints.
+$ErrorActionPreference = 'Stop'
+$src = Join-Path (Split-Path $PSScriptRoot -Parent) 'src'
+$options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
+    [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+$offline = $options.WithPreprocessorSymbols([string[]]@('ETGM_DIFFICULTY_OFFLINE_TEST'))
+function Read-Unit($name) { [IO.File]::ReadAllText((Join-Path $src "EtgMultiplayer$name.cs")) }
+function Parse-Unit($name, $opt = $options) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Unit $name), $opt, $name)
+    foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$d" } }
+    $tree.GetRoot()
+}
+
+$domains = [ordered]@{
+    ModSendCoalesce = 'SendTo TrySendTo RejectSendTo CompleteSendTo BroadcastPacket SubmitReadySends TryCoalesceWorldBroadcast TryCoalesceWorldSend FlushStateCoalescer CompleteCoalescedBatchItem ProcessTransportRecovery'
+    ModProtocolIngress = 'CurrentConsumableHost HandleWorldPacket HandleStateCoalescedBatch DispatchStateCoalescedBatch TryDownProgressAndActors TryDownProjectilesAndEconomy TryDownBossEffects TryDownPlayerPresentation TryDownSceneAndRoom TryDownActionsAndCorpses TryDownEnemyAndChallenge TryDownRunAndEquipment'
+    ModSessionFloorBridge = 'NativeBreachReturnSignal LoadNextLevelHook LoadNextLevelPostfix OnBeforeLoadNextLevel OnAfterLoadNextLevel CheckClientPlayerReadyForFloorLoad OnClientFloorNativeReady InitializeSeed DerivedSeed StartSession TickSession TickRecoveryBarrier TickNativeSessionExit TickNativeSessionExitTeardown ResetLocalSessionState'
+    ModEnemyLifecycle = 'EnemyState EnemySample EnemyEnableHook EnemyErasePrefix OnEnemyEnabled HandleEnemySpawn MaterializeEnemySpawn HealthHaverFinalizeDeathPostfix CaptureFinalizedDeath HandleEnemyRemove AssembleHostDeath BroadcastEnemySnap SampleAndFilterEnemySnapshots BroadcastEnemySnapshotChunk ApplyEnemySpawnDefinitionPosition ApplyEnemySnapSample ApplyEnemyTerminal DrainDeathDescriptorResends DrainEnemyRemovalResends TickEnemySync TickEnemyGhosts ClearEnemies'
+}
+$units = @{}
+$unitsToCompile = @('Mod') + @($domains.Keys)
+foreach ($unit in ($unitsToCompile + @('ModReceivePump','World','Identity','PacketValidation','Floors','Combat','CheckpointTransfer'))) {
+    $types = @((Parse-Unit $unit).Members | Where-Object { $_.Name.ToString() -ceq 'EtgMultiplayer' } |
+        ForEach-Object Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+    if (!$types.Count) { throw "Missing plugin in $unit" }
+    if ($domains.Contains($unit) -and ($types.Count -ne 1 -or $types[0].Modifiers.ToString() -cne 'public partial' -or
+        (Parse-Unit $unit $offline).Members.Count)) { throw "Unexpected partial/guard: $unit" }
+    $units[$unit] = @($types | ForEach-Object Members)
+}
+$members = @{}
+$targets = (($domains.Values -join ' ') + ' IsCompletePacket').Split(' ')
+foreach ($unit in $unitsToCompile) {
+    foreach ($m in $units[$unit]) {
+        if ($m.Identifier.ValueText -cnotin $targets) { continue }
+        $name = $m.Identifier.ValueText
+        if ($members.ContainsKey($name)) { throw "Duplicate member: $name" }
+        $members[$name] = $m
+    }
+}
+foreach ($unit in $domains.Keys) {
+    foreach ($name in $domains[$unit].Split(' ')) {
+        if ($name -cnotin $units[$unit].Identifier.ValueText) { throw "Expected $name in $unit" }
+    }
+}
+function Check-Order($name, [string[]]$steps) {
+    # Discard comments and whitespace, not branches or call arguments.
+    if (!$members[$name].Body) { throw "No method body: $name" }
+    $text = ($members[$name].Body.DescendantTokens() | ForEach-Object Text) -join ''
+    $at = 0
+    foreach ($step in $steps) {
+        $next = $text.IndexOf($step, $at, [StringComparison]::Ordinal)
+        if ($next -lt 0) { throw "$name missing or out of order: $step" }
+        $at = $next + $step.Length
+    }
+}
+Check-Order SubmitReadySends 'batch.TrySendBatch','if(continueSkipped&&item.Result==SendResult.NotAttempted)','activeTransport.TrySend','CompleteSendTo','finally{Array.Clear'
+Check-Order TryDownActionsAndCorpses 'if(type==MsgBlankBossCap)','if(CurrentConsumableHost(from)&&data.Length==8+BlankBossCapWire.WireByteLength)','TryHandleBlankBossCapPacketFromHost(data,8,BlankBossCapWire.WireByteLength)'
+Check-Order TryDownRunAndEquipment 'if(data.Length==SharedKeyWire.Size)','if(CurrentConsumableHost(from))TryHandleSharedKeyPacketFromHost','elseif(IsClient&&data.Length==DoorLockWire.StateSize)'
+Check-Order DispatchStateCoalescedBatch 'TryValidatePacketShape','if(validated&&!valid)continue;','Buffer.BlockCopy','if(!validated&&!IsCompletePacket(sub))continue;','if(clientReceiving)DispatchClientWorldPacket(sub,source);elseHandleClientWorldPacket(sub,source);'
+Check-Order StartSession 'hostSeed=baseSeed;','NextSessionEpoch','EnsureWireSession','BeginRecoveryBarrier','TickRecoveryBarrier','ResetParticipantRun','ResetFloorDescriptors','LockOrGetFloorDifficulty','sessionStarted=true;','DerivedSeed(hostSeed,1)','InitializeForRunWithSeed(seed)'
+Check-Order TickRecoveryBarrier 'RecoveryStage.Disposed','RecoveryNamespaceMatches','RecoveryStage.LoadingFloor','BeginStaging','BeginInstalling','TryPublish','RecoveryStage.CatchingUp','Evaluate'
+Check-Order TickSession 'TickGenAuthorityBroadcast','TickExplicitFloor(dt);','followingHostLoad=true;','gm.LoadNextLevel();','finally{followingHostLoad=false;}','InitializeSeed(sessionSeedCache)'
+Check-Order TickNativeSessionExitTeardown 'gm.IsLoadingLevel','Dungeonator.Dungeon.IsGenerating','ReleaseRecoveryProtection','ResetLocalSessionState','SteamSessionTeardown'
+Check-Order OnEnemyEnabled 'if(spawningDummy)return;','DeferCompanionAdmission','if(IsClient)','if(firstExile)','TryGetEnemyStateByActor','EntityIdAllocator.TryAllocate(refnextEnemyId,outwireId)','st.wireId=wireId;','BindEnemyState(id,st);','BuildEnemyDefinition(id,st)'
+Check-Order MaterializeEnemySpawn 'enemySpawnColliders[i].enabled=false;','st.wireId=(ushort)id;','st.history.Add(spawnPosition.x,spawnPosition.y','BindEnemyState(id,st);','ApplyEnemyTerminal(st,0L);'
+Check-Order HealthHaverFinalizeDeathPostfix 'if(inst==null||!inst.hosting)return;','inst.CaptureFinalizedDeath(__instance)','inst.CaptureNpcTutorialKill(__instance)'
+Check-Order CaptureFinalizedDeath 'if(health.persistsOnDeath)return;','if(erasedEntities.ContainsKey(id))return;','if(finalizedHostDeaths.ContainsKey(id))return;','CompanionAdmission.ActorIsCompanion(actor)','AssembleHostDeath','finalizedHostDeaths[id]=record;'
+Check-Order HandleEnemyRemove 'ApplyEnemyTerminal(state,terminalStarted);','st.actor.transform.position=st.net;','RememberDeadEnemyGuid(id,spawnGuid);','pendingEnemySpawns.Remove(id);','BuryEnemyId(id);'
+Check-Order DrainDeathDescriptorResends 'recentDeathDescriptors.RemoveAt(0);','DrainDeathStreamRedelivery(Time.unscaledTime);'
+Check-Order TickEnemySync 'DrainDeathDescriptorResends','DrainEnemyRemovalResends','BroadcastEnemySnap','SelectCurrentEnemySnapInterval'
+Check-Order BroadcastEnemySnap 'BroadcastWorldPacket(deathDatagram)','SampleAndFilterEnemySnapshots','BroadcastEnemySnapshotChunk','BroadcastWorldPacket(removalPacket)','removalResend.remaining=EnemyRemovalResendCount;'
+Check-Order TickEnemyGhosts 'st.actor.transform.position=target;','body.CollideWithOthers=st.hittable;','body.Velocity=Vector2.zero;','body.ForceAlwaysUpdate=false;','if(collisionChanged||bodyStale)','body.Reinitialize()'
+Check-Order ClearEnemies 'ClearEnemyStates','finalizedHostDeaths.Clear()','nextEnemyId=0;','ClearDeathDescriptorResends'
+
+# Verify the reflection contract independently of file placement. Use the real byte[] guard,
+# coalesce/snapshot arms and unknown-type default in the memory projection.
+$whole = $members.IsCompletePacket
+$range = $units.PacketValidation | Where-Object { $_.Identifier.ValueText -ceq 'IsCompletePacket' }
+if ($whole.Modifiers.ToString() -cne 'private static' -or $whole.ReturnType.ToString() -cne 'bool' -or
+    $whole.ParameterList.ToString() -cne '(byte[] data)' -or $range.Modifiers.ToString() -cne 'private static' -or
+    $range.ParameterList.ToString() -cne '(byte[] data, int offset, int length)') { throw 'Packet overloads' }
+$switch = $whole.Body.Statements[-1]
+if ($switch.Expression.ToString() -cne 'data[4]' -or $switch.Sections[-1].Labels.ToString() -cne 'default:' -or
+    $switch.Sections[-1].Statements.ToString() -cne 'return false;') { throw 'Unknown packet must be refused' }
+$selected = @($switch.Sections | Where-Object { $_.Labels.ToString() -cin 'case MsgEnemySnap:','case StateFrameCoalesceWire.Message:','default:' })
+if ($selected.Count -ne 3) { throw 'Missing packet validators' }
+$validator = $whole.ToString().Replace($switch.ToString(), 'switch (data[4]) { ' + (($selected | ForEach-Object ToString) -join "`n") + ' }')
+function Project($unit, $spec) {
+    $names = $spec.Split(' ')
+    $seen = @()
+    foreach ($m in $units[$unit]) {
+        $name = if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+            $m.Declaration.Variables[0].Identifier.ValueText
+        } else { $m.Identifier.ValueText }
+        if ($name -cin $names) { $seen += $name; $m.ToString() }
+    }
+    foreach ($name in $names) { if ($name -cnotin $seen) { throw "Missing $unit.$name" } }
+}
+
+# Compile the five actual files under the offline define, not a copy of the epoch algorithm.
+# Other runtime members are selected from the normal syntax trees above.
+$code = @(
+    'using System; using System.Collections.Generic; using System.Net; using System.Runtime.InteropServices; using System.Text;'
+    foreach ($unit in $unitsToCompile) { Read-Unit $unit }
+    foreach ($unit in 'ProjectileWire','Transport','TransportPolicy','StateCoalesce','SampleHistory','EnemyGunPoseWire','EnemySnapWire','EntityIds') {
+        (Parse-Unit $unit).Members | ForEach-Object ToString
+    }
+    'namespace EtgMultiplayer {'
+    (Parse-Unit Protocol).Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'WireProtocol' } | ForEach-Object ToString
+    'public partial class EtgMultiplayerPlugin {'
+    $validator
+    Project Mod 'PluginVersion Magic MsgHeartbeat MsgSlotAssign MsgLeaveSession MsgEnemySnap MsgFloorSync MsgSessionStart PacketSize BuildPacket WritePacketHeader MaxPeers Instance packetsOut localSessionLeftNatively nativeSessionExitTeardownPending NativeLeaveSendCount myFloor hostFloorCounter sessionStarted EnemySnapFlagGunHidden EnemySnapFlagHandHidden EnemySnapFlagGone EnemySnapFlagInactive EnemySnapFlagEngaged'
+    Project ModReceivePump 'InnerTypeOf'
+    Project World 'MsgWorldEnvelope WorldEnvelopeSize envelopeRejects'
+    Project Identity 'MsgHello ProtocolRevision'
+    Project CheckpointTransfer 'MsgCheckpoint'
+    Project Combat 'MsgRunStats'
+    Project Floors 'MsgFloorDescriptor'
+    Project ModSendCoalesce 'sendErrors sendNotConnected sendInvalidPackets sendUnknownOpcodes packetsOutDroppedNoTransport sendBulkPaused stateCoalescer cachedCoalesceSingleSend cachedCoalesceBatchComplete SendTo TrySendTo RejectSendTo CompleteSendTo SubmitReadySends TryCoalesceWorldSend FlushStateCoalescer EnsureCoalesceDelegates SendCoalescedSliceTo CompleteCoalescedBatchItem CompleteCoalescedSliceSend'
+    Project ModProtocolIngress 'hwpChunkEntered runStatsDispatchReached coalescedUnpackScratch coalescedRealtimeBuffers CurrentConsumableHost HandleWorldPacket HandleStateCoalescedBatch DispatchStateCoalescedBatch'
+    Project ModSessionFloorBridge 'SeedFloorStride DerivedSeed NativeBreachReturnSignal LoadNextLevelHook LoadNextLevelPostfix InitializeSeed OnBeforeLoadNextLevel TickNativeSessionExit'
+    Project ModEnemyLifecycle 'EnemyState EnemySample EnemyIdleRefreshInterval enemySnapBatchSeq lastStateBackpressureAt enemySnapshotBuffers snapChunksSent ResolveHostClipIndex SampleAndFilterEnemySnapshots PackEnemySnapshotChunkCount BroadcastEnemySnapshotChunk NextEnemySnapSeq IsEnemySampleNewer ApplyEnemySpawnDefinitionPosition ApplyEnemySnapSample ApplyEnemyTerminal ReplicaBodyResyncEpsilon PendingDeathResend pendingEnemyRemovals recentEnemyRemovals enemyRemovalResendsSent RecentEnemyRemovalSeconds EnemyRemovalResendInterval EnemyRemovalResendCount DrainEnemyRemovalResends ReplayRecentDeathDescriptors deathDescriptorRecoveryReplays'
+@'
+    static int checks;
+    static void Check(bool ok, string name) { if (!ok) throw new Exception(name); checks++; }
+    static class Time { public static float unscaledTime; }
+    class Peer {
+        public PeerHandle handle;
+        public bool transportRecoveryPending;
+        public int assignedSlot = 1;
+        public float lastTxAt;
+        public uint datagramsSentTo;
+    }
+    readonly Dictionary<PeerHandle,Peer> peers = new Dictionary<PeerHandle,Peer>();
+    readonly Dictionary<int,Peer> remotePlayers = new Dictionary<int,Peer>();
+    readonly PeerHandle first = new PeerHandle { id=1 }, second = new PeerHandle { id=2 };
+    readonly List<string> trace = new List<string>();
+    ITransport activeTransport;
+    bool IsClient, hosting, HasManualPeer, TransportReady = true, profileEnabled;
+    long nativeLeaveSendsBlocked;
+    uint sessionEpoch=23, currentEnvelopeBinding=7;
+    Guid wireSessionId = Guid.NewGuid();
+    PeerHandle manualPeer;
+    uint LocalOriginBinding() { return 7; }
+    void LogBoth(string s) {}
+    void NotePeerTrace(Peer p, byte t, byte c, bool tx) { trace.Add("tx"+p.handle.id); }
+    void ProfileSend(int n) { trace.Add("n"+n); }
+    void StampSessionOffer(byte[] packet) { throw new InvalidOperationException(); }
+    sealed class MemoryTransport : ITransport, IPeerCongestionProbe, IReadySendBatch {
+        public TransportState State { get { return TransportState.Connected; } }
+        public int MaxDatagramBytes { get { return WireProtocol.DatagramBudget; } }
+        public void Dispose() {}
+        public void Close(PeerHandle h, DisconnectReason reason) { throw new NotSupportedException(); }
+        public ReceiveResult Receive(out ReceivedPacket p) { throw new NotSupportedException(); }
+        public bool IsPeerCongested(PeerHandle h) { return h.id==1; }
+        public TransportSendPolicy last;
+        public int singles, batches;
+        public byte[] copy;
+        public SendResult single=SendResult.Sent, a=SendResult.Sent, b=SendResult.Sent;
+        public SendResult TrySend(PeerHandle h, TransportSendPolicy p, byte[] data, int off, int n) {
+            last=p; singles++;
+            copy=new byte[n]; Buffer.BlockCopy(data,off,copy,0,n);
+            return single;
+        }
+        public void TrySendBatch(SteamSocketSend[] items, int n) {
+            Check(n==2 && items[0].Peer.id==1 && items[1].Peer.id==2, "batch order");
+            batches++; items[0].Result=a; items[1].Result=b;
+        }
+    }
+    readonly MemoryTransport transport = new MemoryTransport();
+    EtgMultiplayerPlugin() {
+        activeTransport=transport;
+        manualPeer=first;
+        peers[first]=new Peer { handle=first };
+        peers[second]=new Peer { handle=second };
+    }
+    void Sending() {
+        byte[] heartbeat=BuildPacket(MsgHeartbeat,0,Vector3.zero);
+        byte[] bulk=BuildPacket(MsgCheckpoint,0,Vector3.zero);
+        Check(SendTo(bulk,first)==SendResult.WouldBlock && transport.singles==0 && sendBulkPaused==1, "per-peer bulk backpressure");
+        Check(SendTo(bulk,second)==SendResult.Sent && transport.last.Channel==ChannelId.Bulk && transport.last.Delivery==DeliveryKind.Reliable, "other peer");
+        Check(SendTo(heartbeat,first)==SendResult.Sent && transport.last.Channel==ChannelId.Control &&
+            transport.last.Delivery==DeliveryKind.UnreliableNoDelay && !TryCoalesceWorldSend(heartbeat,first), "control bypass");
+        peers[first].transportRecoveryPending=true;
+        Check(SendTo(heartbeat,first)==SendResult.NotConnected && transport.singles==2, "recovery blocks submission");
+        peers[first].transportRecoveryPending=false;
+        var batch = new SteamSocketSend[2];
+        for (int i=0;i<2;i++) batch[i]=new SteamSocketSend {Peer=i==0?first:second,Buffer=heartbeat,Count=heartbeat.Length,Policy=transport.last};
+        transport.a=SendResult.BufferConsumed; transport.b=SendResult.NotAttempted;
+        trace.Clear();
+        SubmitReadySends(transport,batch,2,true);
+        Check(transport.singles==3 && sendNotAttempted==1 && packetsOut==4 && string.Join(",",trace)=="tx1,n24,tx2,n24", "retry skipped only; callback order");
+        Check(batch[0].Buffer==null && batch[1].Buffer==null, "release batch references");
+    }
+
+    // Exercise the actual dispatcher and coalesced-slice loop. Stand in only for leaf routes.
+    const byte MsgGoopChunk=0x4e;
+    readonly System.Diagnostics.Stopwatch profileClock=new System.Diagnostics.Stopwatch();
+    bool RemoteIdentityAdmitted(int slot,uint binding,Peer p) { return slot==0 && binding==7 && p==peers[first]; }
+    void ProfileCoalescedChild(byte t,long ticks) {}
+    void ProfileInvalidPacket(byte t) { throw new Exception("bad generated packet"); }
+    void AcceptFloorDescriptor(byte[] data) { trace.Add("floor"); }
+    bool TryDownProgressAndActors(byte t,byte[] b,PeerHandle h) { trace.Add("1"); return t==MsgEnemySnap; }
+    bool TryDownProjectilesAndEconomy(byte t,byte[] b,PeerHandle h) { trace.Add("2"); return false; }
+    bool TryDownBossEffects(byte t,byte[] b) { trace.Add("3"); return false; }
+    bool TryDownPlayerPresentation(byte t,byte[] b) { trace.Add("4"); return false; }
+    bool TryDownSceneAndRoom(byte t,byte[] b,PeerHandle h) { trace.Add("5"); return false; }
+    bool TryDownActionsAndCorpses(byte t,byte[] b,PeerHandle h) { trace.Add("6"); return false; }
+    bool TryDownEnemyAndChallenge(byte t,byte[] b) { trace.Add("7"); return false; }
+    bool TryDownRunAndEquipment(byte t,byte[] b,PeerHandle h) { trace.Add("8"); return false; }
+    bool TryValidatePacketShape(byte[] d,int off,int len,byte t,out bool valid) {
+        valid=t==MsgEnemySnap && EnemySnapWire.IsCompleteRange(d,off,len,ProtocolRevision);
+        return t==MsgEnemySnap;
+    }
+    bool CanBorrowEnvelopeInner(byte t) { return t==MsgEnemySnap; }
+    void DispatchClientWorldPacket(byte[] b,PeerHandle h) { trace.Add("down"+h.id+":"+BitConverter.ToUInt32(b,8)); }
+    void HandleClientWorldPacket(byte[] b,PeerHandle h) { trace.Add("up"+h.id+":"+BitConverter.ToUInt32(b,8)); }
+    void Routing(byte[] snap) {
+        Time.unscaledTime=4;
+        transport.single=SendResult.WouldBlock;
+        Check(SendTo(snap,first)==SendResult.WouldBlock && sendWouldBlock==1 && lastStateBackpressureAt==4, "state pressure clock");
+        transport.single=SendResult.Sent;
+        hostFloorCounter=5;
+        Check(TryCoalesceWorldSend(snap,first) && TryCoalesceWorldSend(snap,first), "coalesce two snapshots");
+        FlushStateCoalescer();
+        byte[] packet=transport.copy;
+        Check(packet.Length==36+8+2*(snap.Length+2) && BitConverter.ToUInt16(packet,WireProtocol.OffsetFloor)==5 &&
+            BitConverter.ToUInt32(packet,WireProtocol.OffsetSessionEpoch)==23 && BitConverter.ToUInt32(packet,WireProtocol.OffsetOriginBinding)==7, "envelope");
+        Check(stateCoalescer.CoalescedDatagramsSent==1 && transport.last.Channel==ChannelId.State &&
+            transport.last.Delivery==DeliveryKind.UnreliableNoDelay, "coalesced delivery policy");
+        byte[] inner=new byte[packet.Length-WorldEnvelopeSize];
+        Buffer.BlockCopy(packet,WorldEnvelopeSize,inner,0,inner.Length);
+        Check(IsCompletePacket(inner) && IsCompletePacket(snap), "real validator arms");
+        Check(!IsCompletePacket(null) && !IsCompletePacket(new byte[0]), "whole-array guard");
+        trace.Clear(); HandleWorldPacket(inner,first); HandleStateCoalescedBatch(inner,second,false);
+        Check(string.Join(",",trace)=="down1:1,down1:1,up2:1,up2:1", "split to correct side and source");
+        trace.Clear(); HandleWorldPacket(snap,first);
+        Check(string.Join("",trace)=="1", "first route consumes");
+        trace.Clear(); HandleWorldPacket(BuildPacket(MsgSessionStart,0,Vector3.zero),first);
+        HandleWorldPacket(BuildPacket(MsgFloorSync,0,Vector3.zero),first);
+        Check(trace.Count==0, "legacy floor paths ignored");
+        HandleWorldPacket(BuildPacket(MsgFloorDescriptor,0,Vector3.zero),first);
+        Check(string.Join("",trace)=="floor", "floor descriptor priority");
+        trace.Clear(); HandleWorldPacket(BuildPacket(MsgHeartbeat,0,Vector3.zero),first);
+        Check(string.Join("",trace)=="12345678", "full downlink order");
+        IsClient=true; sessionStarted=true; remotePlayers[0]=peers[first];
+        Check(CurrentConsumableHost(first) && !CurrentConsumableHost(second), "bound host only");
+        currentEnvelopeBinding=0; Check(!CurrentConsumableHost(first),"binding required");
+        myFloor=6;
+        transport.a=SendResult.Dropped; transport.b=SendResult.BufferConsumed;
+        TryCoalesceWorldSend(snap,first); TryCoalesceWorldSend(snap,second);
+        trace.Clear(); FlushStateCoalescer();
+        Check(transport.batches==1 && sendDropped==1 && stateCoalescer.SdkDrops==1 && stateCoalescer.LastFrameDroppedCount==1 &&
+            peers[first].datagramsSentTo==1 && peers[second].datagramsSentTo==1 && packetsOut==2 && sendAttempts==4, "one failed completion, one consumed");
+        Check(string.Join(",",trace)=="tx2,n"+(WorldEnvelopeSize+snap.Length), "only success advances traffic");
+        TryCoalesceWorldSend(snap,first); localSessionLeftNatively=true; FlushStateCoalescer();
+        Check(stateCoalescer.PendingSubPacketsFor(first)==0 && sendAttempts==4,"leave clears without submission");
+    }
+
+    class GameManager {
+        public static readonly GameManager Instance=new GameManager();
+        public static bool IsReturningToBreach, IsReturningToFoyerWithPlayer, HasInstance=true;
+        public int seed;
+        public void InitializeForRunWithSeed(int s) { seed=s; }
+    }
+    class FloorDescriptor { public int seed; }
+    bool coordinatedRestart, followingHostLoad, hostFloorLoading, checkpoint;
+    int nativeFloorLoadDepth;
+    FloorDescriptor clientLoadingFloor;
+    bool FlushRecoveryWrites(bool force,bool synchronous) { trace.Add("flush"); return true; }
+    void OpenGenerationDiag() {}
+    FloorDescriptor DescribeNativeDestination(object level,bool next) { return new FloorDescriptor(); }
+    bool TryBeginHostCheckpoint(FloorDescriptor dest,bool next,object arg) { trace.Add("checkpoint"); return checkpoint; }
+    void BeginHostFloor(FloorDescriptor dest) { trace.Add("begin"); }
+    void OnAfterLoadNextLevel() { trace.Add("after"); }
+    void Session() {
+        Check(NextSessionEpoch(0,0)==1 && NextSessionEpoch(500,100)==501 && NextSessionEpoch(500,500)==501,"restored epoch");
+        Check(NextSessionEpoch(uint.MaxValue,0)==1 && NextSessionEpoch(0xfffffff0,7)==7 && NextSessionEpoch(1,0x80000001)==2,"epoch wrap and half range");
+        Check(DerivedSeed(11,2)==15849 && DerivedSeed(int.MaxValue,1)==7918, "seed stride and sign");
+        Instance=this; hosting=true; sessionStarted=true;
+        bool state=false;
+        GameManager.IsReturningToFoyerWithPlayer=true;
+        Check(LoadNextLevelHook(ref state) && !state && string.Join("",trace)=="flush","native return passes through");
+        GameManager.IsReturningToFoyerWithPlayer=false;
+        trace.Clear(); checkpoint=true;
+        Check(!LoadNextLevelHook(ref state) && !state && nativeFloorLoadDepth==0, "checkpoint takes ownership");
+        checkpoint=false; trace.Clear();
+        Check(LoadNextLevelHook(ref state) && state && nativeFloorLoadDepth==1,"host begins once");
+        LoadNextLevelPostfix(state);
+        Check(string.Join(",",trace)=="checkpoint,begin,after","host native phase order");
+        hosting=false; IsClient=true; state=false;
+        Check(!LoadNextLevelHook(ref state),"client waits for host");
+        followingHostLoad=coordinatedRestart=true; clientLoadingFloor=new FloorDescriptor { seed=317 };
+        Check(LoadNextLevelHook(ref state) && GameManager.Instance.seed==317, "follow authoritative seed");
+        GameManager.IsReturningToBreach=true; HasManualPeer=true;
+        TickNativeSessionExit(); TickNativeSessionExit();
+        Check(transport.singles==3 && transport.copy[4]==MsgLeaveSession && nativeSessionExitTeardownPending &&
+            localSessionLeftNatively && transport.last.Delivery==DeliveryKind.ReliableNoNagle, "leave sent before muting, once");
+        Check(SendTo(transport.copy,first)==SendResult.NotConnected && nativeLeaveSendsBlocked==1 && transport.singles==3,"mute after leave");
+        GameManager.IsReturningToBreach=false; Instance=null;
+    }
+
+    // Unity substitutes: the sampling, packing, sequence, terminal and resend methods above are production.
+    struct Vector3 {
+        public float x,y,z; public static Vector3 zero;
+        public Vector3(float x,float y,float z) { this.x=x; this.y=y; this.z=z; }
+    }
+    struct Vector2 { public float x; public static Vector2 zero; }
+    static class Mathf { public static float Round(float x) { return (float)Math.Round(x); }
+        public static float Clamp(float n,float min,float max) { return Math.Min(max,Math.Max(min,n)); } }
+    class GameObject { public bool activeInHierarchy=true; public T GetComponent<T>() { return default(T); } }
+    class Transform { public Vector3 position; }
+    class Renderer { public bool enabled=true; }
+    class tk2dBaseSprite { public bool FlipX; public Renderer renderer=new Renderer(); public GameObject gameObject=new GameObject(); public int spriteId; public float HeightOffGround; }
+    class tk2dSpriteAnimationClip {}
+    class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; }
+    class tk2dSpriteAnimator { public GameObject gameObject; public tk2dSpriteAnimationClip CurrentClip; public tk2dSpriteAnimation Library; public int CurrentFrame; public float ClipFps; }
+    class AIBeamShooter {}
+    class NetworkEnemyReplica { public bool engaged; }
+    class SpeculativeRigidbody { public bool CollideWithOthers=true, CollideWithTileMap=true, enabled=true; public Vector2 Velocity=new Vector2 {x=2}; }
+    class AIActor {
+        public GameObject gameObject=new GameObject(), ShadowObject;
+        public Transform transform=new Transform();
+        public tk2dBaseSprite sprite=new tk2dBaseSprite();
+        public bool IsGone, HasBeenEngaged=true;
+        public float LocalTimeScale=1f;
+        public SpeculativeRigidbody specRigidbody=new SpeculativeRigidbody();
+        public T GetComponent<T>() { return default(T); }
+        public T GetComponentInChildren<T>() { return default(T); }
+    }
+    float terminalToCollisionOffMs, terminalToCollisionOffMaxMs;
+    void HideTerminalMuleShadow(EnemyState st) {}
+    float SampleArrivalTime() { return Time.unscaledTime; }
+    EnemyGunPose SampleAuthorityWeaponRenderBits(EnemyState st,AIActor actor,out bool gun,out bool hand) {
+        gun=hand=true; return new EnemyGunPose();
+    }
+    bool SampleEnemyBeamHoldActive(EnemyState st) { return false; }
+    byte[] captured;
+    bool accepted;
+    bool BroadcastWorldPacket(byte[] p) { captured=p; return accepted; }
+    byte[] Sampling() {
+        int next=0; ushort id;
+        Check(EntityIdAllocator.TryAllocate(ref next,out id) && id==0,"zero is a live id");
+        next=65535;
+        Check(EntityIdAllocator.TryAllocate(ref next,out id) && id==65535 && next==65536,"last id");
+        ushort unused;
+        Check(!EntityIdAllocator.TryAllocate(ref next,out unused) && next==65536,"no id reuse");
+        var state=new EnemyState { actor=new AIActor(), replica=new NetworkEnemyReplica(), wireId=id };
+        var alive=new List<KeyValuePair<int,EnemyState>> { new KeyValuePair<int,EnemyState>(id,state) };
+        var changed=new List<KeyValuePair<int,EnemyState>>();
+        state.actor.transform.position=new Vector3(1.25f,-3.75f,2f);
+        Time.unscaledTime=1; SampleAndFilterEnemySnapshots(alive,changed);
+        Check(changed.Count==1 && state.hostSnapQuantX==20 && state.hostSnapQuantY==-60 && state.hostSnapFlags==134, "sixteenths and body flags");
+        changed.Clear(); SampleAndFilterEnemySnapshots(alive,changed);
+        Check(changed.Count==1 && !state.hostSnapMoved, "last movement settles");
+        changed.Clear(); SampleAndFilterEnemySnapshots(alive,changed);
+        Check(changed.Count==0, "suppress unchanged pose");
+        Time.unscaledTime+=.41f; SampleAndFilterEnemySnapshots(alive,changed);
+        Check(changed.Count==1, "idle refresh");
+        enemySnapBatchSeq=uint.MaxValue;
+        BroadcastEnemySnapshotChunk(changed,0,1);
+        Check(captured.Length==22 && captured[7]==255 && BitConverter.ToUInt16(captured,12)==id && BitConverter.ToInt16(captured,14)==20 &&
+            BitConverter.ToInt16(captured,16)==-60 && state.sampleSeq==1 && BitConverter.ToUInt32(captured,8)==1, "snapshot layout and wrap");
+        while (alive.Count<116) alive.Add(alive[0]);
+        Check(PackEnemySnapshotChunkCount(alive,0)==115 && PackEnemySnapshotChunkCount(alive,115)==1,"1164-byte inner budget");
+        ApplyEnemySpawnDefinitionPosition(state,new Vector3(2,3,4),8);
+        var sample=new EnemySample { seq=7, x=8, y=9, hittable=true, engaged=true };
+        Check(ApplyEnemySnapSample(state,sample,2) && state.net.z==4 && state.positionSeq==8,"newer spawn coordinates win");
+        sample.seq=9;
+        Check(ApplyEnemySnapSample(state,sample,3) && state.prev.z==4 && state.net.x==8 && state.net.y==9 && state.net.z==9,"pose advances x,y,y");
+        Check(!ApplyEnemySnapSample(state,sample,4) && state.lastPacket==3 && state.history.Count==2, "dedupe sample");
+        ApplyEnemyTerminal(state,0); ApplyEnemyTerminal(state,0);
+        var body=state.actor.specRigidbody;
+        Check(!body.enabled && !body.CollideWithOthers && !body.CollideWithTileMap && body.Velocity.x==0 && ReplicaBodyResyncEpsilon==1f/32f, "terminal physics");
+        sample.seq++;
+        Check(ApplyEnemySnapSample(state,sample,5) && !state.hittable && !state.replica.engaged && state.gone,"late sample does not revive");
+        return captured;
+    }
+    void Resends() {
+        Time.unscaledTime=20;
+        byte[] token=new byte[0]; // opaque queue item, never transmitted
+        pendingEnemyRemovals.Add(new PendingDeathResend { packet=token, at=20, remaining=EnemyRemovalResendCount });
+        DrainEnemyRemovalResends();
+        Check(ReferenceEquals(captured,token) && pendingEnemyRemovals[0].remaining==6 && pendingEnemyRemovals[0].at==20.5f,"failed send retains budget");
+        accepted=true; DrainEnemyRemovalResends();
+        Check(enemyRemovalResendsSent==0,"retry waits");
+        for(int i=0;i<6;i++) { Time.unscaledTime+=.5f; DrainEnemyRemovalResends(); }
+        Time.unscaledTime+=.5f; DrainEnemyRemovalResends();
+        Check(enemyRemovalResendsSent==6 && pendingEnemyRemovals.Count==0,"bounded resend");
+        recentEnemyRemovals.Add(new PendingDeathResend { packet=token,at=Time.unscaledTime });
+        ReplayRecentDeathDescriptors(); DrainEnemyRemovalResends();
+        Check(enemyRemovalResendsSent==7 && deathDescriptorRecoveryReplays==1,"one recovery replay");
+        Time.unscaledTime+=11; DrainEnemyRemovalResends();
+        Check(recentEnemyRemovals.Count==0 && pendingEnemyRemovals.Count==0, "expiry");
+    }
+    public static string Verify() {
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==409 && PluginVersion=="0.409.1","compatibility");
+        new EtgMultiplayerPlugin().Sending();
+        byte[] snap=new EtgMultiplayerPlugin().Sampling();
+        new EtgMultiplayerPlugin().Routing(snap);
+        new EtgMultiplayerPlugin().Session();
+        new EtgMultiplayerPlugin().Resends();
+        return "STAGE6_9_TO_12 PASS checks="+checks+" failures=0 wire=255/409/0.409.1 C#5 offline; native=false";
+    }
+} }
+'@
+) -join [Environment]::NewLine
+Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/define:ETGM_DIFFICULTY_OFFLINE_TEST','/warn:0'
+[EtgMultiplayer.EtgMultiplayerPlugin]::Verify()

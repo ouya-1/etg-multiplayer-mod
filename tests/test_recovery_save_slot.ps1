@@ -25,10 +25,10 @@ try {
         Add-Type -Path (Join-Path $RoslynDirectory ($assemblyName + '.dll'))
     }
     $members = @{
-        'EtgMultiplayerMod.cs' = @('ResetLocalSessionState')
+        'EtgMultiplayerModSessionFloorBridge.cs' = @('ResetLocalSessionState')
         'EtgMultiplayerReconnect.cs' = @('InitializeRecovery','RecoverySaveSlotLoadedPostfix','RecoverySlotPath',
             'RefreshRecoverySaveSlot','PrepareClientRecovery','ClearClientInventoryPreparation',
-            'ClientInventoryPreparation','PrepareRecoveryForFloorLoad')
+            'RetireClientInventoryPreparation','ClientInventoryPreparationOwnerMatches','PrepareRecoveryForFloorLoad')
         'EtgMultiplayerRestart.cs' = @('RetireSessionRecovery')
         'EtgMultiplayerHostContinuation.cs' = @('InstallHostCheckpointHooks','InitializeHostCheckpoint',
             'BeginHostContinuation','EndHostCheckpoint','HandleHostRestoreChunk','ResetClientHostContinuation',
@@ -41,7 +41,8 @@ try {
         'EtgMultiplayerRecoveryJournal.cs' = @('RecoveryDrop','ClientRecoveryJournal','ValidateClientJournal',
             'EncodeClientJournal','DecodeClientJournal','CaptureClientJournal')
         'EtgMultiplayerRecoveryState.cs' = @('MaxRecoveryBytes','RecoveryMagic','RecoveryFormat',
-            'HostCheckpointFormat','ClientJournalFormat','RecoveryEquipment','WriteRecoveryEquipment',
+            'ClientInventoryPreparation','ClientInventoryPreparationPhase','CheckRecoveryInventoryQuarantine',
+            'recoveryInventoryQuarantine','HostCheckpointFormat','ClientJournalFormat','RecoveryEquipment','WriteRecoveryEquipment',
             'ReadRecoveryEquipment','RequireRecovery','PackRecoveryFile','UnpackRecoveryFile')
         'EtgMultiplayerGunSoulRecovery.cs' = @('GunSoulRecovery','GunSoulPileRecovery','GunSoulBonfireRecovery',
             'WriteGunSoulRecovery','ReadGunSoulRecovery')

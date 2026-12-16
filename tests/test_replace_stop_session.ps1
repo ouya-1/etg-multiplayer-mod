@@ -33,12 +33,12 @@ function Read-Type([string]$Path, [string]$Name) {
     return $types[0]
 }
 function Read-Member($Type, [string]$Name) {
-    $members = @($Type.Members | Where-Object {
+    $members = @($Type | ForEach-Object { $_.Members } | Where-Object {
         if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
             @($_.Declaration.Variables | Where-Object { $_.Identifier.ValueText -ceq $Name }).Count -gt 0
         } else { $_.Identifier.ValueText -ceq $Name }
     })
-    if ($members.Count -ne 1) { throw "Member missing or ambiguous: $Name" }
+    if ($members.Count -ne 1) { throw "Member missing or ambiguous: $Name (matches=$($members.Count))" }
     return $members[0]
 }
 function Replace-Once([string]$Text, [string]$Before, [string]$After) {
@@ -53,21 +53,43 @@ function Assert-NoReparseAncestors([string]$Path) {
         $cursor = [IO.Path]::GetDirectoryName($cursor)
     }
 }
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$sourceFiles = @{}
+foreach ($file in Get-EtgmSourceFile $SourceDirectory) {
+    if ($sourceFiles.ContainsKey($file.Name)) { throw "Ambiguous source basename: $($file.Name)" }
+    $sourceFiles[$file.Name] = $file.FullName
+}
+function Source-File([string]$Name) {
+    if (!$sourceFiles.ContainsKey($Name)) { throw "Missing source: $Name" }
+    $sourceFiles[$Name]
+}
+# The selector uses actual partial declarations, not a second hardcoded member-to-file map.
+# Parse this suite's runtime slice; validation still looks across every partial in the slice.
+$partialFiles = @($sourceFiles.Keys | Where-Object {
+    $_ -match '^EtgMultiplayer(?:Mod\w*|Session\w*|Menu|Restart|HostContinuation|Reconnect|Identity|SteamBridge|SteamDirectory|TeamEntry|FoyerLobby|FoyerGate)\.cs$'
+} | ForEach-Object { $sourceFiles[$_] })
+$index = New-TestInputIndex -SourceFiles $partialFiles
+$plugin = $index.Compilation.GetTypeByMetadataName('EtgMultiplayer.EtgMultiplayerPlugin')
+if (!$plugin) { throw 'Missing EtgMultiplayerPlugin' }
+$partials = @($plugin.DeclaringSyntaxReferences | ForEach-Object { $_.GetSyntax([Threading.CancellationToken]::None) })
 $members = [ordered]@{}
-$types = @{}
 $specifications = [ordered]@{
-    EtgMultiplayerMenu = @('NetworkMenuView', 'BackFromNetworkMenu', 'BeginClientConnection')
+    EtgMultiplayerMenu = @('NetworkMenuView', 'BackFromNetworkMenu', 'BeginClientConnection', 'ClearPeersAndEnemiesForEntry', 'CancelPendingMenuJoin')
     EtgMultiplayerMod = @('ResetLocalSessionState', 'SetManualPeer', 'ClearManualPeer', 'IsClient', 'UseUdpTransport', 'ParseConnectTarget',
         'BuildPacket', 'WritePacketHeader', 'Magic', 'MsgSlotAssign', 'MsgLeaveSession', 'PacketSize', 'NativeLeaveSendCount')
     EtgMultiplayerRestart = @('RetireSessionRecovery')
     EtgMultiplayerHostContinuation = @('ResetClientHostContinuation')
     EtgMultiplayerReconnect = @('PrepareClientRecovery', 'ClearClientInventoryPreparation', 'ReleaseRecoveryProtection',
         'ResetCurrentClientForReconnect', 'ReconnectCurrentClient')
-    EtgMultiplayerIdentity = @('BuildSlotAssignment', 'ProtocolRevision')
-    EtgMultiplayerSession = @('HandlePeerLeaveRequest', 'DropConnection', 'ReleaseDepartedSeat', 'ReleaseDrillRoomsOnDisconnect')
-    EtgMultiplayerSessionLeave = @('HandleRemoteLeave')
+    EtgMultiplayerIdentity = @('BuildSlotAssignment', 'ProtocolRevision', 'IdentityWireBits')
+    EtgMultiplayerSession = @('HandlePeerLeaveRequest', 'DropConnection', 'ReleaseDepartedSeat',
+        'ReleaseDrillRoomsOnDisconnect', 'RemovePeerAndRetire', 'ApplyAdmittedSlot')
+
+    EtgMultiplayerSessionLeave = @('HandleRemoteLeave', 'TickRemoteLeave', 'TryConsumeRemoteLeave',
+        'ShouldClearRunMidGameSave', 'RetireSessionForMainMenu', 'NotifyManualPeerOfLeave',
+        'remoteLeavePending', 'remoteLeaveWire', 'remoteLeaveEpoch', 'remoteLeaveSource', 'remoteLeavePeer', 'remoteLeaveRetryAt')
     EtgMultiplayerSteamBridge = @('SteamSessionTeardown')
-    EtgMultiplayerTeamEntry = @('TeamRoomOpen', 'LeaveNetworkSession', 'CloseTeamRoom')
+    EtgMultiplayerTeamEntry = @('TeamRoomOpen', 'LeaveNetworkSession', 'CloseTeamRoom', 'ClearPendingSteamJoin')
     EtgMultiplayerFoyerLobby = @('LocalFoyerReady', 'ConnectedLobbyMembers', 'LobbyAdmissionsClear', 'LobbyCharactersKnown',
         'ResetFoyerLobby', 'NoteLobbyEvent', 'NoteMemberMaskChange', 'UpdateLobbyHolds', 'ReleaseLobbyHold',
         'ResetLobbyReadiness', 'CollectLobbyCharacterMask', 'FirstConflictSlot', 'SetOwnLobbyReady',
@@ -83,29 +105,45 @@ if ($SteamPendingSuite) {
     $specifications['EtgMultiplayerSteamDirectory'] = @('IsExpectedSteamMember')
 }
 foreach ($file in $specifications.Keys) {
-    $type = Read-Type (Join-Path $SourceDirectory ($file + '.cs')) 'EtgMultiplayerPlugin'
-    $types[$file] = $type
-    foreach ($name in $specifications[$file]) { $members[$name] = (Read-Member $type $name).ToString() }
+    foreach ($name in $specifications[$file]) {
+        # Session declares an optional native partial hook. Keep that declaration
+        # rather than pulling a game-specific implementation into this fixture.
+        $scope = if ($name -ceq 'ReleaseDrillRoomsOnDisconnect') {
+            (Read-Type (Source-File 'EtgMultiplayerSession.cs') 'EtgMultiplayerPlugin')
+        } else { $partials }
+        $members[$name] = (Read-Member $scope $name).ToString()
+    }
 }
-$dispatch = Read-Member $types['EtgMultiplayerSession'] 'HandlePacket'
-$assignment = @($dispatch.DescendantNodes() | Where-Object {
+$clientDispatch = Read-Member $partials 'RouteClientSession'
+$hostDispatch = Read-Member $partials 'RouteHostSession'
+$assignment = @($clientDispatch.Body.Statements | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -eq 'type == MsgSlotAssign'
 })
-$leave = @($dispatch.Body.Statements | Where-Object {
+$admitAssignment = @($clientDispatch.Body.Statements | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -eq 'type == MsgSlotAssign && !TryAdmitSlotAssignment(data)'
+})
+$connectionSetup = @($clientDispatch.Body.Statements | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -eq '!peers.TryGetValue(from, out connection)'
+})
+$leave = @($hostDispatch.Body.Statements | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -eq 'type == MsgLeaveSession'
 })
-$clientLeave = @($dispatch.DescendantNodes() | Where-Object {
+$clientLeave = @($clientDispatch.Body.Statements | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -eq 'type == MsgLeaveSession' -and
     $_.Statement.ToString().Contains('HandleRemoteLeave();')
 })
-if ($assignment.Count -ne 1 -or $leave.Count -ne 1 -or $clientLeave.Count -ne 1) { throw 'Admission/leave projection missing or ambiguous.' }
-$members['FixtureApplySlotAssignment'] = 'private void FixtureApplySlotAssignment(byte[] data) { byte type = data[4]; ' + $assignment[0].ToString() + '}'
+if ($assignment.Count -ne 1 -or $admitAssignment.Count -ne 1 -or $connectionSetup.Count -ne 1 -or $leave.Count -ne 1 -or $clientLeave.Count -ne 1) { throw 'Admission/leave projection missing or ambiguous.' }
+$binding = 'PeerHandle from = manualPeer; Peer connection; ' + $connectionSetup[0].ToString()
+$members['FixtureApplySlotAssignment'] = 'private void FixtureApplySlotAssignment(byte[] data) { byte type = data[4]; ' +
+    $binding + $assignment[0].ToString() + '}'
 $members['FixtureDispatchHostLeave'] = 'private void FixtureDispatchHostLeave(byte[] data, PeerHandle from) { byte type = data[4]; ' + $leave[0].ToString() + '}'
-$members['FixtureDispatchClientLeave'] = 'private void FixtureDispatchClientLeave(byte[] data) { byte type = data[4]; ' + $clientLeave[0].ToString() + '}'
-$panel = Read-Member $types['EtgMultiplayerMod'] 'DrawPanel'
+# Process the real queued consumer after the real receive branch has returned, as the next fixture tick.
+$members['FixtureDispatchClientLeave'] = 'private void FixtureDispatchClientLeave(byte[] data) { if (!HasManualPeer) return; FixtureQueueClientLeave(data); TickRemoteLeave(); }'
+$members['FixtureQueueClientLeave'] = 'private void FixtureQueueClientLeave(byte[] data) { byte type = data[4]; ' + $binding + $clientLeave[0].ToString() + '}'
+$panel = Read-Member $partials 'DrawPanel'
 $button = @($panel.DescendantNodes() | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
-    $_.Condition.ToString().StartsWith('GUILayout.Button("停止主机 (踢出所有玩家)"')
+    $_.Condition.ToString().StartsWith('GUILayout.Button(MenuText("Stop Host (Disconnect All)", "停止主机 (踢出所有玩家)")', [StringComparison]::Ordinal)
 })
 if ($button.Count -ne 1) { throw 'DrawPanel stop button projection missing or ambiguous.' }
 $hostBranch = $button[0].Parent.Parent.Parent
@@ -125,7 +163,7 @@ $members['ProjectionDrawPanelStopButton'] = 'private void ProjectionDrawPanelSto
 if ($SteamPendingSuite) {
     $openButton = @($panel.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
-        $_.Condition.ToString().StartsWith('GUILayout.Button("开启主机 (等待玩家加入)"')
+        $_.Condition.ToString().StartsWith('GUILayout.Button(MenuText("Start Host (Wait for Players)", "开启主机 (等待玩家加入)")', [StringComparison]::Ordinal)
     })
     if ($openButton.Count -ne 1 -or $openButton[0].Parent.Parent -ne $hostBranch -or
         $openButton[0].Parent -ne $hostBranch.Statement) { throw 'Open button host branch changed.' }
@@ -134,7 +172,7 @@ if ($SteamPendingSuite) {
     if ($NegativeControl -eq 'ignore-f9-result') {
         $members['ProjectionDrawPanelOpenButton'] = Replace-Once $members['ProjectionDrawPanelOpenButton'] 'if (UseUdpTransport())' 'if (true)'
     }
-    $selector = Read-Member $types['EtgMultiplayerMod'] 'UseUdpTransport'
+    $selector = Read-Member $partials 'UseUdpTransport'
     $pendingGate = @($selector.Body.Statements | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString().Contains('steamLobby.Phase')
     })
@@ -151,7 +189,7 @@ if ($SteamPendingSuite) {
     }
 }
 $mutations = @{
-    'skip-client-notify' = @('LeaveNetworkSession', 'SendTo(leave, manualPeer);', ';', 'replacement releases old host seat through leave receiver')
+    'skip-client-notify' = @('NotifyManualPeerOfLeave', 'SendTo(leave, manualPeer);', ';', 'replacement releases old host seat through leave receiver')
     'skip-host-notify' = @('LeaveNetworkSession', 'SendTo(leave, peer.Key);', ';', 'host exit notifies every assigned peer only when requested')
     'skip-reset' = @('LeaveNetworkSession', 'ResetLocalSessionState();', ';', 'shared Steam teardown enters after session flags clear')
     'skip-retirement' = @('ResetLocalSessionState', 'RetireSessionRecovery();', ';', 'replacement or stop retires old recovery work')
@@ -163,7 +201,7 @@ $mutations = @{
     'panel-load-menu' = @('ProjectionDrawPanelStopButton', 'LeaveNetworkSession("panel-stop", true);', 'LeaveNetworkSession("panel-stop", true); GameManager.Instance.LoadMainMenu();', 'local panel or replacement never loads main menu')
     'close-no-ui' = @('CloseTeamRoom', 'SetNetworkMenuView(NetworkMenuView.Choose);', ';', 'remote host-left keeps native menu destination for current phase')
     'notify-unassigned' = @('LeaveNetworkSession', 'if (peer.Value.assignedSlot > 0)', 'if (true)', 'host notifies assigned peers before local retirement')
-    'skip-remote-consumer' = @('FixtureDispatchClientLeave', 'HandleRemoteLeave();', ';', 'assigned peer consumes host leave once without reply loop')
+    'skip-remote-consumer' = @('FixtureQueueClientLeave', 'HandleRemoteLeave();', ';', 'assigned peer consumes host leave once without reply loop')
 }
 $expectedFailure = ''
 if ($SteamPendingSuite -and $NegativeControl -ne 'none') {
@@ -192,22 +230,108 @@ if ($NegativeControl -eq 'prepare-before-leave') {
         'PrepareClientRecovery(handle); if (hosting || (HasManualPeer && !manualPeer.Equals(handle)))'
     $expectedFailure = 'FAIL replacement notifies old host before reset and rebinding'
 }
+# The retired fixture deliberately substitutes game/transport/filesystem endpoints.
+# All admission/leave/rebind methods and all business assertions above remain product.
+$fixtureEndpoints = @"
+private readonly List<int> stateCoalescer = new List<int>(), personalGunSelectSources = new List<int>(), peerFloorMismatchSince = new List<int>(), hostCommittedRecoveryJournals = new List<int>();
+private Guid runId;
+private void ClearTimedOutFloorGate() {}
+private void ResetSequentialPastQueue() {}
+private static class PastSceneVisual { public static void ClearShaderCache() {} }
+private void ResetGoopWireSession() {}
+private void ResetIdentityAnnouncements() {}
+private void ResetSharedKeysForNewRun() {}
+private void ResetBlankBossCapForNewRun() {}
+private void OnCultistSessionLeftInFoyer() {}
+private void ResetHeartStorageSession() {}
+private void CompleteClientRecoveryWrite(bool wait) {}
+private void WaitForIncomeRecoveryWrite() {}
+private string clientRecoveryPath, lobbyStartRefusal;
+private bool clientRecoveryReloadRequired, pickupOutcomeCapacityBlocked;
+private readonly Dictionary<string,byte[]> failedClientRecoveryWrites = new Dictionary<string,byte[]>();
+private byte[] bufferedClientJournal;
+private void RetryFailedClientRecoveryWrite(string path) { throw new InvalidOperationException("Unexpected file retry"); }
+private byte[] ReadRecoveryFile(string path, byte kind) { throw new InvalidOperationException("Unexpected file read"); }
+private void LoadBufferedClientJournal() { throw new InvalidOperationException("Unexpected file decode"); }
+private void SetRecoveryError(string text) { throw new InvalidOperationException(text); }
+private object recoveryFlagSearchFoyer, recoveryFlagSearchJournal;
+private float recoveryFlagSearchAt;
+private void ResetRatMazeRecoveryBaseline() {}
+private void CancelLocalClone() {}
+private void ClearBossAssemblies() {}
+private void ClearPastScene() {}
+private void ClearPendingEnemyHits() { pendingEnemyHits.Clear(); }
+private bool FlushRecoveryWrites(bool journal = false, bool income = false) { PersistClientRecovery(); return true; }
+private void ClearRemotePlayers() { remotePlayers.Clear(); }
+private sealed class ShrineFixture { public void ReleaseReservationsForSlot(int slot, uint binding) {} }
+private readonly ShrineFixture shrineLedger = new ShrineFixture();
+private readonly Dictionary<Guid,int> dropReceiptWindows = new Dictionary<Guid,int>();
+private void RetireActiveItemAnswersForRebind(int slot, Guid identity) {}
+private void ResetHeartStorageSlot(byte slot) {}
+private void ClearSlotVitalsEquipment(int slot) {}
+private struct CoopLife {
+    public uint lifeRevision;
+    public static implicit operator CoopLife(int value) { return new CoopLife { lifeRevision = (uint)value }; }
+}
+private readonly Dictionary<int,CoopLife> coopLives = new Dictionary<int,CoopLife>();
+private CoopLife GetCoopLife(int slot) { CoopLife value; coopLives.TryGetValue(slot, out value); return value; }
+private void RetireCoinAnnounceWindow(Guid identity, Guid incarnation) {}
+private void EnsureBlankRequestNamespace() {}
+private void ClearLocalActiveItemBinding(int oldSlot, int newSlot, bool wireChanged, bool resetOrdinal) {}
+private bool TryMatchCrossTransportClientJournal() { return pendingClientJournal != null; }
+private bool lobbyGameplayBegun, lobbyGameplayBeginSeen, clientHotJoinWarpPending, pendingRuleEditMenu, leavingSession;
+private int lobbyLoadMembers, clientHotJoinWarpFloor;
+private sealed class FixtureFloor { public int generation; public uint epoch; public byte lobbyMembers; }
+private FixtureFloor currentFloorDescriptor, clientFloorWait;
+private PeerHandle clientFloorWaitHost;
+private const float RecoveryPersistSeconds = 3f;
+private bool settlementPending, settlementFinalized;
+private static class SaveManager { public static void DeleteCurrentSlotMidGameSave() {} }
+private uint challengeCommitEpoch, challengeCommitStartId, lobbyConfigRevision, rejectedConfigRevision;
+private int rejectedBalance;
+private bool lobbyStartSuppressed, lobbyDifficultyKnown, foyerRushFrozen;
+private byte lobbySteamOriginMask, lastPublishedLobbyHoldMask;
+private RunDifficultyRules lobbyDifficulty = RunDifficultyRules.CreateNormal();
+private RunDifficultyRules LoadLocalHostDifficultyPreference() { return RunDifficultyRules.CreateNormal(); }
+private bool IsSteamPeerHandle(PeerHandle peer) { return activeTransportKind == TransportKind.Steam; }
+private void SendFoyerShortcutStateToPeer(Peer peer) {}
+private void ShowLayoutNotice(string value, float seconds) {}
+private void ShowTeamRoom() { SetNetworkMenuView(NetworkMenuView.Choose); }
+private void TickCultistFoyerOnlineState() {}
+private sealed class RushSelectionFixture { public bool IsBossRush, IsSuperBossRush; }
+private sealed class RushSelectionBox { public RushSelectionFixture Value = new RushSelectionFixture(); }
+private readonly RushSelectionBox foyerRushSelection = new RushSelectionBox();
+private sealed class FixtureRushElevator {
+    public object TriggerShortcut() { throw new InvalidOperationException("Unexpected shortcut"); }
+    public void StartCoroutine(object routine) { throw new InvalidOperationException("Unexpected shortcut coroutine"); }
+}
+private FixtureRushElevator foyerRushElevator;
+private sealed class FixtureNetworkMenu { public bool IsVisible = true; }
+private bool CommitLobbyChallengeStart() { return lobbyDifficulty.ChallengeMode == 0; }
+private enum TrackedStats { META_CURRENCY }
+private sealed class GameStatsManager {
+    public static readonly GameStatsManager Instance = new GameStatsManager();
+    public float GetPlayerStatValue(TrackedStats stat) { return 0f; }
+}
+"@
+$members['FixtureNativeEndpoints'] = $fixtureEndpoints
 $generated = @'
 using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using UnityEngine;
 namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
 '@
 $generated += ($members.Values -join "`n") + "`n}}`n"
 if ($SteamPendingSuite) {
-    $capabilities = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerTransport.cs') 'SteamTransportCapabilities'
+    $capabilities = Read-Type (Source-File 'EtgMultiplayerTransport.cs') 'SteamTransportCapabilities'
     $generated = "using Steamworks;`n" + $generated + 'namespace EtgMultiplayer { internal static class SteamTransportCapabilities {' +
         (Read-Member $capabilities 'Sockets').ToString() + '}}'
 }
-$protocol = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerProtocol.cs') 'WireProtocol'
+$protocol = Read-Type (Source-File 'EtgMultiplayerProtocol.cs') 'WireProtocol'
 $generated += 'namespace EtgMultiplayer { public static class WireProtocol {' +
     (Read-Member $protocol 'Revision').ToString() + (Read-Member $protocol 'CompatibilityRevision').ToString() + '}}'
 Assert-NoReparseAncestors $output
@@ -216,7 +340,9 @@ $owner = (Get-Acl -LiteralPath $output).Owner
 $suiteName = if ($SteamPendingSuite) { 'SteamPendingEntry' } else { 'ReplaceStopSession' }
 $generatedPath = Join-Path $output ($suiteName + 'Source.cs')
 $executable = Join-Path $output ($suiteName + 'Tests.exe')
-$scratch = @($generatedPath, $executable)
+$nativeFixturePath = Join-Path $output 'CancelJoinRecoveryNativeAdapted.cs'
+$menuFixturePath = Join-Path $output 'ReplaceStopSessionNativeAdapted.cs'
+$scratch = @($generatedPath, $executable, $nativeFixturePath, $menuFixturePath)
 $observedLobbyPath = Join-Path $output 'SteamLobbyObserved.cs'
 if ($SteamPendingSuite) { $scratch += $observedLobbyPath }
 $result = [ordered]@{
@@ -232,15 +358,27 @@ if ($SteamPendingSuite) {
 }
 try {
     [IO.File]::WriteAllText($generatedPath, $generated, [Text.UTF8Encoding]::new($false))
-    $suiteSources = @((Join-Path $PSScriptRoot 'CancelJoinRecoveryNativeStubs.cs'),
-        (Join-Path $PSScriptRoot 'ReplaceStopSessionNativeStubs.cs'))
+    # The shared fixture has two declarations for the same flag. Normalize the
+    # generated copy only; the field itself and all user-visible checks remain.
+    $nativeFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CancelJoinRecoveryNativeStubs.cs'))
+    $nativeFixture = Replace-Once $nativeFixture 'private bool recoverySavedPreventDamage, localDowned, DebugModeEnabled, DebugGodModeSelected;' 'private bool recoverySavedPreventDamage, DebugModeEnabled, DebugGodModeSelected;'
+    $nativeFixture = Replace-Once $nativeFixture 'public uint binding = 17;' 'public uint binding = 17, originBinding = 17; public bool checkpointDeflate, playerShotShell, stablePoof; public Guid incarnationId; public int lastDropOperation;'
+    $nativeFixture = Replace-Once $nativeFixture 'coopLives = new Dictionary<int, int>(), ' ''
+    $nativeFixture = Replace-Once $nativeFixture 'object crestConversation, clientFloorWait;' 'object crestConversation;'
+    $nativeFixture = Replace-Once $nativeFixture 'HashSet<Guid> acknowledged = new HashSet<Guid>();' 'HashSet<Guid> acknowledged = new HashSet<Guid>(), beneficiaries = new HashSet<Guid>();'
+    $nativeFixture = Replace-Once $nativeFixture 'public string CurrentLobbyId = ""; public SteamLobbyPhase Phase;' 'public string CurrentLobbyId = ""; public SteamLobbyPhase Phase; public void NoteSessionEstablished() {} public void NoteBaselineInstalled() {}'
+    [IO.File]::WriteAllText($nativeFixturePath, $nativeFixture, [Text.UTF8Encoding]::new($false))
+    $menuFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ReplaceStopSessionNativeStubs.cs'))
+    $menuFixture = Replace-Once $menuFixture 'private object networkMenu = new object();' 'private FixtureNetworkMenu networkMenu = new FixtureNetworkMenu();'
+    [IO.File]::WriteAllText($menuFixturePath, $menuFixture, [Text.UTF8Encoding]::new($false))
+    $suiteSources = @($nativeFixturePath, $menuFixturePath)
     if ($SteamPendingSuite) {
-        $lobbySource = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerSteamLobby.cs'))
+        $lobbySource = [IO.File]::ReadAllText((Source-File 'EtgMultiplayerSteamLobby.cs'))
         $lobbySource = Replace-Once $lobbySource 'Phase = SteamLobbyPhase.ValidatingMetadata;' `
             'Phase = SteamLobbyPhase.ValidatingMetadata; SteamPendingObservation.ObserveValidating(this);'
         [IO.File]::WriteAllText($observedLobbyPath, $lobbySource, [Text.UTF8Encoding]::new($false))
-        $suiteSources += @($observedLobbyPath, (Join-Path $SourceDirectory 'EtgMultiplayerSteamConnectFlow.cs'),
-            (Join-Path $SourceDirectory 'EtgMultiplayerSteamParticipantBindings.cs'),
+        $suiteSources += @($observedLobbyPath, (Source-File 'EtgMultiplayerSteamConnectFlow.cs'),
+            (Source-File 'EtgMultiplayerSteamParticipantBindings.cs'),
             (Join-Path $PSScriptRoot 'SteamConnectionRoomPolicyStub.cs'),
             (Join-Path $PSScriptRoot 'SteamPendingEntryNativeStubs.cs'), (Join-Path $PSScriptRoot 'SteamPendingEntryTests.cs'))
     } else {
@@ -251,8 +389,8 @@ try {
         "/main:EtgMultiplayer.$($suiteName)Tests",
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')",
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')", "/out:$executable", $generatedPath,
-        (Join-Path $SourceDirectory 'EtgMultiplayerLobbyRules.cs'), (Join-Path $SourceDirectory 'EtgMultiplayerTeamEntryWire.cs'),
-        (Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs'), (Join-Path $SourceDirectory 'EtgMultiplayerCompatCatalogHello.cs'),
+        (Source-File 'EtgMultiplayerLobbyRules.cs'), (Source-File 'EtgMultiplayerTeamEntryWire.cs'),
+        (Source-File 'EtgMultiplayerProjectileWire.cs'), (Source-File 'EtgMultiplayerCompatCatalogHello.cs'), (Source-File 'EtgMultiplayerDifficultyRules.cs'),
         (Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs')) + $suiteSources
     if ($SteamPendingSuite) { $arguments += '/define:STEAM_PENDING' }
     $compile = @(& $compiler @arguments 2>&1); $result.compileExit = $LASTEXITCODE
@@ -283,11 +421,9 @@ finally {
         Assert-NoReparseAncestors $output
         if ((Get-Acl -LiteralPath $output).Owner -ne $owner) { throw 'Output owner changed.' }
         $canWriteResult = $true
-        $consumers = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
-            $_.ProcessId -ne $PID -and
-            (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($output + '\', [StringComparison]::OrdinalIgnoreCase)) -or
-             ($_.CommandLine -and $_.CommandLine.IndexOf($output, [StringComparison]::OrdinalIgnoreCase) -ge 0))
-        })
+        $exeName = [IO.Path]::GetFileName($executable)
+        $consumers = @(Get-CimInstance Win32_Process -Filter "Name='$exeName'" -Property ProcessId,ExecutablePath -ErrorAction Stop |
+            Where-Object { $_.ExecutablePath -and [StringComparer]::OrdinalIgnoreCase.Equals($_.ExecutablePath, $executable) })
         if ($consumers.Count) { throw 'Output has an active consumer.' }
         foreach ($path in $scratch) {
             $absolute = [IO.Path]::GetFullPath($path)

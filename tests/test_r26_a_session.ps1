@@ -130,6 +130,7 @@ namespace EtgMultiplayer {
     Constants RecoveryState 'MaxRecoveryBytes|RecoveryMagic|RecoveryFormat|HostCheckpointFormat|ClientJournalFormat'
     Member Combat 'private static bool IsFinite(float'
     Member Identity 'private static Guid ReadParticipantId('
+    Member Identity 'private bool RecoveryIdentityMatches('
     Member Identity 'private Guid ParticipantForSlot('
     Member Currency 'private void OnIncomeRecoveryCancelled('
     Slice IdentityAnnouncements 'private const int IdentityAnnouncementSize' 'private void HandleIdentityAnnouncement('
@@ -162,6 +163,8 @@ namespace EtgMultiplayer {
     Slice RecoveryState 'private static ushort RecoveryBodyFormat(' 'private static readonly RecoveryFileWriter recoveryFileWriter'
     Slice RecoveryCommit 'private const int ClientJournalRestoreCapacity' 'private sealed class RecoveryEscrowSnapshot'
     Slice RecoveryCommit 'private static bool RecoveryBytesSame(' 'private void PrepareClientJournalCommit('
+    Member RecoveryCommit 'private void InstallClientJournalNative('
+    Member RecoveryCommit 'private void PublishClientJournalInstallation('
     Member RecoveryCommit 'private void RestoreClientJournalTransaction('
 @'
         const byte ProtocolRevision=Revision,MsgIdentity=6,MsgWorldEnvelope=0x7F,MsgPickupDrop=7;
@@ -696,7 +699,7 @@ namespace EtgMultiplayer {
         }
         public static int Main(){
             try{
-                Check(Revision==255&&CompatibilityRevision==403,"protocol");
+                Check(Revision==255&&CompatibilityRevision==409,"protocol");
                 Ordinals();Admission();var file=Snapshot();Damage(file);Reconnect(file);
                 Console.WriteLine("R26A PASS checks={0} failures=0 warm={1} allocatedBytes=0 wire={2} compat={3} nativeUnityExecution=false network=false",
                     checks,N,Revision,CompatibilityRevision);

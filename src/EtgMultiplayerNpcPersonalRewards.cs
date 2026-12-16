@@ -506,8 +506,7 @@ namespace EtgMultiplayer
             NpcPersonalRewardBits.Write(packet, 0, Magic);
             packet[4] = MsgEnvironmentState; packet[5] = mySlot; packet[7] = ProtocolRevision;
             int id = chest.GetInstanceID() & int.MaxValue;
-            uint request = ++environmentRequestCounter;
-            if (request == 0) request = ++environmentRequestCounter;
+            uint request = ResolveEnvironmentTransaction();
             NpcPersonalRewardBits.Write(packet, 8, id);
             NpcPersonalRewardBits.Write(packet, 12, request);
             NpcPersonalRewardBits.Write(packet, 16, chest.transform.position.x);

@@ -494,8 +494,7 @@ namespace EtgMultiplayer
             if (!IsClient || !HasManualPeer || id <= 0) return;
             // 事务号与 0x7D 共用同一命名空间（`environmentRequestCounter`），因此主机的
             // `connection.environmentLedger` 可以原样用来做重包去重，不需要第二本台账。
-            uint txn = ++environmentRequestCounter;
-            if (txn == 0u) txn = ++environmentRequestCounter;
+            uint txn = ResolveEnvironmentTransaction();
             // 同一扇门已经有一条未确认的"按交互键"请求时，不重复取号：重发走同一条。
             for (int i = 0; i < pendingDoorRequests.Count; i++)
             {

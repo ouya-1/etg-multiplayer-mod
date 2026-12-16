@@ -2,54 +2,115 @@
 # In-memory product slices; no game launch, sockets, reports or file output.
 param([string]$LifecycleRevision)
 $ErrorActionPreference = 'Stop'
-$src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
-Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
-Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
-function Read-Class($file, $name) {
-    $text = if ($LifecycleRevision -and $file -eq 'EtgMultiplayerLifecycle.cs') {
-        $lines = git -C (Split-Path -Parent $src) show "${LifecycleRevision}:src/$file"
-        if ($LASTEXITCODE) { throw "Cannot read ${LifecycleRevision}:$file" }; $lines -join "`n"
-    } else { [IO.File]::ReadAllText((Join-Path $src $file)) }
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
-    $nodes = @($tree.GetRoot().DescendantNodes() | Where-Object { $_.GetType().Name -eq 'ClassDeclarationSyntax' -and $_.Identifier.ValueText -ceq $name })
-    if ($nodes.Count -ne 1) { throw "Expected one ${file}::$name" }; $nodes[0]
-}
-$members = [ordered]@{
-    'EtgMultiplayerSession.cs' = 'BroadcastRoster ApplyRoster TickPeerMaintenance HandlePeerLeaveRequest PeerTimeout MsgRoster rosterRevision lastRosterRevision lastRosterEpoch hasRosterRevision'
-    'EtgMultiplayerIdentity.cs' = 'ParticipantForSlot ParticipantSlotReserved'
-    'EtgMultiplayerIdentityAnnouncements.cs' = 'EnsureIdentityAnnouncementNamespace'
-    'EtgMultiplayerNames.cs' = 'slotLabels'
-    'EtgMultiplayerMod.cs' = 'Magic MaxPeers PacketSize BuildPacket WritePacketHeader NativeBreachReturnSignal SendHeartbeatBatch SendHeartbeatTo FillHeartbeatPacket HeartbeatDatagramCountSize HeartbeatPingSize HeartbeatPingTableSize PingTableFlag PingUnknown PingReportInterval heartbeatPingTable heartbeatFallbackPacket GameplayHeartbeatInterval RttStaleMs NowStampMs MsgHeartbeat'
-    'EtgMultiplayerReconnectWait.cs' = 'ReconnectWait reconnectWait'
-    'EtgMultiplayerReconnect.cs' = 'NativePlayerInputReady'
-    'EtgMultiplayerSessionLeave.cs' = 'remoteLeavePending remoteLeaveWire remoteLeaveEpoch remoteLeaveSource remoteLeavePeer remoteLeaveRetryAt HandleRemoteLeave TickRemoteLeave'
-    'EtgMultiplayerRecoveryState.cs' = 'RecoveryPersistSeconds'
-    'EtgMultiplayerFoyerLobby.cs' = 'FoyerLobbyInput'
-    'EtgMultiplayerMidRunJoin.cs' = 'ApplyHostDirectedGhostWait'
-    'EtgMultiplayerLifecycle.cs' = 'CoopLife coopLives coopLifeSendTimer coopLifeRevision receivedCoopLifeRevision hasCoopLifeRevision coopLifeStaleSlots coopReviveRetries coopReviveCameraFeedback localRecoveryStart localLifePhase GetCoopLife SetLifePhase LifeIsDown BuildCoopLifePacket HandleCoopLife TickCoopLifecycle ApplyLocalCoopRevival'
-}
-$pieces = foreach ($file in $members.Keys) {
-    $decl = Read-Class $file EtgMultiplayerPlugin
-    foreach ($name in $members[$file].Split(' ')) {
-        $nodes = @($decl.Members | Where-Object {
-            if ($_.GetType().Name -eq 'FieldDeclarationSyntax') { return $_.Declaration.Variables.Identifier.ValueText -ccontains $name }
-            $_.Identifier.ValueText -ceq $name
-        })
-        if ($nodes.Count -ne 1) { throw "Expected one ${file}::$name" }; $nodes[0].ToString()
+$root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $root 'tools/test_input_index.ps1')
+$src = Get-TestInputPlainItem (Join-Path $root 'src')
+$type = 'EtgMultiplayer.EtgMultiplayerPlugin'
+
+# Bind external parameter types without game assemblies. Only the optional revision
+# overlay is file-specific; all product lookups are by symbol across the partials.
+$index = New-TestInputIndex -VirtualSource @(
+    @{ Path = 'WaitSignatures.cs'; Text = 'namespace UnityEngine { public struct Vector3 {} } public class PlayerController {}' }
+    foreach ($file in (Get-EtgmSourceFile $src.FullName)) {
+        $path = (Get-TestInputPlainItem $file.FullName).FullName
+        $text = if ($LifecycleRevision -and $file.Name -eq 'EtgMultiplayerLifecycle.cs') {
+            $lines = git -C $root show --end-of-options "${LifecycleRevision}:src/$($file.Name)"
+            if ($LASTEXITCODE) { throw "Cannot read ${LifecycleRevision}:$($file.Name)" }
+            $lines -join "`n"
+        } else { [IO.File]::ReadAllText($path) }
+        @{ Path = $path; Text = $text }
     }
-    if ($file -eq 'EtgMultiplayerLifecycle.cs') {
-        foreach ($field in $decl.Members | Where-Object { $_.GetType().Name -eq 'FieldDeclarationSyntax' -and $_.Modifiers.ValueText -ccontains 'const' -and $_.Declaration.Type.ToString() -in 'byte','float','int' }) { $field.ToString() }
+)
+
+$fields = @(
+    'PeerTimeout FloorLoadPeerTimeout MsgRoster rosterRevision lastRosterRevision lastRosterEpoch hasRosterRevision'
+    'leavingSession pendingStartSeen followLoadTimer slotLabels Magic MaxPeers PacketSize MsgHeartbeat'
+    'HeartbeatDatagramCountSize HeartbeatPingSize HeartbeatPingTableSize PingTableFlag PingUnknown PingReportInterval'
+    'heartbeatPingTable heartbeatFallbackPacket GameplayHeartbeatInterval RttStaleMs reconnectWait'
+    'remoteLeavePending remoteLeaveWire remoteLeaveEpoch remoteLeaveSource remoteLeavePeer remoteLeaveRetryAt RecoveryPersistSeconds'
+    'FoyerLobbyInput coopPastDuelInputLocked seqPastInputLocked midRunHydrateLockedPlayer MidRunHydrateInput'
+    'localGhostSpeed ghostExploredRooms coopLives coopLifeSendTimer coopLifeRevision receivedCoopLifeRevision hasCoopLifeRevision'
+    'coopLifeStaleSlots coopReviveRetries coopReviveCameraFeedback localRecoveryStart localLifePhase activeFloorDifficultyRules'
+    'MsgCoopLife CoopLifeRecordSize RecoverySeconds'
+    'LifePhaseAlive LifePhaseDowned LifePhaseReviving LifePhaseCancelled LifePhaseReviveCommitted LifePhaseRecovering'
+    'LifeProfileNone LifeProfileDowned LifeProfileReviving LifeProfileRecovering'
+    'LifeReasonNone LifeReasonCommitted LifeReasonRecovered LifeReasonFloorLoad LifeReasonMidRunWait'
+) -split ' '
+$methods = @(
+    'BroadcastRoster ApplyRoster TickPeerMaintenance HandlePeerLeaveRequest EffectivePeerTimeout RemovePeerAndRetire'
+    'ParticipantForSlot ParticipantSlotReserved EnsureIdentityAnnouncementNamespace'
+    'BuildPacket WritePacketHeader NativeBreachReturnSignal SendHeartbeatBatch SendHeartbeatTo FillHeartbeatPacket NowStampMs'
+    'NativePlayerInputReady HandleRemoteLeave TryConsumeRemoteLeave ShouldClearRunMidGameSave RetireSessionForMainMenu TickRemoteLeave ApplyHostDirectedGhostWait'
+    'GetCoopLife SetLifePhase LifeIsDown BuildCoopLifePacket HandleCoopLife TickCoopLifecycle ApplyLocalCoopRevival'
+    'SetLocalDowned SetLocalLifePhase SetLocalRecoveryStart SetLocalAliveAndClearRecoveryStart'
+    'GetActiveFloorPlayerCount GetActiveFloorDifficultyRules'
+) -split ' '
+$ids = @(
+    foreach ($field in $fields) { "F:$type.$field" }
+    "T:$type.ReconnectWait"
+    "T:$type.SessionWireBits"
+    "T:$type.CoopLife"
+    "T:$type.LifecycleWord"
+    "P:$type.RescueDuration"
+    foreach ($method in $methods) {
+        (Get-TestMember -Index $index -TypeName $type -Kind Method -Name $method).Id
     }
-    if ($file -eq 'EtgMultiplayerMod.cs') {
-        $shape = ($decl.Members | Where-Object { $_.Identifier.ValueText -ceq 'IsCompletePacket' }).Body.Statements
-        $roster = @($shape[1].Sections | Where-Object { $_.Labels.Value.Identifier.ValueText -ccontains 'MsgRoster' })
-        if ($roster.Count -ne 1) { throw 'Missing roster shape' }
-        'private static bool IsCompletePacket(byte[] data) {' + $shape[0].ToString() + ' switch(data[4]) {' + $roster[0].ToString() + ' default: return false;} }'
-    }
+)
+$shared = New-TestProjection -Index $index -Prefix 'using System.Globalization;' -MemberIds @(
+    'T:EtgMultiplayer.ProjectileWire'
+    'T:EtgMultiplayer.ReadinessPolicy'
+    'T:EtgMultiplayer.DifficultyPresetId'
+    'T:EtgMultiplayer.RunDifficultyRules'
+    'T:EtgMultiplayerMod.DifficultyRewardsPolicy'
+)
+
+# Keep the real byte[] overload's guards, roster case and default rejection.
+$shape = (Get-TestMember -Index $index -Id "M:$type.IsCompletePacket(System.Byte[])").Node
+$dispatch = $shape.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax] }
+$roster = @($dispatch.Sections | Where-Object { $_.Labels.Value.Identifier.ValueText -ccontains 'MsgRoster' })
+$reject = @($dispatch.Sections | Where-Object { $_.Labels.Keyword.ValueText -ccontains 'default' })
+if ($roster.Count -ne 1 -or $reject.Count -ne 1) { throw 'Missing roster shape' }
+$sections = [Activator]::CreateInstance($dispatch.Sections.GetType())
+$onlyRoster = $dispatch.WithSections($sections.Add($roster[0]).Add($reject[0]))
+$validator = $shape.WithBody($shape.Body.WithStatements($shape.Body.Statements.Replace($dispatch, $onlyRoster)))
+$product = New-TestProjection -Index $index -MemberIds $ids -Suffix $validator.ToString()
+
+# Complete the external doubles in memory only. The field-rescue call uses the
+# original fixture's restore counter and input/health effects, never a new receipt.
+$adapters = @'
+private EtgMultiplayerPlugin()
+{
+    activeFloorDifficultyRules = RunDifficultyRules.CreateNormal();
+    activeFloorDifficultyRules.ActiveFloorPlayerCount = MaxPeers + 1;
 }
-$extra = foreach ($entry in @('EtgMultiplayerProjectileWire.cs:ProjectileWire', 'EtgMultiplayerReadinessPolicy.cs:ReadinessPolicy')) {
-    $file,$name = $entry.Split(':'); (Read-Class $file $name).ToString()
+private void RestoreCoopPlayer(bool heal, bool fieldRescue)
+{
+    if (!heal || !fieldRescue) throw new InvalidOperationException("Expected ordinary field rescue");
+    RestoreCoopPlayer(heal);
 }
+private partial class Peer { public Guid incarnationId; }
+private void RetireCoinAnnounceWindow(Guid participant, Guid incarnation) {}
+private void FlushRelayedPlayerPoseBatches() {}
+private static class Dungeonator { public static class Dungeon { public static bool IsGenerating; } }
+private static class SaveManager { public static void DeleteCurrentSlotMidGameSave() { throw UnexpectedLeave(); } }
+private void EndPersonalBook() { throw new InvalidOperationException("Unexpected personal book"); }
+private void HandoffPersonalPause() { throw new InvalidOperationException("Unexpected personal pause"); }
+private void ResetSequentialPastQueue() { throw UnexpectedLeave(); }
+private partial class PlayerController
+{
+    public RoomHandler CurrentRoom { get { throw UnexpectedMidRunJoin(); } }
+    public void ForceChangeRoom(RoomHandler room) { throw UnexpectedMidRunJoin(); }
+}
+private partial class GameManager
+{
+    public CameraController MainCameraController { get { throw UnexpectedMidRunJoin(); } }
+}
+private class CameraController { public void ForceToPlayerPosition(PlayerController p) { throw UnexpectedMidRunJoin(); } }
+private float ComputeLocalGhostSpeed(PlayerController p) { throw UnexpectedMidRunJoin(); }
+private void ShowGhostRoom(RoomHandler room, PlayerController p, bool restoring) { throw UnexpectedMidRunJoin(); }
+'@
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ReconnectWaitTests.cs'))
-Add-Type -TypeDefinition $fixture.Replace('/* PRODUCT */', ($pieces -join "`n")).Replace('/* SHARED */', ($extra -join "`n")) -CompilerOptions '/nowarn:0649,0414'
+$fixture = $fixture -creplace '\bclass (Peer|PlayerController|GameManager)\b', 'partial class $1'
+$code = $fixture.Replace('/* PRODUCT */', $product.Code + "`n" + $adapters).Replace('/* SHARED */', $shared.Code)
+Add-Type -TypeDefinition $code -CompilerOptions ($product.CompilerOptions + '/nowarn:0649,0414')
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()

@@ -1,0 +1,222 @@
+# EtgMultiplayerMod 自动化测试覆盖进度台账
+
+> 基准目录：`etg-test-lab/catalog/catalog.json`（SHA-256 `0e28c35beeb1fc3f9494f2635b35424e5d50a039b8bbb529013c39411ae1f52e`）
+> 下列实测均为无头 Host + Client 双开；本次按 `runs/` 现有清单、双端事件和报告核对，未重新启动游戏。`hostExit=0`、`clientExit=0`、`RESIDUAL_ETG=0` 且 `runnerError` 为空只说明运行正常。用例与整批分别记账；历史复算单列，不覆盖原报告。无头证据不代表画面、听感或完整剧情验收。
+
+---
+
+## 一、已完成情况
+
+### 1. 枪械（`guns`：目录 379）
+- **状态**：已完成全量基线扫描、Client 弹道/激光同步观测与复测修复。
+- **关键提交**：`775a0e8b`、`5ef427d5`、`d33f33ed`（含 `-Pilot10` 回归 `10/10 GREEN`）。
+- **结论**：379 把枪械基线与 Client 同步链路验证完成，核心问题已收敛。
+
+### 2. 枪械协同（`synergies`：目录 440 / `synergyProcessors`：386）
+- **状态**：已完成运行时协同目录导出、同 ID 协同 `0x77` 强制中继修复与三大核心套件实测。
+- **关键提交**：`3620d606`、`4274c5c3`、`81220a07`（`NeedsSynergyRelay` + `-2 - id` 强制中继编码）、`d33f33ed`。
+- **实测结果**：
+  - `Golden12`（12 项）：**12 GREEN / 0 YELLOW / 0 RED**
+  - `CoreMechanisms`（46 项：DualWield / GunForme / Hovering / Reload / Beam）：**39 GREEN / 6 YELLOW / 1 RED**
+  - `Transform`（TransformGun，73 项，3 分片）：**70 GREEN / 1 YELLOW / 2 RED**
+- **历史遗留协同 10/10 GREEN**：按协同索引去重，原报告 9 项 + `#228` 历史复算 1 项。分母是 `CoreMechanisms` 和 `Transform` 首轮非绿的 7 + 3 项，不是全部 440 项。
+  - `20261215_231119_992_synergy_sweep` 原报告 **3 GREEN / 2 YELLOW / 1 RED**：`#347 #MASTER_CHIEF`、`#326 #BUSTERGUN`、`#229 #DESTINY` 通过，`#182/#369` 缺客机音效证据，`#228 #INSECTKINGDOM` 被误判为缺少 `176→739` 变枪。
+  - **`#228` 历史复算 GREEN**：目录和 `analyze_synergy_sweep.py` 将该变枪归于 `#373`。`#228` 是悬浮枪，Host seq 295 与 Client seq 147 均记录 1 个悬浮体，客机有 `#176` 的 `shot77`。因此该批复算为 **4 GREEN / 2 YELLOW**，不是一次新实跑。
+  - `20261216_020526_292_synergy_sweep`（94.54s）**2/2 GREEN**：`#182 #CRASHBUSTER`、`#369 #CEREBRAL_BROS` 的 Host 循环音效连续两轮均已结束；Client seq 125 / 146 分别有 `shadow_wwise_suppressed` 证据，判为 `N/A_EXPECTED_SILENT`，不是以缺失事件代替静音。
+  - `20261216_101117_086_synergy_sweep`（123.60s）**4/4 GREEN**：`145:169:474` 配对 6 个子光束网格；`230:123:421` 受伤触发和 `290:18:69` 主动道具触发的悬浮枪峰值分别为 3、1；`437:58:593` 换弹触发 1 个悬浮体，客机见 `#593` 的 4 次 `shot77`。
+
+### 3. 同伴与环绕物（`PassivesCompanions`：22 项可执行 / 2 项隔离）
+- **状态**：已完成全量扫描，并完成 `PlayerOrbitalFollower` 同步缺口修复与全绿复测。
+- **隔离项**：`#451 Pig`（防死消耗型）、`#664 Baby Good Mimic`（需模仿目标夹具）。
+- **修复内容**（`src/EtgMultiplayerCompanions.cs`）：
+  - 在 `RefreshLocalCompanions()` 增加 `player.trailOrbitals`（`PlayerOrbitalFollower`）采集与 `m_extantOrbital` 精确归属。
+  - 在 `CompanionItemPrefab()` 增加 `OrbitalFollowerPrefab` / `UpgradeOrbitalFollowerPrefab` 解析。
+  - 在 `ReadLocalCompanionState()` 增加 `PlayerOrbitalFollower` 位置/贴图/动画读取。
+  - 在 `EnsureCompanionReplicaHooks()` 增加 `PlayerOrbitalFollower.OnDestroy` 无主副本保护前缀，防止销毁时 `m_owner` 空引用。
+- **实测结果**：
+  - 修复前：`20 GREEN / 0 YELLOW / 2 RED`（`#232 Space Friend`、`#249 Owl` 未在 Client 生成代理）。
+  - 修复后复测：**22 GREEN / 0 YELLOW / 0 RED**（153.24s，全部 `spawn=1, destroy=1`）。
+- **Batch 16 同伴专项：4/4 GREEN（精确白名单内存复算），共六个实体。** `20261216_114704_017_companion_sweep`（116.97s）双端每例 `visibleSamples=5, retired=true, status=ok`，wire 配对：`SimpleTurtle` 1、`PortableTurret` 53、`GatlingGull_Summon` 2、`Payday_Shoot/Block/Stun` 分别 3/4/5。Payday 同持 #607/#605/#625，未启动 Drill。
+  - 原报告仍为 **RED**：Payday 窗口内 Host seq 340/341 同时记录原版 `PlayerController.RegisterAttachedObject` 的 `FAILED TO FIND ATTACHPOINT center ON PLAYER`。复算白名单只置为非阻断这两条精确正文、无堆栈的 BepInEx/Unity 重复记录；其余证据与错误规则不变。未改原日志、报告或分析器，不代表附着点效果、其他错误或完整作战通过。
+
+### 4. 主动道具（`active_items`：目录 71 / 54 项可执行 / 17 项隔离）
+- **状态**：已完成 Client→Host 反向触发模式（`-ActorRole Client`）与全量 54 项 3 分片实测。
+- **隔离项（17 项）**：楼层传送/换房/开箱/剧情/不可逆改背包类（`306, 449, 573, 625, 356, 239, 276, 485, 291, 637, 77, 525, 412, 351, 409, 272, 203`）。
+- **实测结果（3 分片，每片 18 项，耗时 133.7s–135.4s）**：
+  - 分片 0/3：`1 GREEN / 16 YELLOW / 1 RED`
+  - 分片 1/3：`2 GREEN / 16 YELLOW / 0 RED`
+  - 分片 2/3：`4 GREEN / 14 YELLOW / 0 RED`
+  - **首轮基线（54 项）**：`7 GREEN / 46 YELLOW / 1 RED`。
+  - **升级探针与夹具后复测（#2409，接入二段按键、`SendEnvironmentAck`、`SendBlankAck` 与 `-TargetMode enemy` 靶敌夹具）**：
+    - 批次 1（20 项世界/投掷/瞄准/空响弹主动，run `20261215_194436_262`）：**14 GREEN / 6 YELLOW / 0 RED**（164.48s）
+    - 批次 2（4 项带靶敌主动 `-TargetMode enemy`，run `20261215_194722_463`）：**4 GREEN / 0 YELLOW / 0 RED**（128.03s，`#448 Boomerang`、`#320 Ticket`、`#206 Charm Horn`、`#439 Bracket Key`）
+    - 批次 3（5 项终检 + 黑洞隔离复跑，runs `20261215_195552_588`、`20261215_195958_276`）：新增 **3 GREEN**（`#136 C4` 二段引爆 `envAck=1`、`#155 Singularity` `bhUplink=40`、`#205 Poison Vial` `envAck=1`），并在 `DriverPlugin.cs` 增加每项后 `BlackHoleDoer` 清理防止跨项串扰。
+  - **最终累计已验证 GREEN（27 项，#2409 已收口关闭）**：首轮 7 项（`#447`、`#201`、`#644`、`#65`、`#237`、`#411`、`#662`）+ 复测新增 20 项（`#242`、`#252`、`#443`、`#66`、`#71`、`#108`、`#109`、`#136`、`#155`、`#205`、`#206`、`#234`、`#308`、`#366`、`#438`、`#460`、`#499`、`#448`、`#320`、`#439`）。
+  - **最终盘点结论与修复闭环**：
+    - **`#432 Jar of Bees`（#2416，已修复关单 `e0219ad0`）**：Client/Host 双端复测 GREEN（`hostShotsReceived: 0→52`、`shot77=16`，`#205/#366` 无回归）。
+    - **`#820 Shadow Clone`（#2417，已修复关单 `b96a283c`）**：新增 kind 5 视觉代理与 `CloneShotSource820` 派生弹幕同步，Client/Host 双端复测 GREEN（`paired_lifecycle=1`）。
+    - **已验证 GREEN 累计 29 项**（含 `#432` 与 `#820`），主线同步缺口已清零。
+    - **已有钩子但需特殊实战条件（4 项）**：`#403 Melted Rock`（已接入 `ActiveProfileCorpseBlast`，待常规击杀落尸夹具）、`#643 Daruma`（闪避近弹）、`#663 Resourceful Sack`（吞弹充能）、`#558 Bottle`（房内拾取物）。
+    - **纯本地/其他状态包承载（20 项）**：自回血/护甲/数值 Buff/隐身/飞行等，以及 `#224 Blank`（进入 `player.Blanks`）。
+
+### 5. 全量敌人（`enemies`：目录 189 = 151 项常规 + 38 项原排除）
+- **状态**：已完成常规 151 项（5 分片）与原排除 38 项（2 批：非宝箱怪 28 项 + 宝箱怪/炮塔 10 项）全量双开实测。
+- **常规 151 项首轮（5 分片，每片 30–31 项，耗时 133.7s–135.1s）**：**148 GREEN / 3 YELLOW / 0 RED**
+  - **首轮 3 YELLOW**：`FleshCubeGuy`、`GrenadeGuy` 退场前未取得有效样本；`BulletML_Mule_For_Dave` 缺少客机可见证据。
+- **原排除 38 项（#2410 实测，2 批）**：
+  - 非宝箱怪排除敌人 28 项（`20261215_200929_367_enemy_sweep_NormalEnemies_s0of1`，144.52s）：**27 GREEN / 1 YELLOW / 0 RED**；后续 `BossFinalRobot_Critter01` 单跑复测（`20261215_233547_143_enemy_sweep_Pilot_s0of1`，90.44s）**GREEN**。
+  - 宝箱怪与炮塔 10 项（`20261215_201155_926_enemy_sweep_NormalEnemies_s0of1`，127.55s）：**10 GREEN / 0 YELLOW / 0 RED**（6 类箱怪 + `PedestalMimic` + `WallMimic` + 2 类 `Tutorial_Gun_Turret` 全绿）。
+- **定向复测**：`20261216_104528_844_enemy_sweep_Pilot_s0of1`（107.96s），整批 **2 GREEN / 1 YELLOW / 0 RED**。
+  - 短生命周期两项 **2/2 GREEN**：`FleshCubeGuy`（wire 53、6 个样本）与 `GrenadeGuy`（wire 54、7 个样本）均见子渲染器和动画帧变化。
+  - `BulletML_Mule_For_Dave`（wire 55）仍为 **YELLOW**。绑定时两端 `rendererEnabled=0`；随后 5 次 `enemy_probe_renderer_sample`（ordinal 1–5）均为 Host `authorityVisible=true, rendererEnabled=1`，Client `authorityVisible=false, rendererEnabled=0`。不能据此认定为无可见资源的占位体。
+- **Batch 14–16 补绿**：`20261216_111846_472_enemy_sweep_Pilot_s0of1`（95.85s）Mule **1/1 GREEN**；P1 阴影同步后 `20261216_113936_047_enemy_sweep_Pilot_s0of1`（94.67s）复测 **1/1 GREEN**。两次均为 wire 53、报告 6 个样本并见子贴图与帧变化；探针独立记录绑定后双端各 5 次 `rendererActiveEnabled=1`。客机该字段为子树渲染计数，不能当作身体 `authorityVisible=true`。
+  - P1 复用 `0xC3 PartShadow` 镜像 Mule 原生阴影可见位，不强制显示身体。后次 `client.BepInEx.log` 的合并子包汇总有 4 个 `0xC3`；该计数是整局收包旁证，不能逐包关联到 wire 53。
+- **全量敌人 189/189 GREEN**：由归档报告与目录 `myGuid` 去重核对，常规 151/151 + 原排除 38/38；两次 Mule 实跑只计同一项。上述旧批 YELLOW 保留为历史，不计当前缺口。
+
+### 6. Boss 扫测（`bosses`：可玩 37/37 GREEN，目录 37/38 GREEN，1 N/A）
+- **通用 Boss 试点（6/6 GREEN）**：`20261215_190526_175_enemy_sweep_BossesPilot_s0of1`（103.57s），覆盖 `Beholster`、`GatlingGull`、`BulletKing`、`Blobulord`、`Meduzi`、`GiantPowderskull`。
+- **标准竞技场 Boss 扩展批次（14 项，`20261215_200739_217_enemy_sweep_BossesPilot_s0of1`，108.41s）**：**11 GREEN / 1 YELLOW / 2 RED**
+  - **+11 GREEN**：`Bashellisk`、`BulletBishop`、`BulletBrosSmiley`、`HighPriest`、`ManfredsRival`、`MineFlayer`、`OldBulletKing`、`Psychoman`、`TankTreader`、`TutorialKnightBeastMode`、`Shopkeep_Boss`。
+  - **该批次 1 YELLOW**：`BulletBrosShades`；后续单跑复算见下表。
+- **专项补绿（+3 GREEN）**：
+  - `Lich`（`20261215_205510_512_enemy_sweep_Pilot_s0of1`，104.97s）：**GREEN**（`wireId=53, bindMs=429, samples=5, sprite=True`）。
+  - `BunkerBoss`（`20261215_230718_912_enemy_sweep_Pilot_s0of1`，103.06s）：**GREEN**（`wireId=53, samples=6, child=True`；同批另有 2 YELLOW）。
+  - `BossDoorMimic`（`20261215_233403_487_enemy_sweep_Pilot_s0of1`，102.2s，接入非死亡退场与 `EtgmDeathFx_` 自然销毁等待）：**GREEN**。
+- **12 月 16 日补测与归档复算（+7 GREEN）**：
+
+  | 目录实体 | 归档（`runs/`） | 用时 | 判定及证据范围 |
+  |---|---|---:|---|
+  | `BulletBrosShades` | `20261216_001205_130_enemy_sweep_Pilot_s0of1` | 98.42s | 原归档 YELLOW；只对本 GUID 精确识别 `VFX_BulletBros_ShadesShades(Clone)` 为装饰后，按事件在内存复算 GREEN；未改原报告 |
+  | `BossFinalConvict` | `20261216_005238_351_enemy_sweep_Pilot_s0of1` | 88.96s | GREEN |
+  | `BossFinalBullet_Agunim` | `20261216_005408_596_enemy_sweep_Pilot_s0of1` | 87.18s | GREEN；`EtgMultiplayerPastScene.cs` 修正非 `fs_bullet` 场景误保留身体，仅证普通退场，不代替 Bullet Past 过场验收 |
+  | `BossFinalBullet_Gunon` | `20261216_005537_027_enemy_sweep_Pilot_s0of1` | 90.03s | GREEN |
+  | `ResourcefulRat_Boss` | `20261216_005708_388_enemy_sweep_Pilot_s0of1` | 89.87s | GREEN |
+  | `BossFinalGuide` | `20261216_005839_523_enemy_sweep_Pilot_s0of1` | 87.86s | GREEN |
+  | `BossFinalRobot` | `20261216_010008_641_enemy_sweep_Pilot_s0of1` | 88.45s | GREEN；不是敌人目录的 `BossFinalRobot_Critter01` |
+
+- **12 月 16 日新增双端实测（+6 GREEN）**：
+
+  | 目录实体 | 归档（`runs/`） | 用时 | 判定及证据范围 |
+  |---|---|---:|---|
+  | `BossFinalMarine` | `20261216_082548_397_enemy_sweep_Pilot_s0of1` | 89.52s | 1/1 GREEN；普通 1 层生命周期，wire 53、6 个样本、子渲染器可见，不代表 Marine Past 剧情 |
+  | `Helicopter` | `20261216_082719_336_boss_arena_large_arena_41ee1c85` | 81.17s | 1/1 GREEN；独立 40×30 夹具，wire 0/0 |
+  | `MetalGearRat` | `20261216_082908_953_boss_arena_large_arena` | 79.86s | 1/1 GREEN；独立 40×30 夹具，wire 0/0 |
+  | `BossFinalRogue` | `20261216_094343_328_boss_arena_past_pilot` | 133.49s | 1/1 GREEN；`fs_pilot / Pilot_End_Room`，wire 0/0 |
+  | `DemonWall` | `20261216_094558_770_boss_arena_catacombs_f3b04a06` | 121.08s | GREEN；`tt_catacombs`，wire 51/51 |
+  | `BossStatuesDummy`（Kill Pillars） | `20261216_094558_770_boss_arena_catacombs_3f11bbbc` | 136.34s | GREEN；四体 wire 46–49 逐一配对，只计 1 项 |
+
+  以上五次 `boss_arena_sweep` 各体均有双端 5/5 可见样本并退役。后两次双开的合并报告在 `20261216_094558_770_boss_arena_catacombs/boss_arena_summary.json`，**2/2 GREEN**，不另计次数。
+
+- **历史普通房夹具阻断（原 YELLOW，均未生成）**：`MetalGearRat`（`20261216_010138_326_enemy_sweep_Pilot_s0of1`，主机 seq232：`FOOTPRINT_UNVERIFIED`、`footprintSource=groundNotManual`）；`Helicopter`（`20261216_010307_408_enemy_sweep_Pilot_s0of1`，主机 seq233：占地 `10×12`，Entrance `20×20`，99/99 个候选矩形先被主机距离约束拒绝，`rejectHost=99` / `validRectangles=0`，未证明房间地面不可用）。
+
+- **原生阶段链复测（5 个阶段 GREEN，新增 4 个目录实体）**：
+  - `20261216_103943_350_boss_arena_forge`（164.85s）**2/2 GREEN**：`DraGun` → `AdvancedDraGun`，双端 wire 依次为 31、87；进阶形态的同步资源为 `etgm-dragun-advanced`。
+  - `20261216_105946_549_boss_arena_bullethell`（177.74s）**3/3 GREEN**：修复 `TickEnemyGhosts` 解除停放时的过期清理后，`Lich` → `Megalich` → `Infinilich` 双端 wire 依次为 121、122、123。`Lich` 已有普通房 GREEN，此次只新增后两项。
+  - 两次报告均按实体配对，每阶段双端可见样本 5/5，实体、房间注册与 wire 均已退役。夹具以受控伤害等方式推进阶段，不等于正常战斗通关。
+  - 保留早期 **YELLOW**：`20261216_083353_621_boss_arena_forge` 缺 DraGun 房间放置对象；`20261216_083536_797_boss_arena_bullethell` 缺阶段房或控制器锚点。后续复测不改写这两份报告。
+- **累计可玩 37/37 GREEN，目录 37/38 GREEN**：按 `myGuid` 去重，原报告 36 项 + `BulletBrosShades` 历史复算 1 项。`_BossTemplate` 无 `encounterGuid`，只计入目录，标 **N/A**。普通房结果只证明对应的生命周期。
+
+### 7. 全量被动道具（`PassivesAll`：194 项可执行 / 25 项隔离）
+- **状态**：已完成全量 194 项可还原被动道具双开扫测（6 分片 + 补跑 Pilot 初始被动隔离后的 36 项）。
+- **隔离项补充（共 25 项）**：
+  - 剧情/防死/不可逆变更类（15 项）：`Clone`、`GunSoul`、`Pig`、`RatNotes`、`RatKey`、`MasterRounds`、`BabyGoodMimic` 等。
+  - 自毁型地图/蓝图与 Sprun（8 项）：`137, 296, 418, 429, 497, 501, 575, 578`。
+  - Pilot 初始自带被动（2 项）：`#187 Disarming Personality`、`#473 Hidden Compartment`（Host 默认角色自带，重复发放无法还原初始列表；发弹同步本身已实测正常）。
+- **实测结果**：
+  - 分片 0/6（`20261215_190721_513`）：`33 GREEN / 0 YELLOW / 0 RED`（186.61s）
+  - 分片 1/6（`20261215_191029_748`，#187 前）：`5 GREEN`
+  - 分片 2/6（`20261215_191223_945`，#473 前）：`23 GREEN`
+  - 分片 3/6（`20261215_191505_910`）：`33 GREEN / 0 YELLOW / 0 RED`（186.53s）
+  - 分片 4/6（`20261215_191814_007`）：`32 GREEN / 0 YELLOW / 0 RED`（181.97s）
+  - 分片 5/6（`20261215_192117_440`）：`32 GREEN / 0 YELLOW / 0 RED`（182.73s）
+  - 剩余 36 项补跑（`20261215_192514_524`）：`36 GREEN / 0 YELLOW / 0 RED`（195.13s）
+  - **合计 194 项**：**194 GREEN / 0 YELLOW / 0 RED（100% GREEN）**
+
+### 8. 地面拾取物、神龛、SellPit、普通锁箱与商店（#2411）
+- **`other_pickups` 累计 12/18 GREEN**：按 `pickupObjectId` 去重，阶段数不等于种类数。
+  - 首两批 8 种：`#67` 钥匙、`#68` 铜币、`#73` 半心、`#120` 护甲、`#78` 弹药（`20261215_205656_885_pickup_sweep`，138.04s，含满容量对照 **14/14 阶段 GREEN**）；另有 `#70 Coin_Silver`、`#74 Coin_Gold`、`#85 FullHeart`（`20261216_001006_116_pickup_sweep`，117.38s，**6/6 阶段 GREEN**）。
+  - `20261216_020854_712_pickup_sweep`（89.93s）：`#297 Coin_Meta` **1/1 GREEN**，同一枚币先后由 Host、Client 各入个人账一次，团队账无增量。
+  - `20261216_024659_220_pickup_sweep`（115.15s）：`#600 Ammo_Pickup_Spread` **4/4**（含双端满弹对照）和 `#727 RatKeyPickup` **2/2**（个人鼠钥匙），两种合计 **6/6 GREEN**。同批 `#147` 两阶段缺 `pickup_key_native`、预制体数量和公共池版本证据，**原整批仍为 YELLOW（6G/2Y/0R）**。
+  - `20261216_082229_932_pickup_sweep`（91.97s）：`#147 KeyBullet Placeable` **2/2 GREEN**。Mod 共享钥匙修复后复测：`src/EtgMultiplayerSharedKeysCore.cs` 将 `#147` 与 `#67` 纳入普通共享钥匙，`src/EtgMultiplayerSharedKeys.cs` 按实例或预制体识别并按 netId 去重入账。两端 `pickup_key_native` 均显示公共池与普通钥匙 `1→2→3`、版本 `0→1→2`，鼠钥匙保持 0，地面视图退役。
+  - `20261216_104718_318_pickup_sweep`（103.29s）：`#600 Ammo_Pickup_Spread` 队友 20% 分弹 **4/4 GREEN**（双向拾取与满弹对照），不新增拾取物种类。观察方两把有限弹药枪的缺弹量均比分弹量多 1 发，实收 `floor(capacity * 0.20)`：Host 拾取时 Client 分别 +30 / +100（容量 150 / 500），Client 拾取时 Host 分别 +33 / +110（容量 165 / 550）。两次拾取方满弹对照中，未满弹队友均 +0。
+  - **余 6 种**：`#76`、`#173`、`#392`、`#415`、`#416`、`#654` 需各自任务或持有物夹具。
+- **`shop_sweep` 4/4 GREEN**（`20261216_094159_311_shop_sweep`，102.31s）：`shop_insuff_shells` 余额不足拒付；`shop_buy_dedup` 同帧重复购买只结算一次；`shop_key_buy` 买普通钥匙后公共池和版本各 +1；`shop_flynt_keypay` 从 0 钥匙拒付到夹具补 1 后预留、提交。货架和钱包独立，不含预留后回滚；四例不另计入拾取物或 NPC 目录。
+- **`shrine_sell_sweep` GREEN**（`20261215_232918_008_shrine_sell_sweep`，108.52s）：Cleanse（4 壳拒付、5 壳清诅咒、终端 ACK 重放去重）与 SellPit（修复正向 DropAck 未销毁非活动 `DebrisObject` 父壳；`netId=1, operation=1, itemId=51, expected=16`）两例均 GREEN。
+- **`chest_key_sweep` GREEN**（`20261216_012717_392_chest_key_sweep`，88.92s；前次 `20261216_005022_886_chest_key_sweep` 同绿）：普通 C 箱，客机同帧两次原生 `Chest.Interact` 合并去重；主机一次开箱、一次扣公共钥匙，余额 `1→0`、版本 `0→1`；且通过严格主机 `DetermineContents >= 1` 正对照与客机 `== 0` 校验。
+- **`chest_key_sweep -MimicWood` GREEN**（`20261216_110246_103_chest_key_sweep`，95.10s）：锁定 D 箱原生转为 `Mimic_Wood`（`2ebf8ef6728648089babb507dec4edb7`），不是直接生成敌人。客机两次交互共用 `txn=4`，公共钥匙只扣一次（余额 `1→0`、版本 `0→1`），主机原生生成与抽取掉落各 1 次，客机均为 0。
+  - 双端 `chest_mimic_terminal`（Host seq 248 / Client seq 119）均为 `status=12`，源箱销毁、注销并释放占格，箱怪绑定同一 wire 53；`chest_mimic_retired`（250 / 122）确认两端实体销毁、注销及 wire 退役。状态 12 来自终态事件，未捕获 `0x7D` 状态 12 包。只验木箱怪，不重复计入敌人目录。
+- **`shrine_pair_sweep` 整套 GREEN**（`20261216_012545_133_shrine_pair_sweep`，90.78s，`yv_case: GREEN` + `glass_case: GREEN`，exit=0）：在接入 `shrine_ledger`（`slot/binding/txn` + 0x97 授权早于生效 + Glass 重试 `Spent`）、`0x9F endsAccepted` 逐键验收与原版 `PlayerOrbital.Initialize`（`^new orbital tier: \d+ and index: \d+$`）精确白名单后实机整套 GREEN。
+
+- **Batch 15 `shrine_pair_sweep -Extra`：6 GREEN / 2 YELLOW，聚合 YELLOW**（`20261216_113745_873_shrine_pair_sweep`，108.64s）。六个 GREEN 为 YV/Glass、Ammo 客机/主机、Dice 客机/主机。Ammo 验证免费、使用者总补弹和诅咒 `+3.5`、双方已用；不证明逐枪补满。Dice 只验原生激活与双方已用。
+  - `extra_blank_client`：Host/Client 见 txn 6、主机掷点与 0x97 Granted（`flags=11`），未关联到同一双端奖励宝箱及退役。`extra_blank_host`：双方报 `Peer fixture footprint unavailable: extra_blank_host`，未执行主机用例。两项均不计覆盖，不能据整批进程正常退出改判 GREEN。
+
+### 9. 目录互斥分类（#2411）
+下列为 [Wave S9 Task3 设计盘点](./runs/dot_wave_s9_task3_2411_design.md)，类别计数不是通过数；新实测状态见上节。
+
+- **`npcs_and_encounters` 62**：历史 GREEN 2（Cleanse、SellPit）；其余神龛组 13（含 YV、Glass，不另加计）；Forge Hammer / Super Reaper 2；个人吃枪机 2；Tutorial Knight 教学 10；大厅/模式 10；Shortcut Sherpa 8；Jailed 6；Pilot/Soldier 结局房 2；特殊遭遇 7（ManfredRival_001、两种 ResourcefulRat、Blacksmith_Forge、Sorceress_Gang、LedgeGoblin_Dungeon、Truth_Knower）。普通 Chest / ShopItemController 不占这 62，分流也不等于纯单机。
+- **`other_actors` 30**：28 个 Companions + 2 个 Fakery。`PassivesCompanions` 22 GREEN 中有 10 个本目录 actor（Dog、SuperSpaceTurtle、R22、Cop、Blanky、Dog_Past #492、Cucco、SackKnight、Turkey、BabyShelleton），另 12 个环绕物不计。Batch 16 新增 6 个同伴 actor 的双端证据（见 §3 精确白名单复算）；其他套件旁证 1（Phoenix）；隔离 2（Pig、BabyGoodMimic）；待证 9（Cop_Robo、Pigunon、SuperSpaceTurtle_Xtreme_Synergy、Puppy、Blankford、BulletMan_Friendly、HungryHungryCaterpillar、Raccoon、Puppy_Wolf）；Fakery 2（BulletManEyepatch、BandanaFakery，未证纯单机或已覆盖）。
+
+### 10. Batch 11–13：协议与 Mod 修复
+
+- **共享钥匙准入**：`PluginVersion = "0.409.0"`，协议兼容号 `ProtocolCompatibilityVersion = 409`（源码常量为 `WireProtocol.CompatibilityRevision`），内包 `WireProtocol.Revision = 255` 不变。`#147` 改走团队钥匙账本后，Hello 与入队校验拒绝兼容号不符的端，避免新旧端按不同规则结算。
+- **版本边界**：本批 4 项协同与此前 `#147` 的双端加载日志为 `0.408.0`；本批 Forge、Bullet Hell、敌人、`#600` 和木箱怪均为 `0.409.0`。这些是同版本双开，不是混版拒绝实测。
+- **敌人副本过期清理**：`src/EtgMultiplayerMod.cs` 的 `TickEnemyGhosts` 对已采样且未终止的副本，以最近收包、创建和解除停放时间的最大值判断超时，不改真实收包时间。停放过且尚未收到首个姿态的非终态副本继续等待，避免预载阶段体刚恢复就被旧缓存时间戳误删。
+
+### 11. #2419–#2473 重构收尾实机验证
+
+- **候选与验收工具分开记账。** 12 份归档的 `run.json.modSha256` 均为候选 `aa4c5213` 的 `4016E1550BBC329C663CDC7BB94D18667285192224D476B15217F5549EF63219`，双端 BepInEx 均加载 `0.409.0`；部署事件另证实 `com.local.etg.multiplayer`、wire `255`、compat `409`。`dc9b1c4a` 引入验证套件，`585c4f83` 加强分析和夹具，本节是文档收尾记录；它们不是此表的运行候选，也不表示用这些提交另验了 DLL。
+- **统一以 `run.json.elapsedSec` 记耗时，最终状态取对应归档报告。** 六个 sweep 的清单近似耗时与此字段不同，所核归档与准备说明没有独立的外层墙钟记录，不混用。12 次均为 headless，`residualEtgCount=0`；进程退出和 `case_end=ok` 不替代归档判定。
+
+| 场景 / 用例 | 归档（`runs/`） | 用时（秒） | 归档判定 | 证据 / 限制 |
+|---|---|---:|---|---|
+| `foyer` | `20261216_144216_foyer` | 69.47 | PASS | `result.json` 关联双端大厅就绪及场景结束；不含回厅。 |
+| `kickable` | `20261216_144327_kickable` | 93.17 | PASS | `result.json` 关联双端首层事件、客机注销 seq 111 和后续对象快照。 |
+| `chest_key_sweep` | `20261216_144521_436_chest_key_sweep` | 94.39 | GREEN | `chest_key_case` 1/1；只计这次普通锁箱回归。 |
+| `shrine_pair_sweep` | `20261216_144657_380_shrine_pair_sweep` | 95.17 | GREEN | `yv_case`、`glass_case` 2/2。 |
+| `shrine_sell_sweep` | `20261216_144834_197_shrine_sell_sweep` | 96.34 | GREEN | `shrine_case`、`sellpit_case` 2/2。 |
+| `companion_sweep`（烟测） | `20261216_145012_117_companion_sweep` | 112.57 | GREEN | `simple_turtle`、`portable_turret`，仅全套 4 项的 2 项，`fullSuite=false`。 |
+| `shop_sweep`（烟测） | `20261216_145206_249_shop_sweep` | 96.67 | GREEN | `shop_key_buy`、`shop_flynt_keypay`，仅全套 4 项的 2 项，`fullSuite=false`。 |
+| `pickup_sweep`（烟测） | `20261216_145344_623_pickup_sweep` | 105.81 | GREEN | `#67`、`#147`、`#727` 各含 Host/Client 两阶段，6/6；仅 3 种拾取物。 |
+| `deploy_hooks` | `20261216_145551_065_refactor_live_verify_deploy_hooks` | 88.10 | PASS（复算） | 双端均见 6 个迁移类型、插件自有挂点 1623/1621（Host seq 230 / Client 106）；最终摘要 `filteredNoiseCount=70`。 |
+| `lifecycle_revive` | `20261216_145551_065_refactor_live_verify_lifecycle_revive` | 95.13 | PASS（复算） | 双端记录倒地→救援→复活，`death=1`、`revivedDeaths=1`，恢复后生命值 1/3；最终摘要 `filteredNoiseCount=70`。 |
+| `map_teleport_dwell` | `20261216_152125_182_refactor_live_verify_map_teleport_dwell` | 93.57 | PASS（原始实测） | 目标格 (126,46)，客机 `txn=1`，双端同格到达并稳定 1010 ms（Host seq 246 / Client 122），`filteredNoiseCount=70`。`dwellIdle=true` 只证非入口处空闲。 |
+| `exit_foyer_cleanup` | `20261216_152125_182_refactor_live_verify_exit_foyer_cleanup` | 89.43 | PASS（复算） | 双端 `foyer_clean`：epoch/楼层归零、会话未运行、输入未锁，分别稳定 1008/1014 ms；最终摘要 `filteredNoiseCount=110`，调用栈见下。 |
+
+- **归档合计：12/12 PASS/GREEN（6 PASS、6 GREEN）。** 摘要来源：前两项 `result.json`、六个 sweep 的 `<scenario>_summary.json`、末四项 `refactor_live_verify_summary.json`。`deploy_hooks`、`lifecycle_revive`、`exit_foyer_cleanup` 以最终版分析器对原始实机日志离线复算为 PASS，未重跑游戏；`map_teleport_dwell` 原实测即为 PASS。
+- 回厅用例双端 `foyer_brent`（Host seq 244 / Client 127）的原始调用栈为 `FoyerAlternateGunShrineController+<Start>c__Iterator0.MoveNext()` → `Dungeonator.RoomHandler.DeregisterInteractable`（DMD 包装帧）→ `Debug.LogError`，没有 EtG Multiplayer 调用帧。最终分析器按该证据过滤本次回厅噪声，不把其他同文告警一律豁免。
+- 同伴、商店、拾取物的三次烟测不增加全量目录覆盖数。隐藏入口真实停留 **2 秒**及触发转换仍需专门实机场景；地图传送 PASS 不代替该验收。
+
+---
+
+## 二、Gitea Issues 进度索引
+
+**关单记录来源**：本地审计 `audit_gitea_and_npc_tail.md:1–4` 依据 Gitea 的 `closed_at` 记录，#2410、#2411 均于 **2026-12-16 11:54:26（北京时间）**关闭。本次仅按该审计同步工单状态，未直接查询 Gitea 或重跑实机。#2411 是核心专项关单，不是全目录通过；待测项见第三节。
+
+| Issue | 状态 | 标题 | 范围 / 结论 |
+|---|---|---|---|
+| [#2406](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2406) | `closed` | 枪械全量（379）与枪械协同双开扫测及 0x77 中继修复 | 枪械 379 + `Golden12` 12/12 + `CoreMechanisms` 39G/6Y/1R + `TransformGun` 70G/1Y/2R |
+| [#2407](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2407) | `closed` | 同伴与环绕物（22/22）全量扫测及 `PlayerOrbitalFollower` 同步修复 | 修复 `#232 Space Friend` / `#249 Owl`，复测 22/22 GREEN |
+| [#2408](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2408) | `closed` | 主动道具（54）、常规敌人（151）与通用 Boss 试点（6/6）双开扫测 | 主动 7G/46Y/1R；常规敌人首轮 148G/3Y/0R；通用 Boss 试点 6/6 GREEN |
+| [#2412](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2412) | `closed` | 全量被动道具（`PassivesAll` 194/194 全绿）双开扫测与 Pilot 初始被动隔离 | 194/194 GREEN（0 YELLOW / 0 RED），补齐自毁地图与 Pilot 初始被动隔离 |
+| [#2409](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2409) | `closed` | `[P1]` 主动道具 41 项 `client_local_only` 同步盘点与 5 项目标型道具带靶敌夹具 | 已收口：累计 **27 GREEN**，真实剩余缺口仅 `#432 Jar of Bees` / `#820 Shadow Clone` |
+| [#2410](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2410) | `closed` | `[P2]` 剩余 32 项特殊/多阶段 Boss 与 38 项特殊排除敌人专属夹具 | 敌人 189/189 GREEN（含原排除 38/38）；Boss 可玩 37/37 GREEN（含 Shades 复算），目录 37/38，`_BossTemplate` N/A；受控推进不等于完整剧情通关 |
+| [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | `closed` | `[P3]` 其他目录实体（拾取物/NPC/机关）覆盖与遗留协同边界项收口 | 拾取物 12/18 GREEN（含 `#600` 队友分弹）；商店 4/4、Cleanse/SellPit、普通 C 锁箱与木箱怪转化 GREEN；神龛扩展 6G/2Y；同伴 4/4（精确白名单复算）；历史遗留协同 10/10 GREEN（含 1 项复算） |
+| [#2416](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2416) | `closed` | `[主动道具同步]` 客机使用 `#432 Jar of Bees` 砸碎后未在房主端生成同步蜜蜂 | 已修复关单（`e0219ad0`），客机/房主双端实机复测 GREEN |
+| [#2417](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2417) | `closed` | `[主动道具同步]` `#820 Shadow Clone`（影分身）在对端不可见与复制弹幕同步补齐 | 已修复关单（`b96a283c`），客机/房主双端实机复测 GREEN |
+
+---
+
+## 三、未完成情况与后续优先级
+
+以下为关单后待测项。夹具和预检结果据 `close_2411_blank_pickup_mimic.md:1–16`，未新增实机 GREEN。
+
+| 优先级 | 关联 Issue | 类别 / 项目 | 规模 | 当前状态 | 建议推进方式 |
+|---|---|---|---:|---|---|
+| P3 | [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | **Blank 神龛奖励** | 2 项 YELLOW | 旧归档中客机掷点已见授权但缺同一奖励箱及退役证据，主机因占格未执行。新夹具对同一候选逐格做主客双端完整 4×4 检查，任一端拒绝就换候选，不清占格；`-Extra -ValidateOnly` 退出 0，不是实测 | 双向复测：证明双端同一掷点结果；中奖时须关联真实奖励箱创建、双端身份及退役。回放描述匹配不能代替实际收发和箱体证据 |
+| P3 | [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | **任务型拾取物** | 6 种 | 仍为 12/18 GREEN；`#76`、`#173`、`#392`、`#415`、`#416`、`#654` 未接原生夹具，`run_pickup_sweep.ps1 -ValidateOnly` 请求其一即提前退出 2，不启动 | 补任务或持有物夹具；`#76` 先确认其原生来源和可达性 |
+| P3 | [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | **其他 NPC/机关** | 见 §9 | 其余神龛、Forge Hammer/Super Reaper、吃枪机、教学、大厅/模式、Sherpa、Jailed、结局房及特殊遭遇未被已通过的核心用例覆盖 | 按实际任务或机制建专用双端场景，不把目录条目数当作通过数 |
+| P3 | [#2411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/2411) | **其他 Mimic 原生转化** | 5 种箱怪及基座分支 | 仅木箱怪的原生转化已验。Black、Green、Rat、Silver、Red 和 Pedestal 未接原生夹具；`run_chest_key_sweep.ps1 -ValidateOnly` 对这些变体提前退出 2，不启动 | 按来源验证真实转化、双端同一敌体、源物注销与退役；直接生成敌人的 GREEN 不替代转化测试 |
+
+**不在 Batch 14–16 范围**：Foyer NPC、Tutorial Knight 的教学 NPC（不等于已测 Boss `TutorialKnightBeastMode`）、Shortcut Sherpa，以及跨楼层/剧情道具 `RobotArm`、`GunSoul`、`FragileGunPiece`。不记为本批已覆盖，也不把缺夹具等同于产品缺陷。
+
+> 全量脚本用途与命令行用法请参见 [SCRIPTS_REFERENCE.md](./SCRIPTS_REFERENCE.md)。

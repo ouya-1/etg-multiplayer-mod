@@ -338,8 +338,7 @@ namespace EtgMultiplayer
                 while (chestNativeRevival.MoveNext()) yield return chestNativeRevival.Current;
                 chestRevival = null;
                 RestoreCoopPlayer(false);
-                localLifePhase = LifePhaseRecovering;
-                localRecoveryStart = Time.unscaledTime;
+                BeginLocalRecovery();
                 BeginRevivalTraversalTrace();
                 LogBoth("Chest native revival completed for slot " + mySlot);
             }

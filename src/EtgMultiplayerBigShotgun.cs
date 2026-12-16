@@ -112,8 +112,7 @@ namespace EtgMultiplayer
             PlayerController owner = (PlayerController)gun.CurrentOwner;
             Transform copy = (Transform)BigShotgunCreateCopy.Invoke(controller, new object[] { target });
             copy.gameObject.SetActive(false);
-            uint transaction = ++environmentRequestCounter;
-            if (transaction == 0) transaction = ++environmentRequestCounter;
+            uint transaction = ResolveEnvironmentTransaction();
             pendingBigShotgun.Add(transaction, new PendingBigShotgun { Enemy = id, Controller = controller, Copy = copy });
             bigShotgunClientTargets.Add(id);
             byte[] packet = new byte[EnvironmentPacketSize];

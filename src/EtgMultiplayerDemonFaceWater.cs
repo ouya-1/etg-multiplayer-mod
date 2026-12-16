@@ -67,8 +67,7 @@ namespace EtgMultiplayer
                 if (pending.id == id) return;
             foreach (byte[] pending in plugin.pendingEnvironmentSends)
                 if (BitConverter.ToInt32(pending, 8) == id) return;
-            uint transaction = ++plugin.environmentRequestCounter;
-            if (transaction == 0) transaction = ++plugin.environmentRequestCounter;
+            uint transaction = plugin.ResolveEnvironmentTransaction();
             Vector3 position = face.transform.position;
             DemonFaceWaterEvent value = new DemonFaceWaterEvent { Id = id, Sequence = transaction,
                 X = position.x, Y = position.y, Slot = plugin.mySlot, Request = true };

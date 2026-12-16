@@ -943,69 +943,9 @@ namespace EtgMultiplayer
         {
             int innerOffset = envelope.InnerOffset;
             byte innerType = packet[innerOffset + 4];
-            bool posePayload = innerType == MsgPlayerState;
-            // The epoch must always match.  A pose may arrive before the run
-            // starts (lobby/foyer), but any other world traffic still requires a
-            // live session - that is what keeps pre-Ready requests out.
-            // 闸门是"会话开没开"，不是"是不是姿态"：`MsgPlayerShots` 这类游戏内容打包也要求
-            // `sessionStarted`（实测 `20260918-140117-819`：开火时主机侧会话还没开，包裹成裸包
-            // 发出去、对端整包丢弃，子弹一朵都没落地）。姿态仍然照旧放行——大厅/前厅要靠它。
-            bool runPayload = posePayload || WireProtocol.IsRunScopedType(innerType);
-            if (envelope.SessionEpoch != sessionEpoch || (!runPayload && !sessionStarted))
-            {
-                TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.Epoch);
-                envelopeSessionRejects++;
-                // R6-P12: never-reset tallies for the diagnosis.  The product's own
-                // gate counters are cleared with the session, so a transfer refused
-                // during an earlier epoch left no trace at all - measured: 512 chunk
-                // datagrams read from the socket, 128 reaching the dispatcher, and
-                // every printed gate at zero.
-                if (innerType == MsgGoopChunk) envChunkEpochRejectsEver++;
-                else if (innerType == MsgGoopBaselineBegin) envBeginEpochRejectsEver++;
-                else if (innerType == MsgGoopBaselineEnd) envEndEpochRejectsEver++;
-                // E7 诊断（2026-09-19，只读）：死亡描述符是否就在这道门里被丢？按内层类型分类累计。
-                else if (innerType == MsgEnemyDeath) envDeathEpochRejectsEver++;
-                else if (innerType == MsgEnemyRemove) envRemoveEpochRejectsEver++;
-                // A live op that arrives while this end is not yet in the session is gone for good
-                // once the host's journal trims past it, so the family is counted separately.  Kept
-                // out of the chain above on purpose: an `if` in the middle of it would steal the
-                // remaining `else if` arms.
-                if (innerType == MsgGoopOps) envSessionGoopOpRejects++;
-                if (innerType == MsgPlayerViewport) ViewportGateRejected("world-envelope session/epoch", "epoch=" + envelope.SessionEpoch);
-                return;
-            }
-            // R2: the wire session is part of the identity.  A datagram minted by
-            // an earlier host process (or by a build that never learned this
-            // session) is refused before any handler sees it.
-            if (!envelope.WireSessionId.Equals(wireSessionId))
-            {
-                TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.Wire);
-                wireSessionRejects++;
-                if (innerType == MsgGoopChunk) envChunkWireRejectsEver++;
-                if (innerType == MsgGoopBaselineBegin) envBeginWireRejectsEver++;
-                if (innerType == MsgGoopBaselineEnd) envEndWireRejectsEver++;
-                if (innerType == MsgPlayerViewport) ViewportGateRejected("world-envelope wire-session", "wire=" + WireSessionKey.ShortId(envelope.WireSessionId));
-                return;
-            }
-            bool runScoped = envelope.Scope == WireProtocol.ScopeRun;
-            int floor = envelope.Floor;
-            // MsgEnemyHit (0x20) is run-scoped but carries the target's floor.
-            // A first delivery after ID reuse is not in the host's dedup history yet.
-            if ((!runScoped || innerType == 0x20) && floor != (IsClient ? myFloor : hostFloorCounter))
-            {
-                TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.Floor);
-                envelopeFloorRejects++;
-                if (innerType == MsgGoopChunk) envFloorRejectsChunk++;
-                if (innerType == MsgGoopChunk) envChunkFloorRejectsEver++;
-                if (innerType == MsgGoopBaselineBegin) envBeginFloorRejectsEver++;
-                if (innerType == MsgGoopBaselineEnd) envEndFloorRejectsEver++;
-                // Same reason as the session gate's: the family decides whether the loss is
-                // recoverable from the journal or has to be settled by a snapshot.
-                if (innerType == MsgGoopOps) envFloorGoopOpRejects++;
-                if (innerType == MsgPlayerViewport)
-                    ViewportGateRejected("world-envelope floor", "floor=" + floor + " local=" + (IsClient ? myFloor : hostFloorCounter));
-                return;
-            }
+            bool posePayload;
+            if (!AdmitWorldEnvelope(envelope, innerType, out posePayload)) return;
+
             currentEnvelopeBinding = envelope.OriginBindingId;
             if (posePayload)
             {
@@ -1038,25 +978,99 @@ namespace EtgMultiplayer
                     DispatchStateCoalescedBatch(packet, source, IsClient, batchCount);
                 return;
             }
+            DeliverWorldInner(packet, source, innerOffset, envelope.InnerLength, innerType, ownedInner);
+        }
+
+        private bool AdmitWorldEnvelope(WireEnvelope envelope, byte innerType, out bool posePayload)
+        {
+            posePayload = innerType == MsgPlayerState;
+            // The epoch must always match.  A pose may arrive before the run
+            // starts (lobby/foyer), but any other world traffic still requires a
+            // live session - that is what keeps pre-Ready requests out.
+            // 闸门是"会话开没开"，不是"是不是姿态"：`MsgPlayerShots` 这类游戏内容打包也要求
+            // `sessionStarted`（实测 `20260918-140117-819`：开火时主机侧会话还没开，包裹成裸包
+            // 发出去、对端整包丢弃，子弹一朵都没落地）。姿态仍然照旧放行——大厅/前厅要靠它。
+            bool runPayload = posePayload || WireProtocol.IsRunScopedType(innerType);
+            if (envelope.SessionEpoch != sessionEpoch || (!runPayload && !sessionStarted))
+            {
+                TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.Epoch);
+                envelopeSessionRejects++;
+                // R6-P12: never-reset tallies for the diagnosis.  The product's own
+                // gate counters are cleared with the session, so a transfer refused
+                // during an earlier epoch left no trace at all - measured: 512 chunk
+                // datagrams read from the socket, 128 reaching the dispatcher, and
+                // every printed gate at zero.
+                if (innerType == MsgGoopChunk) envChunkEpochRejectsEver++;
+                else if (innerType == MsgGoopBaselineBegin) envBeginEpochRejectsEver++;
+                else if (innerType == MsgGoopBaselineEnd) envEndEpochRejectsEver++;
+                // E7 诊断（2026-09-19，只读）：死亡描述符是否就在这道门里被丢？按内层类型分类累计。
+                else if (innerType == MsgEnemyDeath) envDeathEpochRejectsEver++;
+                else if (innerType == MsgEnemyRemove) envRemoveEpochRejectsEver++;
+                // A live op that arrives while this end is not yet in the session is gone for good
+                // once the host's journal trims past it, so the family is counted separately.  Kept
+                // out of the chain above on purpose: an `if` in the middle of it would steal the
+                // remaining `else if` arms.
+                if (innerType == MsgGoopOps) envSessionGoopOpRejects++;
+                if (innerType == MsgPlayerViewport) ViewportGateRejected("world-envelope session/epoch", "epoch=" + envelope.SessionEpoch);
+                return false;
+            }
+            // R2: the wire session is part of the identity.  A datagram minted by
+            // an earlier host process (or by a build that never learned this
+            // session) is refused before any handler sees it.
+            if (!envelope.WireSessionId.Equals(wireSessionId))
+            {
+                TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.Wire);
+                wireSessionRejects++;
+                if (innerType == MsgGoopChunk) envChunkWireRejectsEver++;
+                if (innerType == MsgGoopBaselineBegin) envBeginWireRejectsEver++;
+                if (innerType == MsgGoopBaselineEnd) envEndWireRejectsEver++;
+                if (innerType == MsgPlayerViewport) ViewportGateRejected("world-envelope wire-session", "wire=" + WireSessionKey.ShortId(envelope.WireSessionId));
+                return false;
+            }
+            bool runScoped = envelope.Scope == WireProtocol.ScopeRun;
+            int floor = envelope.Floor;
+            // MsgEnemyHit (0x20) is run-scoped but carries the target's floor.
+            // A first delivery after ID reuse is not in the host's dedup history yet.
+            if ((!runScoped || innerType == 0x20) && floor != (IsClient ? myFloor : hostFloorCounter))
+            {
+                TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.Floor);
+                envelopeFloorRejects++;
+                if (innerType == MsgGoopChunk) envFloorRejectsChunk++;
+                if (innerType == MsgGoopChunk) envChunkFloorRejectsEver++;
+                if (innerType == MsgGoopBaselineBegin) envBeginFloorRejectsEver++;
+                if (innerType == MsgGoopBaselineEnd) envEndFloorRejectsEver++;
+                // Same reason as the session gate's: the family decides whether the loss is
+                // recoverable from the journal or has to be settled by a snapshot.
+                if (innerType == MsgGoopOps) envFloorGoopOpRejects++;
+                if (innerType == MsgPlayerViewport)
+                    ViewportGateRejected("world-envelope floor", "floor=" + floor + " local=" + (IsClient ? myFloor : hostFloorCounter));
+                return false;
+            }
+            return true;
+        }
+
+        private void DeliverWorldInner(byte[] packet, PeerHandle source, int innerOffset, int innerLength,
+            byte innerType, byte[] ownedInner)
+        {
             byte[] inner = ownedInner;
             if (inner == null)
             {
-                if (ShotRecordLayout.IsPackedAt(packet, innerOffset, envelope.InnerLength, innerType))
+                if (ShotRecordLayout.IsPackedAt(packet, innerOffset, innerLength, innerType))
                 {
                     int expandedLength = ShotRecordLayout.ExpandedLengthAt(packet, innerOffset, innerType);
                     inner = BorrowEnvelopeInnerBuffer(expandedLength);
-                    ShotRecordLayout.ExpandIntoAt(packet, innerOffset, envelope.InnerLength, innerType, inner);
+                    ShotRecordLayout.ExpandIntoAt(packet, innerOffset, innerLength, innerType, inner);
                 }
                 else if (CanBorrowEnvelopeInner(innerType))
                 {
-                    inner = BorrowEnvelopeInnerBuffer(envelope.InnerLength);
+                    inner = BorrowEnvelopeInnerBuffer(innerLength);
                     Buffer.BlockCopy(packet, innerOffset, inner, 0, inner.Length);
                 }
                 else if (innerType == MsgBossFlagProgress || innerType == MsgBossFlagProgressAck)
                 {
                     PoseBufferSlot slot = innerType == MsgBossFlagProgressAck ? bossAckReceive
-                        : envelope.InnerLength == CharacterRelaySize ? bossCharacterReceive : bossProgressReceive;
-                    inner = slot.Rent(envelope.InnerLength);
+                        : innerLength == CharacterRelaySize ? bossCharacterReceive : bossProgressReceive;
+                    inner = slot.Rent(innerLength);
                     try
                     {
                         Buffer.BlockCopy(packet, innerOffset, inner, 0, inner.Length);
@@ -1066,7 +1080,7 @@ namespace EtgMultiplayer
                     finally { slot.Return(inner); }
                     return;
                 }
-                else inner = CopyPacket(packet, innerOffset, envelope.InnerLength);
+                else inner = CopyPacket(packet, innerOffset, innerLength);
             }
             if (IsClient) DispatchClientWorldPacket(inner, source);
             else HandleClientWorldPacket(inner, source);
@@ -1215,39 +1229,8 @@ namespace EtgMultiplayer
         {
             Peer connection;
             if (!TryGetClientWorldSender(source, packet[4], out connection, packet)) return;
-            if (packet[4] == CrestOfferingWire.Message
-                && (packet[6] == (byte)CrestOfferingCommand.Ack
-                    || packet[6] == (byte)CrestOfferingCommand.Query
-                    || packet[6] == (byte)CrestOfferingCommand.Cancel))
-            {
-                HandleCrestOfferingPacket(packet, source);
-                return;
-            }
-            // 0x86 install receipt: transport/install confirmation (same class as the authored-audio
-            // ACK below), not a gameplay commit: handle before the recovery/readiness gates.
-            if (packet[4] == MsgGoopBaselineApplied) { HandleGoopBaselineApplied(packet, source); return; }
-            // Receiver storage ACKs do not authorize gameplay or complete recovery.
-            if (packet[4] == AuthoredAudioDeliveryWire.AckMessage)
-            { HandleAuthoredAudioDeliveryAck(packet, connection); return; }
-            if (packet[4] == MsgSellControl)
-            {
-                if (currentEnvelopeBinding == connection.originBinding) HandleSellControl(packet, source);
-                return;
-            }
-            if (packet[4] == GunSoulResetWire.AckMessage) { HandleGunSoulAck(packet, connection.assignedSlot); return; }
-            if (packet[4] == StateFrameCoalesceWire.Message)
-            { HandleStateCoalescedBatch(packet, source, false); return; }
-            if (packet[4] == MsgHuntProgressAck)
-            { HandleHuntProgressAck(packet, connection); return; }
-            if (packet[4] == MsgEnemyKillProgressAck)
-            { HandleEnemyKillProgressAck(packet, connection); return; }
-            if (packet[4] == MsgBossFlagProgressAck)
-            { HandleBossFlagProgressAck(packet, connection); return; }
-            if (packet[4] == DrillRoomWire.Message && packet[5] == (byte)DrillRoomOperation.Acknowledgement)
-            {
-                if (currentEnvelopeBinding == connection.originBinding) HandleDrillRoomAcknowledgement(packet, connection);
-                return;
-            }
+            if (TryUpBeforeRecovery(packet, source, connection)) return;
+
             if (connection.recoveryRequired && packet[4] != MsgEnemyRequest)
             {
                 if (packet[4] == MsgPlayerViewport) ViewportGateRejected("host recovery pending", "slot=" + connection.assignedSlot);
@@ -1262,68 +1245,128 @@ namespace EtgMultiplayer
                     ViewportGateRejected("recovery barrier", recoveryReadiness.StageName);
                 return;
             }
+
+            // A matching route consumes the packet even if its handler does not act on it.
+            if (TryUpAudioAndEffects(packet, source, connection)) return;
+            if (TryUpPlayerPresentation(packet, connection)) return;
+            if (TryUpCombatAndStats(packet, source, connection)) return;
+            if (TryUpTransactions(packet, source, connection)) return;
+            if (TryUpRelaysAndObjects(packet, source, connection)) return;
+            TryUpMotionAndDescriptors(packet, source, connection);
+        }
+
+        private bool TryUpBeforeRecovery(byte[] packet, PeerHandle source, Peer connection)
+        {
+            if (packet[4] == CrestOfferingWire.Message
+                && (packet[6] == (byte)CrestOfferingCommand.Ack
+                    || packet[6] == (byte)CrestOfferingCommand.Query
+                    || packet[6] == (byte)CrestOfferingCommand.Cancel))
+            {
+                HandleCrestOfferingPacket(packet, source);
+                return true;
+            }
+            // 0x86 install receipt: transport/install confirmation (same class as the authored-audio
+            // ACK below), not a gameplay commit: handle before the recovery/readiness gates.
+            if (packet[4] == MsgGoopBaselineApplied) { HandleGoopBaselineApplied(packet, source); return true; }
+            // Receiver storage ACKs do not authorize gameplay or complete recovery.
+            if (packet[4] == AuthoredAudioDeliveryWire.AckMessage)
+            { HandleAuthoredAudioDeliveryAck(packet, connection); return true; }
+            if (packet[4] == MsgSellControl)
+            {
+                if (currentEnvelopeBinding == connection.originBinding) HandleSellControl(packet, source);
+                return true;
+            }
+            if (packet[4] == GunSoulResetWire.AckMessage) { HandleGunSoulAck(packet, connection.assignedSlot); return true; }
+            if (packet[4] == StateFrameCoalesceWire.Message)
+            { HandleStateCoalescedBatch(packet, source, false); return true; }
+            if (packet[4] == MsgHuntProgressAck)
+            { HandleHuntProgressAck(packet, connection); return true; }
+            if (packet[4] == MsgEnemyKillProgressAck)
+            { HandleEnemyKillProgressAck(packet, connection); return true; }
+            if (packet[4] == MsgBossFlagProgressAck)
+            { HandleBossFlagProgressAck(packet, connection); return true; }
+            if (packet[4] == DrillRoomWire.Message && packet[5] == (byte)DrillRoomOperation.Acknowledgement)
+            {
+                if (currentEnvelopeBinding == connection.originBinding) HandleDrillRoomAcknowledgement(packet, connection);
+                return true;
+            }
+            return false;
+        }
+
+        private bool TryUpAudioAndEffects(byte[] packet, PeerHandle source, Peer connection)
+        {
             // #220：客机的枪/duck 音频上行（0xBF）按 gameplay 口径过上面的 recovery/ready 门；
             // 恢复期这里拒收，客机 sender 会重试（不绕过门，也不回 ACK）。
             if (packet[4] == AuthoredAudioDeliveryWire.Message)
-            { HandleAuthoredAudioUplink(packet, connection); return; }
+            { HandleAuthoredAudioUplink(packet, connection); return true; }
             if (packet[4] == CrestOfferingWire.Message)
-            { HandleCrestOfferingPacket(packet, source); return; }
+            { HandleCrestOfferingPacket(packet, source); return true; }
             if (packet[4] == CoopSignalWire.Message)
-            { HandleCoopSignalUplink(packet, connection); return; }
+            { HandleCoopSignalUplink(packet, connection); return true; }
             if (packet[4] == PlayerImpactAudioWire.Message)
-            { HandlePlayerImpactAudioUplink(packet, connection); return; }
+            { HandlePlayerImpactAudioUplink(packet, connection); return true; }
             if (packet[4] == ConsumablePickupVfxWire.Message)
-            { HandleConsumablePickupVfxUplink(packet, connection); return; }
+            { HandleConsumablePickupVfxUplink(packet, connection); return true; }
             // #639：客机自己着火时的那一次爆点上行为主机；主机本地播 + 广播给其余客机。
             if (packet[4] == PlayerBurnBurstWire.Message)
-            { HandlePlayerBurnBurstUplink(packet, connection); return; }
+            { HandlePlayerBurnBurstUplink(packet, connection); return true; }
             // #640/#647：客机操作者的翻滚/烟幕弹 poof 上行；主机本地播 + 转发给其余客机。
             if (packet[4] == PlayerItemPoofWire.Message)
-            { HandlePlayerItemPoofUplink(packet, connection); return; }
+            { HandlePlayerItemPoofUplink(packet, connection); return true; }
             if (packet[4] == CompatAttachedVfxWire.Message)
-            { HandleCompatAttachedVfxUplink(packet, connection); return; }
+            { HandleCompatAttachedVfxUplink(packet, connection); return true; }
             if (packet[4] == CoopPastDuelWire.Message)
-            { HandleCoopPastDuelUplink(packet, connection); return; }
+            { HandleCoopPastDuelUplink(packet, connection); return true; }
             // PR17：客机固定世界坐标一次性物品特效上行（0x3F）；主机本地播一次 + 转发给其余客机。
             if (packet[4] == CompatWorldPointVfxWire.Message)
-            { HandleCompatWorldPointVfxUplink(packet, connection); return; }
+            { HandleCompatWorldPointVfxUplink(packet, connection); return true; }
             if (packet[4] == CompatExploderVfxWire.Message)
-            { HandleCompatExploderVfxUplink(packet, connection); return; }
+            { HandleCompatExploderVfxUplink(packet, connection); return true; }
+            return false;
+        }
+
+        private bool TryUpPlayerPresentation(byte[] packet, Peer connection)
+        {
             // #643：客机自己那份围巾的网格上行；主机本地应用 + 原样转发给其余客机。
             if (packet[4] == ScarfMeshWire.Message)
-            { HandleScarfMeshUplink(packet, connection); return; }
+            { HandleScarfMeshUplink(packet, connection); return true; }
             if (packet[4] == PlayerCheeseWire.Message)
-            { HandlePlayerCheeseUplink(packet, connection); return; }
+            { HandlePlayerCheeseUplink(packet, connection); return true; }
             if (packet[4] == PlayerCardboardWire.Message)
-            { HandlePlayerCardboardUplink(packet, connection); return; }
+            { HandlePlayerCardboardUplink(packet, connection); return true; }
             if (packet[4] == MsgPlayerCigaretteState || packet[4] == MsgPlayerCigaretteEvent)
-            { HandlePlayerCigaretteUplink(packet, connection); return; }
+            { HandlePlayerCigaretteUplink(packet, connection); return true; }
             if (packet[4] == MsgPlayerDownwellAfterImageState || packet[4] == MsgPlayerDownwellAfterImageEvent)
-            { HandlePlayerDownwellAfterImageUplink(packet, connection); return; }
+            { HandlePlayerDownwellAfterImageUplink(packet, connection); return true; }
             if (packet[4] == MsgPlayerCosmic)
-            { HandlePlayerCosmicUplink(packet, connection); return; }
+            { HandlePlayerCosmicUplink(packet, connection); return true; }
             if (packet[4] == MsgCompatPersistentVisual)
-            { HandleCompatPersistentVisualUplink(packet, connection); return; }
+            { HandleCompatPersistentVisualUplink(packet, connection); return true; }
             if (packet[4] == MsgPlayerBattleStandardState)
-            { HandlePlayerBattleStandardUplink(packet, connection); return; }
+            { HandlePlayerBattleStandardUplink(packet, connection); return true; }
             if (packet[4] == MsgPlayerRageFaceState || packet[4] == MsgPlayerRageFaceEvent)
-            { HandlePlayerRageFaceUplink(packet, connection); return; }
+            { HandlePlayerRageFaceUplink(packet, connection); return true; }
             if (packet[4] == MsgPlayerJetpackState)
-            { HandlePlayerJetpackUplink(packet, connection); return; }
+            { HandlePlayerJetpackUplink(packet, connection); return true; }
             if (packet[4] == MsgGunLightState)
-            { HandleGunLightUplink(packet, connection); return; }
+            { HandleGunLightUplink(packet, connection); return true; }
             if (packet[4] == MsgTalkingGunState)
-            { HandleTalkingGunUplink(packet, connection); return; }
+            { HandleTalkingGunUplink(packet, connection); return true; }
             if (packet[4] == MsgBlackHoleState || packet[4] == MsgBlackHoleEnd)
-            { HandleBlackHoleUplink(packet, connection); return; }
+            { HandleBlackHoleUplink(packet, connection); return true; }
             if (packet[4] == MsgInstantSingleVisual)
-            { HandleInstantSingleVisualUplink(packet, connection); return; }
+            { HandleInstantSingleVisualUplink(packet, connection); return true; }
             if (packet[4] == MsgCompatProjectileImpactVfx)
-            { HandleCompatProjectileImpactVfxUplink(packet, connection); return; }
+            { HandleCompatProjectileImpactVfxUplink(packet, connection); return true; }
             if (packet[4] == PlayerDustWire.Message)
-            { HandlePlayerDustUplink(packet, connection); return; }
+            { HandlePlayerDustUplink(packet, connection); return true; }
             if (packet[4] == MsgPlayerArmorDrop)
-            { HandlePlayerArmorDropUplink(packet, connection); return; }
+            { HandlePlayerArmorDropUplink(packet, connection); return true; }
+            return false;
+        }
+
+        private bool TryUpCombatAndStats(byte[] packet, PeerHandle source, Peer connection)
+        {
             if (packet[4] == MsgRoomState) HandleRoomState(packet);
             else if (packet[4] == MsgEnemyRequest) HandleEnemyRequest(packet, source);
             else if (packet[4] == ProjectileDescriptorCatalog.MsgTemplateCatalogRequest)
@@ -1361,7 +1404,13 @@ namespace EtgMultiplayer
             // 不信包内自称（同 vitals/`P5-10`/`P5-5` 的既有口径）。
             else if (packet[4] == PlayerStatsWire.MsgPlayerStats)
                 AcceptPlayerStats(connection.assignedSlot, packet);
-            else if (packet[4] == MsgPickupDrop) HandlePickupDrop(packet, source);
+            else return false;
+            return true;
+        }
+
+        private bool TryUpTransactions(byte[] packet, PeerHandle source, Peer connection)
+        {
+            if (packet[4] == MsgPickupDrop) HandlePickupDrop(packet, source);
             else if (packet[4] == MsgPickupRetract) HandlePickupRetract(packet, source);
             else if (packet[4] == MsgGoopRequest) HandleGoopRequest(packet, connection);
             else if (packet[4] == MsgCoinClaim) HandleCoinClaim(packet, connection);
@@ -1384,7 +1433,13 @@ namespace EtgMultiplayer
             // MsgActiveItemUsed; the host is the only process allowed to run it.
             else if (packet[4] == MsgActiveItemUse) HandleActiveItemUse(packet, source);
             else if (packet[4] == MsgPickupShare) HandlePickupShare(packet, source);
-            else if (packet[4] == MsgPlayerShots) RelayPlayerShotPacket(packet, source, false);
+            else return false;
+            return true;
+        }
+
+        private bool TryUpRelaysAndObjects(byte[] packet, PeerHandle source, Peer connection)
+        {
+            if (packet[4] == MsgPlayerShots) RelayPlayerShotPacket(packet, source, false);
             else if (packet[4] == GhostShotWire.MsgGhostShotIntent)
                 AcceptGhostShotIntent(connection.assignedSlot, GhostShotWire.ReadIntent(packet), connection.originBinding);
             // P5-12/P5-13：同伴/Guon 的上报由主机中继给其余端（持有端 → 主机 → 全体）。
@@ -1416,7 +1471,13 @@ namespace EtgMultiplayer
                 HandleHeartDepositPacket(packet, connection);
             else if (packet[4] == EtgMultiplayerHeartStorageWire.MsgWithdraw)
                 HandleHeartWithdrawPacket(packet, connection);
-            else if (packet[4] == MsgPlayerShotEnds) RelayPlayerShotPacket(packet, source, true);
+            else return false;
+            return true;
+        }
+
+        private bool TryUpMotionAndDescriptors(byte[] packet, PeerHandle source, Peer connection)
+        {
+            if (packet[4] == MsgPlayerShotEnds) RelayPlayerShotPacket(packet, source, true);
             else if (packet[4] == BigShotgunWire.Message) RelayBigShotgunVisual(packet, source);
             else if (packet[4] == InstantSlowWire.Message) HandleInstantSlow(packet, source);
             else if (packet[4] == MsgPlayerMesh) RelayPlayerMeshPacket(packet, source, false);
@@ -1437,7 +1498,10 @@ namespace EtgMultiplayer
             // gated on a descriptor that never arrived.
             else if (packet[4] == MsgWeaponDescriptor) HandleClientWeaponDescriptor(packet, connection);
             else if (packet[4] == MsgWeaponDescriptorRequest) HandleClientWeaponDescriptorRequest(packet, connection);
+            else return false;
+            return true;
         }
+
         private byte[] BuildEnemyDefinition(int id, EnemyState state)
         {
             string guid = state.guid;

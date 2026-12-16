@@ -295,9 +295,23 @@ namespace EtgMultiplayer
             skin.button.fontSize = 13;
             skin.button.fontStyle = FontStyle.Bold;
 
-            skin.toggle.normal.textColor = skin.toggle.hover.textColor = Ink;
-            skin.toggle.onNormal.textColor = skin.toggle.onHover.textColor = BrassBright;
+            // F9 使用完整一行的像素描边；选中状态还由调用者的 ASCII 前缀明确标出。
+            skin.toggle.border = one;
+            skin.toggle.padding = new RectOffset(10, 8, 4, 4);
+            skin.toggle.contentOffset = Vector2.zero;
+            skin.toggle.alignment = TextAnchor.MiddleLeft;
+            skin.toggle.fixedWidth = 0f;
+            skin.toggle.fixedHeight = 26f;
+            skin.toggle.stretchWidth = true;
             skin.toggle.fontSize = 13;
+            Paint(skin.toggle.normal, field, Ink);
+            Paint(skin.toggle.hover, fieldFocus, BrassBright);
+            Paint(skin.toggle.focused, fieldFocus, BrassBright);
+            Paint(skin.toggle.active, box, Ink);
+            Paint(skin.toggle.onNormal, button, BrassBright);
+            Paint(skin.toggle.onHover, buttonHover, BrassBright);
+            Paint(skin.toggle.onFocused, buttonHover, BrassBright);
+            Paint(skin.toggle.onActive, buttonActive, BrassBright);
 
             skin.textField.border = one;
             Paint(skin.textField.normal, field, Ink);

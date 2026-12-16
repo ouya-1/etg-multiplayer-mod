@@ -60,11 +60,24 @@ foreach ($mode in $modes) {
         $masterySource = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerMasteryHiddenFloor.cs'))
         $prefixNames = @([regex]::Matches($masterySource, 'harmony\.Patch\(applyTrap, prefix: new HarmonyMethod\(hooks, "(\w+)"\)\)') |
             ForEach-Object { $_.Groups[1].Value })
-        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($masterySource)
-        $prefixes = @($tree.GetRoot().DescendantNodes() | Where-Object {
-            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -cin $prefixNames
-        })
-        if ($prefixes.Count -ne $prefixNames.Count -or $prefixes.Count -eq 0) { throw 'Incomplete trap Harmony prefix inventory' }
+        if ($prefixNames.Count -ne 65 -or @($prefixNames | Sort-Object -CaseSensitive -Unique).Count -ne 65) {
+            throw 'Expected 65 distinct trap Harmony registrations'
+        }
+        # The registration and the prefix need not be in the same partial file.
+        . (Join-Path $project 'tools/test_input_index.ps1')
+        $index = New-TestInputIndex -SourceDirectory $source
+        $owner = $index.Compilation.GetTypeByMetadataName('EtgMultiplayer.EtgMultiplayerPlugin')
+        # Only syntax is needed: Unity types such as Vector2 are not referenced by this offline index.
+        $byName = @{}
+        foreach ($part in $owner.DeclaringSyntaxReferences) {
+            foreach ($node in $part.GetSyntax([Threading.CancellationToken]::None).Members) {
+                if ($node -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) { continue }
+                $name = $node.Identifier.ValueText
+                if ($name -cin $prefixNames) { $byName.Add($name, $node) }
+            }
+        }
+        if ($byName.Count -ne $prefixNames.Count) { throw 'Incomplete trap Harmony prefix inventory' }
+        $prefixes = $byName.Values
         $aliases = @{ int = 'Int32'; uint = 'UInt32'; byte = 'Byte'; 'byte[]' = 'Byte[]' }
         foreach ($prefix in $prefixes) {
             foreach ($parameter in $prefix.ParameterList.Parameters) {

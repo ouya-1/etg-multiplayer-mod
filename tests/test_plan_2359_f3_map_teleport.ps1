@@ -1,9 +1,13 @@
 # Offline F3 regression. Compile the production client, host and wire plus the actual
 # room-state/teleporter paths with C# 5. No game, sockets, disk assembly or external build.
 $ErrorActionPreference = 'Stop'
-$src = Join-Path (Split-Path $PSScriptRoot -Parent) 'src'
-function Read-Unit($unit) {
-    [IO.File]::ReadAllText((Join-Path $src "EtgMultiplayer$unit.cs"))
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$sourceFiles = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot '../src'))
+function Read-Unit([string]$unit) {
+    $leaf = "EtgMultiplayer$unit.cs"
+    $found = @($sourceFiles | Where-Object Name -eq $leaf)
+    if ($found.Count -ne 1) { throw "Expected one $leaf in src, found $($found.Count)" }
+    [IO.File]::ReadAllText($found[0].FullName)
 }
 function Section([string]$source, [string]$from, [string]$to) {
     $i = $source.IndexOf($from, [StringComparison]::Ordinal)
@@ -17,13 +21,14 @@ function Member([string]$source, [string]$from) {
     (Section $source $from ([char]10 + '        }')) + [char]10 + '        }'
 }
 $rooms = Read-Unit Rooms
-$mastery = Read-Unit MasteryHiddenFloor
 $wire = Read-Unit MapTeleportWire
 $clientLoop = Section $rooms 'private void TickNetworkRooms(' 'private void ClearNetworkRooms('
 $cs = @(
-    'using System.Collections.Generic; using System.Runtime.InteropServices;'
+    'using System.Runtime.InteropServices;'
     (Read-Unit MapTeleport)
     (Read-Unit MapTeleportRequest)
+    (Read-Unit MapTeleportArrivalRules)
+    (Read-Unit MapTeleportAdmissionRules)
     $wire.Substring($wire.IndexOf('namespace EtgMultiplayer'))
     @'
 namespace HarmonyLib {
@@ -181,8 +186,6 @@ namespace EtgMultiplayer {
     (Member (Read-Unit MinimapCoopRules) 'public static bool ShouldBlockClientRemoteTeleporterByNetworkState(')
     '} public partial class EtgMultiplayerPlugin {'
     (Member (Read-Unit GhostExploration) 'private static bool IsPermanentSecretRoom(')
-    (Section $mastery 'private static readonly FieldInfo MasteryTeleporterRoomField' 'private static readonly MethodInfo MasteryMirrorStartMethod')
-    (Section $mastery 'private static void TeleporterTeammateActivatePostfix(' 'private static bool DemonFaceWaterBeamPrefix(')
     (Section $rooms 'private float nextTeleporterReconcileLogAt' 'private sealed class ClientRoomClearWitness')
     (Member $rooms 'private sealed class NetworkRoom')
     (Member $rooms 'private static int NetworkRoomKey(')

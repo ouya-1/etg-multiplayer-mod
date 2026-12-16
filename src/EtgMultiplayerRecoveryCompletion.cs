@@ -265,8 +265,7 @@ namespace EtgMultiplayer
                 }
                 RestoreCoopPlayerNative(player, false, ownsSnapshot, completion.nativeDamage,
                     completion.coopCollisions, completion.coopColor, validate);
-                player.CurrentInputState = PlayerInputState.AllInput;
-                validate();
+
                 if (heal)
                 {
                     completion.health.TriggerInvulnerabilityPeriod(2f);
@@ -274,14 +273,7 @@ namespace EtgMultiplayer
                 }
                 completion.restoredAlive = true;
             }
-            validate();
-            player.ClearInputOverride(RecoveryInput);
-            validate();
-            completion.nativeDamage = completion.nextDowned
-                || (ownsSnapshot ? completion.coopDamage : completion.recoveryDamage)
-                || (completion.debug && completion.godMode);
-            completion.health.PreventAllDamage = completion.nativeDamage;
-            validate();
+
             completion.after.health = completion.nativeHealth;
             completion.after.maximum = completion.nativeMaximum;
             completion.after.armor = completion.nativeArmor;
@@ -306,6 +298,45 @@ namespace EtgMultiplayer
             validate();
         }
 
+        // No native input or damage lease is released during the staged restore.
+        // Keep the recovery gate closed across release callbacks, then publish only
+        // if the same native player and ACK are still current.
+        private void ReleaseCompletedClientRecoveryProtection(ClientRecoveryCompletion completion)
+        {
+            RequireClientRecoveryCompletion(completion);
+            if (completion.restoredAlive)
+            {
+                completion.player.CurrentInputState = PlayerInputState.AllInput;
+                RequireClientRecoveryCompletion(completion);
+            }
+            completion.player.ClearInputOverride(RecoveryInput);
+            RequireClientRecoveryCompletion(completion);
+            bool ownsSnapshot = ReferenceEquals(completion.coopOwner, completion.player)
+                && completion.coopOwnerId == completion.playerId;
+            completion.nativeDamage = completion.nextDowned
+                || (ownsSnapshot ? completion.coopDamage : completion.recoveryDamage)
+                || (completion.debug && completion.godMode);
+            completion.health.PreventAllDamage = completion.nativeDamage;
+            RequireClientRecoveryCompletion(completion);
+        }
+
+        private bool OwnsClientRecoveryAcknowledgement(ClientRecoveryHandshake attempt)
+        {
+            return attempt != null && ReferenceEquals(clientRecoveryHandshake, attempt)
+                && ClientRecoveryHandshakeCurrent(attempt);
+        }
+
+        private bool ClientRecoveryPublicationCurrent(ClientRecoveryCompletion completion)
+        {
+            ClientRecoveryHandshake attempt = completion.handshake;
+            return completion.completed && Instance == this
+                && RecoveryIdentityMatches(true, attempt.slot, attempt.wire, attempt.run, attempt.participant,
+                    attempt.epoch, attempt.binding) && myFloor == attempt.floor && manualPeer.Equals(attempt.connection)
+                && clientRecoveryCompletedEpoch == attempt.epoch && clientRecoveryHandshake == null
+                && GameManager.HasInstance && ReferenceEquals(GameManager.Instance, attempt.manager)
+                && completion.player != null && ReferenceEquals(attempt.manager.PrimaryPlayer, completion.player);
+        }
+
         private void PublishClientRecoveryCompletion(ClientRecoveryCompletion completion)
         {
             RequireClientRecoveryCompletion(completion);
@@ -317,7 +348,7 @@ namespace EtgMultiplayer
             localVitals.armor = completion.after.armor; localVitals.damageTaken = completion.after.damageTaken;
             localVitals.armorLost = completion.after.armorLost; localVitals.deaths = completion.after.deaths;
             completion.player.DeathsThisRun = completion.after.deaths;
-            localDowned = completion.nextDowned;
+            SetLocalDowned(completion.nextDowned);
             if (completion.journalReceipt != null) localCloneWaiting = (completion.after.flags & 4) != 0;
             if (completion.journalReceipt != null) localGunSoulWaiting = (completion.after.flags & 32) != 0;
             if (completion.nextDowned)
@@ -330,7 +361,7 @@ namespace EtgMultiplayer
                 coopProtectedPlayer = completion.player; coopProtectedPlayerId = completion.playerId;
                 coopSavedPreventDamage = completion.nextCoopDamage;
                 coopSavedCollisions = completion.nextCoopCollisions; coopSavedColor = completion.nextCoopColor;
-                localLifePhase = completion.lifeBefore.phase;
+                SetLocalLifePhase(completion.lifeBefore.phase);
             }
             else
             {
@@ -338,9 +369,10 @@ namespace EtgMultiplayer
                 coopProtectedPlayer = null; coopProtectedPlayerId = 0;
                 if (completion.restoredAlive || completion.lifeBefore.reason == LifeReasonFloorLoad)
                 {
-                    localLifePhase = completion.lifeBefore.phase == LifePhaseAlive
-                        ? LifePhaseAlive : LifePhaseRecovering;
-                    localRecoveryStart = localLifePhase == LifePhaseAlive ? 0f : completion.completedAt;
+                    if (completion.lifeBefore.phase == LifePhaseAlive)
+                        SetLocalAliveAndClearRecoveryStart();
+                    else
+                        BeginLocalRecoveryAt(completion.completedAt);
                 }
             }
             recoveryProtectedPlayer = null;
@@ -367,6 +399,7 @@ namespace EtgMultiplayer
         {
             if (clientRecoveryCompletionActive || !ClientRecoveryHandshakeMatches(packet, source)) return;
             clientRecoveryCompletionActive = true;
+            ClientRecoveryHandshake attempt = clientRecoveryHandshake;
             ClientRecoveryCompletion completion = null;
             try
             {
@@ -385,6 +418,7 @@ namespace EtgMultiplayer
                 clientRecoveryCompletions.Add(player, completion);
                 completion.started = true;
                 ApplyClientRecoveryCompletion(completion, ReadVitalsCoreRecord(frozen, RecoveryHandshakeVitalsOffset));
+                ReleaseCompletedClientRecoveryProtection(completion);
                 PublishClientRecoveryCompletion(completion);
             }
             catch (Exception error)
@@ -394,24 +428,29 @@ namespace EtgMultiplayer
                 {
                     try
                     {
-                        // A native failure can follow input release; only the still-current lease may be protected.
-                        RequireClientRecoveryCompletion(completion);
-                        completion.player.SetInputOverride(RecoveryInput);
-                        RequireClientRecoveryCompletion(completion);
-                        completion.health.PreventAllDamage = true;
+                        // Native output validation can fail while this still owns the player.
+                        // Reprotect only that exact owner; do not touch a callback-installed replacement.
+                        if (OwnsClientRecoveryAcknowledgement(attempt))
+                        {
+                            completion.player.SetInputOverride(RecoveryInput);
+                            if (OwnsClientRecoveryAcknowledgement(attempt))
+                                completion.health.PreventAllDamage = true;
+                        }
                     }
                     catch (Exception protectionError) { failure += "; recovery protection: " + protectionError.Message; }
                     finally { completion.failed = true; }
                 }
-                SetRecoveryError("Recovery acknowledgement remains blocked: " + failure);
+                if (OwnsClientRecoveryAcknowledgement(attempt))
+                    SetRecoveryError("Recovery acknowledgement remains blocked: " + failure);
+                else LogBoth("Discarded retired recovery acknowledgement: " + failure);
             }
             finally { clientRecoveryCompletionActive = false; }
-            if (completion != null && completion.completed)
-            {
-                if (steamLobby != null) steamLobby.NoteBaselineInstalled();
-                PersistClientRecovery();
-                LogBoth("Client recovery acknowledged; original slot " + mySlot + " is playable.");
-            }
+            if (completion == null || !ClientRecoveryPublicationCurrent(completion)) return;
+            if (steamLobby != null) steamLobby.NoteBaselineInstalled();
+            if (!ClientRecoveryPublicationCurrent(completion)) return;
+            PersistClientRecovery();
+            if (ClientRecoveryPublicationCurrent(completion))
+                LogBoth("Client recovery acknowledged; original slot " + attempt.slot + " is playable.");
         }
     }
 }

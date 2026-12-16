@@ -10,6 +10,39 @@ function Plain($path) {
     }
 }
 Plain $PSCommandPath
+. (Join-Path $root 'tools/test_input_index.ps1')
+$sources = foreach ($file in Get-EtgmSourceFile (Join-Path $root 'src')) {
+    $path = (Get-TestInputPlainItem $file.FullName).FullName
+    @{ Path=$path; Text=[IO.File]::ReadAllText($path) }
+}
+$bindings = @{ Path='R24BMasteryBindingTypes.cs'; Text='public class Chest {} public class RewardPedestal {}' }
+$index = New-TestInputIndex -VirtualSource (@($sources) + $bindings)
+$owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$mimicHooks = (New-TestProjection -Index $index -MemberIds @(
+    "M:$owner.HostChestMimicPrefirePrefix(Chest,System.Boolean@)"
+    "M:$owner.HostChestMimicPrefirePostfix(Chest,System.Boolean)"
+    "M:$owner.HostPedestalMimicPrefirePrefix(RewardPedestal,System.Boolean@)"
+    "M:$owner.HostPedestalMimicPrefirePostfix(RewardPedestal,System.Boolean)"
+)).Code
+$mimicRules = (New-TestProjection -Index $index -MemberIds @(
+    'M:EtgMultiplayer.MasteryHiddenFloorRules.ShouldPublishMimicPrefireAchievement(System.Boolean,System.Boolean,System.Boolean,System.Boolean)'
+    'M:EtgMultiplayer.MasteryHiddenFloorRules.IsAdditionalSharedBossAchievement(System.Int32,System.Int32)'
+)).Code
+# Older source snapshots may omit this partial hook. If present, extract the implementation, not its forward declaration.
+$partialId = "M:$owner.IncludeMasteryAchievement(System.Int32,System.Boolean@)"
+$partialSymbols = @([Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId($partialId,$index.Compilation))
+$masteryImplementation = ''
+if ($partialSymbols.Count) {
+    $declaration = Get-TestMember -Index $index -Id $partialId -RefKinds None,Ref
+    if ($declaration.Node.Body) { $masteryImplementation = $declaration.Source }
+    else {
+        $implementation = $partialSymbols[0].PartialImplementationPart
+        if ($implementation) {
+            if ($implementation.DeclaringSyntaxReferences.Length -ne 1) { throw "Ambiguous implementation: $partialId" }
+            $masteryImplementation = $implementation.DeclaringSyntaxReferences[0].GetSyntax([Threading.CancellationToken]::None).ToString()
+        }
+    }
+}
 function Unit($name) {
     $leaf = if ($name -eq 'PoseBufferSlot') { "$name.cs" } else { "EtgMultiplayer$name.cs" }
     $path = Join-Path $root "src/$leaf"
@@ -45,10 +78,11 @@ Require World '|| type == MsgBossFlagProgress || type == MsgBossFlagProgressAck'
 if ((Member World 'private static bool CanBorrowEnvelopeInner(') -match 'MsgBossFlagProgress|0xE9|0xEA') {
     throw 'E9/EA must not share the unleased receive buffer across callbacks'
 }
-Require Mod 'if (IsClient) DispatchBossFlagProgress(data);'
+# Project the actual ingress and pre-recovery branches below; an unrelated occurrence is not a route.
 Require Floors 'networkRestartLockedPlayer = gm.PrimaryPlayer;'
 Require Floors 'if (newSession) RefreshBossFlagProgressRun();'
-$units = 'Protocol','ReliableStream','PacketSlice','ProjectileWire','CompatCatalogHello','TeamEntryWire','PoseBufferSlot' |
+$units = 'Protocol','ReliableStream','PacketSlice','ProjectileWire','CompatCatalogHello','TeamEntryWire',
+    'PoseBufferSlot','DifficultyRules','DoorLockWire','SharedKeysCore' |
     ForEach-Object { Unit $_ }
 $flags = [regex]::Matches((Source BossFlagProgress),'\bGungeonFlags\.(\w+)') |
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
@@ -71,8 +105,7 @@ namespace EtgMultiplayer {
     Member ProjectileDescriptor 'public static class ContentManifest' 4
     'public enum GungeonFlags {' + ($flags -join ',') + '}'
     'static class MasteryHiddenFloorRules {'
-    Member MasteryHiddenFloorRules 'public static bool ShouldPublishMimicPrefireAchievement('
-    Member MasteryHiddenFloorRules 'public static bool IsAdditionalSharedBossAchievement('
+    $mimicRules
     '}'
 @'
     public enum Achievement { BEAT_A_JAMMED_BOSS=2, KILL_BOSS_WITH_GLITTER=19, PREFIRE_ON_MIMIC=37 }
@@ -85,7 +118,7 @@ namespace EtgMultiplayer {
         public PlayableCharacters characterIdentity;
         public bool IsTemporaryEeveeForUnlock,IsUsingAlternateCostume,CharacterUsesRandomGuns;
     }
-    public struct QuickRestartOptions {}
+    public struct QuickRestartOptions {public byte ChallengeMode;}
     public class GameManager {
         public static bool HasInstance=true;
         public static GameManager Instance=new GameManager();
@@ -163,6 +196,7 @@ namespace EtgMultiplayer {
         Floor currentFloorDescriptor;
         PlayerController networkRestartLockedPlayer;
         bool coordinatedRestart,nextFloorRestartsRun;
+        RunDifficultyRules lockedRunDifficultyRules=RunDifficultyRules.CreateNormal();
         void StartSession(bool restart){sessionEpoch++;hostFloorCounter=0;}
         void ReleaseRecoveryProtection(){}
         void ClearEnemies(){}
@@ -211,20 +245,51 @@ namespace EtgMultiplayer {
         static bool IsCompletePacket(byte[] d){throw new Exception("unexpected array fallback");}
         static bool CanBorrowEnvelopeInner(byte type){return false;}
         byte[] BorrowEnvelopeInnerBuffer(int n){throw new Exception();}
-        void DispatchClientWorldPacket(byte[] data,PeerHandle source){
-            if(data[4]!=MsgBossFlagProgress)throw new Exception();
-            DispatchBossFlagProgress(data);
-        }
+        long hwpChunkEntered,hwpStatsEntered;
+        // Every unrelated handler fails the test if an earlier branch steals E9 or EA.
+        void AcceptFloorDescriptor(byte[] b){throw new Exception();}
+        void HandleStateCoalescedBatch(byte[] b,PeerHandle h,bool client){throw new Exception();}
+        void HandleHuntProgress(byte[] b){throw new Exception();}
+        void HandleEnemyKillProgress(byte[] b){throw new Exception();}
+        void HandleCrestOfferingPacket(byte[] b,PeerHandle h){throw new Exception();}
+        void HandleGoopBaselineApplied(byte[] b,PeerHandle h){throw new Exception();}
+        void HandleAuthoredAudioDeliveryAck(byte[] b,Peer p){throw new Exception();}
+        void HandleSellControl(byte[] b,PeerHandle h){throw new Exception();}
+        void HandleGunSoulAck(byte[] b,int slot){throw new Exception();}
+        void HandleHuntProgressAck(byte[] b,Peer p){throw new Exception();}
+        void HandleEnemyKillProgressAck(byte[] b,Peer p){throw new Exception();}
+        void HandleDrillRoomAcknowledgement(byte[] b,Peer p){throw new Exception();}
 '@
-    Part World 'private void HandleClientWorldPacket(' 'if (packet[4] == CrestOfferingWire.Message'
-    Part World 'if (packet[4] == MsgBossFlagProgressAck)' 'if (packet[4] == DrillRoomWire.Message'
-    'throw new Exception();}'
+    foreach ($field in 'MsgRunStats','MsgFloorDescriptor','MsgSessionStart','MsgFloorSync','MsgEnemyHitAck',
+        'MsgHuntProgress','MsgEnemyKillProgress','MsgSellControl','MsgHuntProgressAck','MsgEnemyKillProgressAck') {
+        (Get-TestMember -Index $index -Id "F:$owner.$field").Source
+    }
+    foreach ($type in 'CrestOfferingCommand','DrillRoomOperation') {
+        (Get-TestMember -Index $index -Id "T:EtgMultiplayer.$type").Source
+    }
+    foreach ($type in 'CrestOfferingWire','AuthoredAudioDeliveryWire','GunSoulResetWire','DrillRoomWire') {
+        $field = if ($type -in 'AuthoredAudioDeliveryWire','GunSoulResetWire') { 'AckMessage' } else { 'Message' }
+        "static class $type {"
+        (Get-TestMember -Index $index -Id "F:EtgMultiplayer.$type.$field").Source
+        '}'
+    }
+    # Keep each prefix intact, including the prior guards and return statements.
+    Part World 'private void DispatchClientWorldPacket(' 'if (hitReceiveDepth >= MaxHitAckDepth'
+    'throw new Exception("E9 reached hit ACK");}'
+    Part ModProtocolIngress 'private void HandleWorldPacket(' 'if (TryDownProjectilesAndEconomy('
+    'throw new Exception("E9 missed progress dispatch");}'
+    Part ModProtocolIngress 'private bool TryDownProgressAndActors(' 'else if (type == MsgEnemySnap)'
+    'throw new Exception("E9 missed boss flag branch");}'
+    Part World 'private void HandleClientWorldPacket(' 'if (connection.recoveryRequired'
+    'throw new Exception("ACK reached gameplay dispatch");}'
+    Member World 'private bool TryUpBeforeRecovery('
     Member World 'private bool TryGetClientWorldSender('
     Part World 'private readonly PoseBufferSlot poseReceiveBuffer' 'private byte[] WrapWithScope('
     foreach ($signature in 'private byte[] WrapWithScope(','private byte[] WrapWorldPacket(',
         'private bool IsWorldSessionEnvelopeReady(','private ushort CurrentWorldFloor(','private void SendWorldPacket(',
         'private static bool TryReadWorldPayload(','private static bool TryPrepareWorldEnvelope(',
-        'private void DispatchWorldEnvelope(') { Member World $signature }
+        'private void DispatchWorldEnvelope(','private bool AdmitWorldEnvelope(',
+        'private void DeliverWorldInner(') { Member World $signature }
     Member PacketValidation 'private static byte[] CopyPacket('
     Member PacketValidation 'private static bool TryValidatePacketRange('
     Part PacketValidation 'private static bool TryValidatePacketShape(' 'int header = offset + 6;'
@@ -235,8 +300,8 @@ namespace EtgMultiplayer {
     'default: throw new Exception();}}'
     Member Mod 'private static byte[] BuildPacket('
     Member Mod 'private static void WritePacketHeader('
-    Member Mod 'private SendResult SendTo('
-    Member Mod 'private SendResult TrySendTo('
+    Member ModSendCoalesce 'private SendResult SendTo('
+    Member ModSendCoalesce 'private SendResult TrySendTo('
     Part Identity '[StructLayout(LayoutKind.Explicit)]' 'private const byte MsgHello ='
     Member Identity 'private static Guid ReadParticipantId('
     Member Identity 'private byte[] BuildSlotAssignment('
@@ -258,10 +323,8 @@ namespace EtgMultiplayer {
     Part BossFlagProgress 'private static void PublishSharedBossProgress(' 'private void PublishCoopPastCultistRewardToParticipant('
     Part BossFlagProgress 'private static bool ApplyLocalCoopPastCultistRewardAndSave(' 'private void TickBossFlagProgress('
     Member BossFlagProgress 'private void TickBossFlagProgress('
-    if ((Source MasteryHiddenFloor).Contains('static partial void IncludeMasteryAchievement(')) {
-        Member MasteryHiddenFloor 'static partial void IncludeMasteryAchievement('
-    }
-    Part MasteryHiddenFloor 'private static void HostChestMimicPrefirePrefix(' 'private static bool ClientBlockPedestalMimicPrefix('
+    $masteryImplementation
+    $mimicHooks
 @'
         const int N=8192,Preheat=512;
         static int checks;
@@ -285,8 +348,9 @@ namespace EtgMultiplayer {
             // Identity writes unbound offers (as in 019f7d0d). Only the new SendTo stamps them.
             byte[] oldHello=c.Hello(),offer=c.Hello(),oldSlot=h.BuildSlotAssignment(p),slot=h.BuildSlotAssignment(p);
             c.SendTo(offer,c.manualPeer);h.SendTo(slot,p.handle);
-            Check(BitConverter.ToInt32(oldHello,60)==403 && BitConverter.ToInt32(offer,60)==403
-                && TeamEntryWire.Valid(slot,255) && TeamEntryWire.Valid(oldSlot,255),"same C402 shapes");
+            Check(BitConverter.ToInt32(oldHello,60)==WireProtocol.CompatibilityRevision
+                && BitConverter.ToInt32(offer,60)==WireProtocol.CompatibilityRevision
+                && TeamEntryWire.Valid(slot,255) && TeamEntryWire.Valid(oldSlot,255),"same C409 shapes");
             h.HandleSessionHello(oldHello,p.handle);
             Check(h.admitted==0&&h.protocolMismatchRejects==1&&h.Sent[6]==RejectReasonProtocol,"old client refused before seat");
             h.HandleParticipantHello(offer,p.handle);
@@ -299,7 +363,7 @@ namespace EtgMultiplayer {
             h.HandleParticipantHello(oldHello,p.handle);h.HandleSessionHello(offer,p.handle);
             Check(h.admitted==2&&c.TryAdmitSlotAssignment(slot),"like versions admitted");
             c.wireSessionId=wire;c.mySlot=1;c.localOriginBinding=p.originBinding;
-            Warm("C402 Hello + SlotAssign",delegate{
+            Warm("C409 Hello + SlotAssign",delegate{
                 c.SendTo(offer,c.manualPeer);h.HandleSessionHello(c.Sent,p.handle);
                 h.SendTo(slot,p.handle);Check(c.TryAdmitSlotAssignment(h.Sent),"matching assignment");
             });
@@ -351,7 +415,10 @@ namespace EtgMultiplayer {
             });
             Check(h.activeTransport.calls-sends==Preheat+N&&c.activeTransport.calls-acks==Preheat+N
                 &&h.pendingBossFlagProgress.Count==1,"retry and duplicate ACK counts");
-            h.Receive(c.Sent,p.handle);Time.unscaledTime+=1;h.TickBossFlagProgress();
+            p.recoveryRequired=true;
+            h.Receive(c.Sent,p.handle);
+            p.recoveryRequired=false;
+            Time.unscaledTime+=1;h.TickBossFlagProgress();
             Check(h.pendingBossFlagProgress.Count==0&&h.activeTransport.calls==sends+Preheat+N,"settled; no extra retry");
         }
         static void Restart(EtgMultiplayerPlugin h,EtgMultiplayerPlugin c,bool wait){
@@ -392,6 +459,9 @@ namespace EtgMultiplayer {
             }
             Check(h.Sent.Length==H+20&&h.Sent[H+5]==1&&h.Sent[H+6]==0
                 &&BitConverter.ToInt32(h.Sent,H+16)==(int)expected,"ordinary achievement publication");
+            int hostAwards=gm.unlocks,hostSends=h.activeTransport.calls;
+            Check(h.TryDownProgressAndActors(MsgBossFlagProgress,new byte[0],p.handle)
+                && gm.unlocks==hostAwards && h.activeTransport.calls==hostSends,"host consumes E9 without dispatch");
             if(carry){
                 if(loseAck)c.Receive(h.Sent,c.manualPeer);
                 Restart(h,c,false);
@@ -457,7 +527,7 @@ namespace EtgMultiplayer {
             Check(h.pendingBossFlagProgress.Count==0,"equal-size nested progress did not overwrite caller");
         }
         public static string Run(){
-            Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==403,"revisions");
+            Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==409,"revisions");
             Admission();
             AchievementPath(true,false,false);AchievementPath(false,false,false);
             AchievementPath(true,true,false);AchievementPath(false,true,false);AchievementPath(true,true,true);

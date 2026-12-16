@@ -2,12 +2,38 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    // #365（2026-10-29 实机 960x540）：联机大厅整页按 PanelLayoutScale 缩放，可系统时钟（右上 120x20）
-    // 与版本角标是固定像素的 IMGUI 叠加层，dfGUI 位图字又只跟 GUIManager 的虚拟单位走。三处纯计算
-    // 集中在这里，tests/LobbyMetricsTests.cs 离线逐档核对；大厅版式代码只调用，不另写数字。
+    // dfGUI 用设计坐标；时钟与版本角标在 IMGUI 层按屏幕像素绘制。
     public partial class EtgMultiplayerPlugin
     {
-        // 系统时钟格的下沿（src/EtgMultiplayerClock.cs：y 6..26；用户 2026-10-06 验收的位置，不挪）。
+        private const float LobbyMargin = 32f, LobbyGap = 16f;
+        private const float LobbyRow = 44f, LobbyAction = 48f;
+        private const float LobbyHeader = 90f, LobbyFooter = 86f;
+        private const float LobbyMaxRailShare = 0.42f;
+
+        // 共用 2:1 双栏和底栏，宽屏把多余空间按比例分给两张卡片。
+        private struct LobbyLayout
+        {
+            public readonly float Width, Height, LeftWidth, RightX, RightWidth, Bottom, FooterY;
+            public LobbyLayout(float width, float height)
+            {
+                Width = width;
+                Height = height;
+                RightWidth = (width - 2 * LobbyMargin - LobbyGap) / 3f;
+                LeftWidth = RightWidth * 2;
+                RightX = LobbyMargin + LeftWidth + LobbyGap;
+                Bottom = height - LobbyFooter - LobbyGap;
+                FooterY = height - (LobbyFooter + LobbyAction) / 2;
+            }
+        }
+
+        // 右侧留出整个版本串和时钟；标签首帧还没测量，先留 340 屏幕像素。
+        private static float LobbyHeaderRight(float width, float screenScale, float badgeWidth)
+        {
+            float rail = Mathf.Max(340f, badgeWidth + 12f) / Mathf.Max(0.25f, screenScale);
+            return width - Mathf.Min(width * LobbyMaxRailShare, rail);
+        }
+
+        // 系统时钟格下沿（src/EtgMultiplayerClock.cs：y 6..26）。
         internal const float SystemClockCellBottom = 26f;
 
         // 屏幕像素 / 设计单位：PanelLayoutScale 给的是虚拟单位里的缩放，再乘「屏幕像素 / 虚拟单位」。
@@ -33,8 +59,8 @@ namespace EtgMultiplayer
             return Mathf.Min(44f, Mathf.Max(22f, (SystemClockCellBottom + 4f) / screenScale));
         }
 
-        // 版本角标在大厅里的空位：底栏两侧按钮之间（左侧最宽的一组到设计 x=494，右侧主按钮从 w-324 起，
-        // 两边各让 12），换算成屏幕像素。
+        // 原生货币栏占用右上角或版本串过宽时，底栏保留的备用区。
+        // 左侧操作在 x=494 前结束，右侧主操作从 w-320 起。
         internal static Rect LobbyBadgeSlot(float designWidth, float designHeight, float screenScale)
         {
             const float left = 506f;

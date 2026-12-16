@@ -161,7 +161,8 @@ internal static class AuditScan
     static string SymbolAssembly(ISymbol symbol) => symbol.ContainingAssembly?.Name ?? "?";
     static void Source(string root, string[] references)
     {
-        var paths = Directory.GetFiles(Path.Combine(root, "src"), "*.cs").Order(StringComparer.Ordinal).ToArray();
+        var paths = Directory.GetFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories)
+            .Order(StringComparer.Ordinal).ToArray();
         var hashes = paths.ToDictionary(path => path, Hash, StringComparer.Ordinal);
         var trees = paths.Select(p => CSharpSyntaxTree.ParseText(File.ReadAllText(p),
             new CSharpParseOptions(LanguageVersion.CSharp5), p)).ToArray();

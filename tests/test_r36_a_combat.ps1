@@ -11,18 +11,22 @@ function Safe($path) {
 }
 for ($p=$PSScriptRoot; $p; $p=Split-Path -Parent $p) { Safe $p }
 Safe (Join-Path $root 'src')
+. (Join-Path $root 'tools/test_input_index.ps1')
+$sources = Get-EtgmSourceFile (Join-Path $root 'src') | Group-Object Name -AsHashTable -AsString
 $oldHost = $Mode -in 'Baseline','OldHost'
 $oldClient = $Mode -in 'Baseline','OldClient'
 $base = '323dd30adc704cd3a5855ee82577b98fd5d9a213'
 function Src($name,$old=$false) {
-    $file = "src/EtgMultiplayer$name.cs"
+    $leaf = "EtgMultiplayer$name.cs"
     if ($old) {
+        $file = "src/$leaf"
         $env:GIT_NO_LAZY_FETCH='1'
         $raw=git --no-optional-locks --no-pager -c core.fsmonitor=false -C $root show --no-textconv --no-ext-diff "$($base):$file"
         if ($LASTEXITCODE) {throw "Missing local baseline: $file"}
         return $raw -join [char]10
     }
-    $path=Join-Path $root $file
+    if ($sources[$leaf].Count -ne 1) {throw "Expected exactly one source: $leaf"}
+    $path=$sources[$leaf][0].FullName
     Safe $path
     [IO.File]::ReadAllText($path).Replace([string][char]13,'')
 }
@@ -49,7 +53,8 @@ $f=Src FreezeHits $oldHost
 $t=Src HealthEffects $oldHost
 $a=Src ActiveEffects $oldClient
 $punch=Src PunchoutStars
-$m=Src MasteryHiddenFloor
+$callbacks=Src HitCallbacksRoomItems
+$callbackHistory=Src ClientHitCallbackAckHistory
 $rules=Src MasteryHiddenFloorRules
 $world=Src World
 $wire=Src Protocol
@@ -69,6 +74,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using System.Text;
+using EtgMultiplayer;
 #if OLDHOST
 using HealthState = System.Nullable<System.Int32>;
 using FreezeState = System.Object;
@@ -117,9 +123,8 @@ public sealed class EtgMultiplayerPlugin {
     foreach ($name in 'LifeOrbHitAckPrefix','ObserveLifeOrbAck','ConfirmLifeOrbHit','LifeOrbAckSeen','LifeOrbDealtHandler') {Member $a $name}
     Part $punch 'private const int PunchoutGunId' 'private void InstallPunchoutStarHooks('
     foreach ($name in 'PunchoutHitAckPrefix','ObservePunchoutAck','BindPunchoutHandler','ConfirmPunchoutHit','PunchoutAckSeen','PunchoutLog') {Member $punch $name}
-    foreach ($name in 'clientHitCallbackAckRing','clientHitCallbackAckCursor','clientHitCallbackAckEpoch') {Field $m $name}
-    Member $m ClientHitCallbackAckSeen
-    Member $m ClientConfirmedHitCallbacksPrefix
+    Field $callbacks clientHitCallbackAckHistory
+    Member $callbacks ClientConfirmedHitCallbacksPrefix
     'static class MasteryHiddenFloorRules {'
     foreach ($name in 'ShouldDispatchClientConfirmedHitCallbacks','ShouldInvokeClientDealtDamageContextCallback',
                'ShouldInvokeClientAnyEnemyDamagedCallback','CountClientBlessedRunGunSwaps') {Member $rules $name}
@@ -676,7 +681,7 @@ public sealed class EtgMultiplayerPlugin {
             &&h.roomLedger["R36"].damage==2*(N+2304)+1,"warm attribution coverage");
     }
     public static int Run(){
-        Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==403
+        Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==409
             &&HostHitQueueCapacityPerConnection==256&&HostHitsPerFrameDrain==4,"wire / budget");
 #if OLDHOST && !OLDCLIENT || OLDCLIENT && !OLDHOST
         Controls();
@@ -690,6 +695,7 @@ public sealed class EtgMultiplayerPlugin {
     }
 }
 '@
+    $callbackHistory
 )
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $tmp=Join-Path $root ('.r36a-'+[guid]::NewGuid().ToString('N'))
