@@ -253,8 +253,7 @@ namespace EtgMultiplayer
         private void RequestNpcBlockner(NpcBlocknerBinding binding, byte command)
         {
             if (binding.PendingCommand != 0 || !TransportReady || !HasManualPeer) return;
-            uint transaction = ++environmentRequestCounter;
-            if (transaction == 0) transaction = ++environmentRequestCounter;
+            uint transaction = ResolveEnvironmentTransaction();
             binding.PendingCommand = command; binding.PendingAt = Time.unscaledTime;
             DispatchEnvironmentRequest(NpcBlocknerWire.Write(new NpcBlocknerFrame { Id = binding.Id,
                 Sequence = transaction, Attempt = binding.Attempt, Phase = command, Slot = mySlot, Request = true },

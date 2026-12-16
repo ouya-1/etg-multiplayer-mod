@@ -188,8 +188,7 @@ namespace EtgMultiplayer
                 if (pending.id == id) return;
             foreach (byte[] pending in pendingEnvironmentSends)
                 if (BitConverter.ToInt32(pending, 8) == id) return;
-            uint txn = ++environmentRequestCounter;
-            if (txn == 0) txn = ++environmentRequestCounter;
+            uint txn = ResolveEnvironmentTransaction();
             Vector3 position = fireplace.transform.position;
             var value = new FireplaceEvent { Id = id, Sequence = txn, Slot = mySlot, X = position.x, Y = position.y };
             DispatchEnvironmentRequest(FireplaceWire.Build(Magic, ProtocolRevision, true, value), id, txn);

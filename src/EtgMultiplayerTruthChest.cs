@@ -32,8 +32,7 @@ namespace EtgMultiplayer
                 if (plugin.IsClient)
                 {
                     if (!plugin.TransportReady || !plugin.HasManualPeer) continue;
-                    uint txn = ++plugin.environmentRequestCounter;
-                    if (txn == 0) txn = ++plugin.environmentRequestCounter;
+                    uint txn = plugin.ResolveEnvironmentTransaction();
                     byte[] packet = plugin.BuildEnvironmentRequestPacket(id, EnvironmentChest, 0f,
                         chest.transform.position, txn);
                     packet[24] = EnvironmentTruthChestUnsealed;

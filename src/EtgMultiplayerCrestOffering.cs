@@ -43,8 +43,7 @@ namespace EtgMultiplayer
         {
             if (!recoveryRuntimeEnabled || currentFloorDescriptor == null) return false;
             if (IsClient && (!TransportReady || !HasManualPeer)) return false;
-            uint request = ++environmentRequestCounter;
-            if (request == 0) request = ++environmentRequestCounter;
+            uint request = ResolveEnvironmentTransaction();
             Vector3 position = binding.door.transform.position;
             var frame = new CrestOfferingFrame {
                 command = CrestOfferingCommand.Request, operation = Guid.NewGuid(), requester = participantId,

@@ -7812,8 +7812,7 @@ namespace EtgMultiplayer
             if (customId <= 0 || !TransportReady || !HasManualPeer) return false;
             if (pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity) return false;
             if (!IsFinite(position.x) || !IsFinite(position.y)) return false;
-            uint txn = ++environmentRequestCounter;
-            if (txn == 0) txn = ++environmentRequestCounter;
+            uint txn = ResolveEnvironmentTransaction();
             byte[] packet = BuildEnvironmentTrapRequestPacket(customId, position, txn, direction);
             // For these effects @8 is the enemy; @32 identifies the pickup. Only C5/DE permit no source (-1).
             if (direction == AppliesGoopDoerTrapAction || direction == ClientBeamTransmogTrapAction
