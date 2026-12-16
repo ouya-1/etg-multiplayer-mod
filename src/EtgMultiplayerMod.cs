@@ -8710,21 +8710,37 @@ namespace EtgMultiplayer
                 return;
             }
 
+            if (TryDownProgressAndActors(type, data, from)) return;
+            if (TryDownProjectilesAndEconomy(type, data, from)) return;
+            if (TryDownBossEffects(type, data)) return;
+            if (TryDownPlayerPresentation(type, data)) return;
+            if (TryDownSceneAndRoom(type, data, from)) return;
+            if (TryDownActionsAndCorpses(type, data, from)) return;
+            if (TryDownEnemyAndChallenge(type, data)) return;
+            if (TryDownRunAndEquipment(type, data, from)) return;
+        }
+
+        private bool TryDownProgressAndActors(byte type, byte[] data, PeerHandle from)
+        {
             if (type == MsgHuntProgress)
             {
                 HandleHuntProgress(data);
+                return true;
             }
             else if (type == MsgEnemyKillProgress)
             {
                 if (IsClient) HandleEnemyKillProgress(data);
+                return true;
             }
             else if (type == MsgBossFlagProgress)
             {
                 if (IsClient) DispatchBossFlagProgress(data);
+                return true;
             }
             else if (type == MsgEnemySnap)
             {
                 if (IsClient) HandleEnemySnap(data);
+                return true;
             }
             else if (type == MsgEnemyRemove)
             {
@@ -8753,6 +8769,7 @@ namespace EtgMultiplayer
                     }
                 }
                 if (IsClient) HandleEnemyRemove(data);
+                return true;
             }
             else if (type == MsgEnemyDeath)
             {
@@ -8761,14 +8778,17 @@ namespace EtgMultiplayer
                 // retired.  (The first build registered it in the host's client-message chain instead, and
                 // the wire showed the packets delivered while no process ever handled one.)
                 if (IsClient) HandleEnemyDeath(data);
+                return true;
             }
             else if (type == MsgRoomSeal)
             {
                 if (IsClient) HandleRoomSeal(data);
+                return true;
             }
             else if (type == MsgEnemySpawn)
             {
                 if (IsClient) HandleEnemySpawn(data);
+                return true;
             }
             else if (type == ProjectileDescriptorWire.MsgEnemyTerminalDefinition)
             {
@@ -8776,6 +8796,7 @@ namespace EtgMultiplayer
                 // template request.  A client never sends it, so the host has no
                 // dispatch case and cannot be made to cache a foreign guid.
                 if (IsClient) HandleEnemyTerminalDefinition(data);
+                return true;
             }
             else if (type == ProjectileDescriptorCatalog.MsgTemplateCatalog)
             {
@@ -8783,39 +8804,49 @@ namespace EtgMultiplayer
                 // table.  A client installs a complete, fingerprint-verified table
                 // and requests it again when an id or fingerprint is unknown.
                 if (IsClient) HandleTemplateCatalogChunk(data);
+                return true;
             }
             else if (type == MsgEnemyHitAck)
             {
                 HandleEnemyHitAck(data);
+                return true;
             }
             else if (type == WireProtocol.MsgEnemyHitBatchAck)
             {
                 HandleEnemyHitBatchAck(data);
+                return true;
             }
             else if (type == WireProtocol.MsgPlayerPoseBatch)
             {
                 HandlePlayerPoseBatch(data, from);
+                return true;
             }
             else if (type == MsgRunStats)
             {
                 runStatsDispatchReached++;
                 HandleRunStats(data);
+                return true;
             }
-            else if (type == MsgProjectileSnapshot) HandleProjectileSnapshot(data);
-            else if (type == MsgProjectileRemove) HandleProjectileRemove(data);
-            else if (type == ProjectileDestroyAudioWire.Message) { if (IsClient) HandleProjectileDestroyAudio(data); }
-            else if (type == MsgProjectileContactAck) pendingProjectileContacts.Remove(BitConverter.ToUInt32(data, 8));
-            else if (type == ProjectileReflectionTransportWire.Message) HandleProjectileReflectionTransport(data, from);
-            else if (type == MsgVitalsSnapshot) HandleVitalsSnapshot(data);
-            else if (type == MsgSpiceState) { if (IsClient) HandleSpiceState(data); }
-            else if (type == MsgPickupSpawn) { if (IsClient) HandlePickupSpawn(data); }
-            else if (type == MsgSellPickup) { if (IsClient) HandleSellPickup(data); }
-            else if (type == MsgSellControl) { if (IsClient) HandleSellControl(data, from); }
-            else if (type == RatTheftVisualWire.Message) { if (IsClient) HandleRatTheftVisual(data); }
-            else if (type == MsgGoopOps) { if (IsClient) HandleGoopOps(data); }
-            else if (type == MsgGoopRequest) { if (IsClient) HandleGoopWatermark(data); }
-            else if (type == MsgGoopDefinitions) { if (IsClient) HandleGoopDefinitions(data); }
-            else if (type == MsgGoopBaselineBegin) { if (IsClient) HandleGoopBaselineBegin(data); }
+            return false;
+        }
+
+        private bool TryDownProjectilesAndEconomy(byte type, byte[] data, PeerHandle from)
+        {
+            if (type == MsgProjectileSnapshot) { HandleProjectileSnapshot(data); return true; }
+            else if (type == MsgProjectileRemove) { HandleProjectileRemove(data); return true; }
+            else if (type == ProjectileDestroyAudioWire.Message) { if (IsClient) HandleProjectileDestroyAudio(data); return true; }
+            else if (type == MsgProjectileContactAck) { pendingProjectileContacts.Remove(BitConverter.ToUInt32(data, 8)); return true; }
+            else if (type == ProjectileReflectionTransportWire.Message) { HandleProjectileReflectionTransport(data, from); return true; }
+            else if (type == MsgVitalsSnapshot) { HandleVitalsSnapshot(data); return true; }
+            else if (type == MsgSpiceState) { if (IsClient) HandleSpiceState(data); return true; }
+            else if (type == MsgPickupSpawn) { if (IsClient) HandlePickupSpawn(data); return true; }
+            else if (type == MsgSellPickup) { if (IsClient) HandleSellPickup(data); return true; }
+            else if (type == MsgSellControl) { if (IsClient) HandleSellControl(data, from); return true; }
+            else if (type == RatTheftVisualWire.Message) { if (IsClient) HandleRatTheftVisual(data); return true; }
+            else if (type == MsgGoopOps) { if (IsClient) HandleGoopOps(data); return true; }
+            else if (type == MsgGoopRequest) { if (IsClient) HandleGoopWatermark(data); return true; }
+            else if (type == MsgGoopDefinitions) { if (IsClient) HandleGoopDefinitions(data); return true; }
+            else if (type == MsgGoopBaselineBegin) { if (IsClient) HandleGoopBaselineBegin(data); return true; }
             else if (type == MsgGoopChunk)
             {
                 // R6-P12 localization: a chunk datagram that reached the dispatcher is
@@ -8824,197 +8855,231 @@ namespace EtgMultiplayer
                 // the layer that dropped it.
                 goopChunkDispatchSeen++;
                 if (IsClient) HandleGoopChunk(data);
+                return true;
             }
-            else if (type == MsgGoopBaselineEnd) { if (IsClient) HandleGoopBaselineEnd(data); }
-            else if (type == MsgGoopBaselineApplied) { if (hosting) HandleGoopBaselineApplied(data, from); }
-            else if (type == MsgCoinSpawn) { if (IsClient) HandleCoinSpawn(data); }
-            else if (type == MsgCoinRemove) { if (IsClient) HandleCoinRemove(data); }
-            else if (type == MsgCoinGrant) { if (IsClient) HandleCoinGrant(data); }
-            else if (type == MsgCoinAdopt) { if (IsClient) HandleCoinAdopt(data); }
-            else if (type == MsgCoinLedger) { if (IsClient) HandleCoinLedger(data); }
-            else if (type == MsgCoinResult) { if (IsClient) HandleCoinResult(data); }
-            else if (type == MsgCoinBaseline) { if (IsClient) HandleCoinBaselineChunk(data); }
-            else if (type == PersonalCoinRules.MsgCoinPersonalCredit) { if (IsClient) HandleCoinPersonalCredit(data, null); }
-            else if (type == MsgPickupRemove) { if (IsClient) HandlePickupRemove(data); }
-            else if (type == MsgPickupDropAck) { if (IsClient) HandlePickupDropAck(data); }
-            else if (type == MsgNpcTradeReply) { if (IsClient) HandleNpcTradeReply(data); }
-            else if (type == MsgPickupReject) { if (IsClient) HandlePickupReject(data); }
-            else if (type == MsgSettlement) { HandleSettlement(data); }
-            else if (type == MsgCoopLife) { if (IsClient) HandleCoopLife(data); }
-            else if (type == GunSoulResetWire.Message) { if (IsClient) HandleGunSoulReset(data); }
-            else if (type == GunSoulResetWire.AckMessage) { if (IsClient) HandleGunSoulAck(data, mySlot); }
-            else if (type == MsgBossState) { if (IsClient) HandleBossState(data); }
-            else if (type == BossDialogueWire.Message) { if (IsClient) HandleBossDialogue(data); }
-            else if (type == BossPartsWire.MsgBossParts) { if (IsClient) HandleBossParts(data); }
-            else if (type == BossChildrenWire.MsgBossChildren) { if (IsClient) HandleBossChildren(data); }
-            else if (type == MsgMinigameAuthority) { if (IsClient) HandleMinigameAuthority(data); }
-            else if (type == MsgMeduziVisual) { if (IsClient) HandleMeduziVisual(data); }
-            else if (type == MsgMeduziProjectileVisual) { if (IsClient) HandleMeduziProjectileVisual(data); }
-            else if (type == MsgMeduziAnimation) { if (IsClient) HandleMeduziAnimation(data); }
-            else if (type == MsgMeduziEvent) { if (IsClient) HandleMeduziEvent(data); }
-            else if (type == MeduziCorpseWire.Message) { if (IsClient) HandleMeduziCorpseTerminal(BitConverter.ToUInt16(data, 8)); }
-            else if (type == EnemyLaserWire.MsgEnemyLaser) { if (IsClient) HandleEnemyLaser(data); }
-            else if (type == DaggerReticleWire.Message) { if (IsClient) HandleDaggerReticles(data); }
-            else if (type == StatueEyeWire.Message) { if (IsClient) HandleStatueEye(data); }
-            else if (type == GullOutroWire.Message) { if (IsClient) HandleGullOutro(data); }
-            else if (type == RoomLightingWire.Message) { if (IsClient) HandleRoomLighting(data); }
-            else if (type == BashelliskDeathWire.Message) { if (IsClient) HandleBashelliskDeath(data); }
-            else if (type == MimicBeamWire.Message) { if (IsClient) HandleMimicBeam(data); }
-            else if (type == DragunIntroWire.Message) { if (IsClient) HandleDragunIntro(data); }
-            else if (type == MineFlayerTrailWire.Message) { if (IsClient) HandleMineFlayerTrail(data); }
-            else if (type == CannonbalrogSmokeWire.Message) { if (IsClient) HandleCannonbalrogSmoke(data); }
-            else if (type == DemonWallDeathWire.Message) { if (IsClient) HandleDemonWallDeath(data); }
-            else if (type == HelicopterDeathWire.Message) { if (IsClient) ApplyHelicopterDeath(data); }
-            else if (type == EnemyExplosionWire.Message) { if (IsClient) HandleEnemyExplosionVisual(data); }
-            else if (type == CompatExploderVfxWire.Message) { if (IsClient) HandleCompatExploderVfx(data); }
-            else if (type == FuselierTrapWire.Message) { if (IsClient) HandleFuselierTraps(data); }
-            else if (type == ReinforcementVfxWire.Message) { if (IsClient) HandleReinforcementVfx(data); }
-            else if (type == AuthoredAudioDeliveryWire.Message) { if (IsClient) HandleAuthoredAudioDelivery(data); }
-            else if (type == PlayerImpactAudioWire.Message) { if (IsClient) HandlePlayerImpactAudio(data); }
+            else if (type == MsgGoopBaselineEnd) { if (IsClient) HandleGoopBaselineEnd(data); return true; }
+            else if (type == MsgGoopBaselineApplied) { if (hosting) HandleGoopBaselineApplied(data, from); return true; }
+            else if (type == MsgCoinSpawn) { if (IsClient) HandleCoinSpawn(data); return true; }
+            else if (type == MsgCoinRemove) { if (IsClient) HandleCoinRemove(data); return true; }
+            else if (type == MsgCoinGrant) { if (IsClient) HandleCoinGrant(data); return true; }
+            else if (type == MsgCoinAdopt) { if (IsClient) HandleCoinAdopt(data); return true; }
+            else if (type == MsgCoinLedger) { if (IsClient) HandleCoinLedger(data); return true; }
+            else if (type == MsgCoinResult) { if (IsClient) HandleCoinResult(data); return true; }
+            else if (type == MsgCoinBaseline) { if (IsClient) HandleCoinBaselineChunk(data); return true; }
+            else if (type == PersonalCoinRules.MsgCoinPersonalCredit) { if (IsClient) HandleCoinPersonalCredit(data, null); return true; }
+            else if (type == MsgPickupRemove) { if (IsClient) HandlePickupRemove(data); return true; }
+            else if (type == MsgPickupDropAck) { if (IsClient) HandlePickupDropAck(data); return true; }
+            else if (type == MsgNpcTradeReply) { if (IsClient) HandleNpcTradeReply(data); return true; }
+            else if (type == MsgPickupReject) { if (IsClient) HandlePickupReject(data); return true; }
+            else if (type == MsgSettlement) { HandleSettlement(data); return true; }
+            else if (type == MsgCoopLife) { if (IsClient) HandleCoopLife(data); return true; }
+            else if (type == GunSoulResetWire.Message) { if (IsClient) HandleGunSoulReset(data); return true; }
+            else if (type == GunSoulResetWire.AckMessage) { if (IsClient) HandleGunSoulAck(data, mySlot); return true; }
+            return false;
+        }
+
+        private bool TryDownBossEffects(byte type, byte[] data)
+        {
+            if (type == MsgBossState) { if (IsClient) HandleBossState(data); return true; }
+            else if (type == BossDialogueWire.Message) { if (IsClient) HandleBossDialogue(data); return true; }
+            else if (type == BossPartsWire.MsgBossParts) { if (IsClient) HandleBossParts(data); return true; }
+            else if (type == BossChildrenWire.MsgBossChildren) { if (IsClient) HandleBossChildren(data); return true; }
+            else if (type == MsgMinigameAuthority) { if (IsClient) HandleMinigameAuthority(data); return true; }
+            else if (type == MsgMeduziVisual) { if (IsClient) HandleMeduziVisual(data); return true; }
+            else if (type == MsgMeduziProjectileVisual) { if (IsClient) HandleMeduziProjectileVisual(data); return true; }
+            else if (type == MsgMeduziAnimation) { if (IsClient) HandleMeduziAnimation(data); return true; }
+            else if (type == MsgMeduziEvent) { if (IsClient) HandleMeduziEvent(data); return true; }
+            else if (type == MeduziCorpseWire.Message) { if (IsClient) HandleMeduziCorpseTerminal(BitConverter.ToUInt16(data, 8)); return true; }
+            else if (type == EnemyLaserWire.MsgEnemyLaser) { if (IsClient) HandleEnemyLaser(data); return true; }
+            else if (type == DaggerReticleWire.Message) { if (IsClient) HandleDaggerReticles(data); return true; }
+            else if (type == StatueEyeWire.Message) { if (IsClient) HandleStatueEye(data); return true; }
+            else if (type == GullOutroWire.Message) { if (IsClient) HandleGullOutro(data); return true; }
+            else if (type == RoomLightingWire.Message) { if (IsClient) HandleRoomLighting(data); return true; }
+            else if (type == BashelliskDeathWire.Message) { if (IsClient) HandleBashelliskDeath(data); return true; }
+            else if (type == MimicBeamWire.Message) { if (IsClient) HandleMimicBeam(data); return true; }
+            else if (type == DragunIntroWire.Message) { if (IsClient) HandleDragunIntro(data); return true; }
+            else if (type == MineFlayerTrailWire.Message) { if (IsClient) HandleMineFlayerTrail(data); return true; }
+            else if (type == CannonbalrogSmokeWire.Message) { if (IsClient) HandleCannonbalrogSmoke(data); return true; }
+            else if (type == DemonWallDeathWire.Message) { if (IsClient) HandleDemonWallDeath(data); return true; }
+            else if (type == HelicopterDeathWire.Message) { if (IsClient) ApplyHelicopterDeath(data); return true; }
+            else if (type == EnemyExplosionWire.Message) { if (IsClient) HandleEnemyExplosionVisual(data); return true; }
+            else if (type == CompatExploderVfxWire.Message) { if (IsClient) HandleCompatExploderVfx(data); return true; }
+            else if (type == FuselierTrapWire.Message) { if (IsClient) HandleFuselierTraps(data); return true; }
+            else if (type == ReinforcementVfxWire.Message) { if (IsClient) HandleReinforcementVfx(data); return true; }
+            return false;
+        }
+
+        private bool TryDownPlayerPresentation(byte type, byte[] data)
+        {
+            if (type == AuthoredAudioDeliveryWire.Message) { if (IsClient) HandleAuthoredAudioDelivery(data); return true; }
+            else if (type == PlayerImpactAudioWire.Message) { if (IsClient) HandlePlayerImpactAudio(data); return true; }
             // #639：玩家着火跨阈值红径向爆点（主机 → 全体；客机只调原生同一串粒子调用）。
-            else if (type == PlayerBurnBurstWire.Message) { if (IsClient) HandlePlayerBurnBurst(data); }
-            else if (type == CoopSignalWire.Message) { if (IsClient) HandleCoopSignal(data); }
+            else if (type == PlayerBurnBurstWire.Message) { if (IsClient) HandlePlayerBurnBurst(data); return true; }
+            else if (type == CoopSignalWire.Message) { if (IsClient) HandleCoopSignal(data); return true; }
             // #640/#647：玩家道具一次性 poof（主机 → 全体；客机按 itemId 取同一份 prefab 重放）。
-            else if (type == PlayerItemPoofWire.Message) { if (IsClient) HandlePlayerItemPoof(data); }
-            else if (type == CompatAttachedVfxWire.Message) { if (IsClient) HandleCompatAttachedVfx(data); }
+            else if (type == PlayerItemPoofWire.Message) { if (IsClient) HandlePlayerItemPoof(data); return true; }
+            else if (type == CompatAttachedVfxWire.Message) { if (IsClient) HandleCompatAttachedVfx(data); return true; }
             // PR17：固定世界坐标的一次性物品特效（0x3F，纯视觉只播一次）。
-            else if (type == CompatWorldPointVfxWire.Message) { if (IsClient) HandleCompatWorldPointVfx(data); }
-            else if (type == PlayerDustWire.Message) { if (IsClient) HandlePlayerDust(data); }
-            else if (type == ConsumablePickupVfxWire.Message) { if (IsClient) HandleConsumablePickupVfx(data); }
+            else if (type == CompatWorldPointVfxWire.Message) { if (IsClient) HandleCompatWorldPointVfx(data); return true; }
+            else if (type == PlayerDustWire.Message) { if (IsClient) HandlePlayerDust(data); return true; }
+            else if (type == ConsumablePickupVfxWire.Message) { if (IsClient) HandleConsumablePickupVfx(data); return true; }
             // #642：可踢物 Interact 的那一声（主机 → 全体；客机在 host primary 的位置重放一次）。
-            else if (type == KickableKickAudioWire.Message) { if (IsClient) HandleKickableKickAudio(data); }
+            else if (type == KickableKickAudioWire.Message) { if (IsClient) HandleKickableKickAudio(data); return true; }
             // #643：玩家围巾的持续网格（主机 → 全体；客机按槽位重建自己那份表现）。
-            else if (type == ScarfMeshWire.Message) { if (IsClient) HandleScarfMesh(data); }
-            else if (type == PlayerCheeseWire.Message) { if (IsClient) AcceptPlayerCheese(PlayerCheeseWire.ReadValidated(data)); }
-            else if (type == PlayerCardboardWire.Message) { if (IsClient) AcceptPlayerCardboard(PlayerCardboardWire.ReadValidated(data)); }
+            else if (type == ScarfMeshWire.Message) { if (IsClient) HandleScarfMesh(data); return true; }
+            else if (type == PlayerCheeseWire.Message) { if (IsClient) AcceptPlayerCheese(PlayerCheeseWire.ReadValidated(data)); return true; }
+            else if (type == PlayerCardboardWire.Message) { if (IsClient) AcceptPlayerCardboard(PlayerCardboardWire.ReadValidated(data)); return true; }
             else if (type == MsgPlayerCigaretteState || type == MsgPlayerCigaretteEvent)
-            { if (IsClient) ReceivePlayerCigarette(data); }
+            { if (IsClient) ReceivePlayerCigarette(data); return true; }
             else if (type == MsgPlayerDownwellAfterImageState || type == MsgPlayerDownwellAfterImageEvent)
-            { if (IsClient) ReceivePlayerDownwellAfterImage(data); }
-            else if (type == MsgPlayerCosmic) { if (IsClient) ReceivePlayerCosmic(data); }
-            else if (type == MsgCompatPersistentVisual) { if (IsClient) ReceiveCompatPersistentVisual(data); }
-            else if (type == MsgPlayerBattleStandardState) { if (IsClient) ReceivePlayerBattleStandard(data); }
-            else if (type == MsgPlayerRageFaceState || type == MsgPlayerRageFaceEvent) { if (IsClient) ReceivePlayerRageFace(data); }
-            else if (type == MsgPlayerJetpackState) { if (IsClient) ReceivePlayerJetpack(data); }
-            else if (type == MsgGunLightState) { if (IsClient) ReceiveGunLight(data); }
-            else if (type == MsgTalkingGunState) { if (IsClient) ReceiveTalkingGun(data); }
-            else if (type == MsgBlackHoleState || type == MsgBlackHoleEnd) { if (IsClient) ReceiveBlackHole(data); }
-            else if (type == MsgInstantSingleVisual) { if (IsClient) ReceiveInstantSingleVisual(data); }
-            else if (type == MsgCompatProjectileImpactVfx) { if (IsClient) ReceiveCompatProjectileImpactVfx(data); }
-            else if (type == MsgPlayerArmorDrop) { if (IsClient) HandlePlayerArmorDrop(data); }
-            else if (type == MovingHazardWire.Message) { if (IsClient) HandleMovingHazards(data); }
+            { if (IsClient) ReceivePlayerDownwellAfterImage(data); return true; }
+            else if (type == MsgPlayerCosmic) { if (IsClient) ReceivePlayerCosmic(data); return true; }
+            else if (type == MsgCompatPersistentVisual) { if (IsClient) ReceiveCompatPersistentVisual(data); return true; }
+            else if (type == MsgPlayerBattleStandardState) { if (IsClient) ReceivePlayerBattleStandard(data); return true; }
+            else if (type == MsgPlayerRageFaceState || type == MsgPlayerRageFaceEvent) { if (IsClient) ReceivePlayerRageFace(data); return true; }
+            else if (type == MsgPlayerJetpackState) { if (IsClient) ReceivePlayerJetpack(data); return true; }
+            else if (type == MsgGunLightState) { if (IsClient) ReceiveGunLight(data); return true; }
+            else if (type == MsgTalkingGunState) { if (IsClient) ReceiveTalkingGun(data); return true; }
+            else if (type == MsgBlackHoleState || type == MsgBlackHoleEnd) { if (IsClient) ReceiveBlackHole(data); return true; }
+            else if (type == MsgInstantSingleVisual) { if (IsClient) ReceiveInstantSingleVisual(data); return true; }
+            else if (type == MsgCompatProjectileImpactVfx) { if (IsClient) ReceiveCompatProjectileImpactVfx(data); return true; }
+            else if (type == MsgPlayerArmorDrop) { if (IsClient) HandlePlayerArmorDrop(data); return true; }
+            else if (type == MovingHazardWire.Message) { if (IsClient) HandleMovingHazards(data); return true; }
             // #220：主机对客机上行帧的接收 ACK（客机只用于停止自己的重发窗口）。
-            else if (type == AuthoredAudioDeliveryWire.AckMessage) { if (IsClient) HandleAuthoredAudioUplinkAck(data); }
-            else if (type == TreadnaughtPresentationWire.Message) { if (IsClient) HandleTreadnaughtPresentation(data); }
-            else if (type == BeholsterChargeWire.Message) { if (IsClient) HandleBeholsterCharge(data); }
-            else if (type == BabyDragunWire.Message || type == BabyDragunWire.MsgBabyDragunPose) { if (IsClient) HandleBabyDragun(data); }
-            else if (type == BossDeathViewWire.MsgBossDeathView) { if (IsClient) HandleBossDeathView(data); }
-            else if (type == PastSceneWire.Message || type == PastSceneWire.MsgPastSceneControl) { if (IsClient) HandlePastScene(data); }
-            else if (type == BossMusicWire.Message) { if (IsClient) HandleBossMusic(data); }
-            else if (type == BossActorVisualWire.Message) { if (IsClient) HandleBossActorVisual(data); }
-            else if (type == LichCosmicWire.Message) { if (IsClient) HandleLichCosmic(data); }
-            else if (type == EnemyVfxWire.Message) { if (IsClient) HandleEnemyVfx(data); }
-            else if (type == EnemyChildAnimatorWire.Message) { if (IsClient) HandleEnemyChildAnimator(data); }
-            else if (type == MsgSuperhotState) { if (IsClient) HandleSuperhotState(data); }
-            else if (type == MsgRocketState) { if (IsClient) HandleRocketState(data); }
-            else if (type == MsgRocketEnd) { if (IsClient) HandleRocketEnd(data); }
-            else if (type == MsgRoomState) { if (IsClient) HandleRoomState(data); }
-            else if (type == DrillRoomWire.Message) { if (IsClient) HandleDrillRoomEvent(data); }
-            else if (type == MsgTableFlip) { if (IsClient) HandleTableFlip(data); }
-            else if (type == MsgEnvironmentState) { if (IsClient) HandleEnvironmentState(data); }
-            else if (type == CrestOfferingWire.Message) { if (IsClient) HandleCrestOfferingPacket(data, from); }
-            else if (type == MsgGenAuthority) { if (IsClient) HandleGenAuthorityChunk(data); }
-            else if (type == MsgBlankBossCap)
+            else if (type == AuthoredAudioDeliveryWire.AckMessage) { if (IsClient) HandleAuthoredAudioUplinkAck(data); return true; }
+            return false;
+        }
+
+        private bool TryDownSceneAndRoom(byte type, byte[] data, PeerHandle from)
+        {
+            if (type == TreadnaughtPresentationWire.Message) { if (IsClient) HandleTreadnaughtPresentation(data); return true; }
+            else if (type == BeholsterChargeWire.Message) { if (IsClient) HandleBeholsterCharge(data); return true; }
+            else if (type == BabyDragunWire.Message || type == BabyDragunWire.MsgBabyDragunPose) { if (IsClient) HandleBabyDragun(data); return true; }
+            else if (type == BossDeathViewWire.MsgBossDeathView) { if (IsClient) HandleBossDeathView(data); return true; }
+            else if (type == PastSceneWire.Message || type == PastSceneWire.MsgPastSceneControl) { if (IsClient) HandlePastScene(data); return true; }
+            else if (type == BossMusicWire.Message) { if (IsClient) HandleBossMusic(data); return true; }
+            else if (type == BossActorVisualWire.Message) { if (IsClient) HandleBossActorVisual(data); return true; }
+            else if (type == LichCosmicWire.Message) { if (IsClient) HandleLichCosmic(data); return true; }
+            else if (type == EnemyVfxWire.Message) { if (IsClient) HandleEnemyVfx(data); return true; }
+            else if (type == EnemyChildAnimatorWire.Message) { if (IsClient) HandleEnemyChildAnimator(data); return true; }
+            else if (type == MsgSuperhotState) { if (IsClient) HandleSuperhotState(data); return true; }
+            else if (type == MsgRocketState) { if (IsClient) HandleRocketState(data); return true; }
+            else if (type == MsgRocketEnd) { if (IsClient) HandleRocketEnd(data); return true; }
+            else if (type == MsgRoomState) { if (IsClient) HandleRoomState(data); return true; }
+            else if (type == DrillRoomWire.Message) { if (IsClient) HandleDrillRoomEvent(data); return true; }
+            else if (type == MsgTableFlip) { if (IsClient) HandleTableFlip(data); return true; }
+            else if (type == MsgEnvironmentState) { if (IsClient) HandleEnvironmentState(data); return true; }
+            else if (type == CrestOfferingWire.Message) { if (IsClient) HandleCrestOfferingPacket(data, from); return true; }
+            else if (type == MsgGenAuthority) { if (IsClient) HandleGenAuthorityChunk(data); return true; }
+            return false;
+        }
+
+        private bool TryDownActionsAndCorpses(byte type, byte[] data, PeerHandle from)
+        {
+            if (type == MsgBlankBossCap)
             {
                 // DispatchWorldEnvelope has already sliced out the inner frame, so its header starts at 0.
                 if (CurrentConsumableHost(from) && data.Length == 8 + BlankBossCapWire.WireByteLength)
                     TryHandleBlankBossCapPacketFromHost(data, 8, BlankBossCapWire.WireByteLength);
+                return true;
             }
-            else if (type == MsgBlankUsed) { if (IsClient) HandleBlankRelay(data); }
+            else if (type == MsgBlankUsed) { if (IsClient) HandleBlankRelay(data); return true; }
             // R9.2: the host's answer to a submitted active-item strike, for every peer (the owner
             // stops retransmitting, everyone plays the item's own effect at the accepted point).
-            else if (type == MsgActiveItemUsed) HandleActiveItemUsed(data);
-            else if (type == MsgDamageCredit) HandleDamageCredit(data);
-            else if (type == MsgBlankAck) HandleBlankAck(data);
-            else if (type == MsgEnvironmentAck) { if (IsClient) HandleEnvironmentAck(data); }
-            else if (type == MsgMineCartState) { if (IsClient) HandleMineCartState(data); }
-            else if (type == MsgSpectrePhase) { if (IsClient) HandleSpectrePhase(data); }
-            else if (type == MsgPlayerName) HandlePlayerNamePacket(data);
-            else if (type == MsgLeaveSession) { if (IsClient) HandleRemoteLeave(); }
-            else if (type == MsgBossAssembly) { if (IsClient) HandleBossAssembly(data); }
-            else if (type == DoorLordSceneWire.Message) { if (IsClient) HandleDoorLordScene(data); }
-            else if (type == MsgPickupShareResult) { if (IsClient) HandlePickupShareResult(data); }
-            else if (type == MsgPlayerShots) { if (IsClient) HandlePlayerShots(data); }
-            else if (type == MsgPlayerShotEnds) { if (IsClient) HandlePlayerShotEnds(data); }
-            else if (type == BigShotgunWire.Message) { if (IsClient) HandleBigShotgunVisual(data); }
-            else if (type == InstantSlowWire.Message) HandleInstantSlow(data, from);
-            else if (type == CoopPastDuelWire.Message) HandleCoopPastDuel(data);
-            else if (type == MsgCorpseState) { if (IsClient) HandleCorpseState(data); }
-            else if (type == MsgCorpseRemove) { if (IsClient) HandleCorpseRemove(data); }
-            else if (type == MsgCorpseKick) { if (hosting) HandleCorpseKick(data); }
-            else if (type == MsgCorpseBlastFx) { if (IsClient) HandleCorpseBlastFx(data); }
-            else if (type == MsgEnemyStatus) { if (IsClient) HandleEnemyStatus(data); }
+            else if (type == MsgActiveItemUsed) { HandleActiveItemUsed(data); return true; }
+            else if (type == MsgDamageCredit) { HandleDamageCredit(data); return true; }
+            else if (type == MsgBlankAck) { HandleBlankAck(data); return true; }
+            else if (type == MsgEnvironmentAck) { if (IsClient) HandleEnvironmentAck(data); return true; }
+            else if (type == MsgMineCartState) { if (IsClient) HandleMineCartState(data); return true; }
+            else if (type == MsgSpectrePhase) { if (IsClient) HandleSpectrePhase(data); return true; }
+            else if (type == MsgPlayerName) { HandlePlayerNamePacket(data); return true; }
+            else if (type == MsgLeaveSession) { if (IsClient) HandleRemoteLeave(); return true; }
+            else if (type == MsgBossAssembly) { if (IsClient) HandleBossAssembly(data); return true; }
+            else if (type == DoorLordSceneWire.Message) { if (IsClient) HandleDoorLordScene(data); return true; }
+            else if (type == MsgPickupShareResult) { if (IsClient) HandlePickupShareResult(data); return true; }
+            else if (type == MsgPlayerShots) { if (IsClient) HandlePlayerShots(data); return true; }
+            else if (type == MsgPlayerShotEnds) { if (IsClient) HandlePlayerShotEnds(data); return true; }
+            else if (type == BigShotgunWire.Message) { if (IsClient) HandleBigShotgunVisual(data); return true; }
+            else if (type == InstantSlowWire.Message) { HandleInstantSlow(data, from); return true; }
+            else if (type == CoopPastDuelWire.Message) { HandleCoopPastDuel(data); return true; }
+            else if (type == MsgCorpseState) { if (IsClient) HandleCorpseState(data); return true; }
+            else if (type == MsgCorpseRemove) { if (IsClient) HandleCorpseRemove(data); return true; }
+            else if (type == MsgCorpseKick) { if (hosting) HandleCorpseKick(data); return true; }
+            else if (type == MsgCorpseBlastFx) { if (IsClient) HandleCorpseBlastFx(data); return true; }
+            return false;
+        }
+
+        private bool TryDownEnemyAndChallenge(byte type, byte[] data)
+        {
+            if (type == MsgEnemyStatus) { if (IsClient) HandleEnemyStatus(data); return true; }
             // #240：主机权威的敌人血量（按实例级线上 id；既有的 Boss 帧通道只覆盖带血条的敌人）。
-            else if (type == EnemyHealthWire.Message) { if (IsClient) HandleEnemyHealth(data); }
+            else if (type == EnemyHealthWire.Message) { if (IsClient) HandleEnemyHealth(data); return true; }
             // #207：主机权威的 SnakeGuy vfx 子物体相位（子路径 + clip 名 + frame + 局部变换，
             // 独立于根 0x10；旧端在两处静默丢弃该 opcode）。
-            else if (type == EnemyChildAnimWire.Message) { if (IsClient) HandleEnemyChildAnim(data); }
+            else if (type == EnemyChildAnimWire.Message) { if (IsClient) HandleEnemyChildAnim(data); return true; }
             // #203：主机权威的 Tarnisher 独立子物体相位（vfx/shadow 路径/挂点 + clip 名 + frame
             // + 局部变换，独立于根 0x10；旧端在两处静默丢弃该 opcode）。
-            else if (type == EnemySubPartsWire.Message) { if (IsClient) HandleEnemySubParts(data); }
+            else if (type == EnemySubPartsWire.Message) { if (IsClient) HandleEnemySubParts(data); return true; }
             // #77：子弹王侍从的一次性事件（权杖落地 / 掉帽子）。主机权威的原生副作用变成可回放事件；
             // 客机只按事件重放，绝不自己发。旧端在 IsCompletePacket 的 default、IsWorldPayload 白名单与
             // TransportPolicy 三处静默丢弃它（行为退回到今天：权杖不落、帽子不飞）。
-            else if (type == BulletKingToadieWire.Message) { if (IsClient) HandleBulletKingToadieEvents(data); }
+            else if (type == BulletKingToadieWire.Message) { if (IsClient) HandleBulletKingToadieEvents(data); return true; }
             // #193：DynamiteGuy 的 vfx/spark 独立子物体相位（floor 作用域、加法型）。
-            else if (type == EnemyChildPoseWire.Message) { if (IsClient) HandleEnemyChildPose(data); }
+            else if (type == EnemyChildPoseWire.Message) { if (IsClient) HandleEnemyChildPose(data); return true; }
             // #196：CoalGuy 的 eyes 独立子物体相位（floor 作用域、加法型；票面唯一具名挂点）。
-            else if (type == EnemyChildAnimationWire.Message) { if (IsClient) HandleEnemyChildAnimation(data); }
+            else if (type == EnemyChildAnimationWire.Message) { if (IsClient) HandleEnemyChildAnimation(data); return true; }
             // #205：Mouser 死亡碎片簇事实（主机 → 全体，Event/ReliableNoNagle 加法型；只传事实，
             // 客机用本端同 prefab 的原生 SpawnManager.SpawnDebris + DebrisObject.Trigger 重放）。
-            else if (type == MsgEnemyShardBurst) { if (IsClient) HandleEnemyShardBurst(data); }
+            else if (type == MsgEnemyShardBurst) { if (IsClient) HandleEnemyShardBurst(data); return true; }
             // #1459：敌人变形一次性可靠事件（主机 → 全体，floor 作用域，加法型）。
-            else if (type == EnemyTransmogrifyWire.Message) { if (IsClient) HandleEnemyTransmogrify(data); }
+            else if (type == EnemyTransmogrifyWire.Message) { if (IsClient) HandleEnemyTransmogrify(data); return true; }
             // #370：死亡附属物（头盔/死亡 debris launcher）事实包。只用 kind+index，预制体取本端同一具。
-            else if (type == EnemyDeathDropWire.Message) { if (IsClient) HandleEnemyDeathDrop(data); }
+            else if (type == EnemyDeathDropWire.Message) { if (IsClient) HandleEnemyDeathDrop(data); return true; }
             // #371：形态状态包。接收端只贴「隐藏/无碰撞」这两个原生动画事件本身会造成的结果。
-            else if (type == EnemyFormWire.Message) { if (IsClient) HandleEnemyForm(data); }
-            else if (type == StatusCrystalsWire.Message) { if (IsClient) HandleStatusCrystals(data); }
-            else if (type == ChallengeRoomWire.Message) { if (IsClient) HandleRoomChallengePacket(data); }
-            else if (type == NpcOxSourceWire.Message) { if (IsClient) HandleNpcOxSource(data); }
-            else if (type == AdrenalineWire.Message) { if (IsClient) HandleAdrenalinePacket(data); }
-            else if (type == ChallengeCircleWire.Message) { if (IsClient) HandleCircleBurstChallengePacket(data); }
-            else if (type == ChallengeFriendlyFireWire.Message) { if (IsClient) HandleChallengeFriendlyFirePacket(data); }
-            else if (type == ForgeHammerWire.Message) { if (IsClient) HandleForgeHammer(data); }
+            else if (type == EnemyFormWire.Message) { if (IsClient) HandleEnemyForm(data); return true; }
+            else if (type == StatusCrystalsWire.Message) { if (IsClient) HandleStatusCrystals(data); return true; }
+            else if (type == ChallengeRoomWire.Message) { if (IsClient) HandleRoomChallengePacket(data); return true; }
+            else if (type == NpcOxSourceWire.Message) { if (IsClient) HandleNpcOxSource(data); return true; }
+            else if (type == AdrenalineWire.Message) { if (IsClient) HandleAdrenalinePacket(data); return true; }
+            else if (type == ChallengeCircleWire.Message) { if (IsClient) HandleCircleBurstChallengePacket(data); return true; }
+            else if (type == ChallengeFriendlyFireWire.Message) { if (IsClient) HandleChallengeFriendlyFirePacket(data); return true; }
+            else if (type == ForgeHammerWire.Message) { if (IsClient) HandleForgeHammer(data); return true; }
             else if (type == GripMasterBanishWire.Message)
             {
                 GripMasterBanishEvent message;
                 if (IsClient && GripMasterBanishWire.TryRead(data, ProtocolRevision, out message))
                     HandleGripMasterBanish(message, 0);
+                return true;
             }
-            else if (type == BelloReactionWire.Message) { if (IsClient) HandleBelloReaction(data); }
-            else if (type == NpcDoctorWire.Message) { if (IsClient) HandleDoctorFrame(data); }
-            else if (type == NpcTutorialWire.Message) { if (IsClient) HandleNpcTutorialKill(data); }
-            else if (type == GhostShotWire.MsgGhostShotState) { if (IsClient) HandleGhostShotState(data); }
-            else if (type == GhostShotWire.MsgGhostShotEnd) { if (IsClient) HandleGhostShotEnd(data); }
+            else if (type == BelloReactionWire.Message) { if (IsClient) HandleBelloReaction(data); return true; }
+            else if (type == NpcDoctorWire.Message) { if (IsClient) HandleDoctorFrame(data); return true; }
+            else if (type == NpcTutorialWire.Message) { if (IsClient) HandleNpcTutorialKill(data); return true; }
+            else if (type == GhostShotWire.MsgGhostShotState) { if (IsClient) HandleGhostShotState(data); return true; }
+            else if (type == GhostShotWire.MsgGhostShotEnd) { if (IsClient) HandleGhostShotEnd(data); return true; }
+            return false;
+        }
+
+        private bool TryDownRunAndEquipment(byte type, byte[] data, PeerHandle from)
+        {
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
-            else if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); }
+            if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); return true; }
             // P5-26：主机的 Jam 判定与整层集合（客户端只重放，绝不自己掷点）。
-            else if (type == MsgJammedAssign) { if (IsClient) HandleJammedAssign(data); }
-            else if (type == MsgJammedState) { if (IsClient) HandleJammedState(data); }
+            else if (type == MsgJammedAssign) { if (IsClient) HandleJammedAssign(data); return true; }
+            else if (type == MsgJammedState) { if (IsClient) HandleJammedState(data); return true; }
             // P5-5：主机裁决的"本层有没有 Lord of the Jammed"（客户端据此生成/拆掉**本地**实体；
             // 触发上报 0x92 走主机侧的路由 `HandleClientWorldPacket`，槽位要取连接的分配结果）。
-            else if (type == MsgLotJState) { if (IsClient) AcceptLordOfTheJammedState(data); }
+            else if (type == MsgLotJState) { if (IsClient) AcceptLordOfTheJammedState(data); return true; }
             // P5-6：主机下行的每槽位属性镜像（客户端只读，不再自己推断别人的属性）。
             else if (type == PlayerStatsWire.MsgPlayerStatsSnapshot)
             {
                 if (IsClient) HandlePlayerStatsSnapshot(data);
+                return true;
             }
             // P5-12/P5-13：同伴/Guon 的全量表与显式移除（持有端与主机两向都要处理：
             // 持有端自己也要收主机的全量表，主机既发也收，客户端只收）。
-            else if (type == CompanionsWire.MsgState) { if (IsClient || hosting) HandleCompanionState(data); }
-            else if (type == CompanionsWire.MsgEnds) { if (IsClient || hosting) HandleCompanionEnds(data); }
-            else if (type == CompanionPetWire.Message) { if (IsClient) HandleCompanionPet(data); }
+            else if (type == CompanionsWire.MsgState) { if (IsClient || hosting) HandleCompanionState(data); return true; }
+            else if (type == CompanionsWire.MsgEnds) { if (IsClient || hosting) HandleCompanionEnds(data); return true; }
+            else if (type == CompanionPetWire.Message) { if (IsClient) HandleCompanionPet(data); return true; }
             // 门锁（判定④）：主机权威状态（客户端据此在本地开/关同一扇门）。
             else if (type == DoorLockWire.MsgDoorLockState)
             {
@@ -9023,34 +9088,38 @@ namespace EtgMultiplayer
                     if (CurrentConsumableHost(from)) TryHandleSharedKeyPacketFromHost(data, 0, data.Length);
                 }
                 else if (IsClient && data.Length == DoorLockWire.StateSize) HandleDoorLockState(data);
+                return true;
             }
             // P5-19：主机对"我缓存了哪几口箱"的回执与权威移除（客户端据此停下重发 / 撤掉本地副本）。
-            else if (type == ChestCarryWire.MsgChestCarryAck) { if (IsClient) HandleChestCarryAck(data); }
-            else if (type == ChestCarryWire.MsgChestCarryRemove) { if (IsClient) HandleChestCarryRemove(data); }
+            else if (type == ChestCarryWire.MsgChestCarryAck) { if (IsClient) HandleChestCarryAck(data); return true; }
+            else if (type == ChestCarryWire.MsgChestCarryRemove) { if (IsClient) HandleChestCarryRemove(data); return true; }
             // P5-19①（Revision 65）：主机对地图点选传送请求的裁决（放行才执行原生传送）。
-            else if (type == MapTeleportWire.MsgMapTeleportVerdict) { if (IsClient) HandleMapTeleportVerdict(data); }
+            else if (type == MapTeleportWire.MsgMapTeleportVerdict) { if (IsClient) HandleMapTeleportVerdict(data); return true; }
             // P5-7：神龛的使用请求（主机 → 全体 的**世界物件结果重放**，复用 0x96 那条 28 字节包）
             // 与权威状态（0x97，兼作 ACK）。
-            else if (type == ShrineRules.MsgUse) { if (IsClient) HandleShrineUseRelayPacket(data); }
-            else if (type == ShrineRules.MsgState) { if (IsClient) HandleShrineStatePacket(data); }
+            else if (type == ShrineRules.MsgUse) { if (IsClient) HandleShrineUseRelayPacket(data); return true; }
+            else if (type == ShrineRules.MsgState) { if (IsClient) HandleShrineStatePacket(data); return true; }
             // P5-11：生命分配器的权威表（主机 → 全体；客户端据此镜像进原生静态）。
             else if (type == EtgMultiplayerHeartStorageWire.MsgStorage)
             {
                 if (IsClient) HandleHeartStoragePacket(data);
+                return true;
             }
             else if (type == MsgPlayerMesh)
             {
                 PlayerShotOwnerLease lease;
                 if (IsClient) HandlePlayerMesh(data, out lease);
+                return true;
             }
             else if (type == MsgPlayerMeshEnds)
             {
                 PlayerShotOwnerLease lease;
                 if (IsClient) HandlePlayerMeshEnds(data, out lease);
+                return true;
             }
-            else if (type == MsgWeaponDescriptor) { if (IsClient) AcceptWeaponDescriptorPacket(data); }
-            else if (type == MsgWeaponDescriptorRequest) { if (IsClient) HandleWeaponDescriptorRequestFromHost(data); }
-
+            else if (type == MsgWeaponDescriptor) { if (IsClient) AcceptWeaponDescriptorPacket(data); return true; }
+            else if (type == MsgWeaponDescriptorRequest) { if (IsClient) HandleWeaponDescriptorRequestFromHost(data); return true; }
+            return false;
         }
 
         private static bool IsCompletePacket(byte[] data)
