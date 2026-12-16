@@ -1,10 +1,16 @@
 # Offline C# 5: exercise host credit, client removal/mirror, and real lobby compatibility comparison.
 $ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
-$runtime = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerSharedKeys.cs')
-$pickups = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerPickups.cs')
-$protocol = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerProtocol.cs')
-$lobby = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerSteamLobby.cs')
+$sourceFiles = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -Filter 'EtgMultiplayer*.cs')
+function Resolve-Source([string]$leaf) {
+    $found = $sourceFiles.Where({ $_.Name -eq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under $src, found $($found.Count)" }
+    $found[0].FullName
+}
+$runtime = Get-Content -Raw -LiteralPath (Resolve-Source 'EtgMultiplayerSharedKeys.cs')
+$pickups = Get-Content -Raw -LiteralPath (Resolve-Source 'EtgMultiplayerPickups.cs')
+$protocol = Get-Content -Raw -LiteralPath (Resolve-Source 'EtgMultiplayerProtocol.cs')
+$lobby = Get-Content -Raw -LiteralPath (Resolve-Source 'EtgMultiplayerSteamLobby.cs')
 $compat = [regex]::Match($protocol, 'public const int CompatibilityRevision = (\d+);').Groups[1].Value
 $schema = [regex]::Match($lobby, 'public const int SchemaVersion = (\d+);').Groups[1].Value
 $admit = [regex]::Matches($lobby, '(?ms)^        public bool (?:MatchesCapabilities|MatchesTransport)\(.*?^        \}')
@@ -130,7 +136,7 @@ $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $tmp = Join-Path $PSScriptRoot ('.shared-keys-' + [guid]::NewGuid().ToString('N'))
 $cs = Join-Path $tmp 'Pickups.cs'
 $exe = Join-Path $tmp 'Pickups.exe'
-$files = @('DifficultyRules', 'SharedKeysCore', 'SharedKeys') | ForEach-Object { Join-Path $src "EtgMultiplayer$_.cs" }
+$files = @('DifficultyRules', 'SharedKeysCore', 'SharedKeys') | ForEach-Object { Resolve-Source "EtgMultiplayer$_.cs" }
 $oldTemp, $oldTmp = $env:TEMP, $env:TMP
 $null = New-Item -ItemType Directory -Path $tmp
 try {
