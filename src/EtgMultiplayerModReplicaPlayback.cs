@@ -221,6 +221,8 @@ namespace EtgMultiplayer
             if (state == null || state.actor == null) return;
             tk2dBaseSprite sprite = state.actor.sprite;
             if (sprite == null || sprite.renderer == null) return;
+            if (state.replica != null && state.replica.rootPlayback != null)
+                state.replica.rootPlayback.ObserveVisibility(state.visible && sprite.renderer.isVisible);
             bool hasShooter = state.actor.aiShooter != null;
             int hierarchyCount = state.actor.transform.hierarchyCount;
             bool cacheChanged = state.visibilityRenderers == null || state.visibilitySprite != sprite
@@ -407,6 +409,14 @@ namespace EtgMultiplayer
         // #242：复制体本地动画驱动（见 `TickReplicaBody` 里"让复制体自己走帧"那段）。
         // 漂移阈值刻意放大到 6 帧：主机快照是 10Hz，`st.frameIndex` 天生滞后最多 100ms，
         // 按 2~3 帧判漂移会把采样噪声当成失步，反而制造频闪（玩家幽灵那条路径已记录过该教训）。
+        // tk2d.CurrentFrame and Play can take a modulo by (length - loopStart).
+        private static bool IsReplicaLoopSectionStartValid(tk2dSpriteAnimationClip clip)
+        {
+            return clip != null && clip.frames != null && clip.frames.Length > 0
+                && (clip.wrapMode != tk2dSpriteAnimationClip.WrapMode.LoopSection
+                    || (clip.loopStart >= 0 && clip.loopStart < clip.frames.Length));
+        }
+
         private const int ReplicaFrameDriftMax = 6;
         private const float ReplicaFrameNudgeSeconds = 0.5f;
         private long replicaFrameNudges, replicaAnimatorEnabled;
@@ -422,6 +432,10 @@ namespace EtgMultiplayer
                 // 这一刻主机自己画的是 prefab 默认贴片，复制体**保持现状**就是最接近的还原；
                 // 拿 `clip 0 第 0 帧` 去猜会把复制体摆到 `shadow_in` 第 0 帧（实测 Kill Pillars
                 // 主机 77 / 客户端 278）。这里**不能**落到下面的 `Mathf.Clamp`（那会取最后一帧）。
+                ReplicaRootPlayback root = st.replica != null ? st.replica.rootPlayback : null;
+                // 可见性独立于片段下发。255 只保留画面，不消费下一条有效姿态的对齐机会。
+                if (root != null && (!st.visible || st.frameIndex == 255))
+                    root.checkOnWake = true;
                 if (st.frameIndex == 255) return;
                 // P6-1：动画器**缓存**在 state 上。原来每帧对每个副本做一次 `GetComponent` +
                 // 一次 `GetComponentInChildren`（后者会走层级树）——86 个副本就是每帧 ~172 次查找，
@@ -443,7 +457,9 @@ namespace EtgMultiplayer
                 { invalid = true; break; }
                 if (st.clipIndex >= pa.Library.clips.Length) { invalid = true; break; }
                 tk2dSpriteAnimationClip clip = pa.Library.clips[st.clipIndex];
-                if (clip == null || clip.frames == null || clip.frames.Length == 0)
+                if (clip == null || clip.frames == null || clip.frames.Length == 0
+                    || (clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.LoopSection
+                        && (clip.loopStart < 0 || clip.loopStart >= clip.frames.Length)))
                 { invalid = true; break; }
                 int frameIndex = Mathf.Clamp(st.frameIndex, 0, clip.frames.Length - 1);
                 tk2dSpriteAnimationFrame frame = clip.frames[frameIndex];
@@ -483,24 +499,27 @@ namespace EtgMultiplayer
                     && ReferenceEquals(liveAnim.gameObject, spr.gameObject))
                 {
                     if (st.replica != null && (st.clientTerminal || st.inactive || st.lastPacket < -50f
-                        || !liveAnim.gameObject.activeInHierarchy)) return;
-                    bool takingOverRoot = st.replica != null && st.replica.rootPlayback == null && st.guid != MeduziMuzzleGuid
+                        || !liveAnim.gameObject.activeInHierarchy))
+                    {
+                        if (root != null) root.checkOnWake = true;
+                        return;
+                    }
+                    bool takingOverRoot = st.replica != null && root == null && st.guid != MeduziMuzzleGuid
                         && ReferenceEquals(liveAnim.gameObject, st.actor.gameObject)
                         && st.actor.healthHaver != null && !st.actor.healthHaver.IsBoss
                         && !CompanionAdmission.ActorIsCompanion(st.actor);
                     if (takingOverRoot)
-                        st.replica.rootPlayback = new ReplicaRootPlayback(liveAnim, st.actor);
-                    if (st.replica != null && st.replica.rootPlayback != null
-                        && !st.replica.rootPlayback.Owns(liveAnim)) return;
+                        root = st.replica.rootPlayback = new ReplicaRootPlayback(liveAnim, st.actor);
+                    if (root != null && !root.Owns(liveAnim)) return;
                     if (!liveAnim.enabled)
                     {
                         // 造副本时统一关掉了 MonoBehaviour，animator 也一起被关；
                         // 不打开它就只能逐帧贴图，动画永远停在快照频率上。
+                        if (root != null) root.checkOnWake = true;
                         liveAnim.enabled = true;
                         replicaAnimatorEnabled++;
                     }
                     bool liveClipChanged = liveAnim.CurrentClip != clip;
-                    ReplicaRootPlayback root = st.replica != null ? st.replica.rootPlayback : null;
                     if (root != null)
                     {
                         bool first = takingOverRoot || liveClipChanged;
@@ -514,8 +533,11 @@ namespace EtgMultiplayer
                             || clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.LoopSection
                             || clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.LoopFidget
                             || clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.PingPong;
-                        bool running = !frozen && !tk2dSpriteAnimator.g_Paused
+                        bool running = !frozen && !tk2dSpriteAnimator.g_Paused && BraveTime.DeltaTime > 0f
                             && clip.frames.Length > 1 && (once || loop);
+                        bool wake = running && st.visible && root.checkOnWake;
+                        if (wake) root.checkOnWake = false;
+                        if (!running || !st.visible || wake) root.ResetProgress(frameIndex, spr);
                         bool replay = running && (loop ? !liveAnim.Playing : st.bodyFrameRewound);
                         if (first || running || !once) st.bodyFrameRewound = false;
                         if (first || replay)
@@ -525,30 +547,47 @@ namespace EtgMultiplayer
                             liveAnim.Play(clip, 0f, st.clipFps, true);
                         }
                         else if (liveAnim.ClipFps != fps) liveAnim.ClipFps = st.clipFps;
-                        root.SetFreezePause(frozen && clip.frames.Length > 1
-                            && clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.PingPong);
-                        if (running && liveAnim.Playing && liveAnim.Paused) liveAnim.Resume();
+                        // tk2d 的 PingPong 在 LateUpdate 把周期本身折回 0（即使 dt=0）。
+                        // 可见的受控根仅由主机帧驱动；隐藏时仍保留原有冻结/解冻语义。
+                        bool drivePingPong = clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.PingPong
+                            && clip.frames.Length > 1 && (st.visible || frozen);
+                        root.SetPingPongPause(drivePingPong);
+                        if (!drivePingPong && running && liveAnim.Playing && liveAnim.Paused) liveAnim.Resume();
                         // Freeze entry seeks once, but only a host rewind can restart a stopped Once.
                         if (!first && !replay && !(frozen && !wasFrozen))
                         {
                             if (!running) return;
                             int currentFrame = EnemyChildPlayback.ReadFrame(liveAnim);
-                            if (!liveAnim.Playing)
+                            if (drivePingPong || wake || !liveAnim.Playing)
                             {
-                                // A stopped Once cannot catch up on its own after thaw.
-                                if (!once || (currentFrame == frameIndex && spr.spriteId == frame.spriteId
-                                    && spr.Collection == collection)) return;
+                                // 重入先核对贴图和播放头。已停止的 Once 仍只跟随主机，不自行重播。
+                                if (currentFrame == frameIndex && spr.spriteId == frame.spriteId
+                                    && spr.Collection == collection) return;
                             }
                             else
                             {
-                                if (EnemyChildPlayback.Drift(currentFrame, frameIndex, clip)
-                                    <= ReplicaFrameDriftMax || Time.unscaledTime - st.replicaFrameNudgeAt
+                                bool restart = false;
+                                bool stale = st.visible && root.NeedsCorrection(spr, currentFrame,
+                                    frameIndex, ReplicaFrameNudgeSeconds, out restart);
+                                if ((!stale && EnemyChildPlayback.Drift(currentFrame, frameIndex, clip)
+                                    <= ReplicaFrameDriftMax) || Time.unscaledTime - st.replicaFrameNudgeAt
                                     < ReplicaFrameNudgeSeconds) return;
                                 st.replicaFrameNudgeAt = Time.unscaledTime;
                                 replicaFrameNudges++;
+                                if (restart)
+                                {
+                                    // tk2d.Play(同片段, 0) 在 Playing 时只更新 fps。
+                                    liveAnim.Stop();
+                                    liveAnim.Play(clip, 0f, st.clipFps, true);
+                                    replay = true;
+                                }
                             }
                         }
                         EnemyChildPlayback.Seek(liveAnim, frameIndex, !first && !replay);
+                        // SetFrameInternal 命中 previousFrame 会跳过写图，离屏缓存可能仍是旧图。
+                        if (spr.spriteId != frame.spriteId || spr.Collection != collection)
+                            spr.SetSprite(collection, frame.spriteId);
+                        root.ResetProgress(frameIndex, spr);
                         root.RestoreOutlineAt(clip, frameIndex);
                         return;
                     }
@@ -747,8 +786,7 @@ namespace EtgMultiplayer
                 Transform child = state.childAnimTransform;
                 if (animator == null || child == null) continue;
                 tk2dSpriteAnimationClip clip = animator.CurrentClip;
-                if (clip == null || clip.frames == null || clip.frames.Length == 0) continue;
-                if (clip.name == null) continue;
+                if (!IsReplicaLoopSectionStartValid(clip) || clip.name == null) continue;
                 tk2dSpriteAnimation library = animator.Library;
                 tk2dSpriteAnimationClip[] clips = library != null ? library.clips : null;
                 if (!ReferenceEquals(state.childAnimLastClip, clip) || !ReferenceEquals(state.childAnimLastClips, clips)
@@ -969,7 +1007,7 @@ namespace EtgMultiplayer
                     clip = clips[i];
                     break;
                 }
-                if (clip == null)
+                if (!IsReplicaLoopSectionStartValid(clip))
                 {
                     enemyChildAnimUnknownClip++;
                     return;

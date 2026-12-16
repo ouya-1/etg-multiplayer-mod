@@ -57,7 +57,7 @@ foreach ($m in @($protocol.Members; $units.Mod)) {
     }
 }
 if ($constants.Revision -cne '255' -or $constants.CompatibilityRevision -cne '409' -or
-    $constants.PluginVersion -cne '"0.409.1"') { throw 'Protocol or plugin version changed' }
+    $constants.PluginVersion -cne '"0.409.2"') { throw 'Protocol or plugin version changed' }
 $complete = $units.Mod | Where-Object { $_.Identifier.ValueText -ceq 'IsCompletePacket' }
 $heartbeat = @($complete.Body.DescendantNodes() | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax] -and 'case MsgHeartbeat:' -cin @($_.Labels | ForEach-Object ToString)
@@ -282,7 +282,15 @@ $code = @(
     static class FloorWindowState { public static string PoseGate(bool a, bool b, bool c) { return null; } }
     bool ClientFloorEstablished() { return true; }
     bool GhostWantsShip() { return false; }
-    int ClassifyOverrideAnimationLibrary(PlayerController p) { return OverrideAnimNone; }
+    static byte ClassifyOverrideAnimationLibrary(PlayerController p, tk2dSpriteAnimation library) { return OverrideAnimNone; }
+    static bool PlayablePoseClip(tk2dSpriteAnimationClip clip) { return clip != null; }
+    static int PoseClipIndexByName(tk2dSpriteAnimationClip[] clips, string name) {
+        for (int i = 0; i < clips.Length; i++) if (clips[i] != null && clips[i].name == name) return i;
+        return -1;
+    }
+    static class EnemyChildPlayback {
+        public static int ReadFrame(tk2dSpriteAnimator animator) { return animator.CurrentFrame; }
+    }
     bool LocalMetalSkinActive(PlayerController p) { return false; }
     tk2dSpriteAnimation PilotPoseLibrary;
     bool ClientUplinkMuted, pendingStartSeen, verboseLogs;
@@ -291,7 +299,8 @@ $code = @(
     uint sessionEpoch;
     const ushort NoRemoteGun = 0;
     // Only the pose prefix is exercised. Footers and actual transport submission are seams.
-    const int OverrideAnimNone = 0, PlayerStatePacketSize = PacketSize + 8;
+    const byte OverrideAnimNone = 0;
+    const int PlayerStatePacketSize = PacketSize + 8;
     readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
     void WriteWeaponFooter(byte[] b) {} void WriteRoomFootprint(byte[] b) {}
     byte[] lastPose;
@@ -391,7 +400,7 @@ $code = @(
         new EtgMultiplayerPlugin().Heartbeats();
         new EtgMultiplayerPlugin().Shutdown(true);
         new EtgMultiplayerPlugin().Shutdown(false);
-        return "STAGE6_7_8_15 PASS checks=" + checks + " failures=0 wire=255/409/0.409.1 C#5 in-memory; native=false";
+        return "STAGE6_7_8_15 PASS checks=" + checks + " failures=0 wire=255/409/0.409.2 C#5 in-memory; native=false";
     }
 }
     public class Pool { public bool IsClosed; }

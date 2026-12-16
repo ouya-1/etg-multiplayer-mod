@@ -11,11 +11,16 @@ namespace EtgMultiplayer
         private readonly tk2dSpriteAnimator animator;
         private readonly AIActor actor;
         private readonly bool muteAudio, playAutomatically, alwaysUpdateOffscreen;
-        private bool restored, pausedForFreeze;
+        private bool restored, pausedForPingPong;
         private readonly Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip> onPlay, onCompleted;
         private readonly Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip, int> onFrame;
         private bool entryOutline, appliedOutline;
         internal float timeScale = 1f;
+        internal bool checkOnWake = true;
+        private bool inView = true;
+        private int lastFrame = -1, lastHost = -1, lastSprite;
+        private tk2dSpriteCollectionData lastCollection;
+        private float stillHead, staleSprite;
 
         internal ReplicaRootPlayback(tk2dSpriteAnimator animator, AIActor actor)
         {
@@ -43,17 +48,70 @@ namespace EtgMultiplayer
             AIActor owner = animator.aiActor;
             if (owner == null || !active.TryGetValue(owner, out playback)) return false;
             if (!ReferenceEquals(playback.animator, animator)) return false;
+            deltaTime = playback.FrameDelta();
+            return true;
+        }
+
+        private float FrameDelta()
+        {
             // ClipFps is already resolved by tk2d (zero override means authored FPS).
-            if (playback.timeScale == 0f || (animator.CurrentClip != null && animator.ClipFps <= 0.001f))
-                return true;
-            deltaTime = BraveTime.DeltaTime * playback.timeScale;
-            if (playback.actor.IsBlackPhantom)
-                deltaTime *= playback.actor.BlackPhantomProperties.LocalTimeScaleMultiplier;
+            if (timeScale == 0f || (animator.CurrentClip != null && animator.ClipFps <= 0.001f))
+                return 0f;
+            float deltaTime = BraveTime.DeltaTime * timeScale;
+            if (actor.IsBlackPhantom)
+                deltaTime *= actor.BlackPhantomProperties.LocalTimeScaleMultiplier;
             if (animator.OverrideTimeScale > 0f) deltaTime *= animator.OverrideTimeScale;
             if (animator.ignoreTimeScale) deltaTime = GameManager.INVARIANT_DELTA_TIME;
             if (animator.maximumDeltaOneFrame && animator.CurrentClip != null)
                 deltaTime = Mathf.Min(deltaTime, 1f / animator.CurrentClip.fps);
-            return true;
+            return deltaTime;
+        }
+
+        internal void ObserveVisibility(bool visible)
+        {
+            if (visible && !inView) checkOnWake = true;
+            inView = visible;
+        }
+
+        internal void ResetProgress(int frame, tk2dBaseSprite sprite)
+        {
+            lastFrame = lastHost = frame;
+            lastSprite = sprite.spriteId;
+            lastCollection = sprite.Collection;
+            stillHead = staleSprite = 0f;
+        }
+
+        // 只有停滞期间主机仍在走帧才绕过漂移容差。播放头与贴图分别计时，
+        // 本地仍在走帧的固定相差（例如网络慢一帧）不累计。慢动作仍按有效帧率计。
+        internal bool NeedsCorrection(tk2dBaseSprite sprite, int current, int host,
+            float interval, out bool restart)
+        {
+            tk2dSpriteAnimationClip clip = animator.CurrentClip;
+            float step = Mathf.Min(BraveTime.DeltaTime, FrameDelta() * animator.ClipFps * interval / 2f);
+            bool hostMoved = host != lastHost;
+            lastHost = host;
+            if (current != lastFrame) stillHead = 0f;
+            else if (hostMoved || stillHead > 0f) stillHead += step;
+            lastFrame = current;
+            int id = sprite.spriteId;
+            if (id != lastSprite || sprite.Collection != lastCollection)
+            {
+                lastSprite = id;
+                lastCollection = sprite.Collection;
+                staleSprite = 0f;
+            }
+            // 两帧循环里坏贴图也会隔帧恰好命中。只在实际换图时清掉累计错帧。
+            tk2dSpriteAnimationFrame expected = clip.frames[current];
+            bool wrongSprite = expected != null && (expected.spriteId != id
+                || (expected.spriteCollection != null && expected.spriteCollection != sprite.Collection));
+            if (wrongSprite && (hostMoved || staleSprite > 0f)) staleSprite += step;
+            // Once 的重播由主机倒带决定。Fidget 和单帧尾环允许合法驻留。
+            bool stalled = stillHead >= interval;
+            restart = stalled && clip.wrapMode != tk2dSpriteAnimationClip.WrapMode.Once
+                && clip.wrapMode != tk2dSpriteAnimationClip.WrapMode.LoopFidget
+                && !(clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.LoopSection
+                    && clip.loopStart == clip.frames.Length - 1 && current == clip.loopStart);
+            return restart || (stalled && current != host) || (wrongSprite && staleSprite >= interval);
         }
 
         internal bool Owns(tk2dSpriteAnimator candidate)
@@ -63,17 +121,17 @@ namespace EtgMultiplayer
 
         // tk2d still reflects PingPong to frame zero in UpdateAnimation(0).
         // Release only a pause we introduced, including on a clip change or teardown.
-        internal void SetFreezePause(bool hold)
+        internal void SetPingPongPause(bool hold)
         {
             if (hold)
             {
                 if (!animator.Playing || animator.Paused) return;
                 animator.Pause();
-                pausedForFreeze = true;
+                pausedForPingPong = true;
             }
-            else if (pausedForFreeze)
+            else if (pausedForPingPong)
             {
-                pausedForFreeze = false;
+                pausedForPingPong = false;
                 if (animator.Paused) animator.Resume();
             }
         }
@@ -119,7 +177,7 @@ namespace EtgMultiplayer
             ReplicaRootPlayback current;
             if (active.TryGetValue(actor, out current) && ReferenceEquals(current, this)) active.Remove(actor);
             if (animator == null) return;
-            SetFreezePause(false);
+            SetPingPongPause(false);
             animator.alwaysUpdateOffscreen = alwaysUpdateOffscreen;
             animator.MuteAudio = muteAudio;
             animator.playAutomatically = playAutomatically;

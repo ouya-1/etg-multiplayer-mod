@@ -1041,7 +1041,7 @@ namespace EtgMultiplayer
                 }
             }
             if (animator != null && animator.Library != null && animator.Library.clips != null
-                && animator.CurrentClip != null)
+                && IsReplicaLoopSectionStartValid(animator.CurrentClip))
             {
                 int index = Array.IndexOf(animator.Library.clips, animator.CurrentClip);
                 if (index >= 0 && index <= 255) entry.clip = (byte)index;
@@ -2163,7 +2163,8 @@ namespace EtgMultiplayer
             if (proxy.go != null && proxy.clips != null && clip >= 0 && clip < proxy.clips.Length)
             {
                 tk2dSpriteAnimationClip next = proxy.clips[clip];
-                if (!ReferenceEquals(next, proxy.clip))
+                bool playable = IsReplicaLoopSectionStartValid(next);
+                if (playable && !ReferenceEquals(next, proxy.clip))
                 {
                     // 换了 clip：按上报的帧号落地，本地的帧钟从这一帧继续。
                     proxy.clip = next;
@@ -2172,7 +2173,7 @@ namespace EtgMultiplayer
                     proxy.frameClock = 0f;
                     proxy.appliedFrame = -1;
                 }
-                else if (frame != proxy.frame)
+                else if (playable && frame != proxy.frame)
                 {
                     // 同一 clip 内只在**漂了 2 帧以上**才硬对齐（与 ghost 的判据一致，
                     // `src/EtgMultiplayerMod.cs:3449-3451`）：每拍都拉会把本地帧钟钉死在上报帧上，
@@ -3033,7 +3034,7 @@ namespace EtgMultiplayer
         // 同一 clip 的相位由上报里的 frame 对齐。
         private void AdvanceCompanionFrame(CompanionProxy proxy, float dt)
         {
-            if (proxy.clip == null || proxy.clip.frames == null || proxy.clip.frames.Length == 0) return;
+            if (!IsReplicaLoopSectionStartValid(proxy.clip)) return;
             int frames = proxy.clip.frames.Length;
             if (frames <= 1)
             {

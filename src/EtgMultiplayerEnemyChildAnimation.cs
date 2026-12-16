@@ -187,8 +187,7 @@ namespace EtgMultiplayer
             tk2dSpriteAnimationClip clip = null;
             try { clip = animator == null ? null : animator.CurrentClip; }
             catch (Exception) { clip = null; }
-            bool clipPresent = clip != null && clip.frames != null && clip.frames.Length > 0
-                && clip.name != null;
+            bool clipPresent = IsReplicaLoopSectionStartValid(clip) && clip.name != null;
             int frame = 0;
             if (clipPresent)
             {
@@ -374,6 +373,48 @@ namespace EtgMultiplayer
             childAnimationApplied++;
         }
 
+        private static bool PrepareEnemyChildReplicaAnimator(tk2dSpriteAnimator animator,
+            tk2dSpriteAnimationClip clip)
+        {
+            // The wire owns playback. Native Start must not start an unchecked default clip.
+            animator.playAutomatically = false;
+            bool playable = IsReplicaLoopSectionStartValid(clip);
+            if (animator.Playing && (!playable || !IsReplicaLoopSectionStartValid(animator.CurrentClip)))
+            {
+                // Keep the last sprite, but let the next valid sample re-prime even the same clip.
+                animator.Stop();
+                animator.ForceClearCurrentClip();
+            }
+            return playable;
+        }
+
+        private static bool ShouldCorrectShortChildLoop(int currentFrame, int hostFrame,
+            tk2dSpriteAnimationClip clip, bool waking)
+        {
+            // The shortest circular distance in any 2–5 frame Loop never exceeds two.
+            return clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Loop
+                && clip.frames.Length >= 2 && clip.frames.Length <= 5
+                && (waking || currentFrame != hostFrame);
+        }
+
+        private static bool ShouldResumeShortChildLoop(tk2dSpriteAnimator animator,
+            tk2dSpriteAnimationClip clip, bool shouldPlay)
+        {
+            return shouldPlay && animator.Playing && animator.Paused && !tk2dSpriteAnimator.g_Paused
+                && ShouldCorrectShortChildLoop(0, 0, clip, true);
+        }
+
+        private static void AlignShortChildLoopFrame(tk2dSpriteAnimator animator, tk2dBaseSprite sprite,
+            tk2dSpriteAnimationClip clip, int frame)
+        {
+            EnemyChildPlayback.Seek(animator, frame, false);
+            // Native SetFrame may skip a repeated frame even if it was only cached offscreen.
+            tk2dSpriteAnimationFrame pose = clip.frames[frame];
+            if (sprite != null && pose != null && pose.spriteCollection != null
+                && (sprite.Collection != pose.spriteCollection || sprite.spriteId != pose.spriteId))
+                sprite.SetSprite(pose.spriteCollection, pose.spriteId);
+        }
+
         private bool ApplyEnemyChildAnimation(ChildAnimationView view,
             EnemyChildAnimationWire.Record record)
         {
@@ -381,19 +422,24 @@ namespace EtgMultiplayer
             bool clipResolved = false;
             tk2dSpriteAnimator animator = view.eyes;
             bool visible = (record.flags & EnemyChildAnimationWire.FlagVisible) != 0;
+            bool clipPresent = (record.flags & EnemyChildAnimationWire.FlagClipPresent) != 0;
+            tk2dSpriteAnimationClip clip = clipPresent
+                ? FindEnemyChildAnimationClip(animator, EnemyChildAnimationWire.ReadName(record)) : null;
+            bool playable = PrepareEnemyChildReplicaAnimator(animator, clip);
+            bool waking = false;
             try
             {
                 if (animator.gameObject != null
                     && animator.gameObject.activeSelf != visible)
+                {
+                    waking = visible;
                     animator.gameObject.SetActive(visible);
+                }
             }
             catch (Exception) { }
-            bool clipPresent = (record.flags & EnemyChildAnimationWire.FlagClipPresent) != 0;
             if (clipPresent)
             {
-                string clipName = EnemyChildAnimationWire.ReadName(record);
-                tk2dSpriteAnimationClip clip = FindEnemyChildAnimationClip(animator, clipName);
-                if (clip == null || clip.frames == null || clip.frames.Length == 0)
+                if (!playable)
                 {
                     childAnimationClipUnresolved++;
                 }
@@ -417,21 +463,39 @@ namespace EtgMultiplayer
                                     (clip.frames.Length - 0.01f) / clip.fps)
                                 : 0f;
                             animator.Play(clip, startTime, 0f);
+                            if (ShouldCorrectShortChildLoop(frame, frame, clip, true))
+                                AlignShortChildLoopFrame(animator, view.eyesSprite, clip, frame);
                         }
-                        else if (EnemyChildPlayback.Drift(animator.CurrentFrame, frame, clip)
-                            > EnemyChildAnimationFrameDriftMax)
+                        else
                         {
-                            float lastNudge;
-                            if (!enemyChildAnimationNudgeAt.TryGetValue(key, out lastNudge)
-                                || Time.unscaledTime - lastNudge
-                                    >= EnemyChildAnimationNudgeSeconds)
+                            int currentFrame = EnemyChildPlayback.ReadFrame(animator);
+                            bool stopped = visible && !animator.Playing;
+                            bool resuming = ShouldResumeShortChildLoop(animator, clip, visible);
+                            bool shortCorrection = ShouldCorrectShortChildLoop(currentFrame, frame, clip,
+                                waking || stopped || resuming);
+                            if (shortCorrection || EnemyChildPlayback.Drift(currentFrame, frame, clip)
+                                > EnemyChildAnimationFrameDriftMax)
                             {
-                                enemyChildAnimationNudgeAt[key] = Time.unscaledTime;
-                                // SetFrame 只贴图；播放头一起移动，下一次Update才不会跳回旧帧。
-                                animator.clipTime = frame;
-                                animator.SetFrame(frame, false);
+                                float lastNudge;
+                                if ((shortCorrection && (waking || resuming))
+                                    || !enemyChildAnimationNudgeAt.TryGetValue(key, out lastNudge)
+                                    || Time.unscaledTime - lastNudge >= EnemyChildAnimationNudgeSeconds)
+                                {
+                                    enemyChildAnimationNudgeAt[key] = Time.unscaledTime;
+                                    if (shortCorrection)
+                                    {
+                                        if (stopped) animator.Play(clip, 0f, 0f, true);
+                                        AlignShortChildLoopFrame(animator, view.eyesSprite, clip, frame);
+                                    }
+                                    else
+                                    {
+                                        animator.clipTime = frame;
+                                        animator.SetFrame(frame, false);
+                                    }
+                                }
                             }
                         }
+                        if (ShouldResumeShortChildLoop(animator, clip, visible)) animator.Resume();
                     }
                     catch (Exception) { childAnimationClipUnresolved++; }
                 }

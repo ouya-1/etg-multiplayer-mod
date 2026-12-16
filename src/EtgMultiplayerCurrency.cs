@@ -1491,8 +1491,14 @@ namespace EtgMultiplayer
                     {
                         hostPlayer.carriedConsumables.Currency += amount;
                         personalCoinsReturned++;
-                        if (collectorSlot != 0)
-                            TryPlayCoinAudio("Play_OBJ_coin_small_01", hostPlayer.gameObject);
+                        // The owner credit, not the flight target, owns the personal cue.
+                        try
+                        {
+                            CurrencyPickup source = coin.pickup != null ? coin.pickup : CoinPickupFromWire(coin.pickupObjectId);
+                            if (source != null)
+                                TryPlayCoinAudio(CoinPickupEventName(source.PickupObjectId), hostPlayer.gameObject);
+                        }
+                        catch (Exception) { /* Presentation cannot change the credit. */ }
                     }
                     else
                     {
@@ -1552,7 +1558,8 @@ namespace EtgMultiplayer
                 {
                     localPlayer.carriedConsumables.Currency += amount;
                     personalCoinsCreditsApplied++;
-                    TryPlayCoinAudio("Play_OBJ_coin_small_01", localPlayer.gameObject);
+                    try { TryPlayCoinAudio(PersonalCoinPickupEventName(coinId, revision, ownerSlot, amount), localPlayer.gameObject); }
+                    catch (Exception) { /* Still acknowledge the credited coin. */ }
                     LogBoth("Personal coin credit applied: coin=" + coinId + " +" + amount
                         + " (collected by slot" + collectorSlot + ")");
                 }
@@ -3721,8 +3728,8 @@ namespace EtgMultiplayer
                 if (hostPlayer != null && hostPlayer.carriedConsumables != null)
                 {
                     hostPlayer.carriedConsumables.Currency += hostDeferredPersonalCurrency;
+                    // This catch-up is an aggregate wallet correction, not one identifiable pickup.
                     hostDeferredPersonalCurrency = 0;
-                    TryPlayCoinAudio("Play_OBJ_coin_small_01", hostPlayer.gameObject);
                 }
             }
 
@@ -3861,9 +3868,9 @@ namespace EtgMultiplayer
                                 lastCoinBloopAt = now;
                                 GameManager.Instance.PrimaryPlayer.BloopItemAboveHead(display.sprite, display.overrideBloopSpriteName);
                             }
-                            string sfx = display.sprite != null && display.sprite.name.Contains("Silver")
-                                ? "Play_OBJ_coin_medium_01" : "Play_OBJ_coin_small_01";
-                            TryPlayCoinAudio(sfx, GameManager.Instance.PrimaryPlayer.gameObject);
+                            if (flight.coin.personalOwnerSlot < 0)
+                                TryPlayCoinAudio(CoinPickupEventName(display.PickupObjectId),
+                                    GameManager.Instance.PrimaryPlayer.gameObject);
                         }
                         catch (Exception) { }
                     }
@@ -3933,9 +3940,41 @@ namespace EtgMultiplayer
             return FindPeerBySlot(credit.ownerSlot);
         }
 
+        private static string CoinPickupEventName(int pickupId)
+        {
+            // The replica carries a stock pickup id even if its sprite is renamed or unavailable.
+            if (pickupId == 74) return "Play_OBJ_coin_large_01";
+            return pickupId == 70 ? "Play_OBJ_coin_medium_01" : "Play_OBJ_coin_small_01";
+        }
+
+        private string PersonalCoinPickupEventName(uint coinId, uint revision, byte ownerSlot, int amount)
+        {
+            WorldCoin coin;
+            if (worldCoins.TryGetValue(coinId, out coin) && coin.floor == myFloor && !coin.isMeta
+                && coin.personalOwnerSlot == ownerSlot && coin.amount == amount && coin.revision < revision)
+            {
+                CurrencyPickup pickup = coin.pickup != null ? coin.pickup : CoinPickupFromWire(coin.pickupObjectId);
+                if (pickup != null) return CoinPickupEventName(pickup.PickupObjectId);
+            }
+
+            // Remove may arrive first. A native wallet spill uses the stock denominations;
+            // use the credit amount only when it identifies one unambiguous stock prefab.
+            if (!PickupObjectDatabase.HasInstance) return null;
+            CurrencyPickup gold = PickupObjectDatabase.GetById(74) as CurrencyPickup;
+            CurrencyPickup silver = PickupObjectDatabase.GetById(70) as CurrencyPickup;
+            CurrencyPickup bronze = PickupObjectDatabase.GetById(68) as CurrencyPickup;
+            if (gold == null || silver == null || bronze == null || gold.IsMetaCurrency || silver.IsMetaCurrency
+                || bronze.IsMetaCurrency || gold.PickupObjectId != 74 || silver.PickupObjectId != 70 || bronze.PickupObjectId != 68
+                || bronze.currencyValue <= 0 || bronze.currencyValue >= silver.currencyValue
+                || silver.currencyValue >= gold.currencyValue) return null;
+            if (amount == gold.currencyValue) return CoinPickupEventName(74);
+            if (amount == silver.currencyValue) return CoinPickupEventName(70);
+            return amount == bronze.currencyValue ? CoinPickupEventName(68) : null;
+        }
+
         private void TryPlayCoinAudio(string eventName, GameObject target)
         {
-            if (target == null) return;
+            if (eventName == null || target == null) return;
             float now = Time.unscaledTime;
             if (now - lastCoinSoundAt < CoinAudioThrottleSeconds) return;
             lastCoinSoundAt = now;

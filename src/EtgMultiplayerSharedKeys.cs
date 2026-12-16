@@ -148,6 +148,16 @@ namespace EtgMultiplayer
             if (player != null) player.HasGottenKeyThisRun = true;
         }
 
+        private static void PlaySharedGroundKeyPickupChime()
+        {
+            // Ground retirement bypasses native Pickup. Its view may already be destroyed,
+            // so use the collecting local player's live object as the emitter.
+            PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (player == null || player.gameObject == null) return;
+            try { AkSoundEngine.PostEvent("Play_OBJ_key_pickup_01", player.gameObject); }
+            catch (Exception) { /* Audio cannot roll back a committed shared key. */ }
+        }
+
         public static bool SharedKeySetterPrefix(PlayerConsumables __instance)
         {
             EtgMultiplayerPlugin p = Instance;

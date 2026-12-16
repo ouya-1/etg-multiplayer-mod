@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using Dungeonator;
 using HarmonyLib;
 using Pathfinding;
@@ -26,6 +27,15 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NetworkPedestalInteract"));
             harmony.Patch(AccessTools.Method(typeof(RewardPedestal), "DoPickup"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NetworkPedestalPickup"));
+            try
+            {
+                harmony.Patch(AccessTools.Method(typeof(EtgMultiplayerPlugin), "FinishClientPickupOutcome"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PedestalPickupOutcomeTranspiler"));
+            }
+            catch (Exception error)
+            {
+                LogBoth("Pedestal pickup audio hook unavailable: " + error.Message);
+            }
         }
 
         private RewardPedestal PedestalPrefab(byte variant)
@@ -287,10 +297,92 @@ namespace EtgMultiplayer
                 || !plugin.PedestalClaimInReach(plugin.IsClient ? plugin.mySlot : 0, entry)) return false;
             if (plugin.IsClient)
             {
-                if (!entry.pendingClaim) { entry.pendingClaim = true; plugin.SendPickupClaim(entry); }
+                if (!entry.pendingClaim)
+                {
+                    entry.pendingClaim = true;
+                    if (IsPedestalPickupChimeCandidate(entry.state))
+                    {
+                        // One live local intent can cover an already-sent retry, even if
+                        // an earlier attempt's rejection clears the separate ground-key claim.
+                        entry.pedestalChimeClaim = new SharedKeyChimeClaim { collector = player, scene = plugin.pickupOutcomeScene,
+                            floor = plugin.myFloor, epoch = plugin.sessionEpoch, binding = plugin.localOriginBinding };
+                    }
+                    plugin.SendPickupClaim(entry);
+                }
             }
-            else if (plugin.TryAcquireSharedPickup(entry.state, null, player)) plugin.CommitHostPickup(entry, 0);
+            else if (plugin.TryAcquireSharedPickup(entry.state, null, player))
+            {
+                plugin.CommitHostPickup(entry, 0);
+                PickupOutcome committed;
+                if (IsPedestalPickupChimeCandidate(entry.state) && entry.claimed
+                    && plugin.pickupOutcomes.TryGetValue(entry.netId, out committed)
+                    && ReferenceEquals(committed.state, entry.state) && committed.slot == 0)
+                    PlayPedestalPickupChime(player);
+            }
             return false;
+        }
+
+        private static bool IsPedestalPickupChimeCandidate(PickupState state)
+        {
+            // Guns/actives own their own weapon/item feedback. A passive (including a
+            // Master Round) has a separate passive-get sound, not the pedestal's item cue.
+            return state != null && state.kind == 2;
+        }
+
+        private static void PlayPedestalPickupChime(PlayerController player)
+        {
+            if (player == null || player.gameObject == null) return;
+            try { AkSoundEngine.PostEvent("Play_OBJ_item_pickup_01", player.gameObject); }
+            catch (Exception) { /* Presentation cannot change an awarded pickup. */ }
+        }
+
+        private static bool AcquireClientPedestalPickup(EtgMultiplayerPlugin plugin, PickupState state,
+            PickupObject pickup, PlayerController player, int id, PickupOutcome outcome)
+        {
+            bool granted = plugin.TryAcquireSharedPickup(state, pickup, player);
+            PickupOutcome current;
+            if (granted && IsPedestalPickupChimeCandidate(state)
+                && ReferenceEquals(outcome.state, state) && outcome.slot == plugin.mySlot
+                && outcome.winner == plugin.participantId && plugin.participantId != Guid.Empty
+                && !plugin.completedPickupGrants.Contains(id)
+                && plugin.pickupOutcomes.TryGetValue(id, out current) && ReferenceEquals(current, outcome)
+                && ReferenceEquals(outcome.chimeClaim.collector, player)
+                && plugin.IsCurrentSharedKeyChimeClaim(outcome.chimeClaim))
+            {
+                // Consume before calling external audio even on re-entry or a failed PostEvent.
+                outcome.chimeClaim = default(SharedKeyChimeClaim);
+                PlayPedestalPickupChime(player);
+            }
+            return granted;
+        }
+
+        public static IEnumerable<CodeInstruction> PedestalPickupOutcomeTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo acquire = AccessTools.Method(typeof(EtgMultiplayerPlugin), "TryAcquireSharedPickup");
+            MethodInfo replace = AccessTools.Method(typeof(EtgMultiplayerPlugin), "AcquireClientPedestalPickup");
+            List<CodeInstruction> body = new List<CodeInstruction>();
+            int changed = 0;
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (!instruction.Calls(acquire)) { body.Add(instruction); continue; }
+                CodeInstruction loadId = new CodeInstruction(OpCodes.Ldarg_1);
+                loadId.labels.AddRange(instruction.labels);
+                instruction.labels.Clear();
+                for (int i = instruction.blocks.Count - 1; i >= 0; i--)
+                    if (instruction.blocks[i].blockType != ExceptionBlockType.EndExceptionBlock)
+                    {
+                        loadId.blocks.Insert(0, instruction.blocks[i]);
+                        instruction.blocks.RemoveAt(i);
+                    }
+                body.Add(loadId);
+                body.Add(new CodeInstruction(OpCodes.Ldarg_2));
+                instruction.opcode = OpCodes.Call;
+                instruction.operand = replace;
+                body.Add(instruction);
+                changed++;
+            }
+            if (changed != 1) throw new InvalidOperationException("Client pickup acquisition call shape changed.");
+            return body;
         }
 
         private bool IsNetworkBossPedestal(RewardPedestal pedestal)
