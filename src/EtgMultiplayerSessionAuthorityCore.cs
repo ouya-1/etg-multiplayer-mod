@@ -76,14 +76,5 @@ namespace EtgMultiplayer
         }
 
         internal void ClearFloors() { hostFloorCounter = myFloor = 0; }
-
-        // A3 only: one typed write per legacy alias in SessionAuthorityAccess.
-        // Remove this bridge in A6 after the remaining writers use commands.
-        internal void MigrationSetSessionStarted(bool value) { sessionStarted = value; }
-        internal void MigrationSetHosting(bool value) { hosting = value; }
-        internal void MigrationSetHostFloorCounter(int value) { hostFloorCounter = value; }
-        internal void MigrationSetMySlot(byte value) { mySlot = value; }
-        internal void MigrationSetMyFloor(int value) { myFloor = value; }
-        internal void MigrationSetSessionEpoch(uint value) { sessionEpoch = value; }
     }
 }
