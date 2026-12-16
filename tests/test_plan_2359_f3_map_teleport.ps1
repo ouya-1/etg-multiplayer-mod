@@ -17,11 +17,10 @@ function Member([string]$source, [string]$from) {
     (Section $source $from ([char]10 + '        }')) + [char]10 + '        }'
 }
 $rooms = Read-Unit Rooms
-$mastery = Read-Unit MasteryHiddenFloor
 $wire = Read-Unit MapTeleportWire
 $clientLoop = Section $rooms 'private void TickNetworkRooms(' 'private void ClearNetworkRooms('
 $cs = @(
-    'using System.Collections.Generic; using System.Runtime.InteropServices;'
+    'using System.Runtime.InteropServices;'
     (Read-Unit MapTeleport)
     (Read-Unit MapTeleportRequest)
     (Read-Unit MapTeleportArrivalRules)
@@ -183,8 +182,6 @@ namespace EtgMultiplayer {
     (Member (Read-Unit MinimapCoopRules) 'public static bool ShouldBlockClientRemoteTeleporterByNetworkState(')
     '} public partial class EtgMultiplayerPlugin {'
     (Member (Read-Unit GhostExploration) 'private static bool IsPermanentSecretRoom(')
-    (Section $mastery 'private static readonly FieldInfo MasteryTeleporterRoomField' 'private static readonly MethodInfo MasteryMirrorStartMethod')
-    (Section $mastery 'private static void TeleporterTeammateActivatePostfix(' 'private static bool DemonFaceWaterBeamPrefix(')
     (Section $rooms 'private float nextTeleporterReconcileLogAt' 'private sealed class ClientRoomClearWitness')
     (Member $rooms 'private sealed class NetworkRoom')
     (Member $rooms 'private static int NetworkRoomKey(')

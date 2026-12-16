@@ -21,7 +21,11 @@ function Member([string]$src, [string]$name) {
     if ($m.Count -ne 1) { throw "Missing production method: $name" }
     $m[0].Value
 }
-$mastery = Read-Source 'src/EtgMultiplayerMasteryHiddenFloor.cs'
+$mastery = @(
+    Read-Source 'src/EtgMultiplayerMasteryHiddenFloor.cs'
+    Read-Source 'src/EtgMultiplayerClientBleed.cs'
+    Read-Source 'src/EtgMultiplayerClientBleedEffects.cs'
+) -join [Environment]::NewLine
 $environment = Read-Source 'src/EtgMultiplayerEnvironment.cs'
 $ledger = Plain (Join-Path $root 'src/EtgMultiplayerTransactionLedger.cs')
 $protocol = Read-Source 'src/EtgMultiplayerProtocol.cs'

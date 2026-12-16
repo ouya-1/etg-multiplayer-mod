@@ -39,14 +39,6 @@ namespace EtgMultiplayer
             AccessTools.Method(typeof(SellCellController), "GetWidth");
         private static readonly MethodInfo MasterySellHeightMethod =
             AccessTools.Method(typeof(SellCellController), "GetHeight");
-        private static readonly FieldInfo MasteryTeleporterRoomField =
-            AccessTools.Field(typeof(TeleporterController), "m_room");
-        private static readonly FieldInfo MasteryTeleporterActivatedField =
-            AccessTools.Field(typeof(TeleporterController), "m_activated");
-        private static readonly MethodInfo MasteryTeleporterActivateMethod =
-            AccessTools.Method(typeof(TeleporterController), "Activate");
-        private static readonly MethodInfo MasteryMinimapUpdateTeleporterIconMethod =
-            AccessTools.Method(typeof(Minimap), "UpdateTeleporterIconForRoom", new Type[] { typeof(RoomHandler) });
         private static readonly MethodInfo MasteryMirrorStartMethod =
             AccessTools.Method(typeof(MirrorController), "Start");
         private static readonly MethodInfo MasteryFlippableCheckPitMethod =
@@ -403,14 +395,9 @@ namespace EtgMultiplayer
         private const byte MonsterBallReleaseTrapAction = 0xBC;
         private const byte SupplyDropTrapAction = 0xBB;
         private const byte MirrorInteractTrapAction = 0xBA;
-        private const byte ClientBleedStatusTrapAction = 0xB9;
         private const byte ClientCheeseStatusTrapAction = 0xB8;
         private const byte ClientTableFlockingTrapAction = 0xB7;
         private const byte ClientTableRocketTrapAction = 0xB6;
-        private const byte ShopStealableOnTrapAction = 0xB5;
-        private const byte ShopStealableOffTrapAction = 0xB4;
-        private readonly Dictionary<int, bool> hostShopStealableState = new Dictionary<int, bool>();
-        private int hostShopStealableFloor = int.MinValue;
         private readonly Dictionary<int, float> clientCheesePartialAccum = new Dictionary<int, float>();
         private static TableFlipItem cachedTableRocketItem;
         private int remoteMimicPassiveTrackedFloor = int.MinValue;
@@ -465,16 +452,6 @@ namespace EtgMultiplayer
         private int clientStatusEffectFloor = int.MinValue;
         private readonly Dictionary<int, float> clientCharmStatusLastSentAt = new Dictionary<int, float>();
         private readonly Dictionary<int, float> clientSpeedStatusLastSentAt = new Dictionary<int, float>();
-        private const float ClientBleedBatchSeconds = 0.25f;
-        private const float ClientBleedMaxAmount = 4f;
-        private struct ClientBleedBatch
-        {
-            public double amount;
-            public float due;
-        }
-        private readonly Dictionary<long, ClientBleedBatch> clientBleedBatches = new Dictionary<long, ClientBleedBatch>();
-        private readonly List<long> clientBleedDue = new List<long>();
-        private readonly Queue<long> clientBleedSentinels = new Queue<long>();
         private readonly Dictionary<int, float> clientCheeseStatusLastSentAt = new Dictionary<int, float>();
         private float clientEmergencyCrateNextSentAt;
         private int clientBeamTransmogFloor = int.MinValue;
@@ -499,6 +476,18 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(statRecorded, prefix: new HarmonyMethod(hooks, "SuppressBroadcastMasteryStatPrefix"));
             }
+            InstallMasterySceneHooks(harmony, hooks);
+            MethodInfo applyTrap = AccessTools.Method(hooks, "ApplyEnvironmentTrapRequest");
+            InstallMasteryTrapAndReplayHooks(harmony, hooks, statRecorded, applyTrap);
+            InstallMasteryActiveItemHooks(harmony, hooks);
+            InstallMasteryOrbitalAndHitHooks(harmony, hooks);
+            InstallMasteryStatusAndCollisionHooks(harmony, hooks, applyTrap);
+            InstallMasteryTargetingAndCompanionHooks(harmony, hooks);
+            InstallMasteryCaptureAndStunHooks(harmony, hooks, applyTrap);
+        }
+
+        private void InstallMasterySceneHooks(Harmony harmony, Type hooks)
+        {
             MethodInfo countMastery = AccessTools.Method(hooks, "CountMasteryTokenPickup");
             if (countMastery != null)
             {
@@ -714,7 +703,10 @@ namespace EtgMultiplayer
                 clientExtinguishPrefix.priority = Priority.First;
                 harmony.Patch(fireplaceExtinguishMethod, prefix: clientExtinguishPrefix);
             }
-            MethodInfo applyTrap = AccessTools.Method(hooks, "ApplyEnvironmentTrapRequest");
+        }
+
+        private void InstallMasteryTrapAndReplayHooks(Harmony harmony, Type hooks, MethodInfo statRecorded, MethodInfo applyTrap)
+        {
             if (applyTrap != null)
             {
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyFireplaceExtinguishTrapPrefix"));
@@ -988,6 +980,10 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, "TryReplayMagazineRackTrapPrefix"));
             }
+        }
+
+        private void InstallMasteryActiveItemHooks(Harmony harmony, Type hooks)
+        {
             MethodInfo yellowChamberCombat = AccessTools.Method(typeof(YellowChamberItem), "OnEnteredCombat", Type.EmptyTypes);
             if (yellowChamberCombat != null)
             {
@@ -1267,6 +1263,10 @@ namespace EtgMultiplayer
                     prefix: localChestOpenPrefix,
                     finalizer: new HarmonyMethod(hooks, "ClientLocalGunDepletionChestOpenFinalizer"));
             }
+        }
+
+        private void InstallMasteryOrbitalAndHitHooks(Harmony harmony, Type hooks)
+        {
             MethodInfo orbitalFollowerMicroBlank = AccessTools.Method(typeof(PlayerOrbitalFollower), "DoMicroBlank",
                 Type.EmptyTypes);
             if (orbitalFollowerMicroBlank != null)
@@ -1502,6 +1502,10 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(kiPulseRoll, postfix: new HarmonyMethod(hooks, "ClientKiPulseRollFramePostfix"));
             }
+        }
+
+        private void InstallMasteryStatusAndCollisionHooks(Harmony harmony, Type hooks, MethodInfo applyTrap)
+        {
             MethodInfo gameActorApplyEffect = AccessTools.Method(
                 typeof(GameActor),
                 "ApplyEffect",
@@ -1656,6 +1660,10 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyClientShootableProjectileHitTrapPrefix"));
             }
+        }
+
+        private void InstallMasteryTargetingAndCompanionHooks(Harmony harmony, Type hooks)
+        {
             MethodInfo roomGetActiveEnemies = AccessTools.Method(
                 typeof(RoomHandler),
                 "GetActiveEnemies",
@@ -1893,6 +1901,10 @@ namespace EtgMultiplayer
                         finalizer: new HarmonyMethod(hooks, "ClientProjectileTargetsScopeFinalizer"));
                 }
             }
+        }
+
+        private void InstallMasteryCaptureAndStunHooks(Harmony harmony, Type hooks, MethodInfo applyTrap)
+        {
             if (MonsterBallHandleTossedMethod != null)
             {
                 harmony.Patch(MonsterBallHandleTossedMethod,
@@ -2987,150 +2999,6 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm != null && gm.IsLoadingLevel) return false;
             return true;
-        }
-
-        private static void TeleporterTeammateActivatePostfix(TeleporterController __instance)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || __instance == null || MasteryTeleporterRoomField == null)
-                return;
-            // The updating controller can be the old fallback, not the hierarchy's current pad.
-            plugin.ReconcileMapTeleporter(MasteryTeleporterRoomField.GetValue(__instance) as RoomHandler);
-        }
-
-        private int mapPadLookups, mapPadSceneScans;
-        private long mapPadLookupTicks;
-
-        private const float MapPadMissRetrySeconds = 0.5f;
-
-        // A pad can be discovered long before activation or the icon refresh can finish.
-        // A managed null is a timed miss; a destroyed Unity object invalidates immediately.
-        private sealed class MapPadBinding
-        {
-            public TeleporterController pad;
-            public Transform parent, hierarchy;
-            public int childCount;
-            public float retryAt;
-            public GameObject refreshedIcon;
-        }
-
-        private readonly Dictionary<RoomHandler, MapPadBinding> mapPadBindings =
-            new Dictionary<RoomHandler, MapPadBinding>();
-
-        private static int MapPadChildCount(RoomHandler room)
-        {
-            return room.hierarchyParent == null ? -1 : room.hierarchyParent.childCount;
-        }
-
-        private MapPadBinding CachedMapPad(RoomHandler room)
-        {
-            MapPadBinding binding;
-            if (!mapPadBindings.TryGetValue(room, out binding)
-                || room.hierarchyParent != binding.hierarchy || MapPadChildCount(room) != binding.childCount)
-                return null;
-            if (ReferenceEquals(binding.pad, null))
-                return Time.unscaledTime < binding.retryAt ? binding : null;
-            if (binding.pad == null || binding.pad.transform.parent != binding.parent
-                || MasteryTeleporterRoomField.GetValue(binding.pad) != room) return null;
-            return binding;
-        }
-
-        private MapPadBinding DiscoverMapPad(RoomHandler room)
-        {
-            bool profile = profileEnabled;
-            long started = profile ? profileClock.ElapsedTicks : 0L;
-            if (profile) mapPadLookups++;
-            TeleporterController pad = room.hierarchyParent == null ? null
-                : room.hierarchyParent.GetComponentInChildren<TeleporterController>(true);
-            if (pad == null)
-            {
-                if (profile) mapPadSceneScans++;
-                List<TeleporterController> pads = room.GetComponentsInRoom<TeleporterController>();
-                if (pads != null && pads.Count > 0) pad = pads[0];
-            }
-            if (profile) mapPadLookupTicks += profileClock.ElapsedTicks - started;
-            if (pad == null || MasteryTeleporterRoomField == null
-                || MasteryTeleporterRoomField.GetValue(pad) != room) pad = null;
-
-            Transform parent = pad == null ? null : pad.transform.parent;
-            MapPadBinding binding;
-            if (!mapPadBindings.TryGetValue(room, out binding)
-                || !ReferenceEquals(binding.pad, pad) || binding.parent != parent)
-            {
-                binding = new MapPadBinding { pad = pad, parent = parent };
-                mapPadBindings[room] = binding;
-            }
-            binding.hierarchy = room.hierarchyParent;
-            binding.childCount = MapPadChildCount(room);
-            if (pad == null) binding.retryAt = Time.unscaledTime + MapPadMissRetrySeconds;
-            return binding;
-        }
-
-        // A visible room alone returns TeleportersActive even with no registered/active pad.
-        private bool HasActiveMapTeleporter(RoomHandler room, bool tutorial)
-        {
-            Minimap map = Minimap.Instance;
-            GameObject icon;
-            if (map == null || !map.RoomToTeleportMap.TryGetValue(room, out icon) || icon == null
-                || MasteryTeleporterActivatedField == null) return false;
-            // Always revalidate selection and dispatch. A nested or count-neutral attachment
-            // can escape the cheap hierarchy stamp; publish it for the next eligible repair.
-            TeleporterController pad = DiscoverMapPad(room).pad;
-            return pad != null && (tutorial || (room.TeleportersActive
-                && (bool)MasteryTeleporterActivatedField.GetValue(pad)));
-        }
-
-        // Dormant pads never run Update. Reconcile the icon independently of the activation
-        // animation; a late registration can install an inactive icon after the reveal.
-        private void ReconcileMapTeleporter(RoomHandler room)
-        {
-            if (!sessionStarted || room == null || !room.RevealedOnMap || room.IsSecretRoom
-                || MasteryTeleporterActivatedField == null || MasteryTeleporterActivateMethod == null
-                || MasteryMinimapUpdateTeleporterIconMethod == null) return;
-            Minimap map = Minimap.Instance;
-            GameObject icon;
-            if (map == null || !map.RoomToTeleportMap.TryGetValue(room, out icon) || icon == null) return;
-
-            MapPadBinding binding = CachedMapPad(room);
-            if (binding != null && (binding.pad == null || (binding.refreshedIcon == icon
-                && room.forceTeleportersActive && icon.activeSelf
-                && (bool)MasteryTeleporterActivatedField.GetValue(binding.pad)))) return;
-
-            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            if (gm == null || gm.IsLoadingLevel || gm.Dungeon == null || gm.Dungeon.data == null
-                || gunSoulReset != null || gunSoulWorldRecovering || (IsClient && ClientRecoveryBlocked)
-                || !IsNetworkRoomAuthoritativelyCleared(room)) return;
-            PlayerController[] locals = gm.AllPlayers;
-            if (locals != null)
-                for (int i = 0; i < locals.Length; i++)
-                    if (locals[i] != null && locals[i].IsInCombat) return;
-            try
-            {
-                if (binding == null) binding = DiscoverMapPad(room);
-                TeleporterController pad = binding.pad;
-                if (pad == null) return;
-                // Even an already visible icon needs its pending refresh after a UI block.
-                binding.refreshedIcon = null;
-                if (!(bool)MasteryTeleporterActivatedField.GetValue(pad))
-                {
-                    MasteryTeleporterActivateMethod.Invoke(pad, null);
-                    if (!(bool)MasteryTeleporterActivatedField.GetValue(pad)) return;
-                }
-
-                room.forceTeleportersActive = true;
-                if (map.TemporarilyPreventMinimap || (GameUIRoot.Instance != null
-                    && GameUIRoot.Instance.DisplayingConversationBar)) return;
-                if (!icon.activeSelf) icon.SetActive(true);
-                MasteryMinimapUpdateTeleporterIconMethod.Invoke(map, new object[] { room });
-                binding.refreshedIcon = icon;
-            }
-            catch (Exception error)
-            {
-                // A partially constructed pad must not abort the room-state pass.
-                if (Time.unscaledTime < nextTeleporterReconcileLogAt) return;
-                nextTeleporterReconcileLogAt = Time.unscaledTime + 5f;
-                LogBoth("Map teleporter not ready: " + error.Message);
-            }
         }
 
         private static bool DemonFaceWaterBeamPrefix(DemonFaceController __instance, BasicBeamController __0)
@@ -6505,82 +6373,6 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             return plugin == null || !plugin.IsClient || !plugin.sessionStarted;
-        }
-
-        private static BaseShopController FindShopByTrapIdOrPosition(int id, Vector2 position)
-        {
-            List<BaseShopController> shops = StaticReferenceManager.AllShops;
-            if (shops == null) return null;
-            BaseShopController nearest = null;
-            float best = 4f;
-            bool finitePos = IsFinite(position.x) && IsFinite(position.y);
-            for (int i = 0; i < shops.Count; i++)
-            {
-                BaseShopController candidate = shops[i];
-                if (candidate == null || !candidate.gameObject.scene.IsValid()) continue;
-                if (EnvironmentId(EnvironmentTrap, candidate) == id) return candidate;
-                if (finitePos)
-                {
-                    float sq = ((Vector2)candidate.transform.position - position).sqrMagnitude;
-                    if (sq <= best)
-                    {
-                        best = sq;
-                        nearest = candidate;
-                    }
-                }
-            }
-            return nearest;
-        }
-
-        private static void HostShopStealableSyncPostfix(BaseShopController __instance)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted || __instance == null) return;
-            if (plugin.hostShopStealableFloor != plugin.hostFloorCounter)
-            {
-                plugin.hostShopStealableFloor = plugin.hostFloorCounter;
-                plugin.hostShopStealableState.Clear();
-            }
-            int id = EnvironmentId(EnvironmentTrap, __instance);
-            if (id <= 0) return;
-            bool stealable = __instance.IsCapableOfBeingStolenFrom;
-            bool prev;
-            if (!plugin.hostShopStealableState.TryGetValue(id, out prev)) prev = false;
-            if (prev == stealable) return;
-            plugin.hostShopStealableState[id] = stealable;
-            byte action = stealable ? ShopStealableOnTrapAction : ShopStealableOffTrapAction;
-            EnvironmentState state;
-            if (!plugin.environmentStates.TryGetValue(id, out state))
-            {
-                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = __instance.transform.position };
-                plugin.environmentStates[id] = state;
-            }
-            state.kind = EnvironmentTrap;
-            state.position = __instance.transform.position;
-            state.switchDirection = action;
-            state.revision++;
-            if (state.revision == 0) state.revision = 1;
-            plugin.PublishEnvironmentState(state, EnvironmentTriggered, action);
-        }
-
-        private static bool TryReplayShopStealableTrapPrefix(EtgMultiplayerPlugin __instance, byte[] packet, ref bool __result)
-        {
-            if (__instance == null || !__instance.IsClient || !__instance.sessionStarted
-                || packet == null || packet.Length < EnvironmentPacketSize || packet[25] != EnvironmentTrap)
-                return true;
-            byte action = packet[EnvironmentFlipDirectionOffset];
-            if (action != ShopStealableOnTrapAction && action != ShopStealableOffTrapAction) return true;
-            int id = BitConverter.ToInt32(packet, 8);
-            Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
-            BaseShopController shop = FindShopByTrapIdOrPosition(id, position);
-            if (shop == null)
-            {
-                __result = false;
-                return false;
-            }
-            shop.SetCapableOfBeingStolenFrom(action == ShopStealableOnTrapAction, "HostShopStealSync");
-            __result = true;
-            return false;
         }
 
         private static int hostRadialSlowShopSeq;
@@ -12292,172 +12084,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private static bool IsValidClientBleedAmount(float amount)
-        {
-            return amount == -1f || (amount > 0f && amount <= ClientBleedMaxAmount);
-        }
-
-        private void ObserveClientBleed(int enemyId, ushort wireGun, float amount, float now)
-        {
-            if (!IsValidClientBleedAmount(amount)) return;
-            long key = ((long)enemyId << 32) | wireGun;
-            if (amount == -1f)
-            {
-                if (!SendCustomEnvironmentTrapRequest(enemyId, new Vector2(amount, wireGun), ClientBleedStatusTrapAction))
-                    clientBleedSentinels.Enqueue(key);
-                return;
-            }
-            ClientBleedBatch batch;
-            if (!clientBleedBatches.TryGetValue(key, out batch)) batch.due = now + ClientBleedBatchSeconds;
-            batch.amount += amount;
-            clientBleedBatches[key] = batch;
-        }
-
-        private void ClearClientBleed()
-        {
-            clientBleedBatches.Clear();
-            clientBleedDue.Clear();
-            clientBleedSentinels.Clear();
-        }
-
-        private void TickClientBleed(float now)
-        {
-            if (clientBleedBatches.Count == 0 && clientBleedSentinels.Count == 0) return;
-            if (!IsClient || !sessionStarted || clientStatusEffectFloor != myFloor) ClearClientBleed();
-            else FlushClientBleed(now);
-        }
-
-        private void FlushClientBleed(float now)
-        {
-            while (clientBleedSentinels.Count > 0)
-            {
-                long key = clientBleedSentinels.Peek();
-                if (!SendCustomEnvironmentTrapRequest((int)(key >> 32), new Vector2(-1f, (ushort)key),
-                    ClientBleedStatusTrapAction)) break;
-                clientBleedSentinels.Dequeue();
-            }
-            clientBleedDue.Clear();
-            foreach (KeyValuePair<long, ClientBleedBatch> pair in clientBleedBatches)
-                if (now >= pair.Value.due) clientBleedDue.Add(pair.Key);
-            for (int i = 0; i < clientBleedDue.Count; i++)
-            {
-                long key = clientBleedDue[i];
-                ClientBleedBatch batch;
-                if (!clientBleedBatches.TryGetValue(key, out batch)) continue;
-                bool fragment = batch.amount > ClientBleedMaxAmount;
-                float amount = fragment ? ClientBleedMaxAmount : (float)batch.amount;
-                if (!SendCustomEnvironmentTrapRequest((int)(key >> 32), new Vector2(amount, (ushort)key),
-                    ClientBleedStatusTrapAction)) continue;
-                if (!fragment) clientBleedBatches.Remove(key);
-                else
-                {
-                    batch.amount -= ClientBleedMaxAmount;
-                    clientBleedBatches[key] = batch;
-                }
-            }
-            clientBleedDue.Clear();
-        }
-
-        private static bool TryReadClientBleed(Vector2 position, out float amount)
-        {
-            amount = 0f;
-            if (!IsValidClientBleedAmount(position.x) || !IsFinite(position.y)
-                || position.y < 0f || position.y > NoRemoteGun || position.y != (ushort)position.y) return false;
-            // Preserve the existing full charge for the native projectile sentinel.
-            amount = position.x == -1f ? 1f : position.x;
-            return true;
-        }
-
-        private const string ClientBleedRuntimeIdentifier = "etgmp_client_bleed";
-        private static GameActorBleedEffect cachedStandardBleedTemplate;
         private static GameActorCheeseEffect cachedStandardCheeseEffect;
-
-        private static bool IsValidStandardBleedTemplate(GameActorBleedEffect template)
-        {
-            return template != null && template.vfxChargingReticle != null && template.vfxExplosion != null
-                && template.vfxExplosion.GetComponent<HammerOfDawnController>() == null;
-        }
-
-        private static GameActorBleedEffect GetClientBleedRuntimeEffect(GameActor actor, GameActorBleedEffect template)
-        {
-            if (template == null || template.vfxChargingReticle == null || template.vfxExplosion == null) return null;
-            // Native accumulation calls the incoming effect, while ticks/removal use the stored effect.
-            // Keep both on this actor's instance, separate from any native host-local bleed effect.
-            GameActorBleedEffect active = actor.GetEffect(ClientBleedRuntimeIdentifier) as GameActorBleedEffect;
-            if (active != null)
-                return active.vfxChargingReticle != null && active.vfxExplosion != null ? active : null;
-            return new GameActorBleedEffect
-            {
-                effectIdentifier = ClientBleedRuntimeIdentifier,
-                AffectsPlayers = template.AffectsPlayers,
-                AffectsEnemies = template.AffectsEnemies,
-                resistanceType = template.resistanceType,
-                stackMode = template.stackMode,
-                duration = template.duration,
-                maxStackedDuration = template.maxStackedDuration,
-                AppliesTint = template.AppliesTint,
-                TintColor = template.TintColor,
-                AppliesDeathTint = template.AppliesDeathTint,
-                DeathTintColor = template.DeathTintColor,
-                AppliesOutlineTint = template.AppliesOutlineTint,
-                OutlineTintColor = template.OutlineTintColor,
-                OverheadVFX = template.OverheadVFX,
-                PlaysVFXOnActor = template.PlaysVFXOnActor,
-                ChargeAmount = template.ChargeAmount,
-                ChargeDispelFactor = template.ChargeDispelFactor,
-                vfxChargingReticle = template.vfxChargingReticle,
-                vfxExplosion = template.vfxExplosion
-            };
-        }
-
-        private static GameActorBleedEffect ResolveStandardBleedTemplate()
-        {
-            if (cachedStandardBleedTemplate != null && cachedStandardBleedTemplate.vfxChargingReticle != null
-                && cachedStandardBleedTemplate.vfxExplosion != null) return cachedStandardBleedTemplate;
-            cachedStandardBleedTemplate = null;
-            PickupObjectDatabase db = PickupObjectDatabase.Instance;
-            var objects = db == null ? null : db.Objects;
-            if (objects == null) return null;
-            for (int i = 0; i < objects.Count; i++)
-            {
-                Gun gun = objects[i] as Gun;
-                if (gun == null) continue;
-                // Volley already prefers the modified volley over RawSourceVolley.
-                // Match DefaultModule's tier and single-module rules without indexing an empty list.
-                ProjectileVolleyData volley = gun.Volley;
-                ProjectileModule module = gun.singleModule;
-                if (volley != null)
-                {
-                    var modules = volley.projectiles;
-                    if (modules == null || modules.Count == 0) continue;
-                    module = modules[0];
-                    if (volley.ModulesAreTiers)
-                    {
-                        int tier = gun.CurrentStrengthTier;
-                        for (int m = 0; m < modules.Count; m++)
-                        {
-                            ProjectileModule candidate = modules[m];
-                            if (candidate != null && (candidate.CloneSourceIndex < 0 ? m : candidate.CloneSourceIndex) == tier)
-                            {
-                                module = candidate;
-                                break;
-                            }
-                        }
-                    }
-                }
-                var projectiles = module == null ? null : module.projectiles;
-                if (projectiles == null) continue;
-                for (int p = 0; p < projectiles.Count; p++)
-                {
-                    Projectile proj = projectiles[p];
-                    GameActorBleedEffect bleed = proj != null && proj.AppliesBleed ? proj.bleedEffect : null;
-                    // The unverified source may not start a gun-specific native controller.
-                    if (IsValidStandardBleedTemplate(bleed))
-                        return cachedStandardBleedTemplate = bleed;
-                }
-            }
-            return null;
-        }
 
         private static GameActorCheeseEffect ResolveStandardCheeseEffect()
         {

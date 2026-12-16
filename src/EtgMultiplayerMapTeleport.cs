@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
 using Dungeonator;
@@ -22,6 +23,15 @@ namespace EtgMultiplayer
     //   （遗留 1 的另一半"传送到已访问房间" = 上面第 2 步的授权语义本身，同一入口完成。）
     public partial class EtgMultiplayerPlugin
     {
+        private static readonly FieldInfo MasteryTeleporterRoomField =
+            AccessTools.Field(typeof(TeleporterController), "m_room");
+        private static readonly FieldInfo MasteryTeleporterActivatedField =
+            AccessTools.Field(typeof(TeleporterController), "m_activated");
+        private static readonly MethodInfo MasteryTeleporterActivateMethod =
+            AccessTools.Method(typeof(TeleporterController), "Activate");
+        private static readonly MethodInfo MasteryMinimapUpdateTeleporterIconMethod =
+            AccessTools.Method(typeof(Minimap), "UpdateTeleporterIconForRoom", new Type[] { typeof(RoomHandler) });
+
         private static FieldInfo mapTeleportTargetField;
         private bool mapTeleportHooksInstalled;
 
@@ -413,5 +423,149 @@ namespace EtgMultiplayer
         }
 
         private readonly StringBuilder mapTeleportDiagScratch = new StringBuilder(80);
+
+        private static void TeleporterTeammateActivatePostfix(TeleporterController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null || MasteryTeleporterRoomField == null)
+                return;
+            // The updating controller can be the old fallback, not the hierarchy's current pad.
+            plugin.ReconcileMapTeleporter(MasteryTeleporterRoomField.GetValue(__instance) as RoomHandler);
+        }
+
+        private int mapPadLookups, mapPadSceneScans;
+        private long mapPadLookupTicks;
+
+        private const float MapPadMissRetrySeconds = 0.5f;
+
+        // A pad can be discovered long before activation or the icon refresh can finish.
+        // A managed null is a timed miss; a destroyed Unity object invalidates immediately.
+        private sealed class MapPadBinding
+        {
+            public TeleporterController pad;
+            public Transform parent, hierarchy;
+            public int childCount;
+            public float retryAt;
+            public GameObject refreshedIcon;
+        }
+
+        private readonly Dictionary<RoomHandler, MapPadBinding> mapPadBindings =
+            new Dictionary<RoomHandler, MapPadBinding>();
+
+        private static int MapPadChildCount(RoomHandler room)
+        {
+            return room.hierarchyParent == null ? -1 : room.hierarchyParent.childCount;
+        }
+
+        private MapPadBinding CachedMapPad(RoomHandler room)
+        {
+            MapPadBinding binding;
+            if (!mapPadBindings.TryGetValue(room, out binding)
+                || room.hierarchyParent != binding.hierarchy || MapPadChildCount(room) != binding.childCount)
+                return null;
+            if (ReferenceEquals(binding.pad, null))
+                return Time.unscaledTime < binding.retryAt ? binding : null;
+            if (binding.pad == null || binding.pad.transform.parent != binding.parent
+                || MasteryTeleporterRoomField.GetValue(binding.pad) != room) return null;
+            return binding;
+        }
+
+        private MapPadBinding DiscoverMapPad(RoomHandler room)
+        {
+            bool profile = profileEnabled;
+            long started = profile ? profileClock.ElapsedTicks : 0L;
+            if (profile) mapPadLookups++;
+            TeleporterController pad = room.hierarchyParent == null ? null
+                : room.hierarchyParent.GetComponentInChildren<TeleporterController>(true);
+            if (pad == null)
+            {
+                if (profile) mapPadSceneScans++;
+                List<TeleporterController> pads = room.GetComponentsInRoom<TeleporterController>();
+                if (pads != null && pads.Count > 0) pad = pads[0];
+            }
+            if (profile) mapPadLookupTicks += profileClock.ElapsedTicks - started;
+            if (pad == null || MasteryTeleporterRoomField == null
+                || MasteryTeleporterRoomField.GetValue(pad) != room) pad = null;
+
+            Transform parent = pad == null ? null : pad.transform.parent;
+            MapPadBinding binding;
+            if (!mapPadBindings.TryGetValue(room, out binding)
+                || !ReferenceEquals(binding.pad, pad) || binding.parent != parent)
+            {
+                binding = new MapPadBinding { pad = pad, parent = parent };
+                mapPadBindings[room] = binding;
+            }
+            binding.hierarchy = room.hierarchyParent;
+            binding.childCount = MapPadChildCount(room);
+            if (pad == null) binding.retryAt = Time.unscaledTime + MapPadMissRetrySeconds;
+            return binding;
+        }
+
+        // A visible room alone returns TeleportersActive even with no registered/active pad.
+        private bool HasActiveMapTeleporter(RoomHandler room, bool tutorial)
+        {
+            Minimap map = Minimap.Instance;
+            GameObject icon;
+            if (map == null || !map.RoomToTeleportMap.TryGetValue(room, out icon) || icon == null
+                || MasteryTeleporterActivatedField == null) return false;
+            // Always revalidate selection and dispatch. A nested or count-neutral attachment
+            // can escape the cheap hierarchy stamp; publish it for the next eligible repair.
+            TeleporterController pad = DiscoverMapPad(room).pad;
+            return pad != null && (tutorial || (room.TeleportersActive
+                && (bool)MasteryTeleporterActivatedField.GetValue(pad)));
+        }
+
+        // Dormant pads never run Update. Reconcile the icon independently of the activation
+        // animation; a late registration can install an inactive icon after the reveal.
+        private void ReconcileMapTeleporter(RoomHandler room)
+        {
+            if (!sessionStarted || room == null || !room.RevealedOnMap || room.IsSecretRoom
+                || MasteryTeleporterActivatedField == null || MasteryTeleporterActivateMethod == null
+                || MasteryMinimapUpdateTeleporterIconMethod == null) return;
+            Minimap map = Minimap.Instance;
+            GameObject icon;
+            if (map == null || !map.RoomToTeleportMap.TryGetValue(room, out icon) || icon == null) return;
+
+            MapPadBinding binding = CachedMapPad(room);
+            if (binding != null && (binding.pad == null || (binding.refreshedIcon == icon
+                && room.forceTeleportersActive && icon.activeSelf
+                && (bool)MasteryTeleporterActivatedField.GetValue(binding.pad)))) return;
+
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.IsLoadingLevel || gm.Dungeon == null || gm.Dungeon.data == null
+                || gunSoulReset != null || gunSoulWorldRecovering || (IsClient && ClientRecoveryBlocked)
+                || !IsNetworkRoomAuthoritativelyCleared(room)) return;
+            PlayerController[] locals = gm.AllPlayers;
+            if (locals != null)
+                for (int i = 0; i < locals.Length; i++)
+                    if (locals[i] != null && locals[i].IsInCombat) return;
+            try
+            {
+                if (binding == null) binding = DiscoverMapPad(room);
+                TeleporterController pad = binding.pad;
+                if (pad == null) return;
+                // Even an already visible icon needs its pending refresh after a UI block.
+                binding.refreshedIcon = null;
+                if (!(bool)MasteryTeleporterActivatedField.GetValue(pad))
+                {
+                    MasteryTeleporterActivateMethod.Invoke(pad, null);
+                    if (!(bool)MasteryTeleporterActivatedField.GetValue(pad)) return;
+                }
+
+                room.forceTeleportersActive = true;
+                if (map.TemporarilyPreventMinimap || (GameUIRoot.Instance != null
+                    && GameUIRoot.Instance.DisplayingConversationBar)) return;
+                if (!icon.activeSelf) icon.SetActive(true);
+                MasteryMinimapUpdateTeleporterIconMethod.Invoke(map, new object[] { room });
+                binding.refreshedIcon = icon;
+            }
+            catch (Exception error)
+            {
+                // A partially constructed pad must not abort the room-state pass.
+                if (Time.unscaledTime < nextTeleporterReconcileLogAt) return;
+                nextTeleporterReconcileLogAt = Time.unscaledTime + 5f;
+                LogBoth("Map teleporter not ready: " + error.Message);
+            }
+        }
     }
 }
