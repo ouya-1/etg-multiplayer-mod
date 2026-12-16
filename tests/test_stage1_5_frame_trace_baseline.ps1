@@ -224,6 +224,105 @@ public static class Stage15FrameTrace
         throw new InvalidOperationException("Accepted reordered " + label + ": " + first + " / " + second);
     }
 
+    // Entries only reach the listed helpers, at direct statement call sites. Do not flatten
+    // nested try/catch/if or startup lambdas: those scopes remain visible to the trace.
+    static string InvocationName(InvocationExpressionSyntax call)
+    {
+        var name = call.Expression as IdentifierNameSyntax;
+        return name == null ? "" : name.Identifier.ValueText;
+    }
+
+    static BlockSyntax Expand(BlockSyntax block, MethodDeclarationSyntax[] methods, string spec)
+    {
+        var names = spec.Split(' ').Select(s => s.Split(':')).ToArray();
+        var known = new HashSet<string>(names.Select(s => s[0]), StringComparer.Ordinal);
+        var all = block.DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Where(c => known.Contains(InvocationName(c))).ToArray();
+        Require(all.Length == names.Length, "Frame helper calls missing or duplicated: " + spec);
+        var output = new List<StatementSyntax>();
+        int next = 0;
+        foreach (var statement in block.Statements)
+        {
+            var expr = statement as ExpressionStatementSyntax;
+            var call = expr == null ? null : expr.Expression as InvocationExpressionSyntax;
+            string name = call == null ? "" : InvocationName(call);
+            if (!known.Contains(name))
+            {
+                output.Add(statement);
+                continue;
+            }
+            Require(next < names.Length && name == names[next][0], "Frame helper order: " + spec);
+            string arg = names[next].Length == 1 ? "" : names[next][1];
+            Require(Tokens(call.ArgumentList) == "(" + arg + ")", "Frame helper argument: " + name);
+            string parameters = arg == "h" ? "(Harmonyh)" : arg == "dt" ? "(floatdt)" : "()";
+            var choices = methods.Where(m => m.Identifier.ValueText == name).ToArray();
+            Require(choices.Length == 1, "Frame helper declaration count: " + name);
+            var helper = choices[0];
+            Require(helper.Body != null && helper.Body.Statements.Count != 0 &&
+                helper.ReturnType.ToString() == "void" && Tokens(helper.ParameterList) == parameters &&
+                helper.TypeParameterList == null && helper.ExplicitInterfaceSpecifier == null &&
+                helper.Modifiers.Count == 1 && helper.Modifiers[0].IsKind(SyntaxKind.PrivateKeyword),
+                "Frame helper must be a unique same-file private instance method: " + name);
+            Require(!helper.Body.DescendantNodes().OfType<ReturnStatementSyntax>().Any() &&
+                !helper.Body.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(c => known.Contains(InvocationName(c))),
+                "Unexpected helper return or nested expansion: " + name);
+            if (name.StartsWith("TickFrame", StringComparison.Ordinal) || name == "TickLateGameplay")
+                Require(!helper.Body.DescendantNodes().Any(n => n is AnonymousFunctionExpressionSyntax ||
+                    n is ObjectCreationExpressionSyntax || n is ArrayCreationExpressionSyntax || n is ImplicitArrayCreationExpressionSyntax),
+                    "Unexpected new/deferred per-frame work: " + name);
+            output.AddRange(helper.Body.Statements);
+            next++;
+        }
+        Require(next == names.Length, "Frame helper not directly called: " + spec);
+        return block.WithStatements(SyntaxFactory.List(output));
+    }
+
+    static BlockSyntax ExpandAwake(BlockSyntax body, MethodDeclarationSyntax[] methods)
+    {
+        const string install = "InstallStartupCoreHooks:h InstallStartupCombatHooks:h InstallStartupRoomInteractionHooks:h " +
+            "InstallStartupPresentationHooks:h InstallStartupRulesAndPickupHooks:h InstallStartupProgressAndLifecycleHooks:h";
+        var attempts = body.Statements.OfType<TryStatementSyntax>().ToArray();
+        Require(attempts.Length == 3, "Awake installation boundary");
+        var group = attempts[2];
+        var names = new HashSet<string>(install.Split(' ').Select(s => s.Split(':')[0]));
+        Require(group.Block.Statements.Count == 8 &&
+            body.DescendantNodes().OfType<InvocationExpressionSyntax>().Count(c => names.Contains(InvocationName(c))) == 6 &&
+            Tokens(group.Block.Statements[0]) == "Harmonyh=newHarmony(PluginGuid);" &&
+            Step(group.Block.Statements.Last()) == "Log.LogInfo", "Awake Harmony owner, calls and success log");
+        var expanded = Expand(group.Block, methods, install);
+        Require(expanded.DescendantNodes().OfType<InvocationExpressionSyntax>().Count(c =>
+            Tokens(c.Expression) == "TryInstallStartupHook") == 72, "Awake grouped hook count");
+        var flat = Expand(body.ReplaceNode(group, group.WithBlock(expanded)), methods, "BindStartupConfig");
+        Require(flat.DescendantNodes().OfType<InvocationExpressionSyntax>().Count(c =>
+            Tokens(c.Expression) == "TryInstallStartupHook") == 74, "Awake total hook count");
+        var direct = flat.Statements.Select(Step).ToList();
+        int first = direct.IndexOf("steamSocketsRoomPolicy=newSteamSocketsRoomPolicy(Config)");
+        Require(first > 0 && direct[first-1] == "Application.runInBackground=true" &&
+            direct.IndexOf("chestCarryAuthorityEnabled=cfgChestCarryAuthority.Value") + 1 ==
+                direct.IndexOf("InitRoomVisibilityDiagnostics"), "Startup config placement");
+        Require(flat.DescendantNodes().OfType<InvocationExpressionSyntax>().Count(c =>
+            Tokens(c.Expression) == "Config.Bind") == 26, "Startup Config.Bind count");
+        return flat;
+    }
+
+    static void FrameBudgets(BlockSyntax body)
+    {
+        var calls = body.DescendantNodes().OfType<InvocationExpressionSyntax>().ToArray();
+        var budget = calls.Where(c => Tokens(c.Expression) == "workGovernor.Enter" ||
+            Tokens(c.Expression) == "workGovernor.Exit").ToArray();
+        string[] order = "Other Receive Control State Business Mesh Business State Index Business Other".Split(' ');
+        Require(budget.Length == 2 * order.Length, "Frame governor entry/exit count");
+        for (int i = 0; i < order.Length; i++)
+        {
+            Require(Tokens(budget[2*i].Expression) == "workGovernor.Enter" &&
+                Tokens(budget[2*i].ArgumentList.Arguments[0]) == "FrameWorkGovernor.Phase" + order[i] &&
+                Tokens(budget[2*i+1].Expression) == "workGovernor.Exit", "Frame governor order: " + order[i]);
+        }
+        Require(calls.Count(c => Tokens(c.Expression) == "TickSectionEnd") == 43 &&
+            calls.Count(c => Tokens(c.Expression) == "WorldTickSectionEnd") == 20, "Frame allocation slot counts");
+        Console.WriteLine("Frame budgets: 11 Enter/Exit pairs; 43 TickSectionEnd; 20 WorldTickSectionEnd");
+    }
+
     public static void Run(string path)
     {
         var options = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp5);
@@ -232,7 +331,7 @@ public static class Stage15FrameTrace
         if (error != null) throw new InvalidDataException(error.ToString());
         var methods = tree.GetCompilationUnitRoot().Members.OfType<NamespaceDeclarationSyntax>()
             .Where(ns => ns.Name.ToString() == "EtgMultiplayer").SelectMany(ns => ns.Members.OfType<ClassDeclarationSyntax>())
-            .Where(c => c.Identifier.ValueText == "EtgMultiplayerPlugin").SelectMany(c => c.Members.OfType<MethodDeclarationSyntax>());
+            .Where(c => c.Identifier.ValueText == "EtgMultiplayerPlugin").SelectMany(c => c.Members.OfType<MethodDeclarationSyntax>()).ToArray();
         var entries = new Dictionary<string,BlockSyntax>();
         foreach (string name in new[] { "Awake", "Update", "LateUpdate", "OnApplicationQuit", "OnDestroy" })
         {
@@ -241,9 +340,12 @@ public static class Stage15FrameTrace
                 !m.Modifiers.Any(t => t.IsKind(SyntaxKind.StaticKeyword)), "Invalid Unity entry: " + name);
             entries.Add(name, m.Body);
         }
-        Awake(entries["Awake"], methods.Single(x => x.Identifier.ValueText == "TryInstallStartupHook").Body);
-        var update = entries["Update"];
-        var late = entries["LateUpdate"];
+        Awake(ExpandAwake(entries["Awake"], methods), methods.Single(x => x.Identifier.ValueText == "TryInstallStartupHook").Body);
+        var update = Expand(entries["Update"], methods, "TickFramePrelude TickFrameInput:dt TickFrameReceive " +
+            "TickFrameControl:dt TickFrameActors:dt TickFrameShotsAndMeshes:dt TickFramePresentation:dt " +
+            "TickFrameStateAndRooms:dt TickFrameWorld:dt TickFrameTail:dt");
+        var late = Expand(entries["LateUpdate"], methods, "TickLateGameplay");
+        FrameBudgets(update);
         Console.WriteLine(Update(update));
         EarlyReturns(update);
         Phases(update, methods.Single(x => x.Identifier.ValueText == "LogUpdatePhaseException").Body);
