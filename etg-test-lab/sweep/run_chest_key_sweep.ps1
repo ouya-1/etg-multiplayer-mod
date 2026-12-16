@@ -6,7 +6,8 @@ param(
     [ValidateRange(1,2147483647)][int]$Seed = 892748981,
     [string]$CandidateDll = '',
     [string]$OutDir = '',
-    [switch]$ValidateOnly
+    [switch]$ValidateOnly,
+    [switch]$MimicWood
 )
 $ErrorActionPreference = 'Stop'
 $scenario = 'chest_key_sweep'
@@ -47,12 +48,20 @@ if ($launcherText -notmatch ('(?m)ValidateSet\([^\r\n]*' + $q)) { $missing.Add('
 if ($launcherText -notmatch ('(?m)\$Scenario\s+-in\s+@\([^)\r\n]*' + $q + '[^\r\n]*sweep-output\.txt')) {
     $missing.Add('launcher sweep-output ownership marker')
 }
-if (-not [IO.File]::ReadAllText($driver).Contains('"' + $scenario + '"')) { $missing.Add('Driver scenario dispatch') }
+$driverText = [IO.File]::ReadAllText($driver)
+if (-not $driverText.Contains('"' + $scenario + '"')) { $missing.Add('Driver scenario dispatch') }
+if ($MimicWood -and (-not $driverText.Contains('Env("CHEST_MIMIC_WOOD")') -or
+    -not $driverText.Contains('"chest_mimic_terminal"') -or -not $driverText.Contains('"chest_mimic_retired"'))) {
+    $missing.Add('Driver Wood Mimic conversion and retirement')
+}
 if (-not [IO.File]::ReadAllText($probe).Contains('"' + $scenario + '_probe_ready"')) { $missing.Add('Probe readiness event') }
 if (-not (Test-Path -LiteralPath $analyzer -PathType Leaf)) { $missing.Add('analyzer') }
+elseif ($MimicWood -and -not [IO.File]::ReadAllText($analyzer).Contains('--mimic-wood')) { $missing.Add('analyzer Wood Mimic mode') }
 if ($ValidateOnly) {
-    [ordered]@{scenario=$scenario; mode=$Mode; seed=$Seed; timeoutSec=$TimeoutSec; outDir=$OutDir
-        candidateDll=$CandidateDll; integrated=($missing.Count -eq 0); missing=$missing} | ConvertTo-Json -Compress
+    $plan = [ordered]@{scenario=$scenario; mode=$Mode; seed=$Seed; timeoutSec=$TimeoutSec; outDir=$OutDir
+        candidateDll=$CandidateDll; integrated=($missing.Count -eq 0); missing=$missing}
+    if ($MimicWood) { $plan['caseId'] = 'chest_mimic_wood_case' }
+    $plan | ConvertTo-Json -Compress
     if ($missing.Count) { exit 2 }
     exit 0
 }
@@ -64,11 +73,15 @@ $python = Get-Command python -CommandType Application -ErrorAction Stop | Select
 $parameters = @{Scenario=$scenario; Mode=$Mode; Seed=$Seed; TimeoutSec=$TimeoutSec
     CandidateDll=$CandidateDll; OutDir=$OutDir; SkipCompare=$true}
 $launchExit = 2
+$previousMimicWood = $env:ETG_LAB_CHEST_MIMIC_WOOD
 try {
+    # Both child processes inherit this value. Never let an ambient flag change the default C case.
+    $env:ETG_LAB_CHEST_MIMIC_WOOD = if ($MimicWood) { '1' } else { '0' }
     $global:LASTEXITCODE = 0
     & $launcher @parameters
     $launchExit = $LASTEXITCODE
 } catch { Write-Warning ('Launcher: ' + $_.Exception.Message) }
+finally { $env:ETG_LAB_CHEST_MIMIC_WOOD = $previousMimicWood }
 Assert-LocalLabPath $OutDir
 $manifest = Join-Path $OutDir 'run.json'
 Assert-LocalLabPath $manifest
@@ -76,5 +89,7 @@ if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
     Write-Warning "YELLOW: no run manifest (launcher exit $launchExit)."
     exit 2
 }
-& $python.Source -I -S -B $analyzer --run-dir $OutDir --launcher-exit $launchExit
+$analyzerArgs = @('--run-dir', $OutDir, '--launcher-exit', $launchExit)
+if ($MimicWood) { $analyzerArgs += '--mimic-wood' }
+& $python.Source -I -S -B $analyzer @analyzerArgs
 exit $LASTEXITCODE

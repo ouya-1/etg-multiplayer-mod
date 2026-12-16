@@ -7,14 +7,18 @@
     .\run_e2e_duo.ps1 -Scenario kickable
 #>
 param(
-    [ValidateSet('foyer','kickable','quarantine','drill','bullat','gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep','shrine_sell_sweep','shrine_pair_sweep','chest_key_sweep')][string]$Scenario = 'kickable',
+    [ValidateSet('foyer','kickable','quarantine','drill','bullat','gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep','shrine_sell_sweep','shrine_pair_sweep','chest_key_sweep','shop_sweep','boss_arena_sweep','companion_sweep')][string]$Scenario = 'kickable',
     [ValidateSet('headless','desktop')][string]$Mode = 'headless',
     [string]$CandidateDll = '',
     [ValidateRange(1,2147483647)][int]$Seed = 892748981,
     [ValidateRange(1,3600)][int]$TimeoutSec = 150,
     [string]$OutDir = '',
     [switch]$SkipCompare,
-    [string]$PickupIds = ''
+    [string]$PickupIds = '',
+    [string]$ShopCases = '',
+    [string]$BossArenaMode = '',
+    [string]$BossArenaGuid = '',
+    [string]$CompanionCases = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -27,7 +31,7 @@ $csc      = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 
 if (-not $CandidateDll) { $CandidateDll = Join-Path $modRoot 'build\EtgMultiplayerMod.dll' }
 function Assert-LocalPath([string]$Path) {
-    if ($Path -notmatch '^[a-z]:\\' -or $Path -match '(?i)\\(\.codex|userdata|remote|steamcloud)(\\|$)') {
+    if ($Path -notmatch '^[a-z]:\\' -or $Path.Substring(2).Contains(':') -or $Path -match '(?i)\\(\.codex|userdata|remote|steamcloud)(\\|$)') {
         throw "Forbidden lab path: $Path"
     }
     for ($p = $Path; $p; $p = [IO.Path]::GetDirectoryName($p)) {
@@ -58,6 +62,54 @@ if ($Scenario -eq 'pickup_sweep') {
     }
 } elseif ($PickupIds) { throw '-PickupIds is only valid for pickup_sweep.' }
 $previousPickupIds = $env:ETG_LAB_PICKUP_IDS
+$previousShopCases = $env:ETG_LAB_SHOP_CASES
+$previousCompanionCases = $env:ETG_LAB_COMPANION_CASES
+if ($Scenario -eq 'companion_sweep') {
+    if (-not $SkipCompare) { throw 'Use sweep\run_companion_sweep.ps1 for paired companion analysis.' }
+    $allowed = @('simple_turtle','portable_turret','gatling_gull','payday')
+    if (-not $PSBoundParameters.ContainsKey('CompanionCases')) {
+        $CompanionCases = if ($previousCompanionCases) { $previousCompanionCases } else { $allowed -join ',' }
+    }
+    $selectedCompanions = $CompanionCases.Split(',')
+    if (@($selectedCompanions | Where-Object { $_ -cnotin $allowed }).Count -or
+        @($selectedCompanions | Select-Object -Unique).Count -ne $selectedCompanions.Count) {
+        throw 'Invalid companion selection. Use sweep\run_companion_sweep.ps1.'
+    }
+} elseif ($CompanionCases) { throw '-CompanionCases is only valid for companion_sweep.' }
+$previousArenaMode = $env:ETG_LAB_BOSS_ARENA_MODE
+$previousArenaGuid = $env:ETG_LAB_BOSS_ARENA_GUID
+if ($Scenario -eq 'shop_sweep') {
+    if (-not $SkipCompare) { throw 'Use sweep\run_shop_sweep.ps1 for paired shop analysis.' }
+    $allCases = @('shop_insuff_shells','shop_buy_dedup','shop_key_buy','shop_flynt_keypay')
+    if (-not $PSBoundParameters.ContainsKey('ShopCases')) {
+        $ShopCases = if ($previousShopCases) { $previousShopCases } else { $allCases -join ',' }
+    }
+    $orderedCases = @($allCases | Where-Object { $_ -cin $ShopCases.Split(',') })
+    if (-not $orderedCases.Count -or ($orderedCases -join ',') -cne $ShopCases) {
+        throw 'Invalid shop selection. Use sweep\run_shop_sweep.ps1.'
+    }
+    $driver = Join-Path $labRoot 'runner\DriverPlugin.cs'
+    Assert-LocalPath $driver
+    if ($orderedCases.Count -lt $allCases.Count -and [IO.File]::ReadAllText($driver) -cnotmatch '(?:ETG_LAB_|Env\(")SHOP_CASES"') {
+        throw 'This Driver runs a fixed four-case suite. Refusing to launch extra cases.'
+    }
+} elseif ($ShopCases) { throw '-ShopCases is only valid for shop_sweep.' }
+if ($Scenario -eq 'boss_arena_sweep') {
+    if (-not $SkipCompare) { throw 'Use -SkipCompare and the boss arena analyzer, not compare_run.py.' }
+    if (-not $PSBoundParameters.ContainsKey('BossArenaMode')) {
+        $BossArenaMode = if ($previousArenaMode) { $previousArenaMode } else { 'large_arena' }
+    }
+    if (-not $PSBoundParameters.ContainsKey('BossArenaGuid')) { $BossArenaGuid = [string]$previousArenaGuid }
+    if ($BossArenaMode -cnotin @('large_arena','catacombs','forge','bullethell','past_pilot')) {
+        throw 'Invalid boss arena mode.'
+    }
+    if ($BossArenaGuid) {
+        $guids = @($BossArenaGuid.Split(',') | ForEach-Object { $_.Trim().ToLowerInvariant() })
+        if (($guids -notmatch '\A[0-9a-f]{32}\z').Count -or ($guids | Select-Object -Unique).Count -ne $guids.Count -or
+            ($BossArenaMode -eq 'catacombs' -and $guids.Count -ne 1)) { throw 'Invalid boss arena GUID selection.' }
+        $BossArenaGuid = $guids -join ','
+    }
+} elseif ($BossArenaMode -or $BossArenaGuid) { throw '-BossArenaMode and -BossArenaGuid are only valid for boss_arena_sweep.' }
 $CandidateDll = [IO.Path]::GetFullPath($CandidateDll, $PWD.ProviderPath)
 Assert-LocalPath $CandidateDll
 if (-not $CandidateDll.StartsWith($modRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or
@@ -185,7 +237,7 @@ function New-RoleRuntime([string]$RoleName) {
 }
 
 [IO.File]::WriteAllText((Join-Path $tempRun 'lab-owned.txt'), $tempRun)
-if ($Scenario -in @('gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep','shrine_sell_sweep','shrine_pair_sweep','chest_key_sweep')) { Write-NewEvidence (Join-Path $tempRun 'sweep-output.txt') $OutDir }
+if ($Scenario -in @('gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep','shrine_sell_sweep','shrine_pair_sweep','chest_key_sweep','shop_sweep','boss_arena_sweep','companion_sweep')) { Write-NewEvidence (Join-Path $tempRun 'sweep-output.txt') $OutDir }
 $hostRt = New-RoleRuntime 'host'
 $cliRt  = New-RoleRuntime 'client'
 
@@ -211,6 +263,12 @@ try {
     $env:ETG_LAB_SEED = "$Seed"
     $env:ETG_LAB_TIMEOUT_SEC = "$TimeoutSec"
     if ($Scenario -eq 'pickup_sweep') { $env:ETG_LAB_PICKUP_IDS = $orderedPickupIds -join ',' }
+    if ($Scenario -eq 'shop_sweep') { $env:ETG_LAB_SHOP_CASES = $ShopCases }
+    if ($Scenario -eq 'companion_sweep') { $env:ETG_LAB_COMPANION_CASES = $CompanionCases }
+    if ($Scenario -eq 'boss_arena_sweep') {
+        $env:ETG_LAB_BOSS_ARENA_MODE = $BossArenaMode
+        $env:ETG_LAB_BOSS_ARENA_GUID = $BossArenaGuid
+    }
 
     $env:ETG_LAB_ROLE = 'host'
     $env:ETG_LAB_OUT_DIR = $hostRt.Rt
@@ -307,6 +365,12 @@ $runObj = [ordered]@{
     residualEtgCount = $residual
 }
 if ($Scenario -eq 'pickup_sweep') { $runObj['pickupIds'] = $orderedPickupIds }
+if ($Scenario -eq 'shop_sweep') { $runObj['shopCases'] = $orderedCases }
+if ($Scenario -eq 'companion_sweep') { $runObj['companionCases'] = $selectedCompanions }
+if ($Scenario -eq 'boss_arena_sweep') {
+    $runObj['bossArenaMode'] = $BossArenaMode
+    $runObj['bossArenaGuid'] = $BossArenaGuid
+}
 $runJsonPath = Join-Path $OutDir 'run.json'
 Write-NewEvidence $runJsonPath ($runObj | ConvertTo-Json -Depth 5)
 
@@ -333,6 +397,12 @@ exit 0
         if ($Scenario -eq 'pickup_sweep') {
             if ($null -eq $previousPickupIds) { Remove-Item Env:ETG_LAB_PICKUP_IDS -ErrorAction SilentlyContinue }
             else { $env:ETG_LAB_PICKUP_IDS = $previousPickupIds }
+        }
+        if ($Scenario -eq 'shop_sweep') { $env:ETG_LAB_SHOP_CASES = $previousShopCases }
+        if ($Scenario -eq 'companion_sweep') { $env:ETG_LAB_COMPANION_CASES = $previousCompanionCases }
+        if ($Scenario -eq 'boss_arena_sweep') {
+            $env:ETG_LAB_BOSS_ARENA_MODE = $previousArenaMode
+            $env:ETG_LAB_BOSS_ARENA_GUID = $previousArenaGuid
         }
         if ($tempRun -and $residual -eq 0) {
             Assert-LocalPath $tempRun

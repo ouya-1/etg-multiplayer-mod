@@ -137,7 +137,7 @@ namespace EtgMultiplayer
 
         private static KeyBulletPickup OrdinarySharedKey(PickupState state, PickupObject item)
         {
-            if (state == null || state.pickupId != SharedKeyPolicy.OrdinaryKeyId) return null;
+            if (state == null || !SharedKeyPolicy.IsOrdinarySharedKeyItemId(state.pickupId, false)) return null;
             if (item == null && PickupObjectDatabase.HasInstance) item = PickupObjectDatabase.GetById(state.pickupId);
             return IsOrdinarySharedKey(item) ? (KeyBulletPickup)item : null;
         }
@@ -568,7 +568,7 @@ namespace EtgMultiplayer
                         && packet.Cost > 0 && packet.Cost == (view == null ? shelf.saved.price : view.CurrentPrice);
                 if (runtime.shop.baseShopType != BaseShopController.AdditionalShopType.NONE
                     || currency != (int)ShopItemController.ShopCurrencyType.COINS
-                    || shelf.saved.pickup != SharedKeyPolicy.OrdinaryKeyId) return false;
+                    || !SharedKeyPolicy.IsOrdinarySharedKeyItemId(shelf.saved.pickup, false)) return false;
                 PickupObject item = view == null ? PickupObjectDatabase.GetById(shelf.saved.pickup) : view.item;
                 return IsOrdinarySharedKey(item) && packet.Amount == ((KeyBulletPickup)item).numberKeyBullets;
             }
@@ -591,7 +591,7 @@ namespace EtgMultiplayer
                 if (shop == null) return true;
                 bool forced = __originalMethod.Name == "ForceSteal";
                 // Only a paid Flynt sale may reserve keys. Theft and free grants
-                // still need an ordinary-key receipt when the item itself is 67.
+                // still need a receipt when the item itself is an ordinary key.
                 bool flynt = __instance.CurrencyType == ShopItemController.ShopCurrencyType.KEYS
                     && shop.baseShopType == BaseShopController.AdditionalShopType.KEY
                     && !forced && !SharedKeyStealing(shop, __0) && __instance.ModifiedPrice > 0;

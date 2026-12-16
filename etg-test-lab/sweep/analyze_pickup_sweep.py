@@ -10,6 +10,9 @@ import stat
 
 DEFAULT_IDS = [67, 68, 73, 120, 78]
 DEFAULT_KIND = {67: ("key", 1), 68: ("coin", 1), 73: ("heart", 0.5), 120: ("armor", 1), 78: ("ammo", 0)}
+NATIVE = {600: ("spread", ("pickup_spread_native",)), 727: ("rat_key", ("pickup_key_native",)),
+          147: ("key", ("pickup_key_native",)), 297: ("meta", ("pickup_meta_first", "pickup_meta_native"))}
+NATIVE_EVENTS = {"pickup_snapshot"} | {event for _, events in NATIVE.values() for event in events}
 ROLES = ("host", "client")
 CASE_EVENTS = ("case_begin", "pickup_bound", "pickup_attempt", "pickup_observed", "pickup_cleanup", "case_end")
 ERRORS = {"unity_error", "bepinex_error"}
@@ -29,7 +32,10 @@ def roster(text):
 
 def phases(ids):
     for index, pickup in enumerate(ids):
-        for phase in ("host", "client", "full-host", "full-client") if pickup in (73, 78) else ROLES:
+        steps = ("host",) if pickup == 297 else ROLES
+        if pickup in (73, 78, 600):
+            steps = ("host", "client", "full-host", "full-client")
+        for phase in steps:
             yield index, pickup, phase, f"pickup_{pickup}_{phase}"
 
 
@@ -134,6 +140,138 @@ def validate_log(raw, role, issues, headless, filtered):
     return rows
 
 
+def case_events(pickup):
+    if pickup not in NATIVE:
+        return CASE_EVENTS
+    return ("case_begin", "pickup_snapshot:bound", "pickup_bound", "pickup_attempt",
+            "pickup_snapshot:observed", "pickup_observed", *NATIVE[pickup][1], "pickup_cleanup", "case_end")
+
+
+def spread_teammate_deltas(rows, full):
+    start = rows.get("pickup_snapshot:bound", {}).get("payload", {})
+    retired = rows.get("pickup_observed", {}).get("payload", {}).get("retired")
+    deltas = []
+    for gun, ammo, capacity in (("gunId", "ammo", "capacity"),
+                                ("secondGunId", "secondAmmo", "secondCapacity")):
+        gid, old, cap = (start.get(k) for k in (gun, ammo, capacity))
+        if all(type(x) is int and x == -1 for x in (gid, old, cap)):
+            deltas.append(0)  # Explicitly no gun, not missing evidence.
+        elif integer(gid, 0) and integer(cap, 1, 2**31 - 1) and integer(old, 0, cap):
+            # Native AdjustedMaxAmmo returns Int32.MaxValue for infinite ammo.
+            deltas.append(min(cap - old, cap // 5) if cap < 2**31 - 1 and retired is True and not full else 0)
+        else:
+            return None
+    return tuple(deltas)
+
+
+def check_native(pickup, role, acting, full, rows, issues):
+    """Compare Driver's native result with the two independent probe snapshots."""
+    def missing(msg):
+        finding(issues, "YELLOW", f"{role}: {msg}")
+
+    def red(msg):
+        finding(issues, "RED", f"{role}: {msg}")
+
+    def payload(event):
+        return rows.get(event, {}).get("payload", {})
+
+    def expect(event, **fields):
+        if event not in rows:  # Already reported by the ordered event check.
+            return
+        for key, expected in fields.items():
+            actual = payload(event).get(key)
+            if actual is None or expected is None:
+                missing(f"incomplete {event}.{key} evidence.")
+            elif (actual is not expected if type(expected) is bool else not number(actual) or actual != expected):
+                red(f"{event}.{key}={actual!r}; expected {expected!r}.")
+
+    bound, observed = "pickup_snapshot:bound", "pickup_snapshot:observed"
+    native = NATIVE[pickup][1][-1]
+    start, end, result = map(payload, (bound, observed, native))
+    b, obs = payload("pickup_bound"), payload("pickup_observed")
+    before, value, amount = b.get("before"), obs.get("value"), b.get("amount")
+    expect(native, proved=True)
+    shared_key = pickup == 147
+    collected = not full and (acting or shared_key)
+    if pickup != 600 or acting:
+        expect("pickup_observed", changed=collected, lostView=collected)
+
+    if pickup == 600:
+        expect(bound, ammo=before)
+        expect(observed, ammo=value, gunId=start.get("gunId"), capacity=start.get("capacity"),
+               secondGunId=start.get("secondGunId"), secondCapacity=start.get("secondCapacity"))
+        expect(native, full=full, retired=not full)
+        if not acting:
+            # Driver's expected-delta fields describe the collector's fixture only.
+            # Use the independent snapshots to prove the teammate credit.
+            deltas = spread_teammate_deltas(rows, full)
+            if deltas is None:
+                missing("incomplete observer gun/ammo/capacity evidence.")
+                return
+            primary, secondary = deltas
+            expect(observed, ammo=start["ammo"] + primary, secondAmmo=start["secondAmmo"] + secondary)
+            expect("pickup_observed", changed=primary > 0, lostView=False)
+            expect(native, currentBefore=before, currentAfter=value)
+            if not full and obs.get("retired") is True and not any(deltas):
+                missing("observer has no depleted finite gun with a positive teammate share; share not exercised.")
+            return
+        expect(bound, capacity=b.get("capacity"))
+        gun, other = start.get("gunId"), start.get("secondGunId")
+        if not all(integer(x, 0) for x in (gun, other)) or gun == other:
+            missing("two distinct spread-ammo guns not identified.")
+        # Driver prepares each deficit from the prefab's ceil/floor grant, capped by capacity.
+        for label, ammo, capacity in (("current", "ammo", "capacity"), ("other", "secondAmmo", "secondCapacity")):
+            old, cap = start.get(ammo), start.get(capacity)
+            if not integer(old, 0) or not integer(cap, 1):
+                missing(f"no finite {label} ammo fixture.")
+                continue
+            if not 0 < old <= cap or (old == cap) != full:
+                red(f"invalid {label} spread-ammo deficit.")
+            expect(observed, **{ammo: cap})
+            expect(native, **{label + "Before": old, label + "After": cap, label + "ExpectedDelta": cap - old})
+    elif pickup == 297:
+        # Same coin ID, two local collections. The client keeps its copy through the first observation.
+        if not integer(start.get("currency"), 0):
+            missing("no ordinary coin balance before the meta pickup.")
+        expect(bound, metaCurrency=before)
+        expect(observed, metaCurrency=value, currency=start.get("currency"))
+        expect("pickup_meta_first", localCollected=acting, visible=not acting, value=value)
+        expect(native, localCollected=True, worldGone=True, metaBefore=before,
+               metaAfter=payload("pickup_cleanup").get("value"),
+               ordinaryBefore=start.get("currency"), ordinaryAfter=start.get("currency"))
+        if number(before) and number(amount):
+            expect(native, metaAfter=before + amount)
+    else:
+        primary = "keyBullets" if shared_key else "ratKeys"
+        expect(bound, **{primary: before})
+        expect(observed, **{primary: value})
+        expect(native, numberKeyBullets=b.get("numberKeyBullets"), worldGone=collected,
+               ordinaryBefore=start.get("keyBullets"), ordinaryAfter=end.get("keyBullets"),
+               ratBefore=start.get("ratKeys"), ratAfter=end.get("ratKeys"))
+        if shared_key:
+            expect("pickup_bound", numberKeyBullets=1)
+            if acting:
+                # Shared keys do not reset the run flag before a second collection.
+                expect(observed, hasGottenKeyThisRun=True)
+                expect(native, gotKeyBefore=start.get("hasGottenKeyThisRun"), gotKeyAfter=True)
+        if integer(start.get("ratKeys"), 0) and integer(start.get("keyBullets"), 0):
+            expect(observed, ratKeys=start["ratKeys"] + int(acting and not shared_key),
+                   keyBullets=start["keyBullets"] + int(shared_key))
+        else:
+            missing("incomplete key counters.")
+        pool, new_pool, ver, new_ver = (result.get(k) for k in
+                                        ("poolBefore", "poolAfter", "versionBefore", "versionAfter"))
+        if not all(integer(v, 0, 2**63 - 1) for v in (pool, new_pool, ver, new_ver)):
+            missing("incomplete public key balance/version.")
+        elif shared_key:
+            if new_pool != pool + 1 or new_ver <= ver:
+                red("shared key must add exactly one to the pool and advance its version.")
+            expect(bound, keyBullets=pool)
+            expect(observed, keyBullets=new_pool)
+        elif new_pool != pool or new_ver != ver:
+            red("rat key changed the public key balance/version.")
+
+
 def assess_case(index, pickup, phase, case_id, logs, by_case, evidence, used):
     issues = []
     red = lambda m: finding(issues, "RED", m)
@@ -147,10 +285,11 @@ def assess_case(index, pickup, phase, case_id, logs, by_case, evidence, used):
         out["status"] = level(issues)
         return out
 
+    native_events = NATIVE[pickup][1] if pickup in NATIVE else ()
     records = {}
     for role in ROLES:
         chosen = {}
-        for event in CASE_EVENTS:
+        for event in case_events(pickup):
             seen = by_case[role].get((case_id, event), [])
             if event == "pickup_attempt" and role != actor:
                 if seen:
@@ -163,7 +302,10 @@ def assess_case(index, pickup, phase, case_id, logs, by_case, evidence, used):
                 red(f"{role}: duplicate {event}.")
             row = seen[0]
             pl = row["payload"]
-            if (pl.get("caseId"), pl.get("index"), pl.get("pickupObjectId"), pl.get("phase"), pl.get("actor")) != (
+            if event.startswith("pickup_snapshot:"):
+                if pl.get("pickupObjectId") != pickup or type(pl.get("pickupObjectId")) is not int:
+                    red(f"{role}: wrong pickup at {event}.")
+            elif (pl.get("caseId"), pl.get("index"), pl.get("pickupObjectId"), pl.get("phase"), pl.get("actor")) != (
                 case_id, index, pickup, phase, actor
             ) or type(pl.get("index")) is not int or type(pl.get("pickupObjectId")) is not int:
                 red(f"{role}: wrong case identity at {event}.")
@@ -195,9 +337,11 @@ def assess_case(index, pickup, phase, case_id, logs, by_case, evidence, used):
     common = ("kind", "ownership", "domain", "hostNetId", "clientNetId", "targetNetId", "actorSlot")
     if any(c.get(k) != h.get(k) for k in common):
         red("Host/client binding mismatch.")
-    personal = kind in ("heart", "armor", "ammo")
-    if kind not in ("key", "coin", "heart", "armor", "ammo") or ownership != ("personal" if personal else "shared") \
-            or domain != ("coin" if kind == "coin" else "pickup"):
+    # "personal" here means two network IDs. Meta uses one shared ID, never shared income.
+    personal = kind in ("heart", "armor", "ammo") or pickup in (600, 727)
+    valid_kind = kind == NATIVE[pickup][0] if native_events else kind in ("key", "coin", "heart", "armor", "ammo")
+    if not valid_kind or ownership != ("personal" if personal else "shared") \
+            or domain != ("coin" if kind in ("coin", "meta") else "pickup"):
         red("Unexpected pickup class or ownership policy.")
         return finish()
     if not all(integer(k, 1, 2**31 - 1 if domain == "pickup" else 2**32 - 1) for k in (hid, cid, target)):
@@ -214,6 +358,20 @@ def assess_case(index, pickup, phase, case_id, logs, by_case, evidence, used):
         kind != DEFAULT_KIND[pickup][0] or not same(h.get("amount"), DEFAULT_KIND[pickup][1])
     )):
         red("Pickup definition differs between roles or from the default catalog.")
+    if native_events:
+        amount = h.get("amount")
+        if (not all(integer(b.get("amount"), 0 if pickup == 600 else 1) for b in binds.values())
+                or (pickup == 600 and amount != 0) or (pickup in (147, 727) and amount != 1)):
+            red("Invalid native pickup amount.")
+        if pickup in (147, 727):
+            if not all(integer(b.get("numberKeyBullets"), 0) for b in binds.values()):
+                missing("Missing native key prefab count.")
+            elif h["numberKeyBullets"] != c["numberKeyBullets"]:
+                red("Host/client key prefab mismatch.")
+            hp, cp = (records[r].get("pickup_key_native", {}).get("payload", {}) for r in ROLES)
+            if any(k in hp and k in cp and hp[k] != cp[k] for k in
+                   ("poolBefore", "poolAfter", "versionBefore", "versionAfter")):
+                red("Host/client public key balance or version mismatch.")
     out["witness"].update({"domain": domain, "ownership": ownership, "hostNetId": hid,
                            "clientNetId": cid, "targetNetId": target, "actorSlot": slot})
     for net_id in {hid, cid}:
@@ -232,17 +390,22 @@ def assess_case(index, pickup, phase, case_id, logs, by_case, evidence, used):
             red(f"{role}: wrong local object identity.")
         if b.get("visible") is not True:
             missing(f"{role}: no visible grounded replica.")
-        for event in ("pickup_attempt", "pickup_observed", "pickup_cleanup"):
+        for event in ("pickup_attempt", "pickup_observed", "pickup_cleanup") + native_events:
             if event not in r:
                 continue
             pl = r[event]["payload"]
             if any(pl.get(k) != b.get(k) for k in common + ("netId", "objectId")):
                 red(f"{role}: {event} references a different pickup.")
+        if native_events and valid_object and "case_begin" in r and "case_end" in r:
+            contacts = [e for e in evidence[role].get(("pickup_contact", object_id), [])
+                        if r["case_begin"]["seq"] < e["seq"] < r["case_end"]["seq"]]
+            if len(contacts) > (1 if role == actor or kind == "meta" else 0):
+                red(f"{role}: duplicate or unauthorized native contact.")
         attempt, observed = r.get("pickup_attempt"), r.get("pickup_observed")
         if role == actor and attempt and observed and valid_object:
             contacts = [e for e in evidence[role].get(("pickup_contact", object_id), [])
                         if e["payload"].get("pickupObjectId") == pickup]
-            path = "interact" if kind == "ammo" else "collision"
+            path = "interact" if kind in ("ammo", "spread") else "collision"
             found = [e for e in contacts if attempt["seq"] < e["seq"] < observed["seq"]
                      and e["payload"].get("path") == path]
             if "case_begin" in r and any(r["case_begin"]["seq"] < e["seq"] <= attempt["seq"] for e in contacts):
@@ -253,11 +416,23 @@ def assess_case(index, pickup, phase, case_id, logs, by_case, evidence, used):
                 missing(f"{role}: no in-case native {path} for this actual local object.")
             elif observed["payload"].get("contact") is not True:
                 red(f"{role}: Driver and native probe disagree on contact.")
+            if native_events and "pickup_snapshot:observed" in r and any(
+                    e["seq"] >= r["pickup_snapshot:observed"]["seq"] for e in found):
+                red(f"{role}: contact followed its resource snapshot.")
         elif role != actor and "case_begin" in r and "pickup_observed" in r and valid_object:
             if observed["payload"].get("contact") is True or any(
                    r["case_begin"]["seq"] < e["seq"] < r["pickup_observed"]["seq"]
                    for e in evidence[role].get(("pickup_contact", object_id), [])):
                 red(f"{role}: non-actor contacted its case pickup.")
+            if kind == "meta" and "pickup_meta_first" in r and "pickup_meta_native" in r:
+                found = [e["seq"] for e in evidence[role].get(("pickup_contact", object_id), [])
+                         if r["pickup_meta_first"]["seq"] < e["seq"] < r["pickup_meta_native"]["seq"]
+                         and e["payload"].get("pickupObjectId") == pickup and e["payload"].get("path") == "collision"]
+                out["witness"][role]["pickup_contact"] = found
+                if not found:
+                    missing("client: no native collection of retained meta coin.")
+                elif len(found) != 1:
+                    red("client: duplicate native collection of retained meta coin.")
 
     for role in ROLES:
         b, r = binds[role], records[role]
@@ -269,15 +444,21 @@ def assess_case(index, pickup, phase, case_id, logs, by_case, evidence, used):
         if not all(number(v) for v in (before, amount, value, last)):
             missing(f"{role}: incomplete finite resource counters before/after/cleanup.")
         else:
-            delta = 0 if full or (role != actor and personal) else cap - before if kind == "ammo" and number(cap) else amount
-            if kind in ("heart", "ammo") and role == actor:
+            local_only = personal or kind == "meta"
+            refill = kind in ("ammo", "spread")
+            if kind == "spread" and role != actor:
+                teammate = spread_teammate_deltas(r, full)
+                delta = teammate[0] if teammate is not None else None
+            else:
+                delta = 0 if full or (role != actor and local_only) else cap - before if refill and number(cap) else amount
+            if (kind == "heart" or refill) and role == actor:
                 if not number(cap) or cap <= 0 or (full and not same(before, cap)) or (
-                    not full and not (0 < before < cap and (kind == "ammo" or same(cap - before, amount)))
+                    not full and not (0 < before < cap and (refill or same(cap - before, amount)))
                 ):
                     red(f"{role}: invalid full-capacity/deficit fixture.")
-            if not same(last, value):
+            if not same(last, value + (amount if kind == "meta" and role != actor else 0)):
                 red(f"{role}: resource changed again during cleanup ({value} → {last}).")
-            if not same(value - before, delta):
+            if delta is not None and not same(value - before, delta):
                 if full or observed_contact or not same(value, before) or obs.get("retired") is True:
                     red(f"{role}: resource delta {value - before:g}; expected {delta:g}.")
                 else:
@@ -292,6 +473,10 @@ def assess_case(index, pickup, phase, case_id, logs, by_case, evidence, used):
                 if obs.get("retired") is True or obs.get("visible") is False or obs.get("alive") is False \
                         or obs.get("changed") is True or obs.get("lostView") is True:
                     red(f"{role}: full-capacity attempt consumed, hid or mutated the pickup/resource.")
+            elif kind == "meta":
+                # Host keeps worldCoins metadata until cleanup. Client still has the live local copy.
+                if obs.get("retired") is True or any(obs.get(k) is not (role != actor) for k in ("visible", "alive")):
+                    red(f"{role}: wrong meta-coin lifetime after first collection.")
             else:
                 expect_live = personal and local_id != target
                 if obs.get("retired") is False and observed_contact:
@@ -303,7 +488,10 @@ def assess_case(index, pickup, phase, case_id, logs, by_case, evidence, used):
                         red(f"{role}: wrong local visibility/lifetime before cleanup.")
                     else:
                         missing(f"{role}: local disappearance not verified.")
-        if personal and role != actor and (obs.get("lostView") is True or obs.get("changed") is True):
+        if native_events:
+            check_native(pickup, role, role == actor, full, r, issues)
+        if personal and role != actor and (obs.get("lostView") is True
+                                           or kind != "spread" and obs.get("changed") is True):
             red(f"{role}: personal sibling disappeared or credited the non-actor during the case.")
         if full and kind == "heart":
             stocks = [p.get("heartStock") for p in (b, obs, cleanup)]
@@ -315,7 +503,7 @@ def assess_case(index, pickup, phase, case_id, logs, by_case, evidence, used):
             missing(f"{role}: no affirmative cleanup/removal acknowledgement.")
 
     expected_tokens = Counter()
-    if not full:
+    if not full and kind != "meta":
         expected_tokens[(target, slot)] += 1
     if personal:
         for net_id in {hid, cid} - ({target} if not full else set()):
@@ -334,8 +522,9 @@ def assess_case(index, pickup, phase, case_id, logs, by_case, evidence, used):
                 missing(f"{role}: unresolved slot at seq={row['seq']}.")
                 continue
             actual[(p["netId"], s)] += 1
-            start = records[role].get("pickup_bound")
-            end = records[role].get("pickup_observed") if s != 255 else records[role].get("pickup_cleanup")
+            start = records[role].get(native_events[-1] if native_events and s == 255 else "pickup_bound")
+            observation = "pickup_snapshot:observed" if native_events else "pickup_observed"
+            end = records[role].get(observation if s != 255 else "pickup_cleanup")
             if start and end and not start["seq"] < row["seq"] < end["seq"]:
                 red(f"{role}: authority transition outside its case window at seq={row['seq']}.")
             if s == 255 and records[role].get("pickup_observed") and row["seq"] <= records[role]["pickup_observed"]["seq"]:
@@ -376,6 +565,8 @@ def analyze(ids, run, raw, launcher_exit=None, input_issues=()):
     filtered = {role: {"count": 0, "samples": []} for role in ROLES}
     plan = list(phases(ids))
     valid_cases = {case_id: i for i, (_, _, _, case_id) in enumerate(plan)}
+    events = {case_id: case_events(pickup) for _, pickup, _, case_id in plan}
+    has_native = any(i in NATIVE for i in ids)
     for role in ROLES:
         logs[role] = validate_log(raw.get(role, []), role, issues, run.get("mode") == "headless", filtered)
         by_case[role] = defaultdict(list)
@@ -386,8 +577,10 @@ def analyze(ids, run, raw, launcher_exit=None, input_issues=()):
             p = r["payload"]
             event = r["type"]
             case_id = p.get("caseId")
-            if event in CASE_EVENTS:
-                if not isinstance(case_id, str) or case_id not in valid_cases:
+            if event in CASE_EVENTS or (has_native and event in NATIVE_EVENTS):
+                if event == "pickup_snapshot":
+                    event = f"pickup_snapshot:{p.get('stage')}"
+                if not isinstance(case_id, str) or event not in events.get(case_id, ()):
                     finding(issues, "RED", f"{role}: unexplained case event at seq={r['seq']}.")
                     continue
                 by_case[role][(case_id, event)].append(r)
@@ -469,6 +662,8 @@ def report(summary):
            "", "Visibility is active-object/renderer evidence, not a visual or audio acceptance test.", "",
            "Known headless startup/shutdown diagnostics (retained in JSON): " + ", ".join(
                f"{r}={summary['filteredHeadlessDiagnostics'][r]['count']}" for r in ROLES) + ".", ""]
+    if 297 in summary["pickupIds"]:
+        out.append("Meta: same coin ID, host then client, one personal credit each and no team income.\n")
     for issue in summary["issues"]:
         out.append(f"- {issue['status']}: {issue['detail'].replace(chr(10), ' ')}")
     out.append("")

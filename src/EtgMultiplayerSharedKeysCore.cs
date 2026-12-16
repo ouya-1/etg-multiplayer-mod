@@ -9,6 +9,7 @@ namespace EtgMultiplayerMod
     {
         public const int InitialTeamKeys = 1;
         public const int OrdinaryKeyId = 67;
+        public const int IronKeyId = 147; // KeyBullet Placeable grants the same KeyBullets as #67.
         public const int RatKeyId = 727;
         public const int NpcJailKeyId = 392;
 
@@ -20,7 +21,7 @@ namespace EtgMultiplayerMod
         public static bool IsOrdinarySharedKeyItemId(int pickupId, bool isRatKey)
         {
             if (isRatKey || pickupId == RatKeyId || pickupId == NpcJailKeyId) return false;
-            return pickupId == OrdinaryKeyId;
+            return pickupId == OrdinaryKeyId || pickupId == IronKeyId;
         }
 
         // Only Castle 1 is first floor. The Oubliette uses the later-floor rate.

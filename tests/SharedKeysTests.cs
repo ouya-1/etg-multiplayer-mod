@@ -49,10 +49,10 @@ internal static class SharedKeysTests
         Check(SharedKeyPolicy.ComputeShopKeyPrice(0, 4, rules[2], false) == 0, "free");
         Check(SharedKeyPolicy.ComputeShopKeyPrice(-1, 4, rules[2], false) == -1, "sentinel");
         Check(SharedKeyPolicy.ComputeShopKeyPrice(int.MaxValue, 9, rules[2], false) == int.MaxValue, "no overflow");
-        foreach (int id in new int[] {-1, 0, 66, 67, 68, 392, 727})
+        foreach (int id in new int[] {-1, 0, 66, 67, 68, 146, 147, 148, 392, 727})
         {
-            Check(SharedKeyPolicy.IsOrdinarySharedKeyItemId(id, false) == (id == 67), "item id");
-            Check(!SharedKeyPolicy.IsOrdinarySharedKeyItemId(id, true), "rat flag");
+            Check(SharedKeyPolicy.IsOrdinarySharedKeyItemId(id, false) == (id == 67 || id == 147), "item id " + id);
+            Check(!SharedKeyPolicy.IsOrdinarySharedKeyItemId(id, true), "rat flag " + id);
         }
     }
 
@@ -63,6 +63,7 @@ internal static class SharedKeysTests
         Check(l.SharedKeyCount == 1 && l.RunId == A, "initial");
         Check(!l.TryCreditPickup(1, 0) && !l.TryCreditPickup(1, -1), "ignore invalid credit");
         Check(l.TryCreditPickup(1, 2) && !l.TryCreditPickup(1, 2), "one pickup");
+        Check(!l.TryCreditPickup(1, 1), "same wire cannot be replayed with a different key amount");
         Check(l.TryCreditShopPurchase(A, 7, 1, 0, 1) && !l.TryCreditShopPurchase(A, 7, 1, 0, 2), "one purchase");
         Check(l.TryCreditShopPurchase(B, 7, 1, 0, 1) && l.TryCreditShopPurchase(A, 8, 1, 0, 1)
             && l.TryCreditShopPurchase(A, 7, 2, 0, 1) && l.TryCreditShopPurchase(A, 7, 1, 1, 1), "shop identity");

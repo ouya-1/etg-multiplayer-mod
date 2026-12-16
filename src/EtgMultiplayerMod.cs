@@ -148,7 +148,7 @@ namespace EtgMultiplayer
         // 0.392.13 = #2244（PR #2245 彻底关闭联机复活宝箱，队友倒地后统一由长按救援、击杀 Boss 复活与切层复活承担，不再把普通宝箱变成复活宝箱），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件与 test_version_badge 验证。
         // 0.392.14 = 三轮静态+实机对抗审查确认的 25 项深层缺陷修复（11 项 P1 + 14 项 P2：闪烁消弹/吊灯机关/主机幽灵态切层门控/未握手包静默丢弃/Steam 主机离房与重连守卫/拾取回退清理/复活协程恢复/钻头房断连释放/诅咒版本单调递增/英雄献祭暂停守卫/迷你锁与原版锁同步/老鼠光束多目标与怪物穿墙视线/盾徽传送幽灵拦截/影分身与幽灵清理/高频热路径零分配与缓存加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线套件与隔离实机 EtG.exe 12/12 PASS 验证。
         // 0.392.15 = #2246（PR #2247 恢复房主权威资源鼠偷取、资源鼠戒指团队每层 1 次换货与客机动画/纸条同步）+ #2248（PR #2249 客机同步累加被老鼠偷取次数以支持前 5 张老鼠纸条解锁）+ #2250（PR #2251 修复客机嘲讽纸条预制体提取导致纸条不落地），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线线协议与版本徽章单测、以及双端隔离实机验证（S1+S2+S3 100% PASS）。
-        public const string PluginVersion = "0.408.0";
+        public const string PluginVersion = "0.409.0";
         private const byte MsgBlankBossCap = WireProtocol.MsgBlankBossCap;
         private const byte MsgFoyerShortcutSync = 0xC5;
 
@@ -1144,6 +1144,8 @@ namespace EtgMultiplayer
             // Full snapshots and position-only corrections use separate receive watermarks.
             public uint sampleSeq;
             public bool hasSampleSeq;
+            public bool wasParked;
+            public float unparkedAt;
             public uint positionSeq;
             public bool hasPositionSeq;
             public Vector3 publishedPosition;
@@ -5630,6 +5632,7 @@ namespace EtgMultiplayer
             AIActor actor = state.actor;
             if (actor == null) return;
             actor.IsGone = true;
+            HideTerminalMuleShadow(state);
             SpeculativeRigidbody body = actor.specRigidbody;
             if (body == null) return;
             body.CollideWithOthers = false;
@@ -5898,22 +5901,32 @@ namespace EtgMultiplayer
             List<int> gone = scratchGoneIds;
             Rect localViewport;
             bool hasViewport = LocalGameplayViewport(out localViewport);
+            float now = Time.unscaledTime;
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
             {
                 EnemyState st = kv.Value;
                 if (st.actor == null || st.actor.gameObject == null) { gone.Add(kv.Key); continue; }
                 st.actor.BeamStatusAmount = Mathf.Max(0f, st.actor.BeamStatusAmount - BraveTime.DeltaTime / 2f);
                 float lastSeen = st.lastPacket < -50f ? st.createdAt : st.lastPacket;
-                if (Time.unscaledTime - lastSeen >= EnemySnapshotTimeout)
+                bool parked = now - st.lastPoseAt > EnemyReplicaStaleSeconds
+                    && EnemyReplicaParked(st, localViewport, hasViewport);
+                if (!st.clientTerminal)
+                {
+                    // 缓存姿态可能早于创建，首姿态也可能尚未到达。两者都只在解除停放时重启宽限，不改收包时间。
+                    if (st.wasParked && !parked) st.unparkedAt = now;
+                    st.wasParked = parked;
+                    lastSeen = Mathf.Max(lastSeen, Mathf.Max(st.createdAt, st.unparkedAt));
+                }
+                if (now - lastSeen >= EnemySnapshotTimeout)
                 {
                     // 规格 A（用户已裁定采纳）：已收敛出"已唤醒房间 ∪ 任一玩家视口"的活体副本停在原地，
                     // 不销毁也不回收——它只是不再收姿态；一有姿态回来（lastPoseAt 刷新）就自动解除停放。
-                    if (EnemyReplicaParked(st, localViewport, hasViewport)) continue;
+                    if (parked) continue;
                     // 2026-10-27（客机体验）：整条下行都停了说明是断流，不是这只敌人没了 —— 冻在原地等链路恢复，
                     // 不把屏幕里的敌人删掉再靠 0x14 一只只补回来。链路活着却单独收不到它，才按原规则销毁。
                     // 判定见 EnemyReplicaHeldByOutage（#366：按「断流能解释它的静默」判，不与同一时限比；
                     // 下行静默到 PeerTimeout 即视为掉线，全部冻住等恢复）。
-                    if (EnemyReplicaHeldByOutage(Time.unscaledTime - lastSeen)) { enemyReplicasHeldInOutage++; continue; }
+                    if (EnemyReplicaHeldByOutage(now - lastSeen)) { enemyReplicasHeldInOutage++; continue; }
                     DrawSmoothing.Clear(st.actor);
                     UnityEngine.Object.Destroy(st.actor.gameObject);
                     gone.Add(kv.Key);

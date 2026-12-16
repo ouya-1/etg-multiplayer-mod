@@ -211,6 +211,12 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         BepInEx.Logging.Logger.Listeners.Add(listener);
         harmony = new Harmony("etg.testlab.probe");
         Install("room_sample", SetupReaders);
+        if (Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "boss_arena_sweep")
+        {
+            arenaEnabled = true;
+            Install("boss_arena", InstallBossArena);
+            return;
+        }
         Install("deregister_call", delegate {
             Patch(OneArg("Dungeonator.RoomHandler", "DeregisterInteractable"), "Deregister", null);
         });
@@ -221,11 +227,19 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
             Patch(actor == null || playerType == null ? null : AccessTools.Method(actor, "OnPlayerEntered", new[] { playerType }),
                 "QuarantineBefore", "QuarantineAfter");
         });
+        if (synMode && role == "client") Install("shadow_wwise_suppressed", InstallShadowAudio);
         Install("audio_event", InstallAudio);
         string labScenario = Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO");
+        if (labScenario == "enemy_sweep")
+            Install("enemy_bind_sample", InstallEnemyBindProbe);
         if (labScenario == "shrine_pair_sweep")
         {
             Install("shrine_pair_sync", InstallShrinePair);
+            return;
+        }
+        if (labScenario == "shop_sweep")
+        {
+            Install("shop_sync", InstallShop);
             return;
         }
         if (labScenario == "chest_key_sweep")
@@ -241,8 +255,13 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         if (labScenario == "pickup_sweep")
         {
             Install("pickup_sync", InstallPickupSync);
+            Install("pickup_snapshot", delegate {
+                Patch(AccessTools.Method(AccessTools.TypeByName("EtgLabDriver"), "EmitEvent",
+                    new[] { typeof(string), typeof(string) }), "PickupSnapshot", null);
+            });
             return;
         }
+        if (labScenario == "synergy_sweep") Install("synergy_proof", InstallSynergyProof);
         if (role == "client" && (labScenario == "gun_sweep" || labScenario == "synergy_sweep"
             || labScenario == "item_sweep"))
             Install("client_sync", InstallClientSync);
@@ -255,6 +274,843 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     }
 
 
+
+    // The Driver samples after a file/frame barrier. Short-lived replicas can
+    // receive birth and terminal in one game frame, before that scan runs.
+    const string FleshCubeBindGuid = "3f2026dc3712490289c4658a2ba4a24b";
+    const string GrenadeBindGuid = "4d37ce3d666b4ddda8039929225b7ede";
+    const string MuleBindGuid = "98e52539e1964749a8bbce0fe6a85d6b";
+    readonly List<Renderer> muleRenderers = new List<Renderer>(20);
+    bool muleWatch;
+
+    sealed class EnemyBindWitness
+    {
+        internal object mod, state;
+        internal AIActor actor;
+        internal string guid;
+        internal int wire, generation, muleOrdinal;
+        internal long muleNext;
+        internal uint epoch;
+    }
+
+    readonly HashSet<string> enemyBindTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<int, EnemyBindWitness> enemyBindWires = new Dictionary<int, EnemyBindWitness>();
+    readonly Dictionary<object, EnemyBindWitness> enemyBindPending = new Dictionary<object, EnemyBindWitness>();
+    readonly List<tk2dBaseSprite> enemyBindSprites = new List<tk2dBaseSprite>(12);
+    FieldInfo enemyBindGuid;
+    bool enemyBindReady;
+
+    void InstallEnemyBindProbe()
+    {
+        foreach (string item in (Environment.GetEnvironmentVariable("ETG_LAB_ENEMY_GUIDS") ?? "").Split(','))
+        {
+            string guid = item.Trim();
+            if (String.Equals(guid, MuleBindGuid, StringComparison.OrdinalIgnoreCase)
+                || (role == "client" && (String.Equals(guid, FleshCubeBindGuid, StringComparison.OrdinalIgnoreCase)
+                    || String.Equals(guid, GrenadeBindGuid, StringComparison.OrdinalIgnoreCase))))
+                enemyBindTargets.Add(guid);
+        }
+        if (enemyBindTargets.Count == 0) return;
+        var mod = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
+        var state = mod == null ? null : mod.GetNestedType("EnemyState", BindingFlags.NonPublic);
+        if (state == null || quarantine == null || (enemyBindGuid = AccessTools.Field(state, "guid")) == null)
+            throw new MissingMemberException("Short-lived enemy bind readers");
+        Patch(AccessTools.Method(mod, "BindEnemyState", new[] { typeof(int), state }), null, "EnemySweepBound");
+        if (role == "client")
+            Patch(AccessTools.Method(mod, "ApplyEnemyVisibility", new[] { state }), null, "EnemySweepVisibility");
+        muleWatch = enemyBindTargets.Contains(MuleBindGuid);
+        Patch(AccessTools.Method(mod, "RemoveEnemyState", new[] { typeof(int) }), null, "EnemySweepRemoved");
+        Patch(AccessTools.Method(mod, "ClearEnemyStates", Type.EmptyTypes), "EnemySweepClear", null);
+        enemyBindReady = true;
+        Add("enemy_probe_bind_ready", "{\"hook\":\"BindEnemyState\",\"targets\":" + Num(enemyBindTargets.Count) + "}");
+    }
+
+    public static void EnemySweepBound(object __instance, int __0, object __1, bool __runOriginal)
+    {
+        var p = active;
+        if (p == null || !p.enemyBindReady || !__runOriginal || __1 == null) return;
+        try
+        {
+            p.ForgetEnemyBind(__0); // A recycled wire must never retain the prior witness.
+            string guid = p.enemyBindGuid.GetValue(__1) as string;
+            if (guid == null || !p.enemyBindTargets.Contains(guid)) return;
+            var a = PickupField(__1, "actor") as AIActor;
+            var replica = PickupField(__1, "replica") as Component;
+            int generation = (int)PickupField(__1, "floor");
+            uint epoch = (uint)PickupField(__instance, "sessionEpoch");
+            bool client = p.role == "client";
+            if (a == null || a.GetComponent(p.quarantine) != null || (replica != null) != client
+                || (client && !(replica.transform == a.transform || a.transform.IsChildOf(replica.transform)))
+                || !String.Equals(guid, a.EnemyGuid, StringComparison.OrdinalIgnoreCase)
+                || (bool)PickupField(__instance, "IsClient") != client || !(bool)PickupField(__instance, "sessionStarted")
+                || epoch == 0 || generation < 1 || generation != (int)PickupField(__instance, client ? "myFloor" : "hostFloorCounter")
+                || (ushort)PickupField(__1, "wireId") != __0
+                || !ReferenceEquals(((IDictionary)PickupField(__instance, "enemyStates"))[__0], __1))
+                return;
+            var witness = new EnemyBindWitness { mod = __instance, state = __1, actor = a,
+                guid = guid, wire = __0, generation = generation, epoch = epoch };
+            if (String.Equals(guid, MuleBindGuid, StringComparison.OrdinalIgnoreCase))
+            {
+                p.enemyBindWires[__0] = witness;
+                p.MuleRendererSample(witness, true);
+                return;
+            }
+            if (!p.EmitEnemyBindSample(witness, false))
+            {
+                p.enemyBindWires[__0] = witness;
+                p.enemyBindPending[__1] = witness;
+            }
+        }
+        catch (Exception e) { p.Warn("enemy_bind_sample", e); }
+    }
+
+    public static void EnemySweepVisibility(object __0, bool __runOriginal)
+    {
+        var p = active;
+        EnemyBindWitness w;
+        if (p == null || !p.enemyBindReady || !__runOriginal || __0 == null
+            || !p.enemyBindPending.TryGetValue(__0, out w)) return;
+        try
+        {
+            if (w.actor == null || (bool)PickupField(w.state, "clientTerminal")
+                || (int)PickupField(w.mod, "myFloor") != w.generation
+                || (uint)PickupField(w.mod, "sessionEpoch") != w.epoch
+                || !ReferenceEquals(PickupField(w.state, "actor"), w.actor)
+                || !ReferenceEquals(((IDictionary)PickupField(w.mod, "enemyStates"))[w.wire], w.state))
+            { p.ForgetEnemyBind(w.wire); return; }
+            if ((bool)PickupField(w.state, "visible") && p.EmitEnemyBindSample(w, true))
+                p.ForgetEnemyBind(w.wire);
+        }
+        catch (Exception e)
+        {
+            p.ForgetEnemyBind(w.wire);
+            p.Warn("enemy_bind_visibility", e);
+        }
+    }
+
+    void ForgetEnemyBind(int wire)
+    {
+        EnemyBindWitness old;
+        if (!enemyBindWires.TryGetValue(wire, out old)) return;
+        enemyBindWires.Remove(wire);
+        enemyBindPending.Remove(old.state);
+    }
+
+    public static void EnemySweepRemoved(int __0, bool __result)
+    {
+        var p = active;
+        if (p != null && p.enemyBindReady && __result) p.ForgetEnemyBind(__0);
+    }
+
+    public static void EnemySweepClear()
+    {
+        var p = active;
+        if (p == null || !p.enemyBindReady) return;
+        p.enemyBindWires.Clear();
+        p.enemyBindPending.Clear();
+    }
+
+    bool EmitEnemyBindSample(EnemyBindWitness w, bool positiveOnly)
+    {
+        var a = w.actor;
+        Vector3 pos = a.transform.position;
+        bool finite = !Single.IsNaN(pos.x) && !Single.IsNaN(pos.y) && !Single.IsNaN(pos.z)
+            && !Single.IsInfinity(pos.x) && !Single.IsInfinity(pos.y) && !Single.IsInfinity(pos.z);
+        bool objectActive = a.gameObject.activeInHierarchy;
+        bool alive = a.healthHaver != null && !a.healthHaver.IsDead && !(bool)PickupField(w.state, "clientTerminal");
+        bool authorityVisible = (bool)PickupField(w.state, "visible");
+        tk2dBaseSprite observed = null;
+        if (objectActive && finite && alive)
+        {
+            try
+            {
+                a.GetComponentsInChildren(true, enemyBindSprites);
+                foreach (var sprite in enemyBindSprites)
+                    if (sprite != null && sprite.isActiveAndEnabled && sprite.spriteId >= 0
+                        && sprite.renderer != null && sprite.renderer.enabled
+                        && sprite.GetComponentInParent<AIActor>() == a)
+                    { observed = sprite; break; }
+            }
+            finally { enemyBindSprites.Clear(); }
+        }
+        bool visible = authorityVisible && observed != null;
+        if (positiveOnly && !visible) return false;
+        RefreshRoom();
+        Add("enemy_probe_bind_sample", "{\"phase\":" + Quote(positiveOnly ? "first_visible" : "on_bind")
+            + ",\"ordinal\":" + Num(positiveOnly ? 1 : 0) + ",\"guid\":" + Quote(w.guid)
+            + ",\"wireId\":" + Num(w.wire) + ",\"objectId\":" + Num(a.GetInstanceID())
+            + ",\"generation\":" + Num(w.generation) + ",\"epoch\":" + Num(w.epoch)
+            + ",\"nativeFrame\":" + Num(Time.frameCount) + ",\"active\":" + Yes(objectActive)
+            + ",\"alive\":" + Yes(alive) + ",\"finitePos\":" + Yes(finite)
+            + ",\"authorityVisible\":" + Yes(authorityVisible)
+            + ",\"rendererVisible\":" + Yes(observed != null) + ",\"spriteVisible\":" + Yes(visible)
+            + ",\"spriteId\":" + (observed != null ? Num(observed.spriteId) : "null")
+            + ",\"spriteObjectId\":" + (observed != null ? Num(observed.GetInstanceID()) : "null") + "}");
+        return visible;
+    }
+
+    void MuleRendererSample(EnemyBindWitness w, bool bind)
+    {
+        var a = w.actor;
+        if (a == null) return;
+        int sprites = 0, spriteEnabled = 0, spriteActive = 0, spriteDrawn = 0;
+        int renders = 0, rendererEnabled = 0, rendererActive = 0, rendererDrawn = 0;
+        try
+        {
+            a.GetComponentsInChildren(true, enemyBindSprites);
+            a.GetComponentsInChildren(true, muleRenderers);
+            foreach (var s in enemyBindSprites)
+            {
+                if (s == null) continue;
+                sprites++;
+                if (s.enabled) spriteEnabled++;
+                if (s.gameObject.activeInHierarchy) spriteActive++;
+                if (s.isActiveAndEnabled && s.spriteId >= 0 && s.renderer != null
+                    && s.renderer.enabled && s.renderer.gameObject.activeInHierarchy) spriteDrawn++;
+            }
+            foreach (var r in muleRenderers)
+            {
+                if (r == null) continue;
+                renders++;
+                if (r.enabled) rendererEnabled++;
+                if (r.gameObject.activeInHierarchy) rendererActive++;
+                if (r.enabled && r.gameObject.activeInHierarchy) rendererDrawn++;
+            }
+        }
+        finally { enemyBindSprites.Clear(); muleRenderers.Clear(); }
+        RefreshRoom();
+        Add("enemy_probe_renderer_sample", "{\"phase\":" + Quote(bind ? "on_bind" : "sample")
+            + ",\"ordinal\":" + Num(w.muleOrdinal++) + ",\"guid\":" + Quote(w.guid)
+            + ",\"wireId\":" + Num(w.wire) + ",\"objectId\":" + Num(a.GetInstanceID())
+            + ",\"generation\":" + Num(w.generation) + ",\"epoch\":" + Num(w.epoch)
+            + ",\"nativeFrame\":" + Num(Time.frameCount) + ",\"active\":" + Yes(a.gameObject.activeInHierarchy)
+            + ",\"authorityVisible\":" + Yes((bool)PickupField(w.state, "visible"))
+            + ",\"tk2dTotal\":" + Num(sprites) + ",\"tk2dEnabled\":" + Num(spriteEnabled)
+            + ",\"tk2dActive\":" + Num(spriteActive) + ",\"tk2dDrawable\":" + Num(spriteDrawn)
+            + ",\"rendererTotal\":" + Num(renders) + ",\"rendererEnabled\":" + Num(rendererEnabled)
+            + ",\"rendererActive\":" + Num(rendererActive) + ",\"rendererActiveEnabled\":" + Num(rendererDrawn) + "}");
+        w.muleNext = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 10;
+    }
+
+    void PollMuleRenderers()
+    {
+        try
+        {
+            foreach (var w in enemyBindWires.Values)
+            {
+                if (w.muleOrdinal <= 0 || w.muleOrdinal > 5 || w.actor == null
+                    || Stopwatch.GetTimestamp() < w.muleNext) continue;
+                if ((uint)PickupField(w.mod, "sessionEpoch") != w.epoch
+                    || (int)PickupField(w.mod, role == "host" ? "hostFloorCounter" : "myFloor") != w.generation
+                    || !ReferenceEquals(((IDictionary)PickupField(w.mod, "enemyStates"))[w.wire], w.state)
+                    || !ReferenceEquals(PickupField(w.state, "actor"), w.actor))
+                { w.muleOrdinal = 6; continue; }
+                MuleRendererSample(w, false);
+            }
+        }
+        catch (Exception e) { muleWatch = false; Warn("enemy_renderer_sample", e); }
+    }
+
+    // The arena driver owns the fixture. Observe the product's real wire table;
+    // never enumerate arbitrary scene actors (in particular, quarantined natives).
+    sealed class ArenaBody
+    {
+        internal int wire, generation, objectId, ordinal, samples;
+        internal uint epoch;
+        internal string resource, fields;
+        internal object state;
+        internal AIActor actor;
+        internal GameObject root;
+        internal Dungeonator.RoomHandler room;
+        internal Dungeonator.Dungeon dungeon;
+        internal bool removed, silent, retired, visible, invalid;
+        internal long next;
+        internal readonly List<tk2dBaseSprite> nodes = new List<tk2dBaseSprite>();
+    }
+
+    Dictionary<int, ArenaBody> arenaBodies;
+    string arenaMode, arenaTarget, arenaLastFloor, arenaPhase;
+    long arenaNext;
+    MethodInfo arenaPeer;
+    bool arenaEnabled;
+
+    void InstallBossArena()
+    {
+        Type mod = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
+        Type driver = AccessTools.TypeByName("EtgLabDriver");
+        quarantine = AccessTools.TypeByName("EtgMultiplayer.NativeEnemyQuarantine");
+        if (mod == null || driver == null || quarantine == null ||
+            (npcInstance = AccessTools.Field(mod, "Instance")) == null ||
+            (arenaPeer = AccessTools.Method(mod, "FindPeerBySlot", new[] { typeof(int) })) == null)
+            throw new MissingMemberException("Boss arena runtime");
+        arenaMode = Environment.GetEnvironmentVariable("ETG_LAB_BOSS_ARENA_MODE");
+        arenaTarget = Environment.GetEnvironmentVariable("ETG_LAB_BOSS_ARENA_GUID");
+        Patch(AccessTools.Method(mod, "BindEnemyState"), null, "ArenaBound");
+        Patch(AccessTools.Method(mod, "RemoveEnemyState"), null, "ArenaRemoved");
+        Patch(AccessTools.Method(mod, "ClearEnemyStates"), "ArenaClear", null);
+        if (role == "client")
+            Patch(AccessTools.Method(mod, "SilentRetireCompanionReplica"), null, "ArenaSilent");
+        Patch(AccessTools.Method(driver, "EmitEvent", new[] { typeof(string), typeof(string) }), "ArenaBoundary", null);
+        arenaBodies = new Dictionary<int, ArenaBody>();
+        Add("boss_arena_probe_ready", "{\"mode\":" + Quote(arenaMode) + ",\"guidFilter\":" + Quote(arenaTarget) + "}");
+    }
+
+    bool ArenaTarget(string resource)
+    {
+        if (string.IsNullOrEmpty(resource)) return false;
+        if (resource == arenaTarget) return true;
+        switch (arenaMode)
+        {
+            case "large_arena": return resource == "41ee1c8538e8474a82a74c4aff99c712" || resource == "4d164ba3f62648809a4a82c90fc22cae";
+            case "catacombs": return resource == "f3b04a067a65492f8b279130323b41f0" || resource == "3f11bbbc439c4086a180eb0fb9990cb4"
+                || resource.StartsWith("etgm-statue:", StringComparison.Ordinal);
+            case "forge": return resource == "465da2bb086a4a88a803f79fe3a27677" || resource == "etgm-dragun-advanced"
+                || resource == "05b8afe0b6cc4fffa9dc6036fa24c8ec";
+            case "bullethell": return resource == "cd88c3ce60c442e9aa5b3904d31652bc" || resource == "68a238ed6a82467ea85474c595c49c6e"
+                || resource == "7c5d5f09911e49b78ae644d2b50ff3bf";
+            case "past_pilot": return resource == "b98b10fca77d469e80fb45f3c5badec5";
+            default: return false;
+        }
+    }
+
+    public static void ArenaBound(object __instance, int __0, object __1, bool __runOriginal)
+    {
+        var p = active;
+        if (p == null || p.arenaBodies == null || !__runOriginal) return;
+        try
+        {
+            string resource = (string)PickupField(__1, "guid");
+            if (!p.ArenaTarget(resource)) return;
+            AIActor a = (AIActor)PickupField(__1, "actor");
+            if (a == null) throw new MissingMemberException("Boss actor");
+            var marker = PickupField(__1, "replica") as Component;
+            bool replica = marker != null && (marker.transform == a.transform || a.transform.IsChildOf(marker.transform));
+            bool isolated = a.GetComponent(p.quarantine) != null;
+            var dragon = a.GetComponent<DraGunController>();
+            bool advanced = dragon != null && dragon.isAdvanced;
+            bool matched = resource == "etgm-dragun-advanced" ? advanced :
+                resource.StartsWith("etgm-statue:", StringComparison.Ordinal) ?
+                    a.GetComponent<BossStatueController>() != null && (replica || resource == "etgm-statue:" + a.name) :
+                    !advanced && string.Equals(resource, a.EnemyGuid, StringComparison.OrdinalIgnoreCase);
+            int gen = p.NpcFloor(__instance);
+            bool bound = ReferenceEquals(((IDictionary)PickupField(__instance, "enemyStates"))[__0], __1)
+                && (ushort)PickupField(__1, "wireId") == __0 && (int)PickupField(__1, "floor") == gen
+                && (bool)PickupField(__instance, "IsClient") == (p.role == "client");
+            var b = new ArenaBody { wire = __0, state = __1, actor = a, resource = resource,
+                root = replica ? marker.gameObject : a.gameObject,
+                generation = gen, epoch = (uint)PickupField(__instance, "sessionEpoch"), objectId = a.GetInstanceID() };
+            b.fields = "{\"resource\":" + Quote(resource) + ",\"wireId\":" + Num(__0) + ",\"objectId\":" + Num(b.objectId)
+                + ",\"generation\":" + Num(gen) + ",\"epoch\":" + Num(b.epoch);
+            p.RefreshRoom();
+            p.Add("boss_arena_probe_bind", b.fields + ",\"bound\":" + Yes(bound) + ",\"replica\":" + Yes(replica)
+                + ",\"quarantined\":" + Yes(isolated) + ",\"actorGuid\":" + Quote(a.EnemyGuid)
+                + ",\"guidMatched\":" + Yes(matched) + ",\"isAdvanced\":" + Yes(advanced) + "}");
+            if (!bound || isolated || !matched || replica != (p.role == "client")) return;
+            ArenaBody prior;
+            if (p.arenaBodies.TryGetValue(__0, out prior))
+                p.Add("boss_arena_probe_invalidated", prior.fields + ",\"reason\":\"rebound\",\"nextObjectId\":"
+                    + Num(b.objectId) + ",\"previousRemoved\":" + Yes(prior.removed)
+                    + ",\"previousRootDestroyed\":" + Yes(prior.root == null) + "}");
+            p.arenaBodies[__0] = b;
+            p.arenaNext = b.next = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 10;
+        }
+        catch (Exception e) { p.Warn("boss_arena_bind", e); }
+    }
+
+    public static void ArenaRemoved(object __instance, int __0, bool __result)
+    {
+        var p = active;
+        ArenaBody b;
+        if (p == null || p.arenaBodies == null || !__result || !p.arenaBodies.TryGetValue(__0, out b)) return;
+        b.removed = true;
+        try
+        {
+            if (p.role != "host")
+            {
+                // Preloaded phase bodies can disappear before their first room sample.
+                float last = (float)PickupField(b.state, "lastPacket");
+                float seen = last < -50f ? (float)PickupField(b.state, "createdAt") : last;
+                p.Add("boss_arena_probe_unbind", b.fields + ",\"actorDestroyed\":" + Yes(b.actor == null)
+                    + ",\"rootDestroyed\":" + Yes(b.root == null) + ",\"hadPose\":" + Yes((bool)PickupField(b.state, "hasSampleSeq"))
+                    + ",\"silenceMs\":" + Num((long)((Time.unscaledTime - seen) * 1000))
+                    + ",\"clientTerminal\":" + Yes((bool)PickupField(b.state, "clientTerminal")) + "}");
+                return;
+            }
+            object ledger = PickupField(__instance, "silentRetiredEnemyIds");
+            b.silent = (bool)AccessTools.Method(ledger.GetType(), "Contains").Invoke(ledger, new object[] { __0 });
+        }
+        catch (Exception e) { p.Warn("boss_arena_silent", e); }
+    }
+
+    public static void ArenaSilent(int __0, object __1, bool __2, bool __runOriginal)
+    {
+        var p = active;
+        ArenaBody b;
+        if (p != null && p.arenaBodies != null && __runOriginal && __2 && p.arenaBodies.TryGetValue(__0, out b)
+            && ReferenceEquals(__1, b.state)) b.silent = true;
+    }
+
+    public static void ArenaClear()
+    {
+        var p = active;
+        if (p == null || p.arenaBodies == null) return;
+        foreach (var b in p.arenaBodies.Values)
+            if (!b.retired) p.Add("boss_arena_probe_invalidated", b.fields + ",\"reason\":\"table_clear\"}");
+        p.arenaBodies.Clear(); // A generation change or quit is never a retirement.
+        p.arenaPhase = null;
+    }
+
+    // Driver and probe share a writer. Snapshot the terminal state before its flush,
+    // even if the last Destroy completed between two regular polls.
+    public static void ArenaBoundary(string __0)
+    {
+        var p = active;
+        if (p == null || p.arenaBodies == null) return;
+        if (__0 == "boss_arena_floor_sync" || __0 == "boss_arena_end")
+            p.ArenaPoll(__0 == "boss_arena_end");
+    }
+
+    // TickBossChildren disables the original renderers and draws detached sprites.
+    // Only the bound dragon's own body/head may witness visibility, never a name match.
+    static tk2dBaseSprite ArenaDragonView(object mod, ArenaBody b)
+    {
+        var map = ((IDictionary)PickupField(mod, "bossChildren"))[b.wire];
+        if (map == null || !ReferenceEquals(PickupField(map, "actor"), b.actor)
+            || !(bool)PickupField(map, "valid")) return null;
+        object head = PickupField(map, "dragunHead");
+        foreach (object part in ((IDictionary)PickupField(map, "parts")).Values)
+        {
+            var source = PickupField(part, "source") as tk2dBaseSprite;
+            if (source == null || (!ReferenceEquals(part, head) && source != b.actor.sprite)) continue;
+            var view = PickupField(part, "sprite") as tk2dBaseSprite;
+            if (view != null && view.spriteId >= 0 && view.isActiveAndEnabled
+                && view.renderer != null && view.renderer.enabled) return view;
+        }
+        return null;
+    }
+
+    void ArenaPoll(bool finish)
+    {
+        try
+        {
+            object mod = npcInstance.GetValue(null);
+            var gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (mod == null || gm == null || !(bool)PickupField(mod, "sessionStarted")) return;
+            object desc = PickupField(mod, "currentFloorDescriptor");
+            if (desc == null) return;
+            RefreshRoom();
+            int gen = NpcFloor(mod);
+            uint epoch = (uint)PickupField(mod, "sessionEpoch");
+            bool host = role == "host";
+            object peer = host ? arenaPeer.Invoke(mod, new object[] { 1 }) : null;
+            int followed = (int)PickupField(mod, host ? "hostGenAuthorityFloor" : "lastFollowedFloor");
+            int loaded = peer == null ? 0 : (int)PickupField(peer, "loadedFloor");
+            uint binding = host ? (peer == null ? 0u : (uint)PickupField(peer, "originBinding")) : (uint)PickupField(mod, "localOriginBinding");
+            uint layout = (int)PickupField(mod, "localLayoutFloor") == gen && (uint)PickupField(mod, "localLayoutEpoch") == epoch
+                ? (uint)PickupField(mod, "localLayoutHash") : 0u;
+            bool native = !gm.IsLoadingLevel && !gm.IsFoyer && !Dungeonator.Dungeon.IsGenerating && gm.Dungeon != null
+                && gm.Dungeon.data != null && room != null && gm.Dungeon.data.rooms.Contains((Dungeonator.RoomHandler)room);
+            var definition = native ? gm.GetLastLoadedLevelDefinition() : null;
+            string scene = (string)PickupField(desc, "scene");
+            bool ready = definition != null && gen == followed && layout != 0 && binding != 0
+                && (host ? loaded == gen : (byte)PickupField(mod, "mySlot") == 1)
+                && (bool)PickupField(mod, "lobbyGameplayBegun");
+            string fields = "{\"scene\":" + Quote(scene) + ",\"nativeScene\":" + Quote(definition == null ? null : definition.dungeonSceneName)
+                + ",\"floor\":" + Num(floor) + ",\"generation\":" + Num(gen) + ",\"epoch\":" + Num(epoch)
+                + ",\"descriptorGeneration\":" + Num((int)PickupField(desc, "generation")) + ",\"descriptorEpoch\":" + Num((uint)PickupField(desc, "epoch"))
+                + ",\"seed\":" + Num((int)PickupField(desc, "seed")) + ",\"layoutHash\":" + Num(layout)
+                + ",\"binding\":" + Num(binding) + ",\"room\":" + Quote(roomName) + ",\"ready\":" + Yes(ready)
+                + (host ? ",\"loadedFloor\":" + Num(loaded) + ",\"lobbyLoadMembers\":" + Num((byte)PickupField(mod, "lobbyLoadMembers"))
+                    + ",\"lobbyLoadAcks\":" + Num((byte)PickupField(mod, "lobbyLoadAcks")) : ",\"lastFollowedFloor\":" + Num(followed)) + "}";
+            if (fields != arenaLastFloor) { Add("boss_arena_probe_floor", fields); arenaLastFloor = fields; }
+            if (!ready || definition.dungeonSceneName != scene) return;
+            var states = (IDictionary)PickupField(mod, "enemyStates");
+            foreach (var b in arenaBodies.Values)
+            {
+                if (b.retired || b.invalid || b.generation != gen || b.epoch != epoch) continue;
+                if (ReferenceEquals(b.dungeon, null)) b.dungeon = gm.Dungeon;
+                if (!ReferenceEquals(b.dungeon, gm.Dungeon)) continue;
+                if (b.removed || finish)
+                {
+                    var entries = b.room == null ? null : b.room.GetActiveEnemies(Dungeonator.RoomHandler.ActiveEnemyType.All);
+                    bool unregistered = b.room != null && (entries == null || !entries.Exists(x => ReferenceEquals(x, b.actor)));
+                    bool gone = !states.Contains(b.wire);
+                    // Disabling a replica while Destroy is pending is not a terminal.
+                    bool destroyed = b.root == null && b.actor == null;
+                    bool inactive = b.root != null && !b.root.activeInHierarchy;
+                    b.retired = b.removed && gone && unregistered && destroyed;
+                    if (b.retired || finish)
+                        Add("boss_arena_probe_retire", b.fields + ",\"wireRetired\":" + Yes(b.removed && gone)
+                            + ",\"objectDestroyed\":" + Yes(destroyed) + ",\"objectInactive\":" + Yes(inactive)
+                            + ",\"unregistered\":" + Yes(unregistered)
+                            + ",\"residual\":" + Yes((arenaMode == "large_arena" || b.removed) &&
+                                (!gone || !destroyed || (b.room != null && !unregistered)))
+                            + ",\"silent\":" + Yes(b.silent) + ",\"retired\":" + Yes(b.retired) + "}");
+                    continue;
+                }
+                if (Stopwatch.GetTimestamp() < b.next) continue;
+                AIActor a = b.actor;
+                if (a == null) continue; // Unity destroy can precede the product removal.
+                if (!ReferenceEquals(states[b.wire], b.state) || !ReferenceEquals(PickupField(b.state, "actor"), a)
+                    || (ushort)PickupField(b.state, "wireId") != b.wire || (string)PickupField(b.state, "guid") != b.resource
+                    || (int)PickupField(b.state, "floor") != gen)
+                {
+                    b.invalid = true;
+                    Add("boss_arena_probe_invalidated", b.fields + ",\"reason\":\"rebound\"}");
+                    continue;
+                }
+                if (b.samples >= 5) continue;
+                // Later Lich actors can already exist in their own rooms. A
+                // preloaded renderer is not an observed native phase change.
+                if (a.ParentRoom != null && !ReferenceEquals(a.ParentRoom, room)) continue;
+                if ((b.resource == "68a238ed6a82467ea85474c595c49c6e" && roomName != "LichRoom02")
+                    || (b.resource == "7c5d5f09911e49b78ae644d2b50ff3bf" && roomName != "LichRoom03")) continue;
+                var pos = a.transform.position;
+                bool alive = a.gameObject.activeInHierarchy && a.healthHaver != null && !a.healthHaver.IsDead;
+                bool finite = !float.IsNaN(pos.x) && !float.IsNaN(pos.y) && !float.IsNaN(pos.z)
+                    && !float.IsInfinity(pos.x) && !float.IsInfinity(pos.y) && !float.IsInfinity(pos.z);
+                bool visible = false;
+                tk2dBaseSprite mirror = null;
+                if (alive && finite && !host && arenaMode == "forge")
+                {
+                    mirror = ArenaDragonView(mod, b);
+                    visible = mirror != null;
+                }
+                else if (alive && finite)
+                {
+                    a.GetComponentsInChildren(true, b.nodes);
+                    foreach (var s in b.nodes)
+                        if (s != null && s.spriteId >= 0 && s.gameObject.activeInHierarchy && s.renderer != null
+                            && s.renderer.enabled && s.GetComponentInParent<AIActor>() == a) { visible = true; break; }
+                    b.nodes.Clear();
+                }
+                if (visible && b.samples++ == 0)
+                {
+                    b.room = a.ParentRoom ?? (Dungeonator.RoomHandler)room;
+                    if (arenaMode == "forge" || arenaMode == "bullethell")
+                    {
+                        Add("boss_arena_probe_phase", b.fields + ",\"fromResource\":" + Quote(arenaPhase) + "}");
+                        arenaPhase = b.resource;
+                    }
+                }
+                if (visible || !finite || b.ordinal == 0 || b.visible != visible)
+                    Add("boss_arena_probe_sample", b.fields + ",\"ordinal\":" + Num(++b.ordinal) + ",\"active\":" + Yes(alive)
+                        + ",\"finitePos\":" + Yes(finite) + ",\"spriteVisible\":" + Yes(visible)
+                        + (mirror == null ? "" : ",\"mirrorSpriteObjectId\":" + Num(mirror.GetInstanceID())) + "}");
+                b.visible = visible;
+                b.next = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 10;
+            }
+        }
+        catch (Exception e) { Warn("boss_arena_poll", e); arenaBodies = null; }
+        finally { if (finish) arenaBodies = null; }
+    }
+
+    // Passive shop witness. An Interact prefix can be skipped by the product
+    // (Flynt queues an order and later re-enters); it is NOT a receipt.
+    sealed class ShopVisit
+    {
+        internal ShopItemController view;
+        internal BaseShopController parent;
+        internal PlayerController buyer;
+        internal string fields;
+        internal int shells, keys, grants, keyGrants, paid, refused;
+        internal bool acquired;
+    }
+
+    bool shopReady, shopCleanup;
+    string shopCase;
+    ShopVisit shopVisit;
+    int shopAttempt;
+    long shopVersion;
+    int shopBalance;
+    MethodInfo shopIdentity, shopStock;
+    public static bool ShopSweepReady() { return active != null && active.shopReady; }
+
+    void InstallShop()
+    {
+        Type mod = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
+        Type driver = AccessTools.TypeByName("EtgLabDriver");
+        if (mod == null || driver == null || (npcInstance = AccessTools.Field(mod, "Instance")) == null)
+            throw new MissingMemberException("Lab driver / multiplayer plugin");
+        shopIdentity = AccessTools.Method(mod, "EnvironmentId", new[] { typeof(byte), typeof(Component) });
+        shopStock = AccessTools.Method(mod, "SharedKeyStockGen");
+        if (shopIdentity == null || shopStock == null) throw new MissingMethodException("Shop identity");
+        Patch(AccessTools.Method(driver, "EmitEvent", new[] { typeof(string), typeof(string) }), "ShopBoundary", null);
+        Patch(AccessTools.Method(typeof(ShopItemController), "Interact", new[] { typeof(PlayerController) }),
+            "ShopBefore", "ShopAfter");
+        Patch(AccessTools.Method(typeof(BaseShopController), "PurchaseItem",
+            new[] { typeof(ShopItemController), typeof(bool), typeof(bool) }), null, "ShopPurchased");
+        Patch(AccessTools.Method(typeof(BaseShopController), "NotifyFailedPurchase",
+            new[] { typeof(ShopItemController) }), null, "ShopRefused");
+        Patch(AccessTools.Method(typeof(LootEngine), "GivePrefabToPlayer",
+            new[] { typeof(GameObject), typeof(PlayerController) }), null, "ShopGranted");
+        Patch(AccessTools.Method(typeof(KeyBulletPickup), "Pickup", new[] { typeof(PlayerController) }),
+            null, "ShopKeyGranted");
+        foreach (string name in new[] { "Currency", "KeyBullets" })
+            Patch(AccessTools.PropertySetter(typeof(PlayerConsumables), name), "ShopWalletBefore", "ShopWalletAfter");
+        Patch(AccessTools.Method(mod, "ApplySharedKeyMirror"), null, "ShopMirror");
+        if (role == "host")
+        {
+            Type ledger = AccessTools.TypeByName("EtgMultiplayer.SharedKeyLedger");
+            if (ledger == null) throw new MissingMemberException("SharedKeyLedger");
+            Patch(AccessTools.Method(ledger, "TryCreditShopPurchase"), "ShopLedgerBefore", "ShopCredit");
+            Patch(AccessTools.Method(ledger, "TryReserveSpend"), "ShopLedgerBefore", "ShopReserve");
+            Patch(AccessTools.Method(ledger, "CommitReservation"), "ShopLedgerBefore", "ShopSettle");
+        }
+        else Patch(AccessTools.Method(mod, "QueueSharedKeyOrder"), null, "ShopOrder");
+        shopReady = true;
+        Add("shop_sweep_probe_ready", "{\"ok\":true,\"labRun\":" +
+            Quote(Environment.GetEnvironmentVariable("ETG_LAB_RUN_ID")) + "}");
+    }
+
+    string ShopFields(object mod)
+    {
+        return "{\"caseId\":" + Quote(shopCase) + ",\"floor\":" + Num(NpcFloor(mod))
+            + ",\"runId\":" + Quote(((Guid)PickupField(mod, "sharedKeyRun")).ToString("D"));
+    }
+
+    // EmitEvent flushes us before appending the driver's own boundary.
+    public static void ShopBoundary(string __0, string __1)
+    {
+        var p = active;
+        if (p == null || !p.shopReady) return;
+        try
+        {
+            if (__0 == "shop_case_start")
+            {
+                p.shopCase = ParseJsonString(__1, "\"caseId\":");
+                p.shopAttempt = 0;
+                p.shopCleanup = false;
+                p.shopVersion = -1;
+            }
+            if (p.shopCase == null) return;
+            if (__0 == "shop_snapshot")
+            {
+                string stage = ParseJsonString(__1, "\"stage\":");
+                p.ShopPool(p.npcInstance.GetValue(null), stage);
+                // Driver restores its saved shells/armor after the paired after snapshot.
+                p.shopCleanup = stage == "after";
+            }
+            if (__0 == "shop_case_end") { p.shopCase = null; p.shopVisit = null; }
+        }
+        catch (Exception e) { p.Warn("shop_boundary", e); }
+    }
+
+    void ShopPool(object mod, string stage)
+    {
+        PlayerConsumables w = GameManager.Instance.PrimaryPlayer.carriedConsumables;
+        bool host = role == "host";
+        object ledger = PickupField(mod, "sharedKeyLedger");
+        shopBalance = (int)PickupField(mod, "sharedKeyBalance");
+        shopVersion = (long)PickupField(mod, "sharedKeyVersion");
+        Add("shop_key_pool", ShopFields(mod) + ",\"stage\":" + Quote(stage)
+            + ",\"participantId\":" + Quote(((Guid)PickupField(mod, "participantId")).ToString("D"))
+            + ",\"armor\":" + GameManager.Instance.PrimaryPlayer.healthHaver.Armor.ToString("R", CultureInfo.InvariantCulture)
+            + ",\"keyFloor\":" + Num((int)PickupField(mod, "sharedKeyFloor"))
+            + ",\"shared\":" + Yes((bool)PickupField(mod, "SharedKeysActive"))
+            + ",\"currency\":" + Num(w.Currency) + ",\"keyBullets\":" + Num(w.KeyBullets)
+            + ",\"balance\":" + Num(shopBalance) + ",\"keyVersion\":" + Num(shopVersion)
+            + ",\"pending\":" + Num(((IDictionary)PickupField(mod, host ? "sharedKeyLeases" : "sharedKeyOrders")).Count)
+            + (host ? ",\"reserved\":" + Num((int)PickupField(ledger, "TotalReserved"))
+                + ",\"ledgerBalance\":" + Num((int)PickupField(ledger, "SharedKeyCount"))
+                + ",\"ledgerVersion\":" + Num((long)PickupField(ledger, "Version"))
+                + ",\"ledgerRun\":" + Quote(((Guid)PickupField(ledger, "RunId")).ToString("D"))
+                + ",\"ledgerFloor\":" + Num((int)PickupField(ledger, "FloorGeneration")) : "") + "}");
+    }
+
+    public static void ShopMirror(object __instance, int __0, long __1, bool __runOriginal)
+    {
+        var p = active;
+        if (!__runOriginal || p == null || p.shopCase == null || p.shopVersion < 0
+            || (__1 == p.shopVersion && __0 == p.shopBalance)) return;
+        try
+        {
+            if ((long)PickupField(__instance, "sharedKeyVersion") != p.shopVersion
+                || (int)PickupField(__instance, "sharedKeyBalance") != p.shopBalance)
+                p.ShopPool(__instance, "changed");
+        }
+        catch (Exception e) { p.Warn("shop_mirror", e); }
+    }
+
+    public static void ShopWalletBefore(PlayerConsumables __instance, MethodBase __originalMethod, out int __state)
+    {
+        __state = __originalMethod.Name == "set_Currency" ? __instance.Currency : __instance.KeyBullets;
+    }
+
+    public static void ShopWalletAfter(PlayerConsumables __instance, MethodBase __originalMethod, int __state)
+    {
+        var p = active;
+        if (p == null || p.shopCase == null) return;
+        try
+        {
+            bool shells = __originalMethod.Name == "set_Currency";
+            int after = shells ? __instance.Currency : __instance.KeyBullets;
+            if (after == __state || (shells && p.shopCleanup) || !ReferenceEquals(__instance, GameManager.Instance.PrimaryPlayer.carriedConsumables)) return;
+            p.Add("shop_wallet", p.ShopFields(p.npcInstance.GetValue(null))
+                + ",\"field\":" + Quote(shells ? "currency" : "keyBullets")
+                + ",\"before\":" + Num(__state) + ",\"after\":" + Num(after) + "}");
+        }
+        catch (Exception e) { p.Warn("shop_wallet", e); }
+    }
+
+    public static void ShopBefore(ShopItemController __instance, PlayerController __0)
+    {
+        var p = active;
+        if (p == null || p.shopCase == null) return;
+        try
+        {
+            if (p.shopVisit != null) throw new InvalidOperationException("Overlapping shop interaction");
+            object mod = p.npcInstance.GetValue(null);
+            var parent = (BaseShopController)PickupField(__instance, "m_baseParentShop");
+            object runtime = ((IDictionary)PickupField(mod, "npcShopRuntimes"))[parent];
+            IList slots = (IList)PickupField(runtime, "slots");
+            int i = 0;
+            while (i < slots.Count && !ReferenceEquals(PickupField(slots[i], "item"), __instance)) i++;
+            if (i == slots.Count || __0 != GameManager.Instance.PrimaryPlayer)
+                throw new InvalidOperationException("Unbound shop shelf or buyer");
+            var w = __0.carriedConsumables;
+            var currency = __instance.CurrencyType;
+            p.shopVisit = new ShopVisit { view = __instance, parent = parent, buyer = __0,
+                shells = w.Currency, keys = w.KeyBullets, acquired = __instance.Acquired,
+                fields = p.ShopFields(mod) + ",\"attempt\":" + Num(++p.shopAttempt)
+                    + ",\"buyerId\":" + Quote(((Guid)PickupField(mod, "participantId")).ToString("D"))
+                    + ",\"shopId\":" + Num((int)p.shopIdentity.Invoke(null, new object[] { (byte)0, parent }))
+                    + ",\"slotIndex\":" + Num(i) + ",\"stockGeneration\":" + Num((int)p.shopStock.Invoke(mod, new[] { slots[i] }))
+                    + ",\"shopType\":" + Quote(parent.baseShopType.ToString())
+                    + ",\"nativeFrame\":" + Num(Time.frameCount)
+                    + ",\"viewId\":" + Num(__instance.GetInstanceID())
+                    + ",\"itemId\":" + Num(__instance.item.PickupObjectId) + ",\"price\":" + Num(__instance.ModifiedPrice)
+                    + ",\"currencyType\":" + Quote(currency.ToString())
+                    + ",\"isKeyCurrency\":" + Yes(currency == ShopItemController.ShopCurrencyType.KEYS)
+                    + ",\"replay\":" + Yes(PickupField(mod, "sharedKeyReplaying") != null)
+                    + ",\"locked\":" + Yes(__instance.Locked) + ",\"acquiredBefore\":" + Yes(__instance.Acquired) };
+        }
+        catch (Exception e) { p.Warn("shop_interact", e); }
+    }
+
+    static string ShopResult(ShopVisit v, bool native, bool paid)
+    {
+        var w = v.buyer.carriedConsumables;
+        return v.fields + ",\"native\":" + Yes(native) + ",\"purchased\":" + Yes(paid)
+            + ",\"accepted\":" + Yes(native && paid && !v.acquired && v.view.Acquired)
+            + ",\"acquiredAfter\":" + Yes(v.view.Acquired) + ",\"grants\":" + Num(v.grants)
+            + ",\"keyGrants\":" + Num(v.keyGrants) + ",\"refusals\":" + Num(v.refused)
+            + ",\"currencyBefore\":" + Num(v.shells) + ",\"currencyAfter\":" + Num(w.Currency)
+            + ",\"keyBulletsBefore\":" + Num(v.keys) + ",\"keyBulletsAfter\":" + Num(w.KeyBullets) + "}";
+    }
+
+    public static void ShopAfter(ShopItemController __instance, bool __runOriginal)
+    {
+        var p = active;
+        if (p == null || p.shopVisit == null) return;
+        var v = p.shopVisit;
+        p.shopVisit = null;
+        try
+        {
+            if (!ReferenceEquals(v.view, __instance)) throw new InvalidOperationException("Mismatched Interact");
+            p.Add("shop_interact", ShopResult(v, __runOriginal, v.paid > 0));
+        }
+        catch (Exception e) { p.Warn("shop_interact", e); }
+    }
+
+    public static void ShopPurchased(BaseShopController __instance, ShopItemController __0, bool __1, bool __runOriginal)
+    {
+        var p = active;
+        if (p == null || p.shopCase == null) return;
+        try
+        {
+            var v = p.shopVisit;
+            if (v == null || !ReferenceEquals(v.view, __0) || !ReferenceEquals(v.parent, __instance))
+                throw new InvalidOperationException("Unpaired PurchaseItem");
+            if (__runOriginal && __1) v.paid++;
+            p.Add("shop_purchase_observed", ShopResult(v, __runOriginal, __runOriginal && __1));
+        }
+        catch (Exception e) { p.Warn("shop_purchase", e); }
+    }
+
+    public static void ShopRefused(BaseShopController __instance, ShopItemController __0, bool __runOriginal)
+    {
+        var v = active == null ? null : active.shopVisit;
+        if (__runOriginal && v != null && ReferenceEquals(v.parent, __instance) && ReferenceEquals(v.view, __0))
+            v.refused++;
+    }
+
+    public static void ShopGranted(GameObject __0, PlayerController __1, bool __runOriginal)
+    {
+        var v = active == null ? null : active.shopVisit;
+        if (__runOriginal && v != null && v.buyer == __1 && v.view.item != null && v.view.item.gameObject == __0)
+            v.grants++;
+    }
+
+    public static void ShopKeyGranted(KeyBulletPickup __instance, PlayerController __0, bool __runOriginal)
+    {
+        var v = active == null ? null : active.shopVisit;
+        if (__runOriginal && v != null && v.buyer == __0 && __instance.PickupObjectId == 67 && !__instance.IsRatKey)
+            v.keyGrants += __instance.numberKeyBullets;
+    }
+
+    public static void ShopOrder(object __instance, object __0, bool __runOriginal)
+    {
+        var p = active;
+        if (!__runOriginal || p == null || p.shopCase == null) return;
+        try
+        {
+            object packet = PickupField(__0, "packet");
+            p.Add("shop_order", p.ShopFields(__instance) + ",\"buyerId\":" + Quote(((Guid)PickupField(packet, "PlayerId")).ToString("D"))
+                + ",\"txn\":" + Num((long)PickupField(packet, "TxId")) + ",\"shopId\":" + Num((long)PickupField(packet, "TargetId"))
+                + ",\"slotIndex\":" + Num((uint)PickupField(packet, "Draw")) + ",\"stockGeneration\":" + Num((int)PickupField(packet, "StockGeneration"))
+                + ",\"phase\":" + Quote(PickupField(packet, "Phase").ToString())
+                + ",\"cost\":" + Num((int)PickupField(packet, "Cost")) + ",\"amount\":" + Num((int)PickupField(packet, "Amount")) + "}");
+        }
+        catch (Exception e) { p.Warn("shop_order", e); }
+    }
+
+    public static void ShopLedgerBefore(object __instance, out long[] __state)
+    {
+        __state = null;
+        var p = active;
+        if (p == null || p.shopCase == null) return;
+        try
+        {
+            if (ReferenceEquals(__instance, PickupField(p.npcInstance.GetValue(null), "sharedKeyLedger")))
+                __state = new[] { (long)PickupField(__instance, "Version"), (int)PickupField(__instance, "SharedKeyCount"),
+                    (int)PickupField(__instance, "TotalReserved") };
+        }
+        catch (Exception e) { p.Warn("shop_ledger", e); }
+    }
+
+    static void ShopLedger(object ledger, long[] before, Guid buyer, string op, string data)
+    {
+        var p = active;
+        if (p == null || before == null) return;
+        try
+        {
+            p.Add("shop_ledger", p.ShopFields(p.npcInstance.GetValue(null)) + ",\"buyerId\":" + Quote(buyer.ToString("D"))
+                + ",\"op\":" + Quote(op) + data + ",\"versionBefore\":" + Num(before[0])
+                + ",\"versionAfter\":" + Num((long)PickupField(ledger, "Version"))
+                + ",\"balanceBefore\":" + Num(before[1]) + ",\"balanceAfter\":" + Num((int)PickupField(ledger, "SharedKeyCount"))
+                + ",\"reservedBefore\":" + Num(before[2]) + ",\"reservedAfter\":" + Num((int)PickupField(ledger, "TotalReserved")) + "}");
+        }
+        catch (Exception e) { p.Warn("shop_ledger", e); }
+    }
+
+    public static void ShopCredit(object __instance, Guid __0, int __1, int __2, int __3, int __4, bool __result, long[] __state)
+    {
+        if (__state != null && __result) ShopLedger(__instance, __state, __0, "credit", ",\"shopId\":" + Num(__1)
+            + ",\"slotIndex\":" + Num(__2) + ",\"stockGeneration\":" + Num(__3) + ",\"amount\":" + Num(__4));
+    }
+
+    public static void ShopReserve(object __instance, Guid __0, long __1, long __2, int __3, bool __result, long[] __state)
+    {
+        if (__state != null) ShopLedger(__instance, __state, __0, __result ? "reserve" : "no_reserve", ",\"txn\":" + Num(__1)
+            + ",\"targetId\":" + Num(__2) + ",\"cost\":" + Num(__3));
+    }
+
+    public static void ShopSettle(object __instance, Guid __0, long __1, long __2, bool __3, long[] __state)
+    {
+        if (__state != null) ShopLedger(__instance, __state, __0, __3 ? "commit" : "release",
+            ",\"txn\":" + Num(__1) + ",\"token\":" + Num(__2));
+    }
 
     // These two sweeps only observe the driver and game. In particular, they never arm
     // the Cleanse fault probe or hold a reply. Keep transport rows separate from effects.
@@ -1393,6 +2249,38 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         Add("pickup_probe_ready", "{}");
     }
 
+    // The driver's EmitEvent flushes this row immediately before its matching boundary.
+    // Read both roles, including the non-collector; contact alone cannot prove a gain.
+    public static void PickupSnapshot(string __0, string __1)
+    {
+        var p = active;
+        if (p == null || (__0 != "pickup_bound" && __0 != "pickup_observed")) return;
+        int id = ParseJsonInt(__1, "\"pickupObjectId\":");
+        if (id != 600 && id != 727 && id != 297 && id != 147) return;
+        try
+        {
+            PlayerController pc = GameManager.Instance.PrimaryPlayer;
+            var wallet = pc.carriedConsumables;
+            Gun gun = pc.CurrentGun;
+            Gun second = pc.inventory.AllGuns.FirstOrDefault(g => g != null && g != gun
+                && g.CanGainAmmo && !g.InfiniteAmmo && !g.RequiresFundsToShoot);
+            string meta = GameStatsManager.HasInstance ? GameStatsManager.Instance
+                .GetPlayerStatValue(TrackedStats.META_CURRENCY).ToString("R", CultureInfo.InvariantCulture) : "null";
+            p.Add("pickup_snapshot", "{\"caseId\":" + Quote(ParseJsonString(__1, "\"caseId\":"))
+                + ",\"pickupObjectId\":" + Num(id) + ",\"stage\":" + Quote(__0 == "pickup_bound" ? "bound" : "observed")
+                + ",\"ratKeys\":" + Num(wallet.ResourcefulRatKeys) + ",\"metaCurrency\":" + meta
+                + ",\"keyBullets\":" + Num(wallet.KeyBullets) + ",\"currency\":" + Num(wallet.Currency)
+                + ",\"hasGottenKeyThisRun\":" + Yes(pc.HasGottenKeyThisRun)
+                + ",\"gunId\":" + Num(gun == null ? -1 : gun.PickupObjectId)
+                + ",\"ammo\":" + Num(gun == null ? -1 : gun.CurrentAmmo)
+                + ",\"capacity\":" + Num(gun == null ? -1 : gun.AdjustedMaxAmmo)
+                + ",\"secondGunId\":" + Num(second == null ? -1 : second.PickupObjectId)
+                + ",\"secondAmmo\":" + Num(second == null ? -1 : second.CurrentAmmo)
+                + ",\"secondCapacity\":" + Num(second == null ? -1 : second.AdjustedMaxAmmo) + "}");
+        }
+        catch (Exception e) { p.Warn("pickup_snapshot", e); }
+    }
+
     public static void PickupTouch(PickupObject __instance, SpeculativeRigidbody __0)
     {
         if (__0 != null) PickupInteract(__instance, __0.GetComponent<PlayerController>());
@@ -1652,6 +2540,264 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         return f;
     }
 
+    int proofIndex = -1, proofOrder, proofPeak;
+    string proofFields;
+    bool proofAction, proofOpen, proofReady;
+    FieldInfo proofMod;
+    Gun proofShadow;
+    readonly Dictionary<Projectile, string> childBeams = new Dictionary<Projectile, string>();
+    readonly HashSet<uint> proofMeshes = new HashSet<uint>(), proofShots = new HashSet<uint>();
+    sealed class HoverProof
+    {
+        internal GameObject go;
+        internal tk2dBaseSprite sprite;
+        internal HoveringGunController native;
+        internal int order, gun, id;
+        internal uint wire;
+        internal string fields;
+    }
+    readonly List<HoverProof> proofHovers = new List<HoverProof>(16);
+    int ExpectedHover { get { return proofIndex == 230 ? 123 : proofIndex == 290 ? 18 : proofIndex == 437 ? 593 : -1; } }
+
+    void InstallSynergyProof()
+    {
+        var m = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
+        var d = AccessTools.TypeByName("EtgLabDriver");
+        if (m == null || d == null || (proofMod = AccessTools.Field(m, "Instance")) == null)
+            throw new MissingMemberException("Synergy proof context");
+        Patch(AccessTools.Method(d, "EmitEvent", new[] { typeof(string), typeof(string) }), "ProofBoundary", null);
+        Patch(AccessTools.Method(typeof(Gun), "ShootSingleProjectile",
+            new[] { typeof(ProjectileModule), typeof(ProjectileData), typeof(GameObject) }), "ProofShotBefore", "ProofShotAfter");
+        if (role == "host")
+        {
+            Patch(AccessTools.Method(typeof(FireSubBeamSynergyProcessor), "CreateSubBeam",
+                new[] { typeof(Projectile), typeof(Vector2), typeof(Vector2) }), null, "ProofSubBeam");
+            Patch(AccessTools.Method(m, "BuildPlayerMeshPacket"), null, "ProofSubBeamPacket");
+            Patch(AccessTools.Method(typeof(HoveringGunSynergyProcessor), "Enable", new[] { typeof(int) }), null, "ProofHoverEnabled");
+            Patch(AccessTools.Method(typeof(OnActiveItemUsedSynergyProcessor), "EnableHoveringGun", new[] { typeof(int) }), null, "ProofHoverEnabled");
+            Patch(AccessTools.Method(m, "ReadLocalCompanionHoverState"), null, "ProofHoverWire");
+            Patch(AccessTools.Method(typeof(PlayerController), "DoPostProcessProjectile", new[] { typeof(Projectile) }), null, "ProofReloadProjectile");
+            var hoverShot = AccessTools.Method(typeof(HoveringGunController), "DoSingleProjectile");
+            if (hoverShot == null) throw new MissingMethodException("HoveringGunController.DoSingleProjectile");
+            harmony.Patch(hoverShot, prefix: new HarmonyMethod(typeof(RuntimeDiffProbe), "ProofReloadBefore"),
+                finalizer: new HarmonyMethod(typeof(RuntimeDiffProbe), "ProofReloadEnd"));
+        }
+        else Patch(AccessTools.Method(m, "BuildCompanionHoverProxy"), null, "ProofHoverProxy");
+        proofReady = true;
+        Add("synergy_probe_ready", "{\"contract\":1}");
+    }
+
+    public static void ProofBoundary(string __0, string __1)
+    {
+        var p = active;
+        if (p == null || !p.proofReady) return;
+        try
+        {
+            if (__0 == "case_begin")
+            {
+                p.proofOpen = p.proofAction = false; p.proofShadow = null;
+                p.childBeams.Clear(); p.proofMeshes.Clear(); p.proofShots.Clear(); p.proofPeak = 0;
+                int i = ParseJsonInt(__1, "\"synergyIndex\":"), g = ParseJsonInt(__1, "\"primaryGunId\":"),
+                    b = ParseJsonInt(__1, "\"partnerId\":");
+                p.proofIndex = i; p.proofOrder = ParseJsonInt(__1, "\"index\":");
+                if (!(i == 145 && g == 169 && b == 474) && !(i == 230 && g == 123 && b == 421)
+                    && !(i == 290 && g == 18 && b == 69) && !(i == 437 && g == 58 && b == 593)) return;
+                object mod = p.proofMod.GetValue(null);
+                if (mod == null) return;
+                int gen = (int)PickupField(mod, p.role == "host" ? "hostFloorCounter" : "myFloor");
+                uint epoch = (uint)PickupField(mod, "sessionEpoch");
+                if (gen < 1 || epoch == 0 || p.proofOrder < 0) return;
+                p.proofFields = "{\"caseId\":" + Quote("syn_" + Num(i)) + ",\"synergyIndex\":" + Num(i)
+                    + ",\"caseOrdinal\":" + Num(p.proofOrder) + ",\"primaryGunId\":" + Num(g) + ",\"partnerId\":" + Num(b)
+                    + ",\"generation\":" + Num(gen) + ",\"epoch\":" + Num(epoch);
+                p.proofOpen = true;
+            }
+            else if (p.proofOpen && __0 == "syn_action") p.proofAction = true;
+            else if (p.proofOpen && __0 == "case_end")
+            {
+                p.PollProofHovers();
+                if (p.ExpectedHover >= 0)
+                    p.Add("synergy_probe_hover_peak", p.proofFields + ",\"targetGunId\":" + Num(p.ExpectedHover)
+                        + ",\"peak\":" + Num(p.proofPeak) + "}");
+                p.proofOpen = p.proofAction = false;
+            }
+        }
+        catch (Exception e) { p.Warn("synergy_proof_boundary", e); }
+    }
+
+    bool ProofNativeOwner(GameActor owner)
+    {
+        var pc = owner as PlayerController;
+        return proofOpen && pc != null && GameManager.HasInstance && pc == GameManager.Instance.PrimaryPlayer
+            && pc.ActiveExtraSynergies != null && pc.ActiveExtraSynergies.Contains(proofIndex);
+    }
+
+    public static void ProofSubBeam(Projectile ___m_projectile, BeamController __result, bool __runOriginal)
+    {
+        var p = active;
+        if (p == null || !p.proofReady || p.proofIndex != 145 || !__runOriginal || ___m_projectile == null
+            || __result == null || __result.projectile == null || !p.ProofNativeOwner(___m_projectile.Owner)
+            || __result.Owner != ___m_projectile.Owner || p.childBeams.Count >= 64) return;
+        var gun = ___m_projectile.PossibleSourceGun ?? __result.Gun;
+        Projectile child = __result.projectile;
+        if (gun == null || gun.PickupObjectId != 169 || ReferenceEquals(child, ___m_projectile)) return;
+        string fields = p.proofFields + ",\"parentProjectileId\":" + Num(___m_projectile.GetInstanceID())
+            + ",\"subBeamId\":" + Num(__result.GetInstanceID()) + ",\"subBeamProjectileId\":" + Num(child.GetInstanceID());
+        p.childBeams[child] = fields;
+        p.Add("synergy_probe_subbeam", fields + "}");
+    }
+
+    public static void ProofSubBeamPacket(object __0, object __3, byte[] __result, bool __runOriginal)
+    {
+        var p = active;
+        if (p == null || !p.proofOpen || p.childBeams.Count == 0 || !__runOriginal || __3 == null
+            || __result == null || __result.Length < 6 || __result[4] != 0x79 || __result[5] != 0) return;
+        try
+        {
+            Projectile child = PickupField(__3, "projectile") as Projectile;
+            string fields;
+            if (child == null || !p.childBeams.TryGetValue(child, out fields)) return;
+            object shot = PickupField(__0, "shot");
+            uint id = (uint)PickupField(shot, "id");
+            if (id != 0 && p.proofMeshes.Count < 128 && p.proofMeshes.Add(id))
+                p.Add("synergy_probe_subbeam_mesh", fields + ",\"meshId\":" + Num(id)
+                    + ",\"ownerSlot\":0,\"messageCode\":121,\"wireGunId\":" + Num((ushort)PickupField(shot, "template")) + "}");
+        }
+        catch (Exception e) { p.Warn("synergy_subbeam_mesh", e); }
+    }
+
+    public struct ProofGunState { internal GameActor owner; internal Projectile previous; }
+    public static void ProofShotBefore(Gun __instance, out ProofGunState __state)
+    {
+        __state = default(ProofGunState);
+        var p = active;
+        if (p == null || !p.proofOpen || p.proofIndex != 437 || __instance == null || __instance.PickupObjectId != 58) return;
+        var owner = __instance.CurrentOwner;
+        if (owner != null && (p.role == "host" ? p.ProofNativeOwner(owner)
+            : p.proofAction && ReferenceEquals(p.proofShadow, __instance)))
+        { __state.owner = owner; __state.previous = __instance.LastProjectile; }
+    }
+
+    public static void ProofShotAfter(Gun __instance, ProofGunState __state, bool __runOriginal)
+    {
+        var p = active;
+        if (p == null || !p.proofOpen || !__runOriginal || __state.owner == null) return;
+        var shot = __instance.LastProjectile;
+        if (shot == null || ReferenceEquals(shot, __state.previous) || !ReferenceEquals(shot.Owner, __state.owner)) return;
+        int id = shot.GetInstanceID();
+        p.Add("synergy_probe_gun_shot", p.proofFields + ",\"gunId\":58,\"projectileId\":" + Num(id)
+            + ",\"gunObjectId\":" + Num(__instance.GetInstanceID()) + ",\"ownerSlot\":0,\"shadow\":" + Yes(p.role == "client") + "}");
+        if (p.role == "client") p.SyncEmit(58, "shadow_projectile", id, id);
+    }
+
+    public static void ProofHoverEnabled(object __instance, int __0, bool __runOriginal)
+    {
+        var p = active;
+        if (p == null || !p.proofOpen || !__runOriginal || p.ExpectedHover < 0) return;
+        try
+        {
+            var list = PickupField(__instance, "m_hovers") as IList;
+            var h = list != null && __0 >= 0 && __0 < list.Count ? list[__0] as HoveringGunController : null;
+            if (h == null || !h.isActiveAndEnabled || !p.ProofNativeOwner(PickupField(h, "m_owner") as PlayerController)
+                || !((bool)PickupField(h, "m_initialized"))) return;
+            var gun = PickupField(h, "m_targetGun") as Gun;
+            if (gun != null && gun.PickupObjectId == p.ExpectedHover)
+                p.TrackProofHover(h.gameObject, h.sprite, h, 0, __0, __instance is HoveringGunSynergyProcessor ? 0 : 1);
+        }
+        catch (Exception e) { p.Warn("synergy_hover_enable", e); }
+    }
+
+    public static void ProofHoverWire(object __0, bool __runOriginal)
+    {
+        var p = active;
+        if (p == null || !__runOriginal || p.proofHovers.Count == 0 || __0 == null) return;
+        try
+        {
+            var h = PickupField(__0, "target") as HoveringGunController;
+            var w = p.proofHovers.Find(x => ReferenceEquals(x.native, h));
+            if (h == null || w == null || w.wire != 0 || (int)PickupField(__0, "hoverTargetGunId") != w.gun) return;
+            uint key = (uint)PickupField(__0, "key");
+            if (key == 0) return;
+            w.wire = key;
+            p.HoverEvent(w, "wire");
+        }
+        catch (Exception e) { p.Warn("synergy_hover_wire", e); }
+    }
+
+    public static void ProofHoverProxy(object __0, bool __runOriginal)
+    {
+        var p = active;
+        if (p == null || !p.proofOpen || p.ExpectedHover < 0 || !__runOriginal || __0 == null) return;
+        try
+        {
+            if ((int)PickupField(__0, "slot") != 0 || (byte)PickupField(__0, "kind") != 4
+                || (int)PickupField(__0, "hoverGunId") != p.ExpectedHover) return;
+            uint key = (uint)PickupField(__0, "key");
+            var go = PickupField(__0, "go") as GameObject;
+            if (key != 0 && go != null)
+                p.TrackProofHover(go, PickupField(__0, "sprite") as tk2dBaseSprite, null, key,
+                    (byte)PickupField(__0, "hoverCreatorIndex"), (byte)PickupField(__0, "hoverCreatorKind"));
+        }
+        catch (Exception e) { p.Warn("synergy_hover_proxy", e); }
+    }
+
+    void TrackProofHover(GameObject go, tk2dBaseSprite sprite, HoveringGunController native, uint wire, int index, int kind)
+    {
+        if (proofHovers.Count >= 64 || proofHovers.Exists(w => ReferenceEquals(w.go, go))) return;
+        var h = new HoverProof { go = go, sprite = sprite, native = native, order = proofOrder,
+            gun = ExpectedHover, id = go.GetInstanceID(), wire = wire,
+            fields = proofFields + ",\"ownerSlot\":0,\"targetGunId\":" + Num(ExpectedHover)
+                + ",\"objectId\":" + Num(go.GetInstanceID()) + ",\"creatorIndex\":" + Num(index) + ",\"creatorKind\":" + Num(kind) };
+        proofHovers.Add(h); HoverEvent(h, native == null ? "proxy" : "enabled"); PollProofHovers();
+    }
+
+    static bool HoverDrawn(HoverProof w)
+    {
+        return w.go != null && w.go.activeInHierarchy && w.sprite != null && w.sprite.isActiveAndEnabled
+            && w.sprite.renderer != null && w.sprite.renderer.enabled
+            && (ReferenceEquals(w.native, null) || w.native != null && w.native.isActiveAndEnabled);
+    }
+
+    void HoverEvent(HoverProof w, string phase)
+    {
+        Add("synergy_probe_hover", w.fields + ",\"phase\":" + Quote(phase) + ",\"wireKey\":" + Num(w.wire)
+            + ",\"objectDestroyed\":" + Yes(w.go == null) + ",\"rendererVisible\":" + Yes(HoverDrawn(w)) + "}");
+    }
+
+    void PollProofHovers()
+    {
+        int live = 0;
+        for (int i = proofHovers.Count - 1; i >= 0; i--)
+        {
+            var h = proofHovers[i];
+            if (h.go == null) { HoverEvent(h, "retired"); proofHovers.RemoveAt(i); }
+            else if (h.order == proofOrder && HoverDrawn(h)) live++;
+        }
+        if (proofOpen) proofPeak = Math.Max(proofPeak, live);
+    }
+
+    [ThreadStatic] static HoveringGunController proofReloadHover;
+    public static void ProofReloadBefore(HoveringGunController __instance, PlayerController __1, out HoveringGunController __state)
+    {
+        __state = proofReloadHover; proofReloadHover = null;
+        var p = active;
+        if (p == null || p.proofIndex != 437 || !p.ProofNativeOwner(__1) || __1.CurrentGun == null
+            || __1.CurrentGun.PickupObjectId != 58 || !__1.CurrentGun.IsReloading) return;
+        if (p.proofHovers.Exists(w => w.order == p.proofOrder && ReferenceEquals(w.native, __instance) && w.gun == 593))
+            proofReloadHover = __instance;
+    }
+    public static void ProofReloadEnd(HoveringGunController __state) { proofReloadHover = __state; }
+
+    public static void ProofReloadProjectile(PlayerController __instance, Projectile __0, bool __runOriginal)
+    {
+        var p = active;
+        if (p == null || proofReloadHover == null || !__runOriginal || __0 == null || __0.Owner != __instance
+            || !p.ProofNativeOwner(__instance)) return;
+        p.Add("synergy_probe_reload_projectile", p.proofFields + ",\"gunId\":593,\"reloadGunId\":58,\"ownerSlot\":0"
+            + ",\"hoverObjectId\":" + Num(proofReloadHover.gameObject.GetInstanceID())
+            + ",\"projectileId\":" + Num(__0.GetInstanceID()) + ",\"duringReload\":true}");
+    }
+
     readonly bool synMode = Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "synergy_sweep";
     readonly bool itemMode = Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "item_sweep";
     int synIndex = -1, synPrimary = -1, synMeshes;
@@ -1718,7 +2864,9 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         {
             synObserving = false;
             long hoverDelta = ReadClientHoverProxies() - synHoverStart;
-            int hoverCount = hoverDelta > 0 ? (int)hoverDelta : UnityEngine.Object.FindObjectsOfType<HoveringGunController>().Length;
+            PollProofHovers();
+            int hoverCount = proofReady && ExpectedHover >= 0 && proofIndex == synIndex
+                ? proofPeak : (int)Math.Max(0L, hoverDelta);
             Add("client_synergy_obs", "{\"synergyIndex\":" + Num(synIndex)
                 + ",\"primaryGunId\":" + Num(synPrimary)
                 + ",\"observedPrimaryGuns\":" + SynArray(synPrim)
@@ -2061,6 +3209,7 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
                 bool isSecondary = ReferenceEquals(__2, AccessTools.Field(__1.GetType(), "secondaryGun").GetValue(__1));
                 if (!isSecondary && !ReferenceEquals(__2, AccessTools.Field(__1.GetType(), "activeGun").GetValue(__1))) return;
                 (isSecondary ? p.synSecond : p.synPrim).Add(__2.PickupObjectId);
+                if (!isSecondary) p.proofShadow = __2;
             }
             __state.id = __2.PickupObjectId;
             __state.previous = Read(p.syncLast, __2) as Projectile;
@@ -2130,6 +3279,9 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
                 return;
             }
             if (p.diagCaseId >= 0 && mapped != p.diagCaseId) p.diagShot77Other++;
+            if (p.proofAction && p.proofIndex == 437 && mapped == 593 && p.proofShots.Count < 128 && p.proofShots.Add(id))
+                p.Add("synergy_probe_shot77_visible", p.proofFields + ",\"ownerSlot\":0,\"messageCode\":119"
+                    + ",\"gunId\":593,\"projectileWireId\":" + Num(id) + ",\"visualId\":" + Num(v.GetInstanceID()) + "}");
             p.SyncEmit(mapped, "shot77", id, v.GetInstanceID());
         }
         catch (Exception e) { p.SyncFault(e); }
@@ -2143,10 +3295,15 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
         try
         {
             bool generic = __6.gameObject.name.StartsWith("EtgmGenericBeamMesh_", StringComparison.Ordinal);
-            if ((__5 & 1) == 0 || (!generic && (__5 & 16) == 0) ||
-                !__6.enabled || !__6.gameObject.activeInHierarchy || __6.sharedMaterial == null) return;
+            if ((__5 & 1) == 0 || !__6.enabled || !__6.gameObject.activeInHierarchy || __6.sharedMaterial == null) return;
             var f = __6.GetComponent<MeshFilter>();
-            if (f != null && f.sharedMesh != null && f.sharedMesh.vertexCount > 0)
+            if (f == null || f.sharedMesh == null || f.sharedMesh.vertexCount == 0) return;
+            if (p.proofAction && p.proofIndex == 145 && p.proofMeshes.Count < 128 && p.proofMeshes.Add(__2))
+                p.Add("synergy_probe_mesh_visible", p.proofFields + ",\"ownerSlot\":0,\"messageCode\":121"
+                    + ",\"meshId\":" + Num(__2) + ",\"visualId\":" + Num(__6.GetInstanceID())
+                    + ",\"wireGunId\":" + Num(__3) + ",\"flags\":" + Num(__5)
+                    + ",\"vertices\":" + Num(f.sharedMesh.vertexCount) + ",\"rendererVisible\":true}");
+            if (generic || (__5 & 16) != 0)
                 p.SyncEmit(p.SyncGun(__instance, __3), generic ? "mesh79_generic" : "mesh79_primary",
                     __2, __6.GetInstanceID());
         }
@@ -2305,6 +3462,68 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
 
     static int AudioEmitter(GameObject go) { return go == null ? 0 : go.GetInstanceID(); }
 
+    // Other prefixes can skip PostEvent too. Observe the actual shadow decision,
+    // then require this same two-argument call to finish skipped with ID zero.
+    [ThreadStatic] static bool shadowMuted;
+    bool sawShadowMute, sawLoopMute, sawBoreDiscard;
+
+    void InstallShadowAudio()
+    {
+        Type mod = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
+        Patch(SyncMethod(mod, "ShadowAudioSuppressPrefix", typeof(bool), true,
+            typeof(GameObject), typeof(uint).MakeByRefType()), null, "ShadowMuteDecision");
+        harmony.Patch(AccessTools.Method(typeof(AkSoundEngine), "PostEvent", new[] { typeof(string), typeof(GameObject) }),
+            prefix: new HarmonyMethod(typeof(RuntimeDiffProbe), "ShadowPostBefore") { priority = Priority.First + 1 },
+            postfix: new HarmonyMethod(typeof(RuntimeDiffProbe), "ShadowPostAfter") { priority = Priority.Last });
+        Patch(SyncMethod(mod, "DisarmShadowCerebralBore", typeof(void), true,
+            typeof(CerebralBoreProjectile), typeof(bool)), null, "ShadowBoreDisarmed");
+    }
+
+    public static void ShadowPostBefore(out bool __state)
+    {
+        __state = shadowMuted;
+        shadowMuted = false;
+    }
+
+    public static void ShadowMuteDecision(bool __result, bool __runOriginal)
+    {
+        shadowMuted = __runOriginal && !__result;
+    }
+
+    public static void ShadowPostAfter(string __0, GameObject __1, uint __result, bool __runOriginal, bool __state)
+    {
+        bool muted = shadowMuted;
+        shadowMuted = __state;
+        var p = active;
+        if (p != null && muted && !__runOriginal && __result == 0 && !String.IsNullOrEmpty(__0))
+            p.ShadowSuppressed(__0, __1, true);
+    }
+
+    public static void ShadowBoreDisarmed(CerebralBoreProjectile __0, bool __1, bool __runOriginal)
+    {
+        var p = active;
+        if (p != null && __runOriginal && __1 && __0 != null && __0.explosionData != null
+            && !__0.explosionData.playDefaultSFX)
+            p.ShadowSuppressed(CerebralLoop, __0.gameObject, false);
+    }
+
+    void ShadowSuppressed(string name, GameObject emitter, bool post)
+    {
+        lock (gate)
+        {
+            if (!synObserving || wwiseCase < 0 || synIndex != wwiseCase) return;
+            // An unrelated mute must not consume the loop-specific witness.
+            bool loop = String.Equals(name, CerebralLoop, StringComparison.OrdinalIgnoreCase);
+            if (!post) { if (sawBoreDiscard) return; sawBoreDiscard = true; }
+            else if (loop) { if (sawLoopMute) return; sawLoopMute = true; }
+            else { if (sawShadowMute) return; sawShadowMute = true; }
+            Add("shadow_wwise_suppressed", "{\"synergyIndex\":" + Num(wwiseCase)
+                + ",\"eventName\":" + Quote(name) + ",\"emitterId\":" + Num(AudioEmitter(emitter))
+                + ",\"reason\":" + Quote(post ? "shadow_player_mute" : "cerebral_bore_suppress")
+                + ",\"postAttempted\":" + Yes(post) + ",\"playingId\":" + (post ? "0" : "null") + "}");
+        }
+    }
+
     const string CerebralLoop = "Play_WPN_cerebralbore_loop_01";
     sealed class WwiseLoop
     {
@@ -2325,7 +3544,11 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     {
         var p = active;
         if (p == null) return;
-        lock (p.gate) p.wwiseCase = index == 182 || index == 369 ? index : -1;
+        lock (p.gate)
+        {
+            p.wwiseCase = index == 182 || index == 369 ? index : -1;
+            p.sawShadowMute = p.sawLoopMute = p.sawBoreDiscard = false;
+        }
     }
 
     void WwisePost(string name, GameObject go, uint playing)
@@ -2639,6 +3862,8 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
     {
         if (!running) return;
         frame = Time.frameCount;
+        if (proofHovers.Count != 0) PollProofHovers();
+        if (muleWatch && enemyBindWires.Count != 0) PollMuleRenderers();
         if (npc != null && npc.glass.Count != 0) PollGlass();
         if (wwiseLoops.Count > 0 && Time.unscaledTime >= wwiseNext)
         {
@@ -2647,7 +3872,15 @@ public sealed class RuntimeDiffProbe : BaseUnityPlugin
                 foreach (WwiseLoop w in wwiseLoops)
                     if (!w.baseline && !w.reused) WwiseRead(w, 0);
         }
-        if (Time.unscaledTime >= sampleAt)
+        if (arenaEnabled)
+        {
+            if (arenaBodies != null && Stopwatch.GetTimestamp() >= arenaNext)
+            {
+                ArenaPoll(false);
+                arenaNext = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 10;
+            }
+        }
+        else if (Time.unscaledTime >= sampleAt)
         {
             sampleAt = Time.unscaledTime + 0.25f;
             try { Sample(); }

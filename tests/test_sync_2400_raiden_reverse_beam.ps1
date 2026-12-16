@@ -29,7 +29,7 @@ CheckPath $relay
 CheckPath $packet
 $protocol = ReadText "$src/EtgMultiplayerProtocol.cs"
 if ($protocol -notmatch 'public const byte Revision\s*=\s*255;' -or
-    $protocol -notmatch 'public const int CompatibilityRevision\s*=\s*408;') { throw 'Expected wire 255 / compatibility 408' }
+    $protocol -notmatch 'public const int CompatibilityRevision\s*=\s*409;') { throw 'Expected wire 255 / compatibility 409' }
 $constants = [regex]::Matches($protocol, '(?m)^ +public const (?:int|byte|uint) (?:Revision|Magic|EnvelopeSize) = [^;]+;').Value -join [Environment]::NewLine
 $m = ReadText "$src/EtgMultiplayerPlayerMeshes.cs"
 $s = ReadText "$src/EtgMultiplayerShadowPlayer.cs"

@@ -6,7 +6,8 @@ param(
     [ValidateRange(1,2147483647)][int]$Seed = 892748981,
     [string]$CandidateDll = '',
     [string]$OutDir = '',
-    [switch]$ValidateOnly
+    [switch]$ValidateOnly,
+    [switch]$Extra
 )
 $ErrorActionPreference = 'Stop'
 $scenario = 'shrine_pair_sweep'
@@ -47,12 +48,22 @@ if ($launcherText -notmatch ('(?m)ValidateSet\([^\r\n]*' + $q)) { $missing.Add('
 if ($launcherText -notmatch ('(?m)\$Scenario\s+-in\s+@\([^)\r\n]*' + $q + '[^\r\n]*sweep-output\.txt')) {
     $missing.Add('launcher sweep-output ownership marker')
 }
-if (-not [IO.File]::ReadAllText($driver).Contains('"' + $scenario + '"')) { $missing.Add('Driver scenario dispatch') }
+$driverText = [IO.File]::ReadAllText($driver)
+if (-not $driverText.Contains('"' + $scenario + '"')) { $missing.Add('Driver scenario dispatch') }
+$extraCases = @('extra_ammo_client','extra_ammo_host','extra_dice_client','extra_dice_host','extra_blank_client','extra_blank_host')
+if ($Extra -and (-not $driverText.Contains('Env("SHRINE_EXTRA")') -or
+    -not $driverText.Contains('\"extra_terminal\"') -or
+    @($extraCases | Where-Object { -not $driverText.Contains('"' + $_ + '"') }).Count -ne 0)) {
+    $missing.Add('Driver Extra shrine cases and terminal evidence')
+}
 if (-not [IO.File]::ReadAllText($probe).Contains('"' + $scenario + '_probe_ready"')) { $missing.Add('Probe readiness event') }
 if (-not (Test-Path -LiteralPath $analyzer -PathType Leaf)) { $missing.Add('analyzer') }
+elseif ($Extra -and -not [IO.File]::ReadAllText($analyzer).Contains('--extra')) { $missing.Add('analyzer Extra mode') }
 if ($ValidateOnly) {
-    [ordered]@{scenario=$scenario; mode=$Mode; seed=$Seed; timeoutSec=$TimeoutSec; outDir=$OutDir
-        candidateDll=$CandidateDll; integrated=($missing.Count -eq 0); missing=$missing} | ConvertTo-Json -Compress
+    $plan = [ordered]@{scenario=$scenario; mode=$Mode; seed=$Seed; timeoutSec=$TimeoutSec; outDir=$OutDir
+        candidateDll=$CandidateDll; integrated=($missing.Count -eq 0); missing=$missing}
+    if ($Extra) { $plan['cases'] = @('yv_case','glass_case') + $extraCases }
+    $plan | ConvertTo-Json -Compress
     if ($missing.Count) { exit 2 }
     exit 0
 }
@@ -64,11 +75,18 @@ $python = Get-Command python -CommandType Application -ErrorAction Stop | Select
 $parameters = @{Scenario=$scenario; Mode=$Mode; Seed=$Seed; TimeoutSec=$TimeoutSec
     CandidateDll=$CandidateDll; OutDir=$OutDir; SkipCompare=$true}
 $launchExit = 2
+$previousExtra = $env:ETG_LAB_SHRINE_EXTRA
 try {
+    # Both game roles inherit this; an ambient flag must not change the default cases.
+    $env:ETG_LAB_SHRINE_EXTRA = if ($Extra) { '1' } else { '0' }
     $global:LASTEXITCODE = 0
     & $launcher @parameters
     $launchExit = $LASTEXITCODE
 } catch { Write-Warning ('Launcher: ' + $_.Exception.Message) }
+finally {
+    if ($null -eq $previousExtra) { Remove-Item Env:ETG_LAB_SHRINE_EXTRA -ErrorAction SilentlyContinue }
+    else { $env:ETG_LAB_SHRINE_EXTRA = $previousExtra }
+}
 Assert-LocalLabPath $OutDir
 $manifest = Join-Path $OutDir 'run.json'
 Assert-LocalLabPath $manifest
@@ -76,5 +94,7 @@ if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
     Write-Warning "YELLOW: no run manifest (launcher exit $launchExit)."
     exit 2
 }
-& $python.Source -I -S -B $analyzer --run-dir $OutDir --launcher-exit $launchExit
+$analyzerArgs = @('--run-dir', $OutDir, '--launcher-exit', $launchExit)
+if ($Extra) { $analyzerArgs += '--extra' }
+& $python.Source -I -S -B $analyzer @analyzerArgs
 exit $LASTEXITCODE

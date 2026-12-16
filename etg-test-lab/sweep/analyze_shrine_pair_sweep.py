@@ -20,9 +20,20 @@ shrine_remove client once: itemId=565,count=3; shrine_orbital host: ownerSlot,bi
 endsAccepted bool meaning this key actually triggered retirement, not merely received;
 destroyed same instanceId and reason="owner said gone" or "empty owner state").
 The two roles must align named stage barriers; cleanup after host retry and native removal.
+--extra appends client then host for Ammo, Dice and Blank, each with a new fixture.
+The Driver's extra_terminal adds shrine, actorRole, nativeUses, effects, spent, wallet,
+ammoDelta, curseDelta and diceUsesDelta. Ammo has costCount=0 and benefitCount=2,
+no native cost, and two native benefit calls. Only the user gains total ammo and 3.5
+curse. The Driver checks the native all-gun prefab and both wallets; ammoDelta
+is aggregate and does not attest each weapon's final ammo. A host use has
+shrine_host_packet and no uplink; a guest's
+Blank press requests a host roll (0x96 flag 0x10) with no guest outcome request.
+A claimed roll or a shrine wire ID is not a correlated chest identity.
 """
 SCENARIO = "shrine_pair_sweep"
 CASES = ("yv_case", "glass_case")
+EXTRA_CASES = tuple(f"extra_{kind}_{actor}" for kind in ("ammo", "dice", "blank") for actor in ("client", "host"))
+EXTRA_EVENTS = ("shrine_host_packet", "shrine_repeat_packet")
 EVENTS = ("shrine_fixture", "shrine_stage", "shrine_attempt", "shrine_packet", "shrine_effect",
           "shrine_remove", "shrine_orbital", "shrine_ledger")
 HOOKS = ("shrine", "companion")
@@ -280,6 +291,203 @@ def grade_case(c, name):
         else:
             c.need(False, f"Key {k}: missing or unsupported native destruction reason")
 
+def grade_extra(c, name, reused):
+    """Use only the Driver's measured stage and the Probe's real wire/ledger events."""
+    _, kind, actor = name.split("_")
+    blank, ammo = kind == "blank", kind == "ammo"
+    shrine = "Shrine_" + kind.capitalize()
+    guest = actor == "client"
+    fixture_at, fixture = c.one("host", "shrine_fixture")
+    sid, slot, binding = (fixture.get(k) for k in ("shrineId", "clientSlot", "binding"))
+    if blank:
+        c.need(False, "Blank has no correlated native chest identity/retirement evidence; roll only, not covered")
+    check_identity = bounded(sid) and bounded(slot, 1, 3) and bounded(binding)
+    c.need(check_identity and all(type(fixture.get(k)) is int for k in ("cellX", "cellY")),
+           "Missing paired Extra shrine identity/site")
+    terminal = {}
+    ammo_wallets = {}
+    reusable = fixture.get("reusable")
+    c.need(type(reusable) is bool, "Missing native reuse setting")
+    if not blank and type(reusable) is bool:
+        c.need(not reusable, "Ammo/Dice must use a nonreusable native fixture", True)
+    for r in ROLES:
+        nf, f = c.one(r, "shrine_fixture")
+        c.values(r + " Extra fixture", f, authority=True, shrine=shrine, actorRole=actor)
+        if ammo:
+            c.values(r + " free Ammo fixture", f, costCount=0, benefitCount=2)
+        if check_identity:
+            c.bind(r + " Extra fixture", f, shrineId=sid, clientSlot=slot, binding=binding)
+        for k in ("cellX", "cellY", "reusable"):
+            if type(fixture.get(k)) in (int, bool):
+                c.bind(r + " Extra fixture", f, **{k: fixture[k]})
+        for n, t, p in c.windows[r]:
+            if t in EVENTS + EXTRA_EVENTS and check_identity:
+                c.bind(r + " " + t, p, shrineId=sid)
+                c.need(0 < nf <= n, r + ": Extra evidence precedes fixture", nf > 0)
+        ns, stage = c.one(r, "shrine_stage", phase="extra_terminal")
+        ne, _ = c.one(r, "case_end")
+        terminal[r] = ns
+        c.need(0 < nf < ns < ne, r + ": missing ordered Extra terminal")
+        c.need(len(c.rows(r, "shrine_stage")) <= 1, r + ": duplicate Extra stage", True)
+        c.values(r + " Extra terminal", stage, shrine=shrine, actorRole=actor)
+        if not blank:
+            c.values(r + " Extra terminal", stage, red=not reused, spent=True)
+        else:
+            c.need(type(stage.get("spent")) is bool, r + ": missing Blank spent observation")
+        c.need(bounded(stage.get("nativeUses"), 0, 0x7fffffff), r + ": missing valid native-use count")
+        c.need(bounded(stage.get("wallet"), 0, 0x7fffffff), r + ": missing terminal wallet")
+        dice = stage.get("diceUsesDelta")
+        if type(dice) not in (int, float):
+            c.need(False, r + ": missing Dice native-use delta")
+        else:
+            c.need(dice == int(kind == "dice" and r == actor), r + ": wrong native Dice activation count", True)
+        if ammo:
+            ammo_wallets[r] = stage.get("wallet")
+            amount = stage.get("ammoDelta")
+            if type(amount) is not int:
+                c.need(False, r + ": missing Ammo delta")
+            else:
+                c.need(amount > 0 if r == actor else amount == 0, r + ": wrong Ammo recipient or amount", True)
+            curse = stage.get("curseDelta")
+            expected_curse = 3.5 if r == actor else 0
+            if type(curse) not in (int, float) or not -float("inf") < curse < float("inf"):
+                c.need(False, r + ": missing or malformed Ammo curse delta")
+            else:
+                c.need(expected_curse - 0.001 < curse < expected_curse + 0.001,
+                       f"{r}: Ammo curse delta expected {expected_curse}, got {curse}", True)
+            # Probe emits a cost row only when native ApplyCost changed the wallet.
+            # Preserve this RED even if a ledger record or the peer log is missing.
+            c.need(not c.rows(r, "shrine_effect", effect="cost"),
+                   r + ": free Ammo shrine produced a native wallet change", True)
+        # A host executes both Blank paths. Non-Blank is executed on the user,
+        # not on the observer. This counter is separate from displayed use/spent.
+        c.values(r + " Extra terminal", stage, effects=int(r == ("host" if blank else actor)))
+
+    attempts = c.rows(actor, "shrine_attempt")
+    c.need(len(attempts) == 1, "Missing or duplicate native Extra attempt", len(attempts) > 1)
+    c.need(not c.rows("host" if guest else "client", "shrine_attempt"), "Wrong Extra actor attempted", True)
+    na, attempt = attempts[0] if attempts else (0, {})
+    c.values("Native Extra attempt", attempt, step="extra_use", native=True)
+    c.need(0 < na < terminal[actor], "Native Extra attempt falls outside its terminal window",
+           bool(na and terminal[actor]))
+    if blank:
+        c.values("Native Blank attempt", attempt, nativeMethod="OnBlank")
+    else:
+        c.values("Native Extra attempt", attempt, near=True, pendingTxn=0)
+    if ammo:
+        before, after = attempt.get("wallet"), ammo_wallets[actor]
+        if bounded(before, 0, 0x7fffffff) and bounded(after, 0, 0x7fffffff):
+            c.need(after == before, f"{actor}: free Ammo changed wallet from {before} to {after}", True)
+        else:
+            c.need(False, actor + ": missing before/after Ammo wallet")
+
+    raw = c.rows("host", "shrine_ledger")
+    fresh = [(n, p) for n, p in raw if p.get("duplicate") is False]
+    c.need(not c.rows("client", "shrine_ledger"), "Client emitted authoritative Extra ledger", True)
+    # A position-based ID reused later on the same floor is a fixture failure;
+    # an old ledger record is not adequate to grade the new fixture as a product defect.
+    if not check_identity or reused:
+        return
+    c.need(len(fresh) == 2, "Expected one fresh reservation and one fresh commit", len(fresh) > 2)
+    if len(fresh) < 2:
+        return
+    (nr, reservation), (ng, grant) = fresh[:2]
+    txn, owner_binding = reservation.get("txn"), reservation.get("binding")
+    if not (bounded(txn, 1, 0xfffffffe) and bounded(owner_binding)):
+        c.need(False, "Missing Extra authoritative transaction identity")
+        return
+    identity = dict(slot=slot if guest else 0, binding=binding if guest else owner_binding, txn=txn)
+    c.bind("Extra reservation identity", reservation, **identity)
+    c.bind("Extra commit identity", grant, **identity)
+    c.values("Extra reservation", reservation, requestKind=0, verdict=3, uses=0, reserved=True, spent=False, flags=0)
+    c.values("Extra commit", grant, requestKind=1, verdict=0, uses=1, reserved=False)
+    if not blank:
+        c.values("Extra commit", grant, spent=True)
+    c.need(0 < fixture_at < nr < ng < terminal["host"], "Wrong Extra ledger order",
+           bool(fixture_at and terminal["host"]))
+    base, after = reservation.get("grants"), grant.get("grants")
+    if bounded(base, 0, 0x7ffffffd) and bounded(after, 0, 0x7fffffff):
+        c.need(after == base + 1, "Extra commit did not add exactly one grant", True)
+    else:
+        c.need(False, "Missing Extra authoritative grant totals")
+    for n, p in raw:
+        c.bind("Extra ledger event", p, **identity)
+        c.need(type(p.get("duplicate")) is bool, "Malformed Extra duplicate flag")
+        if p.get("duplicate") is True:
+            c.need(n > nr, "Extra retry has no original reservation", True)
+            previous = grant if n > ng else reservation
+            for k in ("uses", "grants", "reserved", "spent", "verdict", "flags"):
+                if k in previous:
+                    c.values("Extra retry did not change the decision", p, **{k: previous[k]})
+
+    flags = grant.get("flags")
+    if not bounded(flags, 0, 255):
+        c.need(False, "Missing Extra terminal flags")
+        return
+    if not blank:
+        c.need(bool(flags & 128), "Missing Spent bit on Extra commit", True)
+    if ammo:
+        c.need(flags == 128, "Ammo advertised an unrelated world outcome", True)
+    if kind == "dice" and flags & 7:
+        c.need(False, "Dice activated, but this roll advertised a world outcome without chest identity proof")
+    packet_type = "shrine_packet" if guest else "shrine_host_packet"
+    expected_request = 16 if blank else 0
+    windows = {}
+    for r in ROLES:
+        packets = c.rows(r, packet_type)
+        wrong_type = "shrine_host_packet" if guest else "shrine_packet"
+        c.need(not c.rows(r, wrong_type), r + ": Extra case had another actor's transaction", True)
+        for _, p in packets:
+            c.bind(r + " Extra wire transaction", p, **identity)
+        def first(**fields):
+            return next((n for n, p in packets if equal(p, **identity, **fields)), 0)
+        up, down = ("recv", "send") if r == "host" else ("send", "recv")
+        commit = first(code=151, bytes=31, direction=down, verdict=0, flags=flags, spent=bool(flags & 128))
+        # A Blank relay can finish after the Driver's roll-only witnessed stage.
+        end = c.one(r, "case_end")[0] if blank else terminal[r]
+        c.need(0 < commit < end, r + ": no matching 0x97 Extra grant")
+        windows[r] = (0, 0)
+        if guest:
+            request = first(code=150, bytes=32, direction=up, mode=1, flags=expected_request)
+            if blank:
+                c.need(0 < request < commit, r + ": missing ordered host-roll request/grant")
+                if r == "host":
+                    c.need(0 < request < nr < ng < commit, "Host roll was not ordered after its request")
+            else:
+                auth = first(code=151, bytes=31, direction=down, verdict=3, flags=0, spent=False)
+                outcome = first(code=150, bytes=32, direction=up, mode=2, flags=flags & 7)
+                c.need(0 < request < auth < outcome < commit, r + ": incomplete 0x96/0x97 application handshake")
+                if r == "host":
+                    c.need(0 < request < nr < auth < outcome < ng < commit, "Guest use not ordered around host ledger")
+                elif request:
+                    c.need(0 < na < request, "Guest Extra request preceded the native attempt", na > 0)
+                windows[r] = (auth, outcome)
+        elif r == "host":
+            c.need(0 < na < nr < ng < commit, "Host Extra attempt/reservation/grant order unverified")
+            windows[r] = (nr, ng)
+
+    if blank:
+        return
+    for r in ROLES:
+        effects = c.rows(r, "shrine_effect")
+        if r != actor:
+            c.need(not effects, r + ": observer executed a native cost/benefit", True)
+            continue
+        costs = [p for _, p in effects if p.get("effect") == "cost"]
+        benefits = [p for _, p in effects if p.get("effect") == "benefit"]
+        c.need(len(costs) <= 1 and len(benefits) <= 1, "Extra native application duplicated", True)
+        lo, hi = windows[r]
+        for n, p in effects:
+            c.bind("Extra native effect", p, step="extra_use", **identity)
+            upper = terminal[r] if r == "host" and p.get("effect") == "benefit" else hi
+            c.need(0 < lo < n < upper, "Extra native effect outside authorization/commit",
+                   bool(lo and upper))
+        if ammo:
+            c.need(len(benefits) == 1, "Missing native Ammo refill/curse benefit witness")
+            if benefits:
+                c.values("Native Ammo benefits", benefits[0], calls=2, modifierDelta=1, item565Delta=0)
+
+
 import argparse
 import json
 from pathlib import Path
@@ -361,7 +569,9 @@ class Case:
         self.values(label, p, **identity)
 
 
-def analyze(run, logs, launcher_exit=None, input_errors=()):
+def analyze(run, logs, launcher_exit=None, input_errors=(), *, extra=False):
+    cases = CASES + EXTRA_CASES if extra else CASES
+    case_events = EVENTS + EXTRA_EVENTS if extra else EVENTS
     overall = issues()
     for message in input_errors:
         check(overall, False, message)
@@ -380,7 +590,7 @@ def analyze(run, logs, launcher_exit=None, input_errors=()):
     if not isinstance(processes, dict):
         check(overall, False, "Missing process states")
         processes = {}
-    windows = {case: {role: [] for role in ROLES} for case in CASES}
+    windows = {case: {role: [] for role in ROLES} for case in cases}
     for role in ROLES:
         proc = processes.get(role)
         code = proc.get("exitCode") if isinstance(proc, dict) else None
@@ -411,15 +621,15 @@ def analyze(run, logs, launcher_exit=None, input_errors=()):
                 if active is not None or not isinstance(case, str) or case not in windows or case in opened:
                     check(overall, False, f"{role}: overlapping or unexpected case at sequence {n}")
                     continue
-                check(overall, not done and ready and len(opened) < len(CASES) and case == CASES[len(opened)],
+                check(overall, not done and ready and len(opened) < len(cases) and case == cases[len(opened)],
                       f"{role}: wrong case order or unarmed probe")
                 active = case
                 opened.append(case)
-            if t in EVENTS or t in ("case_begin", "case_end", "product_error"):
+            if t in case_events or t in ("case_begin", "case_end", "product_error"):
                 if active is None or p.get("caseId") != active:
                     case = p.get("caseId")
                     explicit_failure = t == "product_error" or (t == "case_end" and p.get("status") == "error")
-                    if isinstance(case, str) and case in windows and bounded(p.get("floor")) and explicit_failure:
+                    if isinstance(case, str) and case in CASES + EXTRA_CASES and bounded(p.get("floor")) and explicit_failure:
                         check(overall, False, f"{role}: observed failure in {case} at sequence {n}", True)
                     check(overall, False, f"{role}: {t} outside its case at sequence {n}")
                     continue
@@ -440,14 +650,18 @@ def analyze(run, logs, launcher_exit=None, input_errors=()):
             if t == "driver_milestone":
                 if p.get("stage") in ("scenario_failed", "driver_error"):
                     check(overall, False, f"{role}: driver stopped or timed out")
+                    if extra and equal(p, stage="scenario_failed",
+                            detail="Ammo shrine changed the wrong player or did not grant ammunition."):
+                        check(overall, False, f"{role}: Driver observed invalid Ammo wallet/refill/curse", True)
                 if p.get("stage") == "scenario_done":
                     check(overall, not done and active is None and p.get("detail") == SCENARIO,
                           f"{role}: invalid completion marker")
                     done = True
-        check(overall, ready and done and active is None and tuple(opened) == CASES, f"{role}: incomplete case coverage")
+        check(overall, ready and done and active is None and tuple(opened) == cases, f"{role}: incomplete case coverage")
 
     results = []
     prior = None
+    used_ids = set()
     for name, pair in windows.items():
         c = Case(pair)
         for role in ROLES:
@@ -469,25 +683,37 @@ def analyze(run, logs, launcher_exit=None, input_errors=()):
             for keys in (("shrineId",), ("cellX", "cellY")):
                 a, b = (tuple(p.get(k) for k in keys) for p in (prior, fixture))
                 if all(type(x) is int for x in a + b):
-                    c.need(a != b, "Shrine cases must use distinct shrine IDs/cells", True)
+                    c.need(a != b, "Shrine cases must use distinct shrine IDs/cells", name in CASES)
         prior = fixture
+        key = (h.get("floor"), fixture.get("shrineId"))
+        known = all(bounded(i) for i in key)
+        reused = known and key in used_ids
+        if known:
+            used_ids.add(key)
         try:
-            grade_case(c, name)
+            if name in EXTRA_CASES:
+                c.need(not reused, "Extra reused a previous position-based shrine ID on this floor; not a fresh fixture")
+                grade_extra(c, name, reused)
+            else:
+                grade_case(c, name)
         except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError) as exc:
             # Keep violations found before incomplete or malformed case evidence.
             c.need(False, f"{name}: malformed case evidence ({type(exc).__name__})")
         results.append(dict(caseId=name, status=verdict(c.issues), issues=c.issues))
     status = max([verdict(overall)] + [r["status"] for r in results], key=LEVELS.index)
-    return dict(scenario=SCENARIO, status=status, issues=overall, cases=results)
+    result = dict(scenario=SCENARIO, status=status, issues=overall, cases=results)
+    if extra:
+        result["extra"] = True
+    return result
 
 
-def read_archive(root, launcher_exit=None):
+def read_archive(root, launcher_exit=None, *, extra=False):
     input_errors, logs, run = [], {}, {}
     try:
         for p in reversed([root, *root.parents]):
             safe(p)
     except (OSError, ValueError) as exc:
-        return analyze(run, logs, launcher_exit, [str(exc)])
+        return analyze(run, logs, launcher_exit, [str(exc)], extra=extra)
     try:
         run = decode(safe(root / "run.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
@@ -504,20 +730,25 @@ def read_archive(root, launcher_exit=None):
                         input_errors.append(f"{role}: invalid NDJSON at line {n}")
         except (OSError, ValueError) as exc:
             input_errors.append(f"{role}: event log not readable: {exc}")
-    return analyze(run, logs, launcher_exit, input_errors)
+    return analyze(run, logs, launcher_exit, input_errors, extra=extra)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run-dir", required=True, type=Path)
     ap.add_argument("--launcher-exit", type=int)
+    ap.add_argument("--extra", action="store_true", help="Require the six opt-in Ammo/Dice/Blank cases")
     args = ap.parse_args()
     root = args.run_dir.absolute()
     if ".." in root.parts:
         ap.error("--run-dir cannot contain parent traversal")
-    result = read_archive(root, args.launcher_exit)
+    result = read_archive(root, args.launcher_exit, extra=args.extra)
     heading = f"# {SCENARIO}: {result['status']}"
     lines = [heading, "", "GREEN=0 full proof; RED=1 observed violation; YELLOW=2 incomplete evidence."]
+    if args.extra:
+        lines += ["", "Extra: free all-gun Ammo fixture (aggregate refill and +3.5 curse, not per-gun ammo);",
+                  "Dice activation/spent, not every Dice RNG reward.",
+                  "Blank chest identity/retirement is not covered by the current Driver."]
     for section in [result, *result["cases"]]:
         if "caseId" in section:
             lines += ["", f"## {section['caseId']}: {section['status']}"]

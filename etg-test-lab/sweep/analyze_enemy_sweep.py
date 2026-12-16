@@ -1,5 +1,6 @@
 import argparse
 import json
+import math
 import os
 import sys
 
@@ -50,7 +51,128 @@ def error_windows(events):
     return windows
 
 
-def grade_enemy(guid, host, client, rows, errors, healthy):
+GRENADE = "4d37ce3d666b4ddda8039929225b7ede"
+SHORT_LIVED = {"3f2026dc3712490289c4658a2ba4a24b", GRENADE}
+
+
+def background_probe(guid, wire, event):
+    # BindEnemyState also sees late replicas of other targets in this shard.
+    # Only discard a known foreign GUID on a distinct wire. A collision on
+    # either identity, or a malformed wire, still goes through strict checks.
+    if event.get("type") != "enemy_probe_bind_sample" or event.get("role") != "client":
+        return False
+    p = event.get("payload") or {}
+    other, number = str(p.get("guid", "")).lower(), p.get("wireId")
+    return ("caseId" not in p and other in SHORT_LIVED and other != guid
+            and type(wire) is int and 0 <= wire < 2**16
+            and type(number) is int and 0 <= number < 2**16 and number != wire)
+
+
+def grenade_decoration(result, rec):
+    # Accept only the Driver's new, anchored cosmetic observations. Never
+    # retroactively forgive unknowns/residualIds in an old, stopped shard.
+    if (rec.get("root") != "_SpawnManager" or rec.get("actorGuid", "") is not None
+            or type(rec.get("ownerWire")) is not int or rec["ownerWire"] != -1 or not rec.get("room")
+            or type(rec.get("objectId")) is not int or not rec["objectId"]):
+        return False
+    name, kind, parent = (rec.get(k) for k in ("name", "type", "parent"))
+    if name == "VFX_Explosion_Flare_Shard_Small(Clone)" and parent == "Debris":
+        if kind not in ("DebrisObject", "UnityEngine.MeshRenderer"):
+            return False
+        radius = 10
+    elif parent == "VFX" and name in ("scorch", "VFX_Big_Dust_Ring") and kind == "UnityEngine.MeshRenderer":
+        radius = 2
+    elif parent == "VFX" and name == "vfx_explosion_subsidiary_001" and kind == "UnityEngine.ParticleSystemRenderer":
+        radius = 10
+    else:
+        return False
+    label = "debris:" if kind == "DebrisObject" else "renderer:"
+    if not str(rec.get("id", "")).startswith(label):
+        return False
+    x, y, cx, cy = rec.get("x"), rec.get("y"), result.get("grenadeX"), result.get("grenadeY")
+    return (all(type(v) in (int, float) and math.isfinite(v) for v in (x, y, cx, cy))
+            and math.hypot(x - cx, y - cy) <= radius)
+
+
+def bind_sample_count(guid, wire, host_end, events, rows):
+    """Join the client binding to the Driver stream, never by wire alone."""
+    events = [e for e in events if not background_probe(guid, wire, e)]
+    probes = [e["payload"] for e in events if e["type"] == "enemy_probe_bind_sample"]
+    if (not probes or events[0]["type"] != "case_begin" or events[1]["type"] != "enemy_probe_bind_sample"
+            or events[-1]["type"] != "enemy_sync_end"
+            or any(e["type"] in ("case_begin", "enemy_sync_end") for e in events[1:-1])):
+        return 0, "missing or ambiguous in-case probe binding"
+    first = probes[0]
+    epoch, generation, actor = (first.get(k) for k in ("epoch", "generation", "objectId"))
+    if (type(epoch) is not int or not 0 < epoch < 2**32 or type(generation) is not int or generation < 1
+            or type(actor) is not int or not actor or not 0 <= wire < 2**16):
+        return 0, "invalid probe binding identity"
+
+    frames, node_ids, driver = set(), set(), []
+    last_seq = last_frame = last_native = -1
+    for e in [host_end] + events:
+        p = e["payload"]
+        if (e.get("role") != ("host" if e is host_end else "client")
+                or str(p.get("guid", "")).lower() != guid
+                or type(e.get("floor")) is not int or e["floor"] != generation
+                or any(k in p and (type(p[k]) is not int or p[k] != v)
+                       for k, v in (("epoch", epoch), ("generation", generation), ("wireId", wire)))):
+            return 0, "probe case, floor, epoch or wire mismatch"
+        if e is host_end:
+            continue  # Host and replica Unity instance IDs are process-local.
+        if (type(e.get("seq")) is not int or e["seq"] <= last_seq
+                or ("objectId" in p and (type(p["objectId"]) is not int or p["objectId"] != actor))):
+            return 0, "probe order or replica instance mismatch"
+        last_seq = e["seq"]
+        # Driver emits Time.frameCount directly. Probe queues the event and
+        # caches the envelope frame, so only its nativeFrame can be compared.
+        native = p.get("nativeFrame") if e["type"] == "enemy_probe_bind_sample" else e.get("frame")
+        if type(native) is not int or native < 0 or native < last_native:
+            return 0, "invalid or out-of-order native frame"
+        last_native = native
+        if e["type"] == "enemy_replica_sample":
+            driver.append(p)
+            if p["valid"]:
+                frame = e.get("frame")
+                if type(frame) is not int or frame <= last_frame:
+                    return 0, "duplicate or out-of-order Driver frame"
+                frames.add(frame)
+                last_frame = frame
+                node_ids.update(node["nodeId"] for node in p["nodes"])
+    if driver != rows:
+        return 0, "replica sample outside case"
+
+    # Only an actually visible bind skips first_visible.
+    if len(probes) != (1 if first.get("spriteVisible") is True else 2):
+        return 0, "missing first_visible or duplicate probe binding"
+    for n, p in enumerate(probes):
+        frame = p.get("nativeFrame")
+        if (p.get("phase") != ("on_bind", "first_visible")[n] or type(p.get("ordinal")) is not int
+                or p["ordinal"] != n or p.get("wireId") != wire or p.get("objectId") != actor
+                or p.get("epoch") != epoch or p.get("generation") != generation):
+            return 0, "invalid probe phase or identity"
+        flags = ("active", "alive", "finitePos", "authorityVisible", "rendererVisible", "spriteVisible")
+        if not all(type(p.get(k)) is bool for k in flags):
+            return 0, "invalid probe flags"
+        visible = p["authorityVisible"] and p["rendererVisible"]
+        if p["spriteVisible"] != visible or (n and not visible):
+            return 0, "conflicting probe visibility"
+        if not visible:
+            continue  # Binding while hidden is not an additional effective sample.
+        sprite = p.get("spriteObjectId")
+        if (not all(p[k] for k in ("active", "alive", "finitePos"))
+                or type(p.get("spriteId")) is not int or p["spriteId"] < 0
+                or type(sprite) is not int or not sprite):
+            return 0, "invalid probe visual"
+        # SampleEnemy emits tk2d instance IDs, not actor IDs. Without an
+        # explicit actor anchor, require that exact sprite in the Driver tree.
+        if sprite not in node_ids and not any(row.get("objectId") == actor for row in driver):
+            return 0, "probe sprite not linked to replica"
+        frames.add(frame)
+    return len(frames), None
+
+
+def grade_enemy(guid, host, client, rows, errors, healthy, binding=None):
     if errors:
         return "RED", "runtime_error:" + ",".join(errors)
     if not host or not client:
@@ -82,6 +204,9 @@ def grade_enemy(guid, host, client, rows, errors, healthy):
                         or rec.get("root") != "_SpawnManager" or rec.get("parent") != "Debris"
                         or rec.get("actorGuid") is not None or rec.get("ownerWire") != -1):
                     return "YELLOW", role + ": ambiguous decoration"
+            elif origin == "cosmetic_grenade":
+                if guid != GRENADE or not grenade_decoration(result, rec):
+                    return "YELLOW", role + ": ambiguous explosion decoration"
             elif origin == "preexisting_remote_native":
                 if rec.get("type") != "AIActor" or rec.get("ownerWire") != -1 or not rec.get("parent"):
                     return "YELLOW", role + ": ambiguous remote actor"
@@ -154,6 +279,15 @@ def grade_enemy(guid, host, client, rows, errors, healthy):
     if not bind or client.get("bindSample") is not True or count != client.get("samples") \
             or child is not client.get("childVisible") or changed is not client.get("frameChanged"):
         return "YELLOW", "missing or conflicting bind/animation evidence"
+    if binding is not None:
+        if type(client.get("samples")) is not int or client.get("active") is not True \
+                or client.get("finitePos") is not True or client.get("spriteVisible") is not True:
+            return "YELLOW", "missing or conflicting Driver visual summary"
+        # The terminal counters describe only Driver samples. Validate them
+        # first; a probe cannot supply a child renderer or animation delta.
+        count, problem = bind_sample_count(guid, wire, *binding, rows)
+        if problem:
+            return "YELLOW", problem
     if guid == CRITTER01 and count == 1:
         return "YELLOW", "CRITTER_SHORT_LIVED_BIND_ONLY"
     if count < 2 or not (child or changed):
@@ -183,6 +317,8 @@ def main():
     client_events = load_ndjson(os.path.join(args.run_dir, "client.events.ndjson"))
 
     host_end = {}
+    host_terminals, bind_windows, probe_targets = {}, {}, set()
+    current = None
     client_sync = {}
     host_errors = []
     client_errors = []
@@ -195,12 +331,23 @@ def main():
         p = ev.get("payload") or {}
         if t == "case_end" and p.get("guid"):
             host_end[p["guid"].lower()] = p
+            host_terminals[p["guid"].lower()] = ev
         elif t in ERROR_TYPES:
             host_errors.append(ev)
 
     for ev in client_events:
         t = ev.get("type")
         p = ev.get("payload") or {}
+        if t == "case_begin":
+            current = str(p.get("guid", "")).lower()
+        elif t == "case_end":
+            current = None
+        if t == "enemy_probe_bind_ready" or (t == "probe_hook_warn" and p.get("hook") == "enemy_bind_sample"):
+            probe_targets.update(SHORT_LIVED)
+        if t == "enemy_probe_bind_sample":
+            probe_targets.update((current, str(p.get("guid", "")).lower()))
+        if current in SHORT_LIVED and t in ("case_begin", "enemy_probe_bind_sample", "enemy_replica_sample", "enemy_sync_end"):
+            bind_windows.setdefault(current, []).append(ev)
         if t == "enemy_sync_end" and p.get("guid"):
             client_sync[p["guid"].lower()] = p
         elif t == "enemy_replica_sample" and p.get("guid"):
@@ -224,8 +371,11 @@ def main():
         h = host_end.get(g)
         c = client_sync.get(g)
 
+        binding = None
+        if g in SHORT_LIVED and g in probe_targets:
+            binding = host_terminals.get(g), bind_windows.get(g, [])
         verdict, reason = grade_enemy(g, h, c, samples.get(g, []),
-                                      host_case_errors.get(g, []) + client_case_errors.get(g, []), run_healthy)
+                                      host_case_errors.get(g, []) + client_case_errors.get(g, []), run_healthy, binding)
 
         counts[verdict] += 1
         results.append({
@@ -236,6 +386,9 @@ def main():
             "host": h,
             "client": c,
         })
+        if binding is not None:
+            results[-1]["bindProbe"] = [e["payload"] for e in binding[1] if e["type"] == "enemy_probe_bind_sample"
+                                        and not background_probe(g, (h or {}).get("wireId"), e)]
 
     summary = {
         "suite": args.suite,

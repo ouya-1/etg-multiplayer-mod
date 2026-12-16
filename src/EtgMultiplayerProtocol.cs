@@ -727,7 +727,8 @@ namespace EtgMultiplayer
         // v0.406.0: #2400 PlayerMesh flags bit 0x10 marks primary beam mesh; #2401 0xB9 bleed request carries exact amount & source gun id.
         // v0.407.0: #820 companion kind 5 (Shadow Clone); wire byte remains 255.
         // v0.408.0: #820 flags bit 0x40 in 0x77 identifies derived clone projectiles, not gun discharge.
-        public const int CompatibilityRevision = 408;
+        // Compatibility 409: Iron Key (pickup 147) now settles through the team key ledger.
+        public const int CompatibilityRevision = 409;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

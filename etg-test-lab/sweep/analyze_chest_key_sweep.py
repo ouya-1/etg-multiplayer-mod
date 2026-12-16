@@ -1,4 +1,4 @@
-"""Ordinary shared-key C_Chest acceptance. All JSON event names and fields below
+"""Shared-key C_Chest or native D_Chest Wood Mimic acceptance. The fields below
 are probe contracts, not instructions to inject packets or set terminal state.
 
 Both logs: contiguous role/seq/type/payload; readiness chest_key_sweep_probe_ready
@@ -21,12 +21,21 @@ chest_effect (host): envId,txn,effect="native_open" or "key_commit".
 chest_terminal (one/role): envId,txn,runId,revision,balance,keyVersion,isOpen,
 pickedUp,registered,pendingEscrow,lootRolls (native DetermineContents calls, not a count of item draws).
 product_error inside the case is reserved for proven product exceptions.
+
+--mimic-wood replaces the C case with chest_mimic_wood_case. The locked D fixture
+has ordinary=false, mimic=true, mimicGuid and a role-local sourceObjectId.
+chest_mimic_terminal.status=12 is observed independently on Host and Client;
+the current probe logs 0x7D requests and Opened, not status-12 packets.
+chest_mimic_retired must follow conversion on the same local actor and paired wire.
 """
 import uuid
 
 SCENARIO = "chest_key_sweep"
 CASES = ("chest_key_case",)
-EVENTS = ("chest_fixture", "chest_interact", "chest_packet", "chest_effect", "chest_terminal")
+WOOD_CASE = "chest_mimic_wood_case"
+WOOD_GUID = "2ebf8ef6728648089babb507dec4edb7"
+ACTIONS = ("chest_interact", "chest_packet", "chest_effect")
+EVENTS = ("chest_fixture", *ACTIONS, "chest_terminal", "chest_mimic_terminal", "chest_mimic_retired")
 HOOKS = ("chest", "shared_key")
 
 
@@ -38,20 +47,49 @@ def run_id(value):
         return False
 
 
+def grade_wood(c, role, fixture, terminal_seq, final):
+    c.values(role + " D fixture", fixture, red=False, mimic=True, mimicGuid=WOOD_GUID)
+    # Unity instance IDs are signed and local to each process, unlike the paired wire.
+    source, actor = fixture.get("sourceObjectId"), final.get("objectId")
+    for label, value in (("sourceObjectId", source), ("objectId", actor)):
+        c.need(bounded(value, -0x80000000, 0x7fffffff) and value != 0, f"{role}: invalid {label}")
+    if type(source) is int:
+        c.bind(role + " converted source", final, sourceObjectId=source)
+        c.need(actor != source, role + ": actor is the source chest", True)
+    c.need(bounded(final.get("epoch")) and bounded(final.get("revision"))
+           and bounded(final.get("wireId"), 0, 0xffff), role + ": invalid Mimic epoch/revision/wire")
+    expected = 1 if role == "host" else 0
+    c.values(role + " Mimic conversion", final, status=12, guid=WOOD_GUID, linked=True, roomActors=1,
+             sourceDestroyed=True, cellsReleased=True, nativeSpawns=expected, lootRolls=expected)
+
+    nr, retired = c.one(role, "chest_mimic_retired")
+    c.need(0 < terminal_seq < nr, role + ": Mimic retirement after conversion unproven")
+    fields = ("envId", "txn", "runId", "epoch", "revision", "wireId", "guid", "objectId")
+    c.bind(role + " retired Mimic", retired, **{k: final[k] for k in fields if final.get(k) is not None})
+    c.values(role + " Mimic retirement", retired, objectDestroyed=True, unregistered=True, wireRetired=True)
+
+
 def grade_case(c, name):
+    wood = name == WOOD_CASE
     fixtures = {}
     ends = {}
     for r in ROLES:
         ns, p = c.one(r, "chest_fixture")
-        ne, q = c.one(r, "chest_terminal")
+        ne, q = c.one(r, "chest_mimic_terminal" if wood else "chest_terminal")
         fixtures[r], ends[r] = (ns, p), (ne, q)
         c.need(0 < ns < ne, f"{r}: fixture/terminal order unproven")
-        c.values(r + " chest fixture", p, red=False, quality="C", ordinary=True, locked=True,
-                 visibleLock=True, infiniteKeys=False, isOpen=False, pickedUp=False, registered=True, balance=1)
-        c.values(r + " chest terminal", q, isOpen=True, pickedUp=True, registered=False,
-                 balance=0, pendingEscrow=0)
+        c.values(r + " chest fixture", p, red=False, quality="D" if wood else "C", ordinary=not wood,
+                 locked=True, visibleLock=True, infiniteKeys=False, isOpen=False, pickedUp=False, registered=True, balance=1)
+        c.values(r + " chest terminal", q, registered=False, balance=0, pendingEscrow=0)
+        if wood:
+            c.need(not c.rows(r, "chest_terminal"), r + ": ordinary open in Mimic case", True)
+            grade_wood(c, r, p, ne, q)
+        else:
+            c.need(not c.rows(r, "chest_mimic_terminal") and not c.rows(r, "chest_mimic_retired"),
+                   r + ": Mimic events in ordinary case")
+            c.values(r + " chest terminal", q, isOpen=True, pickedUp=True)
         for n, t, payload in c.windows[r]:
-            if t in EVENTS[1:4]:
+            if t in ACTIONS:
                 c.need(ns < n < ne, f"{r}: {t} not inside fixture/terminal window")
     h = fixtures["host"][1]
     env, slot, bind, run = (h.get(k) for k in ("envId", "clientSlot", "binding", "runId"))
@@ -75,6 +113,7 @@ def grade_case(c, name):
         c.values("client attempt", p, envId=env, txn=txn, attempt=ordinal, alreadyPending=(ordinal == 2))
         c.values("client attempt", p, red=False, near=True, native=True)
     c.need(not c.rows("host", "chest_interact"), "Host unexpectedly called Chest.Interact", True)
+    state_status, state_name = (12, "Mimic") if wood else (3, "Opened")
     frontiers = {}
     for r in ROLES:
         request_dir, terminal_dir = ("recv", "send") if r == "host" else ("send", "recv")
@@ -85,9 +124,11 @@ def grade_case(c, name):
                 c.bind(r + " request", p, direction=request_dir, kind=5, slot=slot, binding=bind, txn=txn, paidKey=True)
             elif equal(p, code=0x85):
                 c.bind(r + " result ACK", p, direction=terminal_dir, status=1, txn=txn, resolvedId=env)
-            elif equal(p, code=0x7d, status=3):
-                c.bind(r + " opened", p, direction=terminal_dir, kind=5)
-                c.need(bounded(p.get("revision")), r + ": invalid opened revision")
+            elif equal(p, code=0x7d, status=state_status):
+                c.bind(r + " " + state_name, p, direction=terminal_dir, kind=5)
+                c.need(bounded(p.get("revision")), f"{r}: invalid {state_name} revision")
+            elif wood and equal(p, code=0x7d, status=3):
+                c.need(False, r + ": Mimic published as Opened", True)
             elif equal(p, code=0xa1):
                 c.bind(r + " snapshot", p, direction=terminal_dir, phase=8, runId=run)
                 if bounded(p.get("keyVersion"), 0) and p["keyVersion"] >= v:
@@ -97,33 +138,44 @@ def grade_case(c, name):
                 c.need(False, r + ": invalid keyed chest packet observation")
         request = c.rows(r, "chest_packet", code=0x7d, status=4, direction=request_dir,
                          txn=txn, envId=env, kind=5, paidKey=True, slot=slot, binding=bind)
-        opened = c.rows(r, "chest_packet", code=0x7d, status=3, direction=terminal_dir, envId=env, kind=5)
+        state = c.rows(r, "chest_packet", code=0x7d, status=state_status, direction=terminal_dir, envId=env, kind=5)
         ack = c.rows(r, "chest_packet", code=0x85, direction=terminal_dir, status=1, txn=txn, resolvedId=env)
         snap = c.rows(r, "chest_packet", code=0xa1, direction=terminal_dir, phase=8,
                       runId=run, keyVersion=v + 1, balance=0)
-        frontiers[r] = (request[0][0], min(opened[0][0], ack[0][0], snap[0][0])) if all(
-            (request, opened, ack, snap)) else (0, 0)
-        c.need(0 < frontiers[r][0] < frontiers[r][1], r + ": missing request → Opened/Applied/Snapshot")
+        # Only the ordinary case requires an Opened packet. Validate any captured
+        # Mimic state packet too, without inventing one from the terminal event.
+        replies = (ack, snap) if wood and not state else (state, ack, snap)
+        frontiers[r] = (request[0][0], min(rows[0][0] for rows in replies)) if request and all(replies) else (0, 0)
+        c.need(0 < frontiers[r][0] < frontiers[r][1], f"{r}: missing request → {state_name}/Applied/Snapshot")
         if r == "client":
             c.need(bool(frontiers[r][1]) and 0 < first[0] < second[0] < frontiers[r][1],
                    "Client did not retry while first request was pending")
-        revisions = {p["revision"] for _, p in opened if bounded(p.get("revision"))}
-        c.need(len(revisions) == 1, r + ": missing or conflicting Opened revisions", len(revisions) > 1)
+        revisions = {p["revision"] for _, p in state if bounded(p.get("revision"))}
+        if not wood or state:
+            c.need(len(revisions) == 1, f"{r}: missing or conflicting {state_name} revisions", len(revisions) > 1)
         _, final = ends[r]
         c.bind(r + " terminal", final, envId=env, txn=txn, runId=run, keyVersion=v + 1)
         if len(revisions) == 1:
             c.bind(r + " terminal", final, revision=next(iter(revisions)))
+        if wood:
+            continue  # grade_wood requires exactly one host roll, zero client rolls.
         rolls = final.get("lootRolls")
         c.need(bounded(rolls, 0), r + ": missing native DetermineContents counter")
         if r == "client":
             c.values("Client only replays", final, lootRolls=0)
         else:
             c.need(bounded(rolls), "Host positive control absent: expected at least one DetermineContents call")
-    if bounded(ends["host"][1].get("revision")):
-        c.bind("paired terminal revision", ends["client"][1], revision=ends["host"][1]["revision"])
+    host_final, client_final = ends["host"][1], ends["client"][1]
+    for field in (("revision", "epoch", "wireId") if wood else ("revision",)):
+        if type(host_final.get(field)) is int:
+            c.bind("paired terminal " + field, client_final, **{field: host_final[field]})
     c.need(not c.rows("client", "chest_effect"), "Client ran an authoritative chest effect", True)
     for event in ("native_open", "key_commit"):
         rows = c.rows("host", "chest_effect", effect=event)
+        # The Open postfix only reports IsOpen/pickedUp. A conversion instead
+        # proves its native effect through the source-linked spawn.
+        if wood and event == "native_open" and not rows:
+            continue
         c.need(len(rows) == 1, f"Host must perform one {event}, saw {len(rows)}", len(rows) > 1)
         for n, p in rows:
             c.bind(event, p, envId=env, txn=txn)
@@ -213,7 +265,8 @@ class Case:
         self.values(label, p, **identity)
 
 
-def analyze(run, logs, launcher_exit=None, input_errors=()):
+def analyze(run, logs, launcher_exit=None, input_errors=(), *, mimic_wood=False):
+    cases = (WOOD_CASE,) if mimic_wood else CASES
     overall = issues()
     for message in input_errors:
         check(overall, False, message)
@@ -232,7 +285,7 @@ def analyze(run, logs, launcher_exit=None, input_errors=()):
     if not isinstance(processes, dict):
         check(overall, False, "Missing process states")
         processes = {}
-    windows = {case: {role: [] for role in ROLES} for case in CASES}
+    windows = {case: {role: [] for role in ROLES} for case in cases}
     for role in ROLES:
         proc = processes.get(role)
         code = proc.get("exitCode") if isinstance(proc, dict) else None
@@ -263,7 +316,7 @@ def analyze(run, logs, launcher_exit=None, input_errors=()):
                 if active is not None or not isinstance(case, str) or case not in windows or case in opened:
                     check(overall, False, f"{role}: overlapping or unexpected case at sequence {n}")
                     continue
-                check(overall, not done and ready and len(opened) < len(CASES) and case == CASES[len(opened)],
+                check(overall, not done and ready and len(opened) < len(cases) and case == cases[len(opened)],
                       f"{role}: wrong case order or unarmed probe")
                 active = case
                 opened.append(case)
@@ -290,7 +343,7 @@ def analyze(run, logs, launcher_exit=None, input_errors=()):
                     check(overall, not done and active is None and p.get("detail") == SCENARIO,
                           f"{role}: invalid completion marker")
                     done = True
-        check(overall, ready and done and active is None and tuple(opened) == CASES, f"{role}: incomplete case coverage")
+        check(overall, ready and done and active is None and tuple(opened) == cases, f"{role}: incomplete case coverage")
 
     results = []
     for name, pair in windows.items():
@@ -319,13 +372,13 @@ def analyze(run, logs, launcher_exit=None, input_errors=()):
     return dict(scenario=SCENARIO, status=status, issues=overall, cases=results)
 
 
-def read_archive(root, launcher_exit=None):
+def read_archive(root, launcher_exit=None, *, mimic_wood=False):
     input_errors, logs, run = [], {}, {}
     try:
         for p in reversed([root, *root.parents]):
             safe(p)
     except (OSError, ValueError) as exc:
-        return analyze(run, logs, launcher_exit, [str(exc)])
+        return analyze(run, logs, launcher_exit, [str(exc)], mimic_wood=mimic_wood)
     try:
         run = decode(safe(root / "run.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
@@ -342,20 +395,23 @@ def read_archive(root, launcher_exit=None):
                         input_errors.append(f"{role}: invalid NDJSON at line {n}")
         except (OSError, ValueError) as exc:
             input_errors.append(f"{role}: event log not readable: {exc}")
-    return analyze(run, logs, launcher_exit, input_errors)
+    return analyze(run, logs, launcher_exit, input_errors, mimic_wood=mimic_wood)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run-dir", required=True, type=Path)
     ap.add_argument("--launcher-exit", type=int)
+    ap.add_argument("--mimic-wood", action="store_true", help="Require the D-chest Wood Mimic case instead of C.")
     args = ap.parse_args()
     root = args.run_dir.absolute()
     if ".." in root.parts:
         ap.error("--run-dir cannot contain parent traversal")
-    result = read_archive(root, args.launcher_exit)
+    result = read_archive(root, args.launcher_exit, mimic_wood=args.mimic_wood)
     heading = f"# {SCENARIO}: {result['status']}"
     lines = [heading, "", "GREEN=0 full proof; RED=1 observed violation; YELLOW=2 incomplete evidence."]
+    if args.mimic_wood:
+        lines += ["", "Status 12 requires both chest_mimic_terminal observations, not a 0x7D packet capture."]
     for section in [result, *result["cases"]]:
         if "caseId" in section:
             lines += ["", f"## {section['caseId']}: {section['status']}"]
