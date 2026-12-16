@@ -25,6 +25,7 @@ $mastery = @(
     Read-Source 'src/EtgMultiplayerMasteryHiddenFloor.cs'
     Read-Source 'src/EtgMultiplayerClientBleed.cs'
     Read-Source 'src/EtgMultiplayerClientBleedEffects.cs'
+    Read-Source 'src/EtgMultiplayerStatusMorphKillSynergies.cs'
 ) -join [Environment]::NewLine
 $environment = Read-Source 'src/EtgMultiplayerEnvironment.cs'
 $ledger = Plain (Join-Path $root 'src/EtgMultiplayerTransactionLedger.cs')

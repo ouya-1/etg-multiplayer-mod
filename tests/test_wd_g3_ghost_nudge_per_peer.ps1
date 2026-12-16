@@ -1,6 +1,6 @@
 # WD-G3: exercise the production clip decision with no Unity or game assemblies.
 $ErrorActionPreference = 'Stop'
-$source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\EtgMultiplayerMod.cs'))
+$source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\EtgMultiplayerModPresentationUi.cs'))
 
 function Extract([string]$name, [string]$pattern, [string]$code = $source) {
     $parts = [regex]::Matches($code, '(?ms)' + $pattern)
