@@ -227,7 +227,19 @@ $inputManifest = Get-InputManifest -Stage 'before'
 # candidate travel with the run, so a candidate can be replayed later.
 $srcArchive = Join-Path $run 'inputs\src'
 $null = New-Item -ItemType Directory -Path $srcArchive -Force
-Copy-Item -Path (Join-Path $root 'multiplayer_mod\src\*.cs') -Destination $srcArchive
+$sourceRoot = Join-Path $root 'multiplayer_mod\src'
+$productSources = @(Get-ChildItem -LiteralPath $sourceRoot -Filter '*.cs' -File -Recurse -Force)
+if (!$productSources.Count) { throw "No C# sources in $sourceRoot" }
+foreach ($group in $productSources | Group-Object Name) {
+    if ($group.Count -ne 1) { throw "Ambiguous source leaf: $($group.Name)" }
+    if ($group.Group[0].Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked source: $($group.Name)" }
+}
+# Keep the relative path on Windows PowerShell 5.1 (no Path.GetRelativePath).
+foreach ($file in $productSources) {
+    $target = Join-Path $srcArchive $file.FullName.Substring($sourceRoot.Length + 1)
+    $null = New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force
+    Copy-Item -LiteralPath $file.FullName -Destination $target
+}
 if ($Scenario -eq 'promo') {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'verify_promo.py') -Destination (Join-Path $run 'verify_promo.py')
 }

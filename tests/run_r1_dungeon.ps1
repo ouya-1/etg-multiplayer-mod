@@ -93,9 +93,19 @@ function Write-NewText([string]$Path, [string]$Text) {
     } finally { $stream.Dispose() }
 }
 function Write-NewJson([string]$Path, $Value) { Write-NewText $Path ($Value | ConvertTo-Json -Depth 16) }
-function Get-ProtectedInputs {
+$sourceRoot = Join-Path $project 'src'
+function Get-ProductSources {
+    $productSources = @(Get-ChildItem -LiteralPath $sourceRoot -Filter '*.cs' -File -Recurse -Force)
+    if (!$productSources.Count) { throw "No C# sources in $sourceRoot" }
+    foreach ($group in $productSources | Group-Object Name) {
+        if ($group.Count -ne 1) { throw "Ambiguous source leaf: $($group.Name)" }
+        if ($group.Group[0].Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked source: $($group.Name)" }
+    }
+    $productSources
+}
+function Get-ProtectedInputs([IO.FileInfo[]]$productSources = @(Get-ProductSources)) {
     $files = @(
-        Get-ChildItem -LiteralPath (Join-Path $project 'src') -Filter '*.cs' -File
+        $productSources
         Get-ChildItem -LiteralPath (Join-Path $game 'BepInEx\plugins') -Filter '*.dll' -File -Recurse
         Get-ChildItem -LiteralPath (Join-Path $game 'BepInEx\config') -File -Recurse
         Get-ChildItem -LiteralPath $formalSave -Filter 'Slot*' -File
@@ -112,7 +122,8 @@ function Resolve-TestInput([string]$Path, [string]$Default) {
 }
 
 $formalSave = Join-Path $env:USERPROFILE 'AppData\LocalLow\Dodge Roll\Enter the Gungeon'
-$protected = @(Get-ProtectedInputs)
+$productSources = @(Get-ProductSources)
+$protected = @(Get-ProtectedInputs $productSources)
 $protected | Export-Csv -LiteralPath (Join-Path $inputs 'protected-before.csv') -NoTypeInformation -Encoding UTF8
 # Archive the exact product sources this run is validated against.  The hash list
 # below proves the sources did not change, but it cannot *replay* them: a later
@@ -121,7 +132,12 @@ $protected | Export-Csv -LiteralPath (Join-Path $inputs 'protected-before.csv') 
 # the runner refuses that mix otherwise.
 $srcArchive = Join-Path $inputs 'src'
 $null = New-Item -ItemType Directory -Path $srcArchive
-Copy-Item -Path (Join-Path $project 'src\*.cs') -Destination $srcArchive
+# Keep the relative path on Windows PowerShell 5.1 (no Path.GetRelativePath).
+foreach ($file in $productSources) {
+    $target = Join-Path $srcArchive $file.FullName.Substring($sourceRoot.Length + 1)
+    $null = New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force
+    Copy-Item -LiteralPath $file.FullName -Destination $target
+}
 $started = Get-Date
 Write-NewJson (Join-Path $inputs 'parameters.json') ([ordered]@{schema=2; scenario=$Scenario; roles=$RoleCount
     roomSet=$RoomSet; caseSet=$CaseSet; layout=$TestLayout; facilityCheck=$FacilityCheck; seed=$Seed; faultSeed=$FaultSeed; faultScript=$FaultScript

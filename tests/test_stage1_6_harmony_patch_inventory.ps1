@@ -1,6 +1,8 @@
 #requires -Version 7.0
 $ErrorActionPreference = 'Stop'
-$src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
+$project = Split-Path -Parent $PSScriptRoot
+. (Join-Path $project 'tools/test_input_index.ps1')
+$paths = @(Get-EtgmSourceFile (Join-Path $project 'src') | ForEach-Object FullName)
 # PS 7 Add-Type compiles the checker in memory. Only the bundled Roslyn and
 # framework reference assemblies are needed (CS1701: Roslyn targets an older
 # System.Runtime on PS 7.6). No output assembly or generated source file.
@@ -243,7 +245,7 @@ public static class Stage16PatchInventory
         return installer;
     }
 
-    public static void Run(string src)
+    public static void Run(string[] paths)
     {
         // There are currently no [HarmonyPatch] declarations. Exercise that path
         // and ensure comments, literal decoys and null positional args do not count.
@@ -287,26 +289,27 @@ public static class Stage16PatchInventory
         Require(names.SequenceEqual(new[] { "Direct", "TryInstallStartupHook", "Wrapped", "other.TryInstallStartupHook" }),
             "Startup delegate reachability fixture failed");
 
-        var paths = Directory.GetFiles(src, "*.cs", SearchOption.TopDirectoryOnly);
-        Array.Sort(paths, StringComparer.Ordinal);
+        var leaves = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var sites = new List<Site>();
         CompilationUnitSyntax mod = null, mastery = null;
         foreach (string path in paths)
         {
             string file = Path.GetFileName(path);
-            var root = Parse(file, File.ReadAllText(path));
+            Require(leaves.Add(file), "Ambiguous source leaf: " + file + " at " + path);
+            var root = Parse(path, File.ReadAllText(path));
             sites.AddRange(Scan(file, root));
             if (file == Mod) mod = root;
             if (file == Mastery) mastery = root;
         }
-        Require(mod != null && mastery != null, "Missing Mod or MasteryHiddenFloor source");
+        Require(mod != null, "Missing source: " + Mod);
+        Require(mastery != null, "Missing source: " + Mastery);
         var direct = sites.Where(s => s.Receiver == "harmony");
         Check("harmony.Patch", direct, 1465, 1465, 0, 877, 570, 195, 157, 1);
         Check("all receivers", sites, 1465, 1534, 0, 897, 590, 228, 158, 1);
         var installer = Entrypoints(mod, mastery, sites);
         var files = sites.GroupBy(s => s.File).OrderBy(g => g.Key, StringComparer.Ordinal).ToArray();
         Require(files.Length == 240, "Changed file distribution: " + files.Length);
-        Console.WriteLine("Static syntax only: src/*.cs={0} with sites={1} omitted zero={2}; no runtime expansion",
+        Console.WriteLine("Static syntax only: src/**/*.cs={0} with sites={1} omitted zero={2}; no runtime expansion",
             paths.Length, files.Length, paths.Length - files.Length);
         Console.WriteLine("harmony.Patch files={0}; [HarmonyPatch]={1}", direct.Select(s => s.File).Distinct().Count(),
             sites.Count(s => s.Receiver == "[HarmonyPatch]"));
@@ -319,7 +322,7 @@ public static class Stage16PatchInventory
         Console.WriteLine("{0} | TOTAL", string.Join(" ", Counts(sites)));
         Console.WriteLine("{0} | {1} reachable (excluding finder)", string.Join(" ", Counts(installer)), Install);
         const string prefix = "EtgMultiplayer";
-        Console.WriteLine("File key: +NAME = src/EtgMultiplayerNAME.cs; other names literal. Conditional slots included, literal null excluded.");
+        Console.WriteLine("File key: +NAME = unique leaf EtgMultiplayerNAME.cs; other names literal. Conditional slots included, literal null excluded.");
         foreach (var file in files)
         {
             string name = file.Key.StartsWith(prefix, StringComparison.Ordinal)
@@ -331,4 +334,4 @@ public static class Stage16PatchInventory
 }
 '@
 Add-Type -TypeDefinition $code -ReferencedAssemblies $references -CompilerOptions '/langversion:5','/nowarn:1701'
-[Stage16PatchInventory]::Run($src)
+[Stage16PatchInventory]::Run($paths)

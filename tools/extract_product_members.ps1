@@ -21,22 +21,23 @@ $parts = @{
     Projectiles = 'ProjectileNativeCapture','ProjectileTrapBridge','ProjectileSnapshotRoute','ProjectileReplicaLifecycle','ProjectileBirthRuntime'
     Currency = 'CurrencyClaims','CurrencyWorldView','CurrencyAnnounceRuntime','CurrencyBaseline','CurrencyDurability','CurrencyPacketAdapters'
 }
+# Index only the supplied tree: a pinned control must never fall back to today's src.
+$byLeaf = @{}
+foreach ($item in Get-ChildItem -LiteralPath $Source -Filter '*.cs' -File -Recurse -Force) {
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Not a plain source file: $item" }
+    if ($byLeaf.ContainsKey($item.Name)) { throw "Ambiguous source leaf: $($byLeaf[$item.Name]) and $item" }
+    $byLeaf[$item.Name] = $item.FullName
+}
 function Domain-Paths([string]$File) {
+    if (!$byLeaf.ContainsKey($File)) { throw "Expected one $File in $Source, found 0" }
     $key = $File -creplace '^EtgMultiplayer(\w+)\.cs$', '$1'
-    $siblings = @(foreach ($part in $parts[$key]) {
-        $path = Join-Path $Source "EtgMultiplayer$part.cs"
-        if (Test-Path -LiteralPath $path -PathType Leaf) { $path }
-    })
-    if ($siblings.Count -and $siblings.Count -ne $parts[$key].Count) {
-        throw "Incomplete split domain: $File"
+    $siblings = @(foreach ($part in $parts[$key]) { "EtgMultiplayer$part.cs" })
+    $missing = @($siblings | Where-Object { !$byLeaf.ContainsKey($_) })
+    if ($missing.Count -and $missing.Count -ne $siblings.Count) {
+        throw "Incomplete split domain: $File missing $($missing -join ', ')"
     }
-    foreach ($path in @((Join-Path $Source $File)) + $siblings) {
-        $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
-        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw "Not a plain source file: $path"
-        }
-        $path
-    }
+    $byLeaf[$File]
+    if (!$missing.Count) { foreach ($leaf in $siblings) { $byLeaf[$leaf] } }
 }
 
 if ($PSCmdlet.ParameterSetName -eq 'Domain') {
