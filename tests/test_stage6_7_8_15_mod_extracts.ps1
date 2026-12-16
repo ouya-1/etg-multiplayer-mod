@@ -57,7 +57,7 @@ foreach ($m in @($protocol.Members; $units.Mod)) {
     }
 }
 if ($constants.Revision -cne '255' -or $constants.CompatibilityRevision -cne '409' -or
-    $constants.PluginVersion -cne '"0.409.1"') { throw 'Protocol or plugin version changed' }
+    $constants.PluginVersion -cne '"0.409.2"') { throw 'Protocol or plugin version changed' }
 $complete = $units.Mod | Where-Object { $_.Identifier.ValueText -ceq 'IsCompletePacket' }
 $heartbeat = @($complete.Body.DescendantNodes() | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax] -and 'case MsgHeartbeat:' -cin @($_.Labels | ForEach-Object ToString)
@@ -400,7 +400,7 @@ $code = @(
         new EtgMultiplayerPlugin().Heartbeats();
         new EtgMultiplayerPlugin().Shutdown(true);
         new EtgMultiplayerPlugin().Shutdown(false);
-        return "STAGE6_7_8_15 PASS checks=" + checks + " failures=0 wire=255/409/0.409.1 C#5 in-memory; native=false";
+        return "STAGE6_7_8_15 PASS checks=" + checks + " failures=0 wire=255/409/0.409.2 C#5 in-memory; native=false";
     }
 }
     public class Pool { public bool IsClosed; }
