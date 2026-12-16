@@ -191,255 +191,277 @@ namespace EtgMultiplayer
                 nativeLeaveIgnoredPackets++;
                 return;
             }
+            // Envelopes use the prepared view of wireData; data is only set for bare packets.
             if (IsClient)
             {
-                if (!manualPeer.Equals(from))
-                {
-                    // R6-P12: uncounted until now, and the baseline traffic is exactly
-                    // where it bites - a datagram that arrives from an endpoint other
-                    // than the configured peer (a direct host path next to the proxy
-                    // path, say) vanishes here with no trace.
-                    srcMismatch++;
-                    if (innerType == MsgGoopChunk) srcMismatchChunk++;
-                    if (type == WireProtocol.MsgPlayerPoseBatch) { poseDropClientNotHost++; envelopeOriginRejects++; }
-                    return;
-                }
-                if (type == MsgSlotAssign && !TryAdmitSlotAssignment(data)) return;
-                if (type == MsgIdentity)
-                {
-                    HandleIdentityAnnouncement(data, from);
-                    return;
-                }
-                if (type == MsgRoster && BitConverter.ToUInt32(data, 12) != (sessionStarted ? sessionEpoch : 0u))
-                    return;
-                if (type == MsgReject)
-                {
-                    byte reason = data[6];
-                    if (reason == RejectReasonRemoved) { AcceptLobbyRemoval(data); return; }
-                    if (mySlot != 0)
-                    {
-                        if (verboseLogs)
-                            LogBoth("Ignoring stale MsgReject reason=" + reason + " while admitted (slot=" + mySlot + ")");
-                        return;
-                    }
-                    string rejectError;
-                    if (reason == RejectReasonContentManifest)
-                    {
-                        contentManifestRejectsReceived++;
-                        rejectError = "Content manifest mismatch (0x"
-                            + LocalContentFingerprint().ToString("X8") + ").";
-                    }
-                    else if (reason == RejectReasonProtocol)
-                    {
-                        rejectError = "Host protocol version differs; update every end.";
-                    }
-                    else if (reason == 3)
-                    {
-                        rejectError = "The party is busy; try again after the return.";
-                    }
-                    else
-                    {
-                        rejectError = "Session full (4/4).";
-                    }
-                    bool clearRunMidGameSave = sessionStarted || settlementPending || settlementFinalized
-                        || myFloor > 0 || hostFloorCounter > 0;
-                    bool hasDungeonScene = GameManager.HasInstance && GameManager.Instance != null
-                        && !GameManager.Instance.IsFoyer;
-                    bool loadingLevel = hasDungeonScene && GameManager.Instance.IsLoadingLevel;
-                    bool inDungeon = hasDungeonScene && !loadingLevel;
-                    ResetLocalSessionState();
-                    if (clearRunMidGameSave)
-                    {
-                        try { SaveManager.DeleteCurrentSlotMidGameSave(); }
-                        catch (Exception saveError) { LogBoth("Failed to delete multiplayer mid-game save: " + saveError.Message); }
-                    }
-                    SteamSessionTeardown("rejected");
-                    linkError = rejectError;
-                    if (loadingLevel)
-                    {
-                        pendingSteamRemovedReturnToMenu = true;
-                    }
-                    else if (inDungeon)
-                    {
-                        if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
-                        GameManager.Instance.LoadMainMenu();
-                        reopenNetworkMenuAfterLeave = true;
-                    }
-                    return;
-                }
-                Peer connection;
-                if (!peers.TryGetValue(from, out connection))
-                {
-                    connection = new Peer();
-                    connection.handle = from;
-                    peers[from] = connection;
-                }
-                connection.lastRx = 0f;
-                sinceLastRx = 0f;
-                if (type == MsgLeaveSession)
-                {
-                    HandleRemoteLeave();
-                    return;
-                }
-                if (type == MsgRestartFoyer)
-                {
-                    HandleRestartFoyerPacket(data, from);
-                    return;
-                }
-                if (type == MsgWorldEnvelope)
-                {
-                    DispatchWorldEnvelope(wireData, from, envelope, ownedInner, batchCount);
-                    return;
-                }
-                if (IsWorldPayload(type) && sessionStarted && sessionEpoch != 0)
-                {
-                    // R6-P12: this drop is silent and IsWorldPayload includes every
-                    // goop type, so an *unwrapped* baseline datagram that arrives
-                    // after the session started vanishes here with no counter.  It is
-                    // counted now, per family, because the baseline transfer was
-                    // measured losing ~3/4 of its delivered datagrams somewhere
-                    // before the dispatcher.
-                    unwrappedWorldDrops++;
-                    if (type == MsgGoopChunk) unwrappedGoopChunkDrops++;
-                    else if (type == MsgGoopBaselineBegin) unwrappedGoopBeginDrops++;
-                    else if (type == MsgGoopBaselineEnd) unwrappedGoopEndDrops++;
-                    return;
-                }
-                if (mySlot != 0)
-                {
-                    link = LinkState.Connected;
-                    linkError = "";
-                }
-                if (type == MsgCheckpoint)
-                {
-                    HandleCheckpointPacket(data, from);
-                    return;
-                }
-                if (type == MsgRecoveryHandshake)
-                {
-                    HandleRecoveryHandshake(data, from);
-                    return;
-                }
-                if (type == MsgSlotAssign)
-                {
-                    connection.checkpointDeflate = data[45] != 0;
-                    connection.playerShotShell = data[46] != 0;
-                    connection.stablePoof = data[47] != 0;
-                    bool firstSlotAssignment = mySlot == 0;
-                    bool sessionChanged = false, bindingChanged = false;
-                    if (data.Length >= PacketSize + 20)
-                    {
-                        // protocol 18: the host names the wire session and the
-                        // origin binding this client owns.  Either changing is a
-                        // real incarnation change, not a cosmetic refresh.
-                        Guid announcedSession = ReadParticipantId(data, 24);
-                        uint announcedBinding = BitConverter.ToUInt32(data, 40);
-                        sessionChanged = AcceptWireSession(announcedSession);
-                        if (sessionChanged) clientTeamEntryGranted = false;
-                        bindingChanged = announcedBinding != 0u && announcedBinding != localOriginBinding;
-                        if (firstSlotAssignment || sessionChanged || bindingChanged)
-                            ResetRatMazeRecoveryBaseline();
-                        if (bindingChanged) localOriginBinding = announcedBinding;
-                        if (sessionChanged || bindingChanged)
-                        {
-                            // Retire the old outbox before any recovery callback can send or retry.
-                            EnsureBlankRequestNamespace();
-                            if (bindingChanged) RotateLocalIncarnation("host-binding");
-                            ClearStatusCrystals();
-                            ResetRemotePoseState(sessionChanged ? "wire-session" : "slot-assignment");
-                            BeginRecoveryBarrier(sessionChanged ? "wire-session" : "slot-assignment", 1);
-                        }
-                    }
-                    if (data[6] == 2 && (!sessionStarted || clientHostResumeCompletedEpoch != sessionEpoch))
-                    {
-                        clientHostResumeRequired = true;
-                        clientRecoveryRequired = false;
-                        pendingClientJournal = null;
-                    }
-                    if (data[6] == 1 && !clientHostResumeRequired
-                        && (!sessionStarted || clientRecoveryCompletedEpoch != sessionEpoch))
-                        clientRecoveryRequired = true;
-                    if (firstSlotAssignment || sessionChanged || bindingChanged || mySlot != data[5])
-                        ClearLocalActiveItemBinding(mySlot, data[5], sessionChanged, false);
-                    if (mySlot != data[5])
-                    {
-                        mySlot = data[5];
-                        lastSentIdentity = 255;
-                        RemoveRemotePlayer(mySlot);
-                        LogBoth("Host assigned us slot " + mySlot);
-                    }
-                    link = LinkState.Connected;
-                    linkError = "";
-                    if (steamLobby != null)
-                    {
-                        steamLobby.NoteSessionEstablished();
-                        if (!clientRecoveryRequired && !clientHostResumeRequired)
-                            steamLobby.NoteBaselineInstalled();
-                    }
-                    if (clientRecoveryRequired) TryMatchCrossTransportClientJournal();
-                    if (lobbyLoadMembers != 0 && !lobbyGameplayBegun
-                        && mySlot > 0 && (lobbyLoadMembers & (1 << mySlot)) == 0)
-                    {
-                        lobbyGameplayBeginSeen = true;
-                    }
-                    if (clientHotJoinWarpPending && currentFloorDescriptor != null
-                        && currentFloorDescriptor.generation == 1 && mySlot > 0
-                        && (currentFloorDescriptor.lobbyMembers & (1 << mySlot)) != 0)
-                    {
-                        clientHotJoinWarpPending = false;
-                        clientHotJoinWarpFloor = 0;
-                    }
-                    if (!pendingRuleEditMenu) clientTeamEntryGranted |= data[44] == 1;
-                    if (firstSlotAssignment)
-                    {
-                        clientReadyAdvertisedEpoch = 0u;
-                        clientReadyAdvertisedFloor = -1;
-                    }
-                    // UDP can deliver the first descriptor before our seat, and reconnect can
-                    // rebind manualPeer while clientFloorWait is active. Keep waiter host/wire/slot aligned.
-                    if (clientFloorWait != null && clientFloorWait.epoch == sessionEpoch
-                        && clientFloorWait.generation == myFloor)
-                    {
-                        clientFloorWaitHost = manualPeer;
-                        clientFloorWaitWire = wireSessionId;
-                        clientFloorWaitSlot = mySlot;
-                    }
-                    return;
-                }
-                if (type == MsgRoster)
-                {
-                    ApplyRoster(data);
-                    return;
-                }
-                if (type == MsgLobbyState)
-                {
-                    AcceptLobbyState(data);
-                    return;
-                }
-                if (type == MsgLobbyGameplayBegin)
-                {
-                    AcceptLobbyGameplayBegin(data);
-                    return;
-                }
-                if (type == MsgLobbyKick)
-                {
-                    AcceptLobbyKick(data);
-                    return;
-                }
-                if (type == MsgFoyerShortcutSync)
-                {
-                    HandleFoyerShortcutSyncClient(data);
-                    return;
-                }
-                if (IsPlayerPacket(type))
-                {
-                    ApplyRemotePlayerPacket(data, data[5], from);
-                    return;
-                }
-                DispatchClientWorldPacket(data, from);
+                RouteClientSession(type, innerType, data, from, wireData, envelope, ownedInner, batchCount);
                 return;
             }
+            RouteHostSession(type, innerType, data, from, wireData, offset, envelope, ownedInner, batchCount);
+        }
 
+        private void RouteClientSession(byte type, byte innerType, byte[] data, PeerHandle from,
+            byte[] wireData, WireEnvelope envelope, byte[] ownedInner, int batchCount)
+        {
+            if (!manualPeer.Equals(from))
+            {
+                // R6-P12: uncounted until now, and the baseline traffic is exactly
+                // where it bites - a datagram that arrives from an endpoint other
+                // than the configured peer (a direct host path next to the proxy
+                // path, say) vanishes here with no trace.
+                srcMismatch++;
+                if (innerType == MsgGoopChunk) srcMismatchChunk++;
+                if (type == WireProtocol.MsgPlayerPoseBatch) { poseDropClientNotHost++; envelopeOriginRejects++; }
+                return;
+            }
+            if (type == MsgSlotAssign && !TryAdmitSlotAssignment(data)) return;
+            if (type == MsgIdentity)
+            {
+                HandleIdentityAnnouncement(data, from);
+                return;
+            }
+            if (type == MsgRoster && BitConverter.ToUInt32(data, 12) != (sessionStarted ? sessionEpoch : 0u))
+                return;
+            if (type == MsgReject)
+            {
+                HandleClientReject(data);
+                return;
+            }
+            Peer connection;
+            if (!peers.TryGetValue(from, out connection))
+            {
+                connection = new Peer();
+                connection.handle = from;
+                peers[from] = connection;
+            }
+            connection.lastRx = 0f;
+            sinceLastRx = 0f;
+            if (type == MsgLeaveSession)
+            {
+                HandleRemoteLeave();
+                return;
+            }
+            if (type == MsgRestartFoyer)
+            {
+                HandleRestartFoyerPacket(data, from);
+                return;
+            }
+            if (type == MsgWorldEnvelope)
+            {
+                DispatchWorldEnvelope(wireData, from, envelope, ownedInner, batchCount);
+                return;
+            }
+            if (IsWorldPayload(type) && sessionStarted && sessionEpoch != 0)
+            {
+                // R6-P12: this drop is silent and IsWorldPayload includes every
+                // goop type, so an *unwrapped* baseline datagram that arrives
+                // after the session started vanishes here with no counter.  It is
+                // counted now, per family, because the baseline transfer was
+                // measured losing ~3/4 of its delivered datagrams somewhere
+                // before the dispatcher.
+                unwrappedWorldDrops++;
+                if (type == MsgGoopChunk) unwrappedGoopChunkDrops++;
+                else if (type == MsgGoopBaselineBegin) unwrappedGoopBeginDrops++;
+                else if (type == MsgGoopBaselineEnd) unwrappedGoopEndDrops++;
+                return;
+            }
+            if (mySlot != 0)
+            {
+                link = LinkState.Connected;
+                linkError = "";
+            }
+            if (type == MsgCheckpoint)
+            {
+                HandleCheckpointPacket(data, from);
+                return;
+            }
+            if (type == MsgRecoveryHandshake)
+            {
+                HandleRecoveryHandshake(data, from);
+                return;
+            }
+            if (type == MsgSlotAssign)
+            {
+                ApplyAdmittedSlot(data, connection);
+                return;
+            }
+            if (type == MsgRoster)
+            {
+                ApplyRoster(data);
+                return;
+            }
+            if (type == MsgLobbyState)
+            {
+                AcceptLobbyState(data);
+                return;
+            }
+            if (type == MsgLobbyGameplayBegin)
+            {
+                AcceptLobbyGameplayBegin(data);
+                return;
+            }
+            if (type == MsgLobbyKick)
+            {
+                AcceptLobbyKick(data);
+                return;
+            }
+            if (type == MsgFoyerShortcutSync)
+            {
+                HandleFoyerShortcutSyncClient(data);
+                return;
+            }
+            if (IsPlayerPacket(type))
+            {
+                ApplyRemotePlayerPacket(data, data[5], from);
+                return;
+            }
+            DispatchClientWorldPacket(data, from);
+        }
+
+        private void HandleClientReject(byte[] data)
+        {
+            byte reason = data[6];
+            if (reason == RejectReasonRemoved) { AcceptLobbyRemoval(data); return; }
+            if (mySlot != 0)
+            {
+                if (verboseLogs)
+                    LogBoth("Ignoring stale MsgReject reason=" + reason + " while admitted (slot=" + mySlot + ")");
+                return;
+            }
+            string rejectError;
+            if (reason == RejectReasonContentManifest)
+            {
+                contentManifestRejectsReceived++;
+                rejectError = "Content manifest mismatch (0x"
+                    + LocalContentFingerprint().ToString("X8") + ").";
+            }
+            else if (reason == RejectReasonProtocol)
+            {
+                rejectError = "Host protocol version differs; update every end.";
+            }
+            else if (reason == 3)
+            {
+                rejectError = "The party is busy; try again after the return.";
+            }
+            else
+            {
+                rejectError = "Session full (4/4).";
+            }
+            bool clearRunMidGameSave = sessionStarted || settlementPending || settlementFinalized
+                || myFloor > 0 || hostFloorCounter > 0;
+            bool hasDungeonScene = GameManager.HasInstance && GameManager.Instance != null
+                && !GameManager.Instance.IsFoyer;
+            bool loadingLevel = hasDungeonScene && GameManager.Instance.IsLoadingLevel;
+            bool inDungeon = hasDungeonScene && !loadingLevel;
+            ResetLocalSessionState();
+            if (clearRunMidGameSave)
+            {
+                try { SaveManager.DeleteCurrentSlotMidGameSave(); }
+                catch (Exception saveError) { LogBoth("Failed to delete multiplayer mid-game save: " + saveError.Message); }
+            }
+            SteamSessionTeardown("rejected");
+            linkError = rejectError;
+            if (loadingLevel)
+            {
+                pendingSteamRemovedReturnToMenu = true;
+            }
+            else if (inDungeon)
+            {
+                if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
+                GameManager.Instance.LoadMainMenu();
+                reopenNetworkMenuAfterLeave = true;
+            }
+        }
+
+        private void ApplyAdmittedSlot(byte[] data, Peer connection)
+        {
+            connection.checkpointDeflate = data[45] != 0;
+            connection.playerShotShell = data[46] != 0;
+            connection.stablePoof = data[47] != 0;
+            bool firstSlotAssignment = mySlot == 0;
+            bool sessionChanged = false, bindingChanged = false;
+            if (data.Length >= PacketSize + 20)
+            {
+                // protocol 18: the host names the wire session and the
+                // origin binding this client owns.  Either changing is a
+                // real incarnation change, not a cosmetic refresh.
+                Guid announcedSession = ReadParticipantId(data, 24);
+                uint announcedBinding = BitConverter.ToUInt32(data, 40);
+                sessionChanged = AcceptWireSession(announcedSession);
+                if (sessionChanged) clientTeamEntryGranted = false;
+                bindingChanged = announcedBinding != 0u && announcedBinding != localOriginBinding;
+                if (firstSlotAssignment || sessionChanged || bindingChanged)
+                    ResetRatMazeRecoveryBaseline();
+                if (bindingChanged) localOriginBinding = announcedBinding;
+                if (sessionChanged || bindingChanged)
+                {
+                    // Retire the old outbox before any recovery callback can send or retry.
+                    EnsureBlankRequestNamespace();
+                    if (bindingChanged) RotateLocalIncarnation("host-binding");
+                    ClearStatusCrystals();
+                    ResetRemotePoseState(sessionChanged ? "wire-session" : "slot-assignment");
+                    BeginRecoveryBarrier(sessionChanged ? "wire-session" : "slot-assignment", 1);
+                }
+            }
+            if (data[6] == 2 && (!sessionStarted || clientHostResumeCompletedEpoch != sessionEpoch))
+            {
+                clientHostResumeRequired = true;
+                clientRecoveryRequired = false;
+                pendingClientJournal = null;
+            }
+            if (data[6] == 1 && !clientHostResumeRequired
+                && (!sessionStarted || clientRecoveryCompletedEpoch != sessionEpoch))
+                clientRecoveryRequired = true;
+            if (firstSlotAssignment || sessionChanged || bindingChanged || mySlot != data[5])
+                ClearLocalActiveItemBinding(mySlot, data[5], sessionChanged, false);
+            if (mySlot != data[5])
+            {
+                mySlot = data[5];
+                lastSentIdentity = 255;
+                RemoveRemotePlayer(mySlot);
+                LogBoth("Host assigned us slot " + mySlot);
+            }
+            link = LinkState.Connected;
+            linkError = "";
+            if (steamLobby != null)
+            {
+                steamLobby.NoteSessionEstablished();
+                if (!clientRecoveryRequired && !clientHostResumeRequired)
+                    steamLobby.NoteBaselineInstalled();
+            }
+            if (clientRecoveryRequired) TryMatchCrossTransportClientJournal();
+            if (lobbyLoadMembers != 0 && !lobbyGameplayBegun
+                && mySlot > 0 && (lobbyLoadMembers & (1 << mySlot)) == 0)
+            {
+                lobbyGameplayBeginSeen = true;
+            }
+            if (clientHotJoinWarpPending && currentFloorDescriptor != null
+                && currentFloorDescriptor.generation == 1 && mySlot > 0
+                && (currentFloorDescriptor.lobbyMembers & (1 << mySlot)) != 0)
+            {
+                clientHotJoinWarpPending = false;
+                clientHotJoinWarpFloor = 0;
+            }
+            if (!pendingRuleEditMenu) clientTeamEntryGranted |= data[44] == 1;
+            if (firstSlotAssignment)
+            {
+                clientReadyAdvertisedEpoch = 0u;
+                clientReadyAdvertisedFloor = -1;
+            }
+            // UDP can deliver the first descriptor before our seat, and reconnect can
+            // rebind manualPeer while clientFloorWait is active. Keep waiter host/wire/slot aligned.
+            if (clientFloorWait != null && clientFloorWait.epoch == sessionEpoch
+                && clientFloorWait.generation == myFloor)
+            {
+                clientFloorWaitHost = manualPeer;
+                clientFloorWaitWire = wireSessionId;
+                clientFloorWaitSlot = mySlot;
+            }
+        }
+
+        private void RouteHostSession(byte type, byte innerType, byte[] data, PeerHandle from,
+            byte[] wireData, int offset, WireEnvelope envelope, byte[] ownedInner, int batchCount)
+        {
             if (HandleRemovedPeerPacket(wireData, from, offset)) return;
             if (type == MsgIdentity)
             {
@@ -500,6 +522,11 @@ namespace EtgMultiplayer
                 HandlePeerLeaveRequest(from);
                 return;
             }
+            HandleHostPlayerPacket(type, data, from);
+        }
+
+        private void HandleHostPlayerPacket(byte type, byte[] data, PeerHandle from)
+        {
             if (!IsPlayerPacket(type)) return;
             Peer peer;
             bool created = false;
