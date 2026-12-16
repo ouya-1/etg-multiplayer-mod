@@ -112,18 +112,14 @@ namespace EtgMultiplayer
                     valid = IsCompletePlayerShotPacket(data, opcode == MsgPlayerShotEnds, offset, length);
                     return true;
                 case MsgVitalsReport:
-                    valid = length == 20 + VitalsRecordSize;
+                    valid = IsCompleteVitals0x34Packet(length);
                     return true;
                 case MsgVitalsSnapshot:
-                    valid = length >= 12 && count <= 4 && length >= 12 + count * VitalsRecordSize;
+                    valid = IsCompleteVitals0x35Packet(length, (byte)count);
                     return true;
                 case MsgSuperhotReport:
                 case MsgSuperhotState:
-                    if (length != PacketSize || data[header + 1] != ProtocolRevision || count > 1) return true;
-                    float multiplier = BitConverter.ToSingle(data, offset + 12);
-                    valid = BitConverter.ToUInt32(data, offset + 8) != 0 && IsFinite(multiplier)
-                        && multiplier >= 0f && multiplier <= 1f
-                        && (opcode != MsgSuperhotReport || BitConverter.ToInt32(data, offset + 16) >= 0);
+                    valid = IsCompleteSuperhotPacket(data, offset, length, opcode);
                     return true;
                 case MsgBossState:
                     valid = IsCompleteBossState(length, count, data[header + 1]);
@@ -132,11 +128,10 @@ namespace EtgMultiplayer
                     valid = IsCompleteRoomStatePacket(length, (byte)count, data[header + 1]);
                     return true;
                 case MsgSpectrePhase:
-                    valid = length == PacketSize && data[header + 1] == ProtocolRevision;
+                    valid = IsCompleteSpectrePhasePacket(length, data[header + 1]);
                     return true;
                 case MsgRunStats:
-                    valid = length >= 12 && count <= StatsMaxRecordsPerPacket && data[header + 1] == ProtocolRevision
-                        && length == 12 + count * StatsRecordSize;
+                    valid = IsCompleteRunStatsPacket(length, (byte)count, data[header + 1]);
                     return true;
                 case MsgProjectileRemove:
                     valid = IsCompleteProjectileRemoveRange(data, offset, length);
@@ -178,6 +173,39 @@ namespace EtgMultiplayer
         {
             return revision == WireProtocol.Revision && roomCount <= 128
                 && length == 12 + roomCount * RoomRecordSize;
+        }
+
+        private static bool IsCompleteRunStatsPacket(int length, byte count, byte revision)
+        {
+            return revision == WireProtocol.Revision && count <= StatsMaxRecordsPerPacket
+                && length == 12 + count * StatsRecordSize;
+        }
+
+        private static bool IsCompleteSpectrePhasePacket(int length, byte revision)
+        {
+            return length == PacketSize && revision == WireProtocol.Revision;
+        }
+
+        private static bool IsCompleteVitals0x34Packet(int length)
+        {
+            return length == 20 + VitalsRecordSize;
+        }
+
+        private static bool IsCompleteVitals0x35Packet(int length, byte count)
+        {
+            // Snapshots allow trailing bytes, unlike fixed-size reports.
+            return count <= 4 && length >= 12 + count * VitalsRecordSize;
+        }
+
+        private static bool IsCompleteSuperhotPacket(byte[] data, int offset, int length, byte opcode)
+        {
+            if (length != PacketSize || data[offset + 7] != WireProtocol.Revision || data[offset + 6] > 1)
+                return false;
+            float multiplier = BitConverter.ToSingle(data, offset + 12);
+            // Only reports carry a signed watch count. State uses byte 16 as a cadence marker.
+            return BitConverter.ToUInt32(data, offset + 8) != 0 && IsFinite(multiplier)
+                && multiplier >= 0f && multiplier <= 1f
+                && (opcode != MsgSuperhotReport || BitConverter.ToInt32(data, offset + 16) >= 0);
         }
 
         private static bool IsCompleteEnemySpawn(byte[] data, int offset, int length)

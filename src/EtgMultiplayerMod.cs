@@ -9065,13 +9065,7 @@ namespace EtgMultiplayer
                     return NpcOxSourceWire.IsValid(data, ProtocolRevision);
                 case MsgSuperhotReport:
                 case MsgSuperhotState:
-                    {
-                        if (data.Length != PacketSize || data[7] != ProtocolRevision || data[6] > 1) return false;
-                        float multiplier = BitConverter.ToSingle(data, 12);
-                        return BitConverter.ToUInt32(data, 8) != 0 && IsFinite(multiplier)
-                            && multiplier >= 0f && multiplier <= 1f
-                            && (data[4] != MsgSuperhotReport || BitConverter.ToInt32(data, 16) >= 0);
-                    }
+                    return IsCompleteSuperhotPacket(data, 0, data.Length, data[4]);
                 case MsgHuntProgress:
                 case MsgHuntProgressAck:
                     return HuntProgressPacketValid(data);
@@ -9162,7 +9156,7 @@ namespace EtgMultiplayer
                 case MsgLobbyKick:
                     return FoyerLobbyRules.ValidateShape(data, ProtocolRevision);
                 case MsgVitalsReport:
-                    return data.Length == 20 + VitalsRecordSize;
+                    return IsCompleteVitals0x34Packet(data.Length);
                 case MsgSpiceState:
                     return data.Length == 12 && data[5] <= MaxPeers && data[6] <= 4
                         && data[7] == ProtocolRevision && BitConverter.ToUInt32(data, 8) != 0;
@@ -9170,7 +9164,7 @@ namespace EtgMultiplayer
                     return data.Length == 12 && data[5] > 0 && data[5] <= MaxPeers && (data[6] & ~RewardPassiveHoldingMask) == 0
                         && data[7] == ProtocolRevision && BitConverter.ToUInt32(data, 8) != 0;
                 case MsgVitalsSnapshot:
-                    return data.Length >= 12 && data[6] <= 4 && data.Length >= 12 + data[6] * VitalsRecordSize;
+                    return IsCompleteVitals0x35Packet(data.Length, data[6]);
                 case MsgEnemyHit:
                     if (data.Length >= 32 && (data[6] & 0xFC) == EnemyHitInstantSingle)
                         return data.Length == 36 && IsFinite(BitConverter.ToSingle(data, 32));
@@ -9190,10 +9184,8 @@ namespace EtgMultiplayer
                     return data.Length >= 32
                         && ((data[6] & EnemyHitNativePlayerSword) == 0 || data.Length >= 36);
                 case MsgRunStats:
-                    // R11（计划 14.3.1）：快照是"变化的记录"集合，一条 36 字节，最多 12 条一包。
-                    return data.Length >= 12 && data[6] <= StatsMaxRecordsPerPacket
-                        && data[7] == ProtocolRevision
-                        && data.Length == 12 + data[6] * StatsRecordSize;
+                    // 变化的统计记录每条 268 字节，每包最多 4 条；装备分页也走此格式。
+                    return IsCompleteRunStatsPacket(data.Length, data[6], data[7]);
                 case MsgProjectileSnapshot:
                     return ShotRecordLayout.IsCompleteProjectileAt(data, 0, data.Length);
                 case MsgProjectileRemove:
@@ -9585,7 +9577,7 @@ namespace EtgMultiplayer
                         && (data[MineCartDriverOffset] == MineCartNoDriver
                             || data[MineCartDriverOffset] <= MaxPeers);
                 case MsgSpectrePhase:
-                    return data.Length == PacketSize && data[7] == ProtocolRevision;
+                    return IsCompleteSpectrePhasePacket(data.Length, data[7]);
                 case MsgPlayerName:
                     return Instance != null && Instance.IsCompletePlayerNamePacket(data);
                 case MsgBossAssembly:
