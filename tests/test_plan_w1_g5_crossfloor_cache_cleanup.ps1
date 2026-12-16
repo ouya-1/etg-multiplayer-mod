@@ -9,7 +9,20 @@ function Part($src,$start,$end) {
     $src.Substring($a,$b-$a)
 }
 function Method($src,$start) { (Part $src $start "`n        }") + "`n        }" }
-$m=Source MasteryHiddenFloor
+. (Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/test_input_index.ps1')
+$sources = foreach ($file in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -File -Filter '*.cs') {
+    $path = (Get-TestInputPlainItem $file.FullName).FullName
+    @{ Path=$path; Text=[IO.File]::ReadAllText($path) }
+}
+$bindings = @{ Path='G5BindingTypes.cs'; Text='public class TalkDoerLite {}' }
+$index = New-TestInputIndex -VirtualSource (@($sources) + $bindings)
+$owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$sleepDeclarations = (New-TestProjection -Index $index -MemberIds @(
+    "F:$owner.sleepingGunslingCacheDungeon"
+    "F:$owner.sleepingGunslingCache"
+    "F:$owner.sleepingGunslingNextEmptyScanAt"
+    "M:$owner.HasAliveSleepingGunslingNpc(TalkDoerLite[])"
+)).Code
 $n=Source NpcGunslingChallenge
 $p=Source Projectiles
 $r=Source EnemyResources
@@ -20,9 +33,17 @@ foreach ($call in 'ClearMasteryAndHiddenFloorState();','ClearProjectileState();'
 foreach ($path in 'Session','Floors') {
     if (!(Source $path).Contains('ClearEnemies();')) { throw "Missing $path reset" }
 }
-$hidden=Method $m 'private void ClearMasteryAndHiddenFloorState()'
+$hidden = (Get-TestMember -Index $index -Id "M:$owner.ClearMasteryAndHiddenFloorState").Source
+$hiddenReset = (Part $hidden 'sleepingGunslingCacheDungeon = null;' 'ClearGunslingNpcCache();') + 'ClearGunslingNpcCache();'
 $shots=Method $p 'private void ClearProjectileState()'
-$sleepLookup=$(Part $m 'if (TrapAndNpcLookupRules.NeedsGunslingNpcRescan(' 'for (int i = 0; i < sleepingGunslingCache.Length;')
+$accept = Get-TestMember -Index $index -Id "M:$owner.AcceptSleepingNpcGunslingTargetPostfix(EtgMultiplayer.EtgMultiplayerPlugin,System.Int32)"
+$rescan = @($accept.Node.Body.Statements | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+    $_.Condition -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+    $_.Condition.Expression.ToString() -ceq 'TrapAndNpcLookupRules.NeedsGunslingNpcRescan'
+})
+if ($rescan.Count -ne 1) { throw "Expected one sleeping gunsling rescan statement: $($accept.Path):$($accept.Line)" }
+$sleepLookup = $rescan[0].ToString()
 $npcLookup=$(Part $n 'if (!object.ReferenceEquals(gunslingNpcCacheDungeon, dungeon)' 'for (int i = 0; i < gunslingNpcCache.Length;')
 $code=@"
 using System;
@@ -75,7 +96,7 @@ public class G5Fixture {
     class EnemyState {public string guid="same";}
     Dictionary<int,EnemyState> enemyStates=new Dictionary<int,EnemyState>();
     string DeadEnemyGuid(int id){return "same";}
-    $(Part $m 'private static Dungeon sleepingGunslingCacheDungeon;' 'private static void AcceptSleepingNpcGunslingTargetPostfix')
+    $sleepDeclarations
     $(Part $n 'private RoomHandler localNpcGunslingTarget;' 'public static void NpcGunslingChallengeEntered')
     $(Part $r 'private static readonly Dictionary<string, AIActor> enemyPrefabsByGuid' 'private static int advancedDragunResolveMisses;')
     private static int advancedDragunResolveMisses;
@@ -91,7 +112,7 @@ public class G5Fixture {
         ResolveEnemyResourcePrefab(AdvancedDragunResourcePrefix);
     }
     void Reset(){
-        $(Part $hidden 'sleepingGunslingCacheDungeon = null;' 'ownedClientBlinkIterators.Clear();')
+        $hiddenReset
         $(Part $shots 'enemyTemplateCache.Clear();' 'meduziBankCaptureLogs.Clear();')
     }
     public string Run(){

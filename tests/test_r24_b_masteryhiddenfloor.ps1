@@ -10,6 +10,39 @@ function Plain($path) {
     }
 }
 Plain $PSCommandPath
+. (Join-Path $root 'tools/test_input_index.ps1')
+$sources = foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root 'src') -File -Filter '*.cs') {
+    $path = (Get-TestInputPlainItem $file.FullName).FullName
+    @{ Path=$path; Text=[IO.File]::ReadAllText($path) }
+}
+$bindings = @{ Path='R24BMasteryBindingTypes.cs'; Text='public class Chest {} public class RewardPedestal {}' }
+$index = New-TestInputIndex -VirtualSource (@($sources) + $bindings)
+$owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$mimicHooks = (New-TestProjection -Index $index -MemberIds @(
+    "M:$owner.HostChestMimicPrefirePrefix(Chest,System.Boolean@)"
+    "M:$owner.HostChestMimicPrefirePostfix(Chest,System.Boolean)"
+    "M:$owner.HostPedestalMimicPrefirePrefix(RewardPedestal,System.Boolean@)"
+    "M:$owner.HostPedestalMimicPrefirePostfix(RewardPedestal,System.Boolean)"
+)).Code
+$mimicRules = (New-TestProjection -Index $index -MemberIds @(
+    'M:EtgMultiplayer.MasteryHiddenFloorRules.ShouldPublishMimicPrefireAchievement(System.Boolean,System.Boolean,System.Boolean,System.Boolean)'
+    'M:EtgMultiplayer.MasteryHiddenFloorRules.IsAdditionalSharedBossAchievement(System.Int32,System.Int32)'
+)).Code
+# Older source snapshots may omit this partial hook. If present, extract the implementation, not its forward declaration.
+$partialId = "M:$owner.IncludeMasteryAchievement(System.Int32,System.Boolean@)"
+$partialSymbols = @([Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId($partialId,$index.Compilation))
+$masteryImplementation = ''
+if ($partialSymbols.Count) {
+    $declaration = Get-TestMember -Index $index -Id $partialId -RefKinds None,Ref
+    if ($declaration.Node.Body) { $masteryImplementation = $declaration.Source }
+    else {
+        $implementation = $partialSymbols[0].PartialImplementationPart
+        if ($implementation) {
+            if ($implementation.DeclaringSyntaxReferences.Length -ne 1) { throw "Ambiguous implementation: $partialId" }
+            $masteryImplementation = $implementation.DeclaringSyntaxReferences[0].GetSyntax([Threading.CancellationToken]::None).ToString()
+        }
+    }
+}
 function Unit($name) {
     $leaf = if ($name -eq 'PoseBufferSlot') { "$name.cs" } else { "EtgMultiplayer$name.cs" }
     $path = Join-Path $root "src/$leaf"
@@ -71,8 +104,7 @@ namespace EtgMultiplayer {
     Member ProjectileDescriptor 'public static class ContentManifest' 4
     'public enum GungeonFlags {' + ($flags -join ',') + '}'
     'static class MasteryHiddenFloorRules {'
-    Member MasteryHiddenFloorRules 'public static bool ShouldPublishMimicPrefireAchievement('
-    Member MasteryHiddenFloorRules 'public static bool IsAdditionalSharedBossAchievement('
+    $mimicRules
     '}'
 @'
     public enum Achievement { BEAT_A_JAMMED_BOSS=2, KILL_BOSS_WITH_GLITTER=19, PREFIRE_ON_MIMIC=37 }
@@ -258,10 +290,8 @@ namespace EtgMultiplayer {
     Part BossFlagProgress 'private static void PublishSharedBossProgress(' 'private void PublishCoopPastCultistRewardToParticipant('
     Part BossFlagProgress 'private static bool ApplyLocalCoopPastCultistRewardAndSave(' 'private void TickBossFlagProgress('
     Member BossFlagProgress 'private void TickBossFlagProgress('
-    if ((Source MasteryHiddenFloor).Contains('static partial void IncludeMasteryAchievement(')) {
-        Member MasteryHiddenFloor 'static partial void IncludeMasteryAchievement('
-    }
-    Part MasteryHiddenFloor 'private static void HostChestMimicPrefirePrefix(' 'private static bool ClientBlockPedestalMimicPrefix('
+    $masteryImplementation
+    $mimicHooks
 @'
         const int N=8192,Preheat=512;
         static int checks;

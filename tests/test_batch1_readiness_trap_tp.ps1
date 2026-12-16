@@ -5,29 +5,43 @@ $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $tmp = Join-Path $env:TEMP ('etgm-b1-unit-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $tmp -Force | Out-Null
 try {
-    function Extract-Method([string]$path, [string]$sigRegex) {
-        $text = [IO.File]::ReadAllText($path)
-        $m = [regex]::Matches($text, '(?ms)^        ' + $sigRegex + '.*?^        \}')
-        if ($m.Count -ne 1) { throw "METHOD_NOT_UNIQUE: $sigRegex in $path (count=$($m.Count))" }
-        return $m[0].Value
+    . (Join-Path $root 'tools/test_input_index.ps1')
+    $sources = foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root 'src') -File -Filter '*.cs') {
+        $path = (Get-TestInputPlainItem $file.FullName).FullName
+        @{ Path=$path; Text=[IO.File]::ReadAllText($path) }
     }
-
+    # These types only let the source index bind native parameter names; the executable uses its own fixture types.
+    $bindings = @{ Path='Batch1BindingTypes.cs'; Text=@'
+namespace Dungeonator { public class RoomHandler {} }
+public class GameManager {}
+public class BasicTrapController {}
+public class TeleporterController {}
+'@ }
+    $index = New-TestInputIndex -VirtualSource (@($sources) + $bindings)
+    $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
+    $ids = @(
+        "M:$owner.ComputeClientGameplayReadiness(EtgMultiplayer.EtgMultiplayerPlugin.ReadinessBlockMask@)"
+        "M:$owner.RoomChallengeTrapNearRoom(GameManager,Dungeonator.RoomHandler,BasicTrapController)"
+        "M:$owner.TeleporterSetReturnActivePrefix(TeleporterController)"
+        "M:$owner.IsRegularBasicTrap(BasicTrapController)"
+        "F:$owner.ChallengeTrapPhase"
+    )
+    $extracted = (New-TestProjection -Index $index -MemberIds $ids).Code
     $policySrc = Join-Path $root 'src/EtgMultiplayerReadinessPolicy.cs'
-    $midRunSrc = Join-Path $root 'src/EtgMultiplayerMidRunJoin.cs'
-    $trapSrc   = Join-Path $root 'src/EtgMultiplayerChallengePlaceables.cs'
-    $tpSrc     = Join-Path $root 'src/EtgMultiplayerMasteryHiddenFloor.cs'
-    $testCs    = Join-Path $root 'tests/Batch1ReadinessTrapTpTests.cs'
-
-    $extracted = @(
-        (Extract-Method $midRunSrc 'private ClientGameplayReadiness ComputeClientGameplayReadiness\('),
-        (Extract-Method $trapSrc   'public static bool RoomChallengeTrapNearRoom\('),
-        (Extract-Method $tpSrc     'private static bool TeleporterSetReturnActivePrefix\(')
-    ) -join "`n`n"
-
+    $testCs = Join-Path $root 'tests/Batch1ReadinessTrapTpTests.cs'
     $harness = Join-Path $tmp 'Batch1Extracted.cs'
     $stub = @"
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+
+static class AccessTools
+{
+    public static FieldInfo Field(Type type, string name)
+    {
+        return type.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+    }
+}
 
 public class RoomHandler
 {
