@@ -1,0 +1,133 @@
+#requires -Version 7.0
+# C# 5 product-slice regressions for the extracted partials; no Unity or game.
+$ErrorActionPreference = 'Stop'
+$testDir = $PSScriptRoot
+$src = Join-Path $testDir '../src'
+function Source($unit) { Get-Content -Raw -LiteralPath (Join-Path $src "EtgMultiplayer$unit.cs") }
+function One($text,$pattern) {
+    $found = [regex]::Matches($text,$pattern)
+    if ($found.Count -ne 1) { throw "Expected one source match: $pattern" }
+    $found[0].Value
+}
+function Member($text,$name) {
+    One $text "(?ms)^        (?:private|public|partial) [^;{}\r\n]* $name\([^;{}]*\)\s*\{.*?^        \}"
+}
+$main = Source MasteryHiddenFloor
+$achievement = Source MasteryAchievements
+$entries = Source HiddenFloorEntries
+$rules = Source MasteryHiddenFloorRules
+foreach ($name in 'TickBossFlawlessTracking','ClearMasteryTemplates','MaterializePersonalLootMasteryPrefix','CheckMasterySlotEligibility','ForgeClearBossFlagPostfix') {
+    $null = Member $achievement $name
+}
+foreach ($name in 'ResolveHiddenFloorRoom','TickHiddenFloorForLivingRemotes','WakeOccupiedHiddenFloorRooms','WakeHiddenFloorRoom','TickRemoteHiddenFloorEntries','DemonFaceCoopEntryPrefix') {
+    $null = Member $entries $name
+}
+$tick = Member $main TickMasteryAndHiddenFloor
+$null = One $tick '(?s)if \(!hosting \|\| !sessionStarted \|\| IsClient\) return;.*?TickBossFlawlessTracking\(gm.Dungeon\);\s*TickHiddenFloorForLivingRemotes\(gm\);'
+$null = One ($main+$achievement+$entries) '(?m)^        private void InstallMasteryAndHiddenFloorHooks\('
+if (($achievement + $entries).Contains('harmony.Patch(')) { throw 'Patch registration must remain in the original dispatcher' }
+
+$members = @(
+    One $achievement '(?m)^        private readonly HashSet<int> localMasteryCreditedFloors = [^;]+;'
+    One $achievement '(?m)^        private readonly HashSet<int> localForgeClearCreditedFloors = [^;]+;'
+    foreach ($name in 'SuppressBroadcastMasteryStatPrefix','CountMasteryTokenPickupPrefix','CountMasteryTokenPickupPostfix','OnLocalMasteryTokenPickedUp','TryGetMasteryAchievementFlag') {
+        Member $achievement $name
+    }
+    Member $entries TryLivingRemotePos
+) -join [Environment]::NewLine
+$rule = Member $rules ShouldSuppressBroadcastMasteryStat
+$code = @"
+using System;
+using System.Collections.Generic;
+public sealed class EtgMultiplayerPlugin {
+    public enum TrackedStats { MASTERY_TOKENS_RECEIVED, OTHER }
+    enum GungeonFlags { ACHIEVEMENT_NOBOSSDAMAGE_CASTLE, ACHIEVEMENT_NOBOSSDAMAGE_GUNGEON,
+        ACHIEVEMENT_NOBOSSDAMAGE_MINES, ACHIEVEMENT_NOBOSSDAMAGE_HOLLOW, ACHIEVEMENT_NOBOSSDAMAGE_FORGE }
+    static class GlobalDungeonData { public enum ValidTilesets { CASTLEGEON,GUNGEON,MINEGEON,CATACOMBGEON,FORGEGEON,OTHER } }
+    static class MasteryHiddenFloorRules {
+$rule
+    }
+    public sealed class PlayerController { public int MasteryTokensCollectedThisRun; }
+    sealed class TileIndices { public GlobalDungeonData.ValidTilesets tilesetId; }
+    sealed class Dungeon { public TileIndices tileIndices=new TileIndices(); }
+    sealed class GameManager {
+        public static readonly GameManager Instance=new GameManager();
+        public static bool HasInstance {get{return true;}}
+        public PlayerController PrimaryPlayer=new PlayerController();
+        public Dungeon Dungeon=new Dungeon();
+    }
+    sealed class GameStatsManager {
+        public static readonly GameStatsManager Instance=new GameStatsManager();
+        public static bool HasInstance {get{return true;}}
+        public int stat;
+        public readonly HashSet<GungeonFlags> flags=new HashSet<GungeonFlags>();
+        public void RegisterStatChange(TrackedStats statName,float delta){stat+=(int)delta;}
+        public void SetFlag(GungeonFlags flag,bool set){if(set)flags.Add(flag);}
+    }
+    sealed class Peer {public bool hasPos;public int floor;public float lastRx,lastPacketTime;}
+    static class Time {public const float unscaledTime=8f;}
+    const float PeerTimeout=10f;
+    readonly Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
+    static EtgMultiplayerPlugin Instance;
+    bool sessionStarted=true,IsClient=true,down;
+    int myFloor=3,hostFloorCounter=4;
+    long masteryTokensCounted;
+    bool IsSlotDownOrDeadForMastery(int slot){return down;}
+    void LogBoth(string message){}
+$members
+    static int checks;
+    static void Check(bool ok,string label){if(!ok)throw new Exception(label);checks++;}
+    bool Living(){Peer peer;return TryLivingRemotePos(1,out peer);}
+    void Pickup(PlayerController p,bool consumed){
+        long before=0;
+        CountMasteryTokenPickupPrefix(this,ref before);
+        if(consumed)masteryTokensCounted++;
+        CountMasteryTokenPickupPostfix(this,p,before);
+    }
+    public static void ValidateStage456(){
+        var p=Instance=new EtgMultiplayerPlugin();
+        var player=GameManager.Instance.PrimaryPlayer;
+        var stats=GameStatsManager.Instance;
+        Check(SuppressBroadcastMasteryStatPrefix(TrackedStats.OTHER)&&!SuppressBroadcastMasteryStatPrefix(TrackedStats.MASTERY_TOKENS_RECEIVED),
+            "only network mastery stat broadcast is suppressed");
+        p.sessionStarted=false;
+        p.Pickup(player,true);
+        Check(SuppressBroadcastMasteryStatPrefix(TrackedStats.MASTERY_TOKENS_RECEIVED)&&stats.stat==0,"solo stat is native");
+        p.sessionStarted=true;p.IsClient=false;p.Pickup(player,true);p.IsClient=true;
+        p.Pickup(new PlayerController(),true);p.Pickup(player,false);
+        Check(stats.stat==0&&player.MasteryTokensCollectedThisRun==0,"no host, foreign player, or no-op credit");
+        p.localForgeClearCreditedFloors.Add(p.myFloor);
+        p.Pickup(player,true);p.Pickup(player,true);
+        Check(stats.stat==1&&player.MasteryTokensCollectedThisRun==1&&stats.flags.Contains(GungeonFlags.ACHIEVEMENT_NOBOSSDAMAGE_CASTLE),
+            "personal pickup credits once even if Forge already credited this floor");
+        p.myFloor++;GameManager.Instance.Dungeon.tileIndices.tilesetId=GlobalDungeonData.ValidTilesets.MINEGEON;
+        p.Pickup(player,true);
+        Check(stats.stat==2&&stats.flags.Contains(GungeonFlags.ACHIEVEMENT_NOBOSSDAMAGE_MINES)&&p.localForgeClearCreditedFloors.Count==1,
+            "new floor awards its own mastery flag without altering Forge ledger");
+        p.myFloor++;GameManager.Instance.Dungeon.tileIndices.tilesetId=GlobalDungeonData.ValidTilesets.OTHER;
+        p.Pickup(player,true);Check(stats.stat==3&&stats.flags.Count==2,"unknown floor does not invent an achievement");
+
+        Check(!p.Living(),"missing remote");
+        var remote=new Peer{hasPos=true,floor=4,lastRx=0,lastPacketTime=6.5f};p.remotePlayers[1]=remote;
+        Check(p.Living(),"same-floor position at 1.5s age is live");
+        remote.lastPacketTime=6.499f;Check(!p.Living(),"stale packet rejected");remote.lastPacketTime=7;
+        remote.lastRx=PeerTimeout;Check(!p.Living(),"peer timeout rejected");remote.lastRx=0;
+        remote.floor=3;Check(!p.Living(),"different floor rejected");remote.floor=4;
+        remote.hasPos=false;Check(!p.Living(),"missing position rejected");remote.hasPos=true;
+        p.down=true;Check(!p.Living(),"down/dead rejected");p.down=false;
+        Check(p.Living(),"recovered live peer may enter");
+        Console.WriteLine("PASS Stage 4.5/4.6 credit and liveness: {0} checks",checks);
+    }
+}
+"@
+$type = Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+' -PassThru |
+    Where-Object Name -eq 'EtgMultiplayerPlugin'
+$type::ValidateStage456()
+
+# Run the unchanged Stage 2.5 assertions on the three present-day partials in memory.
+$joinedMastery = @($main,$achievement,$entries) -join [Environment]::NewLine
+$legacy = (Get-Content -Raw -LiteralPath (Join-Path $testDir 'test_stage2_5_hidden_floor_dwell.ps1')).Replace([string][char]13,'')
+$anchor = '(?m)^\$mastery = Get-Content -Raw -LiteralPath .*EtgMultiplayerMasteryHiddenFloor\.cs.*$'
+$null = One $legacy $anchor
+$legacy = [regex]::Replace($legacy,$anchor,{ '$mastery = $joinedMastery' }).Replace('$PSScriptRoot','$testDir')
+& ([scriptblock]::Create($legacy))
